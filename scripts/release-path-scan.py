@@ -31,11 +31,14 @@ import zipfile
 ALLOW = [
     # libaccesskit.a is AccessKit's prebuilt release library, accesskit-c 0.23.0
     # (https://github.com/AccessKit/accesskit-c/releases/download/0.23.0/accesskit-c-0.23.0.zip,
-    # lib/linux/x86_64/static/libaccesskit.a, the zig-pkg dependency of DVUI); no build here makes
-    # it. Its Rust panic locations name the crates' sources on AccessKit's own CI runner. The file
-    # must be that library (ACCESSKIT below: scan_accesskit proves it), else the scan fails.
-    (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)targets/[^/]+/libaccesskit\.a$",
+    # lib/<platform>/static/libaccesskit.a, the zig-pkg dependency of DVUI); no build here makes
+    # it. Its Rust panic locations name the crates' sources on AccessKit's own CI runners (Linux
+    # for the Linux and Windows libraries, macOS for the macOS one). The file must be that
+    # library for its target (ACCESSKIT below: check_accesskit proves it), else the scan fails.
+    (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)targets/(?!arm64mac/)[^/]+/libaccesskit\.a$",
      rb"/home/runner/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
+    (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)targets/arm64mac/libaccesskit\.a$",
+     rb"/Users/runner/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
     # libwgpu_native is wgpu-native v29.0.1.1's prebuilt release library (the lazy entries
     # wgpu_android_* and wgpu_macos_aarch64 of build.zig.zon); no build here makes it. Its Rust
     # panic locations name the crates' sources on wgpu-native's own CI runners. The file must be
@@ -49,10 +52,16 @@ PINNED = {
     "android/wgpu/x86_64/libwgpu_native.so": "be7d19afe4ee8b303d5525f2c3ba4d50f24f6e063b121b9eaed43b1a865a2843",
     "gpu/libwgpu_native.dylib": "e72e8f1777dd0315bfee91c6b7e7b105234d5c1cc1621db4cf92ffee2ac2ae32",
 }
-# The pinned upstream copy: its zig-pkg directory (the dependency hash) and its sha256.
-ACCESSKIT = ("accesskit-c 0.23.0", "N-V-__8AAEFGZhErLHq9UH3Pw21WPLBLfjYaqLIboPjbQHTB",
-             "lib/linux/x86_64/static/libaccesskit.a",
-             "2eb98f27a33f0a7f4d7593fdbde8b967bc82b64b037feecf2056e61064cb5f32")
+# The pinned upstream copies: the zig-pkg directory (the dependency hash), and for each target of
+# the bundle the library in it and its sha256.
+ACCESSKIT = ("accesskit-c 0.23.0", "N-V-__8AAEFGZhErLHq9UH3Pw21WPLBLfjYaqLIboPjbQHTB", {
+    "x64glibc": ("lib/linux/x86_64/static/libaccesskit.a",
+                 "2eb98f27a33f0a7f4d7593fdbde8b967bc82b64b037feecf2056e61064cb5f32"),
+    "x64mingw": ("lib/windows/x86_64/mingw/static/libaccesskit.a",
+                 "a2479f82a7809677b7381bbd869a6df38b1d8c433c9c0464c5c3e550c2e45269"),
+    "arm64mac": ("lib/macos/arm64/static/libaccesskit.a",
+                 "ab4a59fbb2fdb19b32191a755a64c87755a742d1850f00445d7f555d6dba0451"),
+})
 
 
 def tmp_base(root):
@@ -62,11 +71,16 @@ def tmp_base(root):
     return d
 
 
-def check_accesskit(root, shipped):
-    """None when SHIPPED (bytes) is the pinned upstream libaccesskit.a after the packaging
-    transform (scripts/release-normalize.py, as package-dvui.sh applies it), else why not."""
+def check_accesskit(root, path, shipped):
+    """None when SHIPPED (bytes, at PATH in the bundle) is the pinned upstream libaccesskit.a of
+    its target after the packaging transform (scripts/release-normalize.py, as package-dvui.sh and
+    release-dvui.sh mac-targets apply it), else why not."""
     import hashlib
-    name, pkg, rel, sha = ACCESSKIT
+    name, pkg, libs = ACCESSKIT
+    target = os.path.basename(os.path.dirname(path))
+    if target not in libs:
+        return "no pinned upstream copy for the target %r (ACCESSKIT)" % target
+    rel, sha = libs[target]
     src = os.path.join(root, "zig-pkg", pkg, rel)
     if not os.path.isfile(src):
         return "no upstream copy %s (%s) to prove it is AccessKit's: build the DVUI host first" % (src, name)
@@ -80,7 +94,7 @@ def check_accesskit(root, shipped):
         subprocess.run([sys.executable, "-I", os.path.join(root, "scripts", "release-normalize.py"), t],
                        check=True, stderr=subprocess.DEVNULL)
         if open(t, "rb").read() != shipped:
-            return "not %s after the packaging transform (release-normalize.py)" % name
+            return "not %s of %s after the packaging transform (release-normalize.py)" % (name, target)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return None
@@ -164,7 +178,7 @@ class Scan:
     def blob(self, asset, path, data, member=""):
         self.files += 1
         if not member and any(re.fullmatch(a, asset) and re.search(p, path) for a, p, _ in ALLOW):
-            why = check_pinned(path, data) if "libwgpu_native" in path else check_accesskit(self.root, data)
+            why = check_pinned(path, data) if "libwgpu_native" in path else check_accesskit(self.root, path, data)
             if why:
                 self.fails.append("FAIL %s / %s / -: allowlisted file not proven: %s" % (asset, path, why))
         if data[:8] == b"!<arch>\n":

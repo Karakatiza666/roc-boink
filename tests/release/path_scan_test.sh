@@ -50,8 +50,9 @@ release "$w/clean" host_zcu.o "/boink/src/host.zig /cargo/registry/src/x.rs"
 scan "clean" 0 "$w/clean" "0 findings"
 # The libaccesskit.a allowlist. (a) A synthetic libaccesskit.a with the allowed text, not AccessKit's:
 # fails. (b) The allowed text in another file of the bundle (libhost.a): fails on that file. With
-# the zig-pkg copy (pinned in the scan): AccessKit's copy after release-normalize.py passes, one
-# byte changed fails, a root without the copy fails. Without it those cases are skipped, saying so.
+# the zig-pkg copies (pinned in the scan): for each target, AccessKit's copy after
+# release-normalize.py passes and one byte changed fails; another target's copy fails, and so does a
+# root without the copy. Without them those cases are skipped, saying so.
 allowed=/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.0/src/lib.rs
 fakebundle() { # DIR FILE TEXT: DIR/roc-boink-dvui-platform-0.tar.zst with targets/x64glibc/FILE
 	local b=$1.build
@@ -63,23 +64,29 @@ fakebundle "$w/synth" libaccesskit.a "$allowed"
 scan "accesskit: synthetic file with the allowed text" 1 "$w/synth" "targets/x64glibc/libaccesskit.a / -: allowlisted file not proven"
 fakebundle "$w/other" libhost.a "$allowed"
 scan "accesskit: allowed text in another file" 1 "$w/other" "targets/x64glibc/libhost.a / -: /home/<name>/" "targets/x64glibc/libhost.a / -: absolute .cargo/registry/src/"
-ak=$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("s", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print("zig-pkg/%s/%s" % m.ACCESSKIT[1:3])' scripts/release-path-scan.py)
-akrel() { # DIR [FLIP]: DIR/roc-boink-dvui-platform-0.tar.zst with targets/x64glibc/libaccesskit.a
-	local b=$1.build
-	mkdir -p "$1" "$b/targets/x64glibc"
-	cp "$ak" "$b/targets/x64glibc/libaccesskit.a"
-	chmod u+w "$b/targets/x64glibc/libaccesskit.a"
-	python3 -I scripts/release-normalize.py "$b/targets/x64glibc/libaccesskit.a" 2> /dev/null
-	[ -z "${2:-}" ] || python3 -I -c 'import sys; p = sys.argv[1]; d = bytearray(open(p, "rb").read()); d[len(d) // 2] ^= 1; open(p, "wb").write(d)' "$b/targets/x64glibc/libaccesskit.a"
+# The pinned library of each target: "TARGET zig-pkg/..." lines.
+libs=$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("s", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); [print(t, "zig-pkg/%s/%s" % (m.ACCESSKIT[1], r)) for t, (r, _) in m.ACCESSKIT[2].items()]' scripts/release-path-scan.py)
+akrel() { # DIR TARGET LIB [FLIP]: DIR/roc-boink-dvui-platform-0.tar.zst with targets/TARGET/libaccesskit.a from LIB
+	local b=$1.build t=$2
+	mkdir -p "$1" "$b/targets/$t"
+	cp "$3" "$b/targets/$t/libaccesskit.a"
+	chmod u+w "$b/targets/$t/libaccesskit.a"
+	python3 -I scripts/release-normalize.py "$b/targets/$t/libaccesskit.a" 2> /dev/null
+	[ -z "${4:-}" ] || python3 -I -c 'import sys; p = sys.argv[1]; d = bytearray(open(p, "rb").read()); d[len(d) // 2] ^= 1; open(p, "wb").write(d)' "$b/targets/$t/libaccesskit.a"
 	tar -C "$b" -cf - targets | zstd -q -o "$1/roc-boink-dvui-platform-0.tar.zst"
 }
-if [ -f "$ak" ]; then
-	akrel "$w/ak"
-	scan "accesskit: upstream copy" 0 "$w/ak" "0 findings"
-	akrel "$w/akflip" flip
-	scan "accesskit: one byte changed" 1 "$w/akflip" "allowlisted file not proven: not accesskit-c 0.23.0"
+glibc=$(printf '%s\n' "$libs" | sed -n 's/^x64glibc //p')
+if [ -f "$glibc" ]; then
+	while read -r t ak; do
+		akrel "$w/ak-$t" "$t" "$ak"
+		scan "accesskit $t: upstream copy" 0 "$w/ak-$t" "0 findings"
+		akrel "$w/akflip-$t" "$t" "$ak" flip
+		scan "accesskit $t: one byte changed" 1 "$w/akflip-$t" "allowlisted file not proven: not accesskit-c 0.23.0 of $t"
+	done <<< "$libs"
+	akrel "$w/akcross" x64mingw "$glibc"
+	scan "accesskit: the library of another target" 1 "$w/akcross" "allowlisted file not proven: not accesskit-c 0.23.0 of x64mingw"
 	mkdir -p "$w/noroot"
-	timeout 300 python3 -I scripts/release-path-scan.py "$w/ak" "$w/noroot" > "$w/noak.log" 2>&1
+	timeout 300 python3 -I scripts/release-path-scan.py "$w/ak-x64glibc" "$w/noroot" > "$w/noak.log" 2>&1
 	rc=$?
 	if [ $rc -eq 1 ] && grep -qF "no upstream copy" "$w/noak.log"; then
 		echo "[path-scan-test] ok: accesskit: no upstream copy"
@@ -89,7 +96,7 @@ if [ -f "$ak" ]; then
 		fails=$((fails + 1))
 	fi
 else
-	echo "[path-scan-test] skip: accesskit: upstream copy, one byte changed, no upstream copy (no zig-pkg accesskit-c; build the DVUI host)"
+	echo "[path-scan-test] skip: accesskit: upstream copies, one byte changed, another target, no upstream copy (no zig-pkg accesskit-c; build the DVUI host)"
 fi
 [ $fails -eq 0 ] || { echo "[path-scan-test] $fails failed" >&2; exit 1; }
 echo "[path-scan-test] all passed"
