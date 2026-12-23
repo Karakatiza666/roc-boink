@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The platform glue: every committed roc_platform_abi file made again from its platform's
 # main.roc with the pinned glue scripts of platforms/blitz/glue/ (from the Roc source at
-# the compiler's commit). The generator is the source of truth; a hand edit of a glue file
+# the compiler's commit). The Zig output is then formatted with the pinned zig fmt, so
+# the committed files are formatted (ZIG overrides tools/zig/zig). The generator is the source of truth; a hand edit of a glue file
 # is drift, and --check fails on it.
 #
 #   scripts/glue.sh [--check] [PLATFORM...]   PLATFORM: blitz, macos, web, dvui, plugin, android, ios (default: all)
@@ -17,6 +18,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 ROC=${ROC:-tools/roc/roc}
 case $ROC in /*) ;; *) ROC=$ROOT/$ROC ;; esac
+ZIG=${ZIG:-tools/zig/zig}
 mkdir -p "$ROOT/.tmp/tmp"
 export TMPDIR=$ROOT/.tmp/tmp
 GLUE=platforms/blitz/glue
@@ -49,6 +51,7 @@ while read -r pf script file; do
 	"$ROC" glue "$GLUE/$script" "$dir" "platforms/$pf/main.roc" < /dev/null > "$dir.log" 2>&1 || { cat "$dir.log"; exit 1; }
 	got=$dir/$(basename "$file")
 	[ -f "$got" ] || { cat "$dir.log"; echo "glue: $script wrote no $(basename "$file") for $pf"; exit 1; }
+	case $got in *.zig) "$ZIG" fmt "$got" > /dev/null ;; esac
 	# iOS has no committed glue: compared below, never written.
 	[ "$pf" = ios ] && continue
 	if [ $CHECK -eq 1 ]; then

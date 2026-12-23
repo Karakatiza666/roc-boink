@@ -838,7 +838,7 @@ capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/g
 capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh desktop
-capped glue env ROC="$ROC" scripts/glue.sh --check
+capped glue env ROC="$ROC" ZIG="$ZIG" scripts/glue.sh --check
 capped roc-repros env ROC="$ROC" ZIG="$ZIG" scripts/roc-repro-check.sh
 capped plugin-e2e "${Z[@]}" plugin-e2e
 # The apps once, in three parts apps-1 to -3 (a rebuild of up-to-date apps takes about 190 s);
