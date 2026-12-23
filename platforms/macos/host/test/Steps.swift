@@ -420,6 +420,24 @@ final class StepRun {
 
     // MARK: Steps
 
+    /// `left [late]` (as linux_host.zig): `boink_engine_left` for each leaving block, with no wait for
+    /// the fake clock; `late`: for each block that revived since, which the engine keeps.
+    func left(late: Bool) throws {
+        let blocks = late ? host.anim.revived : host.anim.leaving
+        if late { host.anim.revived = [] }
+        if blocks.isEmpty { throw fail(late ? "no revived block" : "no leaving block") }
+        // `left` runs no hole, and the engine still has the last entry's count: the step adds none.
+        let calls = probe.calls
+        for block in blocks {
+            if !late { host.anim.gone(block) }
+            let ran = host.turn(.timer) { boink_engine_left(block) }
+            if late && ran != 0 { throw fail("left \(block): a live block was removed") }
+            if !late && ran == 0 { throw fail("left \(block): not a leaving block") }
+        }
+        probe.calls = calls
+        host.drain()
+    }
+
     /// Event `event` with `data` on node `n`, routed as AppKit events are (C5): the
     /// HANDLER of the node's proto, in the block of its CLONE.
     /// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
@@ -515,6 +533,21 @@ final class StepRun {
                 if Date() > deadline { throw fail("await-http: \(http.pending) requests still in flight after 20 s") }
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
             }
+        case "left":
+            guard w.count == 1 || (w.count == 2 && w[1] == "late") else { throw Stop.bad }
+            try left(late: w.count == 2)
+        case "gpu-surface":
+            // `gpu-surface NAME W H`, `NAME size W H`, `NAME gone` (as linux_host.zig): a surface with no layer.
+            guard w.count >= 3, w.count <= 5 else { throw Stop.bad }
+            let name = Array(w[1].utf8)
+            var width: UInt32 = 0, height: UInt32 = 0, what: UInt32 = 2
+            if w.count == 3 {
+                guard w[2] == "gone" else { throw Stop.bad }
+            } else {
+                guard w.count == 4 || w[2] == "size", let pw = UInt32(w[w.count - 2]), let ph = UInt32(w[w.count - 1]) else { throw Stop.bad }
+                (width, height, what) = (pw, ph, w.count == 5 ? 1 : 0)
+            }
+            name.withUnsafeBufferPointer { boink_engine_gpu_surface($0.baseAddress, $0.count, nil, width, height, what) }
         case "reply":
             // `reply ID STATUS "BODY"` (as linux_host.zig): the step is the answer of request ID, so the real one is dropped.
             guard w.count == 4, let id = UInt32(w[1]), let status = UInt16(w[2]), StepRun.isQuoted(w[3]) else { throw Stop.bad }

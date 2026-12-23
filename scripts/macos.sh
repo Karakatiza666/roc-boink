@@ -1196,6 +1196,14 @@ gpu() {
 	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/gpu-surface.steps" "$OUT/gpu-surface.out" || code=$?
 	echo "macos: gpu: surface (reported): exit $code, $(grep -o 'one surface;[^"|]*framed\|two surfaces;[^"|]*' "$OUT/gpu-surface.out" || echo 'no framed line')"
 	show_err "$OUT/gpu-surface.err" "gpu surface"
+	# The offscreen surface by `gpu-surface` steps, beside the element's real one. Reported, not gated.
+	code=0
+	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/tests/macos/gpu-sink.steps" "$OUT/gpu-sink.out" || code=$?
+	local same=differs
+	diff -u tests/macos/gpu-sink.out "$OUT/gpu-sink.out" > "$OUT/gpu-sink.diff" && same=equals
+	echo "macos: gpu: gpu-sink (reported): exit $code, the transcript $same tests/macos/gpu-sink.out"
+	sed -n '1,60s/^/  /p' "$OUT/gpu-sink.diff"
+	show_err "$OUT/gpu-sink.err" "gpu sink"
 	echo "macos: gpu: pass"
 }
 

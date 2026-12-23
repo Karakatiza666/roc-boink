@@ -432,6 +432,8 @@ final class AnimPlayer {
     /// The spec mode's fake time (seconds) and its reduced-motion switch (`motion`).
     var fakeTime: Double?
     var reduceOverride: Bool?
+    /// The blocks revived since the last `left late` (Steps.swift).
+    var revived: [UInt64] = []
     #endif
 
     init(_ host: Host) {
@@ -583,6 +585,9 @@ final class AnimPlayer {
     func revive(_ tops: [Node], block: UInt64) {
         leaving.removeAll { $0 == block }
         due.removeAll { $0 == block }
+        #if BOINK_TEST
+        revived.append(block)
+        #endif
         pending.append(.revive(tops, block))
     }
 
