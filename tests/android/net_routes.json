@@ -1,4 +1,8 @@
 {
   "GET /q/a": {"status": 200, "body": "alpha", "delay_ms": 1500},
-  "GET /q/b": {"status": 200, "body": "beta", "delay_ms": 1500}
+  "GET /q/b": {"status": 200, "body": "beta", "delay_ms": 1500},
+  "GET /u/2": {"status": 200, "body": "bob"},
+  "GET /u/3": {"status": 200, "body": "cy"},
+  "GET /u/4": {"status": 200, "body": "di"},
+  "GET /u/5": {"status": 200, "body": "eve"}
 }

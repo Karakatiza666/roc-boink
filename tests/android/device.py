@@ -6,7 +6,7 @@
   device.py --list-groups
 
 MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
-motion.apk, controls.apk, anim.apk, routes.apk, progress.apk, play.apk, value.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
+motion.apk, controls.apk, anim.apk, routes.apk, progress.apk, play.apk, value.apk, tasks.apk, lazy.apk, crash.apk, persist.apk, k3.apk and net.apk (scripts/android-device.sh). ITEM: one of
 ITEMS (default: all). The whole list takes more than 600 s on a phone, so a run that has a time
 limit uses one group at a time: `--group GROUP` (or ANDROID_DEVICE_GROUP=GROUP in
 scripts/android-device.sh) runs the items of GROUPS[GROUP], and each group fits in 600 s.
@@ -15,8 +15,8 @@ that and needs no device (android-linux-test runs it), `--list-groups` prints th
 Each check prints PASS or FAIL; the exit code is 1 when one failed. The app is uninstalled at
 the end, the rotation settings are restored, and /data/local/tmp/boink-ui.xml is deleted.
 
-The net items need `adb reverse tcp:8765`: a run starts tests/dvui/net/servers.py
-on this machine with tests/android/net_routes.json, one server for each net item, forwards
+The k3 and net items need `adb reverse tcp:8765`: a run starts tests/dvui/net/servers.py
+on this machine with tests/android/net_routes.json, one server for each such item, forwards
 tcp:8765 to it, and stops the server by its PID. `adb reverse --remove tcp:8765` is the last
 step of a run, also after a failure. A run stops with an error when tcp:8765 is forwarded
 already.
@@ -98,6 +98,8 @@ ITEMS = [
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
     # GPU14: core GpuDevice and Gpu on Vulkan (tests/android/gpu_tpl, on gpu.apk).
     *[("gpu-" + i, "gpu") for i in GPU_ITEMS],
+    # K3: loads in a template app (tests/android/k3_tpl, on k3.apk).
+    ("k3-loads", "k3"),
     ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
 ]
 # Each group fits in 600 s (the time limit of a run). Every item is in exactly one group.
@@ -121,6 +123,7 @@ GROUPS = {
     "phone": ["phone-share", "phone-copy", "phone-haptic", "phone-state"],
     "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
     "gpu": ["gpu-" + i for i in GPU_ITEMS],
+    "k3": ["k3-loads"],
     "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
 }
 NET_PORT = 8765
@@ -371,6 +374,11 @@ class Server:
         """The count of clients that went away (`/stats`: aborted=N)."""
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/stats", timeout=5) as r:
             return int(r.read().decode().split("aborted=")[1].strip())
+
+    def hits(self):
+        """The requests that a route answered (`/hits`)."""
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/hits", timeout=5) as r:
+            return r.read().decode().splitlines()
 
     def stop(self):
         if self.proc is not None:
@@ -1517,6 +1525,40 @@ class Run:
             raise Fail(f"the lock text is not empty: {got}")
         return "bumped 1, no lock error"
 
+    # ------------------------------------------------------------ k3.apk
+
+    def k3_shows(self, *want):
+        """The column has these texts and the button: in the mirror and on the screen, no other view."""
+        views = [("text", w) for w in want] + [("button", "next")]
+        drawn = lambda n: "".join(texts(n))
+        end = time.time() + 10
+        while True:
+            tree = self.d.state()["tree"]
+            column = tree[5][0]
+            got = [(k[3], drawn(k)) for k in column[5] if k[2] in (0, 1, 2)]
+            if got == views and len(tree[5]) == 1:
+                break
+            if time.time() > end:
+                raise Fail(f"the column is {got}, not {views}")
+            time.sleep(0.3)
+        screen = [n.get("text") for n in self.d.nodes() if n.get("package") == PKG and n.get("text")]
+        if screen != [t for _, t in views]:
+            raise Fail(f"the texts on the screen are {screen}, not {[t for _, t in views]}")
+
+    def t_k3_loads(self):
+        """A `{#await}` in a column, a `{@load}` and an `{#await}` in a `text`; "next" loads one new key."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.k3_shows("title", "beside bob", "inline cy", "di")
+        self.d.tap("next")
+        self.k3_shows("title", "beside cy", "inline di", "eve")
+        got = sorted(self.server.hits())
+        want = [f"GET /u/{k}" for k in (2, 3, 4, 5)]
+        if got != want:
+            raise Fail(f"the requests are {got}, not {want}")
+        self.d.no_crash(pid)
+        return "4 requests, the texts before and after next, no extra view"
+
     # ------------------------------------------------------------ net.apk
 
     def net_up(self):
@@ -1885,7 +1927,7 @@ class Run:
             for item, app in ITEMS:
                 if want and item not in want:
                     continue
-                net = app == "net"
+                net = app in ("net", "k3")
                 t0 = time.time()
                 try:
                     if installed != app:

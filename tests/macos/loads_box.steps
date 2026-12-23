@@ -1,0 +1,13 @@
+# examples/macos/loads_box on the Linux test host and the AppKit test host (K3, docs/LOAD_DESIGN.md 10): each `box` keeps
+# exactly one text child (the load node is no view child), and a `{@load}` and an `{#await}` work inside a `text`.
+start
+dump
+reply 1 200 "ann"
+reply 2 200 "bob"
+reply 3 200 "cy"
+reply 4 200 "di"
+dump
+click button "next"
+reply 5 200 "eve"
+dump
+render

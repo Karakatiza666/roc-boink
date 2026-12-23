@@ -4,11 +4,11 @@
   @0 t2 start top
   @0 t3 start top
   @0 t1 write (calls 6)
-  @0 t1 http 1 GET /u/2
+  @0 t1 http 1 GET http://127.0.0.1:8765/u/2
   @0 t2 write (calls 6)
-  @0 t2 http 2 GET /u/3
+  @0 t2 http 2 GET http://127.0.0.1:8765/u/3
   @0 t3 write (calls 6)
-  @0 t3 http 3 GET /u/4
+  @0 t3 http 3 GET http://127.0.0.1:8765/u/4
   @0 t4 start top
   @0 t5 start top
   @0 t6 start top
@@ -65,7 +65,7 @@
   @0 t8 write (calls 0)
   @0 t8 end
   @0 t9 write (calls 8)
-  @0 t9 http 4 GET /u/5
+  @0 t9 http 4 GET http://127.0.0.1:8765/u/5
   @0 t10 start top
   @0 t10 write (calls 0)
   @0 t10 end

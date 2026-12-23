@@ -8,8 +8,8 @@
 # ANDROID_DEVICE_RELEASE=1: the APKs are release builds (R8, no Probe, debug key) and the run is the smoke
 # check tests/android/release_smoke.py (install, start, no JNI or class error in logcat) instead of device.py.
 # ANDROID_DEVICE_ONLY (a space list of items) limits the checklist. ANDROID_DEVICE_GROUP (counter, rows,
-# tasks-lazy, motion, controls, anim-play, anim-system, anim-moves, nav, sheet, tabs, dialog, images, progress, play, value, phone, gpu, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
-# fits in 600 s, the whole list does not. The net items start servers.py on this machine and use
+# tasks-lazy, motion, controls, anim-play, anim-system, anim-moves, nav, sheet, tabs, dialog, images, progress, play, value, phone, gpu, persist, k3 or net; python3 tests/android/device.py --list-groups) runs one group: each group
+# fits in 600 s, the whole list does not. The k3 and net items start servers.py on this machine and use
 # `adb reverse tcp:8765` (removed at the end). Not in CI: it needs a device.
 # routes.apk (examples/android/routes) is for the group nav (tests/android/nav.py, also alone: nav.py SERIAL routes.apk): the system Back of a routed app.
 # sheets.apk (examples/android/sheets) is for the group sheet (tests/android/sheets.py, also alone: sheets.py SERIAL sheets.apk): sheets and covers.
@@ -21,6 +21,7 @@
 # phone.apk (tests/android/phone_tpl) is for the group phone: the share chooser, the clipboard, the haptic log lines and app-state.
 # gpu.apk (tests/android/gpu_tpl) is for the group gpu (GPU14): core GpuDevice on Vulkan. Built only with -Dgpu, which
 # gives GPU_A (libboink_gpu.a of the ABI) and WGPU_DIR (<abi>/libwgpu_native.so, THIRD_PARTY_LICENSES.md).
+# k3.apk (tests/android/k3_tpl) is for the group k3: loads in a template app, 4 requests to the server of net_routes.json.
 # play.apk (tests/android/play_tpl) is for the group play (tests/android/play.py): the loops of `play:`, their life and their cost.
 # Files: .tmp/android-device/<mode>.
 set -eu

@@ -3,7 +3,8 @@
 // BOINK_IOS_PROBE=nav:STEP,STEP,...: each step 1.5 s after the one before, through the paths of the user, then two log lines: the
 // state 100 ms after it (`soon`) and 1.1 s after it. Steps: `press LABEL` (a button of the top screen), `fill TEXT` (the first text
 // field of the top screen), `back` (the Back of the bar), `close` (the X of a sheet or a cover), `tab K` (a tap on a tab), `link URL`
-// (the system opens the URL: the app's own scheme comes back through onOpenURL), `alert LABEL` (an action of the alert of a dialog).
+// (the system opens the URL: the app's own scheme comes back through onOpenURL), `alert LABEL` (an action of the alert of a dialog),
+// `tree` (nothing is done; one more log line 1.1 s after it, the mirror tree of the views and texts).
 import Foundation
 import UIKit
 
@@ -51,11 +52,15 @@ import UIKit
         case "tab": host.selectTab(Int(arg) ?? -1)
         case "link": if let u = URL(string: arg) { UIApplication.shared.open(u) } else { did = false }
         case "alert": did = Alerts.tap(arg)
+        case "tree": break
         default: did = false
         }
         if !did { logLine("[host] ios nav \(k) \(step): not done") }
         after(0.1) { logLine("[host] ios nav soon \(k) \(step): leaving=\(leaving(host))") }
-        after(1.1) { logLine("[host] ios nav \(k) \(step): \(state(host))") }
+        after(1.1) {
+            logLine("[host] ios nav \(k) \(step): \(state(host))")
+            if step == "tree" { logLine("[host] ios tree \(k): \(tree(host, host.mirror.root))") }
+        }
         after(1.5) { nav(host, steps, k + 1) }
     }
 
@@ -71,6 +76,13 @@ import UIKit
 
     private static func leaving(_ host: LiveHost) -> Int {
         host.mirror.subtree(host.mirror.root).filter { $0.tag == Screens.screenTag && $0.leaving }.count
+    }
+
+    /// The elements and texts under `n`, as the `dump` step of the recording sink prints them, on one line.
+    private static func tree(_ host: LiveHost, _ n: Node) -> String {
+        if n.kind == Wire.textNode || n.kind == Wire.holeText { return "\"\(n.name)\"" }
+        let kids = host.mirror.kids(n).filter { $0.kind <= Wire.holeText }.map { tree(host, $0) }
+        return "(" + ([n.name] + kids).joined(separator: " ") + ")"
     }
 
     private static func state(_ host: LiveHost) -> String {

@@ -879,7 +879,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value and rec with `boink build
+//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec and loads_box with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -907,7 +907,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value and rec for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec and loads_box for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
     const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
         .{ .name = "counter", .module = "Counter" },
@@ -926,6 +926,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "value", .module = "Value" },
         // SR6 (T2): a component that uses itself, with writes at each level and the cap.
         .{ .name = "rec", .module = "Rec" },
+        // K3: loads in a `box` and in a `text` (the step list of the AppKit run, `app loads_box`).
+        .{ .name = "loads_box", .module = "Boxed" },
         // GPU15: the GPU kinds with no libboink_gpu (status 3); with it: macos-gpu-test.
         .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
@@ -1468,12 +1470,12 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
 // The A9 checklist on a device (experiments/skip-cross-compile PLAN.md A9). Not in the default
 // build or CI: it needs a device.
 //   zig build android-device -Dandroid-serial=S [-Dandroid-device-mode=emulator|phone]
-//       scripts/android-device.sh test: counter, rows, fade, motion, tasks (examples/android), lazy, crash, persist and net; ANDROID_DEVICE_GROUP=G runs one group (each fits in 600 s)
+//       scripts/android-device.sh test: counter, rows, fade, motion, tasks (examples/android), lazy, crash, persist, net and k3; ANDROID_DEVICE_GROUP=G runs one group (each fits in 600 s)
 //       (tests/android/{lazy,crash}_tpl) linked for the mode's ABI, one debug APK each, then
 //       tests/android/device.py: PASS or FAIL per item
 //       -Dgpu adds tests/android/gpu_tpl (the group gpu, GPU14) with libboink_gpu.a and wgpu-native
 fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
-    const step = b.step("android-device", "Run the A9 checklist (load, ABI, tasks, counter, IME, focus/scroll, anims, rotation, back, teardown, the lazy list, ART signals, fatal, persist, net) on a device: -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
+    const step = b.step("android-device", "Run the A9 checklist (load, ABI, tasks, counter, IME, focus/scroll, anims, rotation, back, teardown, the lazy list, ART signals, fatal, persist, net, k3) on a device: -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
     const serial = b.option([]const u8, "android-serial", "zig build android-device: the adb serial of the device");
     const Mode = enum { emulator, phone };
     const mode = b.option(Mode, "android-device-mode", "zig build android-device: emulator (x86_64) or phone (arm64-v8a, the default)") orelse .phone;
@@ -1537,6 +1539,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },
         .{ .name = "net", .dir = "examples/android/net", .module = "Net" },
+        // K3: loads in a template app (the item k3-loads).
+        .{ .name = "k3", .dir = "tests/android/k3_tpl", .module = "K3" },
     };
     const only = b.option([]const u8, "android-device-only", "zig build android-device: build only this app (a name of the list above)") orelse "";
     // GPU14: with -Dgpu, the app of the group gpu, its libboink_gpu.a and wgpu-native.

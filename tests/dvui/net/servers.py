@@ -10,6 +10,7 @@ http: /slow?ms=N (notices a client that went away: /stats counts it), /echo, /st
       /headers (the method, the request's header names lowercased and sorted, the body),
       /setcookie?c=SET-COOKIE&c=...[&to=URL] (one Set-Cookie header per `c`; a 302 to URL with
       `to`, else 200), /cookies (the request's Cookie header, "cookie: " and its value)
+      /hits (the requests that a route answered, one "METHOD /path" a line),
       --routes FILE (phase 12, the apps of `zig build dvui-test-real`): a JSON object
       {"METHOD /path?query": {"status": S, "body": "...", "delay_ms": N}, ...}; a key matches
       the request line's target exactly, then without its query, then a key ending in "*"
@@ -47,6 +48,8 @@ if len(sys.argv) >= 5:
     ctx.load_cert_chain(sys.argv[3], sys.argv[4])
 
 stats = {"aborted": 0}
+# The requests that a route answered, in order (`/hits`).
+hits = []
 # Phase 13: Close codes the clients sent ("path code"), WS routes' refusals and closes so far.
 ws_closes = []
 ws_refused = {}
@@ -115,6 +118,8 @@ class H(http.server.BaseHTTPRequestHandler):
         p = u.path
         r = find_route(self.command, self.path) if routes else None
         if r is not None:
+            with lock:
+                hits.append(self.command + " " + self.path)
             end = time.time() + r.get("delay_ms", 0) / 1000
             while time.time() < end:
                 if self.gone():
@@ -162,6 +167,9 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/stats":
             with lock:
                 self.send(200, ("aborted=%d" % stats["aborted"]).encode())
+        elif p == "/hits":
+            with lock:
+                self.send(200, "\n".join(hits).encode())
         elif p == "/redirect":
             self.send(302, b"", [("Location", "/echo")])
         elif p == "/hops":

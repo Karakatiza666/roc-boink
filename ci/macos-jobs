@@ -118,6 +118,7 @@ app todos
 app tasks
 app about
 app search
+app loads_box
 spec contacts search-select
 spec contacts scroll
 spec bulk bulk
@@ -129,6 +130,7 @@ spec fade fade
 spec fade transform
 spec about switch
 spec search search
+spec loads_box box
 bundle about
 spec gallery controls
 spec gallery ranges

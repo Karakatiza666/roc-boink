@@ -9,7 +9,10 @@ import core.Loaded
 Model : { n : U64, users : Loaded(U64, Str, Http.Error) }
 
 get! : U64, Io({}) => Try(Str, Http.Error)
-get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+get! = |k, io| Http.get("${base}/u/${k.to_str()}").send!(io, Http.as_text)
+
+# The server of the device and simulator runs (`adb reverse tcp:8765`; tests/ios/k3_check.py).
+base = "http://127.0.0.1:8765"
 
 beside = users.at(n + 1).from(get!)
 inline = users.at(n + 2).from(get!)

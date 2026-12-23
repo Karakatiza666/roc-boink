@@ -7,6 +7,7 @@
 # a guard, changes tabs and opens a link of the app's scheme; tests/ios/nav_check.py checks the log (NV12, the native stack).
 # Then the app of tests/android/images: remote images, their cache and their failure (tests/ios/images_check.py).
 # Then the L3 app of tests/spec/specs/loads.scm: `Loaded` and `View.load` against a local server (tests/ios/loads_check.py).
+# Then the template app of tests/android/k3_tpl: loads in a `text` and beside one (tests/ios/k3_check.py).
 # Job dev: `boink dev --host=ios` with the real xcrun on examples/ios/counter (scripts/dev-ios.sh mac, MI5): a build, a markup
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
 name: ios
@@ -188,6 +189,19 @@ jobs:
           codesign --force --sign - .tmp/ios/sim/loads.app
           xcrun simctl install booted .tmp/ios/sim/loads.app
           python3 -I tests/ios/loads_check.py dev.boink.loads out/live/loads
+      - name: loads in a template app in the simulator
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          # The app of tests/android/k3.steps (K3), built for iOS: only the platform of app.roc differs.
+          cp -R tests/android/k3_tpl examples/ios/k3
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/k3/app.roc
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/k3.a examples/ios/k3/app.roc
+          scripts/ios.sh link sim .tmp/ios/k3.a .tmp/ios/sim/k3.app --bundle-id dev.boink.k3
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" .tmp/ios/sim/k3.app/Info.plist
+          codesign --force --sign - .tmp/ios/sim/k3.app
+          xcrun simctl install booted .tmp/ios/sim/k3.app
+          python3 -I tests/ios/k3_check.py dev.boink.k3 out/live/k3
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
