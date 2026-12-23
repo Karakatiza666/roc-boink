@@ -33,7 +33,8 @@ out=$root/.tmp/dvui-mutant/$name
 rm -rf "$out"
 mkdir -p "$out/tree/scripts"
 # The tree: a link to each entry of the checkout, and scripts/ with a copy of release-dvui.sh.
-for f in "$root"/* "$root"/.git; do
+# .roc-version: release-dvui.sh writes its nightly into header-dvui.roc.
+for f in "$root"/* "$root"/.git "$root"/.roc-version; do
 	[ "$(basename "$f")" = scripts ] || ln -s "$f" "$out/tree/$(basename "$f")"
 done
 mkdir -p "$out/tree/.tmp"
