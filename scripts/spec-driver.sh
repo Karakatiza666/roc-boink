@@ -342,6 +342,8 @@ run_spec() {
 			build_app "$root" "$app" "$exe" "$opt" || { bad=1; return; }
 			built="$built$app.$opt "
 		esac
+		# The spec of the app with no GPU: no adapter for wgpu.
+		[ "$s" != tests/blitz/mandelbrot/nogpu.scm ] || vars="WGPU_BACKEND=metal${vars:+ $vars}"
 		# A sched spec's first run is at seed 0 (`BOINK_SIM_SEED` wins over the setup's).
 		[ -f "${s%.scm}.trace" ] && vars="BOINK_SIM_SEED=0${vars:+ $vars}"
 		# shellcheck disable=SC2086 # ENV is a list of NAME=VALUE words.

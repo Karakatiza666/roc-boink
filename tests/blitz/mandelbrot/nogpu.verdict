@@ -1,0 +1,6 @@
+test "Mandelbrot on Blitz with no GPU adapter: a message and no pass"
+ok 1 size 240 200 1
+ok 2 until 30000 expect-text css "#message" "This machine has no GPU adapter, so there is no picture."
+ok 3 expect-text css "#passes" "0"
+ok 4 expect-law
+passed 4 of 4
