@@ -752,12 +752,19 @@ jobs:
             rustup component add llvm-tools
             rustc --version
             ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/; } 2>&1 | tee llvm-tools.log
+      # GPUREL: gpu/ of the platform bundle (libboink_gpu.dylib, libwgpu_native.dylib and their license list, with cargo).
+      - name: GPU libraries of the bundle (zig build -Dgpu macos-gpu)
+        shell: bash
+        run: |
+          set -o pipefail
+          tools/zig/zig build -Dgpu macos-gpu --summary all 2>&1 | tee gpu-lib.log
+          ls -l zig-out/macos-gpu | tee -a gpu-lib.log
       - name: bundle (stubs, overlay check, layout check, roc bundle)
         shell: bash
         run: |
           set -o pipefail
           scripts/release-macos.sh bundle "$VERSION" 2>&1 | tee bundle.log
-      - name: check, a user's build from the bundle URLs with no SDK (counter, todos, and boink new --platform=macos --urls manifest-macos.json)
+      - name: check, a user's build from the bundle URLs with no SDK (counter, todos, boink new --platform=macos --urls manifest-macos.json, and a GPU app with its libraries beside it)
         shell: bash
         run: |
           set -o pipefail
@@ -899,7 +906,7 @@ jobs:
           printf 'P=%s\nA=%s\n' "$P" "$A" >> "$GITHUB_ENV"
           mkdir -p "$P"
           rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$P/"
-          (cd "$P" && { ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; }) 2>&1 | tee build-a.log
+          (cd "$P" && { ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache tools/zig/zig build -Dgpu macos-gpu && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; }) 2>&1 | tee build-a.log
           mkdir -p "$A/platforms/macos/targets/arm64mac" "$A/dist"
           cp "$P/platforms/macos/targets/arm64mac/libhost.a" "$A/platforms/macos/targets/arm64mac/"
           cp -R "$P/dist/macos-$VERSION" "$A/dist/"
@@ -911,7 +918,7 @@ jobs:
           [ ! -e "$P" ] || { echo "::error::$P was not removed"; exit 1; }
           mkdir -p "$P"
           rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$P/"
-          (cd "$P" && { ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; }) 2>&1 | tee build-b.log
+          (cd "$P" && { ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache tools/zig/zig build -Dgpu macos-gpu && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; }) 2>&1 | tee build-b.log
       - name: compare (bundles decide; the as-built libhost.a a report; path scan)
         shell: bash
         run: |

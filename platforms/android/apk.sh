@@ -109,7 +109,8 @@ die() { echo "apk.sh: $1" >&2; exit 2; }
 
 # An app that uses core GpuDevice: wgpu-native and its notices into JNI_DIR (see above).
 gpu_lib() { # ABI APP_A JNI_DIR
-	grep -aq 'boink:core.GpuDevice.open!' "$2" || return 0
+	# An app with no mark: none, also not one of an earlier build into the same JNI_DIR.
+	grep -aq 'boink:core.GpuDevice.open!' "$2" || { rm -f "$3/$1/libwgpu_native.so"; return 0; }
 	w=${WGPU_DIR:-$HERE/wgpu}
 	[ -f "$w/$1/libwgpu_native.so" ] || die "$2 uses core GpuDevice: no $w/$1/libwgpu_native.so (set WGPU_DIR)"
 	[ -f "$w/THIRD_PARTY_LICENSES.md" ] || die "$2 uses core GpuDevice: no $w/THIRD_PARTY_LICENSES.md (set WGPU_DIR)"

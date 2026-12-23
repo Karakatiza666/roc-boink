@@ -5,7 +5,7 @@
 # | Bundle            | Kind     | From              | Holds |
 # |-------------------|----------|-------------------|-------|
 # | roc-boink-mobile  | package  | packages/mobile   | the .roc modules (Mobile, MobileAnim), LICENSE |
-# | roc-boink-android | platform | platforms/android | main.roc (core by its release URL; x64glibc and arm64glibc: the app as an archive), Host.roc, Worker.roc; android/: apk.sh, engine/libboink_app.map, lib/<abi>/libboink_engine.a and libboink_jni.a (arm64-v8a, x86_64; no debug info), include/boink_engine.h and boink_mobile.h, the Gradle host (settings.gradle.kts, gradle.properties, host/app/, host/core/src/main/); template/; LICENSE, THIRD_PARTY_NOTICES.md, licenses/, LICENSE-APACHE, THIRD_PARTY_LICENSES.md, UPSTREAM.md |
+# | roc-boink-android | platform | platforms/android | main.roc (core by its release URL; x64glibc and arm64glibc: the app as an archive), Host.roc, Worker.roc; android/: apk.sh, engine/libboink_app.map, lib/<abi>/libboink_engine.a, libboink_jni.a and libboink_gpu.a (arm64-v8a, x86_64; no debug info), wgpu/ (<abi>/libwgpu_native.so of wgpu-native, THIRD_PARTY_LICENSES.md and licenses/rust/; apk.sh puts the .so and the list into a GPU app only), include/boink_engine.h and boink_mobile.h, the Gradle host (settings.gradle.kts, gradle.properties, host/app/, host/core/src/main/); template/; LICENSE, THIRD_PARTY_NOTICES.md, licenses/, LICENSE-APACHE, THIRD_PARTY_LICENSES.md, UPSTREAM.md |
 #
 # An app names `pf: platform "<roc-boink-android URL>"`, core and `mobile: "<roc-boink-mobile URL>"`
 # (`boink new --platform=android`). `boink build --target=arm64glibc` (and x64glibc) makes the app
@@ -14,7 +14,8 @@
 #
 # As a script (from any directory):
 #   scripts/release-android.sh steps
-#       the build of the archives, one command a line (tools/zig/zig build android-release).
+#       the build of the archives, one command a line (tools/zig/zig build -Dgpu android-release;
+#       -Dgpu downloads wgpu-native, and its license list needs cargo).
 #   scripts/release-android.sh VERSION [RELEASE_DIR]
 #       after scripts/release.sh VERSION (RELEASE_DIR, default dist/VERSION) and the steps: stage,
 #       check and bundle the two, add their rows to manifest.json and urls.txt, write
@@ -23,13 +24,15 @@
 #       a scratch release (core bundled from the checkout, base https://example.invalid/9.9.9), the
 #       two bundles into it, then as a user from a fresh Roc cache filled from a local server:
 #       `boink new --platform=android --urls` (the bundle's template/), `boink check`, `boink build`
-#       for both ABIs, the bundle's android/apk.sh, tests/android/elf_gate.py and apk_check.py.
-#       Mutants of the stage must fail its check: a path core, an archive missing, a license
-#       file missing. Nothing is published.
+#       for both ABIs, the bundle's android/apk.sh, tests/android/elf_gate.py and apk_check.py
+#       (no libwgpu_native.so in the APK). The same for a GPU app (tests/android/gpu_tpl on the
+#       URLs): its APK has libwgpu_native.so of each ABI and the license list. Mutants of the
+#       stage must fail its check: a path core, an archive missing, a license file missing, a
+#       GPU archive, library or license list missing. Nothing is published.
 #
 # The checks of a stage before `roc bundle` (android_stage_check): one core, each main.roc names
 # core by its release URL, the four archives (each with its BTI note on arm64-v8a), the files
-# of apk.sh, the license files.
+# of apk.sh, the license files, the GPU files.
 #
 # As a function: source scripts/release-lib.sh and this file, then `release_android VERSION DIR`
 # (scripts/release-platforms.sh). It uses the caller's `stage`, `home`, `roc`, `die` and, when
@@ -40,7 +43,7 @@ ANDROID_ABIS="arm64-v8a x86_64"
 ANDROID_NDK=${ANDROID_NDK_HOME:-${ANDROID_HOME:-/opt/android-sdk}/ndk/27.2.12479018}
 ANDROID_TAB=$'\t'
 
-android_steps() { echo "tools/zig/zig build android-release"; }
+android_steps() { echo "tools/zig/zig build -Dgpu android-release"; }
 
 # android_stage_platform DIR CORE_URL: the platform's files into DIR.
 android_stage_platform() {
@@ -60,11 +63,16 @@ android_stage_platform() {
 	cp zig-out/android/include/boink_engine.h packages/mobile/boink_mobile.h "$st/android/include/"
 	for abi in $ANDROID_ABIS; do
 		mkdir -p "$st/android/lib/$abi"
-		for f in libboink_engine.a libboink_jni.a; do
-			[ -f "zig-out/android/$abi/lib/$f" ] || die "no zig-out/android/$abi/lib/$f (tools/zig/zig build android-release)"
+		for f in libboink_engine.a libboink_jni.a libboink_gpu.a; do
+			[ -f "zig-out/android/$abi/lib/$f" ] || die "no zig-out/android/$abi/lib/$f ($(android_steps))"
 			cp "zig-out/android/$abi/lib/$f" "$st/android/lib/$abi/"
 		done
+		mkdir -p "$st/android/wgpu/$abi"
+		cp "zig-out/android/wgpu/$abi/libwgpu_native.so" "$st/android/wgpu/$abi/" || die "no zig-out/android/wgpu/$abi/libwgpu_native.so ($(android_steps))"
 	done
+	cp zig-out/android/wgpu/THIRD_PARTY_LICENSES.md "$st/android/wgpu/" || die "no zig-out/android/wgpu/THIRD_PARTY_LICENSES.md ($(android_steps))"
+	mkdir -p "$st/android/wgpu/licenses"
+	cp -r zig-out/android/wgpu/licenses/rust "$st/android/wgpu/licenses/" || die "no zig-out/android/wgpu/licenses/rust ($(android_steps))"
 	# RB1: member basenames, deterministic headers, no debug info (build paths), with the NDK's LLVM;
 	# the symbols and the notes (BTI) stay.
 	chmod -R u+w "$st/android/lib"
@@ -85,11 +93,12 @@ android_stage_check() {
 	grep -qF "core: \"$core_url\"," "$st/main.roc" || { echo "release-android: $st/main.roc does not name core by $core_url" >&2; bad=1; }
 	[ -s "$st/LICENSE" ] || { echo "release-android: no LICENSE in $st" >&2; bad=1; }
 	if [ "$3" = platform ]; then
-		for f in THIRD_PARTY_NOTICES.md LICENSE-APACHE THIRD_PARTY_LICENSES.md UPSTREAM.md licenses/android-ndk/README.md licenses/android-ndk/bionic-crt-BSD-2-Clause.txt android/apk.sh android/engine/libboink_app.map android/settings.gradle.kts android/host/app/build.gradle.kts android/host/app/src/main/AndroidManifest.xml android/include/boink_engine.h template/app.roc; do
+		for f in THIRD_PARTY_NOTICES.md LICENSE-APACHE THIRD_PARTY_LICENSES.md UPSTREAM.md licenses/android-ndk/README.md licenses/android-ndk/bionic-crt-BSD-2-Clause.txt android/apk.sh android/engine/libboink_app.map android/settings.gradle.kts android/host/app/build.gradle.kts android/host/app/src/main/AndroidManifest.xml android/include/boink_engine.h android/wgpu/THIRD_PARTY_LICENSES.md android/wgpu/licenses/rust/COPYRIGHT-library.html template/app.roc; do
 			[ -s "$st/$f" ] || { echo "release-android: no $f in $st" >&2; bad=1; }
 		done
 		for abi in $ANDROID_ABIS; do
-			for f in libboink_engine.a libboink_jni.a; do
+			[ -s "$st/android/wgpu/$abi/libwgpu_native.so" ] || { echo "release-android: no $st/android/wgpu/$abi/libwgpu_native.so" >&2; bad=1; }
+			for f in libboink_engine.a libboink_jni.a libboink_gpu.a; do
 				f=$st/android/lib/$abi/$f
 				if [ ! -s "$f" ]; then
 					echo "release-android: no $f" >&2
@@ -148,6 +157,50 @@ print(m["base_url"].rstrip("/"))
 	ROC
 	! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$new/header-android.roc" >&2 || die "release_android: header-android.roc has a path dependency"
 	(cd "$new" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
+}
+
+# android_self_test_gpu WORK REL TDIR BOINK: a GPU app (tests/android/gpu_tpl) with the release's
+# URLs in its header, built for both ABIs, then the bundle's apk.sh. Uses the caller's renv.
+android_self_test_gpu() {
+	local w=$1 rel=$2 tdir=$3 boink=$4 app=$1/gpu-app log abi m rc=0 core mobile pf
+	core=$(url_of roc-boink-core "$rel")
+	mobile=$(url_of roc-boink-mobile "$rel")
+	pf=$(url_of roc-boink-android "$rel")
+	rm -rf "$app"
+	mkdir -p "$app"
+	cp tests/android/gpu_tpl/app.roc tests/android/gpu_tpl/Groups.boink "$app/"
+	replace "$app/app.roc" '"../../../packages/core/main.roc"' "\"$core\""
+	replace "$app/app.roc" '"../../../packages/mobile/main.roc"' "\"$mobile\""
+	replace "$app/app.roc" '"../../../platforms/android/main.roc"' "\"$pf\""
+	for abi in arm64 x64; do
+		if ! log=$(cd "$app" && "${renv[@]}" timeout 500 "$boink" build --roc=roc "--target=${abi}glibc" "--output=app-$abi.a" app.roc 2>&1); then
+			printf '%s\n' "$log" | tail -20 >&2
+			echo "[release-android] FAIL: self-test: boink build of the GPU app ($abi)"
+			return 1
+		fi
+	done
+	if ! sh "$tdir/android/apk.sh" apk "$w/gpu-apk" arm64-v8a="$app/app-arm64.a" x86_64="$app/app-x64.a"; then
+		echo "[release-android] FAIL: self-test: android/apk.sh of the bundle on the GPU app"
+		return 1
+	fi
+	for abi in $ANDROID_ABIS; do
+		m=""
+		[ "$abi" = arm64-v8a ] && m=--nobti
+		python3 -I tests/android/elf_gate.py "$w/gpu-apk/$abi/stripped/libboink_app.so" "$abi" "$ANDROID_NDK" 29 $m --stripped "$ROOT" || rc=1
+		cmp -s "$tdir/android/wgpu/$abi/libwgpu_native.so" "$w/gpu-apk/jniLibs/$abi/libwgpu_native.so" || { echo "[release-android] FAIL: self-test: the GPU app did not get the bundle's libwgpu_native.so ($abi)"; rc=1; }
+	done
+	python3 -I tests/android/apk_check.py "$w/gpu-apk/app-debug.apk" "$w/gpu-apk/jniLibs" "${ANDROID_HOME:-/opt/android-sdk}/build-tools/36.0.0" arm64-v8a,x86_64 || rc=1
+	android_apk_wgpu "$w/gpu-apk/app-debug.apk" "lib/arm64-v8a/libwgpu_native.so lib/x86_64/libwgpu_native.so assets/licenses/wgpu-native.md" || rc=1
+	android_apk_wgpu "$w/apk/app-debug.apk" "" || rc=1
+	[ $rc -eq 0 ] && echo "[release-android] self-test: the GPU app's APK has libwgpu_native.so of both ABIs and the license list ($(stat -c %s "$w/gpu-apk/app-debug.apk") B); the other app's APK has neither"
+	return $rc
+}
+
+# android_apk_wgpu APK LIST: the wgpu-native files of APK are exactly LIST.
+android_apk_wgpu() {
+	local got
+	got=$(python3 -I -c 'import sys, zipfile; print(" ".join(sorted(n for n in zipfile.ZipFile(sys.argv[1]).namelist() if "wgpu" in n)))' "$1") || return 1
+	[ "$got" = "$(printf '%s\n' $2 | LC_ALL=C sort | xargs)" ] || { echo "[release-android] FAIL: self-test: $1 has the wgpu files '$got', not '$2'"; return 1; }
 }
 
 # android_self_test: see the header.
@@ -240,15 +293,19 @@ android_self_test() {
 		rc=1
 	fi
 	[ -z "$(find "$tdir" -newer "$w/before-apk" -print -quit)" ] || { echo "[release-android] FAIL: self-test: apk.sh wrote into the Roc cache: $(find "$tdir" -newer "$w/before-apk" | head -3)"; rc=1; }
+	android_self_test_gpu "$w" "$rel" "$tdir" "$boink" || rc=1
 	# Mutants of the stage: each must fail android_stage_check.
 	core_url=$(url_of roc-boink-core "$rel")
-	for m in path-core no-archive no-license; do
+	for m in path-core no-archive no-license no-gpu-archive no-wgpu no-gpu-license; do
 		rm -rf "$w/m"
 		cp -r "$stage/roc-boink-android" "$w/m"
 		case $m in
 		path-core) replace "$w/m/main.roc" "core: \"$core_url\"," 'core: "../../packages/core/main.roc",' ;;
 		no-archive) rm "$w/m/android/lib/x86_64/libboink_jni.a" ;;
 		no-license) rm "$w/m/LICENSE-APACHE" ;;
+		no-gpu-archive) rm "$w/m/android/lib/arm64-v8a/libboink_gpu.a" ;;
+		no-wgpu) rm "$w/m/android/wgpu/x86_64/libwgpu_native.so" ;;
+		no-gpu-license) rm "$w/m/android/wgpu/THIRD_PARTY_LICENSES.md" ;;
 		esac
 		if android_stage_check "$w/m" "$core_url" platform 2> "$w/m.log"; then
 			echo "[release-android] FAIL: self-test: mutant $m passed the stage check"

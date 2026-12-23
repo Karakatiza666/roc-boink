@@ -45,6 +45,7 @@ const routesm = @import("routes.zig");
 const sitem = @import("site.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
+const macosgpum = @import("macosgpu.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -978,11 +979,35 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
-    const plan = try sitePlan(ctx, args) orelse return rocCmdRun(ctx, sub, args);
+    const plan = try sitePlan(ctx, args) orelse return macosGpu(ctx, args, try rocCmdRun(ctx, sub, args));
     const code = try rocCmdRun(ctx, sub, plan.args);
     // roc exits 2 when it only warns; it exits 1 on an error but may leave a file.
     if (code != 0 and code != 2) return code;
     return try writeSite(ctx, plan, code);
+}
+
+/// After `boink build` (`code`: roc's exit): a macOS program that uses core GpuDevice gets the
+/// GPU libraries beside it (macosgpu.zig).
+fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    if (code != 0 and code != 2) return code;
+    const app = appArg(args) orelse "main.roc";
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
+    if (schemam.forApp(app_src) != &schemam.macos) return code;
+    // roc's program: `--output`, else the app's stem in the current directory.
+    var exe = outputArg(args) orelse std.fs.path.stem(app);
+    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    const data = Io.Dir.cwd().readFileAlloc(ctx.io, exe, ctx.a, .limited(512 << 20)) catch return code;
+    if (!macosgpum.needsLibs(data)) return code;
+    const spec = stagem.platformString(app_src) orelse return code;
+    const src = try macosgpum.sourceDir(ctx.a, ctx.io, ctx.env, std.fs.path.dirname(app) orelse ".", spec) orelse return code;
+    const to = std.fs.path.dirname(exe) orelse ".";
+    if (try macosgpum.place(ctx.a, ctx.io, src.dir, to)) |missing| {
+        try ctx.err.print(ctx.a, "boink: {s} uses core GpuDevice, but there is no {s}{s}\n", .{ app, missing, if (src.bundle) " in the platform bundle" else " (zig build -Dgpu macos-gpu, or GPU_DIR); without it GPU calls fail" });
+        flushErr(ctx);
+        return if (src.bundle) 1 else code;
+    }
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib, libwgpu_native.dylib and {s} are beside it; ship them with it\n", .{ exe, macosgpum.notices }));
+    return code;
 }
 
 const SitePlan = struct {
@@ -3094,6 +3119,7 @@ test {
     _ = @import("site.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
+    _ = @import("macosgpu.zig");
     _ = @import("known.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");

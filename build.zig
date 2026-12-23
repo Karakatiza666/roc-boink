@@ -1084,6 +1084,7 @@ fn addMacosGpu(b: *std.Build) void {
     const dir: std.Build.InstallDir = .{ .custom = "macos-gpu" };
     step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_gpu.dylib").step);
     step.dependOn(&b.addInstallFileWithDir(dep.path("lib/libwgpu_native.dylib"), dir, "libwgpu_native.dylib").step);
+    if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallDirectory(.{ .source_dir = n, .install_dir = dir, .install_subdir = "" }).step);
 }
 
 // The Android platform's app archives (experiments/skip-cross-compile PLAN.md A3): Roc has no
@@ -1584,7 +1585,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     run.stdio = .inherit;
     step.dependOn(&run.step);
     // The link kit of the roc-boink-android bundle (scripts/release-android.sh): both archives per ABI.
-    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a and libboink_jni.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h");
+    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a and libboink_jni.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
     release.dependOn(&b.addInstallFileWithDir(dir.path(b, "boink_engine.h"), .{ .custom = "android/include" }, "boink_engine.h").step);
     std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch {
         run.addArg("none");
@@ -1621,6 +1622,15 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         const lib_dir: std.Build.InstallDir = .{ .custom = b.fmt("android/{s}/lib", .{x.abi}) };
         release.dependOn(&b.addInstallFileWithDir(engine_a, lib_dir, "libboink_engine.a").step);
         release.dependOn(&b.addInstallFileWithDir(jni_a, lib_dir, "libboink_jni.a").step);
+        // -Dgpu: libboink_gpu.a and wgpu-native for apk.sh (WGPU_DIR is zig-out/android/wgpu).
+        if (gpuFlag(b)) {
+            if (androidGpuLib(b, target)) |g| release.dependOn(&b.addInstallFileWithDir(g.getEmittedBin(), lib_dir, "libboink_gpu.a").step);
+            if (b.lazyDependency(wgpuAndroidEntry(x.abi), .{})) |dep|
+                release.dependOn(&b.addInstallFileWithDir(dep.path("lib/libwgpu_native.so"), .{ .custom = b.fmt("android/wgpu/{s}", .{x.abi}) }, "libwgpu_native.so").step);
+        }
+    }
+    if (gpuFlag(b)) {
+        if (wgpuNotices(b)) |n| release.dependOn(&b.addInstallDirectory(.{ .source_dir = n, .install_dir = .{ .custom = "android" }, .install_subdir = "wgpu" }).step);
     }
     // The persist app (x64glibc) for the second real library of RealEngineTest: a stored value in the first tree.
     const persist_build = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
@@ -2219,18 +2229,28 @@ fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = m.resolved_target, .optimize = m.optimize }));
 }
 
+fn wgpuAndroidEntry(abi: []const u8) []const u8 {
+    return if (std.mem.eql(u8, abi, "arm64-v8a")) "wgpu_android_aarch64" else "wgpu_android_x86_64";
+}
+
+/// The license list of wgpu-native for a bundle: a directory with THIRD_PARTY_LICENSES.md and
+/// licenses/rust/ (scripts/wgpu-licenses.py, needs cargo). Null until the source is fetched.
+fn wgpuNotices(b: *std.Build) ?std.Build.LazyPath {
+    const src = b.lazyDependency("wgpu_native_src", .{}) orelse return null;
+    const lic = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });
+    lic.addDirectoryArg(src.path("."));
+    lic.addArg("--new");
+    return lic.addOutputDirectoryArg("wgpu");
+}
+
 /// WGPU_DIR of platforms/android/apk.sh for one ABI (GPU14): ABI/libwgpu_native.so of the lazy entry
 /// and THIRD_PARTY_LICENSES.md, the license list of wgpu-native (scripts/wgpu-licenses.py, needs
 /// cargo). Null until the entries are fetched (-Dgpu).
 fn wgpuAndroidDir(b: *std.Build, abi: []const u8) ?std.Build.LazyPath {
-    const dep = b.lazyDependency(if (std.mem.eql(u8, abi, "arm64-v8a")) "wgpu_android_aarch64" else "wgpu_android_x86_64", .{});
-    const src = b.lazyDependency("wgpu_native_src", .{});
+    const dep = b.lazyDependency(wgpuAndroidEntry(abi), .{});
+    const notices = wgpuNotices(b);
     const d = dep orelse return null;
-    const sr = src orelse return null;
-    const lic = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });
-    lic.addDirectoryArg(sr.path("."));
-    lic.addArg("--new");
-    const out = lic.addOutputDirectoryArg("wgpu");
+    const out = notices orelse return null;
     const wf = b.addWriteFiles();
     _ = wf.addCopyFile(d.path("lib/libwgpu_native.so"), b.fmt("{s}/libwgpu_native.so", .{abi}));
     _ = wf.addCopyFile(out.path(b, "THIRD_PARTY_LICENSES.md"), "THIRD_PARTY_LICENSES.md");
@@ -2261,6 +2281,8 @@ fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.
         .optimize = .ReleaseSafe,
         .pic = true,
         .stack_check = false,
+        // The shared library ships: no debug info, which names build paths.
+        .strip = if (linkage == .dynamic) true else null,
         .imports = &.{.{ .name = "wgpu_c", .module = tc.createModule() }},
     });
     const lib = b.addLibrary(.{
@@ -2272,6 +2294,7 @@ fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.
             .optimize = .ReleaseSafe,
             .pic = true,
             .stack_check = false,
+            .strip = if (linkage == .dynamic) true else null,
             // The C heap, the threads and dlopen.
             .link_libc = if (linkage == .dynamic) true else null,
             .imports = &.{ .{ .name = "gpu", .module = gpu }, .{ .name = "api", .module = api } },

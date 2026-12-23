@@ -26,6 +26,7 @@ bundle, a different bundle) fail with their message. Needs the zstd CLI.
 """
 import collections
 import hashlib
+import importlib.util
 import os
 import re
 import shutil
@@ -203,6 +204,15 @@ def scan_bytes(label, b):
     return hits
 
 
+def is_upstream(path, data):
+    """wgpu-native's prebuilt library, unchanged (release-path-scan.py PINNED): its paths are
+    those of its own build runner."""
+    spec = importlib.util.spec_from_file_location("path_scan", os.path.join(ROOT, "scripts", "release-path-scan.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return any(path.endswith(p) and hashlib.sha256(data).hexdigest() == h for p, h in mod.PINNED.items())
+
+
 def path_scan(root, bundle_paths, work):
     """The path hits in the bundles of one root: scripts/release-path-scan.py DIST ROOT, then PATTERNS here."""
     hits = 0
@@ -223,7 +233,7 @@ def path_scan(root, bundle_paths, work):
                 fp = os.path.join(u, f)
                 for n, mb in sorted(keyed(fp).items()):
                     hits += scan_bytes("%s(%s)" % (label, n), mb)
-            else:
+            elif not is_upstream(f, b):
                 hits += scan_bytes(label, b)
     print("path scan: %d hits" % hits)
     return hits

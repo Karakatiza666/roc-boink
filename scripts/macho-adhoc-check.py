@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The ad-hoc code signature of a 64-bit Mach-O, checked without a Mac.
 
-  scripts/macho-adhoc-check.py FILE
+  scripts/macho-adhoc-check.py [--dylib] FILE
 
 FILE must be a thin 64-bit Mach-O with an LC_CODE_SIGNATURE load command whose superblob holds a
 CodeDirectory that covers the file up to the signature (codeLimit = the signature's offset), and the
 hash of each page (SHA-1 or SHA-256, of the CodeDirectory's page size) must equal the file's. That is
 the part of `codesign -v` that a changed or stripped binary fails; the Mac's codesign is the full
-check (scripts/release-macos.sh boink-archive runs both). Exit 0 when it holds, else 1 with the reason.
+check (scripts/release-macos.sh boink-archive runs both). With --dylib, FILE is an MH_DYLIB (not an
+executable). Exit 0 when it holds, else 1 with the reason.
 """
 import hashlib
 import struct
@@ -18,14 +19,14 @@ SUPERBLOB_MAGIC = 0xFADE0CC0
 HASHES = {1: hashlib.sha1, 2: hashlib.sha256}
 
 
-def check(d):
+def check(d, want=2):
     if len(d) < 32 or struct.unpack_from("<I", d, 0)[0] != 0xFEEDFACF:
         return "not a thin 64-bit little-endian Mach-O"
     cputype, filetype = struct.unpack_from("<I", d, 4)[0], struct.unpack_from("<I", d, 12)[0]
     if cputype != 0x0100000C:
         return "cputype 0x%x, not CPU_TYPE_ARM64" % cputype
-    if filetype != 2:
-        return "filetype %d, not MH_EXECUTE" % filetype
+    if filetype != want:
+        return "filetype %d, not %s" % (filetype, {2: "MH_EXECUTE", 6: "MH_DYLIB"}[want])
     ncmds = struct.unpack_from("<I", d, 16)[0]
     off, sig = 32, None
     for _ in range(ncmds):
@@ -63,13 +64,15 @@ def check(d):
 
 
 def main(argv):
+    want = 6 if argv[:1] == ["--dylib"] else 2
+    argv = argv[1:] if want == 6 else argv
     if len(argv) != 1:
         sys.exit(__doc__)
-    why = check(open(argv[0], "rb").read())
+    why = check(open(argv[0], "rb").read(), want)
     if why:
         print("macho-adhoc-check: %s: %s" % (argv[0], why), file=sys.stderr)
         return 1
-    print("macho-adhoc-check: %s: MH_MAGIC_64, CPU_TYPE_ARM64, MH_EXECUTE; ad-hoc signature, every page matches" % argv[0], file=sys.stderr)
+    print("macho-adhoc-check: %s: MH_MAGIC_64, CPU_TYPE_ARM64, %s; ad-hoc signature, every page matches" % (argv[0], "MH_DYLIB" if want == 6 else "MH_EXECUTE"), file=sys.stderr)
     return 0
 
 

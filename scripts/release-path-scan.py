@@ -36,7 +36,19 @@ ALLOW = [
     # must be that library (ACCESSKIT below: scan_accesskit proves it), else the scan fails.
     (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)targets/[^/]+/libaccesskit\.a$",
      rb"/home/runner/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
+    # libwgpu_native is wgpu-native v29.0.1.1's prebuilt release library (the lazy entries
+    # wgpu_android_* and wgpu_macos_aarch64 of build.zig.zon); no build here makes it. Its Rust
+    # panic locations name the crates' sources on wgpu-native's own CI runners. The file must be
+    # that library, unchanged (PINNED), else the scan fails.
+    (r"roc-boink-(android|macos)(-.*)?\.tar\.(zst|gz)", r"(^|/)(android/wgpu/[^/]+/libwgpu_native\.so|gpu/libwgpu_native\.dylib)$",
+     rb"(/home/runner|/root|/Users/runner)/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
 ]
+# The sha256 of each shipped wgpu-native library, by the end of its path in the bundle.
+PINNED = {
+    "android/wgpu/arm64-v8a/libwgpu_native.so": "8fa49645ac72c470c4bc386b3f28ad48df3d2d56cd67c01e259361c30d91614b",
+    "android/wgpu/x86_64/libwgpu_native.so": "be7d19afe4ee8b303d5525f2c3ba4d50f24f6e063b121b9eaed43b1a865a2843",
+    "gpu/libwgpu_native.dylib": "e72e8f1777dd0315bfee91c6b7e7b105234d5c1cc1621db4cf92ffee2ac2ae32",
+}
 # The pinned upstream copy: its zig-pkg directory (the dependency hash) and its sha256.
 ACCESSKIT = ("accesskit-c 0.23.0", "N-V-__8AAEFGZhErLHq9UH3Pw21WPLBLfjYaqLIboPjbQHTB",
              "lib/linux/x86_64/static/libaccesskit.a",
@@ -71,6 +83,17 @@ def check_accesskit(root, shipped):
             return "not %s after the packaging transform (release-normalize.py)" % name
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    return None
+
+
+def check_pinned(path, data):
+    """None when DATA is the pinned wgpu-native library of PATH, else why not."""
+    import hashlib
+    want = next((h for p, h in PINNED.items() if path.endswith(p)), None)
+    if want is None:
+        return "no pinned sha256 for it (PINNED)"
+    if hashlib.sha256(data).hexdigest() != want:
+        return "not wgpu-native v29.0.1.1's library (its sha256 differs)"
     return None
 
 
@@ -141,7 +164,7 @@ class Scan:
     def blob(self, asset, path, data, member=""):
         self.files += 1
         if not member and any(re.fullmatch(a, asset) and re.search(p, path) for a, p, _ in ALLOW):
-            why = check_accesskit(self.root, data)
+            why = check_pinned(path, data) if "libwgpu_native" in path else check_accesskit(self.root, data)
             if why:
                 self.fails.append("FAIL %s / %s / -: allowlisted file not proven: %s" % (asset, path, why))
         if data[:8] == b"!<arch>\n":

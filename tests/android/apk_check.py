@@ -11,7 +11,9 @@ ABIS is the comma list given to Gradle. What a package installer checks, without
      dev.boink.host.MainActivity, native-code exactly ABIS; the manifest has
      extractNativeLibs=false (the .so is loaded from the APK in place);
   4. lib/: per ABI libboink_app.so, stored, its bytes equal to JNI_DIR's; another .so only from
-     OTHER (AndroidX), stored, 16 KiB PT_LOAD alignment, NEEDED only bionic; no other ABI;
+     OTHER (AndroidX), stored, 16 KiB PT_LOAD alignment, NEEDED only bionic; no other ABI. An app
+     with core GpuDevice: JNI_DIR has <abi>/libwgpu_native.so; then the APK has it (stripped by
+     Gradle, NEEDED bionic and libandroid) and assets/licenses/wgpu-native.md, else neither;
   5. a dex file has dev.boink.host.BoinkEngine (JNI_OnLoad finds it by name) and MainActivity;
   5b. release only: no Probe class and no probe string in the dex files, no dev loader (Dev.kt), not debuggable, and (R8)
      the JNI names of jni.zig kept: the class BoinkEngine, its natives, log, effect and workWake;
@@ -229,7 +231,8 @@ def main():
         if len(parts) != 3 or parts[1] not in abis:
             bad.append(f"{name}: not a library of the ABIs {abis}")
             continue
-        if parts[2] != "libboink_app.so" and parts[2] not in OTHER:
+        gpu = parts[2] == "libwgpu_native.so" and os.path.isfile(os.path.join(jni, parts[1], parts[2]))
+        if parts[2] != "libboink_app.so" and parts[2] not in OTHER and not gpu:
             bad.append(f"{name}: a native library that is not ours or allowed ({sorted(OTHER)})")
         if info.compress_type != zipfile.ZIP_STORED:
             bad.append(f"{name}: compressed (it must be stored to load in place)")
@@ -240,8 +243,16 @@ def main():
         align, needed = elf_facts(raw_entry(z, name))
         if align is None or align < 16384:
             bad.append(f"{name}: PT_LOAD alignment {align}, under 16 KiB")
-        if needed is not None and not set(needed) <= BIONIC:
+        if needed is not None and not set(needed) <= BIONIC | ({"libandroid.so"} if gpu else set()):
             bad.append(f"{name}: NEEDED {needed} outside bionic")
+    listed = "assets/licenses/wgpu-native.md" in z.namelist()
+    gpu_abis = [abi for abi in abis if os.path.isfile(os.path.join(jni, abi, "libwgpu_native.so"))]
+    for abi in gpu_abis:
+        # Gradle strips it, so its bytes are not those of JNI_DIR.
+        if f"lib/{abi}/libwgpu_native.so" not in libs:
+            bad.append(f"no lib/{abi}/libwgpu_native.so ({jni}/{abi}/ has one)")
+    if listed != bool(gpu_abis):
+        bad.append("assets/licenses/wgpu-native.md is " + ("in an APK with no libwgpu_native.so" if listed else "missing (the APK has libwgpu_native.so)"))
     try:
         dex = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
     except zipfile.BadZipFile as e:

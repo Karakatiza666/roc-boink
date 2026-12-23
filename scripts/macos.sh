@@ -139,7 +139,7 @@
 #                                      (gpu.steps: the groups kinds and owners), and, reported, a surface
 #   An app that uses core GpuDevice gets libboink_gpu.dylib and libwgpu_native.dylib (GPU_DIR) into
 #   Contents/Frameworks at `bundle`, and wgpu-native's notices (GPU_LICENSES, default
-#   zig-out/wgpu/THIRD_PARTY_LICENSES.md: zig build -Dgpu wgpu-licenses)
+#   GPU_DIR/THIRD_PARTY_LICENSES.md; both of zig build -Dgpu macos-gpu)
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
 #   scripts/macos.sh info-plist-check  the goldens of tests/macos/info/ (no Mac needed)
 #   scripts/macos.sh deeplink          the unit test of the scheme URL mapping (Deeplink.swift, on
@@ -1114,8 +1114,8 @@ bundle() { # app
 	cp "$exe" "$dir/Contents/MacOS/$name"
 	cp -R "$src" "$dir/Contents/Resources/assets"
 	if uses_gpu "$exe"; then
-		local lic=${GPU_LICENSES:-zig-out/wgpu/THIRD_PARTY_LICENSES.md}
-		[ -f "$lic" ] || { echo "macos: $app uses core GpuDevice: no $lic (zig build -Dgpu wgpu-licenses, or GPU_LICENSES)" >&2; return 1; }
+		local lic=${GPU_LICENSES:-${GPU_DIR:-zig-out/macos-gpu}/THIRD_PARTY_LICENSES.md}
+		[ -f "$lic" ] || { echo "macos: $app uses core GpuDevice: no $lic (zig build -Dgpu macos-gpu, or GPU_LICENSES)" >&2; return 1; }
 		gpu_libs "$dir/Contents/Frameworks"
 		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
 	fi
