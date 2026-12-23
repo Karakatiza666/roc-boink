@@ -38,6 +38,42 @@ fn isKnownSomewhere(name: []const u8) bool {
     return false;
 }
 
+/// Whether the templates of `dir` belong to the app being checked, so that boink checks
+/// their `<script public>`. They do not when the nearest `main.roc` above them is the header
+/// of a package, which its consumers use. `app_dir`: the app's directory; null (the language
+/// server): the app is the nearest directory with a `main.roc` or an `app.roc`.
+pub fn belongs(a: Allocator, io: std.Io, dir: []const u8, app_dir: ?[]const u8) !bool {
+    const cwd = try std.process.currentPathAlloc(io, a);
+    const app: ?[]const u8 = if (app_dir) |d| try std.fs.path.resolveAlloc(a, &.{ cwd, d }) else null;
+    var at: []const u8 = try std.fs.path.resolveAlloc(a, &.{ cwd, dir });
+    while (true) {
+        const main = try std.fs.path.join(a, &.{ at, "main.roc" });
+        const src: ?[]const u8 = std.Io.Dir.cwd().readFileAlloc(io, main, a, .limited(64 << 20)) catch null;
+        if (src) |s| if (isPackage(s)) return false;
+        if (app) |d| {
+            if (std.mem.eql(u8, at, d)) return true;
+            // The `main.roc` of another app.
+            if (src != null) return false;
+        } else {
+            if (src != null) return true;
+            const other = try std.fs.path.join(a, &.{ at, "app.roc" });
+            if (std.Io.Dir.cwd().access(io, other, .{})) |_| return true else |_| {}
+        }
+        at = std.fs.path.dirname(at) orelse return false;
+    }
+}
+
+/// Whether the header of a Roc file is `package`.
+pub fn isPackage(src: []const u8) bool {
+    var it = std.mem.splitScalar(u8, src, '\n');
+    while (it.next()) |l| {
+        const t = std.mem.trim(u8, l, " \t\r");
+        if (t.len == 0 or t[0] == '#') continue;
+        return std.mem.startsWith(u8, t, "package") and (t.len == 7 or !isWord(t[7]));
+    }
+    return false;
+}
+
 pub fn line(a: Allocator, name: []const u8, want: []const u8) ![]const u8 {
     return std.fmt.allocPrint(a, "Nothing uses `{s}`. Is it `{s}`, a name that boink reads here?", .{ name, want });
 }
@@ -347,6 +383,33 @@ test "another file of the app uses `T.name`: imports, not comments or expects" {
     for (no) |t| try std.testing.expect(!try textUses(a, t, "T", "gaurd"));
     // The line after an `expect` counts again.
     try std.testing.expect(try textUses(a, "expect 1\ny = T.gaurd\n", "T", "gaurd"));
+}
+
+test "the header of a package" {
+    try std.testing.expect(isPackage("## Doc\n\npackage [A] {}\n"));
+    try std.testing.expect(isPackage("package\n[A]\n{}\n"));
+    try std.testing.expect(!isPackage("app [Model] {}\n"));
+    try std.testing.expect(!isPackage("# package\npackaged = 1\n"));
+}
+
+test "the templates of an app and of a package" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "app/ui");
+    try tmp.dir.createDirPath(io, "app/routes");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/main.roc", .data = "app [main] {}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/ui/main.roc", .data = "package [] {}\n" });
+    const app = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
+    const ui = try std.fs.path.join(a, &.{ app, "ui" });
+    for ([_]?[]const u8{ app, null }) |of| {
+        try std.testing.expect(try belongs(a, io, app, of));
+        try std.testing.expect(try belongs(a, io, try std.fs.path.join(a, &.{ app, "routes" }), of));
+        try std.testing.expect(!try belongs(a, io, ui, of));
+    }
 }
 
 test "the line of a type one edit from a known type that is not defined" {

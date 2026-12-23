@@ -178,7 +178,9 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     const open = try a.alloc(near.Open, req.open.len);
     for (req.open, open) |d, *o| o.* = .{ .path = d.path, .text = d.text };
     var app_files: near.Files = .{ .a = a, .io = io, .dir = if (an.route) |h| h.app_dir else an.dir, .self = req.text, .open = open };
-    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor, .route = Analyzer.routeFor }, an.route, app_files.uses());
+    // The public names of a package are for its consumers.
+    const own = near.belongs(a, io, an.dir, if (an.route) |h| h.app_dir else null) catch false;
+    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor, .route = Analyzer.routeFor }, an.route, if (own) app_files.uses() else null);
     var r = c.r;
     const file = c.file orelse return r;
     const uses = try scopem.componentsUsed(a, req.text, file.nodes);

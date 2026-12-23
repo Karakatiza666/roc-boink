@@ -120,6 +120,11 @@ const Ctx = struct {
     /// null when the app has no `routes/`. `routes_app`: the app directory it was read from.
     routes: ?routesm.Tree = null,
     routes_app: []const u8 = "",
+    /// The directory of the app being checked; null: no app was given, or the templates that
+    /// compile are a package's. NEAR NAME reads `<script public>` only with it.
+    app_dir: ?[]const u8 = null,
+    /// A compile printed NEAR NAME: `boink check` exits 2.
+    near_name: bool = false,
     /// The module and source name of the next `compileText`, when not its file's (RT3).
     compile_as: ?struct { module: []const u8, file: []const u8 } = null,
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
@@ -395,8 +400,16 @@ fn loadWeb(ctx: *Ctx) !bool {
     return true;
 }
 
+/// The app being checked, for NEAR NAME (near.zig `belongs`): none when its file is a package.
+fn setApp(ctx: *Ctx, app: []const u8) void {
+    // A file that boink cannot read is no package: `emit --app=` takes its directory.
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
+    if (!near.isPackage(src)) ctx.app_dir = std.fs.path.dirname(app) orelse ".";
+}
+
 /// emit and explain, after `--target`.
 fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
+    if (ctx.emit_app) |app| setApp(ctx, app);
     // `Route` and `Routes` (RT3) with `--app=`: the base path of its `Build.roc`.
     for (args[2..]) |f| if (isRoutesName(f)) {
         if (!try loadWeb(ctx)) return 1;
@@ -610,7 +623,11 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     var sib: Siblings = .{ .ctx = ctx, .dir = dir };
     const comps: scopem.Components = .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route };
     var app_files: near.Files = .{ .a = ctx.a, .io = ctx.io, .dir = if (ctx.route != null and ctx.routes_app.len > 0) ctx.routes_app else dir, .self = src };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .app_uses = app_files.uses() }, &d) catch |e| switch (e) {
+    const own = if (ctx.app_dir) |app_dir| try near.belongs(ctx.a, ctx.io, dir, app_dir) else false;
+    defer for (d.items.items) |m| {
+        if (std.mem.eql(u8, m.title, near.title)) ctx.near_name = true;
+    };
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1386,6 +1403,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
+    setApp(ctx, app);
 
     // The labels of hand-written L3 (labels.zig): a label that is not a path of the
     // model stops the check before roc; a label it cannot read is a note.
@@ -1510,6 +1528,9 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
     const code = try rocCode(ctx, res.term);
+    // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
+    // 3.4); `build` and `dev` go on.
+    if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
     if (!std.mem.eql(u8, sub, "run")) return code;
     // roc check exits 2 for warnings only; roc run runs the app then too.
     if (code != 0 and code != 2) return code;
@@ -2094,6 +2115,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             const plugins = ctx.plugins;
             ctx.plugins = &.{};
             defer ctx.plugins = plugins;
+            // A package's public names are for its consumers (NEAR NAME).
+            const own_dir = ctx.app_dir;
+            ctx.app_dir = null;
+            defer ctx.app_dir = own_dir;
             const child = try stageAt(ctx, pk.dir, pk.key, pk_boinks.items, &.{}, null, .{
                 .dir = sub,
                 .prefix = child_prefix,

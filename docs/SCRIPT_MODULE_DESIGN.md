@@ -145,7 +145,7 @@ It is an error since R2 gives a bare name one meaning. The file changes in any c
 
 ### 3.4 Near misses
 
-A misspelled known name is a private definition that does nothing. For `guard` the page is then open. boink reports NEAR NAME, a warning: exit code 2, as for each warning, so `boink check` fails. `boink build` and `boink dev` show it and go on.
+A misspelled known name is a private definition that does nothing. For `guard` the page is then open. boink reports NEAR NAME, a warning. Unlike boink's other warnings it makes `boink check` exit with 2, since the mistake is otherwise silent. `boink check` still runs the check of Roc, and an error keeps its exit code. `boink build` and `boink dev` show it and go on.
 
 | Case | Condition | Message |
 |---|---|---|
@@ -157,7 +157,7 @@ A misspelled known name is a private definition that does nothing. For `guard` t
 | Point | Rule |
 |---|---|
 | One edit | One letter more, less or other, or two neighbors in the other order. So `gaurd` and `Modle` are one edit |
-| Both blocks | A value of `<script public>` is checked too. Each `guard` of today is in the export block, and `boink migrate` leaves a `gaurd` there. For such a value a use in another file of the app (`T.gaurd`) also counts, so `boink check` decides it after it has read all templates |
+| Both blocks | A value of `<script public>` is checked too. Each `guard` of today is in the export block, and `boink migrate` leaves a `gaurd` there. For such a value a use in another file of the app (`T.gaurd`) also counts, so `boink check` decides it after it has read all templates. A public value of a package (the nearest `main.roc` above its file is a package header, not the app), or of a file compiled with no app, gets no message, since its consumers can use it |
 | A use | A free use in markup, or in another definition. Not a use: a comment, an `expect`, the definition itself. An author who tests `gaurd` in an `expect` must get the message |
 | Loads | A load line is no definition here, so it is no near miss |
 | The type rule has no own message | `Modal : { title : Str }` in a page without a `Model`, and `Kinds : { .. }` in a component without `Binds`, are good names. When the missing type matters, boink has an error now: in a component with `Prop : { n : U64 }`, `{n}` is NOT IN SCOPE [checked] |
