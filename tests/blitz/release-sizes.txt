@@ -45,6 +45,12 @@
 # BL1 (64-bit block handles: the engine's handles, the op record and the Rust host's maps of blocks are u64;
 # blitz-release-smoke on the BL1 commit, the Blitz host had no other change): counter 20316776 -> 20320872 (+4096),
 # todos 22053784 -> 22057880 (+4096), todomvc 22012824 -> 22021016 (+8192); libhost.a stripped 51918794.
-counter 20320872
-todos 22057880
-todomvc 22021016
+# 0.0.8 (blitz-release-smoke on GitHub, the CI sizes, no headroom; accepted by the user on 2026-12-23): the
+# Blitz host grew, the Roc app code did not. A host feature is not dropped per app: the GPU kinds and
+# `<canvas data-gpu>` (GPU6, GPU7; counter +49152, todos +131072), core.Worker jobs (GPU8; +12544, +16640)
+# and other host work (NV10, EF3b, LD3B, BLUAF; +12288, +16384). libhost.a stripped 51864086 -> 52216006
+# (+351920). counter 20320872 -> 20349800 (+28928), todos 22057880 -> 22172824 (+114944),
+# todomvc 22021016 -> 22131864 (+110848).
+counter 20349800
+todos 22172824
+todomvc 22131864
