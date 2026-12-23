@@ -4,11 +4,13 @@
 ## jobs off the UI thread (`Worker`), tasks (`Io`, `Remote`, task nodes in `View`, the writers of a task `Writer`),
 ## the hole and handler shapes (`Out`, `Attr`), the spec text all animation engines share (`AnimSpec`), values that move (`Motion`), a play head on a time line (`Timeline`), the lowering of a view to flat
 ## template ops for a host (`Template`) and the test backend (`TestHost`).
-## No platform dependency. The platform and the `Html` package depend on it,
+## No platform dependency; `Codec.msgpack` uses the package roc-msgpack (`msgpack`, by its release URL).
+## The platform and the `Html` package depend on it,
 ## and an app uses the same URL, so all see one nominal `View` type.
 ## Release name `roc-boink-core`; apps import it as `core`.
 package
-	[AnimSpec, App, Attr, Await, Bind, Cmd, Codec, Ctx, Form, FormUrl, Gpu, GpuDevice, Http, Input, Io, Lazy, Lens, Lift, Loaded, Motion, MsgPack, Out, Remote, Router, Stored, Template, TestHost, Timeline, View, Worker, Writer]
+	[AnimSpec, App, Attr, Await, Bind, Cmd, Codec, Ctx, Form, FormUrl, Gpu, GpuDevice, Http, Input, Io, Lazy, Lens, Lift, Loaded, Motion, Out, Remote, Router, Stored, Template, TestHost, Timeline, View, Worker, Writer]
 	{
+		msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.1.0/roc-msgpack-76GhcDHxkgvpuyZfUwZzjWCoGgL22CQnPznu7HTVx1k8.tar.zst",
 		roc: "nightly-2026-12-16-0107675",
 	}

@@ -1,4 +1,4 @@
-import MsgPack
+import msgpack.MsgPack
 import FormUrl
 
 ## `Codec(a)`: how a value of type `a` becomes bytes and comes back, as one value that
@@ -47,15 +47,17 @@ Codec(a) := {
 		text: Bool.True,
 	}
 
-	## The type as MessagePack (`application/msgpack`, see `MsgPack`): plain MessagePack bytes
-	## that any MessagePack reader can read, smaller than JSON text for typical values, exact
+	## The type as MessagePack (`application/msgpack`, the package roc-msgpack): plain MessagePack
+	## bytes that any MessagePack reader can read, smaller than JSON text for typical values, exact
 	## for every number, never `Unencodable`. A stored value has no version byte: version it by
-	## its key name or `or_older`.
+	## its key name or `or_older`. Bytes that boink 0.0.7 stored for a record with an absent
+	## field (a header that counts the absent fields too) are also read.
 	msgpack : {} -> Codec(a) where [a.MsgPack.Encodable([]), a.MsgPack.Parseable(MsgPack.Err)]
 	msgpack = |{}| Codec.{
 		encode: |v| Ok(MsgPack.encode(v)),
 		decode: |raw|
-			MsgPack.parse(raw).map_err(
+			# 0.0.7 wrote the declared field count as a record's map header.
+			MsgPack.parse_declared_count(raw).map_err(
 				|e|
 					match e {
 						InvalidMsgPack(at) => Invalid("msgpack: invalid at byte ${at.to_str()}")

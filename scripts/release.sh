@@ -224,12 +224,16 @@ nightly=$("$roc" version) || die "$roc version failed"
 nightly=${BASH_REMATCH[0]}
 roc_pin=$(tr -d ' \n' <.roc-version)
 [ "$roc_pin" = "$nightly" ] || die ".roc-version is $roc_pin, but $roc is $nightly: the headers pin .roc-version"
+# core names roc-msgpack by its release URL; an app that imports MsgPack itself names the same URL.
+msgpack_url=$(sed -n 's/^[[:space:]]*msgpack: "\(https:[^"]*\)",$/\1/p' packages/core/main.roc)
+[ -n "$msgpack_url" ] || die "packages/core/main.roc names no msgpack URL"
 cat >"$new/header.roc" <<ROC
 # An app on Boink $version: \`main = App.{ init!, view }\`; an app with .boink templates adds
 # \`ops\`: \`main = App.{ init!, view, ops }\`. \`roc build\` makes the production build; \`boink dev\`
 # and \`boink check\` build on the check and dev platforms of the same bundle. The components:
 # ui: "$ui_url"
 # valid: "$valid_url"
+# msgpack: "$msgpack_url"
 app [Model, main] {
 	pf: platform "$base/$web",
 	core: "$core_url",

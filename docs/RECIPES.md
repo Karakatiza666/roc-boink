@@ -1057,7 +1057,7 @@ What `persist` does: at mount it reads the key. A stored value replaces the mode
 |---|---|---|
 | `Codec.text` | the text itself (the same bytes as a plain `localStorage` string) | a string value |
 | `Codec.json({})` | JSON text | a value that another tool must read; a number above 2^53 may lose digits in another reader |
-| `Codec.msgpack({})` | MessagePack bytes (base64 text in `localStorage`) | the default for a record: exact for every number, smaller than JSON |
+| `Codec.msgpack({})` | MessagePack bytes (base64 text in `localStorage`) | the default for a record: exact for every number, smaller than JSON. The codec is on the package [roc-msgpack](https://github.com/Karakatiza666/roc-msgpack); an app that calls `MsgPack.encode` or `MsgPack.parse` itself imports that package |
 | `Codec.bytes(media_type)` | the bytes | a blob |
 
 A change of the stored type:

@@ -88,7 +88,7 @@ server.serve_forever()
 }
 
 # new_home DIR: an empty home and Roc cache. The packages of other projects (roc-websocket,
-# basic-webserver, http) are copied from the user's package cache when they are there. Roc
+# basic-webserver, http, roc-msgpack) are copied from the user's package cache when they are there. Roc
 # downloads those that are not, and all of them with RELEASE_NO_SEED=1. Nothing of Boink is
 # copied.
 new_home() {
@@ -96,7 +96,7 @@ new_home() {
   rm -rf "$1"
   mkdir -p "$to"
   [ "${RELEASE_NO_SEED:-}" != 1 ] || return 0
-  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc examples/ssr/server.roc); do
+  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc packages/core/main.roc examples/ssr/server.roc); do
     hash=${url##*/}
     hash=${hash%.tar.zst}
     if [ -d "$from/$hash" ] && [ -f "$from/$hash.deps" ]; then

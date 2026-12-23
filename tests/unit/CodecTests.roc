@@ -95,6 +95,26 @@ expect {
 	c.decode([0x81, 0xA1, 0x61, 5]) == Err(Invalid("msgpack: missing field"))
 }
 
+# The bytes that boink 0.0.7 stored for a record with an absent field: the header counts it too.
+expect {
+	c : Codec({ a : U8, z : Try(U8, [Missing]), w ?: U8 })
+	c = Codec.msgpack({})
+	c.decode([0x83, 0xA1, 0x61, 0x01]) == Ok({ a: 1, z: Err(Missing) }) and c.encode({ a: 1, z: Err(Missing) }) == Ok([0x81, 0xA1, 0x61, 0x01])
+}
+
+expect {
+	c : Codec(List({ p : { a : U8, z : Try(U8, [Missing]) }, x : U8 }))
+	c = Codec.msgpack({})
+	c.decode([0x91, 0x82, 0xA1, 0x70, 0x82, 0xA1, 0x61, 0x02, 0xA1, 0x78, 0x03]) == Ok([{ p: { a: 2, z: Err(Missing) }, x: 3 }])
+}
+
+# Bytes that 0.0.7 could not write stay errors: a header above the declared count.
+expect {
+	c : Codec({ a : U8, z : Try(U8, [Missing]) })
+	c = Codec.msgpack({})
+	c.decode([0x83, 0xA1, 0x61, 0x01]) == Err(Invalid("msgpack: invalid at byte 4"))
+}
+
 # ------------------------------------------------------------------ text and bytes
 
 expect {

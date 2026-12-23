@@ -1,6 +1,7 @@
 ## `FormUrl`: `application/x-www-form-urlencoded` on the compiler's codec protocol
-## (`encoder_for`, `parser_for`), as `Json` and `MsgPack` are. A flat record, or a `Dict`, is a
-## list of `key=value` pairs joined by `&`: the body of an HTML form post, and a URL's query.
+## (`encoder_for`, `parser_for`), as `Json` and `MsgPack` (the package roc-msgpack) are. A flat
+## record, or a `Dict`, is a list of `key=value` pairs joined by `&`: the body of an HTML form
+## post, and a URL's query.
 ## `Codec.form({})` is the `Codec` of it (media type `application/x-www-form-urlencoded`).
 ##
 ## | Type | Form |

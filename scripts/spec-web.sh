@@ -1279,8 +1279,8 @@ EOF
 	served_mutant 'the guard effect is keyed on nothing' $rs expect-current-location $rg/Routes.roc '		Redirect(r) => Route.href(r)' '		Redirect(_) => ""'
 	# R1: a record through `<boink:persist>` (persist_record.scm): the mount read of View.persist drops what the codec decoded.
 	served_mutant 'a persist whose mount read drops the stored value' tests/spec/specs/persist_record.scm expect-text packages/core/View.roc $'Ok(v) => lens.modify(m2, |_| v)\n\t\t\t\t\t\t\t\t\t\t\t\t\t\tErr(Missing) => m2' $'Ok(_) => m2\n\t\t\t\t\t\t\t\t\t\t\t\t\t\tErr(Missing) => m2'
-	# MPOLD: a record that 0.0.7 stored with its declared field count (persist_old.scm): MsgPack.parse whose second read is strict too (no 0.0.7 form).
-	served_mutant 'MsgPack.parse without the 0.0.7 read' tests/spec/specs/persist_old.scm expect-text packages/core/MsgPack.roc 'match read(bytes, Bool.True) {' 'match read(bytes, Bool.False) {'
+	# MPOLD: a record that 0.0.7 stored with its declared field count (persist_old.scm): Codec.msgpack reads with the strict MsgPack.parse only (no 0.0.7 form).
+	served_mutant 'Codec.msgpack without the 0.0.7 read' tests/spec/specs/persist_old.scm expect-text packages/core/Codec.roc 'MsgPack.parse_declared_count(raw).map_err(' 'MsgPack.parse(raw).map_err('
 	# ST10, `io.exclusive!` (exclusive.scm, exclusive_hold.scm, exclusive_web.scm; the web host is locks.js): a section whose
 	# body fails keeps its hold (the release, kind 79, is not sent on an `Err` path: the take of the
 	# same name in that task then fails as a nested take); a hold that outlives its task (the add-on does

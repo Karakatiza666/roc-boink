@@ -2,6 +2,8 @@
 
 ### Breaking
 
+- `MsgPack` is no longer a module of core: `import core.MsgPack` does not compile. `Codec.msgpack({})` works as before and reads the same bytes.
+- To call `MsgPack.encode` or `MsgPack.parse` yourself, add `msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.1.0/roc-msgpack-76GhcDHxkgvpuyZfUwZzjWCoGgL22CQnPznu7HTVx1k8.tar.zst"` to the header of your app and change `import core.MsgPack` to `import msgpack.MsgPack`.
 - `<script module lang="roc">` is now `<script public lang="roc">`. The old word is an error that names `boink migrate`, which changes your templates; in the text of a plugin, the error names the plugin.
 - A type alias of the normal `<script>` is private now, but for `Model`, `Props` and `Binds`. An alias that another file names goes in `<script public>`; `boink migrate` moves it, and `--library` keeps every alias public for a package.
 - The names that boink reads are public in the normal `<script>`, so a `screen` in a page or a `tabs` in the root layout that did nothing there now opens a sheet or adds tabs.
@@ -26,6 +28,7 @@
 
 ### New
 
+- MsgPack is the package roc-msgpack (https://github.com/Karakatiza666/roc-msgpack), release 0.1.0. Core uses it by its release URL, so the first build of an app downloads it (this needs a network connection) into the Roc cache. The package also reads the bytes of a writer that counts absent fields in a record's header (`MsgPack.parse_declared_count`).
 - The language server knows `<boink:effect>`: it completes `run`, `do`, `at`, `key` and `name`, hovers the `io`, the writers and the `Cmd` of their lambdas and the derived key on `run` and `do`, and goes to the definition of their names. The guide has a section on effects, and RECIPES has a search box with a debounce, a focus after a change and a model value sent outside.
 - GPU buffers may be as large as the adapter allows, not only the WebGPU default of 128 MiB a binding. A kernel of the `wgsl` package also runs under `Gpu.dispatch_grid!`: its `Wgsl.Id` counts the grid row by row, so it can have more than 4,194,240 invocations.
 - `GpuDevice` and `Gpu` work on Blitz: kernels, buffers, textures and `<canvas data-gpu>` surfaces run on the GPU device that draws the windows, and a canvas shows its texture at each frame. With no window (specs, `--boink-run`) the host makes a device of its own. With `BOINK_SHARED_GPU=0`, a canvas in a window other than the first answers `Unsupported`. A WGSL error is an `Invalid` answer, not a crash.
@@ -132,7 +135,7 @@
 - `boink dev` on Android runs an app that uses `GpuDevice`: it failed at the link. The GPU code is linked, and the dev host APK has `libwgpu_native.so` and its licenses, from a checkout (`zig build -Dgpu android-release` runs then, so it needs cargo) and from the Android platform bundle.
 - `wgpu-native.md`, the license list in a GPU app (`assets/licenses/` of an APK, beside a macOS program of `boink build`), has every license text in full, also the Rust standard library's. It named files of `licenses/rust/` that the app did not have.
 - `Codec.msgpack` (and `MsgPack.encode`) wrote a map count that included an absent `?:` or `Try(_, [Missing])` field, so the bytes could not be read back: a `<boink:persist>` or `Stored` value with such a field was not restored at the next start. The count is now the number of fields written.
-- A `Codec.msgpack` value that boink 0.0.7 stored with an absent `?:` or `Try(_, [Missing])` field now restores (`MsgPack.parse` reads that old form); before, the app kept its default until the next write. A child record with an absent field whose name is also the next key of its parent can still fail to restore.
+- A `Codec.msgpack` value that boink 0.0.7 stored with an absent `?:` or `Try(_, [Missing])` field now restores (`Codec.msgpack` reads that old form); before, the app kept its default until the next write. A child record with an absent field whose name is also the next key of its parent can still fail to restore.
 - DVUI, macOS and Blitz: when a task crashed in a child that its parent waited for, the app could stop with "attempt to use null value" (seen on macOS arm64). The scheduler could run the parent again after it was released.
 - DVUI `--boink-test` reads a test script with CRLF line ends, as a Git checkout on Windows gives it. Before, a step failed with "unknown expect" or "not a number".
 - A use of a component with `<boink:effect>` is checked for EFFECT CYCLE through every component that it uses, not only the first, and `boink explain` names each component on the way to a task (the JSPI note). A lambda parameter in `run` with the name of a bind no longer counts as a read of the bind.
