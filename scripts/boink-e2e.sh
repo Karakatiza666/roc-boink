@@ -20,19 +20,20 @@
 #   tests/e2e/slots_test.roc against examples/slots (component children; JF7),
 #   tests/e2e/slots_nested_test.roc against examples/slots_nested (content in components),
 #   tests/e2e/slots_args_test.roc against examples/slots_args (slot arguments, slots in eaches),
-#   tests/e2e/loads_retry_test.roc against examples/loads_retry (loads on the real clock; LOAD_DESIGN 3.4).
+#   tests/e2e/loads_retry_test.roc against examples/loads_retry (loads on the real clock; LOAD_DESIGN 3.4),
+#   tests/e2e/loads_boot_test.roc against examples/loads_boot (a load of a root layout at the first paint).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md,loads_retry}.wasm and
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md,loads_retry,loads_boot}.wasm and
 # served under /todomvc/, ... The tests and specs of the L3 twins (todomvc_l3, jsbench_l3, stress_l3)
 # run on the three templates: BOINK_PAGE_AS (below) makes them open the template's page.
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
 # BOINK_E2E_PART selects a part (zig build e2e-templates-1 to -4). Each part builds only its
 # own apps:
 #   1: examples/todomvc, the specs of examples/todomvc_l3/specs/ and key_calls_test;
-#   2 to 4: the other 17 apps and their 17 tests under tests/e2e/, in the table APPS below
+#   2 to 4: the other 18 apps and their 18 tests under tests/e2e/, in the table APPS below
 #      (one part of 16 took 436 to 498 s under load, near the cap; split by
 #      measured time: the builds of parts and plain_await take about 90 s each, CI2b).
 # No BOINK_E2E_PART (or an empty one) runs all parts, as one job.
@@ -62,7 +63,8 @@ APPS="2 jsbench jsbench tests/e2e/jsbench_l3_test.roc
 4 slots slots tests/e2e/slots_test.roc
 4 slots_nested slots_nested tests/e2e/slots_nested_test.roc
 4 slots_args slots_args tests/e2e/slots_args_test.roc
-4 loads_retry loads_retry tests/e2e/loads_retry_test.roc"
+4 loads_retry loads_retry tests/e2e/loads_retry_test.roc
+4 loads_boot loads_boot tests/e2e/loads_boot_test.roc"
 # The rows of APPS that this run takes (all with no part, none for part 1).
 mine=$(printf '%s\n' "$APPS" | awk -v p="$part" 'p == "" || $1 == p')
 root=$(cd "$(dirname "$0")/.." && pwd)

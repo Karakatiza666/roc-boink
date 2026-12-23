@@ -1,0 +1,29 @@
+test "loads in nested parts: a settled part, a component's content, a match case"
+ok 1 host "route" "GET" "/u/1/0" "500" "no" "10"
+ok 2 host "route" "GET" "/u/2/0" "200" "Bob" "10"
+ok 3 host "route" "GET" "/u/3/0" "200" "Cy" "10"
+ok 4 host "route" "GET" "/team/0" "200" "red" "5"
+ok 5 expect-text css "#c" "choose"
+ok 6 expect-no-storage "n/u/1"
+ok 7 click css "#on"
+ok 8 expect-text css "#u" "wait"
+ok 9 advance 10
+ok 10 expect-text css "#u" "The server answered 500"
+ok 11 expect-no-storage "n/team"
+ok 12 host "route" "GET" "/u/1/1" "200" "Ann" "10"
+ok 13 click css "#fix"
+ok 14 advance 10
+ok 15 expect-text css "#u" "Annwaitxwait"
+ok 16 expect-storage "n/team" "1"
+ok 17 advance 5
+ok 18 advance 5
+ok 19 expect-text css "#u" "AnnredxBob"
+ok 20 click css "#n"
+ok 21 expect-text css "#u" "Bobredxwait"
+ok 22 advance 10
+ok 23 expect-text css "#u" "BobredxCy"
+ok 24 click css "#b"
+ok 25 expect-text css "#k" "Cy"
+ok 26 expect-storage "n/u/3" "1"
+ok 27 expect-law
+passed 27 of 27

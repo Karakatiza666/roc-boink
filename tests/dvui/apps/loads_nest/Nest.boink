@@ -1,0 +1,43 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Loaded
+import core.Remote
+import Api
+import Panel
+
+# The third app of docs/LOAD_DESIGN.md 10 (tests/spec/specs/loads_nest.scm): loads in nested
+# parts. A load in a settled part of another load, a load with an argument in the content of a
+# component, in a `{#match}` case, in `{#await LOAD then x}`, and a key that waits (`chosen`).
+Users : Loaded(U64, Api.User, Http.Error)
+Model : { id : U64, on : Bool, kind : [A, B(U64)], picked : Try(U64, [None]), users : Users, teams : Loaded({}, Str, Http.Error) }
+
+user = users.at(id).from(Api.get_user!)
+team = teams.at({}).from(|_, io| Api.get_text!("/team", io))
+member = |n| users.at(n).from(Api.get_user!)
+chosen = users.at(picked ? |_| Idle).from(Api.get_user!)
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { id: 1, on: Bool.False, kind: A, picked: Err(None), users: Loaded.empty({ keep: 9, max_age: 60_000 }), teams: Loaded.empty({ keep: 1, max_age: 60_000 }) }
+</script>
+<window title="Nest" size="320 480">
+<column>
+	<button id="on" onclick={|_| on = Bool.True}>on</button>
+	<button id="b" onclick={|_| kind = B(3)}>b</button>
+	<button id="n" onclick={|_| id = 2}>n</button>
+	<button id="fix" onclick={|_| users = user.reload()}>fix</button>
+	{#if on}
+		{#await user}<label id="u">wait</label>{:then u}
+			<column id="u"><label>{u.name}</label>
+				{#await team}<label id="t">wait</label>{:then t}<label id="t">{t}</label>{/await}
+				<Panel t="x">{#await member(id + 1)}<label id="m">wait</label>{:then m}<label id="m">{m.name}</label>{/await}</Panel>
+			</column>
+		{:catch e}<label id="u">{Http.message(e)}</label>{/await}
+	{/if}
+	{#match kind}
+	{:case A}<label>a</label>
+	{:case B(n)}{#await member(n) then m}<label id="k">{m.name}</label>{/await}
+	{/match}
+	{#await chosen}<label id="c">choose</label>{:then c}<label id="c">{c.name}</label>{/await}
+</column>
+</window>

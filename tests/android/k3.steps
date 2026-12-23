@@ -1,0 +1,13 @@
+# tests/android/k3_tpl on the Android recording sink (K3, docs/LOAD_DESIGN.md 10): loads in the
+# column beside a `text`, and a `{@load}` and an `{#await}` inside a `text`. Request 4 is the
+# new key of the last load after "next".
+start
+dump
+reply 1 200 "bob"
+reply 2 200 "cy"
+reply 3 200 "di"
+dump
+click button "next"
+reply 4 200 "eve"
+dump
+render

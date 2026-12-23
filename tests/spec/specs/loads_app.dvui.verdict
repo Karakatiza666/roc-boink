@@ -1,0 +1,102 @@
+test "loads in an app template: chain, record, rows, component, reload"
+ok 1 host "route" "GET" "/u/1/0" "200" "Ann" "10"
+ok 2 host "route" "GET" "/u/1/1" "200" "Ann" "10"
+ok 3 host "route" "GET" "/u/1/2" "200" "Ann" "10"
+ok 4 host "route" "GET" "/u/2/0" "200" "Bob" "10"
+ok 5 host "route" "GET" "/u/3/0" "200" "Cy" "10"
+ok 6 host "route" "GET" "/ids/1/0" "200" "a1" "5"
+ok 7 host "route" "GET" "/ids/1/1" "200" "a1" "5"
+ok 8 host "route" "GET" "/ids/1/2" "200" "a1" "5"
+ok 9 host "route" "GET" "/details/a1/0" "200" "p,q" "5"
+ok 10 host "route" "GET" "/details/a1/1" "200" "p,q" "5"
+ok 11 host "route" "GET" "/details/a1/2" "200" "p,q" "5"
+ok 12 host "route" "GET" "/ids/2/0" "200" "a2" "5"
+ok 13 host "route" "GET" "/details/a2/0" "200" "x" "5"
+ok 14 host "route" "GET" "/team/0" "200" "red" "5"
+ok 15 host "route" "PUT" "/rename/1" "500" "no" "20"
+ok 16 click css "#on"
+ok 17 expect-text css "#h1" "... (busy)"
+ok 18 expect-text css "#p" "wait"
+ok 19 expect-text css "#h3" "nobody"
+ok 20 expect-text css "#ol" "........."
+ok 21 advance 5
+ok 22 advance 5
+ok 23 advance 5
+ok 24 advance 5
+ok 25 advance 5
+ok 26 advance 5
+ok 27 advance 5
+ok 28 advance 5
+ok 29 expect-text css "#h1" "Ann"
+ok 30 expect-text css "#h2" "Ann of red: pq"
+ok 31 expect-text css "#b" "2red"
+ok 32 expect-text css "#h4" "none"
+ok 33 expect-text css "#h3" "Hi Ann"
+ok 34 expect-text css "#h5" "Ann"
+ok 35 expect-text css "#ol" "AnnAnnBobBobCyCy"
+ok 36 expect-storage "n/u/1" "1"
+ok 37 expect-storage "n/u/3" "1"
+ok 38 expect-storage "n/team" "1"
+ok 39 click css "#pick"
+ok 40 expect-text css "#h4" "Cy"
+ok 41 expect-storage "n/u/3" "1"
+ok 42 fill css "#in" "typed"
+ok 43 mark-node css "#in" "in"
+ok 44 click css "#rename"
+ok 45 expect-text css "#h1" "New"
+ok 46 expect-text css "#h2" "New of red: pq"
+ok 47 expect-same-node css "#in" "in"
+ok 48 click css "#two"
+ok 49 expect-text css "#h1" "Bob"
+ok 50 expect-text css "#p" "wait"
+ok 51 advance 5
+ok 52 advance 5
+ok 53 advance 5
+ok 54 advance 5
+ok 55 advance 5
+ok 56 advance 5
+ok 57 advance 5
+ok 58 advance 5
+ok 59 expect-text css "#h2" "Bob of red: x"
+ok 60 expect-text css "#ol" "AnnAnnBobBobCyCy"
+ok 61 fill css "#in" "bobs"
+ok 62 mark-node css "#in" "in"
+ok 63 click css "#one"
+ok 64 expect-text css "#h2" "Ann of red: pq"
+ok 65 advance 5
+ok 66 advance 5
+ok 67 advance 5
+ok 68 advance 5
+ok 69 advance 5
+ok 70 advance 5
+ok 71 advance 5
+ok 72 advance 5
+ok 73 fill css "#in" "ann"
+ok 74 mark-node css "#in" "in"
+ok 75 click css "#reload"
+ok 76 advance 5
+ok 77 advance 5
+ok 78 advance 5
+ok 79 advance 5
+ok 80 advance 5
+ok 81 advance 5
+ok 82 advance 5
+ok 83 advance 5
+ok 84 expect-same-node css "#in" "in"
+ok 85 expect-storage "n/ids/1" "2"
+ok 86 expect-storage "n/ids/2" "1"
+ok 87 host "route" "GET" "/u/1/3" "500" "no" "5"
+ok 88 click css "#again"
+ok 89 expect-text css "#h1" "Ann (busy)"
+ok 90 advance 5
+ok 91 advance 5
+ok 92 advance 5
+ok 93 advance 5
+ok 94 advance 5
+ok 95 advance 5
+ok 96 advance 5
+ok 97 advance 5
+ok 98 expect-text css "#h2" "Ann of red: pq"
+ok 99 expect-same-node css "#in" "in"
+ok 100 expect-law
+passed 100 of 100

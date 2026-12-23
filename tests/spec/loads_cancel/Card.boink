@@ -1,0 +1,21 @@
+<script lang="roc" component>
+import core.Http
+import core.Io
+import core.Loaded
+
+Binds : { users : Loaded(U64, Str, Problem) }
+
+Problem : Http.Error
+
+user = users.at(1).from(get_user!)
+
+get_user! : U64, Io({}) => Try(Str, Problem)
+get_user! = |id, io| Http.get("/u/${id.to_str()}").send!(io, Http.as_text)
+</script>
+{#await user}
+	<p id="card">wait</p>
+{:then name}
+	<p id="card">{name}</p>
+{:catch _}
+	<p id="card">canceled</p>
+{/await}

@@ -1,0 +1,32 @@
+<script public lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+import core.Remote
+
+# boink check places an error in a definition that moves into the module (`init!`, a public
+# function) at the user's text, also after a `user(m)` on the same line (docs/LOAD_DESIGN.md 2.10).
+title : Model -> Str
+title = |m| if user(m).loading() m.idd else "x"
+</script>
+<script lang="roc">
+Model : { id : U64, users : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+
+user = users.at(id).from(get!)
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, _ctx| {
+	m = { id: 1, users: Loaded.empty({ keep: 4, max_age: 60_000 }).set(1, flags, 0) }
+	n = if user(m).loading() m.ids else 0
+	{ ..m, id: n }
+}
+</script>
+
+<main>
+	{#await user}<p>wait</p>{:then u}<p>{u}</p>{/await}
+	<h1>{title(model)}</h1>
+</main>

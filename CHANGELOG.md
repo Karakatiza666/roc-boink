@@ -116,6 +116,7 @@
 
 ### Tests and tools
 
+- Loads in templates have more tests: native elements on macOS and Android, a value that `init!` sets (server render), a canceled first load, a browser without JSPI, a root layout that loads at the first paint, and DVUI twins.
 - The DVUI OS test that counts a thread while it runs waits for the threads of earlier tests to settle, and polls for the new count, so it no longer fails when another test's thread is still ending.
 - A test of the display path for GPU surfaces on the desktop (Blitz): `<canvas data-gpu>` shows a gradient from a GPU texture, with HTML around it, at each new size and in each window. `zig build blitz-gpu-surface` checks it in real windows under an X server of its own and prints the frame times (needs cargo, Xvfb and the lavapipe Vulkan driver).
 - The license list of the AccessKit library in the DVUI bundle is complete for every target (the texts of the objc2 crates of macOS were missing), and each run of the license script now checks the crates of all the targets, so a text that only one target needs cannot be missed.

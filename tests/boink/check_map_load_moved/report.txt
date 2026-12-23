@@ -1,0 +1,29 @@
+── ✗ type mismatch ─────────────────────────────────────────── Moved.boink:24:28
+
+This record does not have a field named ids.
+
+n = if user(m).loading() m.ids else 0
+                          ^^^^
+
+This is often due to a typo. The most similar fields are:
+
+    - id
+    - users
+
+So maybe ids should be id?
+
+── ✗ type mismatch ─────────────────────────────────────────── Moved.boink:11:35
+
+This record does not have a field named idd.
+
+title = |m| if user(m).loading() m.idd else "x"
+                                  ^^^^
+
+This is often due to a typo. The most similar fields are:
+
+    - id
+    - users
+
+So maybe idd should be id?
+
+── 2 errors and 0 warnings ───────────────────────────────────────────── app.roc

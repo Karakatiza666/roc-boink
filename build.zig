@@ -636,7 +636,7 @@ pub fn build(b: *std.Build) void {
         b.step("worker-web", "core Worker on the web (jobs.js), its browser test and mutants (scripts/worker-web.sh)").dependOn(&run.step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
-    // check host. e2e-templates runs all 32 tests as one job; it can go past the 600 s cap, so
+    // check host. e2e-templates runs all 33 tests as one job; it can go past the 600 s cap, so
     // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 to -4 (the other 16 apps
     // and their tests, 5, 4 and 7; one part of 16 took up to 498 s, CI2b) are its parts
     // (BOINK_E2E_PART, the table APPS of the script). Run them one at a time: they use the same port.
@@ -1855,6 +1855,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "top", .module = "Top", .in = "tests" },
         // LD4: `Loaded` and `View.load` in L3 (the app of tests/spec/specs/loads.scm): a chain, B1 to B6, the sweep.
         .{ .name = "loads", .module = "Loads", .app = "tests/spec/loads_l3/android.roc" },
+        // K3: loads beside and inside `text` (LOAD_DESIGN 10).
+        .{ .name = "k3", .module = "K3", .in = "tests" },
         // GPU14: the GPU kinds with no wgpu-native (status 3, the library is not in the app); with it: android-gpu-test.
         .{ .name = "gpu", .module = "Groups", .in = "tests" },
     };

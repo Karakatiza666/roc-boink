@@ -1,0 +1,24 @@
+test "a canceled first load at a component root: 1 request, 2 after invalidate"
+ok 1 stub-http "u1" "/u/1" 200 "ann" :after 100
+ok 2 expect-request :url "/u/1" :method "GET" :count 0
+ok 3 click css "#show"
+ok 4 expect-text css "#card" "wait"
+ok 5 expect-request :url "/u/1" :method "GET"
+ok 6 click css "#cancel"
+ok 7 expect-text css "#card" "canceled"
+ok 8 advance 200
+ok 9 expect-text css "#card" "canceled"
+ok 10 click css "#show"
+ok 11 expect-count css "#card" 0
+ok 12 click css "#show"
+ok 13 expect-text css "#card" "canceled"
+ok 14 advance 200
+ok 15 expect-request :url "/u/1" :method "GET"
+ok 16 click css "#again"
+ok 17 expect-text css "#card" "canceled"
+ok 18 expect-request :url "/u/1" :method "GET" :count 2
+ok 19 advance 200
+ok 20 expect-text css "#card" "ann"
+ok 21 expect-request :url "/u/1" :method "GET" :count 2
+ok 22 expect-law
+passed 22 of 22

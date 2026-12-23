@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+import core.Loaded
+import Card
+
+Model : { shown : Bool, users : Loaded(U64, Str, Card.Problem) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { shown: Bool.False, users: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+</script>
+
+<main>
+	<button id="show" onclick={|_| shown = !shown}>show</button>
+	<button id="cancel" onclick={|_| users = users.cancel(1)}>cancel</button>
+	<button id="again" onclick={|_| users = users.invalidate(1)}>again</button>
+	{#if shown}<Card bind:users={users} />{/if}
+</main>

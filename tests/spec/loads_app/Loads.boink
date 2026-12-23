@@ -90,19 +90,19 @@ init! = |_flags, _ctx| m0
 	<button id="two" onclick={|_| user_id = 2}>two</button>
 	<button id="one" onclick={|_| user_id = 1}>one</button>
 	<button id="pick" onclick={|_| picked = Ok(3)}>pick</button>
-	<h1>{user.map(|u| u.name).ready() ?? "..."}{if user.loading() " (busy)" else ""}</h1>
-	<h3>{title(model)}</h3>
+	<h1 id="h1">{user.map(|u| u.name).ready() ?? "..."}{if user.loading() " (busy)" else ""}</h1>
+	<h3 id="h3">{title(model)}</h3>
 	{#await { user, projects, team }.Remote}
-		<p>wait</p>
+		<p id="p">wait</p>
 	{:then p}
-		<h2>{p.user.name} of {p.team}: {Str.join_with(p.projects, "")}<input id="in" /></h2>
+		<h2 id="h2">{p.user.name} of {p.team}: {Str.join_with(p.projects, "")}<input id="in" /></h2>
 	{:catch e}
 		<p>{Http.message(e)}</p>
 	{/await}
-	<h4>{chosen.map(|u| u.name).ready() ?? "none"}</h4>
-	<h5>{best.map(|u| u.name).ready() ?? "none"}</h5>
-	<b>{projects.ready().map_ok(|p| p.len().to_str()) ?? ""}{team.ready() ?? ""}</b>
-	<ol>{#each ids as id (id.to_str())}
+	<h4 id="h4">{chosen.map(|u| u.name).ready() ?? "none"}</h4>
+	<h5 id="h5">{best.map(|u| u.name).ready() ?? "none"}</h5>
+	<b id="b">{projects.ready().map_ok(|p| p.len().to_str()) ?? ""}{team.ready() ?? ""}</b>
+	<ol id="ol">{#each ids as id (id.to_str())}
 		{#await member(id)}<li>...</li>{:then m}<li>{m.name}<Card bind:users={users} id={id} /></li>{/await}
 	{/each}</ol>
 </main>

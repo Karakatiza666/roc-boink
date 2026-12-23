@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+import core.Loaded
+import Api
+
+# A server value: `init!` sets the entry of key 1, so the static render shows it and the page
+# starts with no request for it. Key 2 has no value: it renders its pending part and loads after the
+# mount. The value of `init!` never gets old.
+Model : { users : Loaded(U64, Str, [Canceled]) }
+
+first = users.at(1).from(Api.get_name!)
+second = users.at(2).from(Api.get_name!)
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { users: Loaded.empty({ keep: 4, max_age: 4_000_000_000_000_000 }).set(1, "Ann", 0) }
+</script>
+
+<main>
+	{#await first}<p id="first">wait</p>{:then v}<p id="first">{v}</p>{/await}
+	{#await second}<p id="second">wait</p>{:then v}<p id="second">{v}</p>{/await}
+	<button id="again" onclick={|_| users = first.reload()}>again</button>
+</main>

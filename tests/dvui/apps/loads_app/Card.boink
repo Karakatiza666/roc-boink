@@ -1,0 +1,16 @@
+<script lang="roc" component>
+import core.Loaded
+import Api
+
+Binds : { users : Loaded(U64, Api.User, Api.Problem) }
+Props : { id : U64 }
+
+user = users.at(id).from(Api.get_user!)
+</script>
+{#await user}
+	<label>wait</label>
+{:then u}
+	<label>{u.name}</label>
+{:catch _}
+	<label>failed</label>
+{/await}

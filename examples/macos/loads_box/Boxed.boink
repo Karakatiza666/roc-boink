@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+# A load in a native element that takes one child (`box`) and in one that takes only text
+# (`text`): docs/LOAD_DESIGN.md 2.7, 10. The node of a load is no view child (K3).
+Model : { n : U64, users : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+
+boxed = users.at(n).from(get!)
+beside = users.at(n + 1).from(get!)
+inline = users.at(n + 2).from(get!)
+labeled = users.at(n + 3).from(get!)
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { n: 1, users: Loaded.empty({ keep: 9, max_age: 60_000 }) }
+</script>
+
+<vstack>
+	<box>{#await boxed}<text>boxed wait</text>{:then u}<text>boxed {u}</text>{/await}</box>
+	<box>{@load beside}<text>beside {beside.ready() ?? "wait"}</text></box>
+	<text>{@load inline}inline {inline.ready() ?? "wait"}</text>
+	<text>{#await labeled}labeled wait{:then u}{u}{/await}</text>
+	<button onclick={|_| n = 2}>next</button>
+</vstack>

@@ -49,7 +49,7 @@ State that many components use lives in the `shared` field of the model. A compo
 
 ## Tasks
 
-A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. In a browser without JSPI, an app with tasks does not start (`mount` rejects) and a server-rendered page stays readable; an app without tasks needs no JSPI. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27. An app that sends HTTP has tasks, so it has this floor. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](gpu/DESIGN.md) 5.1 and 5.2 give the rules):
+A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. In a browser without JSPI, an app with tasks does not start (`mount` rejects) and a server-rendered page stays readable; an app without tasks needs no JSPI. A load in a template and a `<boink:query>` run in tasks, so an app with one of them needs JSPI. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27. An app that sends HTTP has tasks, so it has this floor. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](gpu/DESIGN.md) 5.1 and 5.2 give the rules):
 
 | Handler | Meaning |
 |---|---|

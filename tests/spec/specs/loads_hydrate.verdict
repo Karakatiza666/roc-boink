@@ -1,0 +1,16 @@
+test "a load that init! sets: in the static render, and no request"
+ok 1 expect-body-has "/loads_hydrate/" "<p id=\"first\">Ann</p>"
+ok 2 expect-body-has "/loads_hydrate/" "<p id=\"second\">wait</p>"
+ok 3 host "release-boot"
+ok 4 expect-adopted
+ok 5 host "expect-repairs" "0"
+ok 6 expect-text css "#first" "Ann"
+ok 7 expect-text css "#second" "user 2"
+ok 8 expect-storage "n-u-2" "1"
+ok 9 expect-no-storage "n-u-1"
+ok 10 click css "#again"
+ok 11 expect-text css "#first" "user 1"
+ok 12 expect-storage "n-u-1" "1"
+ok 13 expect-storage "n-u-2" "1"
+ok 14 expect-law
+passed 14 of 14

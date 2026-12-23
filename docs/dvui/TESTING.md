@@ -77,7 +77,8 @@ Line by line:
 - **`sim`** starts the simulation host. Time is virtual: it moves only by `advance`. HTTP is
   answered by the `route` lines. Nothing touches the network, so the test is fast and deterministic.
 - **`route METHOD URL STATUS "body" [MS]`** answers a request for `METHOD URL` after `MS`
-  milliseconds of virtual time. A request with no route gets a network error.
+  milliseconds of virtual time. A request with no route gets a network error. The first
+  line for a method and URL wins: a second answer for the same request needs another URL.
 - **`type #query "ro"`** puts the text into the input with id `query` and fires its `input` handler.
   The app's `Dvui.id("query")` gives the node its id.
 - **`advance 249`** moves the clock: sleeps end and routed responses arrive, in order.

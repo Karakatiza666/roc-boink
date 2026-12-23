@@ -1,0 +1,24 @@
+test "loads in a box and in a text on macOS"
+ok 1 stub-http "u1" "/u/1" 200 "ann"
+ok 2 stub-http "u2" "/u/2" 200 "bob"
+ok 3 stub-http "u3" "/u/3" 200 "cy"
+ok 4 stub-http "u4" "/u/4" 200 "di"
+ok 5 stub-http "u5" "/u/5" 200 "eve"
+ok 6 expect-count text "boxed wait" 1
+ok 7 expect-count text "beside wait" 1
+ok 8 run-effect 1
+ok 9 run-effect 2
+ok 10 run-effect 3
+ok 11 run-effect 4
+ok 12 expect-count text "boxed ann" 1
+ok 13 expect-count text "beside bob" 1
+ok 14 expect-count text "inline cy" 1
+ok 15 expect-count text "di" 1
+ok 16 click role button "next"
+ok 17 run-effect 5
+ok 18 expect-count text "boxed bob" 1
+ok 19 expect-count text "beside cy" 1
+ok 20 expect-count text "inline di" 1
+ok 21 expect-count text "eve" 1
+ok 22 expect-law
+passed 22 of 22

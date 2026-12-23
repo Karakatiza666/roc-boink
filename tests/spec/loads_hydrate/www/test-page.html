@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink hydration of a load that init! sets</title>
+</head>
+<body>
+  <!-- serve.mjs puts the page render of the view (build/<opt>/loads_hydrate.html) at the marker. -->
+  <div id="app"><!--ssr--></div>
+  <script>
+    // For the tests: the server nodes before the runtime starts.
+    window.serverNodes = [...document.getElementById('app').querySelectorAll('*')];
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    window.app = await mount({ wasm: './app.wasm', root: document.getElementById('app'), check: true, hydrate: true });
+    document.body.dataset.mounted = '';
+  </script>
+</body>
+</html>

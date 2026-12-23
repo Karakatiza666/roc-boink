@@ -1,0 +1,42 @@
+<script public lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+import core.Remote
+
+# The loads of an app with its public names (docs/LOAD_DESIGN.md 5.5, SCRIPT_MODULE_DESIGN 4.2): a
+# load whose body is the public `get_user!`, a public function with `user(m)`, and `init!` (a known
+# name) with `user(m)`.
+get_user! : U64, Io({}) => Try(Str, Http.Error)
+get_user! = |id, io| Http.get("/u/${id.to_str()}").send!(io, Http.as_text)
+
+title : Model -> Str
+title = |m| user(m).map(|u| "Hi ${u}").ready() ?? "nobody"
+</script>
+<script lang="roc">
+Model : { id : U64, users : Loaded(U64, Str, Http.Error) }
+
+user = users.at(id).from(get_user!)
+
+greeting : Model -> Str
+greeting = |m| "${title(m)}!"
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, _ctx| {
+	m = { id: 1, users: Loaded.empty({ keep: 4, max_age: 60_000 }).set(1, flags, 0) }
+	name = user(m).ready() ?? ""
+	if name == "" { ..m, id: 2 } else m
+}
+
+expect {
+	m = { id: 1, users: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+	title(m) == "nobody" and greeting({ ..m, users: m.users.set(1, "Ann", 0) }) == "Hi Ann!"
+}
+</script>
+
+<main>
+	{#await user}<p>wait</p>{:then u}<p>{u}</p>{/await}
+	<h1>{title(model)}</h1>
+	<h2>{greeting(model)}</h2>
+</main>

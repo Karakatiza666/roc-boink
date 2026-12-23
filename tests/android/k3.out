@@ -1,0 +1,88 @@
+> start
+= TEMPLATE 6 PROTO 20 HANDLER 1 SLOT 5 CLONE 9 TEXT 1 REMOVE 3 TIMER 1 | views 6 calls 18 blocks 6 tasks 3
+  @0 t1 start top
+  @0 t2 start top
+  @0 t3 start top
+  @0 t1 write (calls 6)
+  @0 t1 http 1 GET /u/2
+  @0 t2 write (calls 6)
+  @0 t2 http 2 GET /u/3
+  @0 t3 write (calls 6)
+  @0 t3 http 3 GET /u/4
+  @0 t4 start top
+  @0 t5 start top
+  @0 t6 start top
+  @0 t4 write (calls 0)
+  @0 t4 end
+  @0 t5 write (calls 0)
+  @0 t5 end
+  @0 t6 write (calls 0)
+  @0 t6 end
+> dump
+(window
+  (column
+    (text "title")
+    (text "beside wait")
+    (text "inline " "wait")
+    (text "labeled wait")
+    (button "next")))
+> reply 1 200 "bob"
+= TEMPLATE 2 PROTO 4 SLOT 1 CLONE 2 TEXT 1 REMOVE 1 | views 1 calls 16 blocks 7 tasks 2
+  @0 t1 http 1 answered 200
+  @0 t1 write (calls 8)
+  @0 t1 write (calls 0)
+  @0 t1 defer applied (calls 8)
+  @0 t1 end
+> reply 2 200 "cy"
+= TEXT 1 | views 0 calls 16 blocks 7 tasks 1
+  @0 t2 http 2 answered 200
+  @0 t2 write (calls 8)
+  @0 t2 write (calls 0)
+  @0 t2 defer applied (calls 8)
+  @0 t2 end
+> reply 3 200 "di"
+= TEMPLATE 2 PROTO 2 SLOT 1 CLONE 2 TEXT 1 REMOVE 1 TIMER_CANCEL 1 | views 0 calls 20 blocks 8
+  @0 t3 http 3 answered 200
+  @0 t3 write (calls 10)
+  @0 t3 write (calls 0)
+  @0 t3 defer applied (calls 10)
+  @0 t3 end
+> dump
+(window
+  (column
+    (text "title")
+    (text "beside " "bob")
+    (text "inline " "cy")
+    (text "di")
+    (button "next")))
+> click button "next"
+= CLONE 6 TEXT 2 REMOVE 6 TIMER 1 | views 1 calls 8 blocks 7 tasks 1
+  @0 t7 start top
+  @0 t8 start top
+  @0 t9 start top
+  @0 t7 write (calls 0)
+  @0 t7 end
+  @0 t8 write (calls 0)
+  @0 t8 end
+  @0 t9 write (calls 8)
+  @0 t9 http 4 GET /u/5
+  @0 t10 start top
+  @0 t10 write (calls 0)
+  @0 t10 end
+> reply 4 200 "eve"
+= CLONE 2 TEXT 1 REMOVE 1 TIMER_CANCEL 1 | views 0 calls 20 blocks 8
+  @0 t9 http 4 answered 200
+  @0 t9 write (calls 10)
+  @0 t9 write (calls 0)
+  @0 t9 defer applied (calls 10)
+  @0 t9 end
+> dump
+(window
+  (column
+    (text "title")
+    (text "beside " "cy")
+    (text "inline " "di")
+    (text "eve")
+    (button "next")))
+> render
+<column><text>title</text><text>beside cy</text><text>inline di</text><text>eve</text><button>next</button></column>

@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+Model : { teams : Loaded({}, Str, Http.Error) }
+
+team = teams.at({}).from(get_team!)
+
+# A file of the dev server (www/team).
+get_team! : {}, Io({}) => Try(Str, Http.Error)
+get_team! = |_, io| Http.get("/loads_boot/team").send!(io, Http.as_text)
+
+init : Str -> Model
+init = |_| { teams: Loaded.empty({ keep: 1, max_age: 60_000 }) }
+</script>
+<main>
+	<h1 id="title">Loads at boot</h1>
+	{#await team}
+		<p id="team">wait</p>
+	{:then name}
+		<p id="team">{name}</p>
+	{:catch e}
+		<p id="team">{Http.message(e)}</p>
+	{/await}
+	{@render children()}
+</main>

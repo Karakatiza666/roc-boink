@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+# A load in an element that holds only text (`text`) and beside one (docs/LOAD_DESIGN.md 2.7, 10,
+# K3). Android has no `box`: examples/macos/loads_box has the load in an element of one child.
+Model : { n : U64, users : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+
+beside = users.at(n + 1).from(get!)
+inline = users.at(n + 2).from(get!)
+labeled = users.at(n + 3).from(get!)
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { n: 1, users: Loaded.empty({ keep: 9, max_age: 60_000 }) }
+</script>
+
+<column>
+	<text>title</text>
+	{#await beside}<text>beside wait</text>{:then u}<text>beside {u}</text>{/await}
+	<text>{@load inline}inline {inline.ready() ?? "wait"}</text>
+	<text>{#await labeled}labeled wait{:then u}{u}{/await}</text>
+	<button onclick={|_| n = 2}>next</button>
+</column>
