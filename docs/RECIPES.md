@@ -882,6 +882,107 @@ Model : { rows : List(Row), picked : U64 }
 
 "Update every 10th row" of 1,000 rows (js-framework-benchmark, `examples/jsbench`) calls 100 holes with the statement, and 3,002 holes and 1,000 keys with `model = update_10th(model)`.
 
+## Search as you type, with a debounce
+
+`run` starts again when `query` changes, and the old task is canceled. A `sleep!` at its start is the debounce: a key press within 250 ms cancels the task before it sends anything. A newer search also cancels the request of an older one. The rules of effects are in [GUIDE.md](GUIDE.md#effects-boinkeffect).
+
+```
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Writer
+
+Model : { query : Str, hits : Str, busy : Bool }
+
+search! : Str, Io({}), { hits : Writer(Str), busy : Writer(Bool) } => Try({}, [Canceled])
+search! = |query, io, w| {
+	if query == "" {
+		w.hits.write!(|_| "")
+		w.busy.write!(|_| Bool.False)
+		return Ok({})
+	}
+	io.sleep!(250)?
+	w.busy.write!(|_| Bool.True)
+	hits =
+		match Http.get("/search").query("q", query).send!(io, Http.as_text) {
+			Ok(body) => body
+			Err(Canceled) => return Err(Canceled)
+			Err(HttpErr(p)) => Http.message(HttpErr(p))
+		}
+	w.hits.write!(|_| hits)
+	w.busy.write!(|_| Bool.False)
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { query: "", hits: "", busy: Bool.False }
+</script>
+
+<main>
+	<input bind:value={query} />
+	<boink:effect at={hits, busy} run={|io, w| search!(query, io, w)} />
+	{#if busy}
+		<p>Searching</p>
+	{/if}
+	<p>{hits}</p>
+</main>
+```
+
+When only one place shows the result, [`{#await}`](GUIDE.md#promises-await) needs no model field. Use the effect when the result stays in the model.
+
+## Focus a field after a change
+
+The effect mounts with the block that has the field, so it moves the focus when the field appears.
+
+```
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str, editing : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { name: "Ada", editing: Bool.False }
+</script>
+
+<main>
+	{#if editing}
+		<div>
+			<input id="name" bind:value={name} />
+			<boink:effect do={|ctx| ctx.focus!("#name")} />
+			<button onclick={|_| editing = Bool.False}>Done</button>
+		</div>
+	{:else}
+		<div>
+			<p>{name}</p>
+			<button onclick={|_| editing = Bool.True}>Edit</button>
+		</div>
+	{/if}
+</main>
+```
+
+## Tell the outside about the model
+
+The window title is `<boink:title>`, with no effect. For another system (a port, a log, analytics), `do` runs at the mount and again after each change of what it reads, here `theme` only.
+
+```
+<script lang="roc">
+import core.Ctx
+
+Model : { theme : Str, unread : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { theme: "light", unread: 0 }
+</script>
+
+<main>
+	<boink:title>Inbox ({unread})</boink:title>
+	<boink:effect do={|ctx| ctx.port_send!("theme", theme)} />
+	<button onclick={|_| unread = unread + 1}>New message</button>
+	<button onclick={|_| theme = "dark"}>Dark</button>
+</main>
+```
+
 ## Stored settings
 
 A value that must survive a restart is a `Stored(a)`: a name, an area and a codec. Make the key once, with the codec for the whole app, and name only the key at each call.

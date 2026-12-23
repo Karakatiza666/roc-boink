@@ -8,6 +8,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Script blocks: what is public](#script-blocks-what-is-public)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
+- [Effects: `<boink:effect>`](#effects-boinkeffect)
 - [HTTP](#http)
 - [Query cache](#query-cache)
 - [Storage](#storage)
@@ -241,6 +242,172 @@ Task.scope!(io, |s| {
 `spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured_l3/app.roc`, `examples/sockets_l3/app.roc`, `examples/chat_l3/app.roc` (the task code of `examples/dvui/chat_l3/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
+
+## Effects: `<boink:effect>`
+
+An effect keeps something outside the model in step with it: a timer loop, a socket, a request, the focus, a port. It is an element in the markup, so its life is the life of its block: the page, an `{#if}` branch, one item of an `{#each}`.
+
+Use an effect only when nothing else fits:
+
+| Need | Use |
+|---|---|
+| A value that follows from the model | A script function in a hole ([RECIPES.md](RECIPES.md#derived-values)) |
+| An answer to a click or a key | The handler |
+| Load a value to show it here | [`{#await}`](#promises-await) |
+| Load a value to share or cache | A load (a `Loaded` cache in the model) |
+| Keep a value stored | `<boink:persist>` ([Storage](#storage)) |
+| A timer, a window event | `<boink:every>`, `<boink:window>` |
+| The window title | `<boink:title>` |
+| A socket, a stream, a loop, a system outside the model | `<boink:effect run>` |
+| Tell the outside about a change (focus, port, analytics) | `<boink:effect do>` |
+
+```
+<boink:effect at={hits, busy} run={|io, w| search!(query, io, w)} />
+<boink:effect at={seconds} run={clock!} />
+<boink:effect do={|ctx| ctx.port_send!("theme", theme)} />
+```
+
+| Attribute | Meaning |
+|---|---|
+| `run={task}` | A task. It starts when the block mounts. When a value that it reads changes, the old task is canceled and a new one starts |
+| `do={\|ctx\| ...}` | Commands that end at once. They run when the block mounts, and again when a value that they read changes |
+| `at={places}` | The only places that the task of `run` can write. The grammar of `ctx.at(...)`. Not with `do` |
+| `key={e}` | A `Str` that replaces the derived key |
+| `name="..."` | The name of the task in traces |
+
+An effect has `run` or `do`, not both, and no children. When its block goes, its task is canceled and the task's `defer!` writes apply. A server render runs no effect.
+
+### `run`: a task
+
+`run` is a lambda or the name of a script function. It gets `io : Io({})` (HTTP, sleep, time, child tasks, but no model) and, with `at`, the writers:
+
+| `at` | Type of the task |
+|---|---|
+| one path, `at={hits}` | `Io({}), Writer(T) => Try({}, [Canceled, ..e])` |
+| several, a name or a group, `at={hits, busy, start: (busy, error)}` | `Io({}), W => Try({}, [Canceled, ..e])`, where `W` is a record of writers (`w.hits`, `w.start`) |
+| none | `Io({}) => Try({}, [Canceled, ..e])`: it writes nothing |
+
+A loop is a task that calls itself. Put it in an `{#if}` to stop it:
+
+```
+clock! : Io({}), Writer(U64) => Try({}, [Canceled])
+clock! = |io, w| {
+	io.sleep!(1000)?
+	w.write!(|n| n + 1)
+	clock!(io, w)
+}
+```
+
+```
+{#if open}
+	<boink:effect at={seconds} run={clock!} />
+{/if}
+```
+
+In a row of an `{#each}`, `at` names the row, and each row has its own task:
+
+```
+{#each rows as row (row.id)}
+	<li>
+		{row.found}
+		<boink:effect at={row.found} run={|io, w| look!(row.q, io, w)} />
+	</li>
+{/each}
+```
+
+The task has the values that `run` reads at its start. To read a value and not track it, put its path in `at` and read it through its writer. A writer that is not written costs no refresh:
+
+```
+find! : Str, Io({}), Writer(Str), Writer(Str) => Try({}, [Canceled])
+find! = |q, _io, hits, lang| {
+	l = lang.read!(|x| x)
+	hits.write!(|_| "${q} ${l}")
+	Ok({})
+}
+```
+
+```
+<boink:effect at={hits, lang} run={|io, w| find!(query, io, w.hits, w.lang)} />
+```
+
+### `do`: commands
+
+`do` is a lambda with one parameter. Its type is `Cmd`: `after!`, `debounce!`, `cancel!`, `log!`, `port_send!`, `show_modal!`, `close_modal!`, `focus!`, `focus_last!`, `scroll_to!`, `release_pointer!`, `unlock_pointer!`, and the router commands (`Router.push!` and the others). The body can use local names, `if`, `match` and `for`.
+
+A `Cmd` cannot write the model and cannot start a task, also in a script function that gets it. A reply of `after!` or `debounce!` runs on nothing, so it refreshes nothing. For a delayed write, use `run` with `io.sleep!`.
+
+### The key
+
+With no `key`, boink makes the key from what `run` or `do` reads, at the paths that it reads. It follows pure script functions.
+
+| Code | Key |
+|---|---|
+| `\|io, w\| search!(query, lang, io, w)` | `query`, `lang` |
+| `\|io, w\| load!(feed.url, io, w)` | `feed.url`, not all of `feed` |
+| `\|io, w\| look!(row.q, io, w)` in a row | `row.q` |
+| `\|io, w\| go!(request(model), io, w)`, where `request` reads `query` | `query` |
+| `{clock!}` | nothing: it starts once for each mount |
+
+A write that leaves the key equal does nothing. `boink explain` shows the key of each effect, and the editor shows it when you point at `run` or `do`.
+
+Write `key={e}` when the derived key is not what you want:
+
+| Case | `key` |
+|---|---|
+| Start again only on a change of one value | `key={version.to_str()}`. `boink explain` lists what the code reads and the key does not (`not tracked: lang`) |
+| Once for each mount | `key={""}` |
+| A large list: the key text is built at each write that reaches the list | A version number of the list |
+| A value of an opaque type with no `to_inspect` | Read a plain field, give the type a `to_inspect` that shows each part that matters, or write `key` |
+
+### In a component
+
+`run` and `do` work in a component (its handlers stay pure). `at` names the binds, or an item of one. A component has no `model`. The key reads binds and props:
+
+```
+<script lang="roc" component>
+import core.Io
+import core.Writer
+
+Binds : { result : Str }
+
+Props : { query : Str }
+
+look! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |q, _io, w| {
+	w.write!(|_| "found ${q}")
+	Ok({})
+}
+</script>
+
+<div>
+	<boink:effect at={result} run={|io, w| look!(query, io, w)} />
+	<p>{result}</p>
+</div>
+```
+
+A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). boink checks each use, and also the components that the component uses. In the content of a slot, `at` names places of the template that writes the content, never a slot argument.
+
+### Messages
+
+| Message | When | What to do |
+|---|---|---|
+| EFFECT CYCLE (error) | `at` overlaps a value that the derived key reads: each write would start the task again | Read the value with `w.name.read!`, write a `key`, or write another place |
+| EFFECT CYCLE (warning) | `at` overlaps a value that your `key` reads | Make sure that the key stops changing. `key={phase} at={phase}` is one step for each phase |
+| EFFECT KEY | The code reads all of `model`, or a value of an opaque type with no `to_inspect` | Pass the fields that the task needs, or write `key` |
+| EFFECT DO | A write, or a task, in the body of `do` | Start a task with `run` |
+| EFFECT FORM | `on=`, both or none of `run` and `do`, `at` with `do`, children, or an effect in the body of a recursive part | Follow the message. For `on=`, it prints the new form of your own text |
+| SLOT | `at` names a slot argument | Write a place of the template that writes the slot content |
+| A Roc error: `run!` on a value whose type does not have that method | A script function that gets the `Cmd` starts a task | Start the task with `run` |
+
+### Limits
+
+| Limit | Detail |
+|---|---|
+| JSPI | `run` needs JSPI in a browser, as each task does (see [Tasks](#tasks)). `do` does not |
+| Two effects | boink does not check two effects that write each other's keys. `boink explain` shows both |
+| Recursive part | No effect in the body of a recursive part. Put it in a component that the part uses |
+| The value of a `run` | It is the value at the start of the task. A later write starts a new task, or read it through a writer |
+| Removing its own block | An effect in `{#if phase == Checking}` that writes `phase` removes itself: that write lands, and the task is canceled there. Make such a write the last step |
 
 ## HTTP
 

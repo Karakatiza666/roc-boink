@@ -179,7 +179,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `onclick={\|_, ctx\| ctx.after!(...); flash = "x"}` (a `Ctx` parameter, or an effect statement) at the root | `On(..., With(...))` through `boink_acts_with!`; the `Ctx` parameter reads `boink_ctx` | 2 (done) |
 | the same in an item | the handler is at the root type; its `Ctx` parameter is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
 | `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
-| `<boink:effect name="n" on={\|_, ctx\| ctx.at(p).run!(...)} />`, `<boink:effect key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template). Before step X2: `<boink:task>` | 3 (done) |
+| `<boink:effect at={p} run={t} />`, `<boink:effect do={f} />` (docs/EFFECT_DESIGN.md) | a task node: `Sub("task", "name ", With(...))`, under one `Switch(2, key, ...)` when the effect reads something or has a `key`. Before step X2: `<boink:task>` | 3 (done) |
 | `ctx.at(hits, busy, start: (busy, error)).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | a task with writers (4.8): `boink_ctx.run!(boink_at_N(\|io, w\| t))`, writer tokens in the op | X2 (done) |
 | `ctx.at(p).debounce!(k, ms, f)` | a write of one path or one group after a delay (4.8): `boink_ctx.latest!(k, boink_at_N(Writer.late(ms, f)))` | done |
 | `<boink:query key={k} bind:value={p} max_age={ms} load={f} />` in a page or a layout | `Switch(2, p.marker(k), \|_\| Sub("task", ">p query", ...))`, whose handler is `ctx.root().first!("query:${k}", boink_at_N(Writer.load_due(k, ms, f)))`. In an app template: `View.query` | done |
@@ -329,18 +329,18 @@ A handler that needs its `Ctx` (effects, tasks, replies, focus, edits it reports
 onclick={|_| count = count + 1}                          # pure: no Ctx
 onclick={|_, ctx| ctx.after!(2000, |m| { ..m, flash: "" }); flash = "Saved"}
 oninput={|text, c| c.log!(text); draft = text}           # any name
-<boink:effect name="poll" on={|_, ctx| ctx.run!(poll!)} />
+<boink:effect name="poll" run={poll!} />
 ```
 
 | Rule | Detail |
 |---|---|
-| Form | `\|e, ctx\|`: the event's parameter (a name or `_`) first, the `Ctx` second, comma-separated as in a Roc lambda. Every handler attribute (`on<event>=`, `on=` of a subscription and of `<boink:effect>`); not `bind:` |
+| Form | `\|e, ctx\|`: the event's parameter (a name or `_`) first, the `Ctx` second, comma-separated as in a Roc lambda. Every handler attribute (`on<event>=`, `on=` of a subscription; `do=` of `<boink:effect>` has its own `Cmd`, docs/EFFECT_DESIGN.md 6); not `bind:` |
 | Binding | The name reads `boink_ctx`, the `Ctx(Model)` of the act; in an `{#each}` item, `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, the item's `Ctx` of the innermost `{#each}` (4.3). The same in a `{#match}` case, an `{#await}` part and a snippet body: the handler's own parameter, never a name of the block |
 | Table | A handler with a `Ctx` parameter is in the act table `boink_acts_with!` (the row "Two act tables" below), as is a handler with an effect statement (a `name!` call) or an edit report; any other is pure. `\|e, _\|` is the same as `\|e\|` |
 | Not used | A `Ctx` parameter the body does not read still makes the act a `Ctx` act. Prefer one parameter |
 | Name | Checked as the event's parameter (4.4): a model field, a prop, `model`, a template name in scope, a Roc keyword or a `boink_` name is `NAME CLASH` or `HANDLER PARAMETER`. The two parameters have different names. `ctx` is not reserved: a field, a prop or a `<script>` name may be `ctx` |
 | `ctx` with no parameter | A handler that reads `ctx` with no `Ctx` parameter (the form before 0.0.3) is boink error `HANDLER PARAMETER`, which gives the rewrite: `` `ctx` is not bound: name the handler's `Ctx` as its second parameter, `onclick={\|_, ctx\| ...}`. `` |
-| Components | The handlers of a component are pure (version 3): a `Ctx` parameter there is boink error `COMPONENT`. A page or layout of `routes/` (4.6, RT2) is the exception: its handlers take the root's `Ctx` |
+| Components | The handlers of a component are pure (version 3): a `Ctx` parameter there is boink error `COMPONENT`. `<boink:effect>` works in a component (docs/EFFECT_DESIGN.md 7). A page or layout of `routes/` (4.6, RT2) is the exception: its handlers take the root's `Ctx` |
 | Items of a part value or a payload | A handler with a `Ctx` parameter in an item of an `{#each}` over an `{#await}` part value or a `{:case}` payload is `AWAIT EACH` or `MATCH EACH`, at the parameter |
 | Language server | Hover on the parameter gives `Ctx(Model)` (in an item `Ctx(Item)`); completion offers it in the body and offers no `ctx` in a handler without it; the `HANDLER PARAMETER` error above is a diagnostic at the name |
 
@@ -609,8 +609,7 @@ A `<boink:...>` element is a subscription: it runs while its block is mounted (a
 | `<boink:media feature="prefers-color-scheme" on={\|e\| ...} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", On("media", ...))`, as `Html.on_scheme` (DVUI: `Dvui.on_scheme`) | `"dark"` or `"light"` |
 | `<boink:media feature="prefers-reduced-motion" on={\|e\| ...} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", On("media", ...))`, as `Html.on_reduced_motion` (DVUI: `Dvui.on_reduced_motion`) | `"reduce"` or `"no-preference"` |
 | `<boink:frame on={\|e\| ...} />` (A9, docs/ANIMATION_DESIGN.md 8.7) | `Sub("frame", "", On("frame", ...))`, as `Html.on_frame`; put it in `{#if v.moving()}` | the frame time in ms, an `F64` (`F64.from_str(ev) ?? 0`: the schema entry's `value`) |
-| `<boink:effect name="poll" on={\|_, ctx\| ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
-| `<boink:effect key={query} on={\|_, ctx\| ctx.at(found).run!(\|io, w\| search!(query, io, w))} />` | `Switch(0, key, \|boink_key\| Sub("task", ">/found  ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one. The writer tokens of 4.8 lead the argument | |
+| `<boink:effect run={t} />`, `<boink:effect do={f} />`, with `at`, `key`, `name` | a task node, `Sub("task", ...)`; the writer tokens of 4.8 lead the argument (docs/EFFECT_DESIGN.md 6) | |
 
 The `media` argument is the feature, then its keywords, the default last (`docs/COLOR_SCHEME_DESIGN.md` 5). boink takes the keywords from its feature table (`media_features`, `zig/boink/src/gen.zig`); another feature is the error `SUBSCRIPTION`. The handler runs once when the node mounts, then on each change.
 

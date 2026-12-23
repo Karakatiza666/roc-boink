@@ -41,7 +41,7 @@ if [ "${part%/*}" = 1 ]; then
 	echo "== boink lsp (worker), part $part"
 	timeout 520 python3 tests/lsp/client.py "${roc_args[@]}" --part "$part" -- "$server" lsp || fail=1
 	echo "== boink lsp --in-process"
-	timeout 60 python3 tests/lsp/client.py --only messages,complete,define,hover,loads,debounce,crossfile -- "$server" lsp --in-process || fail=1
+	timeout 60 python3 tests/lsp/client.py --only messages,complete,effect,define,hover,loads,debounce,crossfile -- "$server" lsp --in-process || fail=1
 else
 	echo "== boink lsp (worker), part $part: the broken-buffer sweep"
 	timeout 520 python3 tests/lsp/client.py --only broken --part "$part" -- "$server" lsp || fail=1

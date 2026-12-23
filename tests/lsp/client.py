@@ -432,7 +432,7 @@ def check_complete(srv):
     expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1),
                  ["boink:port", "boink:every", "boink:window", "boink:effect", "boink:media", "boink:frame", "boink:title", "boink:leave", "boink:persist", "boink:query"], lambda l: l.startswith("boink:"))
     srv.edit(feat, (ln, col), (ln, col + 2), "<boink:effect ", 9)
-    expect_order("complete: task node attributes", srv.at("textDocument/completion", feat, ln, col + 14), ["name", "key", "on"])
+    expect_order("complete: the attributes of <boink:effect>, and no `on`", srv.at("textDocument/completion", feat, ln, col + 14), ["run", "do", "at", "key", "name"])
     # After `in:` the kinds of the static directive, after `in:css|` its modifiers in schema order (D3).
     srv.edit(feat, (ln, col), (ln, col + 14), "<p in:", 10)
     expect_order("complete: the kinds after in:", srv.at("textDocument/completion", feat, ln, col + 6), ["in:css", "in:fade", "in:fly", "in:slide", "in:scale", "in:blur", "in:custom"])
@@ -551,6 +551,30 @@ Model : { rows : List(Row), sel : Str }
   <p>{sel}</p>
 </ul>
 """
+
+
+# `<boink:effect>` (docs/EFFECT_DESIGN.md): an effect with `run` and writers, and one with `do`.
+EFFECT_RUN = os.path.join(ROOT, "tests/boink/effect_keys/Keys.boink")
+EFFECT_DO = os.path.join(ROOT, "tests/spec/effect_do_tpl/EffectDo.boink")
+
+
+def check_effect(srv):
+    text = srv.open(EFFECT_DO)
+    H = lambda needle, after=0: srv.at("textDocument/hover", EFFECT_DO, *pos_of(text, needle, after))
+    expect_hover("hover: the parameter of `do` is a Cmd", H("do={|ct"), ["ctx : Cmd", "starts no task"], ["Ctx("])
+    expect_hover("hover: the `Cmd` in the body of `do`", H("\n\t\tct"), ["ctx : Cmd"], ["Ctx("])
+    srv.close(EFFECT_DO)
+    text = srv.open(EFFECT_RUN)
+    at = lambda m, needle, after=0: srv.at("textDocument/" + m, EFFECT_RUN, *pos_of(text, needle, after))
+    lno = lambda needle: text[:text.index(needle)].count("\n")
+    w = at("hover", "at={feed.items} run={|io, w")
+    expect_hover("hover: the writer of one path of `at`", w, ["w : Writer(List(Str))", "writes `feed.items`"])
+    expect_hover("hover: `run` shows the derived key", at("hover", "<boink:effect at={feed.items} ru"), ["reads `feed.url`"])
+    expect_labels("complete: the parameters of `run`", at("completion", "search!(query, lang, "), ["io", "w", "query"])
+    expect_def("define: a script function in `run`", at("definition", "run={clock", -1), EFFECT_RUN, lno("clock! : "))
+    expect_def("define: a model field in `run`", at("definition", "load!(feed.ur"), EFFECT_RUN, lno("Feed : {"))
+    expect_def("define: a parameter of `run`", at("definition", "search!(query, lang, io, w"), EFFECT_RUN, lno("run={|io, w| search!"))
+    srv.close(EFFECT_RUN)
 
 
 def expect_def(name, result, path, line):
@@ -1066,6 +1090,8 @@ def main():
         check_const_place(srv)
     if want("complete"):
         check_complete(srv)
+    if want("effect"):
+        check_effect(srv)
     if want("define"):
         check_define(srv)
     if want("hover"):

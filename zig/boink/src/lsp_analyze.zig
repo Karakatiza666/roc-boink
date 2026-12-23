@@ -857,6 +857,57 @@ fn pathBefore(a: Allocator, src: []const u8, start: usize, off: usize) Before {
     return .{ .path = segs.items, .partial_start = partial_start };
 }
 
+// ---- `<boink:effect>` ----
+
+const effect_attrs = [_][2][]const u8{
+    .{ "run", "run={|io, w| ...}: a task, canceled and started again when a value it reads changes" },
+    .{ "do", "do={|ctx| ...}: commands that end at once, run again when a value it reads changes" },
+    .{ "at", "at={places}: the only places that the task of `run` can write" },
+    .{ "key", "key={expr}: a Str that replaces the derived key" },
+    .{ "name", "name=\"...\": the name of the task in traces" },
+};
+
+/// A parameter of the lambda of `run` or `do` in a `<boink:effect>`: `word` as `io`, the
+/// writers or the `Cmd`. `at` is the offset of its name between the bars.
+const EffectParam = struct { at: u32, kind: enum { io, writers, cmd } };
+
+fn effectParam(src: []const u8, c: Context, word: []const u8) ?EffectParam {
+    if (c != .expr or c.expr.owner != .attr or !std.mem.eql(u8, c.expr.tag, "boink:effect")) return null;
+    const run = std.mem.eql(u8, c.expr.word, "run");
+    if (!run and !std.mem.eql(u8, c.expr.word, "do")) return null;
+    const p = parse.handlerParam(src, c.expr.start, src.len) orelse return null;
+    if (std.mem.eql(u8, p.name.text(src), word)) return .{ .at = p.name.start, .kind = if (run) .io else .cmd };
+    if (run) if (p.ctx) |w| if (std.mem.eql(u8, w.text(src), word)) return .{ .at = w.start, .kind = .writers };
+    return null;
+}
+
+/// The text of `at={...}` in the `<boink:effect>` around `off`, or null.
+fn effectPlaces(src: []const u8, off: usize) ?[]const u8 {
+    var i = (std.mem.lastIndexOf(u8, src[0..off], "<boink:effect") orelse return null) + "<boink:effect".len;
+    while (i < src.len and src[i] != '>') {
+        if (src[i] == '{') {
+            const e = balanced(src, i + 1, '}') orelse return null;
+            if (std.mem.endsWith(u8, src[0..i], " at=") or std.mem.endsWith(u8, src[0..i], "\tat=") or std.mem.endsWith(u8, src[0..i], "\nat=")) return std.mem.trim(u8, src[i + 1 .. e], " \t\r\n");
+            i = e + 1;
+        } else i += 1;
+    }
+    return null;
+}
+
+fn effectParamHover(a: Allocator, scope: *Scope, src: []const u8, off: usize, word: []const u8, p: EffectParam) Allocator.Error![]const u8 {
+    switch (p.kind) {
+        .io => return std.fmt.allocPrint(a, "```roc\n{s} : Io({{}})\n```\nthe effects of the task: HTTP, sleep, time, child tasks. It has no model\n", .{word}),
+        .cmd => return std.fmt.allocPrint(a, "```roc\n{s} : Cmd\n```\ncommands that end at once: port send, focus, dialog, scroll, log, delay, navigation. It starts no task and writes nothing\n", .{word}),
+        .writers => {
+            const places = effectPlaces(src, off) orelse return std.fmt.allocPrint(a, "`{s}`: the writers of `at`, but this effect has no `at`\n", .{word});
+            // One path with no name gives a `Writer(T)`; else a record of writers.
+            if (leadingPath(a, places)) |path| if ((try std.mem.join(a, ".", path)).len == places.len) if (scope.typeOfPath(path)) |t|
+                return std.fmt.allocPrint(a, "```roc\n{s} : Writer({s})\n```\nwrites `{s}`, and nothing else\n", .{ word, std.mem.trim(u8, t.text, " \t\r\n"), places });
+            return std.fmt.allocPrint(a, "`{s}`: the writers of `at={{{s}}}`, and nothing else\n", .{ word, places });
+        },
+    }
+}
+
 // ---- completion ----
 
 /// CompletionItemKind of the protocol.
@@ -1300,8 +1351,12 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
                 try out.append(a, .{ .label = "load", .kind = K.property, .detail = "Str, Io(Model) => Try(a, [Canceled, ..e]): loads the value of a key" });
                 return;
             }
+            // `<boink:effect>` (docs/EFFECT_DESIGN.md 4): its attributes, and no `on`.
+            if (x.task) {
+                for (effect_attrs) |w| try out.append(a, .{ .label = w[0], .kind = K.property, .detail = w[1] });
+                return;
+            }
             if (x.arg) |n| try out.append(a, .{ .label = n, .kind = K.property });
-            if (x.task) try out.append(a, .{ .label = "key", .kind = K.property });
             if (x.key_names.len > 0) try out.append(a, .{ .label = "keys", .kind = K.property, .detail = "a shortcut: ctrl+shift+s, escape" });
         }
         try out.append(a, .{ .label = "on", .kind = K.event });
@@ -1496,6 +1551,15 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     for (self.props) |f| if (!(try seen.getOrPut(a, f.name)).found_existing)
         try out.append(a, .{ .label = f.name, .kind = K.property, .detail = try std.fmt.allocPrint(a, "{s} (prop)", .{f.ty}) });
     if (!self.component and !scope.at.in_snippet) try out.append(a, .{ .label = "model", .kind = K.variable, .detail = self.model });
+    // The parameters of `run` and `do` of a `<boink:effect>`.
+    if (owner == .attr and std.mem.eql(u8, tag, "boink:effect")) if (parse.handlerParam(src, start, src.len)) |p| if (off >= p.body) {
+        const run = std.mem.eql(u8, word, "run");
+        if (run or std.mem.eql(u8, word, "do")) {
+            const first = p.name.text(src);
+            if (!(try seen.getOrPut(a, first)).found_existing) try out.append(a, .{ .label = first, .kind = K.variable, .detail = if (run) "Io({})" else "Cmd" });
+            if (run) if (p.ctx) |w| if (!(try seen.getOrPut(a, w.text(src))).found_existing) try out.append(a, .{ .label = w.text(src), .kind = K.variable, .detail = "the writers of `at`" });
+        }
+    };
     const handler = owner == .attr and std.mem.startsWith(u8, word, "on");
     if (handler) {
         if (paramAt(src, start, off)) |p| if (!(try seen.getOrPut(a, p)).found_existing)
@@ -1697,6 +1761,10 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
                 return out.items;
             }
             const before = pathBefore(a, src, x.start, ws);
+            if (before.path.len == 0) if (effectParam(src, contextAt(req.schema, src, off), word)) |p| {
+                try out.append(a, locAt(an.self, p.at, word.len));
+                return out.items;
+            };
             const tree = treeAt(a, src, req.good, off);
             var scope = Scope.init(&an, tree, src, off);
             if (before.path.len > 0) {
@@ -1853,6 +1921,12 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         try md.print(a, "```roc\n{s} : Ctx({s})\n```\n{s}\n", .{ word, an.self.model, ctx_detail });
         range = rangeOf(src, ws, we);
     };
+    // The parameters of `run` and `do` of a `<boink:effect>`: `io`, the writers, the `Cmd`.
+    if (md.items.len == 0 and ctx == .expr and (ws == 0 or src[ws - 1] != '.')) if (effectParam(src, ctx, word)) |p| {
+        var scope = Scope.init(&an, treeAt(a, src, req.good, off), src, off);
+        try md.appendSlice(a, try effectParamHover(a, &scope, src, ctx.expr.start, word, p));
+        range = rangeOf(src, ws, we);
+    };
     // KE1: `e.key`, `e.mods.primary` of a typed event: the field's type and doc.
     if (md.items.len == 0 and param != null and ctx == .expr) if (typedEvent(req.schema, ctx.expr.tag, ctx.expr.ty, ctx.expr.word)) |te| {
         const before = pathBefore(a, src, ctx.expr.start, ws);
@@ -1953,7 +2027,9 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         range = rangeOf(src, ws, h.end);
     };
     // The read or write set of the hole, handler, keys or label scope around the point.
-    if (try explainAt(a, src, off, rows)) |text| {
+    // The names `run` and `do` of a `<boink:effect>` show the rows of their braces: the key.
+    const effect_name = ctx == .attr_name and std.mem.eql(u8, ctx.attr_name.tag, "boink:effect") and (std.mem.eql(u8, word, "run") or std.mem.eql(u8, word, "do")) and std.mem.startsWith(u8, src[we..], "={");
+    if (try explainAt(a, src, if (effect_name) we + 2 else off, rows)) |text| {
         if (md.items.len > 0) try md.appendSlice(a, "\n---\n\n");
         try md.appendSlice(a, text);
     }
