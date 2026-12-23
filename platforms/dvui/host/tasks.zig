@@ -61,7 +61,7 @@
 //!   first use; `shutdown` cancels every task, runs the loop up to 2 s (defers apply),
 //!   then flushes and stops the IO threads.
 //!
-//! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on job threads, which run
+//! - `core.Worker` (kinds 140 to 142, hostlib/jobs): byte jobs on job threads, which run
 //!   the app's `roc_job` and never touch a fiber or the tree. 140 submits, 141 waits (a
 //!   cancellation point), 142 cancels; the asker's cancel or end cancels its jobs. A job's
 //!   timeout is a deadline on the host's clock. A thread's answer comes in through the

@@ -10,7 +10,7 @@
 //!   mark (a guard hit inside host code is fatal). Hosted functions do the same
 //!   (`hosted.zig`). The model is `tests/dvui/fiberpf/host.zig`.
 //! - **`roc_crashed`.** On a fiber: abandon the task (R14). On the main stack: fatal.
-//! - **Job threads** (`core.Worker`, hostlib/jobs): `roc_job` runs on them, so `live` and
+//! - Job threads (`core.Worker`, hostlib/jobs): `roc_job` runs on them, so `live` and
 //!   `total` are atomic. In a job, an allocation is a stop point, a crash or a lack of memory
 //!   loses the job only, and `dbg` and `expect` write to standard error.
 //! - **Boxed functions** are called with `callErased` (the same ABI as the wasm host)
