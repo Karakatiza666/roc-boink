@@ -208,6 +208,9 @@
 #                                       and the rect and pixel goldens (BOINK_BLESS=1); the specs'
 #                                       goldens: BOINK_BLESS=1 zig build spec-blitz
 #
+#   scripts/blitz.sh jobs-tests [T]     the job pool and guard tests (tests/blitz/jobs/run.sh): built
+#                                       and run here, or cross-built for target T
+#                                       (x86_64-pc-windows-gnullvm: the x64mingw job of blitz-targets)
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
 # ~/.cargo/bin/cargo), CARGO_TARGET_DIR (default .tmp/blitz/target), TMPDIR (.tmp/tmp).
 # Runs under bash 3.2 and BSD tools (macOS) as under Linux (M7); Windows runs bundles
@@ -2047,6 +2050,41 @@ bless() {
 	BLESS=1 ui
 }
 
+# `scripts/blitz.sh jobs-tests [TARGET]`: the unit test binaries of the scheduler (boink-sched)
+# and of the host in $OUT/jobs-tests/TARGET/ with tests/blitz/jobs/run.sh. For this machine
+# (the default) it runs them; for another target it cross-builds them only (with_cross).
+jobs_tests() {
+	local t=${1:-$NATIVE} dir crate name file exe
+	dir=$OUT/jobs-tests/$t
+	if [ "$t" != "$NATIVE" ] && ! target_installed "$t"; then echo "blitz: jobs-tests $t: skipped (rustup target add $t)"; return 77; fi
+	sources || return 1
+	rm -rf "$dir"
+	mkdir -p "$dir"
+	for crate in sched host; do
+		case $crate in
+		sched) name=boink_sched file=boink-sched-tests ;;
+		host) name=host file=blitz-host-tests ;;
+		esac
+		if [ "$t" = "$NATIVE" ]; then
+			(cd "$PF/$crate" && "$CARGO" test --release -j6 --no-run --message-format=json-render-diagnostics) > "$dir/$crate.json" || return 1
+		else
+			(cd "$PF/$crate" && with_cross "$t" "$CARGO" test --release -j6 --no-run --target "$t" --message-format=json-render-diagnostics) > "$dir/$crate.json" || return 1
+		fi
+		exe=$(python3 -I -c 'import json,sys
+for l in open(sys.argv[1]):
+    try: m = json.loads(l)
+    except ValueError: continue
+    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"] and m["target"]["name"] == sys.argv[2]: print(m["executable"])' "$dir/$crate.json" "$name" | tail -1)
+		[ -n "$exe" ] || { echo "blitz: FAIL jobs-tests: no test binary of $name"; return 1; }
+		case $exe in *.exe) file=$file.exe ;; esac
+		cp "$exe" "$dir/$file"
+		rm "$dir/$crate.json"
+	done
+	cp tests/blitz/jobs/run.sh "$dir/"
+	echo "blitz: jobs-tests: $(ls "$dir" | tr '\n' ' ')in $dir"
+	[ "$t" != "$NATIVE" ] || bash "$dir/run.sh" "$dir"
+}
+
 case ${1:-} in
 glue) shift; glue "$@" ;;
 sources) sources ;;
@@ -2085,6 +2123,7 @@ windows) host > /dev/null; windowed windows_check ;;
 wayland) host > /dev/null; windowed wayland_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;
+jobs-tests) shift; jobs_tests "$@" ;;
 windows-bundle) windows_bundle ;;
 *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -789,6 +789,7 @@ pub fn roc_run(msg: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicU64;
 
     /// The test's `run`: `sum N` the sum of 0 to N-1; `spin` a pure loop; `deep` a recursion
@@ -806,12 +807,10 @@ mod tests {
                 v.extend_from_slice(s.to_string().as_bytes());
                 v
             }
-            b"spin" => {
-                let mut i = 0u64;
-                loop {
-                    i = std::hint::black_box(i.wrapping_add(1));
-                }
-            }
+            // No allocation: only `guard::interrupt` can leave it. SPINS says it runs.
+            b"spin" => loop {
+                SPINS.fetch_add(1, Ordering::Relaxed);
+            },
             b"deep" => {
                 let mut v = vec![1];
                 v.extend_from_slice(deep(0).to_string().as_bytes());
@@ -841,6 +840,7 @@ mod tests {
         pad[(n % 32) as usize].wrapping_add(deep(n.wrapping_add(1)))
     }
 
+    static SPINS: AtomicU64 = AtomicU64::new(0);
     static NOW: AtomicU64 = AtomicU64::new(0);
     fn clock() -> u64 {
         NOW.load(Ordering::SeqCst)
@@ -872,29 +872,78 @@ mod tests {
         }
     }
 
-    /// One test: the pool's state is the process's.
-    #[test]
-    fn a_sum_a_crash_a_missing_name_a_timeout_a_cancel_a_stop_at_an_allocation_and_an_overflow() {
-        guard::install();
-        init(Config { run: test_run, wake: None, clock, notify: |_| {} });
-        set_limit(1);
+    /// Wait until a `spin` job loops: a stop before that only meets the flag, not Roc code.
+    fn spinning(from: u64) {
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while SPINS.load(Ordering::Relaxed) < from + 1000 {
+            assert!(std::time::Instant::now() < end, "the spin job did not start in 20 s");
+            std::thread::yield_now();
+        }
+    }
 
+    /// A pool of `limit` threads for one test: the pool's state is the process's, so one test
+    /// at a time; its threads stop when the test ends, passed or not.
+    struct Pool(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+    impl Pool {
+        fn new(limit: u32) -> Pool {
+            static ONE: Mutex<()> = Mutex::new(());
+            let g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            guard::install();
+            NOW.store(0, Ordering::SeqCst);
+            init(Config { run: test_run, wake: None, clock, notify: |_| {} });
+            set_limit(limit);
+            Pool(g)
+        }
+    }
+
+    impl Drop for Pool {
+        fn drop(&mut self) {
+            deinit();
+        }
+    }
+
+    /// A new job gets its result, and no stopped thread is left.
+    fn pool_works() {
+        let d = submit(1, "sum\t0\t0", b"10");
+        assert_eq!(settle_all(d), (200, b"45".to_vec()));
+        release(d);
+        drain();
+        assert_eq!(counts(), (counts().0, 0, 0, 0));
+        assert!(counts().0 >= 1);
+    }
+
+    // The names below are in tests/blitz/jobs/run.sh, which runs each by itself.
+
+    #[test]
+    fn a_job_gives_its_result() {
+        let _p = Pool::new(1);
         let a = submit(1, "sum\t0\t0", b"1000000");
         assert_eq!(settle_all(a), (200, b"499999500000".to_vec()));
         release(a);
+        pool_works();
+        assert_eq!(counts().0, 1);
+    }
 
+    #[test]
+    fn a_crash_and_a_missing_name_lose_their_job() {
+        let _p = Pool::new(1);
         let b = submit(1, "boom\t0\t0", b"");
         assert_eq!(settle_all(b), (11, b"boom in a job".to_vec()));
         release(b);
-
         let m = submit(1, "missing\t0\t0", b"");
         assert_eq!(settle_all(m), (11, b"no job".to_vec()));
         release(m);
+        pool_works();
+    }
 
-        // A pure loop with a 1 s timeout: answered 7 at the deadline, its thread stopped and ended.
-        NOW.store(0, Ordering::SeqCst);
+    /// A pure loop with a 1 s timeout: answered 7 at the deadline, its thread stopped and ended.
+    #[test]
+    fn a_timeout_stops_a_pure_loop() {
+        let _p = Pool::new(1);
+        let from = SPINS.load(Ordering::Relaxed);
         let s = submit(1, "spin\t1000\t0", b"");
-        assert!(answer_of(s).is_none());
+        spinning(from);
         NOW.store(999 * MS, Ordering::SeqCst);
         expire(clock());
         assert!(answer_of(s).is_none());
@@ -902,18 +951,30 @@ mod tests {
         expire(clock());
         assert_eq!(answer_of(s).map(|a| a.status), Some(7));
         release(s);
+        // Ends only when the stopped thread says it ended.
         drain();
         assert_eq!(counts().1, 0);
+        pool_works();
+    }
 
-        // A cancel of a running pure loop: the job goes (a wait answers 2), the thread ends.
+    /// A cancel of a running pure loop: the job goes (a wait answers 2), the thread ends.
+    #[test]
+    fn a_cancel_stops_a_pure_loop() {
+        let _p = Pool::new(1);
+        let from = SPINS.load(Ordering::Relaxed);
         let k = submit(2, "spin\t0\t0", b"");
-        std::thread::sleep(Duration::from_millis(20));
+        spinning(from);
         cancel(k);
         assert_eq!(answer_of(k).map(|a| a.status), Some(2));
         drain();
         assert_eq!(counts().1, 0);
+        pool_works();
+    }
 
-        // A job that allocates in a loop stops at an allocation (the asker went).
+    /// A job that allocates in a loop stops at an allocation (the asker went).
+    #[test]
+    fn a_stop_at_an_allocation() {
+        let _p = Pool::new(1);
         let live0 = crate::roc::live();
         let _ = submit(3, "alloc\t0\t0", b"");
         std::thread::sleep(Duration::from_millis(20));
@@ -922,17 +983,29 @@ mod tests {
         assert_eq!(counts().1, 0);
         // A job's allocations are not the host's.
         assert_eq!(crate::roc::live(), live0);
+        pool_works();
+    }
 
-        // A stack overflow hits the job thread's guard: the job is lost, the thread goes on.
+    /// A stack overflow hits the job thread's guard: that job is lost; a job that runs on the
+    /// other thread runs on, and the pool works.
+    #[test]
+    fn a_stack_overflow_loses_only_that_job() {
+        let _p = Pool::new(2);
+        let from = SPINS.load(Ordering::Relaxed);
+        let s = submit(1, "spin\t0\t0", b"");
+        spinning(from);
         let o = submit(1, "deep\t0\t0", b"");
         assert_eq!(settle_all(o), (11, b"stack overflow (the stack guard)".to_vec()));
         release(o);
-
-        // The pool of one thread works after all of them, on one thread.
+        assert!(answer_of(s).is_none());
+        spinning(SPINS.load(Ordering::Relaxed));
+        // The thread that overflowed takes the next job.
         let d = submit(1, "sum\t0\t0", b"10");
         assert_eq!(settle_all(d), (200, b"45".to_vec()));
         release(d);
-        assert_eq!(counts().0, 1);
-        deinit();
+        assert_eq!(counts(), (2, 0, 0, 1));
+        cancel(s);
+        drain();
+        pool_works();
     }
 }

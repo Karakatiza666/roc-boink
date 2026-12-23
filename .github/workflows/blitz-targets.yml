@@ -16,6 +16,22 @@
 # release directory (the artifact, or with bundle_url the directory of that URL), checks its
 # sha256 against SHA256SUMS, extracts it and passes it as BOINK.
 # The steps of a target job are scripts/blitz-target-smoke.sh, which the local dry run runs too.
+#
+# The `core.Worker` job pool and the per-thread guard on Windows (the source, not the bundle):
+#   x64mingw-build  ubuntu-latest: `scripts/blitz.sh jobs-tests x86_64-pc-windows-gnullvm` cross-builds
+#                   the unit test binaries of boink-sched and of the host, uploaded with
+#                   tests/blitz/jobs/run.sh as `blitz-test-x64mingw`.
+#   x64mingw        runs run.sh, also when the smoke failed. It exits 1 when a test fails and prints:
+#                     [blitz-jobs] ok a_job_gives_its_result
+#                     [blitz-jobs] ok a_timeout_stops_a_pure_loop
+#                     [blitz-jobs] ok a_cancel_stops_a_pure_loop
+#                     [blitz-jobs] ok a_stack_overflow_loses_only_that_job
+#                     [blitz-jobs] ok a_stop_at_an_allocation
+#                     [blitz-jobs] ok a_crash_and_a_missing_name_lose_their_job
+#                     [blitz-jobs] ok guard_is_per_thread
+#                     [blitz-jobs] ok interrupt_stops_a_pure_loop
+#                     [blitz-jobs] ok sched-unit (N tests)
+#                     [blitz-jobs] 9 runs, 0 failed
 name: blitz-targets
 on:
   workflow_dispatch:
@@ -187,8 +203,37 @@ jobs:
             .tmp/smoke/log/
           retention-days: 7
 
+  x64mingw-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: Rust target of the Windows cross build
+        run: rustup target add x86_64-pc-windows-gnullvm
+      - name: Cross-build the job pool and guard tests for x86_64-pc-windows-gnullvm
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          scripts/blitz.sh jobs-tests x86_64-pc-windows-gnullvm 2>&1 | tee .tmp/ci-logs/jobs-build.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: blitz-test-x64mingw
+          include-hidden-files: true
+          path: .tmp/blitz/jobs-tests/x86_64-pc-windows-gnullvm/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-x64mingw-build
+          include-hidden-files: true
+          path: .tmp/ci-logs/*.log
+          retention-days: 7
+
   x64mingw:
-    needs: [release]
+    needs: [release, x64mingw-build]
     if: ${{ !cancelled() && (inputs.bundle_url != '' || needs.release.result == 'success') }}
     runs-on: windows-latest
     timeout-minutes: 30
@@ -273,6 +318,18 @@ jobs:
           serve=; [ -n "$BUNDLE_URL" ] || serve=.tmp/dl-release
           ROC=$PWD/tools/roc/roc.exe BOINK=$PWD/.tmp/out/boink/bin/boink.exe NM=llvm-nm \
             scripts/blitz-target-smoke.sh .tmp/urls.txt .tmp/smoke $serve 2>&1 | tee .tmp/ci-logs/smoke.log
+      - uses: actions/download-artifact@v8
+        if: ${{ !cancelled() }}
+        with:
+          name: blitz-test-x64mingw
+          path: .tmp/blitz-test/
+      - name: The job pool and the per-thread guard (tests/blitz/jobs/run.sh)
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          bash .tmp/blitz-test/run.sh .tmp/blitz-test 2>&1 | tee .tmp/ci-logs/jobs.log
+          grep -qxF '[blitz-jobs] 9 runs, 0 failed' .tmp/ci-logs/jobs.log
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

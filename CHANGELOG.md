@@ -133,6 +133,9 @@
 - The `android-linux-test` transcripts have the step `tab K`, a tap on tab K, and a transcript of the `tabs` example. `tests/boink/routes_tabs` checks the tabs form of the router, and the Kotlin and Swift cores run the tab rules of `tests/mobile/nav/stack.cases`.
 - The group `tabs` of `zig build android-device` checks tabs on the `tabs` example: the tab bar, a change of tab, Back, a push of another tab's page, a guard, a rotation and the end of the process.
 - `mobile-parity` records the `tabs` example.
+- Blitz: the tests of the `core.Worker` job pool and of the stack guard of each thread run on Windows
+  too, in the x64mingw job of the `blitz-targets` workflow. `scripts/blitz.sh jobs-tests` builds and
+  runs them.
 
 ## 0.0.7 (2026-12-21)
 

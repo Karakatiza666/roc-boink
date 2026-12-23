@@ -1530,7 +1530,6 @@ mod tests {
     /// own; then B overflows its stack. B's guard hit ends only B's call, and A's call goes on.
     /// With one guard state per process, A's entry would replace B's guard and B's fault would
     /// kill the process.
-    #[cfg(unix)]
     #[test]
     fn guard_is_per_thread() {
         use std::sync::mpsc::channel;
@@ -1567,7 +1566,6 @@ mod tests {
 
     /// A stop (`guard::interrupt`) ends a pure loop on a job thread's fiber, and a stop that
     /// comes in host code ends the fiber at the last `leave_host`.
-    #[cfg(unix)]
     #[test]
     fn interrupt_stops_a_pure_loop() {
         use std::sync::atomic::AtomicUsize;
@@ -1576,7 +1574,7 @@ mod tests {
         guard::install_stop();
         let cfg = Config { stack_size: 512 * 1024, guard_size: 64 * 1024, ..Config::default() };
         for in_host in [false, true] {
-            let (tid_tx, tid_rx) = channel::<(usize, &'static AtomicUsize)>();
+            let (tid_tx, tid_rx) = channel::<(guard::ThreadId, &'static AtomicUsize)>();
             let h = std::thread::spawn(move || {
                 let mut alt = vec![0u8; 64 * 1024];
                 let tid = guard::adopt_job_thread(&mut alt);
@@ -1611,11 +1609,16 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 STOPPED_IN_HOST.store(true, Ordering::Relaxed);
             }
+            // A stop that does nothing fails here in 20 s, not by a hang.
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !h.is_finished() {
+                assert!(std::time::Instant::now() < end, "the fiber did not stop in 20 s");
+                std::thread::yield_now();
+            }
             assert_eq!(h.join().unwrap(), Err(Reason::Watchdog));
             STOPPED_IN_HOST.store(false, Ordering::Relaxed);
         }
     }
-    #[cfg(unix)]
     static STOPPED_IN_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     #[test]

@@ -201,3 +201,18 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
     }
     window::run(&flags, check, opts)
 }
+
+/// The symbols of the Roc app, for the unit test binary on Windows: it links no app, and COFF
+/// (unlike ELF) wants a definition also for a call that no test reaches.
+#[cfg(all(test, windows))]
+mod no_app {
+    macro_rules! none {
+        ($($name:ident)*) => {$(
+            #[unsafe(no_mangle)]
+            extern "C" fn $name() {
+                std::process::abort()
+            }
+        )*};
+    }
+    none!(roc_init roc_view roc_render roc_job roc_keep_load roc_keep_save roc_drop_model);
+}
