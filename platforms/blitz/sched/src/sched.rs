@@ -43,7 +43,8 @@
 //! **Rust rules.** One scheduler per process, on one thread. The state is a global and
 //! every operation is a free function that fetches it (`st()`) anew: no `&mut` to the
 //! state lives across a fiber switch or a hook call (a hook may call back in). A task is
-//! a `Box` behind a raw pointer, freed only from the main stack.
+//! a `Box` behind a raw pointer, freed only from the main stack. A queue that can outlive
+//! a task holds its id, not the pointer.
 
 use crate::fiber::{Config, FiberStack, Pool};
 use crate::guard::{self, Reason, Ret};
@@ -207,7 +208,8 @@ pub struct Sched {
     slots: Vec<*mut Task>,
     gens: Vec<u32>,
     free_slots: Vec<u32>,
-    runq: Vec<*mut Task>,
+    /// Ids, not pointers: a task in the queue can be released before its turn (R14: a child's crash wakes it, then it is abandoned).
+    runq: Vec<TaskId>,
     runq_head: usize,
     /// Min-heap by (at, tie). Entries of canceled waits stay until popped.
     timers: BinaryHeap<Reverse<(u64, u64, TaskId, u32)>>,
@@ -1080,9 +1082,11 @@ fn begin_turn() {
 
 fn resume_next() {
     let s = st();
-    let t = s.runq[s.runq_head];
+    let id = s.runq[s.runq_head];
     s.runq_head += 1;
-    resume_task(t);
+    if let Some(t) = get(id) {
+        resume_task(t);
+    }
 }
 
 fn end_turn() -> Option<u64> {
@@ -1103,7 +1107,7 @@ fn end_turn() -> Option<u64> {
 
 fn push_runnable(t: *mut Task) {
     tk(t).state = State::Runnable;
-    st().runq.push(t);
+    st().runq.push(tk(t).id);
 }
 
 fn resume_task(t: *mut Task) {
@@ -1361,6 +1365,27 @@ mod tests {
         static DEFERS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
     }
     static mut VCLOCK: u64 = 0;
+
+    thread_local! {
+        static HOLD_FREED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// While `HOLD_FREED` is set on a thread, a block it frees is zeroed and never reused, so a read of a freed task sees zeros (runnable).
+    struct ZeroOnFree;
+    unsafe impl std::alloc::GlobalAlloc for ZeroOnFree {
+        unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+            unsafe { std::alloc::System.alloc(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+            if HOLD_FREED.try_with(Cell::get).unwrap_or(false) {
+                unsafe { p.write_bytes(0, l.size()) }
+            } else {
+                unsafe { std::alloc::System.dealloc(p, l) }
+            }
+        }
+    }
+    #[global_allocator]
+    static ALLOC: ZeroOnFree = ZeroOnFree;
 
     fn vclock() -> u64 {
         unsafe { VCLOCK }
@@ -1974,6 +1999,38 @@ mod tests {
         assert_eq!(live(), 0);
         assert_eq!(st().pool.in_use, 0);
         assert_eq!(FAKE_LIVE.load(Ordering::SeqCst), 0);
+        deinit();
+    }
+
+    #[test]
+    fn r14_a_root_woken_by_its_crashed_child_and_then_released_is_not_resumed() {
+        let _g = setup(256);
+        st().clock = vclock;
+        st().propagate_crash = true;
+        HOLD_FREED.with(|h| h.set(true));
+        spawn_detached(
+            Body::Native(Native::new(|| {
+                let c = spawn(Body::Native(Native::new(|| {
+                    sleep_for(5);
+                    note('x');
+                    guard::abandon(Reason::Crash);
+                })));
+                join(c);
+                note('J'); // never: abandoned with its child
+            })),
+            std::ptr::null_mut(),
+        );
+        turn();
+        set_vclock(5);
+        // The crash wakes the root (its join), then the root is abandoned and released in the same turn: the run queue still names it.
+        turn();
+        turn();
+        HOLD_FREED.with(|h| h.set(false));
+        assert_eq!(trace(), "x");
+        assert_eq!(st().stats.abandoned, 2);
+        assert_eq!(st().stats.resumes, 3); // the root once, the child twice
+        assert_eq!(live(), 0);
+        assert_eq!(st().pool.in_use, 0);
         deinit();
     }
 

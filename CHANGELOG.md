@@ -88,6 +88,7 @@
 
 ### Fixed
 
+- Blitz: a crash in a task that another task waits for could use a freed task and end the app.
 - `boink explain` says why a `map`, `keep_if` or `drop_if` of a list that only a filtered `{#each xs.keep_if(p)}` shows is a full write. The GUIDE lists this limit of edit statements and its cost.
 - The GUIDE says which error a `{@render e}` without `key=` gives for a type with no `is_eq`: Roc's `missing method`, VIEW KEY, or both.
 - `boink dev` on Android runs an app that uses `GpuDevice`: it failed at the link. The GPU code is linked, and the dev host APK has `libwgpu_native.so` and its licenses, from a checkout (`zig build -Dgpu android-release` runs then, so it needs cargo) and from the Android platform bundle.
