@@ -565,7 +565,7 @@ fn frame() u32 {
 /// flags, read each frame: a focus change is an SDL event, so it wakes the loop) and
 /// reduced motion (the OS setting, `BOINK_REDUCED_MOTION`, or the input driver's `motion`).
 fn syncWindowState() void {
-    st.walker.w3.reduced_motion = st.motion orelse motion_os.fromEnv(envStr("BOINK_REDUCED_MOTION")) orelse st.os_reduced;
+    st.walker.w3.reduced_motion = motion_os.choose(st.motion, envStr("BOINK_REDUCED_MOTION"), st.os_reduced);
     const main_focus = (c.SDL_GetWindowFlags(st.back.window) & c.SDL_WINDOW_INPUT_FOCUS) != 0;
     widgets3.setFocus(&st.walker, windows.mainWindow(&st.tree), st.focus_override orelse main_focus);
     var it = st.walker.win.children.iterator();

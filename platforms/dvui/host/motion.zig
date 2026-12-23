@@ -2,9 +2,11 @@
 //! (`gsettings get org.gnome.desktop.interface enable-animations`; `false` asks for less
 //! motion). `BOINK_REDUCED_MOTION` overrides it: any value but "" and "0" reduces, "0"
 //! does not. No `gsettings`, no schema, an error or no answer in 500 ms: full motion. Windows:
-//! `SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION)` (false asks for less motion).
+//! `SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION)` (false asks for less motion). macOS:
+//! `NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion`, by the Objective-C runtime.
 //! The host reads it at start and when the app gets the focus again (loop.zig).
 const std = @import("std");
+const builtin = @import("builtin");
 const os = @import("os.zig");
 const sys = os.sys;
 
@@ -18,14 +20,33 @@ pub fn fromEnv(value: ?[]const u8) ?bool {
     return !std.mem.eql(u8, v, "0");
 }
 
+/// The value the host uses: `forced` (the input driver's `motion`), else the variable, else the OS.
+pub fn choose(forced: ?bool, env: ?[]const u8, system: bool) bool {
+    return forced orelse fromEnv(env) orelse system;
+}
+
 /// True when the desktop asks for less motion.
 pub fn fromSystem() bool {
+    if (builtin.os.tag == .macos) return fromAppKit();
     if (os.is_windows) {
         var on: std.os.windows.BOOL = .TRUE;
         if (!SystemParametersInfoW(0x1042, 0, &on, 0).toBool()) return false;
         return !on.toBool();
     }
     return query(&gsettings, std.mem.span(std.c.environ));
+}
+
+// The Objective-C runtime (libobjc), which SDL3's Cocoa backend links with AppKit.
+extern "objc" fn objc_getClass(name: [*:0]const u8) ?*anyopaque;
+extern "objc" fn sel_registerName(name: [*:0]const u8) ?*anyopaque;
+extern "objc" fn objc_msgSend() void;
+
+/// `NSWorkspace`'s reduce motion setting; false when AppKit is not loaded (a message to nil).
+fn fromAppKit() bool {
+    const get: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) ?*anyopaque = @ptrCast(&objc_msgSend);
+    const ask: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) bool = @ptrCast(&objc_msgSend);
+    const workspace = get(objc_getClass("NSWorkspace"), sel_registerName("sharedWorkspace"));
+    return ask(workspace, sel_registerName("accessibilityDisplayShouldReduceMotion"));
 }
 
 extern "user32" fn SystemParametersInfoW(action: u32, param: u32, value: ?*anyopaque, flags: u32) callconv(.winapi) std.os.windows.BOOL;
@@ -88,6 +109,15 @@ test "BOINK_REDUCED_MOTION overrides the system" {
     try std.testing.expectEqual(@as(?bool, null), fromEnv(""));
     try std.testing.expectEqual(@as(?bool, false), fromEnv("0"));
     try std.testing.expectEqual(@as(?bool, true), fromEnv("1"));
+}
+
+test "the choice: the driver, then BOINK_REDUCED_MOTION, then the system" {
+    try std.testing.expect(choose(null, null, true));
+    try std.testing.expect(!choose(null, "", false));
+    try std.testing.expect(!choose(null, "0", true));
+    try std.testing.expect(choose(null, "1", false));
+    try std.testing.expect(!choose(false, "1", true));
+    try std.testing.expect(choose(true, "0", false));
 }
 
 test "the answer of gsettings: false asks for less motion" {

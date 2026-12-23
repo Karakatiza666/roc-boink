@@ -193,7 +193,7 @@ A `routes/` directory next to `app.roc` makes a routed app: each `Page.boink` is
 | `<a href>` and `--url-scheme` | Not there. Move with `Router.push!` |
 | `Http.open!` transfers and `file_body` | Not there |
 | GPU | The GPU kinds answer `Unsupported` |
-| Reduced motion | Follows the system on Linux (GNOME) and Windows. On macOS only `BOINK_REDUCED_MOTION` sets it |
+| Reduced motion | Follows the system on Linux (GNOME), Windows and macOS. `BOINK_REDUCED_MOTION` overrides it |
 | Screen readers | Not on Linux arm64 |
 | Desktop notifications | An error on Windows |
 
