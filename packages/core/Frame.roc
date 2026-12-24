@@ -132,7 +132,7 @@ Frame :: [].{
 			var $out = into
 			var $i = 0.U64
 			while $i < n {
-				$out = $out.set(to + $i, from.get(at + $i) ?? 0) ?? crash "Frame.Arrivals.copy_into: the index is past the end"
+				$out = $out.set(to + $i, from.get(at + $i) ?? 0) ?? $out
 				$i = $i + 1
 			}
 			$out
@@ -328,6 +328,9 @@ expect Frame.Arrivals.from_bytes(two).copy_into(36, 4, [9, 9, 9], 2) == [9, 9, 1
 expect Frame.Arrivals.from_bytes([1, 2]).copy_into(1, 4, [9, 9, 9], 0) == [2, 9, 9]
 
 expect Frame.Arrivals.from_bytes([1, 2]).copy_into(5, 4, [9], 7) == [9]
+
+# A normal copy from the start of the answers.
+expect Frame.Arrivals.from_bytes([1, 2]).copy_into(0, 2, [9, 9, 9], 1) == [9, 1, 2]
 
 sample : Frame.Raw
 sample = {
