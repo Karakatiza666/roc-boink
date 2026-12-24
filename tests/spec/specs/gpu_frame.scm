@@ -17,6 +17,8 @@
     (expect-text (css "#shown") "v3 a0 40x20 gap 16: ")
     (click (css "#setup"))
     (until 20000 (expect-text (css "#done") "ready"))
+    ; the frame counters from here (BOINK_SPECS 6.25)
+    (only dvui (host frame-stats reset))
     ; a read comes back in the next vsync turn, with the frame that asked
     (advance 16)
     (only dvui (await-work))
@@ -30,6 +32,16 @@
     (only dvui (await-work))
     (click (css "#show"))
     (expect-text (css "#shown") "v6 a2 40x20 gap 0: 6.0 5=10@5; 6.1 6=12@6; 6.2 106=24@6")
+    (only dvui (host expect frame-stats turns 5))
+    (only dvui (host expect frame-stats vsync 3))
+    (only dvui (host expect frame-stats arrival 2))
+    (only dvui (host expect frame-stats lists 4))
+    (only dvui (host expect frame-stats reads 4))
+    (only dvui (host expect frame-stats dropped 0))
+    (only dvui (host expect frame-stats shared 0))
+    (only dvui (host expect frame-stats allocs max 16))
+    (click (css "#counted"))
+    (expect-text (css "#shown") "counted")
     ; a hidden window: no turn, and no arrival turn for the reads in flight
     (click (css "#eager"))
     (click (css "#eager"))
@@ -81,6 +93,7 @@
     (only dvui (await-work))
     (click (css "#show"))
     (expect-text (css "#shown") "v16 a6 40x20 gap 0: 16.0 15=30@15; 16.1 16=32@16; 16.2 116!9@16 invalid 2 a render pass in the list of an arrival turn")
+    (only dvui (host expect frame-stats dropped 5))
     ; `Idle`: one more turn, then none until a write
     (click (css "#plain"))
     (click (css "#idle"))

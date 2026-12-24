@@ -524,6 +524,19 @@ var GAME_CMDS: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length = 0
 /// The words that `gameCall` gives JS, and the refresh number when the loop went idle.
 var GAME_OUT: [6]u32 = undefined;
 var GAME_EPOCH: u32 = 0;
+/// The frame counters (check host, hostlib/framestats.zig): `stat_all(18 + k)`, `(100)` zeroes them.
+var STATS: lib.framestats.Stats = .{};
+
+/// The list `old` (a js_alloc block, consumed) with `more` at its end. Check host.
+fn appended(old: abi.RocListWith(u8, false), more: []const u8) abi.RocListWith(u8, false) {
+    const s = old.items();
+    const p = lib.alloc.allocOrTrap(4 + s.len + more.len, 4);
+    mem.wr32(p, 1);
+    mem.copyBytes(p + 4, @intFromPtr(s.ptr), s.len);
+    mem.copyBytes(p + 4 + s.len, @intFromPtr(more.ptr), more.len);
+    lib.alloc.hostDealloc(@intFromPtr(s.ptr) - 4);
+    return bytesFrom(p + 4, s.len + more.len);
+}
 
 /// p 0: the spec, as [surface ptr, surface len]. p 1: 1 when an update ran since the last
 /// turn (an idle loop starts again). Else p is the address of 8 words, [ptr, len] of the
@@ -540,11 +553,31 @@ fn gameCall(p: usize) callconv(.c) usize {
     if (p == 1) return @intFromBool(GAME_EPOCH != E.EPOCH);
     const w: [*]const u32 = @ptrFromInt(p);
     GAME_CMDS.decref(ROC_HOST);
-    const r = abi.roc_frame(@ptrFromInt(E.MODEL), .{ .fixed = bytesFrom(w[0], w[1]), .events = bytesFrom(w[2], w[3]), .readbacks = bytesFrom(w[4], w[5]), .mail = bytesFrom(w[6], w[7]) });
+    const fixed = bytesFrom(w[0], w[1]);
+    var events = bytesFrom(w[2], w[3]);
+    const readbacks = bytesFrom(w[4], w[5]);
+    const mail = bytesFrom(w[6], w[7]);
+    const counted = DEBUG and E.CHECK;
+    var allocs: usize = 0;
+    var bytes: usize = 0;
+    if (counted) {
+        // Word 13 of `fixed`: the arrival number (0: a vsync turn).
+        STATS.given(mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 52) != 0, readbacks.items(), events.items());
+        if (STATS.report()) |rec| events = appended(events, &rec);
+        allocs = lib.alloc.ROC_ALLOCS;
+        bytes = lib.alloc.ROC_BYTES;
+    }
+    const r = abi.roc_frame(@ptrFromInt(E.MODEL), .{ .fixed = fixed, .events = events, .readbacks = readbacks, .mail = mail });
     E.MODEL = @intFromPtr(r.model);
     GAME_EPOCH = E.EPOCH;
     GAME_CMDS = r.out.commands;
     const c = r.out.commands.items();
+    if (counted) {
+        const holders = if (c.len > 0) refcount(lib.framestats.allocation(@intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr)) else 0;
+        STATS.done(lib.alloc.ROC_ALLOCS - allocs, lib.alloc.ROC_BYTES - bytes, c.len, @intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr, holders);
+        // After each frame, as after an action (design 4.7); `GAME_CMDS` is a holder of the host's.
+        dbgCapture();
+    }
     GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @truncate(r.out.changed), @truncate(r.out.changed >> 32) };
     return @intFromPtr(&GAME_OUT);
 }
@@ -1836,7 +1869,9 @@ fn dbgCapture() void {
     E.valueTables(&tables);
     for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
         const rc = refcount(p);
-        if (rc > n and rc < 1 << 16 and !sliceTop(p) and rc > n + derivesHold(tables.items, &seen, p)) {
+        // The command list of the last frame has one holder more: `GAME_CMDS`.
+        const held: usize = if (p == @intFromPtr(GAME_CMDS.elements_ptr)) 1 else 0;
+        if (rc > n + held and rc < 1 << 16 and !sliceTop(p) and rc > n + held + derivesHold(tables.items, &seen, p)) {
             tellCapture(p, @intCast(rc), n);
             return;
         }
@@ -2102,9 +2137,12 @@ comptime {
 /// 2 handlers, 3 handlers that write all; docs/BOINK_WRITES.md 3.2); `k` 4 to 6 the
 /// await counts (`statAwaits`); `k` 8 to 15 the reactivity counters (`statCount`),
 /// `k` 16 the hole buckets since the mark (`statHoles`; RT1a) and `k` 17 the mark
-/// (`markHoles`, RT1b). One export for all: a new export name is a new entry in the
+/// (`markHoles`, RT1b); `k` 18 on the frame counters (`STATS`, `framestats.Name`), 100 zeroes
+/// them. One export for all: a new export name is a new entry in the
 /// platform's export list and in boink's flavor anchors.
 fn statAll(k: u32) callconv(.c) u32 {
+    if (DEBUG and k >= 100) STATS.reset();
+    if (DEBUG and k >= 18) return STATS.get(k - 18);
     if (E.COUNTERS and k == 17) return markHoles();
     if (E.COUNTERS and k >= 16) return statHoles();
     if (E.COUNTERS and k >= 8) return statCount(k - 8);

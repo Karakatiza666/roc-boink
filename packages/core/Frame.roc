@@ -57,6 +57,9 @@ Frame :: [].{
 	## What went wrong since the last frame. `CommandInvalid`: the index of the record in its
 	## list (0xFFFFFFFF when the GPU library found it) and the text; nothing of that list ran.
 	## `ServiceLost`: the port and the text. `ServiceBehind`: the port and the queued messages.
+	## `FrameStats`, in a check host only: the Roc allocations and requested bytes of the last
+	## turn's call (the list of reports is one of them), and whether its command list moved from
+	## the one before. A list kept in the world and reset each frame does not move.
 	Report : [
 		CommandInvalid(U32, Str),
 		PassInvalid(Str),
@@ -65,6 +68,7 @@ Frame :: [].{
 		Unsupported(Str),
 		ServiceLost(U32, Str),
 		ServiceBehind(U32, U32),
+		FrameStats({ allocs : U32, bytes : U32, commands_moved : Bool }),
 	]
 
 	## One answer. `tag`: of the `read_buffer`, or the port of a service. `stamp`: the number
@@ -229,7 +233,7 @@ turn_of : U32 -> [Vsync, Arrival(U32)]
 turn_of = |n| if (n == 0) Vsync else Arrival(n)
 
 # The reports of `events`: a contract word, then records with a header of op (low 16 bits) and
-# length in words (high 16 bits). Ops 0x8001 to 0x8007 are reports; a reader skips the others.
+# length in words (high 16 bits). Ops 0x8001 to 0x8008 are reports; a reader skips the others.
 reports_of : List(U8) -> List(Frame.Report)
 reports_of = |b| {
 	var $out = []
@@ -263,6 +267,9 @@ reports_of = |b| {
 				}
 				0x8007 => {
 					$out = $out.append(ServiceBehind(word(record, 0), word(record, 4)))
+				}
+				0x8008 => {
+					$out = $out.append(FrameStats({ allocs: word(record, 0), bytes: word(record, 4), commands_moved: word(record, 8) != 0 }))
 				}
 				_ => {}
 			}
@@ -354,6 +361,10 @@ sample = {
 			0x0003_8007,
 			2,
 			9,
+			0x0004_8008,
+			3,
+			40,
+			1,
 		],
 	),
 	readbacks: two,
@@ -372,7 +383,7 @@ expect Frame.decode({ ..sample, fixed: [] }).turn == Vsync and Frame.decode({ ..
 
 expect Frame.decode({ ..sample, fixed: le([1, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]) }).turn == Arrival(1)
 
-expect Frame.decode(sample).reports == [CommandInvalid(3, "read!"), PassInvalid("no"), SoundEnded(7), DeviceLost("a"), Unsupported("b"), ServiceLost(2, "c"), ServiceBehind(2, 9)]
+expect Frame.decode(sample).reports == [CommandInvalid(3, "read!"), PassInvalid("no"), SoundEnded(7), DeviceLost("a"), Unsupported("b"), ServiceLost(2, "c"), ServiceBehind(2, 9), FrameStats({ allocs: 3, bytes: 40, commands_moved: Bool.True })]
 
 expect Frame.decode(sample).readbacks.fold(0, |n, _| n + 1) == 2 and Frame.decode(sample).mail.fold(0, |n, _| n + 1) == 0
 

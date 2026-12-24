@@ -1,0 +1,39 @@
+test "Frame counters: a kept list, a held list and the FrameStats report"
+ok 1 advance 16
+ok 2 wait 10
+ok 3 advance 16
+ok 4 wait 10
+ok 5 host "frame-stats" "reset"
+ok 6 advance 16
+ok 7 wait 10
+ok 8 advance 16
+ok 9 wait 10
+ok 10 advance 16
+ok 11 wait 10
+ok 12 host "expect" "frame-stats" "turns" "3"
+ok 13 host "expect" "frame-stats" "vsync" "3"
+ok 14 host "expect" "frame-stats" "arrival" "0"
+ok 15 host "expect" "frame-stats" "lists" "0"
+ok 16 host "expect" "frame-stats" "moved" "0"
+ok 17 host "expect" "frame-stats" "shared" "0"
+ok 18 host "expect" "frame-stats" "allocs" "2"
+ok 19 host "expect" "frame-stats" "bytes" "max" "256"
+ok 20 click css "#show"
+ok 21 expect-text css "#shown" "kept; allocates"
+ok 22 click css "#hold"
+ok 23 advance 16
+ok 24 wait 10
+ok 25 host "frame-stats" "reset"
+ok 26 advance 16
+ok 27 wait 10
+ok 28 advance 16
+ok 29 wait 10
+ok 30 advance 16
+ok 31 wait 10
+ok 32 host "expect" "frame-stats" "turns" "3"
+ok 33 host "expect" "frame-stats" "moved" "3"
+ok 34 host "expect" "frame-stats" "shared" "3"
+ok 35 click css "#show"
+ok 36 expect-text css "#shown" "moved; allocates"
+ok 37 expect-law
+passed 37 of 37

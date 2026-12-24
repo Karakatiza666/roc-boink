@@ -396,6 +396,21 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         gpuSurface(w[1], sw, sh, if (resize) 1 else 0);
         return true;
     }
+    // The frame counters: `frame-stats reset`, `expect frame-stats NAME N` or `NAME max N`.
+    if (spec_host and eq(u8, cmd, "frame-stats") and w.len == 2 and eq(u8, w[1], "reset")) {
+        if (!gpuMutant("dvui-frame-stats-kept")) frame_stats.reset();
+        return true;
+    }
+    if (spec_host and eq(u8, cmd, "expect") and w.len >= 4 and w.len <= 5 and eq(u8, w[1], "frame-stats")) {
+        const usage = "expect frame-stats NAME [max] N";
+        const k = std.meta.stringToEnum(framestats.Name, w[2]) orelse return badUsage(usage);
+        const atMost = w.len == 5;
+        if (atMost and !eq(u8, w[3], "max")) return badUsage(usage);
+        const want = std.fmt.parseInt(u32, w[w.len - 1], 10) catch return badUsage(usage);
+        const got = frame_stats.get(@backingInt(k));
+        if (if (atMost) got > want else got != want) fail("frame-stats {s}: expected {s}{d}, got {d}", .{ w[2], if (atMost) "at most " else "", want, got });
+        return true;
+    }
     // The window of the frame loop: `frame-window shown|hidden|throttled`.
     if (eq(u8, cmd, "frame-window") and w.len == 2) {
         game.vsync.throttled = eq(u8, w[1], "throttled") and !gpuMutant("dvui-frame-throttled");
@@ -2728,6 +2743,9 @@ const commands = blk: {
     break :blk if (@hasDecl(m, "commands")) m.commands else m;
 };
 var game: game_mod.State = .{};
+const framestats = @import("framestats");
+/// The frame counters (the spec hosts): `frame-stats reset`, `expect frame-stats NAME [max] N`.
+var frame_stats: framestats.Stats = .{};
 /// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
 var game_spec: ?struct { present: bool, surface: []u8 } = null;
 
@@ -2799,15 +2817,33 @@ fn gameTurn(now: u64, arrival: bool) void {
     const size = gameSize() orelse return;
     const t = game.begin(now, arrival);
     const words = game_mod.fixed(t, size, game.scale);
-    const r = abi.roc_frame(E.Core.MODEL, .{
+    if (spec_host) {
+        frame_stats.given(arrival, game.readbacks.items, game.events.items);
+        if (frame_stats.report()) |rec| if (!gpuMutant("dvui-frame-no-stats")) {
+            if (game.events.items.len == 0) game.events.appendSlice(gpa, &.{ 1, 0, 0, 0 }) catch oom();
+            game.events.appendSlice(gpa, &rec) catch oom();
+        };
+    }
+    // Before the arguments of the call: they are Roc lists of the host's, not of the frame.
+    var args: @typeInfo(@TypeOf(abi.roc_frame)).@"fn".param_types[1].? = undefined;
+    args = .{
         .events = bytesOf(game.events.items),
         .fixed = bytesOf(&words),
         .mail = bytesOf(game.mail.items),
         .readbacks = bytesOf(game.readbacks.items),
-    });
+    };
+    const allocs = roc.frame_allocs;
+    const bytes = roc.frame_bytes;
+    const r = abi.roc_frame(E.Core.MODEL, args);
     E.Core.MODEL = r.model;
     const out = r.out;
     defer out.decref(&roc.host);
+    if (spec_host) {
+        const c = out.commands;
+        // The count of an allocation is in the word before its data.
+        const holders: isize = if (c.len() > 0) @as(*const isize, @ptrFromInt(framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) - @sizeOf(isize))).* else 0;
+        frame_stats.done(roc.frame_allocs - allocs, roc.frame_bytes - bytes, c.len(), @intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr, holders);
+    }
     game.end(out.on_arrival, out.run == .idle and !gpuMutant("dvui-frame-idle"), E.epoch());
     const list = out.commands.items();
     // A list of the contract word alone has nothing to run.

@@ -3385,6 +3385,8 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig") }));
     // The command list of a frame loop (game.zig counts its reads).
     m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
+    // The frame counters of the spec hosts.
+    m.addImport("framestats", b.createModule(.{ .root_source_file = b.path("hostlib/framestats.zig") }));
 }
 
 /// `dvui-tpl`: examples/dvui/<app>/ (counter, todos, fade, lazy, search, rows, swap and cards as `.boink`

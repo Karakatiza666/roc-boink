@@ -9,6 +9,7 @@ pub const roc = @import("roc.zig");
 pub const wordbuf = @import("wordbuf.zig");
 pub const intern = @import("intern.zig");
 pub const urls = @import("urls.zig");
+pub const framestats = @import("framestats.zig");
 /// The engine shared by the block host and the desktop host (hostlib/engine/).
 pub const engine = @import("engine/root.zig");
 
@@ -20,5 +21,6 @@ test {
     _ = engine;
     _ = wordbuf;
     _ = urls;
+    _ = framestats;
     _ = @import("tables_test.zig");
 }

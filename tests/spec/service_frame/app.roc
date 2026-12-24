@@ -103,6 +103,14 @@ answers = |a|
 		},
 	)
 
+# Whether a report says that something went wrong: `FrameStats` (the spec host) does not.
+wrong : Frame.Report -> Bool
+wrong = |r|
+	match r {
+		FrameStats(_) => Bool.False
+		_ => Bool.True
+	}
+
 report : Frame.Report -> Str
 report = |r|
 	match r {
@@ -119,7 +127,7 @@ step = |g, input| {
 		Vsync => 0
 		Arrival(k) => k
 	}
-	lines = answers(input.mail).concat(input.reports.map(report))
+	lines = answers(input.mail).concat(input.reports.keep_if(wrong).map(report))
 	log = if (lines.is_empty()) g.log else g.log.append("${input.frame.to_str()}.${n.to_str()} ${Str.join_with(lines, " ")}")
 	passes = g.todo.keep_if(
 		|t|

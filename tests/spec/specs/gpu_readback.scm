@@ -94,4 +94,10 @@
     (advance 16)
     (wait 10)
     (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 3; render unsupported command 0; arrival turns yes"))
+    ; the frame counters: 25 lists, the answer of each of 22 reads, 3 reports of a list that did not run, and
+    ; 3 lists that the compiler made at build time (the post and the two render ops: a count of 0)
+    (only web (host expect frame-stats lists 25))
+    (only web (host expect frame-stats reads 22))
+    (only web (host expect frame-stats dropped 3))
+    (only web (host expect frame-stats shared 3))
     (expect-law)))

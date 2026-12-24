@@ -1132,3 +1132,26 @@ Served mutants. `served_mutant NAME SPEC CHECK FILE OLD NEW` in `scripts/spec-we
 | `(host page-script other-tab)` | Writes a key in each area that is not blocked and sends the `storage` event of another tab |
 | Specs | `tests/spec/specs/blocked_storage.scm` (each operation gives `Failed`), `blocked_storage_session.scm` and `blocked_storage_local.scm` (the other area still gets events), `blocked_storage_full.scm` (a full store gives `Quota`); app `tests/spec/blocked_storage.roc` |
 | Release | 0 B: `scripts/hold-check.sh` checks that the release flavor's files do not name `testBlockedStorage` |
+
+### 6.25 Built: the frame counters of check hosts
+
+The web check host and the DVUI spec hosts count each turn of a frame loop (`main.game`; `hostlib/framestats.zig`). A release host has no counter. With the steps that move the clock (`advance`), a spec is the headless check of a game: run some frames to warm up, reset, run more frames, and assert. The runner exits with 1 when a count is wrong. The replay of the command list is the real one of the host: on a host with no GPU a list is refused and counts as dropped.
+
+| Line | What it does |
+| --- | --- |
+| `(host frame-stats reset)` | zeroes the counts; the list of the last turn is kept, so a move after the reset counts |
+| `(host expect frame-stats NAME N)` | the counter is N |
+| `(host expect frame-stats NAME max N)` | the counter is at most N |
+
+| Name | Count since the last reset |
+| --- | --- |
+| `turns`, `vsync`, `arrival` | calls of the loop: all, at a display refresh, at an arrival |
+| `lists` | command lists with more than the contract word |
+| `reads` | answers of `read_buffer` given to a turn |
+| `dropped` | `CommandInvalid` and `Unsupported` reports given to a turn |
+| `allocs`, `bytes` | the most Roc allocations and requested bytes of one turn. They include the model box and the list of reports |
+| `moved` | turns whose command list has another data pointer or capacity than the list before |
+| `shared` | turns whose command list is not held exactly twice at return (the model and `out`); a list that the compiler made at build time counts |
+
+The next turn gets the counts of the last one as the report `FrameStats({ allocs, bytes, commands_moved })`. The web check host also runs the capture check (`expect-law`) after each turn. The bytes and counts differ between `--opt=speed` and `--opt=dev`, so a limit is better as `max N`.
+

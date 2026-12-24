@@ -1082,6 +1082,9 @@ Step := [
 			["template", _, _, _] => Bool.True
 			["static", _] | ["expect", "static", _] => Bool.True
 			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
+			# The frame counters (BOINK_SPECS 6.23).
+			["frame-stats", "reset"] => Bool.True
+			["expect", "frame-stats", _, n] | ["expect", "frame-stats", _, "max", n] => U64.from_str(n).is_ok()
 			["expect", "fatal", _] | ["expect", "live", _] | ["expect", "locks", _] => Bool.True
 			["expect", "jspi", w] => w == "present" or w == "absent"
 			["type", _, _] | ["clipboard", _] => Bool.True

@@ -1045,6 +1045,13 @@ step! = |page, st, s|
 		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)
 		# The Web Locks the origin holds (`io.exclusive!`, ST10): their names, each without the app's prefix
 		# (up to its last colon), comma-joined; a name with no prefix shows as `unprefixed NAME`.
+		# The frame counters of the check host (hostlib/framestats.zig): `stat_all(18 + k)`.
+		Host({ words: ["frame-stats", "reset"], .. }) => {
+			_ = page.evaluate!("(() => { app.exports.stat_all(100); return '' })()").map_err(Str.inspect)?
+			Ok(st)
+		}
+		Host({ words: ["expect", "frame-stats", name, n], .. }) => frames!(page, st, name, n, Bool.False)
+		Host({ words: ["expect", "frame-stats", name, "max", n], .. }) => frames!(page, st, name, n, Bool.True)
 		Host({ words: ["expect", "locks", want], .. }) => {
 			got = page.evaluate!("navigator.locks.query().then((q) => q.held.map((l) => (l.name.includes(':') ? l.name.slice(l.name.lastIndexOf(':') + 1) : 'unprefixed ' + l.name)).join(','))").map_err(Str.inspect)?
 			if (got == want) Ok(st) else Err("held locks: ${Emit.quote(got)}")
@@ -1209,6 +1216,24 @@ step! = |page, st, s|
 		}
 		_ => Err("${Step.name(s)} does not run on web")
 	}
+
+## `expect frame-stats NAME [max] N`: counter NAME, in the order of `framestats.Name`, is N (or at most N).
+frames! = |page, st, name, n, at_most| {
+	names = ["turns", "vsync", "arrival", "lists", "reads", "dropped", "allocs", "bytes", "moved", "shared"]
+	k = names.fold_with_index(names.len(), |found, x, i| if (x == name) i else found)
+	if (k == names.len()) {
+		Err("no frame counter ${name}")
+	} else {
+		got = page.evaluate!("String(app.exports.stat_all(${(18 + k).to_str()}))").map_err(Str.inspect)?
+		want = U64.from_str(n) ?? 0
+		have = U64.from_str(got) ?? 0
+		if (if (at_most) have <= want else have == want) {
+			Ok(st)
+		} else {
+			Err("frames ${name}: ${got}, expected ${if (at_most) "at most " else ""}${n}")
+		}
+	}
+}
 
 ## Call the HTTP stubs' hook (platforms/web/www/test-http.js): `testHttp.CALL`. Its answer is
 ## '' (the step holds) or why it fails; `pending()` answers its count.

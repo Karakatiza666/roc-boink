@@ -576,6 +576,8 @@ if [ $mutant = 1 ] && [ $dvui_gpu = 1 ]; then
 	kill_host_mutant $f dvui-frame-hidden "turns while the window is hidden" '^fail [0-9]* expect-text' "at the hidden window" || exit 1
 	kill_host_mutant $f dvui-frame-throttled "turns while the vsync source is throttled" '^fail [0-9]* expect-text' "at the throttled source" || exit 1
 	kill_host_mutant $f dvui-frame-idle "Idle does not stop the loop" '^fail [0-9]* expect-text' "at the idle loop" || exit 1
+	kill_host_mutant $f dvui-frame-stats-kept "frame counters that a reset keeps" '^fail [0-9]* host "expect" "frame-stats"' "at the first counts" || exit 1
+	kill_host_mutant $f dvui-frame-no-stats "no FrameStats report" '^fail [0-9]* expect-text' "at the counted turn" || exit 1
 	kill_host_mutant $f dvui-frame-no-submit "kinds 136 and 137 not on DVUI" '^fail [0-9]* until ' "at the list of a task" || exit 1
 	mutant=0
 fi

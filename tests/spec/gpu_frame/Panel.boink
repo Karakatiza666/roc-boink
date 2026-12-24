@@ -23,13 +23,14 @@ Game : {
 	size : Str,
 	gap : U64,
 	log : List(Str),
+	counted : Str,
 }
 
 Model : { game : Game, shown : Str, done : List(Str) }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
-	game: { buffers: [], pipelines: [], mode: Plain, eager: Bool.False, idle: Bool.False, again: Bool.False, commands: [], vsyncs: 0, arrivals: 0, size: "", gap: 0, log: [] },
+	game: { buffers: [], pipelines: [], mode: Plain, eager: Bool.False, idle: Bool.False, again: Bool.False, commands: [], vsyncs: 0, arrivals: 0, size: "", gap: 0, log: [], counted: "" },
 	shown: "",
 	done: [],
 }
@@ -76,6 +77,26 @@ report = |r|
 		_ => "another report"
 	}
 
+# Whether a report says that something went wrong: `FrameStats` (the spec host) does not.
+wrong : Frame.Report -> Bool
+wrong = |r|
+	match r {
+		FrameStats(_) => Bool.False
+		_ => Bool.True
+	}
+
+# What the last `FrameStats` report says, or `was`.
+stats : List(Frame.Report), Str -> Str
+stats = |reports, was|
+	reports.fold(
+		was,
+		|s, r|
+			match r {
+				FrameStats(f) => if (f.allocs > 0 and f.bytes > 0) "counted" else "no counts"
+				_ => s
+			},
+	)
+
 # The list of a turn: a doubling of the word, read back under `stamp`. A vsync turn writes the
 # word first.
 work : Game, U32, U64, Bool -> List(U8)
@@ -104,13 +125,14 @@ step = |g, input| {
 		Vsync => 0
 		Arrival(k) => k
 	}
-	lines = answers(input.readbacks).concat(input.reports.map(report))
+	lines = answers(input.readbacks).concat(input.reports.keep_if(wrong).map(report))
 	log = if (lines.is_empty()) g.log else g.log.append("${input.frame.to_str()}.${n.to_str()} ${Str.join_with(lines, " ")}")
 	commands = if (n == 0) work(g, 0, input.frame, Bool.True) else if (n == 1 and g.eager) work(g, 1, input.frame, Bool.False) else []
 	{
 		..g,
 		commands,
 		log,
+		counted: stats(input.reports, g.counted),
 		again: g.eager and n < 2,
 		vsyncs: if (n == 0) g.vsyncs + 1 else g.vsyncs,
 		arrivals: if (n == 0) g.arrivals else g.arrivals + 1,
@@ -178,6 +200,7 @@ run! = |io, f!|
 			<button id="setup" onclick={|_, ctx| ctx.run!(|io| run!(io, setup!))}>setup</button>
 			<button id="submit" onclick={|_, ctx| ctx.run!(|io| run!(io, submit!))}>submit</button>
 			<button id="show" onclick={|_| shown = summary(game)}>show</button>
+			<button id="counted" onclick={|_| shown = game.counted}>counted</button>
 		</row>
 		<row gap="4">
 			<button id="eager" onclick={|_| game = cleared({ ..game, eager: Bool.not(game.eager) })}>eager</button>
