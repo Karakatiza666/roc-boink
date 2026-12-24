@@ -11,6 +11,7 @@ R = "packages/mandelbrot/Render.roc"
 B = "packages/mandelbrot/Bla.roc"
 C = "packages/mandelbrot/Camera.roc"
 K = "tests/mandelbrot/Fake.roc"
+L = "packages/mandelbrot/Levels.roc"
 muts = [
     ("kernel: the orbit point of the step is one off", M, "z = inputs.orbit.at($k)\n", "z = inputs.orbit.at($k.plus_wrap(1).min(params.orbit_len.minus_wrap(1)))\n"),
     ("kernel: the orbit point of the escape test is one off", M, "full = inputs.orbit.at($k).plus($dz)", "full = inputs.orbit.at($k.minus_wrap(1)).plus($dz)"),
@@ -55,6 +56,26 @@ muts = [
     ("wide table: a new one is not asked for early", C, "ending or !Camera.fits", "!Camera.fits"),
     ("wide table: asked for early where the table is soon unused", C, "table and pixel.e < -54 and {", "table and {"),
     ("wide table: the orbit is kept where it does not serve", C, "if !Camera.holds(reference, view, height) {", "if Bool.False {"),
+    ("levels: a view between two steps takes the finer level", L, "1.000001) 1 else 0", "1.000001) 0 else 0"),
+    ("levels: the pointer does not move the levels ahead", L, "else (motion.x, motion.y)", "else (0, 0)"),
+    ("levels: a center is off the lattice", L, ".plus(exact(0.5, 0, prec)).floor()", ".plus(exact(0.5, 0, prec))"),
+    ("levels: a finer level gives points it does not have", L, "(n + (1.I64).shl_wrap(d) - 1).shr_wrap(d)", "n.shr_wrap(d)"),
+    ("levels: the offset between two levels is lost", L, "to(b.x0, off.x, half_x), x1: to(b.x1, off.x, half_x)", "to(b.x0, 0, half_x), x1: to(b.x1, 0, half_x)"),
+    ("levels: the ring is solved, not copied from the finer level", L, "if best.gain > 0 {", "if best.gain > 1000000 {"),
+    ("levels: a level that moves loses its content", L, "Some(old) => projected(old, at, size)", "Some(_) => []"),
+    ("levels: a level never moves", L, "(if (stays) old.at else ideal, Some(old))", "(old.at, Some(old))"),
+    ("levels: the second level ahead follows a pointer that moves", L, "if (steady) [", "if (steady or Bool.True) ["),
+    ("levels: every level is drawn at any speed", L, "if fits(0.75) {", "if fits(0.0) {"),
+    ("levels: nothing is drawn ahead", L, ".concat([{ j: ahead, whole: Bool.True }])", ".concat([])"),
+    ("levels: the nearest level gives up its slot", L, "if (far > a.far and !wanted.contains(j))", "if ((a.far < 0 or far < a.far) and !wanted.contains(j))"),
+    ("levels: coarser levels come before the slightly finer one", L, "\t\t1 - g\n", "\t\t15 - g\n"),
+    ("levels: a tile is as large as what is missing", L, "out.concat(split(b, most))", "out.append(b)"),
+    ("levels: tiles are not ordered by the pointer", L, "\t\t(to_view, to_point)\n", "\t\t(to_view, 0)\n"),
+    ("levels: tiles are not ordered by the view", L, "\t\t(to_view, to_point)\n", "\t\t(0, to_point)\n"),
+    ("levels: a coarse level counts as sharp", L, "if (g > most * 1.000001 or g < 0.24", "if (g > 1.0e9 or g < 0.24"),
+    ("levels: what is below a cut is lost", L, "\t\t{ ..box, y0: o.y1 },\n", ""),
+    ("levels: a level fills half a pixel more than it has", L, "(v.to_f64() - 0.5 - shift) / p.ratio", "(v.to_f64() + 0.5 - shift) / p.ratio"),
+    ("levels: there is no coarse cover", L, "cover = !Levels.covers(levels, screen, 16)", "cover = Bool.False"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0
