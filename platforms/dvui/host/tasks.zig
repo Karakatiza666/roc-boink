@@ -2641,7 +2641,11 @@ pub fn gpuKnownSize(name: []const u8) ?[2]u32 {
 // or the test clock (`advance`); arrival turns from `gpuDeliver`. Nothing here waits.
 
 const game_mod = @import("game.zig");
-const commands = @import("gpu_commands");
+// The GPU host has commands.zig inside gpu.zig (one file, one module), as in game.zig.
+const commands = blk: {
+    const m = @import("gpu_commands");
+    break :blk if (@hasDecl(m, "commands")) m.commands else m;
+};
 var game: game_mod.State = .{};
 /// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
 var game_spec: ?struct { present: bool, surface: []u8 } = null;
