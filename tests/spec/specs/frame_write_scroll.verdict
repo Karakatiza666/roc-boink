@@ -1,0 +1,21 @@
+test "frame write: no render law while the view is behind"
+ok 1 advance 16
+ok 2 wait 10
+ok 3 advance 16
+ok 4 wait 10
+ok 5 until 20 expect-text css "#turns" "turns 1"
+ok 6 advance 200
+ok 7 wait 10
+ok 8 click css "#start"
+ok 9 advance 16
+ok 10 wait 10
+ok 11 advance 16
+ok 12 wait 10
+ok 13 advance 16
+ok 14 wait 10
+ok 15 expect-text css "#turns" "turns 1"
+ok 16 scroll css "#box" 10 7
+ok 17 expect-range css "#box" 10 17 100
+ok 18 expect-text css "#turns" "turns 1"
+ok 19 expect-law
+passed 19 of 19

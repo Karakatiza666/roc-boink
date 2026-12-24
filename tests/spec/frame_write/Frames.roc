@@ -31,7 +31,7 @@ Frames :: [].{
 			"column",
 			[],
 			[
-				el("button", [attr("id", "menu"), on_click_with(|m, _| { ..m, menu: m.menu + 1 })], [text("menu")]),
+				el("button", [attr("id", "menu"), on_click_with(|m, _| { ..m, menu: m.menu + 1 }).writes("menu")], [text("menu")]),
 				el("button", [attr("id", "start"), on_click_with(|m, _| { ..m, game: { turns: 0, slow: 0, items: [], mode: 0, stop_at: 10, changed: 0 } })], [text("start")]),
 				el("button", [attr("id", "go"), on_click_with(|m, _| { ..m, game: { ..m.game, stop_at: 100000 } })], [text("go")]),
 				el("button", [attr("id", "omit"), on_click_with(|m, _| { ..m, game: { ..m.game, mode: 1 } })], [text("omit")]),
