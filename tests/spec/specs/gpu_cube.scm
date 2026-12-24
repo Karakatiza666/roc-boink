@@ -5,7 +5,7 @@
 (test "GPU cube: depth, keys, pause and resume on a frame loop"
   (setup
     (app "tests/spec/gpu_cube.roc")
-    (hosts web))
+    (hosts web blitz))
   (steps
     (click (css "#picture"))
     (wait 500)

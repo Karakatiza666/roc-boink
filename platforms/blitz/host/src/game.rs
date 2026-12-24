@@ -6,7 +6,9 @@
 //! | --- | --- |
 //! | Vsync turn | each redraw of the main window while the loop runs (`window.rs`); in the harness each frame of `advance` (`uiscript.rs`) |
 //! | Arrival turn (GL1) | after a task turn (`tasks::real_turn`), when the last turn set `on_arrival`, answers are there and no redraw is queued (T4) |
-//! | All or nothing (R12) | every record is checked before the first is encoded; one list is one submission, and render ops are refused, so R13 has nothing to split |
+//! | All or nothing (R12) | every record is checked before the first is encoded; one list is one command encoder and one submission |
+//! | Split (R13) | a list with a render pass after a `ReadBuffer` is two submissions, split after the last such read, so that read does not wait for the render work |
+//! | Render records | 0x0101 to 0x010A; a depth texture of another size than the target skips the pass and reports `PassInvalid` (a task's list fails); indirect draws are `Unsupported` |
 //! | Waits | a list is mapped into a slab of a ring of 8 (full: status 12); the poll thread fires the map, the UI thread never waits |
 //! | Answers | in ask order |
 //! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing |
@@ -125,6 +127,19 @@ enum Cmd<'a> {
     Read { buffer: u32, offset: u64, len: u32, tag: u32, stamp: u64 },
     Mark(&'a [u8]),
     Post,
+    BeginPass { target: u32, keep: bool, clear: [f32; 4], depth: u32, depth_clear: f32 },
+    EndPass,
+    Pipeline(u32),
+    Group { index: u32, group: u32, offsets: &'a [u8] },
+    Vertex { slot: u32, buffer: u32, offset: u64 },
+    Index { buffer: u32, bits: u32, offset: u64 },
+    /// vertices, instances, first vertex, first instance.
+    Draw([u32; 4]),
+    /// indices, instances, first index, base vertex, first instance.
+    DrawIndexed { indices: u32, instances: u32, first: u32, base: i32, first_instance: u32 },
+    Viewport([f32; 6]),
+    Scissor([u32; 4]),
+    WriteTexture { texture: u32, at: [u32; 4], bytes_per_row: u32, data: &'a [u8] },
 }
 
 /// Why a list does not run: the record, the text and the status (9 `CommandInvalid`, 3
@@ -151,13 +166,49 @@ fn decode<'a>(r: &Record<'a>, arrival: bool) -> Result<Cmd<'a>, (String, u16)> {
         want(at as u64 + words_of(count))?;
         Ok::<_, (String, u16)>(&r.args[at * 4..at * 4 + count as usize])
     };
-    if r.op >> 8 == 1 {
-        if arrival && !mutant("game-arrival-render-unsupported") {
-            return Err(("a render pass in the list of an arrival turn".into(), 9));
-        }
-        return Err(("render ops: not on this host yet".into(), 3));
+    if r.op == 0x0101 && arrival {
+        let status = if mutant("game-arrival-render-unsupported") { 3 } else { 9 };
+        return Err(("a render pass in the list of an arrival turn".into(), status));
     }
+    let float = |i: usize| f32::from_bits(a.at(i));
+    let four = || [a.at(0), a.at(1), a.at(2), a.at(3)];
     Ok(match r.op {
+        0x0101 => {
+            want(8)?;
+            Cmd::BeginPass { target: a.at(0), keep: a.at(1) == 1, clear: [float(2), float(3), float(4), float(5)], depth: a.at(6), depth_clear: float(7) }
+        }
+        0x0102 => {
+            want(0)?;
+            Cmd::EndPass
+        }
+        0x0103 => {
+            want(1)?;
+            Cmd::Pipeline(a.at(0))
+        }
+        0x0104 => {
+            want(3 + u64::from(a.at(2)))?;
+            Cmd::Group { index: a.at(0), group: a.at(1), offsets: &r.args[12..] }
+        }
+        0x0105 | 0x0106 => {
+            want(4)?;
+            if r.op == 0x0105 { Cmd::Vertex { slot: a.at(0), buffer: a.at(1), offset: a.wide(2) } } else { Cmd::Index { buffer: a.at(0), bits: a.at(1), offset: a.wide(2) } }
+        }
+        0x0107 => {
+            want(4)?;
+            Cmd::Draw(four())
+        }
+        0x0108 => {
+            want(5)?;
+            Cmd::DrawIndexed { indices: a.at(0), instances: a.at(1), first: a.at(2), base: a.at(3) as i32, first_instance: a.at(4) }
+        }
+        0x0109 => {
+            want(6)?;
+            Cmd::Viewport([float(0), float(1), float(2), float(3), float(4), float(5)])
+        }
+        0x010a => {
+            want(4)?;
+            Cmd::Scissor(four())
+        }
         0x0201 => Cmd::Write { buffer: a.at(0), offset: a.wide(1), data: payload(3, 4)? },
         0x0203..=0x0205 => {
             let fixed = if r.op == 0x0203 { 3 } else { 5 };
@@ -184,8 +235,12 @@ fn decode<'a>(r: &Record<'a>, arrival: bool) -> Result<Cmd<'a>, (String, u16)> {
             payload(3, 4)?;
             Cmd::Post
         }
-        0x0202 => return Err(("WriteTexture: not on this host yet".into(), 3)),
+        0x0202 => {
+            let data = payload(6, 7)?;
+            Cmd::WriteTexture { texture: a.at(0), at: [a.at(1), a.at(2), a.at(3), a.at(4)], bytes_per_row: a.at(5), data }
+        }
         0x0209 => return Err(("DispatchIndirect: not on this host yet".into(), 3)),
+        op if op >> 8 == 1 => return Err((format!("op 0x{op:x}: not on this host yet"), 3)),
         op => return Err((format!("unknown op 0x{op:x}"), 9)),
     })
 }
@@ -228,11 +283,28 @@ enum Step<'a> {
     Clear { buffer: wgpu::Buffer, offset: u64, len: u64 },
     Read { from: wgpu::Buffer, offset: u64, len: u32, tag: u32, stamp: u64 },
     Mark(String),
+    /// A render pass: the views of its target and depth texture (`stencil`: it has one).
+    BeginPass { color: wgpu::TextureView, keep: bool, clear: [f32; 4], depth: Option<(wgpu::TextureView, bool)>, depth_clear: f32 },
+    EndPass,
+    Pipeline(wgpu::RenderPipeline),
+    Group { index: u32, group: wgpu::BindGroup, offsets: Vec<u32> },
+    Vertex { slot: u32, buffer: wgpu::Buffer, offset: u64 },
+    Index { buffer: wgpu::Buffer, format: wgpu::IndexFormat, offset: u64 },
+    Draw([u32; 4]),
+    DrawIndexed { indices: u32, instances: u32, first: u32, base: i32, first_instance: u32 },
+    Viewport([f32; 6]),
+    Scissor([u32; 4]),
+    /// The rows of `data`, `pitch` bytes apart at `up` of the upload buffer (256 byte steps).
+    WriteTexture { to: wgpu::Texture, at: [u32; 4], bytes_per_row: u32, row: u32, pitch: u32, data: &'a [u8], up: u64 },
 }
 
 #[derive(Default)]
 struct Plan<'a> {
     steps: Vec<Step<'a>>,
+    /// R13: the first submission ends after this step, the last read before the first pass.
+    split: Option<usize>,
+    /// `PassInvalid` texts: passes that were checked and are not run.
+    reports: Vec<String>,
     /// The bytes of the upload buffer.
     upload: u64,
     reads: usize,
@@ -252,11 +324,27 @@ fn buffer(g: &gpu::Gpu, id: u32) -> Option<(wgpu::Buffer, u64)> {
 fn check<'a>(g: &gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool) -> Result<Plan<'a>, Bad> {
     let mut plan = Plan::default();
     let records = Records::new(list).map_err(|why| Bad { at: 0, why, status: 9 })?;
+    // The open render pass: whether it is skipped.
+    let mut pass: Option<bool> = None;
+    let (mut count, mut last_read, mut passes) = (0, None, 0);
     for (at, r) in records.enumerate() {
         let at = at as u32;
         let bad = |why: String| Bad { at, why, status: 9 };
         let r = r.map_err(bad)?;
+        count = at + 1;
+        if pass.is_some() && r.op >> 8 == 2 && !mutant("render-compute-in-pass") {
+            return Err(bad("a compute, write or copy record inside a render pass".into()));
+        }
         let cmd = decode(&r, arrival).map_err(|(why, status)| Bad { at, why, status })?;
+        if (0x0101..=0x010a).contains(&r.op) {
+            if r.op == 0x0101 && pass.is_some() && !mutant("render-pass-in-pass") {
+                return Err(bad("BeginPass inside a pass".into()));
+            }
+            if r.op != 0x0101 && pass.is_none() && !mutant("render-outside-pass") {
+                return Err(bad("a render record outside a pass".into()));
+            }
+        }
+        let skip = pass == Some(true);
         let stale = |id: u32| bad(format!("stale or wrong buffer {id}"));
         let step = match cmd {
             Cmd::Write { buffer: id, offset, data } => {
@@ -303,7 +391,8 @@ fn check<'a>(g: &gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool)
                             let part = (windows && !mutant("game-no-windows")).then_some((off, size));
                             Res::Buffer(buf.clone(), part)
                         }
-                        Some((Obj::Texture { _tex: t }, _)) if how == "s" && off == 0 && size == 0 => Res::View(t.create_view(&Default::default())),
+                        Some((Obj::Texture { tex: t }, _)) if how == "s" && off == 0 && size == 0 => Res::View(t.create_view(&Default::default())),
+                        Some((Obj::Surface(s), _)) if s.target => return Err(entry("a Target surface is not a kernel resource".into())),
                         Some((Obj::Surface(s), _)) if how == "s" && off == 0 && size == 0 => {
                             plan.surfaces.push(s.win);
                             Res::View(s.tex.create_view(&Default::default()))
@@ -356,8 +445,134 @@ fn check<'a>(g: &gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool)
             Cmd::Mark(label) => Step::Mark(String::from_utf8_lossy(label).into_owned()),
             // Sent by `route`.
             Cmd::Post => continue,
+            Cmd::BeginPass { target, keep, clear, depth, depth_clear } => {
+                let wrong = || bad(format!("target {target}: not a Target surface or texture"));
+                let (color, w, h) = match g.h.get(&u64::from(target)) {
+                    Some((Obj::Surface(s), _)) if s.target => {
+                        plan.surfaces.push(s.win);
+                        (s.tex.create_view(&Default::default()), s.tex.width(), s.tex.height())
+                    }
+                    Some((Obj::Texture { tex }, _)) if tex.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT) || mutant("render-sampled-target") => {
+                        (tex.create_view(&Default::default()), tex.width(), tex.height())
+                    }
+                    _ => return Err(wrong()),
+                };
+                let mut skipped = false;
+                let depth = match depth {
+                    0 => None,
+                    id => {
+                        let tex = match g.h.get(&u64::from(id)) {
+                            Some((Obj::Texture { tex }, _)) if tex.format().is_depth_stencil_format() => tex,
+                            _ => return Err(bad(format!("depth texture {id}: not a live depth texture"))),
+                        };
+                        if (tex.width(), tex.height()) != (w, h) && !mutant("render-depth-size") {
+                            skipped = true;
+                            plan.reports.push(format!("command {at}: a {}x{} depth texture for a {w}x{h} target", tex.width(), tex.height()));
+                        }
+                        let stencil = tex.format() == wgpu::TextureFormat::Depth24PlusStencil8;
+                        Some((tex.create_view(&Default::default()), stencil)).filter(|_| !mutant("render-no-depth"))
+                    }
+                };
+                pass = Some(skipped);
+                if skipped {
+                    continue;
+                }
+                if passes == 0 {
+                    plan.split = last_read;
+                }
+                passes += 1;
+                Step::BeginPass { color, keep: keep && !mutant("render-keep-clears"), clear, depth, depth_clear }
+            }
+            Cmd::EndPass => {
+                pass = None;
+                if skip {
+                    continue;
+                }
+                Step::EndPass
+            }
+            Cmd::Pipeline(id) => match g.h.get(&u64::from(id)) {
+                Some((Obj::Render { p, .. }, _)) => Step::Pipeline(p.clone()),
+                _ => return Err(bad(format!("stale or wrong pipeline {id}"))),
+            },
+            Cmd::Group { index, group: id, offsets } => {
+                let Some((Obj::Group { group, dynamic }, _)) = g.h.get(&u64::from(id)) else {
+                    return Err(bad(format!("stale or wrong bind group {id}")));
+                };
+                let o = Words(offsets);
+                if o.len() != *dynamic {
+                    return Err(bad(format!("{} dynamic offsets for {dynamic}", o.len())));
+                }
+                let offsets = (0..o.len()).map(|j| if mutant("render-offsets-zero") { 0 } else { o.at(j) }).collect();
+                Step::Group { index, group: group.clone(), offsets }
+            }
+            Cmd::Vertex { slot: _, buffer: id, offset } | Cmd::Index { buffer: id, bits: _, offset } => {
+                let (to, len) = buffer(g, id).ok_or_else(|| stale(id))?;
+                // wgpu takes no empty slice.
+                if offset % 4 != 0 || offset > len || offset >= to.size() {
+                    return Err(bad(format!("offset {offset} of {len} bytes (a multiple of 4)")));
+                }
+                match cmd {
+                    Cmd::Vertex { slot, .. } => Step::Vertex { slot, buffer: to, offset },
+                    Cmd::Index { bits: 16, .. } => Step::Index { buffer: to, format: wgpu::IndexFormat::Uint16, offset },
+                    Cmd::Index { bits: 32, .. } => Step::Index { buffer: to, format: wgpu::IndexFormat::Uint32, offset },
+                    Cmd::Index { bits, .. } => return Err(bad(format!("an index of {bits} bits"))),
+                    _ => unreachable!("a vertex or an index record"),
+                }
+            }
+            Cmd::Draw(n) => Step::Draw(n),
+            Cmd::DrawIndexed { indices, instances, first, base, first_instance } => {
+                let instances = if mutant("render-one-instance") { 1 } else { instances };
+                Step::DrawIndexed { indices, instances, first, base, first_instance }
+            }
+            Cmd::Viewport(v) => {
+                if mutant("render-no-viewport") {
+                    continue;
+                }
+                Step::Viewport(v)
+            }
+            Cmd::Scissor(r) => {
+                if mutant("render-no-scissor") {
+                    continue;
+                }
+                Step::Scissor(r)
+            }
+            Cmd::WriteTexture { texture, at: [x, y, w, h], bytes_per_row, data } => {
+                let Some((Obj::Texture { tex }, _)) = g.h.get(&u64::from(texture)) else {
+                    return Err(bad(format!("stale or wrong texture {texture}")));
+                };
+                let px = if tex.format().is_depth_stencil_format() { 0 } else { tex.format().block_copy_size(None).unwrap_or(0) };
+                let row = u64::from(w) * u64::from(px);
+                let plain = tex.usage().contains(wgpu::TextureUsages::COPY_DST) && tex.dimension() == wgpu::TextureDimension::D2 && tex.sample_count() == 1;
+                if row == 0 || !plain {
+                    return Err(bad(format!("texture {texture}: a 2D color texture with CopyDst and one sample")));
+                }
+                let past = u64::from(x) + u64::from(w) > u64::from(tex.width()) || u64::from(y) + u64::from(h) > u64::from(tex.height());
+                if h == 0 || (past && !mutant("render-write-bounds")) {
+                    return Err(bad(format!("write {x},{y} {w}x{h} of a {}x{} texture", tex.width(), tex.height())));
+                }
+                if u64::from(bytes_per_row) < row || (data.len() as u64) < u64::from(bytes_per_row) * u64::from(h - 1) + row {
+                    return Err(bad(format!("{} bytes with {bytes_per_row} bytes a row for {w}x{h} texels", data.len())));
+                }
+                // `row` is at most the width of a texture here, so it fits.
+                let row = row as u32;
+                let pitch = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+                let up = plan.upload.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
+                plan.upload = up + u64::from(pitch) * u64::from(h);
+                let bytes_per_row = if mutant("render-write-rows") { row } else { bytes_per_row };
+                let (x, y) = if mutant("render-write-origin") { (0, 0) } else { (x, y) };
+                Step::WriteTexture { to: tex.clone(), at: [x, y, w, h], bytes_per_row, row, pitch, data, up }
+            }
         };
+        if skip {
+            continue;
+        }
+        if matches!(step, Step::Read { .. }) && passes == 0 {
+            last_read = Some(plan.steps.len());
+        }
         plan.steps.push(step);
+    }
+    if pass.is_some() && !mutant("render-open-pass") {
+        return Err(Bad { at: count, why: "the list ends inside a render pass".into(), status: 9 });
     }
     Ok(plan)
 }
@@ -422,19 +637,21 @@ fn pow2(n: u64) -> u64 {
 fn encode(
     d: &wgpu::Device,
     q: &wgpu::Queue,
-    plan: &Plan,
+    steps: &[Step],
+    upload: u64,
     up: &mut Option<wgpu::Buffer>,
     slab: Option<&wgpu::Buffer>,
 ) -> Result<Sent, Reply> {
     let mut reads = Vec::new();
     let mut end = 0u64;
     let index = gpu::scoped(d, || {
-        if plan.upload > 0 && up.as_ref().is_none_or(|b| b.size() < plan.upload) {
-            *up = Some(d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink upload"), size: pow2(plan.upload), usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
+        if upload > 0 && up.as_ref().is_none_or(|b| b.size() < upload) {
+            *up = Some(d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink upload"), size: pow2(upload), usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
         }
         let mut e = d.create_command_encoder(&Default::default());
         let mut pass: Option<wgpu::ComputePass<'static>> = None;
-        for s in &plan.steps {
+        let mut draw: Option<wgpu::RenderPass<'static>> = None;
+        for s in steps {
             match s {
                 Step::Dispatch { p, entries, groups } => {
                     let pass = pass.get_or_insert_with(|| e.begin_compute_pass(&Default::default()).forget_lifetime());
@@ -456,10 +673,51 @@ fn encode(
                         pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
                     }
                 }
-                Step::Mark(label) => match pass.as_mut() {
-                    Some(p) => p.insert_debug_marker(label),
-                    None => e.insert_debug_marker(label),
+                Step::Mark(label) => match (draw.as_mut(), pass.as_mut()) {
+                    (Some(p), _) => p.insert_debug_marker(label),
+                    (None, Some(p)) => p.insert_debug_marker(label),
+                    (None, None) => e.insert_debug_marker(label),
                 },
+                Step::BeginPass { color, keep, clear, depth, depth_clear } => {
+                    pass = None;
+                    let load = |clear| if *keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(clear) };
+                    let [r, g, b, a] = clear.map(f64::from);
+                    let color = Some(wgpu::RenderPassColorAttachment { view: color, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: load(wgpu::Color { r, g, b, a }), store: wgpu::StoreOp::Store } });
+                    let depth = depth.as_ref().map(|(view, stencil)| wgpu::RenderPassDepthStencilAttachment {
+                        view,
+                        depth_ops: Some(wgpu::Operations { load: if *keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(*depth_clear) }, store: wgpu::StoreOp::Store }),
+                        stencil_ops: stencil.then_some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
+                    });
+                    let desc = wgpu::RenderPassDescriptor { color_attachments: &[color], depth_stencil_attachment: depth, ..Default::default() };
+                    draw = Some(e.begin_render_pass(&desc).forget_lifetime());
+                }
+                Step::EndPass => draw = None,
+                Step::Pipeline(p) => draw.iter_mut().for_each(|r| r.set_pipeline(p)),
+                Step::Group { index, group, offsets } => draw.iter_mut().for_each(|r| r.set_bind_group(*index, group, offsets)),
+                Step::Vertex { slot, buffer, offset } => draw.iter_mut().for_each(|r| r.set_vertex_buffer(*slot, buffer.slice(*offset..))),
+                Step::Index { buffer, format, offset } => draw.iter_mut().for_each(|r| r.set_index_buffer(buffer.slice(*offset..), *format)),
+                Step::Draw([vertices, instances, first, first_instance]) => {
+                    draw.iter_mut().for_each(|r| r.draw(*first..first.saturating_add(*vertices), *first_instance..first_instance.saturating_add(*instances)))
+                }
+                Step::DrawIndexed { indices, instances, first, base, first_instance } => {
+                    draw.iter_mut().for_each(|r| r.draw_indexed(*first..first.saturating_add(*indices), *base, *first_instance..first_instance.saturating_add(*instances)))
+                }
+                Step::Viewport([x, y, w, h, near, far]) => draw.iter_mut().for_each(|r| r.set_viewport(*x, *y, *w, *h, *near, *far)),
+                Step::Scissor([x, y, w, h]) => draw.iter_mut().for_each(|r| r.set_scissor_rect(*x, *y, *w, *h)),
+                Step::WriteTexture { to, at: [x, y, w, h], bytes_per_row, row, pitch, data, up: at } => {
+                    pass = None;
+                    let Some(u) = up.as_ref() else { continue };
+                    let mut rows = vec![0u8; *pitch as usize * *h as usize];
+                    for (j, out) in rows.chunks_mut(*pitch as usize).enumerate() {
+                        let from = j * *bytes_per_row as usize;
+                        out[..*row as usize].copy_from_slice(&data[from..from + *row as usize]);
+                    }
+                    q.write_buffer(u, *at, &rows);
+                    let from = wgpu::TexelCopyBufferInfo { buffer: u, layout: wgpu::TexelCopyBufferLayout { offset: *at, bytes_per_row: Some(*pitch), rows_per_image: None } };
+                    let mut to = to.as_image_copy();
+                    to.origin = wgpu::Origin3d { x: *x, y: *y, z: 0 };
+                    e.copy_buffer_to_texture(from, to, wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 });
+                }
                 Step::Write { to, offset, data, up: at } => {
                     pass = None;
                     if data.is_empty() {
@@ -500,10 +758,21 @@ fn encode(
                 }
             }
         }
-        drop(pass);
+        drop((pass, draw));
         q.submit([e.finish()])
     })?;
     Ok(Sent { index, reads, end })
+}
+
+/// The reads of steps that did not run, in order.
+fn reads_of(steps: &[Step]) -> Vec<ReadAt> {
+    steps
+        .iter()
+        .filter_map(|s| match s {
+            Step::Read { tag, stamp, .. } => Some(ReadAt { tag: *tag, stamp: *stamp, at: 0, len: 0 }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The answers of `reads`: the bytes of the mapped slab, or `status` each.
@@ -793,6 +1062,7 @@ fn replay(list: &[u8], frame: u64, arrival: bool) {
         }
     };
     let limits = d.limits();
+    gpu::sync_targets();
     let plan = match gpu::with(|g| check(g, &limits, list, arrival)) {
         Ok(p) => p,
         Err(b) => {
@@ -808,40 +1078,51 @@ fn replay(list: &[u8], frame: u64, arrival: bool) {
         }
     };
     let surfaces = plan.surfaces.clone();
+    // R13: two submissions when a read comes before the first render pass.
+    let split = plan.split;
+    let parts = match split {
+        Some(at) => vec![&plan.steps[..=at], &plan.steps[at + 1..]],
+        None => vec![&plan.steps[..]],
+    };
     let mapped = with(|l| {
-        let slab = if plan.reads > 0 { slab_for(l, &d, plan.read_bytes + 8 * READ_RECORDS as u64) } else { None };
-        let buf = slab.map(|i| l.slabs[i].buf.clone().expect("made"));
-        let frame = if mutant("game-frame-after") { frame + 1 } else { frame };
-        let sent = encode(&d, &q, &plan, &mut l.up, buf.as_ref());
-        let state = Arc::new(AtomicU8::new(1));
-        let mut job = Waiting { frame, reads: Vec::new(), slab: None, status: 200, state: state.clone() };
-        let mut pending = None;
-        match sent {
-            Ok(s) => {
-                job.reads = s.reads;
-                match (slab, buf) {
-                    (Some(i), Some(buf)) if s.end > 0 => {
-                        state.store(0, Ordering::SeqCst);
-                        job.slab = Some((i, s.end));
-                        pending = Some((buf, s.end, s.index, state));
-                    }
-                    (Some(i), _) => l.slabs[i].busy = false,
-                    (None, _) => job.status = if plan.reads > 0 { 12 } else { 200 },
-                }
-            }
-            Err(r) => {
-                if let Some(i) = slab {
-                    l.slabs[i].busy = false;
-                }
-                report(&mut l.reports, 0x8001, &[NO_INDEX], &String::from_utf8_lossy(&r.text));
-                queue_ready(l, list, frame, 9);
-                return None;
-            }
+        for t in &plan.reports {
+            report(&mut l.reports, 0x8002, &[], t);
         }
-        l.jobs.push_back(job);
+        let frame = if mutant("game-frame-after") { frame + 1 } else { frame };
+        let mut pending = Vec::new();
+        for steps in parts {
+            let reads = steps.iter().filter(|s| matches!(s, Step::Read { .. })).count();
+            let slab = if reads > 0 { slab_for(l, &d, plan.read_bytes + 8 * READ_RECORDS as u64) } else { None };
+            let buf = slab.map(|i| l.slabs[i].buf.clone().expect("made"));
+            let sent = encode(&d, &q, steps, plan.upload, &mut l.up, buf.as_ref());
+            let state = Arc::new(AtomicU8::new(1));
+            let mut job = Waiting { frame, reads: Vec::new(), slab: None, status: 200, state: state.clone() };
+            match sent {
+                Ok(s) => {
+                    job.reads = s.reads;
+                    match (slab, buf) {
+                        (Some(i), Some(buf)) if s.end > 0 => {
+                            state.store(0, Ordering::SeqCst);
+                            job.slab = Some((i, s.end));
+                            pending.push((buf, s.end, s.index, state));
+                        }
+                        (Some(i), _) => l.slabs[i].busy = false,
+                        (None, _) => job.status = if reads > 0 { 12 } else { 200 },
+                    }
+                }
+                Err(r) => {
+                    if let Some(i) = slab {
+                        l.slabs[i].busy = false;
+                    }
+                    report(&mut l.reports, 0x8001, &[NO_INDEX], &String::from_utf8_lossy(&r.text));
+                    (job.reads, job.status) = (reads_of(steps), 9);
+                }
+            }
+            l.jobs.push_back(job);
+        }
         pending
     });
-    if let Some((buf, end, index, state)) = mapped {
+    for (buf, end, index, state) in mapped {
         let queue: Option<Queue> = crate::tasks::queue();
         map(&buf, end, d.clone(), index, move |ok| {
             state.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
@@ -853,13 +1134,17 @@ fn replay(list: &[u8], frame: u64, arrival: bool) {
     // A written surface of a window that this turn does not paint draws again.
     for k in surfaces {
         if arrival || k != 0 {
-            if let Some(v) = crate::ui::win(k) {
-                use blitz_traits::shell::ShellProvider;
-                v.shell.request_redraw();
-            }
+            redraw(k);
         }
     }
     flush();
+}
+
+fn redraw(k: usize) {
+    if let Some(v) = crate::ui::win(k) {
+        use blitz_traits::shell::ShellProvider;
+        v.shell.request_redraw();
+    }
 }
 
 /// The reads of a list that does not run, in order.
@@ -951,14 +1236,19 @@ pub fn task(kind: u32, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply {
     let sent = gpu::on_main(|| {
         let (d, q) = device()?;
         let limits = d.limits();
+        gpu::sync_targets();
         let plan = gpu::with(|g| check(g, &limits, body, false)).map_err(|b| gpu::fail(b.status, format!("command {}: {}", b.at, b.why)))?;
+        if let Some(why) = plan.reports.first() {
+            return Err(gpu::fail(9, why.clone()));
+        }
         // A task's own buffer, not one of the ring: the task waits for it.
         let slab = (plan.reads > 0).then(|| {
             d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink task read"), size: pow2(plan.read_bytes + 8 * READ_RECORDS as u64), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
         });
         // A task's list sends no `Post`.
-        let s = with(|l| encode(&d, &q, &plan, &mut l.up, slab.as_ref()))
+        let s = with(|l| encode(&d, &q, &plan.steps, plan.upload, &mut l.up, slab.as_ref()))
             .map_err(|r| gpu::fail(9, format!("command {NO_INDEX}: {}", String::from_utf8_lossy(&r.text))))?;
+        plan.surfaces.iter().for_each(|k| redraw(*k));
         Ok::<_, Reply>((d, slab, s))
     });
     let (device, slab, s) = match sent {
@@ -1029,7 +1319,7 @@ mod tests {
     }
 
     #[test]
-    fn each_op_takes_its_words_and_render_ops_depend_on_the_turn() {
+    fn each_op_takes_its_words_and_a_begin_pass_depends_on_the_turn() {
         let d = |op: u16, args: &[u32], arrival: bool| {
             let a = bytes(args);
             decode(&Record { op, args: &a }, arrival).map(|c| format!("{c:?}"))
@@ -1043,9 +1333,15 @@ mod tests {
         assert_eq!(d(0x0206, &[7, 4, 0, 9, 8, 0, 32, 0], false).unwrap(), "Copy { source: 7, source_offset: 4, target: 9, target_offset: 8, len: 32 }");
         assert!(d(0x0207, &[7, 0, 0, 0], false).is_err());
         assert_eq!(d(0x0208, &[7, 4, 0, 12, 5, 2, 1], false).unwrap(), "Read { buffer: 7, offset: 4, len: 12, tag: 5, stamp: 4294967298 }");
-        assert_eq!(d(0x0101, &[], false).unwrap_err().1, 3);
+        assert_eq!(d(0x0101, &[7, 1, 0, 0, 0, 0x3f80_0000, 9, 0x3f80_0000], false).unwrap(), "BeginPass { target: 7, keep: true, clear: [0.0, 0.0, 0.0, 1.0], depth: 9, depth_clear: 1.0 }");
+        assert_eq!(d(0x0101, &[], false).unwrap_err().1, 9);
         assert_eq!(d(0x0101, &[], true).unwrap_err().1, 9);
-        assert_eq!(d(0x0202, &[], false).unwrap_err().1, 3);
+        assert!(d(0x0102, &[], true).is_ok());
+        assert_eq!(d(0x0104, &[1, 8, 2, 256, 512], false).unwrap(), "Group { index: 1, group: 8, offsets: [0, 1, 0, 0, 0, 2, 0, 0] }");
+        assert!(d(0x0104, &[1, 8, 2, 256], false).is_err());
+        assert_eq!(d(0x0108, &[6, 2, 1, u32::MAX, 3], false).unwrap(), "DrawIndexed { indices: 6, instances: 2, first: 1, base: -1, first_instance: 3 }");
+        assert_eq!(d(0x0202, &[4, 1, 1, 1, 1, 4, 5, 0x04030201, 5], false).unwrap(), "WriteTexture { texture: 4, at: [1, 1, 1, 1], bytes_per_row: 4, data: [1, 2, 3, 4, 5] }");
+        assert_eq!(d(0x010b, &[], false).unwrap_err().1, 3);
         assert_eq!(d(0x0777, &[], false).unwrap_err().1, 9);
     }
 

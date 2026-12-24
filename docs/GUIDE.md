@@ -434,8 +434,8 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 
 | Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150, 151) | Other GPU kinds (132 to 139, 143 to 149) |
 |---|---|---|---|---|
-| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | `Unsupported` |
-| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | Kinds 136 and 137 (command lists and limits) run, and so does the frame loop of `game`. The others: `Unsupported` |
+| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
+| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
 | macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
 | Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
 | iOS | `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
@@ -484,7 +484,7 @@ The bytes, with no header and no padding: the mip levels in order (level 0 first
 | `Rgba32Float` | 16 |
 | `Depth32`, `Depth24Stencil8` | No bytes |
 
-`GpuDevice.sampler!` takes `filter` (`Nearest` or `Linear`) and `wrap` (`Clamp`, `Repeat` or `Mirror`). Optional fields: `wrap_u`, `wrap_v` and `wrap_w` (default `wrap`), `compare` (default `None`, else a comparison sampler), `anisotropy` (default 1; above 1 needs `Linear`), `lod_min` and `lod_max` (default 0 and 32). No host makes samplers yet: each answers `Unsupported`.
+`GpuDevice.sampler!` takes `filter` (`Nearest` or `Linear`) and `wrap` (`Clamp`, `Repeat` or `Mirror`). Optional fields: `wrap_u`, `wrap_v` and `wrap_w` (default `wrap`), `compare` (default `None`, else a comparison sampler), `anisotropy` (default 1; above 1 needs `Linear`), `lod_min` and `lod_max` (default 0 and 32). The web and Blitz make samplers; the other hosts answer `Unsupported`.
 
 | Answer | When |
 |---|---|

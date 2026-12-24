@@ -1,10 +1,11 @@
-//! The GPU kinds 120 to 131, 136 and 137 on Blitz (docs/design/gpu-worker-design.md 6.5 to 6.8, milestone
+//! The GPU kinds 120 to 137 on Blitz (docs/design/gpu-worker-design.md 6.5 to 6.8, milestone
 //! M1): the port of platforms/web/www/gpu.js and hostlib/gpu/gpu.zig on `wgpu`. The wire forms,
 //! the statuses, the handle table, the owners and the pipeline cache key (the whole kind 121
 //! `body` and the source) are theirs.
 //!
 //! | Rule | How |
 //! | --- | --- |
+//! | Render | kinds 132, 134 and 135 are `render.rs`; kind 133 is the `Target` surface here (kind 128) |
 //! | Command lists | kinds 136 and 137 and the frame loop of `main.game` are `game.rs`, on this handle table |
 //! | Main stack | every wgpu call runs in `on_main` (`sched::call_on_main`), never on a fiber; a free from a fiber (kind 127, a scope's end) only moves the object to `dead`, dropped on the main stack |
 //! | Device (design 6.7, rule D1) | one per app: in a window app the device of the first window that has one (Vello's shared device; with `BOINK_SHARED_GPU=0` the first window's); with no window (the spec host, `--boink-run`, screenshots) a device of this module's own; no adapter: 6, `NoGpu` |
@@ -18,6 +19,7 @@
 //! | Gone | a surface whose element left the document is freed at the end of the turn, with what it owns |
 
 use crate::completion::{Completion, Queue, Waiter};
+use crate::store::mutant;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
@@ -77,13 +79,18 @@ pub(crate) struct Surf {
     /// The size paint saw last, when it differs from the texture's.
     seen: Option<(u32, u32)>,
     owned: Vec<u64>,
+    /// `Target` mode (kind 133): render passes draw into the texture; no kernel binds it.
+    pub(crate) target: bool,
     resize: Vec<(Waiter, Queue)>,
     frames: Vec<(Waiter, Queue)>,
 }
 
 pub(crate) enum Obj {
     Buffer { buf: wgpu::Buffer, len: u64 },
-    Texture { _tex: wgpu::Texture },
+    Texture { tex: wgpu::Texture },
+    Sampler(wgpu::Sampler),
+    Render { p: wgpu::RenderPipeline, layouts: Vec<wgpu::BindGroupLayout>, groups: Vec<Vec<crate::render::Slot>>, key: String },
+    Group { group: wgpu::BindGroup, dynamic: usize },
     Pipeline { p: wgpu::ComputePipeline, key: String, wg: u32, binds: Vec<(u32, String, u64)> },
     Surface(Box<Surf>),
     /// A read's mapping buffer, dropped on the main stack.
@@ -118,7 +125,7 @@ pub(crate) struct Gpu {
     pub(crate) h: HashMap<u64, (Obj, Owner)>,
     next: u64,
     /// Pipelines by the whole kind 121 body and the source.
-    cache: HashMap<String, u64>,
+    pub(crate) cache: HashMap<String, u64>,
     /// Surfaces by element name.
     names: HashMap<String, u64>,
     dead: Vec<Obj>,
@@ -204,7 +211,7 @@ fn service() -> Result<Dev, String> {
 }
 
 impl Gpu {
-    fn add(&mut self, obj: Obj, owner: Owner) -> u64 {
+    pub(crate) fn add(&mut self, obj: Obj, owner: Owner) -> u64 {
         let id = self.next;
         self.next += 1;
         if let Owner::Surface(s) = owner {
@@ -222,7 +229,7 @@ impl Gpu {
     fn free(&mut self, id: u64) {
         let Some((obj, _)) = self.h.remove(&id) else { return };
         match obj {
-            Obj::Pipeline { ref key, .. } => {
+            Obj::Pipeline { ref key, .. } | Obj::Render { ref key, .. } => {
                 self.cache.remove(key);
                 self.dead.push(obj);
             }
@@ -559,6 +566,35 @@ pub fn end_turn() {
     drop(dead);
 }
 
+/// Before a command list: a `Target` surface takes the size of its canvas, with the old picture.
+pub(crate) fn sync_targets() {
+    let targets: Vec<(u64, usize, NodeId, String)> = with(|g| {
+        g.h.iter()
+            .filter_map(|(id, (o, _))| match o {
+                Obj::Surface(s) if s.target => Some((*id, s.win, s.node, s.name.clone())),
+                _ => None,
+            })
+            .collect()
+    });
+    for (id, k, node, name) in targets {
+        let Some((w, h)) = size_of(k, node, &name).filter(|_| !mutant("render-target-size-kept")) else { continue };
+        with(|g| {
+            let Some((d, q)) = g.dev().map(|d| (d.device.clone(), d.queue.clone())) else { return };
+            let version = g.version + 1;
+            let Some((Obj::Surface(s), _)) = g.h.get_mut(&id) else { return };
+            if (w, h) == (s.w, s.h) {
+                return;
+            }
+            let Ok(tex) = surface_texture(&d, &q, w, h, Some((&s.tex, s.w, s.h))) else { return };
+            (s.tex, s.w, s.h, s.seen, s.version) = (tex, w, h, None, version);
+            for (wt, queue) in s.resize.drain(..) {
+                queue.push(Completion::new(wt, 200, 0, Vec::new(), Vec::new()));
+            }
+            g.version = version;
+        });
+    }
+}
+
 /// The canvas is still in its window's document with its name.
 fn node_alive(k: usize, node: NodeId, name: &str) -> bool {
     crate::ui::win(k).and_then(|v| v.base().get_node(node).map(|n| n.flags.is_in_document() && n.attr(blitz_dom::LocalName::from("data-gpu")) == Some(name))).unwrap_or(false)
@@ -620,9 +656,9 @@ pub trait TaskIo {
     fn own(&mut self, id: u64);
 }
 
-/// Kind `kind` (120 to 131, 136, 137) from a task.
+/// Kind `kind` (120 to 137) from a task.
 pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -> Reply {
-    if !matches!(kind, 120..=131 | 136 | 137) {
+    if !matches!(kind, 120..=137) {
         return fail(3, format!("not in this stage of the GPU kinds: kind {kind}"));
     }
     if kind == 127 {
@@ -651,7 +687,11 @@ pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -
         124 => on_main(|| with(|g| write(g, num, text, body))),
         125 => dispatch(num, text, io),
         126 => read(num, text, io),
-        128 => surface(text, io),
+        128 => surface(text, false, io),
+        132 => on_main(|| with(|g| crate::render::sampler(g, text))),
+        133 => surface(text.split('\t').next().unwrap_or(""), true, io),
+        134 => on_main(|| with(|g| crate::render::pipeline(g, num, text, body))),
+        135 => on_main(|| with(|g| crate::render::group(g, num, text, body))),
         129 => resized(num, text, io),
         130 => frame(num, io),
         131 => {
@@ -822,7 +862,7 @@ fn texture(g: &mut Gpu, num: u64, text: &str, body: &[u8]) -> Reply {
         tex
     });
     match made {
-        Ok(tex) => done(g.add(Obj::Texture { _tex: tex }, owner), ""),
+        Ok(tex) => done(g.add(Obj::Texture { tex }, owner), ""),
         Err(r) => r,
     }
 }
@@ -846,8 +886,8 @@ fn dispatch(pid: u64, text: &str, io: &mut dyn TaskIo) -> Reply {
                         return Err(fail(9, format!("binding {slot}: {len} bytes is not a multiple of the stride {stride}")));
                     }
                     (Obj::Buffer { .. }, "r" | "rw") => views.push(None),
-                    (Obj::Texture { _tex: t }, "s") => views.push(Some(t.create_view(&Default::default()))),
-                    (Obj::Surface(s), "s") => views.push(Some(s.tex.create_view(&Default::default()))),
+                    (Obj::Texture { tex: t }, "s") => views.push(Some(t.create_view(&Default::default()))),
+                    (Obj::Surface(s), "s") if !s.target => views.push(Some(s.tex.create_view(&Default::default()))),
                     (Obj::Buffer { .. } | Obj::Texture { .. } | Obj::Surface(_), _) => return Err(fail(9, format!("binding {slot}: a resource of the wrong kind for access {access}"))),
                     _ => return Err(stale(*id)),
                 }
@@ -964,8 +1004,21 @@ fn read(id: u64, text: &str, io: &mut dyn TaskIo) -> Reply {
     out
 }
 
+/// "W\tH", and for a `Target` surface the format of its texture.
 fn surface_reply(id: u64, s: &Surf) -> Reply {
-    done(id, format!("{}\t{}", s.w, s.h))
+    let format = if s.target { "\trgba8unorm" } else { "" };
+    done(id, format!("{}\t{}{format}", s.w, s.h))
+}
+
+/// The answer for the surface `id` of a name opened before: a name is Storage or Target, not both.
+fn shown(id: u64, s: &Surf, target: bool, name: &str) -> Reply {
+    if s.target == target || mutant("render-two-modes") {
+        surface_reply(id, s)
+    } else if s.target {
+        fail(9, format!("\"{name}\" is a Target surface"))
+    } else {
+        fail(9, format!("\"{name}\" is a Storage surface"))
+    }
 }
 
 /// A surface texture of `w` by `h` on `d`, with the old picture where it fits.
@@ -993,12 +1046,12 @@ fn surface_texture(d: &wgpu::Device, q: &wgpu::Queue, w: u32, h: u32, old: Optio
     })
 }
 
-/// Kind 128: the surface of `name`; waits until its canvas is laid out.
-fn surface(name: &str, io: &mut dyn TaskIo) -> Reply {
+/// Kinds 128 and 133 (`target`): the surface of `name`; waits until its canvas is laid out.
+fn surface(name: &str, target: bool, io: &mut dyn TaskIo) -> Reply {
     loop {
         let r = on_main(|| {
             if let Some(r) = with(|g| g.names.get(name).copied().and_then(|id| match g.h.get(&id) {
-                Some((Obj::Surface(s), _)) => Some(surface_reply(id, s)),
+                Some((Obj::Surface(s), _)) => Some(shown(id, s, target, name)),
                 _ => None,
             })) {
                 return Some(r);
@@ -1018,7 +1071,7 @@ fn surface(name: &str, io: &mut dyn TaskIo) -> Reply {
                     Err(r) => return Some(r),
                 };
                 g.version += 1;
-                let s = Surf { name: name.to_string(), win: k, node, tex, w, h, version: g.version, seen: None, owned: Vec::new(), resize: Vec::new(), frames: Vec::new() };
+                let s = Surf { name: name.to_string(), win: k, node, tex, w, h, version: g.version, seen: None, owned: Vec::new(), target, resize: Vec::new(), frames: Vec::new() };
                 let r = surface_reply(g.next, &s);
                 let id = g.add(Obj::Surface(Box::new(s)), Owner::App);
                 g.names.insert(name.to_string(), id);
@@ -1093,7 +1146,7 @@ fn resized(id: u64, known: &str, io: &mut dyn TaskIo) -> Reply {
 fn frame(id: u64, io: &mut dyn TaskIo) -> Reply {
     let windowed = on_main(|| {
         with(|g| match g.h.get(&id) {
-            Some((Obj::Surface(_), _)) => Ok(g.windowed),
+            Some((Obj::Surface(s), _)) if !s.target => Ok(g.windowed),
             _ => Err(stale(id)),
         })
     });

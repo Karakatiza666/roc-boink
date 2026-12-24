@@ -3,11 +3,11 @@
 ; comes once, in ask order, with its value and the frame of its list. A list with a stale handle
 ; does not run (its write does not land, its read answers 9, `CommandInvalid` names record 2).
 ; A `Post` to a port that is not open answers 12 in `mail`, an indirect draw gives `Unsupported`, a
-; pass with a depth texture of another size gives `PassInvalid` (Blitz has no render path:
-; `Unsupported`), and a render pass in an arrival turn gives `CommandInvalid` (record 0). The loop runs arrival turns between
-; vsyncs. The steps move the clock one frame at a time and wait for the GPU between frames: a
-; try of `until` that fails waits 5 s, and the clock moves only between tries. Every host with a frame loop and a GPU path runs it: the web (zig build spec-web-gpu)
-; and Blitz (zig build spec-blitz).
+; pass with a depth texture of another size gives `PassInvalid`, and a render pass in an arrival
+; turn gives `CommandInvalid` (record 0). The loop runs arrival turns between vsyncs. The steps move
+; the clock one frame at a time and wait for the GPU between frames: a try of `until` that fails
+; waits 5 s, and the clock moves only between tries. Every host with a frame loop and a GPU path
+; runs it: the web (zig build spec-web-gpu) and Blitz (zig build spec-blitz).
 (test "GPU readback: frame lists, readbacks in order, all or nothing, arrival turns"
   (setup
     (app "tests/spec/gpu_frame.roc")
@@ -95,9 +95,7 @@
     (wait 10)
     (advance 16)
     (wait 10)
-    ; Blitz has no render path, so no pass is invalid there
-    (only web (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; pass invalid 1; arrival turns yes")))
-    (only blitz (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; pass invalid 0; arrival turns yes")))
+    (only web blitz (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; pass invalid 1; arrival turns yes")))
     ; the frame counters: 26 lists, the answer of each of 22 reads, 3 reports of a list that did not run, and
     ; 2 lists that the compiler made at build time (the post and the indirect draw: a count of 0)
     (only web (host expect frame-stats lists 26))

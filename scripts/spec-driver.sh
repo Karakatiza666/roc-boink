@@ -678,6 +678,28 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-unrun-dropped "the reads of a list that did not run are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-post-silent "a Post gets no answer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-no-loop "no frame loop" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		# Render (render.rs, game.rs): the Blitz twins of the web's render mutants.
+		f=tests/spec/specs/gpu_render.scm
+		kill_host_mutant $f render-no-cache "a second equal pipeline is made again" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-depth-test "a pipeline with no depth test" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-depth "no depth attachment" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-keep-clears "Keep clears the target" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-offsets-zero "the dynamic offsets are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-one-instance "an indexed draw of one instance" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-scissor "no scissor" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-viewport "no viewport" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-blend "no blending" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-write-rows "the rows of WriteTexture are read without their padding" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-write-origin "WriteTexture writes at the origin" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-write-bounds "a write past the edge is left to the GPU library" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-depth-size "a depth texture of another size is used" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-outside-pass "a draw outside a pass is taken" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-pass-in-pass "a pass inside a pass is taken" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-compute-in-pass "a dispatch inside a pass is taken" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-open-pass "an open pass is taken" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-sampled-target "a texture with no Target usage is a target" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-two-modes "a surface name in two modes" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant tests/blitz/gpu_target/surface.scm render-target-size-kept "a Target surface that keeps its size" '^fail [0-9]* host "surface-center" ' "at the wider canvas" || exit 1
 		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
 		f=tests/spec/specs/service_frame.scm
 		kill_host_mutant $f service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1

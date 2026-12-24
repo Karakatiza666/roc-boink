@@ -13,7 +13,7 @@ import core.GpuDevice
 import core.Io
 import core.Render
 import core.View
-import html.Html exposing [attr, el, on_click_with, text, text_of]
+import html.Html exposing [attr, attr_of, el, on_click_with, text, text_of]
 
 # The render spec app (tests/spec/specs/gpu_render.scm): `Render` over kinds 132 to 136 from a
 # task, so each picture is a 4 by 4 texture that a kernel reads back (no canvas context).
@@ -22,12 +22,14 @@ import html.Html exposing [attr, el, on_click_with, text, text_of]
 #             `WriteTexture`; the pixel words of each picture
 #   #errors   what the host refuses: a bad shader, a bad group, the pass rules
 #   #surface  the `Target` surface of `<canvas data-gpu="board">`, and the two modes of a name
-Model : { log : List(Str) }
+#   #paint    a task's list draws a red triangle into that surface (tests/blitz/gpu_target);
+#   #wider    a canvas of twice the width, which the surface takes at the next list
+Model : { log : List(Str), wide : Bool }
 
 main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { log: [] }
+init! = |_flags, _ctx| { log: [], wide: Bool.False }
 
 note! : Io(Model), Str => {}
 note! = |io, line| io.write!(|m| { ..m, log: m.log.append(line) })
@@ -314,6 +316,18 @@ surface! = |io| {
 	Ok("${same}; ${size}; storage of a target ${storage}; target of a storage ${taken}")
 }
 
+paint! : Io(Model) => Try(Str, GpuDevice.Error)
+paint! = |io| {
+	device = GpuDevice.open!(io)?
+	board = device.target!("board")?
+	shape = flat_shape(Bool.False)
+	render = Render.on(device)
+	p = render.pipeline!({ ..shape, color_targets: [{ format: Screen, blend: Replace }] })?
+	vertices = device.upload!({ usage: [Vertex], owner: App }, two_triangles)?
+	_ = render.submit!(Encoder.new({}).begin_pass(Screen(board), black, NoDepth).pipeline(p).vertex_buffer(0, vertices, 0).draw({ vertices: 3 }).end_pass())?
+	Ok("painted")
+}
+
 button : Str, (Model, Ctx(Model) => Model) -> View(Model)
 button = |id, f| el("button", [attr("id", id), on_click_with(f)], [text(id)])
 
@@ -344,7 +358,15 @@ view =
 					m
 				},
 			),
-			el("canvas", [attr("data-gpu", "board"), attr("style", "width: 64px; height: 48px")], []),
+			button(
+				"paint",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, paint!))
+					m
+				},
+			),
+			button("wider", |m, _| { ..m, wide: Bool.True }),
+			el("canvas", [attr("id", "board"), attr("data-gpu", "board"), attr_of("style", |m| if (m.wide) "width: 128px; height: 48px" else "width: 64px; height: 48px")], []),
 			el("canvas", [attr("data-gpu", "pic"), attr("style", "width: 32px; height: 32px")], []),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, " | "))]),
 		],

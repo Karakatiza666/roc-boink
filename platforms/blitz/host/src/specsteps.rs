@@ -570,6 +570,20 @@ impl Spec {
         out
     }
 
+    /// `host surface-center CANVAS WIDTH HEIGHT RRGGBBAA`: the size of the GPU surface of the
+    /// canvas and the color of its center pixel.
+    fn surface_center(&mut self, canvas: &str, size: (u64, u64), color: &str) -> Result<(), String> {
+        let n = self.resolve(&Loc { by: By::Css(canvas.into()), nth: None })?;
+        let name = ui::blitz().attr(n, "data-gpu").ok_or("the element has no data-gpu")?;
+        let (w, h, pixels) = crate::gpu_compute::read_surface(&name)?;
+        let at = ((h / 2 * w + w / 2) * 4) as usize;
+        let got: String = pixels[at..at + 4].iter().map(|b| format!("{b:02x}")).collect();
+        if (u64::from(w), u64::from(h), got.as_str()) != (size.0, size.1, color) {
+            return Err(format!("the surface is {w}x{h} with {got} at its center, not {}x{} with {color}", size.0, size.1));
+        }
+        Ok(())
+    }
+
     /// The one element a locator names (the native runner's `Dom.resolve`); its window
     /// becomes the current one.
     /// `host surface CANVAS SHOT PERCENT` (CSS selectors): the pixels of the GPU surface of the
@@ -1088,6 +1102,10 @@ impl Spec {
                 if w[1] == "surface" {
                     let [_, _, canvas, shot, share] = w.as_slice() else { return Err("usage: host surface CANVAS SHOT PERCENT".into()) };
                     return self.surface(canvas, shot, share);
+                }
+                if w[1] == "surface-center" {
+                    let [_, _, canvas, width, height, color] = w.as_slice() else { return Err("usage: host surface-center CANVAS WIDTH HEIGHT RRGGBBAA".into()) };
+                    return self.surface_center(canvas, (num(width)?, num(height)?), color);
                 }
                 // `host wheel-at CANVAS FX FY DY`: `wheel` over a fraction of the box, not its middle.
                 if w[1] == "wheel-at" {

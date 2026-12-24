@@ -70,7 +70,7 @@ pub mod goldens;
 pub mod game;
 /// No usable GPU (GP1): the line the app ends with.
 pub mod gpu;
-/// The GPU kinds 120 to 131 (`GpuDevice`, `Gpu`; M1).
+/// The GPU kinds 120 to 137 (`GpuDevice`, `Gpu`, `Render`).
 pub mod gpu_compute;
 pub mod gpu_surface;
 pub mod headless;
@@ -89,6 +89,8 @@ pub mod motion;
 /// The router's port `boink.nav` (RT5).
 pub mod nav;
 pub mod opdom;
+/// The render pipelines, bind groups and samplers of core `Render`.
+pub mod render;
 /// The list of a `<select>` (DF1).
 pub mod select;
 /// The Blitz host's colour scheme from the XDG desktop portal (desktop work queue Q6a).
