@@ -1,0 +1,98 @@
+> start
+= TEMPLATE 1 PROTO 14 ATTRDEF 4 HANDLER 5 CLONE 1 TEXT 1 ATTR 3 | views 8 calls 4 blocks 1
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 1
+> frame 1000
+= | views 0 calls 0 blocks 1
+> gpu-surface pic 64 32
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 1
+= | views 0 calls 0 blocks 1
+> click button "mark"
+= | views 0 calls 0 blocks 1
+> frame 1016
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "vsyncs 1; arrivals 0; reads 0; last none; report none; size 64x32")))
+> frame-visible 0
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 1
+> frame 1032
+= | views 0 calls 0 blocks 1
+> frame-visible 1
+= | views 0 calls 0 blocks 1
+> frame 1048
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "vsyncs 2; arrivals 0; reads 0; last none; report unsupported; size 64x32")))
+> click button "pause"
+= | views 0 calls 0 blocks 1
+> frame 1064
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 1
+> frame 1080
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "vsyncs 3; arrivals 0; reads 0; last none; report unsupported; size 64x32")))
+> frame-state
+frame-state: game 1 running 1
+= | views 0 calls 0 blocks 1
+> click button "resume"
+= | views 0 calls 0 blocks 1
+> frame 1096
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "vsyncs 4; arrivals 0; reads 0; last none; report unsupported; size 64x32")))
+> gpu-surface pic gone
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 1
+> frame 1112
+= | views 0 calls 0 blocks 1

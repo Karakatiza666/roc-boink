@@ -418,6 +418,7 @@ const FLAG_CHECK: u32 = 1;
 export fn boink_engine_start(flags_ptr: ?[*]const u8, flags_len: usize, flags: u32) callconv(.c) void {
     tasks.init();
     A.start(bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
+    if (frames_on) frames.start();
 }
 export fn boink_engine_dispatch(block: u64, handler: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
     return @intFromBool(A.dispatch(block, handler, bytes(data, len)));
@@ -539,6 +540,29 @@ pub const boink_gpu_load = boink_gpu;
 /// size, 2 it goes (returns when the GPU thread has let go of `native`). iOS: no effect.
 export fn boink_engine_gpu_surface(name_ptr: ?[*]const u8, name_len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) callconv(.c) void {
     tasks.gpuSurface(bytes(name_ptr, name_len), native, w, h, what);
+    if (frames_on) frames.surface(bytes(name_ptr, name_len), w, h, what);
+}
+
+/// The frame loop of `main.game` (F6, `frame_loop.zig`): macOS; iOS has none.
+pub const boink_frames = builtin.os.tag == .macos;
+const frames = if (@hasDecl(@import("root"), "boink_frames") and @import("root").boink_frames) @import("frame_loop.zig") else struct {};
+const frames_on = @hasDecl(frames, "state");
+
+/// Bit 0: the app has a `game`; bit 1: the host's display link runs (ask after each turn).
+export fn boink_engine_frame_state() callconv(.c) u32 {
+    return if (frames_on) frames.state() else 0;
+}
+
+/// A display refresh (main thread, outside the engine): one turn of the loop when it runs.
+/// `now_ns` on the clock of `boink_host_frame_now`, `present_ns` the refresh the step draws
+/// for, `scale` the pixels of a point. The tasks run before it returns.
+export fn boink_engine_frame_vsync(now_ns: u64, present_ns: u64, scale: f32) callconv(.c) void {
+    if (frames_on) frames.vsync(now_ns, present_ns, scale);
+}
+
+/// The window is on screen (1) or occluded or minimized (0): the loop stops.
+export fn boink_engine_frame_visible(visible: u32) callconv(.c) void {
+    if (frames_on) frames.setVisible(visible != 0);
 }
 
 /// Storage and picked files (M11, M13; hostlib/store.zig): the maps outlive
@@ -637,6 +661,7 @@ export fn boink_engine_dev_error(len: *usize) callconv(.c) [*]const u8 {
 }
 
 export fn boink_engine_deinit() callconv(.c) void {
+    if (frames_on) frames.stop();
     tasks.deinit();
     A.deinit();
     RENDER_OUT.deinit(heap);
@@ -719,6 +744,18 @@ fn testWorkWait(ms: u64) callconv(.c) u32 {
     return if (w != 0) w else j;
 }
 
+/// `await-frame`: 1 the GPU thread woke the host (then call `boink_engine_work_done`), 2 it
+/// did not within `ms` of real time.
+fn testFrameWait(ms: u64) callconv(.c) u32 {
+    return tasks.gpuWaitWake(ms);
+}
+
+/// The arrival turns run so far: a wake may be of an earlier answer, so `await-frame`
+/// waits until this grows.
+fn testFrameArrivals() callconv(.c) u64 {
+    return if (frames_on) frames.arrival_turns else 0;
+}
+
 /// Storage and picked files in a test run (M11, M13): saves are recorded, no panel.
 fn testFilesSim(on: u32) callconv(.c) void {
     tasks.filesSim(on != 0);
@@ -749,6 +786,8 @@ comptime {
         @export(&testWorkerPool, .{ .name = "boink_engine_test_worker_pool" });
         @export(&testWorkers, .{ .name = "boink_engine_test_workers" });
         @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });
+        @export(&testFrameWait, .{ .name = "boink_engine_test_frame_wait" });
+        @export(&testFrameArrivals, .{ .name = "boink_engine_test_frame_arrivals" });
         @export(&testHttpSim, .{ .name = "boink_engine_test_http_sim" });
         @export(&testStubHttp, .{ .name = "boink_engine_test_stub_http" });
         @export(&testStubReject, .{ .name = "boink_engine_test_stub_reject" });

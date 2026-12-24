@@ -1,0 +1,16 @@
+# tests/macos/frame (F6): the frame loop with libboink_gpu. A vsync turn sends a dispatch and a
+# read; the wake of the GPU thread runs the arrival turn that takes the answer. The Linux sink
+# (macos-gpu-test, SwiftShader) and the macOS runner (scripts/macos.sh gpu, Metal).
+start
+gpu-surface pic 64 32
+click button "setup"
+await-work
+dump
+frame 1000
+await-frame
+click button "show"
+dump
+frame 1016
+await-frame
+click button "show"
+dump

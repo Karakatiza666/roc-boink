@@ -857,7 +857,7 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -881,6 +881,13 @@ fn addMacosEngine(b: *std.Build) void {
         t.has_side_effects = true;
         t.step.dependOn(last.?);
         last = &t.step;
+    }
+    // The mutants of the frame loop state (each a `zig test` of a patched copy).
+    {
+        const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/macos/loop_mutants.py", b.graph.zig_exe });
+        mutants.has_side_effects = true;
+        mutants.step.dependOn(last.?);
+        last = &mutants.step;
     }
     // The real adapter compiles for the build machine too (the glue's 64-bit layouts).
     const native = macosEngineLib(b, b.graph.host, .safe, false);
@@ -952,6 +959,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "loads_box", .module = "Boxed" },
         // GPU15: the GPU kinds with no libboink_gpu (status 3); with it: macos-gpu-test.
         .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
+        // F6: the frame loop with no libboink_gpu; with it: macos-gpu-test.
+        .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
@@ -967,6 +976,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     groups.has_side_effects = true;
     step.dependOn(&groups.step);
     var last: *std.Build.Step = &host.step;
+    var gpu_exe: ?std.Build.LazyPath = null;
+    var frame_exe: ?std.Build.LazyPath = null;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
         const dir = if (app.dir.len > 0) app.dir else b.fmt("examples/macos/{s}", .{app.name});
@@ -1007,8 +1018,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;
-        if (std.mem.eql(u8, app.name, "gpu-nolib")) addMacosGpuTest(b, exe, update);
+        if (std.mem.eql(u8, app.name, "gpu-nolib")) gpu_exe = exe;
+        if (std.mem.eql(u8, app.name, "frame-nolib")) frame_exe = exe;
     }
+    if (gpu_exe != null and frame_exe != null) addMacosGpuTest(b, gpu_exe.?, frame_exe.?, update);
     // Dev mode with no signal (the quit file, `dev-error`): the counter's dev build.
     if (only.len == 0 or std.mem.eql(u8, only, "counter")) {
         const build_dev = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed", "--dev-keep" });
@@ -1056,9 +1069,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
 //   zig build -Dgpu macos-gpu-test  the app of tests/macos/gpu (the macos-linux-test link) loads
 //                                   the Linux x64 libboink_gpu.so ($BOINK_GPU_LIB) and
 //                                   libwgpu_native.so ($BOINK_WGPU_LIB) on a Vulkan ICD (the
-//                                   SwiftShader ICD here): tests/macos/gpu{,-sink}.steps
-fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, update: bool) void {
-    const step = b.step("macos-gpu-test", "The GPU kinds of the macOS engine on the recording sink, with libboink_gpu and wgpu-native loaded on a Vulkan ICD: tests/macos/gpu.steps and gpu-sink.steps (needs -Dgpu)");
+//                                   SwiftShader ICD here): tests/macos/gpu{,-sink}.steps, and
+//                                   the app of tests/macos/frame: frame.steps
+fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, frame_exe: std.Build.LazyPath, update: bool) void {
+    const step = b.step("macos-gpu-test", "The GPU kinds of the macOS engine on the recording sink, with libboink_gpu and wgpu-native loaded on a Vulkan ICD: tests/macos/gpu.steps, gpu-sink.steps and frame.steps (needs -Dgpu)");
     if (!gpuFlag(b)) {
         step.dependOn(&b.addFail("macos-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
         return;
@@ -1066,7 +1080,7 @@ fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, update: bool) void {
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
     const gpu = gpuLib(b, b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu }), .dynamic) orelse return;
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "gpu", "gpu-sink" }) |name| {
+    for ([_][]const u8{ "gpu", "gpu-sink", "frame" }) |name| {
         const run = b.addSystemCommand(&.{
             "sh", "-c",
             \\echo "[macos-gpu] $5"
@@ -1076,7 +1090,7 @@ fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, update: bool) void {
             ,
             "sh",
         });
-        run.addFileArg(exe);
+        run.addFileArg(if (std.mem.eql(u8, name, "frame")) frame_exe else exe);
         run.addFileArg(b.path(b.fmt("tests/macos/{s}.steps", .{name})));
         run.addFileArg(b.path(b.fmt("tests/macos/{s}.out", .{name})));
         _ = run.addOutputFileArg(b.fmt("{s}.out", .{name}));

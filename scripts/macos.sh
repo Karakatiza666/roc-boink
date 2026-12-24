@@ -136,7 +136,8 @@
 #                                      of tests/macos/gpu on the test host with the GPU library of `zig build
 #                                      -Dgpu macos-gpu` (GPU_DIR, default zig-out/macos-gpu): without it
 #                                      (gpu-nolib.steps), beside the program and in a Frameworks folder
-#                                      (gpu.steps: the groups kinds and owners), and, reported, a surface
+#                                      (gpu.steps: the groups kinds and owners), tests/macos/frame (the frame loop: frame-nolib.steps and
+#                                      frame.steps, and, reported, its display link), and, reported, a surface
 #   An app that uses core GpuDevice gets libboink_gpu.dylib and libwgpu_native.dylib (GPU_DIR) into
 #   Contents/Frameworks at `bundle`, and wgpu-native's notices (GPU_LICENSES, default
 #   GPU_DIR/THIRD_PARTY_LICENSES.md; both of zig build -Dgpu macos-gpu)
@@ -1181,9 +1182,19 @@ gpu() {
 	# No library in the app: status 3, shown as the app's error.
 	rm -f "$OUT"/libboink_gpu.dylib "$OUT"/libwgpu_native.dylib
 	gpu_run nolib "$exe" tests/macos/gpu-nolib
+	build frame
+	gpu_run frame-nolib "$ROOT/$OUT/frame" tests/macos/frame-nolib
 	# Beside the program.
 	gpu_libs "$ROOT/$OUT"
 	gpu_run beside "$exe" tests/macos/gpu
+	# F6: the frame loop of `main.game` on Metal, driven by `frame` steps.
+	gpu_run frame "$ROOT/$OUT/frame" tests/macos/frame
+	# Its real display link in the step mode's window. Reported, not gated.
+	printf 'start\ngpu-surface pic 64 32\nframe-link\n' > "$OUT/frame-link.steps"
+	BOINK_EXE=$ROOT/$OUT/frame STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/frame-link.steps" "$OUT/frame-link.out" || code=$?
+	echo "macos: gpu: frame-link (reported): exit $code, $(grep -o 'frame-link: [^"]*' "$OUT/frame-link.out" || echo 'no line')"
+	show_err "$OUT/frame-link.err" "frame link"
+	code=0
 	rm -f "$OUT"/libboink_gpu.dylib "$OUT"/libwgpu_native.dylib
 	# In Contents/Frameworks, as in a bundle.
 	rm -rf "${app:?}"

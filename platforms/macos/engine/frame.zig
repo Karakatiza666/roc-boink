@@ -1,0 +1,226 @@
+//! The state of the frame loop (core `Frame`; docs/design/gpu-game-design.md 4.8) with no I/O:
+//! when a vsync turn and an arrival turn run, when the host's display link runs, and the
+//! `Frame.Raw.fixed` record. `frame_loop.zig` does the calls; this file is tested on Linux
+//! (mutants: tests/macos/loop_mutants.py).
+const std = @import("std");
+const tt = std.testing;
+
+/// Arrival turns between two vsync turns at most: a list that fails answers at once, so a
+/// step that sends one again each turn would spin on the main thread.
+pub const max_arrivals = 32;
+pub const fixed_len = 56;
+
+pub const Size = struct { width: u32, height: u32 };
+
+/// What one turn is given.
+pub const Turn = struct {
+    frame: u64,
+    /// 0: a vsync turn; n: the n-th arrival turn since that vsync.
+    turn: u32,
+    now_ns: u64,
+    present_ns: u64,
+    gap_ns: u64,
+    width: u32,
+    height: u32,
+    scale: f32,
+
+    /// `Frame.Raw.fixed`: 14 little-endian words.
+    pub fn fixed(t: Turn) [fixed_len]u8 {
+        const words = [14]u32{
+            1,                 fixed_len / 4,
+            low(t.frame),      high(t.frame),
+            low(t.now_ns),     high(t.now_ns),
+            low(t.present_ns), high(t.present_ns),
+            low(t.gap_ns),     high(t.gap_ns),
+            t.width,           t.height,
+            @bitCast(t.scale), t.turn,
+        };
+        var out: [fixed_len]u8 = undefined;
+        for (words, 0..) |w, i| std.mem.writeInt(u32, out[4 * i ..][0..4], w, .little);
+        return out;
+    }
+};
+
+fn low(x: u64) u32 {
+    return @truncate(x);
+}
+fn high(x: u64) u32 {
+    return @truncate(x >> 32);
+}
+
+pub const Machine = struct {
+    /// `main.game` is there.
+    present: bool = false,
+    /// `Frame.Spec.surface` is not "": the loop runs only while that element is laid out.
+    needs_surface: bool = false,
+    surface: ?Size = null,
+    /// The window is on screen (not occluded, not minimized).
+    visible: bool = true,
+    /// The last turn gave `Idle`.
+    idle: bool = false,
+    /// The last turn gave `on_arrival`.
+    on_arrival: bool = false,
+    frame: u64 = 0,
+    arrivals: u32 = 0,
+    last_ns: u64 = 0,
+    present_ns: u64 = 0,
+    scale: f32 = 1,
+
+    /// The loop may run a turn at all.
+    fn shown(m: *const Machine) bool {
+        return m.present and m.visible and (!m.needs_surface or m.surface != null);
+    }
+
+    /// The host's display link runs.
+    pub fn running(m: *const Machine) bool {
+        return m.shown() and !m.idle;
+    }
+
+    /// A display refresh: the turn to run, else null.
+    pub fn vsync(m: *Machine, now_ns: u64, present_ns: u64, scale: f32) ?Turn {
+        if (!m.running()) return null;
+        m.frame += 1;
+        m.arrivals = 0;
+        m.present_ns = present_ns;
+        m.scale = scale;
+        return m.next(now_ns, 0);
+    }
+
+    /// An arrival may start a turn now (also when the last turn gave `Idle`).
+    pub fn wantsArrival(m: *const Machine) bool {
+        return m.shown() and m.on_arrival and m.frame > 0 and m.arrivals < max_arrivals;
+    }
+
+    /// Something arrived for the loop: the arrival turn to run, else null (the next vsync
+    /// turn takes what arrived).
+    pub fn arrival(m: *Machine, now_ns: u64) ?Turn {
+        if (!m.wantsArrival()) return null;
+        m.arrivals += 1;
+        return m.next(now_ns, m.arrivals);
+    }
+
+    fn next(m: *Machine, now_ns: u64, turn: u32) Turn {
+        // 0 is "no frame yet" for `Frame.Clock`.
+        const now = @max(now_ns, 1);
+        const gap = if (m.last_ns == 0) 0 else now -| m.last_ns;
+        m.last_ns = now;
+        const size: Size = m.surface orelse .{ .width = 0, .height = 0 };
+        return .{ .frame = m.frame, .turn = turn, .now_ns = now, .present_ns = m.present_ns, .gap_ns = gap, .width = size.width, .height = size.height, .scale = m.scale };
+    }
+
+    /// What the turn gave.
+    pub fn done(m: *Machine, idle: bool, on_arrival: bool) void {
+        m.idle = idle;
+        m.on_arrival = on_arrival;
+    }
+
+    /// A handler or a task wrote the model: a loop that gave `Idle` runs again.
+    pub fn wrote(m: *Machine) void {
+        m.idle = false;
+    }
+};
+
+// ---------------------------------------------------------------- tests
+
+fn started() Machine {
+    return .{ .present = true };
+}
+
+test "no game: nothing runs" {
+    var m: Machine = .{};
+    try tt.expect(!m.running());
+    try tt.expectEqual(null, m.vsync(10, 20, 1));
+    m.done(false, true);
+    try tt.expect(!m.wantsArrival());
+}
+
+test "a surface loop runs only while the surface is laid out" {
+    var m: Machine = .{ .present = true, .needs_surface = true };
+    try tt.expect(!m.running());
+    try tt.expectEqual(null, m.vsync(10, 20, 1));
+    m.surface = .{ .width = 64, .height = 32 };
+    try tt.expect(m.running());
+    const t = m.vsync(10, 20, 2).?;
+    try tt.expectEqual(64, t.width);
+    try tt.expectEqual(32, t.height);
+    try tt.expectEqual(2, t.scale);
+    m.surface = null;
+    try tt.expect(!m.running());
+}
+
+test "a hidden window stops vsync and arrival turns" {
+    var m = started();
+    _ = m.vsync(10, 20, 1).?;
+    m.done(false, true);
+    m.visible = false;
+    try tt.expect(!m.running());
+    try tt.expectEqual(null, m.vsync(30, 40, 1));
+    try tt.expectEqual(null, m.arrival(31));
+    m.visible = true;
+    try tt.expect(m.arrival(32) != null);
+}
+
+test "vsync numbers, gaps and the present time" {
+    var m = started();
+    const a = m.vsync(1000, 1016, 1).?;
+    try tt.expectEqual(1, a.frame);
+    try tt.expectEqual(0, a.turn);
+    try tt.expectEqual(0, a.gap_ns);
+    try tt.expectEqual(1016, a.present_ns);
+    const b = m.vsync(1500, 1516, 1).?;
+    try tt.expectEqual(2, b.frame);
+    try tt.expectEqual(500, b.gap_ns);
+    try tt.expectEqual(1516, b.present_ns);
+    // A time that goes back is no gap; a time of 0 is 1.
+    try tt.expectEqual(0, m.vsync(1400, 0, 1).?.gap_ns);
+    var z = started();
+    try tt.expectEqual(1, z.vsync(0, 0, 1).?.now_ns);
+}
+
+test "arrival turns only after on_arrival, counted from each vsync" {
+    var m = started();
+    try tt.expectEqual(null, m.arrival(5));
+    m.done(false, true);
+    // No vsync turn yet: an arrival turn has no frame.
+    try tt.expectEqual(null, m.arrival(6));
+    _ = m.vsync(10, 26, 1).?;
+    m.done(false, false);
+    try tt.expectEqual(null, m.arrival(11));
+    m.done(false, true);
+    const a = m.arrival(12).?;
+    try tt.expectEqual(1, a.turn);
+    try tt.expectEqual(1, a.frame);
+    try tt.expectEqual(26, a.present_ns);
+    try tt.expectEqual(2, a.gap_ns);
+    try tt.expectEqual(2, m.arrival(13).?.turn);
+    _ = m.vsync(20, 36, 1).?;
+    try tt.expectEqual(1, m.arrival(21).?.turn);
+}
+
+test "Idle stops the display link, a write starts it, an arrival turn still runs" {
+    var m = started();
+    _ = m.vsync(10, 20, 1).?;
+    m.done(true, true);
+    try tt.expect(!m.running());
+    try tt.expectEqual(null, m.vsync(30, 40, 1));
+    try tt.expect(m.arrival(31) != null);
+    m.wrote();
+    try tt.expect(m.running());
+}
+
+test "arrival turns are bounded until the next vsync" {
+    var m = started();
+    _ = m.vsync(10, 20, 1).?;
+    m.done(false, true);
+    for (0..max_arrivals) |i| try tt.expect(m.arrival(11 + i) != null);
+    try tt.expectEqual(null, m.arrival(100));
+    _ = m.vsync(200, 216, 1).?;
+    try tt.expect(m.arrival(201) != null);
+}
+
+test "the fixed record: 14 words, low word first" {
+    const t: Turn = .{ .frame = 0x1_0000_0002, .turn = 3, .now_ns = 0x3_0000_0004, .present_ns = 0x5_0000_0006, .gap_ns = 0x7_0000_0008, .width = 640, .height = 480, .scale = 2 };
+    const want = [14]u32{ 1, 14, 2, 1, 4, 3, 6, 5, 8, 7, 640, 480, 0x40000000, 3 };
+    const got = t.fixed();
+    for (want, 0..) |w, i| try tt.expectEqual(w, std.mem.readInt(u32, got[4 * i ..][0..4], .little));
+}

@@ -1122,6 +1122,8 @@ jobs:
             *.log
             .tmp/macos/gpu*.out
             .tmp/macos/gpu*.err
+            .tmp/macos/frame*.out
+            .tmp/macos/frame*.err
           retention-days: 7
 
   stubprobe:

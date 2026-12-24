@@ -1,0 +1,65 @@
+> start
+= TEMPLATE 1 PROTO 14 ATTRDEF 4 HANDLER 5 CLONE 1 TEXT 1 ATTR 3 | views 8 calls 4 blocks 1
+> gpu-surface pic 64 32
+= | views 0 calls 0 blocks 1
+> click button "setup"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t1 start
+  @0 t1 gpu 120: asked
+> await-work
+= TEXT 1 | views 0 calls 3 blocks 1
+  @0 t1 gpu 120: 200
+  @0 t1 gpu 122: asked
+  @0 t1 gpu 122: 200
+  @0 t1 gpu 121: asked
+  @0 t1 gpu 121: 200
+  @0 t1 gpu 136: asked
+  @0 t1 gpu 136: 200
+  @0 t1 gpu 137: asked
+  @0 t1 gpu 137: 200
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "ready")))
+> frame 1000
+= | views 0 calls 0 blocks 1
+> await-frame
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "vsyncs 1; arrivals 1; reads 1; last 200:2,4,6,8; report none; size 64x32")))
+> frame 1016
+= | views 0 calls 0 blocks 1
+> await-frame
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "vsyncs 2; arrivals 2; reads 2; last 200:4,8,12,16; report none; size 64x32")))

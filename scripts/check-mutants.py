@@ -13,7 +13,7 @@ scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-web-mutants.sh scripts/dev-
 scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native/run.sh tests/web/fl1_mutants/mutant.sh
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
-tests/mandelbrot/mutants.py tests/numeric/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py""".split()
+tests/mandelbrot/mutants.py tests/numeric/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py""".split()
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), ".."))
 bad = []
 counts = {}
@@ -350,6 +350,9 @@ def python_lists():
     s = "tests/gpu/mutants.py"
     for name, f, old, _, _ in module(s)["muts"]:
         check(s, name, "hostlib/gpu/" + f, old)
+    s = "tests/macos/loop_mutants.py"
+    for name, old, _ in module(s)["muts"]:
+        check(s, name, "platforms/macos/engine/frame.zig", old)
     s = "tests/unit/valid_mutants.py"
     for name, f, old, _ in module(s)["muts"]:
         check(s, name, f, old, once=False)

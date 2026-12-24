@@ -52,6 +52,11 @@ void boink_engine_test_workers(uint64_t *out);
  * `ms`) for a worker's reply. 1: one is waiting (call boink_engine_work_done as a turn, then
  * again); 0: no job in flight; 2: none came in time. */
 uint32_t boink_engine_test_work_wait(uint64_t ms);
+/* await-frame: waits (real time, at most `ms`) for a wake of the GPU thread. 1: it came (call
+ * boink_engine_work_done as a turn); 2: none came in time. */
+uint32_t boink_engine_test_frame_wait(uint64_t ms);
+/* The arrival turns run so far: await-frame delivers wakes until this grows. */
+uint64_t boink_engine_test_frame_arrivals(void);
 
 /* Storage and picked files (M11, M13; store.zig). `on` 1: a save is recorded under its
  * suggested name (and written to BOINK_SAVE_DIR) and answered at once, with no

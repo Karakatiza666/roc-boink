@@ -536,6 +536,41 @@ final class StepRun {
         case "left":
             guard w.count == 1 || (w.count == 2 && w[1] == "late") else { throw Stop.bad }
             try left(late: w.count == 2)
+        case "frame":
+            // `frame MS` (as linux_host.zig): a display refresh at MS; the step draws for MS + 16.
+            guard w.count == 2, let ms = UInt32(w[1]) else { throw Stop.bad }
+            let now = UInt64(ms) * 1_000_000
+            FrameDriver.stepNow = now
+            // 0: a turn of the loop is no hole call of the transcript (as linux_host.zig).
+            host.turn(.event) {
+                boink_engine_frame_vsync(now, now + 16_000_000, 1)
+                return 0
+            }
+            host.drain()
+        case "await-frame":
+            // Wakes of the GPU thread and their delivery, until an arrival turn ran.
+            guard w.count == 1 else { throw Stop.bad }
+            let before = boink_engine_test_frame_arrivals()
+            while boink_engine_test_frame_arrivals() == before {
+                guard boink_engine_test_frame_wait(30_000) == 1 else { throw fail("no arrival turn in 30 s") }
+                host.turn(.event) {
+                    boink_engine_work_done()
+                    return 0
+                }
+                host.drain()
+            }
+        case "frame-visible":
+            guard w.count == 2, w[1] == "0" || w[1] == "1" else { throw Stop.bad }
+            boink_engine_frame_visible(w[1] == "1" ? 1 : 0)
+        case "frame-state":
+            guard w.count == 1 else { throw Stop.bad }
+            let st = boink_engine_frame_state()
+            out.put("frame-state: game \(st & 1) running \((st >> 1) & 1)\n")
+        case "frame-link":
+            // The real display link of the window (the Swift host only; no Linux twin): the
+            // run loop runs until three refreshes came, at most 5 s.
+            guard w.count == 1 else { throw Stop.bad }
+            out.put(host.frames.awaitRefreshes(3, seconds: 5) ? "frame-link: 3 refreshes\n" : "frame-link: no refresh\n")
         case "gpu-surface":
             // `gpu-surface NAME W H`, `NAME size W H`, `NAME gone` (as linux_host.zig): a surface with no layer.
             guard w.count >= 3, w.count <= 5 else { throw Stop.bad }
