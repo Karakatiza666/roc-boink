@@ -15,6 +15,7 @@ Walk :: {}.{
 		graph : Code.Graph,
 		buffer_prim : Code.PrimId,
 		row : Code.Row,
+		binds : List(Bind),
 		structs : List(Layout.Struct),
 		root : Bool,
 		output : Output.Kind,
@@ -23,6 +24,41 @@ Walk :: {}.{
 		loop : [NoLoop, InLoop({ node : U32, counted : Bool })],
 		join : [NoJoin, InJoin(U32)],
 	}
+
+	## A buffer parameter of a helper row and the input binding it stands for.
+	Bind : { param : U64, name : Str }
+
+	## The WGSL name of a helper row: one function for each set of bindings it is called with.
+	function_name : U32, List(Bind) -> Str
+	function_name = |id, binds| Str.join_with(["r${id.to_str()}"].concat(binds.map(|b| "_in_${b.name}")), "")
+
+	## The input binding a value stands for: a buffer field of the root's inputs, or a
+	## buffer parameter of a helper.
+	binding_of : Ctx, Code.Val -> Try(Str, [NotABinding])
+	binding_of = |ctx, v| match v {
+		Node(n) =>
+			match ctx.row.node(n) {
+				{ op: Field(name), args: [Param(1)], ty: _, speculatable: _ } if ctx.root => Ok(name)
+				_ => Err(NotABinding)
+			}
+		Param(k) => ctx.binds.find_first(|b| b.param == k.to_u64()).map_ok(|b| b.name).map_err(|_| NotABinding)
+		_ => Err(NotABinding)
+	}
+
+	## The bindings one call passes for the buffer parameters of its callee.
+	call_binds : Ctx, Code.Row, List(Code.Val) -> Try(List(Bind), Refusal)
+	call_binds = |ctx, callee, args|
+		callee.params.map_with_index(|ty, param| (ty, param))
+			.keep_if(|(ty, _)| Ty.is_named(ty, "Wgsl.Buffer"))
+			.map_try(
+				|(_, param)| match List.get(args, param) {
+					Ok(arg) => match Walk.binding_of(ctx, arg) {
+						Ok(name) => Ok({ param, name })
+						Err(_) => Err(Unsupported("a helper function takes a Wgsl.Buffer that is not one of the kernel's inputs; a buffer chosen at run time has no WGSL form"))
+					}
+					Err(_) => Err(Unsupported("a call with too few arguments"))
+				},
+			)
 
 	## The statements of a region: its nodes, then its end. An exiting switch is
 	## emitted by the `Branch` that ends its region.
@@ -73,7 +109,10 @@ Walk :: {}.{
 			if ctx.root and k == 1 {
 				Err(Unsupported("the inputs record is a set of bindings, not a value; read a field of it"))
 			} else {
-				Ok("p${k.to_str()}")
+				match Walk.binding_of(ctx, v) {
+					Ok(_) => Err(Unsupported("a Wgsl.Buffer is a binding, not a value; read an item with `at`"))
+					Err(_) => Ok("p${k.to_str()}")
+				}
 			}
 		Node(n) => {
 			node = ctx.row.node(n)
@@ -128,7 +167,11 @@ Walk :: {}.{
 			if callee.recursive {
 				Err(Unsupported("a kernel cannot call a function that reaches itself, because WGSL has no recursion"))
 			} else {
-				Ok("r${id.to_str()}(${Str.join_with(Walk.emit_vals(ctx, node.args)?, ", ")})")
+				binds = Walk.call_binds(ctx, callee, node.args)?
+				values = node.args.map_with_index(|arg, k| (arg, k))
+					.keep_if(|(_, k)| !binds.any(|b| b.param == k))
+					.map(|(arg, _)| arg)
+				Ok("${Walk.function_name(id, binds)}(${Str.join_with(Walk.emit_vals(ctx, values)?, ", ")})")
 			}
 		}
 		Record(names) => {
@@ -386,15 +429,14 @@ Walk :: {}.{
 		Builtins.builtin(p, args)
 	}
 
-	## `inputs.name.at(index)`: an index into the binding `in_<name>`.
+	## `buffer.at(index)`: an index into the binding `in_<name>`.
 	buffer_at : Ctx, Code.Node -> Try(Str, Refusal)
 	buffer_at = |ctx, node| match node.args {
-		[Node(b), index] =>
-			match ctx.row.node(b) {
-				{ op: Field(name), args: [Param(1)], ty: _, speculatable: _ } if ctx.root =>
-					Ok("in_${name}[${Walk.emit_val(ctx, index)?}]")
-				_ => Err(Unsupported("`at` reads a buffer that is a field of the kernel's inputs; a helper function cannot take one, so use Wgsl.compile_inline"))
+		[buffer, index] =>
+			match Walk.binding_of(ctx, buffer) {
+				Ok(name) => Ok("in_${name}[${Walk.emit_val(ctx, index)?}]")
+				Err(_) => Err(Unsupported("`at` reads a buffer that is a field of the kernel's inputs, or a buffer parameter of a helper function; this buffer is neither"))
 			}
-		_ => Err(Unsupported("`at` reads a buffer that is a field of the kernel's inputs; a helper function cannot take one, so use Wgsl.compile_inline"))
+		_ => Err(Unsupported("`at` takes a buffer and an index"))
 	}
 }

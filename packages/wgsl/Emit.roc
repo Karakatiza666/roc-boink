@@ -32,7 +32,8 @@ Emit :: {}.{
 		output = Interface.output_slot(root.result, inputs.len().to_u32_wrap())?
 		structs = Layout.collect(graph, inputs, output)?
 		globals = inputs.append(output).map(|slot| Layout.declare(slot, structs))
-		helpers = graph.rows().keep_if(|row| row.id != root.id).map_try(|row| Emit.emit_function(graph, row, structs, options))?
+		used = Emit.functions(graph, root, structs, options)?
+		helpers = used.map_try(|f| Emit.emit_function(graph, f, structs, options))?
 		entry = Emit.emit_entry(graph, root, output, structs, options)?
 		source = Str.join_with(
 			[
@@ -56,12 +57,70 @@ Emit :: {}.{
 		})
 	}
 
+	## One WGSL function: a helper row and the bindings of its buffer parameters.
+	Function : { row : Code.Row, binds : List(Walk.Bind) }
+
+	## The functions of a kernel, in row order: a row with buffer parameters once for
+	## each set of bindings the calls give it, any other helper row once.
+	functions : Code.Graph, Code.Row, List(Layout.Struct), Options -> Try(List(Function), Refusal)
+	functions = |graph, root, structs, options| {
+		var $calls = []
+		var $next = 0
+		var $at = Emit.context(graph, { row: root, binds: [] }, Bool.True, structs, options)
+		while Bool.True {
+			for node in $at.row.nodes {
+				match node.op {
+					Call(id) => {
+						callee = graph.row(id)
+						binds = Walk.call_binds($at, callee, node.args)?
+						name = Walk.function_name(id, binds)
+						match $calls.find_first(|f| Walk.function_name(f.row.id, f.binds) == name) {
+							Ok(other) => if other.binds != binds {
+								return Err(Unsupported("two sets of input buffers give one helper function the name `${name}`; rename an input"))
+							}
+							Err(_) => {
+								$calls = $calls.append({ row: callee, binds })
+							}
+						}
+					}
+					_ => {}
+				}
+			}
+			match List.get($calls, $next) {
+				Ok(f) => {
+					$at = Emit.context(graph, f, Bool.False, structs, options)
+					$next = $next + 1
+				}
+				Err(_) => break
+			}
+		}
+		calls = $calls
+		Ok(
+			graph.rows().keep_if(|row| row.id != root.id).fold(
+				[],
+				|acc, row| {
+					found = calls.keep_if(|f| f.row.id == row.id)
+					if found.is_empty() and !row.params.any(|ty| Ty.is_named(ty, "Wgsl.Buffer")) {
+						acc.append({ row, binds: [] })
+					} else {
+						acc.concat(found)
+					}
+				},
+			),
+		)
+	}
+
+	## What emitting the body of one function knows.
+	context : Code.Graph, Function, Bool, List(Layout.Struct), Options -> Walk.Ctx
+	context = |graph, f, is_root, structs, options|
+		{ graph, buffer_prim: options.buffer_prim, row: f.row, binds: f.binds, structs, root: is_root, output: Buffer, indent: "\t", on_value: Returns, loop: NoLoop, join: NoJoin }
+
 	## The `@compute` entry: the bounds test, the index, then the root row's body.
 	emit_entry : Code.Graph, Code.Row, Layout.Slot, List(Layout.Struct), Options -> Try(Str, Refusal)
 	emit_entry = |graph, root, output, structs, options| {
 		id_type = Layout.type_in(structs, List.first(root.params) ?? U32)?
 		kind = if (output.access == Surface) Surface else Buffer
-		ctx = { graph, buffer_prim: options.buffer_prim, row: root, structs, root: Bool.True, output: kind, indent: "\t", on_value: Output, loop: NoLoop, join: NoJoin }
+		ctx = { ..Emit.context(graph, { row: root, binds: [] }, Bool.True, structs, options), output: kind, on_value: Output }
 		guard = Output.guard(kind)
 		grid = "\tlet item = gid.x + gid.y * (groups.x * ${options.workgroup.to_str()}u);"
 		body = Walk.emit_region(ctx, root.body)?
@@ -69,20 +128,17 @@ Emit :: {}.{
 		Ok("@compute @workgroup_size(${options.workgroup.to_str()})\nfn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {\n${Str.join_with(lines, "\n")}\n}")
 	}
 
-	## A helper row as a WGSL function `r<id>`.
-	emit_function : Code.Graph, Code.Row, List(Layout.Struct), Options -> Try(Str, Refusal)
-	emit_function = |graph, row, structs, options| {
+	## A helper row as a WGSL function. A buffer parameter is not a WGSL parameter: the
+	## body reads the module-scope binding that it stands for.
+	emit_function : Code.Graph, Function, List(Layout.Struct), Options -> Try(Str, Refusal)
+	emit_function = |graph, f, structs, options| {
+		row = f.row
 		params = row.params.map_with_index(|ty, index| (ty, index))
-			.map_try(
-				|(ty, index)| match Layout.type_in(structs, ty) {
-					Ok(wgsl) => Ok("p${index.to_str()} : ${wgsl}")
-					Err(BadType(why)) if Ty.is_named(ty, "Wgsl.Buffer") => Err(Unsupported("a helper function takes a Wgsl.Buffer, and a WGSL function cannot take a binding; use Wgsl.compile_inline (${why})"))
-					Err(error) => Err(error)
-				},
-			)?
+			.keep_if(|(_, index)| !f.binds.any(|b| b.param == index))
+			.map_try(|(ty, index)| Ok("p${index.to_str()} : ${Layout.type_in(structs, ty)?}"))?
 		result = Layout.type_in(structs, row.result)?
-		ctx = { graph, buffer_prim: options.buffer_prim, row, structs, root: Bool.False, output: Buffer, indent: "\t", on_value: Returns, loop: NoLoop, join: NoJoin }
+		ctx = Emit.context(graph, f, Bool.False, structs, options)
 		body = Walk.emit_region(ctx, row.body)?
-		Ok("fn r${row.id.to_str()}(${Str.join_with(params, ", ")}) -> ${result} {\n${Str.join_with(body, "\n")}\n}")
+		Ok("fn ${Walk.function_name(row.id, f.binds)}(${Str.join_with(params, ", ")}) -> ${result} {\n${Str.join_with(body, "\n")}\n}")
 	}
 }

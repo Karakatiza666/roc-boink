@@ -7,6 +7,7 @@ import os, shutil, subprocess, sys
 roc = sys.argv[1] if len(sys.argv) > 1 else "tools/roc/roc"
 W = "wgsl/Wgsl.roc"
 E = "wgsl/Emit.roc"
+K = "wgsl/Walk.roc"
 muts = [
     ("grid2: x and y are swapped", W, "x: id.index.rem_by(w), y: id.index.div_trunc_by(w) }", "x: id.index.div_trunc_by(w), y: id.index.rem_by(w) }"),
     ("grid2: the row is one too high", W, "y: id.index.div_trunc_by(w) }", "y: id.index.div_trunc_by(w).plus_wrap(1) }"),
@@ -18,6 +19,13 @@ muts = [
     ("workgroup: a size above 256 passes", W, " or options.workgroup > 256 or", " or"),
     ("workgroup: the attribute stays at 64", E, "@compute @workgroup_size(${options.workgroup.to_str()})", "@compute @workgroup_size(64)"),
     ("workgroup: the id stride stays at 64", E, "(groups.x * ${options.workgroup.to_str()}u)", "(groups.x * 64u)"),
+    ("helpers: the function name leaves out the bindings", K, 'binds.map(|b| "_in_${b.name}")), "")', '[]), "")'),
+    ("helpers: a buffer argument is passed as a value", K, ".keep_if(|(_, k)| !binds.any(|b| b.param == k))", ".keep_if(|_| Bool.True)"),
+    ("helpers: a buffer parameter stays in the signature", E, ".keep_if(|(_, index)| !f.binds.any(|b| b.param == index))", ".keep_if(|_| Bool.True)"),
+    ("helpers: a parameter takes the first binding of its function", K, "ctx.binds.find_first(|b| b.param == k.to_u64())", "ctx.binds.find_first(|_| Bool.True)"),
+    ("helpers: a function called from a helper is not followed", E, "match List.get($calls, $next) {", "match List.get($calls, $calls.len()) {"),
+    ("helpers: two sets of bindings share one name", E, "if other.binds != binds {", "if Bool.False {"),
+    ("helpers: a buffer chosen at run time takes a binding", K, 'Err(_) => Err(Unsupported("a helper function takes a Wgsl.Buffer that is not one of the kernel\'s inputs; a buffer chosen at run time has no WGSL form"))', 'Err(_) => Ok({ param, name: "a" })'),
 ]
 work = os.path.join(".tmp", "wgsl-mutants")
 killed = 0

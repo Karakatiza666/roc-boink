@@ -88,7 +88,8 @@ Wgsl :: {}.{
 	workgroup_size = 64
 
 	## Translate a kernel. Helper functions called from two or more places become WGSL
-	## functions (the `graph` view).
+	## functions (the `graph` view); a helper that takes a buffer becomes one WGSL function
+	## for each input binding it is called with.
 	compile : Code(f) -> Try(Compiled, Error)
 	compile = |code| Wgsl.compile_with(code, { workgroup: Wgsl.workgroup_size })
 
@@ -96,8 +97,7 @@ Wgsl :: {}.{
 	compile_with : Code(f), Options -> Try(Compiled, Error)
 	compile_with = |code, options| Wgsl.from_graph(code.graph(), options)
 
-	## Translate a kernel with every helper inlined (the `inline` view). Use it when a
-	## helper takes a buffer, which a WGSL function cannot take.
+	## Translate a kernel with every helper inlined (the `inline` view): no WGSL functions.
 	compile_inline : Code.Inlined(f) -> Try(Compiled, Error)
 	compile_inline = |code| Wgsl.from_graph(code.inline(), { workgroup: Wgsl.workgroup_size })
 

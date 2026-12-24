@@ -284,7 +284,7 @@ expect {
 	Interp.dispatch(Wgsl.describe(counted), [{ name: "xs", items: xs.map(|x| Value.I32(x)) }], 5) == Ok(direct)
 }
 
-# ---- helpers in the inline view: a helper that takes a buffer ----
+# ---- a helper that takes a buffer: one WGSL function for each binding ----
 
 SumIn : { xs : Wgsl.Buffer(F32) }
 
@@ -293,6 +293,104 @@ pair_sum = |xs, i| xs.at(i) + xs.at(i.plus_wrap(1))
 
 sums : Wgsl.Id, SumIn -> F32
 sums = |id, inputs| pair_sum(inputs.xs, id.index) + pair_sum(inputs.xs, id.index.plus_wrap(2))
+
+sums_xs : List(F32)
+sums_xs = [1, 2, 4, 8, 16, 32, 64, 128]
+
+expect {
+	inputs = { xs: Wgsl.Buffer.from_list(sums_xs) }
+	direct = ids(5).map(|i| Value.F32(sums(Wgsl.Id.at(i), inputs)))
+	Interp.dispatch(Wgsl.describe(sums), [{ name: "xs", items: sums_xs.map(|x| Value.F32(x)) }], 5) == Ok(direct)
+}
+
+# ---- gather: two buffers per helper, a buffer handed on in a loop, two sets of bindings ----
+
+GatherIn : { near : Wgsl.Buffer(U32), far : Wgsl.Buffer(U32), weights : Wgsl.Buffer(F32), masses : Wgsl.Buffer(F32) }
+
+weight_of : Wgsl.Buffer(F32), U32 -> F32
+weight_of = |weights, k| weights.at(k.rem_by(4))
+
+gather : U32, Wgsl.Buffer(U32), Wgsl.Buffer(F32) -> F32
+gather = |start, links, weights| {
+	var $sum = 0.F32
+	for k in start..<start.plus_wrap(3) {
+		other = links.at(k.rem_by(8))
+		$sum = $sum + weight_of(weights, other) + weight_of(weights, k)
+	}
+	$sum
+}
+
+gathered : Wgsl.Id, GatherIn -> { a : F32, b : F32, c : F32 }
+gathered = |id, inputs| {
+	a = gather(id.index, inputs.near, inputs.weights)
+	b = gather(id.index, inputs.far, inputs.masses)
+	c = gather(id.index.plus_wrap(5), inputs.near, inputs.weights) + weight_of(inputs.masses, id.index)
+	{ a, b, c }
+}
+
+gather_near : List(U32)
+gather_near = [1, 3, 0, 2, 5, 7, 4, 6]
+
+gather_far : List(U32)
+gather_far = [7, 6, 5, 4, 3, 2, 1, 0]
+
+gather_weights : List(F32)
+gather_weights = [1, 10, 100, 1000]
+
+gather_masses : List(F32)
+gather_masses = [0.5, 0.25, 2, 4]
+
+expect {
+	inputs = {
+		near: Wgsl.Buffer.from_list(gather_near),
+		far: Wgsl.Buffer.from_list(gather_far),
+		weights: Wgsl.Buffer.from_list(gather_weights),
+		masses: Wgsl.Buffer.from_list(gather_masses),
+	}
+	direct = ids(8).map(
+		|i| {
+			r = gathered(Wgsl.Id.at(i), inputs)
+			Value.Fields([{ name: "a", value: Value.F32(r.a) }, { name: "b", value: Value.F32(r.b) }, { name: "c", value: Value.F32(r.c) }])
+		},
+	)
+	buffers = [
+		{ name: "far", items: gather_far.map(|x| Value.U32(x)) },
+		{ name: "masses", items: gather_masses.map(|x| Value.F32(x)) },
+		{ name: "near", items: gather_near.map(|x| Value.U32(x)) },
+		{ name: "weights", items: gather_weights.map(|x| Value.F32(x)) },
+	]
+	Interp.dispatch(Wgsl.describe(gathered), buffers, 8) == Ok(direct)
+}
+
+# One function for each set of bindings: `gather` twice, `weight_of` for two buffers.
+expect
+	match Wgsl.compile(gathered) {
+		Ok(compiled) => {
+			source = compiled.kernel.source
+			defines = |name| source.contains("fn ${name}(")
+			# The parameters of a row are in the order the compiler gives them: weights first.
+			defines("r1_in_weights_in_near") and defines("r1_in_masses_in_far") and defines("r2_in_weights") and defines("r2_in_masses") and !source.contains("_in_weights_in_far")
+		}
+		Err(_) => Bool.False
+	}
+
+# ---- buffers a helper cannot take ----
+
+PickIn : { a : Wgsl.Buffer(F32), b : Wgsl.Buffer(F32) }
+
+picked : Wgsl.Id, PickIn -> F32
+picked = |id, inputs| {
+	chosen = if (id.index == 0) inputs.a else inputs.b
+	pair_sum(chosen, id.index) + pair_sum(inputs.a, 0)
+}
+
+ClashIn : { a : Wgsl.Buffer(F32), a_in_b : Wgsl.Buffer(F32), b_in_c : Wgsl.Buffer(F32), c : Wgsl.Buffer(F32) }
+
+both : Wgsl.Buffer(F32), Wgsl.Buffer(F32) -> F32
+both = |x, y| x.at(0) + y.at(0)
+
+clash : Wgsl.Id, ClashIn -> F32
+clash = |_id, inputs| both(inputs.a, inputs.b_in_c) + both(inputs.a_in_b, inputs.c)
 
 # ---- floatexp's Complex in a kernel ----
 
@@ -385,7 +483,9 @@ expect refusal(Wgsl.compile(tagged)).contains("tag union")
 expect refusal(Wgsl.compile(listed)).contains("Wgsl.Buffer")
 expect refusal(Wgsl.compile(no_id)).contains("Wgsl.Id")
 expect refusal(Wgsl.compile(bool_item)).contains("only F32, I32 and U32")
-expect refusal(Wgsl.compile(sums)).contains("compile_inline")
+expect refusal(Wgsl.compile(sums)) == "translated"
+expect refusal(Wgsl.compile(picked)).contains("chosen at run time")
+expect refusal(Wgsl.compile(clash)).contains("rename an input")
 expect refusal(Wgsl.compile_inline(sums)) == "translated"
 
 # ---- grid: the 2D and 3D position of an id, the width and height in a buffer ----
@@ -498,7 +598,9 @@ kernels = [
 	("step", Wgsl.compile(step)),
 	("colour", Wgsl.compile(colour)),
 	("counted", Wgsl.compile(counted)),
+	("sums", Wgsl.compile(sums)),
 	("sums_inline", Wgsl.compile_inline(sums)),
+	("gathered", Wgsl.compile(gathered)),
 	("fe_step", Wgsl.compile(fe_step)),
 	("grid2_cell", Wgsl.compile(grid2_cell)),
 	("grid3_cell", Wgsl.compile(grid3_cell)),
