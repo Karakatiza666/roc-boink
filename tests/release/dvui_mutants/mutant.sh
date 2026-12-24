@@ -22,6 +22,7 @@
 # |                  |                                                         | build, its size                   |
 # | no-gpu-lib       | wgpu-native of x64glibc is not in the stage             | the stage's target files check    |
 # | gpu-not-picked   | boink: no second build on gpu.roc                       | the check: the GPU app            |
+# | no-target-notice | no wgpu-native.md in arm64glibc's build (a zig-out copy)| package-dvui.sh, the GPU platform |
 # | unit-*           | dvuigpu.zig (no release)                                | `zig test` of dvuigpu.zig         |
 set -u
 cd "$(dirname "$0")/../../.."
@@ -88,6 +89,11 @@ no-ak-crate) edit "$rd" '	dvui_license_check "$st" $targets || die' '	sed -i "/^
 core-by-path) edit "$rd" 'scripts/package-dvui.sh platform "$st" window "$core_url"' 'scripts/package-dvui.sh platform "$st" window ../../packages/core/main.roc' ;;
 no-gpu-lib) edit "$rd" '	dvui_target_files "$st" $targets || die' '	rm "$st/gpu/x64glibc/libwgpu_native.so"
 	dvui_target_files "$st" $targets || die' ;;
+no-target-notice)
+	rm "$out/tree/zig-out"
+	mkdir "$out/tree/zig-out"
+	cp -r zig-out/dvui-release "$out/tree/zig-out/dvui-release"
+	rm "$out/tree/zig-out/dvui-release/aarch64-linux/window-gpu/wgpu-native.md" || exit 3 ;;
 gpu-not-picked)
 	boink_src
 	edit "$out/src/dvuigpu.zig" 'if (uses != (on != null)) {' 'if (false) {'
@@ -138,7 +144,7 @@ none)
 	if [ $rc -eq 0 ]; then echo "MUTANT none: pass"; else tail -30 "$out/release.log" "$out/check.log" 2>/dev/null; echo "MUTANT none: FAILED (rc $rc)"; fi ;;
 *)
 	if [ $rc -ne 0 ]; then
-		why=$(grep -hE 'release-dvui: |FAIL|missing target file|error' "$out/release.log" "$out/check.log" 2>/dev/null | head -3 | tr '\n' ' ')
+		why=$(grep -hE 'release-dvui: |package-dvui: |FAIL|missing target file|error' "$out/release.log" "$out/check.log" 2>/dev/null | head -3 | tr '\n' ' ')
 		echo "MUTANT $name: killed (rc $rc, check $check): $why"
 	else
 		echo "MUTANT $name: SURVIVED"

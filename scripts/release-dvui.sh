@@ -42,7 +42,7 @@
 #       bundle, which Linux cannot make (SDL3 needs the SDK frameworks): zig builds both hosts
 #       for macOS 15, and OUT_DIR gets window/ (libhost.a, libSDL3.a, libaccesskit.a and the
 #       .tbd stubs, scripts/macos-stub-gen.py) and headless/ (libhost.a and its stubs, none
-#       when it needs libSystem only), window.inputs and headless.inputs (the link line of the
+#       when it needs libSystem only), gpu/ (wgpu-native and wgpu-native.md), window.inputs and headless.inputs (the link line of the
 #       arm64mac target, one name a line), stubs-*.txt and build.txt. package-dvui.sh reads it
 #       as DVUI_MAC_TARGETS.
 #   scripts/release-dvui.sh mac-check DIR
@@ -440,7 +440,7 @@ dvui_mac_targets() {
 	rm -rf "$from"
 	# shellcheck disable=SC2086
 	tools/zig/zig build dvui-release $opts --summary all || die "zig build dvui-release for macOS"
-	for f in window/libhost.a window/libSDL3.a window/libaccesskit.a headless/libhost.a window-gpu/libhost.a window-gpu/libwgpu_native.dylib; do
+	for f in window/libhost.a window/libSDL3.a window/libaccesskit.a headless/libhost.a window-gpu/libhost.a window-gpu/libwgpu_native.dylib window-gpu/wgpu-native.md; do
 		[ -s "$from/$f" ] || die "zig build did not make $from/$f"
 	done
 	rm -rf "$out"
@@ -449,7 +449,7 @@ dvui_mac_targets() {
 	cp "$from/headless/libhost.a" "$out/headless/"
 	# The GPU host is stubbed with the window host (one stub set); its wgpu-native is loaded at run time.
 	cp "$from/window-gpu/libhost.a" "$out/window/libhost-gpu.a"
-	cp "$from/window-gpu/libwgpu_native.dylib" "$out/gpu/"
+	cp "$from/window-gpu/libwgpu_native.dylib" "$from/window-gpu/wgpu-native.md" "$out/gpu/"
 	chmod -R u+w "$out"
 	# RB1: deterministic ar headers, no debug info (and so no build path).
 	python3 -I scripts/release-normalize.py "$out/window" "$out/headless" || die "the staged archives were not normalized"

@@ -415,10 +415,9 @@ $entries"
 # platform of DIR (same SDL3, AccessKit and C runtime files): gpu.roc, targets/T/libhost-gpu.a,
 # gpu/T/ (wgpu-native, loaded at run time) and gpu/wgpu-native.md (its license list).
 gpu_platform() {
-	local dir=$1 t from lib host notices=zig-out/dvui-release/window-gpu/wgpu-native.md
+	local dir=$1 t from lib host notices=
 	shift
 	[ -f "$dir/main.roc" ] || { echo "package-dvui: gpu: no window platform in $dir" >&2; exit 1; }
-	[ -f "$notices" ] || { echo "package-dvui: $notices missing (zig build -Dgpu dvui-release -Ddvui)" >&2; exit 1; }
 	for t in "$@"; do
 		lib=libwgpu_native.so
 		case $t in
@@ -429,6 +428,9 @@ gpu_platform() {
 		*) echo "package-dvui: gpu: target $t" >&2; exit 2 ;;
 		esac
 		[ -f "$host" ] && [ -f "$from/$lib" ] || { echo "package-dvui: gpu: $host or $from/$lib missing (dvui-release -Ddvui -Dgpu; arm64mac: mac-targets)" >&2; exit 1; }
+		# Each target's build has the license list (one text: it covers every Rust target).
+		[ -s "$from/wgpu-native.md" ] || { echo "package-dvui: gpu: $from/wgpu-native.md missing (dvui-release -Ddvui -Dgpu; arm64mac: mac-targets)" >&2; exit 1; }
+		notices=${notices:-$from/wgpu-native.md}
 		[ -d "$dir/targets/$t" ] || { echo "package-dvui: gpu: the window platform has no target $t" >&2; exit 1; }
 		cp "$host" "$dir/targets/$t/libhost-gpu.a"
 		chmod u+w "$dir/targets/$t/libhost-gpu.a"

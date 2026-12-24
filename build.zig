@@ -3115,8 +3115,9 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
 }
 
 /// wgpu-native of the DVUI GPU host's target beside window-gpu/libhost.a (the release bundle's
-/// gpu/T/), and with the x86_64 Linux build its license list (needs cargo).
-fn addDvuiWgpu(b: *std.Build, step: *std.Build.Step, t: std.Target, out: []const u8, notices: bool) void {
+/// gpu/T/) and its license list wgpu-native.md (needs cargo). Every target gets the list: the
+/// Mac job packages arm64mac alone (scripts/release-dvui.sh mac-check).
+fn addDvuiWgpu(b: *std.Build, step: *std.Build.Step, t: std.Target, out: []const u8) void {
     const name: []const u8, const lib: []const u8 = switch (t.os.tag) {
         .windows => .{ "wgpu_windows_x86_64_gnu", "wgpu_native.dll" },
         .macos => .{ "wgpu_macos_aarch64", "libwgpu_native.dylib" },
@@ -3124,7 +3125,7 @@ fn addDvuiWgpu(b: *std.Build, step: *std.Build.Step, t: std.Target, out: []const
     };
     const dir: std.Build.InstallDir = .{ .custom = b.fmt("{s}/window-gpu", .{out}) };
     if (b.lazyDependency(name, .{})) |dep| step.dependOn(&b.addInstallFileWithDir(dep.path(b.fmt("lib/{s}", .{lib})), dir, lib).step);
-    if (notices) if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallFileWithDir(n.path(b, "THIRD_PARTY_LICENSES.md"), dir, "wgpu-native.md").step);
+    if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallFileWithDir(n.path(b, "THIRD_PARTY_LICENSES.md"), dir, "wgpu-native.md").step);
 }
 
 /// `dvui-release`: the prebuilt hosts of release path B (DESIGN.md "Batch 3C"), stripped,
@@ -3190,7 +3191,7 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
     // the same libSDL3.a and libaccesskit.a as the window host).
     if (gpuFlag(b)) if (dvuiGpuHost(b, target, .ReleaseSafe, true)) |g| {
         step.dependOn(&b.addInstallFileWithDir(g.lib.getEmittedBin(), .{ .custom = b.fmt("{s}/window-gpu", .{out}) }, "libhost.a").step);
-        addDvuiWgpu(b, step, target.result, out, host_is_default);
+        addDvuiWgpu(b, step, target.result, out);
     };
     // The phase 17 exit test: the SDK archive, unpacked elsewhere, builds and runs its
     // examples with `roc build` alone (scripts/package-dvui.sh smoke).
