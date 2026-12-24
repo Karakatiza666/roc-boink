@@ -54,6 +54,50 @@ const BEHIND: usize = 8;
 /// and the answer (in `Config.gpa`).
 pub const Served = struct { run: ?*anyopaque, out: []u8 };
 
+/// The host's side of the services, given to `enableServices`.
+pub const Hooks = struct {
+    /// On a service thread, on its fiber: the app's `roc_service`. With no `run`, `msg` is the
+    /// name, a 0 byte and the start bytes. It marks its Roc call as `run` does.
+    serve: *const fn (run: ?*anyopaque, msg: []const u8) Served,
+    /// On a service thread, on its fiber: drop the `Run` of a closed service.
+    unserve: *const fn (run: *anyopaque) void,
+    /// The answers of `post` and the reports of the ports (the frame path).
+    event: ?*const fn (e: Event) void = null,
+};
+
+/// The service code is reached only through this table, and the table only from
+/// `enableServices`: the final link of an app that never calls it drops them all.
+const Table = struct {
+    open: *const fn (asker: u64, text: []const u8, input: []const u8) u64,
+    ask: *const fn (asker: u64, id: u64, bytes: []const u8) ?u64,
+    post: *const fn (id: u32, stamp: u64, frame: u64, bytes: []const u8) void,
+    close: *const fn (id: u64) void,
+    reply: *const fn (r: Reply) void,
+    deadline: *const fn () ?u64,
+    expire: *const fn (now: u64) void,
+    end: *const fn () void,
+    loop: *const fn (t: *Thread) ?*anyopaque,
+    body: *const fn (t: *Thread) void,
+};
+const table: Table = .{ .open = &openService, .ask = &askService, .post = &postService, .close = &closeService, .reply = &serviceReply, .deadline = &stopDeadline, .expire = &haltDue, .end = &endServices, .loop = &serviceLoop, .body = &serviceBody };
+var table_set: ?*const Table = null;
+var hooks: Hooks = undefined;
+
+/// Volatile: else LLVM sees the one value of the pointer and calls the functions direct.
+fn services_() ?*const Table {
+    return @as(*const volatile ?*const Table, &table_set).*;
+}
+
+/// The app has services (the hosted function `roc_services`, called before `init!`).
+pub fn enableServices(h: Hooks) void {
+    hooks = h;
+    @as(*volatile ?*const Table, &table_set).* = &table;
+}
+
+pub fn servicesOn() bool {
+    return services_() != null;
+}
+
 /// What the frame path of the host hears of the services (main thread; slices are borrowed).
 pub const Event = union(enum) {
     mail: struct { port: u32, stamp: u64, frame: u64, status: u32, data: []const u8 },
@@ -72,13 +116,6 @@ pub const Config = struct {
     /// On a job thread: a reply waits; the host calls `deliver` soon on the main thread. Null in
     /// test builds (`waitReply`).
     wake: ?*const fn () void = null,
-    /// On a service thread, on its fiber: the app's `roc_service`. With no `run`, `msg` is the
-    /// name, a 0 byte and the start bytes. It marks its Roc call as `run` does. Null: no services.
-    serve: ?*const fn (run: ?*anyopaque, msg: []const u8) Served = null,
-    /// On a service thread, on its fiber: drop the `Run` of a closed service.
-    unserve: ?*const fn (run: *anyopaque) void = null,
-    /// The answers of `post` and the reports of the ports (the frame path).
-    event: ?*const fn (e: Event) void = null,
     /// The host's clock in ns (a fake clock in step runs).
     clock: *const fn () u64,
     /// The asking task waits no more (`setWaiter`): wake it.
@@ -296,7 +333,7 @@ pub fn deinit() void {
     unlock();
     for (rs) |r| freeReply(r);
     gpa().free(rs);
-    endServices();
+    if (services_()) |s| s.end();
     while (pool.items.len > 0) stopThread(pool.items[0], "teardown");
     while (jobs.items.len > 0) freeJob(jobs.items[0]);
     jobs.deinit(gpa());
@@ -490,17 +527,32 @@ fn newJob(asker: u64, port: u32, opens: bool) *Job {
     return j;
 }
 
-/// Kind 150 from task `asker`: `text` is `NAME[\t...]`, `input` the start bytes (copied). The
-/// id of the job that answers it: 200 with `num` the port, 11 why the start failed, 3 no
-/// services here.
 pub fn open(asker: u64, text: []const u8, input: []const u8) u64 {
+    return services_().?.open(asker, text, input);
+}
+
+/// One message to port `id` from task `asker` (the test path, kind 152): the job that waits for
+/// its answer, or null when the port is closed or lost.
+pub fn askPort(asker: u64, id: u64, bytes: []const u8) ?u64 {
+    return (services_() orelse return null).ask(asker, id, bytes);
+}
+
+/// One message of a frame list (`Post`): its answer comes as one `mail` event.
+pub fn post(id: u32, stamp: u64, frame: u64, bytes: []const u8) void {
+    if (services_()) |s| s.post(id, stamp, frame, bytes);
+}
+
+/// Kind 151: the messages with no answer yet are refused, and the thread drops the `Run`.
+pub fn close(id: u64) void {
+    if (services_()) |s| s.close(id);
+}
+
+/// Kind 150 from task `asker`: `text` is `NAME[\t...]`, `input` the start bytes (copied). The
+/// id of the job that answers it: 200 with `num` the port, 11 why the start failed. Only when
+/// `servicesOn`.
+fn openService(asker: u64, text: []const u8, input: []const u8) u64 {
     port_serial += 1;
     const j = newJob(asker, port_serial, true);
-    if (cfg.serve == null) {
-        j.body = gpa().dupe(u8, "no services") catch oom();
-        settle(j, 3);
-        return j.id;
-    }
     const name = text[0 .. std.mem.indexOfScalar(u8, text, '\t') orelse text.len];
     const msg = gpa().alloc(u8, name.len + 1 + input.len) catch oom();
     @memcpy(msg[0..name.len], name);
@@ -520,23 +572,20 @@ pub fn open(asker: u64, text: []const u8, input: []const u8) u64 {
     return j.id;
 }
 
-/// One message to port `id` from task `asker` (the test path, kind 152): the job that waits for
-/// its answer, or null when the port is closed or lost.
-pub fn askPort(asker: u64, id: u64, bytes: []const u8) ?u64 {
+fn askService(asker: u64, id: u64, bytes: []const u8) ?u64 {
     const p = portOf(std.math.cast(u32, id) orelse return null) orelse return null;
     const j = newJob(asker, p.id, false);
     send(p, .{ .job = j.id }, bytes);
     return j.id;
 }
 
-/// One message of a frame list (`Post`): its answer comes as one `mail` event.
-pub fn post(id: u32, stamp: u64, frame: u64, bytes: []const u8) void {
+fn postService(id: u32, stamp: u64, frame: u64, bytes: []const u8) void {
     const p = portOf(id) orelse return mail(id, stamp, frame, 12, "");
     send(p, .{ .post = .{ .stamp = stamp, .frame = frame } }, bytes);
 }
 
 fn mail(port: u32, stamp: u64, frame: u64, status: u32, data: []const u8) void {
-    if (cfg.event) |f| f(.{ .mail = .{ .port = port, .stamp = stamp, .frame = frame, .status = status, .data = data } });
+    if (hooks.event) |f| f(.{ .mail = .{ .port = port, .stamp = stamp, .frame = frame, .status = status, .data = data } });
 }
 
 fn send(p: *Port, o: Origin, bytes: []const u8) void {
@@ -551,7 +600,7 @@ fn send(p: *Port, o: Origin, bytes: []const u8) void {
     unlock();
     if (p.pending.items.len > BEHIND and !p.told) {
         p.told = true;
-        if (cfg.event) |f| f(.{ .behind = .{ .port = p.id, .depth = @intCast(p.pending.items.len) } });
+        if (hooks.event) |f| f(.{ .behind = .{ .port = p.id, .depth = @intCast(p.pending.items.len) } });
     }
 }
 
@@ -587,8 +636,7 @@ fn endPort(p: *Port, status: u16, why: []const u8) void {
     freePort(p);
 }
 
-/// Kind 151: the messages with no answer yet are refused, and the thread drops the `Run`.
-pub fn close(id: u64) void {
+fn closeService(id: u64) void {
     const p = portOf(std.math.cast(u32, id) orelse return) orelse return;
     lock();
     if (serviceThread(p.thread)) |t| quit(t, cfg.clock() +| CLOSE_NS);
@@ -622,7 +670,7 @@ fn serviceReply(r: Reply) void {
         leaked += 1;
         gpa().free(r.out);
         trace("service {d}: lost ({s})", .{ p.id, r.why });
-        if (p.open) if (cfg.event) |f| f(.{ .lost = .{ .port = p.id, .text = r.why } });
+        if (p.open) if (hooks.event) |f| f(.{ .lost = .{ .port = p.id, .text = r.why } });
         return endPort(p, 11, r.why);
     }
     if (r.failed) {
@@ -814,6 +862,14 @@ pub fn nextDeadline() ?u64 {
         if (j.deadline == 0 or j.state == .done) continue;
         d = if (d) |x| @min(x, j.deadline) else j.deadline;
     }
+    if (services_()) |s| if (s.deadline()) |x| {
+        d = if (d) |y| @min(x, y) else x;
+    };
+    return d;
+}
+
+fn stopDeadline() ?u64 {
+    var d: ?u64 = null;
     lock();
     defer unlock();
     for (services.items) |t| {
@@ -822,14 +878,17 @@ pub fn nextDeadline() ?u64 {
     return d;
 }
 
-/// Jobs past their deadline are answered 7 (a running one is stopped); a finishing one stops.
-pub fn expire(now: u64) void {
-    if (!ON) return;
+fn haltDue(now: u64) void {
     lock();
+    defer unlock();
     for (services.items) |t| {
         if (t.stop_at != 0 and t.stop_at <= now) halt(t);
     }
-    unlock();
+}
+
+/// Jobs past their deadline are answered 7 (a running one is stopped); a finishing one stops.
+pub fn expire(now: u64) void {
+    if (services_()) |s| s.expire(now);
     var n: usize = 0;
     while (n < jobs.items.len) {
         const j = jobs.items[n];
@@ -878,7 +937,7 @@ pub fn deliver() void {
     for (rs) |r| {
         defer gpa().free(r.why);
         if (r.service) {
-            serviceReply(r);
+            services_().?.reply(r);
             continue;
         }
         if (r.outcome == .ended) {
@@ -1003,7 +1062,7 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
     lock();
     t.tid = tid;
     t.ready = true;
-    if (t.service) return serviceLoop(t);
+    if (t.service) return services_().?.loop(t);
     while (true) {
         while (t.msg == null and !t.quit) condWait(&t.cond);
         if (t.quit) break;
@@ -1048,6 +1107,21 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
     return null;
 }
 
+/// On the fiber of a service thread.
+fn serviceBody(t: *Thread) void {
+    if (t.what == .drop) {
+        hooks.unserve(t.state.?);
+        t.state = null;
+        return;
+    }
+    // The step consumes the box: a step that is left leaks it.
+    const state = t.state;
+    t.state = null;
+    const r = hooks.serve(state, t.run_msg);
+    t.state = r.run;
+    t.out = r.out;
+}
+
 /// A service thread (`M` held): one message a step, until a close or a lost step.
 fn serviceLoop(t: *Thread) ?*anyopaque {
     while (true) {
@@ -1084,7 +1158,7 @@ fn serviceLoop(t: *Thread) ?*anyopaque {
     t.stop_at = 0;
     t.stop.store(false, .release);
     unlock();
-    if (t.state != null and cfg.unserve != null) {
+    if (t.state != null) {
         t.what = .drop;
         runJob(t, "");
     }
@@ -1124,18 +1198,7 @@ fn fiberMain(f: *fiber.Fiber) noreturn {
     const t: *Thread = @fieldParentPtr("fib", f);
     switch (t.what) {
         .job => t.out = cfg.run(t.run_msg),
-        .serve => {
-            // The step consumes the box: a step that is left leaks it.
-            const state = t.state;
-            t.state = null;
-            const r = cfg.serve.?(state, t.run_msg);
-            t.state = r.run;
-            t.out = r.out;
-        },
-        .drop => {
-            cfg.unserve.?(t.state.?);
-            t.state = null;
-        },
+        .serve, .drop => services_().?.body(t),
     }
     roc(false);
     t.outcome = .done;
@@ -1431,7 +1494,8 @@ fn testServices() void {
     test_now = 0;
     test_drops.store(0, .seq_cst);
     port_serial = 0;
-    init(.{ .gpa = std.heap.c_allocator, .run = &testRun, .serve = &testServe, .unserve = &testUnserve, .event = &testEvent, .clock = &testClock, .notify = &testNotify, .fatal = &testFatal });
+    init(.{ .gpa = std.heap.c_allocator, .run = &testRun, .clock = &testClock, .notify = &testNotify, .fatal = &testFatal });
+    enableServices(.{ .serve = &testServe, .unserve = &testUnserve, .event = &testEvent });
 }
 
 /// Events so far, then none.

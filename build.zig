@@ -3072,6 +3072,9 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .strip = true,
     }) });
     headless.bundle_compiler_rt = true;
+    // The app's link drops what it does not reach (the services of an app with none).
+    headless.link_function_sections = true;
+    headless.link_data_sections = true;
     addTls(b, headless.root_module);
     step.dependOn(&b.addInstallFileWithDir(headless.getEmittedBin(), .{ .custom = b.fmt("{s}/headless", .{out}) }, "libhost.a").step);
     if (!with_dvui) return;
@@ -3093,6 +3096,8 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") }},
     }) });
     window.bundle_compiler_rt = true;
+    window.link_function_sections = true;
+    window.link_data_sections = true;
     addTls(b, window.root_module);
     var sdl_lib: ?*std.Build.Step.Compile = null;
     for (dvui_dep.module("sdl3").link_objects.items) |lo| switch (lo) {

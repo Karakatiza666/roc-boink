@@ -70,6 +70,10 @@ Host :: [].{
 	## kept over a restart).
 	dev! : {} => {}
 
+	## The app lists services (`core.Worker`): the host links and starts their code. Called once,
+	## before `init!`.
+	services! : {} => {}
+
 	## The end of an await task (`View.await`, docs/BOINK_TASK_WRITES.md 4.3): the table of
 	## its settled part (op 0 its render closure, then the part), for the await whose
 	## pending part is block `block`, the task's owner. The host swaps it in for the

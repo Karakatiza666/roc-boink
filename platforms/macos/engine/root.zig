@@ -205,9 +205,15 @@ pub fn runJob(msg: []const u8) []u8 {
     return out;
 }
 
+/// The app lists services. Nothing else refers to the two functions below, so an app with none
+/// links without them.
+export fn roc_services() callconv(.c) void {
+    jobs.enableServices(.{ .serve = &serveService, .unserve = &unserveService });
+}
+
 /// `serve` of the job pool (kinds 150 to 152): the app's `roc_service` on a service thread.
 /// With no `run` it starts (name, 0, start bytes); else it steps, which consumes the box.
-pub fn serveService(run: ?*anyopaque, msg: []const u8) jobs.Served {
+fn serveService(run: ?*anyopaque, msg: []const u8) jobs.Served {
     var arg: abi.Service_for_hostArg0Result = undefined;
     arg.tag = if (run == null) .Err else .Ok;
     if (run) |r| @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(r);
@@ -220,7 +226,7 @@ pub fn serveService(run: ?*anyopaque, msg: []const u8) jobs.Served {
     return .{ .run = if (r._0.tag == .Ok) @ptrCast(r._0.payload_ok()) else null, .out = out };
 }
 
-pub fn unserveService(run: *anyopaque) void {
+fn unserveService(run: *anyopaque) void {
     var arg: abi.Service_for_hostArg0Result = undefined;
     arg.tag = .Ok;
     @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(run);

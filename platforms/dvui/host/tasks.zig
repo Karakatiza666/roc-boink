@@ -2085,6 +2085,10 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
                 a.release();
                 return answer(2, 0, "", "");
             }
+            if (!jobs.servicesOn()) {
+                a.release();
+                return answer(11, 0, "no services in main", "");
+            }
             const id = jobs.open(i.id, a.text(), a.body());
             a.release();
             return workerWait(i, id);
@@ -2135,7 +2139,7 @@ fn jobNotify(w: jobs.Waiter) void {
 }
 
 fn initJobs(wake: ?*const fn () void) void {
-    jobs.init(.{ .gpa = gpa, .run = &workerRun, .serve = &workerServe, .unserve = &workerUnserve, .event = &serviceEvent, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
+    jobs.init(.{ .gpa = gpa, .run = &workerRun, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
 }
 
 fn stopJobs() void {
@@ -2155,6 +2159,12 @@ fn workerRun(msg: []const u8) []u8 {
     const out = gpa.dupe(u8, r.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
     r.decref(&roc.host);
     return out;
+}
+
+/// The hosted `roc_services`: the app lists services. Nothing else refers to the hooks, so an
+/// app with none links without them.
+pub fn servicesOn() void {
+    jobs.enableServices(.{ .serve = &workerServe, .unserve = &workerUnserve, .event = &serviceEvent });
 }
 
 /// `serve` of the job pool: the app's `roc_service` on a service thread. With no `run` it

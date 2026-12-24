@@ -2221,6 +2221,10 @@ pub extern fn roc_log(arg0: RocStr) callconv(.c) void;
 /// The result is owned by Roc: return exactly one owned reference.
 pub extern fn roc_model(arg0: u64) callconv(.c) RocBox;
 
+/// Hosted symbol for Host.services!
+/// Roc signature: {} => {}
+pub extern fn roc_services() callconv(.c) void;
+
 /// Hosted symbol for Host.settle!
 /// Roc signature: U64, Box(Template(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is

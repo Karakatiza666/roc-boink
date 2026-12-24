@@ -2125,6 +2125,10 @@ pub extern fn roc_scope_close(arg0: u64) callconv(.c) void;
 /// Roc signature: {} => U64
 pub extern fn roc_scope_open() callconv(.c) u64;
 
+/// Hosted symbol for Host.services!
+/// Roc signature: {} => {}
+pub extern fn roc_services() callconv(.c) void;
+
 /// Hosted symbol for Host.settle!
 /// Roc signature: U64, Box(Template(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is

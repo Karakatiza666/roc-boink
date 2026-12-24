@@ -51,6 +51,7 @@ platform ""
 		"roc_model": Host.model!,
 		"roc_scope_close": Host.scope_close!,
 		"roc_scope_open": Host.scope_open!,
+		"roc_services": Host.services!,
 		"roc_settle": Host.settle!,
 		"roc_spawn": Host.spawn!,
 		"roc_start": Host.start!,
@@ -111,6 +112,11 @@ init_for_host! : Str => Box(Model)
 init_for_host! = |flags| {
 	match main.?dev {
 		Ok(_) => Host.dev!({})
+		Err(MissingField) => {}
+	}
+	# Only an app with services refers to `roc_services`, so only it links the host's service code.
+	match main.?services {
+		Ok(_) => Host.services!({})
 		Err(MissingField) => {}
 	}
 	Box.box(app_init!(flags, ctx_for(0)))

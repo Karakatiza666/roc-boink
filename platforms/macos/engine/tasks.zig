@@ -222,7 +222,7 @@ pub fn init() void {
     workers.clock = &clockNs;
     workers.wake = &workWake;
     workers.note = &workNote;
-    jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .serve = &engine.serveService, .unserve = &engine.unserveService, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
+    jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
 }
 
 /// Cancel every task, run them until they end (their defers apply), drop the rest.
@@ -738,7 +738,11 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         },
         // `core.Worker` services (hostlib/jobs), task side only: a frame list's `Post` is not
         // sent on this host.
-        150 => return if (i.canceled) answer(2, 0, "") else jobWait(i, jobs.open(i.id, text, body)),
+        150 => {
+            if (i.canceled) return answer(2, 0, "");
+            if (!jobs.servicesOn()) return answer(11, 0, "no services in main");
+            return jobWait(i, jobs.open(i.id, text, body));
+        },
         151 => {
             jobs.close(num);
             return answer(200, 0, "");

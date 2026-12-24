@@ -11,7 +11,7 @@ muts = [
     ("every message of a lost service gets the crash", "if (n == 0) status else 12", "status"),
     ("a failed start keeps the port", "if (r.failed) {", "if (r.failed and r.job == 0) {"),
     ("a canceled open keeps the port", "if (opens) close(id);", "if (opens and id == 0) close(id);"),
-    ("a closed service keeps its state", "if (t.state != null and cfg.unserve != null) {", "if (t.state != null and cfg.unserve == null) {"),
+    ("a closed service keeps its state", "if (t.state != null) {", "if (t.state == null) {"),
     ("a closed service is never stopped", "if (t.stop_at != 0 and t.stop_at <= now) halt(t);", "if (t.stop_at != 0 and t.stop_at > now) halt(t);"),
     ("a post to a closed port gets no answer", 'orelse return mail(id, stamp, frame, 12, "");', "orelse return;"),
 ]
