@@ -24,9 +24,10 @@
 # The runtime.js of roc-boink-web's root and roc-boink-runtime.js (the file a page hosts, for a
 # check build too) has no comments (scripts/strip-js-comments.mjs, SJ1); dev/www/ keeps
 # platforms/web/www/runtime.js as it is, for `boink dev`. The add-ons are the same: router.js
-# (RT4), pointer.js (EV2), stream.js (F10), locks.js (ST10), gpu.js (GPU1) and jobs.js (core Worker),
-# www/<name>.js of the bundle and the assets roc-boink-router.js, roc-boink-pointer.js,
-# roc-boink-stream.js, roc-boink-locks.js, roc-boink-gpu.js and roc-boink-jobs.js.
+# (RT4), pointer.js (EV2), stream.js (F10), locks.js (ST10), gpu.js (GPU1), jobs.js (core Worker)
+# and game.js (core Frame), www/<name>.js of the bundle and the assets roc-boink-router.js,
+# roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js, roc-boink-gpu.js, roc-boink-jobs.js
+# and roc-boink-game.js.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 #   version   MAJOR.MINOR.PATCH, default .version of build.zig.zon (scripts/zon-version.sh)
@@ -189,7 +190,8 @@ strip_runtime "$web_dir/www/stream.js" platforms/web/www/stream.js
 strip_runtime "$web_dir/www/locks.js" platforms/web/www/locks.js
 strip_runtime "$web_dir/www/gpu.js" platforms/web/www/gpu.js
 strip_runtime "$web_dir/www/jobs.js" platforms/web/www/jobs.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,dev.mjs,dev-client.js} "$web_dir/dev/www/"
+strip_runtime "$web_dir/www/game.js" platforms/web/www/game.js
+cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,dev.mjs,dev-client.js} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
 stage_template web "$web_dir"
@@ -203,6 +205,7 @@ strip_runtime "$new/roc-boink-stream.js" platforms/web/www/stream.js
 strip_runtime "$new/roc-boink-locks.js" platforms/web/www/locks.js
 strip_runtime "$new/roc-boink-gpu.js" platforms/web/www/gpu.js
 strip_runtime "$new/roc-boink-jobs.js" platforms/web/www/jobs.js
+strip_runtime "$new/roc-boink-game.js" platforms/web/www/game.js
 notices "$new"
 # A release page has no directories: licenses/joy/LICENSE is licenses-joy-LICENSE there.
 list=$(cd "$new" && find licenses -type f)
@@ -275,6 +278,7 @@ add("roc-boink-stream.js", "roc-boink-stream.js", base + "/roc-boink-stream.js")
 add("roc-boink-locks.js", "roc-boink-locks.js", base + "/roc-boink-locks.js")
 add("roc-boink-gpu.js", "roc-boink-gpu.js", base + "/roc-boink-gpu.js")
 add("roc-boink-jobs.js", "roc-boink-jobs.js", base + "/roc-boink-jobs.js")
+add("roc-boink-game.js", "roc-boink-game.js", base + "/roc-boink-game.js")
 with open(os.path.join(new, "manifest.json"), "w") as f:
     json.dump({"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": files}, f, indent=2)
     f.write("\n")

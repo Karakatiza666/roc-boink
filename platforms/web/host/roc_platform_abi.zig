@@ -1812,6 +1812,13 @@ pub const HostEditArgs = extern struct {
     arg1: RocStr,
 };
 
+/// Arguments for Host.game!
+/// Roc signature: Str => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostGameArgs = extern struct {
+    arg0: RocStr,
+};
+
 /// Arguments for Host.log!
 /// Roc signature: Str => {}
 /// Refcounted fields are owned by the hosted function.
@@ -2163,6 +2170,13 @@ pub extern fn roc_close_modal(arg0: RocStr) callconv(.c) void;
 ///     arg0.decref(roc_host);
 ///     arg1.decref(roc_host);
 pub extern fn roc_edit(arg0: RocStr, arg1: RocStr) callconv(.c) void;
+
+/// Hosted symbol for Host.game!
+/// Roc signature: Str => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg0.decref(roc_host);
+pub extern fn roc_game(arg0: RocStr) callconv(.c) void;
 
 /// Hosted symbol for Host.log!
 /// Roc signature: Str => {}

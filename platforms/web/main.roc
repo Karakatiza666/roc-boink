@@ -40,6 +40,7 @@ platform ""
 		"roc_cancel": Host.cancel!,
 		"roc_close_modal": Host.close_modal!,
 		"roc_edit": Host.edit!,
+		"roc_game": Host.game!,
 		"roc_log": Host.log!,
 		"roc_port": Host.port!,
 		"roc_settle": Host.settle!,
@@ -55,7 +56,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "frame", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
 		},
 	}
 
@@ -79,7 +80,20 @@ import WebSocket
 
 # The root block has handle 0, so replies of `init!` go to the root.
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))
+init_for_host! = |flags| {
+	model = Box.box(app_init!(flags, ctx_for(0)))
+	# An app with a `game`: the host starts its frame loop (`frame` in host.zig). The compiler
+	# drops this call for an app with no `game`, so the host's loop code is not in its wasm.
+	match main.?game {
+		Ok(_) => Host.game!(game_mark)
+		Err(MissingField) => {}
+	}
+	model
+}
+
+# The text by which `boink build` knows that a wasm has a game (zig/boink/src/site.zig).
+game_mark : Str
+game_mark = "boink:core.Frame.loop"
 
 app_init! : Str, Ctx(Model) => Model
 app_init! = main.init!

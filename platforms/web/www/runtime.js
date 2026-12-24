@@ -451,12 +451,12 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   const files = new Map();
   let nextFile = 1;
   // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
-  // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 133) and of core
-  // Worker (jobs.js: 140 to 142, 150 to 152): `m[name](files, storagePrefix, root, module, signal)` gives the handler, `(k, num, text,
+  // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 137) and of core
+  // Worker (jobs.js: 140 to 142, 150 to 152): `m[name](files, storagePrefix, root, module, signal, addon)` gives the handler, `(k, num, text,
   // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
   // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
   // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
   // The id of the last job of `core.Worker` this instance asked for.
   let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
@@ -3310,6 +3310,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   guarded(() => x.start(fp, fl, hydrating));
   if (!life.dead) apply(t0);
   if (held && !life.dead) deliverHeld();
+  // An app with a `game` (core Frame): gpu.js loads game.js, which runs the frame loop.
+  if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded);
   // The pointer add-on that the first update asked for is there before the mount ends: a
   // press right after it is captured (EV2).
   await withPointer.p;

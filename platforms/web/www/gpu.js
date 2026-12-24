@@ -27,13 +27,14 @@
 //       DEPTH\tSAMPLES\tGENERATE" (tags by their Roc names), `body` the bytes of 6.4: levels, slices,
 //       tight rows. core checks the wrong values (9); 3 for a format, usage or sample count that
 //       WebGPU core does not give, bytes in a depth format, GENERATE on a format with no CPU mips.
-//   132, 133 (stage 2): 3.
+//   132, 133 (stage 2): 3. 136 a command list, 137 the limits, and the frame loop of an app
+//   with a `game` (0, from runtime.js): game.js (the page's add-on `game`), on this table.
 // Statuses: 2 canceled (runtime.js), 8 out of memory, 9 invalid (`text`), 11 device lost.
 
 // The live handle tables of the page, for gpuStats.
 const tables = new Set();
 
-export function gpu(files, prefix, root) {
+export function gpu(files, prefix, root, module, signal, addon) {
   // The device (a promise of the GPUDevice, or of an answer when there is none), its loss.
   let dev = null;
   let lost = '';
@@ -314,9 +315,13 @@ export function gpu(files, prefix, root) {
   // Kind 127 answers at once (no promise): runtime.js calls it from the plain import js_io.
   return (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
 
+  function device() {
+    return (dev ??= open().catch((e) => [11, msg(e)]));
+  }
   async function wait(k, num, text, body, task, ac) {
+    if (!k || k == 136 || k == 137) return (await addon('game')).game(k, num, text, body, ac, { h, get, device, lost: () => lost, root });
     if (k > 131) return [3, `not in this stage of the GPU kinds: kind ${k}`];
-    const d = await (dev ??= open().catch((e) => [11, msg(e)]));
+    const d = await device();
     if (Array.isArray(d)) return d;
     if (k === 120) return [200, adapter, undefined, 1];
     if (lost) return [11, lost];

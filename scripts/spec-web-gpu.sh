@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # The shared GPU specs (docs/design/gpu-worker-design.md 9.1, the GPU part: tests/spec/specs/gpu_*.scm
-# on tests/spec/gpu.roc) and the mandelbrot readback spec (gpu_mandelbrot.scm, tests/spec/mandelbrot_gpu.roc) on the web runner with WebGPU (SPEC_WEBGPU=1: `--enable-unsafe-webgpu`,
+# on tests/spec/gpu.roc; the command lists, atomics and the frame loop: gpu_commands.scm, gpu_atomics.scm,
+# gpu_readback.scm on tests/spec/gpu_frame.roc) and the mandelbrot readback spec (gpu_mandelbrot.scm, tests/spec/mandelbrot_gpu.roc) on the web runner with WebGPU (SPEC_WEBGPU=1: `--enable-unsafe-webgpu`,
 # SwiftShader in the headless shell), against their .verdict goldens (scripts/spec-verdict.sh).
-# Then the mutants below, each a change to gpu.js served by a second serve.mjs from a copy of the
+# Then the mutants below, each a change to gpu.js (or game.js, gpu.js and runtime.js) served by a second serve.mjs from a copy of the
 # page files: each must fail a spec's golden. zig build spec-web-gpu (after zig build host).
 # Last, the spec of examples/mandelbrot (tests/e2e/mandelbrot_web.mjs): on www, on a built site,
 # and its mutants, each a copy of the app with one change (zig build boink first).
 # Usage: spec-web-gpu.sh <roc> <opt> <port> [part]. Work files: .tmp/spec-web-gpu/ (with a part,
 # .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts, each well under 300 s (zig build
 # spec-web-gpu-1 to -4): 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5,
-# 3 the mutants 6 to 10, 4 the mutants 11 to 14. No part runs all of them; no part runs
-# twice. Parts share build/$opt, so they hold .tmp/spec-web-gpu.lock: one runs at a time.
+# 3 the mutants 6 to 10, 4 the mutants 11 to 14, 5 to 7 the frame loop and command list mutants
+# 1 to 8, 9 to 16, 17 to 23. No part runs all of them; no part runs twice. Parts share build/$opt, so they hold .tmp/spec-web-gpu.lock: one runs at a time.
 # No part (zig build spec-web-gpu runs the four parts) runs all of them in one process.
 # BLESS=1 writes the goldens from the lines (no mutant).
 . "$(dirname "$0")/roc-env.sh"
@@ -18,7 +19,7 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 base_port=$3 part=${4:-}
-case $part in '' | 1 | 2 | 3 | 4) ;; *) echo "spec-web-gpu: no part $part (1 to 4)" >&2; exit 2 ;; esac
+case $part in '' | 1 | 2 | 3 | 4 | 5 | 6 | 7) ;; *) echo "spec-web-gpu: no part $part (1 to 7)" >&2; exit 2 ;; esac
 cd "$root" || exit 2
 # Parts 2 to 4 under BLESS write no goldens: they have nothing to do.
 [ -n "${BLESS:-}" ] && [ -n "$part" ] && [ "$part" != 1 ] && exit 0
@@ -31,11 +32,13 @@ flock 9
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
-specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm)
+specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm)
 
 # The spec apps and the web runner: the specs and the mutants need them (the Mandelbrot app does not).
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
+scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu_frame.roc "build/$opt/gpu_frame.wasm" > "$work/frame.log" 2>&1 ||
+	{ cat "$work/frame.log" >&2; echo "spec-web-gpu: tests/spec/gpu_frame.roc did not build" >&2; exit 1; }
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/mandelbrot_gpu.roc "build/$opt/mandelbrot_gpu.wasm" > "$work/mandelbrot.log" 2>&1 ||
 	{ cat "$work/mandelbrot.log" >&2; echo "spec-web-gpu: tests/spec/mandelbrot_gpu.roc did not build" >&2; exit 1; }
 # roc exits 2 on a warning (roc-playwright 0.15.1 has one), so the binary decides.
@@ -122,6 +125,63 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	for d in build tests examples packages; do ln -s "$root/$d" "$m/$d"; done
 	FROM=$from TO=$to node -e 'const fs = require("fs"); const f = process.argv[1]; const s = fs.readFileSync(f, "utf8"); if (!s.includes(process.env.FROM)) process.exit(1); fs.writeFileSync(f, s.replace(process.env.FROM, process.env.TO));' "$m/platforms/web/www/gpu.js" ||
 		{ echo "spec-web-gpu: mutant '$name': its text is not in gpu.js" >&2; bad=1; continue; }
+	serve "$m" "$m/serve.log" || { echo "spec-web-gpu: the mutant server did not start" >&2; bad=1; continue; }
+	if run "$url" "$m/out" "$spec"; then
+		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2
+		bad=1
+	else
+		echo "spec-web-gpu: mutant '$name' killed by $(basename "$spec")"
+	fi
+	kill $srv 2> /dev/null
+	wait $srv 2> /dev/null
+done
+
+# The mutants of the frame loop and the command list: name, spec, file of platforms/web/www/,
+# its text, its replacement (parts 5 to 7: mutants 1 to 8, 9 to 16, 17 to 23).
+mutants=(
+	'windows bind the whole buffer' gpu_commands game.js 'resource: each > 1 ? { buffer: x.obj, offset: off, size } : { buffer: x.obj }' 'resource: { buffer: x.obj }'
+	'a window of size 0 is 0 bytes' gpu_commands game.js 'const size = size0 || x.len - off;' 'const size = size0;'
+	'no stride check of a window' gpu_commands game.js 'if (bnd.stride > 0 && size % bnd.stride) return bad(' 'if (false) return bad('
+	'the usage rule is left to the GPU library' gpu_commands game.js 'if (was && was !== bnd.access) return bad(' 'if (false) return bad('
+	'every write goes straight to its buffer' gpu_commands game.js 'e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));' 'd.queue.writeBuffer(r.t.obj, r.off, b.buffer, b.byteOffset + r.data, pad4(r.count));'
+	'the upload offsets are off by 4' gpu_commands game.js 'd.queue.writeBuffer(s.up, r.up, b.buffer' 'd.queue.writeBuffer(s.up, r.up + 4, b.buffer'
+	'the offsets of a copy are swapped' gpu_commands game.js 'e.copyBufferToBuffer(r.src.obj, r.so, r.dst.obj, r.to, r.count)' 'e.copyBufferToBuffer(r.src.obj, r.to, r.dst.obj, r.so, r.count)'
+	'a clear clears the whole buffer' gpu_commands game.js 'e.clearBuffer(r.t.obj, r.off, r.count)' 'e.clearBuffer(r.t.obj)'
+	'a read copies from offset 0' gpu_commands game.js 'e.copyBufferToBuffer(r.t.obj, r.off, slab.buf, at, size)' 'e.copyBufferToBuffer(r.t.obj, 0, slab.buf, at, size)'
+	'an answer has the frame for the stamp' gpu_commands game.js 'r.set([r.length, tag, ...wide(stamp), ...wide(frame), status, n]);' 'r.set([r.length, tag, ...wide(frame), ...wide(stamp), status, n]);'
+	'an entry with a stale handle is skipped' gpu_commands game.js "if (!x || !['buffer', 'texture', 'surface'].includes(x.kind)) return bad(" "if (!x) continue; if (false) return bad("
+	'the long form length is cut to 16 bits' gpu_commands game.js 'len = w(at + 4);' 'len = w(at + 4) & 0xffff;'
+	'the limits give another window alignment' gpu_commands game.js "['storage_offset', 256]" "['storage_offset', 128]"
+	'the y and z of a grid are swapped' gpu_commands game.js '[Math.ceil(arg(1) / p.wg), arg(2), arg(3)]' '[Math.ceil(arg(1) / p.wg), arg(3), arg(2)]'
+	'kinds 136 and 137 answer 3' gpu_commands gpu.js 'if (!k || k == 136 || k == 137) return' 'if (!k) return'
+	'the workgroups of a dispatch are rounded down' gpu_atomics game.js '[Math.ceil(arg(1) / p.wg), 1, 1]' '[Math.floor(arg(1) / p.wg), 1, 1]'
+	'an answer is given twice' gpu_readback game.js 'listOf(s.arrived.splice(0))' 'listOf(s.arrived.slice(0))'
+	'an answer has the frame after its list' gpu_readback game.js 'const job = encode(s, d, b, c, frame, slab, s.mail);' 'const job = encode(s, d, b, c, frame + 1, slab, s.mail);'
+	'no arrival turn' gpu_readback game.js 'if (got && L.want && !L.soon) {' 'if (false) {'
+	'a render op in an arrival turn is Unsupported' gpu_readback game.js "if (arrival) return bad('a render pass in the list of an arrival turn');" ''
+	'the reads of a list that did not run are dropped' gpu_readback game.js 'return push({ ready: unrun(b, frame, 9) });' 'return push({ ready: [] });'
+	'a Post gets no answer' gpu_readback game.js 'mail.push(answer(r.port, r.stamp, frame, 3));' ''
+	'no frame loop' gpu_readback runtime.js "if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded);" ''
+)
+# game_here K: whether this part runs mutant K of the list above.
+game_here() {
+	case $part in
+	'') return 0 ;;
+	5) [ "$1" -le 8 ] ;;
+	6) [ "$1" -ge 9 ] && [ "$1" -le 16 ] ;;
+	7) [ "$1" -ge 17 ] ;;
+	*) return 1 ;;
+	esac
+}
+for ((i = 0; i < ${#mutants[@]}; i += 5)); do
+	game_here $((i / 5 + 1)) || continue
+	name=${mutants[i]} spec=tests/spec/specs/${mutants[i + 1]}.scm file=${mutants[i + 2]} from=${mutants[i + 3]} to=${mutants[i + 4]}
+	m=$work/game-mutant-$((i / 5 + 1))
+	mkdir -p "$m/platforms/web/www"
+	cp platforms/web/www/* "$m/platforms/web/www/"
+	for d in build tests examples packages; do ln -s "$root/$d" "$m/$d"; done
+	FROM=$from TO=$to node -e 'const fs = require("fs"); const f = process.argv[1]; const s = fs.readFileSync(f, "utf8"); if (!s.includes(process.env.FROM)) process.exit(1); fs.writeFileSync(f, s.replace(process.env.FROM, process.env.TO));' "$m/platforms/web/www/$file" ||
+		{ echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
 	serve "$m" "$m/serve.log" || { echo "spec-web-gpu: the mutant server did not start" >&2; bad=1; continue; }
 	if run "$url" "$m/out" "$spec"; then
 		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2

@@ -58,6 +58,11 @@ Host :: [].{
 	## The result of a child that ended (`Task.await!`). The host adds a reference.
 	take! : U64 => Box(({} -> a))
 
+	## The frame loop of `main.game` (core `Frame`): the platform calls it once, after `init!`,
+	## only for an app with a `game`. The host then runs the loop. `mark` is the text by which
+	## `boink build` knows that a wasm has a game.
+	game! : Str => {}
+
 	## The end of an await task (`View.await`, docs/BOINK_TASK_WRITES.md 4.3): the table of
 	## its settled part (op 0 its render closure, then the part), for the await whose
 	## pending part is block `block`, the task's owner. The host swaps it in for the

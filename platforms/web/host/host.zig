@@ -497,6 +497,58 @@ export fn service(run: usize, ptr: usize, len: usize) *const [3]u32 {
     return &SERVICE_OUT;
 }
 
+// ---------------------------------------------------------------------------
+// The frame loop of `main.game` (core `Frame`, docs/design/gpu-game-design.md 4.4), run by
+// www/game.js. Only `roc_game` sets `boink_game`, and only an app with a `game` calls it
+// (main.roc `init_for_host!`), so the loop code is not in the wasm of another app: it pays
+// the `frame` stub alone. `export` keeps the pointer opaque to the optimizer.
+// ---------------------------------------------------------------------------
+
+export var boink_game: ?*const fn (usize) callconv(.c) usize = null;
+
+/// JS calls the loop (www/game.js): 0 for an app with no `game`, else `gameCall(p)`.
+export fn frame(p: usize) usize {
+    const f = boink_game orelse return 0;
+    return f(p);
+}
+
+export fn roc_game(mark: RocStr) callconv(.c) void {
+    mark.decref(ROC_HOST);
+    boink_game = &gameCall;
+}
+
+/// `roc_frame_spec`, kept for the life of the instance (JS reads the surface name in it).
+var GAME_SPEC: abi.__AnonStruct_7671c1f55cb118a9 = undefined;
+/// The command list of the last turn: JS replays it before the next call, which frees it.
+var GAME_CMDS: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
+/// The words that `gameCall` gives JS, and the refresh number when the loop went idle.
+var GAME_OUT: [6]u32 = undefined;
+var GAME_EPOCH: u32 = 0;
+
+/// p 0: the spec, as [surface ptr, surface len]. p 1: 1 when an update ran since the last
+/// turn (an idle loop starts again). Else p is the address of 8 words, [ptr, len] of the
+/// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`, which the call takes: one turn.
+/// The answer: [commands ptr, commands len, 1 Continue or 0 Idle, on_arrival, changed lo, hi].
+fn gameCall(p: usize) callconv(.c) usize {
+    if (p == 0) {
+        GAME_SPEC = abi.roc_frame_spec();
+        const name = slice(&GAME_SPEC.spec.surface);
+        GAME_OUT[0] = @intCast(@intFromPtr(name.ptr));
+        GAME_OUT[1] = @intCast(name.len);
+        return @intFromPtr(&GAME_OUT);
+    }
+    if (p == 1) return @intFromBool(GAME_EPOCH != E.EPOCH);
+    const w: [*]const u32 = @ptrFromInt(p);
+    GAME_CMDS.decref(ROC_HOST);
+    const r = abi.roc_frame(@ptrFromInt(E.MODEL), .{ .fixed = bytesFrom(w[0], w[1]), .events = bytesFrom(w[2], w[3]), .readbacks = bytesFrom(w[4], w[5]), .mail = bytesFrom(w[6], w[7]) });
+    E.MODEL = @intFromPtr(r.model);
+    GAME_EPOCH = E.EPOCH;
+    GAME_CMDS = r.out.commands;
+    const c = r.out.commands.items();
+    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @truncate(r.out.changed), @truncate(r.out.changed >> 32) };
+    return @intFromPtr(&GAME_OUT);
+}
+
 /// A block handle from JS: its low and high words (runtime.js `two`).
 inline fn handle(lo: u32, hi: u32) E.Handle {
     return @as(E.Handle, hi) << 32 | lo;

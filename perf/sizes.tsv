@@ -18,6 +18,7 @@
 # note: by hand at 96911f6f, 2026-12-22 (GPU3, no systemd-run): every web wasm row is 207 to 340 B over its value before core.Worker (the `roc_job` entry, in every app), web/runtime.js +288 B raw, +74 B Brotli over the last record (GPU1 and the job kinds); all within budget.
 # note: GPU21 gate (by hand, no systemd-run, 2026-12-23, on cda45434): every web row equals the record (counter_l3 92614 B); the dvui/* rows are +20608 to +56560 B (recorded only); the blitz/* rows were not measured again.
 # note: W1 Worker.Service (by hand, no systemd-run, 2026-12-24): every web wasm row is +358 to +412 B over the record (the `roc_service` entry and the host export `service`, in every app); the 8 rows over budget get the measurement + 1 %, rounded up to 64 B, accepted by the user 2026-12-24 ("I accept increasing all budgets"). The other rows keep their record; web/runtime.js +13 B raw, +3 B Brotli.
+# note: by hand (frame loop on the web, no systemd-run): every web wasm row +39 B (+42 B web/speed/jsbench) for the `frame` export, which answers 0 in an app with no `game`; web/runtime.js +70 B raw, +30 B Brotli (the start of the frame loop), web/gpu.js +209 B raw, +71 B Brotli (kinds 136, 137 and the loop go to game.js); all within budget. web/game.js is a new row, the add-on of the frame loop and the command list, loaded only by a page whose app has a `game`; budget measured + 1 %, rounded up to 64 B. web/size/tree.wasm.br not measured again.
 # commit: b68edc28
 # date: 2026-12-23T11:31:15Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 12.16 9.70 7.03
@@ -46,8 +47,8 @@ web/size/slots_nested.wasm	121629	-
 web/size/render_value.wasm	105524	-
 web/size/tree.wasm	107320	107776
 web/size/tree.wasm.br	40510	40768
-web/runtime.js.raw	96968	97280
-web/runtime.js.br	25045	25152
+web/runtime.js.raw	97038	97280
+web/runtime.js.br	25075	25152
 web/router.js.raw	8331	8384
 web/router.js.br	2638	2688
 web/stream.js.raw	4731	4800
@@ -56,8 +57,10 @@ web/pointer.js.raw	3436	3500
 web/pointer.js.br	1186	1210
 web/locks.js.raw	901	960
 web/locks.js.br	414	448
-web/gpu.js.raw	15720	15936
-web/gpu.js.br	4843	4928
+web/gpu.js.raw	15929	15936
+web/gpu.js.br	4914	4928
+web/game.js.raw	16867	17088
+web/game.js.br	4992	5056
 dvui/headless/libhost.a	4315504	-
 dvui/window/libhost.a	9872858	-
 dvui/arm64glibc/headless/libhost.a	3829712	-

@@ -47,7 +47,7 @@ const default_icons = @import("default_icons");
 pub const boink_dir = "_boink";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs" };
+const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
@@ -57,12 +57,18 @@ const gpu_mark = "boink:core.GpuDevice.open!";
 /// The same for `jobs` (jobs.js): the text of kind 140 (`submit_mark` in packages/core/Worker.roc).
 const jobs_mark = "boink:core.Worker.submit!";
 
-/// `in` with the add-ons that its wasm can ask for: `gpu` and `jobs` only with their mark in the wasm.
+/// The text of an app with a `game` (`game_mark` in platforms/web/main.roc). gpu.js runs its
+/// frame loop with game.js, which also answers the command lists of `Gpu.submit!`. So a wasm with
+/// either mark gets both add-ons, and a page loads game.js only for a game or a `submit!`.
+const game_mark = "boink:core.Frame.loop";
+
+/// `in` with the add-ons that its wasm can ask for: `gpu`, `game` and `jobs` only with their mark in the wasm.
 fn usedAddons(a: Allocator, in: Input) !Input {
     var keep: std.ArrayList(Addon) = .empty;
+    const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const mark: []const u8 = if (std.mem.eql(u8, ad.name, "gpu")) gpu_mark else if (std.mem.eql(u8, ad.name, "jobs")) jobs_mark else "";
-        if (std.mem.indexOf(u8, in.wasm, mark) != null) try keep.append(a, ad);
+        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else true;
+        if (used) try keep.append(a, ad);
     }
     var out = in;
     out.platform.addons = keep.items;
