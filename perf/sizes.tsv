@@ -20,6 +20,7 @@
 # note: W1 Worker.Service (by hand, no systemd-run, 2026-12-24): every web wasm row is +358 to +412 B over the record (the `roc_service` entry and the host export `service`, in every app); the 8 rows over budget get the measurement + 1 %, rounded up to 64 B, accepted by the user 2026-12-24 ("I accept increasing all budgets"). The other rows keep their record; web/runtime.js +13 B raw, +3 B Brotli.
 # note: by hand (frame loop on the web, no systemd-run, 2026-12-24, on W1): every web wasm row +39 B (+42 B web/speed/jsbench) for the `frame` export, which answers 0 in an app with no `game`; the rows that W1 did not record again show W1's growth too (+404 to +415 B in all). web/runtime.js +83 B raw, +33 B Brotli over the record (W1's kinds 150 and 151, the start of the frame loop), web/gpu.js +209 B raw, +71 B Brotli (kinds 136, 137 and the loop go to game.js); all within budget, the closest web/size/todomvc_l3.wasm (39 B left) and web/size/tree.wasm (41 B left). web/game.js is a new row, the add-on of the frame loop and the command list, loaded only by a page whose app has a `game`; budget measured + 1 %, rounded up to 64 B. web/size/tree.wasm.br not measured again.
 # note: web/game.js.raw 17088 and web/game.js.br 5056: the budgets of the new game.js row, accepted by the user 2026-12-24.
+# note: web/game.js.raw 18368 and web/game.js.br 5440 (record 18153 / 5368): Post of a frame list to the Worker services, mail and the service reports in game.js (W4); measured + 1 %, rounded up to 64 B, accepted by the user 2026-12-24.
 # commit: b68edc28
 # date: 2026-12-23T11:31:15Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 12.16 9.70 7.03
@@ -60,8 +61,8 @@ web/locks.js.raw	901	960
 web/locks.js.br	414	448
 web/gpu.js.raw	15929	15936
 web/gpu.js.br	4914	4928
-web/game.js.raw	16867	17088
-web/game.js.br	4992	5056
+web/game.js.raw	18153	18368
+web/game.js.br	5368	5440
 dvui/headless/libhost.a	4315504	-
 dvui/window/libhost.a	9872858	-
 dvui/arm64glibc/headless/libhost.a	3829712	-
