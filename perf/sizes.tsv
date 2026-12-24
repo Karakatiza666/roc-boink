@@ -21,6 +21,8 @@
 # note: by hand (frame loop on the web, no systemd-run, 2026-12-24, on W1): every web wasm row +39 B (+42 B web/speed/jsbench) for the `frame` export, which answers 0 in an app with no `game`; the rows that W1 did not record again show W1's growth too (+404 to +415 B in all). web/runtime.js +83 B raw, +33 B Brotli over the record (W1's kinds 150 and 151, the start of the frame loop), web/gpu.js +209 B raw, +71 B Brotli (kinds 136, 137 and the loop go to game.js); all within budget, the closest web/size/todomvc_l3.wasm (39 B left) and web/size/tree.wasm (41 B left). web/game.js is a new row, the add-on of the frame loop and the command list, loaded only by a page whose app has a `game`; budget measured + 1 %, rounded up to 64 B. web/size/tree.wasm.br not measured again.
 # note: web/game.js.raw 17088 and web/game.js.br 5056: the budgets of the new game.js row, accepted by the user 2026-12-24.
 # note: web/game.js.raw 18368 and web/game.js.br 5440 (record 18153 / 5368): Post of a frame list to the Worker services, mail and the service reports in game.js (W4); measured + 1 %, rounded up to 64 B, accepted by the user 2026-12-24.
+# note: web/game.js.raw 21568 and web/game.js.br 6400 (record 21307 / 6291): WriteTexture, the split submit (R13) and the hooks of render.js in game.js (R1, joined with W4); measured + 1 %, rounded up to 64 B, accepted by the user 2026-12-24.
+# note: web/render.js.raw 12800 and web/render.js.br 4224 (record 12628 / 4174): the new add-on of core Render (R1), which boink build puts in a site only for an app that draws; accepted by the user 2026-12-24.
 # commit: b68edc28
 # date: 2026-12-23T11:31:15Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 12.16 9.70 7.03
@@ -61,8 +63,10 @@ web/locks.js.raw	901	960
 web/locks.js.br	414	448
 web/gpu.js.raw	15929	15936
 web/gpu.js.br	4914	4928
-web/game.js.raw	18153	18368
-web/game.js.br	5368	5440
+web/game.js.raw	21307	21568
+web/game.js.br	6291	6400
+web/render.js.raw	12628	12800
+web/render.js.br	4174	4224
 dvui/headless/libhost.a	4315504	-
 dvui/window/libhost.a	9872858	-
 dvui/arm64glibc/headless/libhost.a	3829712	-

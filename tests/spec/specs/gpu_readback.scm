@@ -99,9 +99,9 @@
     (only web (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; pass invalid 1; arrival turns yes")))
     (only blitz (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; pass invalid 0; arrival turns yes")))
     ; the frame counters: 26 lists, the answer of each of 22 reads, 3 reports of a list that did not run, and
-    ; 3 lists that the compiler made at build time (the post and the two render ops: a count of 0)
+    ; 2 lists that the compiler made at build time (the post and the indirect draw: a count of 0)
     (only web (host expect frame-stats lists 26))
     (only web (host expect frame-stats reads 22))
     (only web (host expect frame-stats dropped 3))
-    (only web (host expect frame-stats shared 3))
+    (only web (host expect frame-stats shared 2))
     (expect-law)))

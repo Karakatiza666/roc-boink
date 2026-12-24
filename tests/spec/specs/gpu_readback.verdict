@@ -85,6 +85,6 @@ ok 83 until 48 expect-text css "#log" "reads 20 in order; values ok; frames ok; 
 ok 84 host "expect" "frame-stats" "lists" "26"
 ok 85 host "expect" "frame-stats" "reads" "22"
 ok 86 host "expect" "frame-stats" "dropped" "3"
-ok 87 host "expect" "frame-stats" "shared" "3"
+ok 87 host "expect" "frame-stats" "shared" "2"
 ok 88 expect-law
 passed 88 of 88
