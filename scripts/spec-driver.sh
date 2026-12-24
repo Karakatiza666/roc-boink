@@ -210,7 +210,11 @@ build_app() {
 			dep=./platforms/blitz/main.roc
 		fi
 		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc" --opt="$opt")
-		(cd "$dir" && "${cmd[@]}" --replace-dep "$dep" "$with" --output="$exe" "$src") >"$log" 2>&1
+		# An app on released bundles (examples/blitz/mandelbrot): on this tree's packages too.
+		local deps=(--replace-dep "$dep" "$with") source_deps
+		source_deps=$("$root/scripts/source-deps.sh" "$dir/$src" "$(cd "$dir" && abs "$with")") || return 1
+		[ -z "$source_deps" ] || mapfile -t deps <<<"$source_deps"
+		(cd "$dir" && "${cmd[@]}" "${deps[@]}" --output="$exe" "$src") >"$log" 2>&1
 	else
 		local cmd=("$roc" build $ROC_LOWER)
 		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc" --no-cache -j1)

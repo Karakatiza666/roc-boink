@@ -785,12 +785,12 @@ As built (M5, `packages/mandelbrot`):
 
 | Item | Built |
 | --- | --- |
-| Kernels | `direct` (F32), `perturb` (floatexp, Zhuoran rebasing, bilinear approximation), `colour`, `reduce` (blocks of 16, chained to one word). Functions in `Math`, WGSL in `*.wgsl`, records in `Kernels`, CPU twins in `Cpu` |
+| Kernels | `direct` (F32), `shallow` (perturbation with Zhuoran rebasing in F32 alone, no table, for a pixel of `2^-60` and more), `perturb` (the same for every depth: floatexp and the bilinear approximation while `dz` is small, F32 turns while it is `2^-50` or more), `colour`, `reduce` (blocks of 16, chained until the CPU can add the rest, 4096 words), and for a kept picture (8.6) `lay`, `carry_direct` and `carry_perturb`. Functions in `Math`, WGSL in `*.wgsl`, records in `Kernels`, CPU twins in `Cpu` |
 | Generator | `tests/mandelbrot/gen.roc` and `zig build mandelbrot-kernels`. `perturb` uses the graph view (`Wgsl.compile`): the inline view of floatexp code crashes the reify compiler; the single call of `Math.perturb` is inlined, so its buffer reads are in `main` |
 | Orbit | `Orbit.reference(view)` in `BigFloat`, stored as `floatexp.Complex` (12 bytes: `e`, `im`, `re`) |
-| `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method, offset, table })`; every dispatch is a grid with rows of 4096 (8.2), so a surface holds up to 4096 * 65535 pixels; `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer |
+| `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method, offset, table })`; every dispatch is a grid with rows of 4096 (8.2), so a surface holds up to 4096 * 65535 pixels; `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer. The coarse grid is the first pixel of each block of the full grid, so its work counts for the full grid |
 | Buffer limits | the perturbation states of 3840 by 2160 are 199 MB, over the default 128 MiB of a binding, so `gpu.js` and `hostlib/gpu/gpu.zig` ask the device for the adapter's buffer limits |
-| BLA | `Bla.table(orbit, dc)` (bytes in, bytes out; `Bla.job` for a `core.Worker` job): level `v` holds the `2^v` iterations from index `1 + j * 2^v`, 32 bytes an entry (`A`, `B` as floatexp complex, `r^2`); a level 0 step has `r = 2^-24 |2 Z|`; a merge has `A = Ay Ax`, `B = Ay Bx + By`, `r = min(rx, (ry - |Bx| dc) / |Ax|)`. `Math.perturb` takes the longest entry that starts at its orbit index and holds (2 iterations or more), else one iteration. An empty `table` turns it off |
+| BLA | `Bla.table(orbit, dc)` (bytes in, bytes out; `Bla.job` for a `core.Worker` job): level `v` holds the `2^v` iterations from index `1 + j * 2^v`, 32 bytes an entry (`A`, `B` as floatexp complex, `r^2`); a level 0 step has `r = 2^-24 |2 Z|`; a merge has `A = Ay Ax`, `B = Ay Bx + By`, `r = min(rx, (ry - |Bx| dc) / |Ax|)`. `Bla.table` stores the levels of 8 iterations and more (`Bla.stored`). `Math.perturb` takes the longest entry that starts at its orbit index and holds, else one iteration. An empty `table` turns it off |
 
 Tolerances, measured (48 by 32 pixels; a pixel differs when its iteration count or colour differs):
 
@@ -820,16 +820,82 @@ The differences with F64 are pixels at the boundary of the set, where the count 
 
 | Item | Built |
 | --- | --- |
-| View | center in `BigFloat`, height of the picture in `floatexp`. Drag pans, the wheel zooms about the pointer, buttons zoom, go home, and go to two deep places |
-| Render | each new view is `ctx.latest!("render", render!)`: the older render stops at its next wait, its job is canceled and its `Task` buffers are freed. A resize (`resized!`) draws again |
-| Passes | `render!`: a grid of one pixel in 16 first, then all of them, 200 turns a pass. The status line counts the passes and the time (a `Gpu` handle whose `frame!` writes to the model) |
-| Method | by the size of a pixel: F32 down to `2^-16`, perturbation down to `2^-30`, then with the table. Iterations: `300 + 50 * (-e - 8)`, at most 20000 |
-| Job | `Camera.orbit_job` on `core.Worker`: the orbit, and the table when the method takes it |
-| Orbit reuse | `Camera.fits`: the orbit has the precision and the length of the view, its center is at most two surfaces away, and the radius of the table covers the view and is at most 64 times too wide. The kernel takes the place of the view as `off_x`, `off_y` in pixels (`Render.Options.offset`) |
+| View | center in `BigFloat`, height of the picture in `floatexp`. Drag pans, the wheel zooms about the pointer (a notch is a factor of `2^0.5`, as a glide of about a tenth of a second; notches add up), buttons zoom, go home, and go to two deep places |
+| Render | each new view is `ctx.latest!("render", render!)`: the older render stops at its next wait, its job is canceled and its `Task` buffers are freed. What it has drawn stays (8.6). A resize (`resized!`) draws again |
+| Motion | `live!`: every frame shows the view as it is now from the pictures there are; `fill!` draws the sketches beside it (8.6). A view with no picture yet (a jump) starts with a sketch in one dispatch |
+| Passes | `Render.refine!`: passes of about 30 ms by the clock (`Paced`: the first one is 240 million turns over all pixels, 80 million in `perturb`; the next ones follow the time of the last, but do not shrink when a shorter pass took as long as the one before: then the time is the wait for another program on the GPU), a count of the unfinished pixels and a present every 80 ms and at the end. A pass is short because a new gesture waits for the one that runs, and not shorter because at 3728 by 1512 the states alone take 13 ms to read and write. The status lines give the passes and the time by kind of work (`Render.Times`) |
+| Method | by the size of a pixel: F32 down to `2^-16`, perturbation (`shallow`) down to `2^-52`, then `perturb` with the table. Iterations: `300 + 50 * (-e - 8)`, at most 20000 |
+| Job | `Camera.orbit_job` on `core.Worker`: the orbit, the same in F32, and the table when the method takes it. The answer is raw bytes (`Camera.pack`): the MessagePack codec read them one by one, 30 to 47 ms on the main thread in a `boink dev` build |
+| Orbit reuse | `Camera.fits`: the orbit has the precision and the length of the view (or it left the disk), its center is at most 16384 pixels away, and the radius of the table covers the view and is at most 64 times too wide. The kernel takes the place of the view as `off_x`, `off_y` in pixels. When only the length, the precision or the radius fails, the job runs again at the same center, so the states stay good ("orbit extended") |
 | No GPU | `NoGpu` and `Unsupported` become a line of text |
-| Not built | the recompute of only the uncovered strip after a pan (8.4 step 4): a pan draws the whole picture again |
 
 On Android the template uses the Android vocabulary element in place of `<canvas>`. The Roc code is the same.
+
+Time of a jump to a view, from the click to "done" (headless Chromium, median of 5, AMD Radeon RADV GFX1150, an integrated GPU, on a machine with other work, so single values move by tens of ms). Before: floatexp in every perturbation turn, 200 turns a pass, a count and a present after each pass. The pixel sizes are those of the small canvas; the large one has smaller pixels.
+
+| View, pixel size | 1544 by 630, before | after | 3784 by 2100, before | after |
+| --- | --- | --- | --- | --- |
+| Sea horses, `2^-20` | 245 ms | 75 ms | 518 ms | 199 ms |
+| Sea horses, `2^-30` | 517 ms | 88 ms | 1821 ms | 263 ms |
+| Sea horses, `2^-46` | 622 ms | 123 ms | 2100 ms | 422 ms |
+| Sea horses, `2^-63` | 90 ms | 84 ms | 172 ms | 154 ms |
+| Spiral, `2^-49` | 466 ms | 91 ms | 1344 ms | 274 ms |
+| Spiral, `2^-142` | 490 ms | 124 ms | 1370 ms | 308 ms |
+| Spiral, `2^-341` | 513 ms | 138 ms | 1416 ms | 304 ms |
+
+On that GPU 1 to 4 % of the pixels near the boundary differ from the CPU twin, with the old kernels and the new ones alike; on SwiftShader none do. A dispatch waits for the GPU by itself, so a pass costs about 5 ms of waits besides its work (`reduce` and the read), and a present waits for the next animation frame.
+
+### 8.6 The kept picture and the sketch
+
+The end of a pan or a zoom does not draw the picture again. `Model.picture` (`Render.Picture`) keeps the state of every pixel (24 bytes: `dz`, the orbit index, the count) and the picture under them (4 bytes: what a pixel shows while it has no outcome), each twice, because a dispatch writes the other one: 56 bytes a pixel, 116 MB at 1920 by 1080 and 464 MB at 3840 by 2160, owned by the surface. The buffers of the sketches add 19 bytes a pixel. A canceled task leaves both whole.
+
+| Time | What runs |
+| --- | --- |
+| A drag or a wheel turn | `live!`, each frame: a step of the glide, one `colour` dispatch and a present. `fill!`, beside it: pieces of a sketch. The running render is canceled, for a drag when the button goes down |
+| 100 ms after a glide | nothing, so that the next notch finds the GPU free; then `render!` (`settle!`) |
+| Its end (the button goes up; the glide is over) | `render!`: `move!` (two dispatches: `lay`, `carry_*`), then `refine!` from there |
+
+A sketch (`Render.sketch!`) is a coarse picture with a pixel for 4 by 4 to 16 by 16 of the surface, with no count. `Render.scene` puts the picture with the finer pixels on top: in a pan the kept picture, with the sketch in the strip that the drag uncovers; in a zoom the kept picture until it is stretched by more than the grain, then the sketch. When the reference orbit does not fit the view any more, a job makes a new one (`extend!`) and the sketches go on with the old one as far as it serves (`Camera.serves`). `move!` puts the scene of the last frame under the new picture, so the refinement starts from what is on the screen.
+
+No frame waits for a sketch, and a sketch does not make a frame late. The GPU has one queue, so a frame waits for all work that is in it before its own:
+
+| Rule | How |
+| --- | --- |
+| Fill only when there is something to fill | `Explorer.rough`: neither picture covers the view with pixels up to twice the grain. A sketch is wider than the view, by a quarter at each side, so one is good for many frames |
+| Work goes in right after a frame, for a part of the time until the next one | `live!` gives a ticket (`Model.ticket`) with each present; `fill!` waits for it and draws pieces of the sketch for `Model.share` ms, half of the time between two frames (3 to 8 ms). One dispatch is in flight at most |
+| A busy GPU gets less | when the wait for `colour` is over 6 ms, every fourth frame gives a ticket, for 3 ms |
+| The size of a piece follows the GPU | from the time of the first piece of the last sketch (the later ones cost less, as pixels finish), at most 4 times as much as the one before |
+| The screen never shows half a sketch | the pad has two rooms: `fill!` draws in the one that is not shown, and the sketch gets into the model when it is whole. A sketch that the view has left behind is dropped |
+
+What a gesture feels like depends on these frames and not on the time to the finished picture. Measured in headless Chromium on the AMD GPU of 8.5, `boink dev` build, 3728 by 1512 pixels; "loaded" is another process with dispatches of 8 or 15 ms without a pause. "Before" is a sketch in each frame, which the frame waits for. Median and 95th percentile of the time between frames, and the share of frames later than 25 ms:
+
+| Gesture, GPU | Before | `fill!` beside the frames |
+| --- | --- | --- |
+| Drag, free | 17, 21 ms; 2 % | 17, 20 ms; 0 % |
+| Drag, loaded 8 ms | 31, 36 ms; 74 % | 19, 23 ms; 1 % |
+| Drag, loaded 15 ms | 42, 52 ms; 98 % | 18, 35 ms; 23 % |
+| Wheel, free | 17, 20 ms; 1 % | 17, 18 ms; 0 % |
+| Wheel, loaded 8 ms | 26, 38 ms; 50 % | 20, 22 ms; 1 % |
+| Wheel, loaded 15 ms | 32, 48 ms; 69 % | 17, 32 ms; 9 % |
+| Wheel at a deep view, free | 17, 28 ms; 10 % | 17, 18 ms; 0 % |
+| Wheel at a deep view, loaded 8 ms | 21, 53 ms; 39 % | 20, 22 ms; 1 % |
+
+The view fills as before: at the last notch of a wheel turn 30 % of the 8 by 8 blocks are more than 10 % off the finished picture (30 % before), when the button goes up after a drag 7 % (5 %). From the last notch to the finished picture it takes 615 ms (430 ms before), 100 ms of it the pause of `settle!`. `tests/e2e/mandelbrot_web.mjs` holds the sketch on the GPU during a drag and checks that the frames go on.
+
+What `move!` keeps of a pixel of the new view:
+
+| The pixel | Its state | It shows at first |
+| --- | --- | --- |
+| lies exactly on a pixel of the old view, same reference center | all of it: a finished pixel is final, another goes on at its iteration, one that reached a lower limit goes on too | the same |
+| lies exactly on one, another reference center | the outcome of a finished pixel; an unfinished one starts again (`dz` means nothing without its orbit) | the same |
+| lies between pixels of the old view | starts | the nearest pixel of the old picture or of the sketch, until it has an outcome |
+| lies outside the old view | starts | the pixel of the sketch |
+
+The pixels of two views meet because the explorer moves by whole device pixels, its buttons zoom by 2 about a whole device pixel, and because pixel `(width // 2, height // 2)` is the view center itself (`Camera.grid_offset`). A pan keeps all pixels but the uncovered strip, a zoom in keeps a quarter, a zoom out makes a quarter of the new picture. `Render.locate` checks it in `F64`; when the grids do not meet (after a wheel zoom, or on a surface of another height), the old picture is a preview only: a zoom by 2 would save a quarter of the pixels at most, less than smooth steps are worth. The F32 kernel counts from a kept point too, so a pan gives the same `c` to the last bit.
+
+Without a table, a picture that went on is equal to the same view drawn from nothing with the same reference, byte for byte (tests/mandelbrot/app.roc). With a table it is right within the error of the table, because the entries are taken at other iterations near the limit. The colours depend on the limit, which a zoom by 2 changes by 50, so all colours shift a little on the way.
+
+Not kept: a step from the F32 kernel to perturbation or back starts every state (the old picture is the preview), the part of the picture that left the view, and the orbit's own `BigFloat` state (an extended orbit is computed from its start).
 
 ## 9. Compiler compatibility
 

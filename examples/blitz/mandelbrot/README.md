@@ -16,10 +16,10 @@ scripts/blitz.sh run examples/blitz/mandelbrot/app.roc
 | --- | --- |
 | `examples/mandelbrot/explorer` | The model and the tasks, shared with the web app |
 | `Mandelbrot.boink` | The page, the same file as the web one |
-| GPU kernels (`packages/mandelbrot`) | Draw on the device of the window, coarse first |
+| GPU kernels (`packages/mandelbrot`) | Draw on the device of the window |
 | `core.Worker` | Computes the reference orbit on a job thread |
 
-A new view cancels the old render. A reference orbit is kept while it serves the view. A machine
-with no GPU adapter gets a line of text.
-
-A pan draws the whole picture again. The recompute of only the uncovered strip is not built.
+During a drag or a wheel turn each frame shows the old picture at its new place and a coarse sketch
+of the rest, which is drawn beside the frames: a new part may be black for some of them, and no
+frame waits for it. When the view rests, the pixels on the same points go on from their states, and the
+others start. A reference orbit is kept while it serves the view. A machine with no GPU adapter gets a line of text.

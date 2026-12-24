@@ -7,16 +7,29 @@ import explorer.Explorer
 Model : {
 	cursor : { x : F64, y : F64 },
 	drag : [Idle, At(F64, F64)],
+	drawn : U64,
 	frame : Explorer.Frame,
+	glide : F64,
+	grain : U32,
 	message : Str,
+	moves : U64,
 	native : Bool,
+	orbits : U64,
+	pad : [None, Some(Explorer.Pad)],
+	piece : U32,
+	picture : [None, Some(Explorer.Picture)],
 	reference : [None, Some(Camera.Reference)],
+	room : [None, Some(Explorer.Room)],
+	share : U64,
+	size : Explorer.Size,
+	sketch : [None, Some(Explorer.Picture)],
+	ticket : U64,
+	trash : List(U64),
 	view : Camera.View,
 }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {
-	ctx.latest!("render", Explorer.render!)
 	ctx.run!(Explorer.watch!)
 	Explorer.start
 }
@@ -25,51 +38,85 @@ init! = |_flags, ctx| {
 <main>
 	<canvas id="fractal" data-gpu="fractal" style="display: block; width: 100%; height: 70vh; touch-action: none; cursor: grab; background: black" aria-label="The Mandelbrot set: drag to move, turn the wheel to zoom"
 		onwheel|prevent={|e, ctx| {
-			view = Camera.zoom(view, Explorer.wheel_factor(e.dy), cursor)
-			ctx.latest!("render", Explorer.render!)
+			glide = Explorer.turned(glide, e.dy)
+			ctx.cancel!("render")
+			ctx.first!("live", Explorer.live!)
 		}}
-		onpointerdown|capture={|e| {
+		onpointerdown|capture={|e, ctx| {
 			cursor = Explorer.anchor(e.local)
 			drag = At(e.local.x, e.local.y)
+			# No pass of a render that goes on may delay the drag. The button going up starts it again.
+			if message != "done" {
+				ctx.cancel!("render")
+				drawn = moves + 1
+			}
 		}}
 		onpointermove={|e, ctx| {
 			cursor = Explorer.anchor(e.local)
 			match drag {
-				At(x, y) => {
-					view = Camera.pan(view, (e.local.x - x) / e.local.height, (e.local.y - y) / e.local.height)
-					drag = At(e.local.x, e.local.y)
-					ctx.latest!("render", Explorer.render!)
-				}
+				At(x, y) =>
+					match Explorer.dragged(view, size, { x, y }, e.local) {
+						Moved(next) => {
+							view = next.view
+							drag = At(next.at.x, next.at.y)
+							moves = moves + 1
+							ctx.cancel!("render")
+							ctx.first!("live", Explorer.live!)
+						}
+						Still => {}
+					}
 				Idle => {}
 			}
 		}}
-		onpointerup={|_| drag = Idle}
-		onpointercancel={|_| drag = Idle}></canvas>
+		onpointerup={|_, ctx| {
+			drag = Idle
+			if moves != drawn and glide == 0 {
+				ctx.latest!("render", Explorer.render!)
+			}
+		}}
+		onpointercancel={|_, ctx| {
+			drag = Idle
+			if moves != drawn and glide == 0 {
+				ctx.latest!("render", Explorer.render!)
+			}
+		}}></canvas>
 	<p>
 		<button id="in" onclick={|_, ctx| {
-			view = Camera.zoom(view, 0.5, { x: 0, y: 0 })
+			view = Explorer.zoomed(view, size, 0.5, { x: 0, y: 0 })
+			glide = 0
+			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Zoom in</button>
 		<button id="out" onclick={|_, ctx| {
-			view = Camera.zoom(view, 2.0, { x: 0, y: 0 })
+			view = Explorer.zoomed(view, size, 2.0, { x: 0, y: 0 })
+			glide = 0
+			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Zoom out</button>
 		<button id="home" onclick={|_, ctx| {
 			view = Camera.home
+			glide = 0
+			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Home</button>
 		<button id="seahorse" onclick={|_, ctx| {
 			view = Explorer.seahorse
+			glide = 0
+			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Sea horses</button>
 		<button id="deep" onclick={|_, ctx| {
 			view = Explorer.deep
+			glide = 0
+			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Deep</button>
 	</p>
 	<p id="status" role="status">
-		<span id="message">{message}</span> | zoom <span id="depth">{Camera.depth(view)}</span> | <span id="method">{frame.method}</span> | <span id="orbit">{frame.orbit}</span> | <span id="limit">{frame.limit}</span> iterations | <span id="passes">{frame.passes}</span> passes | <span id="ms">{frame.ms}</span> ms
+		<span id="message">{message}</span> | zoom <span id="depth">{Camera.depth(view)}</span> | <span id="method">{frame.method}</span> | <span id="orbit">{frame.orbit}</span> | <span id="kept">{frame.kept}</span> | <span id="limit">{frame.limit}</span> iterations | <span id="passes">{frame.passes.passes}</span> passes | <span id="ms">{frame.ms}</span> ms
 	</p>
+	<p id="timing">{Explorer.timing(frame)}</p>
 	<p id="shot" hidden>{frame.shot}</p>
+	<p id="drawn" hidden>{frame.shot} {frame.anchor}</p>
 </main>
 

@@ -13,7 +13,7 @@ scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-web-mutants.sh scripts/dev-
 scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native/run.sh tests/web/fl1_mutants/mutant.sh
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
-tests/mandelbrot/mutants.py tests/numeric/mutants.py tests/unit/valid_mutants.py""".split()
+tests/mandelbrot/mutants.py tests/unit/valid_mutants.py""".split()
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), ".."))
 bad = []
 counts = {}
@@ -343,9 +343,9 @@ def python_lists():
     for name, f, old, new in module(s)["MUTANTS"]:
         parts = [(f, *e) if len(e) == 2 else tuple(e) for e in old] if isinstance(old, list) else [(f, old, new)]
         apply(s, name, "platforms/ios/host/Core/", parts, once=False)
-    for s, base in [("tests/mandelbrot/mutants.py", ""), ("tests/numeric/mutants.py", "packages/")]:
-        for name, f, old, _ in module(s)["muts"]:
-            check(s, name, base + f, old)
+    s = "tests/mandelbrot/mutants.py"
+    for name, f, old, _ in module(s)["muts"]:
+        check(s, name, f, old)
     s = "tests/unit/valid_mutants.py"
     for name, f, old, _ in module(s)["muts"]:
         check(s, name, f, old, once=False)

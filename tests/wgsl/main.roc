@@ -2,7 +2,7 @@
 # build time. The expects compare a direct call with `Interp` on the same description (the
 # differential test) and check the refusals. `main!` prints each kernel for
 # tests/wgsl/run.sh, which compares it with its golden and validates it with naga.
-app [main!] { fe: "../../packages/floatexp/main.roc", wgsl: "../../packages/wgsl/main.roc" }
+app [main!] { fe: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst", wgsl: "../../packages/wgsl/main.roc" }
 
 import wgsl.Wgsl
 import wgsl.Interp
@@ -305,7 +305,7 @@ fe_step : Wgsl.Id, FeIn -> Parts
 fe_step = |id, inputs| {
 	z = Complex.from_parts(inputs.zs.at(id.index))
 	c = Complex.from_parts(inputs.cs.at(id.index))
-	w = z.square().add(c)
+	w = z.square().plus(c)
 	{ re: w.re, im: w.im, e: w.e }
 }
 

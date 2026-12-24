@@ -4,9 +4,9 @@
 # bilinear approximation table is built by a `core.Worker` job (run here as `roc_job` runs
 # it), and the picture is also compared with the one without the table.
 app [run!] {
-	bigfloat: "../../packages/bigfloat/main.roc",
+	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
 	core: "../../packages/core/main.roc",
-	floatexp: "../../packages/floatexp/main.roc",
+	floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst",
 	mandelbrot: "../../packages/mandelbrot/main.roc",
 	pf: platform "platform/main.roc",
 }
@@ -17,6 +17,7 @@ import core.Codec
 import core.Worker
 import floatexp.FloatExp
 import mandelbrot.Bla
+import mandelbrot.Camera
 import mandelbrot.Cpu
 import mandelbrot.Math
 import mandelbrot.Orbit
@@ -65,6 +66,10 @@ run! = || {
 	}
 	$report = $report.append(too_large!())
 	$report = $report.append(four_k!())
+	$report = $report.append(paced!()).append(sketched!())
+	for m in moves {
+		$report = $report.append(moved!(m))
+	}
 	Str.join_with($report, "")
 }
 
@@ -175,10 +180,116 @@ too_large! = || {
 	}
 }
 
+# Passes by the clock (here one that goes on 100 ms a dispatch, so the passes get shorter): fewer
+# presents than passes, and the same picture.
+paced! : () => Str
+paced! = || {
+	c = { name: "", width: 240, height: 160, re: -0.743643887037151, im: 0.13182590420533, step: 1.0e-11, limit: 3000, method: Perturb, coarse: 1, chunk: 5, allowed: 0, reference: Double, bla: NoTable }
+	view = view_of(c)
+	orbit = Orbit.reference(view)
+	table = Bla.table(orbit, Bla.radius(view.scale, c.width, c.height, 4))
+	draw! = |pace| {
+		(gpu, surface) = Fake.start!(c.width, c.height)
+		room = Render.room!(gpu, App, c.width * c.height)?
+		start = { anchor: { im: view.center_im, re: view.center_re }, block: 4, height: c.height, kind: Perturb, offset: { x: 0, y: 0 }, points: Orbit.count(orbit), room, view, width: c.width }
+		done = Render.refine!(gpu, { surface, width: c.width, height: c.height }, start, { orbit, pace, plain: Orbit.plain(orbit), table }, |_, _| {})?
+		Ok((done.times, Fake.state!({})))
+	}
+	now! = || Fake.state!({}).dispatches * 100
+	match (draw!(Fixed(3000)), draw!(Paced({ ms: 40, now!, show: 700 }))) {
+		(Ok((times, fixed)), Ok((quick, state))) => {
+			fine = state.surfaces == fixed.surfaces and quick.passes > times.passes and state.frames < quick.passes and quick.step == quick.passes * 100
+			"paced: ${if (fine) "ok" else "FAIL"} (${quick.passes.to_str()} passes, ${state.frames.to_str()} presents; ${times.passes.to_str()} passes of 3000 turns)\n"
+		}
+		_ => "paced: FAIL not drawn\n"
+	}
+}
+
 # The state of a pixel before the first pass.
 Fresh := { tag : {} }.{
 	at : Fresh, U32 -> Math.DirectState
 	at = |_, _| { done: 0, n: 0, zi: 0, zr: 0 }
+}
+
+# A gesture as the explorer draws it: a picture dragged by 12 pixels, and a sketch of the new view.
+# The strip that the drag uncovers has the colours of the sketch, which are those of the first
+# kernel run at the middle of its blocks; the rest is the old picture. Then the new picture has
+# both under it before its first pass.
+sketched! : () => Str
+sketched! = || {
+	m = { ..near, name: "sketch" }
+	draw! = || {
+		(gpu, surface) = Fake.start!(m.width, m.height)
+		target = { surface, width: m.width, height: m.height }
+		first = camera_of(m)
+		second = Camera.pan(first, m.height, 12, 0)
+		reference = reference_of(m, first, m.width, m.height)
+		opts = { orbit: reference.orbit, pace: Fixed(400), plain: reference.plain, table: [] }
+		old = (Render.refine!(gpu, target, blank(m, first, reference, m.width, m.height, Render.room!(gpu, App, m.width * m.height)?, 1), opts, |_, _| {})?).picture
+		shown = (Fake.state!({})).surfaces.get(0) ?? []
+
+		size = Render.sketch_size(m.width, m.height, 4)
+		pad = Render.pad!(gpu, App, size.width * size.height)?
+		next = blank(m, second, reference, m.width, m.height, Render.room!(gpu, App, m.width * m.height)?, 1)
+		scale = next.view.scale.times_pow2(2)
+		plan = { ..next, height: size.height, offset: Camera.grid_offset(Camera.offset(reference, second, scale), size.width, size.height), room: pad.one, view: { ..next.view, scale }, width: size.width }
+		sources = Render.sources!(gpu, plan, { orbit: reference.orbit, plain: reference.plain, table: [] })?
+		params = gpu.buffer!({ size: Render.sketch_params, usage: [Storage, CopyDst], owner: Task })?
+		# The sketches of other views before it leave nothing in it: it is that of a new pad.
+		other = { ..plan, offset: { x: plan.offset.x + 9, y: plan.offset.y - 5 } }
+		Fake.put_bytes!(params, Render.sketch_bytes(other, sources, other.view.limit))
+		once = Render.sketch!(gpu, other, pad, sources, params, First)?
+		twice = Render.sketch!(gpu, once, pad, sources, params, First)?
+		# In pieces, as beside a moving view.
+		piece = plan.view.limit.div_trunc_by(3) + 1
+		Fake.put_bytes!(params, Render.sketch_bytes(plan, sources, piece))
+		part1 = Render.sketch!(gpu, { ..plan, room: twice.room }, pad, sources, params, First)?
+		part2 = Render.sketch!(gpu, part1, pad, sources, params, Next)?
+		sketch = Render.sketch!(gpu, part2, pad, sources, params, Next)?
+		Fake.put_bytes!(params, Render.sketch_bytes(plan, sources, plan.view.limit))
+		pad2 = Render.pad!(gpu, App, size.width * size.height)?
+		first_one = Render.sketch!(gpu, { ..plan, room: pad2.one }, pad2, sources, params, First)?
+		states! = |picture| gpu.read!(picture.room.now, 0, (size.width * size.height).to_u64() * 24)
+		same = states!(sketch)? == states!(first_one)? and states!(sketch)? != states!(twice)?
+
+		scene = Render.scene(Some(old), Some(sketch), next.view, m.width, m.height)
+		match scene {
+			Some({ main, rest: Some(rest) }) => {
+				layers = { main, rest: Some(rest) }
+				bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(layers, next.view, m.width, m.height))?
+				Render.show!(gpu, target, layers, bytes)?
+				frame = (Fake.state!({})).surfaces.get(0) ?? []
+				alone = { main: sketch, rest: None }
+				sketch_bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone, next.view, m.width, m.height))?
+				Render.show!(gpu, target, alone, sketch_bytes)?
+				coarse = (Fake.state!({})).surfaces.get(0) ?? []
+				moved = transformed(shown, m, Render.locate(old, next.view, m.width, m.height))
+				var $wrong = 0.U64
+				for y in 0.U64..<m.height.to_u64() {
+					for x in 0.U64..<m.width.to_u64() {
+						at = { start: (y * m.width.to_u64() + x) * 4, len: 4 }
+						want = if (x < 12) coarse.sublist(at) else moved.sublist(at)
+						if frame.sublist(at) != want {
+							$wrong = $wrong + 1
+						}
+					}
+				}
+				carried = Render.move!(gpu, old, Some(layers), next)?
+				start = { main: carried, rest: None }
+				start_bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(start, next.view, m.width, m.height))?
+				Render.show!(gpu, target, start, start_bytes)?
+				under = (Fake.state!({})).surfaces.get(0) ?? []
+				strip = frame.sublist({ start: 0, len: 48 })
+				Ok((same, $wrong, differing(under, frame), distinct(coarse), main.width == m.width and !strip.is_empty()))
+			}
+			_ => Err(Invalid("no scene of two pictures"))
+		}
+	}
+	match draw!() {
+		Ok((same, wrong, under, colours, old_on_top)) => "sketch: ${if (same and wrong == 0 and under == 0 and colours > 2 and old_on_top) "ok" else "FAIL"} (${wrong.to_str()} pixels of the frame and ${under.to_str()} of the start of the new picture are wrong, ${colours.to_str()} colours, ${if (same) "" else "not "}the same after other views)\n"
+		Err(Canceled) => "sketch: FAIL canceled\n"
+		Err(Invalid(e)) => "sketch: FAIL ${e}\n"
+	}
 }
 
 # A 4K surface, more pixels than one dispatch of 65535 workgroups: every pixel is drawn, and
@@ -191,15 +302,13 @@ four_k! = || {
 	(gpu, surface) = Fake.start!(width, height)
 	result = Render.render!(gpu, { surface, width, height }, view, [], { chunk: 3, coarse: 4, method: Direct, offset: { x: 0, y: 0 }, table: [] })
 	shown = Fake.state!({}).surfaces.get(0) ?? []
-	params = { chunk: 3, ci: 0, cr: -0.5, height, limit: 3, step: 0.0008, width }
-	colour = { grid_width: width, limit: 3, n_word: 1, scale: 1, stride: 4, width }
+	params = { block: 1, chunk: 3, ci: 0, cr: -0.5, height, limit: 3, off_x: 0, off_y: 0, step: 0.0008, width }
 	var $wrong = 0.U64
 	for index in [0, 4194239, 4194240, 6000000, 8294399, 7000123, 5000001] {
 		pixel = index.to_u32_wrap()
 		s = Math.direct(pixel, { params: Cpu.Buf.from_list([params]), state: Fresh.({ tag: {} }) })
 		words = [s.done, s.n, 0, 0]
-		# The colour kernel for a grid of one pixel.
-		want = Cpu.colour(Cpu.colour_params_bytes({ ..colour, grid_width: 1, width: 1 }), Cpu.word_bytes(words), 1).take_first(4)
+		want = Cpu.picture({ height: 1, limit: 3, perturb: Bool.False, width: 1 }, Cpu.word_bytes(words))
 		if shown.sublist({ start: index * 4, len: 4 }) != want {
 			$wrong = $wrong + 1
 		}
@@ -219,13 +328,12 @@ twin_picture = |c, view, orbit, perturb, table| {
 	var $state = List.repeat(0, count * stride * 4)
 	params =
 		if perturb {
-			Cpu.perturb_params_bytes({ bla: if (table.is_empty()) 0 else Bla.starts(orbit.len() // 12).to_u32_wrap(), chunk: c.limit, height: c.height, limit: c.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: view.scale.e, step_m: view.scale.m, width: c.width })
+			Cpu.perturb_params_bytes({ bla: if (table.is_empty()) 0 else Bla.starts(orbit.len() // 12).to_u32_wrap(), block: 1, chunk: c.limit, height: c.height, limit: c.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: view.scale.e, step_m: view.scale.m, width: c.width })
 		} else {
-			Cpu.direct_params_bytes({ chunk: c.limit, ci: c.im.to_f32_wrap(), cr: c.re.to_f32_wrap(), height: c.height, limit: c.limit, step: c.step.to_f32_wrap(), width: c.width })
+			Cpu.direct_params_bytes({ block: 1, chunk: c.limit, ci: c.im.to_f32_wrap(), cr: c.re.to_f32_wrap(), height: c.height, limit: c.limit, off_x: 0, off_y: 0, step: c.step.to_f32_wrap(), width: c.width })
 		}
 	$state = if (perturb) Cpu.perturb(orbit, params, $state, table, count) else Cpu.direct(params, $state, count)
-	colour = Cpu.colour_params_bytes({ grid_width: c.width, limit: c.limit, n_word: if (perturb) 5 else 1, scale: 1, stride: stride.to_u32_wrap(), width: c.width })
-	Cpu.colour(colour, $state, count)
+	Cpu.picture({ height: c.height, limit: c.limit, perturb, width: c.width }, $state)
 }
 
 # The escape counts of a direct iteration, coloured as the kernels colour.
@@ -238,13 +346,12 @@ reference_picture = |c| {
 			di = (c.height.to_f64() * 0.5 - y.to_f64() - 0.5) * c.step
 			n = match c.reference {
 				Double => count_double(c.re + dr, c.im + di, c.limit)
-				Big => count_big(number(c.re).add(number(dr)), number(c.im).add(number(di)), c.limit)
+				Big => count_big(number(c.re).plus(number(dr)), number(c.im).plus(number(di)), c.limit)
 			}
 			$words = $words.concat([1, n, 0, 0])
 		}
 	}
-	colour = Cpu.colour_params_bytes({ grid_width: c.width, limit: c.limit, n_word: 1, scale: 1, stride: 4, width: c.width })
-	Cpu.colour(colour, Cpu.word_bytes($words), (c.width * c.height).to_u64())
+	Cpu.picture({ height: c.height, limit: c.limit, perturb: Bool.False, width: c.width }, Cpu.word_bytes($words))
 }
 
 count_double : F64, F64, U32 -> U32
@@ -271,12 +378,12 @@ count_big = |cr, ci, limit| {
 	var $zi = BigFloat.zero(5)
 	var $n = 0.U32
 	while $n < limit {
-		r = $zr.square().sub($zi.square()).add(cr)
-		cross = $zr.mul($zi)
-		$zi = cross.add(cross).add(ci)
+		r = $zr.square().minus($zi.square()).plus(cr)
+		cross = $zr.times($zi)
+		$zi = cross.plus(cross).plus(ci)
 		$zr = r
 		$n = $n + 1
-		if $zr.square().add($zi.square()).compare(four) == Greater {
+		if $zr.square().plus($zi.square()).order_relative_to(four) == After {
 			break
 		}
 	}
@@ -308,4 +415,219 @@ distinct = |a| {
 		}
 	}
 	$seen.len()
+}
+
+# A picture that is kept over a pan or a zoom (`Render.move!`), as the explorer does it. The first
+# view is drawn, all of it or until a cancel; the second one goes on from it.
+Move : {
+	name : Str,
+	width : U32,
+	height : U32,
+	# The size of the surface of the second view.
+	next_width : U32,
+	next_height : U32,
+	re : F64,
+	im : F64,
+	span : F64,
+	table : Bool,
+	act : Camera.View -> Camera.View,
+	# The second view takes a reference at its own center.
+	other : Bool,
+	# The dispatches of the first view before its cancel.
+	cancel : [Never, After(U64)],
+	# The states that go over: all, the finished ones or none (`Math.GridParams.reuse`).
+	reuse : U32,
+	# At least this part of the iterations of the second picture come from the first, in percent.
+	saved : U64,
+	# Pixels that may differ from the same view drawn from nothing.
+	allowed : U64,
+}
+
+still : Move
+still = {
+	name: "",
+	width: 48,
+	height: 32,
+	next_width: 48,
+	next_height: 32,
+	re: -0.5,
+	im: 0.0,
+	span: 3.0,
+	table: Bool.False,
+	act: |v| v,
+	other: Bool.False,
+	cancel: Never,
+	reuse: 2,
+	saved: 0,
+	allowed: 0,
+}
+
+# Near a seahorse, where perturbation runs up to the limit.
+near : Move
+near = { ..still, re: -0.743643887037151, im: 0.13182590420533, span: 1.0e-6 }
+
+moves : List(Move)
+moves = [
+	{ ..still, name: "keep F32, pan", act: |v| Camera.pan(v, 32, 9, -5), saved: 60 },
+	{ ..still, name: "keep F32, zoom in", act: |v| Camera.zoom(v, 32, 0.5, { x: 7, y: 3 }), saved: 15 },
+	{ ..still, name: "keep F32, zoom out", act: |v| Camera.zoom(v, 32, 2.0, { x: 7, y: 3 }), saved: 50 },
+	{ ..still, name: "keep F32, odd size", width: 47, height: 31, next_width: 47, next_height: 31, act: |v| Camera.zoom(Camera.pan(v, 31, 4, 2), 31, 0.5, { x: -7, y: 3 }), saved: 15 },
+	{ ..near, name: "keep perturbation, pan", act: |v| Camera.pan(v, 32, -7, 4), saved: 60 },
+	{ ..near, name: "keep perturbation, zoom in", act: |v| Camera.zoom(v, 32, 0.5, { x: -5, y: 6 }), saved: 15 },
+	{ ..near, name: "keep perturbation, zoom out", act: |v| Camera.zoom(v, 32, 2.0, { x: -5, y: 6 }), saved: 15 },
+	{ ..near, name: "keep perturbation, there and back", act: |v| Camera.zoom(Camera.zoom(v, 32, 0.5, { x: 9, y: 9 }), 32, 2.0, { x: 9, y: 9 }), saved: 100 },
+	{ ..near, name: "keep perturbation, wider surface", next_width: 61, act: |v| v, saved: 60 },
+	{ ..near, name: "keep perturbation, higher surface", next_height: 41, act: |v| v, reuse: 0 },
+	{ ..near, name: "resume perturbation after a cancel, pan", act: |v| Camera.pan(v, 32, -7, 4), cancel: After(158), saved: 30 },
+	{ ..near, name: "resume perturbation after a cancel in the blocks", act: |v| Camera.pan(v, 32, 3, 1), cancel: After(91), saved: 1 },
+	{ ..still, name: "resume F32 after a cancel, zoom in", act: |v| Camera.zoom(v, 32, 0.5, { x: 0, y: 0 }), cancel: After(50), saved: 5 },
+	{ ..near, name: "keep the finished pixels, another reference", act: |v| Camera.pan(v, 32, -7, 4), other: Bool.True, reuse: 1, saved: 50, allowed: 150 },
+	{ ..still, name: "keep the table, deep pan", re: 0.0, im: 1.0, span: 1.0e-30, table: Bool.True, act: |v| Camera.pan(v, 32, 11, 6), saved: 40 },
+	{ ..still, name: "keep the table, deep zoom", re: 0.0, im: 1.0, span: 1.0e-30, table: Bool.True, act: |v| Camera.zoom(v, 32, 0.5, { x: 4, y: 4 }), saved: 15, allowed: 4 },
+]
+
+moved! : Move => Str
+moved! = |m| {
+	(gpu, surface) = Fake.start!(m.width, m.height)
+	first = camera_of(m)
+	second = (m.act)(first)
+	reference = reference_of(m, first, m.width, m.height)
+	reference2 = if (m.other) reference_of(m, second, m.next_width, m.next_height) else reference
+	target = { surface, width: m.width, height: m.height }
+	problem =
+		match go!(gpu, target, m, first, second, reference, reference2) {
+			Ok(text) => text
+			Err(Canceled) => "FAIL canceled"
+			Err(Invalid(e)) => "FAIL ${e}"
+		}
+	"${m.name}: ${problem}\n"
+}
+
+camera_of : Move -> Camera.View
+camera_of = |m| { im: number(m.im), re: number(m.re), span: FloatExp.from_f64(m.span) }
+
+reference_of : Move, Camera.View, U32, U32 -> Camera.Reference
+reference_of = |m, view, width, height| {
+	request = Camera.request(view, width, height, m.table, None)
+	Camera.made(request, Camera.orbit_job(request))
+}
+
+# The picture of a view with nothing drawn, as `Explorer.draw!` makes it.
+blank : Move, Camera.View, Camera.Reference, U32, U32, Render.Room(Fake.Buffer), U32 -> Render.Picture(Fake.Buffer)
+blank = |m, view, reference, width, height, room, block| {
+	scale = Camera.step(view, height)
+	direct = Camera.method(scale) == Direct
+	{
+		anchor: { im: reference.im, re: reference.re },
+		block,
+		height,
+		kind: if (direct) Direct else Perturb,
+		offset: Camera.grid_offset(Camera.offset(reference, view, scale), width, height),
+		points: if (direct) 0 else Orbit.count(reference.orbit),
+		room,
+		view: { center_im: view.im, center_re: view.re, limit: Camera.limit(scale) + (if (m.table) 0 else 200), scale },
+		width,
+	}
+}
+
+go! : Fake, Render.Target(Fake.Surface), Move, Camera.View, Camera.View, Camera.Reference, Camera.Reference => Try(Str, [Canceled, Invalid(Str)])
+go! = |gpu, target, m, first, second, reference, reference2| {
+	opts = |r| { orbit: r.orbit, pace: Fixed(40), plain: r.plain, table: if (m.table) r.table else [] }
+	room = Render.room!(gpu, App, m.width * m.height)?
+	start = blank(m, first, reference, m.width, m.height, room, 4)
+	Host.cell_put!(1, Box.box(start))
+	keep! = |p, _| {
+		_ = Host.cell_take!(1)
+		Host.cell_put!(1, Box.box(p))
+	}
+	match m.cancel {
+		Never => {}
+		After(n) => Fake.cancel_after!(n)
+	}
+	drawn = Render.refine!(gpu, target, start, opts(reference), keep!)
+	canceled = drawn.is_err()
+	Fake.cancel_after!(1_000_000)
+	old : Render.Picture(Fake.Buffer)
+	old = Box.unbox(Host.cell_take!(1))
+	# What the surface shows now: after a cancel, the last pass may not be on it.
+	alone_in = |p| { main: p, rest: None }
+	here = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), old.view, m.width, m.height))?
+	Render.show!(gpu, target, alone_in(old), here)?
+	before = Fake.state!({})
+	shown = before.surfaces.get(0) ?? []
+
+	# During the gesture: the picture at its new place, and no iteration.
+	(_, wide) = Fake.start_more!(m.next_width, m.next_height)
+	next_target = { surface: wide, width: m.next_width, height: m.next_height }
+	next_room = if (m.next_width * m.next_height > room.capacity) Render.room!(gpu, App, m.next_width * m.next_height)? else old.room
+	next = blank(m, second, reference2, m.next_width, m.next_height, next_room, 1)
+	place = Render.locate(old, next.view, next.width, next.height)
+	# In the colours of the old limit, to compare them.
+	seen_as = { ..next.view, limit: old.view.limit }
+	there = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), seen_as, next.width, next.height))?
+	Render.show!(gpu, next_target, alone_in(old), there)?
+	during = Fake.state!({})
+	preview = during.surfaces.get(1) ?? []
+	expected = transformed(shown, m, place)
+
+	# After it: on from the states.
+	carried = Render.move!(gpu, old, Some(alone_in(old)), next)?
+	limit = next.view.limit
+	stride = if (next.kind == Perturb) 24 else 16
+	items = (next.width * next.height).to_u64()
+	start_states = gpu.read!(carried.room.now, 0, items * stride)?
+	# The first frame of the new picture still shows the old one (in the colours of its limit).
+	first_place = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(carried), seen_as, next.width, next.height))?
+	Render.show!(gpu, next_target, alone_in(carried), first_place)?
+	kept_picture = (Fake.state!({})).surfaces.get(1) ?? []
+	done = Render.refine!(gpu, next_target, carried, opts(reference2), |_, _| {})?
+	final = (Fake.state!({})).surfaces.get(1) ?? []
+	final_states = gpu.read!(done.picture.room.now, 0, items * stride)?
+
+	# The same view from nothing, with the same reference.
+	(_, alone) = Fake.start_more!(m.next_width, m.next_height)
+	fresh_room = Render.room!(gpu, App, m.next_width * m.next_height)?
+	_ = Render.refine!(gpu, { ..next_target, surface: alone }, { ..next, block: 1, room: fresh_room }, opts(reference2), |_, _| {})?
+	fresh = (Fake.state!({})).surfaces.get(2) ?? []
+
+	kept = turns(start_states, next.kind, limit)
+	all = turns(final_states, next.kind, limit)
+	saved = kept * 100 // all.max(1)
+	differ = differing(final, fresh)
+	problems = [
+		if (canceled == (m.cancel != Never)) "" else "the first view was not canceled as asked",
+		if (during.steps == before.steps) "" else "the preview iterates",
+		if (preview == expected) "" else "the preview is not the old picture moved (${differing(preview, expected).to_str()} pixels)",
+		if (kept_picture == preview) "" else "the new picture starts with other pixels than the preview (${differing(kept_picture, preview).to_str()})",
+		if (distinct(preview) > 2) "" else "the preview has no detail",
+		if (Render.reuse(old, next) == m.reuse) "" else "reuse ${Render.reuse(old, next).to_str()}",
+		if (saved >= m.saved) "" else "${saved.to_str()}% of the iterations are reused, not ${m.saved.to_str()}%",
+		if (differ <= m.allowed) "" else "differs from the view drawn from nothing in ${differ.to_str()} pixels",
+		if (distinct(fresh) > 2) "" else "no detail",
+	].keep_if(|p| !p.is_empty())
+	verdict = if (problems.is_empty()) "ok" else "FAIL ${Str.join_with(problems, "; ")}"
+	Ok("${verdict} (${saved.to_str()}% of the iterations reused, ${done.times.passes.to_str()} passes, ${differ.to_str()} of ${items.to_str()} pixels differ from the view drawn from nothing)")
+}
+
+# The iterations of states, each at most `limit`.
+turns : List(U8), [Direct, Perturb], U32 -> U64
+turns = |states, kind, limit| {
+	counts = if (kind == Perturb) Cpu.perturb_states(states).map(|s| s.n) else Cpu.direct_states(states).map(|s| s.n)
+	counts.fold(0.U64, |sum, n| sum + n.min(limit).to_u64())
+}
+
+# The colours of `old` as seen from `place`, by the nearest pixel; black outside.
+transformed : List(U8), Move, Render.Place -> List(U8)
+transformed = |old, m, place| {
+	var $out = []
+	for y in 0.U32..<m.next_height {
+		for x in 0.U32..<m.next_width {
+			column = (x.to_f64() * place.ratio + place.shift_x + 0.5).floor_to_i64_try() ?? -1
+			row = (y.to_f64() * place.ratio + place.shift_y + 0.5).floor_to_i64_try() ?? -1
+			inside = column >= 0 and row >= 0 and column < m.width.to_i64() and row < m.height.to_i64()
+			at = if (inside) (row * m.width.to_i64() + column).to_u64_wrap() * 4 else 0
+			$out = $out.concat(if (inside) old.sublist({ start: at, len: 4 }) else [0, 0, 0, 255])
+		}
+	}
+	$out
 }

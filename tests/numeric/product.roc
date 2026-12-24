@@ -1,5 +1,5 @@
 app [run] {
-	bigfloat: "../../packages/bigfloat/main.roc",
+	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
 	pf: platform "platform/main.roc",
 }
 
@@ -15,9 +15,9 @@ run = |arg| {
 	b = read("0.${"9876543210".repeat(1000)}", prec)
 	var $x = a
 	for _ in 0.U64..<count {
-		$x = $x.mul(b)
+		$x = $x.times(b)
 	}
-	"${$x.to_str(40)}\n"
+	"${$x.to_str_digits(40)}\n"
 }
 
 read : Str, U64 -> BigFloat

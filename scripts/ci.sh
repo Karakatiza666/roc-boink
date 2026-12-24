@@ -216,7 +216,7 @@
 #   mobile-check       zig build mobile-check  (roc check/test/fmt of packages/mobile)
 #   anim-test          zig build anim-test  (the animation specs of the mobile hosts, hostlib/anim: the vectors of tests/mobile/anim, limits, random texts, no memory; compiled for iOS, its simulator and both Android ABIs)
 #   gpu-zig-test       zig build -Dgpu gpu-zig-test  (the GPU kinds of the native hosts, hostlib/gpu: the handle table, owners and pipeline cache; a doubling kernel and the other kinds on wgpu-native over a Vulkan ICD, the SwiftShader one of tools/ms-playwright; gpu.zig compiled for Linux arm64, both Android ABIs, macOS and Windows; fetches wgpu-native for Linux x64, about 16 MB)
-#   gpu-packages-test  zig build gpu-packages-test  (roc test of packages/floatexp, bigfloat and mandelbrot, their mutants, render! and the `where` fixture on CPU fakes of a GPU handle)
+#   gpu-packages-test  zig build gpu-packages-test  (roc test of packages/mandelbrot, its mutants, render! and the `where` fixture on CPU fakes of a GPU handle)
 #   mandelbrot-kernels zig build mandelbrot-kernels  (the committed .wgsl of packages/mandelbrot equals the generator output; optional: only with ROC_REIFY, the reify compiler, else skipped)
 #   ios-core-test      zig build ios-core-test  (the Swift core of the iOS host, no SwiftUI, with swiftc on Linux: the ios recordings through the Swift mirror, the animation vectors, the plan and registry cases, against the shared Zig parser; no swiftc: skipped, IOS_CORE_REQUIRED=1 fails it)
 #   mobile-mutants     zig build mobile-mutants  (each mutant of packages/mobile must make a test or typing case fail)

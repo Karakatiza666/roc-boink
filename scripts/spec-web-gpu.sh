@@ -144,7 +144,7 @@ mandelbrot() { timeout 400 node tests/e2e/mandelbrot_web.mjs "$@" "$work/twin"; 
 scripts/roc-build-app.sh "$roc" "$opt" examples/mandelbrot/app.roc "build/$opt/mandelbrot.wasm" > "$work/explorer.log" 2>&1 ||
 	{ cat "$work/explorer.log" >&2; echo "spec-web-gpu: examples/mandelbrot did not build" >&2; exit 1; }
 mandelbrot www platforms/web/www "build/$opt/mandelbrot.wasm" || bad=1
-# A built site: gpu.js and jobs.js come with it. The copy is as deep as the app.
+# A built site, on the released bundles that the header names (www above is on this tree): gpu.js and jobs.js come with it. The copy is as deep as the app.
 rm -rf .tmp/mandelbrot-site
 cp -r examples/mandelbrot .tmp/mandelbrot-site
 rm -rf .tmp/mandelbrot-site/.boink .tmp/mandelbrot-site/dist
@@ -159,8 +159,14 @@ fi
 # Mutants: name, the file of the app, its text, its replacement.
 mutants=(
 	'a new view does not cancel the old render' Mandelbrot.boink 'ctx.latest!("render", Explorer.render!)' 'ctx.run!(Explorer.render!)'
-	'the orbit is not reused' explorer/Explorer.roc 'Some(kept) if ' 'Some(kept) if Bool.False and '
-	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.offset(r, view, pixel))' '{ x: 0, y: 0 })'
+	'the orbit is not reused' explorer/Explorer.roc 'Some(r) if Camera.fits(' 'Some(r) if Bool.False and Camera.fits('
+	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }'
+	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)'
+	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, p, seen, next)' 'Render.move!(gpu, { ..p, anchor: { im: p.anchor.re, re: p.anchor.im } }, seen, next)'
+	'a drag shows no sketch' explorer/Explorer.roc 'if rough and $held >= 3 {' 'if rough and $held >= 3 and m.drag == Idle {'
+	'a frame waits for the sketch' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'if rough { io.when!(|n| if (sketch_id(n) != sketch_id(m)) Ok({}) else Err({}))? }
+			gpu.frame!(surface).map_err(gpu_error)?'
+	'a click ends the render' Mandelbrot.boink 'drawn = moves + 1' 'drawn = moves'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
