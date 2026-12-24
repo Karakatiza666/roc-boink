@@ -1335,6 +1335,7 @@ fn law() void {
     var dump: std.ArrayList(u8) = .empty;
     defer dump.deinit(gpa);
     t.dump(&dump);
+    if (E.Core.framePending()) return;
     const want = E.render();
     defer gpa.free(want);
     if (!std.mem.eql(u8, dump.items, want)) fail("render law broken after a task turn\n  tree:   {s}\n  render: {s}", .{ dump.items, want });
@@ -2747,7 +2748,7 @@ const framestats = @import("framestats");
 /// The frame counters (the spec hosts): `frame-stats reset`, `expect frame-stats NAME [max] N`.
 var frame_stats: framestats.Stats = .{};
 /// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
-var game_spec: ?struct { present: bool, surface: []u8 } = null;
+var game_spec: ?struct { present: bool, surface: []u8, every_ns: u64 } = null;
 
 fn gameStop() void {
     game.deinit(gpa);
@@ -2761,7 +2762,9 @@ fn gameSize() ?game_mod.Size {
     if (game_spec == null) {
         const r = abi.roc_frame_spec();
         defer r.decref(&roc.host);
-        game_spec = .{ .present = r.present, .surface = gpa.dupe(u8, r.spec.surface.asSlice()) catch oom() };
+        game_spec = .{ .present = r.present, .surface = gpa.dupe(u8, r.spec.surface.asSlice()) catch oom(), .every_ns = r.spec.ui_every_ns };
+        E.Core.frameInit(r.spec.at.asSlice());
+        for (r.spec.labels.items()) |*l| E.Core.frameLabel(l.asSlice());
     }
     const s = game_spec.?;
     if (!s.present) return null;
@@ -2885,7 +2888,13 @@ fn gameTurn(now: u64, arrival: bool) void {
         const holders: isize = if (c.len() > 0) @as(*const isize, @ptrFromInt(framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) - @sizeOf(isize))).* else 0;
         frame_stats.done(roc.frame_allocs - allocs, roc.frame_bytes - bytes, c.len(), @intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr, holders);
     }
-    game.end(out.on_arrival, out.run == .idle and !gpuMutant("dvui-frame-idle"), E.epoch());
+    // The labeled refresh of what the turn wrote (design 4.5): before `end` takes the epoch.
+    const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
+    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, t.now_ns, game_spec.?.every_ns, goes_idle)) {
+        if (spec_host) frame_stats.refreshed();
+        afterWrite();
+    }
+    game.end(out.on_arrival, goes_idle, E.epoch());
     const list = out.commands.items();
     // A list of the contract word alone has nothing to run.
     if (list.len > 4) gameSend(list, t.frame, arrival);

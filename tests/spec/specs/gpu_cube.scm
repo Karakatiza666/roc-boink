@@ -28,6 +28,7 @@
     (advance 300)
     (wait 100)
     (until 20 (expect-text (css "#state") "paused"))
+    (expect-law)
     (click (css "#resume"))
     (advance 300)
     (wait 100)

@@ -1219,7 +1219,7 @@ step! = |page, st, s|
 
 ## `expect frame-stats NAME [max] N`: counter NAME, in the order of `framestats.Name`, is N (or at most N).
 frames! = |page, st, name, n, at_most| {
-	names = ["turns", "vsync", "arrival", "lists", "reads", "dropped", "allocs", "bytes", "moved", "shared"]
+	names = ["turns", "vsync", "arrival", "lists", "reads", "dropped", "allocs", "bytes", "moved", "shared", "refreshes"]
 	k = names.fold_with_index(names.len(), |found, x, i| if (x == name) i else found)
 	if (k == names.len()) {
 		Err("no frame counter ${name}")

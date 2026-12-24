@@ -20,7 +20,8 @@ Frame :: [].{
 	## `surface`: the name of the target surface; "" for a loop with no surface. `at`: the path
 	## of the part of the lens, as a label. `labels`: up to 63 paths under `at`; bit i of
 	## `Out.changed` means that label i changed, bit 63 anything under `at`. `ui_every_ns`: the
-	## shortest time between two refreshes of the view that frames cause.
+	## shortest time between two refreshes of the view that frames cause. Such a refresh calls
+	## the holes that read a path of a set bit; a bit with no label counts as bit 63.
 	Spec : { surface : Str, at : Str, labels : List(Str), ui_every_ns : U64 }
 
 	## `commands`: the command list of the turn ([] for none). `Idle` stops the loop until the

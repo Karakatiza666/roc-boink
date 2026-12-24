@@ -528,7 +528,7 @@ var GAME_SPEC: abi.__AnonStruct_7671c1f55cb118a9 = undefined;
 /// The command list of the last turn: JS replays it before the next call, which frees it.
 var GAME_CMDS: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
 /// The words that `gameCall` gives JS, and the refresh number when the loop went idle.
-var GAME_OUT: [6]u32 = undefined;
+var GAME_OUT: [5]u32 = undefined;
 var GAME_EPOCH: u32 = 0;
 /// The frame counters (check host, hostlib/framestats.zig): `stat_all(18 + k)`, `(100)` zeroes them.
 var STATS: lib.framestats.Stats = .{};
@@ -547,10 +547,13 @@ fn appended(old: abi.RocListWith(u8, false), more: []const u8) abi.RocListWith(u
 /// p 0: the spec, as [surface ptr, surface len]. p 1: 1 when an update ran since the last
 /// turn (an idle loop starts again). Else p is the address of 8 words, [ptr, len] of the
 /// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`, which the call takes: one turn.
-/// The answer: [commands ptr, commands len, 1 Continue or 0 Idle, on_arrival, changed lo, hi].
+/// The answer: [commands ptr, commands len, 1 Continue or 0 Idle, on_arrival, 1 when there are
+/// ops to apply (a labeled refresh) or a report to read].
 fn gameCall(p: usize) callconv(.c) usize {
     if (p == 0) {
         GAME_SPEC = abi.roc_frame_spec();
+        E.frameInit(slice(&GAME_SPEC.spec.at));
+        for (GAME_SPEC.spec.labels.items()) |*l| E.frameLabel(slice(l));
         const name = slice(&GAME_SPEC.spec.surface);
         GAME_OUT[0] = @intCast(@intFromPtr(name.ptr));
         GAME_OUT[1] = @intCast(name.len);
@@ -560,6 +563,8 @@ fn gameCall(p: usize) callconv(.c) usize {
     const w: [*]const u32 = @ptrFromInt(p);
     GAME_CMDS.decref(ROC_HOST);
     const fixed = bytesFrom(w[0], w[1]);
+    // Words 4 and 5 of `fixed`: `now_ns`. The call takes the list, so read it first.
+    const now = mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 16) | @as(u64, mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 20)) << 32;
     var events = bytesFrom(w[2], w[3]);
     const readbacks = bytesFrom(w[4], w[5]);
     const mail = bytesFrom(w[6], w[7]);
@@ -575,7 +580,6 @@ fn gameCall(p: usize) callconv(.c) usize {
     }
     const r = abi.roc_frame(@ptrFromInt(E.MODEL), .{ .fixed = fixed, .events = events, .readbacks = readbacks, .mail = mail });
     E.MODEL = @intFromPtr(r.model);
-    GAME_EPOCH = E.EPOCH;
     GAME_CMDS = r.out.commands;
     const c = r.out.commands.items();
     if (counted) {
@@ -584,7 +588,12 @@ fn gameCall(p: usize) callconv(.c) usize {
         // After each frame, as after an action (design 4.7); `GAME_CMDS` is a holder of the host's.
         dbgCapture();
     }
-    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @truncate(r.out.changed), @truncate(r.out.changed >> 32) };
+    // The counters of the update end here: the refresh below is not part of the frame's.
+    if (DEBUG) updateEnd();
+    const drew = E.frameTurn(r.out.changed, now, GAME_SPEC.spec.ui_every_ns, r.out.run != .@"continue");
+    if (counted and drew) STATS.refreshed();
+    GAME_EPOCH = E.EPOCH;
+    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew) };
     return @intFromPtr(&GAME_OUT);
 }
 
@@ -1441,6 +1450,8 @@ fn logNote(line: []const u8) void {
 
 /// The static render of the model (`Html.render`), as [len, bytes]. For the render law check.
 export fn render_static() usize {
+    // 0: the view is behind the writes of the frame loop, so there is no law to check.
+    if (DEBUG and E.framePending()) return 0;
     if (RENDER_BUF != 0) lib.alloc.hostDealloc(RENDER_BUF);
     mem.incref(E.MODEL);
     const s = abi.roc_render(@ptrFromInt(E.MODEL));

@@ -22,8 +22,9 @@ import html.Html exposing [attr, el, on_click_with, on_key, text, text_of]
 #   #picture  draws into a 32 by 32 texture and reads the pixel at its center back each frame,
 #             for tests that must not use a canvas context
 #   #pause, #resume and the arrow keys on #pad write the model; the loop goes `Idle` when paused
-# Frames do not refresh the view (`Frame.Out.changed` is not used yet), so a task copies the
-# numbers into the HUD four times a second while the game runs.
+#   #omit    makes the step leave the label of `frames` out of `changed` (the stale-hole check)
+# The HUD reads the game: each number is a hole of its own label, and `Frame.Out.changed` names
+# what a turn wrote, so at most four times a second the view calls the holes of those labels.
 Scene : {
 	vertices : GpuDevice.Buffer,
 	indices : GpuDevice.Buffer,
@@ -50,25 +51,36 @@ Game : {
 	skipped : U64,
 	invalid : U64,
 	enc : Encoder,
+	omit : Bool,
+	changed : U64,
 }
 
-Model : { game : Game, hud : Str, seen : Str, state : Str, note : Str }
+Model : { game : Game, note : Str }
 
-main = App.{ init!, view, game: Frame.loop({ surface: "board", at: "game", labels: ["angle", "frames"], ui_every_ns: 250000000 }, Lens.new(|m| m.game, |m, f| { ..m, game: f(m.game) }), step, out) }
+main = App.{ init!, view, game: Frame.loop({ surface: "board", at: "game", labels: ["angle", "frames", "applied", "center", "reads", "skipped", "invalid"], ui_every_ns: 250000000 }, Lens.new(|m| m.game, |m, f| { ..m, game: f(m.game) }), step, out) }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
-	game: { scene: Waiting, angle: 0, turn: 0, paused: Bool.False, frames: 0, key_at: 0, applied: 0, center: 0, reads: 0, skipped: 0, invalid: 0, enc: Encoder.new({}) },
-	hud: "",
-	seen: "",
-	state: "",
+	game: { scene: Waiting, angle: 0, turn: 0, paused: Bool.False, frames: 0, key_at: 0, applied: 0, center: 0, reads: 0, skipped: 0, invalid: 0, enc: Encoder.new({}), omit: Bool.False, changed: 0 },
 	note: "",
 }
 
 # One frame: apply the key, turn, write the angle and draw. A paused game does nothing.
 step : Game, Frame.Input -> Game
 step = |w0, i| {
-	w1 = take(w0, i)
+	w = play(take(w0, i))
+	{ ..w, changed: changes(w0, w) }
+}
+
+# The bit of each label whose number is not the one of `before`.
+changes : Game, Game -> U64
+changes = |before, w| {
+	bit = |changed, n| if (changed) n else 0
+	bit(w.angle.to_bits() != before.angle.to_bits(), 1) + bit(w.frames != before.frames and !w.omit, 2) + bit(w.applied != before.applied, 4) + bit(w.center != before.center, 8) + bit(w.reads != before.reads, 16) + bit(w.skipped != before.skipped, 32) + bit(w.invalid != before.invalid, 64)
+}
+
+play : Game -> Game
+play = |w1| {
 	match w1.scene {
 		Waiting => w1
 		Ready(s) =>
@@ -136,7 +148,7 @@ out = |w| {
 		Waiting => []
 		Ready(_) => if (w.paused) [] else w.enc.bytes()
 	},
-	changed: 0,
+	changed: w.changed,
 	run: if (w.paused) Idle else Continue,
 	on_arrival: Bool.False,
 }
@@ -297,7 +309,7 @@ picture! = |io| {
 	Ok({})
 }
 
-# Start the game with `make!`, then copy its numbers into the HUD while it runs.
+# Start the game with `make!`.
 run! : Io(Model), (Io(Model) => Try({}, GpuDevice.Error)) => Try({}, [Canceled])
 run! = |io, make!|
 	match make!(io) {
@@ -309,21 +321,6 @@ run! = |io, make!|
 		}
 	}
 
-hud! : Io(Model) => Try({}, [Canceled])
-hud! = |io| {
-	while Bool.True {
-		io.sleep!(250)?
-		g = io.read!(|m| m.game)
-		line = "frames ${g.frames.to_str()} angle ${g.angle.to_str()} key ${g.applied.to_str()} center ${g.center.to_str()} reads ${g.reads.to_str()} skipped ${g.skipped.to_str()} invalid ${g.invalid.to_str()}"
-		seen = pixel_text(g)
-		state = if (g.paused) "paused" else "running"
-		# A write wakes an idle loop, so write only what changed.
-		if io.read!(|m| m.hud != line or m.seen != seen or m.state != state) {
-			io.write!(|m| { ..m, hud: line, seen, state })
-		}
-	}
-}
-
 # What the center of the picture shows: the front face is red (times a white or gray texel).
 pixel_text : Game -> Str
 pixel_text = |g| {
@@ -331,6 +328,10 @@ pixel_text = |g| {
 	others = g.center.shr_zf_wrap(8) % 65536
 	if (g.reads == 0) "no picture" else if (red > 0 and others == 0) "center red" else "center other"
 }
+
+# A number of the HUD: a hole that reads the field at `label` alone.
+number : Str, (Model -> Str) -> View(Model)
+number = |label, f| Html.scope(label, text_of(f))
 
 button : Str, (Model, Ctx(Model) => Model) -> View(Model)
 button = |id, f| el("button", [attr("id", id), on_click_with(f)], [text(id)])
@@ -345,7 +346,6 @@ view =
 				"start",
 				|m, ctx| {
 					ctx.run!(|io| run!(io, canvas!))
-					ctx.run!(hud!)
 					m
 				},
 			),
@@ -353,10 +353,10 @@ view =
 				"picture",
 				|m, ctx| {
 					ctx.run!(|io| run!(io, picture!))
-					ctx.run!(hud!)
 					m
 				},
 			),
+			button("omit", |m, _| { ..m, game: { ..m.game, omit: Bool.True } }),
 			button("pause", |m, _| { ..m, game: { ..m.game, paused: Bool.True } }),
 			button("resume", |m, _| { ..m, game: { ..m.game, paused: Bool.False } }),
 			el(
@@ -376,9 +376,21 @@ view =
 				[text("turn with the arrows")],
 			),
 			el("canvas", [attr("data-gpu", "board"), attr("style", "width: 50vw; height: 120px; display: block")], []),
-			el("p", [attr("id", "hud")], [text_of(|m| m.hud)]),
-			el("p", [attr("id", "seen")], [text_of(|m| m.seen)]),
-			el("p", [attr("id", "state")], [text_of(|m| m.state)]),
-			el("p", [attr("id", "note")], [text_of(|m| m.note)]),
+			el(
+				"p",
+				[attr("id", "hud")],
+				[
+					number("game.frames", |m| "frames ${m.game.frames.to_str()} "),
+					number("game.angle", |m| "angle ${m.game.angle.to_str()} "),
+					number("game.applied", |m| "key ${m.game.applied.to_str()} "),
+					number("game.center", |m| "center ${m.game.center.to_str()} "),
+					number("game.reads", |m| "reads ${m.game.reads.to_str()} "),
+					number("game.skipped", |m| "skipped ${m.game.skipped.to_str()} "),
+					number("game.invalid", |m| "invalid ${m.game.invalid.to_str()}"),
+				],
+			),
+			el("p", [attr("id", "seen")], [Html.scope("game.center game.reads", text_of(|m| pixel_text(m.game)))]),
+			el("p", [attr("id", "state")], [Html.scope("game.paused", text_of(|m| if (m.game.paused) "paused" else "running"))]),
+			el("p", [attr("id", "note")], [Html.scope("note", text_of(|m| m.note))]),
 		],
 	)

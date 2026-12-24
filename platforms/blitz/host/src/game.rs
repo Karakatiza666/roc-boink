@@ -824,6 +824,8 @@ struct Loop {
     /// None before `roc_frame_spec`; false for an app with no `game`.
     present: Option<bool>,
     surface: String,
+    /// `ui_every_ns` of the spec.
+    every_ns: u64,
     frame: u64,
     arrivals: u32,
     last_ns: u64,
@@ -861,8 +863,13 @@ fn present() -> bool {
     let spec = unsafe { roc_frame_spec() };
     let name = String::from_utf8_lossy(spec.spec.surface.as_slice()).into_owned();
     let p = spec.present && !mutant("game-no-loop");
+    let every = spec.spec.ui_every_ns;
+    crate::engine::frame_init(&String::from_utf8_lossy(spec.spec.at.as_slice()));
+    for label in spec.spec.labels.as_slice() {
+        crate::engine::frame_label(&String::from_utf8_lossy(label.as_slice()));
+    }
     unsafe { spec.decref(crate::roc::host()) };
-    with(|l| (l.present, l.surface) = (Some(p), name));
+    with(|l| (l.present, l.surface, l.every_ns) = (Some(p), name, every));
     p
 }
 
@@ -960,15 +967,29 @@ fn turn(n: u32) {
     let commands = out.commands.as_slice().to_vec();
     unsafe { out.commands.decref(host) };
     let arrival = n > 0;
+    let idle = out.run == ContinueOrIdle::Idle;
     let frame = with(|l| {
-        l.idle = out.run == ContinueOrIdle::Idle;
+        l.idle = idle;
         l.want = out.on_arrival;
-        l.epoch = crate::engine::epoch();
         l.frame
     });
     if commands.len() > 4 {
         replay(&commands, frame, arrival);
     }
+    refresh(out.changed, ns, idle);
+    // After the refresh: its epoch is not a write that wakes an idle loop.
+    with(|l| l.epoch = crate::engine::epoch());
+}
+
+/// Show what the turn wrote (design 4.5): the engine calls the holes of the labels that are set.
+fn refresh(changed: u64, ns: u64, idle: bool) {
+    let every = with(|l| l.every_ns);
+    if mutant("game-no-refresh") || !crate::engine::frame_write(changed, ns, every, idle) {
+        return;
+    }
+    crate::view::flush();
+    crate::tasks::after_dispatch();
+    crate::view::flush();
 }
 
 /// The device of the app, or why there is none (status and text).

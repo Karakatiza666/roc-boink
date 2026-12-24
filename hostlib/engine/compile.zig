@@ -942,6 +942,17 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return @as(u64, 1) << @intCast(bt.*);
         }
 
+        /// The id of path `s` for the frame loop (`Engine.frameInit`), kept now if it is new.
+        pub fn framePath(gpa: Allocator, s: []const u8) u32 {
+            return pathId(gpa, s[0..@min(s.len, 0xFFFF)]);
+        }
+
+        /// A write set of the paths `ids` of `framePath` (0 when there is none).
+        pub fn frameSet(gpa: Allocator, ids: []const u32) u64 {
+            for (ids) |k| addId(gpa, &ACC, k);
+            return newSet(gpa, 0);
+        }
+
         /// The id of text `s` (under 64 KB) in the path table, kept now if it is new.
         noinline fn pathId(gpa: Allocator, s: []const u8) u32 {
             var k: u32 = 0;

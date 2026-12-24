@@ -175,7 +175,7 @@ mutants=(
 	'a render pass in an arrival turn runs' gpu_readback game.js "if (arrival && op === 0x0101) return bad('a render pass in the list of an arrival turn');" ''
 	'the reads of a list that did not run are dropped' gpu_readback game.js 'return push({ ready: unrun(b, frame, 9) });' 'return push({ ready: [] });'
 	'a Post gets no answer' gpu_readback game.js 'for (const [port, stamp, bytes] of posts) send(port, stamp, frame, bytes);' ''
-	'no frame loop' gpu_readback runtime.js "if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded);" ''
+	'no frame loop' gpu_readback runtime.js "if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded, apply);" ''
 )
 # game_here K: whether this part runs mutant K of the list above.
 game_here() {
@@ -265,6 +265,7 @@ mutants=(
 	'one submit for the read and the pass' game.js 'const split = first < 0 ? -1 : plan.slice(0, first).findLastIndex((r) => r.op === 0x0208);' 'const split = -1;'
 	'the canvas keeps its size after a resize' render.js 'if (x.t && (x.canvas.width !== x.w || x.canvas.height !== x.h)) [x.canvas.width, x.canvas.height] = [x.w, x.h];' ''
 	'no depth attachment' render.js 'depthStencilAttachment: r.depth ?' 'depthStencilAttachment: false ?'
+	'the ops of a labeled refresh are not applied' game.js 'if (drew) apply();' ''
 )
 if [ -z "$part" ] || [ "$part" = 10 ]; then
 	for ((i = 0; i < ${#mutants[@]}; i += 4)); do

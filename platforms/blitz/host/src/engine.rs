@@ -29,6 +29,10 @@ unsafe extern "C" {
     fn boink_engine_model(block: u64) -> RocBox;
     fn boink_engine_frame_take() -> RocBox;
     fn boink_engine_frame_put(model: RocBox);
+    fn boink_engine_frame_init(at: *const u8, len: usize);
+    fn boink_engine_frame_label(label: *const u8, len: usize);
+    fn boink_engine_frame_write(changed: u64, now_ns: u64, every_ns: u64, idle: bool) -> bool;
+    fn boink_engine_frame_pending() -> bool;
     fn boink_engine_env(block: u64) -> RocListWith<u64, false>;
     fn boink_engine_live(handle: u64) -> bool;
     fn boink_engine_epoch() -> u32;
@@ -694,6 +698,25 @@ pub fn frame_model_take() -> RocBox {
 /// The model after a frame (`frame_model_take`).
 pub fn frame_model_put(model: RocBox) {
     unsafe { boink_engine_frame_put(model) }
+}
+
+/// The frame loop's part is at path `at` (`Frame.Spec`); then each of its labels.
+pub fn frame_init(at: &str) {
+    unsafe { boink_engine_frame_init(at.as_ptr(), at.len()) }
+}
+
+pub fn frame_label(label: &str) {
+    unsafe { boink_engine_frame_label(label.as_ptr(), label.len()) }
+}
+
+/// The labeled refresh of a turn's `changed`; true when there are ops to apply or a report.
+pub fn frame_write(changed: u64, now_ns: u64, every_ns: u64, idle: bool) -> bool {
+    unsafe { boink_engine_frame_write(changed, now_ns, every_ns, idle) }
+}
+
+/// The view is behind the writes of the frames.
+pub fn frame_pending() -> bool {
+    unsafe { boink_engine_frame_pending() }
 }
 
 /// Bumped by every refresh (`when!` wakeups, R10).

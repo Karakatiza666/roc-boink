@@ -23,7 +23,8 @@
 // The turn (`frame` in host.zig): x.frame(0) gives the surface name, x.frame(1) whether an update
 // ran since the last turn (an `Idle` loop starts again then), x.frame(P) runs one turn with the
 // 8 words at P: [ptr, len] of `fixed`, `events`, `readbacks` and `mail`, js_alloc blocks that
-// the call takes. Its answer: [commands ptr, len, 1 Continue, on_arrival, changed lo, hi].
+// the call takes. Its answer: [commands ptr, len, 1 Continue, on_arrival, 1 when the
+// turn refreshed the view (`changed`)].
 
 const RING = 8;
 const READ_BYTES = 4194304;
@@ -50,7 +51,7 @@ const stateOf = (env) => {
 export async function game(k, num, text, body, ac, env) {
   renderer ??= await env.addon('render').then((m) => m.records, () => null);
   const s = stateOf(env);
-  if (!k) return loop(num, text, env, s);
+  if (!k) return loop(num, text, body, env, s);
   return task(k, body, env, s);
 }
 
@@ -422,8 +423,9 @@ async function task(k, body, env, s) {
   return [200, '', listOf(records)];
 }
 
-// The frame loop of instance exports `x`; `guarded` calls into it (false once it ended).
-function loop(x, guarded, env, s) {
+// The frame loop of instance exports `x`; `guarded` calls into it (false once it ended), `apply`
+// applies the ops of a labeled refresh.
+function loop(x, guarded, apply, env, s) {
   const mem = () => x.memory.buffer;
   const spec = guarded(() => x.frame(0));
   if (!spec) return [200];
@@ -478,10 +480,11 @@ function loop(x, guarded, env, s) {
     lists.forEach((l, i) => new Uint32Array(mem(), desc, 8).set(put(l), 2 * i));
     const r = guarded(() => x.frame(desc));
     if (r === false) return false;
-    const [cp, cl, run, onArrival] = new Uint32Array(mem(), r, 4);
+    const [cp, cl, run, onArrival, drew] = new Uint32Array(mem(), r, 5);
     L.idle = !run;
     L.want = !!onArrival;
     if (cl > 4) submit(new Uint8Array(mem(), cp, cl), n > 0);
+    if (drew) apply();
     return true;
   };
   // Replay the list of this turn: now when the device is there, else a copy once it is.

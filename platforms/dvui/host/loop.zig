@@ -436,7 +436,7 @@ fn pump() void {
 
 fn law() bool {
     // After a dev swap the static render is the build's (dev.zig).
-    if (devmod.swapped) return true;
+    if (devmod.swapped or E.Core.framePending()) return true;
     var dump: std.ArrayList(u8) = .empty;
     defer dump.deinit(gpa);
     st.tree.dump(&dump);

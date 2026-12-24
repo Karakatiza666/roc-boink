@@ -1147,6 +1147,7 @@ The web check host and the DVUI spec hosts count each turn of a frame loop (`mai
 | --- | --- |
 | `turns`, `vsync`, `arrival` | calls of the loop: all, at a display refresh, at an arrival |
 | `lists` | command lists with more than the contract word |
+| `refreshes` | turns followed by a refresh of the view for `Out.changed` (or by the report of a stale hole) |
 | `reads` | answers of `read_buffer` given to a turn |
 | `dropped` | `CommandInvalid` and `Unsupported` reports given to a turn |
 | `allocs`, `bytes` | the most Roc allocations and requested bytes of one turn. They include the model box and the list of reports |

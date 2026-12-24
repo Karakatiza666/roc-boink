@@ -20,15 +20,16 @@ ok 18 wait 100
 ok 19 advance 300
 ok 20 wait 100
 ok 21 until 20 expect-text css "#state" "paused"
-ok 22 click css "#resume"
-ok 23 advance 300
-ok 24 wait 100
-ok 25 advance 300
-ok 26 wait 100
-ok 27 advance 300
-ok 28 wait 100
-ok 29 advance 300
-ok 30 wait 100
-ok 31 until 20 expect-text css "#state" "running"
-ok 32 expect-law
-passed 32 of 32
+ok 22 expect-law
+ok 23 click css "#resume"
+ok 24 advance 300
+ok 25 wait 100
+ok 26 advance 300
+ok 27 wait 100
+ok 28 advance 300
+ok 29 wait 100
+ok 30 advance 300
+ok 31 wait 100
+ok 32 until 20 expect-text css "#state" "running"
+ok 33 expect-law
+passed 33 of 33

@@ -543,7 +543,7 @@ pub const Run = struct {
     }
 
     pub fn law(r: *Run) void {
-        if (devmod.swapped) return;
+        if (devmod.swapped or E.Core.framePending()) return;
         var dump: std.ArrayList(u8) = .empty;
         defer dump.deinit(gpa);
         r.tree.dump(&dump);

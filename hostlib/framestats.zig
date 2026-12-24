@@ -8,10 +8,11 @@ const std = @import("std");
 /// `turns`, `vsync`, `arrival`, `lists` (command lists with more than the contract word),
 /// `reads` (answers given), `dropped` (`CommandInvalid` and `Unsupported` reports given), `moved`
 /// (turns whose list has another data pointer or capacity than the list before), `shared`
-/// (turns whose list is not held twice at return: the model and `out`). `allocs` and `bytes`:
+/// (turns whose list is not held twice at return: the model and `out`), `refreshes` (turns
+/// followed by a labeled refresh or a stale-hole report of the loop). `allocs` and `bytes`:
 /// the most Roc allocations and bytes of one `roc_frame` since the last reset.
-pub const Name = enum(u32) { turns, vsync, arrival, lists, reads, dropped, allocs, bytes, moved, shared };
-const N = 10;
+pub const Name = enum(u32) { turns, vsync, arrival, lists, reads, dropped, allocs, bytes, moved, shared, refreshes };
+const N = 11;
 
 /// The report op of `FrameStats` (core `Frame.decode`): allocations, bytes, moved of the last turn.
 pub const report_op: u32 = 0x8008;
@@ -65,6 +66,11 @@ pub const Stats = struct {
         }
     }
 
+    /// The turn was followed by a labeled refresh of the view.
+    pub fn refreshed(s: *Stats) void {
+        s.add(.refreshes, 1);
+    }
+
     /// After the call: its allocations and the list it gave (`ptr`, `cap`: the list's words;
     /// `holders`: the reference count of its allocation; all 0 for an empty list).
     pub fn done(s: *Stats, allocs: usize, bytes: usize, len: usize, ptr: usize, cap: usize, holders: isize) void {
@@ -109,7 +115,8 @@ test "the counts of two turns, a report and a reset" {
     s.given(true, "", "");
     s.done(2, 90, 8, 200, 16, 3);
     s.done(1, 1, 0, 0, 0, 0);
-    try std.testing.expectEqualSlices(u32, &.{ 2, 1, 1, 2, 2, 2, 3, 90, 1, 1 }, &s.n);
+    s.refreshed();
+    try std.testing.expectEqualSlices(u32, &.{ 2, 1, 1, 2, 2, 2, 3, 90, 1, 1, 1 }, &s.n);
     try std.testing.expectEqualSlices(u8, &.{ 0x08, 0x80, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 }, &s.report().?);
     s.reset();
     s.done(1, 1, 8, 300, 16, 2);

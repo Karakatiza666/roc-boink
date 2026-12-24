@@ -3276,6 +3276,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
 
   function checkLaw() {
     const p = x.render_static();
+    if (!p) return;
     const len = new Uint32Array(x.memory.buffer, p, 1)[0];
     const html = str(p + 4, len);
     inert ??= document.implementation.createHTMLDocument('');
@@ -3311,7 +3312,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   if (!life.dead) apply(t0);
   if (held && !life.dead) deliverHeld();
   // An app with a `game` (core Frame): gpu.js loads game.js, which runs the frame loop.
-  if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded);
+  if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded, apply);
   // The pointer add-on that the first update asked for is there before the mount ends: a
   // press right after it is captured (EV2).
   await withPointer.p;

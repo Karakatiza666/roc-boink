@@ -6,7 +6,8 @@
 // the cube is drawn with its depth at the display rate and after a resize; an arrow key turns it
 // in the next frame; Pause stops the frames and Resume starts them; after 120 frames of warm-up
 // the frames allocate a fixed number of times and the command list keeps its place and length;
-// with no WebGPU the page says why. The picture mode ends a submission after its read (R13).
+// the HUD changes only in labeled refreshes, at most 4 a second, that call the holes of the set
+// bits alone, and a label that the step leaves out is reported; with no WebGPU the page says why. The picture mode ends a submission after its read (R13).
 // Exit 1 on a failed check. GPU_FAST=1 (a mutant run): stop at the first one.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -51,7 +52,7 @@ const until = async (probe, ms = 30000) => {
 // An init script: count the turns of the loop (the `frame` export), with the allocations of each,
 // the place and length of its command list; and the submits and maps of the queue.
 function probe() {
-  const p = (window.probe = { turns: 0, allocs: [], lists: new Set(), writes: [], log: [] });
+  const p = (window.probe = { turns: 0, allocs: [], lists: new Set(), writes: [], log: [], draws: [], huds: 0 });
   const real = WebAssembly.instantiate;
   WebAssembly.instantiate = async (m, imports) => {
     const r = await real(m, imports);
@@ -66,8 +67,10 @@ function probe() {
       p.allocs.push(x.stat_allocs?.() ?? -1);
       p.writes.push(x.stat_write?.() ?? -1);
       if (out) {
-        const [at, len] = new Uint32Array(x.memory.buffer, out, 2);
+        const [at, len, , , drew] = new Uint32Array(x.memory.buffer, out, 5);
         p.lists.add(`${at}:${len}`);
+        // A labeled refresh: its time and its hole calls.
+        if (drew) p.draws.push({ at: performance.now(), calls: x.stat_calls() });
       }
       return out;
     };
@@ -158,6 +161,23 @@ const GPU = ['--enable-unsafe-webgpu'];
   const state = await hud(text);
   check(resized.ok && state.invalid === '0', `the resized picture has its depth (${resized.what}, skipped ${state.skipped}, invalid ${state.invalid})`);
 
+  // The HUD changes only in labeled refreshes (design 4.5): count them and its DOM changes.
+  await page.evaluate(() => {
+    new MutationObserver(() => window.probe.huds++).observe(document.getElementById('hud'), { subtree: true, childList: true, characterData: true });
+  });
+  await page.click('#resume');
+  await sleep(500);
+  await page.evaluate(() => Object.assign(window.probe, { draws: [], huds: 0 }));
+  await sleep(2000);
+  const h = await page.evaluate(() => ({ draws: window.probe.draws, huds: window.probe.huds }));
+  const gaps = h.draws.slice(1).map((d, i) => d.at - h.draws[i].at);
+  check(h.draws.length >= 3 && h.draws.length <= 9 && gaps.every((g) => g > 200), `at most 4 labeled refreshes a second (${h.draws.length} in 2 s, gaps ${gaps.map(Math.round)})`);
+  check(h.huds === h.draws.length, `the HUD changes in labeled refreshes alone (${h.huds} changes, ${h.draws.length} refreshes)`);
+  // `angle` and `frames` are the two bits of a turn with no key: two holes, not the seven.
+  check(h.draws.every((d) => d.calls === 2), `a refresh calls the holes of its bits alone (${h.draws.map((d) => d.calls)})`);
+  await page.click('#pause');
+  await sleep(300);
+
   // Frame counters after a warm-up of 120 frames, with no input.
   await page.click('#resume');
   const start = await turns();
@@ -176,6 +196,18 @@ const GPU = ['--enable-unsafe-webgpu'];
   check(usual[0] >= 0 && usual[0] <= 4 && usual[1] >= 0.99 * c.n, `a frame allocates a fixed, small number of times (${usual[0]} in ${usual[1]} of ${c.n})`);
   check(c.lists.length === 1, `the command list keeps its place and length (${c.lists.length})`);
   check(errors.length === 0, `no page error (${errors.join('; ')})`);
+  await browser.close();
+}
+
+// The stale-hole check (design 4.5): the step leaves the label of `frames` out on purpose.
+{
+  const { browser, page, errors } = await open(GPU, present);
+  await page.click('#start');
+  await sleep(500);
+  check(errors.length === 0, `no report while each label is set (${errors.join('; ')})`);
+  await page.click('#omit');
+  const told = () => errors.some((e) => e.includes('frame loop: `Frame.Out.changed` left out a label: a hole changed from "frames '));
+  check(await until(async () => told(), 5000), `a label left out is reported (${errors[0]?.slice(0, 160)})`);
   await browser.close();
 }
 

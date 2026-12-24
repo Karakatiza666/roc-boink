@@ -595,6 +595,10 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-navigate-ignored "a push that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "push /link"' "at the held push of navigate" || exit 1
 		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-back-ignored "a Back that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "pop /"' "at the held Back" || exit 1
 	fi
+	# The labeled refresh of the frame loop (R4).
+	if [ "$host" = dvui ]; then
+		kill_host_mutant tests/spec/specs/frame_write.scm dvui-frame-no-refresh "no labeled refresh after a turn" '^fail [0-9]* expect-text' "at the first refresh" || exit 1
+	fi
 	# `Post` and mail (W3, hostlib/jobs and tasks.zig).
 	if [ "$host" = dvui ]; then
 		f=tests/spec/specs/service_frame.scm
@@ -700,6 +704,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant $f render-sampled-target "a texture with no Target usage is a target" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
 		kill_host_mutant $f render-two-modes "a surface name in two modes" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
 		kill_host_mutant tests/blitz/gpu_target/surface.scm render-target-size-kept "a Target surface that keeps its size" '^fail [0-9]* host "surface-center" ' "at the wider canvas" || exit 1
+		kill_host_mutant tests/spec/specs/frame_write.scm game-no-refresh "no labeled refresh after a turn" '^fail [0-9]* expect-text' "at the first refresh" || exit 1
 		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
 		f=tests/spec/specs/service_frame.scm
 		kill_host_mutant $f service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1
