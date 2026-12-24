@@ -720,6 +720,11 @@ pub fn misuse() -> u64 {
     ts().misuse
 }
 
+/// The completion queue of the real task layer.
+pub fn queue() -> Option<completion::Queue> {
+    ts().queue.clone()
+}
+
 /// The code of `io.exit!`, if it was called.
 pub fn exit_code() -> Option<u8> {
     ts().exit_code
@@ -779,6 +784,7 @@ pub fn real_turn(max_ns: u64) {
     sched::turn();
     ts().turn_no += 1;
     crate::gpu_compute::end_turn();
+    crate::game::pump();
     law();
     store::end_turn();
 }
@@ -849,6 +855,10 @@ fn drain() {
         }
         if c.task == store::WATCH_TASK {
             store::external_changed();
+            continue;
+        }
+        // A mapped slab of the frame loop: `game::pump` takes it.
+        if c.task == crate::game::TASK {
             continue;
         }
         if c.task == crate::jobs::JOB_TASK {
@@ -1175,6 +1185,7 @@ pub fn deinit() {
         sched::deinit();
     }
     crate::jobs::deinit();
+    crate::game::shutdown();
     crate::gpu_compute::shutdown();
     let s = ts();
     for sn in std::mem::take(&mut s.snaps) {
@@ -2356,7 +2367,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         80..=82 => picked_call(i, kind, num, a),
         105..=109 => xfer_call(i, kind, num, a),
         140..=142 => job_call(i, kind, num, a),
-        120..=131 => gpu_call(i, kind, num, a),
+        120..=131 | 136 | 137 => gpu_call(i, kind, num, a),
         // The other GPU kinds (GPU2) and the Worker services (150 to 159): not on this host yet (status 3).
         132..=139 | 143..=159 => answer(3, 0, b"not on blitz", b""),
         _ => {
@@ -2446,7 +2457,7 @@ pub fn await_work() -> Result<(), String> {
     Err("more than 10000 worker answers in one await-work".into())
 }
 
-/// The GPU kinds 120 to 131 (`gpu_compute.rs`) in the real task layer; the simulation has no
+/// The GPU kinds (`gpu_compute.rs`) in the real task layer; the simulation has no
 /// GPU.
 fn gpu_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     let (text, body) = (a.text(), a.body());

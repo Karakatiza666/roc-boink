@@ -1,10 +1,11 @@
-//! The GPU kinds 120 to 131 on Blitz (docs/design/gpu-worker-design.md 6.5 to 6.8, milestone
+//! The GPU kinds 120 to 131, 136 and 137 on Blitz (docs/design/gpu-worker-design.md 6.5 to 6.8, milestone
 //! M1): the port of platforms/web/www/gpu.js and hostlib/gpu/gpu.zig on `wgpu`. The wire forms,
 //! the statuses, the handle table, the owners and the pipeline cache key (the whole kind 121
 //! `body` and the source) are theirs.
 //!
 //! | Rule | How |
 //! | --- | --- |
+//! | Command lists | kinds 136 and 137 and the frame loop of `main.game` are `game.rs`, on this handle table |
 //! | Main stack | every wgpu call runs in `on_main` (`sched::call_on_main`), never on a fiber; a free from a fiber (kind 127, a scope's end) only moves the object to `dead`, dropped on the main stack |
 //! | Device (design 6.7, rule D1) | one per app: in a window app the device of the first window that has one (Vello's shared device; with `BOINK_SHARED_GPU=0` the first window's); with no window (the spec host, `--boink-run`, screenshots) a device of this module's own; no adapter: 6, `NoGpu` |
 //! | Surface on another device | `BOINK_SHARED_GPU=0` only: a canvas in a window with its own device answers 3 (no copy between devices) |
@@ -31,11 +32,11 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 
-fn done(num: u64, text: impl Into<Vec<u8>>) -> Reply {
+pub(crate) fn done(num: u64, text: impl Into<Vec<u8>>) -> Reply {
     Reply { status: 200, num, text: text.into(), body: Vec::new() }
 }
 
-fn fail(status: u16, text: impl Into<String>) -> Reply {
+pub(crate) fn fail(status: u16, text: impl Into<String>) -> Reply {
     Reply { status, num: 0, text: text.into().into_bytes(), body: Vec::new() }
 }
 
@@ -43,7 +44,7 @@ fn stale(id: u64) -> Reply {
     fail(9, format!("stale or wrong handle {id}"))
 }
 
-fn canceled() -> Reply {
+pub(crate) fn canceled() -> Reply {
     fail(2, "")
 }
 
@@ -58,17 +59,17 @@ const SURFACE_USAGES: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
     .union(wgpu::TextureUsages::COPY_DST);
 
 #[derive(Clone, Copy, PartialEq)]
-enum Owner {
+pub(crate) enum Owner {
     Task,
     App,
     Surface(u64),
 }
 
-struct Surf {
+pub(crate) struct Surf {
     name: String,
-    win: usize,
+    pub(crate) win: usize,
     node: NodeId,
-    tex: wgpu::Texture,
+    pub(crate) tex: wgpu::Texture,
     w: u32,
     h: u32,
     /// A new texture (kind 128, a resize) makes a new number; the widget registers it again.
@@ -80,7 +81,7 @@ struct Surf {
     frames: Vec<(Waiter, Queue)>,
 }
 
-enum Obj {
+pub(crate) enum Obj {
     Buffer { buf: wgpu::Buffer, len: u64 },
     Texture { _tex: wgpu::Texture },
     Pipeline { p: wgpu::ComputePipeline, key: String, wg: u32, binds: Vec<(u32, String, u64)> },
@@ -91,30 +92,30 @@ enum Obj {
 
 /// A device and its instance: wgpu compares devices by their id in their instance, and with
 /// `BOINK_SHARED_GPU=0` each window's instance has a device of the same id.
-struct Dev {
+pub(crate) struct Dev {
     instance: wgpu::Instance,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
     adapter: String,
     lost: Arc<Mutex<Option<String>>>,
 }
 
-struct Job {
-    device: wgpu::Device,
-    index: wgpu::SubmissionIndex,
+pub(crate) struct Job {
+    pub(crate) device: wgpu::Device,
+    pub(crate) index: wgpu::SubmissionIndex,
     /// The completion to push after the wait; None when a map callback pushes it.
-    then: Option<(Waiter, Queue)>,
+    pub(crate) then: Option<(Waiter, Queue)>,
 }
 
 #[derive(Default)]
-struct Gpu {
+pub(crate) struct Gpu {
     /// A window app (`window.rs`): the device is a window's, never one of this module's.
     windowed: bool,
     /// Each window's instance and device, once its renderer is active.
     windows: HashMap<usize, (wgpu::Instance, wgpu::Device)>,
     windows_seen: Vec<(usize, DeviceHandle)>,
     dev: Option<Result<Dev, String>>,
-    h: HashMap<u64, (Obj, Owner)>,
+    pub(crate) h: HashMap<u64, (Obj, Owner)>,
     next: u64,
     /// Pipelines by the whole kind 121 body and the source.
     cache: HashMap<String, u64>,
@@ -129,12 +130,12 @@ thread_local! {
     static G: RefCell<Gpu> = RefCell::new(Gpu { next: 1, ..Gpu::default() });
 }
 
-fn with<T>(f: impl FnOnce(&mut Gpu) -> T) -> T {
+pub(crate) fn with<T>(f: impl FnOnce(&mut Gpu) -> T) -> T {
     G.with(|g| f(&mut g.borrow_mut()))
 }
 
 /// Run `f` on the main stack (from a task's fiber: `sched::call_on_main`).
-fn on_main<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn on_main<T>(f: impl FnOnce() -> T) -> T {
     let mut f = Some(f);
     let mut out = None;
     boink_sched::sched::call_on_main(&mut || out = f.take().map(|f| f()));
@@ -155,7 +156,7 @@ fn ready<F: std::future::Future>(f: F) -> F::Output {
 
 /// Run `f` with the device's errors caught: its value, or the status and wgpu's text (8 out of
 /// memory, 9 invalid).
-fn scoped<T>(d: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, Reply> {
+pub(crate) fn scoped<T>(d: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, Reply> {
     let memory = d.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let internal = d.push_error_scope(wgpu::ErrorFilter::Internal);
     let validation = d.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -239,7 +240,7 @@ impl Gpu {
         }
     }
 
-    fn dev(&self) -> Option<&Dev> {
+    pub(crate) fn dev(&self) -> Option<&Dev> {
         self.dev.as_ref().and_then(|d| d.as_ref().ok())
     }
 }
@@ -260,8 +261,13 @@ fn owner_of(t: &str) -> Owner {
     }
 }
 
-fn pad4(n: u64) -> u64 {
+pub(crate) fn pad4(n: u64) -> u64 {
     n.max(4).div_ceil(4) * 4
+}
+
+/// `n` rounded up to a multiple of 4; 0 stays 0.
+pub(crate) fn pad4_all(n: u64) -> u64 {
+    n.next_multiple_of(4)
 }
 
 fn buffer_usage(bits: u64) -> wgpu::BufferUsages {
@@ -425,7 +431,7 @@ fn halve(src: &[u8], w: u32, h: u32, n: u32, volume: bool, px: u32, srgb: bool) 
     out
 }
 
-fn poller(g: &mut Gpu) -> mpsc::Sender<Job> {
+pub(crate) fn poller(g: &mut Gpu) -> mpsc::Sender<Job> {
     g.poll
         .get_or_insert_with(|| {
             let (tx, rx) = mpsc::channel::<Job>();
@@ -500,6 +506,12 @@ fn find(name: &str) -> Option<(usize, NodeId)> {
         }
     }
     None
+}
+
+/// The size of the canvas of `name` in device pixels; None with no such canvas laid out.
+pub(crate) fn canvas_size(name: &str) -> Option<(u32, u32)> {
+    let (k, node) = find(name)?;
+    size_of(k, node, name)
 }
 
 /// The size of the canvas in device pixels, as blitz-paint gives it to the widget; None when
@@ -608,9 +620,9 @@ pub trait TaskIo {
     fn own(&mut self, id: u64);
 }
 
-/// Kind `kind` (120 to 131) from a task.
+/// Kind `kind` (120 to 131, 136, 137) from a task.
 pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -> Reply {
-    if !(120..=131).contains(&kind) {
+    if !matches!(kind, 120..=131 | 136 | 137) {
         return fail(3, format!("not in this stage of the GPU kinds: kind {kind}"));
     }
     if kind == 127 {
@@ -646,6 +658,7 @@ pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -
             let r = on_main(|| with(|g| texture(g, num, text, body)));
             own(r, text.split('\t').nth(3).unwrap_or(""), 131, io)
         }
+        136 | 137 => crate::game::task(kind, body, io),
         _ => fail(3, format!("not on this host: GPU kind {kind}")),
     }
 }
@@ -659,13 +672,13 @@ fn own(r: Reply, text: &str, kind: u32, io: &mut dyn TaskIo) -> Reply {
     r
 }
 
-enum Open {
+pub(crate) enum Open {
     Ready,
     Wait,
     Answer(Reply),
 }
 
-fn open(g: &mut Gpu) -> Open {
+pub(crate) fn open(g: &mut Gpu) -> Open {
     std::mem::take(&mut g.dead);
     if g.dev.is_none() {
         if g.windowed {

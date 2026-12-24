@@ -66,6 +66,8 @@ pub mod fileinput;
 pub mod fonts;
 pub mod fragment;
 pub mod goldens;
+// The frame loop and the GPU command list of core `Frame` and `Encoder`.
+pub mod game;
 /// No usable GPU (GP1): the line the app ends with.
 pub mod gpu;
 /// The GPU kinds 120 to 131 (`GpuDevice`, `Gpu`; M1).
@@ -214,5 +216,5 @@ mod no_app {
             }
         )*};
     }
-    none!(roc_init roc_view roc_render roc_job roc_keep_load roc_keep_save roc_drop_model);
+    none!(roc_init roc_view roc_render roc_job roc_keep_load roc_keep_save roc_drop_model roc_frame roc_frame_spec);
 }

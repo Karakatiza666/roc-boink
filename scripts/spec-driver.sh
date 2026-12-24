@@ -657,6 +657,27 @@ if [ $mutant = 1 ]; then
 		# is never sent.
 		kill_host_mutant tests/blitz/ignored/ignored.scm ignored-every-time "an ignored call that is a line every time" '^fail 7 host "expect" "log" #' "at the second port_send!" || exit 1
 		kill_mutant tests/blitz/ignored/ignored.scm 'ctx.port_send!("level", "1")' '{}' "an app that sends no port" '^fail [0-9]* host "expect" "log" "ignored port_send!' "at the port's line" || exit 1
+		# The frame loop and the command list (game.rs, BOINK_SPEC_MUTANT): the Blitz twins of the
+		# web's game.js mutants (scripts/spec-web-gpu.sh).
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-no-windows "a window binds the whole buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-window-size-0 "a window of size 0 is 0 bytes" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-no-stride-check "no stride check of a window" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-no-usage-rule "the usage rule is left to the GPU library" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-write-direct "every write goes straight to its buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-copy-swapped "the offsets of a copy are swapped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-clear-all "a clear clears the whole buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-read-at-0 "a read copies from offset 0" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-stamp-frame-swapped "an answer has the frame for the stamp" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-grid-yz-swapped "the y and z of a grid are swapped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-limits-align "the limits give another window alignment" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_atomics.scm game-floor-groups "the workgroups of a dispatch are rounded down" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-answers-twice "an answer is given twice" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-frame-after "an answer has the frame after its list" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-no-arrival "no arrival turn" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-arrival-render-unsupported "a render op in an arrival turn is Unsupported" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-unrun-dropped "the reads of a list that did not run are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-post-silent "a Post gets no answer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-no-loop "no frame loop" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		# RT5: the router's port on Blitz (nav.rs): a link inside the app that is no navigation, and a
 		# Back that moves nothing. FM5: `ctx.focus!` that takes the last match for the first, and an
 		# AccessKit tree with no invalid state.

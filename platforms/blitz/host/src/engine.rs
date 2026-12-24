@@ -27,6 +27,8 @@ unsafe extern "C" {
     fn boink_engine_act_writes() -> u64;
     fn boink_engine_writer_set(writes: u64, tag: u32) -> u64;
     fn boink_engine_model(block: u64) -> RocBox;
+    fn boink_engine_frame_take() -> RocBox;
+    fn boink_engine_frame_put(model: RocBox);
     fn boink_engine_env(block: u64) -> RocListWith<u64, false>;
     fn boink_engine_live(handle: u64) -> bool;
     fn boink_engine_epoch() -> u32;
@@ -682,6 +684,16 @@ pub fn hole_counts() -> Vec<(String, u64)> {
         .lines()
         .filter_map(|l| l.split_once('\t').map(|(k, n)| (k.to_string(), n.parse().unwrap_or(0))))
         .collect()
+}
+
+/// The engine's only reference to the model, for `roc_frame`.
+pub fn frame_model_take() -> RocBox {
+    unsafe { boink_engine_frame_take() }
+}
+
+/// The model after a frame (`frame_model_take`).
+pub fn frame_model_put(model: RocBox) {
+    unsafe { boink_engine_frame_put(model) }
 }
 
 /// Bumped by every refresh (`when!` wakeups, R10).

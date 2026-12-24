@@ -501,6 +501,8 @@ impl Run {
         ui::frame_drawn();
         let ms = crate::anim::virtual_ms().unwrap_or(0.0);
         ui::run_frames(&format!("{ms}"), &mut self.log);
+        // The frame loop of `main.game`: one vsync turn a frame.
+        crate::game::vsync();
     }
 
     /// Blitz's own animations run on real time, not on the animation clock (Q8c): a smooth

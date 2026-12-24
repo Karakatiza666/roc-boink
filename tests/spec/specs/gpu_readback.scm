@@ -5,11 +5,12 @@
 ; A `Post` to a port that is not open answers 12 in `mail`, a render op gives `Unsupported`, and a render op
 ; in an arrival turn gives `CommandInvalid` (record 0). The loop runs arrival turns between
 ; vsyncs. The steps move the clock one frame at a time and wait for the GPU between frames: a
-; try of `until` that fails waits 5 s, and the clock moves only between tries. Every host with a frame loop and a GPU path runs it: the web (zig build spec-web-gpu).
+; try of `until` that fails waits 5 s, and the clock moves only between tries. Every host with a frame loop and a GPU path runs it: the web (zig build spec-web-gpu) and
+; Blitz (zig build spec-blitz).
 (test "GPU readback: frame lists, readbacks in order, all or nothing, arrival turns"
   (setup
     (app "tests/spec/gpu_frame.roc")
-    (hosts web))
+    (hosts web blitz))
   (steps
     (click (css "#start"))
     (wait 500)

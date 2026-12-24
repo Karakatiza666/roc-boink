@@ -717,6 +717,19 @@ export fn boink_engine_before_model() abi.RocBox {
     return m;
 }
 
+/// The frame loop (`roc_frame`): the engine's only reference to the model, so the step changes
+/// it in place. The host gives the new one back with `boink_engine_frame_put` before any other
+/// entry; no refresh runs.
+export fn boink_engine_frame_take() abi.RocBox {
+    enter("boink_engine_frame_take");
+    return E.MODEL;
+}
+
+export fn boink_engine_frame_put(model: abi.RocBox) void {
+    E.MODEL = model;
+    leave();
+}
+
 /// The model now, with one more reference for the caller (`Host.model!`). A read
 /// entry: allowed from `boink_host_on_free`.
 export fn boink_engine_model(bh: u64) abi.RocBox {

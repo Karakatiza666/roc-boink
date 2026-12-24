@@ -3,11 +3,11 @@
 ; through an atomic counter (the count and the sum of the items), the histogram with its bins in a
 ; window at offset 256 (the words before it stay 0), and atomicStore, atomicMax, atomicLoad and
 ; atomicCompareExchangeWeak once each. Every host with a GPU path runs it: the web (zig build
-; spec-web-gpu).
+; spec-web-gpu) and Blitz (zig build spec-blitz).
 (test "GPU atomics: atomic and workgroup kernels give the CPU result"
   (setup
     (app "tests/spec/gpu.roc")
-    (hosts web))
+    (hosts web blitz))
   (steps
     (click (css "#atomics"))
     (until 10000 (expect-text (css "#log") "histogram ok; scan ok; append ok; window ok; ops 9,1,7"))
