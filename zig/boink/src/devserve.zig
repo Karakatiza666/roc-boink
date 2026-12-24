@@ -397,7 +397,8 @@ const Exchange = struct {
     fn runtime(x: *Exchange, dir: ?[]const u8) !void {
         const d = dir orelse return x.plain(.service_unavailable, "starting");
         const js = try x.read(try x.join(&.{ d, "runtime.js" })) orelse return x.notFound();
-        const at = std.mem.indexOf(u8, js, start_line) orelse {
+        // Without the line end: a Windows checkout may have CRLF.
+        const at = std.mem.indexOf(u8, js, std.mem.trimEnd(u8, start_line, "\n")) orelse {
             if (!x.s.no_start_line.swap(true, .seq_cst))
                 x.s.say("boink dev: runtime.js has no start line: update devserve.zig (the model is not kept)\n", .{});
             return x.send(.ok, "text/javascript", js, &.{});
@@ -1012,6 +1013,9 @@ test "runtime.js gets the keep line; the add-ons, the boot and dev.js" {
     try testing.expectEqualStrings("boot", (try f.get("/_boink/boot.js")).body);
     for ([_][]const u8{ "/_boink/other.js", "/_boink/gpu.js", "/_boink/nope" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
     try testing.expectEqualStrings("", try f.logText());
+    const crlf = "a\r\n" ++ start_line[0 .. start_line.len - 1] ++ "\r\nz\r\n";
+    try f.write("dir/runtime.js", crlf);
+    try testing.expectEqualStrings("a\r\n" ++ keep_put ++ crlf[3..], (try f.get("/_boink/runtime.js")).body);
     try f.write("dir/runtime.js", "no start");
     for (0..2) |_| try testing.expectEqualStrings("no start", (try f.get("/_boink/runtime.js")).body);
     try testing.expectEqualStrings("boink dev: runtime.js has no start line: update devserve.zig (the model is not kept)\n", try f.logText());

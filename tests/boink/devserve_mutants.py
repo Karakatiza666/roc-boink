@@ -15,6 +15,7 @@ muts = [
     ("host-name: a name that starts like a loopback name is accepted", "eqlIgnoreCase(host[0..end], name)) return true;", "startsWithIgnoreCase(host, name)) return true;"),
     ("origin: a foreign Origin is accepted", 'or !ourHost(o["http://".len..]))', "or false)"),
     ("keepline: runtime.js has no keep line", "&.{ js[0..at], keep_put, js[at..] }", "&.{ js[0..at], js[at..] }"),
+    ("keepline-crlf: a CRLF runtime.js gets no keep line", 'std.mem.indexOf(u8, js, std.mem.trimEnd(u8, start_line, "\\n"))', "std.mem.indexOf(u8, js, start_line)"),
     ("hello-state: hello sends build 0", 'const hello = try event(s.gpa, "hello", s.state);', 'const hello = try event(s.gpa, "hello", State{ .@"error" = s.state.@"error", .specs = s.state.specs, .nokeep = s.state.nokeep });'),
     ("reload-clears: a reload keeps the old error", "                s.clearError();\n                s.clearSpecs();\n                break :blk f;", "                s.clearSpecs();\n                break :blk f;"),
     ("range: a range gets the whole file", "part = parseRange(r, size);", "part = if (r.len == 0) parseRange(r, size) else .whole;"),

@@ -40,7 +40,8 @@
 #       the checks of the archives that the manifest names: one row per target, its sha256 and
 #       bytes; the archive's file list; the binary's format (file(1)); no build-machine path in
 #       the binary (the repository root and $HOME); the aarch64-macos binary has
-#       LC_CODE_SIGNATURE after tar and extraction; the x86_64-linux boink runs `boink check`
+#       LC_CODE_SIGNATURE after tar and extraction; boink.exe imports only kernel32.dll and
+#       ntdll.dll (scripts/pe-imports.py, also at the end of build-one); the x86_64-linux boink runs `boink check`
 #       of a copy of examples/todomvc with a fresh HOME and Roc cache, and its
 #       `boink --version` prints `boink VERSION` (the manifest's version; a build without
 #       -Dversion prints `boink dev`).
@@ -68,7 +69,15 @@ tools_build_one() {
     -Dtarget="$zt" -Dcpu=baseline -Dstrip --prefix "$out" --cache-dir "$TOOLS_WORK/cache-$t" >&2 \
     || { echo "release-tools: boink for $t did not build" >&2; return 1; }
   [ -f "$out/bin/$(tools_exe "$t")" ] || { echo "release-tools: no $out/bin/$(tools_exe "$t")" >&2; return 1; }
+  if [ "$t" = x86_64-windows ]; then
+    tools_pe_imports "$out/bin/boink.exe" || { echo "release-tools: boink.exe imports another DLL" >&2; return 1; }
+  fi
   echo "[release-tools] $t: $(stat -c %s "$out/bin/$(tools_exe "$t")") B" >&2
+}
+
+# tools_pe_imports FILE: the Windows boink imports only kernel32 and ntdll (the Talon x64win link).
+tools_pe_imports() {
+  python3 -I "$TOOLS_ROOT/scripts/pe-imports.py" "$1" kernel32.dll ntdll.dll >&2
 }
 
 # tools_tar DIR ARCHIVE: DIR's files as a deterministic .tar.gz.
@@ -203,6 +212,12 @@ PY
     esac || bad "$f: bin/$exe is $kind"
     if grep -aqF "$TOOLS_ROOT" "$w/$t/bin/$exe"; then bad "$f: bin/$exe contains the build machine's path $TOOLS_ROOT"; fi
     if grep -aqF "$HOME/" "$w/$t/bin/$exe"; then bad "$f: bin/$exe contains the build machine's path $HOME"; fi
+    if [ "$t" = x86_64-windows ]; then
+      tools_pe_imports "$w/$t/bin/$exe" || bad "$f: bin/$exe imports a DLL other than kernel32.dll and ntdll.dll"
+    fi
+    if [ "$t" = x86_64-windows ]; then
+      tools_pe_imports "$w/$t/bin/$exe" || bad "$f: bin/$exe imports a DLL other than kernel32.dll and ntdll.dll"
+    fi
     if [ "$t" = aarch64-macos ]; then
       tools_macho_signed "$w/$t/bin/$exe" || bad "$f: bin/$exe has no ad-hoc signature after extraction"
       python3 -I "$TOOLS_ROOT/scripts/macos-minos.py" "$TOOLS_MIN_MACOS" "$w/$t/bin/$exe" >&2 || bad "$f: bin/$exe does not run on every Mac with macOS $TOOLS_MIN_MACOS"
