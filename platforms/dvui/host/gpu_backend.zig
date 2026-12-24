@@ -481,8 +481,7 @@ pub fn addEvent(self: *GpuBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
     switch (event.type) {
         c.SDL_EVENT_MOUSE_MOTION => {
             if (event.motion.which == c.SDL_TOUCH_MOUSEID and !self.sdl.touch_mouse_events) return false;
-            const ww = self.windowSize().w;
-            const scale = if (ww == 0) 1.0 else self.pixelSize().w / ww;
+            const scale = uirec.pointerScale(self.pixelSize().w, self.windowSize().w);
             return try win.addEventMouseMotion(.{ .pt = .{ .x = event.motion.x * scale, .y = event.motion.y * scale } });
         },
         c.SDL_EVENT_WINDOW_HIDDEN, c.SDL_EVENT_WINDOW_MINIMIZED, c.SDL_EVENT_WINDOW_OCCLUDED => self.visible(false),

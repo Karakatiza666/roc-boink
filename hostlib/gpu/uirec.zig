@@ -68,6 +68,11 @@ pub fn scissor(x: f32, y: f32, w: f32, h: f32) Rect {
     return .{ .x = @intFromFloat(@min(x0, cap)), .y = @intFromFloat(@min(y0, cap)), .w = @intFromFloat(@min(x1 - x0, cap)), .h = @intFromFloat(@min(y1 - y0, cap)) };
 }
 
+/// The physical pixels of one window coordinate (SDL's mouse motion is in window coordinates).
+pub fn pointerScale(pixel_width: f32, window_width: f32) f32 {
+    return if (window_width == 0) 1.0 else pixel_width / window_width;
+}
+
 /// The window draws of a record that was handed early, for the next record.
 const Carry = struct {
     vertices: std.ArrayList(uiframe.Vertex) = .empty,

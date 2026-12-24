@@ -49,6 +49,7 @@ muts = [
     ("P: a skipped record runs no ops", P, "        p.runOps(r);\n", "        if (visible) p.runOps(r);\n", "present: a hidden"),
     ("G: rounds ignore the device lock", G, "        if (d.owner != .none) {", "        if (false) {", "present: the device lock"),
     # The recording side of a window of the DVUI GPU host (uirec.zig; uirec_test.zig).
+    ("uirec: no mouse motion scale", R, "else pixel_width / window_width;", "else pixel_width / window_width * 0 + 1.0;", "uirec: the mouse"),
     ("uirec: green from the second byte always", R, "buf.items[i + 1] = s[order.g];", "buf.items[i + 1] = s[1];", "uirec: byte orders"),
     ("uirec: no alpha keeps the fourth byte", R, "if (order.a) |a| s[a] else 255;", "if (order.a) |a| s[a] else s[3];", "uirec: byte orders"),
     ("uirec: an update from the first row", R, "rows[rect.y * pitch ..][0 .. rect.h * pitch]", "rows[0 .. rect.h * pitch]", "uirec: byte orders"),

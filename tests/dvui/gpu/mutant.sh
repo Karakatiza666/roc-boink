@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # dvui-gpu-window-mutants: each mutant of the GPU host's DVUI backend must fail dvui-gpu-window.
-# mutant.sh ZIG ROC: for each mutant, a copy of platforms/dvui/host with the edit, then
-# `zig build dvui-gpu-window -Ddvui-gpu-host=<copy>` (the checkout is not edited).
+# mutant.sh ZIG ROC [NAME...]: for each mutant (or each NAME), a copy of platforms/dvui/host with
+# the edit, then `zig build dvui-gpu-window -Ddvui-gpu-host=<copy>` (the checkout is not edited).
+# mutant.sh --list: the names (scripts/ci.sh runs each in a job of its own, about 3 min each).
 #
 # | Mutant | Edit | Caught by |
 # | --- | --- | --- |
@@ -12,21 +13,31 @@
 # | frame-early | `frame!` answers before P is done with its record | the answered line: presented < record |
 # | no-slot-pacing | the loop draws with no free record slot | slot waits above 0 |
 # | canvas-not-drawn | the canvas draws no texture | the canvas goldens |
-# | timer-source | the frame loop keeps the 60 Hz timer | the turns at 40 ms per record |
+# | timer-source | the frame loop keeps the 60 Hz timer | more turns than records at 40 ms per record |
 # | empty-turn-no-frame | a turn with an empty list draws no frame | the turns (the loop stalls) |
 # | hidden-runs | a hidden window does not stop the loop | the turns of the hidden window |
 # | throttled-dropped | P's `throttled` does not reach the loop | no stop and retry line |
 # | arrival-waits | no arrival turn while the loop runs | arrival no |
+# | events-to-main | the events of a child window go to the main window | the SDL click in the child window |
 set -u
+muts="shown-early software-always surface-silent display-readback frame-early no-slot-pacing canvas-not-drawn"
+muts="$muts timer-source empty-turn-no-frame hidden-runs throttled-dropped arrival-waits events-to-main"
+if [ "${1:-}" = --list ]; then
+	printf '%s\n' $muts
+	exit 0
+fi
 cd "$(dirname "$0")/../../.."
 root=$PWD
 zig=$1 roc=$2
+shift 2
+for name in "$@"; do
+	case " $muts " in *" $name "*) ;; *) echo "mutant.sh: not a mutant: $name"; exit 2 ;; esac
+done
+[ $# -eq 0 ] || muts="$*"
 B=platforms/dvui/host/gpu_backend.zig
 T=platforms/dvui/host/tasks.zig
 L=platforms/dvui/host/loop.zig
 W=platforms/dvui/host/widgets.zig
-muts="shown-early software-always surface-silent display-readback frame-early no-slot-pacing canvas-not-drawn"
-muts="$muts timer-source empty-turn-no-frame hidden-runs throttled-dropped arrival-waits"
 edit() { # file old new: in the copy of the host
 	python3 -I - "$d/host/$(basename "$1")" "$2" "$3" <<-'PY' || exit 3
 		import sys
@@ -56,6 +67,7 @@ empty-turn-no-frame) edit "$T" "!arrival and game.vsync.slot != null" "false and
 hidden-runs) edit "$L" "c.SDL_WINDOW_OCCLUDED | c.SDL_WINDOW_MINIMIZED | c.SDL_WINDOW_HIDDEN;" "c.SDL_WINDOW_OCCLUDED | c.SDL_WINDOW_MINIMIZED;" ;;
 throttled-dropped) edit "$L" "if (Sdl.takeThrottled()) tasks.gameThrottled();" "_ = Sdl.takeThrottled();" ;;
 arrival-waits) edit "$T" "if (mode == .real and gameRunning() and game.vsync.due(now)) return;" "if (mode == .real and gameRunning()) return;" ;;
+events-to-main) edit "$B" "if (self.window == target) {" "if (self.window == target or true) {" ;;
 	esac
 	n=$((n + 1))
 	timeout 900 "$zig" build -Droc="$roc" -Ddvui -Dgpu -Ddvui-gpu-host="$d/host" dvui-gpu-window --summary none > "$d/out.txt" 2>&1

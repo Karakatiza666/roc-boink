@@ -7,6 +7,11 @@ until 3000 expect windows 2
 type #prefs_name "Ada"
 expect text #echo "Ada"
 screenshot "@SCREENS@/windows.png" #prefs
+# A click as SDL events: the backend routes it to the child window.
+window click #prefs_done
+until 3000 expect windows 1
+click #open_prefs
+until 3000 expect windows 2
 close #prefs
 until 3000 expect windows 1
 click #quit

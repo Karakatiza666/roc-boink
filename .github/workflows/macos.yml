@@ -847,6 +847,8 @@ jobs:
             dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/libhost.a
             dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/libSDL3.a
             dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/libaccesskit.a
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/libhost-gpu.a
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/gpu/libwgpu_native.dylib
             dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/*.tbd
             dist/macos-${{ env.VERSION }}/dvui-arm64mac/headless/libhost.a
             dist/macos-${{ env.VERSION }}/dvui-arm64mac/headless/*.tbd

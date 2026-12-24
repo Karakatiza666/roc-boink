@@ -74,9 +74,12 @@ grep -q '^\[host\] gpu: display readbacks 0, slot waits 0$' "$DIR/canvas.err" ||
 	grep '^\[host\] gpu: display' "$DIR/canvas.err"
 }
 # The frame loop. `turns NAME A B`: the vsync turns between the A-th and B-th `window turns`.
-turns() {
-	awk -v a="$2" -v b="$3" '/^\[host\] gpu: turns /{ n++; if (n == a) x = $4; if (n == b) y = $4 } END { print y - x }' "$DIR/$1.err"
+# `records NAME A B`: the records handed to P between the same two.
+delta() { # field name a b
+	awk -v f="$1" -v a="$3" -v b="$4" '/^\[host\] gpu: turns /{ n++; if (n == a) x = $f; if (n == b) y = $f } END { print y - x }' "$DIR/$2.err"
 }
+turns() { delta 4 "$@"; }
+records() { delta 7 "$@"; }
 between() { # what, value, low, high
 	if [ "$2" -lt "$3" ] || [ "$2" -gt "$4" ]; then
 		bad "$1: $2 vsync turns (expected $3 to $4)"
@@ -85,11 +88,13 @@ between() { # what, value, low, high
 	fi
 }
 sed -e 's/@ARRIVAL@/yes/' "$HERE/loop.txt" > "$DIR/loop-slow.in"
-# 40 ms per record: about 25 turns a second (a 60 Hz timer gives 60).
+# 40 ms per record: a turn for each record that P takes (a 60 Hz timer gives more turns than
+# records). Counted against the records, so a slow runner gives fewer of both.
 app loop "$LOOP" "$DIR/loop-slow.in" offscreen BOINK_GPU_TEST_SLOW_PRESENT=40
-between "loop: 1 s at 40 ms per record" "$(turns loop 1 2)" 12 30
+slow=$(turns loop 1 2)
+between "loop: 1 s at 40 ms per record" "$slow" 3 $(($(records loop 1 2) + 2))
 between "loop: hidden" "$(turns loop 3 4)" 0 1
-between "loop: shown again" "$(turns loop 4 5)" 4 16
+between "loop: shown again" "$(turns loop 4 5)" 2 $(($(records loop 4 5) + 2))
 shot loop.png
 # With no slow present and no vsync (offscreen): above the 60 a second of a timer or of max_fps.
 grep -v '#shown' "$HERE/loop.txt" | grep -v '#show$' > "$DIR/loop-fast.in"

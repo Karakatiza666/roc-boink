@@ -136,3 +136,9 @@ test "uirec: a read of a target in a frame keeps the window draws and the destro
     try std.testing.expect(w.handed >= 2);
     _ = try w.present();
 }
+
+test "uirec: the mouse motion scale" {
+    try std.testing.expectEqual(@as(f32, 2), rec.pointerScale(640, 320));
+    try std.testing.expectEqual(@as(f32, 1.5), rec.pointerScale(480, 320));
+    try std.testing.expectEqual(@as(f32, 1), rec.pointerScale(320, 0));
+}

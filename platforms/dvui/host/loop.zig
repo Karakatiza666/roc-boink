@@ -92,6 +92,9 @@
 //!     args "..."                   (first line) the init flags; `--boink-test` passes them to init!
 //!     window hide|show|turns       (the GPU host) the main window goes or comes back, as a
 //!                                  compositor does it; `turns` prints the frame loop's counts
+//!                                  and the records handed to P
+//!     window click SEL [@n]        (the GPU host) a click as SDL events (motion, down, up) to the
+//!                                  SDL window of the node, so the backend routes them
 //!
 //! As in the headless driver (`checks.zig`, `--boink-test`): `text "..."` in place of SEL, the
 //! exactly-one rule for interaction selectors (else `@n`), the nearest-match hint on a miss,
@@ -1033,6 +1036,8 @@ const Action = union(enum) {
     click_tag: struct { h: u32, k: u32 },
     /// SDL drop events at the node's center.
     drop: struct { h: u32, paths: []const u8 },
+    /// SDL pointer events of a left click at the node's center, to its SDL window.
+    sdl_click: u32,
     /// A click on a decoration button of window node `h`'s OS window (`decor.zig`).
     decor: struct { h: u32, b: decor.Button },
 };
@@ -1298,6 +1303,39 @@ const Input = struct {
                 if (td == null or !td.?.visible) return in.notYet(d.h, "has no decoration button (decorations not drawn by the app)");
                 _ = tw.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
                 in.click();
+            },
+            .sdl_click => |h| {
+                var buf: [16]u8 = undefined;
+                const tw = windows.windowOf(&st.walker, h, &st.win);
+                const td = tw.tags.get(tagOf(h, &buf));
+                if (td == null or !td.?.visible) return in.notYet(h, "has no visible DVUI widget");
+                // Physical pixels back to window coordinates, as SDL gives them.
+                const be: *Sdl = tw.backend.impl;
+                var ww: c_int = 0;
+                var pw: c_int = 0;
+                _ = c.SDL_GetWindowSize(be.window, &ww, null);
+                _ = c.SDL_GetWindowSizeInPixels(be.window, &pw, null);
+                const s: f32 = if (ww > 0) @as(f32, @floatFromInt(pw)) / @as(f32, @floatFromInt(ww)) else 1;
+                const at = td.?.rect.center();
+                const id = c.SDL_GetWindowID(be.window);
+                var ev = std.mem.zeroes(c.SDL_Event);
+                ev.type = c.SDL_EVENT_MOUSE_MOTION;
+                ev.motion.windowID = id;
+                ev.motion.x = at.x / s;
+                ev.motion.y = at.y / s;
+                _ = c.SDL_PushEvent(&ev);
+                for ([_]bool{ true, false }) |down| {
+                    ev = std.mem.zeroes(c.SDL_Event);
+                    ev.type = if (down) c.SDL_EVENT_MOUSE_BUTTON_DOWN else c.SDL_EVENT_MOUSE_BUTTON_UP;
+                    ev.button.windowID = id;
+                    ev.button.button = c.SDL_BUTTON_LEFT;
+                    ev.button.down = down;
+                    ev.button.x = at.x / s;
+                    ev.button.y = at.y / s;
+                    _ = c.SDL_PushEvent(&ev);
+                }
+                // One more frame: the pushed events go in.
+                dvui.refresh(null, @src(), null);
             },
             .drop => |d| {
                 var buf: [16]u8 = undefined;
@@ -1673,6 +1711,10 @@ const Input = struct {
         }
         // The GPU host: `window hide|show` as a compositor does it, and `window turns` prints
         // the frame loop's counts (tests/dvui/gpu).
+        if (gpu_host and eq(u8, cmd, "window") and w.len == 3 and eq(u8, w[1], "click")) {
+            const h = in.target(w[2], nth, "click") orelse return;
+            return in.event(h, "click", &.{.{ .sdl_click = h }});
+        }
         if (gpu_host and eq(u8, cmd, "window") and w.len == 2) {
             if (eq(u8, w[1], "hide")) {
                 _ = c.SDL_HideWindow(st.back.window);
@@ -1680,8 +1722,8 @@ const Input = struct {
                 _ = c.SDL_ShowWindow(st.back.window);
             } else if (eq(u8, w[1], "turns")) {
                 const n = tasks.gameCounts() orelse [2]u64{ 0, 0 };
-                std.debug.print("[host] gpu: turns {d} {d}\n", .{ n[0], n[1] });
-            } else return in.fail("window hide, show or turns", .{});
+                std.debug.print("[host] gpu: turns {d} {d} records {d}\n", .{ n[0], n[1], if (comptime gpu_host) Sdl.handedCount() else 0 });
+            } else return in.fail("window hide, show, turns or click SEL", .{});
             return in.ok();
         }
         if (eq(u8, cmd, "quit") and w.len == 1) {

@@ -2994,7 +2994,7 @@ fn dvuiGpuHost(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     return gpu_host_memo;
 }
 
-/// The `window` host as dvui-release builds it, from `gpuHostPath` (the mutants' copies).
+/// The `window` host as dvui-release builds it, from the checkout (no mutant edits it, so it is built once).
 fn dvuiPlainWindowHost(b: *std.Build, target: std.Build.ResolvedTarget) ?DvuiGpuHost {
     const accesskit = accessKitOn(b, target);
     const dvui_dep = b.lazyDependency("dvui", .{
@@ -3007,7 +3007,7 @@ fn dvuiPlainWindowHost(b: *std.Build, target: std.Build.ResolvedTarget) ?DvuiGpu
         .accesskit = @as(enum { static, off }, if (accesskit) .static else .off),
     }) orelse return null;
     const lib = b.addLibrary(.{ .linkage = .static, .name = "host-window-plain", .root_module = b.createModule(.{
-        .root_source_file = gpuHostPath(b, "main_dvui.zig"),
+        .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
         .target = target,
         .optimize = .ReleaseSafe,
         .link_libc = true,

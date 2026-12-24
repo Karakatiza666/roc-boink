@@ -10,8 +10,8 @@ release-bundle job, each in a step whose `if` needs the job's upload line and wh
 their files by their names and nothing else. release-macos: the Roc bundles roc-boink-macos (the platform,
 with libhost.a and the generated .tbd stubs inside), roc-boink-core and roc-boink-appkit, manifest-macos.json,
 stubs.txt (the generator's summary: install names, sizes, counts, sha256), and dvui-arm64mac/, the arm64mac
-half of the DVUI platform bundle (its static libraries, .tbd stubs, link lines and summaries), which the
-release on Linux bundles. release-ios: the Roc bundles roc-boink-ios, roc-boink-core and roc-boink-mobile,
+half of the DVUI platform bundle (its static libraries, the GPU host's too, wgpu-native, .tbd stubs, link
+lines and summaries), which the release on Linux bundles. release-ios: the Roc bundles roc-boink-ios, roc-boink-core and roc-boink-mobile,
 manifest-ios.json and header-ios.roc. So a .tbd stub leaves the runner only in release-macos. The second
 exception: the artifact boink-macos of the Linux job boink-macos-archive, the boink archive of a release for
 aarch64-macos (the same file users download) and its .sha256, for release-bundle to test on the Mac; kept
@@ -34,7 +34,8 @@ EXCEPTION_IF = "needs.select.outputs.release_bundle_upload == 'true'"
 EXCEPTIONS = {
     "release-macos": (
         re.compile(r"dist/macos-X/(roc-boink-(macos|core|appkit)-\*\.tar\.zst"
-                   r"|dvui-arm64mac/(window/lib(host|SDL3|accesskit)\.a|headless/libhost\.a|(window|headless)/\*\.tbd))"),
+                   r"|dvui-arm64mac/(window/lib(host|host-gpu|SDL3|accesskit)\.a|gpu/libwgpu_native\.dylib"
+                   r"|headless/libhost\.a|(window|headless)/\*\.tbd))"),
         {"dist/macos-X/manifest-macos.json", "dist/macos-X/stubs.txt"}
         | {"dist/macos-X/dvui-arm64mac/" + f for f in ("window.inputs", "headless.inputs", "stubs-window.txt", "stubs-headless.txt", "build.txt")},
     ),

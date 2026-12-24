@@ -34,6 +34,9 @@
 # With `bundle_url` (the release URL of roc-boink-dvui-platform) mac-targets and release are
 # skipped and the target jobs take urls.txt, SHA256SUMS and the boink archives of that release.
 # Each target job ends with the line `[dvui-smoke] all passed: ...`.
+# The DVUI GPU host (window-gpu), a job of its own that needs no other:
+#   gpu-x64glibc    ubuntu-latest: scripts/ci.sh gpu-present-x11, dvui-gpu-window and its mutants (Xvfb,
+#                   the SwiftShader ICD of the Playwright headless shell).
 # Spike S3 (no product code), jobs of their own:
 #   gpu-surface-windows  a wgpu-native surface on an SDL window: D3D12 and WARP
 #   gpu-surface-macos    the same on Metal (SDL_Metal_CreateView)
@@ -474,6 +477,45 @@ jobs:
             .tmp/ci-logs/*.log
             .tmp/smoke/log/
             .tmp/smoke/apps/window/counter.png
+          retention-days: 7
+
+  gpu-x64glibc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      RELEASE_GATE: '1'
+    steps:
+      - uses: actions/checkout@v7
+      # The zig package store (the downloads of build.zig.zon). Zig checks each package hash.
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
+          key: zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-
+      - name: Fetch tools (zig, roc, the headless shell with SwiftShader)
+        run: scripts/fetch-tools.sh
+      - name: Xvfb, the Vulkan loader and the X11 libraries of the window
+        run: sudo apt-get update && sudo apt-get install -y xvfb libvulkan1 libx11-6 libxext6 libxcursor1 libxi6 libxrandr2
+      # scripts/ci.sh runs each job in `systemd-run --user --scope` (the development machine's
+      # memory cap). Where the runner has no user systemd, a shim drops its options.
+      - name: systemd-run shim when there is no user systemd
+        run: |
+          if ! systemd-run --user --scope --quiet true 2> /dev/null; then
+            mkdir -p "$HOME/shim"
+            printf '%s\n' '#!/bin/sh' 'while [ $# -gt 0 ]; do case $1 in -p) shift 2 ;; -*) shift ;; *) break ;; esac; done' 'exec "$@"' > "$HOME/shim/systemd-run"
+            chmod +x "$HOME/shim/systemd-run"
+            echo "$HOME/shim" >> "$GITHUB_PATH"
+          fi
+      - name: The GPU host steps of scripts/ci.sh
+        run: scripts/ci.sh --only gpu-present-x11,dvui-gpu-window,dvui-gpu-window-mutants
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-gpu-x64glibc
+          include-hidden-files: true
+          path: .tmp/ci/*.log
           retention-days: 7
 
   # Spike S3 (docs/design/gpu-worker-design.md 10.4): tests/dvui/gpu-surface, no product code. These
