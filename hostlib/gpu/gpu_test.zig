@@ -918,3 +918,8 @@ test "a frame list with no adapter: its reads answer 3 and the report says why" 
     try std.testing.expectEqual(@as(u32, 3), reads[0].status);
     try expectReport(&a, 0x8005, null, "no GPU adapter");
 }
+
+// The present thread of the DVUI GPU host (present.zig) on the same adapter.
+test {
+    _ = @import("present_test.zig");
+}

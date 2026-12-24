@@ -1,11 +1,14 @@
-# Mutants of the command list replay of hostlib/gpu (commands.zig, gpu.zig): each edit must fail a
-# test of gpu_test.zig on a real adapter. Run by gpu-zig-test on a Linux x64 build host, which gives
+# Mutants of the command list replay and the present thread of hostlib/gpu (commands.zig, gpu.zig,
+# present.zig, uiframe.zig): each edit must fail a test of gpu_test.zig or present_test.zig on a
+# real adapter. Run by gpu-zig-test on a Linux x64 build host, which gives
 # the arguments: python3 -I tests/gpu/mutants.py ZIG WGPU_C.zig LIBWGPU.a
 # Exits 1 when a mutant survives, does not apply or does not compile. No adapter: skipped.
 import os, shutil, subprocess, sys
 
 G = "gpu.zig"
 C = "commands.zig"
+P = "present.zig"
+U = "uiframe.zig"
 muts = [
     ("R13: one submission", G, "if (ticket == 0 and last_read != null and last_read.? < last_work) last_read else null;", "null;", "R13"),
     ("T5: a render pass of an arrival turn is only unsupported", G, "if (arrival) return failed(9, i,", "if (arrival and i == 9999) return failed(9, i,", "render passes"),
@@ -28,6 +31,21 @@ muts = [
     ("lost: no report", G, "if (g.framed) g.report(commands.device_lost, 0, g.lost_buf[0..g.lost_len]);", "", "lost device"),
     ("136: the error text has no record", G, 'return g.textAnswer(f.status, "command {d}: {s}", .{ f.index, f.text() });', 'return g.textAnswer(f.status, "{s}", .{f.text()});', "kinds 136"),
     ("limits: no reads of one list", G, "if (n_reads > commands.max_reads or", "if (n_reads > 100000 or", "kinds 136"),
+    # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
+    ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),
+    ("P: the canvas texture is not bound", P, "const t = p.s.canvasTexture(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),
+    ("P: frame lists have no gate", P, "try p.s.frameListAfter(list, frame, arrival, gate);", "try p.s.frameListAfter(list, frame, arrival, gate * 0);", "present: two records"),
+    ("G: the gate is always open", G, "return g.load(.acquire) >= j.gate;", "return g.load(.acquire) >= 0;", "present: two records"),
+    ("P: the scissor is ignored", P, "lib.wgpuRenderPassEncoderSetScissorRect(e.pass, sx, sy, sw, sh);", "lib.wgpuRenderPassEncoderSetScissorRect(e.pass, 0, 0, e.tw, e.th);", "present: a record"),
+    ("P: blend add as over", P, ".dstFactor = if (blend == .add) one else", ".dstFactor = if (blend == .copy) one else", "present: a record"),
+    ("P: blend copy as over", P, "target.blend = if (blend == .copy) null else &bs;", "target.blend = &bs;", "present: a record"),
+    ("P: a destroyed texture stays", P, ".destroy => |id| if (p.textures.fetchRemove(id)) |old| releaseTex(old.value),", ".destroy => |id| if (p.textures.get(id)) |old| {\n                _ = old;\n            },", "present: a record"),
+    ("P: destroys run before the draws", P, "        p.runOps(r);\n", "        p.runOps(r);\n        p.runDestroys(r);\n", "present: a record"),
+    ("ids: a destroyed id is used again", U, "i.next +%= 1;", "i.next +%= 0;", "present: a record"),
+    ("P: reads of a BGRA window keep BGRA", P, "while (i < line) : (i += 4) std.mem.swap(u8, &out[i], &out[i + 2]);", "while (i < line) : (i += 4) {}", "present: a record"),
+    ("P: a skipped record draws no target", P, "if (buffers_ok) p.encode(", "if (buffers_ok and frame_tex != null) p.encode(", "present: a hidden"),
+    ("P: a skipped record runs no ops", P, "        p.runOps(r);\n", "        if (visible) p.runOps(r);\n", "present: a hidden"),
+    ("G: rounds ignore the device lock", G, "        if (d.owner != .none) {", "        if (false) {", "present: the device lock"),
 ]
 
 

@@ -34,4 +34,36 @@ export fn boink_gpu_compile_check(native: *anyopaque) void {
     a.deinit(std.heap.page_allocator);
     var b = s.screen("a") catch return;
     b.deinit(std.heap.page_allocator);
+    present(s, native);
+}
+
+/// The present thread of the DVUI GPU host.
+fn present(s: *gpu.Service, native: *anyopaque) void {
+    const ui = gpu.uiframe;
+    const p = gpu.present.Present.start(std.heap.page_allocator, s, .{}) catch return;
+    defer p.stop();
+    const id = p.addWindow(.{ .win32 = .{ .hinstance = null, .hwnd = native } }, 4, 4) catch p.addOffscreen(4, 4) catch return;
+    _ = p.why();
+    p.setVisible(id, true);
+    const r = p.record(id, 4, 4, 0) orelse return;
+    var ids: ui.Ids = .{};
+    const t = ids.take();
+    r.create(.{ .id = t, .w = 1, .h = 1 }, &.{ 1, 2, 3, 4 }) catch {};
+    r.update(t, 1, .{ .x = 0, .y = 0, .w = 1, .h = 1 }, &[_]u8{ 1, 2, 3, 4 }) catch {};
+    r.renderTarget(t) catch {};
+    r.clearTarget(t) catch {};
+    const v = [_]ui.Vertex{.{ .pos = .{ 0, 0 }, .col = .{ 1, 1, 1, 1 } }};
+    r.draw(.{ .canvas = .{ .handle = 1 } }, .add, &v, &.{ 0, 0, 0 }, null) catch {};
+    var out: [64]u8 = undefined;
+    r.read(0, .{ .x = 0, .y = 0, .w = 1, .h = 1 }, &out) catch {};
+    r.destroy(t) catch {};
+    _ = r.readsOk();
+    p.frameList("", 1, false) catch {};
+    const seq = p.hand(r) catch return p.drop(r);
+    p.wait(seq);
+    _ = p.freeSlots(id);
+    _ = p.statsNow();
+    p.testHold(false);
+    p.removeWindow(id);
+    s.testSleep(1);
 }

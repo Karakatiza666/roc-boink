@@ -5,8 +5,9 @@
 //! Placement rule (6.8): this file imports nothing of an engine root and calls no Swift or JNI
 //! symbol. The host gives the allocator (thread-safe), a wake function and the native surfaces.
 //!
-//! Threads (6.2): every `wgpu-native` call runs on the one GPU thread of a `Service`, never on a
-//! fiber stack. The host thread calls `submit` (the request is copied), then waits for `wake(ctx,
+//! Threads (6.2): every `wgpu-native` call runs on the one GPU thread of a `Service` (G), never on
+//! a fiber stack, or on the present thread P of the DVUI GPU host (`present.zig`) under the device
+//! lock (`DeviceLock`). The host thread calls `submit` (the request is copied), then waits for `wake(ctx,
 //! ticket)` (called on the GPU thread) and takes the answer with `take`. `free`, `endScope` and the
 //! surface events are queued in order with the requests, so the handle table, the owners and the
 //! pipeline cache (`table.zig`) belong to the GPU thread alone.
@@ -25,6 +26,9 @@ const commands = @import("commands.zig");
 pub const c = @import("wgpu_c");
 
 pub const Table = table;
+/// The present thread of the DVUI GPU host and its frame record.
+pub const present = @import("present.zig");
+pub const uiframe = @import("uiframe.zig");
 
 /// A native surface that the host gives for an element name (6.6). `none`: no window (a test or a
 /// headless host); `frame!` then draws into an offscreen screen texture.
@@ -73,7 +77,7 @@ pub const Answer = struct {
 
 // ------------------------------------------------------------------ the host side
 
-const Op = enum { kind, free, end_scope, cancel, surface_ready, surface_resized, surface_gone, screen, frame_list, hold, lose, stop };
+const Op = enum { kind, free, end_scope, cancel, surface_ready, surface_resized, surface_gone, screen, frame_list, hold, lose, sleep, stop };
 
 const Job = struct {
     op: Op,
@@ -87,6 +91,8 @@ const Job = struct {
     w: u32 = 0,
     h: u32 = 0,
     arrival: bool = false,
+    /// A frame list runs when P's count of records reaches this (0: at once).
+    gate: u64 = 0,
 };
 
 pub const Service = struct {
@@ -104,6 +110,14 @@ pub const Service = struct {
     events: std.ArrayList(u8) = .empty,
     /// The submissions of command lists so far (tests: the split of R13).
     submits: u64 = 0,
+    /// The device lock of G and the present thread P (`DeviceLock`).
+    dev: DeviceLock = .{},
+    /// P's count of records that it submitted or skipped; a gated frame list waits for it.
+    present_gate: ?*const std.atomic.Value(u64) = null,
+    /// The frame number of the last frame list that G ran (submitted or refused).
+    frame_run: u64 = 0,
+    /// Errors outside an error scope (P pushes none).
+    uncaptured: std.atomic.Value(u32) = .init(0),
     /// GPU thread state.
     gpu: Gpu = undefined,
 
@@ -199,11 +213,93 @@ pub const Service = struct {
     /// `frame`: the number that its readbacks carry. `arrival`: the list of an arrival turn,
     /// which must hold no render pass.
     pub fn frameList(s: *Service, list: []const u8, frame: u64, arrival: bool) !void {
+        return s.frameListAfter(list, frame, arrival, 0);
+    }
+
+    /// `frameList` that runs only when P has submitted or skipped `gate` records (`present.zig`
+    /// gives the gate). The jobs behind it wait too, so the order stays.
+    pub fn frameListAfter(s: *Service, list: []const u8, frame: u64, arrival: bool, gate: u64) !void {
         const b = try s.gpa.dupe(u8, list);
-        s.push(.{ .op = .frame_list, .num = frame, .body = b, .arrival = arrival }) catch |e| {
+        s.push(.{ .op = .frame_list, .num = frame, .body = b, .arrival = arrival, .gate = gate }) catch |e| {
             s.gpa.free(b);
             return e;
         };
+    }
+
+    // ---------------------------------------------------------------- for the present thread P
+
+    /// The objects of the device that P shares with G.
+    pub const Device = struct {
+        instance: c.WGPUInstance,
+        adapter: c.WGPUAdapter,
+        device: c.WGPUDevice,
+        queue: c.WGPUQueue,
+        backend: c.WGPUBackendType,
+        limits: c.WGPULimits,
+    };
+
+    /// The device, once a kind (120) has opened it; null when there is none.
+    pub fn device(s: *Service) ?Device {
+        s.lock.lock();
+        defer s.lock.unlock();
+        const g = &s.gpu;
+        if (!g.opened or g.fail != null or g.device == null) return null;
+        return .{ .instance = g.instance, .adapter = g.adapter, .device = g.device, .queue = g.queue, .backend = g.backend, .limits = g.limits };
+    }
+
+    /// Give P's count of records; once, before the first gated frame list.
+    pub fn attachPresent(s: *Service, gate: *const std.atomic.Value(u64)) void {
+        s.lock.lock();
+        defer s.lock.unlock();
+        s.present_gate = gate;
+    }
+
+    /// Wake G (P's count of records changed).
+    pub fn kick(s: *Service) void {
+        s.lock.lock();
+        s.cond.broadcast();
+        s.lock.unlock();
+    }
+
+    /// Wait until G has run the frame list of `frame` (true), or the device is lost or `ms` passed.
+    pub fn waitFrameRun(s: *Service, frame: u64, ms: u32) bool {
+        s.lock.lock();
+        defer s.lock.unlock();
+        var waited: u32 = 0;
+        while (s.frame_run < frame) {
+            if (s.gpu.isLost() or s.gpu.stopping or waited >= ms) return false;
+            s.cond.timedWait(&s.lock, 10);
+            waited += 10;
+        }
+        return true;
+    }
+
+    pub fn isLost(s: *Service) bool {
+        return s.gpu.isLost();
+    }
+
+    /// The text of the loss (valid once `isLost`).
+    pub fn lostText(s: *Service) []const u8 {
+        return s.gpu.lost_buf[0..s.gpu.lost_len];
+    }
+
+    pub fn uncapturedErrors(s: *Service) u32 {
+        return s.uncaptured.load(.monotonic);
+    }
+
+    /// A `WGPUSurface` of a native window for the device's backend. P only, with the device lock.
+    pub fn nativeSurface(s: *Service, native: Native) SurfaceError!c.WGPUSurface {
+        return s.gpu.nativeSurface(native);
+    }
+
+    pub const SurfaceError = Gpu.SurfaceError;
+    pub const surfaceWhy = Gpu.surfaceWhy;
+
+    /// The texture that the kernels of the surface handle `id` write (a canvas), else null. P
+    /// only, with the device lock (G changes the table only in its rounds).
+    pub fn canvasTexture(s: *Service, id: u64) c.WGPUTexture {
+        const e = s.gpu.handles.get(id, .surface) orelse return null;
+        return e.obj.surface.storage;
     }
 
     /// The arrivals since the last take (owned by the caller), else null: `body` is
@@ -246,6 +342,12 @@ pub const Service = struct {
     /// Test hook: behave as after a lost device.
     pub fn testLose(s: *Service) void {
         s.push(.{ .op = .lose }) catch {};
+    }
+
+    /// Test hook: the thread is busy for about `ms` (in the order of the jobs, without the device
+    /// lock).
+    pub fn testSleep(s: *Service, ms: u32) void {
+        s.push(.{ .op = .sleep, .w = ms }) catch {};
     }
 
     /// Kind 127 (no wait): free any handle. A later use answers 9.
@@ -330,29 +432,68 @@ pub const Service = struct {
         s.opts.wake(s.opts.ctx, ticket);
     }
 
+    /// A frame list with a gate waits for P's count of records.
+    fn gateOpen(s: *Service, j: *const Job) bool {
+        if (j.op != .frame_list or j.gate == 0) return true;
+        const g = s.present_gate orelse return true;
+        return g.load(.acquire) >= j.gate;
+    }
+
     fn threadMain(s: *Service) void {
+        // A round that could not run: the device lock was P's, or the first job waits for P.
+        var deferred = false;
         while (true) {
             s.lock.lock();
             // While a map is pending the thread polls every millisecond; it never waits on one.
-            if (s.gpu.inflight.items.len > 0) {
+            if (deferred) {
+                if (!s.gpu.stopping) s.cond.timedWait(&s.lock, 1);
+            } else if (s.gpu.inflight.items.len > 0) {
                 if (s.jobs.items.len == 0 and !s.gpu.stopping) s.cond.timedWait(&s.lock, 1);
             } else while (s.jobs.items.len == 0 and !s.gpu.stopping) s.cond.wait(&s.lock);
-            if (s.jobs.items.len == 0) {
-                const stopping = s.gpu.stopping;
+            deferred = false;
+            if (s.jobs.items.len > 0 and s.jobs.items[0].op == .stop) {
+                var j = s.jobs.orderedRemove(0);
                 s.lock.unlock();
-                if (stopping) break;
-                s.gpu.poll();
-                continue;
-            }
-            var j = s.jobs.orderedRemove(0);
-            s.lock.unlock();
-            if (j.op == .stop) {
                 s.dropJob(&j);
                 break;
             }
-            s.gpu.run(&j);
-            s.dropJob(&j);
+            if (s.jobs.items.len == 0 and s.gpu.stopping) {
+                s.lock.unlock();
+                break;
+            }
+            if (s.jobs.items.len > 0 and s.jobs.items[0].op == .sleep) {
+                const j = s.jobs.orderedRemove(0);
+                var left = j.w;
+                while (left > 0) : (left -|= 5) s.cond.timedWait(&s.lock, 5);
+                s.lock.unlock();
+                continue;
+            }
+            // Each round (a job and a poll) holds the device lock; G never waits for it.
+            if (!s.dev.tryG()) {
+                s.lock.unlock();
+                deferred = true;
+                continue;
+            }
+            var job: ?Job = null;
+            if (s.jobs.items.len > 0) {
+                if (s.gateOpen(&s.jobs.items[0])) job = s.jobs.orderedRemove(0) else deferred = true;
+            }
+            s.lock.unlock();
+            var ran: ?u64 = null;
+            if (job) |*j| {
+                if (j.op == .frame_list) ran = j.num;
+                s.gpu.run(j);
+                s.dropJob(j);
+            }
             s.gpu.poll();
+            s.dev.unlockG();
+            // After the poll: the arrivals of the list are out before the waiters wake.
+            if (ran) |f| {
+                s.lock.lock();
+                s.frame_run = @max(s.frame_run, f);
+                s.cond.broadcast();
+                s.lock.unlock();
+            }
         }
         s.gpu.deinit();
     }
@@ -419,41 +560,41 @@ const Thread = if (windows) struct {
     }
 };
 
-const Lock = if (windows) struct {
+pub const Lock = if (windows) struct {
     srw: ?*anyopaque = null,
-    fn lock(l: *@This()) void {
+    pub fn lock(l: *@This()) void {
         win.AcquireSRWLockExclusive(&l.srw);
     }
-    fn unlock(l: *@This()) void {
+    pub fn unlock(l: *@This()) void {
         win.ReleaseSRWLockExclusive(&l.srw);
     }
 } else struct {
     m: std.c.pthread_mutex_t = std.c.PTHREAD_MUTEX_INITIALIZER,
-    fn lock(l: *@This()) void {
+    pub fn lock(l: *@This()) void {
         _ = posix.pthread_mutex_lock(&l.m);
     }
-    fn unlock(l: *@This()) void {
+    pub fn unlock(l: *@This()) void {
         _ = posix.pthread_mutex_unlock(&l.m);
     }
 };
 
-const Cond = if (windows) struct {
+pub const Cond = if (windows) struct {
     cv: ?*anyopaque = null,
-    fn wait(cv: *@This(), l: *Lock) void {
+    pub fn wait(cv: *@This(), l: *Lock) void {
         _ = win.SleepConditionVariableSRW(&cv.cv, &l.srw, 0xFFFFFFFF, 0);
     }
-    fn timedWait(cv: *@This(), l: *Lock, ms: u32) void {
+    pub fn timedWait(cv: *@This(), l: *Lock, ms: u32) void {
         _ = win.SleepConditionVariableSRW(&cv.cv, &l.srw, ms, 0);
     }
-    fn broadcast(cv: *@This()) void {
+    pub fn broadcast(cv: *@This()) void {
         win.WakeAllConditionVariable(&cv.cv);
     }
 } else struct {
     cv: std.c.pthread_cond_t = .{},
-    fn wait(cv: *@This(), l: *Lock) void {
+    pub fn wait(cv: *@This(), l: *Lock) void {
         _ = posix.pthread_cond_wait(&cv.cv, &l.m);
     }
-    fn timedWait(cv: *@This(), l: *Lock, ms: u32) void {
+    pub fn timedWait(cv: *@This(), l: *Lock, ms: u32) void {
         var t: std.c.timespec = undefined;
         _ = posix.clock_gettime(0, &t); // CLOCK_REALTIME, the clock of the condition variable
         t.nsec += @intCast(ms * std.time.ns_per_ms);
@@ -463,8 +604,69 @@ const Cond = if (windows) struct {
         }
         _ = posix.pthread_cond_timedwait(&cv.cv, &l.m, &t);
     }
-    fn broadcast(cv: *@This()) void {
+    pub fn broadcast(cv: *@This()) void {
         _ = posix.pthread_cond_broadcast(&cv.cv);
+    }
+};
+
+// ------------------------------------------------------------------ the device lock
+
+/// The device lock of G and the present thread P, a fix for wgpu-native v29.0.1.1.
+///
+/// wgpu-core 29 holds the device fence lock across `wgpuSurfaceGetCurrentTexture` (up to its fixed
+/// 1000 ms timeout) and `wgpuSurfacePresent`: a submit or poll of G at that time waits as long
+/// (spike DVP0). So P holds this lock around acquire, present and configure. P also holds it around
+/// its create and encode calls, as the error scopes of a device are one stack for all threads and
+/// G's rounds push scopes. G only tries it at the start of a round (a job and a poll) and defers the
+/// round when P has it: G never blocks here, and a round that G wants goes before P's next hold.
+/// No wgpu-native release is built on wgpu-core 30 yet (it has no fence lock across acquire and
+/// present). With one, P keeps this lock only around its create and encode calls: see
+/// `Present.surfaceHold` in present.zig, the one place to change.
+pub const DeviceLock = struct {
+    m: Lock = .{},
+    cv: Cond = .{},
+    owner: enum { none, g, p } = .none,
+    g_wants: bool = false,
+    g_rounds: u64 = 0,
+
+    fn tryG(d: *DeviceLock) bool {
+        d.m.lock();
+        defer d.m.unlock();
+        if (d.owner != .none) {
+            d.g_wants = true;
+            return false;
+        }
+        d.owner = .g;
+        d.g_wants = false;
+        return true;
+    }
+
+    fn unlockG(d: *DeviceLock) void {
+        d.m.lock();
+        d.owner = .none;
+        d.g_rounds += 1;
+        d.cv.broadcast();
+        d.m.unlock();
+    }
+
+    /// P: wait for the lock. When G waits for it, G first gets one round (P waits up to 3 ms).
+    pub fn lockP(d: *DeviceLock) void {
+        d.m.lock();
+        defer d.m.unlock();
+        const round = d.g_rounds;
+        var tries: u32 = 0;
+        while (d.owner != .none or (d.g_wants and d.g_rounds == round and tries < 3)) : (tries += 1) d.cv.timedWait(&d.m, 1);
+        d.owner = .p;
+    }
+
+    /// P: give the lock back; wake G when it waits for it.
+    pub fn unlockP(d: *DeviceLock, s: *Service) void {
+        d.m.lock();
+        d.owner = .none;
+        const wants = d.g_wants;
+        d.cv.broadcast();
+        d.m.unlock();
+        if (wants) s.kick();
     }
 };
 
@@ -506,7 +708,8 @@ const Known = struct { native: Native, w: u32, h: u32, id: ?u32 = null };
 const Waiter = struct { ticket: u64, kind: u32, name: []u8 = &.{}, id: u32 = 0, w: u32 = 0, h: u32 = 0 };
 
 /// A staging buffer that holds the `ReadBuffer` bytes of one submission.
-const Slab = struct { buf: c.WGPUBuffer = null, cap: u64 = 0, used: bool = false, done: bool = false, ok: bool = false };
+/// `done` and `ok` are atomic: the map callback runs on the thread that polls or submits, G or P.
+const Slab = struct { buf: c.WGPUBuffer = null, cap: u64 = 0, used: bool = false, done: std.atomic.Value(bool) = .init(false), ok: std.atomic.Value(bool) = .init(false) };
 
 /// The ring of slabs grows to this many.
 const max_slabs = 8;
@@ -553,7 +756,9 @@ const Gpu = struct {
     /// Set when the device could not be made: the answer of every kind.
     fail: ?struct { status: u16, text: []const u8 } = null,
     fail_buf: [512]u8 = undefined,
-    lost: bool = false,
+    /// Set by the device-lost callback, which may run on P.
+    lost: std.atomic.Value(bool) = .init(false),
+    lost_claim: std.atomic.Value(bool) = .init(false),
     lost_buf: [256]u8 = undefined,
     lost_len: usize = 0,
     instance: c.WGPUInstance = null,
@@ -581,7 +786,7 @@ const Gpu = struct {
 
     fn deinit(g: *Gpu) void {
         // A map that is pending calls back into `slabs`: wait for it.
-        for (&g.slabs) |*sl| if (sl.used and !sl.done and g.device != null) {
+        for (&g.slabs) |*sl| if (sl.used and !sl.done.load(.acquire) and g.device != null) {
             _ = lib.wgpuDevicePoll(g.device, 1, null);
             lib.wgpuInstanceProcessEvents(g.instance);
         };
@@ -667,12 +872,8 @@ const Gpu = struct {
                 _ = g.runList(j.body, j.num, 0, j.arrival);
             },
             .hold => g.hold = j.w != 0,
-            .lose => {
-                g.lost = true;
-                const why = "the test lost the device";
-                @memcpy(g.lost_buf[0..why.len], why);
-                g.lost_len = why.len;
-            },
+            .sleep => {},
+            .lose => g.setLost("the test lost the device"),
             .surface_ready => g.surfaceReady(j.text, j.native, j.w, j.h),
             .surface_resized => g.surfaceResized(j.text, j.w, j.h),
             .surface_gone => {
@@ -707,7 +908,7 @@ const Gpu = struct {
         }
         if (!g.opened) g.open();
         if (g.fail) |f| return g.textAnswer(f.status, "{s}", .{f.text});
-        if (g.lost) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
+        if (g.isLost()) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
         return switch (j.kind) {
             120 => .{ .status = 200, .num = 1, .text = g.s.gpa.dupe(u8, g.adapter_text[0..g.adapter_len]) catch &.{} },
             121 => g.pipeline(j),
@@ -772,11 +973,26 @@ const Gpu = struct {
         const g: *Gpu = @ptrCast(@alignCast(ud1 orelse return));
         // The device's own release at the end is not a loss.
         if (g.stopping or reason == c.WGPUDeviceLostReason_Destroyed or reason == c.WGPUDeviceLostReason_CallbackCancelled) return;
-        g.lost = true;
-        g.lost_len = copyView(&g.lost_buf, message);
+        var buf: [256]u8 = undefined;
+        g.setLost(buf[0..copyView(&buf, message)]);
     }
 
-    fn onUncaptured(_: [*c]const c.WGPUDevice, _: c.WGPUErrorType, message: c.WGPUStringView, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+    /// The first loss wins; the text is written before the flag (any thread: G or P).
+    fn setLost(g: *Gpu, why: []const u8) void {
+        if (g.lost_claim.swap(true, .acq_rel)) return;
+        const n = @min(why.len, g.lost_buf.len);
+        @memcpy(g.lost_buf[0..n], why[0..n]);
+        g.lost_len = n;
+        g.lost.store(true, .release);
+    }
+
+    fn isLost(g: *const Gpu) bool {
+        return g.lost.load(.acquire);
+    }
+
+    /// Errors outside an error scope: P's calls (P pushes no scope) and bugs. Any thread.
+    fn onUncaptured(_: [*c]const c.WGPUDevice, _: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+        if (ud1) |p| _ = @as(*std.atomic.Value(u32), @ptrCast(@alignCast(p))).fetchAdd(1, .monotonic);
         var buf: [512]u8 = undefined;
         const n = copyView(&buf, message);
         std.debug.print("[gpu] uncaptured error: {s}\n", .{buf[0..n]});
@@ -825,6 +1041,7 @@ const Gpu = struct {
         ddesc.deviceLostCallbackInfo.callback = onLost;
         ddesc.deviceLostCallbackInfo.userdata1 = g;
         ddesc.uncapturedErrorCallbackInfo.callback = onUncaptured;
+        ddesc.uncapturedErrorCallbackInfo.userdata1 = &g.s.uncaptured;
         // The adapter's limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
         var most = std.mem.zeroes(c.WGPULimits);
         if (lib.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;
@@ -941,14 +1158,15 @@ const Gpu = struct {
 
     // ---------------------------------------------------------------- error scopes
 
-    const ScopeResult = struct { done: bool = false, kind: c.WGPUErrorType = c.WGPUErrorType_NoError, msg: [1024]u8 = undefined, len: usize = 0 };
+    const ScopeResult = struct { done: std.atomic.Value(bool) = .init(false), kind: c.WGPUErrorType = c.WGPUErrorType_NoError, msg: [1024]u8 = undefined, len: usize = 0 };
 
     fn onPop(status: c.WGPUPopErrorScopeStatus, kind_: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
         const r: *ScopeResult = @ptrCast(@alignCast(ud1.?));
-        r.done = true;
-        if (status != c.WGPUPopErrorScopeStatus_Success) return;
-        r.kind = kind_;
-        r.len = copyView(&r.msg, message);
+        if (status == c.WGPUPopErrorScopeStatus_Success) {
+            r.kind = kind_;
+            r.len = copyView(&r.msg, message);
+        }
+        r.done.store(true, .release);
     }
 
     fn push(g: *Gpu) void {
@@ -974,7 +1192,7 @@ const Gpu = struct {
         info.userdata1 = r;
         _ = lib.wgpuDevicePopErrorScope(g.device, info);
         var n: usize = 0;
-        while (!r.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
+        while (!r.done.load(.acquire) and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
     }
 
     // ---------------------------------------------------------------- kinds
@@ -1160,16 +1378,16 @@ const Gpu = struct {
         if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
         if (g.pop()) |err| return err;
         _ = lib.wgpuDevicePoll(g.device, 1, &idx);
-        if (g.lost) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
+        if (g.isLost()) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
         return .{ .status = 200 };
     }
 
-    const MapReq = struct { done: bool = false, ok: bool = false };
+    const MapReq = struct { done: std.atomic.Value(bool) = .init(false), ok: std.atomic.Value(bool) = .init(false) };
 
     fn onMap(status: c.WGPUMapAsyncStatus, _: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
         const r: *MapReq = @ptrCast(@alignCast(ud1.?));
-        r.done = true;
-        r.ok = status == c.WGPUMapAsyncStatus_Success;
+        r.ok.store(status == c.WGPUMapAsyncStatus_Success, .release);
+        r.done.store(true, .release);
     }
 
     /// Copy `size` bytes of `src` at `off` into a mapped buffer and give them (owned).
@@ -1185,11 +1403,11 @@ const Gpu = struct {
         _ = lib.wgpuBufferMapAsync(tmp, c.WGPUMapMode_Read, 0, @intCast(size), info);
         _ = lib.wgpuDevicePoll(g.device, 1, &idx);
         var n: usize = 0;
-        while (!r.done and n < 1000) : (n += 1) {
+        while (!r.done.load(.acquire) and n < 1000) : (n += 1) {
             lib.wgpuInstanceProcessEvents(g.instance);
             _ = lib.wgpuDevicePoll(g.device, 1, null);
         }
-        if (!r.ok) return null;
+        if (!r.ok.load(.acquire)) return null;
         defer lib.wgpuBufferUnmap(tmp);
         const ptr: [*]const u8 = @ptrCast(lib.wgpuBufferGetConstMappedRange(tmp, 0, @intCast(size)) orelse return null);
         return g.s.gpa.dupe(u8, ptr[0..@intCast(size)]) catch null;
@@ -1297,7 +1515,7 @@ const Gpu = struct {
         var it = commands.Iterator.init(list) catch return failed(9, 0, "the command list has no contract word 1", .{});
         if (!g.opened) g.open();
         if (g.fail) |f| return failed(3, commands.no_index, "{s}", .{f.text});
-        if (g.lost) return failed(11, commands.no_index, "{s}", .{g.lost_buf[0..g.lost_len]});
+        if (g.isLost()) return failed(11, commands.no_index, "{s}", .{g.lost_buf[0..g.lost_len]});
         var n_reads: u32 = 0;
         var read_bytes: u64 = 0;
         while (true) {
@@ -1459,8 +1677,8 @@ const Gpu = struct {
                 if (sl.buf == null) return null;
             }
             sl.used = true;
-            sl.done = false;
-            sl.ok = false;
+            sl.done.store(false, .release);
+            sl.ok.store(false, .release);
             return @intCast(i);
         }
         return null;
@@ -1478,8 +1696,8 @@ const Gpu = struct {
 
     fn onSlab(status: c.WGPUMapAsyncStatus, _: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
         const sl: *Slab = @ptrCast(@alignCast(ud1.?));
-        sl.done = true;
-        sl.ok = status == c.WGPUMapAsyncStatus_Success;
+        sl.ok.store(status == c.WGPUMapAsyncStatus_Success, .release);
+        sl.done.store(true, .release);
     }
 
     /// Put `bytes` into the upload buffer; it runs before the next submission, so earlier ones
@@ -1667,9 +1885,9 @@ const Gpu = struct {
             _ = lib.wgpuDevicePoll(g.device, 0, null);
             lib.wgpuInstanceProcessEvents(g.instance);
         }
-        if (g.lost and !g.lost_done) g.lose();
+        if (g.isLost() and !g.lost_done) g.lose();
         while (!g.hold and g.inflight.items.len > 0) {
-            if (g.inflight.items[0].slab) |s| if (!g.slabs[s].done) break;
+            if (g.inflight.items[0].slab) |s| if (!g.slabs[s].done.load(.acquire)) break;
             const b = g.inflight.orderedRemove(0);
             g.deliver(b);
         }
@@ -1699,12 +1917,12 @@ const Gpu = struct {
         defer g.s.gpa.free(b.reads);
         var mapped: []const u8 = "";
         if (b.slab) |s| {
-            if (g.slabs[s].ok) {
+            if (g.slabs[s].ok.load(.acquire)) {
                 if (lib.wgpuBufferGetConstMappedRange(g.slabs[s].buf, 0, @intCast(b.used))) |ptr| mapped = @as([*]const u8, @ptrCast(ptr))[0..@intCast(b.used)];
             }
         }
         defer if (b.slab) |s| {
-            if (g.slabs[s].ok) lib.wgpuBufferUnmap(g.slabs[s].buf);
+            if (g.slabs[s].ok.load(.acquire)) lib.wgpuBufferUnmap(g.slabs[s].buf);
             g.slabs[s].used = false;
         };
         if (b.dropped) return;
@@ -1879,9 +2097,9 @@ const Gpu = struct {
         return g.sizeText(id, sf.w, sf.h);
     }
 
-    const SurfaceError = error{ WrongSystem, OtherDisplay, NoXlibSurface, NoWaylandSurface, NoSurface };
+    pub const SurfaceError = error{ WrongSystem, OtherDisplay, NoXlibSurface, NoWaylandSurface, NoSurface };
 
-    fn surfaceWhy(e: SurfaceError) []const u8 {
+    pub fn surfaceWhy(e: SurfaceError) []const u8 {
         return switch (e) {
             error.WrongSystem => "a surface of another window system",
             error.OtherDisplay => "a surface of another display than the device's",
@@ -2285,13 +2503,13 @@ const Gpu = struct {
 /// A host root with `boink_wgpu_dynamic = true` (libboink_gpu: Android, macOS) does not link wgpu-native: the GPU thread
 /// loads it by `dlopen` at the first GPU kind (an app with no GPU kind has no copy of it). Else the
 /// functions are those of the linked library.
-const dynamic = blk: {
+pub const dynamic = blk: {
     const root = @import("root");
     break :blk @hasDecl(root, "boink_wgpu_dynamic") and root.boink_wgpu_dynamic;
 };
 
 /// The wgpu-native functions that this file calls.
-const lib = if (dynamic) Dyn else c;
+pub const lib = if (dynamic) Dyn else c;
 
 /// The functions of a loaded wgpu-native, each a pointer from `dlsym`.
 const Dyn = struct {
@@ -2325,10 +2543,13 @@ const Dyn = struct {
     pub var wgpuComputePipelineRelease: *const @TypeOf(c.wgpuComputePipelineRelease) = undefined;
     pub var wgpuCreateInstance: *const @TypeOf(c.wgpuCreateInstance) = undefined;
     pub var wgpuDeviceCreateBindGroup: *const @TypeOf(c.wgpuDeviceCreateBindGroup) = undefined;
+    pub var wgpuDeviceCreateBindGroupLayout: *const @TypeOf(c.wgpuDeviceCreateBindGroupLayout) = undefined;
     pub var wgpuDeviceCreateBuffer: *const @TypeOf(c.wgpuDeviceCreateBuffer) = undefined;
     pub var wgpuDeviceCreateCommandEncoder: *const @TypeOf(c.wgpuDeviceCreateCommandEncoder) = undefined;
     pub var wgpuDeviceCreateComputePipeline: *const @TypeOf(c.wgpuDeviceCreateComputePipeline) = undefined;
+    pub var wgpuDeviceCreatePipelineLayout: *const @TypeOf(c.wgpuDeviceCreatePipelineLayout) = undefined;
     pub var wgpuDeviceCreateRenderPipeline: *const @TypeOf(c.wgpuDeviceCreateRenderPipeline) = undefined;
+    pub var wgpuDeviceCreateSampler: *const @TypeOf(c.wgpuDeviceCreateSampler) = undefined;
     pub var wgpuDeviceCreateShaderModule: *const @TypeOf(c.wgpuDeviceCreateShaderModule) = undefined;
     pub var wgpuDeviceCreateTexture: *const @TypeOf(c.wgpuDeviceCreateTexture) = undefined;
     pub var wgpuDeviceGetLimits: *const @TypeOf(c.wgpuDeviceGetLimits) = undefined;
@@ -2341,18 +2562,24 @@ const Dyn = struct {
     pub var wgpuInstanceProcessEvents: *const @TypeOf(c.wgpuInstanceProcessEvents) = undefined;
     pub var wgpuInstanceRelease: *const @TypeOf(c.wgpuInstanceRelease) = undefined;
     pub var wgpuInstanceRequestAdapter: *const @TypeOf(c.wgpuInstanceRequestAdapter) = undefined;
+    pub var wgpuPipelineLayoutRelease: *const @TypeOf(c.wgpuPipelineLayoutRelease) = undefined;
     pub var wgpuQueueRelease: *const @TypeOf(c.wgpuQueueRelease) = undefined;
     pub var wgpuQueueSubmit: *const @TypeOf(c.wgpuQueueSubmit) = undefined;
     pub var wgpuQueueSubmitForIndex: *const @TypeOf(c.wgpuQueueSubmitForIndex) = undefined;
     pub var wgpuQueueWriteBuffer: *const @TypeOf(c.wgpuQueueWriteBuffer) = undefined;
     pub var wgpuQueueWriteTexture: *const @TypeOf(c.wgpuQueueWriteTexture) = undefined;
     pub var wgpuRenderPassEncoderDraw: *const @TypeOf(c.wgpuRenderPassEncoderDraw) = undefined;
+    pub var wgpuRenderPassEncoderDrawIndexed: *const @TypeOf(c.wgpuRenderPassEncoderDrawIndexed) = undefined;
     pub var wgpuRenderPassEncoderEnd: *const @TypeOf(c.wgpuRenderPassEncoderEnd) = undefined;
     pub var wgpuRenderPassEncoderRelease: *const @TypeOf(c.wgpuRenderPassEncoderRelease) = undefined;
     pub var wgpuRenderPassEncoderSetBindGroup: *const @TypeOf(c.wgpuRenderPassEncoderSetBindGroup) = undefined;
+    pub var wgpuRenderPassEncoderSetIndexBuffer: *const @TypeOf(c.wgpuRenderPassEncoderSetIndexBuffer) = undefined;
     pub var wgpuRenderPassEncoderSetPipeline: *const @TypeOf(c.wgpuRenderPassEncoderSetPipeline) = undefined;
+    pub var wgpuRenderPassEncoderSetScissorRect: *const @TypeOf(c.wgpuRenderPassEncoderSetScissorRect) = undefined;
+    pub var wgpuRenderPassEncoderSetVertexBuffer: *const @TypeOf(c.wgpuRenderPassEncoderSetVertexBuffer) = undefined;
     pub var wgpuRenderPipelineGetBindGroupLayout: *const @TypeOf(c.wgpuRenderPipelineGetBindGroupLayout) = undefined;
     pub var wgpuRenderPipelineRelease: *const @TypeOf(c.wgpuRenderPipelineRelease) = undefined;
+    pub var wgpuSamplerRelease: *const @TypeOf(c.wgpuSamplerRelease) = undefined;
     pub var wgpuShaderModuleRelease: *const @TypeOf(c.wgpuShaderModuleRelease) = undefined;
     pub var wgpuSurfaceCapabilitiesFreeMembers: *const @TypeOf(c.wgpuSurfaceCapabilitiesFreeMembers) = undefined;
     pub var wgpuSurfaceConfigure: *const @TypeOf(c.wgpuSurfaceConfigure) = undefined;
@@ -2398,10 +2625,13 @@ const Dyn = struct {
         "wgpuComputePipelineRelease",
         "wgpuCreateInstance",
         "wgpuDeviceCreateBindGroup",
+        "wgpuDeviceCreateBindGroupLayout",
         "wgpuDeviceCreateBuffer",
         "wgpuDeviceCreateCommandEncoder",
         "wgpuDeviceCreateComputePipeline",
+        "wgpuDeviceCreatePipelineLayout",
         "wgpuDeviceCreateRenderPipeline",
+        "wgpuDeviceCreateSampler",
         "wgpuDeviceCreateShaderModule",
         "wgpuDeviceCreateTexture",
         "wgpuDeviceGetLimits",
@@ -2414,18 +2644,24 @@ const Dyn = struct {
         "wgpuInstanceProcessEvents",
         "wgpuInstanceRelease",
         "wgpuInstanceRequestAdapter",
+        "wgpuPipelineLayoutRelease",
         "wgpuQueueRelease",
         "wgpuQueueSubmit",
         "wgpuQueueSubmitForIndex",
         "wgpuQueueWriteBuffer",
         "wgpuQueueWriteTexture",
         "wgpuRenderPassEncoderDraw",
+        "wgpuRenderPassEncoderDrawIndexed",
         "wgpuRenderPassEncoderEnd",
         "wgpuRenderPassEncoderRelease",
         "wgpuRenderPassEncoderSetBindGroup",
+        "wgpuRenderPassEncoderSetIndexBuffer",
         "wgpuRenderPassEncoderSetPipeline",
+        "wgpuRenderPassEncoderSetScissorRect",
+        "wgpuRenderPassEncoderSetVertexBuffer",
         "wgpuRenderPipelineGetBindGroupLayout",
         "wgpuRenderPipelineRelease",
+        "wgpuSamplerRelease",
         "wgpuShaderModuleRelease",
         "wgpuSurfaceCapabilitiesFreeMembers",
         "wgpuSurfaceConfigure",

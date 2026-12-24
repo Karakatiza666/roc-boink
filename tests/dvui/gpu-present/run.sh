@@ -40,6 +40,11 @@ else
   run --windows=1 --frames=600 --offscreen
   run --windows=2 --frames=600 --offscreen --g-busy=2000
   run --windows=2 --frames=600 --slots=1
+  run --windows=1 --frames=600 --slots=1
+  run --windows=1 --frames=600 --gate
+  run --windows=2 --frames=600 --gate
+  run --windows=1 --frames=300 --slots=1 --ui-ms=4
+  run --windows=1 --frames=300 --gate --ui-ms=4
   run --windows=1 --frames=100 --g-delay-ms=20
   run --windows=1 --frames=100 --g-delay-ms=20 --no-wait
   run --windows=2 --frames=120 --hide-at=60

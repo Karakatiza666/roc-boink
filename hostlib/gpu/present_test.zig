@@ -1,0 +1,424 @@
+//! `zig build gpu-zig-test`: the present thread P (`present.zig`) on an offscreen window of a real
+//! adapter: P draws frame records (`uiframe.zig`) while G (`gpu.Service`) writes a canvas, and the
+//! tests compare the pixels of a `Read` step. No adapter: skipped, as gpu_test.zig.
+const std = @import("std");
+const gpu = @import("gpu");
+const ui = gpu.uiframe;
+const Present = gpu.present.Present;
+
+const gpa = std.heap.c_allocator;
+const W = 64;
+const H = 32;
+
+fn noWake(_: ?*anyopaque, _: u64) void {}
+
+fn backend() gpu.Backends {
+    const v = std.mem.span(std.c.getenv("BOINK_GPU_TEST_BACKEND") orelse return .os);
+    return std.meta.stringToEnum(gpu.Backends, v) orelse .os;
+}
+
+fn required() bool {
+    const v = std.c.getenv("BOINK_GPU_REQUIRED") orelse return false;
+    return std.mem.eql(u8, std.mem.span(v), "1");
+}
+
+fn sleepMs(ms: u64) void {
+    var ts: std.c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * 1_000_000) };
+    _ = std.c.nanosleep(&ts, null);
+}
+
+fn expect200(a: *gpu.Answer) !void {
+    if (a.status != 200) {
+        std.debug.print("[present-test] status {d}: {s}\n", .{ a.status, a.text });
+        return error.TestUnexpectedResult;
+    }
+}
+
+const Fix = struct {
+    s: *gpu.Service,
+    p: *Present,
+    win: u32,
+    ids: ui.Ids = .{},
+
+    fn init(slots: u8) !?Fix {
+        const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+        var a = s.call(120, 0, "", "", 0);
+        defer a.deinit(gpa);
+        if (a.status == 6) {
+            std.debug.print("[present-test] SKIP: no GPU adapter here: {s}\n", .{a.text});
+            s.stop();
+            if (required()) return error.NoAdapter;
+            return null;
+        }
+        try expect200(&a);
+        const p = try Present.start(gpa, s, .{ .slots = slots });
+        const win = try p.addOffscreen(W, H);
+        return .{ .s = s, .p = p, .win = win };
+    }
+
+    fn deinit(f: *Fix) void {
+        f.p.stop();
+        f.s.stop();
+    }
+
+    fn record(f: *Fix, frame: u64) !*ui.Record {
+        return f.p.record(f.win, W, H, frame) orelse error.NoFreeRecord;
+    }
+
+    /// Hand `r` with a read of the whole window, wait, and give the pixels (RGBA rows).
+    fn show(f: *Fix, r: *ui.Record, out: *[W * H * 4]u8) !void {
+        try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, out);
+        f.p.wait(try f.p.hand(r));
+        try std.testing.expect(r.readsOk());
+        try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+    }
+};
+
+fn quad(r: *ui.Record, src: ui.Source, blend: ui.Blend, x0: f32, y0: f32, x1: f32, y1: f32, col: [4]u8, scissor: ?ui.Rect) !void {
+    const v = [4]ui.Vertex{
+        .{ .pos = .{ x0, y0 }, .col = col, .uv = .{ 0, 0 } },
+        .{ .pos = .{ x1, y0 }, .col = col, .uv = .{ 1, 0 } },
+        .{ .pos = .{ x1, y1 }, .col = col, .uv = .{ 1, 1 } },
+        .{ .pos = .{ x0, y1 }, .col = col, .uv = .{ 0, 1 } },
+    };
+    try r.draw(src, blend, &v, &.{ 0, 1, 2, 0, 2, 3 }, scissor);
+}
+
+const white = [4]u8{ 255, 255, 255, 255 };
+
+fn px(out: []const u8, x: usize, y: usize) [4]u8 {
+    return out[(y * W + x) * 4 ..][0..4].*;
+}
+
+fn expectPx(out: []const u8, x: usize, y: usize, want: [4]u8) !void {
+    const got = px(out, x, y);
+    for (got, want) |g, w| if (@max(g, w) - @min(g, w) > 1) {
+        std.debug.print("[present-test] pixel {d},{d}: {any}, want {any}\n", .{ x, y, got, want });
+        return error.TestUnexpectedResult;
+    };
+}
+
+fn solid(comptime n: usize, col: [4]u8) [n * 4]u8 {
+    var b: [n * 4]u8 = undefined;
+    for (0..n) |i| b[i * 4 ..][0..4].* = col;
+    return b;
+}
+
+test "present: a record draws textures, shapes, scissors, the 3 blends and a target" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    var out: [W * H * 4]u8 = undefined;
+
+    const a = f.ids.take();
+    const t = f.ids.take();
+    var r = try f.record(0);
+    try r.create(.{ .id = a, .w = 2, .h = 2, .filter = .nearest }, &solid(4, .{ 255, 0, 0, 255 }));
+    try r.create(.{ .id = t, .w = 8, .h = 8, .target = true }, "");
+    try r.renderTarget(t);
+    try quad(r, .none, .over, 0, 0, 8, 8, .{ 255, 255, 0, 255 }, null);
+    try r.renderTarget(null);
+    try quad(r, .{ .texture = a }, .over, 0, 0, 32, 32, white, null);
+    try quad(r, .none, .over, 16, 0, 48, 16, .{ 0, 128, 0, 128 }, null);
+    try quad(r, .none, .over, 0, 0, 64, 32, .{ 0, 0, 255, 255 }, .{ .x = 48, .y = 16, .w = 16, .h = 16 });
+    try quad(r, .none, .add, 0, 16, 8, 32, .{ 0, 100, 0, 100 }, null);
+    try quad(r, .none, .copy, 24, 24, 32, 32, .{ 10, 20, 30, 40 }, null);
+    try quad(r, .{ .texture = t }, .over, 40, 16, 48, 24, white, null);
+    try f.show(r, &out);
+    try expectPx(&out, 4, 4, .{ 255, 0, 0, 255 });
+    try expectPx(&out, 20, 4, .{ 127, 128, 0, 255 });
+    try expectPx(&out, 40, 4, .{ 0, 128, 0, 128 });
+    try expectPx(&out, 56, 24, .{ 0, 0, 255, 255 });
+    try expectPx(&out, 56, 4, .{ 0, 0, 0, 0 });
+    try expectPx(&out, 4, 20, .{ 255, 100, 0, 255 });
+    try expectPx(&out, 28, 28, .{ 10, 20, 30, 40 });
+    try expectPx(&out, 44, 20, .{ 255, 255, 0, 255 });
+
+    // The target keeps its pixels; a texture that a record destroys is drawn by it first.
+    r = try f.record(0);
+    try quad(r, .{ .texture = t }, .over, 0, 0, 8, 8, white, null);
+    try quad(r, .{ .texture = a }, .over, 32, 24, 40, 32, white, null);
+    try r.destroy(a);
+    try f.show(r, &out);
+    try expectPx(&out, 4, 4, .{ 255, 255, 0, 255 });
+    try expectPx(&out, 36, 28, .{ 255, 0, 0, 255 });
+
+    // A destroyed id draws nothing, and a new texture never gets its id.
+    const b = f.ids.take();
+    try std.testing.expect(b != a);
+    r = try f.record(0);
+    try r.create(.{ .id = b, .w = 1, .h = 1 }, &.{ 0, 0, 255, 255 });
+    try quad(r, .{ .texture = a }, .over, 0, 0, 8, 8, white, null);
+    try quad(r, .{ .texture = b }, .over, 8, 0, 16, 8, white, null);
+    try f.show(r, &out);
+    try expectPx(&out, 4, 4, .{ 0, 0, 0, 0 });
+    try expectPx(&out, 12, 4, .{ 0, 0, 255, 255 });
+    try std.testing.expect(f.p.statsNow().stale >= 1);
+}
+
+// ------------------------------------------------------------------ the canvas of the app
+
+/// A command list in the words of `core` `Encoder` (as gpu_test.zig).
+const List = struct {
+    b: std.ArrayList(u8) = .empty,
+
+    fn deinit(l: *List) void {
+        l.b.deinit(gpa);
+    }
+    fn words(l: *List, ws: []const u32) !void {
+        for (ws) |w| {
+            var x: [4]u8 = undefined;
+            std.mem.writeInt(u32, &x, w, .little);
+            try l.b.appendSlice(gpa, &x);
+        }
+    }
+};
+
+const paint =
+    \\@group(0) @binding(0) var<storage, read> color: array<u32>;
+    \\@group(0) @binding(1) var out: texture_storage_2d<rgba8unorm, write>;
+    \\@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    \\  let d = textureDimensions(out);
+    \\  if (id.x < d.x * d.y) { textureStore(out, vec2u(id.x % d.x, id.x / d.x), unpack4x8unorm(color[0])); }
+    \\}
+;
+
+/// A canvas surface of G (16 x 16), the paint pipeline and its color buffer.
+const Canvas = struct {
+    handle: u64,
+    pipe: u64,
+    color: u64,
+
+    fn init(s: *gpu.Service) !Canvas {
+        const t = try s.submit(128, 0, "canvas", "", 1);
+        s.surfaceReady("canvas", .none, 16, 16);
+        var sf = s.wait(t);
+        defer sf.deinit(gpa);
+        try expect200(&sf);
+        var p = s.call(121, 1, paint, "main\n64\n0 r 4\n1 s 0\n", 0);
+        defer p.deinit(gpa);
+        try expect200(&p);
+        var b = s.call(123, 16, "1\tapp", "", 0);
+        defer b.deinit(gpa);
+        try expect200(&b);
+        return .{ .handle = sf.num, .pipe = p.num, .color = b.num };
+    }
+
+    /// The frame list that paints the canvas `rgba`.
+    fn list(cv: Canvas, rgba: [4]u8) !List {
+        var l: List = .{};
+        try l.words(&.{1});
+        try l.words(&.{ 0x0201 | 6 << 16, @intCast(cv.color), 0, 0, 4, std.mem.readInt(u32, &rgba, .little) });
+        try l.words(&.{ 0x0203 | 6 << 16, @intCast(cv.pipe), 256, 2, @intCast(cv.color), @intCast(cv.handle) });
+        return l;
+    }
+
+    fn send(cv: Canvas, p: *Present, frame: u64, rgba: [4]u8) !void {
+        var l = try cv.list(rgba);
+        defer l.deinit();
+        try p.frameList(l.b.items, frame, false);
+    }
+};
+
+test "present: the canvas texture of the app is drawn after the frame list of its turn" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    var out: [W * H * 4]u8 = undefined;
+    // G is busy when the list comes: P waits for it before it samples the canvas.
+    f.s.testSleep(150);
+    try cv.send(f.p, 1, .{ 0, 200, 0, 255 });
+    var r = try f.record(1);
+    try quad(r, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 32, 32, white, null);
+    try f.show(r, &out);
+    try expectPx(&out, 8, 8, .{ 0, 200, 0, 255 });
+    try expectPx(&out, 40, 8, .{ 0, 0, 0, 0 });
+    // No frame loop (stage 1): the canvas as the queue left it.
+    r = try f.record(0);
+    try quad(r, .{ .canvas = .{ .handle = cv.handle, .filter = .nearest } }, .over, 32, 0, 64, 32, white, null);
+    try f.show(r, &out);
+    try expectPx(&out, 40, 8, .{ 0, 200, 0, 255 });
+    try std.testing.expectEqual(@as(u64, 0), f.p.statsNow().late);
+}
+
+test "present: two records per window and the gate: the canvas is never newer than the record" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    var out1: [W * H * 4]u8 = undefined;
+    var out2: [W * H * 4]u8 = undefined;
+    f.p.testHold(true);
+    try cv.send(f.p, 1, .{ 200, 0, 0, 255 });
+    const r1 = try f.record(1);
+    try quad(r1, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 64, 32, white, null);
+    try r1.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out1);
+    const s1 = try f.p.hand(r1);
+    // The list of the next turn comes while P has record 1: G must not run it yet.
+    try cv.send(f.p, 2, .{ 0, 0, 200, 255 });
+    const r2 = try f.record(2);
+    try std.testing.expectEqual(@as(u32, 0), f.p.freeSlots(f.win));
+    try std.testing.expect(f.p.record(f.win, W, H, 3) == null);
+    try quad(r2, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 64, 32, white, null);
+    try r2.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out2);
+    const s2 = try f.p.hand(r2);
+    sleepMs(150);
+    f.p.testHold(false);
+    f.p.wait(s1);
+    f.p.wait(s2);
+    try std.testing.expect(r1.readsOk() and r2.readsOk());
+    try expectPx(&out1, 8, 8, .{ 200, 0, 0, 255 });
+    try expectPx(&out2, 8, 8, .{ 0, 0, 200, 255 });
+    try std.testing.expectEqual(@as(u32, 2), f.p.freeSlots(f.win));
+}
+
+test "present: a hidden window keeps the ops and the targets of its records" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    var out: [W * H * 4]u8 = undefined;
+    const t = f.ids.take();
+    const tt = f.ids.take();
+    f.p.setVisible(f.win, false);
+    var r = try f.record(0);
+    try r.create(.{ .id = t, .w = 1, .h = 1 }, &.{ 0, 0, 255, 255 });
+    try r.create(.{ .id = tt, .w = 4, .h = 4, .target = true }, "");
+    try r.renderTarget(tt);
+    try quad(r, .none, .over, 0, 0, 4, 4, .{ 255, 255, 0, 255 }, null);
+    try r.renderTarget(null);
+    try quad(r, .{ .texture = t }, .over, 0, 0, 8, 8, white, null);
+    try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+    f.p.wait(try f.p.hand(r));
+    try std.testing.expect(!r.readsOk());
+    const st = f.p.statsNow();
+    try std.testing.expectEqual(@as(u64, 1), st.skipped);
+    try std.testing.expectEqual(@as(u64, 0), st.presented);
+
+    f.p.setVisible(f.win, true);
+    r = try f.record(0);
+    try quad(r, .{ .texture = t }, .over, 0, 0, 8, 8, white, null);
+    try quad(r, .{ .texture = tt }, .over, 8, 0, 16, 8, white, null);
+    try f.show(r, &out);
+    try expectPx(&out, 4, 4, .{ 0, 0, 255, 255 });
+    try expectPx(&out, 12, 4, .{ 255, 255, 0, 255 });
+}
+
+test "present: a new window size configures the window again" {
+    var f = try Fix.init(1) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const before = f.p.statsNow().configured;
+    var out: [16 * 8 * 4]u8 = undefined;
+    const r = f.p.record(f.win, 16, 8, 0) orelse return error.NoFreeRecord;
+    try std.testing.expectEqual(@as(u32, 0), f.p.freeSlots(f.win));
+    try quad(r, .none, .over, 0, 0, 16, 8, .{ 9, 8, 7, 255 }, null);
+    try r.read(0, .{ .x = 0, .y = 0, .w = 16, .h = 8 }, &out);
+    f.p.wait(try f.p.hand(r));
+    try std.testing.expect(r.readsOk());
+    try std.testing.expectEqualSlices(u8, &.{ 9, 8, 7, 255 }, out[out.len - 4 ..]);
+    try std.testing.expectEqual(before + 1, f.p.statsNow().configured);
+    // A read outside the window fails.
+    var big: [W * H * 4]u8 = undefined;
+    const r2 = f.p.record(f.win, 16, 8, 0) orelse return error.NoFreeRecord;
+    try r2.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &big);
+    f.p.wait(try f.p.hand(r2));
+    try std.testing.expect(!r2.readsOk());
+}
+
+test "present: the device lock defers the rounds of G while P holds it" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    f.s.dev.lockP();
+    const t = try f.s.submit(137, 0, "", "", 0);
+    sleepMs(40);
+    const early = f.s.take(t);
+    f.s.dev.unlockP(f.s);
+    if (early) |a| {
+        var x = a;
+        x.deinit(gpa);
+        return error.TestUnexpectedResult;
+    }
+    var a = f.s.wait(t);
+    defer a.deinit(gpa);
+    try expect200(&a);
+}
+
+// ------------------------------------------------------------------ a real swapchain (X11)
+
+/// The Xlib calls of the window test, loaded at run time (no build dependency on libX11).
+const X11 = struct {
+    open: *const fn (?[*:0]const u8) callconv(.c) ?*anyopaque,
+    root: *const fn (*anyopaque) callconv(.c) c_ulong,
+    create: *const fn (*anyopaque, c_ulong, c_int, c_int, c_uint, c_uint, c_uint, c_ulong, c_ulong) callconv(.c) c_ulong,
+    map: *const fn (*anyopaque, c_ulong) callconv(.c) c_int,
+    resize: *const fn (*anyopaque, c_ulong, c_uint, c_uint) callconv(.c) c_int,
+    sync: *const fn (*anyopaque, c_int) callconv(.c) c_int,
+    destroy: *const fn (*anyopaque, c_ulong) callconv(.c) c_int,
+    close: *const fn (*anyopaque) callconv(.c) c_int,
+
+    extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
+    extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
+
+    fn load() ?X11 {
+        const h = dlopen("libX11.so.6", 2) orelse return null;
+        var x: X11 = undefined;
+        inline for (.{ .{ "open", "XOpenDisplay" }, .{ "root", "XDefaultRootWindow" }, .{ "create", "XCreateSimpleWindow" }, .{ "map", "XMapWindow" }, .{ "resize", "XResizeWindow" }, .{ "sync", "XSync" }, .{ "destroy", "XDestroyWindow" }, .{ "close", "XCloseDisplay" } }) |f| {
+            @field(x, f[0]) = @ptrCast(@alignCast(dlsym(h, f[1]) orelse return null));
+        }
+        return x;
+    }
+};
+
+test "present: a window surface on X11 (Xvfb): Fifo, a read of the window, a resize" {
+    // Only `zig build -Dgpu gpu-present-x11`, which starts an Xvfb.
+    if (std.c.getenv("BOINK_PRESENT_X11") == null) return error.SkipZigTest;
+    const x = X11.load() orelse return error.NoLibX11;
+    const dpy = x.open(null) orelse return error.NoDisplay;
+    defer _ = x.close(dpy);
+    const xw = x.create(dpy, x.root(dpy), 0, 0, W, H, 0, 0, 0);
+    _ = x.map(dpy, xw);
+    _ = x.sync(dpy, 0);
+    defer _ = x.destroy(dpy, xw);
+
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+    defer s.stop();
+    var a = s.call(120, 0, "", "", 0);
+    defer a.deinit(gpa);
+    try expect200(&a);
+    std.debug.print("[present-test] X11 adapter: {s}\n", .{a.text});
+    const p = try Present.start(gpa, s, .{});
+    defer p.stop();
+    const win = p.addWindow(.{ .xlib = .{ .display = dpy, .window = xw } }, W, H) catch |e| {
+        std.debug.print("[present-test] no window: {s}\n", .{p.why()});
+        return e;
+    };
+    var out: [W * H * 4]u8 = undefined;
+    var last: u64 = 0;
+    var read_rec: ?*ui.Record = null;
+    for (0..10) |i| {
+        const r = p.record(win, W, H, 0) orelse blk: {
+            p.wait(last);
+            break :blk p.record(win, W, H, 0) orelse return error.NoFreeRecord;
+        };
+        try quad(r, .none, .over, 0, 0, W, H, .{ @intCast(i * 20), 100, 50, 255 }, null);
+        if (i == 9) {
+            try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+            read_rec = r;
+        }
+        last = try p.hand(r);
+    }
+    p.wait(last);
+    try std.testing.expectEqual(@as(u64, 10), p.statsNow().presented);
+    try std.testing.expect(read_rec.?.readsOk());
+    std.debug.print("[present-test] X11 window pixel: {any}\n", .{px(&out, 8, 8)});
+    try expectPx(&out, 8, 8, .{ 180, 100, 50, 255 });
+
+    // The window gets smaller: the next record at the new size configures the surface again.
+    _ = x.resize(dpy, xw, 32, 16);
+    _ = x.sync(dpy, 0);
+    const before = p.statsNow().configured;
+    const r = p.record(win, 32, 16, 0) orelse return error.NoFreeRecord;
+    try quad(r, .none, .over, 0, 0, 32, 16, white, null);
+    p.wait(try p.hand(r));
+    const st = p.statsNow();
+    try std.testing.expectEqual(before + 1, st.configured);
+    try std.testing.expectEqual(@as(u64, 11), st.presented);
+    try std.testing.expectEqual(@as(u32, 0), s.uncapturedErrors());
+    p.removeWindow(win);
+}

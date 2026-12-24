@@ -10,7 +10,9 @@
 //! --stall-ms=N (Linux: SIGSTOP the process $SPIKE_STALL_PID, the X server, for N ms) --scopes (who
 //! gets P's error when G has an error scope open) --reconfigure-every=N (P configures again)
 //! --offscreen (control: P draws into a texture, no acquire and no present) --slots=1|2
-//! --g-delay-ms=N (G waits before the submit of a frame)
+//! --g-delay-ms=N (G waits before the submit of a frame) --gate (2 slots, and G runs frame f only
+//! after P has submitted the records of frame f - 1, as present.zig) --ui-ms=N (the UI thread works N
+//! ms per frame, as a DVUI walk)
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("wgpu_c");
@@ -66,6 +68,8 @@ const Opts = struct {
     offscreen: bool = false,
     slots: u32 = 2,
     g_delay_ms: u64 = 0,
+    gate: bool = false,
+    ui_ms: u64 = 0,
 };
 var opts: Opts = .{};
 
@@ -134,6 +138,19 @@ fn wake() void {
 
 var submitted: u32 = 0; // G's "submitted frame f" counter
 var requested: u32 = 0; // the UI's last frame for G
+var asked: u32 = 0; // --gate: the UI's last frame; G gets it when P has submitted the one before
+var p_done: [2]u32 = .{ 0, 0 }; // --gate: the last record that P submitted or skipped, per window
+
+/// --gate: G may run frame f when every window's record f - 1 is submitted. Under the lock.
+fn gateUpdate() void {
+    if (!opts.gate) {
+        requested = asked;
+        return;
+    }
+    var low: u32 = std.math.maxInt(u32);
+    for (0..opts.windows) |i| low = @min(low, p_done[i]);
+    requested = @min(asked, low + 1);
+}
 var quit = false;
 var slots: [2]u32 = .{ 0, 0 }; // records of a window that P has not finished
 var queued: [2][2]u32 = undefined;
@@ -573,6 +590,11 @@ fn pThread() void {
             }
             p_in.store(2, .monotonic);
             finishSubmit(enc, &st_p_submit);
+            lock();
+            p_done[win] = f;
+            gateUpdate();
+            wake();
+            unlock();
             p_in.store(3, .monotonic);
             const t2 = SDL_GetTicksNS();
             if (!opts.offscreen) _ = c.wgpuSurfacePresent(surfaces[win]);
@@ -591,6 +613,8 @@ fn pThread() void {
         if (st.texture != null and !opts.offscreen) c.wgpuTextureRelease(st.texture);
         for (0..opts.windows) |i| drain(&reads[i]);
         lock();
+        p_done[win] = @max(p_done[win], f);
+        gateUpdate();
         slots[win] -= 1;
         wake();
         unlock();
@@ -669,6 +693,10 @@ fn parse(arg: []const u8) void {
         opts.slots = @intCast(@min(@max(num, 1), 2));
     } else if (std.mem.eql(u8, key, "--g-delay-ms")) {
         opts.g_delay_ms = num;
+    } else if (std.mem.eql(u8, key, "--ui-ms")) {
+        opts.ui_ms = num;
+    } else if (std.mem.eql(u8, key, "--gate")) {
+        opts.gate = true;
     } else if (std.mem.eql(u8, key, "--no-wait")) {
         opts.no_wait = true;
     } else if (std.mem.eql(u8, key, "--scopes")) {
@@ -779,11 +807,17 @@ pub export fn main(argc: c_int, argv: [*][*:0]u8) c_int {
             waited += 1;
             if (waited > 400) die("frame {d}: no free slot for 20 s", .{f});
         };
-        requested = f; // the turn's frame list, once a slot is free and before the records
+        asked = f; // the turn's frame list, once a slot is free and before the records
+        gateUpdate();
+        for (0..opts.windows) |i| slots[i] += 1;
+        wake();
+        unlock();
+        // The DVUI walk writes the records, then hands them.
+        if (opts.ui_ms != 0) SDL_DelayNS(opts.ui_ms * 1_000_000);
+        lock();
         for (0..opts.windows) |i| {
             queued[i][queued_len[i]] = f;
             queued_len[i] += 1;
-            slots[i] += 1;
         }
         wake();
         unlock();
@@ -819,7 +853,7 @@ pub export fn main(argc: c_int, argv: [*][*:0]u8) c_int {
     pt.join();
     _ = c.wgpuDevicePoll(device, 1, null);
 
-    std.debug.print("adapter \"{s}\", windows={d} present={d} latency={d} work={d} g-busy={d}us no-wait={} offscreen={} slots={d} g-delay={d}ms\n", .{ str(info.device), opts.windows, opts.present, opts.latency, opts.work, opts.g_busy_us, opts.no_wait, opts.offscreen, opts.slots, opts.g_delay_ms });
+    std.debug.print("adapter \"{s}\", windows={d} present={d} latency={d} work={d} g-busy={d}us no-wait={} offscreen={} slots={d} g-delay={d}ms gate={} ui={d}ms\n", .{ str(info.device), opts.windows, opts.present, opts.latency, opts.work, opts.g_busy_us, opts.no_wait, opts.offscreen, opts.slots, opts.g_delay_ms, opts.gate, opts.ui_ms });
     std.debug.print("  present modes offered: {any}; format {d}\n", .{ present_modes[0..present_mode_count], configured_format });
     std.debug.print("  frames={d} presented={any} in {d} ms ({d} frames/s)\n", .{ opts.frames, presented[0..opts.windows], total / 1_000_000, @as(u64, opts.frames) * 1_000_000_000 / @max(total, 1) });
     for (0..opts.windows) |i| std.debug.print("  window {d} acquire status counts (1 optimal, 2 suboptimal, 3 timeout, 4 outdated, 5 lost): {any}\n", .{ i, statuses[i][0..8] });

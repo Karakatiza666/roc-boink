@@ -46,7 +46,8 @@
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build dev-ios             `boink dev` on an iOS app with a fake simctl (scripts/dev-ios.sh linux)
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
-//!   zig build -Dgpu gpu-zig-test  the GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD, compiled for the GPU targets
+//!   zig build -Dgpu gpu-zig-test  the GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip and the DVUI present thread on a Vulkan ICD, compiled for the GPU targets
+//!   zig build -Dgpu gpu-present-x11  the DVUI present thread on an X11 window of an Xvfb (a real swapchain)
 //!   zig build -Dgpu wgpu-licenses  the license list of wgpu-native (scripts/wgpu-licenses.py, needs cargo) into zig-out/wgpu/THIRD_PARTY_LICENSES.md
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
@@ -1203,8 +1204,11 @@ fn addAnim(b: *std.Build) void {
 //                            libwgpu_native.a: a doubling kernel and the other kinds on a Vulkan ICD.
 //                            ICD: VK_ICD_FILENAMES or VK_DRIVER_FILES when set, else the SwiftShader
 //                            ICD of tools/ms-playwright, else the system's (lavapipe on CI). No adapter:
-//                            the GPU tests say so and skip; BOINK_GPU_REQUIRED=1 fails them. Then
-//                            tests/gpu/mutants.py: mutants of the command list replay.
+//                            the GPU tests say so and skip; BOINK_GPU_REQUIRED=1 fails them. With
+//                            them present_test.zig: the present thread of the DVUI GPU host on an
+//                            offscreen window. Then tests/gpu/mutants.py: mutants of the command
+//                            list replay and the present thread.
+//   zig build -Dgpu gpu-present-x11 the present thread on an X11 window of an Xvfb (real swapchain)
 //   zig build -Dgpu wgpu-licenses  scripts/wgpu-licenses.py on the wgpu-native source at the tag (cargo)
 fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
     const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS and Windows");
@@ -1214,12 +1218,17 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
     const unit_commands = b.addRunArtifact(b.addTest(.{ .name = "gpu-commands", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig"), .target = b.graph.host, .optimize = .debug }) }));
     unit_commands.has_side_effects = true;
     step.dependOn(&unit_commands.step);
+    const unit_frame = b.addRunArtifact(b.addTest(.{ .name = "gpu-uiframe", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/uiframe.zig"), .target = b.graph.host, .optimize = .debug }) }));
+    unit_frame.has_side_effects = true;
+    step.dependOn(&unit_frame.step);
 
     const lic = b.step("wgpu-licenses", "The license list of wgpu-native v29.0.1.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
     // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
     const with_gpu = gpuFlag(b);
     addGpuSurface(b, with_gpu, dvui);
+    const x11 = b.step("gpu-present-x11", "The present thread of the DVUI GPU host on an X11 window of an Xvfb (tests/gpu/x11.sh) and a Vulkan ICD: Fifo, a read of the window, a resize (Linux x64; needs -Dgpu)");
     if (!with_gpu) {
+        x11.dependOn(&b.addFail("gpu-present-x11: give -Dgpu").step);
         step.dependOn(&b.addFail("gpu-zig-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
         lic.dependOn(&b.addFail("wgpu-licenses: give -Dgpu (it fetches the wgpu-native source)").step);
         return;
@@ -1244,6 +1253,7 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
         // The round trip and the checks need the Linux x64 headers and library.
         const note = b.addSystemCommand(&.{ "echo", "[gpu-zig-test] SKIP: the GPU round trip runs on a Linux x64 build host" });
         step.dependOn(&note.step);
+        x11.dependOn(&b.addFail("gpu-present-x11: Linux x64 only").step);
         return;
     }
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
@@ -1269,6 +1279,15 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
         }
     }
     step.dependOn(&run.step);
+    // DVP1: the present thread on a real X11 swapchain, under an Xvfb of tests/gpu/x11.sh (not in the gate).
+    const x11_test = b.addTest(.{ .name = "gpu-present-x11", .root_module = test_mod, .filters = &.{"present: a window surface on X11"} });
+    const x11_run = b.addSystemCommand(&.{"bash"});
+    x11_run.addFileArg(b.path("tests/gpu/x11.sh"));
+    x11_run.addArtifactArg(x11_test);
+    x11_run.setEnvironmentVariable("BOINK_PRESENT_X11", "1");
+    if (run.environ_map) |env| if (env.get("VK_ICD_FILENAMES")) |icd| x11_run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    x11_run.has_side_effects = true;
+    x11.dependOn(&x11_run.step);
     // The mutants of the command list replay (each a `zig test` of a patched copy).
     const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/gpu/mutants.py", b.graph.zig_exe });
     mutants.addFileArg(tc.getOutput());
