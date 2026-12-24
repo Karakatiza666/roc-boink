@@ -281,7 +281,7 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 	done
 fi
 
-# The facts of core Controls with real keys and a real mouse (part 8), and its mutants of game.js
+# The facts of core Controls with real keys and a real mouse (part 8), and its mutants of controls.js
 # (part 10).
 controls() { timeout 120 node tests/e2e/controls_web.mjs "$1" "build/$opt/controls.wasm"; }
 if [ -z "$part" ] || [ "$part" = 8 ]; then
@@ -289,18 +289,21 @@ if [ -z "$part" ] || [ "$part" = 8 ]; then
 	cat "$work/controls.log"
 fi
 mutants=(
-	'no press edge of a key' game.js 'if (!e.repeat) pressed[i >> 5] |= 1 << (i & 31);' ''
-	'a repeat of a held key is a press' game.js 'if (!e.repeat) pressed' 'pressed'
-	'a released key stays down' game.js 'if (i >= 0) down[i >> 5] &= ~(1 << (i & 31));' ''
-	'the keys of a text field count' game.js ' || typing(e.composedPath()[0])' ''
-	'the keys of a composition count' game.js 'e.isComposing || e.keyCode === 229 || ' ''
-	'a lost focus releases nothing' game.js "on('blur', () => (down.fill(0), release()), false);" ''
-	'the press edges are kept' game.js 'pressed.fill(0);' ''
-	'the motion is kept' game.js 'dx = dy = clicked = 0;' 'clicked = 0;'
-	'a press off the surface counts' game.js '(locked || e.composedPath()[0] === canvas())' 'true'
-	'a released button stays held' game.js 'held &= raw;' ''
-	'the place is of the page' game.js '[width / r.width, height / r.height, r.left, r.top]' '[width / r.width, height / r.height, 0, 0]'
-	'the motion under the lock is that of the place' game.js 'if (locked) (dx' 'if (false) (dx'
+	'no press edge of a key' controls.js 'if (!e.repeat) pressed[i >> 5] |= 1 << (i & 31);' ''
+	'a repeat of a held key is a press' controls.js 'if (!e.repeat) pressed' 'pressed'
+	'a released key stays down' controls.js 'if (i >= 0) down[i >> 5] &= ~(1 << (i & 31));' ''
+	'the keys of a text field count' controls.js ' || typing(t)' ''
+	'the keys of a composition count' controls.js 'e.isComposing || e.keyCode === 229 || ' ''
+	'a lost focus releases nothing' controls.js "on('blur', () => (down.fill(0), release()), false);" ''
+	'the press edges are kept' controls.js 'pressed.fill(0);' ''
+	'the motion is kept' controls.js 'dx = dy = clicked = 0;' 'clicked = 0;'
+	'a press off the surface counts' controls.js '(locked || e.composedPath()[0] === canvas())' 'true'
+	'a released button stays held' controls.js 'held &= raw;' ''
+	'the place is of the page' controls.js '[width / r.width, height / r.height, r.left, r.top]' '[width / r.width, height / r.height, 0, 0]'
+	'the motion under the lock is that of the place' controls.js 'if (locked) (dx' 'if (false) (dx'
+	'the surface does not keep the arrows' controls.js '(t === c || document.pointerLockElement)) e.preventDefault();' '(t === c || document.pointerLockElement)) void 0;'
+	'the arrows are kept off the surface' controls.js '(t === c || document.pointerLockElement)' 'true'
+	'a chord is kept from the browser' controls.js ' && !(e.ctrlKey || e.altKey || e.metaKey)' ''
 )
 if [ -z "$part" ] || [ "$part" = 10 ]; then
 	for ((i = 0; i < ${#mutants[@]}; i += 4)); do

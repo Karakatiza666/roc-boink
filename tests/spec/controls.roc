@@ -84,7 +84,7 @@ view =
 		"main",
 		[],
 		[
-			el("canvas", [attr("data-gpu", "pad"), attr("style", "position:absolute; left:100px; top:100px; width:200px; height:100px; display:block")], []),
+			el("canvas", [attr("data-gpu", "pad"), attr("tabindex", "0"), attr("style", "position:absolute; left:100px; top:100px; width:200px; height:100px; display:block")], []),
 			el("div", [attr("id", "spot"), attr("style", "position:absolute; left:400px; top:300px; width:20px; height:20px")], [text("s")]),
 			el("div", [attr("id", "lock"), attr("style", "position:absolute; left:100px; top:220px; width:40px; height:20px"), on_pointer_down({ capture: Bool.False, lock: Bool.True, samples: Bool.False }, |_, m| m), on_lock(|_, m| m)], [text("lock")]),
 			el("input", [attr("id", "field"), attr("aria-label", "field")], []),

@@ -1,4 +1,4 @@
-// The facts of core Controls in the web runtime (game.js) with real keys and a real mouse, run by
+// The facts of core Controls in the web runtime (controls.js) with real keys and a real mouse, run by
 // scripts/spec-web-gpu.sh on tests/spec/controls.roc (no GPU). What the shared spec
 // tests/spec/specs/controls.scm cannot do on the web: a held key and its repeat, the release on a
 // lost focus, a button held with a second one, and the raw motion under the pointer lock.
@@ -97,6 +97,21 @@ if (locked) {
   const [a, b] = [total(before), total(after)];
   check(Number(b[0]) - Number(a[0]) === 7 && Number(b[1]) - Number(a[1]) === -3 && b[2] === a[2] && b[3] === a[3] && b[4] === 'yes', `under the lock the motion is the raw one and the place stays (${before} then ${after})`);
 }
+// The keys that scroll: the surface keeps them while it has the focus, and only then.
+await page.evaluate(() => {
+  document.exitPointerLock();
+  addEventListener('keydown', (e) => (window.kept = e.defaultPrevented));
+});
+const kept = async (chord) => {
+  await page.keyboard.press(chord);
+  return page.evaluate(() => window.kept);
+};
+await page.focus('canvas');
+for (const key of ['ArrowDown', 'ArrowLeft', 'Space', 'PageDown']) check(await kept(key), `the surface keeps ${key} from the page`);
+check(!(await kept('a')), 'a key that scrolls nothing stays the page\'s');
+check(!(await kept('Control+ArrowDown')), 'a chord stays the browser\'s');
+await page.focus('#keys');
+check(!(await kept('ArrowDown')), 'with the focus off the surface the arrows are not kept');
 check(errors.length === 0, `no page error (${errors.join('; ')})`);
 await browser.close();
 server.close();

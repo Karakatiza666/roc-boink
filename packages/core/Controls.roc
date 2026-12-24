@@ -34,33 +34,33 @@ Controls :: { down : Bits, pressed : Bits, x : F32, y : F32, dx : F32, dy : F32,
 
 	## Whether `key` is held.
 	key_down : Controls, Controls.Key -> Bool
-	key_down = |c, key| set_bit(c.down, bit_of(key))
+	key_down = |c, key| set_bit(read(c).down, bit_of(key))
 
 	## Whether `key` went down since the last frame. A repeat of a held key is not one.
 	key_pressed : Controls, Controls.Key -> Bool
-	key_pressed = |c, key| set_bit(c.pressed, bit_of(key))
+	key_pressed = |c, key| set_bit(read(c).pressed, bit_of(key))
 
 	## The place of the pointer, in device pixels from the top left corner of the surface (with no
 	## surface: of the window), as `Frame.Input.surface` measures it. It can be outside.
 	pointer : Controls -> { x : F32, y : F32 }
-	pointer = |c| { x: c.x, y: c.y }
+	pointer = |c| { x: read(c).x, y: read(c).y }
 
 	## The motion of the mouse since the last frame in CSS pixels. Under the pointer lock it is
 	## the raw motion.
 	mouse_delta : Controls -> { dx : F32, dy : F32 }
-	mouse_delta = |c| { dx: c.dx, dy: c.dy }
+	mouse_delta = |c| { dx: read(c).dx, dy: read(c).dy }
 
 	## Whether `button` is held. A press counts when it is on the surface, or under the lock.
 	button_down : Controls, Controls.Button -> Bool
-	button_down = |c, b| c.held.bitwise_and(mask(b)) != 0
+	button_down = |c, b| read(c).held.bitwise_and(mask(b)) != 0
 
 	## Whether `button` went down since the last frame.
 	button_pressed : Controls, Controls.Button -> Bool
-	button_pressed = |c, b| c.clicked.bitwise_and(mask(b)) != 0
+	button_pressed = |c, b| read(c).clicked.bitwise_and(mask(b)) != 0
 
 	## Whether the pointer lock holds the mouse (`onpointerdown|lock`).
 	pointer_locked : Controls -> Bool
-	pointer_locked = |c| c.flags.bitwise_and(1) != 0
+	pointer_locked = |c| read(c).flags.bitwise_and(1) != 0
 
 	## For platforms: the 23 words from byte `at` of `Frame.Raw.fixed`: keys down and keys pressed
 	## (8 words of bits each, in the order of `Key`), then x, y, dx and dy (F32), the buttons held,
@@ -82,6 +82,17 @@ Controls :: { down : Bits, pressed : Bits, x : F32, y : F32, dx : F32, dy : F32,
 		}
 	}
 }
+
+# Every fact goes through here. The crash never runs (no host sets the top bit of the flags), but
+# its text is then in the wasm of an app that reads a fact, and in no other: `boink build`
+# (`controls_mark` in zig/boink/src/site.zig) puts controls.js in the web site by it.
+read : Controls -> Controls
+read = |c|
+	if c.flags.bitwise_and(0x80000000) != 0 {
+		crash "boink:core.Controls: unknown flags"
+	} else {
+		c
+	}
 
 Bits : { a : U64, b : U64, c : U64, d : U64 }
 

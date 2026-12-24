@@ -41,6 +41,8 @@ const text8 = new TextDecoder();
 // The render records (BeginPass to SetScissor) of the add-on `render` (render.js); null on a page
 // without it: an app with no core Render, `sampler!` or `target!`.
 let renderer = null;
+// The facts of core Controls, of the add-on `controls` (controls.js); null as `renderer` is.
+let reader = null;
 const states = new WeakMap();
 const stateOf = (env) => {
   let s = states.get(env.h);
@@ -50,6 +52,7 @@ const stateOf = (env) => {
 
 export async function game(k, num, text, body, ac, env) {
   renderer ??= await env.addon('render').then((m) => m.records, () => null);
+  reader ??= await env.addon('controls').then((m) => m.controls, () => null);
   const s = stateOf(env);
   if (!k) return loop(num, text, body, env, s);
   return task(k, body, env, s);
@@ -423,71 +426,6 @@ async function task(k, body, env, s) {
   return [200, '', listOf(records)];
 }
 
-// The keys of core Controls in the order of its bits (the W3C `code` names).
-const digits = (p) => [...'0123456789'].map((d) => p + d);
-const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...digits('Digit'), ...digits('Numpad'), ...Array.from({ length: 12 }, (_, i) => 'F' + (i + 1)), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' ')];
-// A text field: its keys are typing, not the game's.
-const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
-
-// The facts of core Controls since the loop started: the keys of the page and the pointer, with
-// `canvas()` the surface element. `put(f, vsync, c, width, height)` writes words 14 to 36 of
-// `Frame.Raw.fixed`; the edges and the motion go to a vsync turn only.
-function controls(canvas) {
-  const down = new Uint32Array(8);
-  const pressed = new Uint32Array(8);
-  // x, y: the last place in the page (null: none yet). raw: the buttons of the last event.
-  // seen: x, y give the motion of the next move.
-  let x = null, y = null, dx = 0, dy = 0, raw = 0, held = 0, clicked = 0, seen = false;
-  const on = (type, f, capture = true) => addEventListener(type, f, capture);
-  on('keydown', (e) => {
-    const i = KEYS.indexOf(e.code);
-    if (i < 0 || e.isComposing || e.keyCode === 229 || typing(e.composedPath()[0])) return;
-    if (!e.repeat) pressed[i >> 5] |= 1 << (i & 31);
-    down[i >> 5] |= 1 << (i & 31);
-  });
-  on('keyup', (e) => {
-    const i = KEYS.indexOf(e.code);
-    if (i >= 0) down[i >> 5] &= ~(1 << (i & 31));
-  });
-  const pointer = (e) => {
-    if (!e.isPrimary) return;
-    const locked = document.pointerLockElement;
-    if (locked) (dx += e.movementX), (dy += e.movementY);
-    else {
-      if (seen) (dx += e.clientX - x), (dy += e.clientY - y);
-      (x = e.clientX), (y = e.clientY), (seen = true);
-    }
-    // A button of a press on the surface (or under the lock) counts until its release.
-    const fresh = e.buttons & ~raw & 7;
-    raw = e.buttons;
-    if (fresh && (locked || e.composedPath()[0] === canvas())) (held |= fresh), (clicked |= fresh);
-    held &= raw;
-    // A finger that left the screen has no place: the next one moves nothing.
-    if (e.type === 'pointerup' && e.pointerType === 'touch') seen = false;
-  };
-  for (const type of ['pointerdown', 'pointermove', 'pointerup']) on(type, pointer);
-  const release = () => ((held = 0), (raw = 0));
-  on('pointercancel', () => (release(), (seen = false)));
-  on('pointerout', (e) => e.relatedTarget || (seen = false));
-  // No capture: the blur of the window, not that of an element.
-  on('blur', () => (down.fill(0), release()), false);
-  return (f, vsync, c, width, height) => {
-    const r = c?.getBoundingClientRect();
-    const [sx, sy, left, top] = r?.width && r.height ? [width / r.width, height / r.height, r.left, r.top] : [devicePixelRatio, devicePixelRatio, 0, 0];
-    f.set(down, 14);
-    const real = new Float32Array(f.buffer, 120, 4);
-    if (x !== null) real.set([(x - left) * sx, (y - top) * sy]);
-    f[34] = held;
-    f[36] = document.pointerLockElement ? 1 : 0;
-    if (!vsync) return;
-    f.set(pressed, 22);
-    real.set([dx, dy], 2);
-    f[35] = clicked;
-    pressed.fill(0);
-    dx = dy = clicked = 0;
-  };
-}
-
 // The frame loop of instance exports `x`; `guarded` calls into it (false once it ended), `apply`
 // applies the ops of a labeled refresh.
 function loop(x, guarded, apply, env, s) {
@@ -498,7 +436,7 @@ function loop(x, guarded, apply, env, s) {
   const surface = text8.decode(new Uint8Array(mem(), np, nl));
   const desc = x.js_alloc(32);
   const canvas = () => surface && env.root.querySelector(`canvas[data-gpu="${CSS.escape(surface)}"]`);
-  const facts = controls(canvas);
+  const facts = reader?.(canvas);
   // frame: the vsync turns so far. t, tp: the last vsync's time stamp and its performance.now().
   const L = { frame: 0, arrivals: 0, t: 0, tp: 0, last: 0, gap: 0, idle: false, want: false, soon: false, d: null, chain: null };
   const nsOf = (ms) => Math.max(1, Math.round(ms * 1e6));
@@ -543,7 +481,7 @@ function loop(x, guarded, apply, env, s) {
     const fixed = new Uint32Array(37);
     fixed.set([1, 37, ...wide(L.frame), ...wide(ns), ...wide(ns + (L.gap || 16666667)), ...wide(gap), width, height, 0, n]);
     new Float32Array(fixed.buffer, 48, 1)[0] = devicePixelRatio;
-    facts(fixed, !n, c || null, width, height);
+    facts?.(fixed, !n, c || null, width, height);
     const lists = [new Uint8Array(fixed.buffer), listOf(s.reports.splice(0)), listOf(s.arrived.splice(0)), listOf(s.mail.splice(0))];
     lists.forEach((l, i) => new Uint32Array(mem(), desc, 8).set(put(l), 2 * i));
     const r = guarded(() => x.frame(desc));

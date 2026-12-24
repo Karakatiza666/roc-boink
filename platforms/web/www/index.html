@@ -20,7 +20,7 @@
       wasm: './app.wasm',
       root: document.getElementById('app'),
       flags: '',
-      addons: { router: () => import('./router.js'), pointer: () => import('./pointer.js'), stream: () => import('./stream.js'), locks: () => import('./locks.js'), gpu: () => import('./gpu.js'), jobs: () => import('./jobs.js'), game: () => import('./game.js'), render: () => import('./render.js') },
+      addons: { router: () => import('./router.js'), pointer: () => import('./pointer.js'), stream: () => import('./stream.js'), locks: () => import('./locks.js'), gpu: () => import('./gpu.js'), jobs: () => import('./jobs.js'), game: () => import('./game.js'), render: () => import('./render.js'), controls: () => import('./controls.js') },
       check: !location.search.includes('nocheck'),
       restarts: restarts === null ? undefined : Number(restarts),
       onFatal: window.testFatal,
