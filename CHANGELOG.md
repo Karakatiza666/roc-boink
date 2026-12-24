@@ -3,7 +3,7 @@
 ### Breaking
 
 - `MsgPack` is no longer a module of core: `import core.MsgPack` does not compile. `Codec.msgpack({})` works as before and reads the same bytes.
-- To call `MsgPack.encode` or `MsgPack.parse` yourself, add `msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.1.0/roc-msgpack-76GhcDHxkgvpuyZfUwZzjWCoGgL22CQnPznu7HTVx1k8.tar.zst"` to the header of your app and change `import core.MsgPack` to `import msgpack.MsgPack`.
+- To call `MsgPack.encode` or `MsgPack.parse` yourself, add `msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.1.0/76GhcDHxkgvpuyZfUwZzjWCoGgL22CQnPznu7HTVx1k8.tar.zst"` to the header of your app and change `import core.MsgPack` to `import msgpack.MsgPack`.
 - `<script module lang="roc">` is now `<script public lang="roc">`. The old word is an error that names `boink migrate`, which changes your templates; in the text of a plugin, the error names the plugin.
 - A type alias of the normal `<script>` is private now, but for `Model`, `Props` and `Binds`. An alias that another file names goes in `<script public>`; `boink migrate` moves it, and `--library` keeps every alias public for a package.
 - The names that boink reads are public in the normal `<script>`, so a `screen` in a page or a `tabs` in the root layout that did nothing there now opens a sheet or adds tabs.

@@ -11,6 +11,6 @@
 package
 	[AnimSpec, App, Attr, Await, Bind, Cmd, Codec, Ctx, Form, FormUrl, Gpu, GpuDevice, Http, Input, Io, Lazy, Lens, Lift, Loaded, Motion, Out, Remote, Router, Stored, Template, TestHost, Timeline, View, Worker, Writer]
 	{
-		msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.1.0/roc-msgpack-76GhcDHxkgvpuyZfUwZzjWCoGgL22CQnPznu7HTVx1k8.tar.zst",
+		msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.1.0/76GhcDHxkgvpuyZfUwZzjWCoGgL22CQnPznu7HTVx1k8.tar.zst",
 		roc: "nightly-2026-12-16-0107675",
 	}
