@@ -1,5 +1,6 @@
-# Mutants of packages/wgsl: each edit must make an expect of tests/wgsl/main.roc fail (or the
-# compile crash). Run by tests/wgsl/run.sh with the reify compiler; alone, from the repo root:
+# Mutants of packages/wgsl: each edit must make an expect of tests/wgsl/main.roc, of
+# tests/wgsl/messages.roc or the report of tests/wgsl/refused.sh fail (or the compile crash).
+# Run by tests/wgsl/run.sh with the reify compiler; alone, from the repo root:
 #   python3 -I tests/wgsl/mutants.py ROC
 # Exits 1 when a mutant survives, does not apply or does not compile.
 import os, shutil, subprocess, sys
@@ -8,6 +9,8 @@ roc = sys.argv[1] if len(sys.argv) > 1 else "tools/roc/roc"
 W = "wgsl/Wgsl.roc"
 E = "wgsl/Emit.roc"
 K = "wgsl/Walk.roc"
+B = "wgsl/Builtins.roc"
+R = "wgsl/Refusal.roc"
 muts = [
     ("grid2: x and y are swapped", W, "x: id.index.rem_by(w), y: id.index.div_trunc_by(w) }", "x: id.index.div_trunc_by(w), y: id.index.rem_by(w) }"),
     ("grid2: the row is one too high", W, "y: id.index.div_trunc_by(w) }", "y: id.index.div_trunc_by(w).plus_wrap(1) }"),
@@ -26,6 +29,16 @@ muts = [
     ("helpers: a function called from a helper is not followed", E, "match List.get($calls, $next) {", "match List.get($calls, $calls.len()) {"),
     ("helpers: two sets of bindings share one name", E, "if other.binds != binds {", "if Bool.False {"),
     ("helpers: a buffer chosen at run time takes a binding", K, 'Err(_) => Err(Unsupported("a helper function takes a Wgsl.Buffer that is not one of the kernel\'s inputs; a buffer chosen at run time has no WGSL form"))', 'Err(_) => Ok({ param, name: "a" })'),
+    ("the result type is checked before the owner", K, "if !Builtins.has_owner(p.owner) {", "if Bool.False {"),
+    ("List.len: no count hint", B, 'if (method == "len") ', 'if (method == "no") '),
+    ("List: no message of its own", B, '"List" => {', '"Listx" => {'),
+    ("a U64 literal does not name List.len", B, 'U64 => Err(BadType("WGSL has no U64', 'U128 => Err(BadType("WGSL has no U64'),
+    ("the outer node replaces the inner one", K, "At(_, _) => error", "At(_, inner) => Walk.placed(ctx, n, inner)"),
+    ("the chain stops at the first op", K, "[Node(first), ..] if depth > 1 =>", "[Node(first), ..] if depth > 9 =>"),
+    ("a helper node is placed in the kernel", K, 'else "in helper r${ctx.row.id.to_str()}"', 'else "in the kernel"'),
+    ("to_str drops the chain", R, '"${inner.to_str()} (${place.chain})"', "inner.to_str()"),
+    ("kernel crashes without a node", W, "code.refuse_or(at, message, |_| crash message)", "crash message"),
+    ("kernel ignores the node of the error", W, "at = error.node() ?? {", "at = Err(NoNode) ?? {"),
 ]
 work = os.path.join(".tmp", "wgsl-mutants")
 killed = 0
@@ -39,13 +52,24 @@ for name, f, old, new in muts:
         print("NOT APPLIED:", name)
         continue
     open(path, "w").write(text.replace(old, new))
+    tests = os.path.join(work, "tests", "wgsl")
+    steps = [
+        [roc, "test", os.path.join(tests, "main.roc")],
+        [roc, "test", os.path.join(tests, "messages.roc")],
+        [os.path.join(tests, "refused.sh"), roc, tests],
+    ]
+    failed = False
     try:
-        r = subprocess.run([roc, "test", os.path.join(work, "tests", "wgsl", "main.roc")], capture_output=True, text=True, timeout=300)
+        for step in steps:
+            r = subprocess.run(step, capture_output=True, text=True, timeout=300)
+            out = r.stdout + r.stderr
+            # A failed expect or a wrong report, not a mutant that only fails to compile.
+            if r.returncode != 0 and ("failed" in out or "crashed" in out or "✗" in out or "refused.sh: the report lacks" in out or "refused.sh: roc check passed" in out):
+                failed = True
+                break
     except subprocess.TimeoutExpired:
         print("TIMEOUT:", name)
         continue
-    out = r.stdout + r.stderr
-    failed = r.returncode != 0 and ("failed" in out or "crashed" in out or "✗" in out)
     killed += failed
     print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name)
 shutil.rmtree(work, ignore_errors=True)

@@ -50,8 +50,14 @@ Builtins :: {}.{
 			}
 		# U8 stands only as a shift amount, which WGSL takes as u32.
 		U32 | U8 => Ok("${number.to_str()}u")
+		# The compiler folds the length of a list it knows to a U64 literal.
+		U64 => Err(BadType("WGSL has no U64; use I32 or U32. A U64 constant is often a folded `List.len`: a kernel has no lists, so read a Wgsl.Buffer, and pass a count in a params buffer"))
 		_ => Err(BadType("WGSL has no ${ty.name()}; use I32 or U32"))
 	}
+
+	## Whether a builtin of this owner can have a WGSL form.
+	has_owner : Str -> Bool
+	has_owner = |owner| owner == "Bool" or owner == "Num.F32" or owner == "Num.I32" or owner == "Num.U32"
 
 	## The text of one builtin call, by its owner and method.
 	builtin : { owner : Str, method : Str, .. }, List(Str) -> Try(Str, Refusal)
@@ -71,6 +77,10 @@ Builtins :: {}.{
 		}
 		if !float and !int {
 			return match owner {
+				"List" => {
+					count = if (method == "len") ", and pass a count in a params buffer" else ""
+					Err(Unsupported("`List.${method}`: a kernel has no lists; read a Wgsl.Buffer${count}"))
+				}
 				"Num.F64" | "Num.Dec" | "Num.I64" | "Num.U64" | "Num.I128" | "Num.U128" | "Num.I8" | "Num.U8" | "Num.I16" | "Num.U16" =>
 					Err(BadType("`${owner}.${method}`: WGSL has only F32, I32 and U32 numbers"))
 				_ => Err(Unsupported("`${owner}.${method}` has no WGSL form; a kernel calls builtins of F32, I32, U32 and Bool, and functions with bodies"))
@@ -152,3 +162,5 @@ expect Builtins.float_lit(F32.infinity).is_err()
 expect Builtins.int_lit(-2147483648, I32) == Ok("(-2147483647i - 1i)")
 expect Builtins.int_lit(7, U32) == Ok("7u")
 expect Builtins.int_lit(7, I64).is_err()
+expect Builtins.builtin({ owner: "List", method: "len" }, []) == Err(Unsupported("`List.len`: a kernel has no lists; read a Wgsl.Buffer, and pass a count in a params buffer"))
+expect Builtins.builtin({ owner: "List", method: "get" }, []) == Err(Unsupported("`List.get`: a kernel has no lists; read a Wgsl.Buffer"))

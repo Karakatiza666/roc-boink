@@ -112,6 +112,22 @@ Wgsl :: {}.{
 		Err(error) => Err(error)
 	}
 
+	## Translate a kernel at build time: a function that is not a kernel stops `roc check` with a
+	## `translation refused` report at its Roc line. `compile` gives the error as a value.
+	kernel : Code(f) -> Compiled
+	kernel = |code| match Wgsl.from_graph(code.graph(), { workgroup: Wgsl.workgroup_size }) {
+		Ok(compiled) => compiled
+		Err(error) => {
+			message = error.to_str()
+			# An error of the kernel's interface or layout has no node: the report is at its result.
+			at = error.node() ?? {
+				root = code.graph().root_row()
+				{ row: root.id, node: root.nodes.len().to_u32_wrap().minus_wrap(1) }
+			}
+			code.refuse_or(at, message, |_| crash message)
+		}
+	}
+
 	## Translate a described kernel.
 	from_graph : Code.Graph, Options -> Try(Compiled, Error)
 	from_graph = |graph, options| if options.workgroup < 32 or options.workgroup > 256 or options.workgroup.rem_by(32) != 0 {

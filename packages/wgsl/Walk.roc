@@ -71,11 +71,52 @@ Walk :: {}.{
 				if Walk.is_exiting(node) or Walk.is_buffer_read(ctx, n) {
 					Ok(acc)
 				} else {
-					Ok(List.concat(acc, Walk.node_stmts(ctx, n, node)?))
+					match Walk.node_stmts(ctx, n, node) {
+						Ok(lines) => Ok(List.concat(acc, lines))
+						Err(error) => Err(Walk.placed(ctx, n, error))
+					}
 				}
 			},
 		)?
 		Ok(List.concat(stmts, Walk.end_stmts(ctx, reg.end)?))
+	}
+
+	## The error with the node it came from. An inner region places it first, so the innermost
+	## node stays.
+	placed : Ctx, U32, Refusal -> Refusal
+	placed = |ctx, n, error| match error {
+		At(_, _) => error
+		_ => {
+			place = if (ctx.root) "in the kernel" else "in helper r${ctx.row.id.to_str()}"
+			At({ row: ctx.row.id, node: n, chain: "${place}: ${Walk.op_chain(ctx.row, n, 3)}" }, error)
+		}
+	}
+
+	## The op of a node, and of the node it reads first, up to `depth` ops.
+	op_chain : Code.Row, U32, U64 -> Str
+	op_chain = |row, n, depth| {
+		node = row.node(n)
+		name = match node.op {
+			Prim(p) => "`${p.owner}.${p.method}`"
+			Call(_) => "a call"
+			Field(field) => "the field `${field}`"
+			Lit(_) => "a ${node.ty.name()} literal"
+			Record(_) => "a record"
+			Tuple => "a tuple"
+			List => "a list"
+			Tag(tag) => "the tag `${tag}`"
+			Switch(_) => "an `if` or `match`"
+			Loop(_) | ForRange(_) | ForList(_) => "a loop"
+			And(_) => "an `and`"
+			Or(_) => "an `or`"
+			Closure(_) | Lambda(_) => "a function value"
+			Crash => "a `crash`"
+			_ => "a value"
+		}
+		match node.args {
+			[Node(first), ..] if depth > 1 => "${name} of ${Walk.op_chain(row, first, depth - 1)}"
+			_ => name
+		}
 	}
 
 	is_exiting : Code.Node -> Bool
@@ -405,7 +446,10 @@ Walk :: {}.{
 			_ => return Err(Unsupported("a branch on a node that is not a switch"))
 		}
 		match sw.joins {
-			[] => Walk.if_chain(ctx, node, sw.arms)
+			[] => match Walk.if_chain(ctx, node, sw.arms) {
+				Ok(lines) => Ok(lines)
+				Err(error) => Err(Walk.placed(ctx, s, error))
+			}
 			[join] => {
 				decls = join.params.map_with_index(|ty, k| (ty, k))
 					.map_try(|(ty, k)| Ok("${ctx.indent}var a${s.to_str()}_${k.to_str()} : ${Walk.ty_str(ctx, ty)?};"))?
@@ -422,6 +466,10 @@ Walk :: {}.{
 	emit_prim = |ctx, p, node| {
 		if p.id == ctx.buffer_prim {
 			return Walk.buffer_at(ctx, node)
+		}
+		# An owner WGSL lacks names the method: `List.len` says more than its U64 result.
+		if !Builtins.has_owner(p.owner) {
+			return Builtins.builtin(p, [])
 		}
 		# A result type WGSL lacks names the type, which says more than the method.
 		_ = Walk.ty_str(ctx, node.ty)?
