@@ -125,7 +125,11 @@ Worker :: [].{
 	service : Str, (List(U8) -> Try(st, Str)), (st, List(U8) -> (st, List(U8))) -> Worker.Service
 	service = |name, start, on| {
 		name,
-		start: |bytes| start(bytes).map_ok(|st| run_of(st, on)),
+		start: |bytes|
+			match start(bytes) {
+				Ok(st) => Ok(run_of(st, on))
+				Err(why) => Err(why)
+			},
 	}
 
 	## Start the service `s` on its own thread with the start bytes `bytes`. `Err(Lost(why))`

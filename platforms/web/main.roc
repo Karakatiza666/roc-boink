@@ -211,7 +211,13 @@ job_for_host = |msg|
 service_start_for_host : List(U8) -> Try(Box(Worker.Run), Str)
 service_start_for_host = |msg|
 	match main.?services {
-		Ok(services) => Worker.start_message(services, msg).map_ok(|r| Box.box(r))
+		# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes` (lambda_solve)
+		# of the apps with no services.
+		Ok(services) =>
+			match Worker.start_message(services, msg) {
+				Ok(r) => Ok(Box.box(r))
+				Err(why) => Err(why)
+			}
 		Err(MissingField) => Err("no services in main")
 	}
 
