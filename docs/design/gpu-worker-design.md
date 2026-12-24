@@ -746,13 +746,18 @@ No package imports `core` or a platform. The same `mandelbrot` release runs on w
 
 ### 8.2 The WGSL translator
 
-- Input: `Code(f)` where `f : Wgsl.Id, Inputs -> Out`. Use the `graph` view, so helpers become WGSL functions. Recursion is refused.
-- `Inputs` is a record. Each field is a `Wgsl.Buffer(T)` and becomes one read-only binding, in field order. `T` is a record of `F32`, `I32` and `U32` fields, or one of those scalars. With 4-byte fields only, std430 has no padding.
-- `Out` is a record of the same kind (one `read_write` buffer, written at `id`) or `Wgsl.Rgba` (the surface).
-- Grid form: the `Wgsl.Id` of an invocation is `gid.x + gid.y * (num_workgroups.x * 64)`, so a kernel runs under `dispatch!` and, for more than 65535 * 64 items, under `dispatch_grid!` with `x` of 4096 and `y` rows.
-- The cut: `Wgsl.Buffer.at`, the `Rgba` constructor. Builtins arrive as `Prim`s and map by a table.
-- Structure: a front end (description to kernel IR and layout) and a WGSL emitter (section 4.4). Stage 2 adds a render front end (`Wgsl.render`) on the same IR.
-- `Interp` extends the GLSL example with loops and gives the differential test.
+The user guide is [docs/gpu/WGSL.md](../gpu/WGSL.md). This section gives the design that the code follows.
+
+- Input: `Code(f)` where `f : Wgsl.Id, Inputs -> Out`. `compile` and `compile_with` use the `graph` view, so helpers become WGSL functions. A helper that takes a `Wgsl.Buffer` becomes one WGSL function for each set of input buffers it is called with. Recursion is refused.
+- `Inputs` is a record. Each field is a `Wgsl.Buffer(T)` and becomes one read-only binding, in field order. `T` is `F32`, `I32`, `U32` or `Bool`, or a record or tuple of them at any depth. A `Bool` is a `u32` in the buffer (1 or 0). Every leaf is 4 bytes, so std430 has no padding.
+- `Out` is one output or a record of outputs. One plain item or `Wgsl.Own(T)` is the buffer `result`. A record gives one buffer `out_<name>` for each field, in name order, after the inputs. The kinds are `Own`, `Scatter`, `Append` (a counter binding, then the items) and the bins `Sum`, `SumWrap`, `Min`, `Max` and `Or` of `U32` or `I32`. `Wgsl.Rgba` is the surface (a storage texture).
+- Grid form: the `Wgsl.Id` of an invocation is `gid.x + gid.y * (num_workgroups.x * W)`, where `W` is the workgroup size: 64 by default, and 32 to 256 in steps of 32 with `compile_with`. A row of the grid is `x` rounded up to whole workgroups. A kernel runs under `dispatch!` and, for more than 65535 * W items, under `dispatch_grid!` with `x` of 4096 and `y` rows.
+- The cut: `Wgsl.Buffer.at` (a read of an input) and `Wgsl.own` (an output, the value itself in WGSL). Builtins arrive as `Prim`s and map by a table (`Builtins.roc`).
+- Modules of `packages/wgsl`: `Wgsl.roc` (the API), `Walk.roc` (rows and regions to statements), `Interface.roc` (parameters and result to binding slots), `Layout.roc` (the kernel, the slots and the struct names), `Emit.roc` (the source, the helper functions and the entry), `Output.roc` (the writes of each output kind), `Builtins.roc`, `Ident.roc` (WGSL names), `Ty.roc`, `Refusal.roc` (the error type) and `Interp.roc` (the CPU run of the same description).
+- Struct names: the short name of a nominal type; `Module_Name` when two types share a short name; `S_` and a hash of the fields for a record with no nominal, and for a tuple. A struct with a `Bool` has a buffer form `Name_s`, and `Name_load` and `Name_store` convert between the two.
+- A refusal names the construct. An error at a node carries the row and the node, so `Wgsl.kernel` reports it at its Roc line.
+- The CPU twin is `Interp.run_outputs`. `tests/wgsl` compares each kernel with a direct call, checks its golden WGSL, and validates it with naga. `zig build wgsl-test` runs these with `-Dreify-roc`; no default gate needs the reify compiler.
+- `Wgsl.render` (vertex and fragment stages) is not in the package yet. Its sketch is in `gpu-game-design.md`.
 
 ### 8.3 The kernel
 

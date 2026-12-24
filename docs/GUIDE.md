@@ -422,6 +422,8 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 
 Both are called from a task, because each call can wait. A handler starts the task with `ctx.latest!` or `ctx.run!` (see [Tasks](#tasks)).
 
+The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the `wgsl` package translates to WGSL at build time: see [WGSL: Roc kernels for the GPU](gpu/WGSL.md).
+
 ### Which hosts answer
 
 | Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | Other GPU kinds (132 to 139, 143 to 149) |

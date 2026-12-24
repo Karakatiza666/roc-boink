@@ -224,6 +224,10 @@
 - The license scripts for wgpu, Blitz and AccessKit find cargo on PATH (or `CARGO`) before `~/.cargo/bin/cargo`, as the shell scripts do, and say so when none runs (the macOS `gpu` job failed when cargo was only on PATH).
 - The DVUI tests of a thread count (`platforms/dvui/host/os.zig`) wait until the threads of earlier tests have ended, so a thread that ends late no longer fails them.
 
+### Docs
+
+- `docs/gpu/WGSL.md` is the user guide of the `wgsl` package: the kernel shape, `compile` and `compile_with` with the options, buffer items and the layout, several outputs with `Wgsl.Own`, the output kinds, `Id.grid2` and `Id.grid3`, `Wgsl.function`, the refusals and `Interp.run_outputs`. `docs/design/gpu-worker-design.md` 8.2 matches the code, and the GUIDE links the guide from the GPU section.
+
 ## 0.0.7 (2026-12-21)
 
 ### New
