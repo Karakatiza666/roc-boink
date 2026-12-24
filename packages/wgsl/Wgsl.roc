@@ -76,6 +76,9 @@ Wgsl :: {}.{
 	## The kernel and the layout of its bindings.
 	Compiled : Layout.Compiled
 
+	## One Roc function as a WGSL function, ready to splice into hand-written WGSL.
+	Function : Layout.Function
+
 	## Why a function is not a kernel. Every one names the construct.
 	Error : Refusal
 
@@ -103,6 +106,14 @@ Wgsl :: {}.{
 	## Translate a kernel with every helper inlined (the `inline` view): no WGSL functions.
 	compile_inline : Code.Inlined(f) -> Try(Compiled, Error)
 	compile_inline = |code| Wgsl.from_graph(code.inline(), { workgroup: Wgsl.workgroup_size })
+
+	## Translate one function of values as the WGSL function `name`, for a hand-written
+	## skeleton (the `op` of a scan, the `key` of a sort). It takes and returns values, not
+	## buffers. Its helpers are `<name>_r<id>`, so two spliced functions do not clash.
+	## `structs` declares the structs of its own types only: give `struct_text` the types
+	## of the whole skeleton when two functions or a buffer use them.
+	function : Code(f), Str -> Try(Function, Error)
+	function = |code, name| Emit.function(code.graph(), name, { buffer_prim: Code.prim(Buffer.at), workgroup: Wgsl.workgroup_size })
 
 	## The layout of an item type, from `Code.ty_of`: its stride, leaf offsets and struct name.
 	layout_of : Code.Ty -> Try(Slot, Error)

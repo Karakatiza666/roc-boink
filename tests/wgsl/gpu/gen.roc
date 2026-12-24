@@ -3,11 +3,13 @@
 # `//@@ CASE in|out BINDING HEX`; `//!!` lines say what failed. The inputs are the ones the
 # manifests give as `init`, and gen.sh checks them. `double` and `escape` are the functions of
 # tests/wgsl/main.roc; the mandelbrot kernels are `mandelbrot.Math` (scripts/mandelbrot-kernels.sh).
-app [main!] { mandelbrot: "../../../packages/mandelbrot/main.roc", wgsl: "../../../packages/wgsl/main.roc" }
+# The twin of the scan is `Scan.exclusive` (tests/wgsl/skeleton), not `Interp`.
+app [main!] { mandelbrot: "../../../packages/mandelbrot/main.roc", wgsl: "../../../packages/wgsl/main.roc", scan: "../skeleton/main.roc" }
 
 import wgsl.Wgsl
 import wgsl.Interp
 import mandelbrot.Math
+import scan.Scan
 
 Value : Interp.Value
 
@@ -173,11 +175,33 @@ wgsl_escape = {
 	]
 }
 
-main! = |_args| {
-	lines = List.concat(
-		mandelbrot_reduce_count,
-		List.concat(mandelbrot_reduce_sum, List.concat(mandelbrot_direct, List.concat(wgsl_double, wgsl_escape))),
+u32_proxy : Code.Proxy(U32)
+u32_proxy = Code.proxy()
+
+# 700 items are three blocks. The second block has only zeros, so its scan is the total of
+# the first, whose last item is not 0.
+wgsl_scan : List(Str)
+wgsl_scan = {
+	name = "wgsl_scan"
+	items = ids(700).map(
+		|i| match i {
+			3 => 11
+			100 => 22
+			255 => 33
+			515 => 44
+			520 => 55
+			699 => 66
+			_ => 0
+		},
 	)
+	slot = Wgsl.layout_of(Code.ty_of(u32_proxy)).map_err(|_| NoSlot)
+	input = items.map(|x| Value.U32(x))
+	twin = Scan.exclusive(items, Scan.latest, 0).map(|x| Value.U32(x))
+	[in_line(name, 0, slot, input), out_line(name, 1, slot, Ok(twin))]
+}
+
+main! = |_args| {
+	lines = List.join([mandelbrot_reduce_count, mandelbrot_reduce_sum, mandelbrot_direct, wgsl_double, wgsl_escape, wgsl_scan])
 	for line in lines {
 		echo!("${line}\n")
 	}

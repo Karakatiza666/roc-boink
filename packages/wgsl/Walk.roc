@@ -19,6 +19,8 @@ Walk :: {}.{
 		structs : List(Layout.Struct),
 		root : Bool,
 		output : Output.Kind,
+		# Goes before the names of helper functions: the functions of two splices must differ.
+		prefix : Str,
 		indent : Str,
 		on_value : [Output, Returns, Assign(U32)],
 		loop : [NoLoop, InLoop({ node : U32, counted : Bool })],
@@ -87,7 +89,7 @@ Walk :: {}.{
 	placed = |ctx, n, error| match error {
 		At(_, _) => error
 		_ => {
-			place = if (ctx.root) "in the kernel" else "in helper r${ctx.row.id.to_str()}"
+			place = if (ctx.root) "in the kernel" else if (ctx.row.id == ctx.graph.root_row().id) "in the function" else "in helper r${ctx.row.id.to_str()}"
 			At({ row: ctx.row.id, node: n, chain: "${place}: ${Walk.op_chain(ctx.row, n, 3)}" }, error)
 		}
 	}
@@ -212,7 +214,7 @@ Walk :: {}.{
 				values = node.args.map_with_index(|arg, k| (arg, k))
 					.keep_if(|(_, k)| !binds.any(|b| b.param == k))
 					.map(|(arg, _)| arg)
-				Ok("${Walk.function_name(id, binds)}(${Str.join_with(Walk.emit_vals(ctx, values)?, ", ")})")
+				Ok("${ctx.prefix}${Walk.function_name(id, binds)}(${Str.join_with(Walk.emit_vals(ctx, values)?, ", ")})")
 			}
 		}
 		Record(names) => {

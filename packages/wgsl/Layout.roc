@@ -39,6 +39,10 @@ Layout :: {}.{
 	## The kernel and the layout of its bindings.
 	Compiled : { kernel : Kernel, layout : List(Slot) }
 
+	## One Roc function as WGSL text, with the structs it needs and the WGSL types of its
+	## parameters and result.
+	Function : { source : Str, structs : Str, params : List(Str), result : Str }
+
 	## One WGSL struct: the key of its Roc type, its name and its fields' WGSL types.
 	Struct : { key : Str, name : Str, fields : List({ name : Str, wgsl : Str }) }
 

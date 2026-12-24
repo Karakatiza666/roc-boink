@@ -56,6 +56,20 @@ muts = [
     ("struct text: any type is an item", IN, '_ = Interface.item_slot(ty, "item", 0, Read)?\n', ""),
     ("pack: every leaf is written at offset 0", IP, "field.offset.to_u64(), word))", "0, word))"),
     ("unpack: every leaf is read at offset 0", IP, "base + field.offset.to_u64()", "base"),
+    # XL7: Wgsl.function and the scan skeleton.
+    ("function: any name passes", E, "if !Ident.is_name(name) {", "if Bool.False {"),
+    ("function: a digit can come first", "wgsl/Ident.roc", "Ident.is_letter(first) and", "Bool.True and"),
+    ("function: a reserved word is a name", "wgsl/Ident.roc", "c == '_') and !Ident.is_reserved(name)", "c == '_')"),
+    ("function: recursion passes", E, 'if row.recursive {\n				return Err(Unsupported("a spliced', 'if Bool.False {\n				return Err(Unsupported("a spliced'),
+    ("function: a buffer parameter passes", E, 'if root.params.any(|ty| Ty.is_named(ty, "Wgsl.Buffer")) {', "if Bool.False {"),
+    ("function: helpers have no prefix", E, 'prefix = "${name}_"', 'prefix = ""'),
+    ("function: a call leaves out the prefix", K, 'Ok("${ctx.prefix}${Walk.function_name(id, binds)}(', 'Ok("${Walk.function_name(id, binds)}('),
+    ("function: the helpers are left out", E, '"${Str.join_with(helpers.append(own), ', '"${Str.join_with([own], '),
+    ("function: no structs", E, 'structs: Str.join_with(structs.map(', 'structs: Str.join_with([].map('),
+    ("function: an error is placed in a helper", K, 'else if (ctx.row.id == ctx.graph.root_row().id) "in the function" ', ""),
+    ("scan: the twin is inclusive", "../tests/wgsl/skeleton/Scan.roc", "acc.out.append(acc.total)", "acc.out.append(op(acc.total, item))"),
+    ("scan: the twin swaps the operands", "../tests/wgsl/skeleton/Scan.roc", "total: op(acc.total, item)", "total: op(item, acc.total)"),
+    ("scan: the identity is not spliced", "../tests/wgsl/skeleton/Scan.roc", '.replace_each("/*@identity*/", identity),', ''),
 ]
 work = os.path.join(".tmp", "wgsl-mutants")
 killed = 0

@@ -2,11 +2,12 @@
 # build time. The expects compare a direct call with `Interp` on the same description (the
 # differential test) and check the refusals. `main!` prints each kernel for
 # tests/wgsl/run.sh, which compares it with its golden and validates it with naga.
-app [main!] { fe: "../../packages/floatexp/main.roc", wgsl: "../../packages/wgsl/main.roc" }
+app [main!] { fe: "../../packages/floatexp/main.roc", wgsl: "../../packages/wgsl/main.roc", scan: "skeleton/main.roc" }
 
 import wgsl.Wgsl
 import wgsl.Interp
 import fe.Complex
+import scan.Scan
 
 Value : Interp.Value
 
@@ -708,6 +709,84 @@ expect
 		Err(_) => Bool.False
 	}
 
+# ---- function: one Roc function for a hand-written skeleton ----
+
+latest : Try(Wgsl.Function, Wgsl.Error)
+latest = Wgsl.function(Scan.latest, "op")
+
+expect
+	match latest {
+		Ok(f) => f.params == ["u32", "u32"] and f.result == "u32" and f.structs == "" and f.source.starts_with("fn op(p0 : u32, p1 : u32) -> u32 {\n") and f.source.ends_with("}\n")
+		Err(_) => Bool.False
+	}
+
+# The description of `op` gives what a direct call gives, and the twin folds from the left.
+expect {
+	graph = Wgsl.describe(Scan.latest)
+	call = |a, b| Interp.call_row(graph, graph.root_row(), [Value.U32(a), Value.U32(b)], [])
+	call(3, 0) == Ok(Value.U32(Scan.latest(3, 0))) and call(3, 4) == Ok(Value.U32(Scan.latest(3, 4)))
+}
+
+expect Scan.exclusive([0, 7, 0, 9, 0], Scan.latest, 0) == [0, 0, 7, 7, 9]
+expect Scan.exclusive([1, 2, 3], |a, b| a.plus_wrap(b), 10) == [10, 11, 13]
+
+scan_source : Try(Str, Wgsl.Error)
+scan_source = Scan.source(latest, "0u")
+
+# Every marker of the skeleton is replaced, and `op` comes before its first use.
+expect
+	match scan_source {
+		Ok(text) => !text.contains("//@splice") and !text.contains("/*@") and text.contains("alias Item = u32;") and text.contains("const IDENTITY : Item = 0u;") and Str.split_on(text, "fn op(").len() == 2
+		Err(_) => Bool.False
+	}
+
+## A helper called twice is a WGSL function named after the spliced one.
+double_up : U32 -> U32
+double_up = |x| {
+	var $out = x
+	for _ in 0.U32..<2 {
+		$out = $out.plus_wrap($out)
+	}
+	$out
+}
+
+twice_each : U32, U32 -> U32
+twice_each = |a, b| double_up(a).plus_wrap(double_up(b))
+
+expect
+	match Wgsl.function(twice_each, "key") {
+		Ok(f) => f.source.contains("fn key_r1(") and f.source.contains("= key_r1(p0);") and f.source.contains("= key_r1(p1);") and f.source.contains("fn key(p0 : u32, p1 : u32) -> u32 {")
+		Err(_) => Bool.False
+	}
+
+## Records: the structs of the function's own types, in the names `struct_text` gives them.
+shift_pair : Pair, U32 -> Pair
+shift_pair = |p, by| { a: p.a.plus_wrap(by), b: p.b }
+
+expect
+	match Wgsl.function(shift_pair, "shift") {
+		Ok(f) => f.params == ["S_fa18e445", "u32"] and f.result == "S_fa18e445" and f.structs == text_of([Code.ty_of(pair_proxy)])
+		Err(_) => Bool.False
+	}
+
+function_refusal : Try(Wgsl.Function, Wgsl.Error) -> Str
+function_refusal = |result| match result {
+	Ok(_) => "translated"
+	Err(error) => error.to_str()
+}
+
+first_of : Wgsl.Buffer(U32), U32 -> U32
+first_of = |xs, i| xs.at(i)
+
+boxed_op : U32, U32 -> U32
+boxed_op = |a, b| Box.unbox(Box.box(a)).plus_wrap(b)
+
+expect function_refusal(Wgsl.function(Scan.latest, "2op")).contains("is not a name for a WGSL function")
+expect function_refusal(Wgsl.function(Scan.latest, "loop")).contains("is not a name for a WGSL function")
+expect function_refusal(Wgsl.function(first_of, "op")).contains("takes values, not a Wgsl.Buffer")
+expect function_refusal(Wgsl.function(fact, "op")).contains("a spliced function cannot call a function that reaches itself")
+expect function_refusal(Wgsl.function(boxed_op, "op")).contains("(in the function: `Box.box`)")
+
 # ---- printing ----
 
 kernels : List((Str, Try(Wgsl.Compiled, Wgsl.Error)))
@@ -734,6 +813,13 @@ main! = |_args| {
 			}
 			Err(error) => echo!("//!! ${name}: ${error.to_str()}\n")
 		}
+	}
+	match scan_source {
+		Ok(text) => {
+			echo!("//== scan\n")
+			echo!(text)
+		}
+		Err(error) => echo!("//!! scan: ${error.to_str()}\n")
 	}
 	Ok({})
 }

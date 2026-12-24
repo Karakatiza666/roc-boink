@@ -12,6 +12,7 @@ import sys
 G = "tests/wgsl/gpu/"
 E = G + "expected/"
 H = G + "run.mjs"
+S = "tests/wgsl/expected/scan.wgsl"
 # name, file, old text, new text. Each old text occurs once in its file.
 muts = [
     ("expected: one nibble of mandelbrot_reduce_count's output 0", E + "mandelbrot_reduce_count.2.hex", "0600000005000000", "0700000005000000"),
@@ -21,10 +22,18 @@ muts = [
     ("expected: one nibble of wgsl_escape's output i of item 0", E + "wgsl_escape.2.hex", "3200000035d2f63e", "3300000035d2f63e"),
     ("harness: the initial bytes of an input are not written", H, "if (b.init !== null) d.queue.writeBuffer(", "if (false) d.queue.writeBuffer("),
     ("harness: an output is read back in 4 bytes only", H, "enc.copyBufferToBuffer(buffers.get(b.binding), 0, tmp, 0, b.size);", "enc.copyBufferToBuffer(buffers.get(b.binding), 0, tmp, 0, 4);"),
+    # XL7: the scan skeleton and its passes.
+    ("expected: one nibble of wgsl_scan's output 4", E + "wgsl_scan.1.hex", "000000000000000000000000000000000b000000", "000000000000000000000000000000000c000000"),
+    ("harness: only the first pass runs", H, "c.passes.forEach(", "c.passes.slice(0, 1).forEach("),
+    ("scan: the operands of the block scan are swapped", S, "op(cells[lane - step], cells[lane])", "op(cells[lane], cells[lane - step])"),
+    ("scan: the total of a block leaves out its last item", S, "op(cells[lane], item_or_identity(base + lane))", "cells[lane]"),
+    ("scan: the scan of the totals is inclusive", S, "cells[lane] = block_sums[lane - 1u];", "cells[lane] = block_sums[lane];"),
+    ("scan: the last pass puts the earlier blocks second", S, "op(block_sums[gid.x / BLOCK], out_items[gid.x])", "op(out_items[gid.x], block_sums[gid.x / BLOCK])"),
+    ("scan: the block scan stops one step early", S, "step < BLOCK;", "step < BLOCK / 2u;"),
 ]
 # What a copy needs: the cases, the harness, the browser-env helper, and the .wgsl files they name.
 KEEP = [G, "scripts/browser-env.mjs", "packages/mandelbrot/reduce.wgsl", "packages/mandelbrot/direct.wgsl",
-        "tests/wgsl/expected/double.wgsl", "tests/wgsl/expected/escape.wgsl"]
+        "tests/wgsl/expected/double.wgsl", "tests/wgsl/expected/escape.wgsl", "tests/wgsl/expected/scan.wgsl"]
 WORK = os.path.join(".tmp", "wgsl-gpu-mutants")
 
 

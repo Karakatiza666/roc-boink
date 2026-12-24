@@ -1,5 +1,6 @@
 # The text of one kernel module: structs, bindings, a WGSL function per helper row of the
 # `graph` view, and the `@compute` entry.
+import Ident
 import Interface
 import Layout
 import Output
@@ -35,7 +36,7 @@ Emit :: {}.{
 		output = if (result.access == Surface) result else { ..result, type_name: Layout.type_in(structs, root.result)? }
 		globals = inputs.append(output).map(Layout.declare)
 		used = Emit.functions(graph, root, structs, options)?
-		helpers = used.map_try(|f| Emit.emit_function(graph, f, structs, options))?
+		helpers = used.map_try(|f| Emit.emit_function(graph, f, Walk.function_name(f.row.id, f.binds), "", structs, options))?
 		entry = Emit.emit_entry(graph, root, output, structs, options)?
 		source = Str.join_with(
 			[
@@ -56,6 +57,39 @@ Emit :: {}.{
 				bindings: layout.map(|slot| { slot: slot.slot, access: slot.access, stride: slot.stride }),
 			},
 			layout,
+		})
+	}
+
+	## One Roc function as the WGSL function `name`, for a hand-written skeleton: its helpers
+	## are `<name>_r<id>`, and `structs` are the structs that the text names.
+	function : Code.Graph, Str, Options -> Try(Layout.Function, Refusal)
+	function = |graph, name, options| {
+		if !Ident.is_name(name) {
+			return Err(BadInterface("`${name}` is not a name for a WGSL function: letters, digits and `_`, no digit first, and no reserved word"))
+		}
+		root = graph.root_row()
+		for row in graph.rows() {
+			if row.recursive {
+				return Err(Unsupported("a spliced function cannot call a function that reaches itself, because WGSL has no recursion; write it as a loop"))
+			}
+		}
+		if root.params.any(|ty| Ty.is_named(ty, "Wgsl.Buffer")) {
+			return Err(BadInterface("a spliced function takes values, not a Wgsl.Buffer: the skeleton declares the bindings, so read the item there and pass it"))
+		}
+		found = graph.rows().fold_try(
+			[],
+			|acc, row| row.params.append(row.result).concat(Layout.row_types(row, Bool.False)).fold_try(acc, |seen, ty| Layout.register(seen, ty)),
+		)?
+		structs = Layout.name_structs(found)?
+		prefix = "${name}_"
+		used = Emit.functions(graph, root, structs, options)?
+		helpers = used.map_try(|f| Emit.emit_function(graph, f, "${prefix}${Walk.function_name(f.row.id, f.binds)}", prefix, structs, options))?
+		own = Emit.emit_function(graph, { row: root, binds: [] }, name, prefix, structs, options)?
+		Ok({
+			source: "${Str.join_with(helpers.append(own), "\n\n")}\n",
+			structs: Str.join_with(structs.map(|s| "${Layout.struct_decl(s)}\n"), ""),
+			params: root.params.map_try(|ty| Layout.type_in(structs, ty))?,
+			result: Layout.type_in(structs, root.result)?,
 		})
 	}
 
@@ -115,7 +149,7 @@ Emit :: {}.{
 	## What emitting the body of one function knows.
 	context : Code.Graph, Function, Bool, List(Layout.Struct), Options -> Walk.Ctx
 	context = |graph, f, is_root, structs, options|
-		{ graph, buffer_prim: options.buffer_prim, row: f.row, binds: f.binds, structs, root: is_root, output: Buffer, indent: "\t", on_value: Returns, loop: NoLoop, join: NoJoin }
+		{ graph, buffer_prim: options.buffer_prim, row: f.row, binds: f.binds, structs, root: is_root, output: Buffer, prefix: "", indent: "\t", on_value: Returns, loop: NoLoop, join: NoJoin }
 
 	## The `@compute` entry: the bounds test, the index, then the root row's body.
 	emit_entry : Code.Graph, Code.Row, Layout.Slot, List(Layout.Struct), Options -> Try(Str, Refusal)
@@ -132,15 +166,15 @@ Emit :: {}.{
 
 	## A helper row as a WGSL function. A buffer parameter is not a WGSL parameter: the
 	## body reads the module-scope binding that it stands for.
-	emit_function : Code.Graph, Function, List(Layout.Struct), Options -> Try(Str, Refusal)
-	emit_function = |graph, f, structs, options| {
+	emit_function : Code.Graph, Function, Str, Str, List(Layout.Struct), Options -> Try(Str, Refusal)
+	emit_function = |graph, f, name, prefix, structs, options| {
 		row = f.row
 		params = row.params.map_with_index(|ty, index| (ty, index))
 			.keep_if(|(_, index)| !f.binds.any(|b| b.param == index))
 			.map_try(|(ty, index)| Ok("p${index.to_str()} : ${Layout.type_in(structs, ty)?}"))?
 		result = Layout.type_in(structs, row.result)?
-		ctx = Emit.context(graph, f, Bool.False, structs, options)
+		ctx = { ..Emit.context(graph, f, Bool.False, structs, options), prefix }
 		body = Walk.emit_region(ctx, row.body)?
-		Ok("fn ${Walk.function_name(row.id, f.binds)}(${Str.join_with(params, ", ")}) -> ${result} {\n${Str.join_with(body, "\n")}\n}")
+		Ok("fn ${name}(${Str.join_with(params, ", ")}) -> ${result} {\n${Str.join_with(body, "\n")}\n}")
 	}
 }

@@ -4,7 +4,8 @@
 // A manifest (cases/NAME.json) gives the kernel's file (`wgsl`, a path from the root), the
 // invocations (`dispatch`), and each binding of group 0: `size` bytes, `init` (hex, zeros when
 // absent) for an input, or `expect` (a file of the CPU twin's hex, a path from tests/wgsl/gpu)
-// for an output. `compare: "set"` with `record` bytes compares the records as a set (an Append
+// for an output. A kernel with several entry points gives `passes` instead of `dispatch`: each
+// `{ entry, dispatch, bindings }` runs in order, on the bindings that entry uses. `compare: "set"` with `record` bytes compares the records as a set (an Append
 // output, whose order differs by run); the default compares the bytes exactly. Workgroups are as
 // the kernel's @workgroup_size; the invocations are ceil(dispatch / size) workgroups.
 // Usage: PW=<playwright index.mjs> PLAYWRIGHT_BROWSERS_PATH=<dir> node tests/wgsl/gpu/run.mjs [ROOT]
@@ -30,11 +31,15 @@ for (const file of readdirSync(path.join(gpuDir, 'cases')).filter((f) => f.endsW
   const name = file.slice(0, -'.json'.length);
   const m = JSON.parse(readFileSync(path.join(gpuDir, 'cases', file), 'utf8'));
   const source = readFileSync(path.join(root, m.wgsl), 'utf8');
-  const wg = /@workgroup_size\((\d+)\)/.exec(source);
-  if (!wg) { fail(`${name}: no @workgroup_size in ${m.wgsl}`); continue; }
-  const workgroup = Number(wg[1]);
-  const groups = Math.ceil(m.dispatch / workgroup);
-  if (groups < 1 || groups > 65535) { fail(`${name}: ${groups} workgroups (dispatch ${m.dispatch}) is outside 1..65535`); continue; }
+  const passes = [];
+  for (const p of m.passes ?? [{ entry: 'main', dispatch: m.dispatch, bindings: m.bindings.map((b) => b.binding) }]) {
+    const wg = new RegExp(`@workgroup_size\\((\\d+)\\)\\s*fn ${p.entry}\\(`).exec(source);
+    if (!wg) { fail(`${name}: no @workgroup_size of ${p.entry} in ${m.wgsl}`); continue; }
+    const groups = Math.ceil(p.dispatch / Number(wg[1]));
+    if (!(groups >= 1 && groups <= 65535)) { fail(`${name}: ${groups} workgroups (dispatch ${p.dispatch}) is outside 1..65535`); continue; }
+    passes.push({ entry: p.entry, groups, bindings: p.bindings });
+  }
+  if (passes.length === 0) { fail(`${name}: no pass`); continue; }
   const bindings = [];
   for (const b of m.bindings) {
     const at = `${name} binding ${b.binding}`;
@@ -51,7 +56,7 @@ for (const file of readdirSync(path.join(gpuDir, 'cases')).filter((f) => f.endsW
     bindings.push({ binding: b.binding, size: b.size, init: b.init ?? null, expect, compare, record: b.record ?? 0 });
   }
   if (bindings.length === 0 || bindings.every((b) => b.expect === null)) { fail(`${name}: no output binding`); continue; }
-  cases.push({ name, wgsl: m.wgsl, source, dispatch: m.dispatch, workgroup, groups, bindings });
+  cases.push({ name, wgsl: m.wgsl, source, passes, bindings });
 }
 if (problems > 0) {
   console.log(`wgsl-gpu-test: ${problems} problem(s) in the manifests`);
@@ -85,22 +90,24 @@ const run = await page.evaluate(async (cases) => {
     r.compile = ci.messages.filter((m) => m.type === 'error').map((m) => `${m.lineNum}:${m.linePos} ${m.message}`);
     if (r.compile.length) continue;
     d.pushErrorScope('validation');
-    const pipeline = await d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+    const pipelines = [];
+    for (const p of c.passes) pipelines.push(await d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: p.entry } }));
     const verr = await d.popErrorScope();
     if (verr) { r.compile.push(verr.message); continue; }
     const buffers = new Map();
-    const entries = [];
     for (const b of c.bindings) {
       const buffer = d.createBuffer({ size: b.size, usage: S });
       if (b.init !== null) d.queue.writeBuffer(buffer, 0, bytesOf(b.init));
       buffers.set(b.binding, buffer);
-      entries.push({ binding: b.binding, resource: { buffer } });
     }
     const enc = d.createCommandEncoder();
     const pass = enc.beginComputePass();
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(0, d.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries }));
-    pass.dispatchWorkgroups(c.groups);
+    c.passes.forEach((p, i) => {
+      const entries = p.bindings.map((binding) => ({ binding, resource: { buffer: buffers.get(binding) } }));
+      pass.setPipeline(pipelines[i]);
+      pass.setBindGroup(0, d.createBindGroup({ layout: pipelines[i].getBindGroupLayout(0), entries }));
+      pass.dispatchWorkgroups(p.groups);
+    });
     pass.end();
     const reads = [];
     for (const b of c.bindings.filter((x) => x.expect !== null)) {

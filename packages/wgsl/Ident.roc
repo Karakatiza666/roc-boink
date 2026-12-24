@@ -5,6 +5,16 @@ Ident :: {}.{
 	ident : Str -> Str
 	ident = |name| if (Ident.is_reserved(name)) "${name}_" else name
 
+	## Whether `name` can name a WGSL function as it is.
+	is_name : Str -> Bool
+	is_name = |name| match name.to_utf8() {
+		[first, .. as rest] => Ident.is_letter(first) and rest.all(|c| Ident.is_letter(c) or (c >= '0' and c <= '9') or c == '_') and !Ident.is_reserved(name)
+		[] => Bool.False
+	}
+
+	is_letter : U8 -> Bool
+	is_letter = |c| (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+
 	is_reserved : Str -> Bool
 	is_reserved = |name|
 		[
@@ -204,3 +214,4 @@ Ident :: {}.{
 }
 
 expect Ident.ident("loop") == "loop_" and Ident.ident("zr") == "zr"
+expect Ident.is_name("op") and Ident.is_name("Op_2") and !Ident.is_name("2op") and !Ident.is_name("_op") and !Ident.is_name("a.b") and !Ident.is_name("main") and !Ident.is_name("")
