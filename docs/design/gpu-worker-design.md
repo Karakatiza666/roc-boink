@@ -628,6 +628,33 @@ Stage 1 as built (0.0.9): The first build of this stage read the canvas back int
 | Element | `<canvas gpu="NAME">` (`Dvui.gpu`, prop `gpu`). The canvas gives the surface its content size in device pixels (128, 129). A surface whose canvas is not in the tree after a walk goes |
 | Specs | `spec-dvui-gpu -Dgpu`: gpu_kinds, gpu_owners, gpu_surface and gpu_textures on the DVUI spec host (`libboink_gpu`, SwiftShader), with host mutants. `dvui-gpu-window` and `dvui-gpu-window-mutants -Ddvui -Dgpu`: `window-gpu` on SDL's offscreen driver and on an Xvfb swapchain, goldens of the offscreen target, the frame loop (input lines `window hide`, `show`, `turns`, `click SEL`), the failed starts of 6.13, and the test hooks `BOINK_GPU_TEST_SLOW_PRESENT` and `BOINK_GPU_TEST_THROTTLE` (check runs only). `gpu-present-x11` runs P on an X11 window. The CI job `gpu-x64glibc` runs the three steps on Linux x86_64 |
 
+#### Bundle size
+
+The DVUI bundle `roc-boink-dvui-platform` holds the GPU parts of each of its four targets (`scripts/package-dvui.sh`, `gpu_platform`):
+
+| Part | File names in the bundle | Where it is |
+| --- | --- | --- |
+| Window platform with the GPU host | `gpu.roc` | the root of the bundle |
+| GPU host library | `targets/T/libhost-gpu.a` | each target T |
+| wgpu-native library | `gpu/T/libwgpu_native.so` (x64glibc, arm64glibc), `gpu/T/wgpu_native.dll` (x64mingw), `gpu/T/libwgpu_native.dylib` (arm64mac) | `gpu/T/` |
+| License list | `gpu/wgpu-native.md` | the root of `gpu/` |
+
+| Item | Size |
+| --- | --- |
+| DVUI bundle before the GPU parts | 19.7 MB |
+| DVUI bundle with the GPU parts | 35.9 MB |
+| Increase | about 16 MB |
+
+Decision: the user accepted the increase of about 16 MB on the DVUI host artifact on 2026-12-24. The bundle keeps wgpu-native of each target.
+
+Option for later: `boink build` and `boink dev` download wgpu-native on first use, for the target of the app, from the wgpu-native release. They check its sha256 against a value pinned in boink, and they keep the file in the boink cache. The bundle then keeps only the GPU host libraries (about 21 MB).
+
+| Cost of the option | Effect |
+| --- | --- |
+| Network fetch | The first GPU build or dev run of an app needs the network |
+| Pinned hash | Each target has one pinned sha256 in boink, and each wgpu-native release changes them |
+| Offline build | A build without the network needs the file in the boink cache already |
+
 ### 6.12 Shader language with DVUI
 
 The structural contract says that a kernel is WGSL text, a layout and bytes, and that one pure package runs unchanged on every platform. Only options (b) and (d) of section 6.11 need another language: SPIR-V for SDL_GPU on Linux (MSL and DXIL elsewhere), or GLSL 4.30 for GL. The three choices:
