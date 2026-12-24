@@ -1605,7 +1605,7 @@ const Gpu = struct {
                 error.BadLength => failed(9, i, "a wrong length for op 0x{x}", .{r.op}),
             };
             switch (cmd) {
-                .nothing => {},
+                .nothing, .post => {},
                 .begin_pass => {
                     if (arrival) return failed(9, i, "a render pass in the list of an arrival turn", .{});
                     return failed(3, i, "render passes are not on {s} yet", .{g.s.opts.host});
@@ -1907,7 +1907,7 @@ const Gpu = struct {
                     }
                     n_read += 1;
                 },
-                .nothing, .begin_pass, .later => {},
+                .nothing, .post, .begin_pass, .later => {},
             }
             if (split == r.index) {
                 endPass(&pass);

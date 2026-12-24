@@ -890,6 +890,10 @@ fn addMacosEngine(b: *std.Build) void {
         mutants.has_side_effects = true;
         mutants.step.dependOn(last.?);
         last = &mutants.step;
+        const service = b.addSystemCommand(&.{ "python3", "-I", "tests/jobs/mutants.py", b.graph.zig_exe });
+        service.has_side_effects = true;
+        service.step.dependOn(last.?);
+        last = &service.step;
     }
     // The real adapter compiles for the build machine too (the glue's 64-bit layouts).
     const native = macosEngineLib(b, b.graph.host, .safe, false);

@@ -66,6 +66,9 @@
 //!   cancellation point), 142 cancels; the asker's cancel or end cancels its jobs. A job's
 //!   timeout is a deadline on the host's clock. A thread's answer comes in through the
 //!   completion queue (real mode) or at the script step `await-work` (the simulation).
+//!   Services (150 opens and waits, 151 closes, 152 sends one message and waits) run the app's
+//!   `roc_service` on a thread of their own; `Post` records of a frame list send to them, and
+//!   their answers are `Frame.Raw.mail` (`serviceEvent`).
 //!
 //! - **`every` subscriptions** (DL1) tick at the multiples of their period on the
 //!   host's clock, which starts at 0 (BOINK_SPECS 5, as the native runner): in the
@@ -784,6 +787,7 @@ fn drain() void {
         if (c.waiter.task == JOB_TASK) {
             real.queue.destroy(c);
             jobs.deliver();
+            gameArrival();
             continue;
         }
         if (c.waiter.task == GPU_TASK) {
@@ -1883,7 +1887,7 @@ fn taskKind(kind: u32) bool {
 
 fn waitingKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141 => true,
+        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141, 150, 152 => true,
         else => false,
     };
 }
@@ -2075,11 +2079,32 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             jobs.cancel(num);
             return answer(200, 0, "", "");
         },
+        // `core.Worker` services (hostlib/jobs).
+        150 => {
+            if (i.canceled) {
+                a.release();
+                return answer(2, 0, "", "");
+            }
+            const id = jobs.open(i.id, a.text(), a.body());
+            a.release();
+            return workerWait(i, id);
+        },
+        151 => {
+            a.release();
+            if (!gpuMutant("dvui-service-close-kept")) jobs.close(num);
+            return answer(200, 0, "", "");
+        },
+        152 => {
+            const id = if (i.canceled) null else jobs.askPort(i.id, num, a.body());
+            a.release();
+            if (id) |x| return workerWait(i, x);
+            return answer(if (i.canceled) 2 else 12, 0, "", "");
+        },
         // The GPU kinds of stage 1, a command list (136) and the limits (137) (hostlib/gpu,
-        // `gpuCall`); the others and the Worker services (150 to 159) are not on DVUI (status 3).
+        // `gpuCall`); the others are not on DVUI (status 3).
         120...126, 128...131 => return gpuCall(i, kind, num, a),
         136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
-        132...135, 138, 139, 143...159 => return answer(3, 0, "not on dvui", ""),
+        132...135, 138, 139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");
@@ -2110,7 +2135,7 @@ fn jobNotify(w: jobs.Waiter) void {
 }
 
 fn initJobs(wake: ?*const fn () void) void {
-    jobs.init(.{ .gpa = gpa, .run = &workerRun, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
+    jobs.init(.{ .gpa = gpa, .run = &workerRun, .serve = &workerServe, .unserve = &workerUnserve, .event = &serviceEvent, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
 }
 
 fn stopJobs() void {
@@ -2132,11 +2157,46 @@ fn workerRun(msg: []const u8) []u8 {
     return out;
 }
 
+/// `serve` of the job pool: the app's `roc_service` on a service thread. With no `run` it
+/// starts (name, 0, start bytes); else it steps, which consumes the box. The answer list is
+/// copied into `gpa` and dropped.
+fn workerServe(run: ?*anyopaque, msg: []const u8) jobs.Served {
+    var arg: abi.Service_for_hostArg0Result = undefined;
+    arg.tag = if (run == null) .Err else .Ok;
+    if (run) |r| @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(r);
+    const bytes = Bytes.fromSlice(msg, &roc.host);
+    jobs.roc(true);
+    const r = abi.roc_service(arg, bytes);
+    jobs.roc(false);
+    const out = gpa.dupe(u8, r._1.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
+    r._1.decref(&roc.host);
+    return .{ .run = if (r._0.tag == .Ok) @ptrCast(r._0.payload_ok()) else null, .out = out };
+}
+
+fn workerUnserve(run: *anyopaque) void {
+    var arg: abi.Service_for_hostArg0Result = undefined;
+    arg.tag = .Ok;
+    @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(run);
+    jobs.roc(true);
+    arg.decref(&roc.host);
+}
+
+/// The answers of posts and the reports of ports, for the next turn of the frame loop (dropped
+/// with no `game`: nothing reads them).
+fn serviceEvent(e: jobs.Event) void {
+    if (game_spec == null or !game_spec.?.present) return;
+    switch (e) {
+        .mail => |m| if (!gpuMutant("dvui-service-mail-dropped")) commands.putReadback(&game.mail, gpa, m.port, m.stamp, m.frame, m.status, m.data) catch oom(),
+        .lost => |l| if (!gpuMutant("dvui-service-no-report")) commands.putReport(&game.events, gpa, commands.service_lost, l.port, l.text) catch oom(),
+        .behind => |b| commands.putBehind(&game.events, gpa, b.port, b.depth) catch oom(),
+    }
+}
+
 /// Kind 141: park until job `id` has an answer; a canceled wait cancels the job.
 fn workerWait(i: *Info, id: u64) Answer {
     while (true) {
         if (jobs.answerOf(id)) |x| {
-            const r = answer(x.status, 0, x.text, x.body);
+            const r = answer(x.status, x.num, x.text, x.body);
             jobs.release(id);
             return r;
         }
@@ -2171,6 +2231,7 @@ pub fn awaitWork() void {
             0 => if (!gpuInFlight()) return,
             1 => {
                 jobs.deliver();
+                gameArrival();
                 if (mode == .real) realSettle() else settle();
             },
             else => if (!gpuInFlight()) return fail("await-work: no job answered in 20 s", .{}),
@@ -2570,6 +2631,7 @@ pub fn gpuKnownSize(name: []const u8) ?[2]u32 {
 // or the test clock (`advance`); arrival turns from `gpuDeliver`. Nothing here waits.
 
 const game_mod = @import("game.zig");
+const commands = @import("gpu_commands");
 var game: game_mod.State = .{};
 /// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
 var game_spec: ?struct { present: bool, surface: []u8 } = null;
@@ -2629,8 +2691,9 @@ fn gameTake(t: *const gpu_api.Api, g: *anyopaque) void {
 
 /// An arrival turn when one is due; not while a vsync turn is due (it takes the reads).
 fn gameArrival() void {
-    if (game.readbacks.items.len == 0 or !game.arrivalDue(gameSize() != null)) return;
+    if (game.readbacks.items.len + game.mail.items.len == 0 or !game.arrivalDue(gameSize() != null)) return;
     if (gpuMutant("dvui-frame-no-arrival")) return;
+    if (gpuMutant("dvui-service-mail-no-arrival") and game.readbacks.items.len == 0) return;
     const now: u64 = @intCast(clockNs());
     if (mode == .real and gameRunning() and game.vsync.due(now)) return;
     gameTurn(now, true);
@@ -2644,7 +2707,7 @@ fn gameTurn(now: u64, arrival: bool) void {
     const r = abi.roc_frame(E.Core.MODEL, .{
         .events = bytesOf(game.events.items),
         .fixed = bytesOf(&words),
-        .mail = Bytes.empty(),
+        .mail = bytesOf(game.mail.items),
         .readbacks = bytesOf(game.readbacks.items),
     });
     E.Core.MODEL = r.model;
@@ -2660,7 +2723,10 @@ fn bytesOf(b: []const u8) Bytes {
     return if (b.len == 0) Bytes.empty() else Bytes.fromSlice(b, &roc.host);
 }
 
+/// The posts of the list go to their services, then the rest to the GPU thread.
 fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
+    var posts: PostSink = .{ .frame = frame };
+    if (!game_mod.route(list, arrival and !gpuMutant("dvui-service-pass-posts"), &posts)) return;
     const why: []const u8 = blk: {
         const t = gpuTable() orelse break :blk gpu_not_in_app;
         const g = gpuService() orelse break :blk "the GPU thread did not start";
@@ -2675,6 +2741,13 @@ fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
     };
     game.refused(gpa, why) catch oom();
 }
+
+const PostSink = struct {
+    frame: u64,
+    pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
+        if (!gpuMutant("dvui-service-no-post")) jobs.post(port, stamp, s.frame, data);
+    }
+};
 
 /// Some task or job was abandoned, so Roc memory it held is leaked on purpose.
 pub fn leaking() bool {

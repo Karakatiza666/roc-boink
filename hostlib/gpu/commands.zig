@@ -59,8 +59,10 @@ pub const Cmd = union(enum) {
     copy: struct { source: u32, source_offset: u64, target: u32, target_offset: u64, len: u64 },
     clear: struct { buffer: u32, offset: u64, len: u64 },
     read: Read,
-    /// `Mark` and `Post` (the host's, not the GPU's).
+    /// `Mark` (the host's, not the GPU's).
     nothing,
+    /// The host's too: it sends the bytes to the service of `port`.
+    post: struct { port: u32, stamp: u64, data: []const u8 },
     /// 0x0101 `BeginPass`.
     begin_pass,
     /// A known op that no native host runs yet (render, indirect).
@@ -132,7 +134,7 @@ pub fn decode(r: Record) error{ BadLength, UnknownOp }!Cmd {
         },
         0x0601 => {
             if (n < 4 or n != 4 + words_of(word(a, 3))) return error.BadLength;
-            return .nothing;
+            return .{ .post = .{ .port = word(a, 0), .stamp = wide(a, 1), .data = a[16..][0..word(a, 3)] } };
         },
         0x0101 => return .begin_pass,
         0x0102...0x010C, 0x0202, 0x0209 => return .later,
@@ -204,11 +206,14 @@ pub fn putReadback(list: *std.ArrayList(u8), gpa: std.mem.Allocator, tag: u32, s
 pub const command_invalid: u16 = 0x8001;
 pub const device_lost: u16 = 0x8004;
 pub const unsupported: u16 = 0x8005;
+pub const service_lost: u16 = 0x8006;
+pub const service_behind: u16 = 0x8007;
 
-/// One report record of `Frame.Raw.events` onto `list`; `index` for `command_invalid` alone.
+/// One report record of `Frame.Raw.events` onto `list`; `index` for `command_invalid` (the
+/// record) and `service_lost` (the port) alone.
 pub fn putReport(list: *std.ArrayList(u8), gpa: std.mem.Allocator, op: u16, index: u32, text: []const u8) !void {
     const t = text[0..@min(text.len, 1024)];
-    const with_index = op == command_invalid;
+    const with_index = op == command_invalid or op == service_lost;
     const len: u32 = @intCast((if (with_index) @as(u64, 3) else 2) + pad4(t.len) / 4);
     try list.ensureUnusedCapacity(gpa, 4 + len * 4);
     if (list.items.len == 0) try put(list, gpa, 1);
@@ -216,6 +221,12 @@ pub fn putReport(list: *std.ArrayList(u8), gpa: std.mem.Allocator, op: u16, inde
     if (with_index) try put(list, gpa, index);
     try put(list, gpa, @intCast(t.len));
     try putPadded(list, gpa, t);
+}
+
+/// `ServiceBehind`: the port and the messages that wait.
+pub fn putBehind(list: *std.ArrayList(u8), gpa: std.mem.Allocator, port: u32, depth: u32) !void {
+    if (list.items.len == 0) try put(list, gpa, 1);
+    for ([_]u32{ @as(u32, service_behind) | 3 << 16, port, depth }) |w| try put(list, gpa, w);
 }
 
 // ------------------------------------------------------------------ tests

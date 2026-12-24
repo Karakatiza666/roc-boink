@@ -42,6 +42,8 @@
 //! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on the job threads of
 //!   `jobs.zig`, the same way: 141 waits, the asker's cancel or end cancels its jobs, the
 //!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
+//!   Services (150 opens and waits, 151 closes, 152 one message and its answer) run the app's
+//!   `roc_service` on threads of their own; no frame list sends to them yet.
 //! - **GPU kinds** (120 to 131, 136 and 137; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
 //!   and macOS (and their recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
 //!   GPU thread, wgpu-native loaded at the first kind), reached through the table
@@ -220,7 +222,7 @@ pub fn init() void {
     workers.clock = &clockNs;
     workers.wake = &workWake;
     workers.note = &workNote;
-    jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
+    jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .serve = &engine.serveService, .unserve = &engine.unserveService, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
 }
 
 /// Cancel every task, run them until they end (their defers apply), drop the rest.
@@ -734,11 +736,23 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             jobs.cancel(num);
             return answer(200, 0, "");
         },
+        // `core.Worker` services (hostlib/jobs), task side only: a frame list's `Post` is not
+        // sent on this host.
+        150 => return if (i.canceled) answer(2, 0, "") else jobWait(i, jobs.open(i.id, text, body)),
+        151 => {
+            jobs.close(num);
+            return answer(200, 0, "");
+        },
+        152 => {
+            if (i.canceled) return answer(2, 0, "");
+            const id = jobs.askPort(i.id, num, body) orelse return answer(12, 0, "");
+            return jobWait(i, id);
+        },
         // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
         // 136 `Gpu.submit!` and 137 `Gpu.limits!` go with them.
         120...131, 136, 137 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
-        // The rest of the GPU and Worker range (GPU2) and the Worker services 150 to 159: no path on this host yet (status 3).
-        132...135, 138, 139, 143...159 => return answer(3, 0, not_here),
+        // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
+        132...135, 138, 139, 143...149, 153...159 => return answer(3, 0, not_here),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
@@ -1010,7 +1024,7 @@ fn jobSubmit(i: *Info, text: []const u8, body: []const u8) Answer {
 fn jobWait(i: *Info, id: u64) Answer {
     while (true) {
         if (jobs.answerOf(id)) |a| {
-            const r = answerBytes(a.status, 0, a.text, a.body);
+            const r = answerBytes(a.status, a.num, a.text, a.body);
             jobs.release(id);
             return r;
         }

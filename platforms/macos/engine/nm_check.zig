@@ -16,7 +16,7 @@ const LIB = @embedFile("lib");
 const opts = @import("opts");
 
 /// The entry points of the Roc app the library calls.
-const ROC_ENTRIES = [_][]const u8{ "roc_frame", "roc_frame_spec", "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
+const ROC_ENTRIES = [_][]const u8{ "roc_frame", "roc_frame_spec", "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
 /// The host callbacks (Swift, T14).
 const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_frame_now" };
 /// libSystem: the heap of the Roc runtime and the engine (libsystem_malloc), the memory

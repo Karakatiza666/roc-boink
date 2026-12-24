@@ -593,6 +593,16 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-navigate-ignored "a push that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "push /link"' "at the held push of navigate" || exit 1
 		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-back-ignored "a Back that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "pop /"' "at the held Back" || exit 1
 	fi
+	# `Post` and mail (W3, hostlib/jobs and tasks.zig).
+	if [ "$host" = dvui ]; then
+		f=tests/spec/specs/service_frame.scm
+		kill_host_mutant $f dvui-service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1
+		kill_host_mutant $f dvui-service-mail-dropped "the mail not given to the frame" '^fail [0-9]* expect-text' "at the first answer" || exit 1
+		kill_host_mutant $f dvui-service-mail-no-arrival "no arrival turn for mail" '^fail [0-9]* expect-text' "at the arrival turn" || exit 1
+		kill_host_mutant $f dvui-service-pass-posts "posts of a render pass in an arrival list sent" '^fail [0-9]* expect-text' "at the list with a pass" || exit 1
+		kill_host_mutant $f dvui-service-no-report "no ServiceLost report" '^fail [0-9]* expect-text' "at the crash" || exit 1
+		kill_host_mutant $f dvui-service-close-kept "a close that closes nothing" '^fail [0-9]* expect-text' "at the close" || exit 1
+	fi
 	# The form wiring on DVUI (BOINK_SPEC_MUTANT on both spec hosts): no `blur` when a text input
 	# loses the focus, focus requests dropped, `maxlength` ignored; on the walk also no error border.
 	if [ "$host" != blitz ]; then

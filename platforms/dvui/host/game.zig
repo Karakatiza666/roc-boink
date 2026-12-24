@@ -66,10 +66,13 @@ pub const State = struct {
     /// `Frame.Raw.readbacks` and `Frame.Raw.events` for the next turn.
     readbacks: std.ArrayList(u8) = .empty,
     events: std.ArrayList(u8) = .empty,
+    /// `Frame.Raw.mail`: the answers of the services, the contract word first, or empty.
+    mail: std.ArrayList(u8) = .empty,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
         s.readbacks.deinit(gpa);
         s.events.deinit(gpa);
+        s.mail.deinit(gpa);
         s.* = .{};
     }
 
@@ -82,7 +85,7 @@ pub const State = struct {
 
     /// An arrival turn is due: asked for, the loop is not stopped, and reads arrived.
     pub fn arrivalDue(s: *const State, surface: bool) bool {
-        return s.on_arrival and surface and !s.vsync.stopped() and s.readbacks.items.len > 0;
+        return s.on_arrival and surface and !s.vsync.stopped() and s.readbacks.items.len + s.mail.items.len > 0;
     }
 
     /// The input of the turn at `now` (the scheduler's clock). `arrival`: between two vsyncs.
@@ -105,6 +108,7 @@ pub const State = struct {
         s.idle_epoch = if (idle) epoch else null;
         s.readbacks.clearRetainingCapacity();
         s.events.clearRetainingCapacity();
+        s.mail.clearRetainingCapacity();
     }
 
     /// What the GPU thread gave: the readback records and the report records, each with the
@@ -129,6 +133,34 @@ pub const State = struct {
         try commands.putReport(&s.events, gpa, commands.unsupported, 0, why);
     }
 };
+
+/// The `Post` records of a list to `sink`, in order; true when the list goes to the GPU thread
+/// (it has a record for the GPU, or it is broken and the thread reports it). Posts go only from
+/// a list that the replay can run: none from a broken one or from a render pass in an arrival
+/// list (R12, T5).
+pub fn route(list: []const u8, arrival: bool, sink: anytype) bool {
+    var it = commands.Iterator.init(list) catch return true;
+    var gpu = false;
+    while (it.next() catch return true) |r| {
+        switch (commands.decode(r) catch return true) {
+            .post => {},
+            .nothing => {},
+            .begin_pass => {
+                if (arrival) return true;
+                gpu = true;
+            },
+            else => gpu = true,
+        }
+    }
+    it = commands.Iterator.init(list) catch return true;
+    while (it.next() catch return true) |r| {
+        switch (commands.decode(r) catch return true) {
+            .post => |p| sink.post(p.port, p.stamp, p.data),
+            else => {},
+        }
+    }
+    return gpu;
+}
 
 /// Records onto records: the contract word once.
 fn append(to: *std.ArrayList(u8), gpa: std.mem.Allocator, from: []const u8) !void {

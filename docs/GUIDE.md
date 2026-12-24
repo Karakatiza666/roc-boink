@@ -419,7 +419,7 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 |---|---|---|
 | `GpuDevice` and `Gpu` | Compute kernels, written as WGSL text, with buffers, textures and a surface | The GPU of the host. The surface is `<canvas data-gpu="NAME">` on the web and Blitz, `<gpu-surface name="NAME">` on macOS and Android, and `<canvas gpu="NAME">` on DVUI |
 | `Worker` | A pure Roc function with a name, called a job | A thread of a pool, or a dedicated web worker |
-| `Worker` services | A pure state machine with a name, called a service: it keeps its state between messages | A dedicated web worker with one wasm instance for each service |
+| `Worker` services | A pure state machine with a name, called a service: it keeps its state between messages | A thread for each service, or a dedicated web worker with one wasm instance for each service |
 
 Both are called from a task, because each call can wait. A handler starts the task with `ctx.latest!` or `ctx.run!` (see [Tasks](#tasks)).
 
@@ -431,10 +431,10 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 |---|---|---|---|---|
 | Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service | `Unsupported` |
 | Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | `Unsupported` | `Unsupported` |
-| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` | `Unsupported` |
-| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | `Unsupported` | `Unsupported` |
-| iOS | `Unsupported` | Yes | `Unsupported` | `Unsupported` |
-| DVUI (Linux, macOS, Windows) | Yes, when the app has `libboink_gpu` and wgpu-native beside it (`libboink_gpu.so`, `boink_gpu.dll` or `libboink_gpu.dylib`). The canvas draws a copy of the picture at each `frame!`. No adapter: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` | `Unsupported` |
+| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
+| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
+| iOS | `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
+| DVUI (Linux, macOS, Windows) | Yes, when the app has `libboink_gpu` and wgpu-native beside it (`libboink_gpu.so`, `boink_gpu.dll` or `libboink_gpu.dylib`). The canvas draws a copy of the picture at each `frame!`. No adapter: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service. A frame loop also posts to a service | `Unsupported` |
 
 `Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
 
@@ -551,6 +551,8 @@ open_counter! = |io| {
 | `Worker.close!(io, port)` | Stops the service. Its later messages are refused |
 
 A service does not belong to the task that opened it: it lives until `close!` or the end of the app. It steps its messages one at a time, in order, and gives one answer for each. The state is held in the step's closure, so the state type stays hidden and a step changes the state in place, with no copy. A service that crashes is lost, and its port refuses messages.
+
+On DVUI a frame loop (`main.game`) sends a message with the `post` record of its command list, `Encoder.post(port, stamp, bytes)`, and does not wait. Each post gets one answer in a later turn, in `Frame.Input.mail`: the tag is the port, `stamp` is the one of the post, and the status is 200, 11 (the service was lost) or 12 (the port is closed or lost). A crash also gives the report `ServiceLost(port, text)`, and a port with more than 8 messages waiting gives `ServiceBehind(port, count)` once. An answer also starts an `Arrival` turn when the last turn set `on_arrival`.
 
 ### Stopped jobs
 

@@ -37,6 +37,7 @@ platform ""
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
+		"roc_service": service_for_host,
 		"roc_view": view_for_host,
 	}
 	hosted {
@@ -163,6 +164,30 @@ job_for_host = |msg|
 	match main.?jobs {
 		Ok(jobs) => CoreWorker.run_message(jobs, msg)
 		Err(MissingField) => []
+	}
+
+# A service of `main.services` (core `Worker`), on a thread of the host that keeps its `Run`. One entry: with no `Run` (`Err({})`) the message is the
+# name, a 0 byte and the start bytes, and the answer is the first `Run`, or none and the error
+# text; with a `Run` it is one step, which consumes the box (the state is updated in place).
+# With no `services` in `main` the entry is one line.
+service_for_host : Try(Box(CoreWorker.Run), {}), List(U8) -> (Try(Box(CoreWorker.Run), {}), List(U8))
+service_for_host = |run, msg|
+	match main.?services {
+		Ok(services) =>
+			match run {
+				Ok(b) => {
+					(r, out) = CoreWorker.step(Box.unbox(b), msg)
+					(Ok(Box.box(r)), out)
+				}
+				# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes`
+				# (lambda_solve) of the apps with no services.
+				Err({}) =>
+					match CoreWorker.start_message(services, msg) {
+						Ok(r) => (Ok(Box.box(r)), [])
+						Err(why) => (Err({}), why.to_utf8())
+					}
+			}
+		Err(MissingField) => (run, [])
 	}
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts.

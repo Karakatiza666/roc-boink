@@ -1,0 +1,47 @@
+# Mutants of the services of `core.Worker` on the native hosts (hostlib/jobs/jobs.zig): each edit
+# must fail the module's tests. Run by zig build macos-engine-test, which gives the argument:
+# python3 -I tests/jobs/mutants.py ZIG
+# Exits 1 when a mutant survives, does not apply or does not compile.
+import os, shutil, subprocess, sys
+
+F = "hostlib/jobs/jobs.zig"
+muts = [
+    ("behind is reported at every message", "p.pending.items.len > BEHIND and !p.told", "p.pending.items.len > BEHIND"),
+    ("a close answers nothing", 'endPort(p, 12, "");\n}', "freePort(p);\n}"),
+    ("every message of a lost service gets the crash", "if (n == 0) status else 12", "status"),
+    ("a failed start keeps the port", "if (r.failed) {", "if (r.failed and r.job == 0) {"),
+    ("a canceled open keeps the port", "if (opens) close(id);", "if (opens and id == 0) close(id);"),
+    ("a closed service keeps its state", "if (t.state != null and cfg.unserve != null) {", "if (t.state != null and cfg.unserve == null) {"),
+    ("a closed service is never stopped", "if (t.stop_at != 0 and t.stop_at <= now) halt(t);", "if (t.stop_at != 0 and t.stop_at > now) halt(t);"),
+    ("a post to a closed port gets no answer", 'orelse return mail(id, stamp, frame, 12, "");', "orelse return;"),
+]
+
+
+def main():
+    zig = sys.argv[1]
+    work = os.path.join(".tmp", "jobs-mutants")
+    cache = os.path.join(work, "cache")
+    text = open(F, encoding="utf-8").read()
+    killed = 0
+    for name, old, new in muts:
+        if text.count(old) != 1:
+            print("NOT APPLIED:", name)
+            continue
+        os.makedirs(work, exist_ok=True)
+        path = os.path.join(work, "jobs.zig")
+        open(path, "w", encoding="utf-8").write(text.replace(old, new))
+        cmd = [zig, "test", "-OReleaseSafe", "--cache-dir", cache, "-lc", "--dep", "sched", "-Mroot=" + path, "-Msched=platforms/dvui/host/sched.zig"]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        # A failed or aborted test run; a compile error has no test command.
+        failed = r.returncode != 0 and "the following test command" in r.stderr
+        killed += failed
+        print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
+        if not failed and r.returncode != 0:
+            print(r.stderr[-2000:])
+    shutil.rmtree(work, ignore_errors=True)
+    print(f"jobs mutants: {killed} of {len(muts)} killed")
+    return 0 if killed == len(muts) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

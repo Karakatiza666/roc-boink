@@ -22,6 +22,8 @@
 //! | Deadlines | from the request, on the host's clock: the host calls `expire` and merges `nextDeadline` into its wake |
 //! | Heap | `gpa` must be thread-safe: a thread allocates its answer there |
 //!
+//! | Services | `core.Worker.Service` (kinds 150, 151): a thread and a `Run` box of its own per port, outside the pool. Messages and answers are copies in `gpa`; the answers come in message order. A crash or a failed start loses the service; `close` drops what was not stepped and lets a running step end (`CLOSE_NS`), then interrupts it |
+//!
 //! Everything but the thread code and the runtime hooks is for the main thread.
 const std = @import("std");
 const builtin = @import("builtin");
@@ -43,6 +45,21 @@ const SIDE_STACK = 64 * 1024;
 /// How long a canceled `Finish` job may run on with no timeout.
 const FINISH_NS: u64 = 600 * std.time.ns_per_s;
 const MSG_MAX = 512;
+/// How long a closed service may run its current step before it is stopped.
+const CLOSE_NS: u64 = std.time.ns_per_s;
+/// A port with more messages than this waiting is reported behind, once.
+const BEHIND: usize = 8;
+
+/// What a service thread gives back for one message: the next `Run` (null: the start failed)
+/// and the answer (in `Config.gpa`).
+pub const Served = struct { run: ?*anyopaque, out: []u8 };
+
+/// What the frame path of the host hears of the services (main thread; slices are borrowed).
+pub const Event = union(enum) {
+    mail: struct { port: u32, stamp: u64, frame: u64, status: u32, data: []const u8 },
+    lost: struct { port: u32, text: []const u8 },
+    behind: struct { port: u32, depth: u32 },
+};
 
 pub const Waiter = struct { task: u64, seq: u32 };
 
@@ -55,6 +72,13 @@ pub const Config = struct {
     /// On a job thread: a reply waits; the host calls `deliver` soon on the main thread. Null in
     /// test builds (`waitReply`).
     wake: ?*const fn () void = null,
+    /// On a service thread, on its fiber: the app's `roc_service`. With no `run`, `msg` is the
+    /// name, a 0 byte and the start bytes. It marks its Roc call as `run` does. Null: no services.
+    serve: ?*const fn (run: ?*anyopaque, msg: []const u8) Served = null,
+    /// On a service thread, on its fiber: drop the `Run` of a closed service.
+    unserve: ?*const fn (run: *anyopaque) void = null,
+    /// The answers of `post` and the reports of the ports (the frame path).
+    event: ?*const fn (e: Event) void = null,
     /// The host's clock in ns (a fake clock in step runs).
     clock: *const fn () u64,
     /// The asking task waits no more (`setWaiter`): wake it.
@@ -128,13 +152,39 @@ pub const Thread = struct {
     fib: fiber.Fiber = undefined,
     run_msg: []const u8 = &.{},
     in_job: bool = false,
+    what: enum { job, serve, drop } = .job,
+    // A service thread: its port, its `Run`, its messages (under `M`), whether it steps one
+    // (under `M`) and when a closed one is stopped (under `M`; 0: not closed).
+    service: bool = false,
+    port: u32 = 0,
+    state: ?*anyopaque = null,
+    inbox: std.ArrayList([]u8) = .empty,
+    busy: bool = false,
+    stop_at: u64 = 0,
     outcome: Outcome = .none,
     out: []u8 = &.{},
     why: [MSG_MAX]u8 = undefined,
     why_len: usize = 0,
 };
 
-const Reply = struct { thread: u32, job: u64, outcome: Outcome, out: []u8, why: []u8 };
+/// `service`: `job` is the port; `failed`: the start gave no `Run`.
+const Reply = struct { thread: u32, job: u64, outcome: Outcome, out: []u8, why: []u8, service: bool = false, failed: bool = false };
+
+/// Where the answer of a message goes.
+const Origin = union(enum) {
+    /// The job of `open` or `ask`.
+    job: u64,
+    post: struct { stamp: u64, frame: u64 },
+};
+
+const Port = struct {
+    id: u32,
+    thread: u32,
+    pending: std.ArrayList(Origin) = .empty,
+    /// The start was answered.
+    open: bool = false,
+    told: bool = false,
+};
 
 const State = enum { queued, running, finishing, done };
 
@@ -154,10 +204,13 @@ const Job = struct {
     status: u16 = 0,
     /// 200: the output; 11: why.
     body: []u8 = &.{},
+    /// Kinds 150 and 152: the port; `opens`: the job of the start (answered with `num` the port).
+    port: u32 = 0,
+    opens: bool = false,
 };
 
 /// An answer of kind 141, borrowed until `release`.
-pub const Answer = struct { status: u16, body: []const u8 = &.{}, text: []const u8 = &.{} };
+pub const Answer = struct { status: u16, num: u64 = 0, body: []const u8 = &.{}, text: []const u8 = &.{} };
 
 var M: Mutex = .{};
 /// Signaled when a reply is queued (`waitReply`).
@@ -177,6 +230,10 @@ var limit_set: u32 = 0;
 var zombies: u32 = 0;
 /// Jobs that were stopped or lost: what they held leaks.
 var leaked: u32 = 0;
+var ports: std.ArrayList(*Port) = .empty;
+var port_serial: u32 = 0;
+/// Service threads that live (under `M`; a thread takes itself out before it ends).
+var services: std.ArrayList(*Thread) = .empty;
 /// Some job thread was started: the runtime hooks look at the thread-local state.
 var ANY: bool = false;
 
@@ -239,6 +296,7 @@ pub fn deinit() void {
     unlock();
     for (rs) |r| freeReply(r);
     gpa().free(rs);
+    endServices();
     while (pool.items.len > 0) stopThread(pool.items[0], "teardown");
     while (jobs.items.len > 0) freeJob(jobs.items[0]);
     jobs.deinit(gpa());
@@ -318,7 +376,7 @@ pub fn answerOf(id: u64) ?Answer {
     const j = find(id) orelse return .{ .status = 2 };
     return switch (j.status) {
         0 => null,
-        200 => .{ .status = 200, .body = j.body },
+        200 => .{ .status = 200, .num = if (j.opens) j.port else 0, .body = j.body },
         else => .{ .status = j.status, .text = j.body },
     };
 }
@@ -355,6 +413,15 @@ pub fn askerGone(task: u64) void {
 /// True when the job was freed (the list shrank). The caller pumps.
 fn cancelJob(j: *Job) bool {
     j.waiter = null;
+    if (j.port != 0) {
+        // A canceled open closes the port, also one whose answer was not read. A canceled
+        // ask drops its answer: the message stays in the service's queue.
+        const id = j.port;
+        const opens = j.opens;
+        freeJob(j);
+        if (opens) close(id);
+        return true;
+    }
     switch (j.state) {
         .queued => {
             for (queue.items, 0..) |q, k| if (q == j) {
@@ -408,6 +475,225 @@ fn settle(j: *Job, status: u16) void {
     }
 }
 
+// ---------------------------------------------------------------- services (kinds 150 and 151)
+
+fn portOf(id: u32) ?*Port {
+    for (ports.items) |p| if (p.id == id) return p;
+    return null;
+}
+
+fn newJob(asker: u64, port: u32, opens: bool) *Job {
+    job_serial += 1;
+    const j = gpa().create(Job) catch oom();
+    j.* = .{ .id = job_serial, .asker = asker, .name = &.{}, .finish = false, .deadline = 0, .msg = &.{}, .state = .running, .port = port, .opens = opens };
+    jobs.append(gpa(), j) catch oom();
+    return j;
+}
+
+/// Kind 150 from task `asker`: `text` is `NAME[\t...]`, `input` the start bytes (copied). The
+/// id of the job that answers it: 200 with `num` the port, 11 why the start failed, 3 no
+/// services here.
+pub fn open(asker: u64, text: []const u8, input: []const u8) u64 {
+    port_serial += 1;
+    const j = newJob(asker, port_serial, true);
+    if (cfg.serve == null) {
+        j.body = gpa().dupe(u8, "no services") catch oom();
+        settle(j, 3);
+        return j.id;
+    }
+    const name = text[0 .. std.mem.indexOfScalar(u8, text, '\t') orelse text.len];
+    const msg = gpa().alloc(u8, name.len + 1 + input.len) catch oom();
+    @memcpy(msg[0..name.len], name);
+    msg[name.len] = 0;
+    @memcpy(msg[name.len + 1 ..], input);
+    const t = spawnService(port_serial, msg) orelse {
+        gpa().free(msg);
+        j.body = gpa().dupe(u8, "no service thread could be started") catch oom();
+        settle(j, 11);
+        return j.id;
+    };
+    const p = gpa().create(Port) catch oom();
+    p.* = .{ .id = port_serial, .thread = t };
+    p.pending.append(gpa(), .{ .job = j.id }) catch oom();
+    ports.append(gpa(), p) catch oom();
+    trace("service {d} {s}: opening", .{ p.id, name });
+    return j.id;
+}
+
+/// One message to port `id` from task `asker` (the test path, kind 152): the job that waits for
+/// its answer, or null when the port is closed or lost.
+pub fn askPort(asker: u64, id: u64, bytes: []const u8) ?u64 {
+    const p = portOf(std.math.cast(u32, id) orelse return null) orelse return null;
+    const j = newJob(asker, p.id, false);
+    send(p, .{ .job = j.id }, bytes);
+    return j.id;
+}
+
+/// One message of a frame list (`Post`): its answer comes as one `mail` event.
+pub fn post(id: u32, stamp: u64, frame: u64, bytes: []const u8) void {
+    const p = portOf(id) orelse return mail(id, stamp, frame, 12, "");
+    send(p, .{ .post = .{ .stamp = stamp, .frame = frame } }, bytes);
+}
+
+fn mail(port: u32, stamp: u64, frame: u64, status: u32, data: []const u8) void {
+    if (cfg.event) |f| f(.{ .mail = .{ .port = port, .stamp = stamp, .frame = frame, .status = status, .data = data } });
+}
+
+fn send(p: *Port, o: Origin, bytes: []const u8) void {
+    p.pending.append(gpa(), o) catch oom();
+    const msg = gpa().dupe(u8, bytes) catch oom();
+    lock();
+    // A thread that is gone left a reply that loses the port and answers the rest.
+    if (serviceThread(p.thread)) |t| {
+        t.inbox.append(gpa(), msg) catch oom();
+        condSignal(&t.cond);
+    } else gpa().free(msg);
+    unlock();
+    if (p.pending.items.len > BEHIND and !p.told) {
+        p.told = true;
+        if (cfg.event) |f| f(.{ .behind = .{ .port = p.id, .depth = @intCast(p.pending.items.len) } });
+    }
+}
+
+/// Under `M`.
+fn serviceThread(serial: u32) ?*Thread {
+    for (services.items) |t| if (t.serial == serial) return t;
+    return null;
+}
+
+/// The answer of a message that gets none from the service.
+fn refuse(port: u32, o: Origin, status: u16, why: []const u8) void {
+    switch (o) {
+        .job => |id| if (find(id)) |j| {
+            j.body = gpa().dupe(u8, why) catch oom();
+            settle(j, status);
+        },
+        .post => |m| mail(port, m.stamp, m.frame, status, why),
+    }
+}
+
+fn freePort(p: *Port) void {
+    for (ports.items, 0..) |x, k| if (x == p) {
+        _ = ports.orderedRemove(k);
+        break;
+    };
+    p.pending.deinit(gpa());
+    gpa().destroy(p);
+}
+
+/// The port goes: the first waiting message is answered `status` and `why`, the rest 12.
+fn endPort(p: *Port, status: u16, why: []const u8) void {
+    for (p.pending.items, 0..) |o, n| refuse(p.id, o, if (n == 0) status else 12, if (n == 0) why else "");
+    freePort(p);
+}
+
+/// Kind 151: the messages with no answer yet are refused, and the thread drops the `Run`.
+pub fn close(id: u64) void {
+    const p = portOf(std.math.cast(u32, id) orelse return) orelse return;
+    lock();
+    if (serviceThread(p.thread)) |t| quit(t, cfg.clock() +| CLOSE_NS);
+    unlock();
+    trace("service {d}: closed", .{p.id});
+    endPort(p, 12, "");
+}
+
+/// Under `M`: the messages not stepped go, and the thread ends after its step.
+fn quit(t: *Thread, stop_at: u64) void {
+    for (t.inbox.items) |m| gpa().free(m);
+    t.inbox.clearRetainingCapacity();
+    t.quit = true;
+    t.stop_at = stop_at;
+    condSignal(&t.cond);
+}
+
+/// Under `M`: stop the step of a closed service; its `Run` leaks.
+fn halt(t: *Thread) void {
+    t.stop_at = 0;
+    if (!t.busy) return;
+    leaked += 1;
+    t.stop.store(true, .release);
+    if (t.ready) guard.interrupt(t.tid);
+}
+
+fn serviceReply(r: Reply) void {
+    const p = portOf(@intCast(r.job)) orelse return gpa().free(r.out);
+    if (p.thread != r.thread or p.pending.items.len == 0) return gpa().free(r.out);
+    if (r.outcome != .done) {
+        leaked += 1;
+        gpa().free(r.out);
+        trace("service {d}: lost ({s})", .{ p.id, r.why });
+        if (p.open) if (cfg.event) |f| f(.{ .lost = .{ .port = p.id, .text = r.why } });
+        return endPort(p, 11, r.why);
+    }
+    if (r.failed) {
+        defer gpa().free(r.out);
+        trace("service {d}: start failed ({s})", .{ p.id, r.out });
+        return endPort(p, 11, if (r.out.len == 0) "no services in main" else r.out);
+    }
+    const o = p.pending.orderedRemove(0);
+    p.open = true;
+    switch (o) {
+        .job => |id| if (find(id)) |j| {
+            j.body = r.out;
+            settle(j, 200);
+        } else gpa().free(r.out),
+        .post => |m| {
+            mail(p.id, m.stamp, m.frame, 200, r.out);
+            gpa().free(r.out);
+        },
+    }
+}
+
+fn spawnService(port: u32, msg: []u8) ?u32 {
+    const t = newThread() orelse return null;
+    t.service = true;
+    t.port = port;
+    t.inbox.append(gpa(), msg) catch oom();
+    lock();
+    services.append(gpa(), t) catch oom();
+    unlock();
+    if (!startThread(t)) {
+        lock();
+        _ = services.pop();
+        unlock();
+        t.inbox.clearRetainingCapacity();
+        freeThread(t);
+        return null;
+    }
+    trace("service thread {d}: started", .{t.serial});
+    return t.serial;
+}
+
+/// Teardown: every port goes with no answer; a service that waits drops its `Run` before this
+/// returns, one that steps is stopped.
+fn endServices() void {
+    while (ports.items.len > 0) freePort(ports.items[0]);
+    lock();
+    for (services.items) |t| {
+        quit(t, 0);
+        halt(t);
+    }
+    // At most 2 s for the threads to end.
+    var n: usize = 0;
+    while (services.items.len > 0 and n < 200) : (n += 1) doneWait(10);
+    unlock();
+    ports.deinit(gpa());
+    ports = .empty;
+}
+
+/// Under `M`: wait until a thread signals, at most `ms` of real time.
+fn doneWait(ms: u64) void {
+    if (is_windows) {
+        _ = SleepConditionVariableSRW(&DONE, &M, @intCast(ms), 0);
+        return;
+    }
+    var ts: Timespec = undefined;
+    _ = clock_gettime(CLOCK_REALTIME, &ts);
+    const end_ns = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec)) + ms * std.time.ns_per_ms;
+    const abs: Timespec = .{ .sec = @intCast(end_ns / std.time.ns_per_s), .nsec = @intCast(end_ns % std.time.ns_per_s) };
+    _ = pthread_cond_timedwait(&DONE, &M, &abs);
+}
+
 // ---------------------------------------------------------------- placement
 
 fn pump() void {
@@ -446,6 +732,17 @@ fn loseQueue(why: []const u8) void {
 }
 
 fn spawn() ?*Thread {
+    const t = newThread() orelse return null;
+    if (!startThread(t)) {
+        freeThread(t);
+        return null;
+    }
+    pool.append(gpa(), t) catch oom();
+    trace("job thread {d}: started", .{t.serial});
+    return t;
+}
+
+fn newThread() ?*Thread {
     const stack = fiber.Stack.map(JOB_STACK, JOB_GUARD) catch return null;
     const side = gpa().alignedAlloc(u8, .@"16", SIDE_STACK) catch oom();
     const alt = gpa().alignedAlloc(u8, .@"16", SIDE_STACK) catch oom();
@@ -453,16 +750,15 @@ fn spawn() ?*Thread {
     const t = gpa().create(Thread) catch oom();
     t.* = .{ .serial = thread_serial, .stack = stack, .side = side, .alt = alt };
     ANY = true;
-    if (!startThread(t)) {
-        stack.unmap();
-        gpa().free(side);
-        gpa().free(alt);
-        gpa().destroy(t);
-        return null;
-    }
-    pool.append(gpa(), t) catch oom();
-    trace("job thread {d}: started", .{t.serial});
     return t;
+}
+
+fn freeThread(t: *Thread) void {
+    t.inbox.deinit(gpa());
+    t.stack.unmap();
+    gpa().free(t.side);
+    gpa().free(t.alt);
+    gpa().destroy(t);
 }
 
 /// Start a detached thread on `threadMain`.
@@ -518,11 +814,22 @@ pub fn nextDeadline() ?u64 {
         if (j.deadline == 0 or j.state == .done) continue;
         d = if (d) |x| @min(x, j.deadline) else j.deadline;
     }
+    lock();
+    defer unlock();
+    for (services.items) |t| {
+        if (t.stop_at != 0) d = if (d) |x| @min(x, t.stop_at) else t.stop_at;
+    }
     return d;
 }
 
 /// Jobs past their deadline are answered 7 (a running one is stopped); a finishing one stops.
 pub fn expire(now: u64) void {
+    if (!ON) return;
+    lock();
+    for (services.items) |t| {
+        if (t.stop_at != 0 and t.stop_at <= now) halt(t);
+    }
+    unlock();
     var n: usize = 0;
     while (n < jobs.items.len) {
         const j = jobs.items[n];
@@ -570,6 +877,10 @@ pub fn deliver() void {
     defer gpa().free(rs);
     for (rs) |r| {
         defer gpa().free(r.why);
+        if (r.service) {
+            serviceReply(r);
+            continue;
+        }
         if (r.outcome == .ended) {
             // A thread of a run before `deinit` may end after the next `init`.
             zombies -|= 1;
@@ -621,7 +932,7 @@ fn answered(job: *Job, out: []u8) void {
 
 /// Jobs in flight, or stopped threads that have not ended.
 fn busy() bool {
-    if (queue.items.len > 0 or zombies > 0) return true;
+    if (queue.items.len > 0 or zombies > 0 or waitingPorts()) return true;
     for (pool.items) |t| if (t.current != null) return true;
     return false;
 }
@@ -662,10 +973,16 @@ pub fn leaks() u32 {
     return leaked;
 }
 
-/// Jobs in flight (queued or running).
+/// Some port waits for an answer.
+fn waitingPorts() bool {
+    for (ports.items) |p| if (p.pending.items.len > 0) return true;
+    return false;
+}
+
+/// Jobs in flight (queued or running), or messages of services with no answer.
 pub fn inFlight() bool {
     for (jobs.items) |j| if (j.state != .done) return true;
-    return false;
+    return waitingPorts();
 }
 
 /// Threads and jobs now, for tests: the pool, the stopped threads not ended, queued, running.
@@ -686,6 +1003,7 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
     lock();
     t.tid = tid;
     t.ready = true;
+    if (t.service) return serviceLoop(t);
     while (true) {
         while (t.msg == null and !t.quit) condWait(&t.cond);
         if (t.quit) break;
@@ -730,6 +1048,60 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
     return null;
 }
 
+/// A service thread (`M` held): one message a step, until a close or a lost step.
+fn serviceLoop(t: *Thread) ?*anyopaque {
+    while (true) {
+        while (t.inbox.items.len == 0 and !t.quit) condWait(&t.cond);
+        if (t.quit) break;
+        const msg = t.inbox.orderedRemove(0);
+        t.busy = true;
+        unlock();
+        const starts = t.state == null;
+        t.what = .serve;
+        runJob(t, msg);
+        gpa().free(msg);
+        lock();
+        t.busy = false;
+        const failed = starts and t.state == null and t.outcome == .done;
+        if (closed or t.quit) {
+            gpa().free(t.out);
+            t.out = &.{};
+            break;
+        }
+        const why = gpa().dupe(u8, t.why[0..t.why_len]) catch oom();
+        replies.append(gpa(), .{ .thread = t.serial, .job = t.port, .outcome = t.outcome, .out = t.out, .why = why, .service = true, .failed = failed }) catch oom();
+        t.out = &.{};
+        condSignal(&DONE);
+        const ask_wake = cfg.wake != null and !wake_asked;
+        wake_asked = true;
+        const over = failed or t.outcome != .done;
+        unlock();
+        if (ask_wake) cfg.wake.?();
+        lock();
+        if (over) break;
+    }
+    // No signal reaches the thread from here on: it is not busy.
+    t.stop_at = 0;
+    t.stop.store(false, .release);
+    unlock();
+    if (t.state != null and cfg.unserve != null) {
+        t.what = .drop;
+        runJob(t, "");
+    }
+    guard.leaveThread(t.alt);
+    lock();
+    for (services.items, 0..) |x, k| if (x == t) {
+        _ = services.orderedRemove(k);
+        break;
+    };
+    for (t.inbox.items) |m| gpa().free(m);
+    condSignal(&DONE);
+    unlock();
+    T = null;
+    freeThread(t);
+    return null;
+}
+
 /// Run the message on the job's fiber; back here when it returns or is left.
 fn runJob(t: *Thread, msg: []const u8) void {
     t.outcome = .none;
@@ -750,9 +1122,22 @@ fn runJob(t: *Thread, msg: []const u8) void {
 
 fn fiberMain(f: *fiber.Fiber) noreturn {
     const t: *Thread = @fieldParentPtr("fib", f);
-    const out = cfg.run(t.run_msg);
+    switch (t.what) {
+        .job => t.out = cfg.run(t.run_msg),
+        .serve => {
+            // The step consumes the box: a step that is left leaks it.
+            const state = t.state;
+            t.state = null;
+            const r = cfg.serve.?(state, t.run_msg);
+            t.state = r.run;
+            t.out = r.out;
+        },
+        .drop => {
+            cfg.unserve.?(t.state.?);
+            t.state = null;
+        },
+    }
     roc(false);
-    t.out = out;
     t.outcome = .done;
     fiber.switchTo(&t.fib.ctx, &t.base);
     unreachable;
@@ -879,7 +1264,6 @@ noinline fn deep(n: u64) u64 {
     return n -% deep(n - 1);
 }
 
-
 var test_now: u64 = 0;
 var test_woken: u32 = 0;
 fn testClock() u64 {
@@ -994,4 +1378,159 @@ test "jobs: a stack overflow hits the job thread's guard; the job is lost, the t
     release(d);
     // One thread ran both jobs.
     try testing.expectEqual(@as(usize, 1), counts().live);
+}
+
+/// The test's `serve`: a state of one `u64`. The start bytes "no" refuse; else a message adds its
+/// length, `boom` crashes and `spin` never ends.
+fn testServe(run: ?*anyopaque, msg: []const u8) Served {
+    roc(true);
+    defer roc(false);
+    if (run == null) {
+        const z = std.mem.indexOfScalar(u8, msg, 0).?;
+        if (std.mem.eql(u8, msg[z + 1 ..], "no")) return .{ .run = null, .out = gpa().dupe(u8, "refused to start") catch @panic("oom") };
+        const n = gpa().create(u64) catch @panic("oom");
+        n.* = 0;
+        return .{ .run = n, .out = &.{} };
+    }
+    const n: *u64 = @ptrCast(@alignCast(run.?));
+    if (std.mem.eql(u8, msg, "boom")) crashed(T.?, "boom in a service");
+    if (std.mem.eql(u8, msg, "spin")) {
+        var i: u64 = 0;
+        while (true) {
+            i +%= 1;
+            std.mem.doNotOptimizeAway(&i);
+        }
+    }
+    n.* += msg.len;
+    var buf: [20]u8 = undefined;
+    return .{ .run = n, .out = gpa().dupe(u8, std.fmt.bufPrint(&buf, "{d}", .{n.*}) catch unreachable) catch @panic("oom") };
+}
+
+var test_drops = std.atomic.Value(u32).init(0);
+fn testUnserve(run: *anyopaque) void {
+    roc(true);
+    gpa().destroy(@as(*u64, @ptrCast(@alignCast(run))));
+    _ = test_drops.fetchAdd(1, .seq_cst);
+    roc(false);
+}
+
+/// The events as text, one a line.
+var test_events: std.ArrayList(u8) = .empty;
+fn testEvent(e: Event) void {
+    var buf: [200]u8 = undefined;
+    const line = switch (e) {
+        .mail => |m| std.fmt.bufPrint(&buf, "mail {d}:{d}@{d} {d} {s}\n", .{ m.port, m.stamp, m.frame, m.status, m.data }),
+        .lost => |l| std.fmt.bufPrint(&buf, "lost {d} {s}\n", .{ l.port, l.text }),
+        .behind => |b| std.fmt.bufPrint(&buf, "behind {d} {d}\n", .{ b.port, b.depth }),
+    } catch unreachable;
+    test_events.appendSlice(testing.allocator, line) catch @panic("oom");
+}
+
+fn testServices() void {
+    guard.install();
+    test_now = 0;
+    test_drops.store(0, .seq_cst);
+    port_serial = 0;
+    init(.{ .gpa = std.heap.c_allocator, .run = &testRun, .serve = &testServe, .unserve = &testUnserve, .event = &testEvent, .clock = &testClock, .notify = &testNotify, .fatal = &testFatal });
+}
+
+/// Events so far, then none.
+fn expectEvents(want: []const u8) !void {
+    try testing.expectEqualStrings(want, test_events.items);
+    test_events.clearRetainingCapacity();
+}
+
+fn opened(text: []const u8, input: []const u8) !u64 {
+    const id = open(1, text, input);
+    const a = try settleAll(id);
+    try testing.expectEqual(@as(u16, 200), a.status);
+    release(id);
+    return a.num;
+}
+
+test "services: a kept state, answers in order, behind once, refused after close, drop at close and teardown" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testServices();
+    var down = false;
+    defer {
+        if (!down) deinit();
+        test_events.clearAndFree(testing.allocator);
+    }
+
+    const a = try opened("add\tmark", "");
+    const b = try opened("add", "");
+    for (0..10) |n| post(@intCast(a), n, 7, "xx");
+    try drain();
+    // One report, and ten answers in order from one state.
+    try testing.expect(std.mem.startsWith(u8, test_events.items, "behind 1 9\nmail 1:0@7 200 2\nmail 1:1@7 200 4\n"));
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, test_events.items, "behind"));
+    try testing.expect(std.mem.endsWith(u8, test_events.items, "mail 1:9@7 200 20\n"));
+    test_events.clearRetainingCapacity();
+
+    const q = askPort(1, b, "abc").?;
+    const ans = try settleAll(q);
+    try testing.expectEqualStrings("3", ans.body);
+    release(q);
+
+    // Messages with no answer yet are refused by a close, in order; later ones too.
+    post(@intCast(a), 10, 8, "x");
+    post(@intCast(a), 11, 8, "x");
+    close(a);
+    try expectEvents("mail 1:10@8 12 \nmail 1:11@8 12 \n");
+    post(@intCast(a), 12, 9, "x");
+    try expectEvents("mail 1:12@9 12 \n");
+    try testing.expect(askPort(1, a, "x") == null);
+    try drain();
+    try testing.expectEqual(@as(usize, 0), test_events.items.len);
+    var n: u32 = 0;
+    while (test_drops.load(.seq_cst) < 1 and n < 500) : (n += 1) os.sleepNs(std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 1), test_drops.load(.seq_cst));
+
+    // The other port drops its state before the teardown returns.
+    deinit();
+    down = true;
+    try testing.expectEqual(@as(u32, 2), test_drops.load(.seq_cst));
+}
+
+test "services: a failed start, a crash, a canceled open, a closed spinning service" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testServices();
+    defer {
+        deinit();
+        test_events.clearAndFree(testing.allocator);
+    }
+
+    const f = open(1, "add", "no");
+    const rf = try settleAll(f);
+    try testing.expectEqual(@as(u16, 11), rf.status);
+    try testing.expectEqualStrings("refused to start", rf.text);
+    release(f);
+
+    const a = try opened("add", "");
+    post(@intCast(a), 1, 1, "boom");
+    post(@intCast(a), 2, 1, "x");
+    try drain();
+    try expectEvents("lost 2 boom in a service\nmail 2:1@1 11 boom in a service\nmail 2:2@1 12 \n");
+    post(@intCast(a), 3, 2, "x");
+    try expectEvents("mail 2:3@2 12 \n");
+
+    // A canceled open closes its port.
+    _ = open(5, "add", "");
+    askerGone(5);
+    try testing.expect(askPort(5, 3, "x") == null);
+
+    // A closed service that does not end is stopped at its deadline, not before.
+    const s = try opened("add", "");
+    post(@intCast(s), 4, 3, "spin");
+    os.sleepNs(20 * std.time.ns_per_ms);
+    close(s);
+    try expectEvents("mail 4:4@3 12 \n");
+    const leaks_before = leaks();
+    test_now = CLOSE_NS - 1;
+    expire(test_now);
+    try testing.expectEqual(leaks_before, leaks());
+    try testing.expectEqual(@as(?u64, CLOSE_NS), nextDeadline());
+    test_now = CLOSE_NS;
+    expire(test_now);
+    try testing.expectEqual(leaks_before + 1, leaks());
 }
