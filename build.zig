@@ -272,7 +272,11 @@ pub fn build(b: *std.Build) void {
         devserve_mutants.has_side_effects = true;
         devserve_mutants.step.dependOn(&unit_run.step);
         golden.step.dependOn(&devserve_mutants.step);
-        b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&golden.step);
+        // tests/boink/no_node runs with the goldens; its mutants build boink, after them.
+        const no_node_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/no_node_mutants.py", b.graph.zig_exe, roc });
+        no_node_mutants.has_side_effects = true;
+        no_node_mutants.step.dependOn(&golden.step);
+        b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&no_node_mutants.step);
     }
     {
         // `boink lsp` (docs/TEMPLATES_DESIGN.md 12.2): its unit tests, then tests/lsp/run.sh, a
