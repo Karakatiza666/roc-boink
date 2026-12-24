@@ -8,8 +8,8 @@ scripts/blitz.sh run examples/blitz/mandelbrot/app.roc
 
 | Input | Action |
 | --- | --- |
-| Drag | Pan |
-| Wheel | Zoom about the pointer |
+| Drag | Pan; let go while moving and it goes on for a while |
+| Wheel | Zoom about the pointer, in a short glide |
 | Zoom in, Zoom out, Home, Sea horses, Deep | Fixed views |
 
 | Part | What it does |

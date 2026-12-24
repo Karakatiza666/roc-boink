@@ -9,6 +9,7 @@ roc, zig, host = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
 M = "packages/mandelbrot/Math.roc"
 R = "packages/mandelbrot/Render.roc"
 B = "packages/mandelbrot/Bla.roc"
+C = "packages/mandelbrot/Camera.roc"
 K = "tests/mandelbrot/Fake.roc"
 muts = [
     ("kernel: the orbit point of the step is one off", M, "z = inputs.orbit.at($k)\n", "z = inputs.orbit.at($k.plus_wrap(1).min(params.orbit_len.minus_wrap(1)))\n"),
@@ -42,6 +43,12 @@ muts = [
     ("scene: the second picture is not drawn", M, "if spot.hit != 0 {", "if spot.hit == 99 {"),
     ("scene: the second picture shows unfinished pixels", M, "Math.outcome(inputs.rest.at(from), inputs", "Math.outcome(1 + inputs.rest.at(from) * 0, inputs"),
     ("reuse: the kept picture is the buffer of the next pass", R, "				keep!($picture, $times)\n", "				keep!({ ..$picture, room }, $times)\n"),
+    ("glide: it takes a tenth of a second again", C, "decay(ms, 170)", "decay(ms, 45)"),
+    ("glide: a frame takes its share, not an exponential one", C, "left = glide * decay(ms, 170)", "left = glide * 170 / (170 + ms)"),
+    ("inertia: a rested pointer coasts", C, "time - last.time > 50 or ", ""),
+    ("inertia: events of one moment give a velocity", C, "span < 10", "span < 0"),
+    ("inertia: the parts of a pixel are lost", C, "{ rx: x - dx, ry: y - dy, vx, vy }", "{ rx: 0, ry: 0, vx, vy }"),
+    ("inertia: it does not decay", C, "(vx, vy) = (f.vx * k, f.vy * k)", "(vx, vy) = (f.vx, f.vy)"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0

@@ -4,7 +4,7 @@ import Bla
 import Orbit
 
 ## The view of an explorer app: pan and zoom, the method and the iteration limit for a depth,
-## and the reuse of a reference orbit. Pure, so every platform (and `roc test`) shares it.
+## the glide of a zoom and the inertia of a drag, and the reuse of a reference orbit. Pure, so every platform (and `roc test`) shares it.
 Camera :: [].{
 
 	## The center, in the precision of the depth, and the height of the picture in the plane.
@@ -100,6 +100,79 @@ Camera :: [].{
 	depth = |view| {
 		tenths = ((1.585 - view.span.e.to_f64() - (view.span.m.to_f64() - 1.0)) * 0.30103).max(0.0)
 		"1e${(tenths.floor_to_i64_try() ?? 0).to_str()}"
+	}
+
+	## The glide after the wheel turned by `dy` px, with `glide` (the zoom to go, in powers of 2,
+	## above 0 is out) still to go: a notch of a mouse (100 px) zooms by the square root of 2. A
+	## turn the other way starts from here.
+	turned : F64, F64 -> F64
+	turned = |glide, dy| {
+		by = dy * 0.005
+		(if (glide * dy < 0) by else glide + by).max(-4).min(4)
+	}
+
+	## The part of `glide` to go in a frame `ms` after the last one, and what is left. It falls by
+	## `e` every 170 ms, however long the frames are, and all of it goes when the rest is too
+	## small to see.
+	glided : F64, F64 -> { go : F64, left : F64 }
+	glided = |glide, ms| {
+		left = glide * decay(ms, 170)
+		if (left.abs() < 0.01) { go: glide, left: 0 } else { go: glide - left, left }
+	}
+
+	## A pointer of a drag at one moment: the point, and the time of its event in ms.
+	Sample : { time : F64, x : F64, y : F64 }
+
+	## The inertia of a drag: the velocity of the picture in pixels of the surface per ms, right
+	## and down, and the parts of a pixel that it has not moved yet.
+	Fling : { rx : F64, ry : F64, vx : F64, vy : F64 }
+
+	## No inertia.
+	still : Camera.Fling
+	still = { rx: 0, ry: 0, vx: 0, vy: 0 }
+
+	coasting : Camera.Fling -> Bool
+	coasting = |f| f.vx != 0 or f.vy != 0
+
+	## The samples of a drag with `sample`, the newest: those of the last 100 ms.
+	tracked : List(Camera.Sample), Camera.Sample -> List(Camera.Sample)
+	tracked = |trail, sample| trail.keep_if(|s| sample.time - s.time <= 100).append(sample)
+
+	## The inertia of a pointer that goes up at `time` after `trail` (`tracked`, points in CSS
+	## px), on a surface with `density` pixels per CSS px: the velocity across the trail. None
+	## for a pointer that rested (no move for 50 ms), for a trail shorter than 10 ms (no
+	## velocity to tell) and for a slow one; at most 5 CSS px per ms.
+	released : List(Camera.Sample), F64, F64 -> Camera.Fling
+	released = |trail, time, density| {
+		match (trail.first(), trail.last()) {
+			(Ok(first), Ok(last)) => {
+				span = last.time - first.time
+				if time - last.time > 50 or span < 10 {
+					return Camera.still
+				}
+				(vx, vy) = ((last.x - first.x) / span, (last.y - first.y) / span)
+				speed = (vx * vx + vy * vy).sqrt()
+				if speed < 0.1 {
+					return Camera.still
+				}
+				scale = density * speed.min(5) / speed
+				{ rx: 0, ry: 0, vx: vx * scale, vy: vy * scale }
+			}
+			_ => Camera.still
+		}
+	}
+
+	## The move in whole pixels in a frame `ms` after the last one, and the inertia that is left.
+	## The velocity falls by `e` every 220 ms, however long the frames are, and ends below 0.05
+	## pixels per ms.
+	coasted : Camera.Fling, F64 -> { dx : F64, dy : F64, left : Camera.Fling }
+	coasted = |f, ms| {
+		k = decay(ms, 220)
+		(x, y) = (f.vx * 220 * (1 - k) + f.rx, f.vy * 220 * (1 - k) + f.ry)
+		(dx, dy) = (whole(x), whole(y))
+		(vx, vy) = (f.vx * k, f.vy * k)
+		left = if ((vx * vx + vy * vy).sqrt() < 0.05) Camera.still else { rx: x - dx, ry: y - dy, vx, vy }
+		{ dx, dy, left }
 	}
 
 	## `d` in pixels of size `pixel`: exact for a number of pixels that an `F64` holds.
@@ -236,6 +309,60 @@ Camera :: [].{
 		re: Camera.big(r.re),
 		table: a.table,
 	}
+}
+
+# What is left of `1` after `ms` of a decay by `e` every `tau` ms.
+decay : F64, F64 -> F64
+decay = |ms, tau| (2.718281828459045.F64).pow((0 - ms) / tau)
+
+# The nearest whole number.
+whole : F64 -> F64
+whole = |x| ((x + 0.5).floor_to_i64_try() ?? 0).to_f64()
+
+# A notch is half a power of 2, adds to what is left, and a turn back starts from here.
+expect Camera.turned(0, 100) == 0.5 and Camera.turned(0.25, 100) == 0.75 and Camera.turned(0.25, -100) == -0.5 and Camera.turned(3.9, 100) == 4
+
+# A glide falls by `e` in 170 ms, in one frame or in many, and in the end all of it goes.
+expect {
+	run = |ms, frames| List.repeat(ms, frames).fold(
+		{ gone: 0.0.F64, left: 1.0.F64 },
+		|s, t| {
+			step = Camera.glided(s.left, t)
+			{ gone: s.gone + step.go, left: step.left }
+		},
+	)
+	(one, ten, all) = (run(170, 1), run(17, 10), run(16.7, 100))
+	(one.left - 0.36787944117).abs() < 1.0e-9 and (ten.left - one.left).abs() < 1.0e-9 and (ten.gone + ten.left - 1).abs() < 1.0e-9 and all.left == 0 and (all.gone - 1).abs() < 1.0e-9
+}
+
+# A release after moves of 10 px every 20 ms coasts at 0.5 px per ms (in pixels of the surface);
+# not after a rest, for samples of one moment, for a slow pointer or for one sample.
+expect {
+	trail = [0.0.F64, 20, 40, 60, 80, 100, 120].fold([], |t, time| Camera.tracked(t, { time, x: time / 2, y: 0 }))
+	fling = Camera.released(trail, 130, 2)
+	at = |time, x| { time, x, y: 0.0.F64 }
+	trail.len() == 6 and (fling.vx - 1).abs() < 1.0e-9 and fling.vy == 0 and Camera.coasting(fling)
+		and !Camera.coasting(Camera.released(trail, 200, 2))
+		and !Camera.coasting(Camera.released([at(5, 0), at(5, 40)], 5, 1))
+		and !Camera.coasting(Camera.released([at(0, 0), at(100, 5)], 100, 1))
+		and !Camera.coasting(Camera.released([at(0, 0)], 0, 1))
+		and !Camera.coasting(Camera.released([], 0, 1))
+		and (Camera.released([at(0, 0), at(20, 1000)], 20, 1).vx - 5).abs() < 1.0e-9
+}
+
+# The inertia moves whole pixels, about as far in long frames as in short ones, and ends.
+expect {
+	run = |ms, frames| List.repeat(ms, frames).fold(
+		{ fling: { rx: 0.0.F64, ry: 0.0.F64, vx: 1.0.F64, vy: -0.5.F64 }, x: 0.0.F64, y: 0.0.F64 },
+		|s, t| {
+			step = Camera.coasted(s.fling, t)
+			{ fling: step.left, x: s.x + step.dx, y: s.y + step.dy }
+		},
+	)
+	(short, long, all) = (run(5, 88), run(40, 11), run(16, 200))
+	(short.x - long.x).abs() <= 1 and (short.y - long.y).abs() <= 1 and (short.x - 220 * (1 - 0.1353352832)).abs() <= 1
+		and short.x == (short.x.floor_to_i64_try() ?? 0).to_f64()
+		and !Camera.coasting(all.fling) and all.x > 205 and all.x <= 220
 }
 
 # A span of 3 on a 300 pixel surface is shallow; deeper views take the other kernels.

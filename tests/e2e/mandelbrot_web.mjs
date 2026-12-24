@@ -213,7 +213,36 @@ const box = async () => {
   await page.evaluate(() => scrollTo(0, 0));
   return page.locator('#fractal').boundingBox();
 };
-// `during` runs with the button still down.
+// A drag by `dx` CSS px with a move every 20 ms, in the page, so that the events have these times.
+// The pointer goes up `rest` ms after the last move; `then` follows 60 ms later: 'press' (a click
+// of 300 ms where the pointer is) or 'wheel' (a notch out about the middle).
+const flick = (dx, rest = 0, then = null) => page.evaluate(async ([dx, rest, then]) => {
+  scrollTo(0, 0);
+  const el = document.getElementById('fractal');
+  const r = el.getBoundingClientRect();
+  const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+  const fire = (type, at, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: at, clientY: y }));
+  // A busy wait: a timer would be late by as much as a frame.
+  const spin = (ms) => { for (const end = performance.now() + ms; performance.now() < end; ); };
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+  fire('pointerdown', x, 1);
+  for (let i = 1; i <= 4; i++) {
+    spin(20);
+    fire('pointermove', x + (dx * i) / 4, 1);
+  }
+  spin(rest);
+  fire('pointerup', x + dx, 0);
+  if (!then) return;
+  await sleep(60);
+  if (then === 'wheel') {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100, clientX: x, clientY: y }));
+    return;
+  }
+  fire('pointerdown', x + dx, 1);
+  await sleep(300);
+  fire('pointerup', x + dx, 0);
+}, [dx, rest, then]);
+// `during` runs with the button still down, and the pointer rests before it goes up.
 async function drag(dx, dy, during) {
   const b = await box();
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
@@ -221,6 +250,7 @@ async function drag(dx, dy, during) {
   await page.mouse.down();
   await page.mouse.move(x + dx, y + dy, { steps: 4 });
   await during?.();
+  await page.waitForTimeout(120);
   await page.mouse.up();
 }
 
@@ -259,9 +289,23 @@ if (mode === 'www') {
   await page.mouse.move(b.x + b.width / 4, b.y + b.height / 4);
   const under = (s) => [s.re - (s.width / 4) * s.step, s.im + (s.height / 4) * s.step];
   n = await frameCount();
+  await page.evaluate(() => {
+    window.turn = {};
+    addEventListener('wheel', () => (window.turn.from = performance.now()), { capture: true, once: true });
+    const seen = new MutationObserver(() => {
+      if (document.getElementById('message').textContent !== 'drawing') return;
+      window.turn.took = performance.now() - window.turn.from;
+      seen.disconnect();
+    });
+    seen.observe(document.getElementById('status'), { subtree: true, characterData: true, childList: true });
+  });
   const wheeled = await step('wheel', () => page.mouse.wheel(0, -100));
   const glide = (await frameCount()) - n;
   check(glide >= 5, `the wheel glides: ${glide} frames for a notch`);
+  // A notch is 0.5 to go, which falls by e every 170 ms down to 0.01: 665 ms, and 100 ms of rest
+  // before the render.
+  const took = await page.evaluate(() => window.turn.took ?? 0);
+  check(took >= 600 && took < 5000, `the render starts when the glide is over (${took.toFixed(0)} ms after the notch)`);
   await exact('wheel');
   const [a0, a1] = [under(panned), under(wheeled)];
   check(Math.abs(wheeled.step / panned.step - Math.SQRT1_2) < 1e-5 && Math.abs(a0[0] - a1[0]) < panned.step && Math.abs(a0[1] - a1[1]) < panned.step, `the wheel zooms about the pointer (${JSON.stringify(a0)} and ${JSON.stringify(a1)})`);
@@ -290,6 +334,34 @@ if (mode === 'www') {
     const frames = (await frameCount()) - n;
     check(shots.length === 1 && frames >= 6 && Math.abs(zoomed.step / wheeled.step - 0.125) < 1e-5, `six notches are one gesture and zoom by 8 (${shots.length} renders, ${frames} frames, ${(wheeled.step / zoomed.step).toFixed(3)})`);
     await exact('wheel, six notches');
+  }
+
+  // Inertia: the view goes on after a drag that is let go while it moves, 40 CSS px at 0.5 px/ms
+  // some 100 px more, and then renders once. Not after a rest; a press or a wheel turn stops it.
+  {
+    const went = async (what, act) => {
+      const from = await shot();
+      await page.evaluate(() => {
+        window.seen = [];
+        window.watching = new MutationObserver(() => window.seen.push(document.getElementById('shot').textContent));
+        window.watching.observe(document.getElementById('status').parentElement, { subtree: true, characterData: true, childList: true });
+      });
+      const before = shown;
+      const to = await step(what, act);
+      const renders = new Set(await page.evaluate(() => (window.watching.disconnect(), window.seen)));
+      renders.delete(before);
+      return { px: (from.re - to.re) / from.step, renders: renders.size };
+    };
+    const rested = await went('a drag that rests', () => flick(40, 150));
+    check(Math.abs(rested.px - 40) < 0.5, `a pointer that rested gives no inertia (${rested.px.toFixed(2)} pixels for 40)`);
+    const flung = await went('a drag that is let go', () => flick(40));
+    check(flung.px > 100 && flung.px < 200 && flung.renders === 1, `the view goes on after the release, and renders when it rests (${flung.px.toFixed(2)} pixels for 40, ${flung.renders} renders)`);
+    await exact('inertia');
+    const caught = await went('a press during the inertia', () => flick(40, 0, 'press'));
+    check(caught.px > 40 && caught.px < 40 + 0.75 * (flung.px - 40), `a press stops the inertia (${caught.px.toFixed(2)} pixels, ${flung.px.toFixed(2)} without one)`);
+    await exact('caught inertia');
+    const turned = await went('a wheel turn during the inertia', () => flick(40, 0, 'wheel'));
+    check(turned.px > 40 && turned.px < 40 + 0.75 * (flung.px - 40), `a wheel turn stops the inertia (${turned.px.toFixed(2)} pixels, ${flung.px.toFixed(2)} without one)`);
   }
 
   // Perturbation: a reference orbit from the worker job; a pan and a zoom reuse it.

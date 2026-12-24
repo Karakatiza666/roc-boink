@@ -8,6 +8,7 @@ Model : {
 	cursor : { x : F64, y : F64 },
 	drag : [Idle, At(F64, F64)],
 	drawn : U64,
+	fling : Camera.Fling,
 	frame : Explorer.Frame,
 	glide : F64,
 	grain : U32,
@@ -24,6 +25,7 @@ Model : {
 	size : Explorer.Size,
 	sketch : [None, Some(Explorer.Picture)],
 	ticket : U64,
+	trail : List(Camera.Sample),
 	trash : List(U64),
 	view : Camera.View,
 }
@@ -38,13 +40,18 @@ init! = |_flags, ctx| {
 <main>
 	<canvas id="fractal" data-gpu="fractal" style="display: block; width: 100%; height: 70vh; touch-action: none; cursor: grab; background: black" aria-label="The Mandelbrot set: drag to move, turn the wheel to zoom"
 		onwheel|prevent={|e, ctx| {
-			glide = Explorer.turned(glide, e.dy)
+			glide = Camera.turned(glide, e.dy)
+			fling = Camera.still
 			ctx.cancel!("render")
 			ctx.first!("live", Explorer.live!)
 		}}
 		onpointerdown|capture={|e, ctx| {
 			cursor = Explorer.anchor(e.local)
 			drag = At(e.local.x, e.local.y)
+			# A press catches the view: what moves by itself stops.
+			glide = 0
+			fling = Camera.still
+			trail = [{ time: e.time, x: e.local.x, y: e.local.y }]
 			# No pass of a render that goes on may delay the drag. The button going up starts it again.
 			if message != "done" {
 				ctx.cancel!("render")
@@ -54,7 +61,8 @@ init! = |_flags, ctx| {
 		onpointermove={|e, ctx| {
 			cursor = Explorer.anchor(e.local)
 			match drag {
-				At(x, y) =>
+				At(x, y) => {
+					trail = Camera.tracked(trail, { time: e.time, x: e.local.x, y: e.local.y })
 					match Explorer.dragged(view, size, { x, y }, e.local) {
 						Moved(next) => {
 							view = next.view
@@ -65,17 +73,26 @@ init! = |_flags, ctx| {
 						}
 						Still => {}
 					}
+				}
 				Idle => {}
 			}
 		}}
-		onpointerup={|_, ctx| {
+		onpointerup={|e, ctx| {
 			drag = Idle
-			if moves != drawn and glide == 0 {
+			next = Camera.released(trail, e.time, size.height.to_f64() / e.local.height.max(1.0))
+			fling = next
+			trail = []
+			if Camera.coasting(next) {
+				# `live!` goes on with the inertia and renders when it is over.
+				ctx.cancel!("render")
+				ctx.first!("live", Explorer.live!)
+			} else if moves != drawn and glide == 0 {
 				ctx.latest!("render", Explorer.render!)
 			}
 		}}
 		onpointercancel={|_, ctx| {
 			drag = Idle
+			trail = []
 			if moves != drawn and glide == 0 {
 				ctx.latest!("render", Explorer.render!)
 			}
@@ -84,30 +101,35 @@ init! = |_flags, ctx| {
 		<button id="in" onclick={|_, ctx| {
 			view = Explorer.zoomed(view, size, 0.5, { x: 0, y: 0 })
 			glide = 0
+			fling = Camera.still
 			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Zoom in</button>
 		<button id="out" onclick={|_, ctx| {
 			view = Explorer.zoomed(view, size, 2.0, { x: 0, y: 0 })
 			glide = 0
+			fling = Camera.still
 			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Zoom out</button>
 		<button id="home" onclick={|_, ctx| {
 			view = Camera.home
 			glide = 0
+			fling = Camera.still
 			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Home</button>
 		<button id="seahorse" onclick={|_, ctx| {
 			view = Explorer.seahorse
 			glide = 0
+			fling = Camera.still
 			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Sea horses</button>
 		<button id="deep" onclick={|_, ctx| {
 			view = Explorer.deep
 			glide = 0
+			fling = Camera.still
 			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Deep</button>

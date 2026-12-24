@@ -167,6 +167,9 @@ mutants=(
 	'a frame waits for the sketch' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'if rough { io.when!(|n| if (sketch_id(n) != sketch_id(m)) Ok({}) else Err({}))? }
 			gpu.frame!(surface).map_err(gpu_error)?'
 	'a click ends the render' Mandelbrot.boink 'drawn = moves + 1' 'drawn = moves'
+	'a release has no inertia' Mandelbrot.boink 'fling = next' 'fling = Camera.still'
+	'a press does not stop the inertia' Mandelbrot.boink 'fling = Camera.still
+			trail = [' 'trail = ['
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}

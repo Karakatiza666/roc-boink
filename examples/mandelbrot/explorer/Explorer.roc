@@ -17,7 +17,8 @@ import mandelbrot.Render
 ## place and the last sketch, a coarse picture of more than the view, the finer one on top. Beside
 ## it `fill!` draws the sketches in short pieces, in the time that the frames leave, so no frame
 ## waits for one and a new part may be empty for some frames. A wheel turn is a glide: the view
-## goes there over some frames. When the view rests, `render!` goes on from the kept picture: the
+## goes there over some frames. A drag that is let go while it moves goes on for a while
+## (inertia); a new input stops both. When the view rests, `render!` goes on from the kept picture: the
 ## pixels on the same points keep their state, and the reference orbit stays while it serves the
 ## view. Its passes are short, as a new gesture waits for the one that runs.
 Explorer :: [].{
@@ -62,6 +63,9 @@ Explorer :: [].{
 
 		## `moves` when the last render started: another count means that the view moved since.
 		drawn : U64,
+
+		## The inertia of the last drag.
+		fling : Camera.Fling,
 		frame : Explorer.Frame,
 
 		## The glide that is left: the zoom to go, in powers of 2 (above 0 is out).
@@ -102,6 +106,9 @@ Explorer :: [].{
 		## The frames so far that had time for a sketch.
 		ticket : U64,
 
+		## The last samples of the drag, for its inertia (`Camera.released`).
+		trail : List(Camera.Sample),
+
 		## Handles that no picture uses any more: the next render frees them.
 		trash : List(U64),
 
@@ -113,6 +120,7 @@ Explorer :: [].{
 		cursor: { x: 0, y: 0 },
 		drag: Idle,
 		drawn: 0,
+		fling: Camera.still,
 		frame: { anchor: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, shot: "" },
 		glide: 0,
 		grain: 8,
@@ -129,6 +137,7 @@ Explorer :: [].{
 		share: 3,
 		sketch: None,
 		ticket: 0,
+		trail: [],
 		trash: [],
 		view: Camera.home,
 	}
@@ -195,20 +204,23 @@ Explorer :: [].{
 		Camera.zoom(view, size.height, factor, { x: rounded(at.x * h), y: rounded(at.y * h) })
 	}
 
-	## The glide after the wheel turned by `dy` px, with `glide` still to go: a notch of a mouse
-	## (100 px) zooms by the square root of 2. A turn the other way starts from here.
-	turned : F64, F64 -> F64
-	turned = |glide, dy| {
-		by = dy * 0.005
-		(if (glide * dy < 0) by else glide + by).max(-4).min(4)
-	}
-
-	## The part of `glide` to go in a frame `ms` after the last one, and what is left: most of it
-	## in a tenth of a second, and all of it when the rest is too small to see.
-	glided : F64, F64 -> { go : F64, left : F64 }
-	glided = |glide, ms| {
-		go = glide * ms.max(1) / (ms.max(1) + 45)
-		if ((glide - go).abs() < 0.02) { go: glide, left: 0 } else { go, left: glide - go }
+	## A frame of the motion that goes on by itself, `ms` after the last one: a step of the glide
+	## about the pointer, and of the inertia.
+	moved_on : Explorer.Model, F64 -> Explorer.Model
+	moved_on = |m, ms| {
+		next =
+			if m.glide == 0 {
+				m
+			} else {
+				step = Camera.glided(m.glide, ms.max(1))
+				{ ..m, glide: step.left, view: Explorer.zoomed(m.view, m.size, (2.0.F64).pow(step.go), m.cursor) }
+			}
+		if !Camera.coasting(next.fling) {
+			return { ..next, moves: m.moves + 1 }
+		}
+		step = Camera.coasted(next.fling, ms)
+		view = if (step.dx == 0 and step.dy == 0) next.view else Camera.pan(next.view, next.size.height, step.dx, step.dy)
+		{ ..next, fling: step.left, moves: m.moves + 1, view }
 	}
 
 	## The grain of the finest sketch.
@@ -274,7 +286,7 @@ Explorer :: [].{
 	fill! : Io(Explorer.Model) => Try({}, [Canceled])
 	fill! = |io| told!(io, fill_in!(io))
 
-	## `render!` when a glide is over, unless the wheel turns again soon: a notch should not find
+	## `render!` when the glide and the inertia are over, unless the wheel turns again soon: a notch should not find
 	## the GPU at work on the picture of the one before.
 	settle! : Io(Explorer.Model) => Try({}, [Canceled])
 	settle! = |io| {
@@ -341,7 +353,8 @@ draw! = |io| {
 	io.cancel!("live")
 	io.cancel!("fill")
 	io.cancel!("orbit")
-	io.write!(|m| { ..m, drawn: m.moves, message: "drawing" })
+	# A render is of a view at rest: no motion is left over for the next gesture.
+	io.write!(|m| { ..m, drawn: m.moves, fling: Camera.still, glide: 0, message: "drawing" })
 	view = io.read!(|m| m.view)
 	old = io.read!(|m| m.picture)
 	gpu = Gpu.on(device)
@@ -697,7 +710,7 @@ extend! = |io| {
 	}
 }
 
-# One frame after the other, with the newest view: a step of the glide, one dispatch that shows
+# One frame after the other, with the newest view: a step of the glide and of the inertia, one dispatch that shows
 # the pictures there are, and a present. It waits for no other work: the coarse parts are those of
 # `fill_in!`, and the render of the old view is canceled (`ctx.cancel!("render")`).
 follow! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
@@ -718,9 +731,9 @@ follow! = |io| {
 	while Bool.True {
 		time = io.now!()
 		between = (time - $time).to_u64_wrap()
-		if io.read!(|m| m.glide) != 0 {
-			step = Explorer.glided(io.read!(|m| m.glide), (time - $time).to_f64().min(50))
-			io.write!(|m| { ..m, glide: step.left, moves: m.moves + 1, view: Explorer.zoomed(m.view, m.size, (2.0.F64).pow(step.go), m.cursor) })
+		if io.read!(|m| m.glide != 0 or Camera.coasting(m.fling)) {
+			ms = (time - $time).to_f64().min(50)
+			io.write!(|m| Explorer.moved_on(m, ms))
 		}
 		$time = time
 		m = io.read!(|now| now)
@@ -833,21 +846,19 @@ expect {
 
 expect Explorer.dragged(Camera.home, { height: 100, width: 100 }, { x: 5, y: 5 }, { height: 100, width: 100, x: 5.4, y: 4.7 }) == Still
 
-# A notch zooms by the square root of 2, notches add up, and a turn back starts from here.
-expect Explorer.turned(0, -100) == -0.5 and Explorer.turned(-0.3, -100) == -0.8 and Explorer.turned(-0.3, 100) == 0.5 and Explorer.turned(3.9, 100) == 4
-
-# A glide of one notch at 60 frames a second ends, in less than a fifth of a second, where it should.
+# A frame of motion counts as a move; the inertia pans the view by whole pixels as a drag does,
+# and a glide of a notch zooms by the square root of 2 in under a second of 60 frames.
 expect {
-	var $left = -0.5
-	var $gone = 0.0
+	base = { ..Explorer.start, size: { height: 100, width: 200 } }
+	flung = Explorer.moved_on({ ..base, fling: { rx: 0, ry: 0, vx: 1, vy: 0 } }, 16)
+	var $m = { ..base, glide: -0.5 }
 	var $frames = 0
-	while $left != 0 and $frames < 100 {
-		step = Explorer.glided($left, 16)
-		$left = step.left
-		$gone = $gone + step.go
+	while $m.glide != 0 and $frames < 100 {
+		$m = Explorer.moved_on($m, 16)
 		$frames = $frames + 1
 	}
-	($gone + 0.5).abs() < 1.0e-9 and $frames > 4 and $frames < 12
+	flung.moves == 1 and flung.view == Camera.pan(Camera.home, 100, 15, 0) and Camera.coasting(flung.fling)
+		and (($m.view.span.to_f64() / Camera.home.span.to_f64()) - 0.7071067811865).abs() < 1.0e-5 and $frames > 30 and $frames < 60
 }
 
 expect Explorer.regrained(8, 2) == 4 and Explorer.regrained(4, 2) == 4 and Explorer.regrained(8, 7) == 8 and Explorer.regrained(4, 20) == 8 and Explorer.regrained(8, 20) == 8 and Explorer.regrained(8, 40) == 16 and Explorer.regrained(16, 40) == 16
