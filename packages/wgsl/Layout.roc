@@ -22,7 +22,7 @@ Layout :: {}.{
 	}
 
 	## One binding with the layout of its items, for a packer. `name` is the WGSL variable
-	## (`in_<field>`, `result` or `surface`) and `type_name` the WGSL type of one item (empty
+	## (`in_<field>`, `result`, `out_<field>` or `surface`) and `type_name` the WGSL type of one item (empty
 	## for a surface). `fields` are the leaves of an item in layout order, which is by name.
 	Slot : {
 		slot : U32,
@@ -50,8 +50,8 @@ Layout :: {}.{
 	Found : { key : Str, nominals : List(Str), fields : List({ name : Str, ty : Code.Ty }) }
 
 	## Every struct the kernel needs, nested ones first.
-	collect : Code.Graph, List(Slot), Slot -> Try(List(Struct), Refusal)
-	collect = |graph, inputs, output| {
+	collect : Code.Graph, List(Slot), [Buffers, Surface] -> Try(List(Struct), Refusal)
+	collect = |graph, inputs, result| {
 		root = graph.root_row()
 		buffer_items = inputs.map_try(|slot| Layout.slot_item(root, slot.name))?
 		from_rows = graph.rows().fold_try(
@@ -63,7 +63,7 @@ Layout :: {}.{
 			},
 		)?
 		start = List.concat(buffer_items, [List.first(root.params) ?? U32])
-		with_out = if (output.access == Surface) start else start.append(root.result)
+		with_out = if (result == Surface) start else start.append(root.result)
 		Layout.name_structs(with_out.fold_try(from_rows, |found, ty| Layout.register(found, ty))?)
 	}
 
@@ -103,6 +103,7 @@ Layout :: {}.{
 	register : List(Found), Code.Ty -> Try(List(Found), Refusal)
 	register = |found, ty| match ty {
 		Named("Wgsl.Buffer", _, _) => Ok(found)
+		Named("Wgsl.Own", [item], _) => Layout.register(found, item)
 		Named(name, _, backing) => match backing {
 			Record(_) => Layout.register_fields(found, [name], Ty.record_fields(backing) ?? [])
 			_ => Layout.register(found, backing)
@@ -134,6 +135,7 @@ Layout :: {}.{
 	signature : Code.Ty -> Try(Str, Refusal)
 	signature = |ty| match ty {
 		Named("Wgsl.Buffer", _, _) => Layout.type_in([], ty)
+		Named("Wgsl.Own", [item], _) => Layout.signature(item)
 		Named(_, _, backing) => Layout.signature(backing)
 		Record(_) => Layout.signature_of(Ty.record_fields(ty) ?? [])
 		Tuple(elems) => Layout.signature_of(Layout.tuple_fields(elems))
@@ -287,6 +289,7 @@ Layout :: {}.{
 		U32 => Ok("u32")
 		Bool => Ok("bool")
 		Named("Wgsl.Buffer", _, _) => Err(BadType("a Wgsl.Buffer is a binding, not a value; read an item with `at`"))
+		Named("Wgsl.Own", [item], _) => Layout.type_in(structs, item)
 		Named(_, _, backing) => Layout.type_in(structs, backing)
 		Record(_) | Tuple(_) => Layout.struct_named(structs, Layout.signature(ty)?)
 		F64 => Err(BadType("WGSL has no F64; annotate this as F32"))

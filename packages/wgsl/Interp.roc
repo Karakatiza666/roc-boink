@@ -6,6 +6,8 @@
 # overflows is an `Overflow` error as Roc crashes there (the WGSL kernel wraps), and a
 # wrapping one wraps. `pack` and `unpack` turn values into the
 # bytes of a buffer and back, by the kernel's layout.
+import Interface
+import Ty
 import Wgsl
 
 Interp :: {}.{
@@ -85,6 +87,32 @@ Interp :: {}.{
 			$i = $i + 1
 		}
 		Ok($out)
+	}
+
+	## `dispatch`, with the items of each output apart: by the field name for a record of
+	## `Wgsl.Own`, else `result` (or `surface`).
+	run_outputs : Code.Graph, Buffers, U32 -> Try(List({ name : Str, items : List(Value) }), Error)
+	run_outputs = |graph, buffers, count| {
+		result = graph.root_row().result
+		outputs = match Interface.outputs_of(result) {
+			Ok(found) => found
+			Err(error) => return Err(Unsupported(error.to_str()))
+		}
+		values = Interp.dispatch(graph, buffers, count)?
+		match outputs {
+			Whole(ty) => Ok([{ name: if (Ty.is_named(ty, "Wgsl.Rgba")) "surface" else "result", items: values }])
+			Several(fields) => fields.map_try(
+				|field| {
+					items = values.map_try(
+						|value| match value.get_field(field.name) {
+							Ok(item) => Ok(item)
+							Err(_) => Err(Unbound("output ${field.name}"))
+						},
+					)?
+					Ok({ name: field.name, items })
+				},
+			)
+		}
 	}
 
 	buffer_fields : Code.Ty -> List({ name : Str, value : Value })
@@ -398,6 +426,12 @@ Interp :: {}.{
 		args = Interp.reads(env, nd.args)?
 		if p.id == Code.prim(Wgsl.Buffer.at) {
 			return Interp.buffer_at(env, args)
+		}
+		if p.id == Code.prim(Wgsl.own) {
+			return match args {
+				[value] => Ok(value)
+				_ => Err(Unsupported("`Wgsl.own` of more than one value"))
+			}
 		}
 		name = "${p.owner}.${p.method}"
 		fold_f = |f| Interp.fold_f32(args, name, f)

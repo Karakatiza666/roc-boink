@@ -6,8 +6,10 @@
 # dispatch is 1-D, or a grid of `x` by `y` (`Gpu.dispatch_grid!`, for more than 65535 * 64
 # invocations): the `Wgsl.Id` counts the grid row by row, a row being `x` rounded up to whole
 # workgroups, so a kernel is the same for both. Each field of `Inputs` is one `Wgsl.Buffer(T)`, a read-only storage binding in
-# field order. `Out` is a record, a tuple or a scalar (one read_write buffer, written at the
-# invocation index) or `Wgsl.Rgba` (a storage texture). A buffer item is an `F32`, `I32` or
+# field order. `Out` is one item (a record, a tuple or a scalar, or `Wgsl.Own` of it: one
+# read_write buffer `result`, written at the invocation index), a record of `Wgsl.Own` fields
+# (one buffer `out_<name>` for each, after the inputs, in name order) or `Wgsl.Rgba` (a storage
+# texture). A buffer item is an `F32`, `I32` or
 # `U32`, or a record or tuple of them, of `Bool`s and of such records and tuples, so std430
 # has no padding. A `Bool` is a `u32` in a buffer (1 or 0; any other value reads as
 # `True`); the struct in the buffer is `Name_s`, the one in the code `Name`, with
@@ -67,6 +69,15 @@ Wgsl :: {}.{
 	## the surface binding at the pixel of its index, row by row.
 	Rgba := { r : F32, g : F32, b : F32, a : F32 }
 
+	## One output of a kernel: the item that the invocation writes at its own index. A result
+	## record with an `Own` field has only `Own` fields, one buffer each. The buffers are as long
+	## as the first one in name order, which ends the extra invocations.
+	Own(a) := { value : a }
+
+	## The output that writes `value` at the index of the invocation.
+	own : a -> Own(a)
+	own = |value| Own.({ value: value })
+
 	## A compute kernel, ready for the GPU: the shape of `core.Gpu.Kernel`.
 	Kernel : Layout.Kernel
 
@@ -86,11 +97,17 @@ Wgsl :: {}.{
 	Error : Refusal
 
 	## The cut: `Buffer.at` is a WGSL index, so a kernel never reads its CPU body.
-	code_primitives = [Code.prim(Buffer.at)]
+	## `own` is the value itself in WGSL.
+	code_primitives = [Code.prim(Buffer.at), Code.prim(own)]
 
 	## The options of `compile_with`. `workgroup` is the workgroup size: 32 to 256, and a
-	## multiple of 32.
-	Options : { workgroup : U32 }
+	## multiple of 32. `max_bindings` is the limit of bindings of group 0, both kinds counted:
+	## 8 is the WebGPU default of storage buffers for each stage.
+	Options : { workgroup : U32, max_bindings : U32 }
+
+	## The options of `compile`: `{ ..Wgsl.default_options, workgroup: 128 }` changes one.
+	default_options : Options
+	default_options = { workgroup: Wgsl.workgroup_size, max_bindings: 8 }
 
 	## The workgroup size of every kernel that `compile` translates.
 	workgroup_size : U32
@@ -100,15 +117,15 @@ Wgsl :: {}.{
 	## functions (the `graph` view); a helper that takes a buffer becomes one WGSL function
 	## for each input binding it is called with.
 	compile : Code(f) -> Try(Compiled, Error)
-	compile = |code| Wgsl.compile_with(code, { workgroup: Wgsl.workgroup_size })
+	compile = |code| Wgsl.compile_with(code, Wgsl.default_options)
 
-	## Translate a kernel with a workgroup size other than 64 (the `graph` view).
+	## Translate a kernel with options other than the default (the `graph` view).
 	compile_with : Code(f), Options -> Try(Compiled, Error)
 	compile_with = |code, options| Wgsl.from_graph(code.graph(), options)
 
 	## Translate a kernel with every helper inlined (the `inline` view): no WGSL functions.
 	compile_inline : Code.Inlined(f) -> Try(Compiled, Error)
-	compile_inline = |code| Wgsl.from_graph(code.inline(), { workgroup: Wgsl.workgroup_size })
+	compile_inline = |code| Wgsl.from_graph(code.inline(), Wgsl.default_options)
 
 	## Translate one function of values as the WGSL function `name`, for a hand-written
 	## skeleton (the `op` of a scan, the `key` of a sort). It takes and returns values, not
@@ -116,7 +133,7 @@ Wgsl :: {}.{
 	## `structs` declares the structs of its own types only: give `struct_text` the types
 	## of the whole skeleton when two functions or a buffer use them.
 	function : Code(f), Str -> Try(Function, Error)
-	function = |code, name| Emit.function(code.graph(), name, { buffer_prim: Code.prim(Buffer.at), workgroup: Wgsl.workgroup_size })
+	function = |code, name| Emit.function(code.graph(), name, { buffer_prim: Code.prim(Buffer.at), own_prim: Code.prim(own), workgroup: Wgsl.workgroup_size, max_bindings: Wgsl.default_options.max_bindings })
 
 	## The layout of an item type, from `Code.ty_of`: its stride, leaf offsets and struct name.
 	layout_of : Code.Ty -> Try(Slot, Error)
@@ -133,7 +150,7 @@ Wgsl :: {}.{
 
 	## The kernel alone, as `core.Gpu` takes it.
 	map : Code(f) -> Try(Kernel, Error)
-	map = |code| match Wgsl.from_graph(code.graph(), { workgroup: Wgsl.workgroup_size }) {
+	map = |code| match Wgsl.from_graph(code.graph(), Wgsl.default_options) {
 		Ok(compiled) => Ok(compiled.kernel)
 		Err(error) => Err(error)
 	}
@@ -141,7 +158,7 @@ Wgsl :: {}.{
 	## Translate a kernel at build time: a function that is not a kernel stops `roc check` with a
 	## `translation refused` report at its Roc line. `compile` gives the error as a value.
 	kernel : Code(f) -> Compiled
-	kernel = |code| match Wgsl.from_graph(code.graph(), { workgroup: Wgsl.workgroup_size }) {
+	kernel = |code| match Wgsl.from_graph(code.graph(), Wgsl.default_options) {
 		Ok(compiled) => compiled
 		Err(error) => {
 			message = error.to_str()
@@ -159,6 +176,6 @@ Wgsl :: {}.{
 	from_graph = |graph, options| if options.workgroup < 32 or options.workgroup > 256 or options.workgroup.rem_by(32) != 0 {
 		Err(Unsupported("a workgroup size is 32 to 256 and a multiple of 32; this is ${options.workgroup.to_str()}"))
 	} else {
-		Emit.compile(graph, { buffer_prim: Code.prim(Buffer.at), workgroup: options.workgroup })
+		Emit.compile(graph, { buffer_prim: Code.prim(Buffer.at), own_prim: Code.prim(own), workgroup: options.workgroup, max_bindings: options.max_bindings })
 	}
 }

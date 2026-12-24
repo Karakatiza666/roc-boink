@@ -21,14 +21,43 @@ Interface :: {}.{
 			)
 	}
 
-	## The result: a surface for `Wgsl.Rgba`, else one read_write buffer.
-	output_slot : Code.Ty, U32 -> Try(Layout.Slot, Refusal)
-	output_slot = |ty, slot|
-		if Ty.is_named(ty, "Wgsl.Rgba") {
-			Ok({ slot, name: "surface", access: Surface, role: Surface, atomic: NotAtomic, stride: 0, type_name: "", fields: [], scalar: Bool.False })
-		} else {
-			Interface.item_slot(ty, "result", slot, ReadWrite)
+	## The outputs of a result type: one item (`Wgsl.Own` of it is the same), or the
+	## `Wgsl.Own` fields of a record, in name order.
+	Outputs : [Whole(Code.Ty), Several(List({ name : Str, item : Code.Ty }))]
+
+	outputs_of : Code.Ty -> Try(Outputs, Refusal)
+	outputs_of = |ty| {
+		match Ty.own_item(ty) {
+			Ok(item) => return Ok(Whole(item))
+			Err(_) => {}
 		}
+		fields = Ty.record_fields(ty) ?? []
+		if !fields.any(|field| Ty.own_item(field.ty).is_ok()) {
+			return Ok(Whole(ty))
+		}
+		outputs = fields.map_try(
+			|field| match Ty.own_item(field.ty) {
+				Ok(item) => Ok({ name: field.name, item })
+				Err(_) => Err(BadInterface("the field `${field.name}` of a kernel with several outputs is `${field.ty.name()}`; write Wgsl.Own(${field.ty.name()})"))
+			},
+		)?
+		Ok(Several(outputs))
+	}
+
+	## The bindings of the result from the binding `first`: a surface for `Wgsl.Rgba`, else
+	## one read_write buffer for each output.
+	output_slots : Outputs, U32 -> Try(List(Layout.Slot), Refusal)
+	output_slots = |outputs, first| match outputs {
+		Whole(ty) =>
+			if Ty.is_named(ty, "Wgsl.Rgba") {
+				Ok([{ slot: first, name: "surface", access: Surface, role: Surface, atomic: NotAtomic, stride: 0, type_name: "", fields: [], scalar: Bool.False }])
+			} else {
+				Ok([Interface.item_slot(ty, "result", first, ReadWrite)?])
+			}
+		Several(fields) =>
+			fields.map_with_index(|field, index| (field, index))
+				.map_try(|(field, index)| Interface.item_slot(field.item, "out_${field.name}", first + index.to_u32_wrap(), ReadWrite))
+	}
 
 	## A buffer item: an F32, I32 or U32, or a record or tuple of them, of Bools and of
 	## such records and tuples. Each leaf is 4 bytes, so std430 adds no padding. A `Read`
@@ -37,6 +66,9 @@ Interface :: {}.{
 	item_slot = |ty, name, slot, access| {
 		(binding, role) = if (access == Read) ("in_${name}", Input) else (name, Own)
 		empty = { slot, name: binding, access, role, atomic: NotAtomic, stride: 4, type_name: "", fields: [], scalar: Bool.True }
+		if Ty.own_item(ty).is_ok() {
+			return Err(BadType("an item of `${name}` is a Wgsl.Own; Own is a whole output of a kernel"))
+		}
 		refused = BadType("an item of `${name}` is an F32, I32, U32 or a record or tuple of them and of Bools; this one is `${ty.name()}`")
 		match Ty.scalar_kind(ty) {
 			Ok(Bool) => Err(refused)

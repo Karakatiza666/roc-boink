@@ -31,11 +31,13 @@ muts = [
     ("scan: the scan of the totals is inclusive", S, "cells[lane] = block_sums[lane - 1u];", "cells[lane] = block_sums[lane];"),
     ("scan: the last pass puts the earlier blocks second", S, "op(block_sums[gid.x / BLOCK], out_items[gid.x])", "op(out_items[gid.x], block_sums[gid.x / BLOCK])"),
     ("scan: the block scan stops one step early", S, "step < BLOCK;", "step < BLOCK / 2u;"),
+    # XL4: several outputs.
+    ("expected: one nibble of wgsl_searched's second output", E + "wgsl_searched.2.hex", "0300000004000000", "0300000005000000"),
 ]
 # What a copy needs: the cases, the harness, the browser-env helper, and the .wgsl files they name.
 KEEP = [G, "scripts/browser-env.mjs", "packages/mandelbrot/reduce.wgsl", "packages/mandelbrot/direct.wgsl",
         "tests/wgsl/expected/double.wgsl", "tests/wgsl/expected/escape.wgsl", "tests/wgsl/expected/scan.wgsl",
-        "tests/wgsl/expected/flags.wgsl"]
+        "tests/wgsl/expected/flags.wgsl", "tests/wgsl/expected/searched.wgsl"]
 WORK = os.path.join(".tmp", "wgsl-gpu-mutants")
 
 

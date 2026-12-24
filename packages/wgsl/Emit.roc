@@ -10,8 +10,8 @@ import Walk
 
 Emit :: {}.{
 
-	## The id of `Wgsl.Buffer.at` and the workgroup size.
-	Options : { buffer_prim : Code.PrimId, workgroup : U32 }
+	## The ids of `Wgsl.Buffer.at` and `Wgsl.own`, the workgroup size and the binding limit.
+	Options : { buffer_prim : Code.PrimId, own_prim : Code.PrimId, workgroup : U32, max_bindings : U32 }
 
 	## The kernel of a described function and the layout of its bindings.
 	compile : Code.Graph, Options -> Try(Layout.Compiled, Refusal)
@@ -30,14 +30,41 @@ Emit :: {}.{
 			}
 		}
 		untyped = Interface.input_slots(inputs_ty)?
-		result = Interface.output_slot(root.result, untyped.len().to_u32_wrap())?
-		structs = Layout.collect(graph, untyped, result)?
+		outputs = Interface.outputs_of(root.result)?
+		results = Interface.output_slots(outputs, untyped.len().to_u32_wrap())?
+		surface = results.any(|slot| slot.access == Surface)
+		Emit.within_limit(root, untyped.concat(results), options.max_bindings)?
+		structs = Layout.collect(graph, untyped, if (surface) Surface else Buffers)?
 		inputs = untyped.map_try(|slot| Ok({ ..slot, type_name: Layout.stored(structs, Layout.slot_item(root, slot.name)?)? }))?
-		output = if (result.access == Surface) result else { ..result, type_name: Layout.stored(structs, root.result)? }
-		globals = inputs.append(output).map(Layout.declare)
+		items = match outputs {
+			Whole(item) => [item]
+			Several(fields) => fields.map(|field| field.item)
+		}
+		typed = if (surface) {
+			results
+		} else {
+			List.map2(results, items, |slot, item| (slot, item)).map_try(|(slot, item)| Ok({ ..slot, type_name: Layout.stored(structs, item)? }))?
+		}
+		kind = if (surface) {
+			Surface
+		} else {
+			match outputs {
+				Whole(_) => Buffer
+				Several(fields) => Several(
+					fields.map_try(
+						|field| {
+							value = Layout.store(structs, field.item, "o.${Ident.ident(field.name)}")?
+							Ok({ value, binding: "out_${field.name}" })
+						},
+					)?,
+				)
+			}
+		}
+		layout = inputs.concat(typed)
+		globals = layout.map(Layout.declare)
 		used = Emit.functions(graph, root, structs, options)?
 		helpers = used.map_try(|f| Emit.emit_function(graph, f, Walk.function_name(f.row.id, f.binds), "", structs, options))?
-		entry = Emit.emit_entry(graph, root, output, structs, options)?
+		entry = Emit.emit_entry(graph, root, kind, structs, options)?
 		source = Str.join_with(
 			[
 				Str.join_with(structs.map(|s| Layout.struct_decl(structs, s)), "\n"),
@@ -47,7 +74,6 @@ Emit :: {}.{
 			].keep_if(|part| !part.is_empty()),
 			"\n\n",
 		)
-		layout = inputs.append(output)
 		Ok({
 			kernel: {
 				contract: 1,
@@ -91,6 +117,20 @@ Emit :: {}.{
 			params: root.params.map_try(|ty| Layout.type_in(structs, ty))?,
 			result: Layout.type_in(structs, root.result)?,
 		})
+	}
+
+	## Refuse more bindings than the limit, at the result of the kernel, naming each.
+	within_limit : Code.Row, List(Layout.Slot), U32 -> Try({}, Refusal)
+	within_limit = |root, slots, limit| {
+		if slots.len() <= limit.to_u64() {
+			return Ok({})
+		}
+		at = match root.body.end {
+			Value([Node(n)]) => n
+			_ => root.nodes.len().to_u32_wrap().minus_wrap(1)
+		}
+		names = Str.join_with(slots.map(|slot| slot.name), ", ")
+		Err(At({ row: root.id, node: at, chain: "in the kernel: its bindings" }, Unsupported("${slots.len().to_str()} bindings, and a kernel binds at most ${limit.to_str()} (Wgsl.Options.max_bindings): ${names}")))
 	}
 
 	## One WGSL function: a helper row and the bindings of its buffer parameters.
@@ -149,13 +189,12 @@ Emit :: {}.{
 	## What emitting the body of one function knows.
 	context : Code.Graph, Function, Bool, List(Layout.Struct), Options -> Walk.Ctx
 	context = |graph, f, is_root, structs, options|
-		{ graph, buffer_prim: options.buffer_prim, row: f.row, binds: f.binds, structs, root: is_root, output: Buffer, prefix: "", indent: "\t", on_value: Returns, loop: NoLoop, join: NoJoin }
+		{ graph, buffer_prim: options.buffer_prim, own_prim: options.own_prim, row: f.row, binds: f.binds, structs, root: is_root, output: Buffer, prefix: "", indent: "\t", on_value: Returns, loop: NoLoop, join: NoJoin }
 
 	## The `@compute` entry: the bounds test, the index, then the root row's body.
-	emit_entry : Code.Graph, Code.Row, Layout.Slot, List(Layout.Struct), Options -> Try(Str, Refusal)
-	emit_entry = |graph, root, output, structs, options| {
+	emit_entry : Code.Graph, Code.Row, Output.Kind, List(Layout.Struct), Options -> Try(Str, Refusal)
+	emit_entry = |graph, root, kind, structs, options| {
 		id_type = Layout.type_in(structs, List.first(root.params) ?? U32)?
-		kind = if (output.access == Surface) Surface else Buffer
 		ctx = { ..Emit.context(graph, { row: root, binds: [] }, Bool.True, structs, options), output: kind, on_value: Output }
 		guard = Output.guard(kind)
 		grid = "\tlet item = gid.x + gid.y * (groups.x * ${options.workgroup.to_str()}u);"

@@ -544,18 +544,18 @@ expect {
 	c == { x: 1, y: 4 }
 }
 
-expect refusal(Wgsl.compile_with(double, { workgroup: 48 })).contains("multiple of 32")
-expect refusal(Wgsl.compile_with(double, { workgroup: 512 })).contains("32 to 256")
+expect refusal(Wgsl.compile_with(double, { ..Wgsl.default_options, workgroup: 48 })).contains("multiple of 32")
+expect refusal(Wgsl.compile_with(double, { ..Wgsl.default_options, workgroup: 512 })).contains("32 to 256")
 
 expect {
-	match Wgsl.compile_with(double, { workgroup: 128 }) {
+	match Wgsl.compile_with(double, { ..Wgsl.default_options, workgroup: 128 }) {
 		Ok(compiled) => compiled.kernel.workgroup == 128 and compiled.kernel.source.contains("@compute @workgroup_size(128)") and compiled.kernel.source.contains("gid.y * (groups.x * 128u)")
 		Err(_) => Bool.False
 	}
 }
 
 expect {
-	match Wgsl.compile_with(double, { workgroup: 64 }) {
+	match Wgsl.compile_with(double, { ..Wgsl.default_options, workgroup: 64 }) {
 		Ok(compiled) => match Wgsl.compile(double) {
 			Ok(default) => compiled.kernel.source == default.kernel.source
 			Err(_) => Bool.False
@@ -943,6 +943,217 @@ expect function_refusal(Wgsl.function(first_of, "op")).contains("takes values, n
 expect function_refusal(Wgsl.function(fact, "op")).contains("a spliced function cannot call a function that reaches itself")
 expect function_refusal(Wgsl.function(boxed_op, "op")).contains("(in the function: `Box.box`)")
 
+# ---- several outputs (row XL4) ----
+
+Pose := { x : F32, y : F32 }
+
+Event := { other : U32, impulse : F32 }
+
+MoveIn : { poses : Wgsl.Buffer(Pose), params : Wgsl.Buffer({ n : U32 }) }
+
+MoveOut : { pose : Wgsl.Own(Pose), event : Wgsl.Own(Event), hits : Wgsl.Own(U32) }
+
+## Two records and a scalar, with an early return.
+fallen : Wgsl.Id, MoveIn -> MoveOut
+fallen = |id, inputs| {
+	b = inputs.poses.at(id.index)
+	if id.index >= inputs.params.at(0).n {
+		return { pose: Wgsl.own(b), event: Wgsl.own(Event.({ other: 0, impulse: 0 })), hits: Wgsl.own(0) }
+	}
+	next = Pose.({ x: b.x, y: b.y - 1 })
+	hit = next.y < 0
+	{
+		pose: Wgsl.own(next),
+		event: Wgsl.own(Event.({ other: id.index, impulse: if (hit) 1 else 0 })),
+		hits: Wgsl.own(if (hit) 1 else 0),
+	}
+}
+
+move_poses : List({ x : F32, y : F32 })
+move_poses = [{ x: 0, y: 2 }, { x: 1, y: 0.5 }, { x: 2, y: -3 }, { x: 3, y: 5 }]
+
+pose_value : Pose -> Value
+pose_value = |p| Value.Fields([{ name: "x", value: Value.F32(p.x) }, { name: "y", value: Value.F32(p.y) }])
+
+event_value : Event -> Value
+event_value = |e| Value.Fields([{ name: "impulse", value: Value.F32(e.impulse) }, { name: "other", value: Value.U32(e.other) }])
+
+# `run_outputs` gives each output, in name order, as the direct call does; index 3 is past `n`.
+expect {
+	poses = move_poses.map(|p| Pose.(p))
+	inputs = { poses: Wgsl.Buffer.from_list(poses), params: Wgsl.Buffer.from_list([{ n: 3 }]) }
+	direct = ids(4).map(|i| fallen(Wgsl.Id.at(i), inputs))
+	buffers = [{ name: "params", items: [Value.Fields([{ name: "n", value: Value.U32(3) }])] }, { name: "poses", items: poses.map(pose_value) }]
+	Interp.run_outputs(Wgsl.describe(fallen), buffers, 4)
+		== Ok([
+			{ name: "event", items: direct.map(|r| event_value(r.event.value)) },
+			{ name: "hits", items: direct.map(|r| Value.U32(r.hits.value)) },
+			{ name: "pose", items: direct.map(|r| pose_value(r.pose.value)) },
+		])
+}
+
+expect
+	match Wgsl.compile(fallen) {
+		Ok(compiled) => {
+			slots = compiled.layout.map(|slot| (slot.name, slot.slot, slot.stride, slot.role))
+			source = compiled.kernel.source
+			(
+				slots == [("in_params", 0, 4, Input), ("in_poses", 1, 8, Input), ("out_event", 2, 8, Own), ("out_hits", 3, 4, Own), ("out_pose", 4, 8, Own)]
+					and source.contains("arrayLength(&out_event)")
+					and source.contains("out_event[item] = o.event;")
+					and source.contains("out_hits[item] = o.hits;")
+					and source.contains("out_pose[item] = o.pose;")
+			)
+		}
+		Err(_) => Bool.False
+	}
+
+TwinIn : { xs : Wgsl.Buffer(U32) }
+
+## A `return` inside a loop writes every output, as the end does.
+searched : Wgsl.Id, TwinIn -> { found : Wgsl.Own(U32), turns : Wgsl.Own(U32) }
+searched = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	for k in 0.U32..<4 {
+		if x == k {
+			return { found: Wgsl.own(1), turns: Wgsl.own(k) }
+		}
+	}
+	{ found: Wgsl.own(0), turns: Wgsl.own(4) }
+}
+
+search_xs : List(U32)
+search_xs = [0, 2, 3, 9]
+
+expect {
+	inputs = { xs: Wgsl.Buffer.from_list(search_xs) }
+	direct = ids(4).map(|i| searched(Wgsl.Id.at(i), inputs))
+	Interp.run_outputs(Wgsl.describe(searched), [{ name: "xs", items: search_xs.map(|x| Value.U32(x)) }], 4)
+		== Ok([
+			{ name: "found", items: direct.map(|r| Value.U32(r.found.value)) },
+			{ name: "turns", items: direct.map(|r| Value.U32(r.turns.value)) },
+		])
+}
+
+expect
+	match Wgsl.compile(searched) {
+		Ok(compiled) => {
+			source = compiled.kernel.source
+			source.split_on("out_found[item] = o.found;").len() == 3 and source.split_on("out_turns[item] = o.turns;").len() == 3
+		}
+		Err(_) => Bool.False
+	}
+
+# `Own` as the whole result is the item, bound as `result`.
+owned : Wgsl.Id, DoubleIn -> Wgsl.Own(F32)
+owned = |id, inputs| Wgsl.own(inputs.xs.at(id.index) * 2)
+
+expect
+	match (Wgsl.compile(owned), Wgsl.compile(double)) {
+		(Ok(a), Ok(b)) => a.layout == b.layout and a.kernel.source.contains("result[item] = ")
+		_ => Bool.False
+	}
+
+expect {
+	inputs = [{ name: "xs", items: double_xs.map(|x| Value.F32(x)) }]
+	match Interp.dispatch(Wgsl.describe(double), inputs, 5) {
+		Ok(items) => Interp.run_outputs(Wgsl.describe(owned), inputs, 5) == Ok([{ name: "result", items }])
+		Err(_) => Bool.False
+	}
+}
+
+# A field that is not an output kind.
+half_owned : Wgsl.Id, DoubleIn -> { a : Wgsl.Own(F32), pose : F32 }
+half_owned = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	{ a: Wgsl.own(x), pose: x }
+}
+
+expect refusal(Wgsl.compile(half_owned)) == "bad interface: the field `pose` of a kernel with several outputs is `F32`; write Wgsl.Own(F32)"
+
+OwnItems : { xs : Wgsl.Buffer(Wgsl.Own(F32)) }
+
+own_input : Wgsl.Id, OwnItems -> U32
+own_input = |id, _inputs| id.index
+
+expect refusal(Wgsl.compile(own_input)).contains("Own is a whole output")
+
+# An Own is erased, so a kernel that opens or builds one by hand is refused.
+wrapped : F32 -> Wgsl.Own(F32)
+wrapped = |x| Wgsl.own(x * 3)
+
+opened : Wgsl.Id, DoubleIn -> F32
+opened = |id, inputs| wrapped(inputs.xs.at(id.index)).value
+
+built : Wgsl.Id, DoubleIn -> Wgsl.Own(F32)
+built = |id, inputs| Wgsl.Own.({ value: inputs.xs.at(id.index) })
+
+expect refusal(Wgsl.compile(opened)).contains("a Wgsl.Own is an output")
+expect refusal(Wgsl.compile(built)).contains("a Wgsl.Own is an output")
+
+## Two outputs with a Bool, each stored by its own struct.
+Hit := { live : Bool, at : U32 }
+
+Seen := { odd : Bool }
+
+hit_step : Wgsl.Id, TwinIn -> { hit : Wgsl.Own(Hit), seen : Wgsl.Own(Seen) }
+hit_step = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	big = x > 1
+	odd = x.rem_by(2) == 1
+	{ hit: Wgsl.own(Hit.({ live: big, at: x })), seen: Wgsl.own(Seen.({ odd: odd })) }
+}
+
+expect
+	match Wgsl.compile(hit_step) {
+		Ok(compiled) => {
+			source = compiled.kernel.source
+			(
+				compiled.layout.map(|slot| (slot.name, slot.type_name)) == [("in_xs", "u32"), ("out_hit", "Hit_s"), ("out_seen", "Seen_s")]
+					and source.contains("out_hit[item] = Hit_store(o.hit);")
+					and source.contains("out_seen[item] = Seen_store(o.seen);")
+			)
+		}
+		Err(_) => Bool.False
+	}
+
+expect {
+	inputs = { xs: Wgsl.Buffer.from_list(search_xs) }
+	direct = ids(4).map(|i| hit_step(Wgsl.Id.at(i), inputs))
+	Interp.run_outputs(Wgsl.describe(hit_step), [{ name: "xs", items: search_xs.map(|x| Value.U32(x)) }], 4)
+		== Ok([
+			{ name: "hit", items: direct.map(|r| Value.Fields([{ name: "at", value: Value.U32(r.hit.value.at) }, { name: "live", value: Value.Boolean(r.hit.value.live) }])) },
+			{ name: "seen", items: direct.map(|r| Value.Fields([{ name: "odd", value: Value.Boolean(r.seen.value.odd) }])) },
+		])
+}
+
+# An Own inside an item is no field.
+NestedOwn : { xs : Wgsl.Buffer({ a : Wgsl.Own(F32) }) }
+
+nested_own : Wgsl.Id, NestedOwn -> U32
+nested_own = |id, _inputs| id.index
+
+expect refusal(Wgsl.compile(nested_own)).contains("the field `a` of an item of `xs`")
+
+# The binding limit counts inputs and outputs: `fallen` binds 5.
+expect {
+	message = refusal(Wgsl.compile_with(fallen, { ..Wgsl.default_options, max_bindings: 4 }))
+	message.contains("5 bindings, and a kernel binds at most 4 (Wgsl.Options.max_bindings): in_params, in_poses, out_event, out_hits, out_pose") and message.contains("(in the kernel: its bindings)")
+}
+
+expect refusal(Wgsl.compile_with(fallen, { ..Wgsl.default_options, max_bindings: 5 })) == "translated"
+
+# The default limit is 8.
+Wide : { a : Wgsl.Own(U32), b : Wgsl.Own(U32), c : Wgsl.Own(U32), d : Wgsl.Own(U32), e : Wgsl.Own(U32), f : Wgsl.Own(U32), g : Wgsl.Own(U32), h : Wgsl.Own(U32) }
+
+nine : Wgsl.Id, RecIn -> Wide
+nine = |id, inputs| {
+	n = Wgsl.own(inputs.xs.at(id.index))
+	{ a: n, b: n, c: n, d: n, e: n, f: n, g: n, h: n }
+}
+
+expect refusal(Wgsl.compile(nine)).contains("9 bindings, and a kernel binds at most 8")
+
 # ---- printing ----
 
 kernels : List((Str, Try(Wgsl.Compiled, Wgsl.Error)))
@@ -961,6 +1172,9 @@ kernels = [
 	("nested_item", Wgsl.compile(nested_item)),
 	("bool_out", Wgsl.compile(bool_out)),
 	("flags", Wgsl.compile(flags)),
+	("fallen", Wgsl.compile(fallen)),
+	("searched", Wgsl.compile(searched)),
+	("hit_step", Wgsl.compile(hit_step)),
 ]
 
 main! = |_args| {

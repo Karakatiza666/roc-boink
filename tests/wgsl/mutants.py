@@ -19,7 +19,7 @@ muts = [
     ("grid2: the row is one too high", W, "y: id.index.div_trunc_by(w) }", "y: id.index.div_trunc_by(w).plus_wrap(1) }"),
     ("grid3: the layer ignores the height", W, "z: id.index.div_trunc_by(w.times_wrap(h)),", "z: id.index.div_trunc_by(w),"),
     ("grid3: the row is not taken modulo the height", W, "y: id.index.div_trunc_by(w).rem_by(h),", "y: id.index.div_trunc_by(w),"),
-    ("compile_with: the options are ignored", W, "compile_with = |code, options| Wgsl.from_graph(code.graph(), options)", "compile_with = |code, options| Wgsl.from_graph(code.graph(), { workgroup: Wgsl.workgroup_size })"),
+    ("compile_with: the options are ignored", W, "compile_with = |code, options| Wgsl.from_graph(code.graph(), options)", "compile_with = |code, options| Wgsl.from_graph(code.graph(), Wgsl.default_options)"),
     ("compile: the default is not 64", W, "workgroup_size = 64", "workgroup_size = 32"),
     ("workgroup: a size that is not a multiple of 32 passes", W, " or options.workgroup.rem_by(32) != 0 {", " or Bool.False {"),
     ("workgroup: a size above 256 passes", W, " or options.workgroup > 256 or", " or"),
@@ -89,6 +89,24 @@ muts = [
     ("unpack: a tuple is a record", IP, "Value.Tuple(children.map(|child| child.value))", "Value.Fields(children)"),
     ("unpack: each leaf has its own group", IP, "Ok(group) if group.name == head =>", "Ok(group) if Bool.False =>"),
     ("pack: a tuple index is one too high", IP, "U64.from_str(part) ?? items.len()) ??", "(U64.from_str(part) ?? items.len()).plus_wrap(1)) ??"),
+    # XL4: several outputs.
+    ("outputs: a record of Own fields is one item", IN, "if !fields.any(|field| Ty.own_item(field.ty).is_ok()) {", "if Bool.True {"),
+    ("outputs: a record with a plain field is one item", IN, "if !fields.any(|field| Ty.own_item(field.ty).is_ok()) {", "if !fields.all(|field| Ty.own_item(field.ty).is_ok()) {"),
+    ("outputs: a binding has no out_ prefix", IN, 'Interface.item_slot(field.item, "out_${field.name}",', "Interface.item_slot(field.item, field.name,"),
+    ("outputs: every output is at the first binding", IN, "first + index.to_u32_wrap(), ReadWrite))", "first, ReadWrite))"),
+    ("outputs: an Own is a buffer item", IN, "if Ty.own_item(ty).is_ok() {", "if Bool.False {"),
+    ("limit: one binding more passes", E, "if slots.len() <= limit.to_u64() {", "if slots.len() <= limit.to_u64() + 1 {"),
+    ("limit: the default is 9", W, "max_bindings: 8 }", "max_bindings: 9 }"),
+    ("guard: the last output gives the domain", "wgsl/Output.roc", "List.first(outputs).map_ok", "List.last(outputs).map_ok"),
+    ("write: only the first output is written", "wgsl/Output.roc", "outputs.map(|out|", "outputs.take_first(1).map(|out|"),
+    ("own: the translator does not know the primitive", K, "if p.id == ctx.own_prim {", "if Bool.False {"),
+    ("own: Interp does not know the primitive", IP, "if p.id == Code.prim(Wgsl.own) {", "if Bool.False {"),
+    ("own: a hand-built Own is translated", K, "Ty.own_item(node.ty).is_ok() or ", ""),
+    ("own: a read of an Own is translated", K, " or Ty.own_item(Walk.val_ty(ctx, only)).is_ok()", ""),
+    ("outputs: a Bool output is not stored", E, 'value = Layout.store(structs, field.item, "o.${Ident.ident(field.name)}")?', 'value = "o.${Ident.ident(field.name)}"'),
+    ("outputs: a Bool output binds the value form", E, "type_name: Layout.stored(structs, item)? }", "type_name: Layout.type_in(structs, item)? }"),
+    ("outputs: an Own field is flattened in an item", "wgsl/Ty.roc", ' | Named("Wgsl.Own", _, _) => Err(NotAStruct)', " => Err(NotAStruct)"),
+    ("run_outputs: every output has one name", IP, "Ok({ name: field.name, items })", 'Ok({ name: "event", items })'),
 ]
 work = os.path.join(".tmp", "wgsl-mutants")
 killed = 0

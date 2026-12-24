@@ -14,6 +14,7 @@ Walk :: {}.{
 	Ctx : {
 		graph : Code.Graph,
 		buffer_prim : Code.PrimId,
+		own_prim : Code.PrimId,
 		row : Code.Row,
 		binds : List(Bind),
 		structs : List(Layout.Struct),
@@ -145,6 +146,26 @@ Walk :: {}.{
 		_ => Bool.False
 	}
 
+	## The type of a value that a node reads; `U32` for one that has none here.
+	val_ty : Ctx, Code.Val -> Code.Ty
+	val_ty = |ctx, v| match v {
+		Param(k) => List.get(ctx.row.params, k.to_u64()) ?? U32
+		Node(n) => {
+			node = ctx.row.node(n)
+			match node.op {
+				Switch(sw) if !sw.outputs.is_empty() => List.first(sw.outputs) ?? U32
+				_ => node.ty
+			}
+		}
+		Out({ node, k }) => match ctx.row.node(node).op {
+			Switch(sw) => List.get(sw.outputs, k.to_u64()) ?? U32
+			Loop(loop) => List.get(loop.outputs, k.to_u64()) ?? U32
+			ForRange(loop) => List.get(loop.body.params, k.to_u64() + 1) ?? U32
+			_ => U32
+		}
+		_ => U32
+	}
+
 	## The WGSL text of a value a node reads.
 	emit_val : Ctx, Code.Val -> Try(Str, Refusal)
 	emit_val = |ctx, v| match v {
@@ -231,6 +252,10 @@ Walk :: {}.{
 		Tuple => Ok("${Walk.ty_str(ctx, node.ty)?}(${Str.join_with(Walk.emit_vals(ctx, node.args)?, ", ")})")
 		Wrap(_) | Unwrap => match node.args {
 			[only] => {
+				# An Own is erased, so it has no `value` to build it from or to read.
+				if Ty.own_item(node.ty).is_ok() or Ty.own_item(Walk.val_ty(ctx, only)).is_ok() {
+					return Err(Unsupported("a Wgsl.Own is an output: make it with `Wgsl.own(v)`, and read `v` itself"))
+				}
 				_ = Walk.ty_str(ctx, node.ty)?
 				Walk.emit_val(ctx, only)
 			}
@@ -426,11 +451,14 @@ Walk :: {}.{
 		}
 	}
 
-	## The root's result as its binding holds it.
+	## The root's result as its binding holds it. Several outputs are stored one by one.
 	item_val : Ctx, Code.Val -> Try(Str, Refusal)
 	item_val = |ctx, v| {
 		text = Walk.emit_val(ctx, v)?
-		if (ctx.output == Surface) Ok(text) else Layout.store(ctx.structs, ctx.row.result, text)
+		match ctx.output {
+			Buffer => Layout.store(ctx.structs, ctx.row.result, text)
+			Surface | Several(_) => Ok(text)
+		}
 	}
 
 	## Assign values to `<prefix>_<first>`, `<prefix>_<first + 1>`, and so on, through
@@ -475,6 +503,12 @@ Walk :: {}.{
 	emit_prim = |ctx, p, node| {
 		if p.id == ctx.buffer_prim {
 			return Walk.buffer_at(ctx, node)
+		}
+		if p.id == ctx.own_prim {
+			return match node.args {
+				[value] => Walk.emit_val(ctx, value)
+				_ => Err(Unsupported("`Wgsl.own` takes one value"))
+			}
 		}
 		# An owner WGSL lacks names the method: `List.len` says more than its U64 result.
 		if !Builtins.has_owner(p.owner) {

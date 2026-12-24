@@ -1,8 +1,8 @@
 # The CPU twins of the cases of tests/wgsl/gpu/cases: each kernel run by `Interp` on the inputs
 # of its case, printed as hex lines (tests/wgsl/gpu/gen.sh with the reify compiler). A line is
 # `//@@ CASE in|out BINDING HEX`; `//!!` lines say what failed. The inputs are the ones the
-# manifests give as `init`, and gen.sh checks them. `double`, `escape` and `flags` are the
-# functions of tests/wgsl/main.roc; the mandelbrot kernels are `mandelbrot.Math` (scripts/mandelbrot-kernels.sh).
+# manifests give as `init`, and gen.sh checks them. `double`, `escape`, `flags` and `searched` are
+# the functions of tests/wgsl/main.roc; the mandelbrot kernels are `mandelbrot.Math` (scripts/mandelbrot-kernels.sh).
 # The twin of the scan is `Scan.exclusive` (tests/wgsl/skeleton), not `Interp`.
 app [main!] { mandelbrot: "../../../packages/mandelbrot/main.roc", wgsl: "../../../packages/wgsl/main.roc", scan: "../skeleton/main.roc" }
 
@@ -59,6 +59,17 @@ flags = |id, inputs| {
 	w = if (take) moved.w + add else moved.w
 	point = { at: moved.at, w, live: moved.live }
 	{ point, pair: (count.plus_wrap(1), !odd), seen: item.seen or take }
+}
+
+searched : Wgsl.Id, { xs : Wgsl.Buffer(U32) } -> { found : Wgsl.Own(U32), turns : Wgsl.Own(U32) }
+searched = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	for k in 0.U32..<4 {
+		if x == k {
+			return { found: Wgsl.own(1), turns: Wgsl.own(k) }
+		}
+	}
+	{ found: Wgsl.own(0), turns: Wgsl.own(4) }
 }
 
 # ---- bytes ----
@@ -243,8 +254,29 @@ wgsl_scan = {
 	[in_line(name, 0, slot, input), out_line(name, 1, slot, Ok(twin))]
 }
 
+## Two outputs: the lines of each come from `Interp.run_outputs`.
+wgsl_searched : List(Str)
+wgsl_searched = {
+	name = "wgsl_searched"
+	compiled = Wgsl.compile(searched)
+	xs = [0, 2, 3, 9].map(|x| Value.U32(x))
+	result = Interp.run_outputs(Wgsl.describe(searched), [{ name: "xs", items: xs }], 4)
+	output = |wanted| match result {
+		Ok(outputs) => match outputs.find_first(|o| o.name == wanted) {
+			Ok(found) => Ok(found.items)
+			Err(_) => Err(Unbound("output ${wanted}"))
+		}
+		Err(e) => Err(e)
+	}
+	[
+		in_line(name, 0, slot_of(compiled, 0), xs),
+		out_line(name, 1, slot_of(compiled, 1), output("found")),
+		out_line(name, 2, slot_of(compiled, 2), output("turns")),
+	]
+}
+
 main! = |_args| {
-	lines = List.join([mandelbrot_reduce_count, mandelbrot_reduce_sum, mandelbrot_direct, wgsl_double, wgsl_escape, wgsl_flags, wgsl_scan])
+	lines = List.join([mandelbrot_reduce_count, mandelbrot_reduce_sum, mandelbrot_direct, wgsl_double, wgsl_escape, wgsl_flags, wgsl_scan, wgsl_searched])
 	for line in lines {
 		echo!("${line}\n")
 	}
