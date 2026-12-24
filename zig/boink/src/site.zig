@@ -1171,7 +1171,7 @@ test "site: the add-on controls only when the wasm holds the mark of core Contro
     const plain = try make(a, std.testing.io, in);
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/game.") != null);
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/controls.") == null);
-    in.wasm = "wasm boink:core.Frame.loop boink:core.Controls: unknown flags";
+    in.wasm = "wasm boink:core.Frame.loop boink:core.Controls";
     const read = try make(a, std.testing.io, in);
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, read.files), "_boink/controls.") != null);
     try std.testing.expect(std.mem.indexOf(u8, fileOf(read.files, "_boink/boot.js"), "controls: () => import('./controls.") != null);
