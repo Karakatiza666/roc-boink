@@ -47,6 +47,7 @@ const assets = @import("assets.zig");
 /// Widgets 3: enter animations (`transition` on dialog and expander), table columns.
 const widgets3 = @import("widgets3.zig");
 const tasks = @import("tasks.zig");
+const controls = @import("controls.zig");
 const navhost = @import("nav.zig");
 
 const Walker = walk_mod.Walker;
@@ -1325,6 +1326,9 @@ const gpu_host = @hasDecl(dvui.backend, "gpu_host");
 fn gpuCanvas(name: []const u8, rs: dvui.RectScale) void {
     const pw: u32 = @intFromFloat(@max(@round(rs.r.w), 1));
     const ph: u32 = @intFromFloat(@max(@round(rs.r.h), 1));
+    if (tasks.gameSurface()) |s| if (std.mem.eql(u8, s, name)) {
+        controls.surface = .{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = rs.r.h };
+    };
     if (tasks.gpuKnownSize(name)) |k| {
         if (k[0] != pw or k[1] != ph) tasks.gpuSurface(name, pw, ph, 1);
     } else tasks.gpuSurface(name, pw, ph, 0);

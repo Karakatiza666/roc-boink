@@ -178,13 +178,15 @@ pub fn route(list: []const u8, arrival: bool, sink: anytype) bool {
     var it = commands.Iterator.init(list) catch return true;
     var gpu = false;
     while (it.next() catch return true) |r| {
+        // A render record is the GPU thread's to check, as on web and Blitz: by its op here.
+        if (commands.isRender(r.op)) {
+            if (arrival and r.op == 0x0101) return true;
+            gpu = true;
+            continue;
+        }
         switch (commands.decode(r) catch return true) {
             .post => {},
             .nothing => {},
-            .begin_pass => {
-                if (arrival) return true;
-                gpu = true;
-            },
             else => gpu = true,
         }
     }

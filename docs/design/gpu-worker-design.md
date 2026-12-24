@@ -624,9 +624,9 @@ Stage 1 as built (0.0.9): The first build of this stage read the canvas back int
 
 | Part | As built |
 | --- | --- |
-| Kinds | 120 to 131 on `window-gpu` and `headless`, as on macOS and Android (one GPU thread, the task as the scope, a wait as 141's). 136 and 137 (command list, limits) too. 132 to 135, 138, 139 and 143 to 149: status 3, `not on dvui` |
+| Kinds | 120 to 131 on `window-gpu` and `headless`, as on macOS and Android (one GPU thread, the task as the scope, a wait as 141's). 132 to 135 (render), 136 and 137 (command list, limits) too. 138, 139 and 143 to 149: status 3, `not on dvui` |
 | Element | `<canvas gpu="NAME">` (`Dvui.gpu`, prop `gpu`). The canvas gives the surface its content size in device pixels (128, 129). A surface whose canvas is not in the tree after a walk goes |
-| Specs | `spec-dvui-gpu -Dgpu`: gpu_kinds, gpu_owners, gpu_surface and gpu_textures on the DVUI spec host (`libboink_gpu`, SwiftShader), with host mutants. `dvui-gpu-window` and `dvui-gpu-window-mutants -Ddvui -Dgpu`: `window-gpu` on SDL's offscreen driver and on an Xvfb swapchain, goldens of the offscreen target, the frame loop (input lines `window hide`, `show`, `turns`, `click SEL`), the failed starts of 6.13, and the test hooks `BOINK_GPU_TEST_SLOW_PRESENT` and `BOINK_GPU_TEST_THROTTLE` (check runs only). `gpu-present-x11` runs P on an X11 window. The CI job `gpu-x64glibc` runs the three steps on Linux x86_64 |
+| Specs | `spec-dvui-gpu -Dgpu`: the shared GPU specs (`gpu_specs` of scripts/spec-driver.sh) on the DVUI spec host (`libboink_gpu`, SwiftShader), with host mutants. `dvui-gpu-window` and `dvui-gpu-window-mutants -Ddvui -Dgpu`: `window-gpu` on SDL's offscreen driver and on an Xvfb swapchain, goldens of the offscreen target, the frame loop (input lines `window hide`, `show`, `turns`, `click SEL`), the failed starts of 6.13, and the test hooks `BOINK_GPU_TEST_SLOW_PRESENT` and `BOINK_GPU_TEST_THROTTLE` (check runs only). `gpu-present-x11` runs P on an X11 window. The CI job `gpu-x64glibc` runs the three steps on Linux x86_64 |
 
 #### Bundle size
 

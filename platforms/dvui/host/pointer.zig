@@ -57,6 +57,7 @@ const tree_mod = @import("tree.zig");
 const walk_mod = @import("walk.zig");
 const tasks = @import("tasks.zig");
 const windows = @import("windows.zig");
+const controls = @import("controls.zig");
 
 const Walker = walk_mod.Walker;
 const NONE = tree_mod.NONE;
@@ -236,14 +237,20 @@ pub fn begin(w: *Walker) void {
     // The window lost the OS focus: every pointer is canceled, the lock ends.
     const main = windows.mainWindow(w.tree);
     const focus = if (main == NONE) true else w.w3.focus.get(main) orelse true;
-    if (st.focus and !focus) st.cancel_req = true;
+    if (st.focus and !focus) {
+        st.cancel_req = true;
+        controls.blur();
+    }
     st.focus = focus;
     if (st.cancel_req) {
         st.cancel_req = false;
         cancelAll(w);
     }
+    controls.locked = st.lock.node != NONE;
     const now = dvui.frameTimeNS();
     for (dvui.events()) |*e| {
+        controls.locked = st.lock.node != NONE;
+        controlsEvent(e);
         switch (e.evt) {
             .key => |ke| if (ke.code == .escape and ke.action == .down and st.lock.node != NONE) {
                 e.handled = true;
@@ -283,10 +290,41 @@ pub fn begin(w: *Walker) void {
             else => {},
         }
     }
+    // Escape may have ended the lock. The walk says again whether a text field has the focus.
+    controls.locked = st.lock.node != NONE;
+    controls.typing = false;
     if (st.long) |*l| if (!l.fired and now - l.ns >= LONG_NS) {
         l.fired = true;
         st.long_now = l.p;
     };
+}
+
+/// One event for core `Controls`: the keys and the primary pointer (the mouse or the first finger).
+fn controlsEvent(e: *const dvui.Event) void {
+    switch (e.evt) {
+        .key => |ke| controls.key(@tagName(ke.code), switch (ke.action) {
+            .down => .down,
+            .repeat => .repeat,
+            .up => .up,
+        }),
+        .mouse => |me| {
+            if (fingerOf(me.button) > 1) return;
+            const s = scale();
+            switch (me.action) {
+                .motion => |dp| {
+                    controls.raw(dp.x / s, dp.y / s);
+                    controls.move(me.p.x, me.p.y, s);
+                },
+                .press, .release => {
+                    controls.move(me.p.x, me.p.y, s);
+                    controls.button(w3cBit(me.button), me.action == .press, me.p.x, me.p.y);
+                    if (me.action == .release and me.button.touch()) controls.leave();
+                },
+                else => {},
+            }
+        },
+        else => {},
+    }
 }
 
 /// After the walk: the captures of the fingers released this frame end; a capture whose node
@@ -294,6 +332,7 @@ pub fn begin(w: *Walker) void {
 /// a held finger asks for the frame of its long press.
 pub fn end(w: *Walker) void {
     const st = &w.ptr;
+    controls.locked = st.lock.node != NONE;
     for (&st.cap, 0..) |*c, f| {
         if (c.node == NONE) continue;
         if (st.released & (@as(u16, 1) << @intCast(f)) != 0) {

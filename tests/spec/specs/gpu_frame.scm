@@ -62,7 +62,7 @@
     (click (css "#show"))
     (expect-text (css "#shown") "v8 a4 40x20 gap 0: 8.0 7=14@7; 8.1 8=16@8; 8.2 108=32@8")
     (only dvui (host frame-window shown))
-    ; reports: a stale handle, a render pass in a vsync list and in an arrival list
+    ; reports: a stale handle, a short render record in a vsync list, a render pass in an arrival list
     (click (css "#plain"))
     (advance 16)
     (only dvui (await-work))
@@ -83,7 +83,7 @@
     (click (css "#clear"))
     (advance 16)
     (click (css "#show"))
-    (expect-text (css "#shown") "v14 a4 40x20 gap 16: 14.0 13!3@13 unsupported render passes are not on dvui yet")
+    (expect-text (css "#shown") "v14 a4 40x20 gap 16: 14.0 13!9@13 invalid 3 a wrong length for op 0x101")
     (only dvui (await-work))
     (click (css "#plain"))
     (advance 16)

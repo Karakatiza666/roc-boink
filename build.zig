@@ -3255,8 +3255,8 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     addSpecDvuiGpu(b, roc, target, host_obj.getEmittedBin());
 }
 
-/// `spec-dvui-gpu -Dgpu`: the shared GPU specs (tests/spec/specs/gpu_kinds, gpu_owners, gpu_surface,
-/// gpu_textures) and their host mutants on the DVUI spec host, with libboink_gpu.so and
+/// `spec-dvui-gpu -Dgpu`: the shared GPU specs (`gpu_specs` of scripts/spec-driver.sh) and their
+/// host mutants on the DVUI spec host, with libboink_gpu.so and
 /// libwgpu_native.so loaded on a Vulkan ICD (the SwiftShader ICD of tools/ms-playwright when no
 /// ICD is set). spec-dvui runs the other specs (SPEC_DVUI_GPU in scripts/spec-driver.sh).
 fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, host_obj: std.Build.LazyPath) void {

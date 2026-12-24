@@ -1,0 +1,37 @@
+test "GPU cube: depth, keys, pause and resume on a frame loop"
+ok 1 host "sim"
+ok 2 host "gpu-surface" "board" "320" "120"
+ok 3 click css "#picture"
+ok 4 await-work
+ok 5 advance 300
+ok 6 await-work
+ok 7 advance 300
+ok 8 await-work
+ok 9 advance 300
+ok 10 await-work
+ok 11 advance 300
+ok 12 await-work
+ok 13 until 20 expect-text css "#seen" "center red"
+ok 14 click css "#pause"
+ok 15 advance 300
+ok 16 await-work
+ok 17 advance 300
+ok 18 await-work
+ok 19 advance 300
+ok 20 await-work
+ok 21 advance 300
+ok 22 await-work
+ok 23 until 20 expect-text css "#state" "paused"
+ok 24 expect-law
+ok 25 click css "#resume"
+ok 26 advance 300
+ok 27 await-work
+ok 28 advance 300
+ok 29 await-work
+ok 30 advance 300
+ok 31 await-work
+ok 32 advance 300
+ok 33 await-work
+ok 34 until 20 expect-text css "#state" "running"
+ok 35 expect-law
+passed 35 of 35

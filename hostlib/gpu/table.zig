@@ -5,7 +5,7 @@
 //! (the GPU thread), so it has no lock.
 const std = @import("std");
 
-pub const Kind = enum(u8) { buffer, texture, sampler, surface, pipeline };
+pub const Kind = enum(u8) { buffer, texture, sampler, surface, pipeline, render_pipeline, bind_group };
 
 /// Who frees a handle (6.3). `task`: the end of the task scope `scope`. `surface`: the end of the
 /// surface with this id. `app`: `free!` or the device.
@@ -332,11 +332,12 @@ pub fn Table(comptime Obj: type) type {
             return t.cache.get(key);
         }
 
-        /// Add a pipeline under `key` (taken: owned by the table from here, also on error).
-        pub fn addPipeline(t: *Self, key: []u8, obj: Obj) error{ OutOfMemory, TooMany }!u32 {
+        /// Add a pipeline (`kind` compute or render) under `key` (taken: owned by the table from
+        /// here, also on error).
+        pub fn addPipeline(t: *Self, kind: Kind, key: []u8, obj: Obj) error{ OutOfMemory, TooMany }!u32 {
             errdefer t.gpa.free(key);
             try t.cache.ensureUnusedCapacity(t.gpa, 1);
-            const id = try t.add(.pipeline, .app, obj);
+            const id = try t.add(kind, .app, obj);
             t.map.getPtr(id).?.key = key;
             t.cache.putAssumeCapacity(key, id);
             return id;
@@ -376,6 +377,137 @@ pub fn Table(comptime Obj: type) type {
             return t.map.count();
         }
     };
+}
+
+// ------------------------------------------------------------------ render (kinds 132, 134, 135)
+
+pub const Compare = enum { Less, LessEqual, Equal, GreaterEqual, Greater, NotEqual, Always, Never };
+pub const Wrap = enum { Clamp, Repeat, Mirror };
+
+/// Kind 132 `text`: "FILTER\tWRAP_U\tWRAP_V\tWRAP_W\tCOMPARE\tANISOTROPY\tLOD_MIN\tLOD_MAX\tMARK".
+pub const SamplerSpec = struct { linear: bool, wrap: [3]Wrap, compare: ?Compare, anisotropy: u16, lod_min: f32, lod_max: f32 };
+
+pub fn parseSampler(text: []const u8) SamplerSpec {
+    var s: SamplerSpec = .{ .linear = std.mem.eql(u8, field(text, 0), "Linear"), .wrap = undefined, .compare = std.meta.stringToEnum(Compare, field(text, 4)), .anisotropy = std.fmt.parseInt(u16, field(text, 5), 10) catch 1, .lod_min = std.fmt.parseFloat(f32, field(text, 6)) catch 0, .lod_max = std.fmt.parseFloat(f32, field(text, 7)) catch 32 };
+    for (&s.wrap, 1..) |*w, i| w.* = std.meta.stringToEnum(Wrap, field(text, i)) orelse .Clamp;
+    return s;
+}
+
+pub const SlotKind = enum { Uniform, Storage, Texture2d, Sampler };
+pub const Stages = enum { Vertex, Fragment, Both };
+/// One slot of a group of a render pipeline. `min_size`: of a uniform, or the stride of storage.
+pub const Slot = struct { binding: u32, stages: Stages, kind: SlotKind, min_size: u64 = 0, dynamic: bool = false };
+
+pub const VertexFormat = enum { F32, F32x2, F32x3, F32x4, U32, U8x4Norm };
+pub const Attribute = struct { location: u32, format: VertexFormat, offset: u64 };
+pub const VertexBuffer = struct { stride: u64, instanced: bool, attributes: []Attribute };
+pub const TargetFormat = enum { Screen, Rgba8, Rgba16Float };
+pub const Blend = enum { Replace, Alpha, Add };
+pub const Target = struct { format: TargetFormat, blend: Blend };
+pub const Topology = enum { Triangles, TriangleStrip, Lines, Points };
+pub const Cull = enum { None, Back, Front };
+pub const Depth = struct { compare: Compare, write: bool };
+
+/// Kind 134 `body` after its first line (the mark of `boink build`): the lines of
+/// packages/core/Render.roc `shape_text`. The names are slices of the text.
+pub const Shape = struct {
+    vertex: []const u8 = "",
+    fragment: []const u8 = "",
+    topology: Topology = .Triangles,
+    cull: Cull = .None,
+    depth: ?Depth = null,
+    buffers: []VertexBuffer = &.{},
+    targets: []Target = &.{},
+    groups: [][]Slot = &.{},
+};
+
+fn tabs(line: []const u8) std.mem.SplitIterator(u8, .scalar) {
+    return std.mem.splitScalar(u8, line, '\t');
+}
+
+fn word_(comptime T: type, text: []const u8) error{BadShape}!T {
+    return std.meta.stringToEnum(T, text) orelse error.BadShape;
+}
+
+fn number(comptime T: type, text: []const u8) error{BadShape}!T {
+    return std.fmt.parseInt(T, text, 10) catch error.BadShape;
+}
+
+/// The shape of the lines, its slices in `arena`; `BadShape` for a word that is not of `shape_text`.
+pub fn parseShape(arena: std.mem.Allocator, text: []const u8) error{ BadShape, OutOfMemory }!Shape {
+    var s: Shape = .{};
+    var buffers: std.ArrayList(VertexBuffer) = .empty;
+    var targets: std.ArrayList(Target) = .empty;
+    var groups: std.ArrayList(std.ArrayList(Slot)) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        var w = tabs(line);
+        const head = w.first();
+        const a = w.next() orelse "";
+        const eql = std.mem.eql;
+        if (eql(u8, head, "vertex")) {
+            s.vertex = a;
+        } else if (eql(u8, head, "fragment")) {
+            s.fragment = a;
+        } else if (eql(u8, head, "topology")) {
+            s.topology = try word_(Topology, a);
+        } else if (eql(u8, head, "cull")) {
+            s.cull = try word_(Cull, a);
+        } else if (eql(u8, head, "depth")) {
+            if (!eql(u8, a, "NoDepth")) s.depth = .{ .compare = try word_(Compare, a), .write = eql(u8, w.next() orelse "", "1") };
+        } else if (eql(u8, head, "buffer")) {
+            const step = w.next() orelse "";
+            var attrs: std.ArrayList(Attribute) = .empty;
+            var list = std.mem.splitScalar(u8, w.next() orelse "", ',');
+            while (list.next()) |one| {
+                if (one.len == 0) continue;
+                var f = std.mem.splitScalar(u8, one, ':');
+                const location = try number(u32, f.first());
+                const format = try word_(VertexFormat, f.next() orelse "");
+                try attrs.append(arena, .{ .location = location, .format = format, .offset = try number(u64, f.next() orelse "") });
+            }
+            try buffers.append(arena, .{ .stride = try number(u64, a), .instanced = eql(u8, step, "PerInstance"), .attributes = attrs.items });
+        } else if (eql(u8, head, "target")) {
+            try targets.append(arena, .{ .format = try word_(TargetFormat, a), .blend = try word_(Blend, w.next() orelse "") });
+        } else if (eql(u8, head, "group")) {
+            try groups.append(arena, .empty);
+        } else if (eql(u8, head, "slot")) {
+            const stages = w.next() orelse "";
+            const kind = try word_(SlotKind, w.next() orelse "");
+            const size = w.next() orelse "";
+            const slot: Slot = .{
+                .binding = try number(u32, a),
+                .stages = if (eql(u8, stages, "Vertex")) .Vertex else if (eql(u8, stages, "Fragment")) .Fragment else .Both,
+                .kind = kind,
+                .min_size = std.fmt.parseInt(u64, size, 10) catch 0,
+                .dynamic = kind == .Uniform and eql(u8, w.next() orelse "", "1"),
+            };
+            if (groups.items.len == 0) return error.BadShape;
+            try groups.items[groups.items.len - 1].append(arena, slot);
+        } else return error.BadShape;
+    }
+    const slots = try arena.alloc([]Slot, groups.items.len);
+    for (slots, groups.items) |*to, from| to.* = from.items;
+    s.buffers = buffers.items;
+    s.targets = targets.items;
+    s.groups = slots;
+    return s;
+}
+
+/// Kind 135 `body`: one line "Buf\tID\tOFFSET\tSIZE", "Tex\tID" or "Samp\tID" for a slot.
+pub const Bound = struct { kind: enum { Buf, Tex, Samp }, id: u64, offset: u64, size: u64 };
+
+pub fn parseBound(line: []const u8) ?Bound {
+    var w = tabs(line);
+    const kind = std.meta.stringToEnum(@FieldType(Bound, "kind"), w.first()) orelse return null;
+    const n = struct {
+        fn of(it: *std.mem.SplitIterator(u8, .scalar)) u64 {
+            return std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+        }
+    };
+    const id = n.of(&w);
+    const offset = n.of(&w);
+    return .{ .kind = kind, .id = id, .offset = offset, .size = n.of(&w) };
 }
 
 // ------------------------------------------------------------------ tests
@@ -449,12 +581,12 @@ test "the pipeline cache keys on the layout and the source" {
     defer t.deinit();
     const src = "@compute @workgroup_size(64) fn a() {} @compute @workgroup_size(64) fn b() {}";
     const ka = try pipelineKey(gpa, src, "a\n64\n0 rw 4\n");
-    const pa = try t.addPipeline(ka, 1);
+    const pa = try t.addPipeline(.pipeline, ka, 1);
     const kb = try pipelineKey(gpa, src, "b\n64\n0 rw 4\n");
     defer gpa.free(kb);
     try testing.expect(t.cached(kb) == null);
     const kb2 = try pipelineKey(gpa, src, "b\n64\n0 rw 4\n");
-    const pb = try t.addPipeline(kb2, 2);
+    const pb = try t.addPipeline(.pipeline, kb2, 2);
     try testing.expect(pa != pb);
     const again = try pipelineKey(gpa, src, "a\n64\n0 rw 4\n");
     defer gpa.free(again);
@@ -567,4 +699,33 @@ test "halve: the mean of 2 by 2 texels, clamped at the edge, sRGB in linear ligh
     const s = try halve(gpa, &.{ 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255 }, 2, 2, 1, false, 4, true);
     defer gpa.free(s);
     try testing.expectEqualSlices(u8, &.{ 188, 188, 188, 128 }, s);
+}
+
+test "kinds 132, 134 and 135: the texts" {
+    const sm = parseSampler("Linear\tRepeat\tMirror\tClamp\tLess\t4\t1\t8\tmark");
+    try testing.expect(sm.linear and sm.wrap[0] == .Repeat and sm.wrap[1] == .Mirror and sm.wrap[2] == .Clamp);
+    try testing.expect(sm.compare.? == .Less and sm.anisotropy == 4 and sm.lod_min == 1 and sm.lod_max == 8);
+    try testing.expect(parseSampler("Nearest\t\t\t\t\t\t\t").compare == null);
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s = try parseShape(a, "vertex\tvs\nfragment\tfs\ntopology\tLines\ncull\tBack\ndepth\tLess\t1\nbuffer\t20\tPerInstance\t0:F32x3:0,1:U8x4Norm:12\nbuffer\t4\tPerVertex\t\ntarget\tScreen\tAlpha\ngroup\nslot\t0\tVertex\tUniform\t64\t1\nslot\t2\tFragment\tSampler\ngroup\nslot\t1\tBoth\tStorage\t16");
+    try testing.expectEqualStrings("vs", s.vertex);
+    try testing.expectEqualStrings("fs", s.fragment);
+    try testing.expect(s.topology == .Lines and s.cull == .Back and s.depth.?.compare == .Less and s.depth.?.write);
+    try testing.expect(s.buffers.len == 2 and s.buffers[0].stride == 20 and s.buffers[0].instanced and !s.buffers[1].instanced);
+    try testing.expect(s.buffers[0].attributes[1].offset == 12 and s.buffers[0].attributes[1].format == .U8x4Norm and s.buffers[1].attributes.len == 0);
+    try testing.expect(s.targets[0].format == .Screen and s.targets[0].blend == .Alpha);
+    try testing.expect(s.groups.len == 2 and s.groups[0].len == 2 and s.groups[1].len == 1);
+    try testing.expect(s.groups[0][0].dynamic and s.groups[0][0].min_size == 64 and !s.groups[1][0].dynamic);
+    try testing.expect((try parseShape(a, "depth\tNoDepth")).depth == null);
+    try testing.expectError(error.BadShape, parseShape(a, "slot\t0\tVertex\tSampler"));
+    try testing.expectError(error.BadShape, parseShape(a, "buffer\t4\tPerVertex\t0:F64:0"));
+    try testing.expectError(error.BadShape, parseShape(a, "nope"));
+
+    const b = parseBound("Buf\t7\t256\t16").?;
+    try testing.expect(b.kind == .Buf and b.id == 7 and b.offset == 256 and b.size == 16);
+    try testing.expect(parseBound("Tex\t3").?.kind == .Tex);
+    try testing.expect(parseBound("Nope\t3") == null);
 }

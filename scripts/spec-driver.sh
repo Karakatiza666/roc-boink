@@ -111,7 +111,7 @@ mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm examples/dvui/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
 # The shared GPU specs on DVUI need libboink_gpu and wgpu-native (spec-dvui-gpu -Dgpu,
 # SPEC_DVUI_GPU=1): that run takes them alone, with the GPU mutants; spec-dvui leaves them out.
-gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm"
+gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_readback.scm tests/blitz/gpu_target/surface.scm"
 dvui_gpu=0
 if [ "$host" = dvui ] && [ "${SPEC_DVUI_GPU:-}" = 1 ]; then
 	[ -n "${BOINK_GPU_LIB:-}" ] && [ -n "${BOINK_WGPU_LIB:-}" ] || { echo "spec-dvui: SPEC_DVUI_GPU=1 needs --gpu-lib and --wgpu-lib" >&2; exit 2; }
@@ -579,6 +579,8 @@ if [ $mutant = 1 ] && [ $dvui_gpu = 1 ]; then
 	kill_host_mutant $f dvui-frame-stats-kept "frame counters that a reset keeps" '^fail [0-9]* host "expect" "frame-stats"' "at the first counts" || exit 1
 	kill_host_mutant $f dvui-frame-no-stats "no FrameStats report" '^fail [0-9]* expect-text' "at the counted turn" || exit 1
 	kill_host_mutant $f dvui-frame-no-submit "kinds 136 and 137 not on DVUI" '^fail [0-9]* until ' "at the list of a task" || exit 1
+	kill_host_mutant tests/blitz/gpu_target/surface.scm dvui-gpu-target-unread "no picture of a Target surface after a list" '^fail [0-9]* host "expect" "picture"' "at the first picture" || exit 1
+	kill_host_mutant tests/spec/specs/gpu_readback.scm dvui-post-closed-dropped "a post with no services gives no mail" '^fail [0-9]* until ' "at the facts of the run" || exit 1
 	mutant=0
 fi
 if [ $mutant = 1 ]; then
@@ -635,6 +637,14 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/pointer.scm dvui-capture-ignored "|capture ignored" '^fail 39 expect-text css "#dragout" ' "at the move of the captured drag" || exit 1
 		kill_host_mutant tests/dvui/specs/pointer_dvui.scm dvui-samples-last-only "a frame's moves with the last sample only" '^fail 2 expect-text css "#inkout" ' "at the stroke's samples" || exit 1
 		kill_host_mutant tests/dvui/specs/pointer_dvui.scm dvui-local-of-window "local in window coordinates" '^fail 2 expect-text css "#inkout" ' "at the press's local point" || exit 1
+		# R3: the facts of core Controls (controls.zig).
+		f=tests/spec/specs/controls.scm
+		kill_host_mutant $f dvui-controls-typed-counted "a key in a text field is the game's" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-edges-kept "the presses kept past their turn" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-delta-kept "the motion kept past its turn" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-button-anywhere "a press off the surface counts" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-blur-kept "a lost focus releases no key" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-no-raw-motion "no motion under the lock" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
 	fi
 	# SP3e: the typed parity checks, one app mutant per family, each killed at its typed check
 	# (scripts/spec-web.sh kills the same mutants on the web runner).

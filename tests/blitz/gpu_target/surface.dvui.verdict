@@ -1,0 +1,15 @@
+test "GPU target: a list draws into the surface of a canvas, at the canvas's size"
+ok 1 host "sim"
+ok 2 host "gpu-surface" "board" "64" "48"
+ok 3 click css "#paint"
+ok 4 until 30000 expect-text css "#log" "painted"
+ok 5 await-work
+ok 6 host "expect" "picture" "board" "64" "48" "ff0000ff"
+ok 7 click css "#wider"
+ok 8 host "gpu-surface" "board" "size" "128" "48"
+ok 9 click css "#paint"
+ok 10 until 30000 expect-text css "#log" "painted | painted"
+ok 11 await-work
+ok 12 host "expect" "picture" "board" "128" "48" "ff0000ff"
+ok 13 expect-law
+passed 13 of 13

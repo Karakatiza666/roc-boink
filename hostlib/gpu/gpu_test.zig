@@ -202,7 +202,7 @@ test "errors: WGSL, stale handles, owners, sizes, kinds of stage 2" {
     defer arity.deinit(gpa);
     try expectStatus(9, &arity);
 
-    var s2 = call(s, 132, 0, "Nearest\tClamp\tClamp\tClamp\tNone\t1\t0\t32", "", 0);
+    var s2 = call(s, 138, 0, "", "", 0);
     defer s2.deinit(gpa);
     try expectStatus(3, &s2);
 
@@ -655,13 +655,13 @@ test "a bad record: nothing of the list runs, its reads answer 9 and the report 
     try expectReport(&a, 0x8001, 1, "does not fit");
 }
 
-test "render passes: a bad record in an arrival turn, not on the host in a vsync turn" {
+test "render passes: a bad record in an arrival turn and in a vsync turn" {
     var f = try Fixture.init(16) orelse return error.SkipZigTest;
     defer f.s.stop();
     var l = try List.init();
     defer l.deinit();
     try l.read(f.buf, 0, 4, 1);
-    try l.rec(0x0101, &.{ 1, 0, 0, 0, 0, 0, 0, 0 });
+    try l.rec(0x0101, &.{ 9999, 0, 0, 0, 0, 0, 0, 0 });
     var out: [8]Read = undefined;
     var a: gpu.Answer = .{ .status = 0 };
     defer a.deinit(gpa);
@@ -671,8 +671,8 @@ test "render passes: a bad record in an arrival turn, not on the host in a vsync
     try expectReport(&a, 0x8001, 1, "arrival turn");
     try f.s.frameList(l.b.items, 4, false);
     reads = try expectReads(f.s, &out, 1, &a);
-    try std.testing.expectEqual(@as(u32, 3), reads[0].status);
-    try expectReport(&a, 0x8005, null, "render passes");
+    try std.testing.expectEqual(@as(u32, 9), reads[0].status);
+    try expectReport(&a, 0x8001, 1, "not a Target surface or texture");
 
     // An arrival turn: it computes on what arrived and reads again, with the frame of its vsync.
     var next = try List.init();
@@ -805,6 +805,35 @@ test "a lost device: pending reads answer 11 and the loss is reported" {
     try std.testing.expectEqual(@as(usize, 0), a.text.len);
 }
 
+// `Binding.slot` is the `@binding`, not the place in the list (some kernels start above 0).
+test "a kernel binds by its slot, not by its place in the list" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const src =
+        \\@group(0) @binding(3) var<storage, read_write> data: array<u32>;
+        \\@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+        \\  if (id.x < arrayLength(&data)) { data[id.x] = data[id.x] + 5u; }
+        \\}
+    ;
+    var p = call(f.s, 121, 1, src, "main\n64\n3 rw 4\n", 0);
+    defer p.deinit(gpa);
+    try expectStatus(200, &p);
+    var text_buf: [64]u8 = undefined;
+    var d = call(f.s, 125, p.num, try std.fmt.bufPrint(&text_buf, "{d}\t4", .{f.buf}), "", 0);
+    defer d.deinit(gpa);
+    try expectStatus(200, &d);
+    var l = try List.init();
+    defer l.deinit();
+    try l.dispatch(p.num, 1, f.buf);
+    try l.read(f.buf, 0, 4, 1);
+    var t = f.submit(&l);
+    defer t.deinit(gpa);
+    try expectStatus(200, &t);
+    var out: [8]Read = undefined;
+    const reads = try readsOf(t.body, &out);
+    try std.testing.expectEqual(@as(u32, 10), u32At(reads[0].data, 0));
+}
+
 test "kinds 136 and 137: a task list, its errors, the limits" {
     var f = try Fixture.init(16) orelse return error.SkipZigTest;
     defer f.s.stop();
@@ -917,6 +946,347 @@ test "a frame list with no adapter: its reads answer 3 and the report says why" 
     const reads = try expectReads(s, &out, 1, &a);
     try std.testing.expectEqual(@as(u32, 3), reads[0].status);
     try expectReport(&a, 0x8005, null, "no GPU adapter");
+}
+
+// ------------------------------------------------------------------ render (kinds 132 to 135)
+
+const flat_wgsl =
+    \\struct O { @builtin(position) p : vec4<f32>, @location(0) c : vec4<f32> };
+    \\@vertex fn vs(@location(0) pos : vec3<f32>, @location(1) c : vec4<f32>) -> O { return O(vec4<f32>(pos, 1.0), c); }
+    \\@fragment fn fs(i : O) -> @location(0) vec4<f32> { return i.c; }
+;
+const flat_buffer = "buffer\t16\tPerVertex\t0:F32x3:0,1:U8x4Norm:12\n";
+const flat_depth = "mark\nvertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tLess\t1\n" ++ flat_buffer ++ "target\tRgba8\tReplace";
+const flat_plain = "mark\nvertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\n" ++ flat_buffer ++ "target\tRgba8\tReplace";
+
+const tinted_wgsl =
+    \\@group(0) @binding(0) var<uniform> tint : vec4<f32>;
+    \\@group(0) @binding(1) var tex : texture_2d<f32>;
+    \\@group(0) @binding(2) var smp : sampler;
+    \\@group(1) @binding(0) var<storage, read> shift : array<f32>;
+    \\@vertex fn vs(@location(0) pos : vec2<f32>, @location(1) dy : f32, @builtin(instance_index) n : u32) -> @builtin(position) vec4<f32> {
+    \\  return vec4<f32>(pos.x + shift[n], pos.y + dy, 0.5, 1.0);
+    \\}
+    \\@fragment fn fs() -> @location(0) vec4<f32> { return textureSample(tex, smp, vec2<f32>(0.5, 0.5)) * tint; }
+;
+fn tintedShape(comptime blend: []const u8) []const u8 {
+    return "mark\nvertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\n" ++
+        "buffer\t8\tPerVertex\t0:F32x2:0\nbuffer\t4\tPerInstance\t1:F32:0\ntarget\tRgba8\t" ++ blend ++
+        "\ngroup\nslot\t0\tFragment\tUniform\t16\t1\nslot\t1\tFragment\tTexture2d\nslot\t2\tFragment\tSampler\ngroup\nslot\t0\tVertex\tStorage\t4";
+}
+
+const reader_wgsl =
+    \\@group(0) @binding(0) var t : texture_2d<f32>;
+    \\@group(0) @binding(1) var<storage, read_write> out : array<u32>;
+    \\@compute @workgroup_size(16) fn main(@builtin(global_invocation_id) id : vec3<u32>) {
+    \\  out[id.x] = pack4x8unorm(textureLoad(t, vec2<u32>(id.x % 4u, id.x / 4u), 0));
+    \\}
+;
+
+fn made(a: gpu.Answer) !u64 {
+    var x = a;
+    defer x.deinit(gpa);
+    try expectStatus(200, &x);
+    return x.num;
+}
+
+fn refused(a: gpu.Answer, want: u16, part: []const u8) !void {
+    var x = a;
+    defer x.deinit(gpa);
+    try expectStatus(want, &x);
+    std.testing.expect(std.mem.indexOf(u8, x.text, part) != null) catch |e| {
+        std.debug.print("[gpu-zig-test] text: {s}\n", .{x.text});
+        return e;
+    };
+}
+
+fn floats(comptime xs: []const f32) [xs.len]u32 {
+    var out: [xs.len]u32 = undefined;
+    for (xs, &out) |x, *o| o.* = @bitCast(x);
+    return out;
+}
+
+const one: u32 = @bitCast(@as(f32, 1));
+
+/// A 4 by 4 `Rgba8` target, its reader and the pipelines of the two shaders.
+const Scene = struct {
+    f: Fixture,
+    target: u64,
+    reader: u64,
+    out: u64,
+
+    fn init() !?Scene {
+        const f = try Fixture.init(4) orelse return null;
+        errdefer f.s.stop();
+        var x: Scene = .{ .f = f, .target = 0, .reader = 0, .out = 0 };
+        x.target = try x.texture("Rgba8\t21\t1\tapp", 4);
+        x.out = try x.f.buffer(64);
+        x.reader = try x.f.pipeline(reader_wgsl, "main\n16\n0 s 0\n1 rw 4\n");
+        return x;
+    }
+    fn texture(x: *Scene, comptime text: []const u8, size: u64) !u64 {
+        return made(call(x.f.s, 131, size << 32 | size, text ++ "\tD2\t1\t1\t1\t0", "", 0));
+    }
+    fn upload(x: *Scene, comptime usage: []const u8, data: []const u32) !u64 {
+        return made(call(x.f.s, 122, std.fmt.parseInt(u64, usage, 10) catch unreachable, "app", std.mem.sliceAsBytes(data), 0));
+    }
+    fn pipeline(x: *Scene, wgsl: []const u8, shape: []const u8) !u64 {
+        return made(call(x.f.s, 134, 1, wgsl, shape, 0));
+    }
+    fn group(x: *Scene, p: u64, index: []const u8, comptime fmt: []const u8, args: anytype) gpu.Answer {
+        var buf: [256]u8 = undefined;
+        return call(x.f.s, 135, p, index, std.fmt.bufPrint(&buf, fmt, args) catch unreachable, 0);
+    }
+    /// `BeginPass` onto `target`, cleared to `clear`.
+    fn pass(_: *Scene, l: *List, target: u64, keep: u32, clear: [4]u32, depth: u64) !void {
+        try l.rec(0x0101, &.{ id(target), keep, clear[0], clear[1], clear[2], clear[3], id(depth), one });
+    }
+    /// Read the target after `l` and give the pixels of `picks`.
+    fn shot(x: *Scene, l: *List, comptime n: usize, picks: [n]usize) ![n]u32 {
+        try l.rec(0x0203, &.{ id(x.reader), 16, 2, id(x.target), id(x.out) });
+        try l.read(x.out, 0, 64, 1);
+        var t = x.f.submit(l);
+        defer t.deinit(gpa);
+        try expectStatus(200, &t);
+        var out: [8]Read = undefined;
+        const reads = try readsOf(t.body, &out);
+        var got: [n]u32 = undefined;
+        for (picks, &got) |i, *g| g.* = u32At(reads[reads.len - 1].data, i);
+        return got;
+    }
+};
+
+const black = [4]u32{ 0, 0, 0, one };
+
+test "render: depth, the pipeline cache, WriteTexture and the errors of a pass" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    // Red at z 0.2, then blue at z 0.8, both over the whole picture.
+    const corner = struct {
+        fn f(comptime px: f32, comptime py: f32, comptime z: f32, comptime color: u32) [4]u32 {
+            return floats(&.{ px, py, z }) ++ .{color};
+        }
+    }.f;
+    const red = 0xFF0000FF;
+    const blue = 0xFFFF0000;
+    const tri = corner(-1, -1, 0.2, red) ++ corner(3, -1, 0.2, red) ++ corner(-1, 3, 0.2, red) ++
+        corner(-1, -1, 0.8, blue) ++ corner(3, -1, 0.8, blue) ++ corner(-1, 3, 0.8, blue);
+    const vertices = try x.upload("4", &tri);
+    const depth = try x.texture("Depth32\t4\t1\tapp", 4);
+    const with_depth = try x.pipeline(flat_wgsl, flat_depth);
+    const without = try x.pipeline(flat_wgsl, flat_plain);
+    try std.testing.expectEqual(with_depth, try x.pipeline(flat_wgsl, flat_depth));
+    for ([_]struct { u64, u64, u32 }{ .{ with_depth, depth, red }, .{ without, 0, blue } }) |c| {
+        var l = try List.init();
+        defer l.deinit();
+        try x.pass(&l, x.target, 0, black, c[1]);
+        try l.rec(0x0103, &.{id(c[0])});
+        try l.rec(0x0105, &.{ 0, id(vertices), 0, 0 });
+        try l.rec(0x0107, &.{ 6, 1, 0, 0 });
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual([_]u32{c[2]}, try x.shot(&l, 1, .{5}));
+    }
+
+    // A 2 by 2 block with 12 bytes a row, written at (1, 1).
+    var w = try List.init();
+    defer w.deinit();
+    try x.pass(&w, x.target, 0, black, 0);
+    try w.rec(0x0102, &.{});
+    try w.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0x01010101, 0x02020202, 0x99999999, 0x03030303, 0x04040404 });
+    try std.testing.expectEqual([_]u32{ 0xFF000000, 0x01010101, 0x02020202, 0x03030303, 0x04040404, 0xFF000000 }, try x.shot(&w, 6, .{ 0, 5, 6, 9, 10, 15 }));
+
+    const Bad = struct { records: []const []const u32, part: []const u8 };
+    const sampled = try x.texture("Rgba8\t1\t1\tapp", 4);
+    const big = try x.texture("Depth32\t4\t1\tapp", 8);
+    const t = id(x.target);
+    const begin = [_]u32{ 0x0101, t, 0, 0, 0, 0, one, 0, one };
+    const end = [_]u32{0x0102};
+    const bad = [_]Bad{
+        .{ .records = &.{ &.{ 0x0101, t, 0, 0, 0, 0, one, id(big), one }, &end }, .part = "command 0: a 8x8 depth texture for a 4x4 target" },
+        .{ .records = &.{&.{ 0x0107, 3, 1, 0, 0 }}, .part = "command 0: a render record outside a pass" },
+        .{ .records = &.{ &begin, &begin }, .part = "command 1: BeginPass inside a pass" },
+        .{ .records = &.{&begin}, .part = "command 1: the list ends inside a render pass" },
+        .{ .records = &.{ &begin, &.{ 0x0207, id(x.out), 0, 0, 0, 0 }, &end }, .part = "command 1: a compute, write or copy record inside a render pass" },
+        .{ .records = &.{ &.{ 0x0101, id(sampled), 0, 0, 0, 0, one, 0, one }, &end }, .part = "not a Target surface or texture" },
+        .{ .records = &.{ &begin, &.{ 0x0104, 0, 99999, 0 }, &end }, .part = "command 1: stale or wrong bind group 99999" },
+        .{ .records = &.{ &begin, &.{ 0x0103, id(vertices) }, &end }, .part = "command 1: stale or wrong pipeline" },
+        .{ .records = &.{ &begin, &.{ 0x0105, 0, id(vertices), 96, 0 }, &end }, .part = "command 1: offset 96 of 96 bytes" },
+        .{ .records = &.{ &begin, &.{ 0x0106, id(vertices), 8, 0, 0 }, &end }, .part = "an index of 8 bits" },
+        .{ .records = &.{&.{ 0x0202, t, 0, 0, 2, 2, 8, 8, 0, 0 }}, .part = "8 bytes with 8 bytes a row" },
+        .{ .records = &.{&.{ 0x0202, t, 3, 0, 2, 1, 8, 8, 0, 0 }}, .part = "write 3,0 2x1 of a 4x4 texture" },
+    };
+    for (bad) |case| {
+        var l = try List.init();
+        defer l.deinit();
+        for (case.records) |r| try l.rec(r[0], r[1..]);
+        try refused(x.f.submit(&l), 9, case.part);
+    }
+    try refused(call(x.f.s, 134, 1, "fn vs( {", flat_plain, 0), 9, "");
+    try refused(call(x.f.s, 134, 2, flat_wgsl, flat_plain, 0), 9, "shape contract 2: not 1");
+    try refused(call(x.f.s, 134, 1, flat_wgsl, "mark\nnope", 0), 9, "a shape that is not of contract 1");
+
+    // A frame list: the pass with the other depth size is skipped and reported, the rest runs.
+    var l = try List.init();
+    defer l.deinit();
+    try x.pass(&l, x.target, 0, black, big);
+    try l.rec(0x0102, &.{});
+    try l.write(x.f.buf, 0, &.{5});
+    try l.read(x.f.buf, 0, 4, 1);
+    try x.f.s.frameList(l.b.items, 1, false);
+    var out: [8]Read = undefined;
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    // The report comes at once, the read once its slab is mapped.
+    var reported = false;
+    var n: usize = 0;
+    while (n == 0) {
+        a.deinit(gpa);
+        a = x.f.s.waitFrame();
+        if (a.text.len > 0) {
+            try expectReport(&a, 0x8002, null, "command 0: a 8x8 depth texture");
+            reported = true;
+        }
+        const reads = try readsOf(a.body, &out);
+        n = reads.len;
+        if (n > 0) {
+            try std.testing.expectEqual(@as(u32, 200), reads[0].status);
+            try std.testing.expectEqual(@as(u32, 5), u32At(reads[0].data, 0));
+        }
+    }
+    try std.testing.expect(reported);
+}
+
+test "render: bind groups, instances, offsets, scissor, viewport, keep and blend" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const corners = try x.upload("4", &floats(&.{ -1, -1, 0, -1, -1, 1, 0, 1 }));
+    const indices = try x.upload("8", &.{ 0x0001_0000, 0x0001_0002, 0x0003_0002 });
+    const lifts = try x.upload("4", &floats(&.{ 0, 0 }));
+    const shifts = try x.upload("1", &floats(&.{ 0, 1 }));
+    var tints: [68]u32 = @splat(0);
+    @memcpy(tints[0..4], &floats(&.{ 1, 1, 1, 1 }));
+    @memcpy(tints[64..68], &floats(&.{ 0, 1, 0, 0.5 }));
+    const uniform = try x.upload("2", &tints);
+    const white = [_]u8{ 255, 255, 255, 255 };
+    const texel = try made(call(x.f.s, 131, (1 << 32) | 1, "Rgba8\t1\t1\tapp\tD2\t1\t1\t1\t0", &white, 0));
+    const smp = try made(call(x.f.s, 132, 0, "Nearest\tClamp\tClamp\tClamp\t\t1\t0\t32\tmark", "", 0));
+    const plain = try x.pipeline(tinted_wgsl, tintedShape("Replace"));
+    const alpha = try x.pipeline(tinted_wgsl, tintedShape("Alpha"));
+    const add = try x.pipeline(tinted_wgsl, tintedShape("Add"));
+    var set: [3]u64 = undefined;
+    var move: [3]u64 = undefined;
+    for ([_]u64{ plain, alpha, add }, &set, &move) |p, *s, *m| {
+        s.* = try made(x.group(p, "0", "Buf\t{d}\t0\t16\nTex\t{d}\nSamp\t{d}", .{ uniform, texel, smp }));
+        m.* = try made(x.group(p, "1", "Buf\t{d}\t0\t0", .{shifts}));
+    }
+    try refused(x.group(plain, "0", "Buf\t{d}\t0\t0", .{uniform}), 9, "1 entries for 3 slots");
+    try refused(x.group(plain, "1", "Tex\t{d}", .{texel}), 9, "entry 0: it needs a live buffer");
+    try refused(x.group(plain, "1", "Buf\t{d}\t4\t16", .{shifts}), 9, "entry 0: 4+16 of 8 bytes");
+    try refused(x.group(plain, "2", "", .{}), 9, "the pipeline has no group 2");
+    try refused(x.group(texel, "0", "", .{}), 9, "stale or wrong handle");
+
+    const Draw = struct {
+        fn f(l: *List, p: u64, s: u64, m: u64, offset: u32, instances: u32, buffers: [3]u64) !void {
+            try l.rec(0x0103, &.{id(p)});
+            try l.rec(0x0104, &.{ 0, id(s), 1, offset });
+            try l.rec(0x0104, &.{ 1, id(m), 0 });
+            try l.rec(0x0105, &.{ 0, id(buffers[0]), 0, 0 });
+            try l.rec(0x0105, &.{ 1, id(buffers[1]), 0, 0 });
+            try l.rec(0x0106, &.{ id(buffers[2]), 16, 0, 0 });
+            try l.rec(0x0108, &.{ 6, instances, 0, 0, 0 });
+        }
+    };
+    const buffers = [3]u64{ corners, lifts, indices };
+    const black_word = 0xFF000000;
+    const all = 0xFFFFFFFF;
+    const Case = struct { keep: u32 = 0, clear: [4]u32 = black, scissor: ?[4]u32 = null, viewport: ?[6]u32 = null, p: usize = 0, offset: u32 = 0, instances: u32 = 1, picks: [2]usize = .{ 4, 6 }, want: [2]u32 };
+    const cases = [_]Case{
+        .{ .want = .{ all, black_word } },
+        .{ .instances = 2, .want = .{ all, all } },
+        .{ .offset = 256, .instances = 2, .want = .{ 0x8000FF00, 0x8000FF00 } },
+        .{ .keep = 1, .want = .{ all, 0x8000FF00 } },
+        .{ .instances = 2, .scissor = .{ 0, 0, 4, 2 }, .picks = .{ 4, 14 }, .want = .{ all, black_word } },
+        .{ .instances = 2, .viewport = floats(&.{ 2, 0, 2, 4, 0, 1 }), .want = .{ black_word, all } },
+    };
+    for (cases) |case| {
+        var l = try List.init();
+        defer l.deinit();
+        try x.pass(&l, x.target, case.keep, case.clear, 0);
+        if (case.scissor) |r| try l.rec(0x010A, &r);
+        if (case.viewport) |r| try l.rec(0x0109, &r);
+        try Draw.f(&l, plain, set[0], move[0], case.offset, case.instances, buffers);
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual(case.want, try x.shot(&l, 2, case.picks));
+    }
+    {
+        var l = try List.init();
+        defer l.deinit();
+        try x.pass(&l, x.target, 0, black, 0);
+        try Draw.f(&l, plain, set[0], move[0], 0, 1, buffers);
+        try Draw.f(&l, alpha, set[1], move[1], 256, 1, buffers);
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual([_]u32{0xFF80FF80}, try x.shot(&l, 1, .{4}));
+    }
+    {
+        var l = try List.init();
+        defer l.deinit();
+        try x.pass(&l, x.target, 0, floats(&.{ 0.5, 0, 0, 0 }), 0);
+        try Draw.f(&l, add, set[2], move[2], 256, 1, buffers);
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual([_]u32{0x8000FF80}, try x.shot(&l, 1, .{4}));
+    }
+    var none = try List.init();
+    defer none.deinit();
+    try x.pass(&none, x.target, 0, black, 0);
+    try none.rec(0x0104, &.{ 0, id(set[0]), 0 });
+    try none.rec(0x0102, &.{});
+    try refused(x.f.submit(&none), 9, "command 1: 0 dynamic offsets for 1");
+}
+
+test "render: a Target surface has one mode, is no kernel resource and takes the canvas size" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const s = x.f.s;
+    const wait = try s.submit(133, 0, "board\tmark", "", 1);
+    try std.testing.expect(s.take(wait) == null);
+    s.surfaceReady("board", .none, 8, 4);
+    var t = s.wait(wait);
+    defer t.deinit(gpa);
+    try expectStatus(200, &t);
+    try std.testing.expectEqualStrings("8\t4\trgba8unorm", t.text);
+    var again = call(s, 133, 0, "board\tmark", "", 0);
+    defer again.deinit(gpa);
+    try std.testing.expectEqual(t.num, again.num);
+    try refused(call(s, 128, 0, "board", "", 0), 9, "\"board\" is a Target surface");
+    s.surfaceReady("pic", .none, 4, 4);
+    _ = try made(call(s, 128, 0, "pic", "", 0));
+    try refused(call(s, 133, 0, "pic\tmark", "", 0), 9, "\"pic\" is a Storage surface");
+
+    var p = try x.f.pipeline(paint, "main\n64\n0 s 0\n");
+    var buf: [64]u8 = undefined;
+    try refused(call(s, 125, p, try std.fmt.bufPrint(&buf, "{d}\t32", .{t.num}), "", 0), 9, "a Target surface is not a kernel resource");
+    var k = try List.init();
+    defer k.deinit();
+    try k.rec(0x0203, &.{ id(p), 32, 1, id(t.num) });
+    try refused(x.f.submit(&k), 9, "command 0: binding 0: a Target surface is not a kernel resource");
+    p = 0;
+
+    // A red clear: the screen shows it with no `frame!`, at the old size and at a new one.
+    for ([_]u32{ 8, 16 }) |w| {
+        s.surfaceResized("board", w, 4);
+        var l = try List.init();
+        defer l.deinit();
+        try x.pass(&l, t.num, 0, .{ one, 0, 0, one }, 0);
+        try l.rec(0x0102, &.{});
+        var sent = x.f.submit(&l);
+        defer sent.deinit(gpa);
+        try expectStatus(200, &sent);
+        var scr = try s.screen("board");
+        defer scr.deinit(gpa);
+        try expectStatus(200, &scr);
+        try std.testing.expectEqual(@as(usize, w * 4 * 4), scr.body.len);
+        try std.testing.expectEqualSlices(u8, &.{ 0, 0, 255, 255 }, scr.body[scr.body.len - 4 ..]);
+    }
 }
 
 // The present thread of the DVUI GPU host (present.zig) on the same adapter.

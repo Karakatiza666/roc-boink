@@ -167,6 +167,7 @@ const navhost = @import("nav.zig");
 pub const use_dvui = if (@hasDecl(@import("root"), "use_dvui")) @import("dvui").backend.kind == .testing else false;
 const dvui = if (use_dvui) @import("dvui") else struct {};
 const walk = if (use_dvui) @import("walk.zig") else struct {};
+const controls = @import("controls.zig");
 /// Batch 2B: the color scheme and the scale from the environment.
 const windows = if (use_dvui) @import("windows.zig") else struct {};
 
@@ -2087,6 +2088,31 @@ pub const Dv = if (!use_dvui) struct {
             }
             const h = r.target(w[1], nth, "submit") orelse return true;
             submitAt(r, h);
+            return true;
+        }
+        // The held key, the lost focus and the raw motion of core `Controls` (Blitz's lines).
+        if (eq(u8, cmd, "keydown") and w.len == 2) {
+            var buf: [16]u8 = undefined;
+            const named = if (std.mem.startsWith(u8, w[1], "Arrow")) w[1][5..] else w[1];
+            const k = std.ascii.lowerString(&buf, named[0..@min(named.len, buf.len)]);
+            const code = std.meta.stringToEnum(dvui.enums.Key, k) orelse {
+                r.fail("the DVUI walk has no key {s}", .{w[1]});
+                return true;
+            };
+            begin(r);
+            _ = dvui.currentWindow().addEventKey(.{ .code = code, .action = .down, .mod = .none }) catch {};
+            settle(r);
+            finish(r);
+            return true;
+        }
+        if (eq(u8, cmd, "window-blur") and w.len == 1) {
+            controls.blur();
+            return true;
+        }
+        if (eq(u8, cmd, "raw-motion") and w.len == 3) {
+            const dx = std.fmt.parseFloat(f32, w[1]) catch 0;
+            const dy = std.fmt.parseFloat(f32, w[2]) catch 0;
+            controls.raw(dx, dy);
             return true;
         }
         if (eq(u8, cmd, "key") or eq(u8, cmd, "write")) {

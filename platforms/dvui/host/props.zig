@@ -673,6 +673,13 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return P;
             }
         }.f },
+        // `<canvas data-gpu="name">` of an html view.
+        .{ "data-gpu", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.gpu = v;
+                return P;
+            }
+        }.f },
         .{ "a11y", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
                 s.a11y = v;

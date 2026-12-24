@@ -69,7 +69,7 @@ ok 67 await-work
 ok 68 click css "#clear"
 ok 69 advance 16
 ok 70 click css "#show"
-ok 71 expect-text css "#shown" "v14 a4 40x20 gap 16: 14.0 13!3@13 unsupported render passes are not on dvui yet"
+ok 71 expect-text css "#shown" "v14 a4 40x20 gap 16: 14.0 13!9@13 invalid 3 a wrong length for op 0x101"
 ok 72 await-work
 ok 73 click css "#plain"
 ok 74 advance 16

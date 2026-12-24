@@ -52,6 +52,7 @@
 //! `data-boink-animate` item writes where it is drawn; after the engine's `flip` the next
 //! walk starts the play of each item that moved (`widgets3.TweenBox`).
 const std = @import("std");
+const controls = @import("controls.zig");
 const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
@@ -973,6 +974,7 @@ pub const Walker = struct {
             // Forms: a text field that loses the focus is a `blur` record (the form's touch).
             if (!has and w.node(h).flags.focused and (n.kind == .text_input or n.kind == .text_area) and w.tree.handlerOf(h, "blur") != null and !specMutant("dvui-blur-unsent")) w.push(h, "blur", "");
             w.node(h).flags.focused = has;
+            if (has and (n.kind == .text_input or n.kind == .text_area)) controls.typing = true;
         }
         if (td) |t| {
             // EV8: the node's pointer events, after its subtree (the innermost node first).

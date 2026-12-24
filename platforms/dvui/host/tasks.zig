@@ -121,6 +121,7 @@ const guard = roc.guard;
 const applog = @import("applog.zig");
 const tree_mod = @import("tree.zig");
 const nav = @import("nav.zig");
+const controls = @import("controls.zig");
 const engine_mod = @import("engine/engine.zig");
 
 const completion = @import("completion.zig");
@@ -418,14 +419,22 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         return true;
     }
     // `expect picture NAME W H`: the last picture that the host read back for NAME.
-    if (eq(u8, cmd, "expect") and w.len == 5 and eq(u8, w[1], "picture")) {
-        const pw = std.fmt.parseInt(u32, w[3], 10) catch return badUsage("expect picture NAME W H");
-        const ph = std.fmt.parseInt(u32, w[4], 10) catch return badUsage("expect picture NAME W H");
+    // `expect picture NAME W H [RRGGBBAA]`: the size, and the color of the center pixel.
+    if (eq(u8, cmd, "expect") and (w.len == 5 or w.len == 6) and eq(u8, w[1], "picture")) {
+        const usage = "expect picture NAME W H [RRGGBBAA]";
+        const pw = std.fmt.parseInt(u32, w[3], 10) catch return badUsage(usage);
+        const ph = std.fmt.parseInt(u32, w[4], 10) catch return badUsage(usage);
         const p = gpuPicture(w[2]) orelse {
             fail("no picture of {s}", .{w[2]});
             return true;
         };
-        if (p.w != pw or p.h != ph) fail("the picture of {s} is {d}x{d}", .{ w[2], p.w, p.h });
+        if (p.w != pw or p.h != ph) {
+            fail("the picture of {s} is {d}x{d}", .{ w[2], p.w, p.h });
+        } else if (w.len == 6) {
+            const want = std.fmt.parseInt(u32, w[5], 16) catch return badUsage(usage);
+            const got = std.mem.readInt(u32, p.rgba[(@as(usize, ph / 2) * pw + pw / 2) * 4 ..][0..4], .big);
+            if (got != want) fail("the picture of {s} is {x:0>8} at its center", .{ w[2], got });
+        }
         return true;
     }
     // WebSockets (phase 13): `ws ...`, `expect sent ...`, `expect conns N`.
@@ -2120,11 +2129,11 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             if (id) |x| return workerWait(i, x);
             return answer(if (i.canceled) 2 else 12, 0, "", "");
         },
-        // The GPU kinds of stage 1, a command list (136) and the limits (137) (hostlib/gpu,
-        // `gpuCall`); the others are not on DVUI (status 3).
-        120...126, 128...131 => return gpuCall(i, kind, num, a),
+        // The GPU kinds of stage 1, render (132 to 135), a command list (136) and the limits
+        // (137) (hostlib/gpu, `gpuCall`); the others are not on DVUI (status 3).
+        120...126, 128...135 => return gpuCall(i, kind, num, a),
         136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
-        132...135, 138, 139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
+        138, 139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");
@@ -2241,6 +2250,9 @@ fn workerWait(i: *Info, id: u64) Answer {
 /// `await-work`: deliver job and GPU answers and run the tasks until no job and no GPU
 /// request is in flight.
 pub fn awaitWork() void {
+    // Mail of the host's own (a post with no services) has no job in flight.
+    gameArrival();
+    if (mode == .sim) gpuFlush();
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
         if (gpuInFlight()) {
@@ -2304,7 +2316,7 @@ var gpu_missing: bool = false;
 var gpu_ready = std.atomic.Value(u32).init(0);
 
 /// A surface's name for its handle (from the answers of 128 and 129).
-const GpuName = struct { id: u64, name: []u8 };
+const GpuName = struct { id: u64, name: []u8, target: bool = false };
 var gpu_names: std.ArrayList(GpuName) = .empty;
 /// A read-back in flight: its ticket and the surface's name.
 const GpuShot = struct { ticket: u64, name: []u8 };
@@ -2442,7 +2454,8 @@ fn gpuCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
     const text = a.text();
     const body = a.body();
     const ticket = t.submit(g, kind, num, text.ptr, text.len, body.ptr, body.len, i.id);
-    const name: []u8 = if (kind == 128 and ticket != 0) gpa.dupe(u8, text) catch oom() else &.{};
+    // Kind 133: "NAME\tMARK".
+    const name: []u8 = if ((kind == 128 or kind == 133) and ticket != 0) gpa.dupe(u8, text[0 .. std.mem.indexOfScalar(u8, text, '\t') orelse text.len]) catch oom() else &.{};
     a.release();
     if (ticket == 0) return answer(8, 0, "out of memory", "");
     gpu_waits.append(gpa, .{ .ticket = ticket, .task = i.id, .kind = kind, .num = num, .name = name }) catch oom();
@@ -2466,20 +2479,29 @@ fn gpuCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
     }
 }
 
-/// After a 200: 128 names its surface, 130 asks for the picture of its surface.
+/// After a 200: 128 and 133 name their surface, 130 asks for the picture of its surface, and 136
+/// for those of the `Target` surfaces (the passes draw with no `frame!`).
 fn gpuAnswered(kind: u32, num: u64, name: []const u8, id: u64) void {
-    if (kind == 128) {
+    if (kind == 128 or kind == 133) {
         for (gpu_names.items) |nm| if (nm.id == id) return;
-        gpu_names.append(gpa, .{ .id = id, .name = gpa.dupe(u8, name) catch oom() }) catch oom();
+        gpu_names.append(gpa, .{ .id = id, .name = gpa.dupe(u8, name) catch oom(), .target = kind == 133 }) catch oom();
         return;
     }
-    if (!gpu_screen or kind != 130 or gpuMutant("dvui-gpu-unread")) return;
-    for (gpu_names.items) |nm| if (nm.id == num) {
-        const t = gpu_table.?;
-        const ticket = t.screen(gpu_svc.?, nm.name.ptr, nm.name.len);
-        if (ticket != 0) gpu_shots.append(gpa, .{ .ticket = ticket, .name = gpa.dupe(u8, nm.name) catch oom() }) catch oom();
-        return;
+    // The GPU host: the canvas shows the surface at its next frame.
+    if (comptime gpu_inproc) if (kind == 136) {
+        gpu_redraw = true;
     };
+    if (!gpu_screen) return;
+    if (kind == 130 and !gpuMutant("dvui-gpu-unread")) {
+        for (gpu_names.items) |nm| if (nm.id == num) return gpuShoot(nm.name);
+    } else if (kind == 136 and !gpuMutant("dvui-gpu-target-unread")) {
+        for (gpu_names.items) |nm| if (nm.target) gpuShoot(nm.name);
+    }
+}
+
+fn gpuShoot(name: []const u8) void {
+    const ticket = gpu_table.?.screen(gpu_svc.?, name.ptr, name.len);
+    if (ticket != 0) gpu_shots.append(gpa, .{ .ticket = ticket, .name = gpa.dupe(u8, name) catch oom() }) catch oom();
 }
 
 /// A canceled wait: the request is canceled, its answer dropped when it comes.
@@ -2673,6 +2695,29 @@ fn gpuInFlight() bool {
     return gpu_waits.items.len > 0 or gpu_shots.items.len > 0 or game.reads_out > 0;
 }
 
+/// A frame list went to the GPU thread since the last `gpuFlush`.
+var gpu_unflushed = false;
+
+/// A list with no read gives no answer, and its reports come when the thread ran it: a request
+/// after it (137) answers then (the thread takes them in order).
+fn gpuFlush() void {
+    if (!gpu_unflushed) return;
+    gpu_unflushed = false;
+    const t = gpu_table orelse return;
+    const g = gpu_svc orelse return;
+    const ticket = t.submit(g, 137, 0, "", 0, "", 0, 0);
+    if (ticket == 0) return;
+    var x: gpu_api.Answer = .{};
+    const end = os.monoNs() + 20 * std.time.ns_per_s;
+    while (t.take(g, ticket, &x) == 0) {
+        if (os.monoNs() >= end) return fail("await-work: no GPU answer in 20 s", .{});
+        _ = gpuWaitReply(10);
+    }
+    t.drop(g, &x);
+    gpuDeliver();
+    settle();
+}
+
 /// `await-work`: 1 a GPU answer is ready, 2 none came in `ms`.
 fn gpuWaitReply(wait_ms: u64) u32 {
     const end = os.monoNs() + wait_ms * std.time.ns_per_ms;
@@ -2748,17 +2793,33 @@ const framestats = @import("framestats");
 /// The frame counters (the spec hosts): `frame-stats reset`, `expect frame-stats NAME [max] N`.
 var frame_stats: framestats.Stats = .{};
 /// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
-var game_spec: ?struct { present: bool, surface: []u8, every_ns: u64 } = null;
+const GameSpec = struct { present: bool, surface: []u8, every_ns: u64 };
+var game_spec: ?GameSpec = null;
 
 fn gameStop() void {
     game.deinit(gpa);
     if (game_spec) |s| gpa.free(s.surface);
     game_spec = null;
+    controls.surface = null;
 }
 
 /// The size of the loop's surface in device pixels: null with no `game` or while the surface
 /// is not laid out.
 fn gameSize() ?game_mod.Size {
+    const s = gameSpec();
+    if (!s.present) return null;
+    if (s.surface.len == 0) return .{ .w = 0, .h = 0 };
+    const k = gpuKnownSize(s.surface) orelse return null;
+    return .{ .w = k[0], .h = k[1] };
+}
+
+/// The name of the loop's surface; null with no `game`.
+pub fn gameSurface() ?[]const u8 {
+    const s = gameSpec();
+    return if (s.present) s.surface else null;
+}
+
+fn gameSpec() GameSpec {
     if (game_spec == null) {
         const r = abi.roc_frame_spec();
         defer r.decref(&roc.host);
@@ -2766,11 +2827,7 @@ fn gameSize() ?game_mod.Size {
         E.Core.frameInit(r.spec.at.asSlice());
         for (r.spec.labels.items()) |*l| E.Core.frameLabel(l.asSlice());
     }
-    const s = game_spec.?;
-    if (!s.present) return null;
-    if (s.surface.len == 0) return .{ .w = 0, .h = 0 };
-    const k = gpuKnownSize(s.surface) orelse return null;
-    return .{ .w = k[0], .h = k[1] };
+    return game_spec.?;
 }
 
 fn gameRunning() bool {
@@ -2789,13 +2846,15 @@ pub fn gameWindow(visible: bool, scale: f32, period_ns: u64) void {
 pub fn gameTick() void {
     const now: u64 = @intCast(clockNs());
     if (game.vsync.retry(now) and check_wanted) std.debug.print("[host] gpu: frame loop: retry after throttled\n", .{});
-    if (gameRunning() and game.vsync.due(now)) gameTurn(now, false);
+    if (gameRunning() and game.vsync.due(now)) return gameTurn(now, false);
+    gameArrival();
 }
 
 /// The window loop's bound on its wait, in ns: null while nothing but an event moves the loop.
 pub fn gameWait() ?u64 {
     const now: u64 = @intCast(clockNs());
     if (game.vsync.retry_ns) |at| if (game.vsync.visible) return at -| now;
+    if (game.mail.items.len > 0 and game.arrivalDue(gameSize() != null)) return 0;
     if (!gameRunning()) return null;
     return game.vsync.wait(now);
 }
@@ -2860,7 +2919,10 @@ fn gameTurn(now: u64, arrival: bool) void {
     if (comptime gpu_inproc) if (!arrival and game.vsync.slot != null and !gpuMutant("dvui-slot-no-frame")) {
         gpu_redraw = true;
     };
-    const words = game_mod.fixed(t, size, game.scale);
+    var words: [56 + controls.WORDS * 4]u8 = undefined;
+    words[0..56].* = game_mod.fixed(t, size, game.scale);
+    std.mem.writeInt(u32, words[4..8], words.len / 4, .little);
+    controls.put(words[56..], !arrival, size.w, size.h, game.scale);
     if (spec_host) {
         frame_stats.given(arrival, game.readbacks.items, game.events.items);
         if (frame_stats.report()) |rec| if (!gpuMutant("dvui-frame-no-stats")) {
@@ -2919,6 +2981,7 @@ fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
             return game.sent(list);
         }
         if (t.frame_list(g, list.ptr, list.len, frame, flag) == 0) break :blk "out of memory";
+        gpu_unflushed = true;
         return game.sent(list);
     };
     game.refused(gpa, why) catch oom();
@@ -2927,7 +2990,10 @@ fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
 const PostSink = struct {
     frame: u64,
     pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
-        if (!gpuMutant("dvui-service-no-post")) jobs.post(port, stamp, s.frame, data);
+        if (gpuMutant("dvui-service-no-post")) return;
+        // With no services no port is open: status 12, as Blitz.
+        if (jobs.servicesOn()) return jobs.post(port, stamp, s.frame, data);
+        if (!gpuMutant("dvui-post-closed-dropped")) serviceEvent(.{ .mail = .{ .port = port, .stamp = stamp, .frame = s.frame, .status = 12, .data = "" } });
     }
 };
 

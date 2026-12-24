@@ -63,11 +63,34 @@ pub const Cmd = union(enum) {
     nothing,
     /// The host's too: it sends the bytes to the service of `port`.
     post: struct { port: u32, stamp: u64, data: []const u8 },
-    /// 0x0101 `BeginPass`.
-    begin_pass,
-    /// A known op that no native host runs yet (render, indirect).
+    /// The render records 0x0101 to 0x010A, the order of core `Encoder`. `depth` 0: none.
+    begin_pass: struct { target: u32, keep: bool, clear: [4]f32, depth: u32, depth_clear: f32 },
+    end_pass,
+    pipeline: u32,
+    /// `offsets`: one word for each dynamic offset.
+    group: struct { index: u32, group: u32, offsets: []const u8 },
+    vertex: struct { slot: u32, buffer: u32, offset: u64 },
+    index: struct { buffer: u32, bits: u32, offset: u64 },
+    /// vertices, instances, first_vertex, first_instance.
+    draw: [4]u32,
+    draw_indexed: struct { indices: u32, instances: u32, first: u32, base: i32, first_instance: u32 },
+    /// x, y, width, height, min depth, max depth.
+    viewport: [6]f32,
+    scissor: [4]u32,
+    /// 0x0202 `WriteTexture`: `data` has `bytes_per_row` bytes a row.
+    write_texture: struct { texture: u32, x: u32, y: u32, w: u32, h: u32, bytes_per_row: u32, data: []const u8 },
+    /// A known op that no native host runs yet (indirect).
     later,
 };
+
+fn float(a: []const u8, i: usize) f32 {
+    return @bitCast(word(a, i));
+}
+
+/// A render record: it is inside a pass, or begins one.
+pub fn isRender(op: u16) bool {
+    return op >= 0x0101 and op <= 0x010A;
+}
 
 pub const Read = struct { buffer: u32, offset: u64, len: u32, tag: u32, stamp: u64 };
 
@@ -136,8 +159,53 @@ pub fn decode(r: Record) error{ BadLength, UnknownOp }!Cmd {
             if (n < 4 or n != 4 + words_of(word(a, 3))) return error.BadLength;
             return .{ .post = .{ .port = word(a, 0), .stamp = wide(a, 1), .data = a[16..][0..word(a, 3)] } };
         },
-        0x0101 => return .begin_pass,
-        0x0102...0x010C, 0x0202, 0x0209 => return .later,
+        0x0101 => {
+            if (n != 8) return error.BadLength;
+            return .{ .begin_pass = .{ .target = word(a, 0), .keep = word(a, 1) == 1, .clear = .{ float(a, 2), float(a, 3), float(a, 4), float(a, 5) }, .depth = word(a, 6), .depth_clear = float(a, 7) } };
+        },
+        0x0102 => {
+            if (n != 0) return error.BadLength;
+            return .end_pass;
+        },
+        0x0103 => {
+            if (n != 1) return error.BadLength;
+            return .{ .pipeline = word(a, 0) };
+        },
+        0x0104 => {
+            if (n < 3 or n != 3 + @as(u64, word(a, 2))) return error.BadLength;
+            return .{ .group = .{ .index = word(a, 0), .group = word(a, 1), .offsets = a[12..] } };
+        },
+        0x0105 => {
+            if (n != 4) return error.BadLength;
+            return .{ .vertex = .{ .slot = word(a, 0), .buffer = word(a, 1), .offset = wide(a, 2) } };
+        },
+        0x0106 => {
+            if (n != 4) return error.BadLength;
+            return .{ .index = .{ .buffer = word(a, 0), .bits = word(a, 1), .offset = wide(a, 2) } };
+        },
+        0x0107 => {
+            if (n != 4) return error.BadLength;
+            return .{ .draw = .{ word(a, 0), word(a, 1), word(a, 2), word(a, 3) } };
+        },
+        0x0108 => {
+            if (n != 5) return error.BadLength;
+            return .{ .draw_indexed = .{ .indices = word(a, 0), .instances = word(a, 1), .first = word(a, 2), .base = @bitCast(word(a, 3)), .first_instance = word(a, 4) } };
+        },
+        0x0109 => {
+            if (n != 6) return error.BadLength;
+            return .{ .viewport = .{ float(a, 0), float(a, 1), float(a, 2), float(a, 3), float(a, 4), float(a, 5) } };
+        },
+        0x010A => {
+            if (n != 4) return error.BadLength;
+            return .{ .scissor = .{ word(a, 0), word(a, 1), word(a, 2), word(a, 3) } };
+        },
+        0x0202 => {
+            if (n < 7) return error.BadLength;
+            const count = word(a, 6);
+            if (n != 7 + words_of(count)) return error.BadLength;
+            return .{ .write_texture = .{ .texture = word(a, 0), .x = word(a, 1), .y = word(a, 2), .w = word(a, 3), .h = word(a, 4), .bytes_per_row = word(a, 5), .data = a[28..][0..count] } };
+        },
+        0x010B, 0x010C, 0x0209 => return .later,
         else => return error.UnknownOp,
     }
 }
@@ -204,6 +272,8 @@ pub fn putReadback(list: *std.ArrayList(u8), gpa: std.mem.Allocator, tag: u32, s
 
 /// The ops of the reports (`Frame.Report`).
 pub const command_invalid: u16 = 0x8001;
+/// A pass with a depth texture of another size than its target: skipped.
+pub const pass_invalid: u16 = 0x8002;
 pub const device_lost: u16 = 0x8004;
 pub const unsupported: u16 = 0x8005;
 pub const service_lost: u16 = 0x8006;
@@ -282,7 +352,25 @@ test "arguments: each op, a wrong length and an unknown op" {
     try t.expectError(error.BadLength, decode(rec(0x0205, &words(&.{ 3, 1, 1, 1, 1, 7 }))));
     try t.expectError(error.BadLength, decode(rec(0x0207, &words(&.{ 7, 0, 0, 0 }))));
     try t.expectError(error.UnknownOp, decode(rec(0x0777, "")));
-    try t.expectEqual(Cmd.begin_pass, try decode(rec(0x0101, "")));
+    const p = (try decode(rec(0x0101, &words(&.{ 7, 1, 0x3F800000, 0, 0, 0x3F800000, 9, 0x3F000000 })))).begin_pass;
+    try t.expect(p.target == 7 and p.keep and p.clear[0] == 1 and p.clear[3] == 1 and p.depth == 9 and p.depth_clear == 0.5);
+    const gr = (try decode(rec(0x0104, &words(&.{ 1, 5, 2, 256, 512 })))).group;
+    try t.expect(gr.index == 1 and gr.group == 5 and gr.offsets.len == 8 and word(gr.offsets, 1) == 512);
+    const vb = (try decode(rec(0x0105, &words(&.{ 1, 7, 4, 1 })))).vertex;
+    try t.expect(vb.slot == 1 and vb.buffer == 7 and vb.offset == 0x1_0000_0004);
+    const ib = (try decode(rec(0x0106, &words(&.{ 7, 32, 8, 0 })))).index;
+    try t.expect(ib.buffer == 7 and ib.bits == 32 and ib.offset == 8);
+    const di = (try decode(rec(0x0108, &words(&.{ 6, 2, 1, 0xFFFFFFFF, 3 })))).draw_indexed;
+    try t.expect(di.indices == 6 and di.instances == 2 and di.base == -1 and di.first_instance == 3);
+    const wt = (try decode(rec(0x0202, &words(&.{ 7, 1, 2, 2, 1, 8, 5, 0x04030201, 5 })))).write_texture;
+    try t.expect(wt.texture == 7 and wt.x == 1 and wt.y == 2 and wt.w == 2 and wt.h == 1 and wt.bytes_per_row == 8);
+    try t.expectEqualSlices(u8, &.{ 1, 2, 3, 4, 5 }, wt.data);
+    try t.expectError(error.BadLength, decode(rec(0x0101, "")));
+    try t.expectError(error.BadLength, decode(rec(0x0104, &words(&.{ 1, 5, 1 }))));
+    try t.expectError(error.BadLength, decode(rec(0x0202, &words(&.{ 7, 1, 2, 2, 1, 8, 5, 1 }))));
+    try t.expectEqual(Cmd.end_pass, try decode(rec(0x0102, "")));
+    try t.expectEqual(Cmd.later, try decode(rec(0x010B, "")));
+    try t.expect(isRender(0x0101) and isRender(0x010A) and !isRender(0x010B) and !isRender(0x0201));
 }
 
 test "windows, copies and clears (R5, R8, R9)" {

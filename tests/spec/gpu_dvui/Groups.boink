@@ -7,7 +7,7 @@ import core.Io
 # The groups of tests/spec/gpu.roc on DVUI (the twin of tests/macos/gpu), each a button that writes one line into
 # the log: kinds; hold, stop, probe (a `Task` buffer goes with its task); long, stop-long, after
 # (a cancel during a dispatch); surface (the surface `pic` twice, its size, one frame); textures
-# (dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 132 to 149).
+# (dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 138 to 149).
 Model : { log : List(Str), kept : List(GpuDevice.Buffer) }
 
 init! : Str, Ctx(Model) => Model
@@ -163,13 +163,15 @@ kinds! = |io| {
 		}
 	sampler =
 		match device.sampler!({ filter: Nearest, wrap: Clamp }) {
+			Ok(_) => "132 made"
 			Err(Unsupported(_)) => "132 unsupported"
-			_ => "132 not unsupported"
+			Err(_) => "132 failed"
 		}
 	target =
 		match device.target!("pic") {
+			Ok(_) => "133 made"
 			Err(Unsupported(_)) => "133 unsupported"
-			_ => "133 not unsupported"
+			Err(_) => "133 failed"
 		}
 	Ok("read ${round}; doubled ${doubled}; ${grid_ok}; ${stride}; ${bad}; ${stale}; ${sampler}; ${target}")
 }
@@ -343,7 +345,7 @@ textures! = |io| {
 			_ => "sampler not invalid"
 		}
 	var $missing = []
-	for k in [132, 133, 134, 135, 138, 139, 143, 144, 145, 146, 147, 148, 149] {
+	for k in [138, 139, 143, 144, 145, 146, 147, 148, 149] {
 		match device.op!(k, 0, "", []) {
 			Err(Unsupported(_)) => {}
 			_ => {
@@ -352,7 +354,7 @@ textures! = |io| {
 		}
 	}
 	missing = $missing
-	others = if (missing.is_empty()) "132 to 149 unsupported" else "answered: ${Str.join_with(missing, ",")}"
+	others = if (missing.is_empty()) "138 to 149 unsupported" else "answered: ${Str.join_with(missing, ",")}"
 	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}")
 }
 
