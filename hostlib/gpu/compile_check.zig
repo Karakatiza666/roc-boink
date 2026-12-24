@@ -21,7 +21,7 @@ export fn boink_gpu_compile_check(native: *anyopaque) void {
     s.surfaceGone("a");
     s.sync();
     s.frameList("", 0, false) catch {};
-    s.testHold(false);
+    s.testKeepMaps(false);
     s.testLose();
     if (s.takeFrame()) |f| {
         var x = f;

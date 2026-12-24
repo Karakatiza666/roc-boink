@@ -742,7 +742,7 @@ test "the GPU thread does not wait for a map" {
 test "a full ring of slabs: the list runs, its reads are refused, in ask order" {
     var f = try Fixture.init(16) orelse return error.SkipZigTest;
     defer f.s.stop();
-    f.s.testHold(true);
+    f.s.testKeepMaps(true);
     for (1..10) |i| {
         var l = try List.init();
         defer l.deinit();
@@ -756,7 +756,7 @@ test "a full ring of slabs: the list runs, its reads are refused, in ask order" 
     var r = call(f.s, 126, f.buf, "0\t4", "", 0);
     defer r.deinit(gpa);
     try std.testing.expectEqual(@as(u32, 9), u32At(r.body, 0));
-    f.s.testHold(false);
+    f.s.testKeepMaps(false);
     var out: [16]Read = undefined;
     var tag: u32 = 1;
     while (tag <= 9) {
@@ -782,7 +782,7 @@ test "a full ring of slabs: the list runs, its reads are refused, in ask order" 
 test "a lost device: pending reads answer 11 and the loss is reported" {
     var f = try Fixture.init(16) orelse return error.SkipZigTest;
     defer f.s.stop();
-    f.s.testHold(true);
+    f.s.testKeepMaps(true);
     var l = try List.init();
     defer l.deinit();
     try l.read(f.buf, 0, 4, 1);
@@ -887,7 +887,7 @@ test "an error that only the GPU library finds: nothing runs, the index is 0xFFF
 test "a canceled task list answers 2" {
     var f = try Fixture.init(16) orelse return error.SkipZigTest;
     defer f.s.stop();
-    f.s.testHold(true);
+    f.s.testKeepMaps(true);
     var l = try List.init();
     defer l.deinit();
     try l.read(f.buf, 0, 4, 1);
@@ -897,7 +897,7 @@ test "a canceled task list answers 2" {
     var a = f.s.wait(t);
     defer a.deinit(gpa);
     try expectStatus(2, &a);
-    f.s.testHold(false);
+    f.s.testKeepMaps(false);
     var b = f.submit(&l);
     defer b.deinit(gpa);
     try expectStatus(200, &b);

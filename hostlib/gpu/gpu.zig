@@ -239,7 +239,7 @@ pub const Service = struct {
     }
 
     /// Test hook: keep the mapped readbacks back (on), or give them (off).
-    pub fn testHold(s: *Service, on: bool) void {
+    pub fn testKeepMaps(s: *Service, on: bool) void {
         s.push(.{ .op = .hold, .w = @intFromBool(on) }) catch {};
     }
 
