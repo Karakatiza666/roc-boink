@@ -95,6 +95,8 @@ pub fn startGpu(app: []const u8, boot: *const fn () ?*anyopaque) ?u8 {
         .backends = .window,
         .software = start.softwareAllowed(if (std.c.getenv("BOINK_GPU_FALLBACK")) |v| std.mem.span(v) else null),
         .fail_device = check and envIs("BOINK_GPU_TEST_FAIL", "device"),
+        // The canvas is a texture of P's pass: no screen texture, no read-back.
+        .no_screen = true,
     };
     const h = boot() orelse return fail(.{ .thread = "no thread" }, true);
     const s = gpu_export.serviceOf(h);
@@ -109,17 +111,58 @@ pub fn startGpu(app: []const u8, boot: *const fn () ?*anyopaque) ?u8 {
         };
     }
     service = s;
-    present = Present.start(gpa, s, .{ .wake = &onEvent }) catch return fail(.{ .thread = "the present thread" }, true);
+    var delay: u32 = 0;
+    if (check) if (std.c.getenv("BOINK_GPU_TEST_SLOW_PRESENT")) |v| {
+        delay = std.fmt.parseInt(u32, std.mem.span(v), 10) catch 0;
+    };
+    present = Present.start(gpa, s, .{ .wake = &onEvent, .test_delay_ms = delay }) catch return fail(.{ .thread = "the present thread" }, true);
     return null;
 }
 
+/// The loop waits for a record that P is done with (a `frame!` not yet shown).
+var wake_wanted = std.atomic.Value(bool).init(false);
+/// The SDL event type of that wake (`SDL_RegisterEvents`).
+var wake_type: u32 = 0;
+
 /// On P.
 fn onEvent(_: ?*anyopaque, ev: gpu.present.Event) void {
-    if (ev.kind != .lost) return;
-    lost.store(true, .release);
     var e = std.mem.zeroes(c.SDL_Event);
-    e.type = c.SDL_EVENT_USER;
+    if (ev.kind == .lost) {
+        lost.store(true, .release);
+        e.type = c.SDL_EVENT_USER;
+    } else if (wake_wanted.load(.seq_cst) and wake_type != 0) {
+        e.type = wake_type;
+    } else return;
     _ = c.SDL_PushEvent(&e);
+}
+
+/// Wake the loop when P is done with a record, while `on`. Read `presentedCount` after this call.
+pub fn wantPresentWake(on: bool) void {
+    wake_wanted.store(on, .seq_cst);
+}
+
+/// Drop P's wake events; true when the queue held only those (no input: no frame is due).
+pub fn takePresentWake() bool {
+    if (wake_type == 0 or !c.SDL_HasEvent(wake_type)) return false;
+    c.SDL_FlushEvent(wake_type);
+    return c.SDL_PeepEvents(null, 0, c.SDL_PEEKEVENT, c.SDL_EVENT_FIRST, c.SDL_EVENT_LAST) == 0;
+}
+
+/// The records handed to P, and those that P presented or skipped.
+pub fn handedCount() u64 {
+    return if (present) |p| p.handedCount() else 0;
+}
+
+pub fn presentedCount() u64 {
+    return if (present) |p| p.finishedCount() else std.math.maxInt(u64);
+}
+
+/// The display counters of the run: `screen` read-backs (0: a canvas is a texture of P's pass) and
+/// frames that had no free record slot. Waits for G's queued requests.
+pub fn counters() struct { u32, u32 } {
+    const s = service orelse return .{ 0, uirec.slot_waits };
+    s.sync();
+    return .{ s.screen_reads.load(.monotonic), uirec.slot_waits };
 }
 
 /// The device is lost: the text, else null. Nothing can draw the UI then.
@@ -138,7 +181,11 @@ pub fn stopPresent() void {
 pub fn frameList(list: []const u8, frame: u64, arrival: bool) !void {
     const p = present orelse return error.NoPresent;
     try p.frameList(list, frame, arrival);
+    list_frame = frame;
 }
+
+/// The turn of the last frame list: a record drawn after it waits until G ran that list.
+var list_frame: u64 = 0;
 
 // ---------------------------------------------------------------- windows
 
@@ -148,6 +195,7 @@ pub fn initWindow(o: InitOptions) !GpuBackend {
         _ = fail(.{ .surface = .{ .driver = "none", .why = std.mem.span(c.SDL_GetError()) } }, false);
         return error.GpuStart;
     };
+    wake_type = c.SDL_RegisterEvents(1);
     return open(o, false) catch |e| {
         if (e == error.GpuStart) return e;
         _ = fail(.{ .surface = .{ .driver = videoDriver(), .why = whyText(e) } }, true);
@@ -262,6 +310,25 @@ fn nativeOf(window: *c.SDL_Window) !gpu.Native {
             return .{ .xlib = .{ .display = d, .window = @intCast(xid) } };
         },
     }
+}
+
+/// Whether the window shows (or will with its first frame): else P skips its records.
+pub fn windowShown(self: *GpuBackend) bool {
+    const off = c.SDL_WINDOW_HIDDEN | c.SDL_WINDOW_MINIMIZED | c.SDL_WINDOW_OCCLUDED;
+    return self.show or c.SDL_GetWindowFlags(self.window) & off == 0;
+}
+
+/// A record of this window is free: a frame now does not wait for P.
+pub fn slotFree(self: *GpuBackend) bool {
+    const p = present orelse return true;
+    const r = if (self.rec) |*x| x else return true;
+    return r.rec != null or p.freeSlots(r.id) > 0;
+}
+
+/// Wait up to `ms` for a free record of this window.
+pub fn waitSlot(self: *GpuBackend, ms: u32) void {
+    const p = present orelse return;
+    if (self.rec) |r| p.waitFree(r.id, ms);
 }
 
 pub fn deinit(self: *GpuBackend) void {
@@ -416,7 +483,7 @@ pub fn begin(self: *GpuBackend, arena: std.mem.Allocator) !void {
     try self.sdl.begin(arena);
     if (self.rec) |*r| {
         const px = pixels(self.window);
-        r.begin(px[0], px[1], 0);
+        r.begin(px[0], px[1], list_frame);
     }
 }
 

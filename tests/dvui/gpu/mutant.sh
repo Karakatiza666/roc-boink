@@ -8,12 +8,19 @@
 # | shown-early | the window is made without SDL_WINDOW_HIDDEN | the show line: hidden before: no |
 # | software-always | software adapters without BOINK_GPU_FALLBACK=1 | the software-adapter start |
 # | surface-silent | no line when the window has no surface | the no-surface start |
+# | display-readback | the GPU host reads the surface back after `frame!` | display readbacks 1 |
+# | frame-early | `frame!` answers before P is done with its record | the answered line: presented < record |
+# | no-slot-pacing | the loop draws with no free record slot | slot waits above 0 |
+# | canvas-not-drawn | the canvas draws no texture | the canvas goldens |
 set -u
 cd "$(dirname "$0")/../../.."
 root=$PWD
 zig=$1 roc=$2
 B=platforms/dvui/host/gpu_backend.zig
-muts="shown-early software-always surface-silent"
+T=platforms/dvui/host/tasks.zig
+L=platforms/dvui/host/loop.zig
+W=platforms/dvui/host/widgets.zig
+muts="shown-early software-always surface-silent display-readback frame-early no-slot-pacing canvas-not-drawn"
 edit() { # file old new: in the copy of the host
 	python3 -I - "$d/host/$(basename "$1")" "$2" "$3" <<-'PY' || exit 3
 		import sys
@@ -34,6 +41,10 @@ for name in $muts; do
 shown-early) edit "$B" "c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_HIDDEN |" "c.SDL_WINDOW_RESIZABLE |" ;;
 software-always) edit "$B" ".software = start.softwareAllowed(" ".software = true or start.softwareAllowed(" ;;
 surface-silent) edit "$B" "        _ = fail(.{ .surface = .{ .driver = videoDriver(), .why = whyText(e) } }, true);" "" ;;
+display-readback) edit "$T" "const gpu_screen = !gpu_inproc and !gpu_none;" "const gpu_screen = !gpu_none;" ;;
+frame-early) edit "$T" "for (gpu_waits.items) |*w| if (w.held) if (w.barrier) |b| if (done >= b) {" "for (gpu_waits.items) |*w| if (w.held) if (w.barrier) |b| if (done + 100 >= b) {" ;;
+no-slot-pacing) edit "$L" "if (comptime gpu_host) if (framed and !st.back.slotFree()) {" "if (comptime false) if (framed and !st.back.slotFree()) {" ;;
+canvas-not-drawn) edit "$W" "dvui.renderTexture(dvui.backend.canvasTexture(handle, pw, ph), rs, .{}) catch {};" "_ = handle;" ;;
 	esac
 	n=$((n + 1))
 	timeout 900 "$zig" build -Droc="$roc" -Ddvui -Dgpu -Ddvui-gpu-host="$d/host" dvui-gpu-window --summary none > "$d/out.txt" 2>&1

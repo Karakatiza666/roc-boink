@@ -46,6 +46,8 @@ pub const Options = struct {
     ctx: ?*anyopaque = null,
     /// Records per window: 2 (one in P, one written), or 1.
     slots: u8 = 2,
+    /// Test hook: P sleeps this long before each record (a slow display).
+    test_delay_ms: u32 = 0,
 };
 
 fn noWake(_: ?*anyopaque, _: Event) void {}
@@ -289,6 +291,28 @@ pub const Present = struct {
         try p.s.frameListAfter(list, frame, arrival, gate);
     }
 
+    /// The records handed, and those that P is done with (presented or skipped).
+    pub fn handedCount(p: *Present) u64 {
+        p.m.lock();
+        defer p.m.unlock();
+        return p.handed;
+    }
+
+    pub fn finishedCount(p: *Present) u64 {
+        p.m.lock();
+        defer p.m.unlock();
+        return p.finished;
+    }
+
+    /// Wait up to `ms` for a free record of window `id` (the UI's slot pacing).
+    pub fn waitFree(p: *Present, id: u32, ms: u32) void {
+        p.m.lock();
+        defer p.m.unlock();
+        const w = p.findLocked(id) orelse return;
+        for (0..w.slots) |i| if (!w.busy[i]) return;
+        p.cv.timedWait(&p.m, ms);
+    }
+
     /// Block until record `seq` is done (screenshots and tests).
     pub fn wait(p: *Present, seq: u64) void {
         p.m.lock();
@@ -380,6 +404,7 @@ pub const Present = struct {
             const w = p.findLocked(r.window);
             const visible = if (w) |x| x.visible else false;
             p.m.unlock();
+            if (p.opts.test_delay_ms > 0) p.napMs(p.opts.test_delay_ms);
             const kind = p.draw(r, w, visible);
             // The record is the UI's again once free.
             const ev: Event = .{ .kind = kind, .window = r.window, .seq = r.seq, .frame = r.frame };
@@ -394,6 +419,15 @@ pub const Present = struct {
         p.hold();
         p.teardown();
         p.release();
+    }
+
+    fn napMs(p: *Present, ms: u32) void {
+        var m: gpu.Lock = .{};
+        var cv: gpu.Cond = .{};
+        _ = p;
+        m.lock();
+        defer m.unlock();
+        cv.timedWait(&m, ms);
     }
 
     fn count(p: *Present, comptime field: []const u8) void {

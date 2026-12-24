@@ -1,16 +1,18 @@
 #!/bin/sh
 # dvui-gpu-window: the DVUI GPU host (window-gpu) with no display of the machine.
-# Usage: run.sh LIBWGPU COUNTER WINDOWS. The Vulkan ICD: VK_ICD_FILENAMES.
+# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS. The Vulkan ICD: VK_ICD_FILENAMES.
 #
 # | Run | Video | Checks |
 # | --- | --- | --- |
 # | counter, windows | offscreen | screenshots of P's target against the goldens, the window shows with its first frame |
+# | canvas | offscreen, P 40 ms per record | a GPU canvas in DVUI's pass (goldens), no read-back, `frame!` answers after its present, no wait for a record slot |
+# | canvas on the plain `window` host | offscreen | GPU kinds answer status 3 with the cause |
 # | 5 failed starts | offscreen, dummy | the exact stderr line, exit code 1, no window |
 # | counter | x11 (an Xvfb of tests/gpu/x11.sh) | a real swapchain, its screenshot against the golden |
 #
 # UPDATE=1 writes the goldens from this run.
 abs() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
-WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3")
+WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5")
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DIR=$ROOT/.tmp/dvui-gpu
@@ -53,6 +55,29 @@ shot counter.png
 shot counter-2.png
 app windows "$WINDOWS" "$HERE/windows.txt" offscreen
 shot windows.png
+
+# The canvas: a slow present, so that a `frame!` answered early and a frame without a free slot show.
+app canvas "$CANVAS" "$HERE/canvas.txt" offscreen BOINK_GPU_TEST_SLOW_PRESENT=40
+shot canvas.png
+shot canvas-2.png
+# Each `frame!` answers after P is done with the record that was handed after it.
+awk '/^\[host\] gpu: frame! /{ n++; r = $8 + 0; p = $10 + 0; if (p < r) bad++ } END { exit !(n >= 2 && !bad) }' "$DIR/canvas.err" || {
+	bad "canvas: frame! did not answer after its present"
+	grep '^\[host\] gpu: frame!' "$DIR/canvas.err"
+}
+grep -q '^\[host\] gpu: display readbacks 0, slot waits 0$' "$DIR/canvas.err" || {
+	bad "canvas: a read-back for display, or a frame that waited for a slot"
+	grep '^\[host\] gpu: display' "$DIR/canvas.err"
+}
+# The plain window host: no GPU, its own text.
+(cd / && env SDL_VIDEO_DRIVER=offscreen BOINK_CHECK=1 timeout -k 5 120 "$PLAIN" --input "$HERE/plain.txt") > "$DIR/plain.out" 2> "$DIR/plain.err"
+code=$?
+if [ $code -ne 0 ] || ! grep -q '^passed:' "$DIR/plain.out"; then
+	bad "plain: exit $code"
+	tail -n 20 "$DIR/plain.out" "$DIR/plain.err"
+else
+	echo "[gpu] plain: passed"
+fi
 
 # A failed start: name, the expected stderr line (a prefix with ...), video, environment...
 fail() {

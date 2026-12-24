@@ -70,6 +70,9 @@ pub const Options = struct {
     software: bool = true,
     /// Test hook of the start checks: the device request asks for more than the adapter has.
     fail_device: bool = false,
+    /// The DVUI GPU host: a `none` surface has no screen texture, kind 130 draws nothing (P draws the
+    /// canvas) and `screen` answers an error.
+    no_screen: bool = false,
 };
 
 /// Why the device could not be made, once a kind has answered it (`Service.openFail`).
@@ -141,6 +144,8 @@ pub const Service = struct {
     events: std.ArrayList(u8) = .empty,
     /// The submissions of command lists so far (tests: the split of R13).
     submits: u64 = 0,
+    /// The `screen` requests (read-backs of a surface for display); 0 in the DVUI GPU host.
+    screen_reads: std.atomic.Value(u32) = .init(0),
     /// The device lock of G and the present thread P (`DeviceLock`).
     dev: DeviceLock = .{},
     /// P's count of records that it submitted or skipped; a gated frame list waits for it.
@@ -925,7 +930,10 @@ const Gpu = struct {
                     g.s.gpa.free(kv.key);
                 }
             },
-            .screen => g.s.answer(j.ticket, g.readScreen(j.text)),
+            .screen => {
+                _ = g.s.screen_reads.fetchAdd(1, .monotonic);
+                g.s.answer(j.ticket, g.readScreen(j.text));
+            },
             .kind => {
                 if (j.kind == 0) return g.s.answer(j.ticket, .{ .status = 200 });
                 if (g.kind(j)) |a| g.s.answer(j.ticket, a);
@@ -2308,14 +2316,14 @@ const Gpu = struct {
         }
         sf.storage = t;
         var presents = true;
-        if (sf.wsurf == null) {
+        if (sf.wsurf == null and !g.s.opts.no_screen) {
             if (sf.screen != null) {
                 lib.wgpuTextureDestroy(sf.screen);
                 lib.wgpuTextureRelease(sf.screen);
             }
             sf.format = c.WGPUTextureFormat_BGRA8Unorm;
             sf.screen = g.newTexture(w, h, sf.format, c.WGPUTextureUsage_RenderAttachment | c.WGPUTextureUsage_CopySrc);
-        } else {
+        } else if (sf.wsurf != null) {
             presents = g.configure(sf, w, h);
         }
         sf.w = w;
@@ -2511,6 +2519,7 @@ const Gpu = struct {
         const e = g.handles.get(id, .surface) orelse return g.stale(id);
         const sf = e.obj.surface;
         if (sf.wsurf == null) {
+            if (g.s.opts.no_screen) return .{ .status = 200 };
             if (g.blitTo(sf, sf.screen)) |err| return err;
             _ = lib.wgpuDevicePoll(g.device, 1, null);
             return .{ .status = 200 };
@@ -2547,7 +2556,7 @@ const Gpu = struct {
         const k = g.known.get(name) orelse return g.textAnswer(9, "no element {s}", .{name});
         const id = k.id orelse return g.textAnswer(9, "no surface for {s}", .{name});
         const sf = g.handles.get(id, .surface).?.obj.surface;
-        if (sf.screen == null) return g.textAnswer(9, "{s} has a native surface", .{name});
+        if (sf.screen == null) return g.textAnswer(9, "{s} has no screen", .{name});
         const row = (sf.w * 4 + 255) / 256 * 256;
         const size: u64 = @as(u64, row) * sf.h;
         var d = std.mem.zeroes(c.WGPUBufferDescriptor);

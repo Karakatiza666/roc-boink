@@ -1,0 +1,4 @@
+# tests/dvui/apps/gpu_canvas.roc on the plain window host: no GPU, status 3 with the cause.
+scheme light
+click #paint
+until 10000 expect text #log "unsupported: core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)"

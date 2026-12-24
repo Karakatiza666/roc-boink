@@ -2994,6 +2994,35 @@ fn dvuiGpuHost(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     return gpu_host_memo;
 }
 
+/// The `window` host as dvui-release builds it, from `gpuHostPath` (the mutants' copies).
+fn dvuiPlainWindowHost(b: *std.Build, target: std.Build.ResolvedTarget) ?DvuiGpuHost {
+    const accesskit = accessKitOn(b, target);
+    const dvui_dep = b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = std.builtin.OptimizeMode.ReleaseSafe,
+        .backend = .sdl3,
+        .freetype = false,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = @as(enum { static, off }, if (accesskit) .static else .off),
+    }) orelse return null;
+    const lib = b.addLibrary(.{ .linkage = .static, .name = "host-window-plain", .root_module = b.createModule(.{
+        .root_source_file = gpuHostPath(b, "main_dvui.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .strip = true,
+        .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") }},
+    }) });
+    lib.bundle_compiler_rt = true;
+    addTls(b, lib.root_module);
+    for (dvui_dep.module("sdl3").link_objects.items) |lo| switch (lo) {
+        .other_step => |cs| return .{ .lib = lib, .sdl = cs, .ak = accessKitLib(dvui_dep, accesskit, target) },
+        else => {},
+    };
+    return null;
+}
+
 /// `dvui-gpu-window -Ddvui -Dgpu`: tests/dvui/gpu/run.sh with apps on the GPU host (window-gpu,
 /// as dvui-release builds it) and the Linux x64 libwgpu_native.so on a Vulkan ICD (SwiftShader
 /// when no ICD is set): screenshots of P's offscreen target (SDL offscreen) against goldens, each
@@ -3016,8 +3045,18 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
     const g = dvuiGpuHost(b, target, .ReleaseSafe, true) orelse return;
     const run = b.addSystemCommand(&.{ "sh", "tests/dvui/gpu/run.sh" });
     run.addFileArg(wgpu.path("lib/libwgpu_native.so"));
+    // The plain window host (no GPU), from the same sources.
+    const plain = dvuiPlainWindowHost(b, target) orelse return;
     var after: *std.Build.Step = &g.lib.step;
-    for ([_][2][]const u8{ .{ "counter", "examples/dvui/counter_l3/counter.roc" }, .{ "windows", "tests/dvui/apps/windows.roc" } }) |a| {
+    for ([_]struct { []const u8, []const u8, bool }{
+        .{ "counter", "examples/dvui/counter_l3/counter.roc", false },
+        .{ "windows", "tests/dvui/apps/windows.roc", false },
+        .{ "canvas", "tests/dvui/apps/gpu_canvas.roc", false },
+        .{ "plain-canvas", "tests/dvui/apps/gpu_canvas.roc", true },
+    }) |a| {
+        const host_lib = if (a[2]) plain.lib else g.lib;
+        const host_sdl = if (a[2]) plain.sdl else g.sdl;
+        const host_ak = if (a[2]) plain.ak else g.ak;
         const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("gpu-{s}.a", .{a[0]}));
         build_app.addFileArg(b.path(a[1]));
@@ -3028,16 +3067,16 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         after = &build_app.step;
         const cc = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
         run.addFileArg(cc.addOutputFileArg(a[0]));
-        cc.addFileArg(g.lib.getEmittedBin());
+        cc.addFileArg(host_lib.getEmittedBin());
         cc.addFileArg(app_a);
-        cc.addFileArg(g.sdl.getEmittedBin());
-        if (g.ak) |k| {
+        cc.addFileArg(host_sdl.getEmittedBin());
+        if (host_ak) |k| {
             cc.addFileArg(k);
             cc.addArg("-lunwind");
         }
         cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
     run.addFileInput(b.path("tests/gpu/x11.sh"));
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);

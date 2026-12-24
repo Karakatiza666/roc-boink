@@ -22,6 +22,8 @@ const Present = @import("present.zig").Present;
 
 pub const Rect = uiframe.Rect;
 
+/// The frames that began with both records of their window in P, so that the UI had to wait.
+pub var slot_waits: u32 = 0;
 /// The ids of all windows: P has one texture table.
 pub var ids: uiframe.Ids = .{};
 /// The blend of each texture (DVUI sets it per texture, until set again).
@@ -135,6 +137,7 @@ pub const Window = struct {
         if (win.rec) |r| return r;
         var got = win.p.record(win.id, win.w, win.h, win.frame);
         // Both records are in P: wait for the older, then for the newer one.
+        if (got == null) slot_waits += 1;
         for (win.seqs) |seq| {
             if (got != null) break;
             win.p.wait(seq);

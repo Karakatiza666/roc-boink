@@ -1,0 +1,9 @@
+# tests/dvui/apps/gpu_canvas.roc on the GPU host: a kernel writes the surface, DVUI's pass
+# samples its texture under the canvas's shapes; `frame!` answers after P presented it.
+scheme light
+click #paint
+until 10000 expect text #log "framed 1: 200x100"
+screenshot "@SCREENS@/canvas.png"
+click #blue
+until 10000 expect text #log "framed 2: 200x100"
+screenshot "@SCREENS@/canvas-2.png"

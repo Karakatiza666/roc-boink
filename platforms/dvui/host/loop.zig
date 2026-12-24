@@ -804,6 +804,10 @@ pub fn run(args_in: []const []const u8) u8 {
             gpu_lost = true;
             break;
         };
+        // The GPU host: the `frame!` calls that P has shown answer; with no window shown, at once.
+        if (comptime gpu_host) {
+            if (st.back.windowShown()) tasks.gpuPresented(Sdl.presentedCount(), st.check) else tasks.gpuUnshown();
+        }
         // Dev mode (`boink dev`, dev.zig): new markup is a frame now; SIGTERM saves the state
         // and ends the app through the shutdown below.
         // The dev warning of an each that is not lazy: the spec hosts only (`COUNTERS`), so the release host has no scan.
@@ -830,9 +834,15 @@ pub fn run(args_in: []const []const u8) u8 {
         const now = roc.sched.now();
         const want_input = if (st.input) |in| in.needsFrame() else false;
         const due = if (dvui_at) |t| now >= t else false;
-        const framed = st.interrupted or st.tree.dirty or due or want_input;
+        const framed = st.interrupted or st.tree.dirty or due or want_input or (gpu_host and tasks.gpuFrameWanted());
+        // The GPU host: a frame only with a free record slot, so the UI never waits for P in a frame.
+        if (comptime gpu_host) if (framed and !st.back.slotFree()) {
+            st.back.waitSlot(2);
+            continue;
+        };
         if (framed) {
             dvui_us = frame();
+            if (comptime gpu_host) tasks.gpuHanded(Sdl.handedCount());
             dvui_at = if (dvui_us == std.math.maxInt(u32)) null else roc.sched.now() + @as(u64, dvui_us) * 1000;
             // The model unmounted every window (an `on_close` that closes): the app ends.
             if (windows.mainWindow(&st.tree) == NONE) break;
@@ -844,15 +854,28 @@ pub fn run(args_in: []const []const u8) u8 {
         if (devmod.on()) wait_us = @min(wait_us, 50_000);
         if (st.input) |in| wait_us = @min(wait_us, in.afterFrame(settled(framed)));
         if (st.trace_loop) std.debug.print("[loop] frame {d}: wait {d} us (dvui {d}, tasks {?d} ns)\n", .{ st.frames, wait_us, dvui_us, tasks.waitBound() });
+        if (comptime gpu_host) {
+            Sdl.wantPresentWake(tasks.gpuHeld());
+            if (tasks.gpuPresentable(Sdl.presentedCount())) wait_us = 0;
+        }
         const got = st.back.waitEventTimeout(wait_us) catch false;
         // The backend answers false after an unbounded wait although only an event ends
         // it (`SDL_WaitEvent(null)` leaves the event queued). (`SDL_HasEvents` here
         // stalled for 1 s at times while IO threads pushed wake events.)
         st.interrupted = got or wait_us == std.math.maxInt(u32);
+        // P's wake alone answers a `frame!` and draws nothing.
+        if (comptime gpu_host) if (Sdl.takePresentWake()) {
+            st.interrupted = false;
+        };
         if (st.interrupted) st.woke_by_event += 1;
         if (st.trace_loop) std.debug.print("[loop]   woke ({s})\n", .{if (st.interrupted) "event" else "timeout"});
         st.wakeups += 1;
     }
+
+    if (comptime gpu_host) if (st.check) {
+        const readbacks, const waits = Sdl.counters();
+        std.debug.print("[host] gpu: display readbacks {d}, slot waits {d}\n", .{ readbacks, waits });
+    };
 
     // R17: cancel every task, their defers, flush stdio, stop the IO threads (the
     // window is still there: their wakers push SDL events until they stop).

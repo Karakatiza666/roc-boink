@@ -39,7 +39,7 @@ const Host = struct { svc: *gpu.Service, wake: api.Wake, ctx: ?*anyopaque };
 
 /// The service options of the next `start` (the DVUI GPU host sets them; the defaults are those of
 /// Android and macOS).
-pub var options: struct { backends: gpu.Backends = .os, software: bool = true, fail_device: bool = false } = .{};
+pub var options: struct { backends: gpu.Backends = .os, software: bool = true, fail_device: bool = false, no_screen: bool = false } = .{};
 
 /// The service of a handle of `start` (the DVUI GPU host, which links this file).
 pub fn serviceOf(s: *anyopaque) *gpu.Service {
@@ -62,7 +62,7 @@ fn start(wake: api.Wake, ctx: ?*anyopaque, host: [*]const u8, host_len: usize) c
         return null;
     };
     h.* = .{ .svc = undefined, .wake = wake, .ctx = ctx };
-    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name, .backends = options.backends, .software = options.software, .fail_device = options.fail_device }) catch {
+    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name, .backends = options.backends, .software = options.software, .fail_device = options.fail_device, .no_screen = options.no_screen }) catch {
         heap.free(name);
         heap.destroy(h);
         return null;

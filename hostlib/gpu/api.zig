@@ -34,7 +34,8 @@ pub const Api = extern struct {
     /// `what` 0 laid out (`native` null: no window), 1 a new size, 2 it goes (returns when the GPU
     /// thread has let go of `native`).
     surface: *const fn (s: *anyopaque, name: [*]const u8, name_len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) callconv(.c) void,
-    /// Version 2 (DVUI): the picture of the surface `name` with no native surface, as BGRA rows;
+    /// Version 2 (DVUI): the picture of the surface `name` with no native surface, as BGRA rows,
+    /// for tests and `--headless` tools only (no window host calls it);
     /// the ticket of its answer (`num` is `W << 32 | H`), 0 when out of memory.
     screen: *const fn (s: *anyopaque, name: [*]const u8, name_len: usize) callconv(.c) u64,
     /// Version 3: queue the command list of one turn of a frame loop (copied). `frame`: the number

@@ -1302,7 +1302,7 @@ fn canvas(w: *Walker, h: u32, ctx: Ctx) void {
     b.drawBackground();
     const rs = b.data().contentRectScale();
     const prev = dvui.clip(rs.r);
-    if (n.style.gpu.len > 0) gpuPicture(n.style.gpu, rs);
+    if (n.style.gpu.len > 0) gpuCanvas(n.style.gpu, rs);
     const cc = Walker.childCtx(n, ctx, .vertical, null);
     const lifo = dvui.currentWindow().lifo();
     var bad: ?[]const u8 = null;
@@ -1316,32 +1316,23 @@ fn canvas(w: *Walker, h: u32, ctx: Ctx) void {
     b.deinit();
 }
 
-/// The textures of the GPU surfaces' pictures, by surface name, with the picture's serial.
-var gpu_textures: std.StringHashMapUnmanaged(struct { tex: dvui.Texture, serial: u64 }) = .empty;
+/// The DVUI GPU host (`window-gpu`, gpu_backend.zig) draws the surface textures itself.
+const gpu_host = @hasDecl(dvui.backend, "gpu_host");
 
 /// A canvas with a `gpu` name: its size in device pixels goes to the surface (`tasks.gpuSurface`),
-/// and its last picture is drawn over the box (docs/design/gpu-worker-design.md 6.11).
-fn gpuPicture(name: []const u8, rs: dvui.RectScale) void {
+/// and the GPU host draws the surface's texture over the box, in DVUI's pass, as the queue left it
+/// (docs/design/gpu-worker-design.md 6.11).
+fn gpuCanvas(name: []const u8, rs: dvui.RectScale) void {
     const pw: u32 = @intFromFloat(@max(@round(rs.r.w), 1));
     const ph: u32 = @intFromFloat(@max(@round(rs.r.h), 1));
     if (tasks.gpuKnownSize(name)) |k| {
         if (k[0] != pw or k[1] != ph) tasks.gpuSurface(name, pw, ph, 1);
     } else tasks.gpuSurface(name, pw, ph, 0);
-    const pic = tasks.gpuPicture(name) orelse return;
-    const gop = gpu_textures.getOrPut(std.heap.c_allocator, name) catch oom();
-    if (!gop.found_existing) {
-        gop.key_ptr.* = std.heap.c_allocator.dupe(u8, name) catch oom();
-        gop.value_ptr.serial = 0;
+    if (comptime gpu_host) {
+        // A texture of an old size stays, scaled, until the app writes one of the new size (6.6).
+        const handle = tasks.gpuHandle(name) orelse return;
+        dvui.renderTexture(dvui.backend.canvasTexture(handle, pw, ph), rs, .{}) catch {};
     }
-    if (gop.value_ptr.serial != pic.serial) {
-        if (gop.value_ptr.serial != 0) gop.value_ptr.tex.destroyLater();
-        gop.value_ptr.serial = 0;
-        const pma: []const dvui.Color.PMA = @ptrCast(pic.rgba);
-        gop.value_ptr.tex = dvui.Texture.fromPixelsPMA(pma, pic.w, pic.h, .linear) catch return;
-        gop.value_ptr.serial = pic.serial;
-    }
-    // The old picture stays, scaled, until the app writes one of the new size (6.6).
-    dvui.renderTexture(gop.value_ptr.tex, rs, .{}) catch {};
 }
 
 fn pt(rs: dvui.RectScale, x: f32, y: f32) dvui.Point.Physical {
