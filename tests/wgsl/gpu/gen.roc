@@ -1,8 +1,8 @@
 # The CPU twins of the cases of tests/wgsl/gpu/cases: each kernel run by `Interp` on the inputs
 # of its case, printed as hex lines (tests/wgsl/gpu/gen.sh with the reify compiler). A line is
 # `//@@ CASE in|out BINDING HEX`; `//!!` lines say what failed. The inputs are the ones the
-# manifests give as `init`, and gen.sh checks them. `double` and `escape` are the functions of
-# tests/wgsl/main.roc; the mandelbrot kernels are `mandelbrot.Math` (scripts/mandelbrot-kernels.sh).
+# manifests give as `init`, and gen.sh checks them. `double`, `escape` and `flags` are the
+# functions of tests/wgsl/main.roc; the mandelbrot kernels are `mandelbrot.Math` (scripts/mandelbrot-kernels.sh).
 # The twin of the scan is `Scan.exclusive` (tests/wgsl/skeleton), not `Interp`.
 app [main!] { mandelbrot: "../../../packages/mandelbrot/main.roc", wgsl: "../../../packages/wgsl/main.roc", scan: "../skeleton/main.roc" }
 
@@ -39,6 +39,26 @@ escape = |id, inputs| {
 		$i = $i.plus_wrap(1)
 	}
 	{ out: $z, i: $i }
+}
+
+Vec2 := { x : F32, y : F32 }
+
+Point := { at : Vec2, w : F32, live : Bool }
+
+Wrapped := { point : Point, pair : (U32, Bool), seen : Bool }
+
+flip : Point -> Point
+flip = |p| { at: { x: p.at.y, y: p.at.x }, w: p.w, live: !p.live }
+
+flags : Wgsl.Id, { items : Wgsl.Buffer(Wrapped), extra : Wgsl.Buffer((F32, Bool)) } -> Wrapped
+flags = |id, inputs| {
+	item = inputs.items.at(id.index)
+	(add, take) = inputs.extra.at(id.index)
+	(count, odd) = item.pair
+	moved = flip(item.point)
+	w = if (take) moved.w + add else moved.w
+	point = { at: moved.at, w, live: moved.live }
+	{ point, pair: (count.plus_wrap(1), !odd), seen: item.seen or take }
 }
 
 # ---- bytes ----
@@ -175,6 +195,29 @@ wgsl_escape = {
 	]
 }
 
+# One item of `flags`: the pair, the point and the flag of its result.
+wrapped : U32, Bool, F32, F32, F32, Bool, Bool -> Value
+wrapped = |n, odd, x, y, w, live, seen| Value.Fields([
+	field("pair", Value.Tuple([Value.U32(n), Value.Boolean(odd)])),
+	field("point", Value.Fields([field("at", Value.Fields([field("x", Value.F32(x)), field("y", Value.F32(y))])), field("live", Value.Boolean(live)), field("w", Value.F32(w))])),
+	field("seen", Value.Boolean(seen)),
+])
+
+wgsl_flags : List(Str)
+wgsl_flags = {
+	name = "wgsl_flags"
+	compiled = Wgsl.compile(flags)
+	extra = [(10, Bool.True), (20, Bool.False), (30, Bool.False)].map(|(x, take)| Value.Tuple([Value.F32(x), Value.Boolean(take)]))
+	items = [wrapped(4, Bool.False, 1, 2, 3, Bool.True, Bool.False), wrapped(0, Bool.True, -1, 0.5, 0, Bool.False, Bool.True), wrapped(7, Bool.True, 8, -8, 2, Bool.True, Bool.False)]
+	buffers = [{ name: "extra", items: extra }, { name: "items", items }]
+	result = Interp.dispatch(Wgsl.describe(flags), buffers, 3)
+	[
+		in_line(name, 0, slot_of(compiled, 0), extra),
+		in_line(name, 1, slot_of(compiled, 1), items),
+		out_line(name, 2, slot_of(compiled, 2), result),
+	]
+}
+
 u32_proxy : Code.Proxy(U32)
 u32_proxy = Code.proxy()
 
@@ -201,7 +244,7 @@ wgsl_scan = {
 }
 
 main! = |_args| {
-	lines = List.join([mandelbrot_reduce_count, mandelbrot_reduce_sum, mandelbrot_direct, wgsl_double, wgsl_escape, wgsl_scan])
+	lines = List.join([mandelbrot_reduce_count, mandelbrot_reduce_sum, mandelbrot_direct, wgsl_double, wgsl_escape, wgsl_flags, wgsl_scan])
 	for line in lines {
 		echo!("${line}\n")
 	}

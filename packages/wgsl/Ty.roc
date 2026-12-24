@@ -15,11 +15,23 @@ Ty :: {}.{
 		_ => Err(NotARecord)
 	}
 
-	scalar_kind : Code.Ty -> Try([F32, I32, U32], [NotScalar])
+	## The fields of a record or a tuple, through nominal wrappers. A tuple's are `0`, `1`,
+	## and so on; a `Wgsl.Buffer` has none.
+	members : Code.Ty -> Try(List({ name : Str, ty : Code.Ty }), [NotAStruct])
+	members = |ty| match ty {
+		Record(_) => Ty.record_fields(ty).map_err(|_| NotAStruct)
+		Tuple(elems) => Ok(elems.map_with_index(|elem, index| { name: index.to_str(), ty: elem }))
+		Named("Wgsl.Buffer", _, _) => Err(NotAStruct)
+		Named(_, _, backing) => Ty.members(backing)
+		_ => Err(NotAStruct)
+	}
+
+	scalar_kind : Code.Ty -> Try([F32, I32, U32, Bool], [NotScalar])
 	scalar_kind = |ty| match ty {
 		F32 => Ok(F32)
 		I32 => Ok(I32)
 		U32 => Ok(U32)
+		Bool => Ok(Bool)
 		Named(_, _, backing) => Ty.scalar_kind(backing)
 		_ => Err(NotScalar)
 	}

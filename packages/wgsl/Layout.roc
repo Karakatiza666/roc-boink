@@ -32,7 +32,7 @@ Layout :: {}.{
 		atomic : [NotAtomic, AtomicU32, AtomicI32],
 		stride : U32,
 		type_name : Str,
-		fields : List({ path : Str, kind : [F32, I32, U32], offset : U32 }),
+		fields : List({ path : Str, kind : [F32, I32, U32, Bool], offset : U32 }),
 		scalar : Bool,
 	}
 
@@ -174,12 +174,62 @@ Layout :: {}.{
 				{ key: s.key, name: unique, fields: [] }
 			},
 		)
-		List.map2(found, unnamed, |s, named| (s, named)).map_try(
+		structs = List.map2(found, unnamed, |s, named| (s, named)).map_try(
 			|(s, named)| {
 				fields = s.fields.map_try(|field| Ok({ name: Ident.ident(field.name), wgsl: Layout.type_in(unnamed, field.ty)? }))?
 				Ok({ ..named, fields })
 			},
-		)
+		)?
+		# The `_s` struct and the functions of a struct with a Bool take names too.
+		for s in structs.keep_if(Layout.has_bool) {
+			for added in ["${s.name}_s", "${s.name}_load", "${s.name}_store"] {
+				if structs.any(|other| other.name == added) {
+					return Err(BadType("`${s.name}` has a Bool, so the translator needs the name `${added}`, and a type has it; rename one"))
+				}
+			}
+		}
+		Ok(structs)
+	}
+
+	## Whether a struct has a Bool anywhere below it. Its key holds the types of all leaves.
+	has_bool : Struct -> Bool
+	has_bool = |s| s.key.contains(":bool")
+
+	## The struct with the WGSL name `name` that has a Bool.
+	flagged : List(Struct), Str -> Try(Struct, [NotFlagged])
+	flagged = |structs, name| structs.find_first(|s| s.name == name and Layout.has_bool(s)).map_err(|_| NotFlagged)
+
+	## The WGSL type of a buffer item: `Name_s` for a struct with a Bool, else the value type.
+	stored : List(Struct), Code.Ty -> Try(Str, Refusal)
+	stored = |structs, ty| {
+		name = Layout.type_in(structs, ty)?
+		Ok(Layout.stored_name(structs, name))
+	}
+
+	stored_name : List(Struct), Str -> Str
+	stored_name = |structs, name| match Layout.flagged(structs, name) {
+		Ok(_) => "${name}_s"
+		Err(_) => name
+	}
+
+	## `text`, a buffer item of the type `ty`, as a value.
+	load : List(Struct), Code.Ty, Str -> Try(Str, Refusal)
+	load = |structs, ty, text| {
+		name = Layout.type_in(structs, ty)?
+		Ok(match Layout.flagged(structs, name) {
+			Ok(_) => "${name}_load(${text})"
+			Err(_) => text
+		})
+	}
+
+	## `text`, a value of the type `ty`, as a buffer item.
+	store : List(Struct), Code.Ty, Str -> Try(Str, Refusal)
+	store = |structs, ty, text| {
+		name = Layout.type_in(structs, ty)?
+		Ok(match Layout.flagged(structs, name) {
+			Ok(_) => "${name}_store(${text})"
+			Err(_) => text
+		})
 	}
 
 	## The nominal that names a struct: the first by name, one of the `wgsl` package
@@ -257,10 +307,51 @@ Layout :: {}.{
 		Err(_) => Err(BadType("a record the translator did not register: ${key}"))
 	}
 
-	struct_decl : Struct -> Str
-	struct_decl = |s| {
-		fields = s.fields.map(|field| "\t${field.name} : ${field.wgsl},")
-		"struct ${s.name} {\n${Str.join_with(fields, "\n")}\n}"
+	## The declaration of a struct. A struct with a Bool has two forms, since WGSL has no
+	## Bool in a buffer: `Name_s` with a `u32` for each Bool, and `Name` for values, with
+	## `Name_load` and `Name_store` between them.
+	struct_decl : List(Struct), Struct -> Str
+	struct_decl = |structs, s| {
+		value = Layout.block(s.name, s.fields)
+		if !Layout.has_bool(s) {
+			return value
+		}
+		stored_fields = s.fields.map(|field| { ..field, wgsl: if (field.wgsl == "bool") "u32" else Layout.stored_name(structs, field.wgsl) })
+		loads = s.fields.map(
+			|field| if (field.wgsl == "bool") {
+				"s.${field.name} != 0u"
+			} else {
+				match Layout.flagged(structs, field.wgsl) {
+					Ok(_) => "${field.wgsl}_load(s.${field.name})"
+					Err(_) => "s.${field.name}"
+				}
+			},
+		)
+		stores = s.fields.map(
+			|field| if (field.wgsl == "bool") {
+				"select(0u, 1u, v.${field.name})"
+			} else {
+				match Layout.flagged(structs, field.wgsl) {
+					Ok(_) => "${field.wgsl}_store(v.${field.name})"
+					Err(_) => "v.${field.name}"
+				}
+			},
+		)
+		Str.join_with(
+			[
+				Layout.block("${s.name}_s", stored_fields),
+				value,
+				"fn ${s.name}_load(s : ${s.name}_s) -> ${s.name} {\n\treturn ${s.name}(${Str.join_with(loads, ", ")});\n}",
+				"fn ${s.name}_store(v : ${s.name}) -> ${s.name}_s {\n\treturn ${s.name}_s(${Str.join_with(stores, ", ")});\n}",
+			],
+			"\n",
+		)
+	}
+
+	block : Str, List({ name : Str, wgsl : Str }) -> Str
+	block = |name, fields| {
+		lines = fields.map(|field| "\t${field.name} : ${field.wgsl},")
+		"struct ${name} {\n${Str.join_with(lines, "\n")}\n}"
 	}
 
 	## The binding declaration of one slot.

@@ -32,15 +32,15 @@ Emit :: {}.{
 		untyped = Interface.input_slots(inputs_ty)?
 		result = Interface.output_slot(root.result, untyped.len().to_u32_wrap())?
 		structs = Layout.collect(graph, untyped, result)?
-		inputs = untyped.map_try(|slot| Ok({ ..slot, type_name: Layout.type_in(structs, Layout.slot_item(root, slot.name)?)? }))?
-		output = if (result.access == Surface) result else { ..result, type_name: Layout.type_in(structs, root.result)? }
+		inputs = untyped.map_try(|slot| Ok({ ..slot, type_name: Layout.stored(structs, Layout.slot_item(root, slot.name)?)? }))?
+		output = if (result.access == Surface) result else { ..result, type_name: Layout.stored(structs, root.result)? }
 		globals = inputs.append(output).map(Layout.declare)
 		used = Emit.functions(graph, root, structs, options)?
 		helpers = used.map_try(|f| Emit.emit_function(graph, f, Walk.function_name(f.row.id, f.binds), "", structs, options))?
 		entry = Emit.emit_entry(graph, root, output, structs, options)?
 		source = Str.join_with(
 			[
-				Str.join_with(structs.map(Layout.struct_decl), "\n"),
+				Str.join_with(structs.map(|s| Layout.struct_decl(structs, s)), "\n"),
 				Str.join_with(globals, "\n"),
 				Str.join_with(helpers, "\n\n"),
 				entry,
@@ -87,7 +87,7 @@ Emit :: {}.{
 		own = Emit.emit_function(graph, { row: root, binds: [] }, name, prefix, structs, options)?
 		Ok({
 			source: "${Str.join_with(helpers.append(own), "\n\n")}\n",
-			structs: Str.join_with(structs.map(|s| "${Layout.struct_decl(s)}\n"), ""),
+			structs: Str.join_with(structs.map(|s| "${Layout.struct_decl(structs, s)}\n"), ""),
 			params: root.params.map_try(|ty| Layout.type_in(structs, ty))?,
 			result: Layout.type_in(structs, root.result)?,
 		})

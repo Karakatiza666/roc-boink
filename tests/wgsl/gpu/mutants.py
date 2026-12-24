@@ -20,6 +20,7 @@ muts = [
     ("expected: one nibble of mandelbrot_direct's state n of pixel 0", E + "mandelbrot_direct.2.hex", "140000001a8222be", "150000001a8222be"),
     ("expected: one nibble of wgsl_double's output 1", E + "wgsl_double.1.hex", "0000000000004040", "1000000000004040"),
     ("expected: one nibble of wgsl_escape's output i of item 0", E + "wgsl_escape.2.hex", "3200000035d2f63e", "3300000035d2f63e"),
+    ("expected: one nibble of wgsl_flags's first count", E + "wgsl_flags.2.hex", "0500000001000000", "0600000001000000"),
     ("harness: the initial bytes of an input are not written", H, "if (b.init !== null) d.queue.writeBuffer(", "if (false) d.queue.writeBuffer("),
     ("harness: an output is read back in 4 bytes only", H, "enc.copyBufferToBuffer(buffers.get(b.binding), 0, tmp, 0, b.size);", "enc.copyBufferToBuffer(buffers.get(b.binding), 0, tmp, 0, 4);"),
     # XL7: the scan skeleton and its passes.
@@ -33,7 +34,8 @@ muts = [
 ]
 # What a copy needs: the cases, the harness, the browser-env helper, and the .wgsl files they name.
 KEEP = [G, "scripts/browser-env.mjs", "packages/mandelbrot/reduce.wgsl", "packages/mandelbrot/direct.wgsl",
-        "tests/wgsl/expected/double.wgsl", "tests/wgsl/expected/escape.wgsl", "tests/wgsl/expected/scan.wgsl"]
+        "tests/wgsl/expected/double.wgsl", "tests/wgsl/expected/escape.wgsl", "tests/wgsl/expected/scan.wgsl",
+        "tests/wgsl/expected/flags.wgsl"]
 WORK = os.path.join(".tmp", "wgsl-gpu-mutants")
 
 

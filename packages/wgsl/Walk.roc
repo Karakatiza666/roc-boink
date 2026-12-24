@@ -382,7 +382,7 @@ Walk :: {}.{
 		match end {
 			Value(values) => match ctx.on_value {
 				Output => match values {
-					[only] => Ok(Output.write(ctx.output, ctx.indent, Walk.emit_val(ctx, only)?))
+					[only] => Ok(Output.write(ctx.output, ctx.indent, Walk.item_val(ctx, only)?))
 					_ => Err(Unsupported("a kernel returns one value"))
 				}
 				Returns => match values {
@@ -393,7 +393,7 @@ Walk :: {}.{
 			}
 			Return(value) =>
 				if ctx.root {
-					Ok(Output.write(ctx.output, ctx.indent, Walk.emit_val(ctx, value)?))
+					Ok(Output.write(ctx.output, ctx.indent, Walk.item_val(ctx, value)?))
 				} else {
 					Ok(["${i}return ${Walk.emit_val(ctx, value)?};"])
 				}
@@ -424,6 +424,13 @@ Walk :: {}.{
 			}
 			Branch(s) => Walk.emit_branch(ctx, s)
 		}
+	}
+
+	## The root's result as its binding holds it.
+	item_val : Ctx, Code.Val -> Try(Str, Refusal)
+	item_val = |ctx, v| {
+		text = Walk.emit_val(ctx, v)?
+		if (ctx.output == Surface) Ok(text) else Layout.store(ctx.structs, ctx.row.result, text)
 	}
 
 	## Assign values to `<prefix>_<first>`, `<prefix>_<first + 1>`, and so on, through
@@ -484,7 +491,7 @@ Walk :: {}.{
 	buffer_at = |ctx, node| match node.args {
 		[buffer, index] =>
 			match Walk.binding_of(ctx, buffer) {
-				Ok(name) => Ok("in_${name}[${Walk.emit_val(ctx, index)?}]")
+				Ok(name) => Layout.load(ctx.structs, node.ty, "in_${name}[${Walk.emit_val(ctx, index)?}]")
 				Err(_) => Err(Unsupported("`at` reads a buffer that is a field of the kernel's inputs, or a buffer parameter of a helper function; this buffer is neither"))
 			}
 		_ => Err(Unsupported("`at` takes a buffer and an index"))

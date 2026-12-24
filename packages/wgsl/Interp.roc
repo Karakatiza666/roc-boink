@@ -565,11 +565,12 @@ Interp :: {}.{
 			packed = slot.fields.fold_try(
 				List.repeat(0, slot.stride.to_u64()),
 				|acc, field| {
-					value = if (slot.scalar) item else (item.get_field(field.path) ?? Value.Unset)
+					value = if (slot.scalar) item else Interp.leaf(item, field.path)
 					word = match (field.kind, value) {
 						(F32, F32(f)) => f.to_bits()
 						(I32, I32(n)) => n.to_u32_wrap()
 						(U32, U32(n)) => n
+						(Bool, Boolean(flag)) => if (flag) 1 else 0
 						_ => return Err(Unsupported("`${field.path}` is not a ${Interp.kind_name(field.kind)} in ${item.to_str()}"))
 					}
 					Ok(Interp.put_word(acc, field.offset.to_u64(), word))
@@ -601,19 +602,61 @@ Interp :: {}.{
 						F32 => Value.F32(F32.from_bits(word))
 						I32 => Value.I32(word.to_i32_wrap())
 						U32 => Value.U32(word)
+						Bool => Value.Boolean(word != 0)
 					}
-					{ name: field.path, value }
+					{ path: field.path.split_on("."), value }
 				},
 			)
-			item = if (slot.scalar) (List.first(fields).map_ok(|f| f.value) ?? Value.Unset) else Value.Fields(fields)
+			item = if (slot.scalar) (List.first(fields).map_ok(|f| f.value) ?? Value.Unset) else Interp.tree(fields)
 			$items = $items.append(item)
 			$at = $at + 1
 		}
 		Ok($items)
 	}
 
-	kind_name : [F32, I32, U32] -> Str
+	## The value at a path of an item: a part names a record field or a tuple index.
+	leaf : Value, Str -> Value
+	leaf = |item, path| path.split_on(".").fold(
+		item,
+		|value, part| match value {
+			Tuple(items) => List.get(items, U64.from_str(part) ?? items.len()) ?? Value.Unset
+			_ => value.get_field(part) ?? Value.Unset
+		},
+	)
+
+	## The item of its leaves in layout order. Leaves with one first part are next to
+	## each other; a part that is a number is a tuple index (no field name is one).
+	tree : List({ path : List(Str), value : Value }) -> Value
+	tree = |leaves| {
+		groups = leaves.fold(
+			[],
+			|acc, one| {
+				head = List.first(one.path) ?? ""
+				rest = { path: one.path.drop_first(1), value: one.value }
+				match acc.last() {
+					Ok(group) if group.name == head => acc.drop_last(1).append({ name: head, leaves: group.leaves.append(rest) })
+					_ => acc.append({ name: head, leaves: [rest] })
+				}
+			},
+		)
+		children = groups.map(
+			|group| {
+				value = match group.leaves {
+					[{ path: [], value: only }] => only
+					_ => Interp.tree(group.leaves)
+				}
+				{ name: group.name, value }
+			},
+		)
+		match List.first(children) {
+			Ok(first) if U64.from_str(first.name).is_ok() => Value.Tuple(children.map(|child| child.value))
+			_ => Value.Fields(children)
+		}
+	}
+
+	kind_name : [F32, I32, U32, Bool] -> Str
 	kind_name = |kind| match kind {
+		Bool => "Bool"
 		F32 => "F32"
 		I32 => "I32"
 		U32 => "U32"

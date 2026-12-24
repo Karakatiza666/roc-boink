@@ -461,10 +461,16 @@ listed = |_id, inputs| inputs.xs.len().to_u32_wrap()
 no_id : U32, RecIn -> U32
 no_id = |i, inputs| inputs.xs.at(i)
 
-BoolItems : { xs : Wgsl.Buffer({ on : Bool }) }
+# A Bool is a field of an item, not an item; a list is not a field.
+BoolItems : { xs : Wgsl.Buffer(Bool) }
 
 bool_item : Wgsl.Id, BoolItems -> U32
-bool_item = |id, inputs| if (inputs.xs.at(id.index).on) 1 else 0
+bool_item = |id, inputs| if (inputs.xs.at(id.index)) 1 else 0
+
+ListItems : { xs : Wgsl.Buffer({ at : { x : F32, ys : List(F32) } }) }
+
+list_item : Wgsl.Id, ListItems -> F32
+list_item = |id, inputs| inputs.xs.at(id.index).at.x
 
 refusal : Try(Wgsl.Compiled, Wgsl.Error) -> Str
 refusal = |result| match result {
@@ -483,7 +489,8 @@ expect
 expect refusal(Wgsl.compile(tagged)).contains("tag union")
 expect refusal(Wgsl.compile(listed)).contains("Wgsl.Buffer")
 expect refusal(Wgsl.compile(no_id)).contains("Wgsl.Id")
-expect refusal(Wgsl.compile(bool_item)).contains("only F32, I32 and U32")
+expect refusal(Wgsl.compile(bool_item)).contains("record or tuple of them and of Bools; this one is `Bool`")
+expect refusal(Wgsl.compile(list_item)).contains("the field `at.ys` of an item of `xs` is `List(F32)`")
 expect refusal(Wgsl.compile(sums)) == "translated"
 expect refusal(Wgsl.compile(picked)).contains("chosen at run time")
 expect refusal(Wgsl.compile(clash)).contains("rename an input")
@@ -655,12 +662,161 @@ text_of = |tys| Wgsl.struct_text(tys) ?? "refused"
 expect text_of([Code.ty_of(zam_proxy), Code.ty_of(pair_proxy), Code.ty_of(float_proxy)]) == "struct Zam {\n\ta : f32,\n\tm : u32,\n\tz : f32,\n}\nstruct S_fa18e445 {\n\ta : u32,\n\tb : f32,\n}\n"
 
 # Only buffer items have a struct text.
-Flag : { on : Bool }
+bool_proxy : Code.Proxy(Bool)
+bool_proxy = Code.proxy()
+
+expect text_of([Code.ty_of(bool_proxy)]) == "refused"
+
+# A struct with a Bool: the buffer form, the value form and the two functions.
+Flag := { on : Bool }
 
 flag_proxy : Code.Proxy(Flag)
 flag_proxy = Code.proxy()
 
-expect text_of([Code.ty_of(flag_proxy)]) == "refused"
+expect text_of([Code.ty_of(flag_proxy)]) == "struct Flag_s {\n\ton : u32,\n}\nstruct Flag {\n\ton : bool,\n}\nfn Flag_load(s : Flag_s) -> Flag {\n\treturn Flag(s.on != 0u);\n}\nfn Flag_store(v : Flag) -> Flag_s {\n\treturn Flag_s(select(0u, 1u, v.on));\n}\n"
+
+expect
+	match Wgsl.layout_of(Code.ty_of(flag_proxy)) {
+		Ok(slot) => slot.type_name == "Flag_s" and slot.stride == 4 and slot.fields == [{ path: "on", kind: Bool, offset: 0 }]
+		Err(_) => Bool.False
+	}
+
+# The names that a Bool struct adds are not free for another type.
+Flag_s := { n : U32 }
+
+flag_s_proxy : Code.Proxy(Flag_s)
+flag_s_proxy = Code.proxy()
+
+expect
+	match Wgsl.struct_text([Code.ty_of(flag_proxy), Code.ty_of(flag_s_proxy)]) {
+		Err(error) => error.to_str().contains("`Flag_s`")
+		Ok(_) => Bool.False
+	}
+
+# ---- nested records, tuples and Bool in items ----
+
+Vec2 := { x : F32, y : F32 }
+
+Point := { at : Vec2, w : F32, live : Bool }
+
+nested_item : Wgsl.Id, { points : Wgsl.Buffer({ at : Vec2, w : F32 }) } -> F32
+nested_item = |id, inputs| {
+	q = inputs.points.at(id.index)
+	q.at.x * q.w
+}
+
+bool_out : Wgsl.Id, { xs : Wgsl.Buffer(F32) } -> { hit : Bool }
+bool_out = |id, inputs| { hit: inputs.xs.at(id.index) > 0 }
+
+## A record around a struct with a Bool: the outer struct has two forms too.
+Wrapped := { point : Point, pair : (U32, Bool), seen : Bool }
+
+flip : Point -> Point
+flip = |p| { at: { x: p.at.y, y: p.at.x }, w: p.w, live: !p.live }
+
+flags : Wgsl.Id, { items : Wgsl.Buffer(Wrapped), extra : Wgsl.Buffer((F32, Bool)) } -> Wrapped
+flags = |id, inputs| {
+	item = inputs.items.at(id.index)
+	(add, take) = inputs.extra.at(id.index)
+	(count, odd) = item.pair
+	moved = flip(item.point)
+	w = if (take) moved.w + add else moved.w
+	point = { at: moved.at, w, live: moved.live }
+	{ point, pair: (count.plus_wrap(1), !odd), seen: item.seen or take }
+}
+
+vec2 : F32, F32 -> Vec2
+vec2 = |x, y| { x, y }
+
+vec2_value : Vec2 -> Value
+vec2_value = |v| Value.Fields([{ name: "x", value: Value.F32(v.x) }, { name: "y", value: Value.F32(v.y) }])
+
+point_value : Point -> Value
+point_value = |p| Value.Fields([{ name: "at", value: vec2_value(p.at) }, { name: "live", value: Value.Boolean(p.live) }, { name: "w", value: Value.F32(p.w) }])
+
+pair_value : (U32, Bool) -> Value
+pair_value = |(n, flag)| Value.Tuple([Value.U32(n), Value.Boolean(flag)])
+
+wrapped_value : Wrapped -> Value
+wrapped_value = |r| Value.Fields([{ name: "pair", value: pair_value(r.pair) }, { name: "point", value: point_value(r.point) }, { name: "seen", value: Value.Boolean(r.seen) }])
+
+extra_value : (F32, Bool) -> Value
+extra_value = |(x, flag)| Value.Tuple([Value.F32(x), Value.Boolean(flag)])
+
+flag_items : List(Wrapped)
+flag_items = [
+	{ point: { at: vec2(1, 2), w: 3, live: Bool.True }, pair: (4, Bool.False), seen: Bool.False },
+	{ point: { at: vec2(-1, 0.5), w: 0, live: Bool.False }, pair: (0, Bool.True), seen: Bool.True },
+	{ point: { at: vec2(8, -8), w: 2, live: Bool.True }, pair: (7, Bool.True), seen: Bool.False },
+]
+
+flag_extra : List((F32, Bool))
+flag_extra = [(10, Bool.True), (20, Bool.False), (30, Bool.False)]
+
+expect {
+	inputs = { items: Wgsl.Buffer.from_list(flag_items), extra: Wgsl.Buffer.from_list(flag_extra) }
+	direct = ids(3).map(|i| wrapped_value(flags(Wgsl.Id.at(i), inputs)))
+	buffers = [{ name: "extra", items: flag_extra.map(extra_value) }, { name: "items", items: flag_items.map(wrapped_value) }]
+	Interp.dispatch(Wgsl.describe(flags), buffers, 3) == Ok(direct)
+}
+
+expect {
+	points = [{ at: vec2(1.5, 0), w: 2 }, { at: vec2(-3, 1), w: 0.5 }]
+	direct = ids(2).map(|i| Value.F32(nested_item(Wgsl.Id.at(i), { points: Wgsl.Buffer.from_list(points) })))
+	items = points.map(|p| Value.Fields([{ name: "at", value: vec2_value(p.at) }, { name: "w", value: Value.F32(p.w) }]))
+	Interp.dispatch(Wgsl.describe(nested_item), [{ name: "points", items }], 2) == Ok(direct)
+}
+
+expect {
+	xs = [1, -1, 0]
+	Interp.dispatch(Wgsl.describe(bool_out), [{ name: "xs", items: xs.map(|x| Value.F32(x)) }], 3) == Ok([Value.Boolean(Bool.True), Value.Boolean(Bool.False), Value.Boolean(Bool.False)].map(|hit| Value.Fields([{ name: "hit", value: hit }])))
+}
+
+flags_layout : List(Wgsl.Slot)
+flags_layout = match Wgsl.compile(flags) {
+	Ok(compiled) => compiled.layout
+	Err(_) => []
+}
+
+# Leaves depth first in name order, a tuple by index; the type of a binding is the buffer form.
+expect
+	flags_layout.map(|slot| (slot.name, slot.stride, slot.type_name)) == [("in_extra", 8, "S_773b626f_s"), ("in_items", 28, "Wrapped_s"), ("result", 28, "Wrapped_s")]
+		and (List.get(flags_layout, 1).map_ok(|slot| slot.fields) ?? []) == [
+			{ path: "pair.0", kind: U32, offset: 0 },
+			{ path: "pair.1", kind: Bool, offset: 4 },
+			{ path: "point.at.x", kind: F32, offset: 8 },
+			{ path: "point.at.y", kind: F32, offset: 12 },
+			{ path: "point.live", kind: Bool, offset: 16 },
+			{ path: "point.w", kind: F32, offset: 20 },
+			{ path: "seen", kind: Bool, offset: 24 },
+		]
+
+# The kernel reads through the load, writes through the store, and a struct in a struct
+# takes its own two forms.
+expect
+	match Wgsl.compile(flags) {
+		Ok(compiled) => [
+			"struct Wrapped_s {\n\tpair : S_0ec58878_s,\n\tpoint : Point_s,\n\tseen : u32,\n}",
+			"return Wrapped(S_0ec58878_load(s.pair), Point_load(s.point), s.seen != 0u);",
+			"return Wrapped_s(S_0ec58878_store(v.pair), Point_store(v.point), select(0u, 1u, v.seen));",
+			"= Wrapped_load(in_items[n2]);",
+			"result[item] = Wrapped_store(n34);",
+		].all(|text| compiled.kernel.source.contains(text))
+		Err(_) => Bool.False
+	}
+
+# `pack` writes a Bool as 1 or 0 and `unpack` reads any other word as True.
+expect
+	match List.get(flags_layout, 1) {
+		Ok(slot) => {
+			items = flag_items.map(wrapped_value)
+			bytes = Interp.pack(slot, items) ?? []
+			seven = List.set(bytes, 4, 7) ?? []
+			bytes.len() == 84 and bytes.sublist({ start: 16, len: 4 }) == [1, 0, 0, 0] and Interp.unpack(slot, bytes) == Ok(items)
+				and Interp.unpack(slot, seven) == Ok(List.set(items, 0, wrapped_value({ point: { at: vec2(1, 2), w: 3, live: Bool.True }, pair: (4, Bool.True), seen: Bool.False })) ?? [])
+		}
+		Err(_) => Bool.False
+	}
 
 # Two nominals with one short name get their module; alone, the short name.
 expect text_of([Code.ty_of(left_proxy), Code.ty_of(right_proxy)]) == "struct Left_Body {\n\tx : f32,\n}\nstruct Right_Body {\n\ty : u32,\n}\n"
@@ -802,6 +958,9 @@ kernels = [
 	("fe_step", Wgsl.compile(fe_step)),
 	("grid2_cell", Wgsl.compile(grid2_cell)),
 	("grid3_cell", Wgsl.compile(grid3_cell)),
+	("nested_item", Wgsl.compile(nested_item)),
+	("bool_out", Wgsl.compile(bool_out)),
+	("flags", Wgsl.compile(flags)),
 ]
 
 main! = |_args| {

@@ -6,9 +6,12 @@
 # dispatch is 1-D, or a grid of `x` by `y` (`Gpu.dispatch_grid!`, for more than 65535 * 64
 # invocations): the `Wgsl.Id` counts the grid row by row, a row being `x` rounded up to whole
 # workgroups, so a kernel is the same for both. Each field of `Inputs` is one `Wgsl.Buffer(T)`, a read-only storage binding in
-# field order. `Out` is a record or a scalar (one read_write buffer, written at the
-# invocation index) or `Wgsl.Rgba` (a storage texture). A buffer item has only `F32`, `I32`
-# and `U32` fields, so std430 has no padding. The fields of a struct are in name order, not
+# field order. `Out` is a record, a tuple or a scalar (one read_write buffer, written at the
+# invocation index) or `Wgsl.Rgba` (a storage texture). A buffer item is an `F32`, `I32` or
+# `U32`, or a record or tuple of them, of `Bool`s and of such records and tuples, so std430
+# has no padding. A `Bool` is a `u32` in a buffer (1 or 0; any other value reads as
+# `True`); the struct in the buffer is `Name_s`, the one in the code `Name`, with
+# `Name_load` and `Name_store` between them. The fields of a struct are in name order, not
 # in declaration order. A struct has the short name of its nominal type (`Module_Name` for
 # two of one short name), or `S_` and a hash of its fields for a record with no nominal.
 #
