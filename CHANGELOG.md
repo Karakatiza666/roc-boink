@@ -40,6 +40,10 @@
 ### Docs
 - `docs/gpu/WGSL.md` is the user guide of the `wgsl` package: the kernel shape, `compile` and `compile_with` with the options, buffer items and the layout, several outputs with `Wgsl.Own`, the output kinds, `Id.grid2` and `Id.grid3`, `Wgsl.function`, the refusals and `Interp.run_outputs`. `docs/design/gpu-worker-design.md` 8.2 matches the code, and the GUIDE links the guide from the GPU section.
 
+### Changed
+
+- The Talon install line is `tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned`: Talon builds boink with the Roc nightly of the release.
+
 ## 0.0.8 (2026-12-24)
 
 ### Breaking

@@ -485,7 +485,7 @@ For the VS Code extension, on a machine with VS Code and no `boink` on `PATH` (o
 For Talon, publish first: Talon uses no draft and no prerelease. Then, on a clean machine with Talon 0.0.5 or later (Linux x64, Linux arm64, macOS on Apple silicon or Windows x64):
 
 ```
-tln tool install Karakatiza666/roc-boink/boink@VERSION --yes
+tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned --yes
 boink --version
 ```
 
@@ -494,7 +494,7 @@ The output must be `boink VERSION`. Do this check on each of those systems.
 The registry index of Talon can take about one hour to show a new release. `tln tool install` of the new version can fail until then. `--registry direct` skips the index and works at once:
 
 ```
-tln tool install Karakatiza666/roc-boink/boink@VERSION --registry direct --yes
+tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned --registry direct --yes
 ```
 
 For macOS, the job `release-bundle` already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, section 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.

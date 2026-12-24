@@ -4,6 +4,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 
 ## Contents
 
+- [Install](#install)
 - [Editors](#editors)
 - [Script blocks: what is public](#script-blocks-what-is-public)
 - [Shared state](#shared-state)
@@ -39,6 +40,10 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [The markdown package](#the-markdown-package)
 - [Plugins](#plugins)
   - [The markdown plugin](#the-markdown-plugin)
+
+## Install
+
+Install boink with Talon 0.0.5 or later: `tln tool install Karakatiza666/roc-boink/boink@0.0.8 --roc pinned`. The flag makes Talon build boink with the Roc nightly that the release pins; without it, Talon can use another installed compiler.
 
 ## Editors
 
