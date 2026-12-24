@@ -32,6 +32,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
+- [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
 - [An iOS app](#an-ios-app)
@@ -2833,6 +2834,40 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later; a window background on Android 10 and 11). To use your own, put a resource of the same name in the host project (`drawable/splash_icon`, `color/boink_splash_background`, `mipmap/ic_launcher_foreground`, `color/ic_launcher_background`). On iOS replace `LaunchLogo`, `LaunchBackground` and `AppIcon` in `Assets.xcassets` of the host.
+
+## Run a web app in dev mode
+
+`boink dev` builds a web app, serves it and sends each change to the open page. boink serves the page itself, in its own process. The app needs only `boink` and `roc`: no Node.js runs.
+
+```sh
+boink new my-app
+cd my-app
+boink dev app.roc              # or: boink dev app.roc -- /about
+```
+
+boink prints the address on stderr at once, before the first build finishes:
+
+```
+boink dev: http://127.0.0.1:8788/ (watching /home/you/my-app)
+```
+
+The port is 8788 unless you give `--port=N`. A port that is in use gives `boink dev: port N is already in use` and exit code 1.
+
+| What you do | What happens |
+|---|---|
+| Change the markup | The page gets the new markup. No build runs, and the model stays |
+| Change the code | boink builds the app, and the page loads again. The model is kept when the new build can read the saved model |
+| Change a file in `www/` | The page loads again. No build runs |
+| Make a compile error | A panel shows the report over the page, under the line "boink dev: the build failed. The page runs the last good build." The page runs on |
+| Fix the error | The panel goes away |
+
+The server listens on `127.0.0.1` only, so no other computer reaches it. It answers a request only when the `Host` header names `127.0.0.1`, `localhost` or `[::1]`. The port in the header is not checked, so a forwarded port (a devcontainer, `ssh -L`) works. A request of the page that keeps the model also checks `Origin`: the same names, with the `http` scheme. A request with another name gets 403. This stops a web page on another site from reading the dev server through DNS rebinding.
+
+Files in `www/` and `app.wasm` answer one byte range (`Range: bytes=...`, status 206), so a `<video>` in `www/` seeks in `boink dev`. A path with no file extension gets the app's shell, so the routes of the app work after a reload.
+
+boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` header. No file of the web platform uses `SharedArrayBuffer`, so the page does not need cross-origin isolation. The `Cross-Origin-Embedder-Policy` header would also block cross-origin images and fonts that the page loads. An app that needs `SharedArrayBuffer` needs these headers, and the dev server does not add them.
+
+`--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles.
 
 ## Run a DVUI app in dev mode
 

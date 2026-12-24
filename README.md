@@ -61,6 +61,8 @@ Always write `/boink` after the repository name. The bare repository name instal
 
 You also need a [Roc nightly](https://github.com/roc-lang/roc/releases) (the pinned one is in [`.roc-version`](.roc-version)) on your `PATH`, or pass `--roc=<path>` to boink.
 
+That is all you need for the web: `boink new`, `boink dev`, `boink build` and the other commands run with `boink` and `roc` alone, and with no Node.js. Node.js is needed only to run the repository's Playwright tests.
+
 Browsers: An app that sends HTTP, stores data with a task, or runs any task needs JSPI (JavaScript Promise Integration) in the browser. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27 (macOS and iOS). In an older browser such an app does not start (`mount` rejects), and a server-rendered page stays readable. An app with no tasks needs no JSPI. Blitz, DVUI and macOS have no browser, so the floor does not apply to them.
 
 When you run roc yourself (`roc check`, `roc test`, `roc run`, `roc build`), pass `--specialize=yes`. boink and the repo scripts pass it already. Without it the pinned compiler can crash on some apps ([docs/repro/view-persist-no-specialize.md](docs/repro/view-persist-no-specialize.md), [docs/DEVELOPING.md](docs/DEVELOPING.md#release-bundles-and-using-them)).

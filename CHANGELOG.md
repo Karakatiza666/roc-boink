@@ -5,6 +5,7 @@
 - The `wgsl` package: a `Wgsl.Slot` of `Compiled.layout` now has `role`, `atomic` and `type_name`, its `fields` are `{ path, kind, offset }`, and the name of an input is its WGSL variable, `in_<field>`. The structs of a kernel are no longer `S0`, `S1`: a nominal type gives its short name (`Module_Name` for two of one short name), a record with no nominal gives `S_` and a hash of its fields. New: `Wgsl.layout_of` and `Wgsl.struct_text` give the layout and the WGSL structs of an item type, for packers and hand-written WGSL. The fields of a struct are in name order, not in declaration order.
 - The `wgsl` package: `Interp.Value` has the tag `Tagged` (an output-kind tag and its payload), and `Interp.Error` has `Race` and `Mismatch`, so a `match` on them needs an arm for each.
 - The `wgsl` package: `Wgsl.compile_inline` is removed. Call `Wgsl.compile`, which translates a helper that takes a `Wgsl.Buffer`.
+- `boink dev --server=PATH` is gone: `boink dev` exits with code 2 and a message. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles (boink 0.0.8 cannot run `boink dev` on an app that names them).
 
 ### New
 
@@ -33,6 +34,8 @@
 - A kernel of the `wgsl` package has more output kinds, alone or as fields of a record of outputs: `Wgsl.Scatter(a)` (`Write(index, item)` or `Skip`), `Wgsl.Append(a)` (`Push(item)` or `Skip`: a counter binding `count` or `out_<field>_count`, then the items) and the bins `Wgsl.Sum`, `Wgsl.SumWrap`, `Wgsl.Min`, `Wgsl.Max` and `Wgsl.Or` of `U32` or `I32` (`Bin(index, amount)` or `Skip`, on WGSL atomics). A kernel with no `Wgsl.Own` output ends the extra invocations itself (`if id.index >= n { return Skip }`).
 - `Interp.run_outputs(graph, buffers, { count, padded, outputs })` runs every kind in one order, invocation 0 first and the outputs of one invocation in name order. Each output has an init (`Own`, the target items of a `Scatter`, the `start` and `capacity` of an `Append`, the items of the bins), and the result is the items of each, or `{ count, items, dropped }` for an `Append`. Two writes of one index are the error `Race`, an index past the end is `OutOfRange`, a `Sum` that wraps is `Overflow`, an init that does not fit the outputs is `Mismatch`. With `padded`, the run is whole workgroups of 64, so a read past the end of an input shows a missing guard. `Interp.same_set` compares an `Append` list read back from the GPU, whose order changes from run to run.
 - `core.Worker` services: a pure state machine with a name that keeps its state between messages, on a thread of its own. The app lists it in `main` (`services:`, made with `Worker.service`), and a task starts it with `Worker.open!` and stops it with `Worker.close!`. On the web each service has a dedicated worker that keeps one wasm instance, and each message updates the state in place.
+- `boink dev` on the web needs no Node.js: boink serves the page itself, on 127.0.0.1, and prints the URL at once. The server answers byte ranges of the files of `www/`, so a `<video>` seeks in `boink dev`.
+- `boink strip-js IN OUT` removes the comments of a JavaScript file, with the same output as the stripper of the repository's scripts.
 
 ### Tests and tools
 
@@ -44,6 +47,8 @@
 
 ### Changed
 
+- `boink build` and `boink site` of an app on a checkout of this repository strip the comments of its runtime and add-ons without Node.js. The release script does the same with `boink strip-js`.
+- `boink dev` on the web answers 403 to a request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` (any port). It sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` header.
 - The Talon install line is `tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned`: Talon builds boink with the Roc nightly of the release.
 
 ## 0.0.8 (2026-12-24)
