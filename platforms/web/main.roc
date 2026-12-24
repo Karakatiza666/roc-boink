@@ -31,8 +31,7 @@ platform ""
 		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
 		"roc_render_page": page_for_host,
-		"roc_service_start": service_start_for_host,
-		"roc_service_step": service_step_for_host,
+		"roc_service": service_for_host,
 		"roc_view": view_for_host,
 	}
 	hosted {
@@ -56,7 +55,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service_start", "service_step", "service_drop", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
 		},
 	}
 
@@ -207,26 +206,29 @@ job_for_host = |msg|
 	}
 
 # A service of `main.services` (core `Worker`), in a worker's own instance that never ran
-# `roc_init` and that the host keeps. The message is the name, a 0 byte and the start bytes.
-service_start_for_host : List(U8) -> Try(Box(Worker.Run), Str)
-service_start_for_host = |msg|
+# `roc_init` and that the host keeps. One entry: with no `Run` (`Err({})`) the message is the
+# name, a 0 byte and the start bytes, and the answer is the first `Run`, or none and the error
+# text; with a `Run` it is one step, which consumes the box (the state is updated in place).
+# With no `services` in `main` the entry is one line.
+service_for_host : Try(Box(Worker.Run), {}), List(U8) -> (Try(Box(Worker.Run), {}), List(U8))
+service_for_host = |run, msg|
 	match main.?services {
-		# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes` (lambda_solve)
-		# of the apps with no services.
 		Ok(services) =>
-			match Worker.start_message(services, msg) {
-				Ok(r) => Ok(Box.box(r))
-				Err(why) => Err(why)
+			match run {
+				Ok(b) => {
+					(r, out) = Worker.step(Box.unbox(b), msg)
+					(Ok(Box.box(r)), out)
+				}
+				# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes`
+				# (lambda_solve) of the apps with no services.
+				Err({}) =>
+					match Worker.start_message(services, msg) {
+						Ok(r) => (Ok(Box.box(r)), [])
+						Err(why) => (Err({}), why.to_utf8())
+					}
 			}
-		Err(MissingField) => Err("no services in main")
+		Err(MissingField) => (run, [])
 	}
-
-# One message of a service: the box is consumed, so the state is updated in place.
-service_step_for_host : Box(Worker.Run), List(U8) -> (Box(Worker.Run), List(U8))
-service_step_for_host = |b, msg| {
-	(r, out) = Worker.step(Box.unbox(b), msg)
-	(Box.box(r), out)
-}
 
 # Apply a reply. The model box is consumed, so the write is in place.
 apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)

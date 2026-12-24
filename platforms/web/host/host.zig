@@ -474,46 +474,27 @@ export fn run_job(ptr: usize, len: usize) *const [2]u32 {
     return &JOB_OUT;
 }
 
-/// The answer of `service_start` and `service_step`: [run box, bytes ptr, bytes len].
+/// The answer of `service`: [run box (0: none), bytes ptr, bytes len].
 var SERVICE_OUT: [3]u32 = undefined;
-/// The start error text, or the answer of the last step: JS copies it before the next call.
-var SERVICE_TEXT: RocStr = undefined;
+/// The bytes of the last answer: JS copies them before the next call, which frees them.
 var SERVICE_LAST: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
 
 /// A `core.Worker` service (jobs.js), in a worker's own instance that the host keeps and that
-/// never ran `start`. The message is the name, a 0 byte and the start bytes. A box of 0: the
-/// start failed, and the bytes are the error text (the instance is dropped after it).
-export fn service_start(ptr: usize, len: usize) *const [3]u32 {
+/// never ran `start`. `run` 0: start, the bytes are the name, a 0 byte and the start bytes, and
+/// a box of 0 back means the start failed (the bytes are why). Else one step: `run` is consumed
+/// and the next one comes back with the answer.
+export fn service(run: usize, ptr: usize, len: usize) *const [3]u32 {
     lib.canary.writeStackCanary();
     lib.roc.LOG_CRASH = true;
-    const r = abi.roc_service_start(bytesFrom(ptr, len));
-    switch (r.tag) {
-        .Ok => SERVICE_OUT = .{ @intCast(@intFromPtr(r.payload_ok())), 0, 0 },
-        .Err => {
-            SERVICE_TEXT = r.payload_err();
-            const t = slice(&SERVICE_TEXT);
-            SERVICE_OUT = .{ 0, @intCast(@intFromPtr(t.ptr)), @intCast(t.len) };
-        },
-    }
-    return &SERVICE_OUT;
-}
-
-/// One message of a service: `run` is consumed (the state is updated in place) and the next
-/// one comes back with the answer. The answer of the step before is freed here.
-export fn service_step(run: usize, ptr: usize, len: usize) *const [3]u32 {
-    lib.canary.writeStackCanary();
-    service_drop();
-    const r = abi.roc_service_step(@ptrFromInt(run), bytesFrom(ptr, len));
+    SERVICE_LAST.decref(ROC_HOST);
+    var arg: abi.Service_for_hostArg0Result = undefined;
+    arg.tag = if (run == 0) .Err else .Ok;
+    if (run != 0) @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = run;
+    const r = abi.roc_service(arg, bytesFrom(ptr, len));
     SERVICE_LAST = r._1;
     const out = SERVICE_LAST.items();
-    SERVICE_OUT = .{ @intCast(@intFromPtr(r._0)), @intCast(@intFromPtr(out.ptr)), @intCast(out.len) };
+    SERVICE_OUT = .{ if (r._0.tag == .Ok) @intCast(@intFromPtr(r._0.payload_ok())) else 0, @intCast(@intFromPtr(out.ptr)), @intCast(out.len) };
     return &SERVICE_OUT;
-}
-
-/// Free the answer of the last step (JS has copied it).
-export fn service_drop() void {
-    SERVICE_LAST.decref(ROC_HOST);
-    SERVICE_LAST = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
 }
 
 /// A block handle from JS: its low and high words (runtime.js `two`).

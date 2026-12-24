@@ -185,7 +185,7 @@ Worker :: [].{
 		}
 	}
 
-	## For platforms (`roc_service_start`): the message is the service's name, a 0 byte and the
+	## For platforms (`roc_service`, with no `Run`): the message is the service's name, a 0 byte and the
 	## start bytes.
 	start_message : List(Worker.Service), List(U8) -> Try(Worker.Run, Str)
 	start_message = |services, msg| {
@@ -200,7 +200,7 @@ Worker :: [].{
 		}
 	}
 
-	## For platforms (`roc_service_step`): one message in, the next `Run` and the answer out.
+	## For platforms (`roc_service`, with a `Run`): one message in, the next `Run` and the answer out.
 	step : Worker.Run, List(U8) -> (Worker.Run, List(U8))
 	step = |r, msg| (r.next)(msg)
 }

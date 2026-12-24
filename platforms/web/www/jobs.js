@@ -17,9 +17,9 @@
 //        port is closed or lost.
 // A job runs in a wasm instance of its own, made for it in the worker: the app's `roc_job`
 // (export `run_job`), never `roc_init`. A timeout and a stop terminate the worker. A service has
-// a worker of its own (not one of the pool) that keeps one instance: `service_start` gives the
-// service's `Run` box, and each message is one `service_step`, which consumes the box and gives
-// the next one. The messages are copies of bytes (no SharedArrayBuffer).
+// a worker of its own (not one of the pool) that keeps one instance: `service(0, ...)` gives the
+// service's `Run` box, and each message is one `service(run, ...)`, which consumes the box and
+// gives the next one. The messages are copies of bytes (no SharedArrayBuffer).
 // The worker's script is `work` below, from a blob URL, so a built site needs no other file (a
 // page with a Content-Security-Policy needs `worker-src blob:`).
 
@@ -75,13 +75,12 @@ function work() {
       try {
         if (!kept) throw new Error('the service is lost');
         const t0 = performance.now();
-        const out = x.service_step(run, ...put(data.step));
+        const out = x.service(run, ...put(data.step));
         const ms = performance.now() - t0;
         const [r, p, n] = new Uint32Array(x.memory.buffer, out, 3);
         if (!x.stack_canary_ok()) throw new Error('stack overflow');
         run = r;
         const bytes = mem().slice(p, p + n);
-        x.service_drop();
         postMessage({ bytes, ms, heap: x.memory.buffer.byteLength }, [bytes.buffer]);
       } catch (e) {
         kept = false;
@@ -92,7 +91,7 @@ function work() {
     try {
       await make();
       if (data.service !== undefined) {
-        const out = x.service_start(...put(named(data.service, data.input)));
+        const out = x.service(0, ...put(named(data.service, data.input)));
         const [r, p, n] = new Uint32Array(x.memory.buffer, out, 3);
         if (!x.stack_canary_ok()) throw new Error('stack overflow');
         if (!r) return postMessage({ error: decoder.decode(mem().slice(p, p + n)) });
