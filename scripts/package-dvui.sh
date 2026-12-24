@@ -24,7 +24,7 @@
 #       exit check) and counter with `--smoke`, check that the window binary links SDL
 #       statically and carries no debug info, and (with a display) run widgets from /
 #       with its assets folder moved away: its embedded image must be on screen.
-#   scripts/package-dvui.sh platform DIR window|headless CORE [TARGET...]
+#   scripts/package-dvui.sh platform DIR window|headless|gpu CORE [TARGET...]
 #       One platform directory from the built hosts (zig-out/dvui-release/): the Roc modules,
 #       main.roc with `core: "CORE"` and the targets of release path B, and targets/TARGET/
 #       with the host and the C runtime files (with the window host also libSDL3.a, and on
@@ -33,6 +33,9 @@
 #       from Zig; zig build dvui-release -Ddvui-target=x86_64-windows-gnu) and arm64mac (the
 #       directory that `scripts/release-dvui.sh mac-targets` made on a Mac, in
 #       DVUI_MAC_TARGETS: its files and its link line as they are). The SDK takes x64glibc only.
+#       `gpu` adds the GPU host of an app that uses core GpuDevice to the window platform in
+#       DIR: gpu.roc (main.roc with libhost-gpu.a), targets/TARGET/libhost-gpu.a, gpu/TARGET/
+#       with wgpu-native and gpu/wgpu-native.md (dvui-release -Ddvui -Dgpu).
 #   scripts/package-dvui.sh license-files DIR
 #       LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (the code inside an
 #       executable: the host's parts, the C runtime files and the Rust crates of
@@ -252,6 +255,14 @@ target_licenses() {
 			echo
 		} >> "$out"
 	fi
+	if [ -f "$dir/gpu.roc" ]; then
+		{
+			echo "## wgpu-native (gpu/TARGET/, the GPU library of an app that uses core GpuDevice; MIT or Apache-2.0)"
+			echo
+			echo "\`targets/TARGET/libhost-gpu.a\` loads it at run time; \`boink build\` puts it beside such an app. Every license text of the library and of its Rust crates is \`gpu/wgpu-native.md\`, which goes beside the program too."
+			echo
+		} >> "$out"
+	fi
 	if [ -d "$dir/targets/arm64mac" ] || [ -d "$dir/headless/targets/arm64mac" ]; then
 		tbd=$(find "$dir" -path '*targets/arm64mac/*.tbd' | LC_ALL=C sort | head -1)
 		{
@@ -337,7 +348,7 @@ mac_dir() {
 		entry+="\"$f\", "
 		n=$((n + 1))
 	done
-	[ "$n" = "$(find "$from/$flavor" -type f | wc -l | tr -d ' ')" ] || { echo "package-dvui: $from/$flavor has a file that $flavor.inputs does not list" >&2; exit 1; }
+	[ "$n" = "$(find "$from/$flavor" -type f ! -name libhost-gpu.a | wc -l | tr -d ' ')" ] || { echo "package-dvui: $from/$flavor has a file that $flavor.inputs does not list" >&2; exit 1; }
 	case $entry in *'"libhost.a", app, '*) ;; *) echo "package-dvui: $from/$flavor.inputs does not start with libhost.a and app" >&2; exit 1 ;; esac
 	entry="[${entry%, }]"
 }
@@ -398,6 +409,43 @@ platform_dir() {
 		},
 ' "		# Release path B: a prebuilt host, so \`roc build\` makes the executable.
 $entries"
+}
+
+# gpu_platform DIR TARGET...: the GPU host of an app that uses core GpuDevice, beside the window
+# platform of DIR (same SDL3, AccessKit and C runtime files): gpu.roc, targets/T/libhost-gpu.a,
+# gpu/T/ (wgpu-native, loaded at run time) and gpu/wgpu-native.md (its license list).
+gpu_platform() {
+	local dir=$1 t from lib host notices=zig-out/dvui-release/window-gpu/wgpu-native.md
+	shift
+	[ -f "$dir/main.roc" ] || { echo "package-dvui: gpu: no window platform in $dir" >&2; exit 1; }
+	[ -f "$notices" ] || { echo "package-dvui: $notices missing (zig build -Dgpu dvui-release -Ddvui)" >&2; exit 1; }
+	for t in "$@"; do
+		lib=libwgpu_native.so
+		case $t in
+		x64glibc) from=zig-out/dvui-release/window-gpu host=$from/libhost.a ;;
+		arm64glibc) from=zig-out/dvui-release/aarch64-linux/window-gpu host=$from/libhost.a ;;
+		x64mingw) from=zig-out/dvui-release/x86_64-windows/window-gpu host=$from/libhost.a lib=wgpu_native.dll ;;
+		arm64mac) from=${DVUI_MAC_TARGETS:-}/gpu host=${DVUI_MAC_TARGETS:-}/window/libhost-gpu.a lib=libwgpu_native.dylib ;;
+		*) echo "package-dvui: gpu: target $t" >&2; exit 2 ;;
+		esac
+		[ -f "$host" ] && [ -f "$from/$lib" ] || { echo "package-dvui: gpu: $host or $from/$lib missing (dvui-release -Ddvui -Dgpu; arm64mac: mac-targets)" >&2; exit 1; }
+		[ -d "$dir/targets/$t" ] || { echo "package-dvui: gpu: the window platform has no target $t" >&2; exit 1; }
+		cp "$host" "$dir/targets/$t/libhost-gpu.a"
+		chmod u+w "$dir/targets/$t/libhost-gpu.a"
+		# The Mac job normalized its archives.
+		[ "$t" = arm64mac ] || normalize "$dir/targets/$t/libhost-gpu.a"
+		mkdir -p "$dir/gpu/$t"
+		cp "$from/$lib" "$dir/gpu/$t/$lib"
+	done
+	cp "$notices" "$dir/gpu/wgpu-native.md"
+	python3 -I - "$dir" <<'EOF'
+import sys
+d = sys.argv[1]
+s = open(d + "/main.roc").read()
+if '"libhost.a"' not in s:
+    sys.exit(f"{d}/main.roc: no libhost.a")
+open(d + "/gpu.roc", "w").write(s.replace('"libhost.a"', '"libhost-gpu.a"'))
+EOF
 }
 
 sdk() {
@@ -675,10 +723,16 @@ sdk) sdk "$@" ;;
 smoke) smoke "$@" ;;
 app) app "$@" ;;
 platform)
-	[ $# -ge 3 ] || { echo "usage: package-dvui.sh platform DIR window|headless CORE [TARGET...]" >&2; exit 2; }
+	[ $# -ge 3 ] || { echo "usage: package-dvui.sh platform DIR window|headless|gpu CORE [TARGET...]" >&2; exit 2; }
 	# Default: both Linux architectures. release-dvui.sh names the release's targets; the SDK archive is x86_64 only.
 	[ $# -gt 3 ] || set -- "$@" x64glibc arm64glibc
-	platform_dir "$@"
+	if [ "$2" = gpu ]; then
+		dir=$1
+		shift 3
+		gpu_platform "$dir" "$@"
+	else
+		platform_dir "$@"
+	fi
 	;;
 license-files)
 	[ $# -eq 1 ] && [ -d "$1" ] || { echo "usage: package-dvui.sh license-files DIR (an existing directory)" >&2; exit 2; }

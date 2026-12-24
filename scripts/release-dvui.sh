@@ -4,7 +4,7 @@
 # | Bundle                  | Kind     | From              | Holds                                            |
 # |-------------------------|----------|-------------------|--------------------------------------------------|
 # | roc-boink-dvui          | package  | packages/dvui     | the .roc modules (Dvui, Prop, Style, ...), the license files |
-# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules and one targets/ directory each for x64glibc (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a, the C runtime files), arm64glibc (the same without AccessKit: no screen readers), x64mingw (the window host, SDL3, AccessKit, the MinGW runtime and import libraries) and arm64mac (made on a Mac: libhost.a, libSDL3.a, libaccesskit.a, .tbd stubs); headless/: the headless platform as a whole directory (its main.roc, the modules, the four targets/ with the headless host, no SDL); LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
+# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules and one targets/ directory each for x64glibc (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a, the C runtime files), arm64glibc (the same without AccessKit: no screen readers), x64mingw (the window host, SDL3, AccessKit, the MinGW runtime and import libraries) and arm64mac (made on a Mac: libhost.a, libSDL3.a, libaccesskit.a, .tbd stubs); headless/: the headless platform as a whole directory (its main.roc, the modules, the four targets/ with the headless host, no SDL); gpu.roc: the window platform with the GPU host (targets/T/libhost-gpu.a) for an app that uses core GpuDevice, and gpu/T/ (wgpu-native) with gpu/wgpu-native.md; LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
 #
 # An app names one URL: `pf: platform "<roc-boink-dvui-platform URL>"`, with core and
 # `dvui: "<roc-boink-dvui URL>"`. `roc build app.roc` makes the window app. `boink build
@@ -31,8 +31,10 @@
 #       window builds with plain roc (counter --smoke, stdio --boink-run), the headless builds
 #       with `--replace-dep URL <cache>/<hash>/headless/main.roc` (counter --smoke, lines
 #       --boink-run; no SDL in them, a fourth of the window build at most), and with BOINK set,
-#       counter with `boink build --headless` (the same executable as the build by hand) and a
-#       .boink app (examples/dvui/counter) built with boink and run on its script. Prints
+#       counter with `boink build --headless` (the same executable as the build by hand), a
+#       .boink app (examples/dvui/counter) built with boink and run on its script, and a counter
+#       that uses core GpuDevice built with boink for each target (gpu.roc picked, wgpu-native
+#       beside it) and started with no display. Prints
 #       the sizes (download, expanded, each executable). Counter also links for arm64glibc,
 #       x64mingw and arm64mac (the targets the platform has; nothing here can run them).
 #   scripts/release-dvui.sh mac-targets OUT_DIR
@@ -109,6 +111,8 @@ print(m["base_url"].rstrip("/"))
 	scripts/package-dvui.sh platform "$st" window "$core_url" $targets || die "release_dvui: the window platform's stage"
 	# shellcheck disable=SC2086
 	scripts/package-dvui.sh platform "$st/headless" headless "$core_url" $targets || die "release_dvui: the headless platform's stage"
+	# shellcheck disable=SC2086
+	scripts/package-dvui.sh platform "$st" gpu "$core_url" $targets || die "release_dvui: the GPU platform's stage"
 	scripts/package-dvui.sh license-files "$st" || die "release_dvui: the license files"
 	dvui_one_core "$st" "$core_url" || die "release_dvui: the stage of roc-boink-dvui-platform has a second core"
 	# shellcheck disable=SC2086
@@ -156,7 +160,7 @@ dvui_mac_given() {
 # dvui_target_sizes STAGE: the bytes of each target directory, window and headless.
 dvui_target_sizes() {
 	local d
-	for d in "$1"/targets/* "$1"/headless/targets/*; do
+	for d in "$1"/targets/* "$1"/headless/targets/* "$1"/gpu/*; do
 		echo "[release-dvui] size: ${d#"$1"/}: $(du -sb --apparent-size "$d" | cut -f1) B" >&2
 	done
 }
@@ -183,29 +187,32 @@ dvui_one_core() {
 
 # dvui_target_files STAGE TARGET...: each main.roc of the stage (the root's and headless/'s) lists
 # exactly the targets TARGET, and the files of each target's `inputs` are in its targets/
-# directory. roc bundle checks only the root's.
+# directory; the GPU platform gpu.roc has the same, and gpu/T/ wgpu-native and gpu/wgpu-native.md.
+# roc bundle checks only the root's.
 dvui_target_files() {
 	python3 -I - "$@" <<'PY'
 import os, re, sys
 stage, want = sys.argv[1], sorted(sys.argv[2:])
 bad, mains = [], 0
 for at, _, files in os.walk(stage):
-    if "main.roc" not in files:
-        continue
-    mains += 1
-    main = os.path.join(at, "main.roc")
-    s = open(main).read()
-    d = re.search(r'inputs_dir: "([^"]*)"', s)
-    listed = re.findall(r"^\t\t([a-z0-9]+): \{\n\t\t\tinputs: \[([^\]]*)\]", s, re.M)
-    if sorted(t for t, _ in listed) != want:
-        bad.append(f"{main}: the targets are {sorted(t for t, _ in listed)}, not {want}")
-    for t, inputs in listed:
-        for f in re.findall(r'"([^"]+)"', inputs):
-            p = os.path.join(at, d.group(1) if d else "targets/", t, f)
-            if not os.path.isfile(p):
-                bad.append(f"{main}: the {t} input {f} is not in the stage ({p})")
-if mains != 2:
-    bad.append(f"{mains} main.roc in the stage, not the root's and headless/'s")
+    for main in [os.path.join(at, n) for n in ("main.roc", "gpu.roc") if n in files]:
+        mains += 1
+        s = open(main).read()
+        d = re.search(r'inputs_dir: "([^"]*)"', s)
+        listed = re.findall(r"^\t\t([a-z0-9]+): \{\n\t\t\tinputs: \[([^\]]*)\]", s, re.M)
+        if sorted(t for t, _ in listed) != want:
+            bad.append(f"{main}: the targets are {sorted(t for t, _ in listed)}, not {want}")
+        for t, inputs in listed:
+            for f in re.findall(r'"([^"]+)"', inputs):
+                p = os.path.join(at, d.group(1) if d else "targets/", t, f)
+                if not os.path.isfile(p):
+                    bad.append(f"{main}: the {t} input {f} is not in the stage ({p})")
+if mains != 3:
+    bad.append(f"{mains} platform files in the stage, not main.roc, gpu.roc and headless/main.roc")
+libs = {"x64glibc": "libwgpu_native.so", "arm64glibc": "libwgpu_native.so", "x64mingw": "wgpu_native.dll", "arm64mac": "libwgpu_native.dylib"}
+for p in [os.path.join("gpu", t, libs[t]) for t in want if t in libs] + [os.path.join("gpu", "wgpu-native.md")]:
+    if not os.path.isfile(os.path.join(stage, p)):
+        bad.append(f"{p} is not in the stage")
 for b in bad:
     print("release-dvui:", b, file=sys.stderr)
 sys.exit(1 if bad else 0)
@@ -222,6 +229,8 @@ PY
 # changed text, fails).
 dvui_license_check() {
 	dvui_license_files "$@" || return 1
+	# Every license text that wgpu-native's list names is in the list, in full.
+	python3 -I scripts/wgpu_notices.py check "$1/gpu/wgpu-native.md" >&2 || return 1
 	# Every crate of libaccesskit.a, and Rust's own texts: the list is regenerated and compared.
 	python3 -I scripts/accesskit-licenses.py --verify "$1"
 }
@@ -257,6 +266,7 @@ for f in texts:
 ZIG, MINGW = "## Zig standard library", "## MinGW-w64 runtime and import libraries"
 host = {
     "libhost.a": ["## DVUI (MIT)", "## Taffy", "## tls-records", ZIG],
+    "libhost-gpu.a": ["## DVUI (MIT)", "## Taffy", "## tls-records", ZIG, "## wgpu-native"],
     "libSDL3.a": ["## SDL 3 (zlib)", "## stb_truetype"],
     "libaccesskit.a": ["## AccessKit", "## AccessKit Rust crates"],
 }
@@ -302,6 +312,8 @@ for at, _, files in os.walk(st):
             tbd = open(p, encoding="utf-8").read()
             if "# Generated by scripts/macos-stub-gen.py" not in tbd or "# Licence: UPL-1.0" not in tbd:
                 bad.append(f"{p} has no license header of the stub generator")
+if not text("gpu/wgpu-native.md").strip():
+    bad.append("gpu/wgpu-native.md is empty")
 if "## Roc builtins" not in lic:
     bad.append("THIRD_PARTY_LICENSES.md has no section for the Roc builtins")
 if seen == 0:
@@ -350,7 +362,7 @@ PY
 
 # dvui_prefetch: the dependencies of the plain zig builds, then of the -Ddvui ones (zig_prefetch,
 # scripts/release-lib.sh: each retried, in capped jobs of its own).
-dvui_prefetch() { zig_prefetch && zig_prefetch -Ddvui; }
+dvui_prefetch() { zig_prefetch && zig_prefetch -Ddvui -Dgpu; }
 
 # dvui_steps: the prefetch of the dependencies (zig_prefetch: retried, its own capped jobs;
 # `build` here and in release-platforms.sh runs it directly, not inside a job), then the host
@@ -359,11 +371,12 @@ dvui_prefetch() { zig_prefetch && zig_prefetch -Ddvui; }
 dvui_steps() {
 	echo "scripts/release-dvui.sh prefetch"
 	echo "tools/zig/zig build dvui-release"
-	echo "tools/zig/zig build dvui-release -Ddvui"
+	# -Dgpu: also the GPU host (window-gpu) and wgpu-native; its license list needs cargo.
+	echo "tools/zig/zig build dvui-release -Ddvui -Dgpu"
 	# Linux arm64, cross-built: both hosts (AccessKit off: no library for it).
-	echo "tools/zig/zig build dvui-release -Ddvui -Ddvui-target=aarch64-linux-gnu"
+	echo "tools/zig/zig build dvui-release -Ddvui -Dgpu -Ddvui-target=aarch64-linux-gnu"
 	# Windows x64, cross-built: both hosts. macOS arm64 comes from the Mac job (mac-targets).
-	echo "tools/zig/zig build dvui-release -Ddvui -Ddvui-target=x86_64-windows-gnu"
+	echo "tools/zig/zig build dvui-release -Ddvui -Dgpu -Ddvui-target=x86_64-windows-gnu"
 }
 
 # ---------------------------------------------------------------- the macOS half (bash 3.2 too)
@@ -416,7 +429,7 @@ dvui_mac_targets() {
 	local out=$1 sdk from=zig-out/dvui-release/aarch64-macos f n
 	[ "$(uname -s) $(uname -m)" = "Darwin arm64" ] || die "mac-targets runs on an Apple silicon Mac (the window host needs the macOS SDK)"
 	sdk=${MACOS_SDK:-$(xcrun --sdk macosx --show-sdk-path)} || die "no macOS SDK (xcrun)"
-	local opts="-Droc=$roc -Ddvui -Ddvui-target=aarch64-macos.$DVUI_MAC_MIN"
+	local opts="-Droc=$roc -Ddvui -Dgpu -Ddvui-target=aarch64-macos.$DVUI_MAC_MIN"
 	# DVUI, SDL3 and AccessKit are downloads: list the steps first (it fetches them), three tries.
 	for n in 1 2 3; do
 		# shellcheck disable=SC2086
@@ -427,13 +440,16 @@ dvui_mac_targets() {
 	rm -rf "$from"
 	# shellcheck disable=SC2086
 	tools/zig/zig build dvui-release $opts --summary all || die "zig build dvui-release for macOS"
-	for f in window/libhost.a window/libSDL3.a window/libaccesskit.a headless/libhost.a; do
+	for f in window/libhost.a window/libSDL3.a window/libaccesskit.a headless/libhost.a window-gpu/libhost.a window-gpu/libwgpu_native.dylib; do
 		[ -s "$from/$f" ] || die "zig build did not make $from/$f"
 	done
 	rm -rf "$out"
-	mkdir -p "$out/window" "$out/headless"
+	mkdir -p "$out/window" "$out/headless" "$out/gpu"
 	cp "$from/window/libhost.a" "$from/window/libSDL3.a" "$from/window/libaccesskit.a" "$out/window/"
 	cp "$from/headless/libhost.a" "$out/headless/"
+	# The GPU host is stubbed with the window host (one stub set); its wgpu-native is loaded at run time.
+	cp "$from/window-gpu/libhost.a" "$out/window/libhost-gpu.a"
+	cp "$from/window-gpu/libwgpu_native.dylib" "$out/gpu/"
 	chmod -R u+w "$out"
 	# RB1: deterministic ar headers, no debug info (and so no build path).
 	python3 -I scripts/release-normalize.py "$out/window" "$out/headless" || die "the staged archives were not normalized"
@@ -488,6 +504,12 @@ dvui_mac_check() {
 			dvui_mac_build "$w/app-$flavor/$app.roc" "$w/run/$app-$flavor"
 		done
 	done
+	# The GPU platform links counter (not run: a window of the session has no check here).
+	if [ "${DVUI_MAC_LINK_ONLY:-}" != 1 ]; then
+		DVUI_MAC_TARGETS=$mac scripts/package-dvui.sh platform "$w/pf-window" gpu - arm64mac || die "mac-check: the GPU platform"
+		sed 's#"../pf-window/main.roc"#"../pf-window/gpu.roc"#' "$w/app-window/counter.roc" > "$w/app-window/counter_gpu.roc"
+		dvui_mac_build "$w/app-window/counter_gpu.roc" "$w/run/counter-gpu"
+	fi
 	if [ "${DVUI_MAC_LINK_ONLY:-}" = 1 ]; then
 		echo "[release-dvui] mac-check: link only, nothing was run"
 		return 0
@@ -518,6 +540,57 @@ dvui_mac_check() {
 
 # ---------------------------------------------------------------- the check
 # dvui_check RELEASE_DIR: see the header. Fails with the number of failed checks.
+# dvui_check_gpu: the part of dvui_check for an app that uses core GpuDevice (`boink build` picks
+# gpu.roc and puts wgpu-native beside the program; dvui_check's variables). Each target of the
+# bundle links. The x86_64 Linux program starts with no display (SDL offscreen) and loads the
+# wgpu-native beside it; with no Vulkan adapter it stops at that step, which also proves it.
+dvui_check_gpu() {
+	local t lib exe code rc=0 dir=$home/.cache/roc/packages/$h
+	mkdir -p "$w/gpu"
+	python3 -I - "$w/app/counter.roc" "$w/gpu/gpuapp.roc" <<'PY' || return 1
+import sys
+s = open(sys.argv[1]).read()
+def rep(a, b):
+    global s
+    assert s.count(a) == 1, a
+    s = s.replace(a, b)
+rep("import core.Ctx\n", "import core.Ctx\nimport core.Io\nimport core.GpuDevice\n")
+rep("init! = |_args, _ctx| { count: 0 }", "init! = |_args, ctx| {\n\tctx.run!(probe!)\n\t{ count: 0 }\n}\n\nprobe! : Io(Model) => Try({}, [Canceled])\nprobe! = |io|\n\tmatch GpuDevice.open!(io) {\n\t\tErr(Canceled) => Err(Canceled)\n\t\t_ => Ok({})\n\t}")
+open(sys.argv[2], "w").write(s)
+PY
+	printf 'expect text label "0"\nclose\n' > "$w/gpu/gpu.in"
+	for t in x64glibc arm64glibc x64mingw arm64mac; do
+		case " $(sed -n 's/^\t\t\([a-z0-9]*\): {$/\1/p' "$dir/gpu.roc" | tr '\n' ' ')" in *" $t "*) ;; *) continue ;; esac
+		lib=libwgpu_native.so
+		[ "$t" != x64mingw ] || lib=wgpu_native.dll
+		[ "$t" != arm64mac ] || lib=libwgpu_native.dylib
+		exe=$w/gpu/$t/gpuapp
+		mkdir -p "${exe%/*}"
+		if (cd "$w/gpu" && "${renv[@]}" "$BOINK" build --roc=roc --opt=speed --target="$t" --output="$exe" gpuapp.roc > "$exe.log" 2>&1) &&
+			cmp -s "$dir/gpu/$t/$lib" "${exe%/*}/$lib" && cmp -s "$dir/gpu/wgpu-native.md" "${exe%/*}/wgpu-native.md"; then
+			echo "[release-dvui] GPU app for $t: boink build picked gpu.roc; wgpu-native and its license list are beside it"
+		else
+			bad "boink build of a GPU app for $t"
+			tail -15 "$exe.log"
+			rc=1
+		fi
+	done
+	exe=$w/gpu/x64glibc/gpuapp
+	[ -x "$exe" ] || return 1
+	grep -q 'BOINK_WGPU_LIB' "$exe" || { bad "the GPU app has not the GPU host inside"; rc=1; }
+	(cd / && "${hl[@]}" SDL_VIDEO_DRIVER=offscreen BOINK_GPU_FALLBACK=1 BOINK_LOG=0 BOINK_CHECK=1 timeout 120 "$exe" --input "$w/gpu/gpu.in" > "$w/gpu/run.out" 2> "$w/gpu/run.err") && code=0 || code=$?
+	if [ "$code" -eq 0 ] && grep -q '^\[host\] gpu: window 1 shown' "$w/gpu/run.err"; then
+		echo "[release-dvui] GPU app: draws with the wgpu-native beside it (SDL offscreen)"
+	elif grep -q 'no adapter' "$w/gpu/run.err"; then
+		echo "[release-dvui] GPU app: wgpu-native beside it loads (no Vulkan adapter here, so no window)"
+	else
+		bad "the GPU app did not start: exit $code"
+		tail -12 "$w/gpu/run.err"
+		rc=1
+	fi
+	return $rc
+}
+
 dvui_check() {
 	local rel w home url core_url dvui_url h f fails=0 app exe
 	rel=$(cd "$1" && pwd) || die "check: no release directory $1"
@@ -604,6 +677,7 @@ dvui_check() {
 	else
 		echo "[release-dvui] skip: boink build --headless and the .boink app (set BOINK to a boink)"
 	fi
+	[ -z "${BOINK:-}" ] || dvui_check_gpu || fails=$((fails + 1))
 	# The runs, headless (no display, no D-Bus session).
 	for exe in counter.window counter.headless counter.boink-headless; do
 		[ -x "$w/$exe" ] || continue

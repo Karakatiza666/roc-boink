@@ -2939,7 +2939,10 @@ fn gpuHostPath(b: *std.Build, file: []const u8) std.Build.LazyPath {
 }
 
 const DvuiGpuHost = struct { lib: *std.Build.Step.Compile, sdl: *std.Build.Step.Compile, ak: ?std.Build.LazyPath };
+/// One instance for the build: a second one would replace the `backend` import of the cached DVUI module.
+var gpu_host_memo: ?DvuiGpuHost = null;
 fn dvuiGpuHost(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, strip: bool) ?DvuiGpuHost {
+    if (gpu_host_memo) |g| return g;
     const headers = b.lazyDependency("wgpu_android_aarch64", .{}) orelse return null;
     const t = target.result;
     const twin = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = .linux, .abi = .gnu });
@@ -2987,7 +2990,8 @@ fn dvuiGpuHost(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
         .other_step => |cs| sdl_lib = cs,
         else => {},
     };
-    return .{ .lib = lib, .sdl = sdl_lib orelse return null, .ak = accessKitLib(dvui_dep, accesskit, target) };
+    gpu_host_memo = .{ .lib = lib, .sdl = sdl_lib orelse return null, .ak = accessKitLib(dvui_dep, accesskit, target) };
+    return gpu_host_memo;
 }
 
 /// `dvui-gpu-window -Ddvui -Dgpu`: tests/dvui/gpu/run.sh with apps on the GPU host (window-gpu,
@@ -3050,11 +3054,24 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
     mut_step.dependOn(&mutants.step);
 }
 
+/// wgpu-native of the DVUI GPU host's target beside window-gpu/libhost.a (the release bundle's
+/// gpu/T/), and with the x86_64 Linux build its license list (needs cargo).
+fn addDvuiWgpu(b: *std.Build, step: *std.Build.Step, t: std.Target, out: []const u8, notices: bool) void {
+    const name: []const u8, const lib: []const u8 = switch (t.os.tag) {
+        .windows => .{ "wgpu_windows_x86_64_gnu", "wgpu_native.dll" },
+        .macos => .{ "wgpu_macos_aarch64", "libwgpu_native.dylib" },
+        else => .{ if (t.cpu.arch == .aarch64) "wgpu_linux_aarch64" else "wgpu_linux_x86_64", "libwgpu_native.so" },
+    };
+    const dir: std.Build.InstallDir = .{ .custom = b.fmt("{s}/window-gpu", .{out}) };
+    if (b.lazyDependency(name, .{})) |dep| step.dependOn(&b.addInstallFileWithDir(dep.path(b.fmt("lib/{s}", .{lib})), dir, lib).step);
+    if (notices) if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallFileWithDir(n.path(b, "THIRD_PARTY_LICENSES.md"), dir, "wgpu-native.md").step);
+}
+
 /// `dvui-release`: the prebuilt hosts of release path B (DESIGN.md "Batch 3C"), stripped,
 /// ReleaseSafe, compiler_rt bundled: zig-out/dvui-release/headless/libhost.a (no DVUI:
 /// tool mode, tests) and, with -Ddvui, zig-out/dvui-release/window/{libhost.a,libSDL3.a}
 /// (the window host and the SDL3 it links); with -Dgpu also zig-out/dvui-release/window-gpu/
-/// libhost.a (the GPU host, dvuiGpuHost). scripts/package-dvui.sh puts them with the
+/// libhost.a (the GPU host, dvuiGpuHost) and wgpu-native (addDvuiWgpu). scripts/package-dvui.sh puts them with the
 /// C runtime files into the platform's targets/x64glibc/. Another `-Ddvui-target` installs
 /// into zig-out/dvui-release/<arch>-<os>/ (targets/arm64glibc/ for aarch64-linux).
 fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarget) void {
@@ -3113,6 +3130,7 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
     // the same libSDL3.a and libaccesskit.a as the window host).
     if (gpuFlag(b)) if (dvuiGpuHost(b, target, .ReleaseSafe, true)) |g| {
         step.dependOn(&b.addInstallFileWithDir(g.lib.getEmittedBin(), .{ .custom = b.fmt("{s}/window-gpu", .{out}) }, "libhost.a").step);
+        addDvuiWgpu(b, step, target.result, out, host_is_default);
     };
     // The phase 17 exit test: the SDK archive, unpacked elsewhere, builds and runs its
     // examples with `roc build` alone (scripts/package-dvui.sh smoke).

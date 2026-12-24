@@ -45,12 +45,22 @@ ALLOW = [
     # that library, unchanged (PINNED), else the scan fails.
     (r"roc-boink-(android|macos)(-.*)?\.tar\.(zst|gz)", r"(^|/)(android/wgpu/[^/]+/libwgpu_native\.so|gpu/libwgpu_native\.dylib)$",
      rb"(/home/runner|/root|/Users/runner)/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
+    # The same library in the DVUI bundle (gpu/T/, lazy entries wgpu_linux_*, wgpu_windows_* and
+    # wgpu_macos_aarch64); the Windows one names its runner's drive paths.
+    (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)gpu/(x64glibc|arm64glibc|arm64mac)/libwgpu_native\.(so|dylib)$",
+     rb"(/root|/Users/runner)/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
+    (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)gpu/x64mingw/wgpu_native\.dll$",
+     rb"C:\\Users\\runneradmin\\\.cargo\\registry\\src\\index\.crates\.io-[0-9a-f]+\\|D:\\a\\wgpu-native\\wgpu-native\\"),
 ]
 # The sha256 of each shipped wgpu-native library, by the end of its path in the bundle.
 PINNED = {
     "android/wgpu/arm64-v8a/libwgpu_native.so": "8fa49645ac72c470c4bc386b3f28ad48df3d2d56cd67c01e259361c30d91614b",
     "android/wgpu/x86_64/libwgpu_native.so": "be7d19afe4ee8b303d5525f2c3ba4d50f24f6e063b121b9eaed43b1a865a2843",
     "gpu/libwgpu_native.dylib": "e72e8f1777dd0315bfee91c6b7e7b105234d5c1cc1621db4cf92ffee2ac2ae32",
+    "gpu/x64glibc/libwgpu_native.so": "be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c",
+    "gpu/arm64glibc/libwgpu_native.so": "51d8a711c9a687f824712c42a206800b69f14eff8667a88f2f86936cdef0ebd0",
+    "gpu/x64mingw/wgpu_native.dll": "61da1bec4f888a20253d42b535f2952c51d8e9fd24efbc687318c2d20d139262",
+    "gpu/arm64mac/libwgpu_native.dylib": "e72e8f1777dd0315bfee91c6b7e7b105234d5c1cc1621db4cf92ffee2ac2ae32",
 }
 # The pinned upstream copies: the zig-pkg directory (the dependency hash), and for each target of
 # the bundle the library in it and its sha256.
@@ -178,7 +188,7 @@ class Scan:
     def blob(self, asset, path, data, member=""):
         self.files += 1
         if not member and any(re.fullmatch(a, asset) and re.search(p, path) for a, p, _ in ALLOW):
-            why = check_pinned(path, data) if "libwgpu_native" in path else check_accesskit(self.root, path, data)
+            why = check_pinned(path, data) if "wgpu_native" in path else check_accesskit(self.root, path, data)
             if why:
                 self.fails.append("FAIL %s / %s / -: allowlisted file not proven: %s" % (asset, path, why))
         if data[:8] == b"!<arch>\n":

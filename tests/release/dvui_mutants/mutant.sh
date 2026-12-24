@@ -20,6 +20,9 @@
 # | core-by-path     | the platform names core by a path                       | dvui_one_core                     |
 # | headless-ignored | boink: `--headless` gives no replacement                | the check: SDL in the headless    |
 # |                  |                                                         | build, its size                   |
+# | no-gpu-lib       | wgpu-native of x64glibc is not in the stage             | the stage's target files check    |
+# | gpu-not-picked   | boink: no second build on gpu.roc                       | the check: the GPU app            |
+# | unit-*           | dvuigpu.zig (no release)                                | `zig test` of dvuigpu.zig         |
 set -u
 cd "$(dirname "$0")/../../.."
 root=$PWD
@@ -55,6 +58,19 @@ edit() { # file old new
 rd=$out/tree/scripts/release-dvui.sh
 headless='	scripts/package-dvui.sh platform "$st/headless" headless "$core_url" $targets || die "release_dvui: the headless platform'"'"'s stage"'
 boink=$root/zig-out/bin/boink
+# A copy of boink's sources in $out/src, and boink built from it.
+boink_src() { cp -r zig/boink/src "$out/src"; }
+boink_built() {
+	timeout 300 tools/zig/zig build --build-file zig/boink/build.zig -Dsrc="$out/src" --prefix "$out/boink" > "$out/zig.log" 2>&1 || { cat "$out/zig.log"; echo "MUTANT $name: boink did not build"; exit 9; }
+	boink=$out/boink/bin/boink
+}
+# unit_test: dvuigpu.zig of the copy fails its tests; ends the run.
+unit_test() {
+	if timeout 300 tools/zig/zig test "$out/src/dvuigpu.zig" > "$out/zig.log" 2>&1; then echo "MUTANT $name: SURVIVED"; else
+		grep -q 'failed' "$out/zig.log" && echo "MUTANT $name: killed (zig test)" || { tail -20 "$out/zig.log"; echo "MUTANT $name: FAILED (did not compile)"; }
+	fi
+	exit 0
+}
 case $name in
 none) ;;
 no-headless-host) edit "$rd" "$headless" "$headless
@@ -70,13 +86,39 @@ no-licenses) edit "$rd" '	scripts/package-dvui.sh license-files "$st" || die "re
 no-ak-crate) edit "$rd" '	dvui_license_check "$st" $targets || die' '	sed -i "/^| zbus /d" "$st/THIRD_PARTY_LICENSES.md"
 	dvui_license_check "$st" $targets || die' ;;
 core-by-path) edit "$rd" 'scripts/package-dvui.sh platform "$st" window "$core_url"' 'scripts/package-dvui.sh platform "$st" window ../../packages/core/main.roc' ;;
+no-gpu-lib) edit "$rd" '	dvui_target_files "$st" $targets || die' '	rm "$st/gpu/x64glibc/libwgpu_native.so"
+	dvui_target_files "$st" $targets || die' ;;
+gpu-not-picked)
+	boink_src
+	edit "$out/src/dvuigpu.zig" 'if (uses != (on != null)) {' 'if (false) {'
+	boink_built ;;
+unit-no-second-run)
+	boink_src
+	edit "$out/src/dvuigpu.zig" 'if (uses != (on != null)) {' 'if (false) {'
+	unit_test ;;
+unit-marker-stays)
+	boink_src
+	edit "$out/src/dvuigpu.zig" 'cwd.deleteFile(io, marker) catch {};' ''
+	unit_test ;;
+unit-no-lib)
+	boink_src
+	edit "$out/src/dvuigpu.zig" 'for (sources, [_][]const u8{ name, notices }) |s, n| {' 'for (sources[1..], [_][]const u8{notices}) |s, n| {'
+	unit_test ;;
+unit-any-url)
+	boink_src
+	edit "$out/src/dvuigpu.zig" 'if (stage.urlPlatform(spec) != .dvui) return null;' ''
+	unit_test ;;
+unit-errors-go-on)
+	boink_src
+	edit "$out/src/dvuigpu.zig" '    if (code != 0 and code != 2) return .{ .code = code };
+    const exe' '    const exe'
+	unit_test ;;
 headless-ignored)
-	cp -r zig/boink/src "$out/src"
+	boink_src
 	edit "$out/src/main.zig" '        if (std.mem.eql(u8, x, "--headless")) {
             headless = true;' '        if (std.mem.eql(u8, x, "--headless")) {'
 	edit "$out/src/main.zig" '    var headless = false;' '    const headless = false;'
-	timeout 300 tools/zig/zig build --build-file zig/boink/build.zig -Dsrc="$out/src" --prefix "$out/boink" > "$out/zig.log" 2>&1 || { cat "$out/zig.log"; echo "MUTANT $name: boink did not build"; exit 9; }
-	boink=$out/boink/bin/boink
+	boink_built
 	;;
 *) echo "mutant: no mutant $name"; exit 2 ;;
 esac

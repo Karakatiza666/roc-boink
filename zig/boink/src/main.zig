@@ -5,6 +5,7 @@
 //!       the app's other modules, run roc on that copy, and report its errors at
 //!       the .boink and .roc files they come from (6, 5.9). `run` checks first, then
 //!       runs `roc run` with the terminal. No templates in the directory: plain roc.
+//!       `build` of a DVUI app that uses core GpuDevice takes its GPU platform (dvuigpu.zig).
 //!       `--headless`: a DVUI app on the headless platform of its bundle (stage.zig
 //!       `headless`: `--replace-dep <URL> <roc cache>/<hash>/headless/main.roc`).
 //!   boink emit <file.boink>                    print the generated Roc to stdout
@@ -49,6 +50,7 @@ const sitem = @import("site.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
+const dvuigpum = @import("dvuigpu.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -1000,12 +1002,52 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
-    const plan = try sitePlan(ctx, args) orelse return macosGpu(ctx, args, try rocCmdRun(ctx, sub, args));
+    const plan = try sitePlan(ctx, args) orelse {
+        if (try dvuiGpu(ctx, args)) |code| return code;
+        return macosGpu(ctx, args, try rocCmdRun(ctx, sub, args));
+    };
     const code = try rocCmdRun(ctx, sub, plan.args);
     // roc exits 2 when it only warns; it exits 1 on an error but may leave a file.
     if (code != 0 and code != 2) return code;
     return try writeSite(ctx, plan, code);
 }
+
+/// `boink build` of a DVUI window app: on the GPU platform when the program uses core
+/// GpuDevice (dvuigpu.zig). Null: not such a build. `--headless` and the user's own
+/// `--replace-dep` decide alone.
+fn dvuiGpu(ctx: *Ctx, args: []const [:0]const u8) !?u8 {
+    for (args) |x| if (std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--replace-dep")) return null;
+    const app = appArg(args) orelse "main.roc";
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return null;
+    if (schemam.forApp(src) != &schemam.dvui) return null;
+    const spec = stagem.platformString(src) orelse return null;
+    var exe = outputArg(args) orelse std.fs.path.stem(app);
+    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    var builds: DvuiBuilds = .{ .ctx = ctx, .args = args };
+    const r = try dvuigpum.build(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = dvuigpum.target(args) }, &builds);
+    if (r.missing) |m| {
+        try ctx.err.print(ctx.a, "boink: {s} uses core GpuDevice, but there is no {s} in the platform bundle\n", .{ app, m });
+        flushErr(ctx);
+    }
+    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native and {s} are beside it; ship them with it\n", .{ p, dvuigpum.notices }));
+    return r.code;
+}
+
+/// One build of `dvuiGpu`: the plain one in this process (once), the GPU one as `boink build`
+/// with the replacement.
+const DvuiBuilds = struct {
+    ctx: *Ctx,
+    args: []const [:0]const u8,
+
+    pub fn run(b: *DvuiBuilds, dep: ?stagem.Dep) !u8 {
+        const ctx = b.ctx;
+        const d = dep orelse return rocCmdRun(ctx, "build", b.args);
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
+        for (b.args) |x| try argv.append(ctx.a, x);
+        return spawnInherit(ctx, argv.items);
+    }
+};
 
 /// After `boink build` (`code`: roc's exit): a macOS program that uses core GpuDevice gets the
 /// GPU libraries beside it (macosgpu.zig).
@@ -3332,6 +3374,7 @@ test {
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("macosgpu.zig");
+    _ = @import("dvuigpu.zig");
     _ = @import("known.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");

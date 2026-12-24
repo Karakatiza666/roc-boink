@@ -632,6 +632,8 @@ boink dev app.roc -- /about                 # a routed app, at a start URL
 | `boink dev`, a compile error | A "Build failed" window over the app until the source is good again |
 | `routes/` | Each `Page.boink` is a URL. `Router.push!` moves; Alt+Left, Alt+Right and the mouse buttons 4 and 5 go back and forward ([GUIDE](GUIDE.md#routes-in-a-dvui-window)) |
 
+An app that uses `core.GpuDevice` draws its window on the GPU: it needs Vulkan (Linux), Direct3D 12 (Windows) or Metal (macOS). `boink build` puts wgpu-native and its licenses (`wgpu-native.md`) beside the program: ship the three files together.
+
 In a checkout of the repository, run a `Dvui.roc` app in a window with:
 
 ```sh
