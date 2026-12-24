@@ -11,7 +11,7 @@ Code paths without a prefix are in the roc-boink checkout `roc-boink-skip` (read
 - Rendering is a new `core` module `Render`, separate from `Gpu`. Both use the stage 1 `GpuDevice` handles. Each frame returns ONE little-endian command list (bytes): buffer writes, passes, draws, compute dispatches and audio commands. The host replays it.
 - Stage 2 adds modules, kinds 132 to 136 and 143 to 147, `roc_frame`, the command list and the state design. It changes no stage 1 kind or signature.
 - Pacing: vsync (Fifo), frame latency 1, fixed timestep with interpolation. Audio: a host mixer driven by commands. Physics: a pure Roc package. First spike: a spinning textured cube with a reactive HUD on the web.
-- DVUI gets the game stage as Blitz does, on Linux, Windows and macOS. D1 (stage 1) swaps SDL's 2D renderer for a Boink-owned DVUI render module on `wgpu-native`, so the game draws into a texture of the one device with no copy. D3 adds `roc_frame`, the replay and a Fifo loop (section 2.5). Shaders stay WGSL on every platform. Adapter and backend selection: worker document 6.13.
+- DVUI gets the game stage as Blitz does, on Linux, Windows and macOS. The DVUI GPU host `window-gpu` draws the UI through `wgpu-native` on the device of the shared `gpu.zig`, so the game draws into a texture of that device with no copy. The frame loop is paced by the window's present (section 2.5). Shaders stay WGSL on every platform. Adapter and backend selection: worker document 6.13.
 
 ## Stages
 
@@ -67,14 +67,14 @@ Build it in Boink, as `core` modules plus a game layer in each host. Keep the ho
 
 Tell users plainly: for a desktop 2D game with no UI needs, roc-ray is ready today and this is not.
 
-### 2.5 DVUI: the game stage after a renderer swap
+### 2.5 DVUI: the game stage on `window-gpu`
 
-DVUI is a supported platform on Linux, Windows and macOS (worker document 1.6). The worker document recommends one DVUI path for both stages (6.11, option (c)): D1 swaps SDL's 2D renderer for a Boink-owned DVUI render module on `wgpu-native`, on the device of the shared `gpu.zig`. After D1, the game stage fits DVUI as it fits Blitz. D3 adds it. Before D3, DVUI answers kinds 132 to 136 and 143 to 147 with status 3, and it has no `roc_frame`, so it never reads `main.?game`. An app then sees `Unsupported` at `GpuDevice.target!` and shows its menu without the game. Each row was read in the source on the Linux build (`dvui/`, `dvuilib/` and `sdlzig/` as in worker document 1.6). Windows and macOS need the ports of DP and are not checked:
+DVUI is a supported platform on Linux, Windows and macOS (worker document 1.6). The game runs on the DVUI GPU host `window-gpu` (worker document 6.11): DVUI draws through `wgpu-native` on the device of the shared `gpu.zig`. The game draws into a texture of that device, and DVUI draws the texture in the canvas with no read-back. A window app without the GPU mark (plain `roc build`) has no GPU kinds: they answer status 3, and its frame loop paces on a 60 Hz timer. Each row was read in the source (`platforms/dvui/host/`, `hostlib/gpu/`, `dvuilib/` and `sdlzig/` as in worker document 1.6):
 
-| Need | DVUI after D1 and D3 | Fit |
+| Need | DVUI on `window-gpu` (0.0.9) | Fit |
 | --- | --- | --- |
-| a target surface, drawn every frame with depth | `Target` mode on the stage 1 surface texture (usages fixed in stage 1, worker document 6.6); passes draw into it with a `Depth32` texture of the app; DVUI draws it in the canvas, and the HUD's shapes over it. No copy. Today's SDL renderer would need a read-back and an upload per frame, estimated at 2 to 5 ms at 1080p and 8 to 20 ms at 4K, not measured | good |
-| a vsync loop that calls `roc_frame` | today the loop has vsync off and a cap of 60 per second (`dvui/host/loop.zig:624` to `:627`, `:650`) and waits in millisecond steps (`dvuilib/src/backends/sdl.zig:682`). After D1, the surface presents with `Mailbox` or `Immediate` while no frame loop runs. While a loop runs and the window is visible: Fifo with frame latency 1, which paces the loop; `roc_frame` runs in `frame()` before the walk (`loop.zig:424` onward); the cap is lifted. A window event that hides, minimizes or occludes the window stops the loop and goes back to the mode that never blocks, because a blocked present on an occluded XWayland window held canceled tasks (the reason vsync is off today) | good, if M9 of the worker document shows that the occlusion event comes in time on each OS (unverified) |
+| a target surface, drawn every frame with depth | `Target` mode on the stage 1 surface texture (usages fixed in stage 1, worker document 6.6); passes draw into it with a `Depth32` texture of the app; P draws the texture in the canvas, and the HUD's shapes over it, in one pass. No copy, no read-back | good |
+| a vsync loop that calls `roc_frame` | while the loop runs and the window is shown, each free record slot of the main window is the vsync signal: the next turn, `roc_frame` in `frame()` before the walk, and the DVUI frame (`loop.zig`, `game.zig`). P presents with Fifo and frame latency 1. DVUI's 60 fps cap is off while the loop runs. A throttled record stops the loop, which tries again after 250 ms. A hidden, minimized or occluded window stops it too (SDL events) | good, on a display with vsync (not verified: this machine has no display) |
 | low-latency input | SDL3 events on the UI thread, an event watch already reads pen events before DVUI does (`dvui/host/oshooks_sdl.zig:37`, `:55`), pointer lock is SDL's relative mouse mode (`:49` to `:51`), and SDL3 has a gamepad API (not used today) | good |
 | audio | no audio today; the shared miniaudio mixer (section 9.2) builds here, and SDL3's audio drivers are already compiled in on Linux (`sdlzig/src/linux.zig:696` to `:705`) | good |
 | `frameWrite` | DVUI's engine instantiates the shared `hostlib` engine (`dvui/host/engine/engine.zig:42`, `:98`, `:104`), so `frameWrite` in `hostlib` reaches it with one forwarder | good |
@@ -82,7 +82,7 @@ DVUI is a supported platform on Linux, Windows and macOS (worker document 1.6). 
 
 Rejected DVUI paths for games (worker document 6.11): the read-back path (a copy and one frame of latency every frame); SDL_GPU and shared OpenGL (a second GPU service and a second shader language); shared Vulkan (`wgpu-native` exports no Vulkan handle). Shaders stay WGSL (worker document 6.12).
 
-Before D3, no stage 2 kind works on DVUI, `Audio` and `Asset.bytes!` included, so that DVUI has one simple rule.
+The GPU kinds and the vsync loop paced by the record slots exist only on `window-gpu`. Its start checks, the exit with code 1 and one stderr line when there is no adapter, and its device lock are in worker document 6.11 and 6.13.
 
 ## 3. Modules and resource ownership
 
@@ -257,7 +257,7 @@ Roc runs on the UI thread only, on every platform (worker document 6.2, threadin
 | blitz | `RedrawRequested` of the window, asked again each frame while the loop runs, as the frame subscription does (`window.rs:640` to `:645`); Fifo present blocks in `get_current_texture`, which paces the loop | in `redraw`, before Vello paints (`window.rs:602`), on the main stack | the host replays with wgpu on Vello's shared device into the widget texture; Vello composites (section 5.6) | design only; winit's event order inside one loop turn is unverified |
 | android | Choreographer through Compose's frame clock, as `Player.kt:137` uses `withFrameNanos` today | main thread, through JNI into the Zig engine | the engine's GPU thread with `wgpu-native` on the `ANativeWindow`; Compose draws the HUD above it | unverified: Compose surface APIs in this BOM (worker document 1.4) |
 | macos | `NSView.displayLink` (CADisplayLink, macOS 14), as `FrameClock` does (`platforms/macos/host/Drawing.swift:983` to `:1001`); `targetTimestamp` gives the predicted present time | main thread | the engine's GPU thread with `wgpu-native` on a `CAMetalLayer` view; AppKit views over it for the HUD | unverified |
-| dvui | Fifo present on the `wgpu-native` surface while the loop runs (today vsync is off, `platforms/dvui/host/loop.zig:627`) | `frame()` before the walk, main stack | the `gpu.zig` thread replays into the surface texture; DVUI draws it and the HUD on the UI thread | design only (D3) |
+| dvui | Fifo present on the `wgpu-native` surface of P, with frame latency 1, while the loop runs; the record slots of the window pace the turns (before, vsync was off, `platforms/dvui/host/loop.zig:627`) | `frame()` before the walk, main stack | the `gpu.zig` thread replays into the surface texture; P draws it and the HUD's records | built in `window-gpu` (0.0.9) |
 
 `Frame.Input.present_ns` is the predicted present time where the platform gives one (`targetTimestamp` on macOS; the rAF timestamp on the web is the frame start, not the present time). The step animates to that time.
 
@@ -364,7 +364,7 @@ The rule: per-frame data goes into the command list, written by the step straigh
 | blitz | `<canvas data-gpu="NAME">`, the stage 1 `GpuSurfaceWidget`; passes draw into its `Rgba8Unorm` texture (usages fixed in stage 1, worker document 6.6) | Vello paints the texture as a resource image, then the HTML over it | one atlas copy (`vello-0.12.0/src/lib.rs:564`); later option: a patch that draws the game into the swapchain texture first and blends Vello's UI over it |
 | android | `gpu-surface`: `AndroidExternalSurface` | Compose content above the surface | none by the app |
 | macos | `ui-gpu-surface`: a `CAMetalLayer` view | AppKit views above it | none by the app |
-| dvui | `Dvui.canvas` with `gpu`, the stage 1 surface texture | DVUI draws the texture in the canvas, then the canvas's shapes and the rest of the UI over it | none by the app; before D3, kind 133 answers 3 (2.5) |
+| dvui | `Dvui.canvas` with `gpu`, the stage 1 surface texture | P draws the texture in the window's pass, then the canvas's shapes and the rest of the UI over it | none by the app; kind 133 answers status 3 (2.5) |
 
 Depth is a `GpuDevice` texture (`Depth32`, usage `Target`) that the app makes at the surface size.
 
@@ -383,7 +383,7 @@ Input on the surface: the element takes Boink's existing pointer flags. `onpoint
 
 Blitz today: anyrender sets `PresentMode::AutoVsync` with no option (`~cargo/anyrender_vello-0.16.0/src/window_renderer.rs:375`) and a default latency of 1 (`window_renderer.rs:94`); Boink uses the default options (`window.rs:463`). So Blitz already has the low-latency default. A `Mailbox` choice needs an anyrender patch, and with the UI on the same surface it also unpaces Vello. Recommendation: keep Fifo with latency 1 on every native host. Offer `Mailbox` later as an app option on Blitz, with the loop paced by the display link time.
 
-Android, macOS and DVUI: the hosts own the `wgpu-native` surface, so they set Fifo and latency 1 directly (DVUI only while a frame loop runs, 2.5).
+Android, macOS and DVUI: the hosts own the `wgpu-native` surface, so they set Fifo and latency 1 directly (DVUI on its present thread, always; worker document 6.11).
 
 ### 6.2 What the browser limits
 

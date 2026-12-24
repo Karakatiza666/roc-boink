@@ -434,7 +434,7 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 | macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
 | Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
 | iOS | `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| DVUI (Linux, macOS, Windows) | Yes, when the app has `libboink_gpu` and wgpu-native beside it (`libboink_gpu.so`, `boink_gpu.dll` or `libboink_gpu.dylib`). The canvas draws a copy of the picture at each `frame!`. No adapter: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service. A frame loop also posts to a service | `Unsupported` |
+| DVUI (Linux, macOS, Windows) | Yes, in a window app that `boink build` or `boink dev` builds (the app calls `GpuDevice.open!`, so it gets the GPU host). wgpu-native must be beside the program. A `--headless` tool: yes, with `libboink_gpu` and wgpu-native beside it. A window app built by plain `roc build` has no GPU host: `Unsupported`. No adapter: the app does not open (see "GPU in a DVUI window") | Yes | Yes: a thread for each service. A frame loop also posts to a service | `Gpu.submit!` and `Gpu.limits!` (136, 137) in a window app with the GPU host and in a `--headless` tool. The others: `Unsupported` |
 
 `Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
 
@@ -571,10 +571,42 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `scripts/macos.sh bundle` does it for a bundle |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
 | Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
-| DVUI | `libboink_gpu` and wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program | `zig build -Dgpu dvui-gpu` puts them into `zig-out/dvui-gpu/ARCH-OS/`. Copy them beside the program |
+| DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
 | iOS | Nothing. It has no GPU path | Not needed |
 
 `wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file.
+
+### GPU in a DVUI window
+
+A window app that calls `GpuDevice.open!` draws its widgets through wgpu-native, on the same device as its kernels. A GPU canvas (`<canvas gpu="NAME">`) is one of the textures of that drawing, so a frame does not copy the picture to the CPU. The window opens with its first frame. The frame loop of `main` runs at the pace of the window's presents, with no cap of 60 frames a second.
+
+`boink build` and `boink dev` choose this host by themselves. An app that calls `GpuDevice.open!` is built again on the GPU platform of the release bundle, and `boink` puts these files beside the program:
+
+| File | Platform |
+|---|---|
+| `libwgpu_native.so` | Linux x86_64 and arm64 |
+| `wgpu_native.dll` | Windows x64 |
+| `libwgpu_native.dylib` | macOS (Apple silicon) |
+| `wgpu-native.md` | all targets: the license texts of wgpu-native and its Rust crates |
+
+Ship the library and `wgpu-native.md` with the program. Plain `roc build` does not add them, and it does not choose the GPU host: the window app then answers each GPU call with `Unsupported` and the text `core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)`. The window still opens.
+
+When the machine has no adapter, the app does not open. It writes one line to standard error and exits with code 1. Linux needs a Vulkan driver, Windows a Direct3D 12 or Vulkan driver, and macOS Metal:
+
+```
+[host] this app draws with the GPU and needs Vulkan (Linux), Direct3D 12 (Windows) or Metal (macOS): no adapter (Vulkan; ...)
+```
+
+The same happens when the library is missing (`wgpu-native is missing`, with the path it tried). The error dialog shows the same text, unless the run is a check run or `BOINK_NO_DIALOG=1` is set.
+
+| Variable | Effect |
+|---|---|
+| `BOINK_NO_DIALOG=1` | No error dialog. The line on standard error stays |
+| `BOINK_WGPU_LIB` | The path of wgpu-native to load, in place of the file beside the program |
+| `BOINK_CHECK=1` | A check run: no error dialog |
+
+Software adapters (lavapipe, SwiftShader, WARP) are not used for an app that a person runs. They count as no adapter, and the project's tests and CI set `BOINK_GPU_FALLBACK=1` to allow them.
+
 
 ### Examples
 

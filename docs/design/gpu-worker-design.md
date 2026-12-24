@@ -525,7 +525,7 @@ M1 (GPU7, `blitz/host/src/gpu_compute.rs`, implemented and run): the rules of th
 | blitz | Rust, a new `host/src/gpu_compute.rs` | `wgpu` 30.0.2 (already linked) | Vello's shared device (`window.rs:213`) |
 | android | Zig, a new `gpu.zig` in the shared engine adapter, linked by the Android root; one GPU thread | `wgpu-native` through `webgpu.h` | its own; Kotlin passes the `ANativeWindow` |
 | macos | the same `gpu.zig` | `wgpu-native` through `webgpu.h` | its own; Swift passes the `CAMetalLayer` |
-| dvui | the same `gpu.zig` in `libboink_gpu`, loaded at the first GPU kind (6.11, "Stage 1 as built"); later DVUI's render module (section 6.11) uses its device | `wgpu-native` through `webgpu.h` (backends per OS, section 6.13) | its own; shared by DVUI's drawing and the GPU kinds when the render module is built |
+| dvui | `gpu.zig` in `window-gpu` (in process, 6.11), and `gpu.zig` in `libboink_gpu` for `--headless` (`dlopen` at the first kind, 6.11) | `wgpu-native` through `webgpu.h` (backends per OS, section 6.13) | its own; `window-gpu` shares it between DVUI's drawing (P) and the GPU kinds (G) |
 
 Why not one Rust crate for all native hosts: Blitz must use Vello's device, so its code is inside the Rust host anyway. macOS, Android and DVUI have no Rust in their build. A prebuilt `wgpu-native` with its C header fits their Zig engine, which they already share. `webgpu.h` follows the same object model as the JavaScript API, so the web and the Zig code read alike. Three implementations of one small kind table is the cost. One shared test list (section 9.1) holds them together.
 
@@ -589,25 +589,44 @@ DVUI gets these rows with D3 (section 1.6). Before D3, it answers every stage 2 
 
 **Recommendation: (c) for stage 1 and stage 2.** The deciding reason: it is the only option with no copy that keeps one shader language (WGSL) and one GPU service (`gpu.zig`). DVUI becomes one more `wgpu-native` host, and its display works like Blitz's: the UI renderer and the GPU kinds share one device. One path serves both stages, so no read-back code is written and then thrown away.
 
-**How (c) works**
-
-- Device. `gpu.zig` makes the device at host start. DVUI's first window needs it. Kind 120 returns the same device.
-- Render module (Boink-owned, `dvui/host/wgpu_render.zig`; written so that it can go upstream as `render/wgpu.zig`): one pipeline for DVUI's vertex (position, colour, UV), three blend states for `textureBlend` (over, add, copy), the clip rect as a scissor, `Rgba8Unorm` textures, render targets with `RENDER_ATTACHMENT`, `readPixels` and `textureReadTarget` through a copy to a mapped buffer. One added function wraps a `gpu.zig` texture as a `dvui.Texture`.
-- Platform. DVUI's SDL backend sends its render calls to the module and makes no `SDL_Renderer`, as the `glfw`, `wio` and `pugl` backends already do. It makes one `WGPUSurface` per SDL window, child windows included: on Linux from SDL's X11 or Wayland handles (`sdllib/include/SDL3/SDL_video.h:1653` to `:1664`), on Windows from the window's HWND, on macOS from the `CAMetalLayer` of `SDL_Metal_CreateView` (with `SDL_Metal_GetLayer`). Prefer an upstream patch to `sdl.zig`; until upstream takes it, carry it as Boink's `.custom` backend.
-- Threads. DVUI draws and presents on the UI thread's main stack. The GPU kinds run on the `gpu.zig` thread. Both use one queue, so submission order orders the work: `frame!` (kind 130) answers only after the dispatches before it are submitted, and the UI thread draws the texture after that answer. Unverified: that every `wgpu-native` object that both threads touch is safe to share.
-- Present. With no game loop, the surface uses `Mailbox` where the adapter has it, else `Immediate`. A present then never blocks the one thread that runs the tasks, which is the reason vsync is off today (`loop.zig:719` to `:722`). Stage 2 uses Fifo with frame latency 1 while a frame loop runs and the window is visible (`gpu-game-design.md` 2.5).
-- Stage 1 display. A `Storage` surface is a texture with the usages of section 6.6. The canvas draws it with `dvui.image`, as `dvui/host/widgets.zig:1526` draws images, and its shapes draw over it. Kind 130 marks the canvas dirty, wakes the window and answers after the next present. Kinds 128 and 129 take the size from the walk's tag rect in device pixels.
-- No GPU. With no adapter, DVUI cannot draw a window, so the host reports the error of section 6.13. Boink's headless suites use DVUI's `testing` backend, which draws nothing, so they do not change.
-
-**Stage 1 as built (0.0.9).** The host has the stage 1 kinds and the display of a `Storage` surface on option (a), not (c). Why: (a) needs no change to DVUI or to its SDL backend, works on the three OSes with the renderer that DVUI has today, and keeps the GPU kinds on the shared `gpu.zig`, which (c) also uses. (c) is a render module of 700 to 1,000 lines and a backend patch that this machine cannot test in a window (no GPU device in the container). The copy cost of (a) stays until (c) is built.
+How (c) is built (0.0.9, `window-gpu`):
 
 | Part | As built |
 | --- | --- |
-| Library | `dvui/host/tasks.zig` loads `libboink_gpu` (`.so`, `.dll`, `.dylib`; `$BOINK_GPU_LIB` first) beside the program at the first GPU kind, as macOS does; `gpu.zig` loads wgpu-native beside it (`$ORIGIN` on Linux, the program's directory on Windows). No library: status 3 with its name. `zig build -Dgpu dvui-gpu` builds both for `-Ddvui-target` |
-| Kinds | 120 to 131 as on macOS and Android (one GPU thread, the task as the scope, a wait as 141's). 132 to 139 and 143 to 149: status 3, `not on dvui` |
-| Element | `<canvas gpu="NAME">` (`Dvui.gpu`, prop `gpu`). The canvas widget gives the surface its content size in device pixels (128, 129); a surface whose canvas is not in the tree after a walk goes |
-| Display | Each surface has no native window (`Native.none`): `frame!` copies the storage texture into the offscreen screen. After a 200 of 130 the host asks for the screen (table entry `screen`, api version 2) with no wait; the answer (BGRA rows) becomes a DVUI texture, drawn in the canvas box under the shapes. The old picture stays, scaled, until a new one comes |
-| Specs | `spec-dvui-gpu -Dgpu`: gpu_kinds, gpu_owners, gpu_surface and gpu_textures on the DVUI spec host (SwiftShader), with three host mutants. The spec host has no layout: the step `gpu-surface NAME W H` gives the size, and `expect picture NAME W H` checks the read-back. In the simulation, `until` delivers the thread answers (`await-work`) and then checks once |
+| Device | `gpu.zig` makes the device when the GPU host starts (start order in 6.13). Kind 120 returns the same device. wgpu-native is loaded by `dlopen` beside the program (`$BOINK_WGPU_LIB` first) |
+| Backend | `platforms/dvui/host/gpu_backend.zig`: a DVUI `.custom` backend over DVUI's `sdl.zig`. The platform part is `sdl.zig` (events, clipboard, cursor, text input, AccessKit, title, child windows). The render part records DVUI's calls into a frame record (`hostlib/gpu/uiframe.zig`, `uirec.zig`). The UI thread never calls wgpu. DVUI's own renderer is a 1x1 software renderer that nothing draws with |
+| Frame record | Per window and per frame: the texture creates, updates and destroys; the passes (a DVUI target or the window); the draws (texture or canvas, blend, scissor, vertex and index ranges). Vertices are DVUI's 20-byte `Vertex`. About 0.1 to 0.4 MB at 1080p, in place of the 8.3 MB picture of the read-back path |
+| Present thread P | `hostlib/gpu/present.zig`: one thread for all windows. It owns the surfaces (one `WGPUSurface` per SDL window), the DVUI pipeline, the texture and target tables. It draws each record in one pass and presents with Fifo and frame latency 1 |
+| Canvas | `<canvas gpu="NAME">` draws the canvas texture of G as a draw of P's pass, under the canvas's shapes. No copy, no swizzle, no upload, no `screen` call |
+| Order | A frame list of turn f goes to G. P draws record f only after G has run that list, so the queue order is the app's order. Two record slots per window keep the UI thread from waiting |
+| `frame!` (kind 130) | Marks the canvas dirty and answers after P has presented the record that draws it. With no window shown (hidden or occluded), it answers at once |
+| Resize | P configures the surface again on a size change, and on `Outdated` or `Lost`. `SuccessSuboptimal` is presented as it is |
+| Device lost | G answers the app with status 11. P stops, and the host exits 1 with `[host] GPU device lost: <why>` |
+
+Device lock (wgpu-native v29.0.1.1): wgpu-core 29 holds the device's fence lock across a surface acquire (up to a fixed 1000 ms timeout) and across a present. A submit or poll of G then waits for P: spike DVP0 measured G stalls of up to 2.5 s. P holds `DeviceLock` (`gpu.zig`) around acquire, present, configure, and its create and encode calls. G tries the lock at the start of each round and defers the round when P holds it, so G does not wait for P. Error scopes are one stack per device, so P pushes none, and its calls never overlap G's scopes. The note for wgpu-core 30: wgpu-core 30 has no fence lock across acquire and present. With a wgpu-native release on wgpu-core 30, P keeps the lock only around its creates and encodes. `Present.surfaceHold` in `present.zig` is the one place to change. Not verified here: a real GPU and display (the vsync wait), presents from P on macOS and Windows, and ASan or TSan runs.
+
+Pacing:
+
+| Case | Present | Turns and DVUI frames |
+| --- | --- | --- |
+| No frame loop | Fifo, latency 1 | On demand (an event, a dirty tree, DVUI's deadline). The cap of 60 frames a second stays |
+| Frame loop runs, window shown | Fifo, latency 1 | Each free record slot of the main window is the vsync signal: the next turn and the frame's DVUI draw. The 60 fps cap is off |
+| Window hidden, minimized or occluded (SDL events) | No acquire | No turns and no DVUI frames. A show or expose event resumes the loop |
+| Record throttled (no texture: the acquire timed out after 1000 ms, or the present failed) | P reports `throttled` | The loop stops and tries again after 250 ms, or at the next show or expose event |
+
+Stage 1 as built (0.0.9): The first build of this stage read the canvas back into an SDL texture (option (a)). Option (c) replaced it in the window host. The read-back stays only in the headless host and the spec hosts:
+
+| Host | Program | GPU kinds 120 to 131 | Display |
+| --- | --- | --- | --- |
+| `window` | A DVUI window app without the mark `boink:core.GpuDevice.open!` | Status 3, text `core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)`. No wgpu-native and no `libboink_gpu` in the program | SDL_Renderer, as before. The frame loop paces on a 60 Hz timer |
+| `window-gpu` | A window app with the mark (`boink build` and `boink dev` pick it) | In process, on wgpu-native (the design above) | No read-back |
+| `headless` | A `--headless` tool | `libboink_gpu` loaded by `dlopen` at the first kind (`$BOINK_GPU_LIB` first, else beside the program), with wgpu-native beside it. `Native.none` surfaces | No window. `screen` copies the storage texture to an offscreen texture, read back for `expect picture` and for tools only |
+
+| Part | As built |
+| --- | --- |
+| Kinds | 120 to 131 on `window-gpu` and `headless`, as on macOS and Android (one GPU thread, the task as the scope, a wait as 141's). 136 and 137 (command list, limits) too. 132 to 135, 138, 139 and 143 to 149: status 3, `not on dvui` |
+| Element | `<canvas gpu="NAME">` (`Dvui.gpu`, prop `gpu`). The canvas gives the surface its content size in device pixels (128, 129). A surface whose canvas is not in the tree after a walk goes |
+| Specs | `spec-dvui-gpu -Dgpu`: gpu_kinds, gpu_owners, gpu_surface and gpu_textures on the DVUI spec host (`libboink_gpu`, SwiftShader), with host mutants. `dvui-gpu-window` and `dvui-gpu-window-mutants -Ddvui -Dgpu`: `window-gpu` on SDL's offscreen driver and on an Xvfb swapchain, goldens of the offscreen target, the frame loop (input lines `window hide`, `show`, `turns`, `click SEL`), the failed starts of 6.13, and the test hooks `BOINK_GPU_TEST_SLOW_PRESENT` and `BOINK_GPU_TEST_THROTTLE` (check runs only). `gpu-present-x11` runs P on an X11 window. The CI job `gpu-x64glibc` runs the three steps on Linux x86_64 |
 
 ### 6.12 Shader language with DVUI
 
@@ -627,8 +646,22 @@ This applies to every `wgpu-native` host (Android, macOS, DVUI) and, where it us
 
 - Do not force Vulkan. Each host allows the backends of its OS and lets `wgpu` choose: Vulkan, then OpenGL ES on Linux (compute needs GLES 3.1); D3D12 on Windows, with WARP (the software adapter) as the fallback adapter; Metal on macOS. Android uses Vulkan. The host sets the allowed set per OS, because `wgpu` may else take Vulkan on Windows (unverified).
 - Where Vulkan is missing on Linux: VMs (VirtualBox, VMware; QEMU has it only with virtio-gpu Venus), remote sessions (X forwarding, some VNC and RDP, WSL2), containers and CI runners with no GPU, minimal installs without the Vulkan loader or the Mesa Vulkan drivers, and old hardware (NVIDIA before Turing on nouveau, AMD before GCN, Intel before Haswell). On a real desktop with drivers from the last decade, Vulkan is almost always present.
-- CI: Mesa's lavapipe (software Vulkan) on Linux, under Xvfb for window tests; WARP on Windows. Unverified in Boink's CI.
-- No adapter: a clear user-facing error, never a window that just does not open. The status is 6, `NoGpu` (section 6.3); no new status is needed. Blitz, Android and macOS still draw their UI, so the app gets `Err(NoGpu)` and shows a message. DVUI draws its UI with the GPU, so its host writes the error to stderr, shows `SDL_ShowSimpleMessageBox` (which needs no renderer) and exits with a failure. The same applies when a surface cannot be made.
+- CI: Mesa's lavapipe or the SwiftShader ICD of the Playwright headless shell (software Vulkan) on Linux, under Xvfb, with `BOINK_GPU_FALLBACK=1`: the steps `gpu-present-x11`, `dvui-gpu-window` and `dvui-gpu-window-mutants` (job `gpu-x64glibc`). No Windows run of the DVUI GPU host yet. Unverified: a real GPU on Linux, Windows and macOS (the HW row).
+- No adapter, DVUI (`window-gpu`, as built): a clear user-facing error, never a window that just does not open. The GPU host runs these checks in order. The first failure writes one line to stderr and exits with code 1. No window shows before step 4.
+
+| Step | Check | Stderr line (with `[host]`) |
+| --- | --- | --- |
+| 1 | `wgpu-native` loads (`$BOINK_WGPU_LIB`, else beside the program) | `this app draws with the GPU: wgpu-native is missing (<path>: <why>)` |
+| 2 | Adapter, on the backends of the OS (Vulkan on Linux; D3D12 then Vulkan on Windows; Metal on macOS) | `this app draws with the GPU and needs Vulkan (Linux), Direct3D 12 (Windows) or Metal (macOS): no adapter (<backends>; <why>)` |
+| 2 | Device | `... no device (<adapter>; <why>)` |
+| 2 | GPU or present thread started | `this app draws with the GPU: ... did not start` |
+| 3 | SDL window (hidden) and its surface | `this app draws with the GPU: no surface on the window (<video driver>: <why>)` |
+| 4 | First frame handed to P | The window shows |
+
+- A failed start shows an error dialog (`SDL_ShowSimpleMessageBox`, title "<app> cannot start") after the line. No dialog in a check run (`BOINK_CHECK`, `--input`), with `BOINK_NO_DIALOG=1`, or when SDL has no video driver. Checks and specs never see a dialog.
+- Software adapters (lavapipe, SwiftShader, WARP) count as no adapter, unless `BOINK_GPU_FALLBACK=1` (CI and tests only). Linux uses Vulkan only; the GPU host has no OpenGL backend.
+- A device lost later: the host exits 1 with `[host] GPU device lost: <why>`, because nothing can draw the UI.
+- Plain `window` host (no GPU mark): no start checks and no GPU library. Its GPU kinds answer status 3 (6.11).
 - A GLES adapter below 3.1 draws the DVUI UI but has no compute: kind 121 answers 3, `Unsupported`.
 - Unverified: that `wgpu-native`'s OpenGL backend can make a surface on an SDL window under both X11 and Wayland (open question 9, spike S3).
 

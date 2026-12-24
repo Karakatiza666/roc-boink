@@ -632,7 +632,7 @@ boink dev app.roc -- /about                 # a routed app, at a start URL
 | `boink dev`, a compile error | A "Build failed" window over the app until the source is good again |
 | `routes/` | Each `Page.boink` is a URL. `Router.push!` moves; Alt+Left, Alt+Right and the mouse buttons 4 and 5 go back and forward ([GUIDE](GUIDE.md#routes-in-a-dvui-window)) |
 
-An app that uses `core.GpuDevice` draws its window on the GPU: it needs Vulkan (Linux), Direct3D 12 (Windows) or Metal (macOS). `boink build` puts wgpu-native and its licenses (`wgpu-native.md`) beside the program: ship the three files together.
+An app that uses `core.GpuDevice` draws its window on the GPU: it needs Vulkan (Linux), Direct3D 12 (Windows) or Metal (macOS). `boink build` and `boink dev` put wgpu-native and its licenses (`wgpu-native.md`) beside the program: ship both with it. Plain `roc build` gives no GPU host, so the GPU calls answer `Unsupported`. The details are in [GPU in a DVUI window](GUIDE.md#gpu-in-a-dvui-window).
 
 In a checkout of the repository, run a `Dvui.roc` app in a window with:
 
@@ -705,7 +705,7 @@ A GPU call answers an error, and the app goes on. Check the error, then show a m
 |---|---|---|
 | `Unsupported` with `no WebGPU` | A browser with no WebGPU | Show the text. Or compute the result on the CPU |
 | `NoGpu` | A browser with WebGPU and no adapter. A Mac with no Metal device. A phone with no Vulkan adapter. A Blitz run with no adapter | Show the message. Or compute the result on the CPU |
-| `Unsupported` with `not on ios` or the name of a library | iOS has no GPU path. A macOS, Android or DVUI app without the GPU library | Run without the GPU. The text says what is missing |
+| `Unsupported` with `not on ios` or the name of a library | iOS has no GPU path. A macOS or Android app without the GPU library. A DVUI window app built by plain `roc build` (its text says `no GPU host`) | Run without the GPU. The text says what is missing |
 | `Canceled` | The task was canceled, for example by a new view | Return `Err(Canceled)` and write nothing |
 
 ```roc
