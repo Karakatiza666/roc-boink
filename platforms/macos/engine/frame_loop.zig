@@ -3,7 +3,8 @@
 //! on the GPU thread (`tasks.gpuFrame`, hostlib/gpu). The host runs `vsync` at each
 //! display refresh while `state` says so (FrameLoop.swift; Android: FrameLoop.kt). An arrival turn runs here, inside
 //! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU.
-//! `Frame.Out.changed` is not used yet: a frame refreshes no part of the view.
+//! After a turn, `Frame.Out.changed` names what it wrote: the engine shows it with a labeled
+//! refresh, at most once in `ui_every_ns`, at once on `Idle` (`Engine.frameTurn`).
 const std = @import("std");
 const frame = @import("frame.zig");
 const abi = @import("roc_platform_abi.zig");
@@ -21,6 +22,8 @@ extern fn boink_host_frame_now() u64;
 var m: frame.Machine = .{};
 /// `Frame.Spec.surface`, owned.
 var surface_name: []u8 = &.{};
+/// `Frame.Spec.ui_every_ns`.
+var ui_every_ns: u64 = 0;
 /// The command list of a turn could not be queued (no GPU library): the next turn says so once.
 var unsupported = false;
 var told = false;
@@ -32,8 +35,11 @@ pub fn start() void {
     const r = abi.roc_frame_spec();
     defer r.spec.decref(&engine.HOST);
     if (!r.present) return;
-    const name = if (r.spec.surface.len() == 0) "" else r.spec.surface.asSlice();
+    const name = str(&r.spec.surface);
     surface_name = gpa.dupe(u8, name) catch engine.fatalMsg("frame: out of memory");
+    ui_every_ns = r.spec.ui_every_ns;
+    A.E.frameInit(str(&r.spec.at));
+    for (r.spec.labels.items()) |*l| A.E.frameLabel(str(l));
     m = .{ .present = true, .needs_surface = name.len > 0 };
     A.on_write = &wrote;
     tasks.after_work = &arrived;
@@ -89,6 +95,10 @@ fn arrived() void {
     run(m.arrival(boink_host_frame_now()).?, &answer);
 }
 
+fn str(s: *const abi.RocStr) []const u8 {
+    return if (s.len() == 0) "" else s.asSlice();
+}
+
 fn slice(p: ?[*]const u8, len: usize) []const u8 {
     return if (p) |x| x[0..len] else "";
 }
@@ -122,7 +132,10 @@ fn run(turn: frame.Turn, answer: ?*gpu_api.Answer) void {
     const commands = r.out.commands.items();
     if (commands.len > 0 and !tasks.gpuFrame(commands, turn.frame, turn.turn != 0)) unsupported = true;
     r.out.commands.decref(&engine.HOST);
-    m.done(r.out.run == .idle, r.out.on_arrival);
+    const idle = r.out.run == .idle;
+    m.done(idle, r.out.on_arrival);
+    // The ops of the refresh are in the batch of this entry, which the host applies.
+    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, idle);
 }
 
 /// The record `Unsupported` of `Frame.Raw.events`.

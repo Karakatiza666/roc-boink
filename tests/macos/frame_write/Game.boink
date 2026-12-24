@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+
+# R4b: the world of the frame loop (app.roc). Each hole of `game` is a label of the loop, so a frame
+# refreshes it without a handler.
+Model : { game : World, menu : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { game: { turns: 0, slow: 0, quiet: 0, items: [], stop_at: 10, changed: 0 }, menu: 0 }
+</script>
+
+<script public lang="roc">
+World : { turns : U64, slow : U64, quiet : U64, items : List(U64), stop_at : U64, changed : U64 }
+</script>
+
+<vstack spacing={4}>
+	<button onclick={|_| menu = menu + 1}>menu</button>
+	<button onclick={|_| game = { ..game, stop_at: 100000 }}>go</button>
+	<text id="turns">turns {game.turns}</text>
+	<text id="slow">slow {game.slow}</text>
+	<text id="quiet">quiet {game.quiet}</text>
+	<text id="menu">menu {menu}</text>
+	{#each game.items as n (n)}
+		<text>item {n}</text>
+	{/each}
+</vstack>

@@ -1,0 +1,26 @@
+# tests/macos/frame_write (R4b): the labeled refresh of the frame loop, with no surface and no
+# libboink_gpu. The first turn shows at once; then one refresh in 100 ms, of the labels that
+# `changed` names (`quiet` has no label: it stays 0, and the check host reports the stale hole);
+# a handler shows the pending writes too (check host); an `Idle` turn shows its writes at once.
+start
+frame 1000
+dump
+frame 1016
+frame 1032
+frame 1048
+frame 1064
+dump
+frame 1100
+dump
+frame 1116
+click button "menu"
+dump
+frame 1132
+frame 1148
+frame 1164
+frame 1180
+dump
+frame-state
+click button "go"
+frame 1300
+dump

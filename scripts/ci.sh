@@ -91,11 +91,11 @@
 #                      edit with the model kept, on the Linux test host), scripts/macos-swift-names.py
 #                      (each boink_engine_* call of host/*.swift is declared and imported; swiftc is Mac-only) and
 #                      scripts/macos-misplaced-mutant.sh (the adapter without the misplaced hook must
-#                      fail misplaced.out), and scripts/release-macos.sh self-test (the macOS platform
+#                      fail misplaced.out), tests/macos/frame_write_mutants.py (the frame loop's labeled refresh), and scripts/release-macos.sh self-test (the macOS platform
 #                      bundle on a fake host: stubs, layout, roc bundle, and its mutants), and its
 #                      boink-archive-self-test (the archived macOS boink: sha256, files, ad-hoc
 #                      signature of each page, and their mutants), and scripts/macos-repro.py
-#                      --self-test (RB1's compare on fixtures and mutants); five jobs,
+#                      --self-test (RB1's compare on fixtures and mutants); six jobs,
 #                      each a medium job (peaks 2.2, 1.6 and 0.4 GiB, measured; boink-archive-self-test not measured, small)
 #   macos-linux-spec   zig build macos-linux-spec (scripts/spec-macos.sh: every spec of examples/macos/*/specs
 #                      and the hidden-item specs of tests/spec/specs on the Linux test host, each verdict
@@ -900,7 +900,7 @@ capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source && scripts/macos.sh info-plist-check'
 capped macos-engine "${Z[@]}" macos-engine-test
-capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
+capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
 capped macos-linux-spec "${Z[@]}" macos-linux-spec
 # run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
 if wanted grammar; then

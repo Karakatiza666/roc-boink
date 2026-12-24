@@ -988,6 +988,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
         // F6: the frame loop with no libboink_gpu; with it: macos-gpu-test.
         .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
+        // R4b: the labeled refresh of the frame loop.
+        .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
@@ -1980,6 +1982,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "gpu", .module = "Groups", .in = "tests" },
         // The frame loop of `main.game` with no libboink_gpu; with it: android-gpu-test.
         .{ .name = "frame", .module = "Game", .in = "tests" },
+        // R4b: the labeled refresh of the frame loop.
+        .{ .name = "frame_write", .module = "Game", .in = "tests" },
     };
     const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
     if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
