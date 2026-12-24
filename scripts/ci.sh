@@ -49,7 +49,7 @@
 #                      e2e-web-2 runs apps-1 to -3, then e2e-web-2), so the build is jobs of its
 #                      own; after a failed build spec-web-apps fails without a run (SPW2); only
 #                      --skip apps (or of one of its parts) leaves the build to each part
-#   test-roc           zig build test-roc, test-native, test-node: three parts of zig build; test-roc also runs tests/unit/valid_mutants.py (the mutants of packages/valid, 8 s)
+#   test-roc           zig build test-roc, test-native, test-node: three parts of zig build; test-roc also runs tests/unit/valid_mutants.py (the mutants of packages/valid, 8 s) and frame_mutants.py (core Encoder, Frame, Gpu, 5 s)
 #   test-roc-host      zig build test-roc-host: roc test of tests/unit/TestHostTests.roc alone, in a
 #                      heavy slot of its own (with the rest of tests/unit it went past 16G cold, WN1)
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;

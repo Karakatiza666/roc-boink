@@ -385,6 +385,12 @@ pub fn build(b: *std.Build) void {
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
+    // The mutants of the command list, the frame loop and the GPU limits (core Encoder, Frame,
+    // Gpu): each edit must fail `roc test`.
+    const frame_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/unit/frame_mutants.py", roc });
+    frame_mutants.has_side_effects = true;
+    frame_mutants.step.dependOn(&roc_test_core.step);
+    test_roc.dependOn(&frame_mutants.step);
     // The plugin platform (PL1): its reply lines; the example plugin and the test plugins;
     // the markdown plugin (PL2) and its tests, CommonMark spec examples among them.
     // The data of the CommonMark tests: spec.sh downloads the pinned spec once (into

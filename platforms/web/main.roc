@@ -23,6 +23,8 @@ platform ""
 		"roc_drop_keys": drop_keys_for_host,
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
+		"roc_frame": frame_for_host,
+		"roc_frame_spec": frame_spec_for_host,
 		"roc_init": init_for_host!,
 		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
@@ -64,6 +66,7 @@ import core.Await
 import core.Template exposing [Block]
 import core.App
 import core.Worker
+import core.Frame
 import Host
 import Task
 import WebSocket
@@ -217,3 +220,24 @@ drop_model_for_host = |_| {}
 # The host does not call it. Its type makes the glue emit the layout of `Template.Call`.
 drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
 drop_hole_for_host = |_| {}
+
+# The frame loop of `main.game` (core `Frame`): the step changes the model in place (the box goes
+# in with no other reference), and the host replays `out.commands`. With no `game` the model
+# goes back and the loop is idle.
+frame_for_host : Box(Model), Frame.Raw -> { model : Box(Model), out : Frame.Out }
+frame_for_host = |boxed, raw|
+	match main.?game {
+		Ok(game) => {
+			r = Frame.run(game, Box.unbox(boxed), raw)
+			{ model: Box.box(r.model), out: r.out }
+		}
+		Err(MissingField) => { model: boxed, out: Frame.idle }
+	}
+
+# What the host reads once, to start the loop: whether `main` has a `game`, and its spec.
+frame_spec_for_host : {} -> { present : Bool, spec : Frame.Spec }
+frame_spec_for_host = |{}|
+	match main.?game {
+		Ok(game) => { present: Bool.True, spec: Frame.spec_of(game) }
+		Err(MissingField) => { present: Bool.False, spec: Frame.no_spec }
+	}

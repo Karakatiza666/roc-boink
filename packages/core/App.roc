@@ -2,6 +2,7 @@ import View
 import Ctx
 import Template
 import Worker
+import Frame
 
 ## An app as one value: what a platform `requires` as `main : App(model)`.
 ## An app builds it with `App.{ ... }` and names only the optional fields it has:
@@ -18,6 +19,7 @@ import Worker
 ##   lowering `view` at run time.
 ## - `keep` saves and loads the model over a rebuild in dev mode (`Ctx.Keep`).
 ## - `jobs` lists the jobs a worker can run (`Worker.entry`), by name.
+## - `game` is the frame loop of a game (`Frame.loop`); a platform with a frame loop runs it.
 ## - `dev` marks a dev build (`boink dev` writes it into its copy of the app), so a platform
 ##   links its dev-mode code only when the field is there.
 ##
@@ -31,5 +33,6 @@ App(model) := {
 	ops ?: (Template.Block -> Ctx(model)), (Template.Block, View(model) => {}) -> Template(model),
 	keep ?: Ctx.Keep(model),
 	jobs ?: List(Worker.Entry),
+	game ?: Frame.Loop(model),
 	dev ?: {},
 }
