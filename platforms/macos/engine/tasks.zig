@@ -1097,7 +1097,9 @@ fn gpuTable() ?*const gpu_api.Api {
         return t;
     }
     // Hidden: the link resolves it (to null without the archive), so the .so has no dynamic name for it.
-    const t = @extern(?*const gpu_api.Api, .{ .name = "boink_gpu_api", .linkage = .weak, .visibility = .hidden }) orelse return null;
+    var weak = @extern(?*const gpu_api.Api, .{ .name = "boink_gpu_api", .linkage = .weak, .visibility = .hidden });
+    // Volatile: else the optimizer takes the extern for readable and reads it before the null check.
+    const t = @as(*volatile ?*const gpu_api.Api, &weak).* orelse return null;
     return if (t.version == gpu_api.version) t else null;
 }
 

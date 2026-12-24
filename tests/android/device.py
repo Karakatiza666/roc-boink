@@ -1826,7 +1826,7 @@ class Run:
 
     GPU_KINDS = "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported"
     # tests/spec/specs/gpu_textures.scm, the same line on every host.
-    GPU_TEXTURES = "depth target made; layers 10,20,30,40,50,60,70,80,90,100; cube made; volume 1,2,3,4,5,6,7,8,9; generated 0,100,200,100,100; indirect made; layers on D2 invalid; depth bytes unsupported; r8 storage unsupported; R32Float mips unsupported; 2 samples unsupported; sampler invalid; 132 to 149 unsupported"
+    GPU_TEXTURES = "depth target made; layers 10,20,30,40,50,60,70,80,90,100; cube made; volume 1,2,3,4,5,6,7,8,9; generated 0,100,200,100,100; indirect made; layers on D2 invalid; depth bytes unsupported; r8 storage unsupported; R32Float mips unsupported; 2 samples unsupported; sampler invalid; 132 to 149 unsupported but 136 and 137"
 
     def gpu_log(self, pred, what, timeout=30):
         """The text of the log node when `pred` holds; a GPU error line fails at once with its text."""

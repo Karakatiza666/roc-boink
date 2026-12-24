@@ -27,6 +27,8 @@ internal fun GpuSurface(n: Node, mod: Modifier) {
                 val bytes = name.toByteArray()
                 val window = BoinkEngine.gpuWindow(surface)
                 BoinkEngine.gpuSurface(bytes, window, w, h, 0)
+                // A frame loop of this surface can start now.
+                Session.frames?.poke()
                 surface.onChanged { nw, nh -> BoinkEngine.gpuSurface(bytes, window, nw, nh, 1) }
                 surface.onDestroyed {
                     BoinkEngine.gpuSurface(bytes, window, 0, 0, 2)

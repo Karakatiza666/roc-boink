@@ -543,7 +543,7 @@ export fn boink_engine_gpu_surface(name_ptr: ?[*]const u8, name_len: usize, nati
     if (frames_on) frames.surface(bytes(name_ptr, name_len), w, h, what);
 }
 
-/// The frame loop of `main.game` (F6, `frame_loop.zig`): macOS; iOS has none.
+/// The frame loop of `main.game` (F6, `frame_loop.zig`): macOS, and Android by its root; iOS has none.
 pub const boink_frames = builtin.os.tag == .macos;
 const frames = if (@hasDecl(@import("root"), "boink_frames") and @import("root").boink_frames) @import("frame_loop.zig") else struct {};
 const frames_on = @hasDecl(frames, "state");

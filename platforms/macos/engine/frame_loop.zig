@@ -1,7 +1,7 @@
 //! The frame loop of `main.game` on the macOS engine (core `Frame`; row F6): the state of
 //! `frame.zig`, the calls of `roc_frame` on the main stack, and the replay of the command list
-//! on the GPU thread (`tasks.gpuFrame`, hostlib/gpu). The Swift host runs `vsync` at each
-//! display refresh while `state` says so (FrameLoop.swift). An arrival turn runs here, inside
+//! on the GPU thread (`tasks.gpuFrame`, hostlib/gpu). The host runs `vsync` at each
+//! display refresh while `state` says so (FrameLoop.swift; Android: FrameLoop.kt). An arrival turn runs here, inside
 //! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU.
 //! `Frame.Out.changed` is not used yet: a frame refreshes no part of the view.
 const std = @import("std");

@@ -44,6 +44,11 @@ interface Engine {
     /** The next ask of the last turn: its kind in the first byte, then its text; null or empty when there is none. */
     fun ask(): ByteArray? = null
 
+    // The frame loop of `main.game` (FrameLoop.kt). frameVsync is a turn; the other two are not.
+    fun frameState(): Int = 0
+    fun frameVsync(now: Long, present: Long, scale: Float) {}
+    fun frameVisible(on: Boolean) {}
+
     /** The records of the last entry, copied (count x 36 bytes, native order). */
     fun ops(): ByteArray
 
@@ -76,6 +81,9 @@ class JniEngine : Engine {
     override fun navTab(k: Int) = BoinkEngine.navTab(k)
     override fun navBack() = BoinkEngine.navBack()
     override fun ask() = BoinkEngine.ask()
+    override fun frameState() = BoinkEngine.frameState()
+    override fun frameVsync(now: Long, present: Long, scale: Float) = BoinkEngine.frameVsync(now, present, scale)
+    override fun frameVisible(on: Boolean) = BoinkEngine.frameVisible(if (on) 1 else 0)
     override fun ops() = BoinkEngine.ops()
     override fun arena() = BoinkEngine.arena()
     override fun checkReport() = BoinkEngine.checkReport()

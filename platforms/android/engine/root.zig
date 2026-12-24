@@ -27,5 +27,8 @@ pub const boink_nav_mobile = true;
 /// that calls core GpuDevice (hostlib/gpu/export.zig: wgpu-native loaded at the first GPU kind).
 pub const boink_gpu = true;
 
+/// The frame loop of `main.game` (frame_loop.zig), as on macOS; jni.zig gives its clock.
+pub const boink_frames = true;
+
 /// Zig panics go to `boink_host_fatal`, as in the macOS library.
 pub const panic = shared.panic;

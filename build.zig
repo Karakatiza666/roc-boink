@@ -1953,7 +1953,11 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "k3", .module = "K3", .in = "tests" },
         // GPU14: the GPU kinds with no wgpu-native (status 3, the library is not in the app); with it: android-gpu-test.
         .{ .name = "gpu", .module = "Groups", .in = "tests" },
+        // The frame loop of `main.game` with no libboink_gpu; with it: android-gpu-test.
+        .{ .name = "frame", .module = "Game", .in = "tests" },
     };
+    const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
+    if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
@@ -2004,7 +2008,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;
-        if (std.mem.eql(u8, app.name, "gpu")) addAndroidGpuTest(b, host.getEmittedBin(), app_a, update);
+        if (std.mem.eql(u8, app.name, "gpu")) addAndroidGpuTest(b, gpu_test, host.getEmittedBin(), app_a, update, "gpu-lib");
+        if (std.mem.eql(u8, app.name, "frame")) addAndroidGpuTest(b, gpu_test, host.getEmittedBin(), app_a, update, "frame-gpu");
     }
     step.dependOn(last);
 
@@ -2022,26 +2027,22 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
 }
 
 // GPU14: the GPU kinds of the Android engine on wgpu-native, on the recording sink.
-//   zig build -Dgpu android-gpu-test  tests/android/gpu_tpl with the Linux x64 libwgpu_native.so
-//                                     ($BOINK_WGPU_LIB) on a Vulkan ICD (the SwiftShader ICD here):
-//                                     tests/android/gpu-lib.steps against gpu-lib.out
-fn addAndroidGpuTest(b: *std.Build, host: std.Build.LazyPath, app_a: std.Build.LazyPath, update: bool) void {
-    const step = b.step("android-gpu-test", "The GPU kinds of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps (needs -Dgpu)");
-    if (!gpuFlag(b)) {
-        step.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
-        return;
-    }
+//   zig build -Dgpu android-gpu-test  tests/android/gpu_tpl and frame_tpl with the Linux x64
+//                                     libwgpu_native.so ($BOINK_WGPU_LIB) on a Vulkan ICD (the
+//                                     SwiftShader ICD here): tests/android/{gpu-lib,frame-gpu}
+fn addAndroidGpuTest(b: *std.Build, step: *std.Build.Step, host: std.Build.LazyPath, app_a: std.Build.LazyPath, update: bool, name: []const u8) void {
+    if (!gpuFlag(b)) return;
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
     const gpu = androidGpuLib(b, b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu })) orelse return;
     // The sink with libboink_gpu.a, as apk.sh links a GPU app (the table is a weak reference: -u).
     const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-target", "x86_64-linux-gnu", "-Wl,-u,boink_gpu_api", "-ldl", "-o" });
-    const exe = link.addOutputFileArg("android-gpu-lib");
+    const exe = link.addOutputFileArg(b.fmt("android-{s}", .{name}));
     link.addFileArg(host);
     link.addFileArg(app_a);
     link.addFileArg(gpu.getEmittedBin());
     const run = b.addSystemCommand(&.{
         "sh", "-c",
-        \\echo "[android-gpu] gpu-lib"
+        \\echo "[android-gpu] $7"
         \\BOINK_WGPU_LIB="$6" timeout 300 "$1" "$2" > "$4"; c=$?
         \\if [ "$5" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
         \\[ "$c" = 0 ] || { echo "[android-gpu] exit $c"; exit 1; }
@@ -2049,11 +2050,12 @@ fn addAndroidGpuTest(b: *std.Build, host: std.Build.LazyPath, app_a: std.Build.L
         "sh",
     });
     run.addFileArg(exe);
-    run.addFileArg(b.path("tests/android/gpu-lib.steps"));
-    run.addFileArg(b.path("tests/android/gpu-lib.out"));
-    _ = run.addOutputFileArg("gpu-lib.out");
+    run.addFileArg(b.path(b.fmt("tests/android/{s}.steps", .{name})));
+    run.addFileArg(b.path(b.fmt("tests/android/{s}.out", .{name})));
+    _ = run.addOutputFileArg(b.fmt("{s}.out", .{name}));
     run.addArg(if (update) "1" else "0");
     run.addFileArg(dep.path("lib/libwgpu_native.so"));
+    run.addArg(name);
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
     }

@@ -28,10 +28,11 @@ extern fn __android_log_write(prio: c_int, tag: [*:0]const u8, text: [*:0]const 
 
 const Timespec = extern struct { sec: i64, nsec: i64 };
 const CLOCK_REALTIME = 0;
+const CLOCK_MONOTONIC = 1;
 
 // The callbacks' prototypes are the header's.
 comptime {
-    for (.{ "boink_host_log", "boink_host_now", "boink_host_fatal", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer" }) |n| {
+    for (.{ "boink_host_log", "boink_host_now", "boink_host_fatal", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_frame_now", "boink_host_storage_write", "boink_host_save", "boink_host_pointer" }) |n| {
         if (@TypeOf(@field(c, n)) != @TypeOf(@field(@This(), n))) @compileError(n ++ ": not the prototype of boink_engine.h");
     }
     if (@sizeOf(c.boink_op) != 48 or @alignOf(c.boink_op) != 8 or @offsetOf(c.boink_op, "block") != 40) @compileError("op ABI");
@@ -136,6 +137,13 @@ pub export fn boink_host_save(id: u32, name: [*c]const u8, name_len: usize, body
 
 pub export fn boink_host_pointer(what: u32, id: u64) void {
     push(POINTER, (@as(u64, what) << 56) | (id & 0x00ff_ffff_ffff_ffff), &.{}, &.{});
+}
+
+/// The time of an arrival turn: the clock of `System.nanoTime` and of Choreographer's frame times.
+pub export fn boink_host_frame_now() u64 {
+    var ts: Timespec = undefined;
+    _ = clock_gettime(CLOCK_MONOTONIC, &ts);
+    return @intCast(ts.sec * std.time.ns_per_s + ts.nsec);
 }
 
 /// A worker thread (a normal stack): attach if needed, ask Kotlin to post workDone, detach again.
@@ -430,6 +438,29 @@ fn jGpuRelease(_: [*c]c.JNIEnv, _: c.jclass, window: c.jlong) callconv(.c) void 
     window_release.?(@ptrFromInt(@as(usize, @bitCast(window))));
 }
 
+// ---------------------------------------------------------------- the frame loop (main thread)
+
+/// Bit 0: the app has a `game`; bit 1: the host asks for the next vsync.
+fn jFrameState(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jint {
+    enter();
+    const r = c.boink_engine_frame_state();
+    leave(env);
+    return @bitCast(r);
+}
+
+/// A vsync turn at `now` that draws for `present` (`System.nanoTime` base).
+fn jFrameVsync(env: [*c]c.JNIEnv, _: c.jclass, now: c.jlong, present: c.jlong, scale: c.jfloat) callconv(.c) void {
+    enter();
+    c.boink_engine_frame_vsync(@intCast(@max(now, 0)), @intCast(@max(present, 0)), scale);
+    leave(env);
+}
+
+fn jFrameVisible(env: [*c]c.JNIEnv, _: c.jclass, on: c.jint) callconv(.c) void {
+    enter();
+    c.boink_engine_frame_visible(@intCast(@max(on, 0)));
+    leave(env);
+}
+
 fn jOps(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
     var n: usize = 0;
     const p = c.boink_engine_ops(&n);
@@ -684,6 +715,9 @@ pub const methods = [_]c.JNINativeMethod{
     native("gpuWindow", "(Ljava/lang/Object;)J", &jGpuWindow),
     native("gpuSurface", "([BJIII)V", &jGpuSurface),
     native("gpuRelease", "(J)V", &jGpuRelease),
+    native("frameState", "()I", &jFrameState),
+    native("frameVsync", "(JJF)V", &jFrameVsync),
+    native("frameVisible", "(I)V", &jFrameVisible),
 };
 
 /// The natives of dev mode, registered apart: only the debug host calls them, and a class that

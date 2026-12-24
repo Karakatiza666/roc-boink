@@ -96,6 +96,12 @@ object BoinkEngine {
     @JvmStatic external fun gpuSurface(name: ByteArray, window: Long, w: Int, h: Int, what: Int)
     @JvmStatic external fun gpuRelease(window: Long)
 
+    // The frame loop of `main.game` (FrameLoop.kt), on the main thread: its state (bit 0 a game, bit 1 it wants a vsync),
+    // the vsync turn at [now] that draws for [present] (`System.nanoTime` base), and whether the app is resumed.
+    @JvmStatic external fun frameState(): Int
+    @JvmStatic external fun frameVsync(now: Long, present: Long, scale: Float)
+    @JvmStatic external fun frameVisible(on: Int)
+
     /** The clock of boink_host_now: a fixed epoch ms (tests), or a negative value for CLOCK_REALTIME. */
     @JvmStatic external fun clock(ms: Long)
 

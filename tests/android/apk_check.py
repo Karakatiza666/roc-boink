@@ -87,7 +87,8 @@ def raw_entry(z, name):
 
 # What jni.zig finds by name (JNI_OnLoad): the natives (RegisterNatives) and the static callbacks.
 JNI_NATIVES = ["start", "dispatch", "fire", "timer", "left", "httpDone", "saveDone", "workDone", "ops", "arena", "clear",
-               "render", "checkReport", "deinit", "clock"]
+               "render", "checkReport", "deinit", "clock",
+               "frameState", "frameVsync", "frameVisible"]
 JNI_CALLBACKS = ["log", "effect", "workWake"]
 
 

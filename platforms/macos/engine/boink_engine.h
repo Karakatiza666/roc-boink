@@ -310,12 +310,13 @@ void boink_engine_work_done(void);
 void boink_engine_gpu_surface(const uint8_t *name, size_t name_len, void *native, uint32_t w, uint32_t h,
                               uint32_t what);
 
-/* The frame loop of `main.game` (core Frame; macOS). All on the main thread, outside the
+/* The frame loop of `main.game` (core Frame; macOS, Android). All on the main thread, outside the
  * engine. state: bit 0 the app has a game, bit 1 the display link runs; ask after each turn.
  * vsync: a display refresh, as a turn of its own (apply its batch); `now_ns` on the clock of
  * boink_host_frame_now, `present_ns` the refresh the step draws for, `scale` the pixels of a
  * point. visible: the window is on screen (1), or occluded or minimized (0). An arrival turn
- * runs inside boink_engine_work_done. iOS has no frame loop: state is 0. */
+ * runs inside boink_engine_work_done. Android: the host runs vsync from Choreographer. iOS has
+ * no frame loop: state is 0. */
 uint32_t boink_engine_frame_state(void);
 void boink_engine_frame_vsync(uint64_t now_ns, uint64_t present_ns, float scale);
 void boink_engine_frame_visible(uint32_t visible);
@@ -395,7 +396,7 @@ void boink_host_http_cancel(uint32_t id);
 void boink_host_work_wake(void);
 
 /* The time of an arrival turn of the frame loop, ns on a monotonic clock (CACurrentMediaTime).
- * Called on the main thread, inside boink_engine_work_done. macOS only. */
+ * Called on the main thread, inside boink_engine_work_done. macOS, Android. */
 uint64_t boink_host_frame_now(void);
 
 /* Storage (M11): keep `value` under `key` in the app's defaults dictionary (`present` 0:
