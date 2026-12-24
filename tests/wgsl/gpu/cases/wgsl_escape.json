@@ -1,0 +1,21 @@
+{
+ "wgsl": "tests/wgsl/expected/escape.wgsl",
+ "dispatch": 5,
+ "bindings": [
+  {
+   "binding": 0,
+   "size": 4,
+   "init": "32000000"
+  },
+  {
+   "binding": 1,
+   "size": 40,
+   "init": "000000000000000001000000cdcccc3e020000009a99193f030000000000c03f04000000000020c0"
+  },
+  {
+   "binding": 2,
+   "size": 40,
+   "expect": "expected/wgsl_escape.2.hex"
+  }
+ ]
+}

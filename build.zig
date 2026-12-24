@@ -454,6 +454,14 @@ pub fn build(b: *std.Build) void {
         wgsl_skip.has_side_effects = true;
         wgsl_test.dependOn(&wgsl_skip.step);
     }
+    // The committed .wgsl kernels of tests/wgsl/gpu on WebGPU in headless Chromium (SwiftShader when
+    // there is no GPU): each output buffer equals the CPU twin's bytes; the harness mutants; naga on
+    // each .wgsl when naga is there. No reify compiler (tests/wgsl/gpu/gen.sh writes the expected files).
+    {
+        const gpu_run = b.addSystemCommand(&.{"tests/wgsl/gpu/run.sh"});
+        gpu_run.has_side_effects = true;
+        b.step("wgsl-gpu-test", "The committed WGSL kernels (tests/wgsl/gpu) on WebGPU in headless Chromium (SwiftShader): each output buffer equals its CPU twin's bytes, the harness mutants, and naga on each .wgsl when present (needs Playwright; skipped without it)").dependOn(&gpu_run.step);
+    }
     if (reify_roc) |reify| {
         const gen_run = b.addSystemCommand(&.{ "scripts/mandelbrot-kernels.sh", reify, "build/mandelbrot" });
         gen_run.has_side_effects = true;

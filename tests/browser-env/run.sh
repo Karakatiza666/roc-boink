@@ -109,6 +109,7 @@ site bench.mjs node scripts/bench.mjs "$url/"
 site boink-ops-diff.mjs env BOINK_PLAYWRIGHT="$mod" node scripts/boink-ops-diff.mjs "$url" "$url"
 site dev_web.mjs env PW="$mod" node tests/e2e/dev_web.mjs "$url/" "$work" "$url/" "$work"
 site tw-web.mjs node tests/dvui/window/tw-web.mjs "$work"
+site wgsl_gpu.mjs env PW="$mod" node tests/wgsl/gpu/run.mjs
 site h0-drive.mjs env BOINK_PLAYWRIGHT="$mod" node experiments/h0-places/drive.mjs "$url" none "$work/h0-script.json"
 rocsite Browser.roc tests/e2e/counter_l3_test.roc
 rocsite TodoPage.roc examples/todomvc_l3/tests/key_calls_test.roc

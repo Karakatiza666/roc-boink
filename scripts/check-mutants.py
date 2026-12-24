@@ -343,7 +343,7 @@ def python_lists():
     for name, f, old, new in module(s)["MUTANTS"]:
         parts = [(f, *e) if len(e) == 2 else tuple(e) for e in old] if isinstance(old, list) else [(f, old, new)]
         apply(s, name, "platforms/ios/host/Core/", parts, once=False)
-    for s, base in [("tests/mandelbrot/mutants.py", ""), ("tests/numeric/mutants.py", "packages/"), ("tests/wgsl/mutants.py", "packages/")]:
+    for s, base in [("tests/mandelbrot/mutants.py", ""), ("tests/numeric/mutants.py", "packages/"), ("tests/wgsl/mutants.py", "packages/"), ("tests/wgsl/gpu/mutants.py", "")]:
         for name, f, old, _ in module(s)["muts"]:
             check(s, name, base + f, old)
     s = "tests/unit/valid_mutants.py"

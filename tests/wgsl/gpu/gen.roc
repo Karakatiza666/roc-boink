@@ -1,0 +1,185 @@
+# The CPU twins of the cases of tests/wgsl/gpu/cases: each kernel run by `Interp` on the inputs
+# of its case, printed as hex lines (tests/wgsl/gpu/gen.sh with the reify compiler). A line is
+# `//@@ CASE in|out BINDING HEX`; `//!!` lines say what failed. The inputs are the ones the
+# manifests give as `init`, and gen.sh checks them. `double` and `escape` are the functions of
+# tests/wgsl/main.roc; the mandelbrot kernels are `mandelbrot.Math` (scripts/mandelbrot-kernels.sh).
+app [main!] { mandelbrot: "../../../packages/mandelbrot/main.roc", wgsl: "../../../packages/wgsl/main.roc" }
+
+import wgsl.Wgsl
+import wgsl.Interp
+import mandelbrot.Math
+
+Value : Interp.Value
+
+ids : U64 -> List(U32)
+ids = |n| List.repeat(0, n).map_with_index(|_, i| i.to_u32_wrap())
+
+reduce : Wgsl.Id, { params : Wgsl.Buffer(Math.ReduceParams), words : Wgsl.Buffer(U32) } -> U32
+reduce = |id, inputs| Math.reduce(id.index, inputs)
+
+direct : Wgsl.Id, { params : Wgsl.Buffer(Math.DirectParams), state : Wgsl.Buffer(Math.DirectState) } -> Math.DirectState
+direct = |id, inputs| Math.direct(id.index, inputs)
+
+double : Wgsl.Id, { xs : Wgsl.Buffer(F32) } -> F32
+double = |id, inputs| inputs.xs.at(id.index) * 2
+
+escape : Wgsl.Id, { xs : Wgsl.Buffer({ v : F32, n : U32 }), params : Wgsl.Buffer({ limit : U32 }) } -> { out : F32, i : U32 }
+escape = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	limit = inputs.params.at(0).limit
+	var $z = x.v
+	var $i = 0
+	while $i < limit {
+		$z = $z * $z + 0.25
+		if $z > 4.0 {
+			break
+		}
+		$i = $i.plus_wrap(1)
+	}
+	{ out: $z, i: $i }
+}
+
+# ---- bytes ----
+
+digits : List(Str)
+digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
+hex : List(U8) -> Str
+hex = |bytes| Str.join_with(
+	bytes.map(|b| "${digits.get((b.div_trunc_by(16)).to_u64()) ?? "0"}${digits.get((b.rem_by(16)).to_u64()) ?? "0"}"),
+	"",
+)
+
+# The layout slot `n` of a compiled kernel.
+slot_of : Try(Wgsl.Compiled, Wgsl.Error), U32 -> Try(Wgsl.Slot, [NoSlot])
+slot_of = |compiled, n| match compiled {
+	Ok(c) => match List.find_first(c.layout, |s| s.slot == n) {
+		Ok(found) => Ok(found)
+		Err(_) => Err(NoSlot)
+	}
+	Err(_) => Err(NoSlot)
+}
+
+# The line of one input buffer, packed by its layout slot.
+in_line : Str, U32, Try(Wgsl.Slot, [NoSlot]), List(Value) -> Str
+in_line = |name, binding, slot, items| match slot {
+	Ok(s) => match Interp.pack(s, items) {
+		Ok(bytes) => "//@@ ${name} in ${binding.to_str()} ${hex(bytes)}"
+		Err(e) => "//!! ${name} in ${binding.to_str()}: ${e.to_str()}"
+	}
+	Err(_) => "//!! ${name} in ${binding.to_str()}: no layout slot"
+}
+
+# The line of one output buffer: the items of `Interp.dispatch`, packed by its layout slot.
+out_line : Str, U32, Try(Wgsl.Slot, [NoSlot]), Try(List(Value), Interp.Error) -> Str
+out_line = |name, binding, slot, result| match result {
+	Ok(items) => match slot {
+		Ok(s) => match Interp.pack(s, items) {
+			Ok(bytes) => "//@@ ${name} out ${binding.to_str()} ${hex(bytes)}"
+			Err(e) => "//!! ${name} out ${binding.to_str()}: ${e.to_str()}"
+		}
+		Err(_) => "//!! ${name} out ${binding.to_str()}: no layout slot"
+	}
+	Err(e) => "//!! ${name} out ${binding.to_str()}: ${e.to_str()}"
+}
+
+# ---- the cases ----
+
+field : Str, Value -> { name : Str, value : Value }
+field = |name, value| { name, value }
+
+mandelbrot_reduce_count : List(Str)
+mandelbrot_reduce_count = {
+	name = "mandelbrot_reduce_count"
+	compiled = Wgsl.compile_inline(reduce)
+	params = [Value.Fields([field("len", Value.U32(40)), field("mode", Value.U32(0)), field("stride", Value.U32(1))])]
+	words = ids(40).map(|i| Value.U32(if i.rem_by(3) == 0 0 else i + 1))
+	buffers = [{ name: "params", items: params }, { name: "words", items: words }]
+	result = Interp.dispatch(Wgsl.describe(reduce), buffers, 3)
+	[
+		in_line(name, 0, slot_of(compiled, 0), params),
+		in_line(name, 1, slot_of(compiled, 1), words),
+		out_line(name, 2, slot_of(compiled, 2), result),
+	]
+}
+
+mandelbrot_reduce_sum : List(Str)
+mandelbrot_reduce_sum = {
+	name = "mandelbrot_reduce_sum"
+	compiled = Wgsl.compile_inline(reduce)
+	params = [Value.Fields([field("len", Value.U32(40)), field("mode", Value.U32(1)), field("stride", Value.U32(2))])]
+	words = ids(80).map(|i| Value.U32((i * 7).rem_by(11) + 1))
+	buffers = [{ name: "params", items: params }, { name: "words", items: words }]
+	result = Interp.dispatch(Wgsl.describe(reduce), buffers, 3)
+	[
+		in_line(name, 0, slot_of(compiled, 0), params),
+		in_line(name, 1, slot_of(compiled, 1), words),
+		out_line(name, 2, slot_of(compiled, 2), result),
+	]
+}
+
+mandelbrot_direct : List(Str)
+mandelbrot_direct = {
+	name = "mandelbrot_direct"
+	compiled = Wgsl.compile_inline(direct)
+	params = [
+		Value.Fields([
+			field("chunk", Value.U32(20)),
+			field("ci", Value.F32(0.0)),
+			field("cr", Value.F32(-0.5)),
+			field("height", Value.U32(2)),
+			field("limit", Value.U32(20)),
+			field("step", Value.F32(0.25)),
+			field("width", Value.U32(4)),
+		]),
+	]
+	state = ids(8).map(|_| Value.Fields([field("done", Value.U32(0)), field("n", Value.U32(0)), field("zi", Value.F32(0.0)), field("zr", Value.F32(0.0))]))
+	buffers = [{ name: "params", items: params }, { name: "state", items: state }]
+	result = Interp.dispatch(Wgsl.describe(direct), buffers, 8)
+	[
+		in_line(name, 0, slot_of(compiled, 0), params),
+		in_line(name, 1, slot_of(compiled, 1), state),
+		out_line(name, 2, slot_of(compiled, 2), result),
+	]
+}
+
+wgsl_double : List(Str)
+wgsl_double = {
+	name = "wgsl_double"
+	compiled = Wgsl.compile(double)
+	xs = [0, 1.5, -2.25, 1e-30, 3.4e38].map(|x| Value.F32(x))
+	buffers = [{ name: "xs", items: xs }]
+	result = Interp.dispatch(Wgsl.describe(double), buffers, 5)
+	[
+		in_line(name, 0, slot_of(compiled, 0), xs),
+		out_line(name, 1, slot_of(compiled, 1), result),
+	]
+}
+
+wgsl_escape : List(Str)
+wgsl_escape = {
+	name = "wgsl_escape"
+	compiled = Wgsl.compile(escape)
+	params = [Value.Fields([field("limit", Value.U32(50))])]
+	xs = [{ v: 0, n: 0 }, { v: 0.4, n: 1 }, { v: 0.6, n: 2 }, { v: 1.5, n: 3 }, { v: -2.5, n: 4 }].map(
+		|x| Value.Fields([field("n", Value.U32(x.n)), field("v", Value.F32(x.v))]),
+	)
+	buffers = [{ name: "params", items: params }, { name: "xs", items: xs }]
+	result = Interp.dispatch(Wgsl.describe(escape), buffers, 5)
+	[
+		in_line(name, 0, slot_of(compiled, 0), params),
+		in_line(name, 1, slot_of(compiled, 1), xs),
+		out_line(name, 2, slot_of(compiled, 2), result),
+	]
+}
+
+main! = |_args| {
+	lines = List.concat(
+		mandelbrot_reduce_count,
+		List.concat(mandelbrot_reduce_sum, List.concat(mandelbrot_direct, List.concat(wgsl_double, wgsl_escape))),
+	)
+	for line in lines {
+		echo!("${line}\n")
+	}
+	Ok({})
+}

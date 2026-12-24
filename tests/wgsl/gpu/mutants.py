@@ -1,0 +1,80 @@
+# Mutants of the WGSL GPU harness (tests/wgsl/gpu/run.mjs) and of its expected files: each edit
+# must make run.mjs fail on a copy of the case files. The unedited copy must pass first. Run by
+# tests/wgsl/gpu/run.sh (wgsl-gpu-test); alone, from the repo root, with PW and
+# PLAYWRIGHT_BROWSERS_PATH set (as run.sh sets them):
+#   python3 -I tests/wgsl/gpu/mutants.py
+# Exits 1 when a mutant survives, does not apply, or the copy does not pass.
+import os
+import shutil
+import subprocess
+import sys
+
+G = "tests/wgsl/gpu/"
+E = G + "expected/"
+H = G + "run.mjs"
+# name, file, old text, new text. Each old text occurs once in its file.
+muts = [
+    ("expected: one nibble of mandelbrot_reduce_count's output 0", E + "mandelbrot_reduce_count.2.hex", "0600000005000000", "0700000005000000"),
+    ("expected: one nibble of mandelbrot_reduce_sum's output 0", E + "mandelbrot_reduce_sum.2.hex", "5a00000063000000", "5b00000063000000"),
+    ("expected: one nibble of mandelbrot_direct's state n of pixel 0", E + "mandelbrot_direct.2.hex", "140000001a8222be", "150000001a8222be"),
+    ("expected: one nibble of wgsl_double's output 1", E + "wgsl_double.1.hex", "0000000000004040", "1000000000004040"),
+    ("expected: one nibble of wgsl_escape's output i of item 0", E + "wgsl_escape.2.hex", "3200000035d2f63e", "3300000035d2f63e"),
+    ("harness: the initial bytes of an input are not written", H, "if (b.init !== null) d.queue.writeBuffer(", "if (false) d.queue.writeBuffer("),
+    ("harness: an output is read back in 4 bytes only", H, "enc.copyBufferToBuffer(buffers.get(b.binding), 0, tmp, 0, b.size);", "enc.copyBufferToBuffer(buffers.get(b.binding), 0, tmp, 0, 4);"),
+]
+# What a copy needs: the cases, the harness, the browser-env helper, and the .wgsl files they name.
+KEEP = [G, "scripts/browser-env.mjs", "packages/mandelbrot/reduce.wgsl", "packages/mandelbrot/direct.wgsl",
+        "tests/wgsl/expected/double.wgsl", "tests/wgsl/expected/escape.wgsl"]
+WORK = os.path.join(".tmp", "wgsl-gpu-mutants")
+
+
+def copy_tree():
+    shutil.rmtree(WORK, ignore_errors=True)
+    for p in KEEP:
+        dst = os.path.join(WORK, p)
+        if os.path.isdir(p):
+            shutil.copytree(p, dst)
+        else:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy(p, dst)
+
+
+def run_copy():
+    """The harness on the copy: True when it passes."""
+    run = subprocess.run(["node", os.path.join(WORK, H), os.path.abspath(WORK)], capture_output=True, text=True, timeout=300)
+    return run.returncode == 0, run.stdout + run.stderr
+
+
+def main():
+    copy_tree()
+    ok, out = run_copy()
+    if not ok:
+        print("the unedited copy fails, so the mutants say nothing:")
+        print(out)
+        return 1
+    killed = 0
+    for name, f, old, new in muts:
+        copy_tree()
+        path = os.path.join(WORK, f)
+        text = open(path, encoding="utf-8").read()
+        if text.count(old) != 1:
+            print("NOT APPLIED:", name)
+            continue
+        open(path, "w", encoding="utf-8").write(text.replace(old, new))
+        try:
+            passed, out = run_copy()
+        except subprocess.TimeoutExpired:
+            print("TIMEOUT:  ", name)
+            continue
+        if passed:
+            print("SURVIVED  ", name)
+        else:
+            killed += 1
+            print("killed    ", name)
+    shutil.rmtree(WORK, ignore_errors=True)
+    print(f"wgsl-gpu mutants: {killed} of {len(muts)} killed")
+    return 0 if killed == len(muts) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
