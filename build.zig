@@ -2988,7 +2988,8 @@ fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarg
 }
 
 /// `dvui-gpu -Dgpu [-Ddvui-target=...]`: what a DVUI app that uses core GpuDevice needs beside its
-/// program, into zig-out/dvui-gpu/ARCH-OS/: libboink_gpu (.so, .dll or .dylib) and wgpu-native.
+/// program, into zig-out/dvui-gpu/ARCH-OS/: libboink_gpu (.so, .dll or .dylib), wgpu-native and
+/// wgpu-native.md (its license texts).
 fn addDvuiGpu(b: *std.Build, target: std.Build.ResolvedTarget) void {
     const step = b.step("dvui-gpu", "Build libboink_gpu for the DVUI target and install it with wgpu-native into zig-out/dvui-gpu/ARCH-OS/ (needs -Dgpu)");
     if (!gpuFlag(b)) {
@@ -3015,7 +3016,8 @@ fn addDvuiGpu(b: *std.Build, target: std.Build.ResolvedTarget) void {
     };
     step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, name).step);
     for (libs) |l| step.dependOn(&b.addInstallFileWithDir(dep.path(l[0]), dir, l[1]).step);
-    if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallDirectory(.{ .source_dir = n, .install_dir = dir, .install_subdir = "" }).step);
+    // The license texts of wgpu-native's crates in one file, as the macOS app has it.
+    if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallFileWithDir(n.path(b, "THIRD_PARTY_LICENSES.md"), dir, "wgpu-native.md").step);
 }
 
 /// `spec-dvui-walk` (docs/BOINK_SPECS.md 6.4, SP3c): the walk spec host (`main_walk_spec.zig`:
