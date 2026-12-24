@@ -8,12 +8,15 @@
 # workgroups, so a kernel is the same for both. Each field of `Inputs` is one `Wgsl.Buffer(T)`, a read-only storage binding in
 # field order. `Out` is a record or a scalar (one read_write buffer, written at the
 # invocation index) or `Wgsl.Rgba` (a storage texture). A buffer item has only `F32`, `I32`
-# and `U32` fields, so std430 has no padding.
+# and `U32` fields, so std430 has no padding. The fields of a struct are in name order, not
+# in declaration order. A struct has the short name of its nominal type (`Module_Name` for
+# two of one short name), or `S_` and a hash of its fields for a record with no nominal.
 #
 # Integer `+`, `-` and `*` wrap in WGSL. On the CPU, Roc's checked `+`, `-` and `*` crash on
 # overflow, so a kernel gives the same result on both only where no such operation
 # overflows; use `plus_wrap`, `minus_wrap` and `times_wrap` where wrapping is the intent.
 import Emit
+import Interface
 import Layout
 import Refusal
 
@@ -67,7 +70,7 @@ Wgsl :: {}.{
 	## One binding of group 0, in binding order.
 	Binding : Layout.Binding
 
-	## One binding with the names and types of its fields, for a packer.
+	## One binding with the layout of its items, for a packer.
 	Slot : Layout.Slot
 
 	## The kernel and the layout of its bindings.
@@ -100,6 +103,15 @@ Wgsl :: {}.{
 	## Translate a kernel with every helper inlined (the `inline` view): no WGSL functions.
 	compile_inline : Code.Inlined(f) -> Try(Compiled, Error)
 	compile_inline = |code| Wgsl.from_graph(code.inline(), { workgroup: Wgsl.workgroup_size })
+
+	## The layout of an item type, from `Code.ty_of`: its stride, leaf offsets and struct name.
+	layout_of : Code.Ty -> Try(Slot, Error)
+	layout_of = |ty| Interface.layout_of(ty)
+
+	## The WGSL structs of item types, for hand-written WGSL: fields in name order, and the
+	## names that a kernel gives them.
+	struct_text : List(Code.Ty) -> Try(Str, Error)
+	struct_text = |tys| Interface.struct_text(tys)
 
 	## The description of a kernel, for `Interp`.
 	describe : Code(f) -> Code.Graph

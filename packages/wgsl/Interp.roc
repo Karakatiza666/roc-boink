@@ -557,25 +557,31 @@ Interp :: {}.{
 
 	# ---- Bytes ----
 
-	## The bytes of a buffer: each item's fields in layout order, 4 bytes each, little
-	## endian.
+	## The bytes of a buffer: each leaf of each item at its offset, 4 bytes, little endian.
 	pack : Wgsl.Slot, List(Value) -> Try(List(U8), Error)
 	pack = |slot, items| items.fold_try(
 		[],
-		|bytes, item| slot.fields.fold_try(
-			bytes,
-			|acc, field| {
-				value = if (slot.scalar) item else (item.get_field(field.name) ?? Value.Unset)
-				word = match (field.kind, value) {
-					(F32, F32(f)) => f.to_bits()
-					(I32, I32(n)) => n.to_u32_wrap()
-					(U32, U32(n)) => n
-					_ => return Err(Unsupported("`${field.name}` is not a ${Interp.kind_name(field.kind)} in ${item.to_str()}"))
-				}
-				Ok(List.concat(acc, Interp.le_bytes(word)))
-			},
-		),
+		|bytes, item| {
+			packed = slot.fields.fold_try(
+				List.repeat(0, slot.stride.to_u64()),
+				|acc, field| {
+					value = if (slot.scalar) item else (item.get_field(field.path) ?? Value.Unset)
+					word = match (field.kind, value) {
+						(F32, F32(f)) => f.to_bits()
+						(I32, I32(n)) => n.to_u32_wrap()
+						(U32, U32(n)) => n
+						_ => return Err(Unsupported("`${field.path}` is not a ${Interp.kind_name(field.kind)} in ${item.to_str()}"))
+					}
+					Ok(Interp.put_word(acc, field.offset.to_u64(), word))
+				},
+			)?
+			Ok(List.concat(bytes, packed))
+		},
 	)
+
+	put_word : List(U8), U64, U32 -> List(U8)
+	put_word = |bytes, at, word|
+		Interp.le_bytes(word).map_with_index(|byte, k| (byte, k)).fold(bytes, |acc, (byte, k)| List.set(acc, at + k, byte) ?? acc)
 
 	## The items of a buffer from its bytes.
 	unpack : Wgsl.Slot, List(U8) -> Try(List(Value), Error)
@@ -588,15 +594,15 @@ Interp :: {}.{
 		var $at = 0
 		while $at < count {
 			base = $at * slot.stride.to_u64()
-			fields = slot.fields.map_with_index(
-				|field, k| {
-					word = Interp.word_at(bytes, base + 4 * k)
+			fields = slot.fields.map(
+				|field| {
+					word = Interp.word_at(bytes, base + field.offset.to_u64())
 					value = match field.kind {
 						F32 => Value.F32(F32.from_bits(word))
 						I32 => Value.I32(word.to_i32_wrap())
 						U32 => Value.U32(word)
 					}
-					{ name: field.name, value }
+					{ name: field.path, value }
 				},
 			)
 			item = if (slot.scalar) (List.first(fields).map_ok(|f| f.value) ?? Value.Unset) else Value.Fields(fields)

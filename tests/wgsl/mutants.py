@@ -1,5 +1,5 @@
-# Mutants of packages/wgsl: each edit must make an expect of tests/wgsl/main.roc, of
-# tests/wgsl/messages.roc or the report of tests/wgsl/refused.sh fail (or the compile crash).
+# Mutants of packages/wgsl: each edit must make an expect of the package, of
+# tests/wgsl/main.roc, of tests/wgsl/messages.roc or the report of tests/wgsl/refused.sh fail (or the compile crash).
 # Run by tests/wgsl/run.sh with the reify compiler; alone, from the repo root:
 #   python3 -I tests/wgsl/mutants.py ROC
 # Exits 1 when a mutant survives, does not apply or does not compile.
@@ -11,6 +11,9 @@ E = "wgsl/Emit.roc"
 K = "wgsl/Walk.roc"
 B = "wgsl/Builtins.roc"
 R = "wgsl/Refusal.roc"
+LA = "wgsl/Layout.roc"
+IN = "wgsl/Interface.roc"
+IP = "wgsl/Interp.roc"
 muts = [
     ("grid2: x and y are swapped", W, "x: id.index.rem_by(w), y: id.index.div_trunc_by(w) }", "x: id.index.div_trunc_by(w), y: id.index.rem_by(w) }"),
     ("grid2: the row is one too high", W, "y: id.index.div_trunc_by(w) }", "y: id.index.div_trunc_by(w).plus_wrap(1) }"),
@@ -39,6 +42,20 @@ muts = [
     ("to_str drops the chain", R, '"${inner.to_str()} (${place.chain})"', "inner.to_str()"),
     ("kernel crashes without a node", W, "code.refuse_or(at, message, |_| crash message)", "crash message"),
     ("kernel ignores the node of the error", W, "at = error.node() ?? {", "at = Err(NoNode) ?? {"),
+    ("layout: the leaves are not in name order", IN, "leaves = fields.map_with_index(", "leaves = fields.drop_first(1).concat(fields.take_first(1)).map_with_index("),
+    ("layout: every leaf is at offset 0", IN, "offset: 4 * index.to_u32_wrap() })", "offset: 0 * index.to_u32_wrap() })"),
+    ("layout: an input has no in_ prefix", IN, '("in_${name}", Input)', "(name, Input)"),
+    ("struct name: a structural record has no hash", LA, 'Err(_) => "S_${Layout.hex8(Layout.fnv1a(s.key))}"', 'Err(_) => "S_0"'),
+    ("struct name: the hash is not FNV-1a", LA, "times_wrap(16777619)", "times_wrap(16777617)"),
+    ("struct name: two short names are not qualified", LA, "short.count_if(|other| other == name) > 1", "short.count_if(|other| other == name) > 9"),
+    ("struct name: the last nominal by name", LA, "if (Layout.before(name, best)) name else best", "if (Layout.before(name, best)) best else name"),
+    ("struct name: a wgsl nominal wins", LA, 'others = nominals.keep_if(|name| !name.starts_with("Wgsl."))', "others = nominals"),
+    ("struct name: a longer name sorts first", LA, "left.len() < right.len()", "left.len() > right.len()"),
+    ("struct name: a second type does not add its nominal", LA, "nominals: List.concat(s.nominals, nominals)", "nominals: s.nominals"),
+    ("struct text: no newline after a struct", IN, '"${Layout.struct_decl(s)}\\n"', '"${Layout.struct_decl(s)}"'),
+    ("struct text: any type is an item", IN, '_ = Interface.item_slot(ty, "item", 0, Read)?\n', ""),
+    ("pack: every leaf is written at offset 0", IP, "field.offset.to_u64(), word))", "0, word))"),
+    ("unpack: every leaf is read at offset 0", IP, "base + field.offset.to_u64()", "base"),
 ]
 work = os.path.join(".tmp", "wgsl-mutants")
 killed = 0
@@ -54,6 +71,7 @@ for name, f, old, new in muts:
     open(path, "w").write(text.replace(old, new))
     tests = os.path.join(work, "tests", "wgsl")
     steps = [
+        [roc, "test", os.path.join(work, "packages", "wgsl", "main.roc")],
         [roc, "test", os.path.join(tests, "main.roc")],
         [roc, "test", os.path.join(tests, "messages.roc")],
         [os.path.join(tests, "refused.sh"), roc, tests],

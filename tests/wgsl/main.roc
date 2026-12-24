@@ -564,7 +564,7 @@ expect {
 		Err(_) => []
 	}
 	strides = layout.map(|slot| (slot.name, slot.slot, slot.stride))
-	strides == [("dc", 0, 12), ("orbit", 1, 12), ("params", 2, 12), ("pixels", 3, 24), ("result", 4, 24)]
+	strides == [("in_dc", 0, 12), ("in_orbit", 1, 12), ("in_params", 2, 12), ("in_pixels", 3, 24), ("result", 4, 24)]
 }
 
 expect {
@@ -588,6 +588,125 @@ expect {
 		Err(_) => Bool.False
 	}
 }
+
+# ---- layout: name order, struct names, struct text ----
+
+## Declared z, a, m: the layout is by name.
+Zam := { z : F32, a : F32, m : U32 }
+
+zam_proxy : Code.Proxy(Zam)
+zam_proxy = Code.proxy()
+
+zam_layout : Try(Wgsl.Slot, Wgsl.Error)
+zam_layout = Wgsl.layout_of(Code.ty_of(zam_proxy))
+
+expect
+	match zam_layout {
+		Ok(slot) =>
+			slot.slot == 0 and slot.name == "" and slot.stride == 12 and slot.type_name == "Zam" and slot.role == Input and !slot.scalar
+				and slot.fields == [{ path: "a", kind: F32, offset: 0 }, { path: "m", kind: U32, offset: 4 }, { path: "z", kind: F32, offset: 8 }]
+		Err(_) => Bool.False
+	}
+
+# `pack` and `unpack` follow the offsets of the layout.
+expect
+	match zam_layout {
+		Ok(slot) => {
+			item = Value.Fields([{ name: "a", value: Value.U32(1) }, { name: "b", value: Value.U32(2) }])
+			swapped = { ..slot, stride: 8, fields: [{ path: "a", kind: U32, offset: 4 }, { path: "b", kind: U32, offset: 0 }] }
+			Interp.pack(swapped, [item]) == Ok([2, 0, 0, 0, 1, 0, 0, 0]) and Interp.unpack(swapped, [2, 0, 0, 0, 1, 0, 0, 0]) == Ok([item])
+		}
+		Err(_) => Bool.False
+	}
+
+float_proxy : Code.Proxy(F32)
+float_proxy = Code.proxy()
+
+expect
+	match Wgsl.layout_of(Code.ty_of(float_proxy)) {
+		Ok(slot) => slot.type_name == "f32" and slot.stride == 4 and slot.fields == [{ path: "value", kind: F32, offset: 0 }]
+		Err(_) => Bool.False
+	}
+
+## A record with no nominal: its struct is named by the hash of `{a:u32,b:f32}`.
+Pair : { b : F32, a : U32 }
+
+pair_proxy : Code.Proxy(Pair)
+pair_proxy = Code.proxy()
+
+Left :: {}.{
+	Body := { x : F32 }
+}
+
+Right :: {}.{
+	Body := { y : U32 }
+}
+
+left_proxy : Code.Proxy(Left.Body)
+left_proxy = Code.proxy()
+
+right_proxy : Code.Proxy(Right.Body)
+right_proxy = Code.proxy()
+
+text_of : List(Code.Ty) -> Str
+text_of = |tys| Wgsl.struct_text(tys) ?? "refused"
+
+expect text_of([Code.ty_of(zam_proxy), Code.ty_of(pair_proxy), Code.ty_of(float_proxy)]) == "struct Zam {\n\ta : f32,\n\tm : u32,\n\tz : f32,\n}\nstruct S_fa18e445 {\n\ta : u32,\n\tb : f32,\n}\n"
+
+# Only buffer items have a struct text.
+Flag : { on : Bool }
+
+flag_proxy : Code.Proxy(Flag)
+flag_proxy = Code.proxy()
+
+expect text_of([Code.ty_of(flag_proxy)]) == "refused"
+
+# Two nominals with one short name get their module; alone, the short name.
+expect text_of([Code.ty_of(left_proxy), Code.ty_of(right_proxy)]) == "struct Left_Body {\n\tx : f32,\n}\nstruct Right_Body {\n\ty : u32,\n}\n"
+expect text_of([Code.ty_of(right_proxy)]) == "struct Body {\n\ty : u32,\n}\n"
+
+# One struct for two types with the same fields: the nominal names it, in either order.
+Same := { b : F32, a : U32 }
+
+same_proxy : Code.Proxy(Same)
+same_proxy = Code.proxy()
+
+expect {
+	wanted = "struct Same {\n\ta : u32,\n\tb : f32,\n}\n"
+	text_of([Code.ty_of(pair_proxy), Code.ty_of(same_proxy)]) == wanted and text_of([Code.ty_of(same_proxy), Code.ty_of(pair_proxy)]) == wanted
+}
+
+# Two kernels that meet their types in different orders give them the same names.
+ZamIn : { zams : Wgsl.Buffer(Zam), pairs : Wgsl.Buffer(Pair) }
+
+first_names : Wgsl.Id, ZamIn -> Pair
+first_names = |id, inputs| {
+	zam = inputs.zams.at(id.index)
+	{ a: zam.m, b: zam.a }
+}
+
+second_names : Wgsl.Id, { pairs : Wgsl.Buffer(Pair) } -> Pair
+second_names = |id, inputs| inputs.pairs.at(id.index)
+
+declares : Try(Wgsl.Compiled, Wgsl.Error), Str -> Bool
+declares = |result, text| match result {
+	Ok(compiled) => compiled.kernel.source.contains(text)
+	Err(_) => Bool.False
+}
+
+expect {
+	pair = text_of([Code.ty_of(pair_proxy)])
+	zam = text_of([Code.ty_of(zam_proxy)])
+	first = Wgsl.compile(first_names)
+	second = Wgsl.compile(second_names)
+	declares(first, pair) and declares(second, pair) and declares(first, zam) and declares(first, "struct Id {") and declares(second, "struct Id {")
+}
+
+expect
+	match Wgsl.compile(first_names) {
+		Ok(compiled) => compiled.layout.map(|slot| (slot.name, slot.role, slot.type_name)) == [("in_pairs", Input, "S_fa18e445"), ("in_zams", Input, "Zam"), ("result", Own, "S_fa18e445")]
+		Err(_) => Bool.False
+	}
 
 # ---- printing ----
 

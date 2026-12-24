@@ -1,4 +1,4 @@
-struct S0 {
+struct Id {
 	index : u32,
 }
 
@@ -11,7 +11,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 	if (item >= arrayLength(&result)) {
 		return;
 	}
-	let p0 = S0(item);
+	let p0 = Id(item);
 	let n1 = p0;
 	let n2 = n1.index;
 	let n3 = in_xs[n2];

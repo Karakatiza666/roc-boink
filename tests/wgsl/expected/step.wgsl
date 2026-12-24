@@ -1,7 +1,7 @@
-struct S0 {
+struct Id {
 	index : u32,
 }
-struct S1 {
+struct S_be27edfc {
 	done : u32,
 	dze : i32,
 	dzi : f32,
@@ -9,27 +9,27 @@ struct S1 {
 	k : u32,
 	n : u32,
 }
-struct S2 {
+struct S_00ad3e4f {
 	chunk : u32,
 	limit : u32,
 	orbit_len : u32,
 }
-struct S3 {
+struct S_f39841c5 {
 	ze : i32,
 	zi : f32,
 	zr : f32,
 }
-struct S4 {
+struct S_f31a498c {
 	ce : i32,
 	ci : f32,
 	cr : f32,
 }
 
-@group(0) @binding(0) var<storage, read> in_dc : array<S4>;
-@group(0) @binding(1) var<storage, read> in_orbit : array<S3>;
-@group(0) @binding(2) var<storage, read> in_params : array<S2>;
-@group(0) @binding(3) var<storage, read> in_pixels : array<S1>;
-@group(0) @binding(4) var<storage, read_write> result : array<S1>;
+@group(0) @binding(0) var<storage, read> in_dc : array<S_f31a498c>;
+@group(0) @binding(1) var<storage, read> in_orbit : array<S_f39841c5>;
+@group(0) @binding(2) var<storage, read> in_params : array<S_00ad3e4f>;
+@group(0) @binding(3) var<storage, read> in_pixels : array<S_be27edfc>;
+@group(0) @binding(4) var<storage, read_write> result : array<S_be27edfc>;
 
 fn r1(p0 : f32, p1 : i32) -> f32 {
 	let n0 = 1u;
@@ -61,12 +61,12 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 	if (item >= arrayLength(&result)) {
 		return;
 	}
-	let p0 = S0(item);
+	let p0 = Id(item);
 	let n1 = p0;
 	let n2 = n1.index;
 	let n3 = in_pixels[n2];
 	let n4 = n3.done;
-	var n86_0 : S1;
+	var n86_0 : S_be27edfc;
 	if (n4 == 1u) {
 		let n86_t0 = n3;
 		n86_0 = n86_t0;
@@ -221,7 +221,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 			}
 		}
 		let n84 = 0i;
-		let n85 = S1(n83_4, n84, n83_1, n83_0, n83_2, n83_3);
+		let n85 = S_be27edfc(n83_4, n84, n83_1, n83_0, n83_2, n83_3);
 		let n86_t0 = n85;
 		n86_0 = n86_t0;
 	}

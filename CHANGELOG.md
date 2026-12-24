@@ -10,6 +10,7 @@
 - A definition or a type with the same name in `<script>` and in `<script public>` is the error NAME CLASH: rename or remove one. A `Model`, `Props` or `Binds` type in `<script public>` is an error: it goes in the normal `<script>`.
 - The error of `Remote.ready` is the state, `[Idle, Loading, Failed(e)]`, in place of `NotReady`. `?? default` works as before. Code that names `NotReady` does not compile.
 - `<boink:query>`, `core.Query`, `View.query` and `Writer.load_due` are gone: the cache is `Loaded`, and a load is a line of the normal `<script>`. `<boink:query>` is the error QUERY, whose text gives the new form. `boink migrate` does not move a query: the function that loads takes a typed key now. A key with no entry is `Loading`, where it was `Idle`, and a failed reload keeps the value:
+- The `wgsl` package: a `Wgsl.Slot` of `Compiled.layout` now has `role`, `atomic` and `type_name`, its `fields` are `{ path, kind, offset }`, and the name of an input is its WGSL variable, `in_<field>`. The structs of a kernel are no longer `S0`, `S1`: a nominal type gives its short name (`Module_Name` for two of one short name), a record with no nominal gives `S_` and a hash of its fields. New: `Wgsl.layout_of` and `Wgsl.struct_text` give the layout and the WGSL structs of an item type, for packers and hand-written WGSL. The fields of a struct are in name order, not in declaration order.
 
   | Before | After |
   |---|---|

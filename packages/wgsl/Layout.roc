@@ -21,21 +21,29 @@ Layout :: {}.{
 		stride : U32,
 	}
 
-	## One binding with the names and types of its fields, for a packer.
+	## One binding with the layout of its items, for a packer. `name` is the WGSL variable
+	## (`in_<field>`, `result` or `surface`) and `type_name` the WGSL type of one item (empty
+	## for a surface). `fields` are the leaves of an item in layout order, which is by name.
 	Slot : {
 		slot : U32,
 		name : Str,
 		access : [Read, ReadWrite, Surface],
+		role : [Input, Own, Scatter, AppendCount, AppendItems, Bins, Surface],
+		atomic : [NotAtomic, AtomicU32, AtomicI32],
 		stride : U32,
-		fields : List({ name : Str, kind : [F32, I32, U32] }),
+		type_name : Str,
+		fields : List({ path : Str, kind : [F32, I32, U32], offset : U32 }),
 		scalar : Bool,
 	}
 
 	## The kernel and the layout of its bindings.
 	Compiled : { kernel : Kernel, layout : List(Slot) }
 
-	## One WGSL struct: the key of its fields and their WGSL types.
+	## One WGSL struct: the key of its Roc type, its name and its fields' WGSL types.
 	Struct : { key : Str, name : Str, fields : List({ name : Str, wgsl : Str }) }
+
+	## A struct before it has a name: the nominal types that have its fields.
+	Found : { key : Str, nominals : List(Str), fields : List({ name : Str, ty : Code.Ty }) }
 
 	## Every struct the kernel needs, nested ones first.
 	collect : Code.Graph, List(Slot), Slot -> Try(List(Struct), Refusal)
@@ -47,22 +55,22 @@ Layout :: {}.{
 			|acc, row| {
 				own = if (row.id == root.id) [] else row.params.append(row.result)
 				tys = List.concat(own, Layout.row_types(row, row.id == root.id))
-				tys.fold_try(acc, |structs, ty| Layout.register(structs, ty))
+				tys.fold_try(acc, |found, ty| Layout.register(found, ty))
 			},
 		)?
 		start = List.concat(buffer_items, [List.first(root.params) ?? U32])
 		with_out = if (output.access == Surface) start else start.append(root.result)
-		with_out.fold_try(from_rows, |structs, ty| Layout.register(structs, ty))
+		Layout.name_structs(with_out.fold_try(from_rows, |found, ty| Layout.register(found, ty))?)
 	}
 
-	## The item type of the input buffer `name`.
+	## The item type of the input buffer of the binding `name`.
 	slot_item : Code.Row, Str -> Try(Code.Ty, Refusal)
 	slot_item = |root, name| {
 		inputs = List.get(root.params, 1) ?? U32
 		fields = Ty.record_fields(inputs) ?? []
-		match fields.find_first(|field| field.name == name) {
+		match fields.find_first(|field| "in_${field.name}" == name) {
 			Ok({ ty: Named("Wgsl.Buffer", [item], _), name: _ }) => Ok(item)
-			_ => Err(BadInterface("no input buffer `${name}`"))
+			_ => Err(BadInterface("no input buffer of the binding `${name}`"))
 		}
 	}
 
@@ -87,66 +95,134 @@ Layout :: {}.{
 		)
 
 	## Add the structs a type needs. A nominal is its backing; a tuple is a struct of
-	## fields `t0`, `t1`, and so on.
-	register : List(Struct), Code.Ty -> Try(List(Struct), Refusal)
-	register = |structs, ty| match ty {
-		Named("Wgsl.Buffer", _, _) => Ok(structs)
+	## fields `t0`, `t1`, and so on. Types with the same fields share one struct.
+	register : List(Found), Code.Ty -> Try(List(Found), Refusal)
+	register = |found, ty| match ty {
+		Named("Wgsl.Buffer", _, _) => Ok(found)
 		Named(name, _, backing) => match backing {
-			Record(_) => Layout.register_record(structs, Layout.short_name(name), backing)
-			_ => Layout.register(structs, backing)
+			Record(_) => Layout.register_fields(found, [name], Ty.record_fields(backing) ?? [])
+			_ => Layout.register(found, backing)
 		}
-		Record(_) => Layout.register_record(structs, "S", ty)
-		Tuple(elems) => {
-			fields = elems.map_with_index(|elem, index| { name: "t${index.to_str()}", ty: elem })
-			Layout.register_fields(structs, "T", fields)
-		}
-		_ => Ok(structs)
+		Record(_) => Layout.register_fields(found, [], Ty.record_fields(ty) ?? [])
+		Tuple(elems) => Layout.register_fields(found, [], Layout.tuple_fields(elems))
+		_ => Ok(found)
 	}
 
-	register_record : List(Struct), Str, Code.Ty -> Try(List(Struct), Refusal)
-	register_record = |structs, base, ty| match Ty.record_fields(ty) {
-		Ok(fields) => Layout.register_fields(structs, base, fields)
-		Err(_) => Ok(structs)
-	}
-
-	register_fields : List(Struct), Str, List({ name : Str, ty : Code.Ty }) -> Try(List(Struct), Refusal)
-	register_fields = |structs, base, fields| {
+	register_fields : List(Found), List(Str), List({ name : Str, ty : Code.Ty }) -> Try(List(Found), Refusal)
+	register_fields = |found, nominals, fields| {
 		if fields.is_empty() {
 			return Err(BadType("an empty record has no WGSL struct"))
 		}
-		nested = fields.fold_try(structs, |acc, field| Layout.register(acc, field.ty))?
-		typed = fields.map_try(|field| Ok({ name: Ident.ident(field.name), wgsl: Layout.type_in(nested, field.ty)? }))?
-		key = Layout.key_of(typed)
+		nested = fields.fold_try(found, |acc, field| Layout.register(acc, field.ty))?
+		key = Layout.signature_of(fields)?
 		if nested.any(|s| s.key == key) {
-			Ok(nested)
+			Ok(nested.map(|s| if (s.key == key) { ..s, nominals: List.concat(s.nominals, nominals) } else s))
 		} else {
-			name = Layout.fresh_name(nested, base)
-			Ok(nested.append({ key, name, fields: typed }))
+			Ok(nested.append({ key, nominals, fields }))
 		}
 	}
 
-	key_of : List({ name : Str, wgsl : Str }) -> Str
-	key_of = |fields| Str.join_with(fields.map(|field| "${field.name}:${field.wgsl}"), ",")
+	tuple_fields : List(Code.Ty) -> List({ name : Str, ty : Code.Ty })
+	tuple_fields = |elems| elems.map_with_index(|elem, index| { name: "t${index.to_str()}", ty: elem })
 
-	fresh_name : List(Struct), Str -> Str
-	fresh_name = |structs, base| {
-		taken = |candidate| structs.any(|s| s.name == candidate)
-		if base != "S" and base != "T" and !taken(base) and !Ident.is_reserved(base) {
-			base
-		} else {
-			var $n = structs.len()
-			while taken("${base}${$n.to_str()}") {
-				$n = $n + 1
-			}
-			"${base}${$n.to_str()}"
+	## The structure of a type, by field names and leaf types. It does not depend on the
+	## names of the structs, so it is the key of a struct and the input of its hash.
+	signature : Code.Ty -> Try(Str, Refusal)
+	signature = |ty| match ty {
+		Named("Wgsl.Buffer", _, _) => Layout.type_in([], ty)
+		Named(_, _, backing) => Layout.signature(backing)
+		Record(_) => Layout.signature_of(Ty.record_fields(ty) ?? [])
+		Tuple(elems) => Layout.signature_of(Layout.tuple_fields(elems))
+		_ => Layout.type_in([], ty)
+	}
+
+	signature_of : List({ name : Str, ty : Code.Ty }) -> Try(Str, Refusal)
+	signature_of = |fields| {
+		parts = fields.map_try(|field| Ok("${field.name}:${Layout.signature(field.ty)?}"))?
+		Ok("{${Str.join_with(parts, ",")}}")
+	}
+
+	## Give each struct a name that does not depend on the order of the types: the short
+	## name of its nominal, `Module_Name` when two structs have one short name, or `S_` and
+	## the hash of its key for a record with no nominal.
+	name_structs : List(Found) -> Try(List(Struct), Refusal)
+	name_structs = |found| {
+		full = found.map(|s| { key: s.key, nominal: Layout.pick_nominal(s.nominals) })
+		short = full.map(
+			|s| match s.nominal {
+				Ok(nominal) => Layout.short_name(nominal)
+				Err(_) => "S_${Layout.hex8(Layout.fnv1a(s.key))}"
+			},
+		)
+		qualified = List.map2(
+			full,
+			short,
+			|s, name| match s.nominal {
+				Ok(nominal) if short.count_if(|other| other == name) > 1 => Ident.ident(Str.join_with(Str.split_on(nominal, "."), "_"))
+				_ => name
+			},
+		)
+		unnamed = List.map2(
+			full,
+			qualified,
+			|s, name| {
+				unique = if (qualified.count_if(|other| other == name) > 1) "${name}_${Layout.hex8(Layout.fnv1a(s.key))}" else name
+				{ key: s.key, name: unique, fields: [] }
+			},
+		)
+		List.map2(found, unnamed, |s, named| (s, named)).map_try(
+			|(s, named)| {
+				fields = s.fields.map_try(|field| Ok({ name: Ident.ident(field.name), wgsl: Layout.type_in(unnamed, field.ty)? }))?
+				Ok({ ..named, fields })
+			},
+		)
+	}
+
+	## The nominal that names a struct: the first by name, one of the `wgsl` package
+	## only when there is no other.
+	pick_nominal : List(Str) -> Try(Str, [NoNominal])
+	pick_nominal = |nominals| {
+		others = nominals.keep_if(|name| !name.starts_with("Wgsl."))
+		from = if (others.is_empty()) nominals else others
+		match from {
+			[first, .. as rest] => Ok(rest.fold(first, |best, name| if (Layout.before(name, best)) name else best))
+			[] => Err(NoNominal)
 		}
+	}
+
+	## Whether `a` sorts before `b`, byte by byte.
+	before : Str, Str -> Bool
+	before = |a, b| {
+		left = a.to_utf8()
+		right = b.to_utf8()
+		var $at = 0
+		while $at < left.len() and $at < right.len() {
+			x = left.get($at) ?? 0
+			y = right.get($at) ?? 0
+			if x != y {
+				return x < y
+			}
+			$at = $at + 1
+		}
+		left.len() < right.len()
+	}
+
+	## The 32-bit FNV-1a hash of the bytes of `text`.
+	fnv1a : Str -> U32
+	fnv1a = |text| text.to_utf8().fold(2166136261, |hash, byte| hash.bitwise_xor(byte.to_u32()).times_wrap(16777619))
+
+	## Eight lower-case hex digits.
+	hex8 : U32 -> Str
+	hex8 = |n| {
+		digits = "0123456789abcdef".to_utf8()
+		Str.from_utf8_lossy([28, 24, 20, 16, 12, 8, 4, 0].map(|shift| digits.get(n.shr_zf_wrap(shift).bitwise_and(15).to_u64()) ?? 0))
 	}
 
 	## The last part of a nominal's name: `FloatExp.Complex` is `Complex`.
 	short_name : Str -> Str
 	short_name = |name| match Str.split_on(name, ".").last() {
 		Ok(last) => Ident.ident(last)
-		Err(_) => "S"
+		Err(_) => Ident.ident(name)
 	}
 
 	## The WGSL type of a Roc type, once its structs are registered.
@@ -158,16 +234,7 @@ Layout :: {}.{
 		Bool => Ok("bool")
 		Named("Wgsl.Buffer", _, _) => Err(BadType("a Wgsl.Buffer is a binding, not a value; read an item with `at`"))
 		Named(_, _, backing) => Layout.type_in(structs, backing)
-		Record(_) => {
-			fields = Ty.record_fields(ty) ?? []
-			typed = fields.map_try(|field| Ok({ name: Ident.ident(field.name), wgsl: Layout.type_in(structs, field.ty)? }))?
-			Layout.struct_named(structs, Layout.key_of(typed))
-		}
-		Tuple(elems) => {
-			typed = elems.map_with_index(|elem, index| (elem, index))
-				.map_try(|(elem, index)| Ok({ name: "t${index.to_str()}", wgsl: Layout.type_in(structs, elem)? }))?
-			Layout.struct_named(structs, Layout.key_of(typed))
-		}
+		Record(_) | Tuple(_) => Layout.struct_named(structs, Layout.signature(ty)?)
 		F64 => Err(BadType("WGSL has no F64; annotate this as F32"))
 		Dec => Err(BadType("Dec is 128-bit fixed point and no GPU has it; annotate this as F32"))
 		I64 | U64 | I128 | U128 => Err(BadType("WGSL has no ${ty.name()}; use I32 or U32"))
@@ -192,37 +259,20 @@ Layout :: {}.{
 		"struct ${s.name} {\n${Str.join_with(fields, "\n")}\n}"
 	}
 
-	## The binding declaration of one slot. Inputs are `in_<name>`; the result is
-	## `result` or `surface`.
-	declare : Slot, List(Struct) -> Str
-	declare = |slot, structs| {
+	## The binding declaration of one slot.
+	declare : Slot -> Str
+	declare = |slot| {
 		at = "@group(0) @binding(${slot.slot.to_str()})"
-		item = Layout.slot_type(slot, structs)
 		match slot.access {
-			Read => "${at} var<storage, read> in_${slot.name} : array<${item}>;"
-			ReadWrite => "${at} var<storage, read_write> result : array<${item}>;"
-			Surface => "${at} var surface : texture_storage_2d<rgba8unorm, write>;"
+			Read => "${at} var<storage, read> ${slot.name} : array<${slot.type_name}>;"
+			ReadWrite => "${at} var<storage, read_write> ${slot.name} : array<${slot.type_name}>;"
+			Surface => "${at} var ${slot.name} : texture_storage_2d<rgba8unorm, write>;"
 		}
 	}
 
-	slot_type : Slot, List(Struct) -> Str
-	slot_type = |slot, structs|
-		if slot.scalar {
-			match slot.fields {
-				[{ kind, name: _ }] => Layout.kind_str(kind)
-				_ => "u32"
-			}
-		} else {
-			fields = slot.fields.map(|field| { name: Ident.ident(field.name), wgsl: Layout.kind_str(field.kind) })
-			Layout.struct_named(structs, Layout.key_of(fields)) ?? "u32"
-		}
-
-	kind_str : [F32, I32, U32] -> Str
-	kind_str = |kind| match kind {
-		F32 => "f32"
-		I32 => "i32"
-		U32 => "u32"
-	}
 }
 
 expect Layout.short_name("FloatExp.Complex") == "Complex"
+expect Layout.fnv1a("a") == 0xe40c292c and Layout.hex8(0x00ab0f19) == "00ab0f19"
+expect Layout.before("A.Body", "B.Body") and Layout.before("Ab", "Abc") and !Layout.before("b", "a")
+expect Layout.pick_nominal(["Wgsl.Id", "Zed"]) == Ok("Zed") and Layout.pick_nominal(["b.Body", "a.Body"]) == Ok("a.Body") and Layout.pick_nominal(["Wgsl.Id"]) == Ok("Wgsl.Id")

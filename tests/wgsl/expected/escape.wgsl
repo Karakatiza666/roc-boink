@@ -1,21 +1,21 @@
-struct S0 {
+struct Id {
 	index : u32,
 }
-struct S1 {
+struct S_84cafc7e {
 	n : u32,
 	v : f32,
 }
-struct S2 {
+struct S_4e914bf8 {
 	limit : u32,
 }
-struct S3 {
+struct S_4642ed6b {
 	i : u32,
 	out : f32,
 }
 
-@group(0) @binding(0) var<storage, read> in_params : array<S2>;
-@group(0) @binding(1) var<storage, read> in_xs : array<S1>;
-@group(0) @binding(2) var<storage, read_write> result : array<S3>;
+@group(0) @binding(0) var<storage, read> in_params : array<S_4e914bf8>;
+@group(0) @binding(1) var<storage, read> in_xs : array<S_84cafc7e>;
+@group(0) @binding(2) var<storage, read_write> result : array<S_4642ed6b>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {
@@ -23,7 +23,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 	if (item >= arrayLength(&result)) {
 		return;
 	}
-	let p0 = S0(item);
+	let p0 = Id(item);
 	let n1 = p0;
 	let n2 = n1.index;
 	let n3 = in_xs[n2];
@@ -66,7 +66,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 			break;
 		}
 	}
-	let n20 = S3(n19_1, n19_0);
+	let n20 = S_4642ed6b(n19_1, n19_0);
 	result[item] = n20;
 	return;
 }

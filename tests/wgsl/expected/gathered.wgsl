@@ -1,7 +1,7 @@
-struct S0 {
+struct Id {
 	index : u32,
 }
-struct S1 {
+struct S_88e4a1d2 {
 	a : f32,
 	b : f32,
 	c : f32,
@@ -11,7 +11,7 @@ struct S1 {
 @group(0) @binding(1) var<storage, read> in_masses : array<f32>;
 @group(0) @binding(2) var<storage, read> in_near : array<u32>;
 @group(0) @binding(3) var<storage, read> in_weights : array<f32>;
-@group(0) @binding(4) var<storage, read_write> result : array<S1>;
+@group(0) @binding(4) var<storage, read_write> result : array<S_88e4a1d2>;
 
 fn r1_in_weights_in_near(p0 : u32) -> f32 {
 	let n0 = 3u;
@@ -87,7 +87,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 	if (item >= arrayLength(&result)) {
 		return;
 	}
-	let p0 = S0(item);
+	let p0 = Id(item);
 	let n0 = p0;
 	let n1 = n0.index;
 	let n4 = r1_in_weights_in_near(n1);
@@ -97,7 +97,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 	let n10 = r1_in_weights_in_near(n9);
 	let n11 = r2_in_masses(n1);
 	let n12 = (n10 + n11);
-	let n13 = S1(n4, n7, n12);
+	let n13 = S_88e4a1d2(n4, n7, n12);
 	result[item] = n13;
 	return;
 }

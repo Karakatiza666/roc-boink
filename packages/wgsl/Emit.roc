@@ -28,10 +28,12 @@ Emit :: {}.{
 				return Err(Unsupported("a kernel cannot call a function that reaches itself, because WGSL has no recursion; write it as a loop"))
 			}
 		}
-		inputs = Interface.input_slots(inputs_ty)?
-		output = Interface.output_slot(root.result, inputs.len().to_u32_wrap())?
-		structs = Layout.collect(graph, inputs, output)?
-		globals = inputs.append(output).map(|slot| Layout.declare(slot, structs))
+		untyped = Interface.input_slots(inputs_ty)?
+		result = Interface.output_slot(root.result, untyped.len().to_u32_wrap())?
+		structs = Layout.collect(graph, untyped, result)?
+		inputs = untyped.map_try(|slot| Ok({ ..slot, type_name: Layout.type_in(structs, Layout.slot_item(root, slot.name)?)? }))?
+		output = if (result.access == Surface) result else { ..result, type_name: Layout.type_in(structs, root.result)? }
+		globals = inputs.append(output).map(Layout.declare)
 		used = Emit.functions(graph, root, structs, options)?
 		helpers = used.map_try(|f| Emit.emit_function(graph, f, structs, options))?
 		entry = Emit.emit_entry(graph, root, output, structs, options)?
