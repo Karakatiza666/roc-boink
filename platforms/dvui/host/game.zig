@@ -1,0 +1,161 @@
+//! The frame loop of `main.game` (core `Frame`) on DVUI: when a turn runs and what it is given.
+//! No Roc, GPU or window call here; `tasks.zig` (`gameTurn`) does those. A turn is one call of
+//! `roc_frame`: a vsync turn at each display frame, an arrival turn when reads arrive and the
+//! last turn asked for one (`Frame.Out.on_arrival`). Nothing here waits.
+const std = @import("std");
+const commands = @import("gpu_commands");
+
+/// The one source of vsync turns: a timer, at 60 Hz in the window loop and every 16 ms of the
+/// test clock. A present path that signals its own frames replaces it behind `due`, `wait`,
+/// `taken` and `stopped`.
+pub const VsyncSource = struct {
+    period_ns: u64 = 16 * std.time.ns_per_ms,
+    /// The grid point of the next turn that is not yet taken.
+    next_ns: u64 = 0,
+    /// Not occluded, minimized or hidden.
+    visible: bool = true,
+    /// The source cannot deliver frames (a compositor that holds them back). No source sets it
+    /// yet; it stops the loop as an occluded window does.
+    throttled: bool = false,
+
+    pub fn stopped(v: VsyncSource) bool {
+        return !v.visible or v.throttled;
+    }
+
+    pub fn due(v: VsyncSource, now: u64) bool {
+        return now >= v.next_ns;
+    }
+
+    /// The time until the next turn is due.
+    pub fn wait(v: VsyncSource, now: u64) u64 {
+        return v.next_ns -| now;
+    }
+
+    pub fn taken(v: *VsyncSource, now: u64) void {
+        v.next_ns = v.following(now);
+    }
+
+    /// The first grid point after `after`.
+    pub fn following(v: VsyncSource, after: u64) u64 {
+        return (after / v.period_ns +| 1) *| v.period_ns;
+    }
+};
+
+pub const Turn = struct { frame: u64, turn: u32, now_ns: u64, present_ns: u64, gap_ns: u64 };
+
+pub const Size = struct { w: u32, h: u32 };
+
+pub const State = struct {
+    vsync: VsyncSource = .{},
+    /// Device pixels of one CSS pixel.
+    scale: f32 = 1,
+    /// The write epoch at the last turn that answered `Idle`; null while the loop runs.
+    idle_epoch: ?u64 = null,
+    frame: u64 = 0,
+    /// Arrival turns since the last vsync turn.
+    arrivals: u32 = 0,
+    /// The last turn set `on_arrival`.
+    on_arrival: bool = false,
+    last_ns: u64 = 0,
+    /// Reads of the frame lists with no answer yet.
+    reads_out: u32 = 0,
+    /// `Frame.Raw.readbacks` and `Frame.Raw.events` for the next turn.
+    readbacks: std.ArrayList(u8) = .empty,
+    events: std.ArrayList(u8) = .empty,
+
+    pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
+        s.readbacks.deinit(gpa);
+        s.events.deinit(gpa);
+        s.* = .{};
+    }
+
+    /// Vsync turns run: the surface is there, the source delivers, and the loop is not idle or a
+    /// write came since it went idle.
+    pub fn running(s: *const State, surface: bool, epoch: u64) bool {
+        if (!surface or s.vsync.stopped()) return false;
+        return s.idle_epoch == null or s.idle_epoch.? != epoch;
+    }
+
+    /// An arrival turn is due: asked for, the loop is not stopped, and reads arrived.
+    pub fn arrivalDue(s: *const State, surface: bool) bool {
+        return s.on_arrival and surface and !s.vsync.stopped() and s.readbacks.items.len > 0;
+    }
+
+    /// The input of the turn at `now` (the scheduler's clock). `arrival`: between two vsyncs.
+    pub fn begin(s: *State, now: u64, arrival: bool) Turn {
+        if (arrival) s.arrivals += 1 else {
+            s.arrivals = 0;
+            s.frame += 1;
+            s.vsync.taken(now);
+        }
+        // `Frame.Clock` reads a time of 0 as "no frame yet".
+        const t = now + 1;
+        const gap = if (s.last_ns == 0) 0 else t -| s.last_ns;
+        s.last_ns = t;
+        return .{ .frame = s.frame, .turn = s.arrivals, .now_ns = t, .present_ns = s.vsync.following(now) + 1, .gap_ns = gap };
+    }
+
+    /// The end of a turn: `idle` is `Out.run`.
+    pub fn end(s: *State, on_arrival: bool, idle: bool, epoch: u64) void {
+        s.on_arrival = on_arrival;
+        s.idle_epoch = if (idle) epoch else null;
+        s.readbacks.clearRetainingCapacity();
+        s.events.clearRetainingCapacity();
+    }
+
+    /// What the GPU thread gave: the readback records and the report records, each with the
+    /// contract word first, or empty.
+    pub fn take(s: *State, gpa: std.mem.Allocator, readbacks: []const u8, events: []const u8) !void {
+        s.reads_out -|= countRecords(readbacks);
+        try append(&s.readbacks, gpa, readbacks);
+        try append(&s.events, gpa, events);
+    }
+
+    /// Count the reads of a list that goes to the GPU thread (each gets one answer record).
+    pub fn sent(s: *State, list: []const u8) void {
+        var it = commands.Iterator.init(list) catch return;
+        while (it.next() catch return) |r| {
+            const cmd = commands.decode(r) catch continue;
+            if (cmd == .read) s.reads_out += 1;
+        }
+    }
+
+    /// A list that no GPU thread takes: an `Unsupported` report for the next turn.
+    pub fn refused(s: *State, gpa: std.mem.Allocator, why: []const u8) !void {
+        try commands.putReport(&s.events, gpa, commands.unsupported, 0, why);
+    }
+};
+
+/// Records onto records: the contract word once.
+fn append(to: *std.ArrayList(u8), gpa: std.mem.Allocator, from: []const u8) !void {
+    if (from.len <= 4) return;
+    try to.appendSlice(gpa, if (to.items.len == 0) from else from[4..]);
+}
+
+/// The answers in a readback list: each starts with its length in words.
+fn countRecords(b: []const u8) u32 {
+    var at: usize = 4;
+    var n: u32 = 0;
+    while (at + 4 <= b.len) : (n += 1) {
+        const len = 4 * @as(usize, commands.word(b[at..], 0));
+        if (len < 32) break;
+        at += len;
+    }
+    return n;
+}
+
+/// `Frame.Raw.fixed` (core `Frame.decode`): contract 1, 14 words.
+pub fn fixed(t: Turn, size: Size, scale: f32) [56]u8 {
+    const words = [14]u32{
+        1,                       14,
+        @truncate(t.frame),      @truncate(t.frame >> 32),
+        @truncate(t.now_ns),     @truncate(t.now_ns >> 32),
+        @truncate(t.present_ns), @truncate(t.present_ns >> 32),
+        @truncate(t.gap_ns),     @truncate(t.gap_ns >> 32),
+        size.w,                  size.h,
+        @bitCast(scale),         t.turn,
+    };
+    var out: [56]u8 = undefined;
+    for (words, 0..) |w, i| std.mem.writeInt(u32, out[i * 4 ..][0..4], w, .little);
+    return out;
+}

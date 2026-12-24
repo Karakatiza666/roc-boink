@@ -393,6 +393,12 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         gpuSurface(w[1], sw, sh, if (resize) 1 else 0);
         return true;
     }
+    // The window of the frame loop: `frame-window shown|hidden|throttled`.
+    if (eq(u8, cmd, "frame-window") and w.len == 2) {
+        game.vsync.throttled = eq(u8, w[1], "throttled") and !gpuMutant("dvui-frame-throttled");
+        gameWindow(!eq(u8, w[1], "hidden"), 1, game.vsync.period_ns);
+        return true;
+    }
     // `expect picture NAME W H`: the last picture that the host read back for NAME.
     if (eq(u8, cmd, "expect") and w.len == 5 and eq(u8, w[1], "picture")) {
         const pw = std.fmt.parseInt(u32, w[3], 10) catch return badUsage("expect picture NAME W H");
@@ -1180,13 +1186,15 @@ fn advance(by: u64) void {
         const d_every = nextEvery(vnow);
         const d_delay = nextDelay();
         const d_job = jobs.nextDeadline();
-        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64));
+        const d_frame: ?u64 = if (gameRunning()) game.vsync.following(vnow) else null;
+        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64), d_frame orelse std.math.maxInt(u64));
         if (d > target) break;
         const before = vnow;
         vnow = @max(vnow, d);
         if (d_every == d) tickEvery(before, vnow, vnow / ms);
         if (d_delay == d) fireDelays(vnow);
         if (d_job == d) jobs.expire(vnow);
+        if (d_frame == d) gameTurn(vnow, false);
         settle();
     }
     vnow = target;
@@ -2067,9 +2075,11 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             jobs.cancel(num);
             return answer(200, 0, "", "");
         },
-        // The GPU kinds of stage 1 (hostlib/gpu, `gpuCall`); the others are not on DVUI (status 3).
+        // The GPU kinds of stage 1, a command list (136) and the limits (137) (hostlib/gpu,
+        // `gpuCall`); the others are not on DVUI (status 3).
         120...126, 128...131 => return gpuCall(i, kind, num, a),
-        132...139, 143...149 => return answer(3, 0, "not on dvui", ""),
+        136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
+        132...135, 138, 139, 143...149 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");
@@ -2371,7 +2381,8 @@ fn gpuDrop(t: *const gpu_api.Api, g: *anyopaque, n: usize) Answer {
 
 /// A test-only host mutant of the spec host (`BOINK_SPEC_MUTANT`, scripts/spec-driver.sh):
 /// `dvui-gpu-unread` reads no picture after `frame!`, `dvui-gpu-scope-kept` keeps the `Task`
-/// resources of an ended task, `dvui-gpu-free-ignored` frees nothing at kind 127.
+/// resources of an ended task, `dvui-gpu-free-ignored` frees nothing at kind 127, and
+/// `dvui-frame-*` break one rule of the frame loop.
 fn gpuMutant(name: []const u8) bool {
     if (!spec_host) return false;
     return std.mem.eql(u8, std.mem.span(std.c.getenv("BOINK_SPEC_MUTANT") orelse ""), name);
@@ -2398,6 +2409,7 @@ fn gpuDeliver() void {
         }
         n += 1;
     }
+    gameTake(t, g);
     n = 0;
     while (n < gpu_shots.items.len) {
         const s = gpu_shots.items[n];
@@ -2413,6 +2425,7 @@ fn gpuDeliver() void {
         const bgra = if (x.body) |p| p[0..x.body_len] else continue;
         gpuKeepPicture(s.name, @intCast(x.num >> 32), @truncate(x.num), bgra);
     }
+    gameArrival();
 }
 
 /// The picture of `name` as RGBA (the screen is BGRA).
@@ -2451,6 +2464,7 @@ fn gpuFree(handle: u64) void {
 }
 
 fn gpuStop() void {
+    gameStop();
     if (gpu_svc) |g| {
         const t = gpu_table.?;
         for (gpu_waits.items) |*w| if (w.answer) |*x| t.drop(g, x);
@@ -2475,7 +2489,7 @@ fn gpuStop() void {
 
 /// A GPU request or a read-back has no answer yet.
 fn gpuInFlight() bool {
-    return gpu_waits.items.len > 0 or gpu_shots.items.len > 0;
+    return gpu_waits.items.len > 0 or gpu_shots.items.len > 0 or game.reads_out > 0;
 }
 
 /// `await-work`: 1 a GPU answer is ready, 2 none came in `ms`.
@@ -2533,6 +2547,114 @@ pub fn gpuFrameEnd(t: *tree_mod.Tree) void {
 pub fn gpuKnownSize(name: []const u8) ?[2]u32 {
     for (gpu_known.items) |k| if (std.mem.eql(u8, k.name, name)) return .{ k.w, k.h };
     return null;
+}
+
+// ---------------------------------------------------------------- the frame loop (`main.game`)
+
+// The decisions are in game.zig; here are the calls: `roc_frame`, and the command list to the
+// GPU thread (`frame_list`, `take_frame`). Vsync turns come from the window loop (`gameTick`)
+// or the test clock (`advance`); arrival turns from `gpuDeliver`. Nothing here waits.
+
+const game_mod = @import("game.zig");
+var game: game_mod.State = .{};
+/// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
+var game_spec: ?struct { present: bool, surface: []u8 } = null;
+
+fn gameStop() void {
+    game.deinit(gpa);
+    if (game_spec) |s| gpa.free(s.surface);
+    game_spec = null;
+}
+
+/// The size of the loop's surface in device pixels: null with no `game` or while the surface
+/// is not laid out.
+fn gameSize() ?game_mod.Size {
+    if (game_spec == null) {
+        const r = abi.roc_frame_spec();
+        defer r.decref(&roc.host);
+        game_spec = .{ .present = r.present, .surface = gpa.dupe(u8, r.spec.surface.asSlice()) catch oom() };
+    }
+    const s = game_spec.?;
+    if (!s.present) return null;
+    if (s.surface.len == 0) return .{ .w = 0, .h = 0 };
+    const k = gpuKnownSize(s.surface) orelse return null;
+    return .{ .w = k[0], .h = k[1] };
+}
+
+fn gameRunning() bool {
+    return game.running(gameSize() != null, E.epoch());
+}
+
+/// The window of the loop: whether it shows (not occluded, minimized or hidden), the device
+/// pixels of a CSS pixel, and the period of the vsync source.
+pub fn gameWindow(visible: bool, scale: f32, period_ns: u64) void {
+    game.vsync.visible = visible or gpuMutant("dvui-frame-hidden");
+    game.scale = scale;
+    game.vsync.period_ns = @max(period_ns, 1);
+}
+
+/// The window loop: run the vsync turn when it is due.
+pub fn gameTick() void {
+    const now: u64 = @intCast(clockNs());
+    if (gameRunning() and game.vsync.due(now)) gameTurn(now, false);
+}
+
+/// The window loop's bound on its wait, in ns: null while the loop does not run.
+pub fn gameWait() ?u64 {
+    if (!gameRunning()) return null;
+    return game.vsync.wait(@intCast(clockNs()));
+}
+
+/// The frames of the GPU thread since the last take, for the next turn.
+fn gameTake(t: *const gpu_api.Api, g: *anyopaque) void {
+    var x: gpu_api.Answer = .{};
+    if (t.take_frame(g, &x) == 0) return;
+    defer t.drop(g, &x);
+    game.take(gpa, if (x.body) |p| p[0..x.body_len] else "", if (x.text) |p| p[0..x.text_len] else "") catch oom();
+}
+
+/// An arrival turn when one is due; not while a vsync turn is due (it takes the reads).
+fn gameArrival() void {
+    if (game.readbacks.items.len == 0 or !game.arrivalDue(gameSize() != null)) return;
+    if (gpuMutant("dvui-frame-no-arrival")) return;
+    const now: u64 = @intCast(clockNs());
+    if (mode == .real and gameRunning() and game.vsync.due(now)) return;
+    gameTurn(now, true);
+}
+
+/// One call of `roc_frame`: the model goes in with no extra reference and comes back.
+fn gameTurn(now: u64, arrival: bool) void {
+    const size = gameSize() orelse return;
+    const t = game.begin(now, arrival);
+    const words = game_mod.fixed(t, size, game.scale);
+    const r = abi.roc_frame(E.Core.MODEL, .{
+        .events = bytesOf(game.events.items),
+        .fixed = bytesOf(&words),
+        .mail = Bytes.empty(),
+        .readbacks = bytesOf(game.readbacks.items),
+    });
+    E.Core.MODEL = r.model;
+    const out = r.out;
+    defer out.decref(&roc.host);
+    game.end(out.on_arrival, out.run == .idle and !gpuMutant("dvui-frame-idle"), E.epoch());
+    const list = out.commands.items();
+    // A list of the contract word alone has nothing to run.
+    if (list.len > 4) gameSend(list, t.frame, arrival);
+}
+
+fn bytesOf(b: []const u8) Bytes {
+    return if (b.len == 0) Bytes.empty() else Bytes.fromSlice(b, &roc.host);
+}
+
+fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
+    const why: []const u8 = blk: {
+        const t = gpuTable() orelse break :blk gpu_not_in_app;
+        const g = gpuService() orelse break :blk "the GPU thread did not start";
+        const flag: u32 = @intFromBool(arrival and !gpuMutant("dvui-frame-arrival-flag"));
+        if (t.frame_list(g, list.ptr, list.len, frame, flag) == 0) break :blk "out of memory";
+        return game.sent(list);
+    };
+    game.refused(gpa, why) catch oom();
 }
 
 /// Some task or job was abandoned, so Roc memory it held is leaked on purpose.

@@ -561,6 +561,22 @@ fn frame() u32 {
     return st.win.waitTime(end_micros);
 }
 
+/// The window facts of the frame loop, read from the main window: an occluded, minimized or
+/// hidden window stops it (an SDL event wakes the loop when that changes). Its vsync source is
+/// a 60 Hz timer.
+fn syncGameWindow() void {
+    const w = st.back.window;
+    const hidden = c.SDL_WINDOW_OCCLUDED | c.SDL_WINDOW_MINIMIZED | c.SDL_WINDOW_HIDDEN;
+    var ww: c_int = 0;
+    var wh: c_int = 0;
+    var pw: c_int = 0;
+    var ph: c_int = 0;
+    _ = c.SDL_GetWindowSize(w, &ww, &wh);
+    _ = c.SDL_GetWindowSizeInPixels(w, &pw, &ph);
+    const scale: f32 = if (ww > 0) @as(f32, @floatFromInt(pw)) / @as(f32, @floatFromInt(ww)) else 1;
+    tasks.gameWindow(c.SDL_GetWindowFlags(w) & hidden == 0, scale, std.time.ns_per_s / 60);
+}
+
 /// Widgets 3: the OS input focus of every OS window (`on_window_focus`; SDL's window
 /// flags, read each frame: a focus change is an SDL event, so it wakes the loop) and
 /// reduced motion (the OS setting, `BOINK_REDUCED_MOTION`, or the input driver's `motion`).
@@ -789,6 +805,9 @@ pub fn run(args_in: []const []const u8) u8 {
         pump();
         if (st.trace_loop) std.debug.print("[loop] pump {d} us\n", .{(roc.sched.now() - p0) / 1000});
         if (tasks.exitCode() != null) break;
+        // The frame loop of `main.game`: its vsync turn, when due.
+        syncGameWindow();
+        tasks.gameTick();
         // Frames only on demand: an event (input, a completion's waker, a refresh), a
         // write that dirtied the tree, DVUI's own deadline, or the input driver. A timer
         // that only wakes a task that writes nothing draws nothing.
@@ -804,6 +823,7 @@ pub fn run(args_in: []const []const u8) u8 {
         }
         var wait_us: u32 = if (dvui_at) |t| usUntil(t, roc.sched.now()) else std.math.maxInt(u32);
         if (tasks.waitBound()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
+        if (tasks.gameWait()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
         // Dev mode polls its files every 50 ms.
         if (devmod.on()) wait_us = @min(wait_us, 50_000);
         if (st.input) |in| wait_us = @min(wait_us, in.afterFrame(settled(framed)));

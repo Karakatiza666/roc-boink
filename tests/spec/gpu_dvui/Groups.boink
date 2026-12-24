@@ -343,7 +343,7 @@ textures! = |io| {
 			_ => "sampler not invalid"
 		}
 	var $missing = []
-	for k in [132, 133, 134, 135, 136, 137, 138, 139, 143, 144, 145, 146, 147, 148, 149] {
+	for k in [132, 133, 134, 135, 138, 139, 143, 144, 145, 146, 147, 148, 149] {
 		match device.op!(k, 0, "", []) {
 			Err(Unsupported(_)) => {}
 			_ => {

@@ -1,0 +1,196 @@
+<script lang="roc">
+import core.Ctx
+import core.Encoder
+import core.Frame
+import core.Gpu
+import core.GpuDevice
+import core.Io
+
+# A frame loop that doubles one word on the GPU: each vsync turn writes the frame number,
+# dispatches and reads it back. With `eager` each turn asks for an arrival turn, and the first
+# arrival turn of a frame doubles and reads again. The log has a line for each turn with a read
+# or a report: `FRAME.TURN` then `STAMP=VALUE@FRAME` or `STAMP!STATUS@FRAME`.
+Game : {
+	buffers : List(GpuDevice.Buffer),
+	pipelines : List(Gpu.Pipeline),
+	mode : [Plain, Stale, PassVsync, PassArrival],
+	eager : Bool,
+	idle : Bool,
+	again : Bool,
+	commands : List(U8),
+	vsyncs : U64,
+	arrivals : U64,
+	size : Str,
+	gap : U64,
+	log : List(Str),
+}
+
+Model : { game : Game, shown : Str, done : List(Str) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	game: { buffers: [], pipelines: [], mode: Plain, eager: Bool.False, idle: Bool.False, again: Bool.False, commands: [], vsyncs: 0, arrivals: 0, size: "", gap: 0, log: [] },
+	shown: "",
+	done: [],
+}
+</script>
+
+<script public lang="roc">
+doubler : Gpu.Kernel
+doubler = {
+	contract: 1,
+	source: Str.join_with(
+		[
+			"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
+			"@compute @workgroup_size(64)",
+			"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
+			"  if (id.x < arrayLength(&v)) { v[id.x] = v[id.x] * 2u; }",
+			"}",
+		],
+		"\n",
+	),
+	entry: "main",
+	workgroup: 64,
+	bindings: [{ slot: 0, access: ReadWrite, stride: 4 }],
+}
+
+word : U32 -> List(U8)
+word = |w| [w.to_u8_wrap(), w.shr_zf_wrap(8).to_u8_wrap(), w.shr_zf_wrap(16).to_u8_wrap(), w.shr_zf_wrap(24).to_u8_wrap()]
+
+# The answers as `STAMP=VALUE@FRAME`, or `STAMP!STATUS@FRAME`.
+answers : Frame.Arrivals -> List(Str)
+answers = |a|
+	a.fold(
+		[],
+		|l, r| {
+			what = if (r.status == 200) "=${a.u32_at(r.at).to_str()}" else "!${r.status.to_str()}"
+			l.append("${r.stamp.to_str()}${what}@${r.frame.to_str()}")
+		},
+	)
+
+report : Frame.Report -> Str
+report = |r|
+	match r {
+		CommandInvalid(i, why) => "invalid ${i.to_str()} ${why}"
+		Unsupported(why) => "unsupported ${why}"
+		_ => "another report"
+	}
+
+# The list of a turn: a doubling of the word, read back under `stamp`. A vsync turn writes the
+# word first.
+work : Game, U32, U64, Bool -> List(U8)
+work = |g, n, frame, write|
+	match (g.buffers.first(), g.pipelines.first()) {
+		(Ok(b), Ok(p)) => {
+			start = Encoder.new({})
+			filled = if (write) start.write_buffer(b, 0, word(frame.to_u32_wrap())) else start
+			e = filled
+				.dispatch(p, 1, 1)
+				.bind(b.id)
+				.read_buffer(b, 0, 4, { tag: 1, stamp: frame + 100 * n.to_u64() })
+			match g.mode {
+				Stale => e.read_buffer({ id: 999999, len: 4 }, 0, 4, { tag: 2, stamp: frame }).bytes()
+				PassVsync => e.u32(0x00010101).bytes()
+				PassArrival => if (n > 0) e.u32(0x00010101).bytes() else e.bytes()
+				Plain => e.bytes()
+			}
+		}
+		_ => []
+	}
+
+step : Game, Frame.Input -> Game
+step = |g, input| {
+	n = match input.turn {
+		Vsync => 0
+		Arrival(k) => k
+	}
+	lines = answers(input.readbacks).concat(input.reports.map(report))
+	log = if (lines.is_empty()) g.log else g.log.append("${input.frame.to_str()}.${n.to_str()} ${Str.join_with(lines, " ")}")
+	commands = if (n == 0) work(g, 0, input.frame, Bool.True) else if (n == 1 and g.eager) work(g, 1, input.frame, Bool.False) else []
+	{
+		..g,
+		commands,
+		log,
+		again: g.eager and n < 2,
+		vsyncs: if (n == 0) g.vsyncs + 1 else g.vsyncs,
+		arrivals: if (n == 0) g.arrivals else g.arrivals + 1,
+		size: "${input.surface.width.to_str()}x${input.surface.height.to_str()}",
+		gap: input.gap_ns // 1000000,
+	}
+}
+
+out : Game -> Frame.Out
+out = |g| { commands: g.commands, changed: 0, run: if (g.idle) Idle else Continue, on_arrival: g.again }
+
+summary : Game -> Str
+summary = |g| "v${g.vsyncs.to_str()} a${g.arrivals.to_str()} ${g.size} gap ${g.gap.to_str()}: ${Str.join_with(g.log, "; ")}"
+
+# `g` with no log.
+cleared : Game -> Game
+cleared = |g| { ..g, log: [] }
+
+note! : Io(Model), Str => {}
+note! = |io, line| io.write!(|m| { ..m, done: m.done.append(line) })
+
+setup! : Io(Model) => Try({}, GpuDevice.Error)
+setup! = |io| {
+	gpu = Gpu.on(GpuDevice.open!(io)?)
+	buffer = gpu.buffer!({ size: 4, usage: [Storage, CopySrc, CopyDst], owner: App })?
+	pipeline = gpu.pipeline!(doubler)?
+	io.write!(|m| { ..m, game: { ..m.game, buffers: [buffer], pipelines: [pipeline] } })
+	note!(io, "ready")
+	Ok({})
+}
+
+# Kinds 136 and 137 from a task.
+submit! : Io(Model) => Try({}, GpuDevice.Error)
+submit! = |io| {
+	gpu = Gpu.on(GpuDevice.open!(io)?)
+	buffer = gpu.buffer!({ size: 4, usage: [Storage, CopySrc, CopyDst], owner: Task })?
+	pipeline = gpu.pipeline!(doubler)?
+	list = Encoder.new({})
+		.write_buffer(buffer, 0, word(21))
+		.dispatch(pipeline, 1, 1)
+		.bind(buffer.id)
+		.read_buffer(buffer, 0, 4, { tag: 1, stamp: 7 })
+	read = Str.join_with(answers(gpu.submit!(list)?), " ")
+	limits = gpu.limits!()?
+	note!(io, "submit ${read}; bindings ${if (limits.storage_buffers >= 8) "8 or more" else "under 8"}")
+	Ok({})
+}
+
+run! : Io(Model), (Io(Model) => Try({}, GpuDevice.Error)) => Try({}, [Canceled])
+run! = |io, f!|
+	match f!(io) {
+		Ok({}) => Ok({})
+		Err(Canceled) => Err(Canceled)
+		Err(e) => {
+			note!(io, GpuDevice.message(e))
+			Ok({})
+		}
+	}
+</script>
+
+<window title="gpu frame">
+	<column gap="4">
+		<canvas id="pic" gpu="pic" width="240" height="120" />
+		<row gap="4">
+			<button id="setup" onclick={|_, ctx| ctx.run!(|io| run!(io, setup!))}>setup</button>
+			<button id="submit" onclick={|_, ctx| ctx.run!(|io| run!(io, submit!))}>submit</button>
+			<button id="show" onclick={|_| shown = summary(game)}>show</button>
+		</row>
+		<row gap="4">
+			<button id="eager" onclick={|_| game = cleared({ ..game, eager: Bool.not(game.eager) })}>eager</button>
+			<button id="idle" onclick={|_| game = cleared({ ..game, idle: Bool.not(game.idle) })}>idle</button>
+			<button id="clear" onclick={|_| game = cleared(game)}>clear</button>
+		</row>
+		<row gap="4">
+			<button id="stale" onclick={|_| game = cleared({ ..game, mode: Stale })}>stale</button>
+			<button id="pass" onclick={|_| game = cleared({ ..game, mode: PassVsync })}>pass</button>
+			<button id="pass-arrival" onclick={|_| game = cleared({ ..game, mode: PassArrival, eager: Bool.True })}>pass-arrival</button>
+			<button id="plain" onclick={|_| game = cleared({ ..game, mode: Plain, eager: Bool.False })}>plain</button>
+		</row>
+		<label id="shown">{shown}</label>
+		<label id="done">{Str.join_with(done, " | ")}</label>
+	</column>
+</window>

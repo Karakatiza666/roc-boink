@@ -111,7 +111,7 @@ mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm examples/dvui/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
 # The shared GPU specs on DVUI need libboink_gpu and wgpu-native (spec-dvui-gpu -Dgpu,
 # SPEC_DVUI_GPU=1): that run takes them alone, with the GPU mutants; spec-dvui leaves them out.
-gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm"
+gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm"
 dvui_gpu=0
 if [ "$host" = dvui ] && [ "${SPEC_DVUI_GPU:-}" = 1 ]; then
 	[ -n "${BOINK_GPU_LIB:-}" ] && [ -n "${BOINK_WGPU_LIB:-}" ] || { echo "spec-dvui: SPEC_DVUI_GPU=1 needs --gpu-lib and --wgpu-lib" >&2; exit 2; }
@@ -565,11 +565,18 @@ kill_seed_mutant() {
 	return 1
 }
 
-# spec-dvui-gpu: the GPU host mutants of the DVUI spec host (tasks.zig `gpuMutant`), and no other.
+# spec-dvui-gpu: the GPU and frame loop host mutants of the DVUI spec host (tasks.zig `gpuMutant`), and no other.
 if [ $mutant = 1 ] && [ $dvui_gpu = 1 ]; then
 	kill_host_mutant tests/spec/specs/gpu_surface.scm dvui-gpu-unread "no picture read back after frame!" '^fail [0-9]* host "expect" "picture"' "at the first picture" || exit 1
 	kill_host_mutant tests/spec/specs/gpu_owners.scm dvui-gpu-scope-kept "the Task resources of an ended task kept" '^fail [0-9]* until ' "at the probe of the freed buffer" || exit 1
 	kill_host_mutant tests/spec/specs/gpu_kinds.scm dvui-gpu-free-ignored "a free (127) that frees nothing" '^fail [0-9]* until ' "at the stale handle" || exit 1
+	f=tests/spec/specs/gpu_frame.scm
+	kill_host_mutant $f dvui-frame-no-arrival "no arrival turn" '^fail [0-9]* expect-text' "at the first arrival turns" || exit 1
+	kill_host_mutant $f dvui-frame-arrival-flag "an arrival turn list sent as a vsync list" '^fail [0-9]* expect-text' "at the render pass of an arrival list" || exit 1
+	kill_host_mutant $f dvui-frame-hidden "turns while the window is hidden" '^fail [0-9]* expect-text' "at the hidden window" || exit 1
+	kill_host_mutant $f dvui-frame-throttled "turns while the vsync source is throttled" '^fail [0-9]* expect-text' "at the throttled source" || exit 1
+	kill_host_mutant $f dvui-frame-idle "Idle does not stop the loop" '^fail [0-9]* expect-text' "at the idle loop" || exit 1
+	kill_host_mutant $f dvui-frame-no-submit "kinds 136 and 137 not on DVUI" '^fail [0-9]* until ' "at the list of a task" || exit 1
 	mutant=0
 fi
 if [ $mutant = 1 ]; then

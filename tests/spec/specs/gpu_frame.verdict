@@ -1,0 +1,87 @@
+test "GPU frame loop: vsync and arrival turns, reports, hidden and idle stops"
+ok 1 host "sim"
+ok 2 advance 48
+ok 3 click css "#show"
+ok 4 expect-text css "#shown" "v0 a0  gap 0: "
+ok 5 host "gpu-surface" "pic" "40" "20"
+ok 6 advance 48
+ok 7 click css "#show"
+ok 8 expect-text css "#shown" "v3 a0 40x20 gap 16: "
+ok 9 click css "#setup"
+ok 10 until 20000 expect-text css "#done" "ready"
+ok 11 advance 16
+ok 12 await-work
+ok 13 advance 16
+ok 14 click css "#show"
+ok 15 expect-text css "#shown" "v5 a0 40x20 gap 16: 5.0 4=8@4"
+ok 16 await-work
+ok 17 click css "#eager"
+ok 18 advance 16
+ok 19 await-work
+ok 20 click css "#show"
+ok 21 expect-text css "#shown" "v6 a2 40x20 gap 0: 6.0 5=10@5; 6.1 6=12@6; 6.2 106=24@6"
+ok 22 click css "#eager"
+ok 23 click css "#eager"
+ok 24 advance 16
+ok 25 host "frame-window" "hidden"
+ok 26 await-work
+ok 27 advance 100
+ok 28 click css "#show"
+ok 29 expect-text css "#shown" "v7 a2 40x20 gap 16: "
+ok 30 host "frame-window" "shown"
+ok 31 advance 16
+ok 32 click css "#show"
+ok 33 expect-text css "#shown" "v8 a2 40x20 gap 112: 8.0 7=14@7"
+ok 34 await-work
+ok 35 host "frame-window" "throttled"
+ok 36 advance 100
+ok 37 click css "#show"
+ok 38 expect-text css "#shown" "v8 a4 40x20 gap 0: 8.0 7=14@7; 8.1 8=16@8; 8.2 108=32@8"
+ok 39 host "frame-window" "shown"
+ok 40 click css "#plain"
+ok 41 advance 16
+ok 42 await-work
+ok 43 click css "#stale"
+ok 44 advance 16
+ok 45 await-work
+ok 46 click css "#clear"
+ok 47 advance 16
+ok 48 click css "#show"
+ok 49 expect-text css "#shown" "v11 a4 40x20 gap 16: 11.0 10!9@10 10!9@10 invalid 3 stale or wrong handle 999999"
+ok 50 await-work
+ok 51 click css "#plain"
+ok 52 advance 16
+ok 53 await-work
+ok 54 click css "#pass"
+ok 55 advance 16
+ok 56 await-work
+ok 57 click css "#clear"
+ok 58 advance 16
+ok 59 click css "#show"
+ok 60 expect-text css "#shown" "v14 a4 40x20 gap 16: 14.0 13!3@13 unsupported render passes are not on dvui yet"
+ok 61 await-work
+ok 62 click css "#plain"
+ok 63 advance 16
+ok 64 await-work
+ok 65 click css "#pass-arrival"
+ok 66 advance 16
+ok 67 await-work
+ok 68 click css "#show"
+ok 69 expect-text css "#shown" "v16 a6 40x20 gap 0: 16.0 15=30@15; 16.1 16=32@16; 16.2 116!9@16 invalid 2 a render pass in the list of an arrival turn"
+ok 70 click css "#plain"
+ok 71 click css "#idle"
+ok 72 advance 100
+ok 73 click css "#show"
+ok 74 expect-text css "#shown" "v17 a6 40x20 gap 8:"
+ok 75 advance 100
+ok 76 click css "#show"
+ok 77 expect-text css "#shown" "v18 a6 40x20 gap 96:"
+ok 78 click css "#idle"
+ok 79 host "gpu-surface" "pic" "gone"
+ok 80 advance 100
+ok 81 click css "#show"
+ok 82 expect-text css "#shown" "v18 a6 40x20 gap 96:"
+ok 83 click css "#submit"
+ok 84 until 20000 expect-text css "#done" "ready | submit 7=42@0; bindings 8 or more"
+ok 85 expect-law
+passed 85 of 85
