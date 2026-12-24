@@ -138,6 +138,11 @@ test "android libboink_engine.a: the header's entries and the Roc symbols are de
         std.debug.print("not defined (boink_engine.h): {s}{s}\n", .{ n, if (s.hidden.contains(n)) " (hidden)" else "" });
         bad = true;
     };
+    // The frame loop is in the library (root.zig `boink_frames`).
+    if (!s.undef.contains("roc_frame_spec")) {
+        std.debug.print("the engine calls no roc_frame_spec: the frame loop is not in the archive\n", .{});
+        bad = true;
+    }
     for (ROC_DEFINED) |n| if (!s.def.contains(n)) {
         std.debug.print("not defined (Roc runtime or Host.roc): {s}\n", .{n});
         bad = true;
