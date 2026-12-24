@@ -27,6 +27,8 @@
 #   web/game.js.raw, web/game.js.br       the same of game.js, the add-on of the frame loop and the GPU command list
 #   web/render.js.raw, web/render.js.br   the same of render.js, the add-on of core Render
 #   web/pointer.js.raw, web/pointer.js.br the same of pointer.js, the pointer add-on (EV2)
+#   tool/boink.x86_64-linux  the x86_64 Linux boink of a release, stripped: the build of
+#                          scripts/release-tools.sh (-Dcpu=baseline -Dstrip -Dversion)
 #   blitz/libhost-<profile>.a, dvui/*    host and app bytes, recorded only (budget "-"):
 #                          only --hosts measures them (scripts/package-blitz.sh sizes reads
 #                          the last cargo build of the Blitz host and does not build it)
@@ -167,6 +169,17 @@ for js in runtime.js router.js stream.js pointer.js locks.js gpu.js game.js rend
 	printf '%s\t%s\n' "web/$js.br" "$br" >> "$MEASURED"
 	echo "[perf] $js $(stat -c %s "$rt") B raw, $br B Brotli 11"
 done
+
+# The boink of a release for x86_64 Linux: the flags of scripts/release-tools.sh tools_build_one.
+if cap "$ZIG" build --build-file zig/boink/build.zig -Dversion="$(scripts/zon-version.sh)" -Dtarget=x86_64-linux -Dcpu=baseline -Dstrip --prefix "$WORK/tool" > "$WORK/tool.log" 2>&1; then
+	bytes=$(stat -c %s "$WORK/tool/bin/boink")
+	printf '%s\t%s\n' tool/boink.x86_64-linux "$bytes" >> "$MEASURED"
+	echo "[perf] tool/boink.x86_64-linux $bytes B"
+else
+	tail -n 20 "$WORK/tool.log" >&2
+	echo "[perf] FAIL tool/boink.x86_64-linux: boink did not build" >&2
+	fails=$((fails + 1))
+fi
 
 # The DVUI hosts of each target and the two apps (see the header).
 dvui_hosts() {

@@ -23,6 +23,7 @@
 # note: web/game.js.raw 18368 and web/game.js.br 5440 (record 18153 / 5368): Post of a frame list to the Worker services, mail and the service reports in game.js (W4); measured + 1 %, rounded up to 64 B, accepted by the user 2026-12-24.
 # note: web/game.js.raw 21568 and web/game.js.br 6400 (record 21307 / 6291): WriteTexture, the split submit (R13) and the hooks of render.js in game.js (R1, joined with W4); measured + 1 %, rounded up to 64 B, accepted by the user 2026-12-24.
 # note: web/render.js.raw 12800 and web/render.js.br 4224 (record 12628 / 4174): the new add-on of core Render (R1), which boink build puts in a site only for an app that draws; accepted by the user 2026-12-24.
+# note: tool/boink.x86_64-linux 5705064 (by hand, no systemd-run, 2026-12-24, on d2f80519; the build of scripts/release-tools.sh: -Dtarget=x86_64-linux -Dcpu=baseline -Dstrip, version 0.0.8): a new row for the Zig dev server of `boink dev` on the web and `boink strip-js` (NN1 to NN3), +108800 B (native cpu) over 0154ecdb in NN2's report; budget measured + 1 %, rounded up to 64 B (5762176). The budget waits for the user's acceptance at the release review.
 # commit: b68edc28
 # date: 2026-12-23T11:31:15Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 12.16 9.70 7.03
@@ -67,6 +68,7 @@ web/game.js.raw	21307	21568
 web/game.js.br	6291	6400
 web/render.js.raw	12628	12800
 web/render.js.br	4174	4224
+tool/boink.x86_64-linux	5705064	5762176
 dvui/headless/libhost.a	4315504	-
 dvui/window/libhost.a	9872858	-
 dvui/arm64glibc/headless/libhost.a	3829712	-

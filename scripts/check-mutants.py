@@ -14,7 +14,7 @@ scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
 tests/mandelbrot/mutants.py tests/numeric/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py tests/jobs/mutants.py
-tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py""".split()
+tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py tests/boink/dev_start_mutants.py""".split()
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), ".."))
 bad = []
 counts = {}
@@ -357,6 +357,9 @@ def python_lists():
     s = "tests/boink/devserve_mutants.py"
     for name, old, _ in module(s)["muts"]:
         check(s, name, "zig/boink/src/devserve.zig", old)
+    s = "tests/boink/dev_start_mutants.py"
+    for name, old, _ in module(s)["muts"]:
+        check(s, name, "zig/boink/src/dev.zig", old)
     s = "tests/macos/loop_mutants.py"
     for name, old, _ in module(s)["muts"]:
         check(s, name, "platforms/macos/engine/frame.zig", old)
