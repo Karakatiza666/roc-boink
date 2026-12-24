@@ -23,7 +23,7 @@ import html.Html exposing [attr, el, on_click_with, text, text_of]
 #   21       write 7, read (tag 2), then a dispatch with a stale handle: the list does not run,
 #            `CommandInvalid` names record 2, the read answers 9
 #   22       read (tag 3): 40, so the write of turn 21 did not land
-#   23       a `Post`: its mail answer is 3 (no services on this host)
+#   23       a `Post` to a port that is not open: its mail answer is 12
 #   24       a render op: `Unsupported` that names command 0
 # The first arrival turn sends a render op: `CommandInvalid` names record 0 (no render pass in an
 # arrival turn). Then the loop is `Idle`. The task copies the result into the page (frames do not

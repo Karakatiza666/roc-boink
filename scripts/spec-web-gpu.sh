@@ -156,11 +156,11 @@ mutants=(
 	'kinds 136 and 137 answer 3' gpu_commands gpu.js 'if (!k || k == 136 || k == 137) return' 'if (!k) return'
 	'the workgroups of a dispatch are rounded down' gpu_atomics game.js '[Math.ceil(arg(1) / p.wg), 1, 1]' '[Math.floor(arg(1) / p.wg), 1, 1]'
 	'an answer is given twice' gpu_readback game.js 'listOf(s.arrived.splice(0))' 'listOf(s.arrived.slice(0))'
-	'an answer has the frame after its list' gpu_readback game.js 'const job = encode(s, d, b, c, frame, slab, s.mail);' 'const job = encode(s, d, b, c, frame + 1, slab, s.mail);'
-	'no arrival turn' gpu_readback game.js 'if (got && L.want && !L.soon) {' 'if (false) {'
+	'an answer has the frame after its list' gpu_readback game.js 'const job = encode(s, d, b, c, frame, slab);' 'const job = encode(s, d, b, c, frame + 1, slab);'
+	'no arrival turn' gpu_readback game.js 'if (got) arrive();' ''
 	'a render op in an arrival turn is Unsupported' gpu_readback game.js "if (arrival) return bad('a render pass in the list of an arrival turn');" ''
 	'the reads of a list that did not run are dropped' gpu_readback game.js 'return push({ ready: unrun(b, frame, 9) });' 'return push({ ready: [] });'
-	'a Post gets no answer' gpu_readback game.js 'mail.push(answer(r.port, r.stamp, frame, 3));' ''
+	'a Post gets no answer' gpu_readback game.js 'for (const [port, stamp, bytes] of posts) send(port, stamp, frame, bytes);' ''
 	'no frame loop' gpu_readback runtime.js "if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded);" ''
 )
 # game_here K: whether this part runs mutant K of the list above.

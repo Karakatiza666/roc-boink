@@ -429,7 +429,7 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 
 | Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150, 151) | Other GPU kinds (132 to 139, 143 to 149) |
 |---|---|---|---|---|
-| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service | `Unsupported` |
+| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | `Unsupported` |
 | Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | `Unsupported` | `Unsupported` |
 | macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
 | Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
@@ -552,7 +552,7 @@ open_counter! = |io| {
 
 A service does not belong to the task that opened it: it lives until `close!` or the end of the app. It steps its messages one at a time, in order, and gives one answer for each. The state is held in the step's closure, so the state type stays hidden and a step changes the state in place, with no copy. A service that crashes is lost, and its port refuses messages.
 
-On DVUI a frame loop (`main.game`) sends a message with the `post` record of its command list, `Encoder.post(port, stamp, bytes)`, and does not wait. Each post gets one answer in a later turn, in `Frame.Input.mail`: the tag is the port, `stamp` is the one of the post, and the status is 200, 11 (the service was lost) or 12 (the port is closed or lost). A crash also gives the report `ServiceLost(port, text)`, and a port with more than 8 messages waiting gives `ServiceBehind(port, count)` once. An answer also starts an `Arrival` turn when the last turn set `on_arrival`.
+On the web and DVUI a frame loop (`main.game`) sends a message with the `post` record of its command list, `Encoder.post(port, stamp, bytes)`, and does not wait. Each post gets one answer in a later turn, in `Frame.Input.mail`: the tag is the port, `stamp` is the one of the post, and the status is 200, 11 (the service was lost) or 12 (the port is closed or lost). A crash also gives the report `ServiceLost(port, text)`, and a port with more than 8 messages waiting gives `ServiceBehind(port, count)` once. An answer also starts an `Arrival` turn when the last turn set `on_arrival`.
 
 ### Stopped jobs
 

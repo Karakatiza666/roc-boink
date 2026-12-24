@@ -10,9 +10,11 @@
 // place, so a later record sees them and an earlier one does not. `ReadBuffer` copies into a
 // slab of the ring (at most 8; a full ring answers 12, Refused, and the list still runs); a
 // mapped slab gives its answers in ask order to the next turn (`Frame.Raw.readbacks`), and to an
-// arrival turn at once when the last turn asked for one (`on_arrival`). `Post` answers 3 (no
-// services on this host) in `mail`. Render ops, `WriteTexture` and `DispatchIndirect` give
-// `Unsupported`; a render op in an arrival turn is `CommandInvalid` (T5).
+// arrival turn at once when the last turn asked for one (`on_arrival`). The `Post` records of a
+// frame go to the services of jobs.js at once, with no GPU; their answers are `Frame.Raw.mail`,
+// and arrive as readbacks do. A port that is not open answers 12. jobs.js reports a lost port and
+// one that falls behind. Render ops, `WriteTexture` and `DispatchIndirect` give `Unsupported`; a
+// render op in an arrival turn is `CommandInvalid` (T5). A task's list sends no `Post`.
 //
 // The turn (`frame` in host.zig): x.frame(0) gives the surface name, x.frame(1) whether an update
 // ran since the last turn (an `Idle` loop starts again then), x.frame(P) runs one turn with the
@@ -197,31 +199,58 @@ function check(b, d, env, arrival) {
       const count = arg(3);
       const e = want(4 + pad4(count) / 4);
       if (e) return e;
-      Object.assign(r, { port: arg(0), stamp: big2(1) });
     } else return bad(`unknown op 0x${op.toString(16)}`);
     plan.push(r);
   }
   return { plan, upload, readBytes };
 }
 
-// The reads of a list that did not run: `status` each, in order.
-const unrun = (b, frame, status) => {
-  const out = [];
+// Call `f(op, arg, words, at)` for each record of list `b` (`arg(j)` its j-th argument word, `at`
+// their byte offset): false when the framing is broken or `f` gives false.
+function records(b, f) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  for (let at = 4; at + 4 <= b.byteLength - (b.byteLength % 4); ) {
+  const n = b.byteLength - (b.byteLength % 4);
+  if (n < 4 || v.getUint32(0, true) !== 1) return false;
+  for (let at = 4; at < n; ) {
     const head = v.getUint32(at, true);
     let len = head >>> 16;
     let a = at + 4;
     if (!len) {
-      len = at + 8 <= b.byteLength ? v.getUint32(at + 4, true) : 0;
+      len = at + 8 <= n ? v.getUint32(a, true) : 0;
       a += 4;
     }
-    if (len < 1 || at + 4 * len > b.byteLength) break;
-    if ((head & 0xffff) === 0x0208 && len - (a - at) / 4 === 7) out.push(answer(v.getUint32(a + 16, true), v.getUint32(a + 20, true) + v.getUint32(a + 24, true) * 2 ** 32, frame, status));
-    at += 4 * len;
+    const end = at + 4 * len;
+    if (end < a || end > n || f(head & 0xffff, (j) => v.getUint32(a + 4 * j, true), (end - a) / 4, a) === false) return false;
+    at = end;
   }
+  return true;
+}
+
+// The reads of a list that did not run: `status` each, in order.
+const unrun = (b, frame, status) => {
+  const out = [];
+  records(b, (op, w, words) => void (op === 0x0208 && words === 7 && out.push(answer(w(4), w(5) + w(6) * 2 ** 32, frame, status))));
   return out;
 };
+
+// The posts of list `b`, [port, stamp, bytes] each, and whether the GPU has work in it. As on
+// the native hosts, none go from a broken list or from a render pass in an arrival list.
+function route(b, arrival) {
+  const posts = [];
+  let gpu = false;
+  let pass = false;
+  const ok = records(b, (op, w, words, a) => {
+    if (op === 0x0601) {
+      if (words < 4 || words !== 4 + pad4(w(3)) / 4) return false;
+      posts.push([w(0), w(1) + w(2) * 2 ** 32, b.slice(a + 16, a + 16 + w(3))]);
+    } else if (op !== 0x0401) {
+      if (op < 0x0101 || op > 0x0209 || (op > 0x010c && op < 0x0201)) return false;
+      gpu = true;
+      pass ||= arrival && op === 0x0101;
+    }
+  });
+  return { posts: ok && !pass ? posts : [], gpu: gpu || !ok };
+}
 
 // A slab of the ring of at least `need` bytes, or null when 8 are in use.
 function slabFor(s, d, need) {
@@ -240,7 +269,7 @@ function slabFor(s, d, need) {
 // Encode and submit a checked plan of list `b`. `slab`: the slab to read into (null: no read,
 // or a full ring). Gives { reads, done }: `done` resolves with `{ err, records }` once the GPU
 // and the map are done: the error of the GPU library (or null) and the answers, in ask order.
-function encode(s, d, b, c, frame, slab, mail) {
+function encode(s, d, b, c, frame, slab) {
   if (c.upload && (!s.up || s.up.size < c.upload)) {
     const old = s.up;
     s.up = d.createBuffer({ size: pow2(c.upload), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
@@ -265,10 +294,7 @@ function encode(s, d, b, c, frame, slab, mail) {
       (pass ?? e).insertDebugMarker(r.label);
       continue;
     }
-    if (r.op === 0x0601) {
-      mail.push(answer(r.port, r.stamp, frame, 3));
-      continue;
-    }
+    if (r.op === 0x0601) continue;
     out();
     if (r.op === 0x0201) {
       if (!r.count) continue;
@@ -321,7 +347,7 @@ async function task(k, body, env, s) {
   if (!c.plan) return [c.status, `command ${c.at}: ${c.why}`];
   // A task's own slab, not one of the ring: the task waits for it.
   const slab = c.readBytes || c.plan.some((r) => r.op === 0x0208) ? { buf: d.createBuffer({ size: pow2(c.readBytes + 8 * READ_RECORDS), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: true } : null;
-  const { err, records } = await encode(s, d, body, c, 0, slab, []).done;
+  const { err, records } = await encode(s, d, body, c, 0, slab).done;
   slab?.buf.destroy();
   if (err) return [9, `command 4294967295: ${err.message}`];
   return [200, '', listOf(records)];
@@ -338,6 +364,29 @@ function loop(x, guarded, env, s) {
   // frame: the vsync turns so far. t, tp: the last vsync's time stamp and its performance.now().
   const L = { frame: 0, arrivals: 0, t: 0, tp: 0, last: 0, gap: 0, idle: false, want: false, soon: false, d: null, chain: null };
   const nsOf = (ms) => Math.max(1, Math.round(ms * 1e6));
+  // jobs.js posts and tells of the ports through this object on the root.
+  const hub = (env.root[Symbol.for('boink.services')] ??= {});
+  hub.lost = (port, why) => report(s, 0x8006, [port], why);
+  hub.behind = (port, depth) => s.reports.push(new Uint32Array([0x38007, port, depth]));
+  // One Post to its service: the answer is mail. With no open port, it is refused.
+  const send = (port, stamp, frame, bytes) => {
+    const give = ([status, why, data]) => {
+      s.mail.push(answer(port, stamp, frame, status, status === 200 ? data : utf8.encode(why)));
+      arrive();
+    };
+    const r = hub.post?.(port, bytes);
+    // A refusal comes later too: a turn that posts to it again must not starve the page.
+    r?.then ? r.then(give) : setTimeout(give, 0, [12]);
+  };
+  // An arrival turn, when the last turn asked for one and answers wait.
+  const arrive = () => {
+    if (L.soon) return;
+    L.soon = true;
+    queueMicrotask(() => {
+      L.soon = false;
+      if (L.want && !L.dead && s.arrived.length + s.mail.length) L.dead = !turn(nsOf(L.t + performance.now() - L.tp), ++L.arrivals);
+    });
+  };
   const put = (bytes) => {
     const p = x.js_alloc(bytes.length);
     new Uint8Array(mem(), p, bytes.length).set(bytes);
@@ -365,6 +414,9 @@ function loop(x, guarded, env, s) {
   // Replay the list of this turn: now when the device is there, else a copy once it is.
   const submit = (b, arrival) => {
     const frame = L.frame;
+    const { posts, gpu } = route(b, arrival);
+    for (const [port, stamp, bytes] of posts) send(port, stamp, frame, bytes);
+    if (!gpu) return;
     if (L.d && !L.chain) return replay(L.d, b, frame, arrival);
     const copy = b.slice();
     const p = (L.chain ?? env.device().then((d) => (L.d = d))).then((d) => (replay(d, copy, frame, arrival), d));
@@ -388,7 +440,7 @@ function loop(x, guarded, env, s) {
       return push({ ready: unrun(b, frame, 9) });
     }
     const slab = c.plan.some((r) => r.op === 0x0208) ? slabFor(s, d, c.readBytes + 8 * READ_RECORDS) : null;
-    const job = encode(s, d, b, c, frame, slab, s.mail);
+    const job = encode(s, d, b, c, frame, slab);
     push({ done: job.done.then(({ err, records }) => (err && report(s, 0x8001, [0xffffffff], err.message), records)) });
   };
   // Answers in ask order: a submit waits for the ones before it.
@@ -400,13 +452,7 @@ function loop(x, guarded, env, s) {
   const flush = () => {
     let got = false;
     while (s.jobs[0]?.ready) (s.arrived.push(...s.jobs.shift().ready), (got = true));
-    if (got && L.want && !L.soon) {
-      L.soon = true;
-      queueMicrotask(() => {
-        L.soon = false;
-        if (L.want && !L.dead) L.dead = !turn(nsOf(L.t + performance.now() - L.tp), ++L.arrivals);
-      });
-    }
+    if (got) arrive();
   };
   const tick = (t) => {
     if (L.dead) return;

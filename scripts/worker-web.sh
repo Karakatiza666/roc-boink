@@ -84,7 +84,7 @@ mutants=(
 	'close does not end the service' 'if (k === 151) return shut(id, [12]), [200];' 'if (k === 151) return [200];'
 	'the start bytes are not sent' 'w.postMessage({ service: name, input }, [input.buffer]);' 'w.postMessage({ service: name, input: new Uint8Array() });'
 	'a lost service takes messages' 'shut(port, [12]);
-            return next?.([11, data.error]);' 'return next?.([11, data.error]);'
+    hub.lost?.(port, why);' 'hub.lost?.(port, why);'
 	'the answer is not given' "next?.([200, '', data.bytes]);" "next?.([200, '', new Uint8Array()]);"
 )
 mutate service-mutant "$swasm"

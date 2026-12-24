@@ -1,25 +1,33 @@
-; `Post` and `Frame.Raw.mail` on DVUI (hostlib/jobs, platforms/dvui/host/game.zig): a frame loop
-; posts to two services; the answers, the refusals and the reports (`ServiceBehind`,
-; `ServiceLost`) come in later turns, and a mail arrival runs an arrival turn. No GPU library.
+; `Post` and `Frame.Raw.mail` (tests/spec/service_frame/Frames.roc): a frame loop posts to two
+; services; the answers, the refusals and the reports (`ServiceBehind`, `ServiceLost`) come in
+; later turns, and a mail arrival runs an arrival turn. No GPU library. The web answers come from a
+; worker at any time, so each web step waits for them (`wait`); DVUI gives them at `await-work`.
+; They differ where time or the GPU does: the text of a missing GPU library, and a close (the web
+; step gets one long message first, so its messages still wait when the port closes).
 (test "service frames: post, mail, arrival turns, behind, lost, refused"
   (setup
-    (app "tests/spec/service_frame/app.roc" dvui)
-    (hosts dvui))
+    (app "tests/spec/service_frame/app.roc")
+    (app "tests/spec/service_frame/app_dvui.roc" dvui)
+    (hosts web dvui))
   (steps
     (only dvui (host sim))
     (click (css "#open"))
     (only dvui (await-work))
+    (only web (wait 1000))
     (expect-text (css "#shown") "open")
     ; one post: its answer in the next turn, with the stamp and the frame that posted
     (click (css "#post"))
     (advance 16)
     (only dvui (await-work))
+    (only web (wait 200))
     (advance 16)
     (click (css "#show"))
     (expect-text (css "#shown") "2.0 1:1=2@1")
     ; a port that is not open: refused (12)
     (click (css "#unknown"))
-    (advance 32)
+    (advance 16)
+    (only web (wait 200))
+    (advance 16)
     (click (css "#show"))
     (expect-text (css "#shown") "4.0 99:2!12@3")
     ; a mail arrival runs an arrival turn
@@ -27,6 +35,7 @@
     (click (css "#post"))
     (advance 16)
     (only dvui (await-work))
+    (only web (wait 200))
     (click (css "#show"))
     (expect-text (css "#shown") "5.1 1:3=4@5")
     ; the list of an arrival turn with a render pass posts nothing
@@ -34,19 +43,26 @@
     (click (css "#post"))
     (advance 16)
     (only dvui (await-work))
+    (only web (wait 500))
     (advance 16)
     (only dvui (await-work))
+    (only web (wait 500))
     (click (css "#show"))
-    (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 unsupported core GpuDevice: libboink_gpu.so is not in this app")
+    (only dvui
+      (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 unsupported core GpuDevice: libboink_gpu.so is not in this app"))
+    (only web
+      (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 unsupported WebGPU: no adapter"))
     (click (css "#eager"))
     ; ten messages in one list: the port is behind, reported once
     (click (css "#many"))
     (advance 16)
     (only dvui (await-work))
+    (only web (wait 500))
     (advance 16)
     (click (css "#many"))
     (advance 16)
     (only dvui (await-work))
+    (only web (wait 500))
     (advance 16)
     (click (css "#show"))
     (expect-text (css "#shown") "9.0 1:6=7@8 1:7=8@8 1:8=9@8 1:9=10@8 1:10=11@8 1:11=12@8 1:12=13@8 1:13=14@8 1:14=15@8 1:15=16@8 behind 1 9; 11.0 1:16=17@10 1:17=18@10 1:18=19@10 1:19=20@10 1:20=21@10 1:21=22@10 1:22=23@10 1:23=24@10 1:24=25@10 1:25=26@10")
@@ -54,19 +70,38 @@
     (click (css "#boom"))
     (advance 16)
     (only dvui (await-work))
+    (only web (wait 500))
     (advance 16)
     (click (css "#after"))
-    (advance 32)
+    (advance 16)
+    (only web (wait 200))
+    (advance 16)
     (click (css "#show"))
     (expect-text (css "#shown") "13.0 2:26!11@12 lost 2 boom in a service; 15.0 2:27!12@14")
     ; a close with messages in the queue: each gets 12
-    (click (css "#post"))
-    (click (css "#post"))
-    (advance 16)
-    (click (css "#close"))
-    (advance 16)
-    (click (css "#post"))
-    (advance 32)
-    (click (css "#show"))
-    (expect-text (css "#shown") "17.0 1:28!12@16 1:29!12@16; 19.0 1:30!12@18")
+    (only dvui
+      (click (css "#post"))
+      (click (css "#post"))
+      (advance 16)
+      (click (css "#close"))
+      (advance 16)
+      (click (css "#post"))
+      (advance 16)
+      (advance 16)
+      (click (css "#show"))
+      (expect-text (css "#shown") "17.0 1:28!12@16 1:29!12@16; 19.0 1:30!12@18"))
+    (only web
+      (click (css "#slow"))
+      (click (css "#post"))
+      (click (css "#post"))
+      (advance 16)
+      (click (css "#close"))
+      (wait 200)
+      (advance 16)
+      (click (css "#post"))
+      (advance 16)
+      (wait 200)
+      (advance 16)
+      (click (css "#show"))
+      (expect-text (css "#shown") "17.0 1:28!12@16 1:29!12@16 1:30!12@16; 19.0 1:31!12@18"))
     (expect-law)))

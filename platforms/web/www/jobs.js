@@ -15,6 +15,8 @@
 //   152  one message to a service, and wait for its answer (a test path; frames post with
 //        command lists): [200, '', answer], [11, why] when the service crashed, [12] when the
 //        port is closed or lost.
+// The `Post` records of a frame list (game.js) go the same way as 152. game.js is told of a lost
+// port and of one with more than 8 messages waiting.
 // A job runs in a wasm instance of its own, made for it in the worker: the app's `roc_job`
 // (export `run_job`), never `roc_init`. A timeout and a stop terminate the worker. A service has
 // a worker of its own (not one of the pool) that keeps one instance: `service(0, ...)` gives the
@@ -114,12 +116,16 @@ function work() {
 
 // How long a canceled Finish job may run on without a timeout.
 const FINISH_MS = 600000;
+// A port with more messages than this waiting is reported behind, once.
+const BEHIND = 8;
 
 // For tests: workers made, ended (terminated), and jobs running and queued; services open,
 // their steps, the time of the steps in their workers (ms) and the largest service memory.
 const stats = { started: 0, terminated: 0, running: 0, queued: 0, services: 0, steps: 0, stepMs: 0, heap: 0 };
 
-export function jobs(_files, _prefix, _root, module, signal) {
+export function jobs(_files, _prefix, root, module, signal) {
+  // The frame loop of game.js posts through this object and hears of the ports (`lost`, `behind`).
+  const hub = (root[Symbol.for('boink.services')] ??= {});
   const limit = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
   const all = new Map(); // id -> job, until its task ends
   const queue = [];
@@ -220,6 +226,10 @@ export function jobs(_files, _prefix, _root, module, signal) {
     stats.services--;
     for (const done of sv.waits.splice(0)) done(answer);
   };
+  const lose_port = (port, why) => {
+    shut(port, [12]);
+    hub.lost?.(port, why);
+  };
   const open = (text, input, ac) =>
     new Promise((done) => {
       const [name] = text.split('\t');
@@ -239,13 +249,11 @@ export function jobs(_files, _prefix, _root, module, signal) {
       w.onmessage = ({ data }) => {
         ac?.signal.removeEventListener('abort', stop);
         if (data.error !== undefined) return shut(port, [12]), done([11, data.error]);
+        sv.open = true;
         w.onmessage = ({ data }) => {
           const next = sv.waits.shift();
-          if (data.lost) {
-            // The first answer that is waited for gets why; later ones are refused.
-            shut(port, [12]);
-            return next?.([11, data.error]);
-          }
+          // The first answer that is waited for gets why; later ones are refused.
+          if (data.lost) return next?.([11, data.error]), lose_port(port, data.error);
           stats.steps++;
           stats.stepMs += data.ms;
           stats.heap = Math.max(stats.heap, data.heap);
@@ -255,10 +263,11 @@ export function jobs(_files, _prefix, _root, module, signal) {
       };
       w.onerror = (e) => {
         e.preventDefault();
-        const next = sv.waits.shift();
+        const why = e.message || 'the worker failed';
+        sv.waits.shift()?.([11, why]);
+        if (sv.open) return lose_port(port, why);
         shut(port, [12]);
-        if (next) next([11, e.message || 'the worker failed']);
-        else done([11, e.message || 'the worker failed']);
+        done([11, why]);
       };
       w.postMessage({ module });
       w.postMessage({ service: name, input }, [input.buffer]);
@@ -270,10 +279,16 @@ export function jobs(_files, _prefix, _root, module, signal) {
     return new Promise((done) => {
       sv.waits.push(done);
       sv.worker.postMessage({ step: bytes }, [bytes.buffer]);
+      if (sv.waits.length > BEHIND && !sv.told) {
+        sv.told = true;
+        hub.behind?.(port, sv.waits.length);
+      }
     });
   };
+  hub.post = post;
 
   signal.addEventListener('abort', () => {
+    if (hub.post === post) delete hub.post;
     for (const port of [...services.keys()]) shut(port, [12]);
     queue.length = 0;
     for (const job of all.values()) clearTimeout(job.timer);
