@@ -12,8 +12,8 @@
 # .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts (zig build spec-web-gpu-1 to -10):
 # 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5, 3 the mutants 6 to 10,
 # 4 the mutants 11 to 14, 5 to 7 the frame loop and command list mutants 1 to 8, 9 to 16, 17 to 23,
-# 8 the cube spike in the browser (tests/e2e/cube_web.mjs) and the render mutants 1 to 9,
-# 9 the render mutants 10 on, 10 the mutants of the cube spike. Parts share build/$opt, so they
+# 8 the cube spike and the controls in the browser (tests/e2e/cube_web.mjs, controls_web.mjs) and the render mutants 1 to 9,
+# 9 the render mutants 10 on, 10 the mutants of the cube spike and of the controls. Parts share build/$opt, so they
 # hold .tmp/spec-web-gpu.lock: one runs at a time.
 # No part (zig build spec-web-gpu runs the ten parts) runs all of them in one process.
 # BLESS=1 writes the goldens from the lines (no mutant).
@@ -42,7 +42,7 @@ scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" 
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu_frame.roc "build/$opt/gpu_frame.wasm" > "$work/frame.log" 2>&1 ||
 	{ cat "$work/frame.log" >&2; echo "spec-web-gpu: tests/spec/gpu_frame.roc did not build" >&2; exit 1; }
-for app in gpu_render gpu_cube; do
+for app in gpu_render gpu_cube controls; do
 	scripts/roc-build-app.sh "$roc" "$opt" "tests/spec/$app.roc" "build/$opt/$app.wasm" > "$work/$app.log" 2>&1 ||
 		{ cat "$work/$app.log" >&2; echo "spec-web-gpu: tests/spec/$app.roc did not build" >&2; exit 1; }
 done
@@ -273,6 +273,41 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		m=$work/cube-mutant-$((i / 4 + 1))
 		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
 		if GPU_FAST=1 cube "$m/platforms/web/www" > "$m/log" 2>&1; then
+			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
+			bad=1
+		else
+			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
+		fi
+	done
+fi
+
+# The facts of core Controls with real keys and a real mouse (part 8), and its mutants of game.js
+# (part 10).
+controls() { timeout 120 node tests/e2e/controls_web.mjs "$1" "build/$opt/controls.wasm"; }
+if [ -z "$part" ] || [ "$part" = 8 ]; then
+	controls platforms/web/www > "$work/controls.log" 2>&1 || bad=1
+	cat "$work/controls.log"
+fi
+mutants=(
+	'no press edge of a key' game.js 'if (!e.repeat) pressed[i >> 5] |= 1 << (i & 31);' ''
+	'a repeat of a held key is a press' game.js 'if (!e.repeat) pressed' 'pressed'
+	'a released key stays down' game.js 'if (i >= 0) down[i >> 5] &= ~(1 << (i & 31));' ''
+	'the keys of a text field count' game.js ' || typing(e.composedPath()[0])' ''
+	'the keys of a composition count' game.js 'e.isComposing || e.keyCode === 229 || ' ''
+	'a lost focus releases nothing' game.js "on('blur', () => (down.fill(0), release()), false);" ''
+	'the press edges are kept' game.js 'pressed.fill(0);' ''
+	'the motion is kept' game.js 'dx = dy = clicked = 0;' 'clicked = 0;'
+	'a press off the surface counts' game.js '(locked || e.composedPath()[0] === canvas())' 'true'
+	'a released button stays held' game.js 'held &= raw;' ''
+	'the place is of the page' game.js '[width / r.width, height / r.height, r.left, r.top]' '[width / r.width, height / r.height, 0, 0]'
+	'the motion under the lock is that of the place' game.js 'if (locked) (dx' 'if (false) (dx'
+)
+if [ -z "$part" ] || [ "$part" = 10 ]; then
+	for ((i = 0; i < ${#mutants[@]}; i += 4)); do
+		name=${mutants[i]} file=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
+		m=$work/controls-mutant-$((i / 4 + 1))
+		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
+		if GPU_FAST=1 controls "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
 			bad=1
 		else

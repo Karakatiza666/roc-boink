@@ -14,15 +14,17 @@ import core.Io
 import core.Lens
 import core.Render
 import core.View
-import html.Html exposing [attr, el, on_click_with, on_key, text, text_of]
+import html.Html exposing [attr, el, on_click_with, text, text_of]
 
 # The G0 cube spike (docs/design/gpu-game-design.md 12.1): a textured cube that a frame loop
 # turns, with a HUD in the page (tests/spec/specs/gpu_cube.scm and tests/e2e/cube_web.mjs).
 #   #start    draws into `<canvas data-gpu="board">`, with a depth texture of its size
 #   #picture  draws into a 32 by 32 texture and reads the pixel at its center back each frame,
 #             for tests that must not use a canvas context
-#   #pause, #resume and the arrow keys on #pad write the model; the loop goes `Idle` when paused
+#   #pause and #resume write the model; the loop goes `Idle` when paused
 #   #omit    makes the step leave the label of `frames` out of `changed` (the stale-hole check)
+# The arrow keys are read from `Controls`, the spin runs in fixed steps of 1/120 s (`Frame.Clock`)
+# and the draw interpolates between the last two steps.
 # The HUD reads the game: each number is a hole of its own label, and `Frame.Out.changed` names
 # what a turn wrote, so at most four times a second the view calls the holes of those labels.
 Scene : {
@@ -41,11 +43,13 @@ Scene : {
 Game : {
 	scene : [Waiting, Ready(Scene)],
 	angle : F32,
-	turn : F32,
+	before : F32,
+	shown : F32,
+	clock : Frame.Clock,
 	paused : Bool,
 	frames : U64,
-	key_at : U64,
-	applied : U64,
+	# The frame that saw the last arrow key.
+	key_frame : U64,
 	center : U32,
 	reads : U64,
 	skipped : U64,
@@ -57,18 +61,19 @@ Game : {
 
 Model : { game : Game, note : Str }
 
-main = App.{ init!, view, game: Frame.loop({ surface: "board", at: "game", labels: ["angle", "frames", "applied", "center", "reads", "skipped", "invalid"], ui_every_ns: 250000000 }, Lens.new(|m| m.game, |m, f| { ..m, game: f(m.game) }), step, out) }
+main = App.{ init!, view, game: Frame.loop({ surface: "board", at: "game", labels: ["shown", "frames", "key_frame", "center", "reads", "skipped", "invalid"], ui_every_ns: 250000000 }, Lens.new(|m| m.game, |m, f| { ..m, game: f(m.game) }), step, out) }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
-	game: { scene: Waiting, angle: 0, turn: 0, paused: Bool.False, frames: 0, key_at: 0, applied: 0, center: 0, reads: 0, skipped: 0, invalid: 0, enc: Encoder.new({}), omit: Bool.False, changed: 0 },
+	game: { scene: Waiting, angle: 0, before: 0, shown: 0, clock: Frame.clock(8333333, 5), paused: Bool.False, frames: 0, key_frame: 0, center: 0, reads: 0, skipped: 0, invalid: 0, enc: Encoder.new({}), omit: Bool.False, changed: 0 },
 	note: "",
 }
 
-# One frame: apply the key, turn, write the angle and draw. A paused game does nothing.
+# One frame: turn by the keys, spin in fixed steps, write the angle and draw. A paused game
+# does nothing.
 step : Game, Frame.Input -> Game
 step = |w0, i| {
-	w = play(take(w0, i))
+	w = play(take(w0, i), i)
 	{ ..w, changed: changes(w0, w) }
 }
 
@@ -76,11 +81,11 @@ step = |w0, i| {
 changes : Game, Game -> U64
 changes = |before, w| {
 	bit = |changed, n| if (changed) n else 0
-	bit(w.angle.to_bits() != before.angle.to_bits(), 1) + bit(w.frames != before.frames and !w.omit, 2) + bit(w.applied != before.applied, 4) + bit(w.center != before.center, 8) + bit(w.reads != before.reads, 16) + bit(w.skipped != before.skipped, 32) + bit(w.invalid != before.invalid, 64)
+	bit(w.shown.to_bits() != before.shown.to_bits(), 1) + bit(w.frames != before.frames and !w.omit, 2) + bit(w.key_frame != before.key_frame, 4) + bit(w.center != before.center, 8) + bit(w.reads != before.reads, 16) + bit(w.skipped != before.skipped, 32) + bit(w.invalid != before.invalid, 64)
 }
 
-play : Game -> Game
-play = |w1| {
+play : Game, Frame.Input -> Game
+play = |w1, i| {
 	match w1.scene {
 		Waiting => w1
 		Ready(s) =>
@@ -89,13 +94,21 @@ play = |w1| {
 			} else {
 				# The picture mode turns by the keys only, so that its pixel is known.
 				spin = match s.reader {
-					NoReader => 0.01
+					NoReader => 0.005
 					Reader(_, _, _) => 0
 				}
-				angle = w1.angle + spin + w1.turn
-				applied = if (w1.turn == 0) w1.applied else w1.frames + 1 - w1.key_at
-				w = { ..w1, angle, turn: 0, frames: w1.frames + 1, applied }
-				draw(w, s, angle)
+				left = i.controls.key_pressed(ArrowLeft)
+				right = i.controls.key_pressed(ArrowRight)
+				turn = (if (right) 0.3 else 0) - (if (left) 0.3 else 0)
+				tick = Frame.advance(w1.clock, i.now_ns)
+				# Every fixed step adds `spin`, so the last two states differ by one step of it.
+				turned = w1.angle + turn
+				angle = turned + spin * tick.steps.to_f32()
+				before = if (tick.steps == 0) w1.before + turn else angle - spin
+				shown = before + (angle - before) * tick.alpha
+				key_frame = if (left or right) i.frame else w1.key_frame
+				w = { ..w1, angle, before, shown, clock: tick.clock, frames: w1.frames + 1, key_frame }
+				draw(w, s, shown)
 			}
 	}
 }
@@ -359,30 +372,15 @@ view =
 			button("omit", |m, _| { ..m, game: { ..m.game, omit: Bool.True } }),
 			button("pause", |m, _| { ..m, game: { ..m.game, paused: Bool.True } }),
 			button("resume", |m, _| { ..m, game: { ..m.game, paused: Bool.False } }),
-			el(
-				"div",
-				[
-					attr("id", "pad"),
-					attr("tabindex", "0"),
-					on_key(
-						|e, m|
-							match e.key {
-								"ArrowLeft" => { ..m, game: { ..m.game, turn: -0.3, key_at: m.game.frames } }
-								"ArrowRight" => { ..m, game: { ..m.game, turn: 0.3, key_at: m.game.frames } }
-								_ => m
-							},
-					),
-				],
-				[text("turn with the arrows")],
-			),
+			el("div", [attr("id", "pad"), attr("tabindex", "0")], [text("turn with the arrows")]),
 			el("canvas", [attr("data-gpu", "board"), attr("style", "width: 50vw; height: 120px; display: block")], []),
 			el(
 				"p",
 				[attr("id", "hud")],
 				[
 					number("game.frames", |m| "frames ${m.game.frames.to_str()} "),
-					number("game.angle", |m| "angle ${m.game.angle.to_str()} "),
-					number("game.applied", |m| "key ${m.game.applied.to_str()} "),
+					number("game.shown", |m| "angle ${m.game.shown.to_str()} "),
+					number("game.key_frame", |m| "key ${m.game.key_frame.to_str()} "),
 					number("game.center", |m| "center ${m.game.center.to_str()} "),
 					number("game.reads", |m| "reads ${m.game.reads.to_str()} "),
 					number("game.skipped", |m| "skipped ${m.game.skipped.to_str()} "),

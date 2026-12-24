@@ -80,6 +80,7 @@ fn after_navigation() {
 /// press outside the focused field that composes commits its composition first (IM2,
 /// `commit_composition`).
 pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
+    crate::controls::event(k, &ev);
     if late_commit(k, &ev) {
         return Vec::new();
     }
@@ -1178,6 +1179,7 @@ pub fn long_presses(now: Instant) -> Vec<(usize, Vec<Pending>)> {
 /// Window `k` lost the OS focus: each pointer it captured gets `pointercancel` at the
 /// capturing element (G7), and its pointer lock ends (`lock` false).
 pub fn pointer_blur(k: usize) -> Vec<Pending> {
+    crate::controls::blur();
     let mut out = Vec::new();
     for (id, n) in crate::pointer::take_captures(k) {
         let ev = crate::pointer::cancel_event(id);

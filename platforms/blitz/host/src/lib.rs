@@ -55,6 +55,7 @@ pub mod a11y;
 pub mod anim;
 pub mod blitzview;
 pub mod completion;
+pub mod controls;
 pub mod deeplink;
 pub mod dev;
 pub mod devimpl;

@@ -1,3 +1,4 @@
+import Controls
 import Lens
 
 ## The frame loop of a game: a host calls it once for each display refresh. The app declares it
@@ -35,9 +36,6 @@ Frame :: [].{
 	## The size of the target surface in device pixels, and the pixels of one CSS pixel.
 	Surface : { width : U32, height : U32, scale : F32 }
 
-	## The state of keys, pointer and pads. It has no functions yet.
-	Controls :: {}
-
 	## `frame`: the number of the frame; an arrival turn has the number of the last vsync turn.
 	## `turn`: `Arrival(n)` is the n-th arrival turn since that vsync, from 1. `present_ns`:
 	## the time the step draws for. `gap_ns`: the time since the last turn. `readbacks`: the answers of `read_buffer`. `mail`: the
@@ -49,7 +47,7 @@ Frame :: [].{
 		present_ns : U64,
 		gap_ns : U64,
 		surface : Frame.Surface,
-		controls : Frame.Controls,
+		controls : Controls,
 		reports : List(Frame.Report),
 		readbacks : Frame.Arrivals,
 		mail : Frame.Arrivals,
@@ -173,8 +171,8 @@ Frame :: [].{
 
 	## For platforms and tests: the input of the step. `fixed` is words: contract 1, its length
 	## in words, frame, `now_ns`, `present_ns`, `gap_ns` (two words each), width, height, the
-	## bits of the scale, the turn (0 vsync, n the n-th arrival turn); a reader skips what
-	## follows. A missing word is 0.
+	## bits of the scale, the turn (0 vsync, n the n-th arrival turn), then from byte 56 the
+	## words of `Controls.decode`; a reader skips what follows. A missing word is 0.
 	decode : Frame.Raw -> Frame.Input
 	decode = |raw| {
 		f = raw.fixed
@@ -185,7 +183,7 @@ Frame :: [].{
 			present_ns: wide(f, 24),
 			gap_ns: wide(f, 32),
 			surface: { width: word(f, 40), height: word(f, 44), scale: F32.from_bits(word(f, 48)) },
-			controls: {},
+			controls: Controls.decode(f, 56),
 			reports: reports_of(raw.events),
 			readbacks: { bytes: raw.readbacks },
 			mail: { bytes: raw.mail },
@@ -378,6 +376,9 @@ expect {
 }
 
 expect Frame.decode(sample).turn == Arrival(3)
+
+# The controls start at byte 56; a host that sends 14 words has none.
+expect !Frame.decode(sample).controls.key_down(KeyA) and Frame.decode({ ..sample, fixed: sample.fixed.concat(le([1])) }).controls.key_down(KeyA)
 
 # No turn word, and the word 0: a vsync turn.
 expect Frame.decode({ ..sample, fixed: [] }).turn == Vsync and Frame.decode({ ..sample, fixed: le([1, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) }).turn == Vsync

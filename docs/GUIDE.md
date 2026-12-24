@@ -560,6 +560,8 @@ A service does not belong to the task that opened it: it lives until `close!` or
 
 On the web, Blitz and DVUI a frame loop (`main.game`) sends a message with the `post` record of its command list, `Encoder.post(port, stamp, bytes)`, and does not wait. Each post gets one answer in a later turn, in `Frame.Input.mail`: the tag is the port, `stamp` is the one of the post, and the status is 200, 11 (the service was lost) or 12 (the port is closed or lost). A crash also gives the report `ServiceLost(port, text)`, and a port with more than 8 messages waiting gives `ServiceBehind(port, count)` once. An answer also starts an `Arrival` turn when the last turn set `on_arrival`.
 
+On the web and Blitz a frame loop reads the keyboard and the mouse in `Frame.Input.controls` (`core.Controls`), with no handler: `key_down` and `button_down` are the state at the turn, `key_pressed` and `button_pressed` are what went down since the last frame, `pointer` is the place on the surface in device pixels and `mouse_delta` the motion in CSS pixels (the raw motion under the pointer lock of `onpointerdown|lock`). Keys are those of the whole page or window, except while a text field has the focus. A button counts when it is pressed on the surface, or under the lock. A lost focus releases every key and button. Input does not wake an `Idle` loop. For a simulation with a fixed step, keep a `Frame.Clock` in the model and call `Frame.advance` with `now_ns`.
+
 ### Stopped jobs
 
 | Host | How a timeout or a cancel stops the job | Roc memory of the stopped job |

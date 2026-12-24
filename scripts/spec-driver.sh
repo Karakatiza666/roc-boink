@@ -681,6 +681,15 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-arrival-render-unsupported "a render op in an arrival turn is Unsupported" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-unrun-dropped "the reads of a list that did not run are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-post-silent "a Post gets no answer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		# The facts of core Controls (controls.rs).
+		f=tests/spec/specs/controls.scm
+		kill_host_mutant $f controls-typed-counted "the keys of a text field count" '^fail [0-9]* expect-text ' "at the facts after the field" || exit 1
+		kill_host_mutant $f controls-composing-counted "the keys of a composition count" '^fail [0-9]* expect-text ' "at the facts after the composition" || exit 1
+		kill_host_mutant $f controls-edges-kept "the press edges are kept" '^fail [0-9]* expect-text ' "at the second frame after the tap" || exit 1
+		kill_host_mutant $f controls-delta-kept "the motion is kept" '^fail [0-9]* expect-text ' "at the summed motion" || exit 1
+		kill_host_mutant $f controls-button-anywhere "a press off the surface counts" '^fail [0-9]* expect-text ' "at the press off the surface" || exit 1
+		kill_host_mutant $f controls-blur-kept "a lost focus releases nothing" '^fail [0-9]* expect-text ' "at the keys after the lost focus" || exit 1
+		kill_host_mutant $f controls-no-raw-motion "no raw motion under the lock" '^fail [0-9]* expect-text ' "at the motion under the lock" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-no-loop "no frame loop" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		# Render (render.rs, game.rs): the Blitz twins of the web's render mutants.
 		f=tests/spec/specs/gpu_render.scm

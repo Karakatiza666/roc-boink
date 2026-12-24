@@ -320,6 +320,11 @@ pub fn set_zoom() {
     st().zoom = true;
 }
 
+/// The raw motion that waits for its move (controls.rs reads it before).
+pub fn movement() -> Option<(f64, f64)> {
+    st().movement
+}
+
 /// The raw motion of the next move under lock (`e.movement`).
 pub fn set_movement(dx: f64, dy: f64) {
     st().movement = Some((dx, dy));

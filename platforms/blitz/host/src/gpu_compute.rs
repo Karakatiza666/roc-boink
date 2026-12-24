@@ -503,7 +503,7 @@ pub fn paint(name: &str, on: &DeviceHandle, w: u32, h: u32) -> Option<(wgpu::Tex
 // ---------------------------------------------------------------- the DOM
 
 /// The `<canvas data-gpu=NAME>` of an open window: its window and node.
-fn find(name: &str) -> Option<(usize, NodeId)> {
+pub(crate) fn find(name: &str) -> Option<(usize, NodeId)> {
     let b = crate::ui::all();
     for k in b.open() {
         let Some(v) = crate::ui::win(k) else { continue };

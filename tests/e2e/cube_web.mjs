@@ -52,7 +52,9 @@ const until = async (probe, ms = 30000) => {
 // An init script: count the turns of the loop (the `frame` export), with the allocations of each,
 // the place and length of its command list; and the submits and maps of the queue.
 function probe() {
-  const p = (window.probe = { turns: 0, allocs: [], lists: new Set(), writes: [], log: [], draws: [], huds: 0 });
+  const p = (window.probe = { turns: 0, allocs: [], lists: new Set(), writes: [], log: [], draws: [], huds: 0, keyAt: -1 });
+  // The turns before the last key press.
+  addEventListener('keydown', () => (p.keyAt = p.turns), true);
   const real = WebAssembly.instantiate;
   WebAssembly.instantiate = async (m, imports) => {
     const r = await real(m, imports);
@@ -148,7 +150,8 @@ const GPU = ['--enable-unsafe-webgpu'];
   check(await until(async () => (await turns()) > stopped + 10 && (await text('state')) === 'running'), 'Resume starts the frames');
   await page.focus('#pad');
   await page.keyboard.press('ArrowRight');
-  check(await until(async () => (await hud(text)).key === '1', 5000), `an arrow key turns the cube in the next frame (key ${(await hud(text)).key})`);
+  const next = await page.evaluate(() => String(window.probe.keyAt + 1));
+  check(await until(async () => (await hud(text)).key === next, 5000), `an arrow key turns the cube in the next frame (frame ${(await hud(text)).key}, wanted ${next})`);
 
   // A resize: a new target size and depth texture, and the cube goes on.
   await page.setViewportSize({ width: 480, height: 420 });

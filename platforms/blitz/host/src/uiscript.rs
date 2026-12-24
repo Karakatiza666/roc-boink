@@ -956,6 +956,12 @@ impl Run {
                 crate::pointer::set_movement(dx, dy);
                 self.send(vec![UiEvent::PointerMove(pointer(b(), 1.0, 1.0, MouseEventButtons::empty()))]);
             }
+            // The window lost the focus (winit's `Focused(false)`).
+            ("window-blur", 1) => {
+                let pending = ui::pointer_blur(cur());
+                ui::run(cur(), pending, &mut self.log);
+                self.settle();
+            }
             // A pen (winit's tablet tool) pressed and lifted at the centre of SEL with its
             // pressure, tilt (degrees) and twist (degrees).
             ("pen", 6) => {

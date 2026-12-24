@@ -877,6 +877,11 @@ fn running() -> bool {
     crate::tasks::mode() == crate::tasks::Mode::Real && present()
 }
 
+/// The surface name of the running loop; None with no `game`.
+pub(crate) fn surface() -> Option<String> {
+    running().then(|| with(|l| l.surface.clone()))
+}
+
 /// The loop wants a next frame: it has a `game` and is not `Idle`, or an update ran since it went
 /// idle.
 pub fn wants_frame() -> bool {
@@ -924,6 +929,7 @@ pub fn pump() {
 
 /// The end of the run or a restart: forget the loop and its GPU objects.
 pub fn shutdown() {
+    crate::controls::reset();
     drop(with(std::mem::take));
 }
 
@@ -945,12 +951,13 @@ fn turn(n: u32) {
         }
         let present_ns = ns + if l.gap_ns == 0 { FRAME_NS } else { l.gap_ns };
         let wide = |v: u64| [v as u32, (v >> 32) as u32];
-        let mut fixed = Vec::with_capacity(56);
-        put(&mut fixed, &[1, 14]);
+        let mut fixed = Vec::with_capacity(148);
+        put(&mut fixed, &[1, 37]);
         for v in [l.frame, ns, present_ns, gap] {
             put(&mut fixed, &wide(v));
         }
         put(&mut fixed, &[w, h, scale.to_bits(), n]);
+        crate::controls::put(&mut fixed, n == 0, &surface, w, h, scale);
         let arrived = std::mem::take(&mut l.arrived);
         if mutant("game-answers-twice") {
             l.arrived = arrived.clone();
