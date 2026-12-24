@@ -22,6 +22,7 @@
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
+//!   boink strip-js IN OUT                    IN without its comments to OUT (jsstrip.zig)
 //!   boink dev [dev options] [build options] app.roc   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
@@ -51,6 +52,7 @@ const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
 const dvuigpum = @import("dvuigpu.zig");
+const jsstripm = @import("jsstrip.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -74,6 +76,7 @@ const usage =
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
+    \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
     \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
@@ -258,8 +261,28 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "migrate")) return @import("migrate.zig").main(ctx.a, ctx.io, args[2..]);
     // The Mach-O objects of an app archive marked for iOS (docs/MOBILE_DEV_DESIGN.md 3.1).
     if (std.mem.eql(u8, cmd, "ios-retag")) return @import("retag.zig").main(ctx.a, ctx.io, &ctx.err, args[2..]);
+    if (std.mem.eql(u8, cmd, "strip-js")) return stripJsCmd(ctx, args[2..]);
     try ctx.err.appendSlice(ctx.a, usage);
     return 2;
+}
+
+/// `boink strip-js IN OUT`: exit 1 with the reason when the file cannot be stripped.
+fn stripJsCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
+    if (args.len != 2) {
+        try ctx.err.appendSlice(ctx.a, "usage: boink strip-js IN OUT\n");
+        return 2;
+    }
+    const text = try Io.Dir.cwd().readFileAlloc(ctx.io, args[0], ctx.a, .limited(16 << 20));
+    var why: []const u8 = "";
+    const out = jsstripm.strip(ctx.a, text, &why) catch |e| switch (e) {
+        error.Strip => {
+            try ctx.err.print(ctx.a, "{s}\n", .{why});
+            return 1;
+        },
+        error.OutOfMemory => return e,
+    };
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = args[1], .data = out });
+    return 0;
 }
 
 /// `--route=page|layout`, `--route-params=<type>` or `--route-layouts=<name>:<Module>,...`
@@ -3378,6 +3401,7 @@ test {
     _ = @import("known.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
+    _ = jsstripm;
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

@@ -35,7 +35,7 @@
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build blocks-test the 64-bit block handles of the web host (tests/web/blocks/, H5 and H6); part of test
-//!   zig build strip-js-test  the comment stripper of the release runtime.js (scripts/strip-js-comments.mjs); part of test
+//!   zig build strip-js-test  the comment stripper of the release runtime.js (scripts/strip-js-comments.mjs) and its port in boink (jsstrip.zig); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
@@ -599,8 +599,17 @@ pub fn build(b: *std.Build) void {
         // cases, its comment ranges against Babel's parser, and its mutants.
         const run = b.addSystemCommand(&.{ "node", "--test", "scripts/strip-js-comments.test.mjs" });
         run.has_side_effects = true;
-        b.step("strip-js-test", "The comment stripper of the release runtime.js (scripts/strip-js-comments.test.mjs)").dependOn(&run.step);
-        test_node.dependOn(&run.step);
+        // Its port in boink (zig/boink/src/jsstrip.zig): the same bytes, then its mutants.
+        const port = b.addSystemCommand(&.{ "node", "--test", "scripts/jsstrip.test.mjs" });
+        port.has_side_effects = true;
+        port.step.dependOn(&run.step);
+        if (boink_step) |s| port.step.dependOn(s);
+        port.setEnvironmentVariable("BOINK", boink_path);
+        const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/jsstrip_mutants.py", b.graph.zig_exe });
+        mutants.has_side_effects = true;
+        mutants.step.dependOn(&port.step);
+        b.step("strip-js-test", "The comment stripper (scripts/strip-js-comments.test.mjs), its port in boink (scripts/jsstrip.test.mjs) and the port's mutants").dependOn(&mutants.step);
+        test_node.dependOn(&mutants.step);
     }
 
     {

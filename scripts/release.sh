@@ -22,7 +22,7 @@
 #                                  (zig/boink/src/stage.zig). Plain and template apps share it.
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
 # The runtime.js of roc-boink-web's root and roc-boink-runtime.js (the file a page hosts, for a
-# check build too) has no comments (scripts/strip-js-comments.mjs, SJ1); dev/www/ keeps
+# check build too) has no comments (`boink strip-js`, SJ1); dev/www/ keeps
 # platforms/web/www/runtime.js as it is, for `boink dev`. The add-ons are the same: router.js
 # (RT4), pointer.js (EV2), stream.js (F10), locks.js (ST10), gpu.js (GPU1), jobs.js (core Worker),
 # game.js (core Frame) and render.js (core Render), www/<name>.js of the bundle and the assets roc-boink-router.js,
@@ -82,10 +82,10 @@ die() { echo "release.sh: $*" >&2; exit 1; }
 for h in "" release/ dev/; do
   [ -f "platforms/web/targets/${h}wasm32/host.wasm" ] || die "hosts not built: run tools/zig/zig build"
 done
-# boink makes the platform flavors (`boink flavor`); `zig build release` builds it and sets BOINK.
+# boink makes the platform flavors (`boink flavor`) and strips the comments of the release
+# runtime.js (`boink strip-js`); `zig build release` builds it and sets BOINK.
 boink=${BOINK:-zig-out/bin/boink}
 [ -x "$boink" ] || die "$boink is missing: run tools/zig/zig build boink"
-command -v node >/dev/null || die "no node (it strips the comments of the release runtime.js)"
 python3 -I scripts/licenses-check.py || die "the license files do not agree with the tree"
 # Only a release is replaced: an out_dir with other content is a wrong path.
 if [ -d "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/urls.txt" ]; then

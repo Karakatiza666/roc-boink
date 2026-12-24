@@ -310,11 +310,11 @@ PY
 }
 
 # strip_runtime OUT [FILE]: platforms/web/www/runtime.js (or its add-on FILE, router.js) without its
-# comments into OUT, the runtime.js of a release (scripts/strip-js-comments.mjs; the check
+# comments into OUT, the runtime.js of a release (`boink strip-js`, $boink or $BOINK; the check
 # platforms keep the comments).
 strip_runtime() {
   local src=${2:-platforms/web/www/runtime.js}
-  node scripts/strip-js-comments.mjs "$src" "$1" || die "the comments of $src were not stripped"
+  "${boink:-${BOINK:-zig-out/bin/boink}}" strip-js "$src" "$1" || die "the comments of $src were not stripped"
 }
 
 # notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,

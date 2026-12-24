@@ -871,7 +871,7 @@ pub fn hostsPath(a: Allocator, app_dir: []const u8, name: []const u8) ![]const u
 
 /// The runtime and the add-ons of the app's web platform: the `www/` of the release bundle
 /// (stripped of comments), or the `www/` beside a platform file of this repository, whose
-/// files `node scripts/strip-js-comments.mjs` strips when it can. Null with the reason.
+/// files jsstrip.zig strips. Null with the reason.
 pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, app_src: []const u8, stage_dir: []const u8) !union(enum) { ok: Platform, fail: []const u8 } {
     const spec = stagem.platformString(app_src) orelse return .{ .fail = "the app names no platform" };
     var www: []const u8 = undefined;
@@ -897,19 +897,21 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
     return .{ .ok = .{ .runtime = runtime, .addons = ads.items } };
 }
 
-/// `www/<file>`; in this repository (`repo`) without its comments when node and the script
-/// are there (the release bundle's file has none).
-fn readJs(a: Allocator, io: Io, env: *const std.process.Environ.Map, www: []const u8, file: []const u8, repo: bool, stage_dir: []const u8) !?[]const u8 {
+/// `www/<file>`; in this repository (`repo`) without its comments (jsstrip.zig; the release
+/// bundle's file has none). A file that cannot be stripped stays as it is, with a warning.
+fn readJs(a: Allocator, io: Io, _: *const std.process.Environ.Map, www: []const u8, file: []const u8, repo: bool, _: []const u8) !?[]const u8 {
     const path = try std.fs.path.join(a, &.{ www, file });
     const text = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch return null;
     if (!repo) return text;
-    const script = try std.fs.path.join(a, &.{ www, "..", "..", "..", "scripts", "strip-js-comments.mjs" });
-    Io.Dir.cwd().access(io, script, .{}) catch return text;
-    try Io.Dir.cwd().createDirPath(io, stage_dir);
-    const out = try std.fs.path.join(a, &.{ stage_dir, file });
-    const res = std.process.run(a, io, .{ .argv = &.{ env.get("NODE") orelse "node", script, path, out } }) catch return text;
-    if (res.term != .exited or res.term.exited != 0) return text;
-    return Io.Dir.cwd().readFileAlloc(io, out, a, .limited(16 << 20)) catch text;
+    var why: []const u8 = "";
+    return @import("jsstrip.zig").strip(a, text, &why) catch |e| switch (e) {
+        error.Strip => {
+            const note = try std.fmt.allocPrint(a, "boink: {s}: the comments stay: {s}\n", .{ path, why });
+            Io.File.stderr().writeStreamingAll(io, note) catch {};
+            return text;
+        },
+        error.OutOfMemory => return e,
+    };
 }
 
 /// Whether the app is a web app: its platform line is the web platform (a path or the release URL).
