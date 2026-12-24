@@ -63,7 +63,7 @@ fn present(s: *gpu.Service, native: *anyopaque) void {
     p.wait(seq);
     _ = p.freeSlots(id);
     _ = p.statsNow();
-    p.testHold(false);
+    p.testKeepRecords(false);
     p.removeWindow(id);
     s.testSleep(1);
 }

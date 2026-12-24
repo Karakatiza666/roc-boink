@@ -246,7 +246,7 @@ test "present: two records per window and the gate: the canvas is never newer th
     const cv = try Canvas.init(f.s);
     var out1: [W * H * 4]u8 = undefined;
     var out2: [W * H * 4]u8 = undefined;
-    f.p.testHold(true);
+    f.p.testKeepRecords(true);
     try cv.send(f.p, 1, .{ 200, 0, 0, 255 });
     const r1 = try f.record(1);
     try quad(r1, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 64, 32, white, null);
@@ -261,7 +261,7 @@ test "present: two records per window and the gate: the canvas is never newer th
     try r2.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out2);
     const s2 = try f.p.hand(r2);
     sleepMs(150);
-    f.p.testHold(false);
+    f.p.testKeepRecords(false);
     f.p.wait(s1);
     f.p.wait(s2);
     try std.testing.expect(r1.readsOk() and r2.readsOk());

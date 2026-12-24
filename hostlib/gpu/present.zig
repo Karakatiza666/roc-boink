@@ -313,7 +313,7 @@ pub const Present = struct {
     }
 
     /// Test hook: P takes no record while on.
-    pub fn testHold(p: *Present, on: bool) void {
+    pub fn testKeepRecords(p: *Present, on: bool) void {
         p.m.lock();
         defer p.m.unlock();
         p.paused = on;
