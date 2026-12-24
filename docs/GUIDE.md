@@ -417,7 +417,7 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 
 | Part | What it runs | Where it runs |
 |---|---|---|
-| `GpuDevice` and `Gpu` | Compute kernels, written as WGSL text, with buffers, textures and a surface | The GPU of the host. The surface is `<canvas data-gpu="NAME">` on the web and Blitz, and `<gpu-surface name="NAME">` on macOS and Android |
+| `GpuDevice` and `Gpu` | Compute kernels, written as WGSL text, with buffers, textures and a surface | The GPU of the host. The surface is `<canvas data-gpu="NAME">` on the web and Blitz, `<gpu-surface name="NAME">` on macOS and Android, and `<canvas gpu="NAME">` on DVUI |
 | `Worker` | A pure Roc function with a name, called a job | A thread of a pool, or a dedicated web worker |
 
 Both are called from a task, because each call can wait. A handler starts the task with `ctx.latest!` or `ctx.run!` (see [Tasks](#tasks)).
@@ -431,7 +431,7 @@ Both are called from a task, because each call can wait. A handler starts the ta
 | macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` |
 | Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | `Unsupported` |
 | iOS | `Unsupported` | Yes | `Unsupported` |
-| DVUI (Linux, macOS, Windows) | `Unsupported` | Yes | `Unsupported` |
+| DVUI (Linux, macOS, Windows) | Yes, when the app has `libboink_gpu` and wgpu-native beside it (`libboink_gpu.so`, `boink_gpu.dll` or `libboink_gpu.dylib`). The canvas draws a copy of the picture at each `frame!`. No adapter: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` |
 
 `Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
 
@@ -534,7 +534,8 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `scripts/macos.sh bundle` does it for a bundle |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
 | Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
-| iOS, DVUI | Nothing. Neither has a GPU path | Not needed |
+| DVUI | `libboink_gpu` and wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program | `zig build -Dgpu dvui-gpu` puts them into `zig-out/dvui-gpu/ARCH-OS/`. Copy them beside the program |
+| iOS | Nothing. It has no GPU path | Not needed |
 
 `wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file.
 

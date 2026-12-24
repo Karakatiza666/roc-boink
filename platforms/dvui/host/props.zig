@@ -114,6 +114,8 @@ pub const Style = struct {
     shapes: []const u8 = "",
     /// A plot's series, one per line (`color\tlabel\tx y x y ...`).
     series: []const u8 = "",
+    /// A canvas's GPU surface name (core `GpuDevice.surface!`): its picture is drawn under the shapes.
+    gpu: []const u8 = "",
     /// The accessible name (`Options.label`) and the test locator `name "..."`.
     a11y: ?[]const u8 = null,
     /// A `field`'s caption: the accessible name of its first focusable widget.
@@ -665,6 +667,12 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return P;
             }
         }.f },
+        .{ "gpu", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.gpu = v;
+                return P;
+            }
+        }.f },
         .{ "a11y", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
                 s.a11y = v;
@@ -913,9 +921,9 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
     // Batch 3B.
     const cases3b = [_][2][]const u8{
         .{ "col_sizes", "120 fill fit 20%" }, .{ "shapes", "R 1 2 3 4 @primary" }, .{ "series", "-\ta\t0 1" },
-        .{ "a11y", "Save" },                  .{ "caption", "Email" },             .{ "fit", "cover" },
-        .{ "line_height", "1.5" },            .{ "suggest", "a\nb" },              .{ "width", "50%" },
-        .{ "hover:shadow", "0 2 4 @text" },   .{ "picks", "many" },
+        .{ "gpu", "fractal" },                .{ "a11y", "Save" },                 .{ "caption", "Email" },
+        .{ "fit", "cover" },                  .{ "line_height", "1.5" },           .{ "suggest", "a\nb" },
+        .{ "width", "50%" },                  .{ "hover:shadow", "0 2 4 @text" },  .{ "picks", "many" },
     };
     // Widgets 3.
     const cases3 = [_][2][]const u8{

@@ -110,6 +110,10 @@ fn surface(s: *anyopaque, name: [*]const u8, name_len: usize, native: ?*anyopaqu
     }
 }
 
+fn screen(s: *anyopaque, name: [*]const u8, name_len: usize) callconv(.c) u64 {
+    return hostOf(s).svc.screenSubmit(name[0..name_len]) catch 0;
+}
+
 export const boink_gpu_api: api.Api = .{
     .version = api.version,
     .start = &start,
@@ -121,4 +125,5 @@ export const boink_gpu_api: api.Api = .{
     .free = &freeHandle,
     .end_scope = &endScope,
     .surface = &surface,
+    .screen = &screen,
 };

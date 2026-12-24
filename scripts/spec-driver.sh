@@ -76,6 +76,14 @@ if [ "$host" != blitz ]; then
 	host_obj=$(abs "$1")
 	shift
 fi
+# spec-dvui-gpu (SPEC_DVUI_GPU=1): --gpu-lib=SO --wgpu-lib=SO, the GPU libraries of the spec host.
+while [[ ${1:-} == --gpu-lib=* || ${1:-} == --wgpu-lib=* ]]; do
+	case $1 in
+		--gpu-lib=*) export BOINK_GPU_LIB=$(abs "${1#--gpu-lib=}") ;;
+		*) export BOINK_WGPU_LIB=$(abs "${1#--wgpu-lib=}") ;;
+	esac
+	shift
+done
 mutant=1 only_mutants=0 part=
 case ${1:-} in
 	--no-mutant) mutant=0 part=${2:-} ;;
@@ -101,6 +109,20 @@ work=$work${part:+-${part%/*}of${part#*/}}
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm examples/dvui/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
+# The shared GPU specs on DVUI need libboink_gpu and wgpu-native (spec-dvui-gpu -Dgpu,
+# SPEC_DVUI_GPU=1): that run takes them alone, with the GPU mutants; spec-dvui leaves them out.
+gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm"
+dvui_gpu=0
+if [ "$host" = dvui ] && [ "${SPEC_DVUI_GPU:-}" = 1 ]; then
+	[ -n "${BOINK_GPU_LIB:-}" ] && [ -n "${BOINK_WGPU_LIB:-}" ] || { echo "spec-dvui: SPEC_DVUI_GPU=1 needs --gpu-lib and --wgpu-lib" >&2; exit 2; }
+	read -r -a specs <<<"$gpu_specs"
+	dvui_gpu=1
+elif [ "$host" = dvui ]; then
+	kept=()
+	for s in "${specs[@]}"; do case " $gpu_specs " in *" $s "*) ;; *) kept+=("$s") ;; esac; done
+	specs=("${kept[@]}")
+	unset BOINK_GPU_LIB BOINK_WGPU_LIB
+fi
 # SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
@@ -543,6 +565,13 @@ kill_seed_mutant() {
 	return 1
 }
 
+# spec-dvui-gpu: the GPU host mutants of the DVUI spec host (tasks.zig `gpuMutant`), and no other.
+if [ $mutant = 1 ] && [ $dvui_gpu = 1 ]; then
+	kill_host_mutant tests/spec/specs/gpu_surface.scm dvui-gpu-unread "no picture read back after frame!" '^fail [0-9]* host "expect" "picture"' "at the first picture" || exit 1
+	kill_host_mutant tests/spec/specs/gpu_owners.scm dvui-gpu-scope-kept "the Task resources of an ended task kept" '^fail [0-9]* until ' "at the probe of the freed buffer" || exit 1
+	kill_host_mutant tests/spec/specs/gpu_kinds.scm dvui-gpu-free-ignored "a free (127) that frees nothing" '^fail [0-9]* until ' "at the stale handle" || exit 1
+	mutant=0
+fi
 if [ $mutant = 1 ]; then
 	# The counter without its +1 (SP3), and the timers app with a timer of 5 s, not 500 ms
 	# (SP3b: `advance` moves the simulation's clock, the seed starts it).

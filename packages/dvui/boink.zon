@@ -115,6 +115,7 @@
         "depth",       "branch",     "expanded",   "indent",     "alpha",      "col_align",
         "resizable",   "col_widths", "open",       "placement",  "accel",      "fraction",
         "layout",      "disabled",   "style",      "invalid",    "maxlength",  "submit",
+        "gpu",
     },
     // Hole kinds of a plain attribute with an expression, as in `Dvui.roc`: any prop 11, a
     // live value 12 (`value_of`, `selected_of`), a flag 13 (`checked_of`, `disabled_of`).

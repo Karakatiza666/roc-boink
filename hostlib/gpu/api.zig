@@ -3,7 +3,7 @@
 //! `libboink_gpu.a`, the macOS engine loads `libboink_gpu.dylib`. An app that never calls core
 //! `GpuDevice` gets neither (platforms/android/apk.sh, scripts/macos.sh bundle), so the engine
 //! finds no table and answers status 3; the app has no byte of gpu.zig.
-pub const version: u32 = 1;
+pub const version: u32 = 2;
 
 /// An answer (gpu.zig `Answer`); `text` and `body` belong to the service until `drop`.
 pub const Answer = extern struct {
@@ -33,4 +33,7 @@ pub const Api = extern struct {
     /// `what` 0 laid out (`native` null: no window), 1 a new size, 2 it goes (returns when the GPU
     /// thread has let go of `native`).
     surface: *const fn (s: *anyopaque, name: [*]const u8, name_len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) callconv(.c) void,
+    /// Version 2 (DVUI): the picture of the surface `name` with no native surface, as BGRA rows;
+    /// the ticket of its answer (`num` is `W << 32 | H`), 0 when out of memory.
+    screen: *const fn (s: *anyopaque, name: [*]const u8, name_len: usize) callconv(.c) u64,
 };

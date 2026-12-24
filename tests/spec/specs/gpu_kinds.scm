@@ -6,8 +6,10 @@
 (test "GPU kinds: round trips, kernels, Invalid answers, stage 2 kinds Unsupported"
   (setup
     (app "tests/spec/gpu.roc")
-    (hosts web blitz))
+    (app "tests/spec/gpu_dvui/app.roc" dvui)
+    (hosts web blitz dvui))
   (steps
+    (only dvui (host sim))
     (click (css "#kinds"))
     (until 20000 (expect-text (css "#log") "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported"))
     (expect-law)))

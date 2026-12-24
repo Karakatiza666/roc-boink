@@ -703,7 +703,7 @@ A GPU call answers an error, and the app goes on. Check the error, then show a m
 |---|---|---|
 | `Unsupported` with `no WebGPU` | A browser with no WebGPU | Show the text. Or compute the result on the CPU |
 | `NoGpu` | A browser with WebGPU and no adapter. A Mac with no Metal device. A phone with no Vulkan adapter. A Blitz run with no adapter | Show the message. Or compute the result on the CPU |
-| `Unsupported` with `not on dvui`, `not on ios` or the name of a library | DVUI and iOS have no GPU path in 0.0.8. A macOS or Android app built without the GPU library | Run without the GPU. The text says what is missing |
+| `Unsupported` with `not on ios` or the name of a library | iOS has no GPU path. A macOS, Android or DVUI app without the GPU library | Run without the GPU. The text says what is missing |
 | `Canceled` | The task was canceled, for example by a new view | Return `Err(Canceled)` and write nothing |
 
 ```roc

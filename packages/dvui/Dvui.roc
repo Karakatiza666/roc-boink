@@ -304,6 +304,8 @@ Dvui :: [].{
 		accepts_paint = |_| {}
 		accepts_pointer : Canvas -> {}
 		accepts_pointer = |_| {}
+		accepts_gpu : Canvas -> {}
+		accepts_gpu = |_| {}
 	}
 
 	## Widgets 3. The marker of `tree_view`: rows that open and close, one selected
@@ -1292,6 +1294,12 @@ Dvui :: [].{
 	canvas : List(Prop(s, Dvui.Canvas)), (s -> List(Dvui.Shape)) -> View(s)
 	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Str.join_with(shapes(m).map(shape_wire), "\n")))), [])
 
+	## The GPU surface of a canvas: `GpuDevice.surface!(name)` of the app gets a surface of the
+	## canvas's size in device pixels, and the canvas draws its picture at each `frame!`, under
+	## its shapes.
+	gpu : Str -> Prop(s, w) where [w.accepts_gpu : w -> {}]
+	gpu = |name| Prop.static("gpu", name)
+
 	## A handler of a pointer event on a container, a canvas, a plot, a button or a label:
 	## `Down` (`pointerdown`), `Up`, `Move`, `Cancel`, `Click`, `AuxClick` (the middle, back,
 	## forward or secondary button) or `ContextMenu` (the secondary button, a long press of a
@@ -2165,6 +2173,7 @@ expect View.render(Dvui.button([Dvui.styled_of(|m, st| Style.new.radius(m).bg(if
 expect View.render(Dvui.grid_cols([Px(80), Fill, Fit, Pct(20)], [], []), {}) == "<grid cols=\"4\" col_sizes=\"80 fill fit 20%\"></grid>"
 expect move_item([1, 2, 3, 4], 0, 3) == [2, 3, 1, 4] and move_item([1, 2, 3, 4], 3, 0) == [4, 1, 2, 3] and move_item([1, 2, 3], 1, 3) == [1, 3, 2]
 expect View.render(Dvui.canvas([], |m| [Rect({ x: 1, y: 2, w: 3, h: 4, fill: Token(Primary) }), Polyline({ points: m, width: 2, color: Default })]), [(0, 0), (5, 5)]) == "<canvas shapes=\"R 1 2 3 4 @primary\nP 2 - 0 0 5 5\"></canvas>"
+expect View.render(Dvui.canvas([Dvui.gpu("fractal")], |_| []), {}) == "<canvas gpu=\"fractal\" shapes=\"\"></canvas>"
 # EV8: the pointer handlers' events and mode bits (128 `|capture`, 256 samples, 512 `|lock`).
 expect {
 	evs = [Dvui.on_pointer(Down, |_, m| m), Dvui.on_pointer_down({ capture: Bool.True, lock: Bool.True, samples: Bool.False }, |_, m| m), Dvui.on_pointer_samples(|_, m| m), Dvui.on_pointer(AuxClick, |_, m| m), Dvui.on_wheel(|_, m| m)].join_map(|p| p.attrs()).map(

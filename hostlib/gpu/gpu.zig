@@ -218,8 +218,14 @@ pub const Service = struct {
         x.deinit(s.gpa);
     }
 
-    /// Test hook: the screen texture of a `none` surface as tightly packed BGRA rows.
+    /// The screen texture of a `none` surface as tightly packed BGRA rows (a test, or a host that
+    /// draws the picture itself: DVUI). `num` is `W << 32 | H`.
     pub fn screen(s: *Service, name: []const u8) !Answer {
+        return s.wait(try s.screenSubmit(name));
+    }
+
+    /// `screen` with no wait: the ticket of its answer (`take`, then `wake`).
+    pub fn screenSubmit(s: *Service, name: []const u8) !u64 {
         const n = try s.gpa.dupe(u8, name);
         s.lock.lock();
         const ticket = s.next_ticket;
@@ -229,7 +235,7 @@ pub const Service = struct {
             s.gpa.free(n);
             return e;
         };
-        return s.wait(ticket);
+        return ticket;
     }
 
     fn push(s: *Service, j: Job) !void {
@@ -1773,7 +1779,9 @@ const Dyn = struct {
 
     /// The library: `$BOINK_WGPU_LIB` (a test host), else `libwgpu_native` of the app (on macOS
     /// beside `libboink_gpu.dylib`).
-    const default_path = if (builtin.os.tag.isDarwin()) "@loader_path/libwgpu_native.dylib" else "libwgpu_native.so";
+    /// Linux desktop (DVUI): `$ORIGIN`, the directory of libboink_gpu.so; Windows: the program's
+    /// directory first (LoadLibrary's order).
+    const default_path = if (builtin.os.tag.isDarwin()) "@loader_path/libwgpu_native.dylib" else if (builtin.os.tag == .windows) "wgpu_native.dll" else if (x11_os) "$ORIGIN/libwgpu_native.so" else "libwgpu_native.so";
     var loaded = false;
 
     /// Load the library and every function; the name of what is missing on failure.
@@ -1785,7 +1793,7 @@ const Dyn = struct {
             return std.fmt.bufPrint(why, "{s} is not in this app ({s})", .{ std.mem.span(path), e }) catch why[0..0];
         };
         inline for (names) |n| {
-            const p = dl.dlsym(h, n) orelse return std.fmt.bufPrint(why, "{s} has no {s}", .{ std.mem.span(path), n }) catch why[0..0];
+            const p = dl.dlsym(h, n.ptr) orelse return std.fmt.bufPrint(why, "{s} has no {s}", .{ std.mem.span(path), n }) catch why[0..0];
             @field(Dyn, n) = @ptrCast(@alignCast(p));
         }
         loaded = true;
@@ -1800,7 +1808,20 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 /// Linux with a desktop window system (not Android).
 const x11_os = builtin.os.tag == .linux and !builtin.abi.isAndroid();
 
-const dl = struct {
+const dl = if (builtin.os.tag == .windows) struct {
+    extern "kernel32" fn LoadLibraryA(path: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+    extern "kernel32" fn GetProcAddress(h: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+
+    fn dlopen(path: [*:0]const u8, _: c_int) ?*anyopaque {
+        return LoadLibraryA(path);
+    }
+    fn dlsym(h: *anyopaque, name: [*:0]const u8) ?*anyopaque {
+        return GetProcAddress(h, name);
+    }
+    fn dlerror() ?[*:0]const u8 {
+        return "LoadLibraryA failed";
+    }
+} else struct {
     extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
     extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
     extern fn dlerror() ?[*:0]const u8;

@@ -2301,7 +2301,8 @@ fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.
     const t = target.result;
     const twin = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = .linux, .abi = .gnu });
     // macOS has its own libc headers in Zig; Android takes the glibc twin (Zig has no bionic headers).
-    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = if (t.os.tag.isDarwin()) target else twin, .optimize = .ReleaseSafe });
+    // Windows: its own C layout (`long` is 32 bits).
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = if (t.os.tag.isDarwin() or t.os.tag == .windows) target else twin, .optimize = .ReleaseSafe });
     tc.addIncludePath(dep.path("include"));
     const api = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = target, .optimize = .ReleaseSafe });
     const gpu = b.createModule(.{
@@ -2724,6 +2725,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
 
     // SP3 (docs/BOINK_SPECS.md 6.2): the DVUI spec driver on the engine-only host.
     addSpecDvui(b, roc, target, dvui_optimize);
+    addDvuiGpu(b, target);
     addSpecDvuiWalk(b, roc, with_dvui, target, dvui_optimize);
 
     // Phase 14: the real window loop (DVUI's SDL3 backend; loop.zig). `dvui-run`
@@ -2951,6 +2953,69 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     mutants.has_side_effects = true;
     useBoink(mutants);
     b.step("spec-dvui-mutants", "Run the DVUI spec driver's mutants (scripts/spec-driver.sh dvui --mutants): each must fail its spec").dependOn(&mutants.step);
+    addSpecDvuiGpu(b, roc, target, host_obj.getEmittedBin());
+}
+
+/// `spec-dvui-gpu -Dgpu`: the shared GPU specs (tests/spec/specs/gpu_kinds, gpu_owners, gpu_surface,
+/// gpu_textures) and their host mutants on the DVUI spec host, with libboink_gpu.so and
+/// libwgpu_native.so loaded on a Vulkan ICD (the SwiftShader ICD of tools/ms-playwright when no
+/// ICD is set). spec-dvui runs the other specs (SPEC_DVUI_GPU in scripts/spec-driver.sh).
+fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, host_obj: std.Build.LazyPath) void {
+    const step = b.step("spec-dvui-gpu", "Run the shared GPU specs and their mutants on the DVUI spec driver with libboink_gpu and wgpu-native on a Vulkan ICD (needs -Dgpu; Linux x64)");
+    if (!gpuFlag(b)) {
+        step.dependOn(&b.addFail("spec-dvui-gpu: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
+        return;
+    }
+    const t = target.result;
+    if (t.os.tag != .linux or t.cpu.arch != .x86_64 or b.graph.host.result.os.tag != .linux or b.graph.host.result.cpu.arch != .x86_64) {
+        step.dependOn(&b.addFail("spec-dvui-gpu: a Linux x64 build host and target").step);
+        return;
+    }
+    const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
+    const lib = gpuLib(b, target, .dynamic) orelse return;
+    const r = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
+    r.addFileArg(host_obj);
+    r.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
+    r.setEnvironmentVariable("SPEC_DVUI_GPU", "1");
+    r.addPrefixedFileArg("--gpu-lib=", lib.getEmittedBin());
+    r.addPrefixedFileArg("--wgpu-lib=", dep.path("lib/libwgpu_native.so"));
+    if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
+        if (swiftshaderIcd(b)) |icd| r.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    }
+    r.has_side_effects = true;
+    useBoink(r);
+    step.dependOn(&r.step);
+}
+
+/// `dvui-gpu -Dgpu [-Ddvui-target=...]`: what a DVUI app that uses core GpuDevice needs beside its
+/// program, into zig-out/dvui-gpu/ARCH-OS/: libboink_gpu (.so, .dll or .dylib) and wgpu-native.
+fn addDvuiGpu(b: *std.Build, target: std.Build.ResolvedTarget) void {
+    const step = b.step("dvui-gpu", "Build libboink_gpu for the DVUI target and install it with wgpu-native into zig-out/dvui-gpu/ARCH-OS/ (needs -Dgpu)");
+    if (!gpuFlag(b)) {
+        step.dependOn(&b.addFail("dvui-gpu: give -Dgpu (it fetches wgpu-native)").step);
+        return;
+    }
+    const t = target.result;
+    const entry: []const u8, const libs: []const [2][]const u8 = switch (t.os.tag) {
+        .linux => .{ if (t.cpu.arch == .aarch64) "wgpu_linux_aarch64" else "wgpu_linux_x86_64", &.{.{ "lib/libwgpu_native.so", "libwgpu_native.so" }} },
+        .windows => .{ "wgpu_windows_x86_64_gnu", &.{.{ "lib/wgpu_native.dll", "wgpu_native.dll" }} },
+        .macos => .{ "wgpu_macos_aarch64", &.{.{ "lib/libwgpu_native.dylib", "libwgpu_native.dylib" }} },
+        else => {
+            step.dependOn(&b.addFail("dvui-gpu: Linux, Windows or macOS").step);
+            return;
+        },
+    };
+    const dep = b.lazyDependency(entry, .{}) orelse return;
+    const lib = gpuLib(b, target, .dynamic) orelse return;
+    const dir: std.Build.InstallDir = .{ .custom = b.fmt("dvui-gpu/{t}-{t}", .{ t.cpu.arch, t.os.tag }) };
+    const name = switch (t.os.tag) {
+        .windows => "boink_gpu.dll",
+        .macos => "libboink_gpu.dylib",
+        else => "libboink_gpu.so",
+    };
+    step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, name).step);
+    for (libs) |l| step.dependOn(&b.addInstallFileWithDir(dep.path(l[0]), dir, l[1]).step);
+    if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallDirectory(.{ .source_dir = n, .install_dir = dir, .install_subdir = "" }).step);
 }
 
 /// `spec-dvui-walk` (docs/BOINK_SPECS.md 6.4, SP3c): the walk spec host (`main_walk_spec.zig`:
@@ -3041,6 +3106,8 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
     // DV3: the router's history (the macOS host's nav.zig, used as it is; docs/DVUI_PARITY_DESIGN.md 4.1).
     m.addImport("boink_nav", b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }));
+    // The GPU kinds: the C table of libboink_gpu (hostlib/gpu/api.zig), loaded at run time.
+    m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig") }));
 }
 
 /// `dvui-tpl`: examples/dvui/<app>/ (counter, todos, fade, lazy, search, rows, swap and cards as `.boink`

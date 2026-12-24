@@ -192,7 +192,7 @@ A `routes/` directory next to `app.roc` makes a routed app: each `Page.boink` is
 | Animation kinds | No `scale`, `blur`, `css` or `Spring` |
 | `<a href>` and `--url-scheme` | Not there. Move with `Router.push!` |
 | `Http.open!` transfers and `file_body` | Not there |
-| GPU | The GPU kinds answer `Unsupported` |
+| GPU | `GpuDevice` and `Gpu` work when `libboink_gpu` and wgpu-native are beside the program (`zig build -Dgpu dvui-gpu` builds them). The surface is a canvas: `<canvas gpu="NAME">`, or `Dvui.canvas([Dvui.gpu("NAME")], shapes)`. At each `frame!` the host reads the picture back and the canvas draws it under its shapes, so a frame costs one copy of the picture. With no library the GPU kinds answer `Unsupported` |
 | Reduced motion | Follows the system on Linux (GNOME), Windows and macOS. `BOINK_REDUCED_MOTION` overrides it |
 | Screen readers | Not on Linux arm64 |
 | Desktop notifications | An error on Windows |

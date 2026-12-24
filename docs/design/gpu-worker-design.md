@@ -525,7 +525,7 @@ M1 (GPU7, `blitz/host/src/gpu_compute.rs`, implemented and run): the rules of th
 | blitz | Rust, a new `host/src/gpu_compute.rs` | `wgpu` 30.0.2 (already linked) | Vello's shared device (`window.rs:213`) |
 | android | Zig, a new `gpu.zig` in the shared engine adapter, linked by the Android root; one GPU thread | `wgpu-native` through `webgpu.h` | its own; Kotlin passes the `ANativeWindow` |
 | macos | the same `gpu.zig` | `wgpu-native` through `webgpu.h` | its own; Swift passes the `CAMetalLayer` |
-| dvui | the same `gpu.zig`; DVUI's render module (section 6.11) uses its device | `wgpu-native` through `webgpu.h` (backends per OS, section 6.13) | its own, shared by DVUI's drawing and the GPU kinds |
+| dvui | the same `gpu.zig` in `libboink_gpu`, loaded at the first GPU kind (6.11, "Stage 1 as built"); later DVUI's render module (section 6.11) uses its device | `wgpu-native` through `webgpu.h` (backends per OS, section 6.13) | its own; shared by DVUI's drawing and the GPU kinds when the render module is built |
 
 Why not one Rust crate for all native hosts: Blitz must use Vello's device, so its code is inside the Rust host anyway. macOS, Android and DVUI have no Rust in their build. A prebuilt `wgpu-native` with its C header fits their Zig engine, which they already share. `webgpu.h` follows the same object model as the JavaScript API, so the web and the Zig code read alike. Three implementations of one small kind table is the cost. One shared test list (section 9.1) holds them together.
 
@@ -598,6 +598,16 @@ DVUI gets these rows with D3 (section 1.6). Before D3, it answers every stage 2 
 - Present. With no game loop, the surface uses `Mailbox` where the adapter has it, else `Immediate`. A present then never blocks the one thread that runs the tasks, which is the reason vsync is off today (`loop.zig:719` to `:722`). Stage 2 uses Fifo with frame latency 1 while a frame loop runs and the window is visible (`gpu-game-design.md` 2.5).
 - Stage 1 display. A `Storage` surface is a texture with the usages of section 6.6. The canvas draws it with `dvui.image`, as `dvui/host/widgets.zig:1526` draws images, and its shapes draw over it. Kind 130 marks the canvas dirty, wakes the window and answers after the next present. Kinds 128 and 129 take the size from the walk's tag rect in device pixels.
 - No GPU. With no adapter, DVUI cannot draw a window, so the host reports the error of section 6.13. Boink's headless suites use DVUI's `testing` backend, which draws nothing, so they do not change.
+
+**Stage 1 as built (0.0.9).** The host has the stage 1 kinds and the display of a `Storage` surface on option (a), not (c). Why: (a) needs no change to DVUI or to its SDL backend, works on the three OSes with the renderer that DVUI has today, and keeps the GPU kinds on the shared `gpu.zig`, which (c) also uses. (c) is a render module of 700 to 1,000 lines and a backend patch that this machine cannot test in a window (no GPU device in the container). The copy cost of (a) stays until (c) is built.
+
+| Part | As built |
+| --- | --- |
+| Library | `dvui/host/tasks.zig` loads `libboink_gpu` (`.so`, `.dll`, `.dylib`; `$BOINK_GPU_LIB` first) beside the program at the first GPU kind, as macOS does; `gpu.zig` loads wgpu-native beside it (`$ORIGIN` on Linux, the program's directory on Windows). No library: status 3 with its name. `zig build -Dgpu dvui-gpu` builds both for `-Ddvui-target` |
+| Kinds | 120 to 131 as on macOS and Android (one GPU thread, the task as the scope, a wait as 141's). 132 to 139 and 143 to 149: status 3, `not on dvui` |
+| Element | `<canvas gpu="NAME">` (`Dvui.gpu`, prop `gpu`). The canvas widget gives the surface its content size in device pixels (128, 129); a surface whose canvas is not in the tree after a walk goes |
+| Display | Each surface has no native window (`Native.none`): `frame!` copies the storage texture into the offscreen screen. After a 200 of 130 the host asks for the screen (table entry `screen`, api version 2) with no wait; the answer (BGRA rows) becomes a DVUI texture, drawn in the canvas box under the shapes. The old picture stays, scaled, until a new one comes |
+| Specs | `spec-dvui-gpu -Dgpu`: gpu_kinds, gpu_owners, gpu_surface and gpu_textures on the DVUI spec host (SwiftShader), with three host mutants. The spec host has no layout: the step `gpu-surface NAME W H` gives the size, and `expect picture NAME W H` checks the read-back. In the simulation, `until` delivers the thread answers (`await-work`) and then checks once |
 
 ### 6.12 Shader language with DVUI
 
