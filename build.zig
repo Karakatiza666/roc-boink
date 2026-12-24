@@ -1313,7 +1313,9 @@ const DvuiOptions = struct { with_dvui: bool, target: std.Build.ResolvedTarget }
 /// runs too (on Linux under an Xvfb that it starts itself; the session's display is not used).
 fn addGpuSurface(b: *std.Build, with_gpu: bool, dvui: DvuiOptions) void {
     const step = b.step("dvui-gpu-surface", "Spike S3: a wgpu-native surface on an SDL window, cleared and read back (tests/dvui/gpu-surface; needs -Ddvui -Dgpu)");
+    const spike = b.step("dvp-spike", "Spike DVP0: a GPU thread and a present thread on one wgpu-native device, built into zig-out/dvp-spike (tests/dvui/gpu-present; needs -Ddvui -Dgpu)");
     if (!with_gpu or !dvui.with_dvui) {
+        spike.dependOn(&b.addFail("dvp-spike: give -Ddvui -Dgpu").step);
         step.dependOn(&b.addFail("dvui-gpu-surface: give -Ddvui -Dgpu (it fetches DVUI's SDL3 and wgpu-native)").step);
         return;
     }
@@ -1370,6 +1372,7 @@ fn addGpuSurface(b: *std.Build, with_gpu: bool, dvui: DvuiOptions) void {
             mod.linkSystemLibrary("objc", .{});
         },
     }
+    addDvpSpike(b, spike, t, mod, gpu_mod.import_table.get("wgpu_c").?);
     const exe = b.addExecutable(.{ .name = "gpu-surface-probe", .root_module = mod });
     const out: std.Build.InstallDir = .{ .custom = b.fmt("gpu-surface/{t}-{t}", .{ t.cpu.arch, t.os.tag }) };
     const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = out }, .pdb_dir = .disabled });
@@ -1385,6 +1388,25 @@ fn addGpuSurface(b: *std.Build, with_gpu: bool, dvui: DvuiOptions) void {
     run.has_side_effects = true;
     run.stdio = .inherit;
     step.dependOn(&run.step);
+}
+
+/// Spike DVP0 of 0.0.9 (tests/dvui/gpu-present/), no product code: a GPU thread and a present thread
+/// on one `wgpu-native` device, one or two SDL windows.
+///   zig build -Ddvui -Dgpu dvp-spike [-Ddvui-target=...]
+/// The spike and run.sh go to zig-out/dvp-spike/ARCH-OS/; on Linux run run.sh with them.
+fn addDvpSpike(b: *std.Build, step: *std.Build.Step, t: std.Target, probe: *std.Build.Module, wgpu_c: *std.Build.Module) void {
+    const mod = b.createModule(.{ .root_source_file = b.path("tests/dvui/gpu-present/spike.zig"), .target = probe.resolved_target, .optimize = .ReleaseSafe, .link_libc = true });
+    mod.addImport("wgpu_c", wgpu_c);
+    // The libraries of the S3 probe: SDL, wgpu-native and the system ones.
+    for (probe.link_objects.items) |lo| mod.link_objects.append(b.allocator, lo) catch @panic("OOM");
+    for (probe.include_dirs.items) |d| mod.include_dirs.append(b.allocator, d) catch @panic("OOM");
+    for (probe.lib_paths.items) |d| mod.lib_paths.append(b.allocator, d) catch @panic("OOM");
+    var it = probe.frameworks.iterator();
+    while (it.next()) |f| mod.linkFramework(f.key_ptr.*, f.value_ptr.*);
+    const exe = b.addExecutable(.{ .name = "dvp-spike", .root_module = mod });
+    const out: std.Build.InstallDir = .{ .custom = b.fmt("dvp-spike/{t}-{t}", .{ t.cpu.arch, t.os.tag }) };
+    step.dependOn(&b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = out }, .pdb_dir = .disabled }).step);
+    step.dependOn(&b.addInstallFileWithDir(b.path("tests/dvui/gpu-present/run.sh"), out, "run.sh").step);
 }
 
 /// The SwiftShader Vulkan ICD of the Playwright headless shell (tools/ms-playwright), if any.
