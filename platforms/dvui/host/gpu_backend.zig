@@ -115,7 +115,11 @@ pub fn startGpu(app: []const u8, boot: *const fn () ?*anyopaque) ?u8 {
     if (check) if (std.c.getenv("BOINK_GPU_TEST_SLOW_PRESENT")) |v| {
         delay = std.fmt.parseInt(u32, std.mem.span(v), 10) catch 0;
     };
-    present = Present.start(gpa, s, .{ .wake = &onEvent, .test_delay_ms = delay }) catch return fail(.{ .thread = "the present thread" }, true);
+    var throttle: u64 = 0;
+    if (check) if (std.c.getenv("BOINK_GPU_TEST_THROTTLE")) |v| {
+        throttle = std.fmt.parseInt(u64, std.mem.span(v), 10) catch 0;
+    };
+    present = Present.start(gpa, s, .{ .wake = &onEvent, .test_delay_ms = delay, .test_throttle = throttle }) catch return fail(.{ .thread = "the present thread" }, true);
     return null;
 }
 
@@ -124,13 +128,19 @@ var wake_wanted = std.atomic.Value(bool).init(false);
 /// The SDL event type of that wake (`SDL_RegisterEvents`).
 var wake_type: u32 = 0;
 
+/// P held a record back (no window texture); read and cleared by the loop.
+var held_back = std.atomic.Value(bool).init(false);
+/// The window was shown or exposed since the loop last asked (the UI thread).
+var exposed = false;
+
 /// On P.
 fn onEvent(_: ?*anyopaque, ev: gpu.present.Event) void {
     var e = std.mem.zeroes(c.SDL_Event);
     if (ev.kind == .lost) {
         lost.store(true, .release);
         e.type = c.SDL_EVENT_USER;
-    } else if (wake_wanted.load(.seq_cst) and wake_type != 0) {
+    } else if ((ev.kind == .throttled or wake_wanted.load(.seq_cst)) and wake_type != 0) {
+        if (ev.kind == .throttled) held_back.store(true, .release);
         e.type = wake_type;
     } else return;
     _ = c.SDL_PushEvent(&e);
@@ -146,6 +156,17 @@ pub fn takePresentWake() bool {
     if (wake_type == 0 or !c.SDL_HasEvent(wake_type)) return false;
     c.SDL_FlushEvent(wake_type);
     return c.SDL_PeepEvents(null, 0, c.SDL_PEEKEVENT, c.SDL_EVENT_FIRST, c.SDL_EVENT_LAST) == 0;
+}
+
+/// P could not present a record since the last call (a compositor that holds frames back).
+pub fn takeThrottled() bool {
+    return held_back.swap(false, .acq_rel);
+}
+
+/// The window shows again since the last call.
+pub fn takeExposed() bool {
+    defer exposed = false;
+    return exposed;
 }
 
 /// The records handed to P, and those that P presented or skipped.
@@ -465,7 +486,10 @@ pub fn addEvent(self: *GpuBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
             return try win.addEventMouseMotion(.{ .pt = .{ .x = event.motion.x * scale, .y = event.motion.y * scale } });
         },
         c.SDL_EVENT_WINDOW_HIDDEN, c.SDL_EVENT_WINDOW_MINIMIZED, c.SDL_EVENT_WINDOW_OCCLUDED => self.visible(false),
-        c.SDL_EVENT_WINDOW_SHOWN, c.SDL_EVENT_WINDOW_RESTORED, c.SDL_EVENT_WINDOW_EXPOSED, c.SDL_EVENT_WINDOW_MAXIMIZED => self.visible(true),
+        c.SDL_EVENT_WINDOW_SHOWN, c.SDL_EVENT_WINDOW_RESTORED, c.SDL_EVENT_WINDOW_EXPOSED, c.SDL_EVENT_WINDOW_MAXIMIZED => {
+            exposed = true;
+            self.visible(true);
+        },
         else => {},
     }
     return self.sdl.addEvent(win, event);

@@ -3053,6 +3053,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         .{ "windows", "tests/dvui/apps/windows.roc", false },
         .{ "canvas", "tests/dvui/apps/gpu_canvas.roc", false },
         .{ "plain-canvas", "tests/dvui/apps/gpu_canvas.roc", true },
+        .{ "loop", "tests/dvui/apps/gpu_loop.roc", false },
     }) |a| {
         const host_lib = if (a[2]) plain.lib else g.lib;
         const host_sdl = if (a[2]) plain.sdl else g.sdl;
@@ -3076,7 +3077,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         }
         cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
     run.addFileInput(b.path("tests/gpu/x11.sh"));
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);

@@ -1,0 +1,20 @@
+# tests/dvui/apps/gpu_loop.roc on the GPU host: the record slots of P pace the frame loop.
+# `window turns` prints the vsync and arrival turns; run.sh checks how they advance.
+scheme light
+click #setup
+until 20000 expect text #done "ready"
+wait 300
+screenshot "@SCREENS@/loop.png"
+window turns
+wait 1000
+window turns
+click #show
+expect text #shown "read yes, mail yes, arrival @ARRIVAL@"
+window hide
+wait 300
+window turns
+wait 700
+window turns
+window show
+wait 500
+window turns

@@ -90,6 +90,8 @@
 //!     checks "line\nline"          tree check lines the run expects (a negative test): each
 //!                                  must come before the next `expect` line; others still fail
 //!     args "..."                   (first line) the init flags; `--boink-test` passes them to init!
+//!     window hide|show|turns       (the GPU host) the main window goes or comes back, as a
+//!                                  compositor does it; `turns` prints the frame loop's counts
 //!
 //! As in the headless driver (`checks.zig`, `--boink-test`): `text "..."` in place of SEL, the
 //! exactly-one rule for interaction selectors (else `@n`), the nearest-match hint on a miss,
@@ -821,13 +823,24 @@ pub fn run(args_in: []const []const u8) u8 {
             },
             else => {},
         };
+        // The GPU host: a free record slot of the window is the vsync of `main.game`. Read before the
+        // pump (its arrival turns) and the turn; P only frees slots, so a free one stays free.
+        const slot_free = if (comptime gpu_host) st.back.slotFree() else true;
+        if (comptime gpu_host) tasks.gameSlot(slot_free);
         const p0 = roc.sched.now();
         pump();
         if (st.trace_loop) std.debug.print("[loop] pump {d} us\n", .{(roc.sched.now() - p0) / 1000});
         if (tasks.exitCode() != null) break;
         // The frame loop of `main.game`: its vsync turn, when due.
         syncGameWindow();
+        if (comptime gpu_host) {
+            if (Sdl.takeExposed()) tasks.gameExposed();
+            if (Sdl.takeThrottled()) tasks.gameThrottled();
+        }
         tasks.gameTick();
+        // While the frame loop runs the display paces the frames, not DVUI's cap.
+        const looping = gpu_host and tasks.gameLoops();
+        if (comptime gpu_host) st.win.max_fps = if (looping) null else 60;
         // Frames only on demand: an event (input, a completion's waker, a refresh), a
         // write that dirtied the tree, DVUI's own deadline, or the input driver. A timer
         // that only wakes a task that writes nothing draws nothing.
@@ -836,28 +849,35 @@ pub fn run(args_in: []const []const u8) u8 {
         const due = if (dvui_at) |t| now >= t else false;
         const framed = st.interrupted or st.tree.dirty or due or want_input or (gpu_host and tasks.gpuFrameWanted());
         // The GPU host: a frame only with a free record slot, so the UI never waits for P in a frame.
-        if (comptime gpu_host) if (framed and !st.back.slotFree()) {
-            st.back.waitSlot(2);
+        if (comptime gpu_host) if (framed and !slot_free) {
+            // Short while the frame loop runs: an arrival turn does not wait for the slot.
+            st.back.waitSlot(if (looping) 1 else 2);
             continue;
         };
         if (framed) {
             dvui_us = frame();
-            if (comptime gpu_host) tasks.gpuHanded(Sdl.handedCount());
+            if (comptime gpu_host) {
+                tasks.gpuHanded(Sdl.handedCount());
+                tasks.gameDrawn();
+            }
             dvui_at = if (dvui_us == std.math.maxInt(u32)) null else roc.sched.now() + @as(u64, dvui_us) * 1000;
             // The model unmounted every window (an `on_close` that closes): the app ends.
             if (windows.mainWindow(&st.tree) == NONE) break;
         }
         var wait_us: u32 = if (dvui_at) |t| usUntil(t, roc.sched.now()) else std.math.maxInt(u32);
         if (tasks.waitBound()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
-        if (tasks.gameWait()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
         // Dev mode polls its files every 50 ms.
         if (devmod.on()) wait_us = @min(wait_us, 50_000);
         if (st.input) |in| wait_us = @min(wait_us, in.afterFrame(settled(framed)));
         if (st.trace_loop) std.debug.print("[loop] frame {d}: wait {d} us (dvui {d}, tasks {?d} ns)\n", .{ st.frames, wait_us, dvui_us, tasks.waitBound() });
         if (comptime gpu_host) {
-            Sdl.wantPresentWake(tasks.gpuHeld());
+            // P wakes the loop for a held `frame!` and for the next vsync of the frame loop. The
+            // counts and the slot are read after this call, so no wake is lost.
+            Sdl.wantPresentWake(tasks.gpuHeld() or tasks.gameLoops());
             if (tasks.gpuPresentable(Sdl.presentedCount())) wait_us = 0;
+            tasks.gameSlot(st.back.slotFree());
         }
+        if (tasks.gameWait()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
         const got = st.back.waitEventTimeout(wait_us) catch false;
         // The backend answers false after an unbounded wait although only an event ends
         // it (`SDL_WaitEvent(null)` leaves the event queued). (`SDL_HasEvents` here
@@ -875,6 +895,7 @@ pub fn run(args_in: []const []const u8) u8 {
     if (comptime gpu_host) if (st.check) {
         const readbacks, const waits = Sdl.counters();
         std.debug.print("[host] gpu: display readbacks {d}, slot waits {d}\n", .{ readbacks, waits });
+        if (tasks.gameCounts()) |n| std.debug.print("[host] gpu: frame loop: {d} vsync turns, {d} arrival turns\n", .{ n[0], n[1] });
     };
 
     // R17: cancel every task, their defers, flush stdio, stop the IO threads (the
@@ -1648,6 +1669,19 @@ const Input = struct {
         if (eq(u8, cmd, "checks") and w.len == 2) {
             var it = std.mem.splitScalar(u8, w[1], '\n');
             while (it.next()) |l| if (l.len > 0) in.want_checks.append(gpa, gpa.dupe(u8, l) catch oom()) catch oom();
+            return in.ok();
+        }
+        // The GPU host: `window hide|show` as a compositor does it, and `window turns` prints
+        // the frame loop's counts (tests/dvui/gpu).
+        if (gpu_host and eq(u8, cmd, "window") and w.len == 2) {
+            if (eq(u8, w[1], "hide")) {
+                _ = c.SDL_HideWindow(st.back.window);
+            } else if (eq(u8, w[1], "show")) {
+                _ = c.SDL_ShowWindow(st.back.window);
+            } else if (eq(u8, w[1], "turns")) {
+                const n = tasks.gameCounts() orelse [2]u64{ 0, 0 };
+                std.debug.print("[host] gpu: turns {d} {d}\n", .{ n[0], n[1] });
+            } else return in.fail("window hide, show or turns", .{});
             return in.ok();
         }
         if (eq(u8, cmd, "quit") and w.len == 1) {

@@ -32,8 +32,9 @@ pub const Event = struct {
     pub const Kind = enum {
         /// The record is back: its window has a free record (the slot wake).
         done,
-        /// The record is back, but the acquire timed out (1000 ms, fixed in wgpu-core): the host
-        /// treats the window as occluded until an expose event (SDL events come first).
+        /// The record is back, but the window gave no texture (the acquire timed out after 1000 ms,
+        /// fixed in wgpu-core, or failed): the host treats the window as occluded until an expose
+        /// event or a retry, so a window that cannot present does not spin the loop.
         throttled,
         /// The device is lost: nothing more is drawn.
         lost,
@@ -48,6 +49,8 @@ pub const Options = struct {
     slots: u8 = 2,
     /// Test hook: P sleeps this long before each record (a slow display).
     test_delay_ms: u32 = 0,
+    /// Test hook: the record with this number is reported as `throttled` (0: none).
+    test_throttle: u64 = 0,
 };
 
 fn noWake(_: ?*anyopaque, _: Event) void {}
@@ -807,6 +810,8 @@ pub const Present = struct {
             }
             p.surfaceRelease();
         }
+        if (frame_tex == null and draws_window) kind = .throttled;
+        if (r.seq == p.opts.test_throttle) kind = .throttled;
         if (frame_tex == null and r.window_part) p.count("skipped");
 
         // 3. Encode and submit: the window passes only with a window texture, the targets always.

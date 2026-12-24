@@ -9,34 +9,65 @@ const commands = blk: {
     break :blk if (@hasDecl(m, "commands")) m.commands else m;
 };
 
-/// The one source of vsync turns: a timer, at 60 Hz in the window loop and every 16 ms of the
-/// test clock. A present path that signals its own frames replaces it behind `due`, `wait`,
-/// `taken` and `stopped`.
+/// The one source of vsync turns. Two sources: a timer (60 Hz in the plain window loop, every
+/// 16 ms of the test clock), and the record slots of the present thread (`window-gpu`, `slot`
+/// not null): a free slot is the next vsync, so the display paces the loop.
 pub const VsyncSource = struct {
     period_ns: u64 = 16 * std.time.ns_per_ms,
-    /// The grid point of the next turn that is not yet taken.
+    /// The grid point of the next turn that is not yet taken (timer source).
     next_ns: u64 = 0,
     /// Not occluded, minimized or hidden.
     visible: bool = true,
-    /// The source cannot deliver frames (a compositor that holds them back). No source sets it
-    /// yet; it stops the loop as an occluded window does.
+    /// The source cannot deliver frames (a compositor that holds them back); it stops the loop as
+    /// an occluded window does.
     throttled: bool = false,
+    /// When a throttled slot source tries again; null: only when the window shows again.
+    retry_ns: ?u64 = null,
+    /// The slot source: the window has a free record slot. Null: the timer source.
+    slot: ?bool = null,
+    /// Slot source: a vsync turn was taken and the window has not drawn its frame yet.
+    pending: bool = false,
+
+    /// How long a throttled slot source waits before it tries again.
+    pub const retry_after_ns = 250 * std.time.ns_per_ms;
 
     pub fn stopped(v: VsyncSource) bool {
         return !v.visible or v.throttled;
     }
 
     pub fn due(v: VsyncSource, now: u64) bool {
+        if (v.slot) |free| return free and !v.pending;
         return now >= v.next_ns;
     }
 
-    /// The time until the next turn is due.
-    pub fn wait(v: VsyncSource, now: u64) u64 {
+    /// The time until the next turn is due; null when a wake of the present thread tells.
+    pub fn wait(v: VsyncSource, now: u64) ?u64 {
+        if (v.slot != null) return if (v.due(now)) 0 else null;
         return v.next_ns -| now;
     }
 
     pub fn taken(v: *VsyncSource, now: u64) void {
         v.next_ns = v.following(now);
+        v.pending = v.slot != null;
+    }
+
+    /// The present thread held a frame back: stop until `retry` or until the window shows again.
+    pub fn throttle(v: *VsyncSource, now: u64) void {
+        v.throttled = true;
+        v.retry_ns = now +| retry_after_ns;
+    }
+
+    /// The window shows again, or the retry time came.
+    pub fn resumed(v: *VsyncSource) void {
+        v.throttled = false;
+        v.retry_ns = null;
+    }
+
+    pub fn retry(v: *VsyncSource, now: u64) bool {
+        const at = v.retry_ns orelse return false;
+        if (now < at) return false;
+        v.resumed();
+        return true;
     }
 
     /// The first grid point after `after`.
@@ -58,6 +89,8 @@ pub const State = struct {
     frame: u64 = 0,
     /// Arrival turns since the last vsync turn.
     arrivals: u32 = 0,
+    /// Arrival turns of the run.
+    arrival_turns: u64 = 0,
     /// The last turn set `on_arrival`.
     on_arrival: bool = false,
     last_ns: u64 = 0,
@@ -90,7 +123,10 @@ pub const State = struct {
 
     /// The input of the turn at `now` (the scheduler's clock). `arrival`: between two vsyncs.
     pub fn begin(s: *State, now: u64, arrival: bool) Turn {
-        if (arrival) s.arrivals += 1 else {
+        if (arrival) {
+            s.arrivals += 1;
+            s.arrival_turns += 1;
+        } else {
             s.arrivals = 0;
             s.frame += 1;
             s.vsync.taken(now);

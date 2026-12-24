@@ -2785,13 +2785,50 @@ pub fn gameWindow(visible: bool, scale: f32, period_ns: u64) void {
 /// The window loop: run the vsync turn when it is due.
 pub fn gameTick() void {
     const now: u64 = @intCast(clockNs());
+    if (game.vsync.retry(now) and check_wanted) std.debug.print("[host] gpu: frame loop: retry after throttled\n", .{});
     if (gameRunning() and game.vsync.due(now)) gameTurn(now, false);
 }
 
-/// The window loop's bound on its wait, in ns: null while the loop does not run.
+/// The window loop's bound on its wait, in ns: null while nothing but an event moves the loop.
 pub fn gameWait() ?u64 {
+    const now: u64 = @intCast(clockNs());
+    if (game.vsync.retry_ns) |at| if (game.vsync.visible) return at -| now;
     if (!gameRunning()) return null;
-    return game.vsync.wait(@intCast(clockNs()));
+    return game.vsync.wait(now);
+}
+
+// The GPU host only: the vsync source is the record slots of the present thread.
+
+/// The frame loop of `main.game` runs now.
+pub fn gameLoops() bool {
+    return gameRunning();
+}
+
+/// `free`: the main window has a free record slot (read once per loop iteration).
+pub fn gameSlot(free: bool) void {
+    game.vsync.slot = free;
+}
+
+/// The window drew and handed its frame.
+pub fn gameDrawn() void {
+    game.vsync.pending = false;
+}
+
+/// The present thread held a frame back.
+pub fn gameThrottled() void {
+    if (gameSize() == null) return;
+    if (check_wanted) std.debug.print("[host] gpu: frame loop: throttled, stopped\n", .{});
+    game.vsync.throttle(@intCast(clockNs()));
+}
+
+/// The window shows again.
+pub fn gameExposed() void {
+    game.vsync.resumed();
+}
+
+/// The check line of the run: vsync turns and arrival turns (null with no turn).
+pub fn gameCounts() ?[2]u64 {
+    return if (game.frame == 0) null else .{ game.frame, game.arrival_turns };
 }
 
 /// The frames of the GPU thread since the last take, for the next turn.
@@ -2816,6 +2853,10 @@ fn gameArrival() void {
 fn gameTurn(now: u64, arrival: bool) void {
     const size = gameSize() orelse return;
     const t = game.begin(now, arrival);
+    // The slot source: each vsync turn takes a record slot, also with an empty list.
+    if (comptime gpu_inproc) if (!arrival and game.vsync.slot != null and !gpuMutant("dvui-slot-no-frame")) {
+        gpu_redraw = true;
+    };
     const words = game_mod.fixed(t, size, game.scale);
     if (spec_host) {
         frame_stats.given(arrival, game.readbacks.items, game.events.items);
