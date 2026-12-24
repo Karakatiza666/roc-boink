@@ -353,3 +353,568 @@ test "a surface that cannot be made: status 6, no abort (design 6.13)" {
         try std.testing.expect(std.mem.indexOf(u8, a.text, "fractal") != null);
     }
 }
+
+// ------------------------------------------------------------------ command lists (F3)
+
+/// A command list in the words of `core` `Encoder`.
+const List = struct {
+    b: std.ArrayList(u8) = .empty,
+
+    fn init() !List {
+        var l: List = .{};
+        try l.words(&.{1});
+        return l;
+    }
+    fn deinit(l: *List) void {
+        l.b.deinit(gpa);
+    }
+    fn words(l: *List, ws: []const u32) !void {
+        for (ws) |w| {
+            var x: [4]u8 = undefined;
+            std.mem.writeInt(u32, &x, w, .little);
+            try l.b.appendSlice(gpa, &x);
+        }
+    }
+    fn rec(l: *List, op: u32, args: []const u32) !void {
+        try l.words(&.{op | @as(u32, @intCast(args.len + 1)) << 16});
+        try l.words(args);
+    }
+    /// `WriteBuffer`, in the long form when it needs it.
+    fn write(l: *List, buf: u64, off: u32, data: []const u32) !void {
+        const n: u32 = @intCast(data.len);
+        if (n + 5 <= 0xFFFF) try l.words(&.{0x0201 | (n + 5) << 16}) else try l.words(&.{ 0x0201, n + 6 });
+        try l.words(&.{ id(buf), off, 0, n * 4 });
+        try l.words(data);
+    }
+    fn dispatch(l: *List, pipe: u64, items: u32, buf: u64) !void {
+        try l.rec(0x0203, &.{ id(pipe), items, 1, id(buf) });
+    }
+    fn read(l: *List, buf: u64, off: u32, len: u32, tag: u32) !void {
+        try l.rec(0x0208, &.{ id(buf), off, 0, len, tag, 100 + tag, 0 });
+    }
+};
+
+fn id(h: u64) u32 {
+    return @intCast(h);
+}
+
+const Read = struct { tag: u32, stamp: u64, frame: u64, status: u32, data: []const u8 };
+
+/// The records of a readbacks list, at most `out.len`.
+fn readsOf(body: []const u8, out: []Read) ![]Read {
+    var n: usize = 0;
+    if (body.len == 0) return out[0..0];
+    try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, body[0..4], .little));
+    var at: usize = 4;
+    while (at + 32 <= body.len) {
+        var w: [8]u32 = undefined;
+        for (&w, 0..) |*x, i| x.* = std.mem.readInt(u32, body[at + i * 4 ..][0..4], .little);
+        out[n] = .{ .tag = w[1], .stamp = w[2] | @as(u64, w[3]) << 32, .frame = w[4] | @as(u64, w[5]) << 32, .status = w[6], .data = body[at + 32 ..][0..w[7]] };
+        n += 1;
+        at += w[0] * 4;
+    }
+    return out[0..n];
+}
+
+fn u32At(data: []const u8, i: usize) u32 {
+    return std.mem.readInt(u32, data[i * 4 ..][0..4], .little);
+}
+
+/// The next arrivals, after a wake of ticket 0.
+fn expectReads(s: *gpu.Service, out: []Read, n: usize, held: *gpu.Answer) ![]Read {
+    held.deinit(gpa);
+    held.* = s.waitFrame();
+    const reads = try readsOf(held.body, out);
+    std.testing.expectEqual(n, reads.len) catch |e| {
+        std.debug.print("[gpu-zig-test] {d} reads, report: {x}\n", .{ reads.len, held.text });
+        return e;
+    };
+    return reads;
+}
+
+/// The one report: its op, its index (of `CommandInvalid`) and its text.
+fn expectReport(a: *const gpu.Answer, op: u16, index: ?u32, part: []const u8) !void {
+    const t = a.text;
+    try std.testing.expect(t.len >= 12);
+    try std.testing.expectEqual(op, std.mem.readInt(u16, t[4..6], .little));
+    var at: usize = 8;
+    if (index) |i| {
+        try std.testing.expectEqual(i, std.mem.readInt(u32, t[at..][0..4], .little));
+        at += 4;
+    }
+    const len = std.mem.readInt(u32, t[at..][0..4], .little);
+    const text = t[at + 4 ..][0..len];
+    std.testing.expect(std.mem.indexOf(u8, text, part) != null) catch |e| {
+        std.debug.print("[gpu-zig-test] report text: {s}\n", .{text});
+        return e;
+    };
+}
+
+const params_kernel =
+    \\@group(0) @binding(0) var<storage, read> params: array<u32>;
+    \\@group(0) @binding(1) var<storage, read_write> data: array<u32>;
+    \\@compute @workgroup_size(1) fn main() { data[params[0]] = params[1] + arrayLength(&params); }
+;
+
+const slow_kernel =
+    \\@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+    \\@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    \\  var x = data[id.x];
+    \\  for (var i = 0u; i < 40000u; i++) { x = x * 1664525u + 1013904223u; }
+    \\  data[id.x] = x;
+    \\}
+;
+
+var frame_wakes = std.atomic.Value(u32).init(0);
+fn countWake(_: ?*anyopaque, ticket: u64) void {
+    if (ticket == 0) _ = frame_wakes.fetchAdd(1, .monotonic);
+}
+
+/// A service with a device, an `App` storage buffer of `words` zero words and the doubling and
+/// parameter pipelines.
+const Fixture = struct {
+    s: *gpu.Service,
+    buf: u64,
+    double: u64,
+    triple: u64,
+    params: u64,
+
+    fn init(n: u32) !?Fixture {
+        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend() });
+        errdefer s.stop();
+        (try open(s)) orelse {
+            s.stop();
+            return null;
+        };
+        var f: Fixture = .{ .s = s, .buf = 0, .double = 0, .triple = 0, .params = 0 };
+        f.buf = try f.buffer(n * 4);
+        f.double = try f.pipeline(doubling, "double\n64\n0 rw 4\n");
+        f.triple = try f.pipeline(doubling, "triple\n64\n0 rw 4\n");
+        f.params = try f.pipeline(params_kernel, "main\n1\n0 r 4\n1 rw 4\n");
+        return f;
+    }
+    fn buffer(f: *Fixture, bytes: u64) !u64 {
+        var a = call(f.s, 123, bytes, "1\tapp", "", 0);
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
+        return a.num;
+    }
+    fn pipeline(f: *Fixture, src: []const u8, layout: []const u8) !u64 {
+        var a = call(f.s, 121, 1, src, layout, 0);
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
+        return a.num;
+    }
+    /// Kind 136: the reads of a task list.
+    fn submit(f: *Fixture, l: *const List) gpu.Answer {
+        return call(f.s, 136, 0, "", l.b.items, 0);
+    }
+};
+
+test "a frame list: write order, dispatches, reads with tag, stamp and frame, the long form" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const big = try f.buffer(300_000);
+    const many = try gpa.alloc(u32, 75_000);
+    defer gpa.free(many);
+    for (many, 0..) |*w, i| w.* = @intCast(i);
+
+    var l = try List.init();
+    defer l.deinit();
+    try l.rec(0x0401, &.{ 2, 0x6261 });
+    try l.write(f.buf, 0, &.{ 1, 1, 1, 1 });
+    try l.read(f.buf, 0, 16, 1); // before the dispatch
+    try l.dispatch(f.double, 4, f.buf);
+    try l.write(f.buf, 0, &.{5});
+    try l.dispatch(f.triple, 4, f.buf);
+    try l.read(f.buf, 0, 16, 2);
+    try l.read(f.buf, 4, 6, 3); // a length that is not a multiple of 4
+    try l.write(big, 0, many);
+    try l.read(big, 299_996, 4, 4);
+    frame_wakes.store(0, .monotonic);
+    try f.s.frameList(l.b.items, 0x1_0000_0007, false);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 4, &a);
+    f.s.sync();
+    try std.testing.expect(frame_wakes.load(.monotonic) >= 1);
+    try std.testing.expectEqual(@as(usize, 0), a.text.len);
+    for (reads, 0..) |r, i| {
+        try std.testing.expectEqual(@as(u32, @intCast(i + 1)), r.tag);
+        try std.testing.expectEqual(@as(u64, 101 + i), r.stamp);
+        try std.testing.expectEqual(@as(u64, 0x1_0000_0007), r.frame);
+        try std.testing.expectEqual(@as(u32, 200), r.status);
+    }
+    for (0..4) |i| try std.testing.expectEqual(@as(u32, 1), u32At(reads[0].data, i));
+    try std.testing.expectEqual(@as(u32, 15), u32At(reads[1].data, 0));
+    for (1..4) |i| try std.testing.expectEqual(@as(u32, 6), u32At(reads[1].data, i));
+    try std.testing.expectEqualSlices(u8, &.{ 6, 0, 0, 0, 6, 0 }, reads[2].data);
+    try std.testing.expectEqual(@as(u32, 74_999), u32At(reads[3].data, 0));
+}
+
+test "a frame list: grid, windows, copy (also in one buffer), clear" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const grid = try f.pipeline(rows, "main\n64\n0 rw 4\n");
+    const cells = try f.buffer(24 * 4);
+    const params = try f.buffer(768);
+    var l = try List.init();
+    defer l.deinit();
+    try l.rec(0x0204, &.{ id(grid), 3, 4, 2, 1, id(cells) });
+    try l.read(cells, 0, 96, 1);
+    // Windows at 256 and 512 of the parameters, the data window from 0 to the end (size 0).
+    try l.write(params, 256, &.{ 1, 40 });
+    try l.write(params, 512, &.{ 2, 50 });
+    for ([_]u32{ 256, 512 }) |off| try l.rec(0x0205, &.{ id(f.params), 1, 1, 1, 2, id(params), off, 0, 8, 0, id(f.buf), 0, 0, 0, 0 });
+    try l.read(f.buf, 0, 16, 2);
+    // Copy words 1 and 2 to 8, then words 8 and 9 to 12; clear 8 to 12, then 13 to the end.
+    try l.rec(0x0206, &.{ id(f.buf), 4, 0, id(cells), 32, 0, 8, 0 });
+    try l.rec(0x0206, &.{ id(cells), 32, 0, id(cells), 64, 0, 8, 0 });
+    try l.rec(0x0207, &.{ id(cells), 32, 0, 16, 0 });
+    try l.rec(0x0207, &.{ id(cells), 68, 0, 0, 0 });
+    try l.read(cells, 0, 96, 3);
+    try f.s.frameList(l.b.items, 1, false);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 3, &a);
+    try std.testing.expectEqual(@as(usize, 0), a.text.len);
+    for (0..2) |z| for (0..4) |y| for (0..3) |x|
+        try std.testing.expectEqual(@as(u32, @intCast(100 * z + 10 * y + x)), u32At(reads[0].data, z * 12 + y * 3 + x));
+    // arrayLength of an 8-byte window is 2.
+    try std.testing.expectEqual(@as(u32, 42), u32At(reads[1].data, 1));
+    try std.testing.expectEqual(@as(u32, 52), u32At(reads[1].data, 2));
+    const c = reads[2].data;
+    try std.testing.expectEqual(@as(u32, 0), u32At(c, 8));
+    try std.testing.expectEqual(@as(u32, 42), u32At(c, 16));
+    try std.testing.expectEqual(@as(u32, 0), u32At(c, 17));
+    try std.testing.expectEqual(@as(u32, 0), u32At(c, 23));
+    try std.testing.expectEqual(@as(u32, 11), u32At(c, 4));
+}
+
+test "a bad record: nothing of the list runs, its reads answer 9 and the report names it" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const params = try f.buffer(1024);
+    const Bad = struct { op: u32, args: []const u32, why: []const u8 };
+    const p = id(f.params);
+    const b = id(f.buf);
+    const q = id(params);
+    const cases = [_]Bad{
+        .{ .op = 0x0203, .args = &.{ p, 1, 1, 9999 }, .why = "resources" },
+        .{ .op = 0x0203, .args = &.{ 9999, 1, 1, b }, .why = "stale" },
+        .{ .op = 0x0203, .args = &.{ id(f.double), 1, 1, 9999 }, .why = "stale" },
+        .{ .op = 0x0203, .args = &.{ p, 1, 2, b, b }, .why = "read_write and read" },
+        .{ .op = 0x0205, .args = &.{ p, 1, 1, 1, 2, q, 128, 0, 8, 0, b, 0, 0, 0, 0 }, .why = "multiple of 256" },
+        .{ .op = 0x0205, .args = &.{ p, 1, 1, 1, 2, q, 0, 0, 6, 0, b, 0, 0, 0, 0 }, .why = "multiple of 4" },
+        .{ .op = 0x0205, .args = &.{ p, 1, 1, 1, 2, q, 768, 0, 512, 0, b, 0, 0, 0, 0 }, .why = "past the end" },
+        .{ .op = 0x0203, .args = &.{ id(f.double), 0xFFFFFFFF, 1, b }, .why = "workgroups" },
+        .{ .op = 0x0201, .args = &.{ b, 2, 0, 4, 1 }, .why = "write" },
+        .{ .op = 0x0201, .args = &.{ b, 60, 0, 8, 1, 1 }, .why = "write" },
+        .{ .op = 0x0206, .args = &.{ b, 0, 0, b, 4, 0, 16, 0 }, .why = "own source" },
+        .{ .op = 0x0207, .args = &.{ b, 0, 0, 128, 0 }, .why = "clear" },
+        .{ .op = 0x0208, .args = &.{ b, 0, 0, 128, 7, 0, 0 }, .why = "read" },
+        .{ .op = 0x0777, .args = &.{}, .why = "unknown op" },
+        .{ .op = 0x0207, .args = &.{b}, .why = "wrong length" },
+    };
+    for (cases) |k| {
+        var l = try List.init();
+        defer l.deinit();
+        try l.write(f.buf, 0, &.{7});
+        try l.read(f.buf, 0, 4, 1);
+        try l.rec(k.op, k.args);
+        try f.s.frameList(l.b.items, 1, false);
+        var a: gpu.Answer = .{ .status = 0 };
+        defer a.deinit(gpa);
+        var out: [8]Read = undefined;
+        const reads = try expectReads(f.s, &out, if (k.op == 0x0208) 2 else 1, &a);
+        try std.testing.expectEqual(@as(u32, 9), reads[0].status);
+        try std.testing.expectEqual(@as(usize, 0), reads[0].data.len);
+        expectReport(&a, 0x8001, 2, k.why) catch |e| {
+            std.debug.print("[gpu-zig-test] case {s}\n", .{k.why});
+            return e;
+        };
+    }
+    var r = call(f.s, 126, f.buf, "0\t4", "", 0);
+    defer r.deinit(gpa);
+    try expectStatus(200, &r);
+    try std.testing.expectEqual(@as(u32, 0), u32At(r.body, 0));
+
+    // A record past the end of the list: the reads before it are still answered.
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(f.buf, 0, 4, 1);
+    try l.words(&.{0x0009_0401});
+    try f.s.frameList(l.b.items, 1, false);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 9), reads[0].status);
+    try expectReport(&a, 0x8001, 1, "does not fit");
+}
+
+test "render passes: a bad record in an arrival turn, not on the host in a vsync turn" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(f.buf, 0, 4, 1);
+    try l.rec(0x0101, &.{ 1, 0, 0, 0, 0, 0, 0, 0 });
+    var out: [8]Read = undefined;
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    try f.s.frameList(l.b.items, 3, true);
+    var reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 9), reads[0].status);
+    try expectReport(&a, 0x8001, 1, "arrival turn");
+    try f.s.frameList(l.b.items, 4, false);
+    reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 3), reads[0].status);
+    try expectReport(&a, 0x8005, null, "render passes");
+
+    // An arrival turn: it computes on what arrived and reads again, with the frame of its vsync.
+    var next = try List.init();
+    defer next.deinit();
+    try next.write(f.buf, 0, &.{21});
+    try next.dispatch(f.double, 1, f.buf);
+    try next.read(f.buf, 0, 4, 2);
+    try f.s.frameList(next.b.items, 4, true);
+    reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 200), reads[0].status);
+    try std.testing.expectEqual(@as(u64, 4), reads[0].frame);
+    try std.testing.expectEqual(@as(u32, 42), u32At(reads[0].data, 0));
+}
+
+test "R13: a submission ends after the last read, when work follows it" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    var after = try List.init();
+    defer after.deinit();
+    try after.dispatch(f.double, 4, f.buf);
+    try after.read(f.buf, 0, 4, 1);
+    try after.rec(0x0401, &.{0});
+    var work = try List.init();
+    defer work.deinit();
+    try work.write(f.buf, 0, &.{3});
+    try work.read(f.buf, 0, 4, 1);
+    try work.dispatch(f.double, 4, f.buf);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    try f.s.frameList(after.b.items, 1, false);
+    _ = try expectReads(f.s, &out, 1, &a);
+    f.s.sync();
+    try std.testing.expectEqual(@as(u64, 1), f.s.submitCount());
+    try f.s.frameList(work.b.items, 2, false);
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 3), u32At(reads[0].data, 0));
+    f.s.sync();
+    try std.testing.expectEqual(@as(u64, 3), f.s.submitCount());
+    // A task waits for its whole list: one submission.
+    var t = f.submit(&work);
+    defer t.deinit(gpa);
+    try expectStatus(200, &t);
+    f.s.sync();
+    try std.testing.expectEqual(@as(u64, 4), f.s.submitCount());
+}
+
+test "the GPU thread does not wait for a map" {
+    var f = try Fixture.init(4096) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const slow = try f.pipeline(slow_kernel, "main\n64\n0 rw 4\n");
+    var l = try List.init();
+    defer l.deinit();
+    try l.dispatch(slow, 4096, f.buf);
+    try l.read(f.buf, 0, 4, 1);
+    try f.s.frameList(l.b.items, 1, false);
+    // The next request is answered while the list still runs.
+    f.s.sync();
+    try std.testing.expect(f.s.takeFrame() == null);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 200), reads[0].status);
+}
+
+test "a full ring of slabs: the list runs, its reads are refused, in ask order" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    f.s.testHold(true);
+    for (1..10) |i| {
+        var l = try List.init();
+        defer l.deinit();
+        try l.write(f.buf, 0, &.{@intCast(i)});
+        try l.read(f.buf, 0, 4, @intCast(i));
+        try f.s.frameList(l.b.items, i, false);
+    }
+    f.s.sync();
+    try std.testing.expect(f.s.takeFrame() == null);
+    // The ninth list ran.
+    var r = call(f.s, 126, f.buf, "0\t4", "", 0);
+    defer r.deinit(gpa);
+    try std.testing.expectEqual(@as(u32, 9), u32At(r.body, 0));
+    f.s.testHold(false);
+    var out: [16]Read = undefined;
+    var tag: u32 = 1;
+    while (tag <= 9) {
+        var a = f.s.waitFrame();
+        defer a.deinit(gpa);
+        for (try readsOf(a.body, &out)) |x| {
+            try std.testing.expectEqual(tag, x.tag);
+            try std.testing.expectEqual(@as(u32, if (tag == 9) 12 else 200), x.status);
+            if (tag < 9) try std.testing.expectEqual(tag, u32At(x.data, 0));
+            tag += 1;
+        }
+    }
+    // The ring is free again.
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(f.buf, 0, 4, 1);
+    var t = f.submit(&l);
+    defer t.deinit(gpa);
+    try expectStatus(200, &t);
+    try std.testing.expectEqual(@as(u32, 200), (try readsOf(t.body, &out))[0].status);
+}
+
+test "a lost device: pending reads answer 11 and the loss is reported" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    f.s.testHold(true);
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(f.buf, 0, 4, 1);
+    try f.s.frameList(l.b.items, 1, false);
+    const t = try f.s.submit(136, 0, "", l.b.items, 0);
+    f.s.testLose();
+    var task = f.s.wait(t);
+    defer task.deinit(gpa);
+    try expectStatus(11, &task);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    var reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 11), reads[0].status);
+    try expectReport(&a, 0x8004, null, "the test lost");
+    // A later list: its reads are lost too, with no second report.
+    try f.s.frameList(l.b.items, 2, false);
+    reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 11), reads[0].status);
+    try std.testing.expectEqual(@as(usize, 0), a.text.len);
+}
+
+test "kinds 136 and 137: a task list, its errors, the limits" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    var l = try List.init();
+    defer l.deinit();
+    try l.write(f.buf, 0, &.{4});
+    try l.dispatch(f.double, 1, f.buf);
+    try l.read(f.buf, 0, 4, 1);
+    var t = f.submit(&l);
+    defer t.deinit(gpa);
+    try expectStatus(200, &t);
+    var out: [8]Read = undefined;
+    const reads = try readsOf(t.body, &out);
+    try std.testing.expectEqual(@as(u64, 0), reads[0].frame);
+    try std.testing.expectEqual(@as(u32, 8), u32At(reads[0].data, 0));
+    // No read: the answer comes when the list has run.
+    var none = try List.init();
+    defer none.deinit();
+    try none.write(f.buf, 0, &.{9});
+    var n = f.submit(&none);
+    defer n.deinit(gpa);
+    try expectStatus(200, &n);
+    try std.testing.expectEqual(@as(usize, 0), n.body.len);
+    var bad = try List.init();
+    defer bad.deinit();
+    try bad.rec(0x0207, &.{ 9999, 0, 0, 0, 0 });
+    var b = f.submit(&bad);
+    defer b.deinit(gpa);
+    try expectStatus(9, &b);
+    try std.testing.expect(std.mem.indexOf(u8, b.text, "command 0: stale") != null);
+    var later = try List.init();
+    defer later.deinit();
+    try later.rec(0x0209, &.{ 1, 1, 0, 0 });
+    var u = f.submit(&later);
+    defer u.deinit(gpa);
+    try expectStatus(3, &u);
+    // 257 reads in one list.
+    var many = try List.init();
+    defer many.deinit();
+    for (0..257) |_| try many.read(f.buf, 0, 4, 1);
+    var m = f.submit(&many);
+    defer m.deinit(gpa);
+    try expectStatus(9, &m);
+
+    var lim = call(f.s, 137, 0, "", "", 0);
+    defer lim.deinit(gpa);
+    try expectStatus(200, &lim);
+    for ([_][]const u8{ "storage_buffers ", "storage_binding ", "\nbuffer ", "storage_offset 256", "workgroups ", "invocations ", "workgroup_bytes ", "readback_bytes 4194304", "readback_records 256", "indirect 0", "timestamps 0" }) |part|
+        try std.testing.expect(std.mem.indexOf(u8, lim.text, part) != null);
+}
+
+test "an error that only the GPU library finds: nothing runs, the index is 0xFFFFFFFF" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    // A uniform buffer with no storage usage, bound as storage.
+    var u = call(f.s, 123, 16, "2\tapp", "", 0);
+    defer u.deinit(gpa);
+    try expectStatus(200, &u);
+    var l = try List.init();
+    defer l.deinit();
+    try l.write(f.buf, 0, &.{7});
+    try l.dispatch(f.double, 4, u.num);
+    try l.read(f.buf, 0, 4, 1);
+    try f.s.frameList(l.b.items, 1, false);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 9), reads[0].status);
+    try expectReport(&a, 0x8001, 0xFFFFFFFF, "");
+    var t = f.submit(&l);
+    defer t.deinit(gpa);
+    try expectStatus(9, &t);
+    var r = call(f.s, 126, f.buf, "0\t4", "", 0);
+    defer r.deinit(gpa);
+    try expectStatus(200, &r);
+    try std.testing.expectEqual(@as(u32, 0), u32At(r.body, 0));
+}
+
+test "a canceled task list answers 2" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    f.s.testHold(true);
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(f.buf, 0, 4, 1);
+    const t = try f.s.submit(136, 0, "", l.b.items, 0);
+    f.s.sync();
+    f.s.cancel(t);
+    var a = f.s.wait(t);
+    defer a.deinit(gpa);
+    try expectStatus(2, &a);
+    f.s.testHold(false);
+    var b = f.submit(&l);
+    defer b.deinit(gpa);
+    try expectStatus(200, &b);
+    try std.testing.expect(f.s.take(t) == null);
+}
+
+test "a frame list with no adapter: its reads answer 3 and the report says why" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .backends = .metal });
+    defer s.stop();
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(1, 0, 4, 1);
+    try s.frameList(l.b.items, 1, false);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 3), reads[0].status);
+    try expectReport(&a, 0x8005, null, "no GPU adapter");
+}

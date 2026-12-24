@@ -3,7 +3,8 @@
 //! `libboink_gpu.a`, the macOS engine loads `libboink_gpu.dylib`. An app that never calls core
 //! `GpuDevice` gets neither (platforms/android/apk.sh, scripts/macos.sh bundle), so the engine
 //! finds no table and answers status 3; the app has no byte of gpu.zig.
-pub const version: u32 = 2;
+// 2 added `screen` (DVUI); 3 added `frame_list` and `take_frame`.
+pub const version: u32 = 3;
 
 /// An answer (gpu.zig `Answer`); `text` and `body` belong to the service until `drop`.
 pub const Answer = extern struct {
@@ -36,4 +37,10 @@ pub const Api = extern struct {
     /// Version 2 (DVUI): the picture of the surface `name` with no native surface, as BGRA rows;
     /// the ticket of its answer (`num` is `W << 32 | H`), 0 when out of memory.
     screen: *const fn (s: *anyopaque, name: [*]const u8, name_len: usize) callconv(.c) u64,
+    /// Version 3: queue the command list of one turn of a frame loop (copied). `frame`: the number
+    /// of its readbacks; `arrival` 1: an arrival turn. 1, or 0 when out of memory.
+    frame_list: *const fn (s: *anyopaque, list: [*]const u8, list_len: usize, frame: u64, arrival: u32) callconv(.c) u32,
+    /// 1 and the arrivals since the last take (`body`: `Frame.Raw.readbacks`, `text`: the reports
+    /// of `Frame.Raw.events`; either may be empty), else 0. `wake` with ticket 0 says there are some.
+    take_frame: *const fn (s: *anyopaque, out: *Answer) callconv(.c) u32,
 };

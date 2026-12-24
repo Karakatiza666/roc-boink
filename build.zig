@@ -1188,13 +1188,17 @@ fn addAnim(b: *std.Build) void {
 //                            libwgpu_native.a: a doubling kernel and the other kinds on a Vulkan ICD.
 //                            ICD: VK_ICD_FILENAMES or VK_DRIVER_FILES when set, else the SwiftShader
 //                            ICD of tools/ms-playwright, else the system's (lavapipe on CI). No adapter:
-//                            the GPU tests say so and skip; BOINK_GPU_REQUIRED=1 fails them.
+//                            the GPU tests say so and skip; BOINK_GPU_REQUIRED=1 fails them. Then
+//                            tests/gpu/mutants.py: mutants of the command list replay.
 //   zig build -Dgpu wgpu-licenses  scripts/wgpu-licenses.py on the wgpu-native source at the tag (cargo)
 fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
     const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS and Windows");
     const unit = b.addRunArtifact(b.addTest(.{ .name = "gpu-table", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/table.zig"), .target = b.graph.host, .optimize = .debug }) }));
     unit.has_side_effects = true;
     step.dependOn(&unit.step);
+    const unit_commands = b.addRunArtifact(b.addTest(.{ .name = "gpu-commands", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig"), .target = b.graph.host, .optimize = .debug }) }));
+    unit_commands.has_side_effects = true;
+    step.dependOn(&unit_commands.step);
 
     const lic = b.step("wgpu-licenses", "The license list of wgpu-native v29.0.1.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
     // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
@@ -1250,6 +1254,14 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
         }
     }
     step.dependOn(&run.step);
+    // The mutants of the command list replay (each a `zig test` of a patched copy).
+    const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/gpu/mutants.py", b.graph.zig_exe });
+    mutants.addFileArg(tc.getOutput());
+    mutants.addFileArg(dep.path("lib/libwgpu_native.a"));
+    mutants.has_side_effects = true;
+    if (run.environ_map) |env| if (env.get("VK_ICD_FILENAMES")) |icd| mutants.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    mutants.step.dependOn(&run.step);
+    step.dependOn(&mutants.step);
 
     // The other targets of the native hosts: gpu.zig compiles (compile_check.zig reaches all of it;
     // no link). Android translates the

@@ -79,6 +79,17 @@ fn take(s: *anyopaque, ticket: u64, out: *api.Answer) callconv(.c) u32 {
     return 1;
 }
 
+fn frameList(s: *anyopaque, list: [*]const u8, list_len: usize, frame: u64, arrival: u32) callconv(.c) u32 {
+    hostOf(s).svc.frameList(list[0..list_len], frame, arrival != 0) catch return 0;
+    return 1;
+}
+
+fn takeFrame(s: *anyopaque, out: *api.Answer) callconv(.c) u32 {
+    const a = hostOf(s).svc.takeFrame() orelse return 0;
+    out.* = .{ .status = a.status, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
+    return 1;
+}
+
 fn drop(_: *anyopaque, a: *api.Answer) callconv(.c) void {
     var x: gpu.Answer = .{ .status = a.status, .text = if (a.text) |p| p[0..a.text_len] else &.{}, .body = if (a.body) |p| p[0..a.body_len] else &.{} };
     x.deinit(heap);
@@ -126,4 +137,6 @@ export const boink_gpu_api: api.Api = .{
     .end_scope = &endScope,
     .surface = &surface,
     .screen = &screen,
+    .frame_list = &frameList,
+    .take_frame = &takeFrame,
 };

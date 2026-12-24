@@ -20,6 +20,16 @@ export fn boink_gpu_compile_check(native: *anyopaque) void {
     s.surfaceResized("a", 2, 2);
     s.surfaceGone("a");
     s.sync();
+    s.frameList("", 0, false) catch {};
+    s.testHold(false);
+    s.testLose();
+    if (s.takeFrame()) |f| {
+        var x = f;
+        x.deinit(std.heap.page_allocator);
+    }
+    var w = s.waitFrame();
+    w.deinit(std.heap.page_allocator);
+    _ = s.submitCount();
     var a = s.call(121, 1, "", "", 0);
     a.deinit(std.heap.page_allocator);
     var b = s.screen("a") catch return;

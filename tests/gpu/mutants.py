@@ -1,0 +1,90 @@
+# Mutants of the command list replay of hostlib/gpu (commands.zig, gpu.zig): each edit must fail a
+# test of gpu_test.zig on a real adapter. Run by gpu-zig-test on a Linux x64 build host, which gives
+# the arguments: python3 -I tests/gpu/mutants.py ZIG WGPU_C.zig LIBWGPU.a
+# Exits 1 when a mutant survives, does not apply or does not compile. No adapter: skipped.
+import os, shutil, subprocess, sys
+
+G = "gpu.zig"
+C = "commands.zig"
+muts = [
+    ("R13: one submission", G, "if (ticket == 0 and last_read != null and last_read.? < last_work) last_read else null;", "null;", "R13"),
+    ("T5: a render pass of an arrival turn is only unsupported", G, "if (arrival) return failed(9, i,", "if (arrival and i == 9999) return failed(9, i,", "render passes"),
+    ("R12: the reads of a list that does not run keep 200", G, "for (reads.items) |*r| r.status = status;", "_ = status;", "a bad record"),
+    ("R6: no usage scope check", G, "if (o.access == .read and d.entry(m).id == en.id) return", "if (o.access == .surface and d.entry(m).id == en.id) return", "a bad record"),
+    ("R5: any window offset", C, "if (offset % window_align != 0)", "if (offset % 4 != 0)", "a bad record"),
+    ("write: straight to the queue", G, "if (n > 0) lib.wgpuCommandEncoderCopyBufferToBuffer(enc, g.upload, up_at, g.bufferOf(w.buffer).?.b, w.offset, n);", "if (n > 0) lib.wgpuQueueWriteBuffer(g.queue, g.bufferOf(w.buffer).?.b, w.offset, w.data.ptr, n);", "write order"),
+    ("write: every record from the start of the upload", G, "up_at += n;", "up_at += 0;", "write order"),
+    ("long form: 16 bits of the length", C, "len = word(it.list[it.at..], 1);", "len = word(it.list[it.at..], 1) & 0xFFFF;", "long form"),
+    ("windows: the whole buffer", G, "entries[k].offset = en.offset;", "entries[k].offset = 0;", "windows"),
+    ("grid: y and z swapped", G, "d.x, workgroup) else d.x, d.y, d.z };", "d.x, workgroup) else d.x, d.z, d.y };", "grid"),
+    ("copy: offsets swapped", G, "from, x.source_offset, to, x.target_offset, x.len);", "from, x.target_offset, to, x.source_offset, x.len);", "windows"),
+    ("copy in one buffer: the temporary is not copied back", G, "lib.wgpuCommandEncoderCopyBufferToBuffer(enc, t, 0, to, x.target_offset, x.len);", "", "windows"),
+    ("clear: from the start", G, "lib.wgpuCommandEncoderClearBuffer(enc, b.b, x.offset, n);", "lib.wgpuCommandEncoderClearBuffer(enc, b.b, 0, n);", "windows"),
+    ("read: stamp and frame swapped", G, "commands.putReadback(list, g.s.gpa, r.tag, r.stamp, b.frame,", "commands.putReadback(list, g.s.gpa, r.tag, b.frame, r.stamp,", "write order"),
+    ("the thread waits for the map", G, "_ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);", "_ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);\n            _ = lib.wgpuDevicePoll(g.device, 1, null);", "does not wait"),
+    ("full ring: the reads are not refused", G, "x.status = 12;", "x.len = 0;", "full ring"),
+    ("full ring: twice the slabs", G, "const max_slabs = 8;", "const max_slabs = 16;", "full ring"),
+    ("lost: the reads answer 9", G, "r.status = 11;\n            };", "r.status = 9;\n            };", "lost device"),
+    ("lost: no report", G, "if (g.framed) g.report(commands.device_lost, 0, g.lost_buf[0..g.lost_len]);", "", "lost device"),
+    ("136: the error text has no record", G, 'return g.textAnswer(f.status, "command {d}: {s}", .{ f.index, f.text() });', 'return g.textAnswer(f.status, "{s}", .{f.text()});', "kinds 136"),
+    ("limits: no reads of one list", G, "if (n_reads > commands.max_reads or", "if (n_reads > 100000 or", "kinds 136"),
+]
+
+
+def main():
+    zig, wgpu_c, lib = sys.argv[1:4]
+    work = os.path.join(".tmp", "gpu-mutants")
+    cache = os.path.join(work, "cache")
+
+    def run(d, name_filter):
+        cmd = [zig, "test", "--cache-dir", cache, "--test-filter", name_filter,
+               "--dep", "gpu", "-Mroot=" + os.path.join(d, "gpu_test.zig"),
+               "--dep", "wgpu_c", "-Mgpu=" + os.path.join(d, "gpu.zig"), "-Mwgpu_c=" + wgpu_c,
+               lib, "-lc", "-lm", "-ldl", "-lpthread", "-lgcc_s"]
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+
+    def copy(d):
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        for n in os.listdir(os.path.join("hostlib", "gpu")):
+            if n.endswith(".zig"):
+                shutil.copy(os.path.join("hostlib", "gpu", n), d)
+
+    d = os.path.join(work, "src")
+    copy(d)
+    # Without a mutant each filter runs and passes; a skip is no adapter.
+    for name_filter in sorted({m[4] for m in muts}):
+        r = run(d, name_filter)
+        if "SKIP" in r.stderr:
+            print("gpu mutants: SKIP, no GPU adapter here")
+            return 0
+        if r.returncode != 0:
+            print(f"gpu mutants: the tests '{name_filter}' fail without a mutant\n{r.stderr[-3000:]}")
+            return 1
+    killed = 0
+    for name, f, old, new, name_filter in muts:
+        copy(d)
+        path = os.path.join(d, f)
+        text = open(path).read()
+        if text.count(old) != 1:
+            print("NOT APPLIED:", name)
+            continue
+        open(path, "w").write(text.replace(old, new))
+        try:
+            r = run(d, name_filter)
+        except subprocess.TimeoutExpired:
+            print("TIMEOUT ", name)
+            continue
+        # A failed or aborted test run; a compile error has no test command.
+        failed = r.returncode != 0 and "the following test command" in r.stderr
+        killed += failed
+        print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
+        if not failed and r.returncode != 0:
+            print(r.stderr[-2000:])
+    shutil.rmtree(work, ignore_errors=True)
+    print(f"gpu mutants: {killed} of {len(muts)} killed")
+    return 0 if killed == len(muts) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
