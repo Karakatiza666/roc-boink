@@ -801,7 +801,7 @@ As built (M5, `packages/mandelbrot`):
 | Item | Built |
 | --- | --- |
 | Kernels | `direct` (F32), `perturb` (floatexp, Zhuoran rebasing, bilinear approximation), `colour`, `reduce` (blocks of 16, chained to one word). Functions in `Math`, WGSL in `*.wgsl`, records in `Kernels`, CPU twins in `Cpu` |
-| Generator | `tests/mandelbrot/gen.roc` and `zig build mandelbrot-kernels`. `perturb` uses the graph view (`Wgsl.compile`): the inline view of floatexp code crashes the reify compiler; the single call of `Math.perturb` is inlined, so its buffer reads are in `main` |
+| Generator | `tests/mandelbrot/gen.roc` and `zig build mandelbrot-kernels`. Each kernel uses `Wgsl.compile` (the graph view); the single call of `Math.perturb` is inlined, so its buffer reads are in `main` |
 | Orbit | `Orbit.reference(view)` in `BigFloat`, stored as `floatexp.Complex` (12 bytes: `e`, `im`, `re`) |
 | `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method, offset, table })`; every dispatch is a grid with rows of 4096 (8.2), so a surface holds up to 4096 * 65535 pixels; `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer |
 | Buffer limits | the perturbation states of 3840 by 2160 are 199 MB, over the default 128 MiB of a binding, so `gpu.js` and `hostlib/gpu/gpu.zig` ask the device for the adapter's buffer limits |

@@ -53,6 +53,10 @@ Layout :: {}.{
 	## Every struct the kernel needs, nested ones first.
 	collect : Code.Graph, List(Slot), [Buffers, Surface] -> Try(List(Struct), Refusal)
 	collect = |graph, inputs, result| {
+		# Only the CPU body of `len` opens a buffer: `at` is cut.
+		if graph.rows().any(Layout.opens_buffer) {
+			return Err(Unsupported("`Wgsl.Buffer.len` has no WGSL form; pass the count in a params buffer, and read it with `at`"))
+		}
 		root = graph.root_row()
 		buffer_items = inputs.map_try(|slot| Layout.slot_item(root, slot.name))?
 		from_rows = graph.rows().fold_try(
@@ -67,6 +71,23 @@ Layout :: {}.{
 		with_out = if (result == Surface) start else start.append(root.result)
 		Layout.name_structs(with_out.fold_try(from_rows, |found, ty| Layout.register(found, ty))?)
 	}
+
+	## Whether a row reads the fields of a Wgsl.Buffer.
+	opens_buffer : Code.Row -> Bool
+	opens_buffer = |row|
+		row.nodes.any(
+			|node| match (node.op, node.args) {
+				(Unwrap, [Node(n)]) => match List.get(row.nodes, n.to_u64()) {
+					Ok(from) => Ty.is_named(from.ty, "Wgsl.Buffer")
+					Err(_) => Bool.False
+				}
+				(Unwrap, [Param(k)]) => match List.get(row.params, k.to_u64()) {
+					Ok(ty) => Ty.is_named(ty, "Wgsl.Buffer")
+					Err(_) => Bool.False
+				}
+				_ => Bool.False
+			},
+		)
 
 	## The item type of the input buffer of the binding `name`.
 	slot_item : Code.Row, Str -> Try(Code.Ty, Refusal)
@@ -361,6 +382,16 @@ Layout :: {}.{
 		Ok(found) => Ok(found.name)
 		Err(_) => Err(BadType("a record the translator did not register: ${key}"))
 	}
+
+	## Whether a binding of `slots` holds the struct `name`, alone or inside another struct.
+	in_buffer : List(Struct), List(Slot), Str -> Bool
+	in_buffer = |structs, slots, name|
+		slots.any(|slot| slot.type_name == "${name}_s")
+			or structs.any(|outer| outer.fields.any(|field| field.wgsl == name) and Layout.in_buffer(structs, slots, outer.name))
+
+	## The declaration of a struct in a kernel: a struct that no binding holds has no buffer form.
+	kernel_decl : List(Struct), List(Slot), Struct -> Str
+	kernel_decl = |structs, slots, s| if (Layout.in_buffer(structs, slots, s.name)) Layout.struct_decl(structs, s) else Layout.block(s.name, s.fields)
 
 	## The declaration of a struct. A struct with a Bool has two forms, since WGSL has no
 	## Bool in a buffer: `Name_s` with a `u32` for each Bool, and `Name` for values, with

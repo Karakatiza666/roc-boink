@@ -190,7 +190,7 @@ field = |name, value| { name, value }
 mandelbrot_reduce_count : List(Str)
 mandelbrot_reduce_count = {
 	name = "mandelbrot_reduce_count"
-	compiled = Wgsl.compile_inline(reduce)
+	compiled = Wgsl.compile(reduce)
 	params = [Value.Fields([field("len", Value.U32(40)), field("mode", Value.U32(0)), field("stride", Value.U32(1))])]
 	words = ids(40).map(|i| Value.U32(if i.rem_by(3) == 0 0 else i + 1))
 	buffers = [{ name: "params", items: params }, { name: "words", items: words }]
@@ -205,7 +205,7 @@ mandelbrot_reduce_count = {
 mandelbrot_reduce_sum : List(Str)
 mandelbrot_reduce_sum = {
 	name = "mandelbrot_reduce_sum"
-	compiled = Wgsl.compile_inline(reduce)
+	compiled = Wgsl.compile(reduce)
 	params = [Value.Fields([field("len", Value.U32(40)), field("mode", Value.U32(1)), field("stride", Value.U32(2))])]
 	words = ids(80).map(|i| Value.U32((i * 7).rem_by(11) + 1))
 	buffers = [{ name: "params", items: params }, { name: "words", items: words }]
@@ -220,7 +220,7 @@ mandelbrot_reduce_sum = {
 mandelbrot_direct : List(Str)
 mandelbrot_direct = {
 	name = "mandelbrot_direct"
-	compiled = Wgsl.compile_inline(direct)
+	compiled = Wgsl.compile(direct)
 	params = [
 		Value.Fields([
 			field("chunk", Value.U32(20)),

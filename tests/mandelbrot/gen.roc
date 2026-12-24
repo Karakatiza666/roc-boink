@@ -21,16 +21,13 @@ colour = |id, inputs| {
 reduce : Wgsl.Id, { params : Wgsl.Buffer(Math.ReduceParams), words : Wgsl.Buffer(U32) } -> U32
 reduce = |id, inputs| Math.reduce(id.index, inputs)
 
-# `compile_inline` for the kernels that are one function; `compile` (the graph view) for
-# `perturb`, which calls floatexp: the reify compiler crashes on its inline view
-# (github.com/Karakatiza666/roc/issues/20), and the graph view inlines the one call of
-# `Math.perturb` into `main`, where its buffer reads belong.
+# `compile` inlines the one call of `Math.perturb` into `main`, where its buffer reads belong.
 kernels : List((Str, Try(Wgsl.Compiled, Wgsl.Error)))
 kernels = [
-	("direct", Wgsl.compile_inline(direct)),
+	("direct", Wgsl.compile(direct)),
 	("perturb", Wgsl.compile(perturb)),
-	("colour", Wgsl.compile_inline(colour)),
-	("reduce", Wgsl.compile_inline(reduce)),
+	("colour", Wgsl.compile(colour)),
+	("reduce", Wgsl.compile(reduce)),
 ]
 
 ## The `// layout:` line of a kernel: slot, access and stride of each binding.

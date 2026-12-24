@@ -494,7 +494,22 @@ expect refusal(Wgsl.compile(list_item)).contains("the field `at.ys` of an item o
 expect refusal(Wgsl.compile(sums)) == "translated"
 expect refusal(Wgsl.compile(picked)).contains("chosen at run time")
 expect refusal(Wgsl.compile(clash)).contains("rename an input")
-expect refusal(Wgsl.compile_inline(sums)) == "translated"
+
+# The length of a buffer, in the kernel and in a helper.
+sized : Wgsl.Id, RecIn -> U32
+sized = |id, inputs| id.index.plus_wrap(inputs.xs.len())
+
+past_end : Wgsl.Buffer(U32), U32 -> U32
+past_end = |xs, i| xs.len().plus_wrap(i)
+
+sized_twice : Wgsl.Id, RecIn -> U32
+sized_twice = |id, inputs| past_end(inputs.xs, id.index).plus_wrap(past_end(inputs.xs, 1))
+
+no_len : Str
+no_len = "unsupported: `Wgsl.Buffer.len` has no WGSL form; pass the count in a params buffer, and read it with `at`"
+
+expect refusal(Wgsl.compile(sized)) == no_len
+expect refusal(Wgsl.compile(sized_twice)) == no_len
 
 # ---- grid: the 2D and 3D position of an id, the width and height in a buffer ----
 
@@ -922,6 +937,40 @@ shift_pair = |p, by| { a: p.a.plus_wrap(by), b: p.b }
 expect
 	match Wgsl.function(shift_pair, "shift") {
 		Ok(f) => f.params == ["S_fa18e445", "u32"] and f.result == "S_fa18e445" and f.structs == text_of([Code.ty_of(pair_proxy)])
+		Err(_) => Bool.False
+	}
+
+## A record with a Bool: both struct forms come with the function.
+Toggle := { on : Bool, n : U32 }
+
+toggle : Toggle, U32 -> Toggle
+toggle = |t, by| { on: !t.on, n: t.n.plus_wrap(by) }
+
+toggle_proxy : Code.Proxy(Toggle)
+toggle_proxy = Code.proxy()
+
+toggled : Try(Wgsl.Function, Wgsl.Error)
+toggled = Wgsl.function(toggle, "flip_on")
+
+expect
+	match toggled {
+		Ok(f) => f.params == ["Toggle", "u32"] and f.result == "Toggle" and f.structs == text_of([Code.ty_of(toggle_proxy)]) and f.structs.contains("fn Toggle_load(s : Toggle_s) -> Toggle {") and f.source.starts_with("fn flip_on(p0 : Toggle, p1 : u32) -> Toggle {\n")
+		Err(_) => Bool.False
+	}
+
+expect {
+	graph = Wgsl.describe(toggle)
+	input = Value.Fields([{ name: "n", value: Value.U32(4) }, { name: "on", value: Value.Boolean(Bool.False) }])
+	Interp.call_row(graph, graph.root_row(), [input, Value.U32(3)], []) == Ok(Value.Fields([{ name: "n", value: Value.U32(7) }, { name: "on", value: Value.Boolean(Bool.True) }]))
+}
+
+# The struct of an output kind is a value: it has no buffer form, also with a Bool below it.
+push_toggle : Toggle -> Wgsl.Append(Toggle)
+push_toggle = |t| if (t.on) Push(t) else Skip
+
+expect
+	match Wgsl.function(push_toggle, "keep") {
+		Ok(f) => f.structs.contains("struct Toggle_s {") and !f.structs.contains("struct Push_Toggle_s")
 		Err(_) => Bool.False
 	}
 
@@ -1530,6 +1579,19 @@ half_summed = |id, inputs| {
 
 expect refusal(Wgsl.compile(half_summed)) == "bad interface: the field `n` of a kernel with several outputs is `U32`; write Wgsl.Own(U32)"
 
+# The record of the outputs is in no buffer: it has no buffer form. A nested item struct has one.
+expect
+	match Wgsl.compile(hit_step) {
+		Ok(c) => Str.split_on(c.kernel.source, "_store(v : ").len() == 3 and c.kernel.source.contains("fn Hit_store(") and c.kernel.source.contains("fn Seen_store(")
+		Err(_) => Bool.False
+	}
+
+expect
+	match Wgsl.compile(flags) {
+		Ok(c) => c.kernel.source.contains("fn Point_load(") and c.kernel.source.contains("fn S_0ec58878_load(")
+		Err(_) => Bool.False
+	}
+
 # ---- printing ----
 
 kernels : List((Str, Try(Wgsl.Compiled, Wgsl.Error)))
@@ -1540,7 +1602,6 @@ kernels = [
 	("colour", Wgsl.compile(colour)),
 	("counted", Wgsl.compile(counted)),
 	("sums", Wgsl.compile(sums)),
-	("sums_inline", Wgsl.compile_inline(sums)),
 	("gathered", Wgsl.compile(gathered)),
 	("fe_step", Wgsl.compile(fe_step)),
 	("grid2_cell", Wgsl.compile(grid2_cell)),
@@ -1566,6 +1627,13 @@ main! = |_args| {
 			}
 			Err(error) => echo!("//!! ${name}: ${error.to_str()}\n")
 		}
+	}
+	match toggled {
+		Ok(f) => {
+			echo!("//== function_bool\n")
+			echo!("${f.structs}${f.source}")
+		}
+		Err(error) => echo!("//!! function_bool: ${error.to_str()}\n")
 	}
 	match scan_source {
 		Ok(text) => {

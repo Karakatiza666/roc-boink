@@ -326,6 +326,7 @@ A function that is not a kernel gives an `Error` with a message. Each message na
 |---|---|
 | A call that reaches itself | `unsupported: a kernel cannot call a function that reaches itself, because WGSL has no recursion` |
 | A list, or a `for` over a list | `unsupported: WGSL has no growable lists; read a Wgsl.Buffer instead` |
+| `Wgsl.Buffer.len` | ``unsupported: `Wgsl.Buffer.len` has no WGSL form; pass the count in a params buffer, and read it with `at` `` |
 | A tag union, a `?` or a `Try` | `unsupported: WGSL has no tag unions, so ... has no WGSL form` |
 | A string or a byte list | `bad type: WGSL has no strings` |
 | `F64` | `bad type: WGSL has no F64; annotate this as F32` |

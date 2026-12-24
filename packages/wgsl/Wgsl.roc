@@ -3,8 +3,8 @@
 # emits one WGSL compute kernel and its layout, as a compile-time constant.
 #
 # The kernel shape is contract 1 of the Boink GPU design: WGSL text, one bind group. A
-# dispatch is 1-D, or a grid of `x` by `y` (`Gpu.dispatch_grid!`, for more than 65535 * 64
-# invocations): the `Wgsl.Id` counts the grid row by row, a row being `x` rounded up to whole
+# dispatch is 1-D, or a grid of `x` by `y` (`Gpu.dispatch_grid!`, for more than 65535
+# workgroups of invocations): the `Wgsl.Id` counts the grid row by row, a row being `x` rounded up to whole
 # workgroups, so a kernel is the same for both. Each field of `Inputs` is one `Wgsl.Buffer(T)`, a read-only storage binding in
 # field order. `Out` is one output (a plain item or `Wgsl.Own` of it: one read_write buffer
 # `result`, written at the invocation index; or another output kind), a record of output
@@ -32,7 +32,8 @@ import Refusal
 Wgsl :: {}.{
 
 	## The index of one invocation, the item a kernel computes: in WGSL
-	## `gid.x + gid.y * (num_workgroups.x * 64)`, so `gid.x` in a 1-D dispatch.
+	## `gid.x + gid.y * (num_workgroups.x * size)` for the workgroup size `size` (the option
+	## `workgroup`, 64 by default), so `gid.x` in a 1-D dispatch.
 	Id := { index : U32 }.{
 		at : U32 -> Id
 		at = |index| { index: index }
@@ -65,6 +66,7 @@ Wgsl :: {}.{
 			Err(_) => crash "Wgsl.Buffer.at: index out of range"
 		}
 
+		## The number of items, on the CPU. A kernel cannot call it: pass the count in a params buffer.
 		len : Buffer(a) -> U32
 		len = |Buffer.(buffer)| buffer.items.len().to_u32_wrap()
 	}
@@ -168,10 +170,6 @@ Wgsl :: {}.{
 	## Translate a kernel with options other than the default (the `graph` view).
 	compile_with : Code(f), Options -> Try(Compiled, Error)
 	compile_with = |code, options| Wgsl.from_graph(code.graph(), options)
-
-	## Translate a kernel with every helper inlined (the `inline` view): no WGSL functions.
-	compile_inline : Code.Inlined(f) -> Try(Compiled, Error)
-	compile_inline = |code| Wgsl.from_graph(code.inline(), Wgsl.default_options)
 
 	## Translate one function of values as the WGSL function `name`, for a hand-written
 	## skeleton (the `op` of a scan, the `key` of a sort). It takes and returns values, not

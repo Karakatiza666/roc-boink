@@ -46,7 +46,7 @@ Emit :: {}.{
 		entry = Emit.emit_entry(graph, root, kind, structs, options)?
 		source = Str.join_with(
 			[
-				Str.join_with(structs.map(|s| Layout.struct_decl(structs, s)), "\n"),
+				Str.join_with(structs.map(|s| Layout.kernel_decl(structs, layout, s)), "\n"),
 				Str.join_with(globals, "\n"),
 				Str.join_with(helpers, "\n\n"),
 				entry,

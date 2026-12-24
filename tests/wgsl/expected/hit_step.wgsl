@@ -27,19 +27,9 @@ fn Seen_load(s : Seen_s) -> Seen {
 fn Seen_store(v : Seen) -> Seen_s {
 	return Seen_s(select(0u, 1u, v.odd));
 }
-struct S_12fa97d7_s {
-	hit : Hit_s,
-	seen : Seen_s,
-}
 struct S_12fa97d7 {
 	hit : Hit,
 	seen : Seen,
-}
-fn S_12fa97d7_load(s : S_12fa97d7_s) -> S_12fa97d7 {
-	return S_12fa97d7(Hit_load(s.hit), Seen_load(s.seen));
-}
-fn S_12fa97d7_store(v : S_12fa97d7) -> S_12fa97d7_s {
-	return S_12fa97d7_s(Hit_store(v.hit), Seen_store(v.seen));
 }
 
 @group(0) @binding(0) var<storage, read> in_xs : array<u32>;
