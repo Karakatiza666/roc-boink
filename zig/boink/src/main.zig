@@ -3379,6 +3379,7 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 
 test {
     _ = lex;
+    _ = @import("devserve.zig");
     _ = @import("near.zig");
     _ = @import("new.zig");
     _ = parse;

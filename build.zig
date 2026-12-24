@@ -266,7 +266,12 @@ pub fn build(b: *std.Build) void {
         golden.step.dependOn(host_step);
         // examples/docs_md has a Build.roc (PL1): its plugin runner links the plugin host.
         golden.step.dependOn(plugin_host_step);
-        golden.step.dependOn(&b.addRunArtifact(boink_unit).step);
+        const unit_run = b.addRunArtifact(boink_unit);
+        golden.step.dependOn(&unit_run.step);
+        const devserve_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/devserve_mutants.py", b.graph.zig_exe });
+        devserve_mutants.has_side_effects = true;
+        devserve_mutants.step.dependOn(&unit_run.step);
+        golden.step.dependOn(&devserve_mutants.step);
         b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&golden.step);
     }
     {

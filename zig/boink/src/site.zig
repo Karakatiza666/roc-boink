@@ -47,7 +47,7 @@ const default_icons = @import("default_icons");
 pub const boink_dir = "_boink";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
