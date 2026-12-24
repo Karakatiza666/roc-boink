@@ -1,0 +1,45 @@
+# Mutants of packages/wgsl: each edit must make an expect of tests/wgsl/main.roc fail (or the
+# compile crash). Run by tests/wgsl/run.sh with the reify compiler; alone, from the repo root:
+#   python3 -I tests/wgsl/mutants.py ROC
+# Exits 1 when a mutant survives, does not apply or does not compile.
+import os, shutil, subprocess, sys
+
+roc = sys.argv[1] if len(sys.argv) > 1 else "tools/roc/roc"
+W = "wgsl/Wgsl.roc"
+E = "wgsl/Emit.roc"
+muts = [
+    ("grid2: x and y are swapped", W, "x: id.index.rem_by(w), y: id.index.div_trunc_by(w) }", "x: id.index.div_trunc_by(w), y: id.index.rem_by(w) }"),
+    ("grid2: the row is one too high", W, "y: id.index.div_trunc_by(w) }", "y: id.index.div_trunc_by(w).plus_wrap(1) }"),
+    ("grid3: the layer ignores the height", W, "z: id.index.div_trunc_by(w.times_wrap(h)),", "z: id.index.div_trunc_by(w),"),
+    ("grid3: the row is not taken modulo the height", W, "y: id.index.div_trunc_by(w).rem_by(h),", "y: id.index.div_trunc_by(w),"),
+    ("compile_with: the options are ignored", W, "compile_with = |code, options| Wgsl.from_graph(code.graph(), options)", "compile_with = |code, options| Wgsl.from_graph(code.graph(), { workgroup: Wgsl.workgroup_size })"),
+    ("compile: the default is not 64", W, "workgroup_size = 64", "workgroup_size = 32"),
+    ("workgroup: a size that is not a multiple of 32 passes", W, " or options.workgroup.rem_by(32) != 0 {", " or Bool.False {"),
+    ("workgroup: a size above 256 passes", W, " or options.workgroup > 256 or", " or"),
+    ("workgroup: the attribute stays at 64", E, "@compute @workgroup_size(${options.workgroup.to_str()})", "@compute @workgroup_size(64)"),
+    ("workgroup: the id stride stays at 64", E, "(groups.x * ${options.workgroup.to_str()}u)", "(groups.x * 64u)"),
+]
+work = os.path.join(".tmp", "wgsl-mutants")
+killed = 0
+for name, f, old, new in muts:
+    shutil.rmtree(work, ignore_errors=True)
+    for d in ["packages/wgsl", "packages/floatexp", "tests/wgsl"]:
+        shutil.copytree(d, os.path.join(work, d), ignore=shutil.ignore_patterns("expected"))
+    path = os.path.join(work, "packages", f)
+    text = open(path).read()
+    if text.count(old) != 1:
+        print("NOT APPLIED:", name)
+        continue
+    open(path, "w").write(text.replace(old, new))
+    try:
+        r = subprocess.run([roc, "test", os.path.join(work, "tests", "wgsl", "main.roc")], capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        print("TIMEOUT:", name)
+        continue
+    out = r.stdout + r.stderr
+    failed = r.returncode != 0 and ("failed" in out or "crashed" in out or "✗" in out)
+    killed += failed
+    print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name)
+shutil.rmtree(work, ignore_errors=True)
+print(f"wgsl mutants: {killed} of {len(muts)} killed")
+sys.exit(0 if killed == len(muts) else 1)

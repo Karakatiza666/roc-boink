@@ -388,6 +388,74 @@ expect refusal(Wgsl.compile(bool_item)).contains("only F32, I32 and U32")
 expect refusal(Wgsl.compile(sums)).contains("compile_inline")
 expect refusal(Wgsl.compile_inline(sums)) == "translated"
 
+# ---- grid: the 2D and 3D position of an id, the width and height in a buffer ----
+
+GridIn : { params : Wgsl.Buffer({ w : U32, h : U32 }) }
+
+grid2_cell : Wgsl.Id, GridIn -> { x : U32, y : U32 }
+grid2_cell = |id, inputs| id.grid2(inputs.params.at(0).w)
+
+grid3_cell : Wgsl.Id, GridIn -> { x : U32, y : U32, z : U32 }
+grid3_cell = |id, inputs| {
+	p = inputs.params.at(0)
+	id.grid3(p.w, p.h)
+}
+
+grid_params : List({ w : U32, h : U32 })
+grid_params = [{ w: 3, h: 2 }]
+
+grid_value : { x : U32, y : U32, z : U32 } -> Value
+grid_value = |c| Value.Fields([{ name: "x", value: Value.U32(c.x) }, { name: "y", value: Value.U32(c.y) }, { name: "z", value: Value.U32(c.z) }])
+
+expect {
+	inputs = { params: Wgsl.Buffer.from_list(grid_params) }
+	direct = ids(14).map(
+		|i| {
+			c = grid2_cell(Wgsl.Id.at(i), inputs)
+			Value.Fields([{ name: "x", value: Value.U32(c.x) }, { name: "y", value: Value.U32(c.y) }])
+		},
+	)
+	buffers = [{ name: "params", items: grid_params.map(|p| Value.Fields([{ name: "h", value: Value.U32(p.h) }, { name: "w", value: Value.U32(p.w) }])) }]
+	Interp.dispatch(Wgsl.describe(grid2_cell), buffers, 14) == Ok(direct)
+}
+
+expect {
+	inputs = { params: Wgsl.Buffer.from_list(grid_params) }
+	direct = ids(14).map(|i| grid_value(grid3_cell(Wgsl.Id.at(i), inputs)))
+	buffers = [{ name: "params", items: grid_params.map(|p| Value.Fields([{ name: "h", value: Value.U32(p.h) }, { name: "w", value: Value.U32(p.w) }])) }]
+	Interp.dispatch(Wgsl.describe(grid3_cell), buffers, 14) == Ok(direct)
+}
+
+expect {
+	c = grid3_cell(Wgsl.Id.at(13), { params: Wgsl.Buffer.from_list(grid_params) })
+	c == { x: 1, y: 0, z: 2 }
+}
+
+expect {
+	c = grid2_cell(Wgsl.Id.at(13), { params: Wgsl.Buffer.from_list(grid_params) })
+	c == { x: 1, y: 4 }
+}
+
+expect refusal(Wgsl.compile_with(double, { workgroup: 48 })).contains("multiple of 32")
+expect refusal(Wgsl.compile_with(double, { workgroup: 512 })).contains("32 to 256")
+
+expect {
+	match Wgsl.compile_with(double, { workgroup: 128 }) {
+		Ok(compiled) => compiled.kernel.workgroup == 128 and compiled.kernel.source.contains("@compute @workgroup_size(128)") and compiled.kernel.source.contains("gid.y * (groups.x * 128u)")
+		Err(_) => Bool.False
+	}
+}
+
+expect {
+	match Wgsl.compile_with(double, { workgroup: 64 }) {
+		Ok(compiled) => match Wgsl.compile(double) {
+			Ok(default) => compiled.kernel.source == default.kernel.source
+			Err(_) => Bool.False
+		}
+		Err(_) => Bool.False
+	}
+}
+
 # ---- layout and bytes ----
 
 expect {
@@ -432,6 +500,8 @@ kernels = [
 	("counted", Wgsl.compile(counted)),
 	("sums_inline", Wgsl.compile_inline(sums)),
 	("fe_step", Wgsl.compile(fe_step)),
+	("grid2_cell", Wgsl.compile(grid2_cell)),
+	("grid3_cell", Wgsl.compile(grid3_cell)),
 ]
 
 main! = |_args| {

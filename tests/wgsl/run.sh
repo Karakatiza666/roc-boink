@@ -5,6 +5,7 @@
 # 2. Each kernel that tests/wgsl/main.roc prints, against tests/wgsl/expected/<name>.wgsl
 #    (BLESS=1 writes the goldens).
 # 3. naga validates each kernel, if a naga binary is given.
+# 4. The mutants of packages/wgsl (tests/wgsl/mutants.py): each must fail a expect.
 set -euo pipefail
 roc="$1"
 out="$2"
@@ -16,6 +17,7 @@ mkdir -p "$out/kernels"
 "$roc" version
 "$roc" test "$root/packages/wgsl/main.roc"
 "$roc" test "$here/main.roc"
+(cd "$root" && python3 -I tests/wgsl/mutants.py "$roc")
 (cd "$here" && "$roc" main.roc) > "$out/all.txt"
 awk -v dir="$out/kernels" '
 	/^\/\/== / { file = dir "/" $2 ".wgsl"; next }

@@ -24,6 +24,20 @@ Wgsl :: {}.{
 	Id := { index : U32 }.{
 		at : U32 -> Id
 		at = |index| { index: index }
+
+		## The column and the row of the item in a grid of `w` columns (`w` at least 1):
+		## `x = index % w`, `y = index / w`. A kernel passes the width in a buffer.
+		grid2 : Id, U32 -> { x : U32, y : U32 }
+		grid2 = |Id.(id), w| { x: id.index.rem_by(w), y: id.index.div_trunc_by(w) }
+
+		## The position in a grid of `w` by `h` (both at least 1): `x` and `y` in one layer
+		## of `w` columns, and `z` the layer, so `x = index % w`, `y = index / w % h`.
+		grid3 : Id, U32, U32 -> { x : U32, y : U32, z : U32 }
+		grid3 = |Id.(id), w, h| {
+			x: id.index.rem_by(w),
+			y: id.index.div_trunc_by(w).rem_by(h),
+			z: id.index.div_trunc_by(w.times_wrap(h)),
+		}
 	}
 
 	## A read-only storage buffer of `a`. On the CPU it holds its items; in WGSL it is
@@ -65,19 +79,27 @@ Wgsl :: {}.{
 	## The cut: `Buffer.at` is a WGSL index, so a kernel never reads its CPU body.
 	code_primitives = [Code.prim(Buffer.at)]
 
-	## The workgroup size of every kernel.
+	## The options of `compile_with`. `workgroup` is the workgroup size: 32 to 256, and a
+	## multiple of 32.
+	Options : { workgroup : U32 }
+
+	## The workgroup size of every kernel that `compile` translates.
 	workgroup_size : U32
 	workgroup_size = 64
 
 	## Translate a kernel. Helper functions called from two or more places become WGSL
 	## functions (the `graph` view).
 	compile : Code(f) -> Try(Compiled, Error)
-	compile = |code| Wgsl.from_graph(code.graph())
+	compile = |code| Wgsl.compile_with(code, { workgroup: Wgsl.workgroup_size })
+
+	## Translate a kernel with a workgroup size other than 64 (the `graph` view).
+	compile_with : Code(f), Options -> Try(Compiled, Error)
+	compile_with = |code, options| Wgsl.from_graph(code.graph(), options)
 
 	## Translate a kernel with every helper inlined (the `inline` view). Use it when a
 	## helper takes a buffer, which a WGSL function cannot take.
 	compile_inline : Code.Inlined(f) -> Try(Compiled, Error)
-	compile_inline = |code| Wgsl.from_graph(code.inline())
+	compile_inline = |code| Wgsl.from_graph(code.inline(), { workgroup: Wgsl.workgroup_size })
 
 	## The description of a kernel, for `Interp`.
 	describe : Code(f) -> Code.Graph
@@ -85,12 +107,16 @@ Wgsl :: {}.{
 
 	## The kernel alone, as `core.Gpu` takes it.
 	map : Code(f) -> Try(Kernel, Error)
-	map = |code| match Wgsl.from_graph(code.graph()) {
+	map = |code| match Wgsl.from_graph(code.graph(), { workgroup: Wgsl.workgroup_size }) {
 		Ok(compiled) => Ok(compiled.kernel)
 		Err(error) => Err(error)
 	}
 
 	## Translate a described kernel.
-	from_graph : Code.Graph -> Try(Compiled, Error)
-	from_graph = |graph| Emit.compile(graph, { buffer_prim: Code.prim(Buffer.at), workgroup: Wgsl.workgroup_size })
+	from_graph : Code.Graph, Options -> Try(Compiled, Error)
+	from_graph = |graph, options| if options.workgroup < 32 or options.workgroup > 256 or options.workgroup.rem_by(32) != 0 {
+		Err(Unsupported("a workgroup size is 32 to 256 and a multiple of 32; this is ${options.workgroup.to_str()}"))
+	} else {
+		Emit.compile(graph, { buffer_prim: Code.prim(Buffer.at), workgroup: options.workgroup })
+	}
 }
