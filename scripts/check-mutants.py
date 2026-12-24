@@ -13,7 +13,8 @@ scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-web-mutants.sh scripts/dev-
 scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native/run.sh tests/web/fl1_mutants/mutant.sh
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
-tests/mandelbrot/mutants.py tests/numeric/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py""".split()
+tests/mandelbrot/mutants.py tests/numeric/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py
+tests/dvui/gpu/mutant.sh""".split()
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), ".."))
 bad = []
 counts = {}
@@ -297,7 +298,7 @@ def edits():
     """The edits of one `case` arm apply in order to one copy, as in the harness."""
     presets = {"out": "@", "rd": "scripts/release-dvui.sh", "-keep": ("out", "rd")}
     for s in ["tests/web/fl1_mutants/mutant.sh", "tests/blitz/fl1_mutants/mutant.sh", "tests/dvui/fl1_mutants/mutant.sh",
-              "tests/release/stages_mutants/mutant.sh", "tests/release/dvui_mutants/mutant.sh"]:
+              "tests/release/stages_mutants/mutant.sh", "tests/release/dvui_mutants/mutant.sh", "tests/dvui/gpu/mutant.sh"]:
         src, arms = read(s), {}
         for at, _, w in calls(s, ["edit"], presets):
             if w[0].startswith("()"):

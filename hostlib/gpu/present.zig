@@ -762,7 +762,7 @@ pub const Present = struct {
         var kind: Event.Kind = .done;
         var st = std.mem.zeroes(c.WGPUSurfaceTexture);
         var frame_tex: c.WGPUTexture = null;
-        const draws_window = visible and r.w > 0 and r.h > 0 and buffers_ok;
+        const draws_window = r.window_part and visible and r.w > 0 and r.h > 0 and buffers_ok;
         if (draws_window) {
             p.surfaceHold();
             if (w.surface == null) {
@@ -773,7 +773,7 @@ pub const Present = struct {
             }
             p.surfaceRelease();
         }
-        if (frame_tex == null) p.count("skipped");
+        if (frame_tex == null and r.window_part) p.count("skipped");
 
         // 3. Encode and submit: the window passes only with a window texture, the targets always.
         p.hold();

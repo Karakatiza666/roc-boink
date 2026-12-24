@@ -3,7 +3,11 @@
 //! `roc_frame`: a vsync turn at each display frame, an arrival turn when reads arrive and the
 //! last turn asked for one (`Frame.Out.on_arrival`). Nothing here waits.
 const std = @import("std");
-const commands = @import("gpu_commands");
+// The GPU host has commands.zig inside gpu.zig (one file, one module).
+const commands = blk: {
+    const m = @import("gpu_commands");
+    break :blk if (@hasDecl(m, "commands")) m.commands else m;
+};
 
 /// The one source of vsync turns: a timer, at 60 Hz in the window loop and every 16 ms of the
 /// test clock. A present path that signals its own frames replaces it behind `due`, `wait`,

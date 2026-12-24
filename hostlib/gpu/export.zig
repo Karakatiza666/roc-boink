@@ -37,6 +37,15 @@ const heap: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
 
 const Host = struct { svc: *gpu.Service, wake: api.Wake, ctx: ?*anyopaque };
 
+/// The service options of the next `start` (the DVUI GPU host sets them; the defaults are those of
+/// Android and macOS).
+pub var options: struct { backends: gpu.Backends = .os, software: bool = true, fail_device: bool = false } = .{};
+
+/// The service of a handle of `start` (the DVUI GPU host, which links this file).
+pub fn serviceOf(s: *anyopaque) *gpu.Service {
+    return hostOf(s).svc;
+}
+
 fn wakeOf(ctx: ?*anyopaque, ticket: u64) void {
     const h: *Host = @ptrCast(@alignCast(ctx.?));
     h.wake(h.ctx, ticket);
@@ -53,7 +62,7 @@ fn start(wake: api.Wake, ctx: ?*anyopaque, host: [*]const u8, host_len: usize) c
         return null;
     };
     h.* = .{ .svc = undefined, .wake = wake, .ctx = ctx };
-    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name }) catch {
+    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name, .backends = options.backends, .software = options.software, .fail_device = options.fail_device }) catch {
         heap.free(name);
         heap.destroy(h);
         return null;
@@ -125,7 +134,7 @@ fn screen(s: *anyopaque, name: [*]const u8, name_len: usize) callconv(.c) u64 {
     return hostOf(s).svc.screenSubmit(name[0..name_len]) catch 0;
 }
 
-export const boink_gpu_api: api.Api = .{
+pub export const boink_gpu_api: api.Api = .{
     .version = api.version,
     .start = &start,
     .stop = &stop,

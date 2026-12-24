@@ -9,6 +9,8 @@ G = "gpu.zig"
 C = "commands.zig"
 P = "present.zig"
 U = "uiframe.zig"
+R = "uirec.zig"
+S = "start.zig"
 muts = [
     ("R13: one submission", G, "if (ticket == 0 and last_read != null and last_read.? < last_work) last_read else null;", "null;", "R13"),
     ("T5: a render pass of an arrival turn is only unsupported", G, "if (arrival) return failed(9, i,", "if (arrival and i == 9999) return failed(9, i,", "render passes"),
@@ -46,6 +48,23 @@ muts = [
     ("P: a skipped record draws no target", P, "if (buffers_ok) p.encode(", "if (buffers_ok and frame_tex != null) p.encode(", "present: a hidden"),
     ("P: a skipped record runs no ops", P, "        p.runOps(r);\n", "        if (visible) p.runOps(r);\n", "present: a hidden"),
     ("G: rounds ignore the device lock", G, "        if (d.owner != .none) {", "        if (false) {", "present: the device lock"),
+    # The recording side of a window of the DVUI GPU host (uirec.zig; uirec_test.zig).
+    ("uirec: green from the second byte always", R, "buf.items[i + 1] = s[order.g];", "buf.items[i + 1] = s[1];", "uirec: byte orders"),
+    ("uirec: no alpha keeps the fourth byte", R, "if (order.a) |a| s[a] else 255;", "if (order.a) |a| s[a] else s[3];", "uirec: byte orders"),
+    ("uirec: an update from the first row", R, "rows[rect.y * pitch ..][0 .. rect.h * pitch]", "rows[0 .. rect.h * pitch]", "uirec: byte orders"),
+    ("uirec: the blend of a texture is ignored", R, ".texture => |id| blends.get(id) orelse .over,", ".texture => .over,", "uirec: byte orders"),
+    ("uirec: a read drops the window draws before it", R, ".draw => |d| if (at == 0) try k.draws.append(win.gpa, d),", ".draw => {},", "uirec: a read of a target"),
+    ("uirec: a read runs the destroys of the frame", R, ".destroy => |id| try k.destroys.append(win.gpa, id),", ".destroy => |id| {\n                try k.destroys.append(win.gpa, id);\n                r.ops.items[n] = op;\n                n += 1;\n            },", "uirec: a read of a target"),
+    ("uirec: a read gives what was there before", R, "        const seq = try win.hand(r);\n        win.p.wait(seq);", "        const seq = try win.hand(r);\n        _ = seq;", "uirec: a read of a target"),
+    # The start lines of the DVUI GPU host (start.zig; start_test.zig) and its adapter rules in G.
+    ("G: software adapters always", G, "            if (software and !g.s.opts.software) {\n                lib.wgpuAdapterRelease", "            if (false) {\n                lib.wgpuAdapterRelease", "start: a software"),
+    ("G: the device test limit is not set", G, "if (g.s.opts.fail_device) most.maxTextureDimension2D", "if (false) most.maxTextureDimension2D", "start: a software"),
+    ("G: a device failure is an adapter step", G, "g.failWhat(.device, g.adapter_text[0..g.adapter_len]);", "g.failWhat(.adapter, g.adapter_text[0..g.adapter_len]);", "start: a software"),
+    ("start: a dialog in checks", S, "return !d.check and !d.no_dialog and d.video;", "return !d.no_dialog and d.video;", "start: a dialog"),
+    ("start: a dialog with BOINK_NO_DIALOG=1", S, "return !d.check and !d.no_dialog and d.video;", "return !d.check and d.video;", "start: a dialog"),
+    ("start: software adapters always", S, "return if (fallback) |v| std.mem.eql(u8, v, \"1\") else false;", "return if (fallback) |_| true else false;", "start: a dialog"),
+    ("start: the adapter line without the needs text", S, "fmt(buf, prefix ++ needs ++ \": no adapter ({s}; {s})\\n\"", "fmt(buf, prefix ++ \": no adapter ({s}; {s})\\n\"", "start: the line"),
+    ("start: a long line loses its newline", S, "        buf[n] = '\\n';\n", "", "start: the line"),
 ]
 
 

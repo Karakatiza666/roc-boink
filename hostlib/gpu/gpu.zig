@@ -22,13 +22,17 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const table = @import("table.zig");
-const commands = @import("commands.zig");
+pub const commands = @import("commands.zig");
 pub const c = @import("wgpu_c");
 
 pub const Table = table;
 /// The present thread of the DVUI GPU host and its frame record.
 pub const present = @import("present.zig");
 pub const uiframe = @import("uiframe.zig");
+/// The recording side of a window of the DVUI GPU host.
+pub const uirec = @import("uirec.zig");
+/// The start lines of the DVUI GPU host.
+pub const start = @import("start.zig");
 
 /// A native surface that the host gives for an element name (6.6). `none`: no window (a test or a
 /// headless host); `frame!` then draws into an offscreen screen texture.
@@ -48,8 +52,10 @@ pub const Native = union(enum) {
 /// until `stop`.
 pub const Display = union(enum) { xlib: *anyopaque, wayland: *anyopaque };
 
-/// The backends that the host allows (6.13). `os`: the backends of this OS.
-pub const Backends = enum { os, vulkan, gl, metal, dx12 };
+/// The backends that the host allows (6.13). `os`: the backends of this OS. `window`: those of the
+/// DVUI GPU host, each in its own instance: Vulkan on Linux, Direct3D 12 then Vulkan on Windows,
+/// Metal on macOS.
+pub const Backends = enum { os, vulkan, gl, metal, dx12, window };
 
 pub const Options = struct {
     /// Called on the GPU thread when the answer of `ticket` is ready.
@@ -59,7 +65,32 @@ pub const Options = struct {
     display: ?Display = null,
     /// The host's name for `Unsupported` texts.
     host: []const u8 = "this host",
+    /// Software adapters (lavapipe, SwiftShader, WARP) count. The DVUI GPU host allows them only
+    /// with `BOINK_GPU_FALLBACK=1` (CI).
+    software: bool = true,
+    /// Test hook of the start checks: the device request asks for more than the adapter has.
+    fail_device: bool = false,
 };
+
+/// Why the device could not be made, once a kind has answered it (`Service.openFail`).
+pub const OpenFail = struct {
+    step: Step,
+    /// The backends tried ("Vulkan", "Direct3D 12, Vulkan"), or the adapter (step `device`).
+    what: []const u8,
+    /// The message of wgpu-native, of the loader or of the adapter filter; may be empty.
+    why: []const u8,
+
+    pub const Step = enum { library, adapter, device };
+};
+
+/// Load wgpu-native now (a host root with `boink_wgpu_dynamic`), before the GPU thread starts:
+/// null, or the path and the loader's message.
+pub fn loadLibrary() ?struct { path: []const u8, why: []const u8 } {
+    if (!dynamic) return null;
+    var buf: [512]u8 = undefined;
+    _ = Dyn.load(&buf) orelse return null;
+    return .{ .path = Dyn.last_path, .why = Dyn.last_why[0..Dyn.last_why_len] };
+}
 
 /// An answer of a GPU kind. `text` and `body` are owned (the service allocator); `deinit` frees them.
 pub const Answer = struct {
@@ -276,6 +307,15 @@ pub const Service = struct {
 
     pub fn isLost(s: *Service) bool {
         return s.gpu.isLost();
+    }
+
+    /// Why the device could not be made; null when it was made or no kind asked yet.
+    pub fn openFail(s: *Service) ?OpenFail {
+        s.lock.lock();
+        defer s.lock.unlock();
+        const g = &s.gpu;
+        if (!g.opened or g.fail == null) return null;
+        return .{ .step = g.fail_step, .what = g.fail_what[0..g.fail_what_len], .why = g.why_buf[0..g.why_len] };
     }
 
     /// The text of the loss (valid once `isLost`).
@@ -756,6 +796,9 @@ const Gpu = struct {
     /// Set when the device could not be made: the answer of every kind.
     fail: ?struct { status: u16, text: []const u8 } = null,
     fail_buf: [512]u8 = undefined,
+    fail_step: @FieldType(OpenFail, "step") = .adapter,
+    fail_what: [256]u8 = undefined,
+    fail_what_len: usize = 0,
     /// Set by the device-lost callback, which may run on P.
     lost: std.atomic.Value(bool) = .init(false),
     lost_claim: std.atomic.Value(bool) = .init(false),
@@ -934,12 +977,19 @@ const Gpu = struct {
         g.fail = .{ .status = status, .text = t };
     }
 
+    fn failWhat(g: *Gpu, step: OpenFail.Step, what: []const u8) void {
+        g.fail_step = step;
+        g.fail_what_len = @min(what.len, g.fail_what.len);
+        @memcpy(g.fail_what[0..g.fail_what_len], what[0..g.fail_what_len]);
+    }
+
     fn backendBits(g: *Gpu) c.WGPUInstanceBackend {
         return switch (g.s.opts.backends) {
             .vulkan => c.WGPUInstanceBackend_Vulkan,
             .gl => c.WGPUInstanceBackend_GL,
             .metal => c.WGPUInstanceBackend_Metal,
             .dx12 => c.WGPUInstanceBackend_DX12,
+            .window => if (builtin.os.tag.isDarwin()) c.WGPUInstanceBackend_Metal else if (windows) c.WGPUInstanceBackend_DX12 | c.WGPUInstanceBackend_Vulkan else c.WGPUInstanceBackend_Vulkan,
             .os => if (builtin.os.tag.isDarwin()) c.WGPUInstanceBackend_Metal else if (windows) c.WGPUInstanceBackend_DX12 else if (builtin.abi.isAndroid()) c.WGPUInstanceBackend_Vulkan else c.WGPUInstanceBackend_Vulkan | c.WGPUInstanceBackend_GL,
         };
     }
@@ -950,6 +1000,7 @@ const Gpu = struct {
         if (bits == c.WGPUInstanceBackend_GL) return "OpenGL";
         if (bits == c.WGPUInstanceBackend_Metal) return "Metal";
         if (bits == c.WGPUInstanceBackend_DX12) return "Direct3D 12 (and WARP)";
+        if (bits == c.WGPUInstanceBackend_DX12 | c.WGPUInstanceBackend_Vulkan) return "Direct3D 12, Vulkan";
         return "?";
     }
 
@@ -1003,18 +1054,24 @@ const Gpu = struct {
         // A loaded library that is not in the app: status 3, as on a host with no GPU path.
         if (dynamic) if (Dyn.load(&g.fail_buf)) |t| {
             g.fail = .{ .status = 3, .text = t };
+            g.failWhat(.library, Dyn.last_path);
+            const n = @min(Dyn.last_why_len, g.why_buf.len);
+            @memcpy(g.why_buf[0..n], Dyn.last_why[0..n]);
+            g.why_len = n;
             return;
         };
         const bits = g.backendBits();
         const want = g.knownNative();
         // Linux: Vulkan, then OpenGL, each in its own instance. Only OpenGL's gets the display, and
         // an instance with an Xlib display aborts on an XCB surface, which Vulkan takes.
-        const order: []const c.WGPUInstanceBackend = if (bits == c.WGPUInstanceBackend_Vulkan | c.WGPUInstanceBackend_GL) &.{ c.WGPUInstanceBackend_Vulkan, c.WGPUInstanceBackend_GL } else &.{bits};
+        // Windows (`window`): Direct3D 12, then Vulkan.
+        const order: []const c.WGPUInstanceBackend = if (bits == c.WGPUInstanceBackend_Vulkan | c.WGPUInstanceBackend_GL) &.{ c.WGPUInstanceBackend_Vulkan, c.WGPUInstanceBackend_GL } else if (bits == c.WGPUInstanceBackend_DX12 | c.WGPUInstanceBackend_Vulkan) &.{ c.WGPUInstanceBackend_DX12, c.WGPUInstanceBackend_Vulkan } else &.{bits};
         // First an adapter that presents to the known surface, then any, for compute.
         if (want != null) for (order) |b| if (g.tryBackends(b, want, true)) break;
         if (g.adapter == null) for (order) |b| if (g.tryBackends(b, want, false)) break;
         if (g.adapter == null) {
             const why = g.why_buf[0..g.why_len];
+            g.failWhat(.adapter, backendNames(bits));
             return g.setFail(6, "no GPU adapter (backends: {s}){s}{s}. Install a GPU driver; on Linux without a GPU, Mesa's software Vulkan (lavapipe, package mesa-vulkan-drivers)", .{ backendNames(bits), if (why.len > 0) ": " else "", why });
         }
 
@@ -1045,6 +1102,8 @@ const Gpu = struct {
         // The adapter's limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
         var most = std.mem.zeroes(c.WGPULimits);
         if (lib.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;
+        // A test: more than any adapter has (maxInt is WGPU_LIMIT_U32_UNDEFINED).
+        if (g.s.opts.fail_device) most.maxTextureDimension2D = std.math.maxInt(u32) - 1;
         var info2 = std.mem.zeroes(c.WGPURequestDeviceCallbackInfo);
         info2.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info2.callback = onDevice;
@@ -1052,7 +1111,13 @@ const Gpu = struct {
         _ = lib.wgpuAdapterRequestDevice(g.adapter, &ddesc, info2);
         var n: usize = 0;
         while (!dreq.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
-        if (dreq.device == null) return g.setFail(6, "no GPU device on {s}: {s}", .{ g.adapter_text[0..g.adapter_len], dreq.msg[0..dreq.len] });
+        if (dreq.device == null) {
+            g.failWhat(.device, g.adapter_text[0..g.adapter_len]);
+            const why = lastLine(dreq.msg[0..dreq.len]);
+            g.why_len = @min(why.len, g.why_buf.len);
+            @memcpy(g.why_buf[0..g.why_len], why[0..g.why_len]);
+            return g.setFail(6, "no GPU device on {s}: {s}", .{ g.adapter_text[0..g.adapter_len], dreq.msg[0..dreq.len] });
+        }
         g.device = dreq.device;
         g.queue = lib.wgpuDeviceGetQueue(g.device);
         _ = lib.wgpuDeviceGetLimits(g.device, &g.limits);
@@ -1101,9 +1166,23 @@ const Gpu = struct {
         g.adapter = g.pickAdapter(bits, null);
         if (g.adapter != null) {
             var info = std.mem.zeroes(c.WGPUAdapterInfo);
+            var software = false;
             if (lib.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
                 g.backend = info.backendType;
+                software = info.adapterType == c.WGPUAdapterType_CPU;
+                if (software and !g.s.opts.software) {
+                    var dev: [160]u8 = undefined;
+                    const t = std.fmt.bufPrint(&g.why_buf, "only a software adapter, {s}", .{dev[0..copyView(&dev, info.device)]}) catch g.why_buf[0..0];
+                    g.why_len = t.len;
+                }
                 lib.wgpuAdapterInfoFreeMembers(info);
+            }
+            if (software and !g.s.opts.software) {
+                lib.wgpuAdapterRelease(g.adapter);
+                g.adapter = null;
+                lib.wgpuInstanceRelease(g.instance);
+                g.instance = null;
+                return false;
             }
             var presents = false;
             if (want) |native| if (g.nativeSurface(native)) |ws| {
@@ -1133,7 +1212,7 @@ const Gpu = struct {
         opts.compatibleSurface = surface_;
         g.requestAdapter(&opts, &req);
         // Windows: WARP, the software adapter, when no hardware adapter answers (6.13).
-        if (req.adapter == null and bits == c.WGPUInstanceBackend_DX12) {
+        if (req.adapter == null and bits == c.WGPUInstanceBackend_DX12 and g.s.opts.software) {
             req = .{};
             opts.forceFallbackAdapter = 1;
             g.requestAdapter(&opts, &req);
@@ -2682,17 +2761,26 @@ const Dyn = struct {
     /// directory first (LoadLibrary's order).
     const default_path = if (builtin.os.tag.isDarwin()) "@loader_path/libwgpu_native.dylib" else if (builtin.os.tag == .windows) "wgpu_native.dll" else if (x11_os) "$ORIGIN/libwgpu_native.so" else "libwgpu_native.so";
     var loaded = false;
+    /// The path and the message of the last failed load.
+    var last_path: []const u8 = "";
+    var last_why: [256]u8 = undefined;
+    var last_why_len: usize = 0;
 
     /// Load the library and every function; the name of what is missing on failure.
     fn load(why: []u8) ?[]const u8 {
         if (loaded) return null;
         const path: [*:0]const u8 = if (getenv("BOINK_WGPU_LIB")) |p| p else default_path;
+        last_path = std.mem.span(path);
         const h = dl.dlopen(path, 2) orelse { // RTLD_NOW
             const e = if (dl.dlerror()) |m| std.mem.span(m) else "";
+            last_why_len = copyText(&last_why, e);
             return std.fmt.bufPrint(why, "{s} is not in this app ({s})", .{ std.mem.span(path), e }) catch why[0..0];
         };
         inline for (names) |n| {
-            const p = dl.dlsym(h, n.ptr) orelse return std.fmt.bufPrint(why, "{s} has no {s}", .{ std.mem.span(path), n }) catch why[0..0];
+            const p = dl.dlsym(h, n.ptr) orelse {
+                last_why_len = copyText(&last_why, "no " ++ n);
+                return std.fmt.bufPrint(why, "{s} has no {s}", .{ std.mem.span(path), n }) catch why[0..0];
+            };
             @field(Dyn, n) = @ptrCast(@alignCast(p));
         }
         loaded = true;
@@ -2701,6 +2789,12 @@ const Dyn = struct {
 };
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+
+fn copyText(buf: []u8, s: []const u8) usize {
+    const n = @min(s.len, buf.len);
+    @memcpy(buf[0..n], s[0..n]);
+    return n;
+}
 
 // ------------------------------------------------------------------ X11 and the Vulkan loader
 

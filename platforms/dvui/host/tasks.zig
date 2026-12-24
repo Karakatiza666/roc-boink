@@ -2270,7 +2270,14 @@ fn gpuOpen() ?*anyopaque {
     return null;
 }
 
+/// The DVUI GPU host (`main_dvui_gpu.zig`): gpu.zig is in the program, P draws the windows.
+const gpu_inproc = @hasDecl(@import("root"), "gpu_host");
+
 fn gpuTable() ?*const gpu_api.Api {
+    if (comptime gpu_inproc) {
+        gpu_table = @import("root").gpu_host.table();
+        return gpu_table;
+    }
     if (gpu_table) |t| return t;
     if (gpu_missing) return null;
     const t: ?*const gpu_api.Api = blk: {
@@ -2282,6 +2289,11 @@ fn gpuTable() ?*const gpu_api.Api {
     if (t == null) gpu_missing = true;
     gpu_table = t;
     return t;
+}
+
+/// The GPU host starts the GPU thread before its window (gpu_backend.zig `startGpu`).
+pub fn gpuBoot() ?*anyopaque {
+    return gpuService();
 }
 
 fn gpuService() ?*anyopaque {
@@ -2468,6 +2480,8 @@ fn gpuStop() void {
     if (gpu_svc) |g| {
         const t = gpu_table.?;
         for (gpu_waits.items) |*w| if (w.answer) |*x| t.drop(g, x);
+        // P draws with G's device: it stops first.
+        if (comptime gpu_inproc) @import("root").gpu_host.stopPresent();
         t.stop(g);
     }
     gpu_svc = null;
@@ -2651,6 +2665,11 @@ fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
         const t = gpuTable() orelse break :blk gpu_not_in_app;
         const g = gpuService() orelse break :blk "the GPU thread did not start";
         const flag: u32 = @intFromBool(arrival and !gpuMutant("dvui-frame-arrival-flag"));
+        // The GPU host: through P's gate, so the UI pass of a turn stays before the next turn's work.
+        if (comptime gpu_inproc) {
+            @import("root").gpu_host.frameList(list, frame, flag != 0) catch break :blk "out of memory";
+            return game.sent(list);
+        }
         if (t.frame_list(g, list.ptr, list.len, frame, flag) == 0) break :blk "out of memory";
         return game.sent(list);
     };

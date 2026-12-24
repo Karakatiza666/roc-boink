@@ -125,6 +125,8 @@ const decor = @import("decor.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
+/// The GPU host (`window-gpu`, gpu_backend.zig): DVUI draws through wgpu-native on the present thread.
+const gpu_host = @hasDecl(Sdl, "gpu_host");
 const Tree = tree_mod.Tree;
 const E = engine_mod.Engine(Tree);
 const NONE = tree_mod.NONE;
@@ -729,6 +731,11 @@ pub fn run(args_in: []const []const u8) u8 {
     // A close request of the last window is not a quit: the main window's `on_close`
     // decides; SDL_EVENT_QUIT then only comes from a signal.
     _ = c.SDL_SetHint(c.SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    // The GPU host: wgpu-native, the GPU thread and its device before the window (hostlib/gpu/start.zig).
+    if (comptime gpu_host) {
+        Sdl.check = st.check;
+        if (Sdl.startGpu(title, &tasks.gpuBoot)) |code| return code;
+    }
     st.back = Sdl.initWindow(.{
         .io = st.threaded.io(),
         .size = size,
@@ -741,6 +748,8 @@ pub fn run(args_in: []const []const u8) u8 {
         .org = "boink",
         .persist_window_geometry = false,
     }) catch |err| {
+        // The GPU host printed the line of its failed step.
+        if (comptime gpu_host) if (err == error.GpuStart) return 1;
         std.debug.print("[host] cannot open a window ({s}): {s}\n", .{ video, @errorName(err) });
         return 1;
     };
@@ -787,7 +796,14 @@ pub fn run(args_in: []const []const u8) u8 {
     // When DVUI wants its next frame (absolute ns; null: only on an event). 0: now.
     var dvui_at: ?u64 = 0;
     var dvui_us: u32 = 0;
+    var gpu_lost = false;
     while (st.open and tasks.exitCode() == null) {
+        // Nothing can draw the UI without the device.
+        if (comptime gpu_host) if (Sdl.gpuLost()) |why| {
+            std.debug.print("[host] GPU device lost: {s}\n", .{why});
+            gpu_lost = true;
+            break;
+        };
         // Dev mode (`boink dev`, dev.zig): new markup is a frame now; SIGTERM saves the state
         // and ends the app through the shutdown below.
         // The dev warning of an each that is not lazy: the spec hosts only (`COUNTERS`), so the release host has no scan.
@@ -865,7 +881,7 @@ pub fn run(args_in: []const []const u8) u8 {
     const tree_live = st.tree.liveCount();
     st.tree.deinit();
     if (st.input) |in| in.deinit();
-    const code: u8 = exit_code orelse 0;
+    const code: u8 = if (gpu_lost) 1 else exit_code orelse 0;
     if (!st.check) return code;
     const live_ok = roc.live.load(.monotonic) == 0 or stats.abandoned > 0 or roc.jobs.leaks() > 0;
     std.debug.print("[host] exit check: code {d} ({s}), live {d}{s}, tasks {s}, tree nodes {d}; {d} frames, {d} wakeups, {d} tasks started, {d} completions applied, {d} stale dropped, {d} misused, {d} check failure(s)\n", .{

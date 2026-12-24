@@ -128,6 +128,9 @@ pub const Record = struct {
     bytes: std.ArrayList(u8) = .empty,
     /// The target of the next draws.
     target: u32 = 0,
+    /// False: P runs the ops, the target passes and the reads, but does not draw or present the
+    /// window (a read of a target in the middle of a frame; the UI draws the window again).
+    window_part: bool = true,
     /// Set by `Present.hand`.
     seq: u64 = 0,
 
@@ -156,6 +159,7 @@ pub const Record = struct {
         r.frame = frame;
         r.target = 0;
         r.seq = 0;
+        r.window_part = true;
     }
 
     fn keep(r: *Record, pixels: []const u8) !Span {
@@ -203,6 +207,15 @@ pub const Record = struct {
     /// Triangles of `vtx` by `idx` (indices into `vtx`). A draw with the same source, blend and
     /// scissor as the one before joins it.
     pub fn draw(r: *Record, source: Source, blend: Blend, vtx: []const Vertex, idx: []const u16, scissor: ?Rect) !void {
+        return r.drawOf(u16, source, blend, vtx, idx, scissor);
+    }
+
+    /// `draw` with u32 indices (DVUI built with `vertex-index` u32).
+    pub fn draw32(r: *Record, source: Source, blend: Blend, vtx: []const Vertex, idx: []const u32, scissor: ?Rect) !void {
+        return r.drawOf(u32, source, blend, vtx, idx, scissor);
+    }
+
+    fn drawOf(r: *Record, comptime I: type, source: Source, blend: Blend, vtx: []const Vertex, idx: []const I, scissor: ?Rect) !void {
         if (idx.len == 0) return;
         if (scissor) |s| if (s.w == 0 or s.h == 0) return;
         const base: u32 = @intCast(r.vertices.items.len);

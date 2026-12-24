@@ -922,4 +922,6 @@ test "a frame list with no adapter: its reads answer 3 and the report says why" 
 // The present thread of the DVUI GPU host (present.zig) on the same adapter.
 test {
     _ = @import("present_test.zig");
+    _ = @import("uirec_test.zig");
+    _ = @import("start_test.zig");
 }

@@ -1,0 +1,12 @@
+# tests/dvui/apps/windows.roc on the GPU host: a child OS window has its own target on P;
+# events go to the window they are for; the child goes before the main window.
+expect windows 1
+scheme light
+click #open_prefs
+until 3000 expect windows 2
+type #prefs_name "Ada"
+expect text #echo "Ada"
+screenshot "@SCREENS@/windows.png" #prefs
+close #prefs
+until 3000 expect windows 1
+click #quit
