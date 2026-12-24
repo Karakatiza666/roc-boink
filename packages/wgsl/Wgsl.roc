@@ -6,10 +6,14 @@
 # dispatch is 1-D, or a grid of `x` by `y` (`Gpu.dispatch_grid!`, for more than 65535 * 64
 # invocations): the `Wgsl.Id` counts the grid row by row, a row being `x` rounded up to whole
 # workgroups, so a kernel is the same for both. Each field of `Inputs` is one `Wgsl.Buffer(T)`, a read-only storage binding in
-# field order. `Out` is one item (a record, a tuple or a scalar, or `Wgsl.Own` of it: one
-# read_write buffer `result`, written at the invocation index), a record of `Wgsl.Own` fields
-# (one buffer `out_<name>` for each, after the inputs, in name order) or `Wgsl.Rgba` (a storage
-# texture). A buffer item is an `F32`, `I32` or
+# field order. `Out` is one output (a plain item or `Wgsl.Own` of it: one read_write buffer
+# `result`, written at the invocation index; or another output kind), a record of output
+# kinds (one buffer `out_<name>` for each, after the inputs, in name order) or `Wgsl.Rgba` (a
+# storage texture). The kinds are `Own`, `Scatter`, `Append` (a counter binding, then the
+# items) and the bins `Sum`, `SumWrap`, `Min`, `Max` and `Or`. The first `Own` output ends the
+# extra invocations of the last workgroup; with none, the kernel returns `Skip` for an index
+# past its count. `Interp.run_outputs` defines the order of the writes: invocation 0 first, and
+# in one invocation the outputs in name order. A buffer item is an `F32`, `I32` or
 # `U32`, or a record or tuple of them, of `Bool`s and of such records and tuples, so std430
 # has no padding. A `Bool` is a `u32` in a buffer (1 or 0; any other value reads as
 # `True`); the struct in the buffer is `Name_s`, the one in the code `Name`, with
@@ -70,13 +74,55 @@ Wgsl :: {}.{
 	Rgba := { r : F32, g : F32, b : F32, a : F32 }
 
 	## One output of a kernel: the item that the invocation writes at its own index. A result
-	## record with an `Own` field has only `Own` fields, one buffer each. The buffers are as long
-	## as the first one in name order, which ends the extra invocations.
+	## record with an output-kind field has only such fields, one buffer each. The `Own` buffers
+	## are as long as the first one in name order, which ends the extra invocations.
 	Own(a) := { value : a }
 
 	## The output that writes `value` at the index of the invocation.
 	own : a -> Own(a)
 	own = |value| Own.({ value: value })
+
+	## An output that writes an item at an index the invocation gives: `Write(index, item)`,
+	## or `Skip`. Items that no invocation writes keep their bytes; an index past the end is
+	## dropped on the GPU. Two writes to one index are a race: `Interp` finds one on its
+	## inputs, but a passing test does not prove that no other input has one.
+	Scatter(a) := [Skip, Write(U32, a)].{
+		is_eq : _
+	}
+
+	## An output list: `Push(item)` adds the item at the next free index of a counter, or
+	## `Skip`. Two bindings: the counter (`array<atomic<u32>>`, item 0), then the items. The
+	## kernel does not clear the counter. The count is exact, but the order of the items
+	## changes from run to run, and so do the items that stay when the list overflows.
+	Append(a) := [Skip, Push(a)].{
+		is_eq : _
+	}
+
+	## A combining output of `U32` or `I32` bins: `Bin(index, amount)` adds the amount to the
+	## bin, or `Skip`. A sum that wraps is an error in `Interp`.
+	Sum(n) := [Skip, Bin(U32, n)].{
+		is_eq : _
+	}
+
+	## As `Sum`, for a sum that is intended to wrap.
+	SumWrap(n) := [Skip, Bin(U32, n)].{
+		is_eq : _
+	}
+
+	## A combining output: each bin keeps the smallest amount.
+	Min(n) := [Skip, Bin(U32, n)].{
+		is_eq : _
+	}
+
+	## A combining output: each bin keeps the largest amount.
+	Max(n) := [Skip, Bin(U32, n)].{
+		is_eq : _
+	}
+
+	## A combining output: each bin keeps the bitwise or of the amounts (flags and masks).
+	Or(n) := [Skip, Bin(U32, n)].{
+		is_eq : _
+	}
 
 	## A compute kernel, ready for the GPU: the shape of `core.Gpu.Kernel`.
 	Kernel : Layout.Kernel

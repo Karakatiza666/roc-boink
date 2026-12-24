@@ -22,8 +22,9 @@ Layout :: {}.{
 	}
 
 	## One binding with the layout of its items, for a packer. `name` is the WGSL variable
-	## (`in_<field>`, `result`, `out_<field>` or `surface`) and `type_name` the WGSL type of one item (empty
-	## for a surface). `fields` are the leaves of an item in layout order, which is by name.
+	## (`in_<field>`, `result`, `count`, `out_<field>`, `out_<field>_count` or `surface`) and
+	## `type_name` the WGSL type of one item (`atomic<u32>` or `atomic<i32>` for a counter and
+	## bins, empty for a surface). `fields` are the leaves of an item in layout order, which is by name.
 	Slot : {
 		slot : U32,
 		name : Str,
@@ -105,26 +106,72 @@ Layout :: {}.{
 		Named("Wgsl.Buffer", _, _) => Ok(found)
 		Named("Wgsl.Own", [item], _) => Layout.register(found, item)
 		Named(name, _, backing) => match backing {
-			Record(_) => Layout.register_fields(found, [name], Ty.record_fields(backing) ?? [])
+			Record(_) => Layout.register_fields(found, [name], Ty.record_fields(backing) ?? [], "")
 			_ => Layout.register(found, backing)
 		}
-		Record(_) => Layout.register_fields(found, [], Ty.record_fields(ty) ?? [])
-		Tuple(elems) => Layout.register_fields(found, [], Layout.tuple_fields(elems))
+		Record(_) => Layout.register_fields(found, [], Ty.record_fields(ty) ?? [], "")
+		Tuple(elems) => Layout.register_fields(found, [], Layout.tuple_fields(elems), "")
+		# The tag union of an output kind is a struct; another stays refused where it is used.
+		TagUnion(_) => match Layout.emit_of(ty) {
+			Ok(emit) => Layout.register_fields(found, [Layout.emit_name(emit)], emit.fields, "emit")
+			Err(_) => Ok(found)
+		}
 		_ => Ok(found)
 	}
 
-	register_fields : List(Found), List(Str), List({ name : Str, ty : Code.Ty }) -> Try(List(Found), Refusal)
-	register_fields = |found, nominals, fields| {
+	## A struct is keyed by the signature of its fields, after `prefix`.
+	register_fields : List(Found), List(Str), List({ name : Str, ty : Code.Ty }), Str -> Try(List(Found), Refusal)
+	register_fields = |found, nominals, fields, prefix| {
 		if fields.is_empty() {
 			return Err(BadType("an empty record has no WGSL struct"))
 		}
 		nested = fields.fold_try(found, |acc, field| Layout.register(acc, field.ty))?
-		key = Layout.signature_of(fields)?
+		key = "${prefix}${Layout.signature_of(fields)?}"
 		if nested.any(|s| s.key == key) {
 			Ok(nested.map(|s| if (s.key == key) { ..s, nominals: List.concat(s.nominals, nominals) } else s))
 		} else {
 			Ok(nested.append({ key, nominals, fields }))
 		}
+	}
+
+	## The tag union of an output kind: `Skip` and one tag with a payload, `Push(item)`,
+	## `Write(index, item)` or `Bin(index, amount)`. Its struct has the fields `tag` (0 for
+	## `Skip`, 1 for the other), `at` (the index, not for `Push`) and `value`.
+	Emit : { tag : Str, item : Code.Ty, fields : List({ name : Str, ty : Code.Ty }) }
+
+	emit_of : Code.Ty -> Try(Emit, [NotAnEmit])
+	emit_of = |ty| match ty {
+		TagUnion(variants) => {
+			skip = variants.any(|v| v.name == "Skip" and v.payloads.is_empty())
+			match variants.keep_if(|v| v.name != "Skip") {
+				[other] if skip and variants.len() == 2 =>
+					match (other.name, other.payloads) {
+						("Push", [item]) => Ok({ tag: "Push", item, fields: [{ name: "tag", ty: U32 }, { name: "value", ty: item }] })
+						("Write", [U32, item]) => Ok({ tag: "Write", item, fields: [{ name: "tag", ty: U32 }, { name: "at", ty: U32 }, { name: "value", ty: item }] })
+						("Bin", [U32, item]) => Ok({ tag: "Bin", item, fields: [{ name: "tag", ty: U32 }, { name: "at", ty: U32 }, { name: "value", ty: item }] })
+						_ => Err(NotAnEmit)
+					}
+				_ => Err(NotAnEmit)
+			}
+		}
+		_ => Err(NotAnEmit)
+	}
+
+	## The nominal that names the struct of an emit: its tag and its item, `Bin_u32` or
+	## `Push_Hit`; `Push` alone for an item with no nominal.
+	emit_name : Emit -> Str
+	emit_name = |emit| {
+		item = match Ty.scalar_kind(emit.item) {
+			Ok(F32) => "_f32"
+			Ok(I32) => "_i32"
+			Ok(U32) => "_u32"
+			Ok(Bool) => "_bool"
+			Err(_) => match emit.item {
+				Named(name, _, _) => "_${Layout.short_name(name)}"
+				_ => ""
+			}
+		}
+		"Wgsl.${emit.tag}${item}"
 	}
 
 	tuple_fields : List(Code.Ty) -> List({ name : Str, ty : Code.Ty })
@@ -138,6 +185,10 @@ Layout :: {}.{
 		Named("Wgsl.Own", [item], _) => Layout.signature(item)
 		Named(_, _, backing) => Layout.signature(backing)
 		Record(_) => Layout.signature_of(Ty.record_fields(ty) ?? [])
+		TagUnion(_) => match Layout.emit_of(ty) {
+			Ok(emit) => Ok("emit${Layout.signature_of(emit.fields)?}")
+			Err(_) => Layout.type_in([], ty)
+		}
 		Tuple(elems) => Layout.signature_of(Layout.tuple_fields(elems))
 		_ => Layout.type_in([], ty)
 	}
@@ -195,7 +246,7 @@ Layout :: {}.{
 
 	## Whether a struct has a Bool anywhere below it. Its key holds the types of all leaves.
 	has_bool : Struct -> Bool
-	has_bool = |s| s.key.contains(":bool")
+	has_bool = |s| s.key.contains(":bool") and !s.key.starts_with("emit")
 
 	## The struct with the WGSL name `name` that has a Bool.
 	flagged : List(Struct), Str -> Try(Struct, [NotFlagged])
@@ -292,6 +343,7 @@ Layout :: {}.{
 		Named("Wgsl.Own", [item], _) => Layout.type_in(structs, item)
 		Named(_, _, backing) => Layout.type_in(structs, backing)
 		Record(_) | Tuple(_) => Layout.struct_named(structs, Layout.signature(ty)?)
+		TagUnion(_) if Layout.emit_of(ty).is_ok() => Layout.struct_named(structs, Layout.signature(ty)?)
 		F64 => Err(BadType("WGSL has no F64; annotate this as F32"))
 		Dec => Err(BadType("Dec is 128-bit fixed point and no GPU has it; annotate this as F32"))
 		I64 | U64 | I128 | U128 => Err(BadType("WGSL has no ${ty.name()}; use I32 or U32"))

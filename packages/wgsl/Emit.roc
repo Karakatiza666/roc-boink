@@ -32,34 +32,13 @@ Emit :: {}.{
 		untyped = Interface.input_slots(inputs_ty)?
 		outputs = Interface.outputs_of(root.result)?
 		results = Interface.output_slots(outputs, untyped.len().to_u32_wrap())?
-		surface = results.any(|slot| slot.access == Surface)
-		Emit.within_limit(root, untyped.concat(results), options.max_bindings)?
+		surface = results.any(|r| r.slot.access == Surface)
+		Emit.within_limit(root, untyped.concat(results.map(|r| r.slot)), options.max_bindings)?
 		structs = Layout.collect(graph, untyped, if (surface) Surface else Buffers)?
 		inputs = untyped.map_try(|slot| Ok({ ..slot, type_name: Layout.stored(structs, Layout.slot_item(root, slot.name)?)? }))?
-		items = match outputs {
-			Whole(item) => [item]
-			Several(fields) => fields.map(|field| field.item)
-		}
-		typed = if (surface) {
-			results
-		} else {
-			List.map2(results, items, |slot, item| (slot, item)).map_try(|(slot, item)| Ok({ ..slot, type_name: Layout.stored(structs, item)? }))?
-		}
-		kind = if (surface) {
-			Surface
-		} else {
-			match outputs {
-				Whole(_) => Buffer
-				Several(fields) => Several(
-					fields.map_try(
-						|field| {
-							value = Layout.store(structs, field.item, "o.${Ident.ident(field.name)}")?
-							Ok({ value, binding: "out_${field.name}" })
-						},
-					)?,
-				)
-			}
-		}
+		# A surface and an atomic binding have their type already.
+		typed = results.map_try(|r| if (surface or r.slot.atomic != NotAtomic) Ok(r.slot) else Ok({ ..r.slot, type_name: Layout.stored(structs, r.item)? }))?
+		kind = Emit.output_kind(outputs, structs)?
 		layout = inputs.concat(typed)
 		globals = layout.map(Layout.declare)
 		used = Emit.functions(graph, root, structs, options)?
@@ -84,6 +63,38 @@ Emit :: {}.{
 			},
 			layout,
 		})
+	}
+
+	## How the entry writes its result.
+	output_kind : Interface.Outputs, List(Layout.Struct) -> Try(Output.Kind, Refusal)
+	output_kind = |outputs, structs| match outputs {
+		Surface => Ok(Surface)
+		Whole(out) =>
+			match out.kind {
+				Own => Ok(Buffer)
+				_ => Ok(Writes("e", [Emit.target(structs, out, "result", "count", "e")?]))
+			}
+		Several(outs) => Ok(Writes("o", outs.map_try(|out| Emit.target(structs, out, "out_${out.name}", "out_${out.name}_count", "o.${Ident.ident(out.name)}"))?))
+	}
+
+	## The write of one output whose emit is the WGSL value `emit`.
+	target : List(Layout.Struct), Interface.Out, Str, Str, Str -> Try(Output.Target, Refusal)
+	target = |structs, out, binding, counter, emit| {
+		op = match out.kind {
+			Own => Own
+			Scatter => Scatter
+			Append => Append
+			Sum | SumWrap => Bins("atomicAdd")
+			Min => Bins("atomicMin")
+			Max => Bins("atomicMax")
+			Or => Bins("atomicOr")
+		}
+		# An Own output is the item; the item of another kind is the `value` of its emit.
+		item = match out.kind {
+			Own => emit
+			_ => "${emit}.value"
+		}
+		Ok({ op, binding, counter, emit, stored: Layout.store(structs, out.item, item)? })
 	}
 
 	## One Roc function as the WGSL function `name`, for a hand-written skeleton: its helpers

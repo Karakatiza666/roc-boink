@@ -1,7 +1,8 @@
 # The CPU twins of the cases of tests/wgsl/gpu/cases: each kernel run by `Interp` on the inputs
 # of its case, printed as hex lines (tests/wgsl/gpu/gen.sh with the reify compiler). A line is
 # `//@@ CASE in|out BINDING HEX`; `//!!` lines say what failed. The inputs are the ones the
-# manifests give as `init`, and gen.sh checks them. `double`, `escape`, `flags` and `searched` are
+# manifests give as `init`, and gen.sh checks them. `double`, `escape`, `flags`, `searched` and the
+# output-kind kernels (`place`, `touches`, `binned`, `contacts`) are
 # the functions of tests/wgsl/main.roc; the mandelbrot kernels are `mandelbrot.Math` (scripts/mandelbrot-kernels.sh).
 # The twin of the scan is `Scan.exclusive` (tests/wgsl/skeleton), not `Interp`.
 app [main!] { mandelbrot: "../../../packages/mandelbrot/main.roc", wgsl: "../../../packages/wgsl/main.roc", scan: "../skeleton/main.roc" }
@@ -70,6 +71,71 @@ searched = |id, inputs| {
 		}
 	}
 	{ found: Wgsl.own(0), turns: Wgsl.own(4) }
+}
+
+# ---- output kinds: the kernels of tests/wgsl/main.roc ----
+
+Ranked : { key : U32, rank : U32 }
+
+PlaceIn : { ranked : Wgsl.Buffer(Ranked), params : Wgsl.Buffer({ n : U32 }) }
+
+place : Wgsl.Id, PlaceIn -> Wgsl.Scatter(U32)
+place = |id, inputs| {
+	if id.index >= inputs.params.at(0).n {
+		return Skip
+	}
+	e = inputs.ranked.at(id.index)
+	Write(e.rank, e.key)
+}
+
+Touch := { body : U32, deep : Bool, depth : F32 }
+
+Ball : { y : F32, r : F32 }
+
+TouchIn : { balls : Wgsl.Buffer(Ball), params : Wgsl.Buffer({ n : U32, floor : F32 }) }
+
+touches : Wgsl.Id, TouchIn -> Wgsl.Append(Touch)
+touches = |id, inputs| {
+	p = inputs.params.at(0)
+	if id.index >= p.n {
+		return Skip
+	}
+	b = inputs.balls.at(id.index)
+	depth = p.floor - (b.y - b.r)
+	if (depth > 0) Push(Touch.({ body: id.index, deep: depth > 1, depth })) else Skip
+}
+
+BinOut : { count : Wgsl.Sum(U32), high : Wgsl.Max(I32), low : Wgsl.Min(I32), mask : Wgsl.Or(U32), seen : Wgsl.Own(U32), total : Wgsl.SumWrap(U32) }
+
+binned : Wgsl.Id, { xs : Wgsl.Buffer(I32) } -> BinOut
+binned = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	bin = x.to_u32_wrap().bitwise_and(3)
+	{
+		count: Bin(bin, 1),
+		high: Bin(bin, x),
+		low: if (x == 0) Skip else Bin(bin, x),
+		mask: Bin(bin, x.to_u32_wrap()),
+		seen: Wgsl.own(bin),
+		total: Bin(0, x.to_u32_wrap()),
+	}
+}
+
+ContactOut : { deep : Wgsl.Sum(U32), hits : Wgsl.Append(U32), marks : Wgsl.Scatter(F32) }
+
+contacts : Wgsl.Id, TouchIn -> ContactOut
+contacts = |id, inputs| {
+	p = inputs.params.at(0)
+	if id.index >= p.n {
+		return { deep: Skip, hits: Skip, marks: Skip }
+	}
+	b = inputs.balls.at(id.index)
+	depth = p.floor - (b.y - b.r)
+	{
+		deep: if (depth > 1) Bin(0, 1) else Skip,
+		hits: if (depth > 0) Push(id.index) else Skip,
+		marks: Write(p.n - 1 - id.index, depth),
+	}
 }
 
 # ---- bytes ----
@@ -260,23 +326,132 @@ wgsl_searched = {
 	name = "wgsl_searched"
 	compiled = Wgsl.compile(searched)
 	xs = [0, 2, 3, 9].map(|x| Value.U32(x))
-	result = Interp.run_outputs(Wgsl.describe(searched), [{ name: "xs", items: xs }], 4)
-	output = |wanted| match result {
-		Ok(outputs) => match outputs.find_first(|o| o.name == wanted) {
-			Ok(found) => Ok(found.items)
-			Err(_) => Err(Unbound("output ${wanted}"))
-		}
-		Err(e) => Err(e)
-	}
+	result = Interp.run_outputs(Wgsl.describe(searched), [{ name: "xs", items: xs }], { count: 4, padded: Bool.False, outputs: [{ name: "found", init: Own }, { name: "turns", init: Own }] })
 	[
 		in_line(name, 0, slot_of(compiled, 0), xs),
-		out_line(name, 1, slot_of(compiled, 1), output("found")),
-		out_line(name, 2, slot_of(compiled, 2), output("turns")),
+		out_line(name, 1, slot_of(compiled, 1), got_of(result, "found", Items)),
+		out_line(name, 2, slot_of(compiled, 2), got_of(result, "turns", Items)),
+	]
+}
+
+## The items of the output `wanted` of a run as its binding holds them: an Append has its
+## counter (`Count`) and its items (`Items`).
+got_of : Try(List({ name : Str, got : Interp.Got }), Interp.Error), Str, [Items, Count] -> Try(List(Value), Interp.Error)
+got_of = |result, wanted, part| {
+	outputs = result?
+	found = match outputs.find_first(|o| o.name == wanted) {
+		Ok(o) => o
+		Err(_) => return Err(Unbound("output ${wanted}"))
+	}
+	match (found.got, part) {
+		(Own(items), Items) => Ok(items)
+		(Scatter(items), Items) => Ok(items)
+		(Bins(items), Items) => Ok(items)
+		(Append(list), Count) => Ok([Value.U32(list.count)])
+		(Append(list), Items) => Ok(list.items)
+		_ => Err(Unbound("the counter of ${wanted}"))
+	}
+}
+
+## The line of the items of an Append: the pushes, then zero bytes up to `capacity` items.
+list_line : Str, U32, Try(Wgsl.Slot, [NoSlot]), Try(List(Value), Interp.Error), U32 -> Str
+list_line = |name, binding, slot, result, capacity| match (result, slot) {
+	(Ok(items), Ok(s)) => match Interp.pack(s, items) {
+		Ok(bytes) => "//@@ ${name} out ${binding.to_str()} ${hex(bytes.concat(List.repeat(0, (capacity * s.stride).to_u64() - bytes.len())))}"
+		Err(e) => "//!! ${name} out ${binding.to_str()}: ${e.to_str()}"
+	}
+	(Err(e), _) => "//!! ${name} out ${binding.to_str()}: ${e.to_str()}"
+	(_, Err(_)) => "//!! ${name} out ${binding.to_str()}: no layout slot"
+}
+
+ball_items : List(Value)
+ball_items = [0, 2, 0.25, 3, 1, 1.4, 0.2, 5, -1, 2.5].map(|y| Value.Fields([field("r", Value.F32(0.5)), field("y", Value.F32(y))]))
+
+ball_params : List(Value)
+ball_params = [Value.Fields([field("floor", Value.F32(1)), field("n", Value.U32(10))])]
+
+## A Scatter: entry 5 is past `n`, so its index keeps the 7 of the init.
+wgsl_place : List(Str)
+wgsl_place = {
+	name = "wgsl_place"
+	compiled = Wgsl.compile(place)
+	params = [Value.Fields([field("n", Value.U32(5))])]
+	ranked = [(10, 3), (11, 0), (12, 5), (13, 1), (14, 2), (99, 4)].map(|(key, rank)| Value.Fields([field("key", Value.U32(key)), field("rank", Value.U32(rank))]))
+	target = List.repeat(Value.U32(7), 6)
+	result = Interp.run_outputs(Wgsl.describe(place), [{ name: "params", items: params }, { name: "ranked", items: ranked }], { count: 6, padded: Bool.True, outputs: [{ name: "result", init: Scatter(target) }] })
+	[
+		in_line(name, 0, slot_of(compiled, 0), params),
+		in_line(name, 1, slot_of(compiled, 1), ranked),
+		in_line(name, 2, slot_of(compiled, 2), target),
+		out_line(name, 2, slot_of(compiled, 2), got_of(result, "result", Items)),
+	]
+}
+
+## An Append of 6 touches in a list of 16, with a Bool in each item.
+wgsl_touches : List(Str)
+wgsl_touches = {
+	name = "wgsl_touches"
+	compiled = Wgsl.compile(touches)
+	buffers = [{ name: "balls", items: ball_items }, { name: "params", items: ball_params }]
+	result = Interp.run_outputs(Wgsl.describe(touches), buffers, { count: 10, padded: Bool.True, outputs: [{ name: "result", init: Append({ start: 0, capacity: 16 }) }] })
+	[
+		in_line(name, 0, slot_of(compiled, 0), ball_items),
+		in_line(name, 1, slot_of(compiled, 1), ball_params),
+		out_line(name, 2, slot_of(compiled, 2), got_of(result, "result", Count)),
+		list_line(name, 3, slot_of(compiled, 3), got_of(result, "result", Items), 16),
+	]
+}
+
+## Every combining kind, with bins that start from their inits, and an Own output.
+wgsl_binned : List(Str)
+wgsl_binned = {
+	name = "wgsl_binned"
+	compiled = Wgsl.compile(binned)
+	xs = [5, -3, 8, 2, -7, 13, 0, 6].map(|x| Value.I32(x))
+	count = List.repeat(Value.U32(0), 4)
+	high = List.repeat(Value.I32(-100), 4)
+	low = List.repeat(Value.I32(100), 4)
+	mask = [Value.U32(0), Value.U32(0), Value.U32(0x100), Value.U32(0)]
+	total = [Value.U32(0xFFFFFFF0)]
+	inits = [{ name: "count", init: Bins(count) }, { name: "high", init: Bins(high) }, { name: "low", init: Bins(low) }, { name: "mask", init: Bins(mask) }, { name: "seen", init: Own }, { name: "total", init: Bins(total) }]
+	result = Interp.run_outputs(Wgsl.describe(binned), [{ name: "xs", items: xs }], { count: 8, padded: Bool.True, outputs: inits })
+	[
+		in_line(name, 0, slot_of(compiled, 0), xs),
+		in_line(name, 1, slot_of(compiled, 1), count),
+		out_line(name, 1, slot_of(compiled, 1), got_of(result, "count", Items)),
+		in_line(name, 2, slot_of(compiled, 2), high),
+		out_line(name, 2, slot_of(compiled, 2), got_of(result, "high", Items)),
+		in_line(name, 3, slot_of(compiled, 3), low),
+		out_line(name, 3, slot_of(compiled, 3), got_of(result, "low", Items)),
+		in_line(name, 4, slot_of(compiled, 4), mask),
+		out_line(name, 4, slot_of(compiled, 4), got_of(result, "mask", Items)),
+		out_line(name, 5, slot_of(compiled, 5), got_of(result, "seen", Items)),
+		in_line(name, 6, slot_of(compiled, 6), total),
+		out_line(name, 6, slot_of(compiled, 6), got_of(result, "total", Items)),
+	]
+}
+
+## A Sum, an Append and a Scatter in one kernel with no Own output.
+wgsl_contacts : List(Str)
+wgsl_contacts = {
+	name = "wgsl_contacts"
+	compiled = Wgsl.compile(contacts)
+	buffers = [{ name: "balls", items: ball_items }, { name: "params", items: ball_params }]
+	marks = List.repeat(Value.F32(0), 10)
+	inits = [{ name: "deep", init: Bins([Value.U32(0)]) }, { name: "hits", init: Append({ start: 0, capacity: 16 }) }, { name: "marks", init: Scatter(marks) }]
+	result = Interp.run_outputs(Wgsl.describe(contacts), buffers, { count: 10, padded: Bool.True, outputs: inits })
+	[
+		in_line(name, 0, slot_of(compiled, 0), ball_items),
+		in_line(name, 1, slot_of(compiled, 1), ball_params),
+		out_line(name, 2, slot_of(compiled, 2), got_of(result, "deep", Items)),
+		out_line(name, 3, slot_of(compiled, 3), got_of(result, "hits", Count)),
+		list_line(name, 4, slot_of(compiled, 4), got_of(result, "hits", Items), 16),
+		out_line(name, 5, slot_of(compiled, 5), got_of(result, "marks", Items)),
 	]
 }
 
 main! = |_args| {
-	lines = List.join([mandelbrot_reduce_count, mandelbrot_reduce_sum, mandelbrot_direct, wgsl_double, wgsl_escape, wgsl_flags, wgsl_scan, wgsl_searched])
+	lines = List.join([mandelbrot_reduce_count, mandelbrot_reduce_sum, mandelbrot_direct, wgsl_double, wgsl_escape, wgsl_flags, wgsl_scan, wgsl_searched, wgsl_place, wgsl_touches, wgsl_binned, wgsl_contacts])
 	for line in lines {
 		echo!("${line}\n")
 	}

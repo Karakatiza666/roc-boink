@@ -978,17 +978,21 @@ pose_value = |p| Value.Fields([{ name: "x", value: Value.F32(p.x) }, { name: "y"
 event_value : Event -> Value
 event_value = |e| Value.Fields([{ name: "impulse", value: Value.F32(e.impulse) }, { name: "other", value: Value.U32(e.other) }])
 
+## A run of `count` invocations, not padded, of outputs that are all `Own`.
+owns : U32, List(Str) -> { count : U32, padded : Bool, outputs : List({ name : Str, init : Interp.Init }) }
+owns = |count, names| { count, padded: Bool.False, outputs: names.map(|name| { name, init: Own }) }
+
 # `run_outputs` gives each output, in name order, as the direct call does; index 3 is past `n`.
 expect {
 	poses = move_poses.map(|p| Pose.(p))
 	inputs = { poses: Wgsl.Buffer.from_list(poses), params: Wgsl.Buffer.from_list([{ n: 3 }]) }
 	direct = ids(4).map(|i| fallen(Wgsl.Id.at(i), inputs))
 	buffers = [{ name: "params", items: [Value.Fields([{ name: "n", value: Value.U32(3) }])] }, { name: "poses", items: poses.map(pose_value) }]
-	Interp.run_outputs(Wgsl.describe(fallen), buffers, 4)
+	Interp.run_outputs(Wgsl.describe(fallen), buffers, owns(4, ["event", "hits", "pose"]))
 		== Ok([
-			{ name: "event", items: direct.map(|r| event_value(r.event.value)) },
-			{ name: "hits", items: direct.map(|r| Value.U32(r.hits.value)) },
-			{ name: "pose", items: direct.map(|r| pose_value(r.pose.value)) },
+			{ name: "event", got: Own(direct.map(|r| event_value(r.event.value))) },
+			{ name: "hits", got: Own(direct.map(|r| Value.U32(r.hits.value))) },
+			{ name: "pose", got: Own(direct.map(|r| pose_value(r.pose.value))) },
 		])
 }
 
@@ -1028,10 +1032,10 @@ search_xs = [0, 2, 3, 9]
 expect {
 	inputs = { xs: Wgsl.Buffer.from_list(search_xs) }
 	direct = ids(4).map(|i| searched(Wgsl.Id.at(i), inputs))
-	Interp.run_outputs(Wgsl.describe(searched), [{ name: "xs", items: search_xs.map(|x| Value.U32(x)) }], 4)
+	Interp.run_outputs(Wgsl.describe(searched), [{ name: "xs", items: search_xs.map(|x| Value.U32(x)) }], owns(4, ["found", "turns"]))
 		== Ok([
-			{ name: "found", items: direct.map(|r| Value.U32(r.found.value)) },
-			{ name: "turns", items: direct.map(|r| Value.U32(r.turns.value)) },
+			{ name: "found", got: Own(direct.map(|r| Value.U32(r.found.value))) },
+			{ name: "turns", got: Own(direct.map(|r| Value.U32(r.turns.value))) },
 		])
 }
 
@@ -1057,7 +1061,7 @@ expect
 expect {
 	inputs = [{ name: "xs", items: double_xs.map(|x| Value.F32(x)) }]
 	match Interp.dispatch(Wgsl.describe(double), inputs, 5) {
-		Ok(items) => Interp.run_outputs(Wgsl.describe(owned), inputs, 5) == Ok([{ name: "result", items }])
+		Ok(items) => Interp.run_outputs(Wgsl.describe(owned), inputs, owns(5, ["result"])) == Ok([{ name: "result", got: Own(items) }])
 		Err(_) => Bool.False
 	}
 }
@@ -1120,10 +1124,10 @@ expect
 expect {
 	inputs = { xs: Wgsl.Buffer.from_list(search_xs) }
 	direct = ids(4).map(|i| hit_step(Wgsl.Id.at(i), inputs))
-	Interp.run_outputs(Wgsl.describe(hit_step), [{ name: "xs", items: search_xs.map(|x| Value.U32(x)) }], 4)
+	Interp.run_outputs(Wgsl.describe(hit_step), [{ name: "xs", items: search_xs.map(|x| Value.U32(x)) }], owns(4, ["hit", "seen"]))
 		== Ok([
-			{ name: "hit", items: direct.map(|r| Value.Fields([{ name: "at", value: Value.U32(r.hit.value.at) }, { name: "live", value: Value.Boolean(r.hit.value.live) }])) },
-			{ name: "seen", items: direct.map(|r| Value.Fields([{ name: "odd", value: Value.Boolean(r.seen.value.odd) }])) },
+			{ name: "hit", got: Own(direct.map(|r| Value.Fields([{ name: "at", value: Value.U32(r.hit.value.at) }, { name: "live", value: Value.Boolean(r.hit.value.live) }]))) },
+			{ name: "seen", got: Own(direct.map(|r| Value.Fields([{ name: "odd", value: Value.Boolean(r.seen.value.odd) }]))) },
 		])
 }
 
@@ -1154,6 +1158,378 @@ nine = |id, inputs| {
 
 expect refusal(Wgsl.compile(nine)).contains("9 bindings, and a kernel binds at most 8")
 
+# ---- output kinds: Scatter, Append and bins (row XL5) ----
+
+Ranked : { key : U32, rank : U32 }
+
+PlaceIn : { ranked : Wgsl.Buffer(Ranked), params : Wgsl.Buffer({ n : U32 }) }
+
+## A permutation: entry `i` goes to its rank, so no two invocations write one index.
+place : Wgsl.Id, PlaceIn -> Wgsl.Scatter(U32)
+place = |id, inputs| {
+	if id.index >= inputs.params.at(0).n {
+		return Skip
+	}
+	e = inputs.ranked.at(id.index)
+	Write(e.rank, e.key)
+}
+
+## Two entries write the index `key % 4`.
+collide : Wgsl.Id, PlaceIn -> Wgsl.Scatter(U32)
+collide = |id, inputs| {
+	e = inputs.ranked.at(id.index)
+	Write(e.key.rem_by(4), id.index)
+}
+
+## No guard: a padded run reads past the end of `xs`.
+unguarded : Wgsl.Id, TwinIn -> Wgsl.Scatter(U32)
+unguarded = |id, inputs| Write(id.index, inputs.xs.at(id.index))
+
+place_ranked : List(Ranked)
+place_ranked = [{ key: 10, rank: 3 }, { key: 11, rank: 0 }, { key: 12, rank: 5 }, { key: 13, rank: 1 }, { key: 14, rank: 2 }, { key: 99, rank: 4 }]
+
+ranked_value : Ranked -> Value
+ranked_value = |e| Value.Fields([{ name: "key", value: Value.U32(e.key) }, { name: "rank", value: Value.U32(e.rank) }])
+
+place_buffers : Interp.Buffers
+place_buffers = [{ name: "params", items: [Value.Fields([{ name: "n", value: Value.U32(5) }])] }, { name: "ranked", items: place_ranked.map(ranked_value) }]
+
+scatter_value : Wgsl.Scatter(U32) -> Value
+scatter_value = |e| match e {
+	Write(at, x) => Value.Tagged("Write", [Value.U32(at), Value.U32(x)])
+	Skip => Value.Tagged("Skip", [])
+}
+
+## One output of a run of `count` invocations.
+one : U32, Bool, Str, Interp.Init -> { count : U32, padded : Bool, outputs : List({ name : Str, init : Interp.Init }) }
+one = |count, padded, name, init| { count, padded, outputs: [{ name, init }] }
+
+u32s : List(U32) -> List(Value)
+u32s = |xs| xs.map(|x| Value.U32(x))
+
+i32s : List(I32) -> List(Value)
+i32s = |xs| xs.map(|x| Value.I32(x))
+
+# The description gives each emit as the direct call does.
+expect {
+	inputs = { ranked: Wgsl.Buffer.from_list(place_ranked), params: Wgsl.Buffer.from_list([{ n: 5 }]) }
+	direct = ids(6).map(|i| scatter_value(place(Wgsl.Id.at(i), inputs)))
+	Interp.dispatch(Wgsl.describe(place), place_buffers, 6) == Ok(direct)
+}
+
+# Entry 5 is past `n`, so index 4 keeps its item; the guard holds in the padded run too.
+expect {
+	want = Ok([{ name: "result", got: Scatter(u32s([11, 13, 14, 10, 7, 12])) }])
+	target = Scatter(u32s(List.repeat(7, 6)))
+	Interp.run_outputs(Wgsl.describe(place), place_buffers, one(6, Bool.False, "result", target)) == want
+		and Interp.run_outputs(Wgsl.describe(place), place_buffers, one(6, Bool.True, "result", target)) == want
+}
+
+expect Interp.run_outputs(Wgsl.describe(collide), place_buffers, one(6, Bool.False, "result", Scatter(u32s(List.repeat(0, 6))))) == Err(Race("invocations 0 and 4 both write index 2 of result"))
+expect Interp.run_outputs(Wgsl.describe(place), place_buffers, one(6, Bool.False, "result", Scatter(u32s([0, 0, 0])))) == Err(OutOfRange("invocation 0 writes index 3 of 3 of result"))
+
+# 5 items need no guard in a run of 5; the padded run of 64 reads `xs[5]`.
+expect {
+	inputs = [{ name: "xs", items: u32s([4, 3, 2, 1, 0]) }]
+	target = Scatter(u32s(List.repeat(9, 5)))
+	Interp.run_outputs(Wgsl.describe(unguarded), inputs, one(5, Bool.False, "result", target)) == Ok([{ name: "result", got: Scatter(u32s([4, 3, 2, 1, 0])) }])
+		and Interp.run_outputs(Wgsl.describe(unguarded), inputs, one(5, Bool.True, "result", target)) == Err(OutOfRange("xs[5]"))
+}
+
+## A push from every invocation, with no guard and no read.
+every : Wgsl.Id, TwinIn -> Wgsl.Append(U32)
+every = |id, _inputs| Push(id.index)
+
+# The padded run is whole workgroups of 64: 5 and 64 invocations push 64, 65 push 128.
+expect {
+	pushes = |count| match Interp.run_outputs(Wgsl.describe(every), [], one(count, Bool.True, "result", Append({ start: 0, capacity: 0 }))) {
+		Ok([{ name: _, got: Append(list) }]) => list.count
+		_ => 0
+	}
+	(pushes(5), pushes(64), pushes(65)) == (64, 64, 128)
+}
+
+# A run of 64 has no padding.
+expect {
+	inputs = [{ name: "xs", items: u32s(ids(64)) }]
+	Interp.run_outputs(Wgsl.describe(unguarded), inputs, one(64, Bool.True, "result", Scatter(u32s(List.repeat(0, 64))))) == Ok([{ name: "result", got: Scatter(u32s(ids(64))) }])
+}
+
+expect
+	match Wgsl.compile(place) {
+		Ok(compiled) => {
+			source = compiled.kernel.source
+			(
+				compiled.layout.map(|slot| (slot.name, slot.role, slot.atomic, slot.type_name)) == [("in_params", Input, NotAtomic, "S_1a769bf7"), ("in_ranked", Input, NotAtomic, "S_39667548"), ("result", Scatter, NotAtomic, "u32")]
+					and !source.contains("arrayLength(&result)) {\n\t\treturn;")
+					and source.contains("Write_u32(0u, 0u, u32())")
+					and source.contains("if (e.tag == 1u && e.at < arrayLength(&result)) {\n\t\tresult[e.at] = e.value;\n\t}")
+			)
+		}
+		Err(_) => Bool.False
+	}
+
+Touch := { body : U32, deep : Bool, depth : F32 }
+
+Ball : { y : F32, r : F32 }
+
+TouchIn : { balls : Wgsl.Buffer(Ball), params : Wgsl.Buffer({ n : U32, floor : F32 }) }
+
+## A touch for each ball below the floor, in an append list.
+touches : Wgsl.Id, TouchIn -> Wgsl.Append(Touch)
+touches = |id, inputs| {
+	p = inputs.params.at(0)
+	if id.index >= p.n {
+		return Skip
+	}
+	b = inputs.balls.at(id.index)
+	depth = p.floor - (b.y - b.r)
+	if (depth > 0) Push(Touch.({ body: id.index, deep: depth > 1, depth })) else Skip
+}
+
+touch_ys : List(F32)
+touch_ys = [0, 2, 0.25, 3, 1, 1.4, 0.2, 5, -1, 2.5]
+
+touch_buffers : Interp.Buffers
+touch_buffers = [
+	{ name: "balls", items: touch_ys.map(|y| Value.Fields([{ name: "r", value: Value.F32(0.5) }, { name: "y", value: Value.F32(y) }])) },
+	{ name: "params", items: [Value.Fields([{ name: "floor", value: Value.F32(1) }, { name: "n", value: Value.U32(10) }])] },
+]
+
+touch_value : Touch -> Value
+touch_value = |t| Value.Fields([{ name: "body", value: Value.U32(t.body) }, { name: "deep", value: Value.Boolean(t.deep) }, { name: "depth", value: Value.F32(t.depth) }])
+
+## The pushes of the direct calls, in invocation order.
+touch_pushes : List(Value)
+touch_pushes = {
+	inputs = { balls: Wgsl.Buffer.from_list(touch_ys.map(|y| { y, r: 0.5 })), params: Wgsl.Buffer.from_list([{ n: 10, floor: 1 }]) }
+	ids(12).fold(
+		[],
+		|acc, i| match touches(Wgsl.Id.at(i), inputs) {
+			Push(t) => acc.append(touch_value(t))
+			Skip => acc
+		},
+	)
+}
+
+append_of : U32, U32 -> { count : U32, padded : Bool, outputs : List({ name : Str, init : Interp.Init }) }
+append_of = |start, capacity| one(10, Bool.True, "result", Append({ start, capacity }))
+
+# Six pushes, in invocation order; with the counter at 3, slots 3 to 7 hold the first five.
+expect touch_pushes.len() == 6
+expect Interp.run_outputs(Wgsl.describe(touches), touch_buffers, append_of(0, 16)) == Ok([{ name: "result", got: Append({ count: 6, items: touch_pushes, dropped: 0 }) }])
+expect Interp.run_outputs(Wgsl.describe(touches), touch_buffers, append_of(0, 4)) == Ok([{ name: "result", got: Append({ count: 6, items: touch_pushes.take_first(4), dropped: 2 }) }])
+expect Interp.run_outputs(Wgsl.describe(touches), touch_buffers, append_of(3, 8)) == Ok([{ name: "result", got: Append({ count: 9, items: touch_pushes.take_first(5), dropped: 1 }) }])
+
+# An append list read back from the GPU has the same items in another order.
+expect Interp.same_set(touch_pushes, touch_pushes.drop_first(3).concat(touch_pushes.take_first(3)))
+expect !Interp.same_set(touch_pushes, touch_pushes.drop_first(1).append(touch_pushes.last() ?? Value.Unset))
+expect !Interp.same_set(touch_pushes.drop_first(1), touch_pushes)
+
+expect
+	match Wgsl.compile(touches) {
+		Ok(compiled) => {
+			source = compiled.kernel.source
+			(
+				compiled.layout.map(|slot| (slot.name, slot.slot, slot.stride, slot.role, slot.type_name)) == [("in_balls", 0, 8, Input, "S_c8d5351a"), ("in_params", 1, 8, Input, "S_50b72f56"), ("count", 2, 4, AppendCount, "atomic<u32>"), ("result", 3, 12, AppendItems, "Touch_s")]
+					and source.contains("var<storage, read_write> count : array<atomic<u32>>;")
+					and source.contains("\tif (e.tag == 1u) {\n\t\tlet slot = atomicAdd(&count[0], 1u);\n\t\tif (slot < arrayLength(&result)) {\n\t\t\tresult[slot] = Touch_store(e.value);")
+					and source.contains("struct Push_Touch {\n\ttag : u32,\n\tvalue : Touch,\n}")
+					and !source.contains("Push_Touch_s")
+			)
+		}
+		Err(_) => Bool.False
+	}
+
+BinIn : { xs : Wgsl.Buffer(I32) }
+
+BinOut : { count : Wgsl.Sum(U32), high : Wgsl.Max(I32), low : Wgsl.Min(I32), mask : Wgsl.Or(U32), seen : Wgsl.Own(U32), total : Wgsl.SumWrap(U32) }
+
+## Every combining kind, and an Own output that gives the domain.
+binned : Wgsl.Id, BinIn -> BinOut
+binned = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	bin = x.to_u32_wrap().bitwise_and(3)
+	{
+		count: Bin(bin, 1),
+		high: Bin(bin, x),
+		low: if (x == 0) Skip else Bin(bin, x),
+		mask: Bin(bin, x.to_u32_wrap()),
+		seen: Wgsl.own(bin),
+		total: Bin(0, x.to_u32_wrap()),
+	}
+}
+
+bin_xs : List(I32)
+bin_xs = [5, -3, 8, 2, -7, 13, 0, 6]
+
+bin_inits : List({ name : Str, init : Interp.Init })
+bin_inits = [
+	{ name: "count", init: Bins(u32s([0, 0, 0, 0])) },
+	{ name: "high", init: Bins(i32s([-100, -100, -100, -100])) },
+	{ name: "low", init: Bins(i32s([100, 100, 100, 100])) },
+	{ name: "mask", init: Bins(u32s([0, 0, 0, 0])) },
+	{ name: "seen", init: Own },
+	{ name: "total", init: Bins(u32s([0])) },
+]
+
+bins_run : List({ name : Str, init : Interp.Init }) -> Try(List({ name : Str, got : Interp.Got }), Interp.Error)
+bins_run = |inits| Interp.run_outputs(Wgsl.describe(binned), [{ name: "xs", items: i32s(bin_xs) }], { count: 8, padded: Bool.True, outputs: inits })
+
+## The emits of one direct call, in name order.
+bin_values : BinOut -> List(Value)
+bin_values = |r| {
+	tag = |name, at, amount| Value.Tagged(name, [Value.U32(at), amount])
+	skip = Value.Tagged("Skip", [])
+	count = match r.count {
+		Bin(at, n) => tag("Bin", at, Value.U32(n))
+		Skip => skip
+	}
+	high = match r.high {
+		Bin(at, n) => tag("Bin", at, Value.I32(n))
+		Skip => skip
+	}
+	low = match r.low {
+		Bin(at, n) => tag("Bin", at, Value.I32(n))
+		Skip => skip
+	}
+	mask = match r.mask {
+		Bin(at, n) => tag("Bin", at, Value.U32(n))
+		Skip => skip
+	}
+	total = match r.total {
+		Bin(at, n) => tag("Bin", at, Value.U32(n))
+		Skip => skip
+	}
+	[count, high, low, mask, Value.U32(r.seen.value), total]
+}
+
+expect {
+	inputs = { xs: Wgsl.Buffer.from_list(bin_xs) }
+	direct = ids(8).map(|i| bin_values(binned(Wgsl.Id.at(i), inputs)))
+	names = ["count", "high", "low", "mask", "seen", "total"]
+	got = Interp.dispatch(Wgsl.describe(binned), [{ name: "xs", items: i32s(bin_xs) }], 8)
+		.map_ok(|values| values.map(|v| names.map(|name| v.get_field(name) ?? Value.Unset)))
+	got == Ok(direct)
+}
+
+# Bins 0 to 3 of 5, -3, 8, 2, -7, 13, 0, 6 are 1, 1, 0, 2, 1, 1, 0, 2; the total wraps.
+expect
+	bins_run(bin_inits)
+		== Ok([
+			{ name: "count", got: Bins(u32s([2, 4, 2, 0])) },
+			{ name: "high", got: Bins(i32s([8, 13, 6, -100])) },
+			{ name: "low", got: Bins(i32s([8, -7, 2, 100])) },
+			{ name: "mask", got: Bins(u32s([8, 0xFFFFFFFD, 6, 0])) },
+			{ name: "seen", got: Own(u32s([1, 1, 0, 2, 1, 1, 0, 2])) },
+			{ name: "total", got: Bins(u32s([24])) },
+		])
+
+# The init list names each output once, with an init of its kind.
+expect bins_run(bin_inits.drop_last(1)) == Err(Mismatch("no init for the output `total`"))
+expect bins_run(bin_inits.append({ name: "spare", init: Own })) == Err(Mismatch("the kernel has no output `spare`"))
+expect bins_run(bin_inits.drop_first(1).prepend({ name: "count", init: Own })) == Err(Mismatch("the output `count` is a Sum, and its init is not"))
+expect bins_run(bin_inits.map(|i| if (i.name == "seen") { name: "seen", init: Bins([]) } else i)) == Err(Mismatch("the output `seen` is a Own, and its init is not"))
+expect bins_run(bin_inits.map(|i| if (i.name == "total") { name: "total", init: Bins([]) } else i)) == Err(OutOfRange("invocation 0 writes bin 0 of 0 of out_total"))
+expect bins_run(bin_inits.map(|i| if (i.name == "count") { name: "count", init: Bins(u32s([0, 0xFFFFFFFF, 0, 0])) } else i)) == Err(Overflow("bin 1 of out_count"))
+
+## A Sum that wraps is an overflow; SumWrap is the kind that wraps.
+summed : Wgsl.Id, BinIn -> Wgsl.Sum(U32)
+summed = |id, inputs| Bin(0, inputs.xs.at(id.index).to_u32_wrap())
+
+expect Interp.run_outputs(Wgsl.describe(summed), [{ name: "xs", items: i32s(bin_xs) }], one(8, Bool.False, "result", Bins(u32s([0])))) == Err(Overflow("bin 0 of result"))
+
+expect
+	match Wgsl.compile(binned) {
+		Ok(compiled) => {
+			source = compiled.kernel.source
+			(
+				compiled.layout.map(|slot| (slot.name, slot.role, slot.atomic, slot.type_name)) == [("in_xs", Input, NotAtomic, "i32"), ("out_count", Bins, AtomicU32, "atomic<u32>"), ("out_high", Bins, AtomicI32, "atomic<i32>"), ("out_low", Bins, AtomicI32, "atomic<i32>"), ("out_mask", Bins, AtomicU32, "atomic<u32>"), ("out_seen", Own, NotAtomic, "u32"), ("out_total", Bins, AtomicU32, "atomic<u32>")]
+					and source.contains("if (item >= arrayLength(&out_seen)) {")
+					and source.contains("if (o.count.tag == 1u && o.count.at < arrayLength(&out_count)) {\n\t\tatomicAdd(&out_count[o.count.at], o.count.value);")
+					and source.contains("\tatomicMax(&out_high[o.high.at], o.high.value);")
+					and source.contains("\tatomicMin(&out_low[o.low.at], o.low.value);")
+					and source.contains("\tatomicOr(&out_mask[o.mask.at], o.mask.value);")
+					and source.contains("\tatomicAdd(&out_total[o.total.at], o.total.value);")
+					and source.contains("Bin_i32(0u, 0u, i32())")
+					and source.contains("\tout_seen[item] = o.seen;")
+			)
+		}
+		Err(_) => Bool.False
+	}
+
+ContactOut : { deep : Wgsl.Sum(U32), hits : Wgsl.Append(U32), marks : Wgsl.Scatter(F32) }
+
+## An Append, a Scatter and a Sum, and no Own output: the kernel guards.
+contacts : Wgsl.Id, TouchIn -> ContactOut
+contacts = |id, inputs| {
+	p = inputs.params.at(0)
+	if id.index >= p.n {
+		return { deep: Skip, hits: Skip, marks: Skip }
+	}
+	b = inputs.balls.at(id.index)
+	depth = p.floor - (b.y - b.r)
+	{
+		deep: if (depth > 1) Bin(0, 1) else Skip,
+		hits: if (depth > 0) Push(id.index) else Skip,
+		marks: Write(p.n - 1 - id.index, depth),
+	}
+}
+
+contact_inits : List({ name : Str, init : Interp.Init })
+contact_inits = [{ name: "deep", init: Bins(u32s([0])) }, { name: "hits", init: Append({ start: 0, capacity: 16 }) }, { name: "marks", init: Scatter(List.repeat(Value.F32(0), 10)) }]
+
+expect {
+	depths = ids(10).map(|i| Value.F32(1 - ((touch_ys.get((9 - i).to_u64()) ?? 0) - 0.5)))
+	Interp.run_outputs(Wgsl.describe(contacts), touch_buffers, { count: 10, padded: Bool.True, outputs: contact_inits })
+		== Ok([
+			{ name: "deep", got: Bins(u32s([4])) },
+			{ name: "hits", got: Append({ count: 6, items: u32s([0, 2, 4, 5, 6, 8]), dropped: 0 }) },
+			{ name: "marks", got: Scatter(depths) },
+		])
+}
+
+expect
+	match Wgsl.compile(contacts) {
+		Ok(compiled) => {
+			source = compiled.kernel.source
+			(
+				compiled.layout.map(|slot| (slot.name, slot.slot, slot.role)) == [("in_balls", 0, Input), ("in_params", 1, Input), ("out_deep", 2, Bins), ("out_hits_count", 3, AppendCount), ("out_hits", 4, AppendItems), ("out_marks", 5, Scatter)]
+					and source.contains("\tlet slot = atomicAdd(&out_hits_count[0], 1u);")
+					and source.contains("out_marks[o.marks.at] = o.marks.value;")
+					and !source.contains("\tif (item >= arrayLength(")
+					# The compiler joins the early return and the end: one write of each output.
+					and source.split_on("atomicAdd(&out_deep[o.deep.at], o.deep.value);").len() == 2
+			)
+		}
+		Err(_) => Bool.False
+	}
+
+# An Append counts two bindings in the limit.
+expect refusal(Wgsl.compile_with(contacts, { ..Wgsl.default_options, max_bindings: 5 })).contains("6 bindings, and a kernel binds at most 5 (Wgsl.Options.max_bindings): in_balls, in_params, out_deep, out_hits_count, out_hits, out_marks")
+
+floated : Wgsl.Id, DoubleIn -> Wgsl.Sum(F32)
+floated = |id, inputs| Bin(0, inputs.xs.at(id.index))
+
+expect refusal(Wgsl.compile(floated)) == "bad type: a bin of `result` is a U32 or an I32, as WGSL has atomics only on them; this one is `F32`. A sum of F32 values is the reduce skeleton"
+
+counted_twice : Wgsl.Id, RecIn -> { a : Wgsl.Append(U32), a_count : Wgsl.Own(U32) }
+counted_twice = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	{ a: Push(x), a_count: Wgsl.own(x) }
+}
+
+expect refusal(Wgsl.compile(counted_twice)).contains("two outputs of the kernel bind `out_a_count`")
+
+# A field that is not an output kind beside one of another kind.
+half_summed : Wgsl.Id, RecIn -> { a : Wgsl.Sum(U32), n : U32 }
+half_summed = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	{ a: Bin(0, x), n: x }
+}
+
+expect refusal(Wgsl.compile(half_summed)) == "bad interface: the field `n` of a kernel with several outputs is `U32`; write Wgsl.Own(U32)"
+
 # ---- printing ----
 
 kernels : List((Str, Try(Wgsl.Compiled, Wgsl.Error)))
@@ -1175,6 +1551,10 @@ kernels = [
 	("fallen", Wgsl.compile(fallen)),
 	("searched", Wgsl.compile(searched)),
 	("hit_step", Wgsl.compile(hit_step)),
+	("place", Wgsl.compile(place)),
+	("touches", Wgsl.compile(touches)),
+	("binned", Wgsl.compile(binned)),
+	("contacts", Wgsl.compile(contacts)),
 ]
 
 main! = |_args| {

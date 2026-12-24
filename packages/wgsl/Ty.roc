@@ -22,6 +22,40 @@ Ty :: {}.{
 		_ => Err(NotOwn)
 	}
 
+	## An output kind of `Wgsl` and its item: `Own(a)`, `Scatter(a)`, `Append(a)`, and the
+	## combining kinds of bins.
+	Kind : [Own, Scatter, Append, Sum, SumWrap, Min, Max, Or]
+
+	out_kind : Code.Ty -> Try((Kind, Code.Ty), [NotAKind])
+	out_kind = |ty| match ty {
+		Named(name, [item], _) =>
+			match name {
+				"Wgsl.Own" => Ok((Own, item))
+				"Wgsl.Scatter" => Ok((Scatter, item))
+				"Wgsl.Append" => Ok((Append, item))
+				"Wgsl.Sum" => Ok((Sum, item))
+				"Wgsl.SumWrap" => Ok((SumWrap, item))
+				"Wgsl.Min" => Ok((Min, item))
+				"Wgsl.Max" => Ok((Max, item))
+				"Wgsl.Or" => Ok((Or, item))
+				_ => Err(NotAKind)
+			}
+		_ => Err(NotAKind)
+	}
+
+	## The name of a kind in a message.
+	kind_name : Kind -> Str
+	kind_name = |kind| match kind {
+		Own => "Own"
+		Scatter => "Scatter"
+		Append => "Append"
+		Sum => "Sum"
+		SumWrap => "SumWrap"
+		Min => "Min"
+		Max => "Max"
+		Or => "Or"
+	}
+
 	## The fields of a record or a tuple, through nominal wrappers. A tuple's are `0`, `1`,
 	## and so on; a `Wgsl.Buffer` and a `Wgsl.Own` have none.
 	members : Code.Ty -> Try(List({ name : Str, ty : Code.Ty }), [NotAStruct])

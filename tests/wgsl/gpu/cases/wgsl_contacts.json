@@ -1,0 +1,38 @@
+{
+ "wgsl": "tests/wgsl/expected/contacts.wgsl",
+ "dispatch": 10,
+ "bindings": [
+  {
+   "binding": 0,
+   "size": 80,
+   "init": "0000003f000000000000003f000000400000003f0000803e0000003f000040400000003f0000803f0000003f3333b33f0000003fcdcc4c3e0000003f0000a0400000003f000080bf0000003f00002040"
+  },
+  {
+   "binding": 1,
+   "size": 8,
+   "init": "0000803f0a000000"
+  },
+  {
+   "binding": 2,
+   "size": 4,
+   "expect": "expected/wgsl_contacts.2.hex"
+  },
+  {
+   "binding": 3,
+   "size": 4,
+   "expect": "expected/wgsl_contacts.3.hex"
+  },
+  {
+   "binding": 4,
+   "size": 64,
+   "expect": "expected/wgsl_contacts.4.hex",
+   "compare": "set",
+   "record": 4
+  },
+  {
+   "binding": 5,
+   "size": 40,
+   "expect": "expected/wgsl_contacts.5.hex"
+  }
+ ]
+}

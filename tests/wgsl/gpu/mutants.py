@@ -33,11 +33,24 @@ muts = [
     ("scan: the block scan stops one step early", S, "step < BLOCK;", "step < BLOCK / 2u;"),
     # XL4: several outputs.
     ("expected: one nibble of wgsl_searched's second output", E + "wgsl_searched.2.hex", "0300000004000000", "0300000005000000"),
+    # XL5: output kinds.
+    ("expected: the item of wgsl_place that no invocation writes", E + "wgsl_place.2.hex", "070000000c000000", "080000000c000000"),
+    ("expected: the count of wgsl_touches", E + "wgsl_touches.2.hex", "06000000", "07000000"),
+    ("expected: one nibble of a record of wgsl_touches", E + "wgsl_touches.3.hex", "0000c03f02000000", "0000c13f02000000"),
+    ("expected: one nibble of a bin of wgsl_binned's Max", E + "wgsl_binned.2.hex", "060000009cffffff", "070000009cffffff"),
+    ("expected: one record of wgsl_contacts's Append", E + "wgsl_contacts.4.hex", "0400000005000000", "0400000007000000"),
+    ("harness: a set compare sorts only the GPU records", H, "if (asSet(got, b.record) === asSet(want, b.record))", "if (asSet(got, b.record) === want)"),
+    ("touches: each push takes two slots", "tests/wgsl/expected/touches.wgsl", "atomicAdd(&count[0], 1u)", "atomicAdd(&count[0], 2u)"),
+    ("place: the Scatter writes at the invocation", "tests/wgsl/expected/place.wgsl", "result[e.at] = e.value;", "result[item] = e.value;"),
+    ("binned: Max is atomicMin", "tests/wgsl/expected/binned.wgsl", "atomicMax(&out_high", "atomicMin(&out_high"),
+    ("binned: a Skip of Min is written", "tests/wgsl/expected/binned.wgsl", "if (o.low.tag == 1u &&", "if (o.low.tag != 2u &&"),
+    ("contacts: the Scatter writes at the invocation", "tests/wgsl/expected/contacts.wgsl", "out_marks[o.marks.at] = o.marks.value;", "out_marks[item] = o.marks.value;"),
 ]
 # What a copy needs: the cases, the harness, the browser-env helper, and the .wgsl files they name.
 KEEP = [G, "scripts/browser-env.mjs", "packages/mandelbrot/reduce.wgsl", "packages/mandelbrot/direct.wgsl",
         "tests/wgsl/expected/double.wgsl", "tests/wgsl/expected/escape.wgsl", "tests/wgsl/expected/scan.wgsl",
-        "tests/wgsl/expected/flags.wgsl", "tests/wgsl/expected/searched.wgsl"]
+        "tests/wgsl/expected/flags.wgsl", "tests/wgsl/expected/searched.wgsl", "tests/wgsl/expected/place.wgsl",
+        "tests/wgsl/expected/touches.wgsl", "tests/wgsl/expected/binned.wgsl", "tests/wgsl/expected/contacts.wgsl"]
 WORK = os.path.join(".tmp", "wgsl-gpu-mutants")
 
 

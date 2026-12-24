@@ -273,7 +273,19 @@ Walk :: {}.{
 		Closure(_) | Lambda(_) => Err(Unsupported("a kernel cannot hold a function value; WGSL has none"))
 		List => Err(Unsupported("WGSL has no growable lists; read a Wgsl.Buffer instead"))
 		Item => Err(Unsupported("WGSL has no growable lists to read an item of; read a Wgsl.Buffer instead"))
-		Tag(name) => Err(Unsupported("WGSL has no tag unions, so `${name}` has no WGSL form; use a U32 code or a Bool"))
+		Tag(name) => match Layout.emit_of(node.ty) {
+			# A tag of an output kind is its struct: `Skip` has tag 0 and zero values.
+			Ok(emit) => {
+				sname = Walk.ty_str(ctx, node.ty)?
+				if name == "Skip" {
+					zeros = emit.fields.drop_first(1).map_try(|field| if (field.name == "at") Ok("0u") else Ok("${Walk.ty_str(ctx, field.ty)?}()"))?
+					Ok("${sname}(${Str.join_with(["0u"].concat(zeros), ", ")})")
+				} else {
+					Ok("${sname}(${Str.join_with(["1u"].concat(Walk.emit_vals(ctx, node.args)?), ", ")})")
+				}
+			}
+			Err(_) => Err(Unsupported("WGSL has no tag unions, so `${name}` has no WGSL form; use a U32 code or a Bool"))
+		}
 		Payload(name, _) => Err(Unsupported("WGSL has no tag unions, so `${name}` has no payload to read; a `?` or a match on a Try needs one"))
 		OptField(name) => Err(Unsupported("`${name}` may be absent, and WGSL has no form for a field that is not there"))
 		Derived(method, _) => Err(Unsupported("`${method}` is derived by the compiler, and WGSL has no form for it"))
@@ -457,7 +469,7 @@ Walk :: {}.{
 		text = Walk.emit_val(ctx, v)?
 		match ctx.output {
 			Buffer => Layout.store(ctx.structs, ctx.row.result, text)
-			Surface | Several(_) => Ok(text)
+			Surface | Writes(_, _) => Ok(text)
 		}
 	}
 

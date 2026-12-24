@@ -13,8 +13,8 @@ import Wgsl
 Interp :: {}.{
 
 	## A value of a kernel. A record keeps its fields by name; a buffer is the name of
-	## its input binding.
-	Value := [F32(F32), I32(I32), U32(U32), U8(U8), Boolean(Bool), Fields(List({ name : Str, value : Value })), Tuple(List(Value)), Buffer(Str), Unset].{
+	## its input binding; a tag of an output kind keeps its name and payload.
+	Value := [F32(F32), I32(I32), U32(U32), U8(U8), Boolean(Bool), Fields(List({ name : Str, value : Value })), Tuple(List(Value)), Tagged(Str, List(Value)), Buffer(Str), Unset].{
 		to_str : Value -> Str
 		to_str = |value| match value {
 			F32(f) => f.to_str()
@@ -24,6 +24,8 @@ Interp :: {}.{
 			Boolean(flag) => if (flag) "true" else "false"
 			Fields(fields) => "{ ${Str.join_with(fields.map(|field| "${field.name}: ${field.value.to_str()}"), ", ")} }"
 			Tuple(items) => "(${Str.join_with(items.map(|item| item.to_str()), ", ")})"
+			Tagged(name, []) => name
+			Tagged(name, items) => "${name}(${Str.join_with(items.map(|item| item.to_str()), ", ")})"
 			Buffer(name) => "<buffer ${name}>"
 			Unset => "<unset>"
 		}
@@ -41,8 +43,9 @@ Interp :: {}.{
 		}
 	}
 
-	## Why an invocation has no value. `Overflow` and `Crashed` are where Roc crashes.
-	Error := [Unbound(Str), Unsupported(Str), Overflow(Str), Crashed(Str), OutOfRange(Str)].{
+	## Why an invocation has no value. `Overflow` and `Crashed` are where Roc crashes. `Race`
+	## is two writes to one index, `Mismatch` an init that is not for the kernel's outputs.
+	Error := [Unbound(Str), Unsupported(Str), Overflow(Str), Crashed(Str), OutOfRange(Str), Race(Str), Mismatch(Str)].{
 		is_eq : _
 
 		to_str : Error -> Str
@@ -52,6 +55,8 @@ Interp :: {}.{
 			Overflow(why) => "overflow: ${why}"
 			Crashed(why) => "crashed: ${why}"
 			OutOfRange(why) => "out of range: ${why}"
+			Race(why) => "race: ${why}"
+			Mismatch(why) => "mismatch: ${why}"
 		}
 	}
 
@@ -89,31 +94,146 @@ Interp :: {}.{
 		Ok($out)
 	}
 
-	## `dispatch`, with the items of each output apart: by the field name for a record of
-	## `Wgsl.Own`, else `result` (or `surface`).
-	run_outputs : Code.Graph, Buffers, U32 -> Try(List({ name : Str, items : List(Value) }), Error)
-	run_outputs = |graph, buffers, count| {
-		result = graph.root_row().result
-		outputs = match Interface.outputs_of(result) {
-			Ok(found) => found
+	## What an output holds before the dispatch. An `Own` output and a surface start empty
+	## and get one item per invocation; a `Scatter` starts from its target items, the bins of
+	## `Sum`, `SumWrap`, `Min`, `Max` and `Or` from their items; an `Append` counter starts at
+	## `start` (the kernel does not clear it), and the list holds `capacity` items.
+	Init : [Own, Scatter(List(Value)), Append({ start : U32, capacity : U32 }), Bins(List(Value))]
+
+	## What an output holds after the dispatch. The items of an `Append` are the pushes of
+	## this dispatch in invocation order (slots `start` up on the GPU); `count` counts every
+	## push, so `dropped` is the pushes past the capacity.
+	Got : [Own(List(Value)), Scatter(List(Value)), Append({ count : U32, items : List(Value), dropped : U32 }), Bins(List(Value))]
+
+	## Every invocation, in the order that defines a kernel: invocation 0, then 1, and so
+	## on; in one invocation the outputs in name order. An output is named by its field, or
+	## `result` (`surface`) for a whole result; `outputs` gives an init for each. A second
+	## write of one index by a `Scatter` is a `Race`, a `Scatter` or a bin index past the end
+	## is `OutOfRange`, and a `Sum` that wraps is an `Overflow`. With `padded`, a kernel with
+	## no `Own` output runs `count` rounded up to whole workgroups of `Wgsl.workgroup_size`,
+	## as the GPU does: a read past the end of an input is then `OutOfRange`, so a kernel
+	## that passes has a guard. A passing run shows that these inputs have no race, not that
+	## no input has one.
+	run_outputs : Code.Graph, Buffers, { count : U32, padded : Bool, outputs : List({ name : Str, init : Init }) } -> Try(List({ name : Str, got : Got }), Error)
+	run_outputs = |graph, buffers, spec| {
+		outs = match Interface.outputs_of(graph.root_row().result) {
+			Ok(Surface) => [{ name: "surface", binding: "surface", kind: Own, whole: Bool.True }]
+			Ok(Whole(out)) => [{ name: out.name, binding: "result", kind: out.kind, whole: Bool.True }]
+			Ok(Several(found)) => found.map(|out| { name: out.name, binding: "out_${out.name}", kind: out.kind, whole: Bool.False })
 			Err(error) => return Err(Unsupported(error.to_str()))
 		}
-		values = Interp.dispatch(graph, buffers, count)?
-		match outputs {
-			Whole(ty) => Ok([{ name: if (Ty.is_named(ty, "Wgsl.Rgba")) "surface" else "result", items: values }])
-			Several(fields) => fields.map_try(
-				|field| {
-					items = values.map_try(
-						|value| match value.get_field(field.name) {
-							Ok(item) => Ok(item)
-							Err(_) => Err(Unbound("output ${field.name}"))
-						},
-					)?
-					Ok({ name: field.name, items })
+		for given in spec.outputs {
+			if !outs.any(|out| out.name == given.name) {
+				return Err(Mismatch("the kernel has no output `${given.name}`"))
+			}
+		}
+		start = outs.map_try(
+			|out| {
+				init = match spec.outputs.find_first(|given| given.name == out.name) {
+					Ok(given) => given.init
+					Err(_) => return Err(Mismatch("no init for the output `${out.name}`"))
+				}
+				state = match (out.kind, init) {
+					(Own, Own) => Own([])
+					(Scatter, Scatter(items)) => Scatter({ items, by: List.repeat(Err(NoWriter), items.len()) })
+					(Append, Append(given)) => Append({ count: given.start, capacity: given.capacity, items: [], dropped: 0 })
+					(Sum, Bins(items)) | (SumWrap, Bins(items)) | (Min, Bins(items)) | (Max, Bins(items)) | (Or, Bins(items)) => Bins(items)
+					_ => return Err(Mismatch("the output `${out.name}` is a ${Ty.kind_name(out.kind)}, and its init is not"))
+				}
+				Ok({ out, state })
+			},
+		)?
+		domain = if (spec.padded and !outs.any(|out| out.kind == Own)) Interp.padded(spec.count) else spec.count
+		var $states = start
+		var $i = 0
+		while $i < domain {
+			value = Interp.run(graph, buffers, $i)?
+			index = $i
+			$states = $states.map_try(
+				|s| {
+					emit = if (s.out.whole) Ok(value) else value.get_field(s.out.name).map_err(|_| Unbound("output ${s.out.name}"))
+					Ok({ ..s, state: Interp.apply(s.out, s.state, index, emit?)? })
 				},
-			)
+			)?
+			$i = $i + 1
+		}
+		Ok(
+			$states.map(
+				|s| {
+					got = match s.state {
+						Own(items) => Own(items)
+						Scatter(target) => Scatter(target.items)
+						Append(list) => Append({ count: list.count, items: list.items, dropped: list.dropped })
+						Bins(items) => Bins(items)
+					}
+					{ name: s.out.name, got }
+				},
+			),
+		)
+	}
+
+	## One output of a run: its name, its binding and its kind.
+	Target : { name : Str, binding : Str, kind : Ty.Kind, whole : Bool }
+
+	## An output during a run; a `Scatter` keeps the writer of each index.
+	State : [Own(List(Value)), Scatter({ items : List(Value), by : List(Try(U32, [NoWriter])) }), Append({ count : U32, capacity : U32, items : List(Value), dropped : U32 }), Bins(List(Value))]
+
+	## `count` rounded up to whole workgroups of the default size.
+	padded : U32 -> U32
+	padded = |count| {
+		size = Wgsl.workgroup_size
+		over = count.rem_by(size)
+		if (over == 0) count else count + (size - over)
+	}
+
+	## The state of one output after the emit of invocation `index`.
+	apply : Target, State, U32, Value -> Try(State, Error)
+	apply = |out, state, index, emit| match (state, emit) {
+		(Own(items), _) => Ok(Own(items.append(emit)))
+		(_, Tagged("Skip", [])) => Ok(state)
+		(Scatter(target), Tagged("Write", [U32(at), item])) =>
+			match List.get(target.by, at.to_u64()) {
+				Ok(Ok(first)) => Err(Race("invocations ${first.to_str()} and ${index.to_str()} both write index ${at.to_str()} of ${out.binding}"))
+				Ok(Err(_)) => Ok(Scatter({ items: List.set(target.items, at.to_u64(), item) ?? target.items, by: List.set(target.by, at.to_u64(), Ok(index)) ?? target.by }))
+				Err(_) => Err(OutOfRange("invocation ${index.to_str()} writes index ${at.to_str()} of ${target.items.len().to_str()} of ${out.binding}"))
+			}
+		(Append(list), Tagged("Push", [item])) =>
+			if list.count < list.capacity {
+				Ok(Append({ ..list, count: list.count.plus_wrap(1), items: list.items.append(item) }))
+			} else {
+				Ok(Append({ ..list, count: list.count.plus_wrap(1), dropped: list.dropped + 1 }))
+			}
+		(Bins(items), Tagged("Bin", [U32(at), amount])) =>
+			match List.get(items, at.to_u64()) {
+				Ok(old) => Ok(Bins(List.set(items, at.to_u64(), Interp.combine(out, at, old, amount)?) ?? items))
+				Err(_) => Err(OutOfRange("invocation ${index.to_str()} writes bin ${at.to_str()} of ${items.len().to_str()} of ${out.binding}"))
+			}
+		_ => Err(Unsupported("the output `${out.name}` got ${emit.to_str()}"))
+	}
+
+	## A bin and an amount, by the kind of the output.
+	combine : Target, U32, Value, Value -> Try(Value, Error)
+	combine = |out, at, old, amount| {
+		wrapped = Overflow("bin ${at.to_str()} of ${out.binding}")
+		match (out.kind, old, amount) {
+			(Sum, U32(a), U32(b)) => a.plus_try(b).map_ok(|x| Value.U32(x)).map_err(|_| wrapped)
+			(Sum, I32(a), I32(b)) => a.plus_try(b).map_ok(|x| Value.I32(x)).map_err(|_| wrapped)
+			(SumWrap, U32(a), U32(b)) => Ok(Value.U32(a.plus_wrap(b)))
+			(SumWrap, I32(a), I32(b)) => Ok(Value.I32(a.plus_wrap(b)))
+			(Min, U32(a), U32(b)) => Ok(Value.U32(a.min(b)))
+			(Min, I32(a), I32(b)) => Ok(Value.I32(a.min(b)))
+			(Max, U32(a), U32(b)) => Ok(Value.U32(a.max(b)))
+			(Max, I32(a), I32(b)) => Ok(Value.I32(a.max(b)))
+			(Or, U32(a), U32(b)) => Ok(Value.U32(a.bitwise_or(b)))
+			(Or, I32(a), I32(b)) => Ok(Value.I32(a.bitwise_or(b)))
+			_ => Err(Unsupported("bin ${at.to_str()} of ${out.binding} is ${old.to_str()}, and the amount ${amount.to_str()}"))
 		}
 	}
+
+	## Whether two lists hold the same items, each as often, in any order: the items of an
+	## `Append` against a GPU readback.
+	same_set : List(Value), List(Value) -> Bool
+	same_set = |a, b| a.len() == b.len() and a.all(|x| a.count_if(|y| y == x) == b.count_if(|y| y == x))
 
 	buffer_fields : Code.Ty -> List({ name : Str, value : Value })
 	buffer_fields = |ty| match ty {
@@ -398,6 +518,7 @@ Interp :: {}.{
 			_ => Err(Unsupported("a tuple read of more than one value"))
 		}
 		Crash => Err(Crashed("crash"))
+		Tag(name) => Ok(Value.Tagged(name, Interp.reads(env, nd.args)?))
 		_ => Err(Unsupported("a node the translator refuses"))
 	}
 

@@ -1,0 +1,46 @@
+{
+ "wgsl": "tests/wgsl/expected/binned.wgsl",
+ "dispatch": 8,
+ "bindings": [
+  {
+   "binding": 0,
+   "size": 32,
+   "init": "05000000fdffffff0800000002000000f9ffffff0d0000000000000006000000"
+  },
+  {
+   "binding": 1,
+   "size": 16,
+   "init": "00000000000000000000000000000000",
+   "expect": "expected/wgsl_binned.1.hex"
+  },
+  {
+   "binding": 2,
+   "size": 16,
+   "init": "9cffffff9cffffff9cffffff9cffffff",
+   "expect": "expected/wgsl_binned.2.hex"
+  },
+  {
+   "binding": 3,
+   "size": 16,
+   "init": "64000000640000006400000064000000",
+   "expect": "expected/wgsl_binned.3.hex"
+  },
+  {
+   "binding": 4,
+   "size": 16,
+   "init": "00000000000000000001000000000000",
+   "expect": "expected/wgsl_binned.4.hex"
+  },
+  {
+   "binding": 5,
+   "size": 32,
+   "expect": "expected/wgsl_binned.5.hex"
+  },
+  {
+   "binding": 6,
+   "size": 4,
+   "init": "f0ffffff",
+   "expect": "expected/wgsl_binned.6.hex"
+  }
+ ]
+}
