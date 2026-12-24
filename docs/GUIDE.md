@@ -419,6 +419,7 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 |---|---|---|
 | `GpuDevice` and `Gpu` | Compute kernels, written as WGSL text, with buffers, textures and a surface | The GPU of the host. The surface is `<canvas data-gpu="NAME">` on the web and Blitz, `<gpu-surface name="NAME">` on macOS and Android, and `<canvas gpu="NAME">` on DVUI |
 | `Worker` | A pure Roc function with a name, called a job | A thread of a pool, or a dedicated web worker |
+| `Worker` services | A pure state machine with a name, called a service: it keeps its state between messages | A dedicated web worker with one wasm instance for each service |
 
 Both are called from a task, because each call can wait. A handler starts the task with `ctx.latest!` or `ctx.run!` (see [Tasks](#tasks)).
 
@@ -426,14 +427,14 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 
 ### Which hosts answer
 
-| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | Other GPU kinds (132 to 139, 143 to 149) |
-|---|---|---|---|
-| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | `Unsupported` |
-| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | `Unsupported` |
-| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` |
-| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | `Unsupported` |
-| iOS | `Unsupported` | Yes | `Unsupported` |
-| DVUI (Linux, macOS, Windows) | Yes, when the app has `libboink_gpu` and wgpu-native beside it (`libboink_gpu.so`, `boink_gpu.dll` or `libboink_gpu.dylib`). The canvas draws a copy of the picture at each `frame!`. No adapter: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` |
+| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150, 151) | Other GPU kinds (132 to 139, 143 to 149) |
+|---|---|---|---|---|
+| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service | `Unsupported` |
+| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | `Unsupported` | `Unsupported` |
+| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` | `Unsupported` |
+| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | `Unsupported` | `Unsupported` |
+| iOS | `Unsupported` | Yes | `Unsupported` | `Unsupported` |
+| DVUI (Linux, macOS, Windows) | Yes, when the app has `libboink_gpu` and wgpu-native beside it (`libboink_gpu.so`, `boink_gpu.dll` or `libboink_gpu.dylib`). The canvas draws a copy of the picture at each `frame!`. No adapter: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` | `Unsupported` |
 
 `Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
 
@@ -518,6 +519,38 @@ sum! = |io| {
 | `timeout_ms` in the spec | The job answers `Timeout` when it runs longer |
 
 A name that is not in `jobs` answers `Lost`. The web app needs `worker-src blob:` in its Content-Security-Policy when it has its own policy (see [Deploy a site](RECIPES.md#deploy-a-site)).
+
+### A service
+
+A service is a job that lives: a pure start and a pure step, with a state that stays between messages. The app lists its services in `main`, and a task opens one with start bytes and closes it:
+
+```roc
+# The state is the sum of the bytes so far. Each message gives the next state and an answer.
+counter : Worker.Service
+counter = Worker.service("counter", |_start| Ok(0.U64), |n, msg| {
+	next = msg.fold(n, |a, b| a + b.to_u64())
+	(next, next.to_str().to_utf8())
+})
+
+main = App.{ init!, view, services: [counter] }
+
+open_counter! : Io(Model) => Try({}, [Canceled])
+open_counter! = |io| {
+	match Worker.open!(io, counter, []) {
+		Ok(port) => io.write!(|m| { ..m, counter: Ok(port) })
+		Err(e) => io.write!(|m| { ..m, counter: Err(Worker.message(e)) })
+	}
+	Ok({})
+}
+```
+
+| Call | What it does |
+|---|---|
+| `Worker.service(name, start, step)` | A service for `main.services`. `start` makes the first state from the start bytes; `step` gives the next state and the answer of one message |
+| `Worker.open!(io, service, bytes)` | Starts the service on its own thread and gives its `Worker.Port`. `Lost(text)` when `start` gives an error or crashes, or the name is not in `services` |
+| `Worker.close!(io, port)` | Stops the service. Its later messages are refused |
+
+A service does not belong to the task that opened it: it lives until `close!` or the end of the app. It steps its messages one at a time, in order, and gives one answer for each. The state is held in the step's closure, so the state type stays hidden and a step changes the state in place, with no copy. A service that crashes is lost, and its port refuses messages.
 
 ### Stopped jobs
 

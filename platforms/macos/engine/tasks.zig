@@ -737,8 +737,8 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
         // 136 `Gpu.submit!` and 137 `Gpu.limits!` go with them.
         120...131, 136, 137 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
-        // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
-        132...135, 138, 139, 143...149 => return answer(3, 0, not_here),
+        // The rest of the GPU and Worker range (GPU2) and the Worker services 150 to 159: no path on this host yet (status 3).
+        132...135, 138, 139, 143...159 => return answer(3, 0, not_here),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });

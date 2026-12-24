@@ -242,8 +242,9 @@ def arrays():
     for name, f, old, _ in array_after(s, 0, 4):
         check(s, name, "platforms/web/www/" + f, old, once=False)
     s = "scripts/worker-web.sh"
-    for name, old, _ in array_after(s, 0, 3):
-        check(s, name, "platforms/web/www/jobs.js", old, once=False)
+    for k in (0, 1):
+        for name, old, _ in array_after(s, k, 3):
+            check(s, name, "platforms/web/www/jobs.js", old, once=False)
     s = "scripts/dev-web-mutants.sh"
     for _, _, w in calls(s, ["mutant"], {}):
         if w[0] != "()":

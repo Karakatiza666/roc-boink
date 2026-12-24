@@ -20,6 +20,7 @@ import Frame
 ## - `keep` saves and loads the model over a rebuild in dev mode (`Ctx.Keep`).
 ## - `jobs` lists the jobs a worker can run (`Worker.entry`), by name.
 ## - `game` is the frame loop of a game (`Frame.loop`); a platform with a frame loop runs it.
+## - `services` lists the services a task can open (`Worker.service`, `Worker.open!`), by name.
 ## - `dev` marks a dev build (`boink dev` writes it into its copy of the app), so a platform
 ##   links its dev-mode code only when the field is there.
 ##
@@ -34,5 +35,6 @@ App(model) := {
 	keep ?: Ctx.Keep(model),
 	jobs ?: List(Worker.Entry),
 	game ?: Frame.Loop(model),
+	services ?: List(Worker.Service),
 	dev ?: {},
 }

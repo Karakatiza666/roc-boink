@@ -1,0 +1,6 @@
+test "service: a kept state, order, close, two services, a crash, a failed start"
+ok 1 click css "#count"
+ok 2 advance 100
+ok 3 expect-text css "#log" "count: unsupported: not on blitz"
+ok 4 expect-law
+passed 4 of 4

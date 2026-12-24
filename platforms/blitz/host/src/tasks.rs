@@ -2357,8 +2357,8 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         105..=109 => xfer_call(i, kind, num, a),
         140..=142 => job_call(i, kind, num, a),
         120..=131 => gpu_call(i, kind, num, a),
-        // The other GPU kinds (GPU2): not on this host yet (status 3).
-        132..=139 | 143..=149 => answer(3, 0, b"not on blitz", b""),
+        // The other GPU kinds (GPU2) and the Worker services (150 to 159): not on this host yet (status 3).
+        132..=139 | 143..=159 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")

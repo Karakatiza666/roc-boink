@@ -649,13 +649,14 @@ pub fn build(b: *std.Build) void {
     }
     {
         // `core.Worker` on the web (jobs.js, design 7.4): tests/spec/worker in headless Chromium, on
-        // the built site too, and four jobs.js mutants (scripts/worker-web.sh).
+        // the built site too, and four jobs.js mutants; then the services of tests/spec/service
+        // (probe PH0 too), on the built site, and four more mutants (scripts/worker-web.sh).
         const run = b.addSystemCommand(&.{ "scripts/worker-web.sh", roc, opt });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         if (boink_step) |s| run.step.dependOn(s);
         run.setEnvironmentVariable("BOINK", boink_path);
-        b.step("worker-web", "core Worker on the web (jobs.js), its browser test and mutants (scripts/worker-web.sh)").dependOn(&run.step);
+        b.step("worker-web", "core Worker jobs and services on the web (jobs.js), their browser tests and mutants (scripts/worker-web.sh)").dependOn(&run.step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
     // check host. e2e-templates runs all 33 tests as one job; it can go past the 600 s cap, so

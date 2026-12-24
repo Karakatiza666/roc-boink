@@ -1,0 +1,13 @@
+test "service: a kept state, order, close, two services, a crash, a failed start"
+ok 1 click css "#count"
+ok 2 until 20000 expect-text css "#log" "count: 5 8 8 refused"
+ok 3 click css "#two"
+ok 4 until 20000 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12"
+ok 5 click css "#boom"
+ok 6 until 20000 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost: boom in a service refused"
+ok 7 click css "#missing"
+ok 8 until 20000 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost: boom in a service refused, missing: lost: no service missing"
+ok 9 click css "#picky"
+ok 10 until 20000 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost: boom in a service refused, missing: lost: no service missing, picky: lost: no start bytes"
+ok 11 expect-law
+passed 11 of 11

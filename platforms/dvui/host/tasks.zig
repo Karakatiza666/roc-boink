@@ -2076,10 +2076,10 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             return answer(200, 0, "", "");
         },
         // The GPU kinds of stage 1, a command list (136) and the limits (137) (hostlib/gpu,
-        // `gpuCall`); the others are not on DVUI (status 3).
+        // `gpuCall`); the others and the Worker services (150 to 159) are not on DVUI (status 3).
         120...126, 128...131 => return gpuCall(i, kind, num, a),
         136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
-        132...135, 138, 139, 143...149 => return answer(3, 0, "not on dvui", ""),
+        132...135, 138, 139, 143...159 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");

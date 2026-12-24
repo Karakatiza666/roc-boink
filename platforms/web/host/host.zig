@@ -474,6 +474,48 @@ export fn run_job(ptr: usize, len: usize) *const [2]u32 {
     return &JOB_OUT;
 }
 
+/// The answer of `service_start` and `service_step`: [run box, bytes ptr, bytes len].
+var SERVICE_OUT: [3]u32 = undefined;
+/// The start error text, or the answer of the last step: JS copies it before the next call.
+var SERVICE_TEXT: RocStr = undefined;
+var SERVICE_LAST: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
+
+/// A `core.Worker` service (jobs.js), in a worker's own instance that the host keeps and that
+/// never ran `start`. The message is the name, a 0 byte and the start bytes. A box of 0: the
+/// start failed, and the bytes are the error text (the instance is dropped after it).
+export fn service_start(ptr: usize, len: usize) *const [3]u32 {
+    lib.canary.writeStackCanary();
+    lib.roc.LOG_CRASH = true;
+    const r = abi.roc_service_start(bytesFrom(ptr, len));
+    switch (r.tag) {
+        .Ok => SERVICE_OUT = .{ @intCast(@intFromPtr(r.payload_ok())), 0, 0 },
+        .Err => {
+            SERVICE_TEXT = r.payload_err();
+            const t = slice(&SERVICE_TEXT);
+            SERVICE_OUT = .{ 0, @intCast(@intFromPtr(t.ptr)), @intCast(t.len) };
+        },
+    }
+    return &SERVICE_OUT;
+}
+
+/// One message of a service: `run` is consumed (the state is updated in place) and the next
+/// one comes back with the answer. The answer of the step before is freed here.
+export fn service_step(run: usize, ptr: usize, len: usize) *const [3]u32 {
+    lib.canary.writeStackCanary();
+    service_drop();
+    const r = abi.roc_service_step(@ptrFromInt(run), bytesFrom(ptr, len));
+    SERVICE_LAST = r._1;
+    const out = SERVICE_LAST.items();
+    SERVICE_OUT = .{ @intCast(@intFromPtr(r._0)), @intCast(@intFromPtr(out.ptr)), @intCast(out.len) };
+    return &SERVICE_OUT;
+}
+
+/// Free the answer of the last step (JS has copied it).
+export fn service_drop() void {
+    SERVICE_LAST.decref(ROC_HOST);
+    SERVICE_LAST = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
+}
+
 /// A block handle from JS: its low and high words (runtime.js `two`).
 inline fn handle(lo: u32, hi: u32) E.Handle {
     return @as(E.Handle, hi) << 32 | lo;
@@ -965,8 +1007,8 @@ const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
 fn noWait(kind: u32) bool {
     const k = kind -% 100;
     if (k < 64) return NO_WAIT >> @intCast(k) & 1 != 0;
-    // GPU free 127, Worker submit 140 and cancel 142 (docs/design/gpu-worker-design.md 6.5).
-    if (k == 127 or k == 140 or k == 142) return true;
+    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5).
+    if (k == 127 or k == 140 or k == 142 or k == 151) return true;
     return k < 96 and NO_WAIT_HI >> @intCast(k - 64) & 1 != 0;
 }
 

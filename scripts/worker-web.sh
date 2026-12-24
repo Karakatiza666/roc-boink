@@ -3,7 +3,9 @@
 # tests/spec/worker (the check flavor) into build/<opt>/worker.wasm, runs tests/e2e/worker_web.mjs
 # on platforms/web/www in headless Chromium, then on the site that `boink build` makes of the app,
 # then the mutants below, each on a copy of www/ with one change to jobs.js: each must fail the
-# test. zig build worker-web (after zig build host and boink).
+# test. Then the services: tests/spec/service into build/<opt>/service.wasm, tests/e2e/service_web.mjs
+# (with probe PH0, its times also in .tmp/worker-web/probe.tsv) and its own mutants of jobs.js.
+# zig build worker-web (after zig build host and boink).
 # Usage: worker-web.sh <roc> <opt>. Work files: .tmp/worker-web/.
 . "$(dirname "$0")/roc-env.sh"
 set -u
@@ -22,8 +24,11 @@ rm -rf "$work"
 mkdir -p "$work"
 wasm=build/$opt/worker.wasm
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/worker/app.roc "$wasm" || { echo "worker-web: tests/spec/worker did not build" >&2; exit 1; }
+swasm=build/$opt/service.wasm
+scripts/roc-build-app.sh "$roc" "$opt" tests/spec/service/app.roc "$swasm" || { echo "worker-web: tests/spec/service did not build" >&2; exit 1; }
+test=tests/e2e/worker_web.mjs
 run() {
-	PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" timeout 200 node tests/e2e/worker_web.mjs "$@"
+	PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" timeout 200 node "$test" "$@"
 }
 bad=0
 run platforms/web/www "$wasm" || bad=1
@@ -44,18 +49,43 @@ mutants=(
 	'cancel is ignored' 'if (job.result) return;' 'return;'
 	'a job outlives its task' 'task?.scopes[0].conns.push(() => (cancel(job), all.delete(id)));' ''
 )
-for ((i = 0; i < ${#mutants[@]}; i += 3)); do
-	name=${mutants[i]} from=${mutants[i + 1]} to=${mutants[i + 2]}
-	dir=$work/mutant-$((i / 3 + 1))
-	mkdir -p "$dir"
-	cp platforms/web/www/*.js platforms/web/www/index.html "$dir/"
-	FROM=$from TO=$to node -e 'const fs = require("fs"); const f = process.argv[1]; const s = fs.readFileSync(f, "utf8"); if (!s.includes(process.env.FROM)) process.exit(1); fs.writeFileSync(f, s.replace(process.env.FROM, process.env.TO));' "$dir/jobs.js" ||
-		{ echo "worker-web: mutant '$name': its text is not in jobs.js" >&2; bad=1; continue; }
-	if run "$dir" "$wasm" >"$dir/log" 2>&1; then
-		echo "worker-web: mutant '$name' survived (log $dir/log)" >&2
-		bad=1
-	else
-		echo "worker-web: mutant '$name' killed: $(grep -m1 '^FAIL' "$dir/log")"
-	fi
-done
+# mutate PREFIX WASM: each mutant of `mutants` on its copy of www/ must fail `test` on WASM.
+mutate() {
+	local i name from to dir
+	for ((i = 0; i < ${#mutants[@]}; i += 3)); do
+		name=${mutants[i]} from=${mutants[i + 1]} to=${mutants[i + 2]}
+		dir=$work/$1-$((i / 3 + 1))
+		mkdir -p "$dir"
+		cp platforms/web/www/*.js platforms/web/www/index.html "$dir/"
+		FROM=$from TO=$to node -e 'const fs = require("fs"); const f = process.argv[1]; const s = fs.readFileSync(f, "utf8"); if (!s.includes(process.env.FROM)) process.exit(1); fs.writeFileSync(f, s.replace(process.env.FROM, process.env.TO));' "$dir/jobs.js" ||
+			{ echo "worker-web: mutant '$name': its text is not in jobs.js" >&2; bad=1; continue; }
+		if FIRST_FAIL=1 run "$dir" "$2" >"$dir/log" 2>&1; then
+			echo "worker-web: mutant '$name' survived (log $dir/log)" >&2
+			bad=1
+		else
+			echo "worker-web: mutant '$name' killed: $(grep -m1 '^FAIL' "$dir/log")"
+		fi
+	done
+}
+mutate mutant "$wasm"
+# The services: the test, then its mutants (name, the text of jobs.js, its replacement).
+test=tests/e2e/service_web.mjs
+PROBE_OUT=$root/$work/probe.tsv run platforms/web/www "$swasm" || bad=1
+mkdir -p "$work/service"
+cp tests/spec/service/app.roc "$work/service/"
+if (cd "$work/service" && timeout 300 "$boink" build --opt="$opt" --roc="$roc" app.roc >../service-site.log 2>&1); then
+	run --site "$work/service/dist" || bad=1
+else
+	cat "$work/service-site.log" >&2
+	echo "worker-web: boink build made no site of tests/spec/service" >&2
+	bad=1
+fi
+mutants=(
+	'close does not end the service' 'if (k === 151) return shut(id, [12]), [200];' 'if (k === 151) return [200];'
+	'the start bytes are not sent' 'w.postMessage({ service: name, input }, [input.buffer]);' 'w.postMessage({ service: name, input: new Uint8Array() });'
+	'a lost service takes messages' 'shut(port, [12]);
+            return next?.([11, data.error]);' 'return next?.([11, data.error]);'
+	'the answer is not given' "next?.([200, '', data.bytes]);" "next?.([200, '', new Uint8Array()]);"
+)
+mutate service-mutant "$swasm"
 exit $bad

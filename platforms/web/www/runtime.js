@@ -452,7 +452,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   let nextFile = 1;
   // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
   // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 133) and of core
-  // Worker (jobs.js: 140 to 142): `m[name](files, storagePrefix, root, module, signal)` gives the handler, `(k, num, text,
+  // Worker (jobs.js: 140 to 142, 150 to 152): `m[name](files, storagePrefix, root, module, signal)` gives the handler, `(k, num, text,
   // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
   // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
   // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
@@ -2474,9 +2474,9 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     const live = x.task_ctl(task, 0) === 1;
     const k = kind - 100;
     const text = str(ap, al);
-    // Worker submit (140) and cancel (142) answer at once, so the id of a job is made here;
-    // jobs.js gets them in order. Its wait (141) is one of the waits below.
-    if (k === 140 || k === 142) {
+    // Worker submit (140), cancel (142) and service close (151) answer at once, so the id of a
+    // job is made here; jobs.js gets them in order. Its waits (141, 150) are below.
+    if (k === 140 || k === 142 || k === 151) {
       if (!live) return 2;
       const id = k === 140 ? ++jobsMade : num;
       streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));

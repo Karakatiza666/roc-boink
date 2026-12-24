@@ -23,6 +23,22 @@ import Codec
 ## (the default) stops a running job; `Finish` lets it run to its end and drops the answer.
 ## A job past its `timeout_ms` (from the request) is stopped and answered `Timeout`. A job
 ## that crashes is answered `Lost` with the message, and the other jobs go on.
+##
+## A service is a job that lives: it keeps a state between messages, on its own thread, and
+## is pure. The app lists it in `main.services`; a task opens it with `Worker.open!` and closes
+## it with `Worker.close!` (kinds 150 and 151). The service steps one message at a time, in
+## order, and gives one answer for each message:
+##
+## ```roc
+## counter : Worker.Service
+## counter = Worker.service("counter", |_bytes| Ok(0.U64), |n, msg| (n + msg.len(), [msg.len().to_u8_wrap()]))
+##
+## main = App.{ init!, view, services: [counter] }
+## ```
+##
+## The state is held in the `Run` closure, so the state type stays hidden and a step updates
+## a unique state in place. A service is not part of the task that opened it: it lives until
+## `close!` or the end of the app. A service that crashes is lost; its port then refuses messages.
 Worker :: [].{
 
 	## A job as `main` lists it. `run` is pure.
@@ -36,6 +52,15 @@ Worker :: [].{
 
 	## `timeout_ms` 0 or left out: none.
 	Spec : { timeout_ms ?: U64, on_cancel ?: [Stop, Finish] }
+
+	## A service as the host holds it: one step gives the next `Run` and the answer.
+	Run :: { next : List(U8) -> (Worker.Run, List(U8)) }
+
+	## A service as `main.services` lists it, by name. `start` and the steps are pure.
+	Service : { name : Str, start : List(U8) -> Try(Worker.Run, Str) }
+
+	## An open service: what `close!` takes.
+	Port :: { id : U32 }
 
 	## Why a job has no answer: `Canceled` when the job or the asking task was canceled.
 	Error : [Unsupported(Str), Timeout, Lost(Str), Refused, Encode(Str), Decode(Str), Canceled]
@@ -95,6 +120,34 @@ Worker :: [].{
 		{}
 	}
 
+	## The service `name`: the first function makes the first state from the start bytes, the
+	## second gives the next state and the answer of one message.
+	service : Str, (List(U8) -> Try(st, Str)), (st, List(U8) -> (st, List(U8))) -> Worker.Service
+	service = |name, start, on| {
+		name,
+		start: |bytes| start(bytes).map_ok(|st| run_of(st, on)),
+	}
+
+	## Start the service `s` on its own thread with the start bytes `bytes`. `Err(Lost(why))`
+	## when its start fails or crashes; `Err(Unsupported(why))` on a host with no services.
+	open! : Io(t), Worker.Service, List(U8) => Try(Worker.Port, Worker.Error)
+	open! = |io, s, bytes| {
+		# The mark of kind 140 too: `boink build` puts jobs.js in the site.
+		a = io.op!(150, 0, "${s.name}\t${submit_mark}", bytes)
+		if (a.status == 200) Ok({ id: a.num.to_u32_wrap() }) else Err(error_of(a))
+	}
+
+	## Stop a service. Its messages that are not stepped yet are dropped; later ones are refused.
+	close! : Io(t), Worker.Port => {}
+	close! = |io, p| {
+		_ = io.op!(151, p.id.to_u64(), "", [])
+		{}
+	}
+
+	## The number of a port, for command lists and mail records.
+	port_id : Worker.Port -> U32
+	port_id = |p| p.id
+
 	## Why a job has no answer, for people.
 	message : Worker.Error -> Str
 	message = |e|
@@ -127,6 +180,34 @@ Worker :: [].{
 			Err(why) => [0].concat(why.to_utf8())
 		}
 	}
+
+	## For platforms (`roc_service_start`): the message is the service's name, a 0 byte and the
+	## start bytes.
+	start_message : List(Worker.Service), List(U8) -> Try(Worker.Run, Str)
+	start_message = |services, msg| {
+		var $at = 0
+		while $at < msg.len() and msg.get($at) != Ok(0) {
+			$at = $at + 1
+		}
+		name = Str.from_utf8(msg.take_first($at)) ?? ""
+		match services.find_first(|e| e.name == name) {
+			Ok(e) => (e.start)(msg.drop_first($at + 1))
+			Err(_) => Err("no service ${name}")
+		}
+	}
+
+	## For platforms (`roc_service_step`): one message in, the next `Run` and the answer out.
+	step : Worker.Run, List(U8) -> (Worker.Run, List(U8))
+	step = |r, msg| (r.next)(msg)
+}
+
+# The `Run` of a state: each step captures the next state, so the state stays unique.
+run_of : st, (st, List(U8) -> (st, List(U8))) -> Worker.Run
+run_of = |st, on| {
+	next: |msg| {
+		(st2, out) = on(st, msg)
+		(run_of(st2, on), out)
+	},
 }
 
 # In the text of kind 140: `boink build` (zig/boink/src/site.zig `jobs_mark`) puts jobs.js in a
@@ -134,7 +215,7 @@ Worker :: [].{
 submit_mark : Str
 submit_mark = "boink:core.Worker.submit!"
 
-# An answer as an error (the statuses of kinds 140 to 142).
+# An answer as an error (the statuses of kinds 140 to 142, 150).
 error_of : Io.Answer -> Worker.Error
 error_of = |a|
 	match a.status {
@@ -154,3 +235,21 @@ expect {
 	double = Worker.job("double", Codec.text, Codec.text, |s| "${s}${s}")
 	Worker.run_message([Worker.entry(double)], "double\u(0)ab".to_utf8()) == [1].concat("abab".to_utf8())
 }
+
+expect {
+	counter = Worker.service("counter", |b| Ok(b.len()), |n, msg| (n + msg.len(), [(n + msg.len()).to_u8_wrap()]))
+	match Worker.start_message([counter], "counter\u(0)ab".to_utf8()) {
+		Ok(r0) => {
+			(r1, a1) = Worker.step(r0, [9, 9, 9])
+			(_r2, a2) = Worker.step(r1, [9])
+			a1 == [5] and a2 == [6]
+		}
+		Err(_) => Bool.False
+	}
+}
+
+expect
+	match Worker.start_message([], "physics\u(0)".to_utf8()) {
+		Ok(_) => Bool.False
+		Err(why) => why == "no service physics"
+	}
