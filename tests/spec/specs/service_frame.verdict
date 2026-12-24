@@ -53,15 +53,14 @@ ok 51 click css "#slow"
 ok 52 click css "#post"
 ok 53 click css "#post"
 ok 54 advance 16
-ok 55 advance 16
-ok 56 click css "#close"
-ok 57 wait 200
-ok 58 advance 16
-ok 59 click css "#post"
-ok 60 advance 16
-ok 61 wait 200
-ok 62 advance 16
-ok 63 click css "#show"
-ok 64 expect-text css "#shown" "18.0 1:28!12@16 1:29!12@16 1:30!12@16; 20.0 1:31!12@19"
-ok 65 expect-law
-passed 65 of 65
+ok 55 click css "#close"
+ok 56 wait 200
+ok 57 advance 16
+ok 58 click css "#post"
+ok 59 advance 16
+ok 60 wait 200
+ok 61 advance 16
+ok 62 click css "#show"
+ok 63 expect-text css "#shown" "17.0 1:28!12@16 1:29!12@16 1:30!12@16; 19.0 1:31!12@18"
+ok 64 expect-law
+passed 64 of 64
