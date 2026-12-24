@@ -2368,8 +2368,9 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         105..=109 => xfer_call(i, kind, num, a),
         140..=142 => job_call(i, kind, num, a),
         120..=131 | 136 | 137 => gpu_call(i, kind, num, a),
-        // The other GPU kinds (GPU2) and the Worker services (150 to 159): not on this host yet (status 3).
-        132..=139 | 143..=159 => answer(3, 0, b"not on blitz", b""),
+        150..=152 => service_call(i, kind, num, a),
+        // The other GPU kinds (GPU2) and the other Worker kinds: not on this host yet (status 3).
+        132..=139 | 143..=149 | 153..=159 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")
@@ -2400,12 +2401,47 @@ fn job_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     }
 }
 
+/// `Host.services!`: the app has services. Nothing else refers to the hooks, so an app with none
+/// links without the service code.
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_services() {
+    crate::jobs::enable(crate::jobs::Hooks { serve: crate::jobs::roc_serve, unserve: crate::jobs::roc_unserve, event: crate::game::service_event });
+}
+
+/// `core.Worker` services (kinds 150 to 152, `jobs/services.rs`).
+fn service_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let (text, body) = (a.text(), a.body());
+    a.release();
+    if !crate::jobs::is_on() {
+        jobs_start();
+    }
+    match kind {
+        150 if inf(i).canceled => answer(2, 0, b"", b""),
+        150 if !crate::jobs::enabled() => answer(11, 0, b"no services in main", b""),
+        150 => {
+            let id = crate::jobs::open(inf(i).id, &text, &body);
+            job_wait(i, id)
+        }
+        151 => {
+            if !store::mutant("service-close-kept") {
+                crate::jobs::close(num);
+            }
+            answer(200, 0, b"", b"")
+        }
+        _ if inf(i).canceled => answer(2, 0, b"", b""),
+        _ => match crate::jobs::ask(inf(i).id, num, &body) {
+            Some(id) => job_wait(i, id),
+            None => answer(12, 0, b"", b""),
+        },
+    }
+}
+
 /// Kind 141: wait for the answer of job `id` (a cancellation point: the job is canceled too).
 fn job_wait(i: *mut Info, id: u64) -> Answer {
     inf(i).busy_turns = 0;
     loop {
         if let Some(a) = crate::jobs::answer_of(id) {
-            let r = answer(a.status, 0, a.text, a.body);
+            let r = answer(a.status, a.num, a.text, a.body);
             crate::jobs::release(id);
             return r;
         }
@@ -2447,7 +2483,14 @@ pub fn await_work() -> Result<(), String> {
     }
     for _ in 0..10_000 {
         match crate::jobs::wait_reply(30_000) {
-            0 => return Ok(()),
+            // Mail that came in while the loop settled runs its arrival turn now.
+            0 => {
+                if mode() == Mode::Real {
+                    crate::game::pump();
+                    real_settle();
+                }
+                return Ok(());
+            }
             1 => {}
             _ => return Err("a worker job is still in flight after 30 s".into()),
         }

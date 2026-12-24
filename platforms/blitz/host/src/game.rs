@@ -8,7 +8,9 @@
 //! | Arrival turn (GL1) | after a task turn (`tasks::real_turn`), when the last turn set `on_arrival`, answers are there and no redraw is queued (T4) |
 //! | All or nothing (R12) | every record is checked before the first is encoded; one list is one submission, and render ops are refused, so R13 has nothing to split |
 //! | Waits | a list is mapped into a slab of a ring of 8 (full: status 12); the poll thread fires the map, the UI thread never waits |
-//! | Answers | in ask order; `Post` answers 3 in `mail` (no services yet) |
+//! | Answers | in ask order |
+//! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing |
+//! | Mail | the answers of the services are `mail`, and run an arrival turn; `ServiceLost` and `ServiceBehind` are reports |
 
 use crate::completion::{Completion, Queue, Waiter};
 use crate::gpu_compute::{self as gpu, Job, Obj, Open, Reply};
@@ -122,7 +124,7 @@ enum Cmd<'a> {
     Clear { buffer: u32, offset: u64, len: u64 },
     Read { buffer: u32, offset: u64, len: u32, tag: u32, stamp: u64 },
     Mark(&'a [u8]),
-    Post { port: u32, stamp: u64 },
+    Post,
 }
 
 /// Why a list does not run: the record, the text and the status (9 `CommandInvalid`, 3
@@ -180,7 +182,7 @@ fn decode<'a>(r: &Record<'a>, arrival: bool) -> Result<Cmd<'a>, (String, u16)> {
         0x0401 => Cmd::Mark(payload(0, 1)?),
         0x0601 => {
             payload(3, 4)?;
-            Cmd::Post { port: a.at(0), stamp: a.wide(1) }
+            Cmd::Post
         }
         0x0202 => return Err(("WriteTexture: not on this host yet".into(), 3)),
         0x0209 => return Err(("DispatchIndirect: not on this host yet".into(), 3)),
@@ -226,7 +228,6 @@ enum Step<'a> {
     Clear { buffer: wgpu::Buffer, offset: u64, len: u64 },
     Read { from: wgpu::Buffer, offset: u64, len: u32, tag: u32, stamp: u64 },
     Mark(String),
-    Post { port: u32, stamp: u64 },
 }
 
 #[derive(Default)]
@@ -353,7 +354,8 @@ fn check<'a>(g: &gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool)
                 Step::Read { from, offset, len, tag, stamp }
             }
             Cmd::Mark(label) => Step::Mark(String::from_utf8_lossy(label).into_owned()),
-            Cmd::Post { port, stamp } => Step::Post { port, stamp },
+            // Sent by `route`.
+            Cmd::Post => continue,
         };
         plan.steps.push(step);
     }
@@ -416,15 +418,13 @@ fn pow2(n: u64) -> u64 {
 }
 
 /// Encode and submit a checked plan. `slab`: the buffer to read into (None: no read, or a full
-/// ring). A `Post` answers 3 into `mail`. The error of the GPU library is the reply.
+/// ring). `Post` records were sent before (`route`). The error of the GPU library is the reply.
 fn encode(
     d: &wgpu::Device,
     q: &wgpu::Queue,
     plan: &Plan,
     up: &mut Option<wgpu::Buffer>,
     slab: Option<&wgpu::Buffer>,
-    frame: u64,
-    mail: &mut Vec<u8>,
 ) -> Result<Sent, Reply> {
     let mut reads = Vec::new();
     let mut end = 0u64;
@@ -460,11 +460,6 @@ fn encode(
                     Some(p) => p.insert_debug_marker(label),
                     None => e.insert_debug_marker(label),
                 },
-                Step::Post { port, stamp } => {
-                    if !mutant("game-post-silent") {
-                        answer(mail, *port, *stamp, frame, 3, &[]);
-                    }
-                }
                 Step::Write { to, offset, data, up: at } => {
                     pass = None;
                     if data.is_empty() {
@@ -638,7 +633,8 @@ pub fn pump() {
     }
     flush();
     let due = with(|l| {
-        let due = l.want && !l.queued && l.arrived.len() + l.mail.len() > 0 && !mutant("game-no-arrival");
+        let mail_only = l.arrived.is_empty() && mutant("service-mail-no-arrival");
+        let due = l.want && !l.queued && l.arrived.len() + l.mail.len() > 0 && !mail_only && !mutant("game-no-arrival");
         if due {
             l.arrivals += 1;
         }
@@ -715,8 +711,65 @@ fn device() -> Result<(wgpu::Device, wgpu::Queue), Reply> {
     }
 }
 
+/// The posts of a list (port, stamp, bytes) and whether it has a record for the GPU. A list
+/// with a broken record posts nothing; the GPU path reports it.
+fn route(list: &[u8], arrival: bool) -> (Vec<(u32, u64, &[u8])>, bool) {
+    let mut posts = Vec::new();
+    let mut gpu = false;
+    let Ok(records) = Records::new(list) else { return (Vec::new(), true) };
+    for r in records {
+        let Ok(r) = r else { return (Vec::new(), true) };
+        match r.op {
+            0x0601 => {
+                let a = Words(r.args);
+                let n = a.at(3) as usize;
+                if a.len() as u64 != 4 + words_of(a.at(3)) {
+                    return (Vec::new(), true);
+                }
+                posts.push((a.at(0), a.wide(1), &r.args[16..16 + n]));
+            }
+            0x0401 => {}
+            0x0101 if arrival && !mutant("service-pass-posts") => return (Vec::new(), true),
+            0x0101..=0x01ff | 0x0201..=0x0209 => gpu = true,
+            _ => return (Vec::new(), true),
+        }
+    }
+    (posts, gpu)
+}
+
+/// What the services tell the frame loop (main thread): `mail` and reports for its next turn.
+/// Dropped with no `game`: nothing reads them.
+pub fn service_event(e: crate::jobs::Event) {
+    use crate::jobs::Event;
+    if !present() {
+        return;
+    }
+    with(|l| match e {
+        Event::Mail { port, stamp, frame, status, data } => {
+            if !mutant("service-mail-dropped") && !mutant("game-post-silent") {
+                answer(&mut l.mail, port, stamp, frame, status, data);
+            }
+        }
+        Event::Lost { port, text } => {
+            if !mutant("service-no-report") {
+                report(&mut l.reports, 0x8006, &[port], text);
+            }
+        }
+        Event::Behind { port, depth } => put(&mut l.reports, &[0x8007 | 3 << 16, port, depth]),
+    });
+}
+
 /// Replay the list of a turn.
 fn replay(list: &[u8], frame: u64, arrival: bool) {
+    let (posts, gpu_work) = route(list, arrival);
+    for (port, stamp, bytes) in posts {
+        if !mutant("service-no-post") && !crate::jobs::post(port, stamp, frame, bytes) {
+            service_event(crate::jobs::Event::Mail { port, stamp, frame, status: 12, data: &[] });
+        }
+    }
+    if !gpu_work {
+        return;
+    }
     let (d, q) = match device() {
         Ok(x) => x,
         Err(r) => {
@@ -759,7 +812,7 @@ fn replay(list: &[u8], frame: u64, arrival: bool) {
         let slab = if plan.reads > 0 { slab_for(l, &d, plan.read_bytes + 8 * READ_RECORDS as u64) } else { None };
         let buf = slab.map(|i| l.slabs[i].buf.clone().expect("made"));
         let frame = if mutant("game-frame-after") { frame + 1 } else { frame };
-        let sent = encode(&d, &q, &plan, &mut l.up, buf.as_ref(), frame, &mut l.mail);
+        let sent = encode(&d, &q, &plan, &mut l.up, buf.as_ref());
         let state = Arc::new(AtomicU8::new(1));
         let mut job = Waiting { frame, reads: Vec::new(), slab: None, status: 200, state: state.clone() };
         let mut pending = None;
@@ -903,8 +956,8 @@ pub fn task(kind: u32, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply {
         let slab = (plan.reads > 0).then(|| {
             d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink task read"), size: pow2(plan.read_bytes + 8 * READ_RECORDS as u64), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
         });
-        let mut mail = Vec::new();
-        let s = with(|l| encode(&d, &q, &plan, &mut l.up, slab.as_ref(), 0, &mut mail))
+        // A task's list sends no `Post`.
+        let s = with(|l| encode(&d, &q, &plan, &mut l.up, slab.as_ref()))
             .map_err(|r| gpu::fail(9, format!("command {NO_INDEX}: {}", String::from_utf8_lossy(&r.text))))?;
         Ok::<_, Reply>((d, slab, s))
     });

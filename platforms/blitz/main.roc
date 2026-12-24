@@ -38,6 +38,7 @@ platform ""
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
+		"roc_service": service_for_host,
 		"roc_view": view_for_host,
 	}
 	hosted {
@@ -51,6 +52,7 @@ platform ""
 		"roc_model": Host.model!,
 		"roc_scope_close": Host.scope_close!,
 		"roc_scope_open": Host.scope_open!,
+		"roc_services": Host.services!,
 		"roc_settle": Host.settle!,
 		"roc_spawn": Host.spawn!,
 		"roc_start": Host.start!,
@@ -125,6 +127,11 @@ init_for_host! = |flags| {
 		Ok(_) => Host.dev!({})
 		Err(MissingField) => {}
 	}
+	# Only an app with services refers to `roc_services`, so only it links the host's service code.
+	match main.?services {
+		Ok(_) => Host.services!({})
+		Err(MissingField) => {}
+	}
 	Box.box((main.init!)(flags, ctx_for(0)))
 }
 
@@ -164,6 +171,30 @@ job_for_host = |msg|
 	match main.?jobs {
 		Ok(jobs) => CoreWorker.run_message(jobs, msg)
 		Err(MissingField) => []
+	}
+
+# A service of `main.services` (`core.Worker`, kinds 150 to 152): with no run (`Err`), `msg` is the
+# name, a 0 byte and the start bytes; else it is one message of the run. A host service thread
+# (host/src/jobs/services.rs) calls it. A failed start is `Err` and why; with no `services` the
+# answer is empty.
+service_for_host : Try(Box(CoreWorker.Run), {}), List(U8) -> (Try(Box(CoreWorker.Run), {}), List(U8))
+service_for_host = |run, msg|
+	match main.?services {
+		Ok(services) =>
+			match run {
+				Ok(b) => {
+					(r, out) = CoreWorker.step(Box.unbox(b), msg)
+					(Ok(Box.box(r)), out)
+				}
+				# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes`
+				# (lambda_solve) of the apps with no services.
+				Err({}) =>
+					match CoreWorker.start_message(services, msg) {
+						Ok(r) => (Ok(Box.box(r)), [])
+						Err(why) => (Err({}), why.to_utf8())
+					}
+			}
+		Err(MissingField) => (run, [])
 	}
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts

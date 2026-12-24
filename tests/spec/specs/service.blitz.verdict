@@ -1,6 +1,18 @@
 test "service: a kept state, order, close, two services, a crash, a failed start"
 ok 1 click css "#count"
-ok 2 advance 100
-ok 3 expect-text css "#log" "count: unsupported: not on blitz"
-ok 4 expect-law
-passed 4 of 4
+ok 2 await-work
+ok 3 expect-text css "#log" "count: 5 8 8 refused"
+ok 4 click css "#two"
+ok 5 await-work
+ok 6 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12"
+ok 7 click css "#boom"
+ok 8 await-work
+ok 9 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost: boom in a service refused"
+ok 10 click css "#missing"
+ok 11 await-work
+ok 12 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost: boom in a service refused, missing: lost: no service missing"
+ok 13 click css "#picky"
+ok 14 await-work
+ok 15 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost: boom in a service refused, missing: lost: no service missing, picky: lost: no start bytes"
+ok 16 expect-law
+passed 16 of 16

@@ -678,6 +678,14 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-unrun-dropped "the reads of a list that did not run are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-post-silent "a Post gets no answer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-no-loop "no frame loop" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
+		f=tests/spec/specs/service_frame.scm
+		kill_host_mutant $f service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1
+		kill_host_mutant $f service-mail-dropped "the mail not given to the frame" '^fail [0-9]* expect-text' "at the first answer" || exit 1
+		kill_host_mutant $f service-mail-no-arrival "no arrival turn for mail" '^fail [0-9]* expect-text' "at the arrival turn" || exit 1
+		kill_host_mutant $f service-pass-posts "posts of a render pass in an arrival list sent" '^fail [0-9]* expect-text' "at the list with a pass" || exit 1
+		kill_host_mutant $f service-no-report "no ServiceLost report" '^fail [0-9]* expect-text' "at the crash" || exit 1
+		kill_host_mutant $f service-close-kept "a close that closes nothing" '^fail [0-9]* expect-text' "at the close" || exit 1
 		# RT5: the router's port on Blitz (nav.rs): a link inside the app that is no navigation, and a
 		# Back that moves nothing. FM5: `ctx.focus!` that takes the last match for the first, and an
 		# AccessKit tree with no invalid state.

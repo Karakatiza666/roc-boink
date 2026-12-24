@@ -1,24 +1,26 @@
 ; `Post` and `Frame.Raw.mail` (tests/spec/service_frame/Frames.roc): a frame loop posts to two
 ; services; the answers, the refusals and the reports (`ServiceBehind`, `ServiceLost`) come in
 ; later turns, and a mail arrival runs an arrival turn. No GPU library. The web answers come from a
-; worker at any time, so each web step waits for them (`wait`); DVUI gives them at `await-work`.
-; They differ where time or the GPU does: the text of a missing GPU library, and a close (the web
-; step gets one long message first, so its messages still wait when the port closes).
+; worker at any time, so each web step waits for them (`wait`); DVUI and Blitz give them at
+; `await-work`. They differ where time or the GPU does: the text of a missing GPU library (Blitz
+; has a GPU, so its report is of the render pass), and a close (the web and Blitz step gets one
+; long message first, so its messages still wait when the port closes; a `wait` of Blitz runs a
+; frame, so Blitz has a step of its own).
 (test "service frames: post, mail, arrival turns, behind, lost, refused"
   (setup
     (app "tests/spec/service_frame/app.roc")
     (app "tests/spec/service_frame/app_dvui.roc" dvui)
-    (hosts web dvui))
+    (hosts web dvui blitz))
   (steps
     (only dvui (host sim))
     (click (css "#open"))
-    (only dvui (await-work))
+    (only dvui blitz (await-work))
     (only web (wait 1000))
     (expect-text (css "#shown") "open")
     ; one post: its answer in the next turn, with the stamp and the frame that posted
     (click (css "#post"))
     (advance 16)
-    (only dvui (await-work))
+    (only dvui blitz (await-work))
     (only web (wait 200))
     (advance 16)
     (click (css "#show"))
@@ -34,7 +36,7 @@
     (click (css "#eager"))
     (click (css "#post"))
     (advance 16)
-    (only dvui (await-work))
+    (only dvui blitz (await-work))
     (only web (wait 200))
     (click (css "#show"))
     (expect-text (css "#shown") "5.1 1:3=4@5")
@@ -42,26 +44,28 @@
     (click (css "#pass"))
     (click (css "#post"))
     (advance 16)
-    (only dvui (await-work))
+    (only dvui blitz (await-work))
     (only web (wait 500))
     (advance 16)
-    (only dvui (await-work))
+    (only dvui blitz (await-work))
     (only web (wait 500))
     (click (css "#show"))
     (only dvui
       (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 unsupported core GpuDevice: libboink_gpu.so is not in this app"))
     (only web
       (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 unsupported WebGPU: no adapter"))
+    (only blitz
+      (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 another report"))
     (click (css "#eager"))
     ; ten messages in one list: the port is behind, reported once
     (click (css "#many"))
     (advance 16)
-    (only dvui (await-work))
+    (only dvui blitz (await-work))
     (only web (wait 500))
     (advance 16)
     (click (css "#many"))
     (advance 16)
-    (only dvui (await-work))
+    (only dvui blitz (await-work))
     (only web (wait 500))
     (advance 16)
     (click (css "#show"))
@@ -69,7 +73,7 @@
     ; a crash: lost (11) with why, the report, then refused
     (click (css "#boom"))
     (advance 16)
-    (only dvui (await-work))
+    (only dvui blitz (await-work))
     (only web (wait 500))
     (advance 16)
     (click (css "#after"))
@@ -101,6 +105,19 @@
       (click (css "#post"))
       (advance 16)
       (wait 200)
+      (advance 16)
+      (click (css "#show"))
+      (expect-text (css "#shown") "17.0 1:28!12@16 1:29!12@16 1:30!12@16; 19.0 1:31!12@18"))
+    ; (a `wait` of the Blitz harness runs a frame, so it has none)
+    (only blitz
+      (click (css "#slow"))
+      (click (css "#post"))
+      (click (css "#post"))
+      (advance 16)
+      (click (css "#close"))
+      (advance 16)
+      (click (css "#post"))
+      (advance 16)
       (advance 16)
       (click (css "#show"))
       (expect-text (css "#shown") "17.0 1:28!12@16 1:29!12@16 1:30!12@16; 19.0 1:31!12@18"))

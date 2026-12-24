@@ -2,7 +2,7 @@
 ; tests/spec/gpu_frame.roc: 20 vsync turns each write, double and read a buffer; every answer
 ; comes once, in ask order, with its value and the frame of its list. A list with a stale handle
 ; does not run (its write does not land, its read answers 9, `CommandInvalid` names record 2).
-; A `Post` to a port that is not open answers 12 in `mail` (3 on Blitz, which has no services), a render op gives `Unsupported`, and a render op
+; A `Post` to a port that is not open answers 12 in `mail`, a render op gives `Unsupported`, and a render op
 ; in an arrival turn gives `CommandInvalid` (record 0). The loop runs arrival turns between
 ; vsyncs. The steps move the clock one frame at a time and wait for the GPU between frames: a
 ; try of `until` that fails waits 5 s, and the clock moves only between tries. Every host with a frame loop and a GPU path runs it: the web (zig build spec-web-gpu)
@@ -94,9 +94,7 @@
     (wait 10)
     (advance 16)
     (wait 10)
-    ; Blitz has no services, so there a `Post` answers 3
-    (only web (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; arrival turns yes")))
-    (only blitz (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 3; render unsupported command 0; arrival turns yes")))
+    (until 48 (expect-text (css "#log") "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; arrival turns yes"))
     ; the frame counters: 25 lists, the answer of each of 22 reads, 3 reports of a list that did not run, and
     ; 3 lists that the compiler made at build time (the post and the two render ops: a count of 0)
     (only web (host expect frame-stats lists 25))

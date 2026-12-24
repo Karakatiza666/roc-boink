@@ -16,6 +16,8 @@
 //! | Deadlines | from the request, on the scheduler's clock: the task layer calls `expire` and merges `next_deadline` into its waits |
 //! | Heap | a job's Roc allocations are not in the host's counters (`roc.rs`): a stopped job leaks them |
 //!
+//! | Services | `core.Worker.Service` (kinds 150 to 152): a thread and a `Run` box of its own per port, outside the pool (`jobs/services.rs`) |
+//!
 //! Everything but the thread code and the runtime hooks (`roc`, `check`, `lost`, `on_thread`,
 //! `on_job`) is for the main thread.
 
@@ -27,6 +29,9 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
+
+mod services;
+pub use services::{Event, ask, close, enable, enabled, open, post, roc_serve, roc_unserve};
 
 /// A job's fiber stack: reserved, committed as it is used.
 const JOB_STACK: usize = 16 * 1024 * 1024;
@@ -61,6 +66,24 @@ pub struct Config {
     pub notify: fn(Waiter),
 }
 
+/// The host's side of the services.
+#[derive(Clone, Copy)]
+pub struct Hooks {
+    /// On a service thread, on its fiber: the app's `roc_service` (`roc_serve`).
+    pub serve: fn(Option<usize>, &[u8]) -> (Option<usize>, Vec<u8>),
+    /// On a service thread, on its fiber: drop the `Run` of a closed service.
+    pub unserve: fn(usize),
+    /// Main thread: the answers of `post` and the reports of the ports (the frame path).
+    pub event: fn(Event),
+}
+
+fn no_serve(_: Option<usize>, _: &[u8]) -> (Option<usize>, Vec<u8>) {
+    (None, Vec::new())
+}
+fn no_unserve(_: usize) {}
+fn no_event(_: Event) {}
+pub const NO_HOOKS: Hooks = Hooks { serve: no_serve, unserve: no_unserve, event: no_event };
+
 // ---------------------------------------------------------------- the shared state
 
 /// `Ended`: not an answer; a thread out of the pool has ended.
@@ -93,23 +116,27 @@ struct Slot {
     tid: guard::ThreadId,
 }
 
+/// `service`: `job` is the port; `failed`: the start gave no `Run`.
 struct Reply {
     thread: u32,
     job: u64,
     outcome: Outcome,
     out: Vec<u8>,
     why: String,
+    service: bool,
+    failed: bool,
 }
 
 struct Shared {
     slots: Vec<Slot>,
     replies: Vec<Reply>,
+    services: Vec<services::Sv>,
     closed: bool,
     wake_asked: bool,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-static M: Mutex<Shared> = Mutex::new(Shared { slots: Vec::new(), replies: Vec::new(), closed: false, wake_asked: false, wake: None });
+static M: Mutex<Shared> = Mutex::new(Shared { slots: Vec::new(), replies: Vec::new(), services: Vec::new(), closed: false, wake_asked: false, wake: None });
 /// Signaled when a reply is queued (`wait_reply`).
 static DONE: Condvar = Condvar::new();
 
@@ -148,6 +175,10 @@ struct Job {
     status: u16,
     /// 200: the output; 11: why.
     body: Vec<u8>,
+    /// Kinds 150 and 152: the port (else 0); `opens`: the job of the start (answered with `num`
+    /// the port).
+    port: u32,
+    opens: bool,
 }
 
 struct PoolThread {
@@ -168,6 +199,12 @@ struct Main {
     limit_set: u32,
     /// Threads out of the pool that have not ended yet, as far as the main thread knows.
     zombies: u32,
+    /// Set by `enable`: the only way into the service code, so the linker drops it from an app
+    /// that never calls `enable`.
+    services: Option<&'static services::Table>,
+    hooks: Hooks,
+    ports: Vec<services::Port>,
+    port_serial: u32,
 }
 
 fn no_run(_: &[u8]) -> Vec<u8> {
@@ -193,6 +230,10 @@ static MAIN: MainCell = MainCell(UnsafeCell::new(Main {
     thread_serial: 0,
     limit_set: 0,
     zombies: 0,
+    services: None,
+    hooks: NO_HOOKS,
+    ports: Vec::new(),
+    port_serial: 0,
 }));
 
 #[allow(clippy::mut_from_ref)]
@@ -231,6 +272,9 @@ pub fn deinit() {
     g.wake = None;
     g.replies.clear();
     drop(g);
+    if let Some(s) = m.services {
+        (s.end)();
+    }
     while let Some(t) = m.pool.first() {
         let serial = t.ctl.serial;
         stop_thread(serial);
@@ -281,7 +325,7 @@ pub fn submit(asker: u64, spec: &str, input: &[u8]) -> u64 {
     m.job_serial += 1;
     let id = m.job_serial;
     let deadline = if timeout == 0 { 0 } else { (m.clock)().saturating_add(timeout.saturating_mul(MS)).max(1) };
-    m.jobs.push(Job { id, asker, finish, deadline, msg, state: State::Queued, thread: None, waiter: None, status: 0, body: Vec::new() });
+    m.jobs.push(Job { id, asker, finish, deadline, msg, state: State::Queued, thread: None, waiter: None, status: 0, body: Vec::new(), port: 0, opens: false });
     m.queue.push_back(id);
     pump();
     id
@@ -294,18 +338,20 @@ fn find(id: u64) -> Option<&'static mut Job> {
 /// An answer of kind 141, borrowed until `release`.
 pub struct Answer {
     pub status: u16,
+    /// The port of an open.
+    pub num: u64,
     pub body: &'static [u8],
     pub text: &'static [u8],
 }
 
 /// Kind 141: the answer of job `id`, if it has one (a job that went: canceled).
 pub fn answer_of(id: u64) -> Option<Answer> {
-    let Some(j) = find(id) else { return Some(Answer { status: 2, body: &[], text: &[] }) };
+    let Some(j) = find(id) else { return Some(Answer { status: 2, num: 0, body: &[], text: &[] }) };
     let b: &'static [u8] = unsafe { std::slice::from_raw_parts(j.body.as_ptr(), j.body.len()) };
     match j.status {
         0 => None,
-        200 => Some(Answer { status: 200, body: b, text: &[] }),
-        s => Some(Answer { status: s, body: &[], text: b }),
+        200 => Some(Answer { status: 200, num: if j.opens { j.port.into() } else { 0 }, body: b, text: &[] }),
+        s => Some(Answer { status: s, num: 0, body: &[], text: b }),
     }
 }
 
@@ -346,6 +392,16 @@ pub fn asker_gone(task: u64) {
 fn cancel_job(id: u64) {
     let Some(j) = find(id) else { return };
     j.waiter = None;
+    if j.port != 0 {
+        // A canceled open closes the port, also one whose answer was not read. A canceled ask
+        // drops its answer: the message stays in the service's queue.
+        let (opens, port) = (j.opens, j.port);
+        free_job(id);
+        if opens {
+            close(port.into());
+        }
+        return;
+    }
     match j.state {
         State::Queued => {
             st().queue.retain(|&q| q != id);
@@ -498,13 +554,17 @@ fn stop_thread(serial: u32) {
 
 /// The earliest deadline of a job in flight (clock ns).
 pub fn next_deadline() -> Option<u64> {
-    st().jobs.iter().filter(|j| j.deadline != 0 && j.state != State::Done).map(|j| j.deadline).min()
+    let jobs = st().jobs.iter().filter(|j| j.deadline != 0 && j.state != State::Done).map(|j| j.deadline).min();
+    [jobs, st().services.and_then(|s| (s.next_stop)())].into_iter().flatten().min()
 }
 
 /// Jobs past their deadline are answered 7 (a running one is stopped); a finishing one stops.
 pub fn expire(now: u64) {
     if !st().on {
         return;
+    }
+    if let Some(s) = st().services {
+        (s.halt_due)(now);
     }
     let due: Vec<u64> = st().jobs.iter().filter(|j| j.deadline != 0 && j.deadline <= now && j.state != State::Done).map(|j| j.id).collect();
     for id in due {
@@ -547,6 +607,12 @@ pub fn deliver() {
         std::mem::take(&mut g.replies)
     };
     for r in rs {
+        if r.service {
+            if let Some(s) = m.services {
+                (s.reply)(r);
+            }
+            continue;
+        }
         if r.outcome == Outcome::Ended {
             m.zombies = m.zombies.saturating_sub(1);
             continue;
@@ -584,10 +650,10 @@ fn answered(id: u64, out: Vec<u8>) {
     settle(id, 11);
 }
 
-/// Jobs in flight, or stopped threads that have not ended.
+/// Jobs in flight, stopped threads that have not ended, or messages of services with no answer.
 pub fn busy() -> bool {
     let m = st();
-    m.on && (!m.queue.is_empty() || m.zombies > 0 || m.pool.iter().any(|p| p.current.is_some()))
+    m.on && (!m.queue.is_empty() || m.zombies > 0 || m.pool.iter().any(|p| p.current.is_some()) || m.services.is_some_and(|s| (s.waiting)()))
 }
 
 /// The simulation (`await-work`): 1 a reply waits (call `deliver`), 0 nothing in flight, 2 none
@@ -663,7 +729,7 @@ fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) 
         if g.closed || detached {
             break;
         }
-        g.replies.push(Reply { thread: serial, job: id, outcome, out, why });
+        g.replies.push(Reply { thread: serial, job: id, outcome, out, why, service: false, failed: false });
         DONE.notify_all();
         let ask = if g.wake_asked { None } else { g.wake.clone() };
         g.wake_asked = true;
@@ -677,7 +743,7 @@ fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) 
     let detached = g.slot(serial).is_some_and(|s| s.detached);
     let mut ask = None;
     if detached && !g.closed {
-        g.replies.push(Reply { thread: serial, job: 0, outcome: Outcome::Ended, out: Vec::new(), why: String::new() });
+        g.replies.push(Reply { thread: serial, job: 0, outcome: Outcome::Ended, out: Vec::new(), why: String::new(), service: false, failed: false });
         DONE.notify_all();
         ask = if g.wake_asked { None } else { g.wake.clone() };
         g.wake_asked = true;
@@ -695,27 +761,34 @@ fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) 
 
 /// Run the message on the thread's fiber; back here when it returns or is left.
 fn run_job(stack: FiberStack, run: fn(&[u8]) -> Vec<u8>, msg: &[u8]) -> (FiberStack, Outcome, Vec<u8>, String) {
-    LEFT.with(|l| *l.borrow_mut() = None);
     let mut out: Option<Vec<u8>> = None;
+    let (stack, left) = run_fiber(stack, &mut || out = Some(run(msg)));
+    match left {
+        Ok(()) => (stack, Outcome::Done, out.unwrap_or_default(), String::new()),
+        Err((outcome, why)) => (stack, outcome, Vec::new(), why),
+    }
+}
+
+/// Run `f` on the thread's fiber; back here when it returns or is left (how, and why).
+fn run_fiber(stack: FiberStack, f: &mut dyn FnMut()) -> (FiberStack, Result<(), (Outcome, String)>) {
+    LEFT.with(|l| *l.borrow_mut() = None);
     IN_JOB.with(|j| j.set(true));
-    let (r, mut stack) = sched::run_on_stack(stack, &mut || {
-        out = Some(run(msg));
-    });
+    let (r, mut stack) = sched::run_on_stack(stack, &mut || f());
     IN_JOB.with(|j| j.set(false));
     guard::set_stoppable(false);
     // The stack's pages go back, but for the top.
     stack.trim(64 * 1024);
     let left = LEFT.with(|l| l.borrow_mut().take());
-    let (outcome, why) = match (r, left) {
-        (Ok(()), _) => return (stack, Outcome::Done, out.unwrap_or_default(), String::new()),
-        (Err(_), Some((o, m))) => (o, m),
+    let lost = match (r, left) {
+        (Ok(()), _) => return (stack, Ok(())),
+        (Err(_), Some(l)) => l,
         (Err(Reason::GuardHit), None) => (Outcome::Lost, "stack overflow (the stack guard)".to_string()),
         (Err(Reason::Canary), None) => (Outcome::Lost, "stack overflow (the canary)".to_string()),
         (Err(Reason::Crash), None) => (Outcome::Lost, crate::roc::crash_msg()),
         (Err(Reason::Watchdog), None) => (Outcome::Stopped, "stopped".to_string()),
         (Err(_), None) => (Outcome::Lost, "lost".to_string()),
     };
-    (stack, outcome, Vec::new(), why)
+    (stack, Err(lost))
 }
 
 /// Leave the running job for good: back to the thread's own context.
@@ -892,6 +965,7 @@ mod tests {
             guard::install();
             NOW.store(0, Ordering::SeqCst);
             init(Config { run: test_run, wake: None, clock, notify: |_| {} });
+            enable(Hooks { serve: test_serve, unserve: test_unserve, event: test_event });
             set_limit(limit);
             Pool(g)
         }
@@ -1007,5 +1081,114 @@ mod tests {
         cancel(s);
         drain();
         pool_works();
+    }
+
+    /// The test's service: it answers the sum of the bytes so far as text; `boom` at the start
+    /// name; the byte 7 crashes; the byte 200 loops. The `Run` is the sum plus 1.
+    fn test_serve(run: Option<usize>, msg: &[u8]) -> (Option<usize>, Vec<u8>) {
+        roc(true);
+        let r = match run {
+            None if msg.starts_with(b"no\0") => (None, b"no start".to_vec()),
+            None => (Some(1), Vec::new()),
+            Some(n) => {
+                if msg == [7] {
+                    let m = b"boom in a service";
+                    crate::roc::roc_crashed(m.as_ptr(), m.len());
+                }
+                if msg == [200] {
+                    loop {
+                        SPINS.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                let next = n + msg.iter().map(|&b| b as usize).sum::<usize>();
+                (Some(next), (next - 1).to_string().into_bytes())
+            }
+        };
+        roc(false);
+        r
+    }
+    static DROPPED: AtomicU64 = AtomicU64::new(0);
+    fn test_unserve(_: usize) {
+        DROPPED.fetch_add(1, Ordering::SeqCst);
+    }
+    static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    fn test_event(e: Event) {
+        let line = match e {
+            Event::Mail { port: _, stamp, status, data, .. } => format!("mail {stamp} {status} {}", String::from_utf8_lossy(data)),
+            Event::Lost { text, .. } => format!("lost {text}"),
+            Event::Behind { depth, .. } => format!("behind {depth}"),
+        };
+        EVENTS.lock().unwrap().push(line);
+    }
+    fn events() -> Vec<String> {
+        std::mem::take(&mut EVENTS.lock().unwrap())
+    }
+
+    /// An open port, its start answered.
+    fn opened(name: &str) -> u32 {
+        let j = open(1, name, b"");
+        assert_eq!(settle_all(j).0, 200);
+        let p = answer_of(j).unwrap().num as u32;
+        release(j);
+        p
+    }
+
+    #[test]
+    fn a_service_keeps_its_state_and_answers_in_order() {
+        let _p = Pool::new(1);
+        events();
+        let p = opened("sum");
+        post(p, 1, 0, &[2]);
+        post(p, 2, 0, &[3]);
+        drain();
+        assert_eq!(events(), ["mail 1 200 2", "mail 2 200 5"]);
+        let j = ask(1, p.into(), &[1]).unwrap();
+        assert_eq!(settle_all(j), (200, b"6".to_vec()));
+        release(j);
+        let dropped = DROPPED.load(Ordering::SeqCst);
+        close(p.into());
+        assert!(!post(p, 3, 0, &[1]));
+        assert!(ask(1, p.into(), &[1]).is_none());
+        deinit();
+        assert_eq!(DROPPED.load(Ordering::SeqCst), dropped + 1);
+    }
+
+    #[test]
+    fn a_crash_loses_a_service_and_a_failed_start_opens_none() {
+        let _p = Pool::new(1);
+        events();
+        let p = opened("sum");
+        post(p, 1, 0, &[7]);
+        post(p, 2, 0, &[1]);
+        drain();
+        assert_eq!(events(), ["lost boom in a service", "mail 1 11 boom in a service", "mail 2 12 "]);
+        let j = open(1, "no", b"");
+        assert_eq!(settle_all(j), (11, b"no start".to_vec()));
+        release(j);
+        assert!(events().is_empty());
+    }
+
+    #[test]
+    fn a_port_is_behind_once_and_a_close_stops_a_step() {
+        let _p = Pool::new(1);
+        events();
+        let p = opened("sum");
+        let from = SPINS.load(Ordering::Relaxed);
+        post(p, 1, 0, &[200]);
+        spinning(from);
+        for n in 2..12 {
+            post(p, n, 0, &[1]);
+        }
+        assert_eq!(events(), ["behind 9"]);
+        close(p.into());
+        assert_eq!(events().iter().filter(|e| e.contains(" 12 ")).count(), 11);
+        let at = next_deadline().expect("a stop time");
+        NOW.store(at, Ordering::SeqCst);
+        expire(at);
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while !lock().services.is_empty() {
+            assert!(std::time::Instant::now() < end, "the closed service did not stop");
+            std::thread::yield_now();
+        }
     }
 }

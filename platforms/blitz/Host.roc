@@ -38,6 +38,10 @@ Host :: [].{
 	## calls it, so only such an app links the host's level-2 code.
 	dev! : {} => {}
 
+	## The app has services (`main.services`): only such an app calls it, so only it links the
+	## host's service code.
+	services! : {} => {}
+
 	## An edit report of the running handler (`Ctx.edit!`, `say!` kind 10, W5): its name
 	## (`append`, `remove`, ...) and its numbers split by a space. The host passes it to
 	## the engine during the handler (outside one, the engine ignores it).
