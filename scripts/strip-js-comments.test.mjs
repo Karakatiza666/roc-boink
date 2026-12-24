@@ -43,7 +43,7 @@ test('runtime.js: no added or changed line, the dev start line kept, valid, a fi
     while (k < lines.length && lines[k] !== l) k++;
     assert.ok(k++ < lines.length, `a line not in runtime.js: ${l}`);
   }
-  // dev.mjs puts the kept model before this line (a check bundle's runtime.js, never this file).
+  // devserve.zig puts the kept model before this line (a check bundle's runtime.js, never this file).
   assert.ok(out.includes('  guarded(() => x.start(fp, fl, hydrating));\n'));
   assert.equal(strip(out), out);
   assert.equal(tokenize(out).filter((t) => t.type === 'comment').length, 0);

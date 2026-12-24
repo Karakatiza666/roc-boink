@@ -9,7 +9,7 @@ import sys
 
 # Every harness with a list: each must give at least one search text.
 HARNESSES = """scripts/spec-web.sh scripts/spec-driver.sh scripts/spec-parity-mutants.txt scripts/spec-web-gpu.sh
-scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-web-mutants.sh scripts/dev-blitz.sh scripts/spec-macos.sh
+scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-blitz.sh scripts/spec-macos.sh
 scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native/run.sh tests/web/fl1_mutants/mutant.sh
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
@@ -252,10 +252,6 @@ def arrays():
     for k in (0, 1):
         for name, old, _ in array_after(s, k, 3):
             check(s, name, "platforms/web/www/jobs.js", old, once=False)
-    s = "scripts/dev-web-mutants.sh"
-    for _, _, w in calls(s, ["mutant"], {}):
-        if w[0] != "()":
-            check(s, w[0], "platforms/web/www/dev.mjs", w[1])
 
 
 # The harnesses whose text is a literal in the script: (script, pattern of the literal, file).

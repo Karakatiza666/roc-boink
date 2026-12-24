@@ -872,7 +872,7 @@ pub fn hostsPath(a: Allocator, app_dir: []const u8, name: []const u8) ![]const u
 /// The runtime and the add-ons of the app's web platform: the `www/` of the release bundle
 /// (stripped of comments), or the `www/` beside a platform file of this repository, whose
 /// files jsstrip.zig strips. Null with the reason.
-pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, app_src: []const u8, stage_dir: []const u8) !union(enum) { ok: Platform, fail: []const u8 } {
+pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, app_src: []const u8) !union(enum) { ok: Platform, fail: []const u8 } {
     const spec = stagem.platformString(app_src) orelse return .{ .fail = "the app names no platform" };
     var www: []const u8 = undefined;
     var repo = false;
@@ -887,19 +887,19 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
         repo = true;
     }
     const runtime_path = try std.fs.path.join(a, &.{ www, "runtime.js" });
-    const runtime = try readJs(a, io, env, www, "runtime.js", repo, stage_dir) orelse
+    const runtime = try readJs(a, io, www, "runtime.js", repo) orelse
         return .{ .fail = try std.fmt.allocPrint(a, "the platform has no {s}", .{runtime_path}) };
     var ads: std.ArrayList(Addon) = .empty;
     for (addon_names) |name| {
         const file = try std.fmt.allocPrint(a, "{s}.js", .{name});
-        if (try readJs(a, io, env, www, file, repo, stage_dir)) |text| try ads.append(a, .{ .name = name, .text = text });
+        if (try readJs(a, io, www, file, repo)) |text| try ads.append(a, .{ .name = name, .text = text });
     }
     return .{ .ok = .{ .runtime = runtime, .addons = ads.items } };
 }
 
 /// `www/<file>`; in this repository (`repo`) without its comments (jsstrip.zig; the release
 /// bundle's file has none). A file that cannot be stripped stays as it is, with a warning.
-fn readJs(a: Allocator, io: Io, _: *const std.process.Environ.Map, www: []const u8, file: []const u8, repo: bool, _: []const u8) !?[]const u8 {
+fn readJs(a: Allocator, io: Io, www: []const u8, file: []const u8, repo: bool) !?[]const u8 {
     const path = try std.fs.path.join(a, &.{ www, file });
     const text = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch return null;
     if (!repo) return text;

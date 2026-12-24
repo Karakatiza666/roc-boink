@@ -16,8 +16,8 @@
 #                                  platform with the check host and the render law check (the
 #                                  debug build of an app; runtime `check: true`); dev/ is the
 #                                  dev platform of `boink dev` (the dev host, `dev_specs`) with
-#                                  the files of its server (www/: dev.mjs, dev-client.js,
-#                                  runtime.js, the default page). boink picks check/ or dev/
+#                                  the files of its server (www/: dev-client.js, runtime.js
+#                                  and the add-ons; the server is part of boink). boink picks check/ or dev/
 #                                  with `--replace-dep <URL> <roc cache>/<hash>/check/main.roc`
 #                                  (zig/boink/src/stage.zig). Plain and template apps share it.
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
@@ -181,7 +181,7 @@ platform "$web_dir" release
 platform "$web_dir/check" ""
 platform "$web_dir/dev" dev
 # runtime.js: without its comments at the root (SJ1); as it is in dev/www/, with the files of
-# `boink dev` (dev.mjs serves that runtime.js; boink finds dev.mjs there).
+# `boink dev` (boink serves that runtime.js).
 mkdir "$web_dir/www" "$web_dir/dev/www"
 strip_runtime "$web_dir/www/runtime.js"
 strip_runtime "$web_dir/www/router.js" platforms/web/www/router.js
@@ -192,7 +192,7 @@ strip_runtime "$web_dir/www/gpu.js" platforms/web/www/gpu.js
 strip_runtime "$web_dir/www/jobs.js" platforms/web/www/jobs.js
 strip_runtime "$web_dir/www/game.js" platforms/web/www/game.js
 strip_runtime "$web_dir/www/render.js" platforms/web/www/render.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,render.js,dev.mjs,dev-client.js} "$web_dir/dev/www/"
+cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,render.js,dev-client.js} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
 stage_template web "$web_dir"

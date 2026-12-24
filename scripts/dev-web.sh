@@ -8,8 +8,7 @@
 # terminal of each `boink dev` is .tmp/dev-web-l3.log and .tmp/dev-web-boink.log (not in the
 # app directory, which boink dev watches). A third copy, .tmp/dev-web-routed/, is the routed
 # template (templates/new/web-routes) with `Web.base("/docs")` and a www/ subdirectory:
-# tests/e2e/dev_site.mjs checks the site that boink dev serves (RT16d), and scripts/dev-web-mutants.sh
-# runs it against a dev.mjs with a rule reverted (three mutants, each must fail it).
+# tests/e2e/dev_site.mjs checks the site that boink dev serves (RT16d).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -69,7 +68,7 @@ dev() { # dir port: boink dev in the background, with a time limit; wait for its
   pids+=($!)
   for _ in $(seq 600); do
     grep -q 'build 1 ok' "$1.log" && return
-    grep -q 'build 1 failed\|did not start\|already in use' "$1.log" && break
+    grep -q 'build 1 failed\|already in use' "$1.log" && break
     sleep 0.1
   done
   cat "$1.log" >&2
@@ -90,11 +89,6 @@ PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwrigh
 # The site of the routed copy: the base, the history fallback, www/ subdirectories (RT16d).
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" || bad=1
-# The revert checks of that site: dev.mjs with a rule reverted, on the routed copy's build, on
-# the routed session's port once it has ended (dev_site.mjs must fail each; TI1).
-kill "${pids[2]}" 2>/dev/null
-wait "${pids[2]}" 2>/dev/null
-scripts/dev-web-mutants.sh "$((port + 2))" || bad=1
 # The terminal has each failed build's report too.
 for d in "$l3" "$tpl"; do
   if grep -q 'failed in .* ms; the page keeps the last good build' "$d.log"; then

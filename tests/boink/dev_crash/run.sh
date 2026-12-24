@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # `boink dev` when roc dies by a signal (DW1): the overlay gets the report of `boink check`
-# and the crash line. A stand-in roc (fake_roc.sh) and dev server (../dev_keep/server.mjs);
-# one build per run (--max-seconds=1).
+# and the crash line. A stand-in roc (fake_roc.sh), one build per run
+# (--max-seconds=1); ../dev_sse.py reads the dev server's event stream, into files outside the
+# app directory, which `boink dev` watches.
 # Usage: run.sh <boink> <roc> <work dir> (scripts/boink-test.sh runs it from the repo root).
 #
 # | Mode  | roc build      | roc check      | Want in the `fail` message             | roc calls   |
@@ -21,9 +22,9 @@ for mode in crash handler both error; do
 	d=$work/$mode
 	mkdir -p "$d"
 	printf 'app [main] { pf: platform "x.roc" }\n\nmain = 1\n' >"$d/app.roc"
-	FAKE_ROC_LOG=$d/roc-calls.txt FAKE_ROC_MODE=$mode timeout 120 "$boink" dev --roc="$here/fake_roc.sh" \
-		--server="$here/../dev_keep/server.mjs" --max-seconds=1 "$d/app.roc" >"$d/dev.log" 2>&1
-	m=$(cat "$d/.boink/app/web/messages.txt" 2>/dev/null)
+	FAKE_ROC_LOG=$d/roc-calls.txt FAKE_ROC_MODE=$mode python3 -I "$here/../dev_sse.py" "$work/$mode.messages" \
+		timeout 120 "$boink" dev --roc="$here/fake_roc.sh" --port=0 --max-seconds=1 "$d/app.roc" >"$work/$mode.log" 2>&1
+	m=$(cat "$work/$mode.messages" 2>/dev/null)
 	calls=$(tr '\n' ' ' <"$d/roc-calls.txt" 2>/dev/null)
 	case $mode in
 	crash | handler)
@@ -39,6 +40,6 @@ for mode in crash handler both error; do
 		case $m in *'killed by signal'*) bad "error: a crash line" ;; esac
 		[ "$calls" = "build " ] && ok "error: no roc check" || bad "error: roc calls: $calls" ;;
 	esac
-	[ $fail = 0 ] || cat "$d/dev.log"
+	[ $fail = 0 ] || cat "$work/$mode.log"
 done
 exit $fail

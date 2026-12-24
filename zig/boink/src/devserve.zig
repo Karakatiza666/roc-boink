@@ -13,8 +13,8 @@
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
 //!
-//! Every answer has `cache-control: no-store`. A request whose `Host` is not this server gets 403
-//! (DNS rebinding). The files of www/ and app.wasm answer one byte range.
+//! Every answer has `cache-control: no-store`. A request whose `Host` is not a loopback name (with
+//! any port or none, so a forwarded port works) gets 403 (DNS rebinding). The files of www/ and app.wasm answer one byte range.
 //! No `Cross-Origin-Opener-Policy` or `Cross-Origin-Embedder-Policy` header: no file of the web
 //! platform uses SharedArrayBuffer, and COEP blocks cross-origin images and fonts of a page.
 //! The dev loop sends its messages with `Server.post`; a page that connects gets the current state.
@@ -300,7 +300,7 @@ const Exchange = struct {
             }
         }
         const url = try urlPath(x.a, head.target) orelse return x.plain(.bad_request, "bad request");
-        if (hosts != 1 or !ourHost(x.host.?, x.s.port())) return x.plain(.forbidden, "bad host");
+        if (hosts != 1 or !ourHost(x.host.?)) return x.plain(.forbidden, "bad host");
         const get = head.method == .GET or head.method == .HEAD;
         if (get and eql(url, "/__boink/events")) return x.events();
         if (head.method == .POST and eql(url, "/__boink/keep")) return x.keep();
@@ -483,7 +483,7 @@ const Exchange = struct {
 
     fn keep(x: *Exchange) !void {
         if (x.origin) |o| {
-            if (!std.mem.startsWith(u8, o, "http://") or !ourHost(o["http://".len..], x.s.port()))
+            if (!std.mem.startsWith(u8, o, "http://") or !ourHost(o["http://".len..]))
                 return x.plain(.forbidden, "bad origin");
         }
         var line: []const u8 = "";
@@ -613,13 +613,20 @@ fn urlPath(a: std.mem.Allocator, target: []const u8) !?[]const u8 {
     return path;
 }
 
-fn ourHost(host: []const u8, port: u16) bool {
-    var buf: [32]u8 = undefined;
+/// `name` or `name:port` where the name is this machine's loopback: any port, since a forward
+/// (devcontainer, `ssh -L`) changes it, and DNS rebinding needs a foreign name.
+fn ourHost(host: []const u8) bool {
+    const end = if (std.mem.startsWith(u8, host, "["))
+        (std.mem.indexOfScalar(u8, host, ']') orelse return false) + 1
+    else
+        std.mem.indexOfScalar(u8, host, ':') orelse host.len;
+    const rest = host[end..];
+    if (rest.len > 0) {
+        if (rest.len < 2 or rest[0] != ':') return false;
+        for (rest[1..]) |c| if (!std.ascii.isDigit(c)) return false;
+    }
     for ([_][]const u8{ "127.0.0.1", "localhost", "[::1]" }) |name| {
-        const want = std.fmt.bufPrint(&buf, "{s}:{d}", .{ name, port }) catch unreachable;
-        if (std.ascii.eqlIgnoreCase(host, want)) return true;
-        // A browser leaves out the default port.
-        if (port == 80 and std.ascii.eqlIgnoreCase(host, name)) return true;
+        if (std.ascii.eqlIgnoreCase(host[0..end], name)) return true;
     }
     return false;
 }
@@ -972,18 +979,20 @@ test "the segment rule" {
     for ([_][]const u8{ "a", "console", "com10", "com0", "lpt" }) |s| try testing.expect(segmentOk(s, true));
 }
 
-test "only this server's Host" {
+test "only a loopback Host, on any port" {
     var f: Fixture = undefined;
     try f.init(15_000);
     defer f.deinit();
     const a = f.arena.allocator();
     const p = f.s.port();
-    for ([_][]const u8{ "127.0.0.1", "localhost", "LocalHost", "[::1]" }) |h| try testing.expectEqual(200, try f.host(try std.fmt.allocPrint(a, "{s}:{d}", .{ h, p })));
+    for ([_][]const u8{ "127.0.0.1", "localhost", "LocalHost", "[::1]" }) |h| {
+        for ([_][]const u8{ try std.fmt.allocPrint(a, "{s}:{d}", .{ h, p }), try std.fmt.allocPrint(a, "{s}:{d}", .{ h, p +% 1 }), h }) |v|
+            try testing.expectEqual(200, try f.host(v));
+    }
+    for ([_][]const u8{ "evil.test", "localhost.evil.test", "127.0.0.1.evil.test", "localhostx", "evil.test:80", "localhost.", "localhost:x", "localhost:", "localhost:1@evil.test", "[::1]evil.test", "[::1", "::1", "" }) |h|
+        try testing.expectEqual(403, try f.host(h));
     try testing.expectEqual(403, try f.host(try std.fmt.allocPrint(a, "evil.test:{d}", .{p})));
-    try testing.expectEqual(403, try f.host(try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{p +% 1})));
-    try testing.expectEqual(403, try f.host("localhost"));
     try testing.expectEqual(403, (try f.raw("GET / HTTP/1.1\r\nConnection: close\r\n\r\n")).status);
-    try testing.expect(ourHost("localhost", 80));
 }
 
 test "runtime.js gets the keep line; the add-ons, the boot and dev.js" {
@@ -1069,16 +1078,18 @@ test "the keep line of a page" {
     const r = try f.raw(try std.fmt.allocPrint(f.arena.allocator(), "POST /__boink/keep HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nConnection: close\r\n{s}", .{ f.s.port(), origin }));
     try testing.expectEqual(204, r.status);
     try testing.expectEqualStrings("boink dev: kept (3 bytes)\n", try f.logText());
-    for ([_][]const u8{ "Origin: http://evil.test\r\n", "Origin: null\r\n" }) |o| {
+    for ([_][]const u8{ "Origin: http://evil.test\r\n", "Origin: http://localhost.evil.test:80\r\n", "Origin: https://localhost\r\n", "Origin: null\r\n" }) |o| {
         const extra = try std.fmt.allocPrint(f.arena.allocator(), "{s}Content-Length: 0\r\n", .{o});
         try testing.expectEqual(403, (try f.req("POST", "/__boink/keep", extra)).status);
     }
     const long = try std.fmt.allocPrint(f.arena.allocator(), "POST /__boink/keep HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nContent-Length: 4097\r\n\r\n{s}", .{ f.s.port(), @as([4097]u8, @splat('x')) });
     try testing.expectEqual(413, (try f.raw(long)).status);
+    // A forwarded port changes the Origin's port only.
+    try testing.expectEqual(204, (try f.req("POST", "/__boink/keep", "Origin: http://localhost:1\r\nContent-Length: 0\r\n")).status);
     // No length: no body to read, and the connection ends.
     try testing.expectEqual(204, (try f.req("POST", "/__boink/keep", "")).status);
     try testing.expectEqual(404, (try f.req("PUT", "/a", "")).status);
-    try testing.expectEqualStrings("boink dev: kept (3 bytes)\nboink dev: \n", try f.logText());
+    try testing.expectEqualStrings("boink dev: kept (3 bytes)\nboink dev: \nboink dev: \n", try f.logText());
 }
 
 test "hello holds the current state" {

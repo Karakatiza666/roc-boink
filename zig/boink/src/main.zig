@@ -79,7 +79,7 @@ const usage =
     \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
-    \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
+    \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
     ;
 
@@ -1269,8 +1269,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     };
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, plan.app, ctx.a, .limited(64 << 20)) catch "";
     const name = std.fs.path.stem(plan.app);
-    const stage_dir = std.fs.path.dirname(plan.wasm).?;
-    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src, stage_dir)) {
+    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src)) {
         .ok => |p| p,
         .fail => |why| {
             try ctx.err.print(ctx.a, "boink: the site of {s}: {s}\n", .{ plan.app, why });
@@ -1367,8 +1366,7 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
         return 1;
     };
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, plan.app, ctx.a, .limited(64 << 20)) catch "";
-    const stage_dir = try std.fs.path.join(ctx.a, &.{ dir, "site-js" });
-    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src, stage_dir)) {
+    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src)) {
         .ok => |p| p,
         .fail => |why| {
             try ctx.err.print(ctx.a, "boink: the site of {s}: {s}\n", .{ plan.app, why });

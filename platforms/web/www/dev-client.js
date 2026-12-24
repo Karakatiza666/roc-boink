@@ -1,5 +1,6 @@
-// The page side of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1 and D2). dev.mjs adds it to the
-// page as /__boink/dev.js?build=N; a release page does not have it. It listens to /__boink/events:
+// The page side of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1 and D2). boink's server (devserve.zig)
+// adds it to the page as /__boink/dev.js?build=N; a release page does not have it. It listens to
+// /__boink/events:
 //   hello  {build, error, specs, nokeep}  a page of an older build loads again; else show
 //                                  the error, if any, and apply the specs, if any
 //   reload {build, nokeep}         a new good build: load the page again (level 1; level 3
@@ -10,7 +11,7 @@
 //                                  model, so the state stays
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
 // a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
-// next page's runtime.js (served by dev.mjs) gives it to the host before `start`, which runs
+// next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
 // `init!`, then `keep.load`. After the mount this file reads `keep_status` and sends one line
 // to the terminal (/__boink/keep): `kept (N bytes)` or `not kept: <reason>; fresh start`.
 // A "not kept" also shows a notice at the top of the page, which does not take clicks.
@@ -28,7 +29,7 @@ const boxes = () => [...document.querySelectorAll('[data-boink-lazy]')];
 // Why the running build has no `keep` (from hello: .boink/<app>.keep), "" when it has one.
 let nokeep = null;
 
-// Build 0 is the "building" page of dev.mjs.
+// Build 0 is the "building" page of devserve.zig.
 const failHead = build ? 'boink dev: the build failed. The page runs the last good build.' : 'boink dev: the build failed. There is no good build yet.';
 function show(text, head = failHead) {
   let box = document.getElementById('boink-dev-overlay');
