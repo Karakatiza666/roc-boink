@@ -45,6 +45,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/gpu.js'], type: 'text/javascript' };
     case '/game.js':
       return { files: ['platforms/web/www/game.js'], type: 'text/javascript' };
+    case '/render.js':
+      return { files: ['platforms/web/www/render.js'], type: 'text/javascript' };
     case '/jobs.js':
       return { files: ['platforms/web/www/jobs.js'], type: 'text/javascript' };
     case '/pointer.js':

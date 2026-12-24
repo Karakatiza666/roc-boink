@@ -1,4 +1,4 @@
-# Mutants of the command list, the frame loop and the limits of core (Encoder, Frame, Gpu): each
+# Mutants of the command list, the frame loop and the limits of core (Encoder, Frame, Gpu, Render): each
 # edit must make an expect of those modules fail under `roc test`. Run by the test-roc step
 # (zig build test-roc), inside its capped job; alone: python3 -I tests/unit/frame_mutants.py [ROC]
 # Exits 1 when a mutant survives, does not apply or does not compile.
@@ -8,6 +8,7 @@ roc = sys.argv[1] if len(sys.argv) > 1 else "tools/roc/roc"
 E = "Encoder.roc"
 F = "Frame.roc"
 G = "Gpu.roc"
+R = "Render.roc"
 muts = [
     ("new: another contract word", E, "new = |{}| { bytes: [1, 0, 0, 0] }", "new = |{}| { bytes: [2, 0, 0, 0] }"),
     ("u32: two bytes swapped", E, ".append(w.shr_zf_wrap(8).to_u8_wrap())\n\t\t\t.append(w.shr_zf_wrap(16).to_u8_wrap())", ".append(w.shr_zf_wrap(16).to_u8_wrap())\n\t\t\t.append(w.shr_zf_wrap(8).to_u8_wrap())"),
@@ -50,6 +51,23 @@ muts = [
     ("clock: the rest is dropped", F, "acc_ns: rest, last_ns", "acc_ns: 0, last_ns"),
     ("clock: no cap", F, ".min(c.max_steps.to_u64())", ""),
     ("clock: a time that goes back wraps", F, "below = |a, b| if (a > b) a - b else 0", "below = |a, b| a - b"),
+    ("pass: clear and keep swapped", E, "Keep => (1.U32,", "Keep => (0.U32,"),
+    ("pass: depth clear value dropped", E, "Depth(t, v) => (t.id, v)", "Depth(t, _) => (t.id, 1)"),
+    ("end pass: another op", E, "header(e, 0x0102, 0)", "header(e, 0x0103, 0)"),
+    ("bind group: offsets not in the length", E, "header(e, 0x0104, 3 + offsets.len())", "header(e, 0x0104, 3)"),
+    ("vertex buffer: slot and buffer swapped", E, ".u32(slot)\n\t\t.u32(buffer.id.to_u32_wrap())", ".u32(buffer.id.to_u32_wrap())\n\t\t.u32(slot)"),
+    ("index buffer: 32 bits as 16", E, "Index32 => 32", "Index32 => 16"),
+    ("draw: instances default 0", E, "header(e, 0x0107, 4)\n\t\t.u32(d.vertices)\n\t\t.u32(d.?instances ?? 1)", "header(e, 0x0107, 4)\n\t\t.u32(d.vertices)\n\t\t.u32(d.?instances ?? 0)"),
+    ("draw indexed: first index and base vertex swapped", E, ".u32(d.?first_index ?? 0)\n\t\t.u32((d.?base_vertex ?? 0).to_u32_wrap())", ".u32((d.?base_vertex ?? 0).to_u32_wrap())\n\t\t.u32(d.?first_index ?? 0)"),
+    ("viewport: max depth default 0", E, ".f32(v.?max_depth ?? 1)", ".f32(v.?max_depth ?? 0)"),
+    ("scissor: another op", E, "header(e, 0x010A, 4)", "header(e, 0x0109, 4)"),
+    ("write texture: bytes per row and width swapped", E, ".u32(at.width)\n\t\t.u32(at.height)\n\t\t.u32(at.bytes_per_row)", ".u32(at.bytes_per_row)\n\t\t.u32(at.height)\n\t\t.u32(at.width)"),
+    ("f32s: the first number only", E, "f32s = |e, xs| xs.fold(e, |list, x| list.f32(x))", "f32s = |e, xs| e.f32(xs.first() ?? 0)"),
+    ("shape: cull text swapped", R, 'Back => "Back"', 'Back => "Front"'),
+    ("shape: instance step as vertex", R, 'PerInstance => "PerInstance"', 'PerInstance => "PerVertex"'),
+    ("shape: depth write lost", R, '"depth\\t${compare}\\t${flag(x.write)}"', '"depth\\t${compare}\\t0"'),
+    ("shape: no group line", R, 'lines.append("group").concat', "lines.concat"),
+    ("entries: offset and size swapped", R, '"Buf\\t${b.id.to_str()}\\t${offset.to_str()}\\t${size.to_str()}"', '"Buf\\t${b.id.to_str()}\\t${size.to_str()}\\t${offset.to_str()}"'),
     ("limits: names mixed", G, '"storage_binding" => { ..l, storage_binding: n }', '"storage_binding" => { ..l, buffer: n }'),
     ("limits: another default", G, "readback_records: 256,", "readback_records: 257,"),
     ("limits: any value turns indirect on", G, "indirect: n == 1 }", "indirect: n >= 0 }"),
@@ -60,9 +78,9 @@ for i, (name, f, old, new) in enumerate(muts):
     d = os.path.join(work, str(i))
     shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(os.path.join("packages", "core"), d)
-    # Only the three modules and what they import: the other expects of core are not needed here.
+    # Only the four modules and what they import: the other expects of core are not needed here.
     main = open(os.path.join(d, "main.roc")).read()
-    open(os.path.join(d, "main.roc"), "w").write("package [Encoder, Frame, Gpu]\n" + main[main.index("\n\t{\n") + 1 :])
+    open(os.path.join(d, "main.roc"), "w").write("package [Encoder, Frame, Gpu, Render]\n" + main[main.index("\n\t{\n") + 1 :])
     path = os.path.join(d, f)
     text = open(path).read()
     if text.count(old) != 1:

@@ -26,11 +26,11 @@ import html.Html exposing [attr, el, on_click_with, text, text_of]
 #   #textures a Depth32 Target and Sampled texture, round trips of R8 layers, a volume and
 #             generated mips (a kernel reads them back), the `Indirect` usage, `Invalid` for a
 #             wrong field, `Unsupported` for bytes in a depth format, an R8 storage texture,
-#             generated mips of R32Float and 2 samples, and every kind of 132 to 149 that no
+#             generated mips of R32Float and 2 samples, and every kind of 138 to 149 that no
 #             stage 1 host has (136 and 137 have the groups below)
 #   #commands command lists (`Gpu.submit!`, kind 136): list order, the dispatch forms, windows,
 #             the usage rule, the write order, copies, clears, reads, all or nothing, the long
-#             form, render ops; `Gpu.limits!` (137)
+#             form, an indirect draw; `Gpu.limits!` (137)
 #   #atomics  atomic and workgroup kernels in command lists: a histogram, a workgroup scan, an
 #             append, a histogram in a window, atomicLoad, atomicMax, atomicCompareExchangeWeak
 Model : { log : List(Str), kept : List(GpuDevice.Buffer) }
@@ -207,7 +207,7 @@ textures! = |io| {
 		}
 	var $missing = []
 	# 136 and 137 (`Gpu.submit!`, `Gpu.limits!`) have their own specs (gpu_commands.scm).
-	for k in [132, 133, 134, 135, 138, 139, 143, 144, 145, 146, 147, 148, 149] {
+	for k in [138, 139, 143, 144, 145, 146, 147, 148, 149] {
 		match device.op!(k, 0, "", []) {
 			Err(Unsupported(_)) => {}
 			_ => {
@@ -216,7 +216,7 @@ textures! = |io| {
 		}
 	}
 	missing = $missing
-	others = if (missing.is_empty()) "132 to 149 unsupported" else "answered: ${Str.join_with(missing, ",")}"
+	others = if (missing.is_empty()) "138 to 149 unsupported" else "answered: ${Str.join_with(missing, ",")}"
 	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}")
 }
 
@@ -254,13 +254,15 @@ kinds! = |io| {
 		}
 	sampler =
 		match device.sampler!({ filter: Nearest, wrap: Clamp }) {
+			Ok(_) => "132 made"
 			Err(Unsupported(_)) => "132 unsupported"
-			_ => "132 not unsupported"
+			Err(_) => "132 failed"
 		}
 	target =
 		match device.target!("pic") {
+			Ok(_) => "133 made"
 			Err(Unsupported(_)) => "133 unsupported"
-			_ => "133 not unsupported"
+			Err(_) => "133 failed"
 		}
 	Ok("read ${round}; doubled ${doubled}; ${grid_ok}; ${stride}; ${bad}; ${stale}; ${sampler}; ${target}")
 }
@@ -540,7 +542,7 @@ commands! = |io| {
 	long = values!(gpu, read4(read4(new.write_buffer(l, 0, u32s(List.repeat(3, 75000))), l, 0), l, 299996))?
 	lim = gpu.limits!()?
 	limits = if (lim.storage_offset == 256 and lim.storage_buffers >= 4 and lim.readback_records == 256 and lim.readback_bytes == 4194304 and lim.workgroups >= 65535) "limits ok" else "limits ${Str.inspect(lim)}"
-	render = head!(gpu, new.u32(0x0001_0101))
+	render = head!(gpu, new.u32(0x0001_010B))
 	Ok("order ${order}; ${grid_ok}; windows ${windows}; offset ${offset}; stride ${stride}; past end ${past}; to the end ${to_end}; r and rw ${both}; two rw ${two}; write order ${writes}; copy ${copied}; one buffer ${overlap}; clear ${cleared}; clear to end ${to_end_clear}; reads ${reads}; all or nothing ${whole}, kept ${kept}; long form ${long}; ${limits}; render ${render}")
 }
 

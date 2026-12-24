@@ -19,6 +19,22 @@ Encoder :: { bytes : List(U8) }.{
 	## A compute pipeline; `Gpu.Pipeline` is this type.
 	Pipeline := { id : U64 }
 
+	## A render pipeline; `Render.Pipeline` is this type.
+	RenderPipeline := { id : U64 }
+
+	## A bind group; `Render.BindGroup` is this type.
+	BindGroup := { id : U64 }
+
+	## What a render pass draws into: a surface from `GpuDevice.target!`, or a texture with the
+	## `Target` usage.
+	Target : [Screen(GpuDevice.Surface), Image(GpuDevice.Texture)]
+
+	## `Clear` fills the target (and the depth texture) first; `Keep` draws over what is there.
+	Load : [Clear({ r : F32, g : F32, b : F32, a : F32 }), Keep]
+
+	## The depth texture of a pass and the value that `Clear` writes into it.
+	Depth : [NoDepth, Depth(GpuDevice.Texture, F32)]
+
 	## A list with the contract word only.
 	new : {} -> Encoder
 	new = |{}| { bytes: [1, 0, 0, 0] }
@@ -54,6 +70,133 @@ Encoder :: { bytes : List(U8) }.{
 		}
 		{ bytes: $out }
 	}
+
+	## `BeginPass` (0x0101). The records up to `end_pass` draw into `target`. A depth texture of
+	## another size than the target gives `PassInvalid`, and the pass is skipped.
+	begin_pass : Encoder, Encoder.Target, Encoder.Load, Encoder.Depth -> Encoder
+	begin_pass = |e, target, load, depth| {
+		id = match target {
+			Screen(s) => s.id
+			Image(t) => t.id
+		}
+		(keep, r, g, b, a) = match load {
+			Keep => (1.U32, 0.F32, 0.F32, 0.F32, 0.F32)
+			Clear(c) => (0.U32, c.r, c.g, c.b, c.a)
+		}
+		(texture, clear) = match depth {
+			NoDepth => (0.U64, 0.F32)
+			Depth(t, v) => (t.id, v)
+		}
+		header(e, 0x0101, 8)
+		.u32(id.to_u32_wrap())
+		.u32(keep)
+		.f32(r)
+		.f32(g)
+		.f32(b)
+		.f32(a)
+		.u32(texture.to_u32_wrap())
+		.f32(clear)
+	}
+
+	## `EndPass` (0x0102).
+	end_pass : Encoder -> Encoder
+	end_pass = |e| header(e, 0x0102, 0)
+
+	## `SetPipeline` (0x0103).
+	pipeline : Encoder, Encoder.RenderPipeline -> Encoder
+	pipeline = |e, p| header(e, 0x0103, 1).u32(p.id.to_u32_wrap())
+
+	## `SetBindGroup` (0x0104): the group index, the group and the dynamic offsets, in binding order.
+	bind_group : Encoder, U32, Encoder.BindGroup, List(U32) -> Encoder
+	bind_group = |e, index, group, offsets|
+		offsets.fold(
+			header(e, 0x0104, 3 + offsets.len())
+			.u32(index)
+			.u32(group.id.to_u32_wrap())
+			.u32(offsets.len().to_u32_wrap()),
+			|list, offset| list.u32(offset),
+		)
+
+	## `SetVertexBuffer` (0x0105): slot, buffer, offset.
+	vertex_buffer : Encoder, U32, GpuDevice.Buffer, U64 -> Encoder
+	vertex_buffer = |e, slot, buffer, offset|
+		header(e, 0x0105, 4)
+		.u32(slot)
+		.u32(buffer.id.to_u32_wrap())
+		.wide(offset)
+
+	## `SetIndexBuffer` (0x0106): buffer, format, offset.
+	index_buffer : Encoder, GpuDevice.Buffer, [Index16, Index32], U64 -> Encoder
+	index_buffer = |e, buffer, format, offset|
+		header(e, 0x0106, 4)
+		.u32(buffer.id.to_u32_wrap())
+		.u32(
+			match format {
+				Index16 => 16
+				Index32 => 32
+			},
+		)
+		.wide(offset)
+
+	## `Draw` (0x0107). Defaults: `instances` 1, `first_vertex` 0, `first_instance` 0.
+	draw : Encoder, { vertices : U32, instances ?: U32, first_vertex ?: U32, first_instance ?: U32 } -> Encoder
+	draw = |e, d|
+		header(e, 0x0107, 4)
+		.u32(d.vertices)
+		.u32(d.?instances ?? 1)
+		.u32(d.?first_vertex ?? 0)
+		.u32(d.?first_instance ?? 0)
+
+	## `DrawIndexed` (0x0108). Defaults: `instances` 1, `first_index` 0, `base_vertex` 0,
+	## `first_instance` 0.
+	draw_indexed : Encoder, { indices : U32, instances ?: U32, first_index ?: U32, base_vertex ?: I32, first_instance ?: U32 } -> Encoder
+	draw_indexed = |e, d|
+		header(e, 0x0108, 5)
+		.u32(d.indices)
+		.u32(d.?instances ?? 1)
+		.u32(d.?first_index ?? 0)
+		.u32((d.?base_vertex ?? 0).to_u32_wrap())
+		.u32(d.?first_instance ?? 0)
+
+	## `SetViewport` (0x0109): x, y, width, height and the depth range.
+	viewport : Encoder, { x : F32, y : F32, width : F32, height : F32, min_depth ?: F32, max_depth ?: F32 } -> Encoder
+	viewport = |e, v|
+		header(e, 0x0109, 6)
+		.f32(v.x)
+		.f32(v.y)
+		.f32(v.width)
+		.f32(v.height)
+		.f32(v.?min_depth ?? 0)
+		.f32(v.?max_depth ?? 1)
+
+	## `SetScissor` (0x010A): x, y, width and height in pixels.
+	scissor : Encoder, { x : U32, y : U32, width : U32, height : U32 } -> Encoder
+	scissor = |e, r|
+		header(e, 0x010A, 4)
+		.u32(r.x)
+		.u32(r.y)
+		.u32(r.width)
+		.u32(r.height)
+
+	## `WriteTexture` (0x0202): the rows of a part of level 0, `bytes_per_row` bytes apart.
+	## The texture needs the `CopyDst` usage.
+	write_texture : Encoder, GpuDevice.Texture, { x : U32, y : U32, width : U32, height : U32, bytes_per_row : U32 }, List(U8) -> Encoder
+	write_texture = |e, texture, at, data| {
+		count = data.len().to_u32_wrap()
+		header(e, 0x0202, 7 + words_of(count))
+		.u32(texture.id.to_u32_wrap())
+		.u32(at.x)
+		.u32(at.y)
+		.u32(at.width)
+		.u32(at.height)
+		.u32(at.bytes_per_row)
+		.u32(count)
+		.padded(data)
+	}
+
+	## One word for each number, in order: a matrix or the fields of a uniform block.
+	f32s : Encoder, List(F32) -> Encoder
+	f32s = |e, xs| xs.fold(e, |list, x| list.f32(x))
 
 	## `WriteBuffer` (0x0201) without its data: buffer, offset, byte count. `count` bytes follow.
 	write_header : Encoder, GpuDevice.Buffer, U64, U32 -> Encoder
@@ -241,6 +384,44 @@ expect words(Encoder.new({}).post_header(2, big, 4).u32(1)) == [0x0006_0601, 2, 
 expect words(Encoder.new({}).post(2, 8, [9])) == [0x0006_0601, 2, 8, 0, 1, 9]
 
 expect words(Encoder.new({}).post(2, 8, [])) == [0x0005_0601, 2, 8, 0, 0]
+
+screen : GpuDevice.Surface
+screen = { id: 11, width: 4, height: 4, mode: Target }
+
+depth_texture : GpuDevice.Texture
+depth_texture = { id: 12, width: 4, height: 4, format: Depth32 }
+
+expect words(Encoder.new({}).begin_pass(Screen(screen), Clear({ r: 1, g: 0.5, b: 0, a: 1 }), Depth(depth_texture, 0.5))) == [0x0009_0101, 11, 0, 0x3F80_0000, 0x3F00_0000, 0, 0x3F80_0000, 12, 0x3F00_0000]
+
+expect words(Encoder.new({}).begin_pass(Image(depth_texture), Keep, NoDepth)) == [0x0009_0101, 12, 1, 0, 0, 0, 0, 0, 0]
+
+expect words(Encoder.new({}).end_pass()) == [0x0001_0102]
+
+expect words(Encoder.new({}).pipeline({ id: 13 })) == [0x0002_0103, 13]
+
+expect words(Encoder.new({}).bind_group(1, { id: 14 }, [256, 512])) == [0x0006_0104, 1, 14, 2, 256, 512]
+
+expect words(Encoder.new({}).vertex_buffer(2, buf, big)) == [0x0005_0105, 2, 7, 2, 1]
+
+expect words(Encoder.new({}).index_buffer(buf, Index16, 4).index_buffer(other, Index32, 0)) == [0x0005_0106, 7, 16, 4, 0, 0x0005_0106, 9, 32, 0, 0]
+
+expect words(Encoder.new({}).draw({ vertices: 3 })) == [0x0005_0107, 3, 1, 0, 0]
+
+expect words(Encoder.new({}).draw({ vertices: 3, instances: 2, first_vertex: 4, first_instance: 5 })) == [0x0005_0107, 3, 2, 4, 5]
+
+expect words(Encoder.new({}).draw_indexed({ indices: 36 })) == [0x0006_0108, 36, 1, 0, 0, 0]
+
+expect words(Encoder.new({}).draw_indexed({ indices: 36, instances: 2, first_index: 3, base_vertex: -1, first_instance: 4 })) == [0x0006_0108, 36, 2, 3, 0xFFFF_FFFF, 4]
+
+expect words(Encoder.new({}).viewport({ x: 1, y: 2, width: 4, height: 8 })) == [0x0007_0109, 0x3F80_0000, 0x4000_0000, 0x4080_0000, 0x4100_0000, 0, 0x3F80_0000]
+
+expect words(Encoder.new({}).viewport({ x: 0, y: 0, width: 1, height: 1, min_depth: 0.5, max_depth: 0.5 })) == [0x0007_0109, 0, 0, 0x3F80_0000, 0x3F80_0000, 0x3F00_0000, 0x3F00_0000]
+
+expect words(Encoder.new({}).scissor({ x: 1, y: 2, width: 3, height: 4 })) == [0x0005_010A, 1, 2, 3, 4]
+
+expect words(Encoder.new({}).write_texture(depth_texture, { x: 1, y: 2, width: 3, height: 4, bytes_per_row: 12 }, [1, 2, 3, 4, 5])) == [0x000A_0202, 12, 1, 2, 3, 4, 12, 5, 0x04030201, 5]
+
+expect words(Encoder.new({}).f32s([1, 2])) == [0x3F80_0000, 0x4000_0000]
 
 # The long form: a record of 65535 words is short, one word more is long.
 expect words(Encoder.new({}).write_header(buf, 0, 262120)) == [0xFFFF_0201, 7, 0, 0, 262120]

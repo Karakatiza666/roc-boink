@@ -239,7 +239,11 @@ def arrays():
         check(s, name, "platforms/web/www/gpu.js", old, once=False)
     for name, _, f, old, _ in array_after(s, 1, 5):
         check(s, name, "platforms/web/www/" + f, old)
-    for name, f, old, _ in array_after(s, 2, 4):
+    for name, _, f, old, _ in array_after(s, 2, 5):
+        check(s, name, "platforms/web/www/" + f, old)
+    for name, f, old, _ in array_after(s, 3, 4):
+        check(s, name, "platforms/web/www/" + f, old)
+    for name, f, old, _ in array_after(s, 4, 4):
         check(s, name, "examples/mandelbrot/" + f, old, once=False)
     s = "scripts/gpu-web.sh"
     for name, f, old, _ in array_after(s, 0, 4):

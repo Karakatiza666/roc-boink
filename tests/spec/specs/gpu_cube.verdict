@@ -1,0 +1,34 @@
+test "GPU cube: depth, keys, pause and resume on a frame loop"
+ok 1 click css "#picture"
+ok 2 wait 500
+ok 3 advance 300
+ok 4 wait 100
+ok 5 advance 300
+ok 6 wait 100
+ok 7 advance 300
+ok 8 wait 100
+ok 9 advance 300
+ok 10 wait 100
+ok 11 until 20 expect-text css "#seen" "center red"
+ok 12 click css "#pause"
+ok 13 advance 300
+ok 14 wait 100
+ok 15 advance 300
+ok 16 wait 100
+ok 17 advance 300
+ok 18 wait 100
+ok 19 advance 300
+ok 20 wait 100
+ok 21 until 20 expect-text css "#state" "paused"
+ok 22 click css "#resume"
+ok 23 advance 300
+ok 24 wait 100
+ok 25 advance 300
+ok 26 wait 100
+ok 27 advance 300
+ok 28 wait 100
+ok 29 advance 300
+ok 30 wait 100
+ok 31 until 20 expect-text css "#state" "running"
+ok 32 expect-law
+passed 32 of 32

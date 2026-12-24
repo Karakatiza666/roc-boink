@@ -47,7 +47,7 @@ const default_icons = @import("default_icons");
 pub const boink_dir = "_boink";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game" };
+const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
@@ -58,16 +58,20 @@ const gpu_mark = "boink:core.GpuDevice.open!";
 const jobs_mark = "boink:core.Worker.submit!";
 
 /// The text of an app with a `game` (`game_mark` in platforms/web/main.roc). gpu.js runs its
-/// frame loop with game.js, which also answers the command lists of `Gpu.submit!`. So a wasm with
-/// either mark gets both add-ons, and a page loads game.js only for a game or a `submit!`.
+/// frame loop with game.js, which also answers `Gpu.submit!`. So a wasm with either mark gets
+/// both add-ons, and a page loads game.js only for a game or a `submit!`.
 const game_mark = "boink:core.Frame.loop";
 
-/// `in` with the add-ons that its wasm can ask for: `gpu`, `game` and `jobs` only with their mark in the wasm.
+/// The same for `render` (render.js): the text that core Render, `GpuDevice.sampler!` and
+/// `GpuDevice.target!` send with their kinds (`render_mark` in packages/core/GpuDevice.roc).
+const render_mark = "boink:core.Render";
+
+/// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render` and `jobs` only with their mark in the wasm.
 fn usedAddons(a: Allocator, in: Input) !Input {
     var keep: std.ArrayList(Addon) = .empty;
     const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else true;
+        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else true;
         if (used) try keep.append(a, ad);
     }
     var out = in;
@@ -1125,6 +1129,26 @@ test "site and single: the add-on gpu only when the wasm holds the mark of GpuDe
     single.wasm = in.wasm;
     const used1 = try makeSingle(a, std.testing.io, single);
     try std.testing.expect(std.mem.indexOf(u8, used1.files[0].data, "gpu: lazy(") != null);
+}
+
+test "site: the add-on render only when the wasm holds the mark of core Render" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{ .{ .name = "game", .text = "export function game() {}\n" }, .{ .name = "render", .text = "export function game() {}\n" } },
+    };
+    // A compute game: game.js and no render.js.
+    in.wasm = "wasm boink:core.Frame.loop boink:core.GpuDevice.open! bytes";
+    const compute = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, compute.files), "_boink/game.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, compute.files), "_boink/render.") == null);
+    in.wasm = "wasm boink:core.GpuDevice.open! boink:core.Render bytes";
+    const drawn = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, drawn.files), "_boink/render.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(drawn.files, "_boink/boot.js"), "render: () => import('./render.") != null);
 }
 
 test "single: an import or an export of another shape is WEB SINGLE; a </script in the text is escaped" {

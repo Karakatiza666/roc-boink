@@ -14,7 +14,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	## A texture on the device.
 	Texture := { id : U64, width : U32, height : U32, format : GpuDevice.Format }
 
-	## A sampler (stage 2: a stage 1 host answers `Unsupported`).
+	## A sampler. A host with no render path answers `Unsupported`.
 	Sampler := { id : U64 }
 
 	## The GPU picture of an element, in device pixels. `Storage`: a kernel writes it
@@ -38,7 +38,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	## cancel. `Surface(s)`: the removal of the element of `s`. `App`: `free!`, or the device.
 	Owner : [Task, App, Surface(GpuDevice.Surface)]
 
-	## The one error of `GpuDevice`, `Gpu` and (stage 2) `Render`. `Invalid`: the
+	## The one error of `GpuDevice`, `Gpu` and `Render`. `Invalid`: the
 	## WGSL compiler's message, a stride or size mismatch, a stale handle.
 	Error : [Unsupported(Str), NoGpu, Invalid(Str), OutOfMemory, Lost(Str), Canceled]
 
@@ -128,7 +128,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	## A sampler. `filter` is for magnification, minification and the mip level. Defaults:
 	## `wrap_u`, `wrap_v`, `wrap_w` the `wrap`, `compare` None, `anisotropy` 1, `lod_min` 0,
 	## `lod_max` 32. `Invalid` for `anisotropy` 0, `anisotropy` above 1 with `Nearest`, a
-	## `lod_min` below 0 or above `lod_max`. Stage 2: a stage 1 host answers `Unsupported`.
+	## `lod_min` below 0 or above `lod_max`. A host with no render path answers `Unsupported`.
 	sampler! : GpuDevice(s), { filter : [Nearest, Linear], wrap : GpuDevice.Wrap, wrap_u ?: GpuDevice.Wrap, wrap_v ?: GpuDevice.Wrap, wrap_w ?: GpuDevice.Wrap, compare ?: GpuDevice.Compare, anisotropy ?: U8, lod_min ?: F32, lod_max ?: F32 } => Try(GpuDevice.Sampler, GpuDevice.Error)
 	sampler! = |d, o| {
 		sp = {
@@ -144,16 +144,17 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 		match sampler_check(sp) {
 			Err(why) => Err(Invalid(why))
 			Ok({}) => {
-				a = d.io.op!(132, 0, sampler_text(sp), [])
+				a = d.io.op!(132, 0, "${sampler_text(sp)}\t${render_mark}", [])
 				if (a.status == 200) Ok({ id: a.num }) else Err(error_of(a))
 			}
 		}
 	}
 
-	## The surface of the element named `name`, in `Target` mode: draws go to the screen
-	## texture. Stage 2: a stage 1 host answers `Unsupported`.
+	## The surface of the element named `name`, in `Target` mode: render passes (`Encoder`) draw
+	## into its screen texture. A name is `Storage` or `Target`, not both (`Invalid`). A host
+	## with no render path answers `Unsupported`.
 	target! : GpuDevice(s), Str => Try(GpuDevice.Surface, GpuDevice.Error)
-	target! = |d, name| surface_of(d.io.op!(133, 0, name, []), Target)
+	target! = |d, name| surface_of(d.io.op!(133, 0, "${name}\t${render_mark}", []), Target)
 
 	## The error as one line of text, for a status line of the app.
 	message : GpuDevice.Error -> Str
@@ -167,7 +168,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 			Canceled => "canceled"
 		}
 
-	## For the modules over the device (`Gpu`; `Render` in stage 2): one GPU kind on the io of
+	## For the modules over the device (`Gpu`, `Render`): one GPU kind on the io of
 	## the device. The answer on status 200, else its error (6.3).
 	op! : GpuDevice(s), U32, U64, Str, List(U8) => Try(Io.Answer, GpuDevice.Error)
 	op! = |d, kind, num, text, body| {
@@ -180,6 +181,11 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 # site only when the wasm holds it. Longer than 11 bytes, so that it is not a small string.
 open_mark : Str
 open_mark = "boink:core.GpuDevice.open!"
+
+# Sent with kinds 132 and 133: `boink build` (`render_mark` there) puts render.js in the web site
+# of an app whose wasm holds it.
+render_mark : Str
+render_mark = "boink:core.Render"
 
 # An answer as an error (the statuses of 6.3).
 error_of : Io.Answer -> GpuDevice.Error
@@ -197,16 +203,15 @@ error_of = |a|
 done_of : Io.Answer -> Try({}, GpuDevice.Error)
 done_of = |a| if (a.status == 200) Ok({}) else Err(error_of(a))
 
-# Kinds 128, 129, 133: 200 with `num` the surface and `text` "W\tH".
+# Kinds 128, 129, 133: 200 with `num` the surface and `text` "W\tH", and for kind 133 the format.
 surface_of : Io.Answer, GpuDevice.Mode -> Try(GpuDevice.Surface, GpuDevice.Error)
 surface_of = |a, mode|
 	if a.status != 200 {
 		Err(error_of(a))
 	} else {
-		(w, h) = match a.text.split_first("\t") {
-			Ok({ before, after }) => (U32.from_str(before) ?? 0, U32.from_str(after) ?? 0)
-			Err(_) => (0, 0)
-		}
+		parts = a.text.split_on("\t")
+		w = U32.from_str(parts.first() ?? "") ?? 0
+		h = U32.from_str(parts.get(1) ?? "") ?? 0
 		Ok({ id: a.num, width: w, height: h, mode })
 	}
 

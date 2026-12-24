@@ -509,6 +509,12 @@ export var boink_game: ?*const fn (usize) callconv(.c) usize = null;
 /// JS calls the loop (www/game.js): 0 for an app with no `game`, else `gameCall(p)`.
 export fn frame(p: usize) usize {
     const f = boink_game orelse return 0;
+    // A turn of the loop counts as an update (`stat_allocs`, check host).
+    if (DEBUG and p > 1) {
+        updateStart();
+        defer updateEnd();
+        return f(p);
+    }
     return f(p);
 }
 

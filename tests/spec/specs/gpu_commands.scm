@@ -3,7 +3,7 @@
 ; offset not a multiple of 256, a size not a multiple of the stride, a window past the end, size 0
 ; to the end), the usage rule (r and rw of one buffer; two rw windows), the WriteBuffer order,
 ; CopyBuffer (a copy into the same buffer is refused), ClearBuffer, ReadBuffer at its place with
-; its tag and stamp, all or nothing, the long form, `Gpu.limits!`, and a render op (not on a
+; its tag and stamp, all or nothing, the long form, `Gpu.limits!`, and an indirect draw (not on a
 ; host yet). A bad list answers with the index of its first bad record; the text after it is the
 ; host's. Every host with a GPU path runs it: the web (zig build spec-web-gpu) and
 ; Blitz (zig build spec-blitz).

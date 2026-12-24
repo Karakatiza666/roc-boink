@@ -2,19 +2,23 @@
 // 4.4 and 5.4, contract 1 of core Encoder). gpu.js loads it (the page's add-on `game`) for kind 136 (a
 // command list from a task), kind 137 (the limits) and the frame loop of an app with a `game` (kind 0,
 // from runtime.js), and gives it its handle table: `game(k, num, text, body, ac, env)`, env
-// `{ h, get, device, lost, root }`. An app with neither loads none of it.
+// `{ h, get, device, names, free, addon, lost, root }`. An app with neither loads none of it. The
+// render records of a list are checked and encoded by render.js, which only an app that draws has.
 //
 // A list runs whole or not at all (R12): every record is checked before the first is encoded.
-// One list is one command encoder and one submit; with no render pass the split of R13 has
-// nothing to split. `WriteBuffer` bytes go into one upload buffer and a copy at the record's
-// place, so a later record sees them and an earlier one does not. `ReadBuffer` copies into a
-// slab of the ring (at most 8; a full ring answers 12, Refused, and the list still runs); a
-// mapped slab gives its answers in ask order to the next turn (`Frame.Raw.readbacks`), and to an
-// arrival turn at once when the last turn asked for one (`on_arrival`). The `Post` records of a
+// One list is one command encoder and one submit; with a render pass after a `ReadBuffer` it is
+// two (R13): the first ends after the last read before the first pass, and its map starts at
+// once, so a read does not wait for the render work. `WriteBuffer` and `WriteTexture` bytes go
+// into one upload buffer and a copy at the record's place, so a later record sees them and an
+// earlier one does not. `ReadBuffer` copies into a slab of the ring (at most 8; a full ring
+// answers 12, Refused, and the list still runs); a mapped slab gives its answers in ask order to
+// the next turn (`Frame.Raw.readbacks`), and to an arrival turn at once when the last turn asked
+// for one (`on_arrival`). The `Post` records of a
 // frame go to the services of jobs.js at once, with no GPU; their answers are `Frame.Raw.mail`,
 // and arrive as readbacks do. A port that is not open answers 12. jobs.js reports a lost port and
-// one that falls behind. Render ops, `WriteTexture` and `DispatchIndirect` give `Unsupported`; a
-// render op in an arrival turn is `CommandInvalid` (T5). A task's list sends no `Post`.
+// one that falls behind. A pass with a depth texture of another size than its target is skipped
+// and reported (`PassInvalid`); a `BeginPass` in an arrival turn is `CommandInvalid` (T5).
+// `DispatchIndirect` and the indirect draws give `Unsupported`. A task's list sends no `Post`.
 //
 // The turn (`frame` in host.zig): x.frame(0) gives the surface name, x.frame(1) whether an update
 // ran since the last turn (an `Idle` loop starts again then), x.frame(P) runs one turn with the
@@ -28,10 +32,14 @@ const pad4 = (n) => Math.ceil(n / 4) * 4;
 const pow2 = (n) => 2 ** Math.ceil(Math.log2(Math.max(n, 256)));
 const wide = (n) => [n % 2 ** 32, Math.floor(n / 2 ** 32)];
 const utf8 = new TextEncoder();
+const PIXEL = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, 'bgra8unorm-srgb': 4, rg16float: 4, rgba16float: 8, r32float: 4, rgba32float: 16 };
 const text8 = new TextDecoder();
 // The state of one handle table (one gpu.js instance): the upload buffer, the slab ring, the
 // submits whose answers are not given yet (in ask order), the answers, reports and mail kept
 // for the next turn, and `wake` (the arrival turn of the loop).
+// The render records (BeginPass to SetScissor) of the add-on `render` (render.js); null on a page
+// without it: an app with no core Render, `sampler!` or `target!`.
+let renderer = null;
 const states = new WeakMap();
 const stateOf = (env) => {
   let s = states.get(env.h);
@@ -39,7 +47,8 @@ const stateOf = (env) => {
   return s;
 };
 
-export function game(k, num, text, body, ac, env) {
+export async function game(k, num, text, body, ac, env) {
+  renderer ??= await env.addon('render').then((m) => m.records, () => null);
   const s = stateOf(env);
   if (!k) return loop(num, text, env, s);
   return task(k, body, env, s);
@@ -85,12 +94,16 @@ function check(b, d, env, arrival) {
   const w = (at) => v.getUint32(at, true);
   const big = (at) => w(at) + w(at + 4) * 2 ** 32;
   const plan = [];
+  const reports = [];
+  // The open render pass: null, or { skip } (a skipped pass is checked, not run).
+  let pass = null;
   let reads = 0;
   let readBytes = 0;
   let upload = 0;
   if (n < 4 || w(0) !== 1) return { at: 0, why: `contract ${n < 4 ? 'missing' : w(0)}: this host knows contract 1`, status: 9 };
   const max = d.limits;
-  for (let at = 4, i = 0; at < n; i++) {
+  let i = 0;
+  for (let at = 4; at < n; i++) {
     const bad = (why, status = 9) => ({ at: i, why, status });
     const head = w(at);
     const op = head & 0xffff;
@@ -112,10 +125,18 @@ function check(b, d, env, arrival) {
     const r = { op, i, a };
     at = end;
     if (op >> 8 === 1) {
-      if (arrival) return bad('a render pass in the list of an arrival turn');
-      return bad('render ops: not on this host yet', 3);
+      if (arrival && op === 0x0101) return bad('a render pass in the list of an arrival turn');
+      if (!renderer) return bad('render ops without the add-on "render"', 3);
+      const c = { op, i, a, r, v, arg, big2, want, bad, buf, env, pass, reports };
+      const e = renderer.check(c);
+      if (e) return e;
+      pass = c.pass;
+      if (!pass.skip) plan.push(r);
+      if (op === 0x0102) pass = null;
+      continue;
     }
-    if (op === 0x0202 || op === 0x0209) return bad(`${op === 0x0202 ? 'WriteTexture' : 'DispatchIndirect'}: not on this host yet`, 3);
+    if (pass && op >> 8 === 2) return bad('a compute, write or copy record inside a render pass');
+    if (op === 0x0209) return bad('DispatchIndirect: not on this host yet', 3);
     if (op === 0x0201) {
       const count = arg(3);
       const e = want(4 + pad4(count) / 4);
@@ -126,6 +147,21 @@ function check(b, d, env, arrival) {
       if (off % 4 || off + count > t.len) return bad(`write ${off}+${count} of ${t.len} bytes (offset: a multiple of 4)`);
       Object.assign(r, { t, off, count, data: a + 16, up: upload });
       upload += pad4(count);
+    } else if (op === 0x0202) {
+      const count = arg(6);
+      const e = want(7 + pad4(count) / 4);
+      if (e) return e;
+      const t = env.get(arg(0), 'texture')?.obj;
+      if (!t) return bad(`stale or wrong texture ${arg(0)}`);
+      const [x, y, w, h, bpr] = [arg(1), arg(2), arg(3), arg(4), arg(5)];
+      const row = w * PIXEL[t.format];
+      if (!row || !(t.usage & GPUTextureUsage.COPY_DST) || t.dimension !== '2d' || t.sampleCount !== 1) return bad(`texture ${arg(0)}: a 2D color texture with CopyDst and one sample`);
+      if (!h || x + w > t.width || y + h > t.height) return bad(`write ${x},${y} ${w}x${h} of a ${t.width}x${t.height} texture`);
+      if (bpr < row || count < bpr * (h - 1) + row) return bad(`${count} bytes with ${bpr} bytes a row for ${w}x${h} texels`);
+      const pitch = Math.ceil(row / 256) * 256;
+      const up = Math.ceil(upload / 256) * 256;
+      Object.assign(r, { t, x, y, w, h, row, bpr, pitch, data: a + 28, up });
+      upload = up + pitch * h;
     } else if (op >= 0x0203 && op <= 0x0205) {
       const fixed = op === 0x0203 ? 3 : 5;
       const ents = arg(fixed - 1);
@@ -144,6 +180,7 @@ function check(b, d, env, arrival) {
         const bnd = p.binds[j];
         const x = env.h.get(arg(q));
         if (!x || !['buffer', 'texture', 'surface'].includes(x.kind)) return bad(`entry ${j}: stale or wrong handle ${arg(q)}`);
+        if (x.t) return bad(`entry ${j}: a Target surface is not a kernel resource`);
         if ((bnd.access === 's') !== (x.kind !== 'buffer')) return bad(`entry ${j}: ${x.kind} for access ${bnd.access}`);
         const off = each > 1 ? big2(q + 1) : 0;
         const size0 = each > 1 ? big2(q + 3) : 0;
@@ -202,7 +239,11 @@ function check(b, d, env, arrival) {
     } else return bad(`unknown op 0x${op.toString(16)}`);
     plan.push(r);
   }
-  return { plan, upload, readBytes };
+  if (pass) return { at: i, why: 'the list ends inside a render pass', status: 9 };
+  // R13: the submit ends after the last read before the first render pass.
+  const first = plan.findIndex((r) => r.op === 0x0101);
+  const split = first < 0 ? -1 : plan.slice(0, first).findLastIndex((r) => r.op === 0x0208);
+  return { plan, upload, readBytes, reports, split };
 }
 
 // Call `f(op, arg, words, at)` for each record of list `b` (`arg(j)` its j-th argument word, `at`
@@ -266,71 +307,97 @@ function slabFor(s, d, need) {
   return x;
 }
 
-// Encode and submit a checked plan of list `b`. `slab`: the slab to read into (null: no read,
-// or a full ring). Gives { reads, done }: `done` resolves with `{ err, records }` once the GPU
-// and the map are done: the error of the GPU library (or null) and the answers, in ask order.
-function encode(s, d, b, c, frame, slab) {
+// Encode and submit a checked plan of list `b`, in one submission, or two split after the
+// record `c.split` (R13). `take()` gives the slab of one submission to read into (null: a full
+// ring), called at its first read. One job for each submission, in order: { done } resolves with
+// `{ err, records }` once the GPU and the map are done: the error of the GPU library (or null)
+// and the answers, in ask order.
+function encode(s, d, b, c, frame, take) {
   if (c.upload && (!s.up || s.up.size < c.upload)) {
     const old = s.up;
     s.up = d.createBuffer({ size: pow2(c.upload), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     if (old) d.queue.onSubmittedWorkDone().then(() => old.destroy());
   }
-  d.pushErrorScope('out-of-memory');
-  d.pushErrorScope('validation');
-  const e = d.createCommandEncoder();
+  const jobs = [];
+  let e = null;
   let pass = null;
+  let draw = null;
+  let slab;
+  let reads;
+  let at;
+  const begin = () => {
+    d.pushErrorScope('out-of-memory');
+    d.pushErrorScope('validation');
+    e = d.createCommandEncoder();
+    [slab, reads, at] = [undefined, [], 0];
+  };
   const out = () => pass && (pass.end(), (pass = null));
-  const reads = [];
-  let at = 0;
-  for (const r of c.plan) {
+  // Submit, and start the map of this submission's reads at once.
+  const submit = () => {
+    out();
+    d.queue.submit([e.finish()]);
+    const scope = Promise.all([d.popErrorScope(), d.popErrorScope()]).then(([v, m]) => v || m);
+    const [x, list, used] = [slab, reads, at];
+    const mapped = x && used ? x.buf.mapAsync(GPUMapMode.READ, 0, used).then(() => true, () => false) : true;
+    const done = (async () => {
+      const err = await scope;
+      let bytes = null;
+      let status = 0;
+      if (x) {
+        if (!(await mapped)) status = 11;
+        else if (used) {
+          if (!err) bytes = new Uint8Array(x.buf.getMappedRange(0, used)).slice();
+          x.buf.unmap();
+        }
+        x.busy = false;
+      }
+      return { err, records: list.map((r) => answer(r.tag, r.stamp, frame, status || (err ? 9 : r.status), r.status === 200 && bytes && !status ? bytes.subarray(r.at, r.at + r.count) : null)) };
+    })();
+    jobs.push({ done });
+  };
+  begin();
+  for (const [index, r] of c.plan.entries()) {
     if (r.op >= 0x0203 && r.op <= 0x0205) {
       pass ??= e.beginComputePass();
       pass.setPipeline(r.p.obj);
       pass.setBindGroup(0, d.createBindGroup({ layout: r.p.obj.getBindGroupLayout(0), entries: r.entries }));
       if (r.groups.every((g) => g > 0)) pass.dispatchWorkgroups(...r.groups);
-      continue;
-    }
-    if (r.op === 0x0401) {
-      (pass ?? e).insertDebugMarker(r.label);
-      continue;
-    }
-    if (r.op === 0x0601) continue;
-    out();
-    if (r.op === 0x0201) {
-      if (!r.count) continue;
-      d.queue.writeBuffer(s.up, r.up, b.buffer, b.byteOffset + r.data, pad4(r.count));
-      e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));
-    } else if (r.op === 0x0206) {
-      if (r.count) e.copyBufferToBuffer(r.src.obj, r.so, r.dst.obj, r.to, r.count);
-    } else if (r.op === 0x0207) {
-      if (r.count) e.clearBuffer(r.t.obj, r.off, r.count);
-    } else if (r.op === 0x0208) {
-      const size = Math.min(pad4(Math.max(r.count, 4)), r.t.obj.size - r.off);
-      reads.push({ tag: r.tag, stamp: r.stamp, at, count: r.count, status: slab ? 200 : 12 });
-      if (slab && r.count) e.copyBufferToBuffer(r.t.obj, r.off, slab.buf, at, size);
-      if (slab) at += Math.ceil(size / 8) * 8;
+    } else if (r.op === 0x0401) {
+      (draw ?? pass ?? e).insertDebugMarker(r.label);
+    } else if (r.op >> 8 === 1) {
+      out();
+      draw = renderer.encode(e, draw, r);
+    } else if (r.op !== 0x0601) {
+      out();
+      if (r.op === 0x0201) {
+        if (!r.count) continue;
+        d.queue.writeBuffer(s.up, r.up, b.buffer, b.byteOffset + r.data, pad4(r.count));
+        e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));
+      } else if (r.op === 0x0202) {
+        // Rows of 256-byte steps in the upload buffer, as the copy to a texture needs.
+        const rows = new Uint8Array(r.pitch * r.h);
+        for (let y = 0; y < r.h; y++) rows.set(b.subarray(r.data + y * r.bpr, r.data + y * r.bpr + r.row), y * r.pitch);
+        d.queue.writeBuffer(s.up, r.up, rows);
+        e.copyBufferToTexture({ buffer: s.up, offset: r.up, bytesPerRow: r.pitch }, { texture: r.t, origin: [r.x, r.y] }, [r.w, r.h]);
+      } else if (r.op === 0x0206) {
+        if (r.count) e.copyBufferToBuffer(r.src.obj, r.so, r.dst.obj, r.to, r.count);
+      } else if (r.op === 0x0207) {
+        if (r.count) e.clearBuffer(r.t.obj, r.off, r.count);
+      } else if (r.op === 0x0208) {
+        const size = Math.min(pad4(Math.max(r.count, 4)), r.t.obj.size - r.off);
+        slab ??= take();
+        reads.push({ tag: r.tag, stamp: r.stamp, at, count: r.count, status: slab ? 200 : 12 });
+        if (slab && r.count) e.copyBufferToBuffer(r.t.obj, r.off, slab.buf, at, size);
+        if (slab) at += Math.ceil(size / 8) * 8;
+        if (index === c.split) {
+          submit();
+          begin();
+        }
+      }
     }
   }
-  out();
-  d.queue.submit([e.finish()]);
-  const scope = Promise.all([d.popErrorScope(), d.popErrorScope()]).then(([v, m]) => v || m);
-  const done = (async () => {
-    const err = await scope;
-    let bytes = null;
-    let status = 0;
-    if (slab) {
-      try {
-        if (at) await slab.buf.mapAsync(GPUMapMode.READ, 0, at);
-        if (!err && at) bytes = new Uint8Array(slab.buf.getMappedRange(0, at)).slice();
-        if (at) slab.buf.unmap();
-      } catch {
-        status = 11;
-      }
-      slab.busy = false;
-    }
-    return { err, records: reads.map((r) => answer(r.tag, r.stamp, frame, status || (err ? 9 : r.status), r.status === 200 && bytes && !status ? bytes.subarray(r.at, r.at + r.count) : null)) };
-  })();
-  return { reads, done };
+  submit();
+  return jobs;
 }
 
 // Kinds 136 and 137 from a task: the answer [status, text, body].
@@ -345,9 +412,11 @@ async function task(k, body, env, s) {
   }
   const c = check(body, d, env, false);
   if (!c.plan) return [c.status, `command ${c.at}: ${c.why}`];
+  if (c.reports.length) return [9, c.reports[0]];
   // A task's own slab, not one of the ring: the task waits for it.
   const slab = c.readBytes || c.plan.some((r) => r.op === 0x0208) ? { buf: d.createBuffer({ size: pow2(c.readBytes + 8 * READ_RECORDS), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: true } : null;
-  const { err, records } = await encode(s, d, body, c, 0, slab).done;
+  c.split = -1;
+  const { err, records } = await encode(s, d, body, c, 0, () => slab)[0].done;
   slab?.buf.destroy();
   if (err) return [9, `command 4294967295: ${err.message}`];
   return [200, '', listOf(records)];
@@ -398,8 +467,12 @@ function loop(x, guarded, env, s) {
     L.last = ns;
     if (!n) L.gap = gap || L.gap;
     const c = surface && env.root.querySelector(`canvas[data-gpu="${CSS.escape(surface)}"]`);
+    // The size of the Target surface (that of its textures) once there is one.
+    const target = env.h.get(env.names.get(surface));
+    const width = target?.t ? target.w : c ? Math.round(c.clientWidth * devicePixelRatio) : 0;
+    const height = target?.t ? target.h : c ? Math.round(c.clientHeight * devicePixelRatio) : 0;
     const fixed = new Uint32Array(14);
-    fixed.set([1, 14, ...wide(L.frame), ...wide(ns), ...wide(ns + (L.gap || 16666667)), ...wide(gap), c ? Math.round(c.clientWidth * devicePixelRatio) : 0, c ? Math.round(c.clientHeight * devicePixelRatio) : 0, 0, n]);
+    fixed.set([1, 14, ...wide(L.frame), ...wide(ns), ...wide(ns + (L.gap || 16666667)), ...wide(gap), width, height, 0, n]);
     new Float32Array(fixed.buffer, 48, 1)[0] = devicePixelRatio;
     const lists = [new Uint8Array(fixed.buffer), listOf(s.reports.splice(0)), listOf(s.arrived.splice(0)), listOf(s.mail.splice(0))];
     lists.forEach((l, i) => new Uint32Array(mem(), desc, 8).set(put(l), 2 * i));
@@ -439,9 +512,10 @@ function loop(x, guarded, env, s) {
       report(s, c.status === 3 ? 0x8005 : 0x8001, c.status === 3 ? [] : [c.at], c.status === 3 ? `command ${c.at}: ${c.why}` : c.why);
       return push({ ready: unrun(b, frame, 9) });
     }
-    const slab = c.plan.some((r) => r.op === 0x0208) ? slabFor(s, d, c.readBytes + 8 * READ_RECORDS) : null;
-    const job = encode(s, d, b, c, frame, slab);
-    push({ done: job.done.then(({ err, records }) => (err && report(s, 0x8001, [0xffffffff], err.message), records)) });
+    for (const t of c.reports) report(s, 0x8002, [], t);
+    for (const job of encode(s, d, b, c, frame, () => slabFor(s, d, c.readBytes + 8 * READ_RECORDS))) {
+      push({ done: job.done.then(({ err, records }) => (err && report(s, 0x8001, [0xffffffff], err.message), records)) });
+    }
   };
   // Answers in ask order: a submit waits for the ones before it.
   const push = (j) => {

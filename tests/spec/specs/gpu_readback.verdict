@@ -81,8 +81,8 @@ ok 79 advance 16
 ok 80 wait 10
 ok 81 advance 16
 ok 82 wait 10
-ok 83 until 48 expect-text css "#log" "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; arrival turns yes"
-ok 84 host "expect" "frame-stats" "lists" "25"
+ok 83 until 48 expect-text css "#log" "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; pass invalid 1; arrival turns yes"
+ok 84 host "expect" "frame-stats" "lists" "26"
 ok 85 host "expect" "frame-stats" "reads" "22"
 ok 86 host "expect" "frame-stats" "dropped" "3"
 ok 87 host "expect" "frame-stats" "shared" "3"

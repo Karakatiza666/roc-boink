@@ -1,0 +1,41 @@
+; The G0 cube spike (docs/design/gpu-game-design.md 12.1) on tests/spec/gpu_cube.roc, the picture
+; mode: the loop draws the cube into a texture and reads its center back, so no canvas context.
+; The near face is red (depth); an arrow key turns another face to the eye; Pause and Resume.
+; tests/e2e/cube_web.mjs checks the canvas. Every host with a render path runs it.
+(test "GPU cube: depth, keys, pause and resume on a frame loop"
+  (setup
+    (app "tests/spec/gpu_cube.roc")
+    (hosts web))
+  (steps
+    (click (css "#picture"))
+    (wait 500)
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (until 20 (expect-text (css "#seen") "center red"))
+    (click (css "#pause"))
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (until 20 (expect-text (css "#state") "paused"))
+    (click (css "#resume"))
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (advance 300)
+    (wait 100)
+    (until 20 (expect-text (css "#state") "running"))
+    (expect-law)))
