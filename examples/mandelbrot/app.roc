@@ -22,7 +22,7 @@ import Mandelbrot
 # the page; examples/blitz/mandelbrot uses both (its copy of the page is byte for byte this one).
 Model : Mandelbrot.Model
 
-main = App.{ init!, view, ops, jobs: [Worker.entry(Explorer.orbit_job)], keep: Explorer.keep }
+main = App.{ init!, view, ops, jobs: [Worker.entry(Explorer.orbit_job), Worker.entry(Explorer.table_job)], keep: Explorer.keep }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Mandelbrot.init!(flags, ctx)

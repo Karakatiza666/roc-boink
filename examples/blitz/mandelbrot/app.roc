@@ -22,7 +22,7 @@ import Mandelbrot
 # reference orbit is a `core.Worker` job on a job thread.
 Model : Mandelbrot.Model
 
-main = App.{ init!, view, ops, jobs: [Worker.entry(Explorer.orbit_job)], keep: Explorer.keep }
+main = App.{ init!, view, ops, jobs: [Worker.entry(Explorer.orbit_job), Worker.entry(Explorer.table_job)], keep: Explorer.keep }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| { ..Mandelbrot.init!(flags, ctx), native: Bool.True }

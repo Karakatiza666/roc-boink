@@ -212,19 +212,60 @@ Camera :: [].{
 		Bla.radius(pixel, width, height, 4).plus(pixel.times(FloatExp.from_f64(away)))
 	}
 
+	## How much wider than the view (`reach`) the table of a new reference is, in powers of 2:
+	## room for 20 octaves of zoom out, but never wider than the view at a pixel of `2^-52`, where
+	## the table stops being used. A wider radius only makes entries hold less often, and costs
+	## next to nothing while the absolute radius is far below `2^-40`. At least 2 for pans.
+	widening : FloatExp -> I32
+	widening = |pixel| (-52 - pixel.e).max(2).min(20)
+
 	## Whether `reference` still serves `view` on a `width` by `height` surface: precise enough,
 	## long enough (or it left the disk), near enough (`far`), and (with `table`) a table whose
-	## radius covers the view and is not so wide that it skips nothing.
+	## radius covers the view and is not more than `2^22` above it, where it would skip much less.
 	fits : Camera.Reference, Camera.View, U32, U32, Bool -> Bool
 	fits = |reference, view, width, height, table| {
 		pixel = Camera.step(view, height)
 		off = Camera.offset(reference, view, pixel)
 		covered = {
 			need = Camera.reach(pixel, width, height, off)
-			(!reference.table.is_empty() or Bla.stored(Bla.starts(Orbit.count(reference.orbit))) == 0) and FloatExp.order_relative_to(need, reference.radius) != After and FloatExp.order_relative_to(reference.radius, need.times_pow2(6)) != After
+			(!reference.table.is_empty() or Bla.stored(Bla.starts(Orbit.count(reference.orbit))) == 0) and FloatExp.order_relative_to(need, reference.radius) != After and FloatExp.order_relative_to(reference.radius, need.times_pow2(22)) != After
 		}
+		Camera.holds(reference, view, height) and (!table or covered)
+	}
+
+	## Whether the orbit of `reference` serves `view`, whatever its table: precise enough, long
+	## enough (or it left the disk) and near enough (`far`).
+	holds : Camera.Reference, Camera.View, U32 -> Bool
+	holds = |reference, view, height| {
+		pixel = Camera.step(view, height)
 		long = reference.limit >= Camera.limit(pixel) or Orbit.count(reference.orbit) <= reference.limit.to_u64()
-		reference.re.precision() >= Camera.precision(view.span) and long and Camera.near(off) and (!table or covered)
+		reference.re.precision() >= Camera.precision(view.span) and long and Camera.near(Camera.offset(reference, view, pixel))
+	}
+
+	## Whether a moving view should ask for a new reference: it does not fit, or its table has
+	## fewer than 2 octaves of zoom out left while the view would still take a table after them
+	## (`method`), so that the new one is there before the old one fails.
+	wants : Camera.Reference, Camera.View, U32, U32, Bool -> Bool
+	wants = |reference, view, width, height, table| {
+		pixel = Camera.step(view, height)
+		ending = table and pixel.e < -54 and {
+			need = Camera.reach(pixel, width, height, Camera.offset(reference, view, pixel))
+			FloatExp.order_relative_to(need.times_pow2(2), reference.radius) == After
+		}
+		ending or !Camera.fits(reference, view, width, height, table)
+	}
+
+	## The input of the table job (`Bla.job`) for `view`, and the radius of the table that it
+	## builds, when the orbit of `reference` serves the view (`holds`): then no new orbit is
+	## needed. `None` when it does not.
+	retable : Camera.Reference, Camera.View, U32, U32 -> [None, Some({ input : List(U8), radius : FloatExp })]
+	retable = |reference, view, width, height| {
+		if !Camera.holds(reference, view, height) {
+			return None
+		}
+		pixel = Camera.step(view, height)
+		radius = Camera.reach(pixel, width, height, Camera.offset(reference, view, pixel)).times_pow2(Camera.widening(pixel))
+		Some({ input: Bla.input(reference.orbit, radius), radius })
 	}
 
 	## What a `reference` can do for a sketch of `view` when it does not fit (any more): the limit
@@ -244,7 +285,7 @@ Camera :: [].{
 	}
 
 	## The job input for a reference of `view`: the limit has room for some zoom, and the table
-	## radius for some pan. A `kept` reference that is near keeps its center (and at least its
+	## radius (`widening`) for pans and a long zoom out. A `kept` reference that is near keeps its center (and at least its
 	## limit), so the state of every pixel stays good: only its orbit gets longer or more
 	## precise, or its table another radius. Else the center is that of the view.
 	request : Camera.View, U32, U32, Bool, [None, Some(Camera.Reference)] -> Camera.Request
@@ -255,7 +296,7 @@ Camera :: [].{
 				Some(k) if Camera.near(Camera.offset(k, view, pixel)) => ({ im: k.im, re: k.re }, Camera.offset(k, view, pixel), k.limit)
 				_ => ({ im: view.im, re: view.re }, { x: 0, y: 0 }, 0)
 			}
-		radius = Camera.reach(pixel, width, height, off).times_pow2(2)
+		radius = Camera.reach(pixel, width, height, off).times_pow2(Camera.widening(pixel))
 		parts = |x| {
 			p = Camera.precision(view.span).max(view.re.precision()).max(x.precision())
 			y = x.with_precision(p).to_parts()
@@ -422,14 +463,73 @@ expect {
 		and !Camera.fits(reference, Camera.zoom(view, 200, 1.0e-30, { x: 0, y: 0 }), 300, 200, Bool.False)
 }
 
-# With a table, the radius must cover the view and not be far above it.
+# The table of a request is `2^(-52 - e)` wider than the view, from `2^2` to `2^20`.
+expect {
+	widened = |e| {
+		view = { ..Camera.home, span: { m: 1, e: e + 8 } }
+		request = Camera.request(view, 256, 256, Bool.False, None)
+		need = Camera.reach(Camera.step(view, 256), 256, 256, { x: 0, y: 0 })
+		radius = { m: F32.from_bits(request.radius_m), e: request.radius_e }
+		radius.e - need.e == Camera.widening(Camera.step(view, 256)) and radius.m == need.m
+	}
+	widened(-20) and widened(-53) and widened(-60) and widened(-72) and widened(-100)
+		and Camera.widening({ m: 1, e: -20 }) == 2 and Camera.widening({ m: 1, e: -53 }) == 2 and Camera.widening({ m: 1, e: -60 }) == 8 and Camera.widening({ m: 1, e: -100 }) == 20 and Camera.widening({ m: 1, e: -400 }) == 20
+}
+
+# With a table, the radius must cover the view and be at most `2^22` above it: a zoom out of 19
+# octaves keeps it, one of 21 does not, nor a zoom in of 3. A new one is wanted when 2 octaves
+# are left.
 expect {
 	view = { ..Camera.home, im: Camera.number(1.0, 4), re: Camera.number(0.0, 4), span: FloatExp.from_f64(1.0e-30) }
 	request = Camera.request(view, 64, 48, Bool.True, None)
 	reference = Camera.made(request, Camera.orbit_job(request))
-	Camera.fits(reference, view, 64, 48, Bool.True)
-		and !Camera.fits(reference, Camera.zoom(view, 48, 1.0e-4, { x: 0, y: 0 }), 64, 48, Bool.True)
-		and !Camera.fits(reference, Camera.zoom(view, 48, 100.0, { x: 0, y: 0 }), 64, 48, Bool.True)
+	out = |k| {
+		var $v = view
+		for _ in 0.U32..<k {
+			$v = Camera.zoom($v, 48, 2.0, { x: 0, y: 0 })
+		}
+		$v
+	}
+	ins = |k| {
+		var $v = view
+		for _ in 0.U32..<k {
+			$v = Camera.zoom($v, 48, 0.5, { x: 0, y: 0 })
+		}
+		$v
+	}
+	fits = |v| Camera.fits(reference, v, 64, 48, Bool.True)
+	wants = |v| Camera.wants(reference, v, 64, 48, Bool.True)
+	fits(view) and fits(out(19)) and !fits(out(21)) and fits(ins(2)) and !fits(ins(3))
+		and !wants(view) and !wants(out(17)) and wants(out(19)) and wants(out(21))
+		and !Camera.wants(reference, out(19), 64, 48, Bool.False)
+}
+
+# Above a pixel of `2^-54` nothing is asked early: the zoom out soon takes no table.
+expect {
+	view = { ..Camera.home, im: Camera.number(1.0, 4), re: Camera.number(0.0, 4), span: { m: 1, e: -47 } }
+	request = Camera.request(view, 64, 64, Bool.True, None)
+	reference = Camera.made(request, Camera.orbit_job(request))
+	panned = Camera.pan(view, 64, 20, 0)
+	Camera.step(view, 64).e == -53 and !Camera.wants(reference, view, 64, 64, Bool.True) and !Camera.wants(reference, panned, 64, 64, Bool.True)
+}
+
+# A new table at the same center needs no new orbit; a longer orbit or a far view does.
+expect {
+	view = { ..Camera.home, im: Camera.number(1.0, 4), re: Camera.number(0.0, 4), span: FloatExp.from_f64(1.0e-30) }
+	request = Camera.request(view, 64, 48, Bool.True, None)
+	reference = Camera.made(request, Camera.orbit_job(request))
+	wider = Camera.zoom(view, 48, 4.0, { x: 0, y: 0 })
+	same = match Camera.retable(reference, wider, 64, 48) {
+		Some({ input, radius }) => {
+			table = Bla.job(input)
+			made = { ..reference, radius, table }
+			radius.e == reference.radius.e + 2 and table == Bla.table(reference.orbit, radius) and !table.is_empty() and Camera.fits(made, wider, 64, 48, Bool.True)
+		}
+		None => Bool.False
+	}
+	same
+		and Camera.retable(reference, Camera.zoom(view, 48, 1.0e-6, { x: 0, y: 0 }), 64, 48) == None
+		and Camera.retable(reference, Camera.pan(view, 48, 17000, 0), 64, 48) == None
 }
 
 # A reference that is near but too short gets a longer orbit at its own center, which starts with

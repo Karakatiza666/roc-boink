@@ -66,7 +66,7 @@ run! = || {
 	}
 	$report = $report.append(too_large!())
 	$report = $report.append(four_k!())
-	$report = $report.append(paced!()).append(sketched!())
+	$report = $report.append(paced!()).append(sketched!()).append(widened!())
 	for m in moves {
 		$report = $report.append(moved!(m))
 	}
@@ -203,6 +203,63 @@ paced! = || {
 		}
 		_ => "paced: FAIL not drawn\n"
 	}
+}
+
+# One state for every index: `Math.perturb` on a single pixel.
+One := { state : Math.PerturbState }.{
+	at : One, U32 -> Math.PerturbState
+	at = |One.(o), _| o.state
+}
+
+# Where the table of a request (`2^20` wider than the view here) takes at most 1.1 times the turns
+# of one 4 times as wide as the view: a spiral, and the Feigenbaum point, where a table wider
+# than the view at a pixel of `2^-52` skips far less. A turn is one `perturb` of `chunk` 1.
+widened! : () => Str
+widened! = || {
+	places = [
+		("spiral 2^-142", "-0.77661059259970185656403950255299474932817032143986600096924365785204686090459870878696142803205041429132937443851811918717", "0.134608961675028166056737270233057809541187496220403617339979232755439969261824346863746737537208675713465421561764115586677", -142),
+		("Feigenbaum 2^-100", "-1.40115518909205060052", "0", -100),
+	]
+	Str.join_with(places.map(|(name, re, im, depth)| turns_of(name, re, im, depth)), "")
+}
+
+turns_of : Str, Str, Str, I32 -> Str
+turns_of = |name, re, im, depth| {
+	pixel = { m: 1, e: depth }
+	big = |t| BigFloat.from_str(t, 5) ?? BigFloat.zero(5)
+	view = {
+		re: big(re),
+		im: big(im),
+		span: pixel.times(FloatExp.from_f64(1080)),
+	}
+	request = Camera.request(view, 1920, 1080, Bool.True, None)
+	wide = Camera.orbit_job(request)
+	fitted = Bla.table(wide.orbit, Camera.reach(Camera.step(view, 1080), 1920, 1080, { x: 0, y: 0 }).times_pow2(2))
+	limit = Camera.limit(pixel)
+	orbit = Cpu.Buf.from_list(Cpu.orbit_points(wide.orbit))
+	plain = Cpu.Buf.from_list(Cpu.plain_points(wide.plain))
+	scale = pixel.times(FloatExp.from_f64(240))
+	length = (wide.orbit.len() // 12).to_u32_wrap()
+	params = Cpu.Buf.from_list([{ bla: Bla.starts(length.to_u64()).to_u32_wrap(), block: 1, chunk: 1, height: 4, limit, off_x: 0, off_y: 0, orbit_len: length, step_e: scale.e, step_m: scale.m, width: 8 }])
+	run = |bytes| {
+		table = Cpu.Buf.from_list(Cpu.bla_entries(bytes))
+		var $turns = 0.U64
+		var $counts = []
+		for index in 0.U32..<32 {
+			var $state = { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 }
+			while $state.done == 0 and $state.n < limit {
+				$state = Math.perturb(index, { orbit, params, plain, state: One.({ state: $state }), table })
+				$turns = $turns + 1
+			}
+			$counts = $counts.append($state.n)
+		}
+		{ counts: $counts, turns: $turns }
+	}
+	(a, b) = (run(wide.table), run(fitted))
+	differ = a.counts.fold_with_index(0.U64, |sum, n, i| if (b.counts.get(i) == Ok(n)) sum else sum + 1)
+	iterations = a.counts.fold(0.U64, |sum, n| sum + n.to_u64())
+	fine = !wide.table.is_empty() and wide.table != fitted and a.turns * 10 <= b.turns * 11 and a.turns * 2 < iterations and differ == 0
+	"widened, ${name}: ${if (fine) "ok" else "FAIL"} (${(a.turns // 32).to_str()} turns a pixel, ${(b.turns // 32).to_str()} with the fitted table, ${(iterations // 32).to_str()} iterations; ${differ.to_str()} of 32 counts differ)\n"
 }
 
 # The state of a pixel before the first pass.

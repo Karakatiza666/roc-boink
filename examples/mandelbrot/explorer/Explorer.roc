@@ -6,6 +6,7 @@ import core.Io
 import core.Worker
 import bigfloat.BigFloat
 import floatexp.FloatExp
+import mandelbrot.Bla
 import mandelbrot.Camera
 import mandelbrot.Orbit
 import mandelbrot.Render
@@ -174,6 +175,10 @@ Explorer :: [].{
 
 	orbit_job : Worker.Job(Camera.Request, Camera.Answer)
 	orbit_job = Worker.job("orbit", Codec.msgpack({}), Codec.bytes("application/octet-stream").map(Camera.unpack, Camera.pack), Camera.orbit_job)
+
+	## Only the table of a reference whose orbit still serves (`Camera.retable`).
+	table_job : Worker.Job(List(U8), List(U8))
+	table_job = Worker.job("table", Codec.bytes("application/octet-stream"), Codec.bytes("application/octet-stream"), Bla.job)
 
 	## The point of a pointer event in the canvas, as `Model.cursor`.
 	anchor : { height : F64, width : F64, x : F64, y : F64 } -> { x : F64, y : F64 }
@@ -501,14 +506,7 @@ reference! = |io, view, surface, method| {
 		_ => {
 			say!(io, "computing the reference orbit")
 			start = io.now!()
-			request = Camera.request(view, surface.width, surface.height, table, kept)
-			answer =
-				match Worker.ask!(io, {}, Explorer.orbit_job, request) {
-					Ok(a) => a
-					Err(Canceled) => return Err(Canceled)
-					Err(e) => return Err(Job(e))
-				}
-			made = Camera.made(request, answer)
+			made = asked!(io, view, surface.width, surface.height, table, kept)?
 			orbit_ms = (io.now!() - start).to_u64_wrap()
 			same = match kept {
 				Some(r) => r.re == made.re and r.im == made.im
@@ -516,6 +514,36 @@ reference! = |io, view, surface, method| {
 			}
 			io.write!(|m| { ..m, orbits: m.orbits + 1, reference: Some(made), frame: { ..m.frame, orbit: if (same) "orbit extended" else "new orbit", orbit_ms } })
 			Ok(Some(made))
+		}
+	}
+}
+
+# A new reference for `view` from the worker: the kept orbit with a new table where that will do
+# (`Camera.retable`), else a new orbit (and table).
+asked! : Io(Explorer.Model), Camera.View, U32, U32, Bool, [None, Some(Camera.Reference)] => Try(Camera.Reference, [Canceled, Job(Worker.Error), ..e])
+asked! = |io, view, width, height, table, kept| {
+	reused = match kept {
+		Some(r) if table =>
+			match Camera.retable(r, view, width, height) {
+				Some(t) => Some({ reference: r, input: t.input, radius: t.radius })
+				None => None
+			}
+		_ => None
+	}
+	match reused {
+		Some({ reference, input, radius }) =>
+			match Worker.ask!(io, {}, Explorer.table_job, input) {
+				Ok(bytes) => Ok({ ..reference, radius, table: bytes })
+				Err(Canceled) => Err(Canceled)
+				Err(e) => Err(Job(e))
+			}
+		None => {
+			request = Camera.request(view, width, height, table, kept)
+			match Worker.ask!(io, {}, Explorer.orbit_job, request) {
+				Ok(answer) => Ok(Camera.made(request, answer))
+				Err(Canceled) => Err(Canceled)
+				Err(e) => Err(Job(e))
+			}
 		}
 	}
 }
@@ -693,14 +721,13 @@ near = |m, p| {
 	Render.overlap(p, Render.locate(p, area, m.size.width, m.size.height), m.size.width, m.size.height) > 0.4
 }
 
-# A new orbit for the view of now, while the sketches go on with the old one.
+# A new reference for the view of now, while the sketches go on with the old one.
 extend! : Io(Explorer.Model) => Try({}, [Canceled])
 extend! = |io| {
 	m = io.read!(|now| now)
-	request = Camera.request(m.view, m.size.width, m.size.height, Camera.method(Camera.step(m.view, m.size.height)) == Bla, m.reference)
-	match Worker.ask!(io, {}, Explorer.orbit_job, request) {
-		Ok(answer) => {
-			made = Camera.made(request, answer)
+	table = Camera.method(Camera.step(m.view, m.size.height)) == Bla
+	match asked!(io, m.view, m.size.width, m.size.height, table, m.reference) {
+		Ok(made) => {
 			io.write!(|n| { ..n, orbits: n.orbits + 1, reference: Some(made) })
 			Ok({})
 		}
@@ -754,11 +781,11 @@ follow! = |io| {
 			area = Explorer.area(m)
 			method = Camera.method(area.scale)
 			if rough and method != Direct {
-				fits = match m.reference {
-					Some(r) => Camera.fits(r, m.view, width, height, method == Bla)
-					None => Bool.False
+				wanted = match m.reference {
+					Some(r) => Camera.wants(r, m.view, width, height, method == Bla)
+					None => Bool.True
 				}
-				if !fits {
+				if wanted {
 					io.first!("orbit", extend!)
 				}
 			}
