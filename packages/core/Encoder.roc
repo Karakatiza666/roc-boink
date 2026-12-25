@@ -12,7 +12,7 @@ import GpuDevice
 ## `Gpu.submit!` sends a list from a task; a frame loop returns one as `Frame.Out.commands`.
 ##
 ## A dispatch is followed by its `n` entries, in binding order: `bind` after `dispatch` and
-## `dispatch_grid`, `bind_at` after `dispatch_groups`. `write_header` and `post_header` are
+## `dispatch_grid`, `bind_at` after `dispatch_groups` and `dispatch_indirect`. `write_header` and `post_header` are
 ## followed by their `count` bytes (`u32`, `f32`, or `padded` once). The encoder checks neither.
 Encoder :: { bytes : List(U8) }.{
 
@@ -178,6 +178,25 @@ Encoder :: { bytes : List(U8) }.{
 		.u32(r.width)
 		.u32(r.height)
 
+	## `DrawIndirect` (0x010B): the `draw` whose four numbers (vertices, instances, first vertex,
+	## first instance) are the words of `args` at `offset`. It goes inside a pass. `args` needs the
+	## `Indirect` usage and `offset` is a multiple of 4. On the web a first instance that is not 0
+	## needs a WebGPU feature that the host does not ask for, so write 0.
+	draw_indirect : Encoder, GpuDevice.Buffer, U64 -> Encoder
+	draw_indirect = |e, args, offset|
+		header(e, 0x010B, 3)
+		.u32(args.id.to_u32_wrap())
+		.wide(offset)
+
+	## `DrawIndexedIndirect` (0x010C): the `draw_indexed` whose five words (indices, instances,
+	## first index, base vertex as `I32`, first instance) are at `offset` of `args`. The rules of
+	## `draw_indirect` hold.
+	draw_indexed_indirect : Encoder, GpuDevice.Buffer, U64 -> Encoder
+	draw_indexed_indirect = |e, args, offset|
+		header(e, 0x010C, 3)
+		.u32(args.id.to_u32_wrap())
+		.wide(offset)
+
 	## `WriteTexture` (0x0202): the rows of a part of level 0, `bytes_per_row` bytes apart.
 	## The texture needs the `CopyDst` usage.
 	write_texture : Encoder, GpuDevice.Texture, { x : U32, y : U32, width : U32, height : U32, bytes_per_row : U32 }, List(U8) -> Encoder
@@ -239,11 +258,23 @@ Encoder :: { bytes : List(U8) }.{
 		.u32(groups.z)
 		.u32(n)
 
+	## `DispatchIndirect` (0x0209): pipeline, a buffer whose three words at `offset` are the
+	## workgroups in x, y and z, `n` entries of `bind_at`. The buffer needs the `Indirect` usage,
+	## `offset` is a multiple of 4, and no entry of the dispatch writes into it. A count over the
+	## limit of the device runs nothing.
+	dispatch_indirect : Encoder, Encoder.Pipeline, GpuDevice.Buffer, U64, U32 -> Encoder
+	dispatch_indirect = |e, p, args, offset, n|
+		header(e, 0x0209, 5 + 5 * n.to_u64())
+		.u32(p.id.to_u32_wrap())
+		.u32(args.id.to_u32_wrap())
+		.wide(offset)
+		.u32(n)
+
 	## An entry of `dispatch` and `dispatch_grid`: the handle of a buffer, texture or surface.
 	bind : Encoder, U64 -> Encoder
 	bind = |e, id| e.u32(id.to_u32_wrap())
 
-	## An entry of `dispatch_groups`: handle, offset, size in bytes (0: to the end). A texture or
+	## An entry of `dispatch_groups` and `dispatch_indirect`: handle, offset, size in bytes (0: to the end). A texture or
 	## surface has offset 0 and size 0.
 	bind_at : Encoder, U64, U64, U64 -> Encoder
 	bind_at = |e, id, offset, size|
@@ -370,6 +401,12 @@ expect words(Encoder.new({}).dispatch(pipe, 100, 2).bind(7).bind(9)) == [0x0006_
 expect words(Encoder.new({}).dispatch_grid(pipe, { x: 4, y: 5, z: 6 }, 1).bind(7)) == [0x0007_0204, 3, 4, 5, 6, 1, 7]
 
 expect words(Encoder.new({}).dispatch_groups(pipe, { x: 4, y: 5, z: 6 }, 2).bind_at(7, 256, 512).bind_at(9, big, big + 1)) == [0x0010_0205, 3, 4, 5, 6, 2, 7, 256, 0, 512, 0, 9, 2, 1, 3, 1]
+
+expect words(Encoder.new({}).dispatch_indirect(pipe, buf, big, 1).bind_at(9, 256, 4)) == [0x000B_0209, 3, 7, 2, 1, 1, 9, 256, 0, 4, 0]
+
+expect words(Encoder.new({}).draw_indirect(buf, big)) == [0x0004_010B, 7, 2, 1]
+
+expect words(Encoder.new({}).draw_indexed_indirect(other, 20)) == [0x0004_010C, 9, 20, 0]
 
 expect words(Encoder.new({}).copy_buffer(buf, 4, other, big, 32)) == [0x0009_0206, 7, 4, 0, 9, 2, 1, 32, 0]
 

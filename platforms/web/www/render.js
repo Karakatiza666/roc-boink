@@ -2,7 +2,7 @@
 // (docs/design/gpu-game-design.md 5.2 and 5.4). `boink build` puts it in a site only for an app of
 // core Render, `GpuDevice.sampler!` or `GpuDevice.target!`. gpu.js loads it (the page's add-on
 // `render`) for kinds 132 to 135, `game(k, num, text, body, ac, env)` with the env of game.js, and
-// game.js takes `records` for the ops 0x0101 to 0x010A.
+// game.js takes `records` for the ops 0x0101 to 0x010C.
 //
 //   132 sampler: `text` "FILTER\tWRAP_U\tWRAP_V\tWRAP_W\tCOMPARE\tANISOTROPY\tLOD_MIN\tLOD_MAX\tMARK".
 //   133 Target surface: `text` "NAME\tMARK", of a `<canvas data-gpu=NAME>`; `num` the surface,
@@ -182,7 +182,7 @@ export const records = {
   // error of `c.bad`, or nothing, and sets `c.pass`: null, or { skip } (checked, not run).
   check(c) {
     const { op, i, a, r, v, arg, big2, want, bad, buf, env, reports } = c;
-    if (op > 0x010a) return bad(`op 0x${op.toString(16)}: not on this host yet`, 3);
+    if (op > 0x010c) return bad(`op 0x${op.toString(16)}: not on this host yet`, 3);
     let pass = c.pass;
     if (op === 0x0101 ? pass : !pass) return bad(pass ? 'BeginPass inside a pass' : 'a render record outside a pass');
     const float = (j) => v.getFloat32(a + 4 * j, true);
@@ -230,6 +230,11 @@ export const records = {
     } else if (op === 0x0108) {
       if ((e = want(5))) return e;
       r.n = [arg(0), arg(1), arg(2), v.getInt32(a + 12, true), arg(4)];
+    } else if (op === 0x010b || op === 0x010c) {
+      if ((e = want(3))) return e;
+      const t = c.indirect(arg(0), big2(1), op === 0x010b ? 16 : 20);
+      if (typeof t === 'string') return bad(t);
+      Object.assign(r, { t, off: big2(1) });
     } else if (op === 0x0109) {
       if ((e = want(6))) return e;
       r.n = [0, 1, 2, 3, 4, 5].map(float);
@@ -260,6 +265,8 @@ export const records = {
     else if (r.op === 0x0108) draw.drawIndexed(...r.n);
     else if (r.op === 0x0109) draw.setViewport(...r.n);
     else if (r.op === 0x010a) draw.setScissorRect(...r.n);
+    else if (r.op === 0x010b) draw.drawIndirect(r.t.obj, r.off);
+    else if (r.op === 0x010c) draw.drawIndexedIndirect(r.t.obj, r.off);
     return draw;
   },
 };

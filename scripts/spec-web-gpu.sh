@@ -2,7 +2,8 @@
 # The shared GPU specs (docs/design/gpu-worker-design.md 9.1, the GPU part: tests/spec/specs/gpu_*.scm
 # on tests/spec/gpu.roc; the command lists, atomics and the frame loop: gpu_commands.scm, gpu_atomics.scm,
 # gpu_readback.scm on tests/spec/gpu_frame.roc; rendering: gpu_render.scm on tests/spec/gpu_render.roc and
-# gpu_cube.scm on tests/spec/gpu_cube.roc) and the mandelbrot readback spec (gpu_mandelbrot.scm, tests/spec/mandelbrot_gpu.roc) on the web runner with WebGPU (SPEC_WEBGPU=1: `--enable-unsafe-webgpu`,
+# gpu_cube.scm on tests/spec/gpu_cube.roc; the indirect ops: gpu_indirect.scm on
+# tests/spec/gpu_indirect.roc) and the mandelbrot readback spec (gpu_mandelbrot.scm, tests/spec/mandelbrot_gpu.roc) on the web runner with WebGPU (SPEC_WEBGPU=1: `--enable-unsafe-webgpu`,
 # SwiftShader in the headless shell), against their .verdict goldens (scripts/spec-verdict.sh).
 # Then the mutants below, each a change to gpu.js (or game.js, gpu.js and runtime.js) served by a second serve.mjs from a copy of the
 # page files: each must fail a spec's golden. zig build spec-web-gpu (after zig build host).
@@ -35,14 +36,14 @@ flock 9
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
-specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm)
+specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm)
 
 # The spec apps and the web runner: the specs and the mutants need them (the Mandelbrot app does not).
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu_frame.roc "build/$opt/gpu_frame.wasm" > "$work/frame.log" 2>&1 ||
 	{ cat "$work/frame.log" >&2; echo "spec-web-gpu: tests/spec/gpu_frame.roc did not build" >&2; exit 1; }
-for app in gpu_render gpu_cube controls; do
+for app in gpu_render gpu_cube gpu_indirect controls; do
 	scripts/roc-build-app.sh "$roc" "$opt" "tests/spec/$app.roc" "build/$opt/$app.wasm" > "$work/$app.log" 2>&1 ||
 		{ cat "$work/$app.log" >&2; echo "spec-web-gpu: tests/spec/$app.roc did not build" >&2; exit 1; }
 done
@@ -228,6 +229,15 @@ mutants=(
 	'a second equal pipeline is made again' gpu_render render.js 'if (env.h.has(s.pipes.get(key))) return' 'if (false) return'
 	'a texture with no Target usage is a target' gpu_render render.js 'x.obj.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return bad(' 'x.obj)) return bad('
 	'a skipped pass gives no report' gpu_readback game.js 'for (const t of c.reports) report(s, 0x8002, [], t);' ''
+	'the Indirect usage is not checked' gpu_indirect game.js 'if (!(t.obj.usage & GPUBufferUsage.INDIRECT))' 'if (false)'
+	'the indirect offset is not checked' gpu_indirect game.js 'return off % 4 || off + size > t.len ?' 'return off + size > t.len ?'
+	'the end of the indirect arguments is not checked' gpu_indirect game.js 'return off % 4 || off + size > t.len ?' 'return off % 4 ?'
+	'an indirect draw takes 3 argument words' gpu_indirect render.js 'op === 0x010b ? 16 : 20' 'op === 0x010b ? 12 : 20'
+	'an indexed indirect draw takes 4 argument words' gpu_indirect render.js 'op === 0x010b ? 16 : 20' 'op === 0x010b ? 16 : 16'
+	'an indirect dispatch ignores the offset' gpu_indirect game.js 'pass.dispatchWorkgroupsIndirect(r.t.obj, r.off)' 'pass.dispatchWorkgroupsIndirect(r.t.obj, 0)'
+	'an indirect draw ignores the offset' gpu_indirect render.js 'draw.drawIndirect(r.t.obj, r.off)' 'draw.drawIndirect(r.t.obj, 0)'
+	'an indexed indirect draw ignores the offset' gpu_indirect render.js 'draw.drawIndexedIndirect(r.t.obj, r.off)' 'draw.drawIndexedIndirect(r.t.obj, 0)'
+	'a dispatch writes its own argument buffer' gpu_indirect game.js "if (access.get(t) === 'rw') return bad(" 'if (false) return bad('
 )
 render_here() {
 	case $part in

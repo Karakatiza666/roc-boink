@@ -25,6 +25,7 @@
 # note: web/render.js.raw 12800 and web/render.js.br 4224 (record 12628 / 4174): the new add-on of core Render (R1), which boink build puts in a site only for an app that draws; accepted by the user 2026-12-24.
 # note: web/controls.js.raw 3264 and web/controls.js.br 1344 (record 3211 / 1292): the new add-on of core Controls (R6), which boink build puts in a site only for an app whose wasm holds boink:core.Controls; accepted by the user 2026-12-24.
 # note: tool/boink.x86_64-linux 5705064 (by hand, no systemd-run, 2026-12-24, on d2f80519; the build of scripts/release-tools.sh: -Dtarget=x86_64-linux -Dcpu=baseline -Dstrip, version 0.0.8): a new row for the Zig dev server of `boink dev` on the web and `boink strip-js` (NN1 to NN3), +108800 B (native cpu) over 0154ecdb in NN2's report; budget measured + 1 %, rounded up to 64 B (5762176). The budget waits for the user's acceptance at the release review.
+# note: web/game.js.raw 22528 and web/game.js.br 6592 (record 22286 / 6510), web/render.js.raw 13184 and web/render.js.br 4288 (record 13012 / 4245): the indirect dispatch and draw ops (P7A), measured by hand; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-25 for P7.
 # commit: b68edc28
 # date: 2026-12-23T11:31:15Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 12.16 9.70 7.03
@@ -65,10 +66,10 @@ web/locks.js.raw	901	960
 web/locks.js.br	414	448
 web/gpu.js.raw	15929	15936
 web/gpu.js.br	4914	4928
-web/game.js.raw	21307	21568
-web/game.js.br	6291	6400
-web/render.js.raw	12628	12800
-web/render.js.br	4174	4224
+web/game.js.raw	22286	22528
+web/game.js.br	6510	6592
+web/render.js.raw	13012	13184
+web/render.js.br	4245	4288
 web/controls.js.raw	3211	3264
 web/controls.js.br	1292	1344
 tool/boink.x86_64-linux	5705064	5762176

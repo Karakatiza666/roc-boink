@@ -542,7 +542,7 @@ commands! = |io| {
 	long = values!(gpu, read4(read4(new.write_buffer(l, 0, u32s(List.repeat(3, 75000))), l, 0), l, 299996))?
 	lim = gpu.limits!()?
 	limits = if (lim.storage_offset == 256 and lim.storage_buffers >= 4 and lim.readback_records == 256 and lim.readback_bytes == 4194304 and lim.workgroups >= 65535) "limits ok" else "limits ${Str.inspect(lim)}"
-	render = head!(gpu, new.u32(0x0001_010B))
+	render = head!(gpu, new.u32(0x0001_010D))
 	Ok("order ${order}; ${grid_ok}; windows ${windows}; offset ${offset}; stride ${stride}; past end ${past}; to the end ${to_end}; r and rw ${both}; two rw ${two}; write order ${writes}; copy ${copied}; one buffer ${overlap}; clear ${cleared}; clear to end ${to_end_clear}; reads ${reads}; all or nothing ${whole}, kept ${kept}; long form ${long}; ${limits}; render ${render}")
 }
 

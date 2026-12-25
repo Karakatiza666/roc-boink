@@ -79,7 +79,7 @@ pub const Cmd = union(enum) {
     scissor: [4]u32,
     /// 0x0202 `WriteTexture`: `data` has `bytes_per_row` bytes a row.
     write_texture: struct { texture: u32, x: u32, y: u32, w: u32, h: u32, bytes_per_row: u32, data: []const u8 },
-    /// A known op that no native host runs yet (indirect).
+    /// An op that no native host runs yet (indirect, or a later render op).
     later,
 };
 
@@ -205,7 +205,8 @@ pub fn decode(r: Record) error{ BadLength, UnknownOp }!Cmd {
             if (n != 7 + words_of(count)) return error.BadLength;
             return .{ .write_texture = .{ .texture = word(a, 0), .x = word(a, 1), .y = word(a, 2), .w = word(a, 3), .h = word(a, 4), .bytes_per_row = word(a, 5), .data = a[28..][0..count] } };
         },
-        0x010B, 0x010C, 0x0209 => return .later,
+        // Every later render op too, as the web and Blitz answer it.
+        0x010B...0x01FF, 0x0209 => return .later,
         else => return error.UnknownOp,
     }
 }

@@ -78,9 +78,9 @@ ReadbackPage :: [].{
 		bindings: [{ slot: 0, access: ReadWrite, stride: 4 }],
 	}
 
-	# A `DrawIndirect` header (0x010B, one word): a number that no host replays yet.
-	indirect_op : U32
-	indirect_op = 0x0001_010B
+	# A render header (0x010D, one word): a number that no host replays yet.
+	later_op : U32
+	later_op = 0x0001_010D
 
 	# The answers and reports of a turn, into the state.
 	take : Game, Frame.Input -> Game
@@ -145,7 +145,7 @@ ReadbackPage :: [].{
 						} else if k == 23 {
 							{ ..w, list: e.post(1, 5, [1]).bytes() }
 						} else if k == 24 {
-							{ ..w, list: e.u32(indirect_op).bytes() }
+							{ ..w, list: e.u32(later_op).bytes() }
 						} else if k == 25 {
 							{ ..w, list: e.begin_pass(Image(picture), Keep, Depth(deep, 1)).end_pass().bytes() }
 						} else if k < 27 {

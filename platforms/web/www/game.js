@@ -18,7 +18,8 @@
 // and arrive as readbacks do. A port that is not open answers 12. jobs.js reports a lost port and
 // one that falls behind. A pass with a depth texture of another size than its target is skipped
 // and reported (`PassInvalid`); a `BeginPass` in an arrival turn is `CommandInvalid` (T5).
-// `DispatchIndirect` and the indirect draws give `Unsupported`. A task's list sends no `Post`.
+// `DispatchIndirect` and the indirect draws need a buffer of the `Indirect` usage. A task's list
+// sends no `Post`.
 //
 // The turn (`frame` in host.zig): x.frame(0) gives the surface name, x.frame(1) whether an update
 // ran since the last turn (an `Idle` loop starts again then), x.frame(P) runs one turn with the
@@ -127,11 +128,18 @@ function check(b, d, env, arrival) {
     const want = (k) => (args === k ? null : bad(`${args} argument words for ${k}`));
     const buf = (id) => env.get(id, 'buffer');
     const r = { op, i, a };
+    // The buffer of the `size` bytes of indirect arguments at `off`, or why it is not one.
+    const indirect = (id, off, size) => {
+      const t = buf(id);
+      if (!t) return `stale or wrong buffer ${id}`;
+      if (!(t.obj.usage & GPUBufferUsage.INDIRECT)) return `buffer ${id} has no Indirect usage`;
+      return off % 4 || off + size > t.len ? `indirect ${off}+${size} of ${t.len} bytes (offset: a multiple of 4)` : t;
+    };
     at = end;
     if (op >> 8 === 1) {
       if (arrival && op === 0x0101) return bad('a render pass in the list of an arrival turn');
       if (!renderer) return bad('render ops without the add-on "render"', 3);
-      const c = { op, i, a, r, v, arg, big2, want, bad, buf, env, pass, reports };
+      const c = { op, i, a, r, v, arg, big2, want, bad, buf, indirect, env, pass, reports };
       const e = renderer.check(c);
       if (e) return e;
       pass = c.pass;
@@ -140,7 +148,6 @@ function check(b, d, env, arrival) {
       continue;
     }
     if (pass && op >> 8 === 2) return bad('a compute, write or copy record inside a render pass');
-    if (op === 0x0209) return bad('DispatchIndirect: not on this host yet', 3);
     if (op === 0x0201) {
       const count = arg(3);
       const e = want(4 + pad4(count) / 4);
@@ -166,16 +173,16 @@ function check(b, d, env, arrival) {
       const up = Math.ceil(upload / 256) * 256;
       Object.assign(r, { t, x, y, w, h, row, bpr, pitch, data: a + 28, up });
       upload = up + pitch * h;
-    } else if (op >= 0x0203 && op <= 0x0205) {
+    } else if ((op >= 0x0203 && op <= 0x0205) || op === 0x0209) {
       const fixed = op === 0x0203 ? 3 : 5;
       const ents = arg(fixed - 1);
-      const each = op === 0x0205 ? 5 : 1;
+      const each = op === 0x0205 || op === 0x0209 ? 5 : 1;
       const e = want(fixed + each * ents);
       if (e) return e;
       const p = env.get(arg(0), 'pipeline');
       if (!p) return bad(`stale or wrong pipeline ${arg(0)}`);
       if (ents !== p.binds.length) return bad(`${ents} entries for ${p.binds.length} bindings`);
-      const groups = op === 0x0203 ? [Math.ceil(arg(1) / p.wg), 1, 1] : op === 0x0204 ? [Math.ceil(arg(1) / p.wg), arg(2), arg(3)] : [arg(1), arg(2), arg(3)];
+      const groups = op === 0x0209 ? [] : op === 0x0203 ? [Math.ceil(arg(1) / p.wg), 1, 1] : op === 0x0204 ? [Math.ceil(arg(1) / p.wg), arg(2), arg(3)] : [arg(1), arg(2), arg(3)];
       if (groups.some((g) => g > max.maxComputeWorkgroupsPerDimension)) return bad(`${groups.join(' by ')} workgroups, over ${max.maxComputeWorkgroupsPerDimension} in one dimension`);
       const entries = [];
       const access = new Map();
@@ -202,6 +209,12 @@ function check(b, d, env, arrival) {
         if (was && was !== bnd.access) return bad(`entry ${j}: buffer ${arg(q)} is bound r and rw in one dispatch`);
         access.set(x, bnd.access);
         entries.push({ binding: bnd.slot, resource: each > 1 ? { buffer: x.obj, offset: off, size } : { buffer: x.obj } });
+      }
+      if (op === 0x0209) {
+        const t = indirect(arg(1), big2(2), 12);
+        if (typeof t === 'string') return bad(t);
+        if (access.get(t) === 'rw') return bad(`the indirect buffer ${arg(1)} is bound rw in this dispatch`);
+        Object.assign(r, { t, off: big2(2) });
       }
       Object.assign(r, { p, groups, entries });
     } else if (op === 0x0206) {
@@ -361,11 +374,12 @@ function encode(s, d, b, c, frame, take) {
   };
   begin();
   for (const [index, r] of c.plan.entries()) {
-    if (r.op >= 0x0203 && r.op <= 0x0205) {
+    if ((r.op >= 0x0203 && r.op <= 0x0205) || r.op === 0x0209) {
       pass ??= e.beginComputePass();
       pass.setPipeline(r.p.obj);
       pass.setBindGroup(0, d.createBindGroup({ layout: r.p.obj.getBindGroupLayout(0), entries: r.entries }));
-      if (r.groups.every((g) => g > 0)) pass.dispatchWorkgroups(...r.groups);
+      if (r.op === 0x0209) pass.dispatchWorkgroupsIndirect(r.t.obj, r.off);
+      else if (r.groups.every((g) => g > 0)) pass.dispatchWorkgroups(...r.groups);
     } else if (r.op === 0x0401) {
       (draw ?? pass ?? e).insertDebugMarker(r.label);
     } else if (r.op >> 8 === 1) {
@@ -411,7 +425,7 @@ async function task(k, body, env, s) {
   if (env.lost()) return [11, env.lost()];
   if (k === 137) {
     const l = d.limits;
-    const lines = [['storage_buffers', l.maxStorageBuffersPerShaderStage], ['storage_binding', l.maxStorageBufferBindingSize], ['buffer', l.maxBufferSize], ['storage_offset', 256], ['workgroups', l.maxComputeWorkgroupsPerDimension], ['invocations', l.maxComputeInvocationsPerWorkgroup], ['workgroup_bytes', l.maxComputeWorkgroupStorageSize], ['readback_bytes', READ_BYTES], ['readback_records', READ_RECORDS], ['indirect', 0], ['timestamps', 0]];
+    const lines = [['storage_buffers', l.maxStorageBuffersPerShaderStage], ['storage_binding', l.maxStorageBufferBindingSize], ['buffer', l.maxBufferSize], ['storage_offset', 256], ['workgroups', l.maxComputeWorkgroupsPerDimension], ['invocations', l.maxComputeInvocationsPerWorkgroup], ['workgroup_bytes', l.maxComputeWorkgroupStorageSize], ['readback_bytes', READ_BYTES], ['readback_records', READ_RECORDS], ['indirect', 1], ['timestamps', 0]];
     return [200, lines.map((x) => x.join(' ')).join('\n')];
   }
   const c = check(body, d, env, false);
