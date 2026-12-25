@@ -362,6 +362,39 @@ fn r11(p0 : i32, p1 : f32) -> f32 {
 	return n10_0;
 }
 
+fn r12(p0 : f32) -> f32 {
+	let n0 = bitcast<u32>(p0);
+	let n1 = 23u;
+	let n2 = (n0 >> u32(n1));
+	let n3 = bitcast<i32>(n2);
+	let n4 = 127i;
+	let n5 = (n3 - n4);
+	let n6 = f32(n5);
+	let n7 = 8388607u;
+	let n8 = (n0 & n7);
+	let n9 = 1065353216u;
+	let n10 = (n8 | n9);
+	let n11 = bitcast<f32>(n10);
+	let n12 = 1f;
+	let n13 = (n11 - n12);
+	let n14 = (n12 - n13);
+	let n15 = (n13 * n14);
+	let n16 = (-0.045149025f);
+	let n17 = (n13 * n16);
+	let n18 = 0.1484266f;
+	let n19 = (n17 + n18);
+	let n20 = (n19 * n13);
+	let n21 = 0.2671794f;
+	let n22 = (n20 - n21);
+	let n23 = (n22 * n13);
+	let n24 = 0.44191703f;
+	let n25 = (n23 + n24);
+	let n26 = (n15 * n25);
+	let n27 = (n13 + n26);
+	let n28 = (n6 + n27);
+	return n28;
+}
+
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {
 	let item = gid.x + gid.y * (groups.x * 64u);
@@ -394,583 +427,625 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 		let n18_t0 = n17_0;
 		n18_0 = n18_t0;
 	}
-	var n253_0 : S1;
+	var n267_0 : S1;
 	if (n18_0) {
 		let n19 = n3.k;
 		let n20 = n3.n;
-		let n21 = n3.dze;
-		let n22 = n3.dzi;
-		let n23 = n3.dzr;
-		let n24 = r1(n21, n22, n23);
-		let n26 = n8.chunk;
-		let n28 = n8.limit;
-		let n31 = 8u;
-		let n32 = n8.bla;
-		let n33 = (n31 <= n32);
-		let n37 = (-22i);
-		let n41 = 1u;
-		let n43 = 7u;
-		let n47 = 3u;
-		let n70 = 1u;
-		let n80 = (-50i);
-		let n87 = 2i;
-		let n95 = 1i;
-		let n104 = n8.step_e;
-		let n105 = n8.height;
-		let n106 = f32(n105);
-		let n107 = 0.5f;
-		let n108 = (n106 * n107);
-		let n109 = f32(n14);
-		let n110 = (n108 - n109);
-		let n111 = (n110 - n107);
-		let n112 = n8.off_y;
-		let n113 = (n111 + n112);
-		let n114 = n8.step_m;
-		let n115 = (n113 * n114);
-		let n116 = f32(n10);
-		let n117 = f32(n9);
-		let n118 = (n117 * n107);
-		let n119 = (n116 - n118);
-		let n120 = (n119 + n107);
-		let n121 = n8.off_x;
-		let n122 = (n120 + n121);
-		let n123 = (n122 * n114);
-		let n124 = r1(n104, n115, n123);
-		let n149 = 1f;
-		let n156 = n8.orbit_len;
-		let n157 = (n156 - n41);
-		let n172 = 4f;
-		let n185 = n124;
-		let n186 = n185.e;
-		let n187 = n185.re;
-		let n188 = r11(n186, n187);
-		let n196 = n185.im;
-		let n197 = r11(n186, n196);
-		let n209 = 0f;
-		let n210 = S6(n209, n209);
-		let n220 = 8.881784e-16f;
-		let n222 = 2.3841858e-7f;
-		let n225 = (n32 < n31);
-		var n227_0 : u32;
-		if (n225) {
-			let n226 = 4294967295u;
-			let n227_t0 = n226;
-			n227_0 = n227_t0;
+		let n21 = 0f;
+		let n22 = n3.dze;
+		let n23 = n3.dzi;
+		let n24 = n3.dzr;
+		let n25 = r1(n22, n23, n24);
+		let n27 = n8.chunk;
+		let n29 = n8.limit;
+		let n32 = 8u;
+		let n33 = n8.bla;
+		let n34 = (n32 <= n33);
+		let n38 = (-22i);
+		let n42 = 1u;
+		let n44 = 7u;
+		let n48 = 3u;
+		let n71 = 1u;
+		let n81 = (-50i);
+		let n88 = 8i;
+		let n96 = 1i;
+		let n105 = n8.step_e;
+		let n106 = n8.height;
+		let n107 = f32(n106);
+		let n108 = 0.5f;
+		let n109 = (n107 * n108);
+		let n110 = f32(n14);
+		let n111 = (n109 - n110);
+		let n112 = (n111 - n108);
+		let n113 = n8.off_y;
+		let n114 = (n112 + n113);
+		let n115 = n8.step_m;
+		let n116 = (n114 * n115);
+		let n117 = f32(n10);
+		let n118 = f32(n9);
+		let n119 = (n118 * n108);
+		let n120 = (n117 - n119);
+		let n121 = (n120 + n108);
+		let n122 = n8.off_x;
+		let n123 = (n121 + n122);
+		let n124 = (n123 * n115);
+		let n125 = r1(n105, n116, n124);
+		let n150 = 1f;
+		let n157 = n8.orbit_len;
+		let n158 = (n157 - n42);
+		let n175 = 256f;
+		let n188 = n125;
+		let n189 = n188.e;
+		let n190 = n188.re;
+		let n191 = r11(n189, n190);
+		let n199 = n188.im;
+		let n200 = r11(n189, n199);
+		let n212 = S6(n21, n21);
+		let n222 = 8.881784e-16f;
+		let n224 = 2.3841858e-7f;
+		let n227 = (n33 < n32);
+		var n229_0 : u32;
+		if (n227) {
+			let n228 = 4294967295u;
+			let n229_t0 = n228;
+			n229_0 = n229_t0;
 		} else {
-			let n227_t0 = n43;
-			n227_0 = n227_t0;
+			let n229_t0 = n44;
+			n229_0 = n229_t0;
 		}
-		let n236 = 0i;
-		var a242_0 : u32 = n19;
-		var a242_1 : u32 = n20;
-		var a242_2 : u32 = n5;
-		var a242_3 : Complex = n24;
-		var a242_4 : u32 = n5;
-		var n242_0 : u32;
-		var n242_1 : u32;
-		var n242_2 : u32;
-		var n242_3 : Complex;
+		let n238 = 0i;
+		var a244_0 : u32 = n19;
+		var a244_1 : u32 = n20;
+		var a244_2 : f32 = n21;
+		var a244_3 : u32 = n5;
+		var a244_4 : Complex = n25;
+		var a244_5 : u32 = n5;
+		var n244_0 : u32;
+		var n244_1 : u32;
+		var n244_2 : f32;
+		var n244_3 : u32;
+		var n244_4 : Complex;
 		loop {
-			let n25 = (a242_2 == n5);
-			var n30_0 : bool = n25;
-			if (n30_0) {
-				let n27 = (a242_4 < n26);
-				let n30_t0 = n27;
-				n30_0 = n30_t0;
-				if (n30_0) {
-					let n29 = (a242_1 < n28);
-					let n30_t0 = n29;
-					n30_0 = n30_t0;
+			let n26 = (a244_3 == n5);
+			var n31_0 : bool = n26;
+			if (n31_0) {
+				let n28 = (a244_5 < n27);
+				let n31_t0 = n28;
+				n31_0 = n31_t0;
+				if (n31_0) {
+					let n30 = (a244_1 < n29);
+					let n31_t0 = n30;
+					n31_0 = n31_t0;
 				}
 			}
-			if (n30_0) {
-				let n42 = (a242_0 - n41);
-				var n46_0 : bool = n33;
-				if (n46_0) {
-					let n34 = (n5 < a242_0);
-					let n46_t0 = n34;
-					n46_0 = n46_t0;
-					if (n46_0) {
-						let n35 = a242_3;
-						let n36 = n35.e;
-						let n38 = (n36 < n37);
-						var n40_0 : bool = n38;
-						if (!n40_0) {
-							let n39 = r5(a242_3);
-							let n40_t0 = n39;
-							n40_0 = n40_t0;
+			if (n31_0) {
+				let n43 = (a244_0 - n42);
+				var n47_0 : bool = n34;
+				if (n47_0) {
+					let n35 = (n5 < a244_0);
+					let n47_t0 = n35;
+					n47_0 = n47_t0;
+					if (n47_0) {
+						let n36 = a244_4;
+						let n37 = n36.e;
+						let n39 = (n37 < n38);
+						var n41_0 : bool = n39;
+						if (!n41_0) {
+							let n40 = r5(a244_4);
+							let n41_t0 = n40;
+							n41_0 = n41_t0;
 						}
-						let n46_t0 = n40_0;
-						n46_0 = n46_t0;
-						if (n46_0) {
-							let n44 = (n42 & n43);
-							let n45 = (n44 == n5);
-							let n46_t0 = n45;
-							n46_0 = n46_t0;
+						let n47_t0 = n41_0;
+						n47_0 = n47_t0;
+						if (n47_0) {
+							let n45 = (n43 & n44);
+							let n46 = (n45 == n5);
+							let n47_t0 = n46;
+							n47_0 = n47_t0;
 						}
 					}
 				}
-				var n78_0 : u32;
-				var n78_1 : u32;
-				if (n46_0) {
-					let n48 = (n32 >> u32(n47));
-					let n49 = (n42 >> u32(n47));
-					let n66 = r6(a242_3);
-					var a77_0 : u32 = n5;
-					var a77_1 : u32 = n5;
-					var a77_2 : u32 = n5;
-					var a77_3 : u32 = n48;
-					var a77_4 : u32 = n31;
-					var a77_5 : u32 = n49;
-					var n77_0 : u32;
-					var n77_1 : u32;
+				var n79_0 : u32;
+				var n79_1 : u32;
+				if (n47_0) {
+					let n49 = (n33 >> u32(n48));
+					let n50 = (n43 >> u32(n48));
+					let n67 = r6(a244_4);
+					var a78_0 : u32 = n5;
+					var a78_1 : u32 = n5;
+					var a78_2 : u32 = n5;
+					var a78_3 : u32 = n49;
+					var a78_4 : u32 = n32;
+					var a78_5 : u32 = n50;
+					var n78_0 : u32;
+					var n78_1 : u32;
 					loop {
-						let n50 = (n5 < a77_3);
-						if (n50) {
-							let n51 = (a77_4 - n41);
-							let n52 = (n42 & n51);
-							let n53 = (n52 == n5);
-							let n54 = !(n53);
-							var n58_0 : bool = n54;
-							if (!n58_0) {
-								let n55 = (a77_3 <= a77_5);
-								let n58_t0 = n55;
-								n58_0 = n58_t0;
-								if (!n58_0) {
-									let n56 = (a242_1 + a77_4);
-									let n57 = (n28 < n56);
-									let n58_t0 = n57;
-									n58_0 = n58_t0;
+						let n51 = (n5 < a78_3);
+						if (n51) {
+							let n52 = (a78_4 - n42);
+							let n53 = (n43 & n52);
+							let n54 = (n53 == n5);
+							let n55 = !(n54);
+							var n59_0 : bool = n55;
+							if (!n59_0) {
+								let n56 = (a78_3 <= a78_5);
+								let n59_t0 = n56;
+								n59_0 = n59_t0;
+								if (!n59_0) {
+									let n57 = (a244_1 + a78_4);
+									let n58 = (n29 < n57);
+									let n59_t0 = n58;
+									n59_0 = n59_t0;
 								}
 							}
-							if (n58_0) {
-								let n77_t0 = a77_0;
-								let n77_t1 = a77_1;
-								n77_0 = n77_t0;
-								n77_1 = n77_t1;
+							if (n59_0) {
+								let n78_t0 = a78_0;
+								let n78_t1 = a78_1;
+								n78_0 = n78_t0;
+								n78_1 = n78_t1;
 								break;
 							} else {
-								let n60 = (a77_2 + a77_5);
-								let n61 = in_table[n60];
-								let n62 = n61.r2e;
-								let n63 = n61.r2m;
-								let n64 = S5(n62, n63);
-								let n65 = n64;
-								let n67 = r7(n65, n66);
-								let n68 = !(n67);
-								if (n68) {
-									let n77_t0 = a77_0;
-									let n77_t1 = a77_1;
-									n77_0 = n77_t0;
-									n77_1 = n77_t1;
+								let n61 = (a78_2 + a78_5);
+								let n62 = in_table[n61];
+								let n63 = n62.r2e;
+								let n64 = n62.r2m;
+								let n65 = S5(n63, n64);
+								let n66 = n65;
+								let n68 = r7(n66, n67);
+								let n69 = !(n68);
+								if (n69) {
+									let n78_t0 = a78_0;
+									let n78_t1 = a78_1;
+									n78_0 = n78_t0;
+									n78_1 = n78_t1;
 									break;
 								} else {
-									let n69 = (a77_2 + a77_3);
-									let n71 = (a77_3 >> u32(n70));
-									let n72 = (a77_4 + a77_4);
-									let n73 = (a77_5 >> u32(n70));
-									let a77_t0 = a77_4;
-									let a77_t1 = n60;
-									let a77_t2 = n69;
-									let a77_t3 = n71;
-									let a77_t4 = n72;
-									let a77_t5 = n73;
-									a77_0 = a77_t0;
-									a77_1 = a77_t1;
-									a77_2 = a77_t2;
-									a77_3 = a77_t3;
-									a77_4 = a77_t4;
-									a77_5 = a77_t5;
+									let n70 = (a78_2 + a78_3);
+									let n72 = (a78_3 >> u32(n71));
+									let n73 = (a78_4 + a78_4);
+									let n74 = (a78_5 >> u32(n71));
+									let a78_t0 = a78_4;
+									let a78_t1 = n61;
+									let a78_t2 = n70;
+									let a78_t3 = n72;
+									let a78_t4 = n73;
+									let a78_t5 = n74;
+									a78_0 = a78_t0;
+									a78_1 = a78_t1;
+									a78_2 = a78_t2;
+									a78_3 = a78_t3;
+									a78_4 = a78_t4;
+									a78_5 = a78_t5;
 									continue;
 								}
 							}
 						} else {
-							let n77_t0 = a77_0;
-							let n77_t1 = a77_1;
-							n77_0 = n77_t0;
-							n77_1 = n77_t1;
+							let n78_t0 = a78_0;
+							let n78_t1 = a78_1;
+							n78_0 = n78_t0;
+							n78_1 = n78_t1;
 							break;
 						}
 					}
-					let n78_t0 = n77_0;
-					let n78_t1 = n77_1;
-					n78_0 = n78_t0;
-					n78_1 = n78_t1;
+					let n79_t0 = n78_0;
+					let n79_t1 = n78_1;
+					n79_0 = n79_t0;
+					n79_1 = n79_t1;
 				} else {
-					let n78_t0 = n5;
-					let n78_t1 = n5;
-					n78_0 = n78_t0;
-					n78_1 = n78_t1;
+					let n79_t0 = n5;
+					let n79_t1 = n5;
+					n79_0 = n79_t0;
+					n79_1 = n79_t1;
 				}
-				let n79 = (n78_0 == n5);
-				var n86_0 : bool = n79;
-				if (n86_0) {
-					let n81 = a242_3;
-					let n82 = n81.e;
-					let n83 = (n80 <= n82);
-					let n86_t0 = n83;
-					n86_0 = n86_t0;
-					if (n86_0) {
-						let n84 = r5(a242_3);
-						let n85 = !(n84);
-						let n86_t0 = n85;
-						n86_0 = n86_t0;
+				let n80 = (n79_0 == n5);
+				var n87_0 : bool = n80;
+				if (n87_0) {
+					let n82 = a244_4;
+					let n83 = n82.e;
+					let n84 = (n81 <= n83);
+					let n87_t0 = n84;
+					n87_0 = n87_t0;
+					if (n87_0) {
+						let n85 = r5(a244_4);
+						let n86 = !(n85);
+						let n87_t0 = n86;
+						n87_0 = n87_t0;
 					}
 				}
-				var n240_0 : u32;
-				var n240_1 : u32;
-				var n240_2 : u32;
-				var n240_3 : Complex;
-				var n240_4 : u32;
-				if (n86_0) {
-					let n164 = in_plain[a242_0];
-					let n165 = a242_3;
-					let n166 = n165.e;
-					let n167 = n165.re;
-					let n168 = r11(n166, n167);
-					let n169 = n165.im;
-					let n170 = r11(n166, n169);
-					let n213 = (n26 - a242_4);
-					let n214 = (a242_1 + n213);
-					let n215 = min(n28, n214);
-					var a235_0 : u32 = a242_0;
-					var a235_1 : u32 = a242_1;
-					var a235_2 : S6 = n164;
-					var a235_3 : f32 = n168;
-					var a235_4 : f32 = n170;
-					var a235_5 : u32 = n41;
-					var n235_0 : u32;
-					var n235_1 : u32;
-					var n235_2 : f32;
-					var n235_3 : f32;
-					var n235_4 : u32;
+				var n242_0 : u32;
+				var n242_1 : u32;
+				var n242_2 : f32;
+				var n242_3 : u32;
+				var n242_4 : Complex;
+				var n242_5 : u32;
+				if (n87_0) {
+					let n167 = in_plain[a244_0];
+					let n168 = a244_4;
+					let n169 = n168.e;
+					let n170 = n168.re;
+					let n171 = r11(n169, n170);
+					let n172 = n168.im;
+					let n173 = r11(n169, n172);
+					let n215 = (n27 - a244_5);
+					let n216 = (a244_1 + n215);
+					let n217 = min(n29, n216);
+					var a237_0 : u32 = a244_0;
+					var a237_1 : u32 = a244_1;
+					var a237_2 : S6 = n167;
+					var a237_3 : f32 = n171;
+					var a237_4 : f32 = n173;
+					var a237_5 : u32 = n42;
+					var n237_0 : u32;
+					var n237_1 : u32;
+					var n237_2 : f32;
+					var n237_3 : f32;
+					var n237_4 : f32;
+					var n237_5 : u32;
 					loop {
-						let n171 = (a235_5 == n41);
-						if (n171) {
-							let n173 = (a235_0 + n41);
-							let n174 = in_plain[n173];
-							let n175 = n174.re;
-							let n176 = a235_2.re;
-							let n177 = (n176 + n176);
-							let n178 = (n177 + a235_3);
-							let n179 = (n178 * a235_3);
-							let n180 = a235_2.im;
-							let n181 = (n180 + n180);
-							let n182 = (n181 + a235_4);
-							let n183 = (n182 * a235_4);
-							let n184 = (n179 - n183);
-							let n189 = (n184 + n188);
-							let n190 = (n175 + n189);
-							let n191 = (n190 * n190);
-							let n192 = n174.im;
-							let n193 = (n178 * a235_4);
-							let n194 = (n182 * a235_3);
-							let n195 = (n193 + n194);
-							let n198 = (n195 + n197);
-							let n199 = (n192 + n198);
-							let n200 = (n199 * n199);
-							let n201 = (n191 + n200);
-							let n202 = (n172 < n201);
-							let n212 = (a235_1 + n41);
-							if (n202) {
-								let n235_t0 = n173;
-								let n235_t1 = n212;
-								let n235_t2 = n189;
-								let n235_t3 = n198;
-								let n235_t4 = n41;
-								n235_0 = n235_t0;
-								n235_1 = n235_t1;
-								n235_2 = n235_t2;
-								n235_3 = n235_t3;
-								n235_4 = n235_t4;
+						let n174 = (a237_5 == n42);
+						if (n174) {
+							let n176 = (a237_0 + n42);
+							let n177 = in_plain[n176];
+							let n178 = n177.re;
+							let n179 = a237_2.re;
+							let n180 = (n179 + n179);
+							let n181 = (n180 + a237_3);
+							let n182 = (n181 * a237_3);
+							let n183 = a237_2.im;
+							let n184 = (n183 + n183);
+							let n185 = (n184 + a237_4);
+							let n186 = (n185 * a237_4);
+							let n187 = (n182 - n186);
+							let n192 = (n187 + n191);
+							let n193 = (n178 + n192);
+							let n194 = (n193 * n193);
+							let n195 = n177.im;
+							let n196 = (n181 * a237_4);
+							let n197 = (n185 * a237_3);
+							let n198 = (n196 + n197);
+							let n201 = (n198 + n200);
+							let n202 = (n195 + n201);
+							let n203 = (n202 * n202);
+							let n204 = (n194 + n203);
+							let n205 = (n175 < n204);
+							let n214 = (a237_1 + n42);
+							if (n205) {
+								let n237_t0 = n176;
+								let n237_t1 = n214;
+								let n237_t2 = n192;
+								let n237_t3 = n201;
+								let n237_t4 = n204;
+								let n237_t5 = n42;
+								n237_0 = n237_t0;
+								n237_1 = n237_t1;
+								n237_2 = n237_t2;
+								n237_3 = n237_t3;
+								n237_4 = n237_t4;
+								n237_5 = n237_t5;
 								break;
 							} else {
-								let n203 = (n189 * n189);
-								let n204 = (n198 * n198);
-								let n205 = (n203 + n204);
-								let n206 = (n201 < n205);
-								var n208_0 : bool = n206;
-								if (!n208_0) {
-									let n207 = (n157 <= n173);
-									let n208_t0 = n207;
-									n208_0 = n208_t0;
-								}
-								var n211_0 : u32;
-								var n211_1 : S6;
-								var n211_2 : f32;
-								var n211_3 : f32;
-								if (n208_0) {
-									let n211_t0 = n5;
-									let n211_t1 = n210;
-									let n211_t2 = n190;
-									let n211_t3 = n199;
+								let n206 = (n192 * n192);
+								let n207 = (n201 * n201);
+								let n208 = (n206 + n207);
+								let n209 = (n204 < n208);
+								var n211_0 : bool = n209;
+								if (!n211_0) {
+									let n210 = (n158 <= n176);
+									let n211_t0 = n210;
 									n211_0 = n211_t0;
-									n211_1 = n211_t1;
-									n211_2 = n211_t2;
-									n211_3 = n211_t3;
+								}
+								var n213_0 : u32;
+								var n213_1 : S6;
+								var n213_2 : f32;
+								var n213_3 : f32;
+								if (n211_0) {
+									let n213_t0 = n5;
+									let n213_t1 = n212;
+									let n213_t2 = n193;
+									let n213_t3 = n202;
+									n213_0 = n213_t0;
+									n213_1 = n213_t1;
+									n213_2 = n213_t2;
+									n213_3 = n213_t3;
 								} else {
-									let n211_t0 = n173;
-									let n211_t1 = n174;
-									let n211_t2 = n189;
-									let n211_t3 = n198;
-									n211_0 = n211_t0;
-									n211_1 = n211_t1;
-									n211_2 = n211_t2;
-									n211_3 = n211_t3;
+									let n213_t0 = n176;
+									let n213_t1 = n177;
+									let n213_t2 = n192;
+									let n213_t3 = n201;
+									n213_0 = n213_t0;
+									n213_1 = n213_t1;
+									n213_2 = n213_t2;
+									n213_3 = n213_t3;
 								}
-								let n216 = (n215 <= n212);
-								let n217 = abs(n211_2);
-								let n218 = abs(n211_3);
-								let n219 = max(n217, n218);
-								var n231_0 : bool = n216;
-								if (!n231_0) {
-									let n221 = (n219 < n220);
-									let n231_t0 = n221;
-									n231_0 = n231_t0;
-									if (!n231_0) {
-										let n223 = (n219 < n222);
-										var n230_0 : bool = n223;
-										if (n230_0) {
-											let n224 = (n211_0 - n41);
-											let n228 = (n224 & n227_0);
-											let n229 = (n228 == n5);
-											let n230_t0 = n229;
-											n230_0 = n230_t0;
+								let n218 = (n217 <= n214);
+								let n219 = abs(n213_2);
+								let n220 = abs(n213_3);
+								let n221 = max(n219, n220);
+								var n233_0 : bool = n218;
+								if (!n233_0) {
+									let n223 = (n221 < n222);
+									let n233_t0 = n223;
+									n233_0 = n233_t0;
+									if (!n233_0) {
+										let n225 = (n221 < n224);
+										var n232_0 : bool = n225;
+										if (n232_0) {
+											let n226 = (n213_0 - n42);
+											let n230 = (n226 & n229_0);
+											let n231 = (n230 == n5);
+											let n232_t0 = n231;
+											n232_0 = n232_t0;
 										}
-										let n231_t0 = n230_0;
-										n231_0 = n231_t0;
+										let n233_t0 = n232_0;
+										n233_0 = n233_t0;
 									}
 								}
-								var n232_0 : u32;
-								if (n231_0) {
-									let n232_t0 = n5;
-									n232_0 = n232_t0;
+								var n234_0 : u32;
+								if (n233_0) {
+									let n234_t0 = n5;
+									n234_0 = n234_t0;
 								} else {
-									let n232_t0 = a235_5;
-									n232_0 = n232_t0;
+									let n234_t0 = a237_5;
+									n234_0 = n234_t0;
 								}
-								let a235_t0 = n211_0;
-								let a235_t1 = n212;
-								let a235_t2 = n211_1;
-								let a235_t3 = n211_2;
-								let a235_t4 = n211_3;
-								let a235_t5 = n232_0;
-								a235_0 = a235_t0;
-								a235_1 = a235_t1;
-								a235_2 = a235_t2;
-								a235_3 = a235_t3;
-								a235_4 = a235_t4;
-								a235_5 = a235_t5;
+								let a237_t0 = n213_0;
+								let a237_t1 = n214;
+								let a237_t2 = n213_1;
+								let a237_t3 = n213_2;
+								let a237_t4 = n213_3;
+								let a237_t5 = n234_0;
+								a237_0 = a237_t0;
+								a237_1 = a237_t1;
+								a237_2 = a237_t2;
+								a237_3 = a237_t3;
+								a237_4 = a237_t4;
+								a237_5 = a237_t5;
 								continue;
 							}
 						} else {
-							let n235_t0 = a235_0;
-							let n235_t1 = a235_1;
-							let n235_t2 = a235_3;
-							let n235_t3 = a235_4;
-							let n235_t4 = a242_2;
-							n235_0 = n235_t0;
-							n235_1 = n235_t1;
-							n235_2 = n235_t2;
-							n235_3 = n235_t3;
-							n235_4 = n235_t4;
+							let n237_t0 = a237_0;
+							let n237_t1 = a237_1;
+							let n237_t2 = a237_3;
+							let n237_t3 = a237_4;
+							let n237_t4 = a244_2;
+							let n237_t5 = a244_3;
+							n237_0 = n237_t0;
+							n237_1 = n237_t1;
+							n237_2 = n237_t2;
+							n237_3 = n237_t3;
+							n237_4 = n237_t4;
+							n237_5 = n237_t5;
 							break;
 						}
 					}
-					let n237 = r1(n236, n235_3, n235_2);
-					let n238 = (n235_1 - a242_1);
-					let n239 = (a242_4 + n238);
-					let n240_t0 = n235_0;
-					let n240_t1 = n235_1;
-					let n240_t2 = n235_4;
-					let n240_t3 = n237;
-					let n240_t4 = n239;
-					n240_0 = n240_t0;
-					n240_1 = n240_t1;
-					n240_2 = n240_t2;
-					n240_3 = n240_t3;
-					n240_4 = n240_t4;
+					let n239 = r1(n238, n237_3, n237_2);
+					let n240 = (n237_1 - a244_1);
+					let n241 = (a244_5 + n240);
+					let n242_t0 = n237_0;
+					let n242_t1 = n237_1;
+					let n242_t2 = n237_4;
+					let n242_t3 = n237_5;
+					let n242_t4 = n239;
+					let n242_t5 = n241;
+					n242_0 = n242_t0;
+					n242_1 = n242_t1;
+					n242_2 = n242_t2;
+					n242_3 = n242_t3;
+					n242_4 = n242_t4;
+					n242_5 = n242_t5;
 				} else {
-					let n89 = (n5 < n78_0);
-					var n141_0 : u32;
-					var n141_1 : Complex;
-					var n141_2 : u32;
-					if (n89) {
-						let n127 = (a242_0 + n78_0);
-						let n128 = in_table[n78_1];
-						let n129 = n128.ae;
-						let n130 = n128.aim;
-						let n131 = n128.are;
-						let n132 = r1(n129, n130, n131);
-						let n133 = r10(n132, a242_3);
-						let n134 = n128.be;
-						let n135 = n128.bim;
-						let n136 = n128.bre;
-						let n137 = r1(n134, n135, n136);
-						let n138 = r10(n137, n124);
-						let n139 = r8(n133, n138);
-						let n140 = (a242_1 + n78_0);
-						let n141_t0 = n127;
-						let n141_t1 = n139;
-						let n141_t2 = n140;
-						n141_0 = n141_t0;
-						n141_1 = n141_t1;
-						n141_2 = n141_t2;
+					let n90 = (n5 < n79_0);
+					var n142_0 : u32;
+					var n142_1 : Complex;
+					var n142_2 : u32;
+					if (n90) {
+						let n128 = (a244_0 + n79_0);
+						let n129 = in_table[n79_1];
+						let n130 = n129.ae;
+						let n131 = n129.aim;
+						let n132 = n129.are;
+						let n133 = r1(n130, n131, n132);
+						let n134 = r10(n133, a244_4);
+						let n135 = n129.be;
+						let n136 = n129.bim;
+						let n137 = n129.bre;
+						let n138 = r1(n135, n136, n137);
+						let n139 = r10(n138, n125);
+						let n140 = r8(n134, n139);
+						let n141 = (a244_1 + n79_0);
+						let n142_t0 = n128;
+						let n142_t1 = n140;
+						let n142_t2 = n141;
+						n142_0 = n142_t0;
+						n142_1 = n142_t1;
+						n142_2 = n142_t2;
 					} else {
-						let n90 = (a242_0 + n41);
-						let n91 = in_orbit[a242_0];
-						let n92 = r5(n91);
-						var n101_0 : Complex;
-						if (n92) {
-							let n101_t0 = n91;
-							n101_0 = n101_t0;
+						let n91 = (a244_0 + n42);
+						let n92 = in_orbit[a244_0];
+						let n93 = r5(n92);
+						var n102_0 : Complex;
+						if (n93) {
+							let n102_t0 = n92;
+							n102_0 = n102_t0;
 						} else {
-							let n93 = n91;
-							let n94 = n93.e;
-							let n96 = (n94 + n95);
-							let n97 = n93.im;
-							let n98 = n93.re;
-							let n99 = Complex(n96, n97, n98);
-							let n100 = n99;
-							let n101_t0 = n100;
-							n101_0 = n101_t0;
+							let n94 = n92;
+							let n95 = n94.e;
+							let n97 = (n95 + n96);
+							let n98 = n94.im;
+							let n99 = n94.re;
+							let n100 = Complex(n97, n98, n99);
+							let n101 = n100;
+							let n102_t0 = n101;
+							n102_0 = n102_t0;
 						}
-						let n102 = r8(n101_0, a242_3);
-						let n103 = r10(n102, a242_3);
-						let n125 = r8(n103, n124);
-						let n126 = (a242_1 + n41);
-						let n141_t0 = n90;
-						let n141_t1 = n125;
-						let n141_t2 = n126;
-						n141_0 = n141_t0;
-						n141_1 = n141_t1;
-						n141_2 = n141_t2;
+						let n103 = r8(n102_0, a244_4);
+						let n104 = r10(n103, a244_4);
+						let n126 = r8(n104, n125);
+						let n127 = (a244_1 + n42);
+						let n142_t0 = n91;
+						let n142_t1 = n126;
+						let n142_t2 = n127;
+						n142_0 = n142_t0;
+						n142_1 = n142_t1;
+						n142_2 = n142_t2;
 					}
-					let n142 = in_orbit[n141_0];
-					let n143 = r8(n142, n141_1);
-					let n144 = r6(n143);
-					let n145 = n144;
-					let n146 = n145.e;
-					let n147 = (n87 < n146);
-					var n153_0 : bool = n147;
-					if (!n153_0) {
-						let n148 = (n146 == n87);
-						var n152_0 : bool = n148;
-						if (n152_0) {
-							let n150 = n145.m;
-							let n151 = (n149 < n150);
-							let n152_t0 = n151;
-							n152_0 = n152_t0;
+					let n143 = in_orbit[n142_0];
+					let n144 = r8(n143, n142_1);
+					let n145 = r6(n144);
+					let n146 = n145;
+					let n147 = n146.e;
+					let n148 = (n88 < n147);
+					var n154_0 : bool = n148;
+					if (!n154_0) {
+						let n149 = (n147 == n88);
+						var n153_0 : bool = n149;
+						if (n153_0) {
+							let n151 = n146.m;
+							let n152 = (n150 < n151);
+							let n153_t0 = n152;
+							n153_0 = n153_t0;
 						}
-						let n153_t0 = n152_0;
-						n153_0 = n153_t0;
+						let n154_t0 = n153_0;
+						n154_0 = n154_t0;
 					}
-					var n162_0 : u32;
-					var n162_1 : u32;
-					var n162_2 : Complex;
-					var n162_3 : u32;
-					if (n153_0) {
-						let n162_t0 = n141_0;
-						let n162_t1 = n41;
-						let n162_t2 = n141_1;
-						let n162_t3 = a242_4;
-						n162_0 = n162_t0;
-						n162_1 = n162_t1;
-						n162_2 = n162_t2;
-						n162_3 = n162_t3;
+					var n165_0 : u32;
+					var n165_1 : f32;
+					var n165_2 : u32;
+					var n165_3 : Complex;
+					var n165_4 : u32;
+					if (n154_0) {
+						let n163 = n146.m;
+						let n164 = r11(n147, n163);
+						let n165_t0 = n142_0;
+						let n165_t1 = n164;
+						let n165_t2 = n42;
+						let n165_t3 = n142_1;
+						let n165_t4 = a244_5;
+						n165_0 = n165_t0;
+						n165_1 = n165_t1;
+						n165_2 = n165_t2;
+						n165_3 = n165_t3;
+						n165_4 = n165_t4;
 					} else {
-						let n154 = r6(n141_1);
-						let n155 = r7(n154, n144);
-						var n159_0 : bool = n155;
-						if (!n159_0) {
-							let n158 = (n157 <= n141_0);
-							let n159_t0 = n158;
-							n159_0 = n159_t0;
-						}
-						var n160_0 : u32;
-						var n160_1 : Complex;
-						if (n159_0) {
-							let n160_t0 = n5;
-							let n160_t1 = n143;
+						let n155 = r6(n142_1);
+						let n156 = r7(n155, n145);
+						var n160_0 : bool = n156;
+						if (!n160_0) {
+							let n159 = (n158 <= n142_0);
+							let n160_t0 = n159;
 							n160_0 = n160_t0;
-							n160_1 = n160_t1;
+						}
+						var n161_0 : u32;
+						var n161_1 : Complex;
+						if (n160_0) {
+							let n161_t0 = n5;
+							let n161_t1 = n144;
+							n161_0 = n161_t0;
+							n161_1 = n161_t1;
 						} else {
-							let n160_t0 = n141_0;
-							let n160_t1 = n141_1;
-							n160_0 = n160_t0;
-							n160_1 = n160_t1;
+							let n161_t0 = n142_0;
+							let n161_t1 = n142_1;
+							n161_0 = n161_t0;
+							n161_1 = n161_t1;
 						}
-						let n161 = (a242_4 + n41);
-						let n162_t0 = n160_0;
-						let n162_t1 = a242_2;
-						let n162_t2 = n160_1;
-						let n162_t3 = n161;
-						n162_0 = n162_t0;
-						n162_1 = n162_t1;
-						n162_2 = n162_t2;
-						n162_3 = n162_t3;
+						let n162 = (a244_5 + n42);
+						let n165_t0 = n161_0;
+						let n165_t1 = a244_2;
+						let n165_t2 = a244_3;
+						let n165_t3 = n161_1;
+						let n165_t4 = n162;
+						n165_0 = n165_t0;
+						n165_1 = n165_t1;
+						n165_2 = n165_t2;
+						n165_3 = n165_t3;
+						n165_4 = n165_t4;
 					}
-					let n240_t0 = n162_0;
-					let n240_t1 = n141_2;
-					let n240_t2 = n162_1;
-					let n240_t3 = n162_2;
-					let n240_t4 = n162_3;
-					n240_0 = n240_t0;
-					n240_1 = n240_t1;
-					n240_2 = n240_t2;
-					n240_3 = n240_t3;
-					n240_4 = n240_t4;
+					let n242_t0 = n165_0;
+					let n242_t1 = n142_2;
+					let n242_t2 = n165_1;
+					let n242_t3 = n165_2;
+					let n242_t4 = n165_3;
+					let n242_t5 = n165_4;
+					n242_0 = n242_t0;
+					n242_1 = n242_t1;
+					n242_2 = n242_t2;
+					n242_3 = n242_t3;
+					n242_4 = n242_t4;
+					n242_5 = n242_t5;
 				}
-				let a242_t0 = n240_0;
-				let a242_t1 = n240_1;
-				let a242_t2 = n240_2;
-				let a242_t3 = n240_3;
-				let a242_t4 = n240_4;
-				a242_0 = a242_t0;
-				a242_1 = a242_t1;
-				a242_2 = a242_t2;
-				a242_3 = a242_t3;
-				a242_4 = a242_t4;
+				let a244_t0 = n242_0;
+				let a244_t1 = n242_1;
+				let a244_t2 = n242_2;
+				let a244_t3 = n242_3;
+				let a244_t4 = n242_4;
+				let a244_t5 = n242_5;
+				a244_0 = a244_t0;
+				a244_1 = a244_t1;
+				a244_2 = a244_t2;
+				a244_3 = a244_t3;
+				a244_4 = a244_t4;
+				a244_5 = a244_t5;
 				continue;
 			} else {
-				let n242_t0 = a242_0;
-				let n242_t1 = a242_1;
-				let n242_t2 = a242_2;
-				let n242_t3 = a242_3;
-				n242_0 = n242_t0;
-				n242_1 = n242_t1;
-				n242_2 = n242_t2;
-				n242_3 = n242_t3;
+				let n244_t0 = a244_0;
+				let n244_t1 = a244_1;
+				let n244_t2 = a244_2;
+				let n244_t3 = a244_3;
+				let n244_t4 = a244_4;
+				n244_0 = n244_t0;
+				n244_1 = n244_t1;
+				n244_2 = n244_t2;
+				n244_3 = n244_t3;
+				n244_4 = n244_t4;
 				break;
 			}
 		}
-		let n243 = (n242_2 == n5);
-		var n245_0 : bool = n243;
-		if (n245_0) {
-			let n244 = (n28 <= n242_1);
-			let n245_t0 = n244;
-			n245_0 = n245_t0;
-		}
-		var n247_0 : u32;
-		if (n245_0) {
-			let n246 = 2u;
+		let n245 = (n244_3 == n5);
+		var n247_0 : bool = n245;
+		if (n247_0) {
+			let n246 = (n29 <= n244_1);
 			let n247_t0 = n246;
 			n247_0 = n247_t0;
-		} else {
-			let n247_t0 = n242_2;
-			n247_0 = n247_t0;
 		}
-		let n248 = n242_3;
-		let n249 = n248.e;
-		let n250 = n248.im;
-		let n251 = n248.re;
-		let n252 = S1(n247_0, n249, n250, n251, n242_0, n242_1);
-		let n253_t0 = n252;
-		n253_0 = n253_t0;
+		var n249_0 : u32;
+		if (n247_0) {
+			let n248 = 2u;
+			let n249_t0 = n248;
+			n249_0 = n249_t0;
+		} else {
+			let n249_t0 = n244_3;
+			n249_0 = n249_t0;
+		}
+		let n250 = n244_4;
+		let n251 = n250.e;
+		let n252 = n250.im;
+		let n253 = n250.re;
+		var n265_0 : u32;
+		if (n249_0 == 1u) {
+			let n254 = 4u;
+			let n255 = (n244_1 + n254);
+			let n256 = 65536u;
+			let n257 = (n255 * n256);
+			let n258 = r12(n244_2);
+			let n259 = r12(n258);
+			let n260 = 65536f;
+			let n261 = (n259 * n260);
+			let n262 = (n261 + n108);
+			let n263 = u32(n262);
+			let n264 = (n257 - n263);
+			let n265_t0 = n264;
+			n265_0 = n265_t0;
+		} else {
+			let n265_t0 = n244_1;
+			n265_0 = n265_t0;
+		}
+		let n266 = S1(n249_0, n251, n252, n253, n244_0, n265_0);
+		let n267_t0 = n266;
+		n267_0 = n267_t0;
 	} else {
-		let n253_t0 = n3;
-		n253_0 = n253_t0;
+		let n267_t0 = n3;
+		n267_0 = n267_t0;
 	}
-	result[item] = n253_0;
+	result[item] = n267_0;
 	return;
 }

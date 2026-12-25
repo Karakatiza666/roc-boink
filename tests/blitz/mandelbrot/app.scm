@@ -3,7 +3,8 @@
 ; the kernels (tests/mandelbrot/twin.roc) for the view that `#shot` names. The surface is
 ; so small that the first pass of each view (`Render.first_chunk`) reaches the limit: one pass. With `#shot` the twin takes a reference at the new center, which moves
 ; single pixels at the boundary of the set (the bound is 99% in F32, 90% with a kept orbit, as
-; tests/e2e/mandelbrot_web.mjs); with `#drawn` it takes the app's own, and every pixel is the same.
+; tests/e2e/mandelbrot_web.mjs; 85% for the zoom step with a kept orbit, where the colours of the
+; smooth count show more of the chaotic pixels); with `#drawn` it takes the app's own, and every pixel is the same.
 (test "Mandelbrot on Blitz: passes, pan, zoom, the worker's orbit and its reuse, a canceled render"
   (setup
     (app "examples/blitz/mandelbrot/app.roc")
@@ -48,7 +49,7 @@
     (until 30000 (expect-text (css "#shot") "224 140 -7.43644208465714773304000573261873796582221984863281250000e-1 1.31826054205326420598609615808527451008558273315429687500e-1 1073048892 -29 1350 perturb"))
     (until 30000 (expect-text (css "#message") "done"))
     (expect-text (css "#orbit") "orbit reused")
-    (only blitz (host surface "#fractal" "#shot" "90"))
+    (only blitz (host surface "#fractal" "#shot" "85"))
     (only blitz (host surface "#fractal" "#drawn" "99.9"))
     (expect-text (css "#kept") "25% of the pixels go on")
     (click (css "#deep"))

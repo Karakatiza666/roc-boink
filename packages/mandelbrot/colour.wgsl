@@ -309,53 +309,61 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 		n141_0 = n141_t0;
 	}
 	let n142 = (n141_0 == n3);
-	var n145_0 : bool = n142;
-	if (!n145_0) {
-		let n143 = n4.limit;
-		let n144 = (n143 <= n141_0);
-		let n145_t0 = n144;
-		n145_0 = n145_t0;
+	var n149_0 : bool = n142;
+	if (!n149_0) {
+		let n143 = 4294967295u;
+		let n144 = (n141_0 == n143);
+		let n149_t0 = n144;
+		n149_0 = n149_t0;
+		if (!n149_0) {
+			let n145 = n4.limit;
+			let n146 = 65536u;
+			let n147 = (n141_0 / n146);
+			let n148 = (n145 < n147);
+			let n149_t0 = n148;
+			n149_0 = n149_t0;
+		}
 	}
-	let n146 = 1f;
-	var n171_0 : S3;
-	if (n145_0) {
-		let n169 = 0f;
-		let n170 = S3(n146, n169, n169, n169);
-		let n171_t0 = n170;
-		n171_0 = n171_t0;
+	let n150 = 1f;
+	var n175_0 : S3;
+	if (n149_0) {
+		let n173 = 0f;
+		let n174 = S3(n150, n173, n173, n173);
+		let n175_t0 = n174;
+		n175_0 = n175_t0;
 	} else {
-		let n147 = 0.5f;
-		let n148 = f32(n141_0);
-		let n149 = n4.limit;
-		let n150 = f32(n149);
-		let n151 = (n148 / n150);
-		let n152 = sqrt(n151);
-		let n153 = 9.424778f;
-		let n154 = (n152 * n153);
-		let n155 = cos(n154);
-		let n156 = (n147 * n155);
-		let n157 = (n147 - n156);
-		let n158 = 6.2831855f;
-		let n159 = (n152 * n158);
-		let n160 = cos(n159);
-		let n161 = (n147 * n160);
-		let n162 = (n147 - n161);
-		let n163 = 3.1415927f;
-		let n164 = (n152 * n163);
-		let n165 = cos(n164);
-		let n166 = (n147 * n165);
-		let n167 = (n147 - n166);
-		let n168 = S3(n146, n157, n162, n167);
-		let n171_t0 = n168;
-		n171_0 = n171_t0;
+		let n151 = 0.5f;
+		let n152 = 4194303u;
+		let n153 = (n141_0 & n152);
+		let n154 = f32(n153);
+		let n155 = 6.2831855f;
+		let n156 = 4194304f;
+		let n157 = (n155 / n156);
+		let n158 = (n154 * n157);
+		let n159 = 1.75f;
+		let n160 = (n158 + n159);
+		let n161 = cos(n160);
+		let n162 = (n151 * n161);
+		let n163 = (n151 - n162);
+		let n164 = 0.75f;
+		let n165 = (n158 + n164);
+		let n166 = cos(n165);
+		let n167 = (n151 * n166);
+		let n168 = (n151 - n167);
+		let n169 = cos(n158);
+		let n170 = (n151 * n169);
+		let n171 = (n151 - n170);
+		let n172 = S3(n150, n163, n168, n171);
+		let n175_t0 = n172;
+		n175_0 = n175_t0;
 	}
-	let n172 = n171_0.a;
-	let n173 = n171_0.b;
-	let n174 = n171_0.g;
-	let n175 = n171_0.r;
-	let n176 = S3(n172, n173, n174, n175);
-	let n177 = n176;
-	let px = n177;
+	let n176 = n175_0.a;
+	let n177 = n175_0.b;
+	let n178 = n175_0.g;
+	let n179 = n175_0.r;
+	let n180 = S3(n176, n177, n178, n179);
+	let n181 = n180;
+	let px = n181;
 	textureStore(surface, vec2<u32>(item % size.x, item / size.x), vec4<f32>(px.r, px.g, px.b, px.a));
 	return;
 }

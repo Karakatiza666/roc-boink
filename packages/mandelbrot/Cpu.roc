@@ -273,6 +273,55 @@ Cpu :: [].{
 	}
 }
 
+# A row of `width` pixels of the F32 kernel from `re = left` on the real axis, `step` apart,
+# run to the end with this limit: the states.
+row : { left : F32, limit : U32, step : F32, width : U32 } -> List(Math.DirectState)
+row = |p| {
+	params = { block: 1, chunk: p.limit, ci: 0, cr: p.left, height: 1, limit: p.limit, off_x: p.width.to_f32() * 0.5 - 0.5, off_y: 0, step: p.step, width: p.width }
+	Cpu.direct_states(Cpu.direct(Cpu.direct_params_bytes(params), List.repeat(0, p.width.to_u64() * 16), p.width.to_u64()))
+}
+
+# The field is continuous across the bands of the count: along the real axis right of the set,
+# where the count falls through several whole numbers, neighbours differ by less than 1/20.
+expect {
+	states = row({ left: 0.6, limit: 100, step: 0.001, width: 1000 })
+	var $worst = 0.U32
+	var $last = states.first().map_ok(|s| s.n) ?? 0
+	var $bands = []
+	for s in states {
+		$worst = $worst.max(if (s.n > $last) s.n - $last else $last - s.n)
+		$last = s.n
+		band = s.n.div_trunc_by(65536)
+		if !$bands.contains(band) {
+			$bands = $bands.append(band)
+		}
+	}
+	states.all(|s| s.done == 1) and $bands.len() >= 3 and $worst < 3277
+}
+
+# The same view at two limits has the same colours where the lower one is enough, and the states
+# of the higher limit, coloured for the lower one, are the picture of the lower one.
+expect {
+	low = row({ left: 0.2, limit: 20, step: 0.01, width: 64 })
+	high = row({ left: 0.2, limit: 200, step: 0.01, width: 64 })
+	colours = |limit, states| Cpu.picture({ height: 1, limit, perturb: Bool.False, width: 64 }, states.fold([], |out, s| out.concat(Cpu.direct_bytes(s))))
+	a = colours(20, low)
+	b = colours(200, high)
+	var $same = 0.U64
+	var $compared = 0.U64
+	var $i = 0.U64
+	for s in low {
+		if s.done == 1 {
+			$compared = $compared + 1
+			if a.sublist({ start: $i * 4, len: 4 }) == b.sublist({ start: $i * 4, len: 4 }) {
+				$same = $same + 1
+			}
+		}
+		$i = $i + 1
+	}
+	$compared > 16 and $compared < 64 and $same == $compared and colours(20, high) == a
+}
+
 # The places of the two grids of `Math.lay`.
 places : List(U8) -> List(Math.GridParams)
 places = |bytes| [Cpu.grid_params(bytes.take_first(44)), Cpu.grid_params(bytes.drop_first(44))]
