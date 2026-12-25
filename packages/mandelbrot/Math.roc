@@ -12,7 +12,8 @@ Math :: [].{
 
 	## The state of one pixel of the F32 kernel: `z` and the iterations done. `done`: 0 runs, 1
 	## left the disk `|z| <= 16` (then `n` is the field word, `Paint.field`, not the count), 2 reached the limit (a higher limit resumes it from this state),
-	## 3 as 2, but its `z` is lost, so a higher limit starts it again.
+	## 3 as 2, but its `z` is lost, so a higher limit starts it again. A pixel that a kernel proves to be
+	## inside (`interior`, or a `z` that came back) is `done` 2 with `n` `inside`: no limit resumes it.
 	DirectState : { done : U32, n : U32, zi : F32, zr : F32 }
 
 	## The view of the F32 kernel: a grid of `width` by `height` pixels, `step` apart, whose
@@ -61,7 +62,21 @@ Math :: [].{
 	## A colour, each channel in [0, 1].
 	Colour : { a : F32, b : F32, g : F32, r : F32 }
 
-	## `z' = z^2 + c` in F32, at most `chunk` turns, until `|z|^2 > 256` or `limit`.
+	## Whether `c` is well inside the main cardioid or the disk of period 2 about -1, where no `z`
+	## leaves. The margin is over what `c` and the two tests lose in F32.
+	interior : F32, F32 -> Bool
+	interior = |cr, ci| {
+		x = cr - 0.25
+		y2 = ci * ci
+		q = x * x + y2
+		d = cr + 1
+		q * (q + x) < 0.25 * y2 - 0.000001 or d * d + y2 < 0.062499
+	}
+
+	## `z' = z^2 + c` in F32, at most `chunk` turns, until `|z|^2 > 256` or `limit`. A new pixel
+	## that is `interior` ends at once, and so does one whose `z` comes back to a value it had in
+	## this dispatch: in F32 it repeats from there, so no limit would end it another way (Brent: the
+	## kept value is renewed after 1, 2, 4 and so on turns).
 	direct : U32, { params : q, state : p } -> Math.DirectState
 		where [q.at : q, U32 -> Math.DirectParams, p.at : p, U32 -> Math.DirectState]
 	direct = |index, inputs| {
@@ -75,6 +90,13 @@ Math :: [].{
 		}
 		cr = params.cr + (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step
 		ci = params.ci + (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step
+		if start.n == 0 and Math.interior(cr, ci) {
+			return { done: 2, n: Math.inside, zi: 0, zr: 0 }
+		}
+		var $sr = start.zr
+		var $si = start.zi
+		var $lap = 0.U32
+		var $span = 1.U32
 		var $zr = start.zr
 		var $zi = start.zi
 		var $n = start.n
@@ -95,6 +117,20 @@ Math :: [].{
 				$size = size
 				$done = 1
 				break
+			}
+			if $zr == $sr and $zi == $si {
+				$done = 2
+				$n = Math.inside
+				$zr = 0
+				$zi = 0
+				break
+			}
+			$lap = $lap.plus_wrap(1)
+			if $lap == $span {
+				$sr = $zr
+				$si = $zi
+				$span = $span.plus_wrap($span)
+				$lap = 0
 			}
 			$turn = $turn.plus_wrap(1)
 		}
@@ -124,6 +160,11 @@ Math :: [].{
 		up = (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m
 		dcr = Math.plain(right, params.step_e)
 		dci = Math.plain(up, params.step_e)
+		# The second point of the orbit is its `c`.
+		center = inputs.plain.at(1)
+		if start.n == 0 and params.orbit_len > 1 and Math.interior(center.re + dcr, center.im + dci) {
+			return { done: 2, dze: 0, dzi: 0, dzr: 0, k: 0, n: Math.inside }
+		}
 		last = params.orbit_len.minus_wrap(1)
 		var $x = Math.plain(start.dzr, start.dze)
 		var $y = Math.plain(start.dzi, start.dze)
@@ -629,7 +670,8 @@ Math :: [].{
 		Paint.lit(shown.word, index, shown.around)
 	}
 
-	## One block of 16 items of a sum: the count of the zero words (`mode` 0), or their sum.
+	## One block of 16 items of a sum: the count of the zero words (`mode` 0), their sum (1), or
+	## the count of the words that are 1 (2).
 	reduce : U32, { params : q, words : w } -> U32
 		where [q.at : q, U32 -> Math.ReduceParams, w.at : w, U32 -> U32]
 	reduce = |index, inputs| {
@@ -640,7 +682,7 @@ Math :: [].{
 			if item < params.len {
 				v = inputs.words.at(item * params.stride)
 				first = params.block <= 1 or (item.rem_by(params.width).rem_by(params.block) == 0 and item.div_trunc_by(params.width).rem_by(params.block) == 0)
-				add = if (params.mode == 1) v else if (v == 0 and first) 1 else 0
+				add = if (params.mode == 1) v else if (v == params.mode.shr_zf_wrap(1) and first) 1 else 0
 				$total = $total.plus_wrap(add)
 			}
 		}

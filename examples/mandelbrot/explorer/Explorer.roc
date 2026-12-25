@@ -11,6 +11,7 @@ import mandelbrot.Camera
 import mandelbrot.Levels
 import mandelbrot.Orbit
 import mandelbrot.Render
+import mandelbrot.Rest
 
 ## The model and the tasks of the explorer. Only `core` and `mandelbrot`: the web app and the
 ## Blitz app use it with the same page.
@@ -26,7 +27,8 @@ import mandelbrot.Render
 ## input stops both. When the view rests, `render!` goes on from the kept picture and the level
 ## there: the pixels on the same points keep what is known of them, and the reference orbit stays
 ## while it serves the view. Its passes are short, as a new gesture waits for the one that runs.
-## Then it draws the next level out, so that a zoom out starts with one.
+## Then it goes on past the limit of the depth while that frees pixels (`Rest`), and draws the next
+## level out, so that a zoom out starts with one.
 Explorer :: [].{
 
 	## What the last render did, for the status lines.
@@ -291,6 +293,11 @@ Explorer :: [].{
 			}
 		}
 
+	## `area` for the colours: up to the limit of the last picture, which may be above that of the
+	## depth (`Rest`), so that what it freed does not go black while the view moves.
+	lit : Explorer.Model, Orbit.View -> Orbit.View
+	lit = |m, seen| { ..seen, limit: seen.limit.max(m.frame.limit) }
+
 	## What the view shows on the surface.
 	area : Explorer.Model -> Orbit.View
 	area = |m| {
@@ -499,11 +506,12 @@ draw! = |io| {
 	gpu = Gpu.on(device)
 	target = { surface, width, height }
 	pixel = Camera.step(view, height)
-	limit = Camera.limit(pixel)
+	base = Camera.limit(pixel)
 	method = Camera.method(pixel)
-	area = { center_im: view.im, center_re: view.re, limit, scale: pixel }
 	flatten!(io, gpu)?
 	old = io.read!(|m| m.picture)
+	limit = Rest.start(base, pixel, seen_of(io.read!(|m| m), old, { center_im: view.im, center_re: view.re, limit: base, scale: pixel }))
+	area = { center_im: view.im, center_re: view.re, limit, scale: pixel }
 	# The new view at once, also before a long orbit job: what there is of it.
 	show! = || {
 		m = io.read!(|now| now)
@@ -512,19 +520,22 @@ draw! = |io| {
 			return Ok({})
 		}
 		scene = { layers, main: None }
-		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, area, width, height, Explorer.look(m)))?
+		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m)))?
 		Render.show!(gpu, target, scene, params)
 	}
 	rough = io.read!(|m| !Levels.covers(Explorer.shown(m), Explorer.screen(m), 4))
 	if rough {
 		show!().map_err(gpu_error)?
 	}
-	found = reference!(io, view, surface, method)?
-	(anchor, { orbit, plain, series, table }) =
-		match found {
-			Some(r) => ({ im: r.im, re: r.re }, { orbit: r.orbit, plain: r.plain, series: r.series, table: if (method == Bla) r.table else [] })
-			None => (counted_from(old, view, pixel), { orbit: [], plain: [], series: [], table: [] })
-		}
+	found = match reference!(io, view, surface, method)? {
+		Some(r) => Some(long_enough!(io, view, surface, method, r, limit)?)
+		None => None
+	}
+	anchor = match found {
+		Some(r) => { im: r.im, re: r.re }
+		None => counted_from(old, view, pixel)
+	}
+	{ orbit, plain, series, table } = bytes_of(found, method)
 	painter = painter!(gpu)?
 	if rough {
 		# A coarse cover first, all of it before the picture.
@@ -591,7 +602,8 @@ draw! = |io| {
 		Bla => "perturbation with the approximation table"
 	}
 	digits = view.re.precision() * 19
-	shot = "${width.to_str()} ${height.to_str()} ${view.re.to_str_digits(digits)} ${view.im.to_str_digits(digits)} ${pixel.m.to_bits().to_str()} ${pixel.e.to_str()} ${limit.to_str()} ${if (method == Direct) "direct" else "perturb"}${if (look == Full) " full" else ""}"
+	shot_of = |at| "${width.to_str()} ${height.to_str()} ${view.re.to_str_digits(digits)} ${view.im.to_str_digits(digits)} ${pixel.m.to_bits().to_str()} ${pixel.e.to_str()} ${at.to_str()} ${if (method == Direct) "direct" else "perturb"}${if (look == Full) " full" else ""}"
+	shot = shot_of(limit)
 	anchor_digits = anchor.re.precision() * 19
 	anchor_text = "${anchor.re.to_str_digits(anchor_digits)} ${anchor.im.to_str_digits(anchor_digits)}"
 	io.write!(|m| { ..m, trash: [], message: "drawing", frame: { ..m.frame, anchor: anchor_text, kept, limit, method: name, ms: 0, passes: Render.no_times, shot } })
@@ -602,6 +614,28 @@ draw! = |io| {
 	}
 	done = Render.refine!(gpu, target, picture, { look, orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), plain, series, table }, keep!).map_err(gpu_error)?
 	io.write!(|n| { ..n, picture: Some(done.picture) })
+	# Past the limit of the depth, while that frees pixels. A round takes a longer orbit where the
+	# one there ends before its limit.
+	spare_now = match io.read!(|n| n.slots) {
+		Some(slots) => slots.spare
+		None => return Ok({})
+	}
+	bytes! = |wanted|
+		match found {
+			None => Ok(bytes_of(None, method))
+			Some(first_orbit) => {
+				have = match io.read!(|n| n.reference) {
+					Some(r) => r
+					None => first_orbit
+				}
+				Ok(bytes_of(Some(long_enough!(io, view, surface, method, have, wanted)?), method))
+			}
+		}
+	raised! = |p, free, times| {
+		ms = since!()
+		io.write!(|m| { ..m, flat: Bool.False, picture: Some(p), slots: with_spare(m.slots, free), frame: { ..m.frame, limit: p.view.limit, ms, passes: times, shot: shot_of(p.view.limit) } })
+	}
+	deep = Rest.deepen!(gpu, target, done.picture, spare_now, { base, look, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), times: done.times }, bytes!, raised!).map_err(rest_error)?
 	flatten!(io, gpu)?
 	# The picture is a level, when its pixels are on the lattice.
 	n = io.read!(|now| now)
@@ -609,16 +643,18 @@ draw! = |io| {
 		(Some({ lattice, .. }), Some(slots), Some(p)) =>
 			match Levels.picture(lattice, n.levels, Explorer.screen(n), slots.all.len().to_u32_wrap()) {
 				Some(whole) => {
-					# (`p`, not `done.picture`: the layer under that one is the spare buffer now.)
-					_ = Render.lay!(gpu, Render.alone(p), area, { height, width }, slots.spare).map_err(gpu_error)?
-					io.write!(|now| { ..now, filled: now.filled + 1, levels: Levels.put(now.levels, whole), slots: Some(Render.swapped(slots, whole.slot)) })
+					# (`p`, not `deep.picture`: the layer under that one is the spare buffer now.)
+					_ = Render.lay!(gpu, Render.alone(p), p.view, { height, width }, slots.spare).map_err(gpu_error)?
+					# A level of the limit that the rounds reached.
+					level_of = { ..whole, at: p.view }
+					io.write!(|now| { ..now, filled: now.filled + 1, levels: Levels.put(now.levels, level_of), slots: Some(Render.swapped(slots, whole.slot)) })
 				}
 				None => {}
 			}
 		_ => {}
 	}
 	ms = since!()
-	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: done.times }, message: "done" })
+	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: deep.times }, message: "done" })
 	# The GPU has time now: the levels that the next gesture needs first.
 	_ = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
 	Ok({})
@@ -741,6 +777,60 @@ asked! = |io, view, width, height, table, kept| {
 			}
 		}
 	}
+}
+
+# The bytes of a reference for the step kernel; all empty with none (`Direct`).
+bytes_of : [None, Some(Camera.Reference)], [Direct, Perturb, Bla] -> Render.Bytes
+bytes_of = |found, method|
+	match found {
+		Some(r) => { orbit: r.orbit, plain: r.plain, series: r.series, table: if (method == Bla) r.table else [] }
+		None => { orbit: [], plain: [], series: [], table: [] }
+	}
+
+# The views of the kept picture and of the levels that have a part of `area` (`Rest.start`).
+seen_of : Explorer.Model, [None, Some(Explorer.Picture)], Orbit.View -> List(Orbit.View)
+seen_of = |m, old, area| {
+	(width, height) = (m.size.width, m.size.height)
+	near = |grid| Render.overlap(grid, Render.locate(grid, area, width, height), width, height) > 0
+	picture = match old {
+		Some(p) if near({ height: p.height, view: p.view, width: p.width }) => [p.view]
+		_ => []
+	}
+	picture.concat(m.levels.keep_if(|l| near({ height, view: l.at, width })).map(|l| l.at))
+}
+
+# The errors of `Rest.deepen!`, which the render has as those of the GPU and of its jobs.
+rest_error : [Canceled, Invalid(Str), Job(Worker.Error), Lost(Str), NoGpu, OutOfMemory, Unsupported(Str)] -> [Canceled, Gpu(GpuDevice.Error), Job(Worker.Error), ..e]
+rest_error = |e|
+	match e {
+		Canceled => Canceled
+		Job(error) => Job(error)
+		Invalid(why) => Gpu(Invalid(why))
+		Lost(why) => Gpu(Lost(why))
+		NoGpu => Gpu(NoGpu)
+		OutOfMemory => Gpu(OutOfMemory)
+		Unsupported(why) => Gpu(Unsupported(why))
+	}
+
+# `reference`, or when its orbit ends before `limit` and not because it left the disk, one at the
+# same center with a longer one, from the worker.
+long_enough! : Io(Explorer.Model), Camera.View, GpuDevice.Surface, [Direct, Perturb, Bla], Camera.Reference, U32 => Try(Camera.Reference, [Canceled, Job(Worker.Error), ..e])
+long_enough! = |io, view, surface, method, reference, limit| {
+	if reference.limit >= limit or Orbit.count(reference.orbit) <= reference.limit.to_u64() {
+		return Ok(reference)
+	}
+	say!(io, "computing a longer reference orbit")
+	start = io.now!()
+	wanted = Camera.request(view, surface.width, surface.height, method == Bla, Some(reference))
+	request = { ..wanted, limit: wanted.limit.max(limit) }
+	made = match Worker.ask!(io, {}, Explorer.orbit_job, request) {
+		Ok(answer) => Camera.made(request, answer)
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => return Err(Job(e))
+	}
+	orbit_ms = (io.now!() - start).to_u64_wrap()
+	io.write!(|m| { ..m, orbits: m.orbits + 1, reference: Some(made), message: "drawing", frame: { ..m.frame, orbit_ms: m.frame.orbit_ms + orbit_ms } })
+	Ok(made)
 }
 
 # What the step kernel reads for the tiles, and what it was made from.
@@ -1049,7 +1139,7 @@ follow! = |io| {
 				$held = 3
 			} else {
 				scene = { layers, main: None }
-				gpu.write!(params, 0, Render.scene_bytes(scene, area, width, height, Explorer.look(m))).map_err(gpu_error)?
+				gpu.write!(params, 0, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m))).map_err(gpu_error)?
 				start = io.now!()
 				Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
 				io.write!(|n| { ..n, drawing: Bool.False })

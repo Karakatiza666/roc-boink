@@ -22,6 +22,7 @@ import mandelbrot.Cpu
 import mandelbrot.Math
 import mandelbrot.Orbit
 import mandelbrot.Render
+import mandelbrot.Rest
 import mandelbrot.Series
 import Fake
 
@@ -71,6 +72,12 @@ run! = || {
 	$report = $report.append(paced!()).append(levelled!()).append(widened!()).append(started!("spiral", spiral.re, spiral.im)).append(started!("seahorse", near.re, near.im))
 	for m in moves {
 		$report = $report.append(moved!(m))
+	}
+	for v in interiors {
+		$report = $report.append(proven!(v))
+	}
+	for r in rests {
+		$report = $report.append(rested!(r))
 	}
 	Str.join_with($report, "")
 }
@@ -550,6 +557,116 @@ started! = |name, re, im| {
 			"series, ${name}: ${if (fine) "ok" else "FAIL"} (starts at ${skip.to_str()} of ${mean.to_str()} iterations a pixel, ${quick.passes.to_str()} passes for ${plain.passes.to_str()}; ${b.to_str()} of ${want.len().to_str()} pixels are not the reference, ${a.to_str()} without it)\n"
 		}
 		_ => "series, ${name}: FAIL not drawn\n"
+	}
+}
+
+# Views with much inside: the whole set, the neck at -0.75, the cusp of the cardioid, and the neck
+# with a reference orbit (`Math.shallow`).
+interiors : List(Case)
+interiors = [
+	inside_view("home", -0.5, 0.0, 0.06, Auto),
+	inside_view("neck", -0.75, 0.0, 0.004, Direct),
+	inside_view("cusp", 0.25, 0.0, 0.004, Direct),
+	inside_view("neck, perturbation", -0.75, 0.0, 0.0001, Perturb),
+]
+
+inside_view : Str, F64, F64, F64, [Auto, Direct, Perturb] -> Case
+inside_view = |name, re, im, step, method| { name, width: 48, height: 32, re, im, step, limit: 2000, method, coarse: 1, chunk: 2000, allowed: 0, reference: Double, bla: NoTable }
+
+# The pixels that the kernel proves inside (`n` is `inside`) stay in the disk in F64 too, ten
+# times as far.
+proven! : Case => Str
+proven! = |c| {
+	view = view_of(c)
+	perturb = c.method == Perturb
+	states =
+		if perturb {
+			orbit = Orbit.reference(view)
+			params = Cpu.perturb_params_bytes({ ..Cpu.perturb_view, bla: 0, block: 1, chunk: c.limit, height: c.height, limit: c.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: view.scale.e, step_m: view.scale.m, width: c.width })
+			count = c.width.to_u64() * c.height.to_u64()
+			Cpu.shallow(params, Orbit.plain(orbit), List.repeat(0, count * 24), count)
+		} else {
+			twin_states(c, view, [], Bool.False, [])
+		}
+	marked =
+		if perturb {
+			Cpu.perturb_states(states).map(|s| s.done == 2 and s.n == Math.inside)
+		} else {
+			Cpu.direct_states(states).map(|s| s.done == 2 and s.n == Math.inside)
+		}
+	var $proven = 0.U64
+	var $wrong = 0.U64
+	var $at = 0.U32
+	for mark in marked {
+		if mark {
+			dr = (($at.rem_by(c.width)).to_f64() - c.width.to_f64() * 0.5 + 0.5) * c.step
+			di = (c.height.to_f64() * 0.5 - ($at.div_trunc_by(c.width)).to_f64() - 0.5) * c.step
+			(n, size) = count_double(c.re + dr, c.im + di, 20000)
+			$proven = $proven + 1
+			if n < 20000 or size > 256.0 {
+				$wrong = $wrong + 1
+			}
+		}
+		$at = $at + 1
+	}
+	inside = outcomes(states, perturb).keep_if(|w| w == Math.inside).len()
+	fine = $wrong == 0 and $proven > 100
+	"interior, ${c.name}: ${if (fine) "ok" else "FAIL"} (${$proven.to_str()} of ${inside.to_str()} inside pixels proven, ${$wrong.to_str()} of them leave in F64)\n"
+}
+
+# The limit at rest (`Rest.deepen!`), from `base`. `rounds`: the rounds there are.
+Rested : { case : Case, base : U32, rounds : U32, allowed : U64 }
+
+rests : List(Rested)
+rests = [
+	{ case: { ..inside_view("F32", -0.75, 0.1, 0.002, Direct), limit: 100 }, base: 100, rounds: 4, allowed: 0 },
+	{ case: { ..inside_view("perturbation", -0.743643887037151, 0.13182590420533, 1.0e-6, Perturb), limit: 300 }, base: 300, rounds: 3, allowed: 0 },
+	{ case: { ..inside_view("nothing to free", 0.6, 0.6, 0.002, Direct), limit: 100 }, base: 100, rounds: 0, allowed: 0 },
+]
+
+# The rounds give the picture that a draw with the limit that they reach gives, and free pixels
+# that the limit of the depth left inside.
+rested! : Rested => Str
+rested! = |r| {
+	c = r.case
+	perturb = c.method == Perturb
+	view = view_of(c)
+	bytes_for = |limit| {
+		orbit = if (perturb) Orbit.reference({ ..view, limit: limit + 500 }) else []
+		{ orbit, plain: if (perturb) Orbit.plain(orbit) else [], series: [], table: [] }
+	}
+	(gpu, surface) = Fake.start!(c.width, c.height)
+	target = { surface, width: c.width, height: c.height }
+	draw! = || {
+		first = bytes_for(c.limit)
+		room = Render.room!(gpu, App, c.width * c.height)?
+		spare = Render.slots!(gpu, App, c.width * c.height, 1)?.spare
+		picture = { anchor: { im: view.center_im, re: view.center_re }, block: 1, height: c.height, kind: if (perturb) Perturb else Direct, offset: { x: 0, y: 0 }, points: Orbit.count(first.orbit), room, view, width: c.width }
+		drawn = Render.refine!(gpu, target, picture, { look: Full, orbit: first.orbit, pace: Fixed(c.limit), plain: first.plain, series: [], table: [] }, |_, _| {})?
+		shallow = Render.escaped!(gpu, drawn.picture)?
+		done = Rest.deepen!(gpu, target, drawn.picture, spare, { base: r.base, look: Full, pace: Fixed(c.limit), times: drawn.times }, |limit| Ok(bytes_for(limit)), |_, _, _| {})?
+		escaped = Render.escaped!(gpu, done.picture)?
+		Ok({ limit: done.picture.view.limit, shallow, escaped, state: done.picture.room.now })
+	}
+	match draw!() {
+		Ok(got) => {
+			most = c.width.to_u64() * c.height.to_u64() * (if (perturb) 24 else 16)
+			state = (Fake.state!({}).buffers.get(got.state.id) ?? []).take_first(most)
+			at = { ..c, limit: got.limit }
+			last = bytes_for(got.limit)
+			fresh = twin_states(at, view_of(at), last.orbit, perturb, [])
+			(a, b) = (outcomes(state, perturb), outcomes(fresh, perturb))
+			differ = apart(a, b)
+			var $limit = c.limit
+			for _ in 0.U32..<r.rounds {
+				$limit = $limit * 2
+			}
+			freed = got.escaped.to_u64() - got.shallow.to_u64()
+			fine = got.limit == $limit and differ <= r.allowed and (if (r.rounds == 0) freed == 0 else freed > 0) and got.escaped.to_u64() == b.keep_if(|w| w != 0 and w != Math.inside).len()
+			"rested, ${c.name}: ${if (fine) "ok" else "FAIL"} (limit ${c.limit.to_str()} to ${got.limit.to_str()}, ${freed.to_str()} pixels freed, ${differ.to_str()} differ from a draw with that limit)\n"
+		}
+		Err(Canceled) => "rested, ${c.name}: FAIL canceled\n"
+		Err(Invalid(e)) => "rested, ${c.name}: FAIL ${e}\n"
 	}
 }
 

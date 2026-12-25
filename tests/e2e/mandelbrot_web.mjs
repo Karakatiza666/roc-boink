@@ -395,7 +395,9 @@ if (mode === 'www') {
   check((await text('kept')) === 'nothing kept' && Number(await text('passes')) >= 1, `a jump keeps nothing (${await text('kept')}, ${await text('passes')} passes)`);
   check(/^orbit \d+ ms, iterate \d+ ms \(the last pass: [1-9]\d* turns, 0 pixels left\), count \d+ ms, show \d+ ms, other \d+ ms$/.test(await text('timing')), `the status says where the time went (${await text('timing')})`);
   await passTime('sea horses, perturbation', n);
-  await pixels('sea horses', 0.97);
+  // The twin of `shot` runs every iteration, the app starts past the first ones (the series), and at
+  // rest the limit rises, so more of the chaotic pixels have a colour.
+  await pixels('sea horses', 0.95);
   // In by 2 octaves and back, while the GPU ends no step: the levels have the old picture, and the
   // glide ends on its pixels.
   {
@@ -431,7 +433,7 @@ if (mode === 'www') {
   }));
   await strip('during the drag with the orbit', during);
   check((await text('orbit')) === 'orbit reused', `a pan reuses the orbit (${await text('orbit')})`);
-  await pixels('pan with the orbit', 0.9);
+  await pixels('pan with the orbit', 0.85);
   await exact('pan with the orbit');
   // A GPU that does not end a tile of a level: the frames go on without it.
   old = await canvas();
@@ -455,7 +457,7 @@ if (mode === 'www') {
   await step('zoom with the orbit', () => page.click('#in'));
   check((await text('orbit')) === 'orbit reused', `a zoom step reuses the orbit (${await text('orbit')})`);
   // The colours follow the fraction of the count, so more of the chaotic pixels show another one.
-  await pixels('zoom with the orbit', 0.85);
+  await pixels('zoom with the orbit', 0.8);
   await exact('zoom with the orbit');
   await step('zoom out with the orbit', () => page.click('#out'));
   check((await text('orbit')) === 'orbit reused', `a zoom step out reuses the orbit (${await text('orbit')})`);

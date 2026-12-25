@@ -429,6 +429,29 @@ Render :: [].{
 		Ok({ picture: $picture, times: $times })
 	}
 
+	## How many pixels of `picture` have left the disk (`done` 1). The last level of the count is a
+	## sum that the CPU can take, as in `refine!`.
+	escaped! : g, Render.Picture(b) => Try(U32, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(p, b, sf, t, e)]
+	escaped! = |gpu, picture| {
+		reduce = gpu.pipeline!(Kernels.reduce)?
+		var $words = picture.room.now
+		var $len = picture.width * picture.height
+		var $stride = if (picture.kind == Perturb) 6 else 4
+		var $mode = 2
+		while $mode == 2 or $len > 4096 {
+			sums = ($len + 15).div_trunc_by(16)
+			params = gpu.upload!({ usage: [Storage], owner: Task }, Cpu.reduce_params_bytes({ block: 1, len: $len, mode: $mode, stride: $stride, width: picture.width }))?
+			out = gpu.buffer!({ size: sums.to_u64() * 4, usage: [Storage, CopySrc], owner: Task })?
+			gpu.dispatch_grid!(reduce, [Buf(params), Buf($words), Buf(out)], Render.grid(sums))?
+			$words = out
+			$len = sums
+			$stride = 1
+			$mode = 1
+		}
+		Ok(Cpu.words_of(gpu.read!($words, 0, $len.to_u64() * 4)?).fold(0.U32, |a, n| a.plus_wrap(n)))
+	}
+
 	## The turns of the first paced pass over `pixels` pixels: 240 million turns in all in F32,
 	## 5 ms on the GPU of a laptop and 0.6 s on a software one. `deep`: a third of that, as a turn
 	## of `Math.perturb` costs more.

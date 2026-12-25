@@ -125,8 +125,14 @@ shoot! = |io, shot| {
 			# The kernel that `render!` takes: F32 alone where that is enough.
 			if (!shot.table and area.scale.e >= -60) Cpu.shallow(params, Orbit.plain(orbit), zeros, count) else Cpu.perturb(orbit, params, zeros, table, count)
 		} else {
-			params = Cpu.direct_params_bytes({ block: 1, chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), fresh: 0, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, step: shot.step.to_f32_wrap(), width: surface.width })
-			Cpu.direct(params, zeros, count)
+			# In the passes of `render!`: `Math.direct` looks for a `z` that comes back within one
+			# pass, so which pixels it proves inside depends on them.
+			params = Cpu.direct_params_bytes({ block: 1, chunk: 60, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), fresh: 0, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, step: shot.step.to_f32_wrap(), width: surface.width })
+			var $state = zeros
+			for _ in 0.U32..<(shot.limit + 59) // 60 {
+				$state = Cpu.direct(params, $state, count)
+			}
+			$state
 		}
 	counts = |bytes|
 		if shot.perturb {

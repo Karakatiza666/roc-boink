@@ -14,6 +14,7 @@ K = "tests/mandelbrot/Fake.roc"
 L = "packages/mandelbrot/Levels.roc"
 P = "packages/mandelbrot/Paint.roc"
 S = "packages/mandelbrot/Series.roc"
+T = "packages/mandelbrot/Rest.roc"
 muts = [
     ("kernel: the orbit point of the step is one off", M, "z = inputs.orbit.at($k)\n", "z = inputs.orbit.at($k.plus_wrap(1).min(params.orbit_len.minus_wrap(1)))\n"),
     ("kernel: the orbit point of the escape test is one off", M, "full = inputs.orbit.at($k).plus($dz)", "full = inputs.orbit.at($k.minus_wrap(1)).plus($dz)"),
@@ -122,6 +123,26 @@ muts = [
     ("levels: a tile for each side of a small ring", L, "tiles = if (area(around) <=", "tiles = if (area(around) * 0 >"),
     ("levels: any picture is on the lattice", L, "near.center_im == view.center_im and near.center_re == view.center_re", "near.scale == view.scale"),
     ("levels: a level 5 octaves finer is copied", L, "if d < 0 or d > 4 {", "if d < 0 or d > 20 {"),
+    ("interior: the cardioid has no margin but a reach past it", M, "0.25 * y2 - 0.000001", "0.25 * y2 + 0.01"),
+    ("interior: there is no cardioid test", M, "q * (q + x) < 0.25 * y2 - 0.000001 or ", ""),
+    ("interior: there is no bulb test", M, " or d * d + y2 < 0.062499", ""),
+    ("interior: the bulb is too large", M, "y2 < 0.062499", "y2 < 0.07"),
+    ("interior: the F32 kernel does not test", M, "if start.n == 0 and Math.interior(cr, ci) {", "if start.n == 99 and Math.interior(cr, ci) {"),
+    ("interior: the shallow kernel does not test", M, "if start.n == 0 and params.orbit_len > 1 and Math.interior", "if start.n == 99 and params.orbit_len > 1 and Math.interior"),
+    ("interior: the shallow kernel tests dc alone", M, "Math.interior(center.re + dcr, center.im + dci)", "Math.interior(dcr, dci)"),
+    ("interior: a proven pixel goes on at a higher limit", M, "return { done: 2, n: Math.inside, zi: 0, zr: 0 }", "return { done: 2, n: params.limit, zi: 0, zr: 0 }"),
+    ("cycle: a z near the kept one counts", M, "if $zr == $sr and $zi == $si {", "if ($zr - $sr).abs() < 0.001 and ($zi - $si).abs() < 0.001 {"),
+    ("cycle: it is not looked for", M, "if $zr == $sr and $zi == $si {", "if Bool.False {"),
+    ("cycle: the kept value is never renewed", M, "if $lap == $span {", "if Bool.False {"),
+    ("cycle: the span does not grow", M, "$span = $span.plus_wrap($span)", "$span = $span"),
+    ("rest: the count of escaped pixels counts the unfinished", R, "var $mode = 2\n", "var $mode = 0\n"),
+    ("rest: the count of the escaped words is that of the zeros", M, "v == params.mode.shr_zf_wrap(1) and first", "v == 0 and first"),
+    ("rest: the limit does not grow", T, "limit.times_wrap(2).min", "limit.min"),
+    ("rest: 4 times the limit of the depth is the most", T, "base.times_wrap(16)", "base.times_wrap(4)"),
+    ("rest: a round goes on whatever it freed", T, "$going = Rest.worth(escaped.minus_wrap($escaped), pixels) and ", "$going = "),
+    ("rest: there is no round", T, "var $going = Rest.worth(pixels - $escaped, pixels)", "var $going = Bool.False"),
+    ("rest: a pan starts at the limit of the depth", T, "limit.max(view.limit.min(Rest.most(base)))", "limit"),
+    ("rest: a grid of another pixel size counts", T, "if (view.scale == pixel) limit.max", "if (view.limit > 0) limit.max"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0

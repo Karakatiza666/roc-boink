@@ -599,3 +599,52 @@ expect {
 	full = Complex.from_parts({ re: got.dzr, im: got.dzi, e: got.dze + 120 }).to_f64().re
 	got.k == 0 and got.n == 1 and got.done == 0 and (full - 0.01).abs() < 0.001 and one_small_turn(0.1).k == 2
 }
+
+# The main cardioid and the disk of period 2: their centers are in, what is out stays out, and a
+# margin is left at their edges.
+expect [(0.0, 0.0), (-0.5, 0.0), (-1.0, 0.0), (-0.12, 0.6), (-1.0, 0.2)].all(|(x, y)| Math.interior(x, y))
+
+expect ![(0.25, 0.0), (0.3, 0.0), (-0.75, 0.0), (-2.0, 0.0), (-1.3, 0.0), (0.0, 0.7), (-0.1226, 0.7449)].any(|(x, y)| Math.interior(x, y))
+
+# A pixel of the disk of period 3 is neither, but its `z` comes back long before a limit of
+# 100000: it is proved inside in one dispatch, and so is no pixel outside.
+pixel : F32, F32, U32 -> Math.DirectState
+pixel = |re, im, chunk| {
+	params = { block: 1, chunk, ci: im, cr: re, fresh: 1, height: 1, limit: 100000, off_x: 0, off_y: 0, step: 0, width: 1 }
+	Math.direct(0, { params: Cpu.Buf.from_list([params]), state: Cpu.Buf.from_list([{ done: 0, n: 0, zi: 0, zr: 0 }]) })
+}
+
+expect pixel(-0.1226, 0.7449, 2000) == { done: 2, n: Math.inside, zi: 0, zr: 0 }
+
+expect pixel(0.3, 0.6, 2000).done == 1
+
+# Well inside the cardioid: proven on the first turn.
+expect pixel(-0.5, 0.1, 1) == { done: 2, n: Math.inside, zi: 0, zr: 0 }
+
+# A proven pixel stays as it is at any higher limit; one that only reached the limit goes on.
+expect {
+	params = { block: 1, grid_height: 1, grid_width: 1, limit: 4000000000, look: 0, n_word: 1, ratio: 1, reuse: 2, shift_x: 0, shift_y: 0, stride: 4, width: 1 }
+	Math.carried(2, Math.inside, params) == 2 and Math.carried(2, 300, params) == 0
+}
+
+# `shallow` takes its `c` from the second point of the orbit.
+shallow_pixel : F32 -> Math.PerturbState
+shallow_pixel = |re| {
+	inputs = {
+		params: Cpu.Buf.from_list([{ ..Cpu.perturb_view, bla: 0, block: 1, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 2, step_e: -20, step_m: 1, width: 1 }]),
+		plain: Cpu.Buf.from_list([{ im: 0, re: 0 }, { im: 0, re }]),
+		state: Cpu.Buf.from_list([{ done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 }]),
+	}
+	Math.shallow(0, inputs)
+}
+
+expect shallow_pixel(-1.0).n == Math.inside and shallow_pixel(0.3).n == 1
+
+# The count of the words that are 1 (`mode` 2), and of those that are 0.
+expect {
+	sum = |mode| {
+		params = { block: 1, len: 6, mode, stride: 1, width: 6 }
+		Math.reduce(0, { params: Cpu.Buf.from_list([params]), words: Cpu.Buf.from_list([0, 1, 2, 1, 3, 1]) })
+	}
+	(sum(0), sum(1), sum(2)) == (1, 8, 3)
+}
