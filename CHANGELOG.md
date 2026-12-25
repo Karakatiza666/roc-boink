@@ -9,6 +9,7 @@
 
 ### New
 
+- `plugins/rocco`: a marked stub (README "Not built yet") for the 0.0.9 plugin plan: one `RoccoPlugin.plugin` for the own formats and, behind an `imports` option, Tiled, LDtk, glTF and CSV; the release artifact will be `plugin-rocco` (Talon: `roc-boink/plugin-rocco`). No code yet.
 - `core.Encoder` writes the GPU command list: buffer writes, compute dispatches (also a grid, and workgroups with windows of buffers), buffer copy, clear and read, marks and posts to a service. `Gpu.submit!` runs a list from a task and gives the reads back; `Gpu.limits!` gives the limits of the device.
 - Indirect dispatch and draw on the web and Blitz: `core.Encoder` has `dispatch_indirect`, `draw_indirect` and `draw_indexed_indirect`, which take their counts from a buffer with the `Indirect` usage, and `Gpu.limits!` says `indirect` there. The host refuses a buffer with no `Indirect` usage, an offset that is not a multiple of 4, arguments past the end of the buffer, and a dispatch that writes its own arguments.
 - Indirect dispatch and draw in DVUI, Android and macOS: the same three `core.Encoder` methods with the same checks of the buffer and the offset, and `Gpu.limits!` says `indirect` there. A count over a limit of the device runs nothing.
