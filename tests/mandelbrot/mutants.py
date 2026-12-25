@@ -12,6 +12,7 @@ B = "packages/mandelbrot/Bla.roc"
 C = "packages/mandelbrot/Camera.roc"
 K = "tests/mandelbrot/Fake.roc"
 L = "packages/mandelbrot/Levels.roc"
+LN = "packages/mandelbrot/Lines.roc"
 P = "packages/mandelbrot/Paint.roc"
 S = "packages/mandelbrot/Series.roc"
 T = "packages/mandelbrot/Rest.roc"
@@ -165,6 +166,16 @@ muts = [
     ("levels: a zoom out draws all of the next level", L, "{ from, to: from + (if (Levels.coarse(motion) > 0) 1 else 0.5) }", "{ from: 1, to: 2 }"),
     ("levels: a zoom out draws the wrong side of the pointer", L, "center.with_precision(prec).minus(exact(p * (factor - 1)", "center.with_precision(prec).plus(exact(p * (factor - 1)"),
     ("levels: the level that a glide rests on is not drawn", L, "if left <= 0 or left > 0.1 {", "if left <= 0 or left > 0 {"),
+    ("lines: the old columns of a new row are the new ones", LN, "$x = after + (cells.at(4) - split)", "$x = 5 + 0 * after + (cells.at(4) - split)"),
+    ("lines: a new row is solved at an old place", LN, "$y = after + rest", "$y = 5 + fresh + rest"),
+    ("lines: an old pixel comes from its new number", LN, "return inputs.old.at(row * inputs.map.at(5) + column)", "return inputs.old.at(row * columns + column)"),
+    ("lines: the cells of a new row follow no split", LN, "else inputs.map.at(3) + row * inputs.map.at(4)", "else row * inputs.map.at(4)"),
+    ("lines: a zoom out solves between the old lines", LN, "slack = 1.62", "slack = 1.0"),
+    ("lines: no limit of the time", LN, "<= want.most.to_u64() and", "<= want.most.to_u64() * 100 and"),
+    ("lines: old lines go while there is room", LN, "[0.F64, 1, 1.2, 1.42]", "[1.62.F64]"),
+    ("lines: the slope is that of one side", LN, "$cx = $cx * 0.5 * across", "$cx = $cx * across"),
+    ("lines: off the grid the last line goes on", LN, "if (x - here <= 0.75) $i.to_f64() else -1", "if (x - here <= 1.0e9) $i.to_f64() else -1"),
+    ("lines: new lines are not in order", LN, "at: line.at + gap.length * (k + 1).to_f64()", "at: line.at - gap.length * (k + 1).to_f64()"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0

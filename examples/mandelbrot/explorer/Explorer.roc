@@ -9,6 +9,7 @@ import floatexp.FloatExp
 import mandelbrot.Bla
 import mandelbrot.Camera
 import mandelbrot.Levels
+import mandelbrot.Lines
 import mandelbrot.Orbit
 import mandelbrot.Render
 import mandelbrot.Rest
@@ -65,6 +66,10 @@ Explorer :: [].{
 	## The buffers of the levels, and of a tile of one.
 	Slots : Render.Slots(GpuDevice.Buffer)
 
+	## The prototype of `Lines`: the grid of now (None: the kept picture is where it starts), in one of two buffers of
+	## `loom_room` pixels; `spare` is the other one. `cycle`: the ms from one grid to the next.
+	Loom : { cycle : F64, grid : [None, Some(Lines.Grid(GpuDevice.Buffer))], other : GpuDevice.Buffer, spare : GpuDevice.Buffer }
+
 	Tiles : Render.Tiles(GpuDevice.Buffer)
 
 	## The buffers of the samples at rest.
@@ -107,6 +112,10 @@ Explorer :: [].{
 
 		## The levels that are drawn, in the buffers of `slots`.
 		levels : List(Levels.Level),
+
+		## Rows and columns are used again (`Lines`) in place of the levels, while the view moves.
+		lined : Bool,
+		loom : [None, Some(Explorer.Loom)],
 		message : Str,
 
 		## The changes of the view so far.
@@ -169,6 +178,8 @@ Explorer :: [].{
 		glide: 0,
 		lattice: None,
 		levels: [],
+		lined: Bool.False,
+		loom: None,
 		message: "starting",
 		moves: 0,
 		native: Bool.False,
@@ -519,7 +530,8 @@ draw! = |io| {
 			view = Explorer.area(m)
 			stays = m.lattice != None and Levels.touches(m.levels, Explorer.screen(m))
 			(lattice, levels) = if (stays) (m.lattice, m.levels) else (Some({ lattice: Levels.lattice(view), span: m.view.span }), [])
-			{ ..m, drawn: m.moves, drawing: Bool.False, fling: Camera.still, glide: 0, lattice, levels, message: "drawing" }
+			loom = if (stays) m.loom else unwoven(m.loom)
+			{ ..m, drawn: m.moves, drawing: Bool.False, fling: Camera.still, glide: 0, lattice, levels, loom, message: "drawing" }
 		},
 	)
 	view = io.read!(|m| m.view)
@@ -544,7 +556,22 @@ draw! = |io| {
 		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m)))?
 		Render.show!(gpu, target, scene, params)
 	}
-	rough = io.read!(|m| !Levels.covers(Explorer.shown(m), Explorer.screen(m), 4))
+	# What the rows and columns show, as a layer in the buffer that no frame reads.
+	cloth = io.read!(
+		|m| match (woven(m), m.loom) {
+			(Some(grid), Some(loom)) => Some({ grid, layers: Explorer.layers(m).take_first(5), spare: loom.spare })
+			_ => None
+		},
+	)
+	under = match cloth {
+		Some({ grid, layers, spare: free }) => [Lines.lay!(gpu, grid, layers, area, { height, width }, free).map_err(gpu_error)?]
+		None => []
+	}
+	good = match cloth {
+		Some({ grid, .. }) => Lines.covers(grid, area, width, height, 4)
+		None => Bool.False
+	}
+	rough = !good and io.read!(|m| !Levels.covers(Explorer.shown(m), Explorer.screen(m), 4))
 	if rough {
 		show!().map_err(gpu_error)?
 	}
@@ -580,7 +607,7 @@ draw! = |io| {
 		width,
 	}
 	known = io.read!(|now| now)
-	seen = { layers: Explorer.layers(known), main: None }
+	seen = { layers: under.concat(Explorer.layers(known)).take_first(5), main: None }
 	# The level with the pixels of this view, else the one a step out, which has a quarter of them.
 	level = level_for(known, area)
 	spare = match known.slots {
@@ -675,9 +702,10 @@ draw! = |io| {
 		_ => {}
 	}
 	ms = since!()
-	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: deep.times }, message: "done" })
+	# The next gesture starts from the picture.
+	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: deep.times }, loom: unwoven(now.loom), message: "done" })
 	# The GPU has time now: the levels that the next gesture needs first.
-	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
+	sources = if (io.read!(|now| now.lined)) None else levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
 	if look == Full {
 		# With the orbit of the limit that the rounds reached.
 		bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
@@ -1001,7 +1029,7 @@ levels! = |io, gpu, painter, last, next, tick!| {
 								Some(p) => {
 									use = sources_of!(gpu, p, m.orbits, $sources)?
 									$sources = Some(use)
-									drawn = tile!(io, gpu, painter, p.picture, use.sources, $slot, tick!)?
+									drawn = tile!(io, gpu, painter, p.picture, use.sources, Whole, $slot, tick!)?
 									$slot = drawn.slot
 									match drawn.picture {
 										None => None
@@ -1043,9 +1071,12 @@ levels! = |io, gpu, painter, last, next, tick!| {
 
 # All turns of a tile in pieces of about `Model.share` ms, one or more in a tick. `None` when the view is far away
 # before the end. `slot`: the ms of the tick that are gone.
-tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), U64, (() => Try({}, [Canceled])) => Try({ picture : [None, Some(Explorer.Picture)], slot : U64 }, [Canceled, Gpu(GpuDevice.Error), ..e])
-tile! = |io, gpu, painter, picture, sources, slot, tick!| {
-	pixels = picture.width * picture.height
+tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), [Whole, Cells(GpuDevice.Buffer, U32)], U64, (() => Try({}, [Canceled])) => Try({ picture : [None, Some(Explorer.Picture)], slot : U64 }, [Canceled, Gpu(GpuDevice.Error), ..e])
+tile! = |io, gpu, painter, picture, sources, what, slot, tick!| {
+	pixels = match what {
+		Whole => picture.width * picture.height
+		Cells(_, count) => count
+	}
 	cost = pixels * (if (sources.deep) 3 else 1)
 	var $picture = picture
 	var $part = First
@@ -1059,7 +1090,10 @@ tile! = |io, gpu, painter, picture, sources, slot, tick!| {
 		turns = $turns.min($left)
 		gpu.write!(painter.params, 0, Render.step_bytes($picture, sources, turns, $part)).map_err(gpu_error)?
 		start = io.now!()
-		$picture = Render.piece!(gpu, $picture, sources, painter.params).map_err(gpu_error)?
+		$picture = match what {
+			Whole => Render.piece!(gpu, $picture, sources, painter.params).map_err(gpu_error)?
+			Cells(cells, count) => Lines.piece!(gpu, $picture, sources, painter.params, cells, count).map_err(gpu_error)?
+		}
 		took = (io.now!() - start).to_u64_wrap()
 		$left = $left - turns
 		$spent = $spent + took
@@ -1096,6 +1130,116 @@ tile! = |io, gpu, painter, picture, sources, slot, tick!| {
 	Ok({ picture: Some($picture), slot: $slot })
 }
 
+# The most pixels of a grid of `Lines`: up to 1.2 lines for a pixel along each axis, and what the view needs next.
+loom_room : Explorer.Size -> U32
+loom_room = |size| size.width * size.height * 2
+
+# The grid of now, when rows and columns are used again.
+woven : Explorer.Model -> [None, Some(Lines.Grid(GpuDevice.Buffer))]
+woven = |m|
+	match m.loom {
+		Some({ grid: Some(grid), .. }) if m.lined => Some(grid)
+		_ => None
+	}
+
+unwoven : [None, Some(Explorer.Loom)] -> [None, Some(Explorer.Loom)]
+unwoven = |loom|
+	match loom {
+		Some(l) => Some({ ..l, grid: None })
+		None => None
+	}
+
+loom_ids : Explorer.Model -> List(U64)
+loom_ids = |m|
+	match m.loom {
+		Some(l) => [l.other.id, l.spare.id]
+		None => []
+	}
+
+# The work for `Lines` as `levels!` is for the levels: the grid for the next view from the one there is, one after the
+# other as long as the view needs any. The levels stay as they are, under the grid; with no grid to start
+# from they are drawn (`Levels.next`).
+lines! : Io(Explorer.Model), Gpu(s), Painter, [None, Some(Sources)], (() => Try({}, [Canceled])) => Try([None, Some(Sources)], [Canceled, Gpu(GpuDevice.Error), ..e])
+lines! = |io, gpu, painter, last, tick!| {
+	var $sources = last
+	while Bool.True {
+		m = io.read!(|now| now)
+		start = io.now!()
+		loom = match m.loom {
+			Some(l) => l
+			None => return levels!(io, gpu, painter, $sources, Explorer.work, tick!)
+		}
+		grid = match (loom.grid, m.picture) {
+			(Some(g), _) => g
+			(None, Some(p)) if m.flat => Lines.uniform(Render.beneath(p))
+			_ => return levels!(io, gpu, painter, $sources, Explorer.work, tick!)
+		}
+		tiles = match m.tiles {
+			Some(t) => t
+			None => return Ok($sources)
+		}
+		then = |ms| if (m.glide == 0 and !Camera.coasting(m.fling)) m else Explorer.moved_on(m, ms)
+		(first, second) = (Explorer.area(then(loom.cycle)), Explorer.area(then(loom.cycle * 2)))
+		surface = m.size.width * m.size.height
+		# What the GPU solves in the time of the next frames, as the last tiles tell.
+		pace = 0.75 * surface.to_f64() / m.octave_ms.max(1)
+		most = (pace * m.share.to_f64() * 4).max(surface.to_f64() / 40).min(tiles.capacity.to_f64())
+		deep_state = Camera.method(first.scale) != Direct
+		next = Lines.plan(
+			grid,
+			{
+				first,
+				grain: 1,
+				height: m.size.height,
+				last: second,
+				most: (most.floor_to_i64_try() ?? 0).to_u32_wrap(),
+				n_word: if (deep_state) 5 else 1,
+				room: loom_room(m.size),
+				stride: if (deep_state) 6 else 4,
+				width: m.size.width,
+			},
+		)
+		drawn = match next {
+			None => None
+			Some(p) =>
+				match plan(m, tiles, { at: first, parts: [], slot: 0 }, { height: m.size.height, width: m.size.width, x: 0, y: 0 }) {
+					None => None
+					Some(whole) => Some({ cells: p, whole })
+				}
+		}
+		match drawn {
+			# The grid is good, or there is no orbit for more of it yet.
+			None => {
+				if next == None {
+					io.write!(|n| { ..n, planned: m.moves })
+				}
+				return Ok($sources)
+			}
+			Some({ cells: p, whole }) => {
+				use = sources_of!(gpu, whole, m.orbits, $sources)?
+				$sources = Some(use)
+				lined = Lines.step!(gpu, whole.picture, use.sources).map_err(gpu_error)?
+				# The places are from the center of the view, not from a pixel of a picture.
+				offset = Camera.offset(whole.picture.anchor, { im: first.center_im, re: first.center_re, span: m.view.span }, first.scale)
+				cells = gpu.upload!({ usage: [Storage], owner: Task }, p.cells).map_err(gpu_error)?
+				solved = tile!(io, gpu, painter, { ..whole.picture, offset }, lined, Cells(cells, p.pixels), 0, tick!)?
+				match solved.picture {
+					None => return Ok($sources)
+					Some(picture) => {
+						made = Lines.weave!(gpu, grid, p, first, picture, loom.spare).map_err(gpu_error)?
+						# A frame that is on its way reads the old grid.
+						io.when!(|n| if (n.drawing) Err({}) else Ok({}))?
+						took = (io.now!() - start).to_f64()
+						io.write!(|n| { ..n, filled: n.filled + 1, loom: Some({ cycle: (loom.cycle * 0.6 + took * 0.4).max(16).min(200), grid: Some(made), other: loom.spare, spare: loom.other }) })
+						gpu.free!(cells.id)
+					}
+				}
+				tick!()?
+			}
+		}
+	}
+}
+
 # A level with this step is near the view of now.
 useful : Explorer.Model, FloatExp -> Bool
 useful = |m, scale| (scale.e - Camera.step(m.view, m.size.height).e).abs() <= 6
@@ -1115,7 +1259,7 @@ fill_in! = |io| {
 	var $sources = None
 	while Bool.True {
 		tick!()?
-		$sources = levels!(io, gpu, painter, $sources, Explorer.work, tick!)?
+		$sources = if (io.read!(|m| m.lined)) lines!(io, gpu, painter, $sources, tick!)? else levels!(io, gpu, painter, $sources, Explorer.work, tick!)?
 	}
 }
 
@@ -1146,6 +1290,7 @@ follow! = |io| {
 	gpu = Gpu.on(device)
 	target = { surface, width, height }
 	params = gpu.buffer!({ size: Render.scene_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
+	looks = gpu.buffer!({ size: Lines.looks_size(width, height), usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
 	say!(io, "moving")
 	io.write!(|m| { ..m, drawing: Bool.False })
 	flatten!(io, gpu)?
@@ -1199,7 +1344,13 @@ follow! = |io| {
 				scene = { layers, main: None }
 				gpu.write!(params, 0, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m))).map_err(gpu_error)?
 				start = io.now!()
-				Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
+				match woven(m) {
+					Some(grid) => {
+						gpu.write!(looks, 0, Lines.looks(grid, area, width, height)).map_err(gpu_error)?
+						Lines.paint!(gpu, target, grid, layers, params, looks).map_err(gpu_error)?
+					}
+					None => Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
+				}
 				io.write!(|n| { ..n, drawing: Bool.False })
 				# A long wait: the GPU is busy, so the levels get a part of the frames only.
 				quiet = io.now!() - start <= 6
@@ -1238,7 +1389,9 @@ watch_size! = |io| {
 			(tiles, sums) = strips!(device, surface)?
 			io.cancel!("live")
 			io.cancel!("fill")
-			io.write!(|m| { ..m, room: Some(room), slots: Some(slots), sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)) })
+			grid! = || Gpu.on(device).buffer!({ size: loom_room({ height: surface.height, width: surface.width }).to_u64() * 4, usage: [Storage], owner: Surface(surface) }).map_err(gpu_error)
+			loom = { cycle: 40, grid: None, other: grid!()?, spare: grid!()? }
+			io.write!(|m| { ..m, loom: Some(loom), room: Some(room), slots: Some(slots), sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)).concat(loom_ids(m)) })
 		} else if io.read!(|m| !strips_fit(m, surface)) {
 			# Fewer pixels, but longer rows.
 			(tiles, sums) = strips!(device, surface)?
@@ -1250,7 +1403,7 @@ watch_size! = |io| {
 		size = { height: surface.height, width: surface.width }
 		io.cancel!("live")
 		io.cancel!("fill")
-		io.write!(|m| if (m.size == size) m else { ..m, lattice: None, levels: [], size })
+		io.write!(|m| if (m.size == size) m else { ..m, lattice: None, levels: [], loom: unwoven(m.loom), size })
 		io.latest!("render", Explorer.render!)
 		$surface = device.resized!(surface).map_err(gpu_error)?
 	}
