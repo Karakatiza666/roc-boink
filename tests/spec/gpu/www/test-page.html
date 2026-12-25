@@ -11,8 +11,21 @@
   <script>
     // `page-script hold-gpu` (tests/spec/specs/gpu_send.scm): the page does not learn that the GPU
     // has finished (`onSubmittedWorkDone`) until `release-gpu`.
+    // A failed list that nobody waited for is a console line (game.js); `expect-list-error` asks for it.
+    let listError = false;
+    const error = console.error;
+    console.error = (...a) => {
+      if (String(a[0]).startsWith('boink: Gpu list not waited for: ')) listError = true;
+      error.apply(console, a);
+    };
     let held = false;
-    window.pageScripts = { 'hold-gpu': () => (held = true), 'release-gpu': () => (held = false) };
+    window.pageScripts = {
+      'hold-gpu': () => (held = true),
+      'release-gpu': () => (held = false),
+      'expect-list-error': () => {
+        if (!listError) throw new Error('no console line of a list that nobody waited for');
+      },
+    };
     if (window.GPUQueue) {
       const done = GPUQueue.prototype.onSubmittedWorkDone;
       GPUQueue.prototype.onSubmittedWorkDone = async function () {

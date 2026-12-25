@@ -12,6 +12,7 @@ import core.Gpu
 import core.GpuDevice
 import core.Io
 import core.View
+import pf.Task
 import html.Html exposing [attr, el, on_click_with, text, text_of]
 import AtomicsGroup
 
@@ -32,6 +33,8 @@ import AtomicsGroup
 #   #commands command lists (`Gpu.submit!`, kind 136): list order, the dispatch forms, windows,
 #             the usage rule, the write order, copies, clears, reads, all or nothing, the long
 #             form, an indirect draw; `Gpu.limits!` (137)
+#   #results, #limit, #scoped, #queue, #other, #pair, #stop-pair, #count, #freed, #free
+#             sent lists (`Gpu.send!` and `Gpu.wait!`, gpu_send*.scm)
 #   #atomics  atomic and workgroup kernels in command lists: a histogram, a workgroup scan, an
 #             append, a histogram in a window, atomicLoad, atomicMax, atomicCompareExchangeWeak
 #             (AtomicsGroup.roc)
@@ -208,7 +211,7 @@ textures! = |io| {
 			_ => "sampler not invalid"
 		}
 	var $missing = []
-	# 136 to 138 (`Gpu.submit!` and `Gpu.send!`, `Gpu.limits!`, `Gpu.wait!`) have their own specs (gpu_commands.scm, gpu_send.scm).
+	# 136 to 138 (`Gpu.submit!`, `Gpu.send!`, `Gpu.limits!`, `Gpu.wait!`) have their own specs (gpu_commands.scm, gpu_send*.scm).
 	for k in [139, 143, 144, 145, 146, 147, 148, 149] {
 		match device.op!(k, 0, "", []) {
 			Err(Unsupported(_)) => {}
@@ -346,6 +349,219 @@ after! = |io| {
 	p = gpu.pipeline!(doubler)?
 	gpu.dispatch!(p, [Buf(b)], 2)?
 	Ok("after the cancel: ${words(gpu.read!(b, 0, 8)?)}")
+}
+
+# ------------------------------------------------------- sent lists (kinds 136 and 138, gpu_send*.scm)
+
+# v[0] = 1, on a binding of 8 words: a shorter buffer is an error that only the GPU library finds.
+wide8 : Gpu.Kernel
+wide8 = kernel(["@group(0) @binding(0) var<storage, read_write> v : array<u32, 8>;", "@compute @workgroup_size(1)", "fn main() { v[0] = 1u; }"], 1, [rw4(0)])
+
+# A list that adds 1 to word 0 of `b`.
+bump : Gpu.Pipeline, GpuDevice.Buffer -> Encoder
+bump = |p, b| Encoder.new({}).dispatch(p, 1, 1).bind(b.id)
+
+# `n` lists of `list`, none waited for.
+send_many! : Gpu(Model), Encoder, U32 => Try({}, GpuDevice.Error)
+send_many! = |gpu, list, n| {
+	var $i = 0
+	while $i < n {
+		_ = gpu.send!(list, { ahead: 4 })?
+		$i = $i + 1
+	}
+	Ok({})
+}
+
+# "tag:stamp:words" of each answer of a waited list, or the error's kind.
+waited! : Gpu(Model), Gpu.Sent => Str
+waited! = |gpu, sent|
+	match gpu.wait!(sent) {
+		Ok(done) => Str.join_with(done.arrivals.fold([], |acc, r| acc.append("${r.tag.to_str()}:${r.stamp.to_str()}:${words(bytes_of(done.arrivals, r))}")), " ")
+		Err(Invalid(_)) => "invalid"
+		Err(e) => GpuDevice.message(e)
+	}
+
+results! : Io(Model) => Try(Str, GpuDevice.Error)
+results! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	add1 = gpu.pipeline!(adder)?
+	task = { usage: [Storage], owner: Task }
+	a = gpu.upload!(task, u32s([0]))?
+	one = bump(add1, a)
+	# A list alone: its time is the clock's, from its send to its end.
+	alone = gpu.wait!(gpu.send!(read4(Encoder.new({}), a, 0), { ahead: 1 })?)?
+	clock = if (alone.exact) "exact" else if (alone.busy_ns > 0) "clock" else "no time"
+	# 20 lists, the last with a read.
+	send_many!(gpu, one, 19)?
+	last = gpu.send!(read4(bump(add1, a), a, 0), { ahead: 3 })?
+	done = gpu.wait!(last)?
+	twenty = Str.join_with(done.arrivals.fold([], |acc, r| acc.append(words(bytes_of(done.arrivals, r)))), ",")
+	# `read!` and `dispatch!` after a `send!` see its result.
+	send_many!(gpu, one, 1)?
+	read_after = words(gpu.read!(a, 0, 4)?)
+	send_many!(gpu, one, 1)?
+	gpu.dispatch!(add1, [Buf(a)], 1)?
+	dispatch_after = words(gpu.read!(a, 0, 4)?)
+	# Waits out of order.
+	w = gpu.upload!(task, u32s([7, 8, 9]))?
+	t1 = gpu.send!(Encoder.new({}).read_buffer(w, 0, 4, { tag: 1, stamp: 10 }), { ahead: 4 })?
+	t2 = gpu.send!(Encoder.new({}).read_buffer(w, 4, 4, { tag: 2, stamp: 20 }), { ahead: 4 })?
+	t3 = gpu.send!(Encoder.new({}).read_buffer(w, 8, 4, { tag: 3, stamp: 30 }), { ahead: 4 })?
+	third = waited!(gpu, t3)
+	first = waited!(gpu, t1)
+	second = waited!(gpu, t2)
+	again = waited!(gpu, t1)
+	none : Gpu.Sent
+	none = { id: 999999 }
+	unknown = waited!(gpu, none)
+	# A stale handle: the error of `send!`, with the command; the lists around it run.
+	dead = gpu.upload!(task, u32s([0]))?
+	gpu.free!(dead.id)
+	send_many!(gpu, one, 1)?
+	stale =
+		match gpu.send!(bump(add1, a).dispatch(add1, 1, 1).bind(dead.id), { ahead: 4 }) {
+			Err(Invalid(t)) => "invalid ${t.split_on(": ").first() ?? t}"
+			Err(e) => GpuDevice.message(e)
+			Ok(_) => "sent"
+		}
+	send_many!(gpu, one, 1)?
+	around = words(gpu.read!(a, 0, 4)?)
+	# A bind group that does not fit the shader: the error of `wait!`.
+	wp = gpu.pipeline!(wide8)?
+	unfit = gpu.send!(bump(wp, a), { ahead: 4 })?
+	fit = waited!(gpu, unfit)
+	Ok("sum ${twenty}, ${clock}; read ${read_after}; dispatch ${dispatch_after}; waits ${third}, ${first}, ${second}; again ${again}; unknown ${unknown}; stale ${stale}, around ${around}; unfit sent, wait ${fit}")
+}
+
+# 70 lists with no wait: past 64 ended ones the oldest with no read is dropped.
+limit! : Io(Model) => Try(Str, GpuDevice.Error)
+limit! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	add1 = gpu.pipeline!(adder)?
+	a = gpu.upload!({ usage: [Storage], owner: Task }, u32s([0]))?
+	kept = gpu.send!(read4(bump(add1, a), a, 0), { ahead: 4 })?
+	gone = gpu.send!(bump(add1, a), { ahead: 4 })?
+	send_many!(gpu, bump(add1, a), 68)?
+	last = gpu.send!(bump(add1, a), { ahead: 4 })?
+	_ = gpu.wait!(last)?
+	first = waited!(gpu, kept)
+	second = waited!(gpu, gone)
+	Ok("with a read ${first}; with none ${second}")
+}
+
+# A scope ends with lists in flight on its `Task` buffers: their tickets go with it, and a
+# failed list that nobody waited for is told on the console.
+scoped! : Io(Model) => Try(Str, GpuDevice.Error)
+scoped! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	add1 = gpu.pipeline!(adder)?
+	wp = gpu.pipeline!(wide8)?
+	inner = Task.scope!(
+		io,
+		|_| {
+			a = gpu.upload!({ usage: [Storage], owner: Task }, u32s([0]))?
+			_ = gpu.send!(bump(wp, a), { ahead: 4 })?
+			# Lists end in order, so the failed one has ended once a later one is waited for.
+			_ = gpu.wait!(gpu.send!(bump(add1, a), { ahead: 4 })?)?
+			gpu.send!(read4(bump(add1, a), a, 0), { ahead: 4 })
+		},
+	)?
+	Ok("after the scope: ${waited!(gpu, inner)}")
+}
+
+# The buffer of the counter that the tasks below add to.
+counter! : Io(Model), Gpu(Model) => Try(GpuDevice.Buffer, GpuDevice.Error)
+counter! = |io, gpu| {
+	b = gpu.upload!({ usage: [Storage], owner: App }, u32s([0]))?
+	io.write!(|m| { ..m, kept: [b] })
+	Ok(b)
+}
+
+# Four lists with `ahead` 3: the fourth waits for the first.
+queue! : Io(Model) => Try(Str, GpuDevice.Error)
+queue! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	add1 = gpu.pipeline!(adder)?
+	b = counter!(io, gpu)?
+	_ = gpu.send!(bump(add1, b), { ahead: 3 })?
+	_ = gpu.send!(bump(add1, b), { ahead: 3 })?
+	_ = gpu.send!(bump(add1, b), { ahead: 3 })?
+	note!(io, "sent 3")
+	last = gpu.send!(bump(add1, b), { ahead: 3 })?
+	note!(io, "sent 4")
+	_ = gpu.wait!(last)?
+	Ok("waited")
+}
+
+# Another task's list is not one of this task's.
+other! : Io(Model) => Try(Str, GpuDevice.Error)
+other! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	add1 = gpu.pipeline!(adder)?
+	b = gpu.upload!({ usage: [Storage], owner: Task }, u32s([0]))?
+	_ = gpu.send!(bump(add1, b), { ahead: 1 })?
+	Ok("other sent")
+}
+
+# Two lists with `ahead` 1: the second waits, and a cancel of the task there sends nothing.
+pair! : Io(Model) => Try({}, [Canceled])
+pair! = |io|
+	group!(
+		io,
+		|t| {
+			device = GpuDevice.open!(t)?
+			gpu = Gpu.on(device)
+			add1 = gpu.pipeline!(adder)?
+			b = counter!(t, gpu)?
+			_ = gpu.send!(bump(add1, b), { ahead: 1 })?
+			note!(t, "first sent")
+			_ = gpu.send!(bump(add1, b), { ahead: 1 })?
+			Ok("second sent")
+		},
+	)
+
+count! : Io(Model) => Try(Str, GpuDevice.Error)
+count! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	kept = io.read!(|m| m.kept)
+	match kept.first() {
+		Ok(b) => Ok("count ${words(gpu.read!(b, 0, 4)?)}")
+		Err(_) => Ok("no kept buffer")
+	}
+}
+
+# The second list uses a buffer that another task frees while `send!` waits for its place.
+freed! : Io(Model) => Try(Str, GpuDevice.Error)
+freed! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	add1 = gpu.pipeline!(adder)?
+	a = gpu.upload!({ usage: [Storage], owner: Task }, u32s([0]))?
+	b = counter!(io, gpu)?
+	_ = gpu.send!(bump(add1, a), { ahead: 1 })?
+	note!(io, "first sent")
+	second =
+		match gpu.send!(bump(add1, b), { ahead: 1 }) {
+			Err(Invalid(t)) => "invalid ${t.split_on(": ").first() ?? t}"
+			Err(e) => GpuDevice.message(e)
+			Ok(_) => "sent"
+		}
+	Ok("second ${second}")
+}
+
+free_kept! : Io(Model) => Try(Str, GpuDevice.Error)
+free_kept! = |io| {
+	device = GpuDevice.open!(io)?
+	for b in io.read!(|m| m.kept) {
+		device.free!(b.id)
+	}
+	Ok("freed")
 }
 
 surface! : Io(Model) => Try(Str, GpuDevice.Error)
@@ -584,6 +800,76 @@ view =
 				"send",
 				|m, ctx| {
 					ctx.run!(|io| group!(io, send!))
+					m
+				},
+			),
+			button(
+				"results",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, results!))
+					m
+				},
+			),
+			button(
+				"limit",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, limit!))
+					m
+				},
+			),
+			button(
+				"scoped",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, scoped!))
+					m
+				},
+			),
+			button(
+				"other",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, other!))
+					m
+				},
+			),
+			button(
+				"count",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, count!))
+					m
+				},
+			),
+			button(
+				"freed",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, freed!))
+					m
+				},
+			),
+			button(
+				"free",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, free_kept!))
+					m
+				},
+			),
+			button(
+				"queue",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, queue!))
+					m
+				},
+			),
+			button(
+				"pair",
+				|m, ctx| {
+					ctx.latest!("pair", pair!)
+					m
+				},
+			),
+			button(
+				"stop-pair",
+				|m, ctx| {
+					ctx.cancel!("pair")
 					m
 				},
 			),

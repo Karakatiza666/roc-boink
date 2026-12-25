@@ -1,8 +1,9 @@
 // game.js: the frame loop of core Frame and the GPU command list on the web (docs/design/gpu-game-design.md
-// 4.4 and 5.4, contract 1 of core Encoder). gpu.js loads it (the page's add-on `game`) for kind 136 (a
-// command list from a task), kind 137 (the limits) and the frame loop of an app with a `game` (kind 0,
-// from runtime.js), and gives it its handle table: `game(k, num, text, body, ac, env)`, env
-// `{ h, get, device, names, free, addon, lost, root }`. An app with neither loads none of it. The
+// 4.4 and 5.4, contract 1 of core Encoder). gpu.js loads it (the page's add-on `game`) for kinds 136
+// and 138 (a command list from a task, and the wait for a sent one), kind 137 (the limits) and the
+// frame loop of an app with a `game` (kind 0, from runtime.js), and gives it its handle table:
+// `game(k, num, text, body, ac, env)`, env `{ h, get, device, names, free, addon, task, lost,
+// root }`. An app with neither loads none of it. The
 // render records of a list are checked and encoded by render.js, which only an app that draws has.
 //
 // A list runs whole or not at all (R12): every record is checked before the first is encoded.
@@ -47,7 +48,9 @@ let reader = null;
 const states = new WeakMap();
 const stateOf = (env) => {
   let s = states.get(env.h);
-  if (!s) states.set(env.h, (s = { up: null, slabs: [], jobs: [], arrived: [], reports: [], mail: [], wake: null, lostSeen: false }));
+  // `n`: the last ticket. `end`: when the last task list ended. `open`: the ends of the task lists
+  // in flight, for a lost device.
+  if (!s) states.set(env.h, (s = { up: null, slabs: [], jobs: [], arrived: [], reports: [], mail: [], wake: null, lostSeen: false, n: 0, end: 0, open: new Set() }));
   return s;
 };
 
@@ -56,7 +59,7 @@ export async function game(k, num, text, body, ac, env) {
   reader ??= await env.addon('controls').then((m) => m.controls, () => null);
   const s = stateOf(env);
   if (!k) return loop(num, text, body, env, s);
-  return task(k, body, env, s, ac);
+  return task(k, num, body, ac, env, s);
 }
 
 // A report record of `Frame.Raw.events`: op, then words, then a text with its byte count.
@@ -418,8 +421,15 @@ function encode(s, d, b, c, frame, take) {
   return jobs;
 }
 
-// Kinds 136 and 137 from a task: the answer [status, text, body].
-async function task(k, body, env, s, ac) {
+// Forget the ticket of a list that nobody waits for: its error is still told.
+function drop(m, id) {
+  m.get(id)?.p.then(([status, why]) => status === 200 || console.error(`boink: Gpu list not waited for: ${why}`));
+  m.delete(id);
+}
+
+// Kinds 136 to 138 from a task: the answer [status, text, body, num]. `env.task.sent`: the sent
+// lists of the task by ticket, { p: the answer of kind 138, ok: ended, reads, sc: its scope }.
+async function task(k, num, body, ac, env, s) {
   const d = await env.device();
   if (Array.isArray(d)) return d;
   if (env.lost()) return [11, env.lost()];
@@ -428,19 +438,58 @@ async function task(k, body, env, s, ac) {
     const lines = [['storage_buffers', l.maxStorageBuffersPerShaderStage], ['storage_binding', l.maxStorageBufferBindingSize], ['buffer', l.maxBufferSize], ['storage_offset', 256], ['workgroups', l.maxComputeWorkgroupsPerDimension], ['invocations', l.maxComputeInvocationsPerWorkgroup], ['workgroup_bytes', l.maxComputeWorkgroupStorageSize], ['readback_bytes', READ_BYTES], ['readback_records', READ_RECORDS], ['indirect', 1], ['timestamps', 0]];
     return [200, lines.map((x) => x.join(' ')).join('\n')];
   }
+  const m = (env.task.sent ??= new Map());
+  if (k === 138) {
+    const x = m.get(num);
+    if (!x) return [9, `stale or wrong ticket ${num}`];
+    const a = await x.p;
+    m.delete(num);
+    return a;
+  }
+  // `send!` (`num`: ahead) waits for its place: for the oldest list of `num` unfinished ones.
+  let open;
+  while (num && !ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {
+    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener('abort', r, { once: true }))]);
+  }
+  // A canceled task sends nothing (nothing below waits before the submit).
+  if (ac.signal.aborted) return [2];
   const c = check(body, d, env, false);
+  if (env.lost()) return [11, env.lost()];
   if (!c.plan) return [c.status, `command ${c.at}: ${c.why}`];
   if (c.reports.length) return [9, c.reports[0]];
   // A task's own slab, not one of the ring: the task waits for it.
-  const slab = c.readBytes || c.plan.some((r) => r.op === 0x0208) ? { buf: d.createBuffer({ size: pow2(c.readBytes + 8 * READ_RECORDS), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: true } : null;
+  const reads = c.plan.some((r) => r.op === 0x0208);
+  const slab = reads ? { buf: d.createBuffer({ size: pow2(c.readBytes + 8 * READ_RECORDS), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: true } : null;
   c.split = -1;
+  const sent = performance.now();
   const [job] = encode(s, d, body, c, 0, () => slab);
-  // With no read there is no map to wait on: wait for the queue, or for the task's cancel.
-  if (!slab) await Promise.race([d.queue.onSubmittedWorkDone(), new Promise((r) => ac.signal.addEventListener('abort', r, { once: true }))]);
-  const { err, records } = await job.done;
-  slab?.buf.destroy();
-  if (err) return [9, `command 4294967295: ${err.message}`];
-  return [200, '', listOf(records)];
+  // No wait may stay open on a lost device.
+  s.gone ||= d.lost.then(() => s.open.forEach((end) => end([11, env.lost()])));
+  const x = { reads };
+  x.p = new Promise((end) => {
+    s.open.add(end);
+    Promise.all([job.done, d.queue.onSubmittedWorkDone()]).then(([{ err, records }]) => {
+      // The clock's time of the list: from the later of its submit and the end of the one before.
+      const now = performance.now();
+      const ns = ((now - Math.max(sent, s.end)) * 1e6).toFixed();
+      s.end = now;
+      s.open.delete(end);
+      slab?.buf.destroy();
+      end(err ? [err instanceof GPUOutOfMemoryError ? 8 : 9, `command 4294967295: ${err.message}`] : [200, `${ns}\t0`, listOf(records)]);
+    }, () => end([11, env.lost()]));
+  });
+  // `submit!`: the answer itself. The runtime ends the wait of a canceled task.
+  if (!num) return x.p;
+  x.p.then(() => {
+    x.ok = 1;
+    // At most 64 ended lists are kept: the oldest one with no read goes.
+    const ended = [...m].filter(([, y]) => y.ok);
+    if (ended.length > 64) drop(m, ended.find(([, y]) => !y.reads)?.[0]);
+  });
+  const sc = (x.sc = env.task.scopes.at(-1));
+  m.set(++s.n, x);
+  sc.gpu ||= sc.conns.push(() => m.forEach((y, id) => y.sc === sc && drop(m, id)));
+  return [200, '', undefined, s.n];
 }
 
 // The frame loop of instance exports `x`; `guarded` calls into it (false once it ended), `apply`

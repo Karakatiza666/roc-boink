@@ -1,0 +1,13 @@
+test "GPU send: a canceled send sends nothing"
+ok 1 host "page-script" "hold-gpu"
+ok 2 click css "#pair"
+ok 3 until 10000 expect-text css "#log" "first sent"
+ok 4 click css "#stop-pair"
+ok 5 host "page-script" "release-gpu"
+ok 6 advance 1000
+ok 7 click css "#count"
+ok 8 until 10000 expect-text css "#log" "first sent | count 1"
+ok 9 click css "#after"
+ok 10 until 10000 expect-text css "#log" "first sent | count 1 | after the cancel: 10,12"
+ok 11 expect-law
+passed 11 of 11

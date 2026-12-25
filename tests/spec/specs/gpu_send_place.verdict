@@ -1,0 +1,12 @@
+test "GPU send: a send waits for its place among the lists of its own task"
+ok 1 host "page-script" "hold-gpu"
+ok 2 click css "#queue"
+ok 3 until 10000 expect-text css "#log" "sent 3"
+ok 4 advance 1000
+ok 5 expect-text css "#log" "sent 3"
+ok 6 click css "#other"
+ok 7 until 10000 expect-text css "#log" "sent 3 | other sent"
+ok 8 host "page-script" "release-gpu"
+ok 9 until 10000 expect-text css "#log" "sent 3 | other sent | sent 4 | waited"
+ok 10 expect-law
+passed 10 of 10

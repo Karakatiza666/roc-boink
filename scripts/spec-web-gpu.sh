@@ -3,7 +3,7 @@
 # on tests/spec/gpu.roc; the command lists, atomics and the frame loop: gpu_commands.scm, gpu_atomics.scm,
 # gpu_readback.scm on tests/spec/gpu_frame.roc; rendering: gpu_render.scm on tests/spec/gpu_render.roc and
 # gpu_cube.scm on tests/spec/gpu_cube.roc; the indirect ops: gpu_indirect.scm on
-# tests/spec/gpu_indirect.roc; a submit with no read: gpu_send.scm on tests/spec/gpu.roc) and the mandelbrot readback spec (gpu_mandelbrot.scm, tests/spec/mandelbrot_gpu.roc) on the web runner with WebGPU (SPEC_WEBGPU=1: `--enable-unsafe-webgpu`,
+# tests/spec/gpu_indirect.roc; a submit with no read and the sent lists: gpu_send*.scm on tests/spec/gpu.roc) and the mandelbrot readback spec (gpu_mandelbrot.scm, tests/spec/mandelbrot_gpu.roc) on the web runner with WebGPU (SPEC_WEBGPU=1: `--enable-unsafe-webgpu`,
 # SwiftShader in the headless shell), against their .verdict goldens (scripts/spec-verdict.sh).
 # Then the mutants below, each a change to gpu.js (or game.js, gpu.js and runtime.js) served by a second serve.mjs from a copy of the
 # page files: each must fail a spec's golden. zig build spec-web-gpu (after zig build host).
@@ -12,7 +12,7 @@
 # Usage: spec-web-gpu.sh <roc> <opt> <port> [part]. Work files: .tmp/spec-web-gpu/ (with a part,
 # .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts (zig build spec-web-gpu-1 to -10):
 # 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5, 3 the mutants 6 to 10,
-# 4 the mutants 11 to 14, 5 to 7 the frame loop and command list mutants 1 to 8, 9 to 16, 17 to 24,
+# 4 the mutants 11 to 14, 5 to 7 the frame loop and command list mutants 1 to 8, 9 to 16, 17 on,
 # 8 the cube spike and the controls in the browser (tests/e2e/cube_web.mjs, controls_web.mjs) and the render mutants 1 to 9,
 # 9 the render mutants 10 on, 10 the mutants of the cube spike and of the controls. Parts share build/$opt, so they
 # hold .tmp/spec-web-gpu.lock: one runs at a time.
@@ -36,7 +36,7 @@ flock 9
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
-specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm)
+specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_send_results.scm tests/spec/specs/gpu_send_limit.scm tests/spec/specs/gpu_send_scope.scm tests/spec/specs/gpu_send_place.scm tests/spec/specs/gpu_send_cancel.scm tests/spec/specs/gpu_send_freed.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm)
 
 # The spec apps and the web runner: the specs and the mutants need them (the Mandelbrot app does not).
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
@@ -152,7 +152,7 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 done
 
 # The mutants of the frame loop and the command list: name, spec, file of platforms/web/www/,
-# its text, its replacement (parts 5 to 7: mutants 1 to 8, 9 to 16, 17 to 24).
+# its text, its replacement (parts 5 to 7: mutants 1 to 8, 9 to 16, 17 on).
 mutants=(
 	'windows bind the whole buffer' gpu_commands game.js 'resource: each > 1 ? { buffer: x.obj, offset: off, size } : { buffer: x.obj }' 'resource: { buffer: x.obj }'
 	'a window of size 0 is 0 bytes' gpu_commands game.js 'const size = size0 || x.len - off;' 'const size = size0;'
@@ -168,8 +168,8 @@ mutants=(
 	'the long form length is cut to 16 bits' gpu_commands game.js 'len = w(at + 4);' 'len = w(at + 4) & 0xffff;'
 	'the limits give another window alignment' gpu_commands game.js "['storage_offset', 256]" "['storage_offset', 128]"
 	'the y and z of a grid are swapped' gpu_commands game.js '[Math.ceil(arg(1) / p.wg), arg(2), arg(3)]' '[Math.ceil(arg(1) / p.wg), arg(3), arg(2)]'
-	'a submit with no read does not wait' gpu_send game.js 'if (!slab) await' 'if (false) await'
-	'kinds 132 to 137 answer 3' gpu_commands gpu.js 'if (!k || k > 131 && k < 138) return' 'if (!k) return'
+	'a submit with no read does not wait' gpu_send game.js 'd.queue.onSubmittedWorkDone()]).then' '0]).then'
+	'kinds 132 to 138 answer 3' gpu_commands gpu.js 'if (!k || k > 131 && k < 139) return' 'if (!k) return'
 	'the workgroups of a dispatch are rounded down' gpu_atomics game.js '[Math.ceil(arg(1) / p.wg), 1, 1]' '[Math.floor(arg(1) / p.wg), 1, 1]'
 	'an answer is given twice' gpu_readback game.js 'listOf(s.arrived.splice(0))' 'listOf(s.arrived.slice(0))'
 	'an answer has the frame after its list' gpu_readback game.js 'for (const job of encode(s, d, b, c, frame,' 'for (const job of encode(s, d, b, c, frame + 1,'
@@ -178,6 +178,14 @@ mutants=(
 	'the reads of a list that did not run are dropped' gpu_readback game.js 'return push({ ready: unrun(b, frame, 9) });' 'return push({ ready: [] });'
 	'a Post gets no answer' gpu_readback game.js 'for (const [port, stamp, bytes] of posts) send(port, stamp, frame, bytes);' ''
 	'no frame loop' gpu_readback runtime.js "if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded, apply);" ''
+	'ahead is ignored' gpu_send_place game.js '[num - 1]) {' '[99]) {'
+	'the lists in flight count for the device' gpu_send_place game.js '(env.task.sent ??= new Map())' '(s.sent ??= new Map())'
+	'a canceled send submits' gpu_send_cancel game.js 'if (ac.signal.aborted) return [2];' ''
+	'a list is checked before the wait for its place' gpu_send_freed game.js $'  let open;\n  while (num && !ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {\n    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener(\'abort\', r, { once: true }))]);\n  }\n  // A canceled task sends nothing (nothing below waits before the submit).\n  if (ac.signal.aborted) return [2];\n  const c = check(body, d, env, false);\n' $'  const c = check(body, d, env, false);\n  let open;\n  while (num && !ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {\n    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener(\'abort\', r, { once: true }))]);\n  }\n  // A canceled task sends nothing (nothing below waits before the submit).\n  if (ac.signal.aborted) return [2];\n'
+	'wait gives the oldest ticket' gpu_send_results game.js 'const x = m.get(num);' 'const x = m.values().next().value;'
+	'the error of a sent list is dropped' gpu_send_results game.js 'end(err ? [' 'end(0 ? ['
+	'a failed list nobody waited for is silent' gpu_send_scope game.js 'status === 200 || console.error(' 'status === 200 || String('
+	'a ticket outlives its scope' gpu_send_scope game.js 'm.forEach((y, id) => y.sc === sc && drop(m, id))' '0'
 )
 # game_here K: whether this part runs mutant K of the list above.
 game_here() {

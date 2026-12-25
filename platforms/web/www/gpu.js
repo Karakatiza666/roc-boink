@@ -29,7 +29,7 @@
 //       WebGPU core does not give, bytes in a depth format, GENERATE on a format with no CPU mips.
 //   132 to 135 (sampler, Target surface, render pipeline, bind group): render.js (the page's
 //   add-on `render`); 136 command list, 137 limits and the frame loop of an app with a `game` (0,
-//   from runtime.js): game.js (the add-on `game`). Both on this table.
+//   from runtime.js), 138 wait for a sent list: game.js (the add-on `game`). Both on this table.
 // Statuses: 2 canceled (runtime.js), 8 out of memory, 9 invalid (`text`), 11 device lost.
 
 // The live handle tables of the page, for gpuStats.
@@ -321,7 +321,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     return (dev ??= open().catch((e) => [11, msg(e)]));
   }
   async function wait(k, num, text, body, task, ac) {
-    if (!k || k > 131 && k < 138) return (await addon(k && k < 136 ? 'render' : 'game')).game(k, num, text, body, ac, { h, get, device, names, free, addon, lost: () => lost, root });
+    if (!k || k > 131 && k < 139) return (await addon(k && k < 136 ? 'render' : 'game')).game(k, num, text, body, ac, { h, get, device, names, free, addon, task, lost: _ => lost, root });
     if (k > 131) return [3, `no GPU kind ${k}`];
     const d = await device();
     if (Array.isArray(d)) return d;
