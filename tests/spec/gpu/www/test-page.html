@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- platforms/web/www/index.html (adapted from Joy, Apache-2.0; licenses/joy/) with a hold of the GPU fence. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink</title>
+  <style>body { font: 20px sans-serif; padding: 20px } button { font-size: 20px; margin: 0 8px }</style>
+</head>
+<body>
+  <div id="app"></div>
+  <script>
+    // `page-script hold-gpu` (tests/spec/specs/gpu_send.scm): the page does not learn that the GPU
+    // has finished (`onSubmittedWorkDone`) until `release-gpu`.
+    let held = false;
+    window.pageScripts = { 'hold-gpu': () => (held = true), 'release-gpu': () => (held = false) };
+    if (window.GPUQueue) {
+      const done = GPUQueue.prototype.onSubmittedWorkDone;
+      GPUQueue.prototype.onSubmittedWorkDone = async function () {
+        await done.call(this);
+        while (held) await new Promise((r) => setTimeout(r, 5));
+      };
+    }
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    // Check mode compares the live DOM with the static render after each
+    // update (the render law). Add ?nocheck to the URL to turn it off.
+    // After a trap the app restarts from `init!`, at most 3 times (?restarts=N for another
+    // limit); then `onFatal` (here a test hook of the spec runner, else console.error).
+    const restarts = new URLSearchParams(location.search).get('restarts');
+    window.app = await mount({
+      wasm: './app.wasm',
+      root: document.getElementById('app'),
+      flags: '',
+      addons: { router: () => import('./router.js'), pointer: () => import('./pointer.js'), stream: () => import('./stream.js'), locks: () => import('./locks.js'), gpu: () => import('./gpu.js'), jobs: () => import('./jobs.js'), game: () => import('./game.js'), render: () => import('./render.js'), controls: () => import('./controls.js') },
+      check: !location.search.includes('nocheck'),
+      restarts: restarts === null ? undefined : Number(restarts),
+      onFatal: window.testFatal,
+    });
+  </script>
+</body>
+</html>

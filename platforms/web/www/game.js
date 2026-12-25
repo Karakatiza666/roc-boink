@@ -56,7 +56,7 @@ export async function game(k, num, text, body, ac, env) {
   reader ??= await env.addon('controls').then((m) => m.controls, () => null);
   const s = stateOf(env);
   if (!k) return loop(num, text, body, env, s);
-  return task(k, body, env, s);
+  return task(k, body, env, s, ac);
 }
 
 // A report record of `Frame.Raw.events`: op, then words, then a text with its byte count.
@@ -419,7 +419,7 @@ function encode(s, d, b, c, frame, take) {
 }
 
 // Kinds 136 and 137 from a task: the answer [status, text, body].
-async function task(k, body, env, s) {
+async function task(k, body, env, s, ac) {
   const d = await env.device();
   if (Array.isArray(d)) return d;
   if (env.lost()) return [11, env.lost()];
@@ -434,7 +434,10 @@ async function task(k, body, env, s) {
   // A task's own slab, not one of the ring: the task waits for it.
   const slab = c.readBytes || c.plan.some((r) => r.op === 0x0208) ? { buf: d.createBuffer({ size: pow2(c.readBytes + 8 * READ_RECORDS), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: true } : null;
   c.split = -1;
-  const { err, records } = await encode(s, d, body, c, 0, () => slab)[0].done;
+  const [job] = encode(s, d, body, c, 0, () => slab);
+  // With no read there is no map to wait on: wait for the queue, or for the task's cancel.
+  if (!slab) await Promise.race([d.queue.onSubmittedWorkDone(), new Promise((r) => ac.signal.addEventListener('abort', r, { once: true }))]);
+  const { err, records } = await job.done;
   slab?.buf.destroy();
   if (err) return [9, `command 4294967295: ${err.message}`];
   return [200, '', listOf(records)];

@@ -54,6 +54,7 @@
 
 ### Changed
 
+- On the web, `Gpu.submit!` and `Render.submit!` of a command list with no `read_buffer` wait until the GPU has finished, as their doc comments say and as on the other hosts. Before, they returned as soon as the list was accepted.
 - `boink build` and `boink site` of an app on a checkout of this repository strip the comments of its runtime and add-ons without Node.js. The release script does the same with `boink strip-js`.
 - `boink dev` on the web answers 403 to a request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` (any port). It sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` header.
 - The Talon install line is `tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned`: Talon builds boink with the Roc nightly of the release.

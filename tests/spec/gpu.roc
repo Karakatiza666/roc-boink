@@ -326,6 +326,18 @@ long! = |io| {
 	)
 }
 
+# A list with no read: `submit!` waits for the GPU all the same (gpu_send.scm).
+send! : Io(Model) => Try(Str, GpuDevice.Error)
+send! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	b = gpu.upload!({ usage: [Storage], owner: Task }, u32s([5, 6]))?
+	p = gpu.pipeline!(doubler)?
+	note!(io, "sending")
+	_ = gpu.submit!(Encoder.new({}).dispatch(p, 2, 1).bind(b.id))?
+	Ok("waited")
+}
+
 after! : Io(Model) => Try(Str, GpuDevice.Error)
 after! = |io| {
 	device = GpuDevice.open!(io)?
@@ -565,6 +577,13 @@ view =
 				"commands",
 				|m, ctx| {
 					ctx.run!(|io| group!(io, commands!))
+					m
+				},
+			),
+			button(
+				"send",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, send!))
 					m
 				},
 			),

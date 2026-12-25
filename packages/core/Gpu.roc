@@ -74,7 +74,8 @@ Gpu(s) :: { device : GpuDevice(s) }.{
 
 	## Run `items` invocations in one dimension (`global_invocation_id.x` from 0 to `items - 1`,
 	## rounded up to whole workgroups). Waits until the GPU has finished. The limit is 65535
-	## workgroups: for more, use `dispatch_grid!`.
+	## workgroups: for more, use `dispatch_grid!`. For several dispatches in a row use `submit!`
+	## with an `Encoder`: one wait for all of them.
 	dispatch! : Gpu(s), Gpu.Pipeline, List(Gpu.Bind), U32 => Try({}, GpuDevice.Error)
 	dispatch! = |g, p, binds, items| {
 		_ = g.device.op!(125, p.id, "${ids_text(binds)}\t${items.to_str()}", [])?
