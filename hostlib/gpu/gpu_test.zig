@@ -866,7 +866,7 @@ test "kinds 136 and 137: a task list, its errors, the limits" {
     try std.testing.expect(std.mem.indexOf(u8, b.text, "command 0: stale") != null);
     var later = try List.init();
     defer later.deinit();
-    try later.rec(0x0209, &.{ 1, 1, 0, 0 });
+    try later.rec(0x010D, &.{});
     var u = f.submit(&later);
     defer u.deinit(gpa);
     try expectStatus(3, &u);
@@ -881,7 +881,7 @@ test "kinds 136 and 137: a task list, its errors, the limits" {
     var lim = call(f.s, 137, 0, "", "", 0);
     defer lim.deinit(gpa);
     try expectStatus(200, &lim);
-    for ([_][]const u8{ "storage_buffers ", "storage_binding ", "\nbuffer ", "storage_offset 256", "workgroups ", "invocations ", "workgroup_bytes ", "readback_bytes 4194304", "readback_records 256", "indirect 0", "timestamps 0" }) |part|
+    for ([_][]const u8{ "storage_buffers ", "storage_binding ", "\nbuffer ", "storage_offset 256", "workgroups ", "invocations ", "workgroup_bytes ", "readback_bytes 4194304", "readback_records 256", "indirect 1", "timestamps 0" }) |part|
         try std.testing.expect(std.mem.indexOf(u8, lim.text, part) != null);
 }
 
@@ -1241,6 +1241,139 @@ test "render: bind groups, instances, offsets, scissor, viewport, keep and blend
     try none.rec(0x0104, &.{ 0, id(set[0]), 0 });
     try none.rec(0x0102, &.{});
     try refused(x.f.submit(&none), 9, "command 1: 0 dynamic offsets for 1");
+}
+
+// The arguments of the indirect test, by word: nothing at 0, a dispatch of 3 groups at byte 16, a
+// draw of 6 vertices and 2 instances at 32, an indexed draw of 6 indices and 3 instances from
+// index 6 with base vertex -12 at 48.
+const indirect_words = [17]u32{ 1, 1, 1, 0, 3, 1, 1, 0, 6, 2, 0, 0, 6, 3, 6, 0xFFFFFFF4, 0 };
+
+const mark_wgsl =
+    \\@group(0) @binding(0) var<storage, read_write> v : array<u32>;
+    \\@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id : vec3<u32>) {
+    \\  if (id.x < arrayLength(&v)) { v[id.x] = id.x + 1u; }
+    \\}
+;
+
+// A column of 1 by 4 pixels for each instance, at the number that the storage buffer holds.
+const columns_wgsl =
+    \\@group(0) @binding(0) var<storage, read> at : array<u32>;
+    \\@vertex fn vs(@builtin(vertex_index) i : u32, @builtin(instance_index) n : u32) -> @builtin(position) vec4<f32> {
+    \\  var c = array<vec2<f32>, 6>(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0));
+    \\  return vec4<f32>((f32(at[n]) + c[i].x) * 0.5 - 1.0, c[i].y * 2.0 - 1.0, 0.0, 1.0);
+    \\}
+    \\@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }
+;
+
+const columns_shape = "mark\nvertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\ntarget\tRgba8\tReplace\ngroup\nslot\t0\tVertex\tStorage\t4";
+
+test "indirect: a dispatch, a draw and an indexed draw read their arguments from a buffer" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const args = try made(call(x.f.s, 123, 68, "65\tapp", "", 0));
+    const marks = try x.f.buffer(16);
+    const plain = try x.f.buffer(32);
+    const small = try made(call(x.f.s, 123, 32, "65\tapp", "", 0));
+    const number = try x.f.pipeline(mark_wgsl, "main\n1\n0 rw 4\n");
+    const draw = try x.pipeline(columns_wgsl, columns_shape);
+    const set = try made(x.group(draw, "0", "Buf\t{d}\t0\t0", .{marks}));
+    const indices = try x.upload("8", &.{ 0, 0, 0, 0x000D_000C, 0x000F_000E, 0x0011_0010 });
+
+    var w = try List.init();
+    defer w.deinit();
+    try w.write(args, 0, &indirect_words);
+    try w.rec(0x0209, &.{ id(number), id(args), 16, 0, 1, id(marks), 0, 0, 0, 0 });
+    try w.read(marks, 0, 16, 1);
+    var t = x.f.submit(&w);
+    defer t.deinit(gpa);
+    try expectStatus(200, &t);
+    var out: [8]Read = undefined;
+    const reads = try readsOf(t.body, &out);
+    for ([_]u32{ 1, 2, 3, 0 }, 0..) |want, i| try std.testing.expectEqual(want, u32At(reads[0].data, i));
+
+    const red = 0xFF0000FF;
+    const black_word = 0xFF000000;
+    const Case = struct { record: []const u32, index: bool = false, want: [4]u32 };
+    for ([_]Case{
+        .{ .record = &.{ 0x0107, 6, 2, 0, 0 }, .want = .{ black_word, red, red, black_word } },
+        .{ .record = &.{ 0x010B, id(args), 32, 0 }, .want = .{ black_word, red, red, black_word } },
+        .{ .record = &.{ 0x010C, id(args), 48, 0 }, .index = true, .want = .{ black_word, red, red, red } },
+    }) |case| {
+        var l = try List.init();
+        defer l.deinit();
+        try x.pass(&l, x.target, 0, black, 0);
+        try l.rec(0x0103, &.{id(draw)});
+        try l.rec(0x0104, &.{ 0, id(set), 0 });
+        if (case.index) try l.rec(0x0106, &.{ id(indices), 16, 0, 0 });
+        try l.rec(case.record[0], case.record[1..]);
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual(case.want, try x.shot(&l, 4, .{ 0, 1, 2, 3 }));
+    }
+
+    // A count over the device limit runs nothing (the indirect validation of wgpu).
+    var over = try List.init();
+    defer over.deinit();
+    try over.write(args, 16, &.{ 0x10_0000, 1, 1 });
+    try over.rec(0x0207, &.{ id(marks), 0, 0, 0, 0 });
+    try over.rec(0x0209, &.{ id(number), id(args), 16, 0, 1, id(marks), 0, 0, 0, 0 });
+    try over.read(marks, 0, 4, 1);
+    var o = x.f.submit(&over);
+    defer o.deinit(gpa);
+    try expectStatus(200, &o);
+    try std.testing.expectEqual(@as(u32, 0), u32At((try readsOf(o.body, &out))[0].data, 0));
+
+    // What the host refuses: a dispatch record, then a draw record inside a pass.
+    const dispatch = struct {
+        fn f(l: *List, p: u64, a: u32, offset: u32, bound: u64) !void {
+            try l.rec(0x0209, &.{ id(p), a, offset, 0, 1, id(bound), 0, 0, 0, 0 });
+        }
+    }.f;
+    const Bad = struct { args: u32, offset: u32, part: []const u8, bound: u64 };
+    for ([_]Bad{
+        .{ .args = id(plain), .offset = 0, .part = "no Indirect usage", .bound = marks },
+        .{ .args = id(small), .offset = 2, .part = "indirect 2+12 of 32 bytes", .bound = marks },
+        .{ .args = id(small), .offset = 24, .part = "indirect 24+12 of 32 bytes", .bound = marks },
+        .{ .args = 99999, .offset = 0, .part = "stale or wrong handle 99999", .bound = marks },
+        .{ .args = id(small), .offset = 0, .part = "bound rw in this dispatch", .bound = small },
+    }) |case| {
+        var l = try List.init();
+        defer l.deinit();
+        try dispatch(&l, number, case.args, case.offset, case.bound);
+        try refused(x.f.submit(&l), 9, case.part);
+    }
+    var last = try List.init();
+    defer last.deinit();
+    try dispatch(&last, number, id(small), 20, marks);
+    try ran(x.f.submit(&last));
+    for ([_]struct { op: u32, size: u32 }{ .{ .op = 0x010B, .size = 16 }, .{ .op = 0x010C, .size = 20 } }) |d| {
+        const cases = [_]struct { args: u32, offset: u32, part: ?[]const u8 }{
+            .{ .args = id(plain), .offset = 0, .part = "no Indirect usage" },
+            .{ .args = id(small), .offset = 2, .part = "offset: a multiple of 4" },
+            .{ .args = id(small), .offset = 36 - d.size, .part = "of 32 bytes" },
+            .{ .args = id(small), .offset = 32 - d.size, .part = null },
+        };
+        for (cases) |case| {
+            var l = try List.init();
+            defer l.deinit();
+            try x.pass(&l, x.target, 0, black, 0);
+            try l.rec(0x0103, &.{id(draw)});
+            try l.rec(0x0104, &.{ 0, id(set), 0 });
+            try l.rec(0x0106, &.{ id(indices), 16, 0, 0 });
+            try l.rec(d.op, &.{ case.args, case.offset, 0 });
+            try l.rec(0x0102, &.{});
+            if (case.part) |p| try refused(x.f.submit(&l), 9, p) else try ran(x.f.submit(&l));
+        }
+    }
+    var outside = try List.init();
+    defer outside.deinit();
+    try outside.rec(0x010B, &.{ id(small), 0, 0 });
+    try refused(x.f.submit(&outside), 9, "a render record outside a pass");
+}
+
+fn ran(a: gpu.Answer) !void {
+    var x = a;
+    defer x.deinit(gpa);
+    try expectStatus(200, &x);
 }
 
 test "render: a Target surface has one mode, is no kernel resource and takes the canvas size" {

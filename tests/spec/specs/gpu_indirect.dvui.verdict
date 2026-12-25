@@ -1,0 +1,8 @@
+test "GPU indirect: arguments from a buffer, and vertex shaders that read storage"
+ok 1 host "sim"
+ok 2 click css "#indirect"
+ok 3 until 10000 expect-text css "#log" "limit yes; dispatched 1,2,3,0; storage ff000000,ff0000ff,ff0000ff,ff000000; draw ff000000,ff0000ff,ff0000ff,ff000000; indexed ff000000,ff0000ff,ff0000ff,ff0000ff"
+ok 4 click css "#errors"
+ok 5 until 10000 expect-text css "#log" "limit yes; dispatched 1,2,3,0; storage ff000000,ff0000ff,ff0000ff,ff000000; draw ff000000,ff0000ff,ff0000ff,ff000000; indexed ff000000,ff0000ff,ff0000ff,ff0000ff | dispatch usage invalid command 0, offset invalid command 0, past invalid command 0, last ran, stale invalid command 0, own invalid command 0, in pass invalid command 3; draw usage invalid command 3, offset invalid command 3, past invalid command 3, last ran, outside invalid command 0; indexed usage invalid command 4, offset invalid command 4, past invalid command 4, last ran"
+ok 6 expect-law
+passed 6 of 6

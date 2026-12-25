@@ -111,7 +111,7 @@ mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm examples/dvui/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
 # The shared GPU specs on DVUI need libboink_gpu and wgpu-native (spec-dvui-gpu -Dgpu,
 # SPEC_DVUI_GPU=1): that run takes them alone, with the GPU mutants; spec-dvui leaves them out.
-gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_readback.scm tests/blitz/gpu_target/surface.scm"
+gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_readback.scm tests/blitz/gpu_target/surface.scm tests/spec/specs/gpu_indirect.scm tests/spec/specs/gpu_atomics.scm"
 dvui_gpu=0
 if [ "$host" = dvui ] && [ "${SPEC_DVUI_GPU:-}" = 1 ]; then
 	[ -n "${BOINK_GPU_LIB:-}" ] && [ -n "${BOINK_WGPU_LIB:-}" ] || { echo "spec-dvui: SPEC_DVUI_GPU=1 needs --gpu-lib and --wgpu-lib" >&2; exit 2; }

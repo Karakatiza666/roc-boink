@@ -1,0 +1,6 @@
+test "GPU atomics: atomic and workgroup kernels give the CPU result"
+ok 1 host "sim"
+ok 2 click css "#atomics"
+ok 3 until 10000 expect-text css "#log" "histogram ok; scan ok; append ok; window ok; ops 9,1,7"
+ok 4 expect-law
+passed 4 of 4

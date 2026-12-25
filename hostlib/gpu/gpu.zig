@@ -755,7 +755,7 @@ const RenderPipeline = struct {
 const BindGroup = struct { group: c.WGPUBindGroup, dynamic: u32 };
 
 const Obj = union(enum) {
-    buffer: struct { b: c.WGPUBuffer, len: u64 },
+    buffer: struct { b: c.WGPUBuffer, len: u64, indirect: bool },
     texture: c.WGPUTexture,
     surface: *Surface,
     pipeline: Pipeline,
@@ -1179,6 +1179,9 @@ const Gpu = struct {
         var extras = std.mem.zeroes(c.WGPUInstanceExtras);
         extras.chain.sType = c.WGPUSType_InstanceExtras;
         extras.backends = bits;
+        // An indirect call over a device limit does nothing, as on the web (without the flag it is
+        // the driver's).
+        extras.flags = c.WGPUInstanceFlag_ValidationIndirectCall;
         g.display = if (bits & c.WGPUInstanceBackend_GL != 0) g.glDisplay(want) else null;
         if (g.display) |d| switch (d) {
             .xlib => |display| {
@@ -1349,7 +1352,7 @@ const Gpu = struct {
             return err;
         }
         if (b == null) return .{ .status = 8 };
-        const id = g.handles.add(.buffer, owner, .{ .buffer = .{ .b = b, .len = size } }) catch {
+        const id = g.handles.add(.buffer, owner, .{ .buffer = .{ .b = b, .len = size, .indirect = usage & 64 != 0 } }) catch {
             lib.wgpuBufferRelease(b);
             return .{ .status = 8 };
         };
@@ -1564,7 +1567,7 @@ const Gpu = struct {
     // Kind 137: a line "NAME VALUE" per limit (CMDS 6.2).
     fn limitsAnswer(g: *Gpu) Answer {
         const l = g.limits;
-        return g.text200("storage_buffers {d}\nstorage_binding {d}\nbuffer {d}\nstorage_offset {d}\nworkgroups {d}\ninvocations {d}\nworkgroup_bytes {d}\nreadback_bytes {d}\nreadback_records {d}\nindirect 0\ntimestamps 0\n", .{ l.maxStorageBuffersPerShaderStage, l.maxStorageBufferBindingSize, l.maxBufferSize, commands.window_align, l.maxComputeWorkgroupsPerDimension, l.maxComputeInvocationsPerWorkgroup, l.maxComputeWorkgroupStorageSize, commands.max_read_bytes, commands.max_reads });
+        return g.text200("storage_buffers {d}\nstorage_binding {d}\nbuffer {d}\nstorage_offset {d}\nworkgroups {d}\ninvocations {d}\nworkgroup_bytes {d}\nreadback_bytes {d}\nreadback_records {d}\nindirect {d}\ntimestamps 0\n", .{ l.maxStorageBuffersPerShaderStage, l.maxStorageBufferBindingSize, l.maxBufferSize, commands.window_align, l.maxComputeWorkgroupsPerDimension, l.maxComputeInvocationsPerWorkgroup, l.maxComputeWorkgroupStorageSize, commands.max_read_bytes, commands.max_reads, @intFromBool(l.maxComputeInvocationsPerWorkgroup > 0) });
     }
 
     fn text200(g: *Gpu, comptime fmt: []const u8, args: anytype) Answer {
@@ -1675,6 +1678,8 @@ const Gpu = struct {
                     if (x.bits != 16 and x.bits != 32) return failed(9, i, "an index of {d} bits", .{x.bits});
                 },
                 .draw, .draw_indexed, .viewport, .scissor => {},
+                .draw_indirect => |x| if (g.checkIndirect(x, 16, i)) |f| return f,
+                .draw_indexed_indirect => |x| if (g.checkIndirect(x, 20, i)) |f| return f,
                 .write_texture => |x| if (g.checkWriteTexture(x, i)) |f| return f,
                 .later => return failed(3, i, "op 0x{x} is not on {s} yet", .{ r.op, g.s.opts.host }),
                 .dispatch => |d| if (g.checkDispatch(d, i)) |f| return f,
@@ -1711,6 +1716,15 @@ const Gpu = struct {
         const b = g.bufferOf(id) orelse return staleAt(i, id);
         // wgpu takes no empty slice.
         if (offset % 4 != 0 or offset > b.len or offset >= table.pad4(b.len)) return failed(9, i, "offset {d} of {d} bytes (a multiple of 4)", .{ offset, b.len });
+        return null;
+    }
+
+    /// The `size` bytes of indirect arguments: a live buffer of the `Indirect` usage, an offset
+    /// that is a multiple of 4, inside the buffer.
+    fn checkIndirect(g: *Gpu, x: commands.Indirect, size: u64, i: u32) ?Fail {
+        const b = g.bufferOf(x.buffer) orelse return staleAt(i, x.buffer);
+        if (!b.indirect) return failed(9, i, "buffer {d} has no Indirect usage", .{x.buffer});
+        if (x.offset % 4 != 0 or !commands.within(x.offset, size, b.len)) return failed(9, i, "indirect {d}+{d} of {d} bytes (offset: a multiple of 4)", .{ x.offset, size, b.len });
         return null;
     }
 
@@ -1754,6 +1768,14 @@ const Gpu = struct {
                 },
                 else => return staleAt(i, en.id),
             }
+        }
+        if (d.indirect) |x| {
+            if (g.checkIndirect(x, 12, i)) |f| return f;
+            // The dispatch must not write the buffer that it takes its counts from.
+            for (p.bindings, 0..) |b, k| {
+                if (b.access == .read_write and d.entry(k).id == x.buffer) return failed(9, i, "the indirect buffer {d} is bound rw in this dispatch", .{x.buffer});
+            }
+            return null;
         }
         const groups = dispatchGroups(d, p.workgroup);
         const max = g.limits.maxComputeWorkgroupsPerDimension;
@@ -1809,6 +1831,7 @@ const Gpu = struct {
             }
             if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
         }
+        if (d.indirect) |x| return lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, x.offset);
         const groups = dispatchGroups(d, p.workgroup);
         if (groups[0] > 0 and groups[1] > 0 and groups[2] > 0) lib.wgpuComputePassEncoderDispatchWorkgroups(pass, groups[0], groups[1], groups[2]);
     }
@@ -2014,6 +2037,8 @@ const Gpu = struct {
                 .index => |x| if (draw != null) lib.wgpuRenderPassEncoderSetIndexBuffer(draw, g.bufferOf(x.buffer).?.b, if (x.bits == 16) c.WGPUIndexFormat_Uint16 else c.WGPUIndexFormat_Uint32, x.offset, c.WGPU_WHOLE_SIZE),
                 .draw => |n| if (draw != null) lib.wgpuRenderPassEncoderDraw(draw, n[0], n[1], n[2], n[3]),
                 .draw_indexed => |x| if (draw != null) lib.wgpuRenderPassEncoderDrawIndexed(draw, x.indices, x.instances, x.first, x.base, x.first_instance),
+                .draw_indirect => |x| if (draw != null) lib.wgpuRenderPassEncoderDrawIndirect(draw, g.bufferOf(x.buffer).?.b, x.offset),
+                .draw_indexed_indirect => |x| if (draw != null) lib.wgpuRenderPassEncoderDrawIndexedIndirect(draw, g.bufferOf(x.buffer).?.b, x.offset),
                 .viewport => |v| if (draw != null) lib.wgpuRenderPassEncoderSetViewport(draw, v[0], v[1], v[2], v[3], v[4], v[5]),
                 .scissor => |x| if (draw != null) lib.wgpuRenderPassEncoderSetScissorRect(draw, x[0], x[1], x[2], x[3]),
                 .write_texture => |w| {
@@ -3177,6 +3202,7 @@ const Dyn = struct {
     pub var wgpuCommandEncoderFinish: *const @TypeOf(c.wgpuCommandEncoderFinish) = undefined;
     pub var wgpuCommandEncoderRelease: *const @TypeOf(c.wgpuCommandEncoderRelease) = undefined;
     pub var wgpuComputePassEncoderDispatchWorkgroups: *const @TypeOf(c.wgpuComputePassEncoderDispatchWorkgroups) = undefined;
+    pub var wgpuComputePassEncoderDispatchWorkgroupsIndirect: *const @TypeOf(c.wgpuComputePassEncoderDispatchWorkgroupsIndirect) = undefined;
     pub var wgpuComputePassEncoderEnd: *const @TypeOf(c.wgpuComputePassEncoderEnd) = undefined;
     pub var wgpuComputePassEncoderRelease: *const @TypeOf(c.wgpuComputePassEncoderRelease) = undefined;
     pub var wgpuComputePassEncoderSetBindGroup: *const @TypeOf(c.wgpuComputePassEncoderSetBindGroup) = undefined;
@@ -3212,6 +3238,8 @@ const Dyn = struct {
     pub var wgpuQueueWriteTexture: *const @TypeOf(c.wgpuQueueWriteTexture) = undefined;
     pub var wgpuRenderPassEncoderDraw: *const @TypeOf(c.wgpuRenderPassEncoderDraw) = undefined;
     pub var wgpuRenderPassEncoderDrawIndexed: *const @TypeOf(c.wgpuRenderPassEncoderDrawIndexed) = undefined;
+    pub var wgpuRenderPassEncoderDrawIndexedIndirect: *const @TypeOf(c.wgpuRenderPassEncoderDrawIndexedIndirect) = undefined;
+    pub var wgpuRenderPassEncoderDrawIndirect: *const @TypeOf(c.wgpuRenderPassEncoderDrawIndirect) = undefined;
     pub var wgpuRenderPassEncoderEnd: *const @TypeOf(c.wgpuRenderPassEncoderEnd) = undefined;
     pub var wgpuRenderPassEncoderRelease: *const @TypeOf(c.wgpuRenderPassEncoderRelease) = undefined;
     pub var wgpuRenderPassEncoderSetBindGroup: *const @TypeOf(c.wgpuRenderPassEncoderSetBindGroup) = undefined;
@@ -3267,6 +3295,7 @@ const Dyn = struct {
         "wgpuCommandEncoderFinish",
         "wgpuCommandEncoderRelease",
         "wgpuComputePassEncoderDispatchWorkgroups",
+        "wgpuComputePassEncoderDispatchWorkgroupsIndirect",
         "wgpuComputePassEncoderEnd",
         "wgpuComputePassEncoderRelease",
         "wgpuComputePassEncoderSetBindGroup",
@@ -3302,6 +3331,8 @@ const Dyn = struct {
         "wgpuQueueWriteTexture",
         "wgpuRenderPassEncoderDraw",
         "wgpuRenderPassEncoderDrawIndexed",
+        "wgpuRenderPassEncoderDrawIndexedIndirect",
+        "wgpuRenderPassEncoderDrawIndirect",
         "wgpuRenderPassEncoderEnd",
         "wgpuRenderPassEncoderRelease",
         "wgpuRenderPassEncoderSetBindGroup",

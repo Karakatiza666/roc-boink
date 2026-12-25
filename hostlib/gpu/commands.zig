@@ -77,9 +77,12 @@ pub const Cmd = union(enum) {
     /// x, y, width, height, min depth, max depth.
     viewport: [6]f32,
     scissor: [4]u32,
+    /// 0x010B `DrawIndirect` and 0x010C `DrawIndexedIndirect`: the arguments are at `offset` of `buffer`.
+    draw_indirect: Indirect,
+    draw_indexed_indirect: Indirect,
     /// 0x0202 `WriteTexture`: `data` has `bytes_per_row` bytes a row.
     write_texture: struct { texture: u32, x: u32, y: u32, w: u32, h: u32, bytes_per_row: u32, data: []const u8 },
-    /// An op that no native host runs yet (indirect, or a later render op).
+    /// A render op that no native host runs yet.
     later,
 };
 
@@ -89,8 +92,11 @@ fn float(a: []const u8, i: usize) f32 {
 
 /// A render record: it is inside a pass, or begins one.
 pub fn isRender(op: u16) bool {
-    return op >= 0x0101 and op <= 0x010A;
+    return op >= 0x0101 and op <= 0x010C;
 }
+
+/// Arguments in a buffer: of a dispatch 12 bytes, of a draw 16, of an indexed draw 20.
+pub const Indirect = struct { buffer: u32, offset: u64 };
 
 pub const Read = struct { buffer: u32, offset: u64, len: u32, tag: u32, stamp: u64 };
 
@@ -105,6 +111,8 @@ pub const Dispatch = struct {
     invocations: bool,
     windows: bool,
     entries: []const u8,
+    /// 0x0209: the workgroups are three words of this buffer; `x`, `y`, `z` are not used.
+    indirect: ?Indirect = null,
 
     pub const Entry = struct { id: u32, offset: u64 = 0, size: u64 = 0 };
 
@@ -138,6 +146,17 @@ pub fn decode(r: Record) error{ BadLength, UnknownOp }!Cmd {
             const windows = r.op == 0x0205;
             if (n != 5 + @as(u64, k) * @as(u64, if (windows) 5 else 1)) return error.BadLength;
             return .{ .dispatch = .{ .pipeline = word(a, 0), .x = word(a, 1), .y = word(a, 2), .z = word(a, 3), .n = k, .invocations = !windows, .windows = windows, .entries = a[20..] } };
+        },
+        0x0209 => {
+            if (n < 5) return error.BadLength;
+            const k = word(a, 4);
+            if (n != 5 + @as(u64, k) * 5) return error.BadLength;
+            return .{ .dispatch = .{ .pipeline = word(a, 0), .x = 0, .y = 0, .z = 0, .n = k, .invocations = false, .windows = true, .entries = a[20..], .indirect = .{ .buffer = word(a, 1), .offset = wide(a, 2) } } };
+        },
+        0x010B, 0x010C => {
+            if (n != 3) return error.BadLength;
+            const x: Indirect = .{ .buffer = word(a, 0), .offset = wide(a, 1) };
+            return if (r.op == 0x010B) .{ .draw_indirect = x } else .{ .draw_indexed_indirect = x };
         },
         0x0206 => {
             if (n != 8) return error.BadLength;
@@ -206,7 +225,7 @@ pub fn decode(r: Record) error{ BadLength, UnknownOp }!Cmd {
             return .{ .write_texture = .{ .texture = word(a, 0), .x = word(a, 1), .y = word(a, 2), .w = word(a, 3), .h = word(a, 4), .bytes_per_row = word(a, 5), .data = a[28..][0..count] } };
         },
         // Every later render op too, as the web and Blitz answer it.
-        0x010B...0x01FF, 0x0209 => return .later,
+        0x010D...0x01FF => return .later,
         else => return error.UnknownOp,
     }
 }
@@ -370,8 +389,19 @@ test "arguments: each op, a wrong length and an unknown op" {
     try t.expectError(error.BadLength, decode(rec(0x0104, &words(&.{ 1, 5, 1 }))));
     try t.expectError(error.BadLength, decode(rec(0x0202, &words(&.{ 7, 1, 2, 2, 1, 8, 5, 1 }))));
     try t.expectEqual(Cmd.end_pass, try decode(rec(0x0102, "")));
-    try t.expectEqual(Cmd.later, try decode(rec(0x010B, "")));
-    try t.expect(isRender(0x0101) and isRender(0x010A) and !isRender(0x010B) and !isRender(0x0201));
+    const ni = (try decode(rec(0x010B, &words(&.{ 7, 16, 1 })))).draw_indirect;
+    try t.expect(ni.buffer == 7 and ni.offset == 0x1_0000_0010);
+    const nx = (try decode(rec(0x010C, &words(&.{ 9, 20, 0 })))).draw_indexed_indirect;
+    try t.expect(nx.buffer == 9 and nx.offset == 20);
+    const dx = (try decode(rec(0x0209, &words(&.{ 3, 7, 16, 0, 1, 9, 256, 0, 4, 0 })))).dispatch;
+    try t.expect(dx.pipeline == 3 and dx.windows and !dx.invocations and dx.indirect.?.buffer == 7 and dx.indirect.?.offset == 16);
+    try t.expectEqual(Dispatch.Entry{ .id = 9, .offset = 256, .size = 4 }, dx.entry(0));
+    try t.expectError(error.BadLength, decode(rec(0x0209, &words(&.{ 3, 7, 16, 0, 1, 9 }))));
+    try t.expectError(error.BadLength, decode(rec(0x0209, &words(&.{ 3, 7, 16, 0 }))));
+    try t.expectError(error.BadLength, decode(rec(0x010B, &words(&.{ 7, 16 }))));
+    try t.expectError(error.BadLength, decode(rec(0x010C, &words(&.{ 7, 16, 0, 0 }))));
+    try t.expectEqual(Cmd.later, try decode(rec(0x010D, "")));
+    try t.expect(isRender(0x0101) and isRender(0x010C) and !isRender(0x010D) and !isRender(0x0201));
 }
 
 test "windows, copies and clears (R5, R8, R9)" {

@@ -60,6 +60,14 @@ muts = [
     ("render: a kernel writes a Target surface", G, 'if (e.kind == .surface and e.obj.surface.target) return failed', 'if (e.kind == .surface and e.obj.surface.w == 9999) return failed', "render: a Target"),
     ("render: kind 125 writes a Target surface", G, "if (e.kind == .surface and e.obj.surface.target) return g.textAnswer", "if (e.kind == .surface and e.obj.surface.w == 9999) return g.textAnswer", "render: a Target"),
     ("render: a Target surface shows only after frame!", G, "if (sf.target) if (g.blitTo(sf, sf.screen)) |err| return err;", "", "render: a Target"),
+    # The indirect ops (the "indirect" test of gpu_test.zig).
+    ("indirect: no usage check", G, "if (!b.indirect) return failed", "if (!b.indirect and i == 9999) return failed", "indirect"),
+    ("indirect: no offset check", G, "if (x.offset % 4 != 0 or !commands.within(x.offset, size, b.len)) return", "if (x.offset == 9999) return", "indirect"),
+    ("indirect: a dispatch may write its own arguments", G, "if (b.access == .read_write and d.entry(k).id == x.buffer) return", "if (b.access == .surface and d.entry(k).id == x.buffer) return", "indirect"),
+    ("indirect: a draw reads from offset 0", G, "lib.wgpuRenderPassEncoderDrawIndirect(draw, g.bufferOf(x.buffer).?.b, x.offset)", "lib.wgpuRenderPassEncoderDrawIndirect(draw, g.bufferOf(x.buffer).?.b, 0)", "indirect"),
+    ("indirect: an indexed draw reads from offset 0", G, "lib.wgpuRenderPassEncoderDrawIndexedIndirect(draw, g.bufferOf(x.buffer).?.b, x.offset)", "lib.wgpuRenderPassEncoderDrawIndexedIndirect(draw, g.bufferOf(x.buffer).?.b, 0)", "indirect"),
+    ("indirect: a dispatch reads from offset 0", G, "lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, x.offset)", "lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, 0)", "indirect"),
+    ("indirect: no validation of the counts", G, "extras.flags = c.WGPUInstanceFlag_ValidationIndirectCall;", "extras.flags = c.WGPUInstanceFlag_Empty;", "indirect"),
     # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
     ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),
     ("P: the canvas texture is not bound", P, "const t = p.s.canvasTexture(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),
