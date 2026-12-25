@@ -815,7 +815,7 @@ With a table (CPU twin, 48 by 32 pixels, chunk 5; a pixel differs when its colou
 | 3000 iterations, pixel `1e-11` | 122; 91 | 11 | 15; 15 |
 | 3000 iterations near a seahorse, pixel `1e-11` | 450; 324 | 89 | 106; 104 |
 
-The differences with the plain twin are pixels at the boundary, and the table adds no difference from F64. A step of `2^-20 |2 Z|` gives 157 pixels in the last view, and the test refuses it. The table saves nothing where `dz` is large against `2^-24 |Z|` (a pixel above about `1e-9`), and an orbit point near 0 ends every entry.
+The differences with the plain twin are pixels at the boundary, and the table adds no difference from F64. In the last view 662 of the 1536 pixels hang on the last bits, so its test counts the steady ones only (as `Check.tally`; at least 870 of them) and allows none to differ: any change of the arithmetic moved the count of all pixels by a few. It refuses orbit points that are `2^-20` too long, and steps that hold `2^12` too long, but not steps that hold `2^4` or `2^8` too long (a bound over all pixels did); the expects of `Bla` hold the `2^-24`. The table saves nothing where `dz` is large against `2^-24 |Z|` (a pixel above about `1e-9`), and an orbit point near 0 ends every entry.
 
 The differences with F64 are pixels at the boundary of the set, where the count is chaotic. A real GPU may contract `a * b + c` to one rounding, so the first row holds for SwiftShader only; measure it on hardware before a bound is used there.
 

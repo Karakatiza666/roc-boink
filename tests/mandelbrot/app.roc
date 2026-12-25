@@ -45,7 +45,9 @@ Case : {
 	# Pixels whose smooth count may differ from the reference (by `near` or more, or inside in
 	# one only).
 	allowed : U64,
-	reference : [Double, Big],
+	# `Steady(n)`: as `Double`, but `allowed` and `Table` count the steady pixels only (`steady_of`), of
+	# which there must be `n` at least. For a view where many pixels hang on the last bits.
+	reference : [Double, Big, Steady(U64)],
 	# With a table: the pixels whose smooth count may differ so from the twin without it; the render must
 	# take fewer passes.
 	bla : [NoTable, Table(U64)],
@@ -61,7 +63,7 @@ cases = [
 	{ name: "bla deep", width: 8, height: 6, re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, method: Auto, coarse: 1, chunk: 5, allowed: 0, reference: Big, bla: Table(0) },
 	{ name: "bla 1e-12", width: 48, height: 32, re: 0.0, im: 1.0, step: 1.0e-12, limit: 300, method: Perturb, coarse: 2, chunk: 5, allowed: 1, reference: Double, bla: Table(0) },
 	{ name: "bla elephant", width: 48, height: 32, re: 0.001643721971153, im: -0.822467633298876, step: 1.0e-11, limit: 3000, method: Perturb, coarse: 4, chunk: 5, allowed: 23, reference: Double, bla: Table(20) },
-	{ name: "bla seahorse", width: 48, height: 32, re: -0.743643887037151, im: 0.13182590420533, step: 1.0e-11, limit: 3000, method: Perturb, coarse: 1, chunk: 5, allowed: 165, reference: Double, bla: Table(164) },
+	{ name: "bla seahorse", width: 48, height: 32, re: -0.743643887037151, im: 0.13182590420533, step: 1.0e-11, limit: 3000, method: Perturb, coarse: 1, chunk: 5, allowed: 0, reference: Steady(870), bla: Table(0) },
 ]
 
 run! : () => Str
@@ -144,9 +146,21 @@ check! = |c| {
 	shown = state.surfaces.get(0) ?? []
 	states = twin_states(c, view, orbit, perturb, table)
 	twin = Cpu.picture({ full: Bool.True, height: c.height, limit: c.limit, perturb, width: c.width }, states)
+	reference = reference_words(c)
+	steady = match c.reference {
+		Steady(_) => steady_of(c, reference)
+		_ => reference.map(|_| Bool.True)
+	}
+	(counted, least) = (
+		steady.keep_if(|x| x).len(),
+		match c.reference {
+			Steady(n) => n
+			_ => 0
+		},
+	)
 	from_plain = match c.bla {
 		NoTable => 0
-		Table(_) => apart(outcomes(states, perturb), outcomes(twin_states(c, view, orbit, perturb, []), perturb))
+		Table(_) => apart(where_true(outcomes(states, perturb), steady), where_true(outcomes(twin_states(c, view, orbit, perturb, []), perturb), steady))
 	}
 	table_problem = match c.bla {
 		NoTable => ""
@@ -161,14 +175,14 @@ check! = |c| {
 				""
 			}
 	}
-	reference = reference_words(c)
-	differ = apart(outcomes(states, perturb), reference)
+	differ = apart(where_true(outcomes(states, perturb), steady), where_true(reference, steady))
 	kind = if (perturb) "perturb" else "direct"
 	problems = [
 		if (result.is_ok()) "" else "render! failed",
 		if (state.log.contains(kind)) "" else "not the ${kind} kernel",
 		if (shown == twin) "" else "picture differs from the twin in ${differing(shown, twin).to_str()} pixels",
 		if (differ <= c.allowed) "" else "picture differs from the reference in ${differ.to_str()} pixels",
+		if (counted >= least) "" else "only ${counted.to_str()} pixels are steady",
 		if (state.frames == passes and passes > 0) "" else "${state.frames.to_str()} frames for ${passes.to_str()} passes",
 		if (distinct(Cpu.word_bytes(reference)) > 2) "" else "the reference picture has no detail",
 		table_problem,
@@ -178,7 +192,7 @@ check! = |c| {
 		NoTable => ""
 		Table(_) => "; without the table ${plain_passes.to_str()} passes, ${from_plain.to_str()} pixels differ between the two"
 	}
-	"${c.name}: ${verdict} (${passes.to_str()} passes, ${state.dispatches.to_str()} dispatches, ${differ.to_str()} of ${(c.width * c.height).to_str()} pixels differ from the reference${without})\n"
+	"${c.name}: ${verdict} (${passes.to_str()} passes, ${state.dispatches.to_str()} dispatches, ${differ.to_str()} of ${counted.to_str()}${if (least > 0) " steady" else ""} pixels differ from the reference${without})\n"
 }
 
 too_large! : () => Str
@@ -740,7 +754,7 @@ reference_words = |c| {
 			dr = (x.to_f64() - c.width.to_f64() * 0.5 + 0.5) * c.step
 			di = (c.height.to_f64() * 0.5 - y.to_f64() - 0.5) * c.step
 			(n, size) = match c.reference {
-				Double => count_double(c.re + dr, c.im + di, c.limit)
+				Double | Steady(_) => count_double(c.re + dr, c.im + di, c.limit)
 				Big => count_big(number(c.re).plus(number(dr)), number(c.im).plus(number(di)), c.limit)
 			}
 			word =
@@ -755,6 +769,19 @@ reference_words = |c| {
 	}
 	$words
 }
+
+# The steady pixels, as `Check.tally` has them: a move by either of `Check.moves`, about 1/256 of a pixel,
+# keeps the count of `reference` within 1/16 of an iteration. The others differ between any two
+# right computations.
+steady_of : Case, List(U32) -> List(Bool)
+steady_of = |c, reference| {
+	moved = Check.moves.map(|by| reference_words({ ..c, re: c.re + by.x.to_f64() * c.step, im: c.im + by.y.to_f64() * c.step }))
+	reference.map_with_index(|word, i| Check.tally({ moved: moved.map(|words| [words.get(i) ?? 0]), shown: [word], truth: [word] }).seen == 1)
+}
+
+# The items of `list` where `mask` is true.
+where_true : List(U32), List(Bool) -> List(U32)
+where_true = |list, mask| list.fold_with_index([], |out, x, i| if (mask.get(i) ?? Bool.False) out.append(x) else out)
 
 # `log2` of `x >= 1`, by the bits of the result one after another.
 log2 : F64 -> F64
