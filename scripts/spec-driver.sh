@@ -710,11 +710,20 @@ if [ $mutant = 1 ]; then
 		f=tests/spec/specs/gpu_send_results.scm
 		kill_host_mutant $f game-wait-oldest "wait! gives the oldest ticket, not the one asked for" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant $f game-send-error-dropped "the error of a sent list is dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant $f game-no-timestamps "no timestamps are asked for" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		f=tests/spec/specs/gpu_send.scm
+		kill_host_mutant $f game-submit-no-wait "a submit with no read does not wait" '^fail [0-9]* (until [0-9]* )?expect-text ' "while the GPU is held" || exit 1
+		f=tests/spec/specs/gpu_send_place.scm
+		kill_host_mutant $f game-ahead-ignored "ahead is ignored" '^fail [0-9]* (until [0-9]* )?expect-text ' "while the GPU is held" || exit 1
+		kill_host_mutant $f game-ahead-per-app "the lists in flight count for the app" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the other task's send" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_send_cancel.scm game-cancel-sends "a canceled send submits" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the counter" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_send_freed.scm game-send-before-place "a list is checked before the wait for its place" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the freed handle" || exit 1
 		f=tests/spec/specs/gpu_send_limit.scm
 		kill_host_mutant $f game-sent-all-kept "every ended list is kept" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant $f game-sent-drops-read "a list with a read is dropped too" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		f=tests/spec/specs/gpu_send_scope.scm
 		kill_host_mutant $f game-ticket-kept "a ticket outlives its scope" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the wait after the scope" || exit 1
+		kill_host_mutant $f game-send-silent "a failed list nobody waited for is silent" '^fail [0-9]* host "expect" "log" ' "at the log line" || exit 1
 		kill_host_mutant $f game-send-silent "a failed list that nobody waits for is silent" '^fail [0-9]* host "expect" "log" ' "at the log line" || exit 1
 		# The facts of core Controls (controls.rs).
 		f=tests/spec/specs/controls.scm

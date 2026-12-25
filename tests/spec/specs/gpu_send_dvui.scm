@@ -14,9 +14,9 @@
   (steps
     (only dvui (host sim))
     (click (css "#send"))
-    (until 20000 (expect-text (css "#log") "sum 0:20; exact no; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid"))
+    (until 20000 (expect-text (css "#log") "sum 0:20; exact yes; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid"))
     (click (css "#leave"))
-    (until 20000 (expect-text (css "#log") "sum 0:20; exact no; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid | left"))
+    (until 20000 (expect-text (css "#log") "sum 0:20; exact yes; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid | left"))
     (click (css "#count"))
-    (until 20000 (expect-text (css "#log") "sum 0:20; exact no; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid | left | count 1"))
+    (until 20000 (expect-text (css "#log") "sum 0:20; exact yes; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid | left | count 1"))
     (expect-law)))

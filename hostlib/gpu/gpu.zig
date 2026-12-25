@@ -80,6 +80,8 @@ pub const Options = struct {
     software: bool = true,
     /// Test hook of the start checks: the device request asks for more than the adapter has.
     fail_device: bool = false,
+    /// Test hook: a device as on an adapter with no timestamps (`Gpu.wait!` then takes the clock).
+    no_timestamps: bool = false,
     /// The DVUI GPU host: a `none` surface has no screen texture, kind 130 draws nothing (P draws the
     /// canvas) and `screen` answers an error.
     no_screen: bool = false,
@@ -800,7 +802,19 @@ const Pending = struct { tag: u32, stamp: u64, len: u32, status: u16 = 200, at: 
 /// The reads of one command list, in the order of the lists. `ticket` 0: a frame list, else the
 /// ticket of a kind 136 or 125 (no reads). No slab: nothing to wait for. `sent`: a list of
 /// `Gpu.send!`, whose answer goes to its `Sent`. `submit_ns`: the clock at its submit.
-const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{} };
+/// `timed`: the last `time_bytes` of the slab are the list's timestamps.
+const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, timed: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{} };
+
+/// The bytes of the two timestamps of a sent list.
+const time_bytes = 16;
+
+/// The queries of the GPU time of a sent list: a timestamp at its start and one at its end,
+/// resolved and copied into the slab behind its reads. One set serves every list: the lists run in
+/// the order of the queue.
+const Times = struct { set: c.WGPUQuerySet, resolved: c.WGPUBuffer };
+
+/// The time of a list, and whether the GPU's timestamps gave it.
+const Busy = struct { ns: u64, exact: bool };
 
 /// A list of `Gpu.send!` (design 5.3): it belongs to the task scope `scope` until a kind 138 of
 /// that scope takes its answer or the scope ends. `id` is the ticket of its kind 136.
@@ -846,6 +860,8 @@ const Gpu = struct {
     inflight: std.ArrayList(Batch) = .empty,
     /// The sent lists that no task waited for yet, in send order.
     sent: std.ArrayList(Sent) = .empty,
+    /// Null on a device with no timestamps.
+    times: ?Times = null,
     /// The clock when the last batch with a slab was found finished (`busy_ns`, design 6).
     last_end_ns: u64 = 0,
     /// The bytes of the `WriteBuffer` records of a list.
@@ -904,6 +920,10 @@ const Gpu = struct {
         for (g.sent.items) |*x| x.answer.deinit(g.s.gpa);
         g.sent.deinit(g.s.gpa);
         if (g.upload != null) lib.wgpuBufferRelease(g.upload);
+        if (g.times) |t| {
+            lib.wgpuQuerySetRelease(t.set);
+            lib.wgpuBufferRelease(t.resolved);
+        }
         g.handles.ctx = g;
         g.handles.deinit();
         var it = g.known.iterator();
@@ -1192,6 +1212,13 @@ const Gpu = struct {
         if (lib.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;
         // A test: more than any adapter has (maxInt is WGPU_LIMIT_U32_UNDEFINED).
         if (g.s.opts.fail_device) most.maxTextureDimension2D = std.math.maxInt(u32) - 1;
+        // Timestamps, where the adapter has them, give `wait!` the GPU time of a list.
+        const feature: c.WGPUFeatureName = c.WGPUFeatureName_TimestampQuery;
+        const timestamps = !g.s.opts.no_timestamps and lib.wgpuAdapterHasFeature(g.adapter, feature) != 0;
+        if (timestamps) {
+            ddesc.requiredFeatureCount = 1;
+            ddesc.requiredFeatures = &feature;
+        }
         var info2 = std.mem.zeroes(c.WGPURequestDeviceCallbackInfo);
         info2.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info2.callback = onDevice;
@@ -1209,6 +1236,38 @@ const Gpu = struct {
         g.device = dreq.device;
         g.queue = lib.wgpuDeviceGetQueue(g.device);
         _ = lib.wgpuDeviceGetLimits(g.device, &g.limits);
+        if (timestamps) g.times = g.newTimes();
+    }
+
+    fn newTimes(g: *Gpu) ?Times {
+        var q = std.mem.zeroes(c.WGPUQuerySetDescriptor);
+        q.type = c.WGPUQueryType_Timestamp;
+        q.count = 2;
+        const set = lib.wgpuDeviceCreateQuerySet(g.device, &q) orelse return null;
+        const resolved = g.newBuf(time_bytes, c.WGPUBufferUsage_QueryResolve | c.WGPUBufferUsage_CopySrc) orelse {
+            lib.wgpuQuerySetRelease(set);
+            return null;
+        };
+        return .{ .set = set, .resolved = resolved };
+    }
+
+    /// An empty compute pass that writes timestamp `end` (0 the start, 1 the end).
+    fn mark(t: Times, enc: c.WGPUCommandEncoder, end: u32) void {
+        var w = std.mem.zeroes(c.WGPUPassTimestampWrites);
+        w.querySet = t.set;
+        w.beginningOfPassWriteIndex = if (end == 0) 0 else c.WGPU_QUERY_SET_INDEX_UNDEFINED;
+        w.endOfPassWriteIndex = if (end == 1) 1 else c.WGPU_QUERY_SET_INDEX_UNDEFINED;
+        var d = std.mem.zeroes(c.WGPUComputePassDescriptor);
+        d.timestampWrites = &w;
+        var pass = lib.wgpuCommandEncoderBeginComputePass(enc, &d);
+        endPass(&pass);
+    }
+
+    /// The GPU time between the two timestamps of `bytes`; null when the device wrote none.
+    fn gpuNs(g: *Gpu, bytes: []const u8) ?u64 {
+        const ticks = std.math.sub(u64, std.mem.readInt(u64, bytes[8..16], .little), std.mem.readInt(u64, bytes[0..8], .little)) catch return null;
+        const ns: u64 = @intFromFloat(@as(f64, @floatFromInt(ticks)) * lib.wgpuQueueGetTimestampPeriod(g.queue));
+        return if (ns > 0) ns else null;
     }
 
     /// A native surface that the host gave before the device is made.
@@ -1631,7 +1690,7 @@ const Gpu = struct {
     // Kind 137: a line "NAME VALUE" per limit (CMDS 6.2).
     fn limitsAnswer(g: *Gpu) Answer {
         const l = g.limits;
-        return g.text200("storage_buffers {d}\nstorage_binding {d}\nbuffer {d}\nstorage_offset {d}\nworkgroups {d}\ninvocations {d}\nworkgroup_bytes {d}\nreadback_bytes {d}\nreadback_records {d}\nindirect {d}\ntimestamps 0\n", .{ l.maxStorageBuffersPerShaderStage, l.maxStorageBufferBindingSize, l.maxBufferSize, commands.window_align, l.maxComputeWorkgroupsPerDimension, l.maxComputeInvocationsPerWorkgroup, l.maxComputeWorkgroupStorageSize, commands.max_read_bytes, commands.max_reads, @intFromBool(l.maxComputeInvocationsPerWorkgroup > 0) });
+        return g.text200("storage_buffers {d}\nstorage_binding {d}\nbuffer {d}\nstorage_offset {d}\nworkgroups {d}\ninvocations {d}\nworkgroup_bytes {d}\nreadback_bytes {d}\nreadback_records {d}\nindirect {d}\ntimestamps {d}\n", .{ l.maxStorageBuffersPerShaderStage, l.maxStorageBufferBindingSize, l.maxBufferSize, commands.window_align, l.maxComputeWorkgroupsPerDimension, l.maxComputeInvocationsPerWorkgroup, l.maxComputeWorkgroupStorageSize, commands.max_read_bytes, commands.max_reads, @intFromBool(l.maxComputeInvocationsPerWorkgroup > 0), @intFromBool(g.times != null) });
     }
 
     fn text200(g: *Gpu, comptime fmt: []const u8, args: anytype) Answer {
@@ -2003,11 +2062,13 @@ const Gpu = struct {
         }
         const split: ?u32 = if (ticket == 0 and last_read != null and last_read.? < last_work) last_read else null;
 
+        const times: ?Times = if (send != null) g.times else null;
+        const timing: u64 = if (times != null) time_bytes else 0;
         var slab: ?u8 = null;
         // A task waits until its list has run, so it takes a slab with no reads too. `park` saw a
         // free slab for it: null here is out of memory, and the list does not run.
         if (bytes > 0 or ticket != 0) {
-            slab = g.takeSlab(@max(bytes, 4));
+            slab = g.takeSlab(@max(bytes + timing, 4));
             if (slab == null and ticket != 0) return g.reject(failed(8, commands.no_index, "out of memory: no readback buffer", .{}), frame_no, ticket, reads);
             // A full ring: the list runs, its reads are refused.
             if (slab == null) for (reads.items) |*x| {
@@ -2027,6 +2088,7 @@ const Gpu = struct {
         var pass: c.WGPUComputePassEncoder = null;
         var draw: c.WGPURenderPassEncoder = null;
         defer endDraw(&draw);
+        if (times) |t| mark(t, enc, 0);
         var up_at: u64 = 0;
         var n_read: usize = 0;
         it = commands.Iterator.init(list) catch unreachable;
@@ -2131,6 +2193,11 @@ const Gpu = struct {
         }
         endPass(&pass);
         if (ticket != 0 and bytes == 0) if (slab) |s| lib.wgpuCommandEncoderClearBuffer(enc, g.slabs[s].buf, 0, 4);
+        if (times) |t| if (slab) |s| {
+            mark(t, enc, 1);
+            lib.wgpuCommandEncoderResolveQuerySet(enc, t.set, 0, 2, t.resolved, 0);
+            lib.wgpuCommandEncoderCopyBufferToBuffer(enc, t.resolved, 0, g.slabs[s].buf, bytes, time_bytes);
+        };
         const last = finish(enc);
         defer lib.wgpuCommandBufferRelease(last);
         defer if (first != null) lib.wgpuCommandBufferRelease(first);
@@ -2153,14 +2220,14 @@ const Gpu = struct {
         }
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &first) else lib.wgpuQueueSubmit(g.queue, 1, &last);
         const at = monoNs();
-        const used = @max(bytes, 4);
+        const used = @max(bytes + timing, 4);
         if (slab) |s| g.mapSlab(s, used);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &last);
         g.s.lock.lock();
         g.s.submits += if (first != null) 2 else 1;
         g.s.lock.unlock();
         const has_reads = reads.items.len > 0;
-        g.queueBatch(.{ .slab = slab, .ticket = ticket, .frame = frame_no, .used = used, .sent = send != null, .submit_ns = at }, reads) catch {
+        g.queueBatch(.{ .slab = slab, .ticket = ticket, .frame = frame_no, .used = used, .sent = send != null, .timed = times != null, .submit_ns = at }, reads) catch {
             // The slab stays used until the end: its map is pending.
             if (send) |scope| return g.addSent(ticket, scope, has_reads, .{ .status = 8 });
             if (ticket != 0) return .{ .status = 8 };
@@ -2224,8 +2291,8 @@ const Gpu = struct {
             if (g.slabs[s].ok.load(.acquire)) lib.wgpuBufferUnmap(g.slabs[s].buf);
             g.slabs[s].used = false;
         };
-        // `busy_ns` without timestamps (design 6): the end, minus the later of the submit and the
-        // end of the list before it on this device.
+        // `busy_ns` (design 6): the GPU's timestamps of a sent list; else the clock, the end minus
+        // the later of the submit and the end of the list before it on this device.
         var busy: u64 = 0;
         if (b.slab != null) {
             const now = monoNs();
@@ -2233,7 +2300,8 @@ const Gpu = struct {
             g.last_end_ns = now;
         }
         if (b.dropped) return;
-        if (b.sent) return g.sentDone(b.ticket, g.taskAnswer(b, mapped, busy));
+        const stamped = if (b.timed and mapped.len >= time_bytes) g.gpuNs(mapped[mapped.len - time_bytes ..]) else null;
+        if (b.sent) return g.sentDone(b.ticket, g.taskAnswer(b, mapped, .{ .ns = stamped orelse busy, .exact = stamped != null }));
         if (b.ticket != 0) return g.s.answer(b.ticket, g.taskAnswer(b, mapped, null));
         g.s.lock.lock();
         defer g.s.lock.unlock();
@@ -2250,8 +2318,8 @@ const Gpu = struct {
     }
 
     /// The answer of a task's list (136) or dispatch (125): its readbacks; with `busy`, a sent
-    /// list's "BUSY_NS\tEXACT" (EXACT 0: from the clock; timestamps are a later step).
-    fn taskAnswer(g: *Gpu, b: Batch, mapped: []const u8, busy: ?u64) Answer {
+    /// list's "BUSY_NS\tEXACT" (EXACT 1: from the GPU's timestamps).
+    fn taskAnswer(g: *Gpu, b: Batch, mapped: []const u8, busy: ?Busy) Answer {
         if (b.lost) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
         if (b.slab != null and mapped.len == 0) return g.textAnswer(11, "the reads of the list did not map", .{});
         var out: std.ArrayList(u8) = .empty;
@@ -2265,8 +2333,8 @@ const Gpu = struct {
             commands.putReadback(&out, g.s.gpa, r.tag, r.stamp, b.frame, status, data) catch return .{ .status = 8 };
         }
         const body = out.toOwnedSlice(g.s.gpa) catch return .{ .status = 8 };
-        if (busy) |ns| {
-            const text = std.fmt.allocPrint(g.s.gpa, "{d}\t0", .{ns}) catch {
+        if (busy) |x| {
+            const text = std.fmt.allocPrint(g.s.gpa, "{d}\t{d}", .{ x.ns, @intFromBool(x.exact) }) catch {
                 g.s.gpa.free(body);
                 return .{ .status = 8 };
             };
@@ -3427,6 +3495,7 @@ pub const lib = if (dynamic) Dyn else c;
 const Dyn = struct {
     pub var wgpuAdapterGetInfo: *const @TypeOf(c.wgpuAdapterGetInfo) = undefined;
     pub var wgpuAdapterGetLimits: *const @TypeOf(c.wgpuAdapterGetLimits) = undefined;
+    pub var wgpuAdapterHasFeature: *const @TypeOf(c.wgpuAdapterHasFeature) = undefined;
     pub var wgpuAdapterInfoFreeMembers: *const @TypeOf(c.wgpuAdapterInfoFreeMembers) = undefined;
     pub var wgpuAdapterRelease: *const @TypeOf(c.wgpuAdapterRelease) = undefined;
     pub var wgpuAdapterRequestDevice: *const @TypeOf(c.wgpuAdapterRequestDevice) = undefined;
@@ -3447,6 +3516,7 @@ const Dyn = struct {
     pub var wgpuCommandEncoderCopyTextureToTexture: *const @TypeOf(c.wgpuCommandEncoderCopyTextureToTexture) = undefined;
     pub var wgpuCommandEncoderFinish: *const @TypeOf(c.wgpuCommandEncoderFinish) = undefined;
     pub var wgpuCommandEncoderRelease: *const @TypeOf(c.wgpuCommandEncoderRelease) = undefined;
+    pub var wgpuCommandEncoderResolveQuerySet: *const @TypeOf(c.wgpuCommandEncoderResolveQuerySet) = undefined;
     pub var wgpuComputePassEncoderDispatchWorkgroups: *const @TypeOf(c.wgpuComputePassEncoderDispatchWorkgroups) = undefined;
     pub var wgpuComputePassEncoderDispatchWorkgroupsIndirect: *const @TypeOf(c.wgpuComputePassEncoderDispatchWorkgroupsIndirect) = undefined;
     pub var wgpuComputePassEncoderEnd: *const @TypeOf(c.wgpuComputePassEncoderEnd) = undefined;
@@ -3462,6 +3532,7 @@ const Dyn = struct {
     pub var wgpuDeviceCreateCommandEncoder: *const @TypeOf(c.wgpuDeviceCreateCommandEncoder) = undefined;
     pub var wgpuDeviceCreateComputePipeline: *const @TypeOf(c.wgpuDeviceCreateComputePipeline) = undefined;
     pub var wgpuDeviceCreatePipelineLayout: *const @TypeOf(c.wgpuDeviceCreatePipelineLayout) = undefined;
+    pub var wgpuDeviceCreateQuerySet: *const @TypeOf(c.wgpuDeviceCreateQuerySet) = undefined;
     pub var wgpuDeviceCreateRenderPipeline: *const @TypeOf(c.wgpuDeviceCreateRenderPipeline) = undefined;
     pub var wgpuDeviceCreateSampler: *const @TypeOf(c.wgpuDeviceCreateSampler) = undefined;
     pub var wgpuDeviceCreateShaderModule: *const @TypeOf(c.wgpuDeviceCreateShaderModule) = undefined;
@@ -3477,6 +3548,8 @@ const Dyn = struct {
     pub var wgpuInstanceRelease: *const @TypeOf(c.wgpuInstanceRelease) = undefined;
     pub var wgpuInstanceRequestAdapter: *const @TypeOf(c.wgpuInstanceRequestAdapter) = undefined;
     pub var wgpuPipelineLayoutRelease: *const @TypeOf(c.wgpuPipelineLayoutRelease) = undefined;
+    pub var wgpuQueueGetTimestampPeriod: *const @TypeOf(c.wgpuQueueGetTimestampPeriod) = undefined;
+    pub var wgpuQuerySetRelease: *const @TypeOf(c.wgpuQuerySetRelease) = undefined;
     pub var wgpuQueueRelease: *const @TypeOf(c.wgpuQueueRelease) = undefined;
     pub var wgpuQueueSubmit: *const @TypeOf(c.wgpuQueueSubmit) = undefined;
     pub var wgpuQueueSubmitForIndex: *const @TypeOf(c.wgpuQueueSubmitForIndex) = undefined;
@@ -3520,6 +3593,7 @@ const Dyn = struct {
     const names = [_][:0]const u8{
         "wgpuAdapterGetInfo",
         "wgpuAdapterGetLimits",
+        "wgpuAdapterHasFeature",
         "wgpuAdapterInfoFreeMembers",
         "wgpuAdapterRelease",
         "wgpuAdapterRequestDevice",
@@ -3540,6 +3614,7 @@ const Dyn = struct {
         "wgpuCommandEncoderCopyTextureToTexture",
         "wgpuCommandEncoderFinish",
         "wgpuCommandEncoderRelease",
+        "wgpuCommandEncoderResolveQuerySet",
         "wgpuComputePassEncoderDispatchWorkgroups",
         "wgpuComputePassEncoderDispatchWorkgroupsIndirect",
         "wgpuComputePassEncoderEnd",
@@ -3555,6 +3630,7 @@ const Dyn = struct {
         "wgpuDeviceCreateCommandEncoder",
         "wgpuDeviceCreateComputePipeline",
         "wgpuDeviceCreatePipelineLayout",
+        "wgpuDeviceCreateQuerySet",
         "wgpuDeviceCreateRenderPipeline",
         "wgpuDeviceCreateSampler",
         "wgpuDeviceCreateShaderModule",
@@ -3570,6 +3646,8 @@ const Dyn = struct {
         "wgpuInstanceRelease",
         "wgpuInstanceRequestAdapter",
         "wgpuPipelineLayoutRelease",
+        "wgpuQueueGetTimestampPeriod",
+        "wgpuQuerySetRelease",
         "wgpuQueueRelease",
         "wgpuQueueSubmit",
         "wgpuQueueSubmitForIndex",

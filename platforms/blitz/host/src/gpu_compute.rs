@@ -180,6 +180,12 @@ pub(crate) fn scoped<T>(d: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, Re
     }
 }
 
+/// The features a GPU device asks for, where its adapter has them: timestamps, for the GPU time
+/// of a sent list (`game.rs`).
+pub(crate) fn features() -> wgpu::Features {
+    if mutant("game-no-timestamps") { wgpu::Features::empty() } else { wgpu::Features::TIMESTAMP_QUERY }
+}
+
 /// The limits a GPU device asks for: wgpu's defaults with the adapter's buffer limits (a 4K
 /// kernel's states are over the default 128 MiB a binding), as gpu.js and gpu.zig ask.
 pub fn limits(adapter: &wgpu::Limits) -> wgpu::Limits {
@@ -200,6 +206,7 @@ fn service() -> Result<Dev, String> {
     let adapter = ready(wgpu::util::initialize_adapter_from_env_or_default(&instance, None)).map_err(|e| format!("no GPU adapter: {e}"))?;
     let (device, queue) = ready(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("boink gpu"),
+        required_features: adapter.features() & features(),
         required_limits: limits(&adapter.limits()),
         ..Default::default()
     }))

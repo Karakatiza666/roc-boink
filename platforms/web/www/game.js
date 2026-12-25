@@ -332,7 +332,7 @@ function slabFor(s, d, need) {
 // ring), called at its first read. One job for each submission, in order: { done } resolves with
 // `{ err, records }` once the GPU and the map are done: the error of the GPU library (or null)
 // and the answers, in ask order.
-function encode(s, d, b, c, frame, take) {
+function encode(s, d, b, c, frame, take, mark) {
   if (c.upload && (!s.up || s.up.size < c.upload)) {
     const old = s.up;
     s.up = d.createBuffer({ size: pow2(c.upload), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
@@ -349,12 +349,14 @@ function encode(s, d, b, c, frame, take) {
     d.pushErrorScope('out-of-memory');
     d.pushErrorScope('validation');
     e = d.createCommandEncoder();
+    mark?.(e, 0);
     [slab, reads, at] = [undefined, [], 0];
   };
   const out = () => pass && (pass.end(), (pass = null));
   // Submit, and start the map of this submission's reads at once.
   const submit = () => {
     out();
+    mark?.(e, 1);
     d.queue.submit([e.finish()]);
     const scope = Promise.all([d.popErrorScope(), d.popErrorScope()]).then(([v, m]) => v || m);
     const [x, list, used] = [slab, reads, at];
@@ -421,6 +423,25 @@ function encode(s, d, b, c, frame, take) {
   return jobs;
 }
 
+// The GPU time of a sent list: `mark` puts a timestamp at its start and its end, `ns()` (after
+// the submit) gives the time between them, or 0 when the device wrote none.
+function timer(d) {
+  const q = d.createQuerySet({ type: 'timestamp', count: 2 });
+  // QUERY_RESOLVE | COPY_SRC, and MAP_READ | COPY_DST.
+  const [a, b] = [516, 9].map((usage) => d.createBuffer({ size: 16, usage }));
+  return {
+    mark(e, end) {
+      e.beginComputePass({ timestampWrites: { querySet: q, [end ? 'endOfPassWriteIndex' : 'beginningOfPassWriteIndex']: end } }).end();
+      if (end) e.resolveQuerySet(q, 0, 2, a, 0), e.copyBufferToBuffer(a, 0, b, 0, 16);
+    },
+    ns: () => b.mapAsync(1).then(() => {
+      const [from, to] = new BigUint64Array(b.getMappedRange());
+      b.destroy();
+      return Number(to - from);
+    }, () => 0),
+  };
+}
+
 // Forget the ticket of a list that nobody waits for: its error is still told.
 function drop(m, id) {
   m.get(id)?.p.then(([status, why]) => status === 200 || console.error(`boink: Gpu list not waited for: ${why}`));
@@ -435,7 +456,7 @@ async function task(k, num, body, ac, env, s) {
   if (env.lost()) return [11, env.lost()];
   if (k === 137) {
     const l = d.limits;
-    const lines = [['storage_buffers', l.maxStorageBuffersPerShaderStage], ['storage_binding', l.maxStorageBufferBindingSize], ['buffer', l.maxBufferSize], ['storage_offset', 256], ['workgroups', l.maxComputeWorkgroupsPerDimension], ['invocations', l.maxComputeInvocationsPerWorkgroup], ['workgroup_bytes', l.maxComputeWorkgroupStorageSize], ['readback_bytes', READ_BYTES], ['readback_records', READ_RECORDS], ['indirect', 1], ['timestamps', 0]];
+    const lines = [['storage_buffers', l.maxStorageBuffersPerShaderStage], ['storage_binding', l.maxStorageBufferBindingSize], ['buffer', l.maxBufferSize], ['storage_offset', 256], ['workgroups', l.maxComputeWorkgroupsPerDimension], ['invocations', l.maxComputeInvocationsPerWorkgroup], ['workgroup_bytes', l.maxComputeWorkgroupStorageSize], ['readback_bytes', READ_BYTES], ['readback_records', READ_RECORDS], ['indirect', 1], ['timestamps', +d.features.has('timestamp-query')]];
     return [200, lines.map((x) => x.join(' ')).join('\n')];
   }
   const m = (env.task.sent ??= new Map());
@@ -462,20 +483,22 @@ async function task(k, num, body, ac, env, s) {
   const slab = reads ? { buf: d.createBuffer({ size: pow2(c.readBytes + 8 * READ_RECORDS), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: true } : null;
   c.split = -1;
   const sent = performance.now();
-  const [job] = encode(s, d, body, c, 0, () => slab);
+  const time = num && d.features.has('timestamp-query') ? timer(d) : null;
+  const [job] = encode(s, d, body, c, 0, () => slab, time?.mark);
+  const stamped = time?.ns();
   // No wait may stay open on a lost device.
   s.gone ||= d.lost.then(() => s.open.forEach((end) => end([11, env.lost()])));
   const x = { reads };
   x.p = new Promise((end) => {
     s.open.add(end);
-    Promise.all([job.done, d.queue.onSubmittedWorkDone()]).then(([{ err, records }]) => {
-      // The clock's time of the list: from the later of its submit and the end of the one before.
+    Promise.all([job.done, d.queue.onSubmittedWorkDone(), stamped]).then(([{ err, records }, , gpuNs]) => {
+      // With no timestamps, the clock: from the later of the submit and the end of the one before.
       const now = performance.now();
       const ns = ((now - Math.max(sent, s.end)) * 1e6).toFixed();
       s.end = now;
       s.open.delete(end);
       slab?.buf.destroy();
-      end(err ? [err instanceof GPUOutOfMemoryError ? 8 : 9, `command 4294967295: ${err.message}`] : [200, `${ns}\t0`, listOf(records)]);
+      end(err ? [err instanceof GPUOutOfMemoryError ? 8 : 9, `command 4294967295: ${err.message}`] : [200, gpuNs > 0 ? `${gpuNs}\t1` : `${ns}\t0`, listOf(records)]);
     }, () => end([11, env.lost()]));
   });
   // `submit!`: the answer itself. The runtime ends the wait of a canceled task.

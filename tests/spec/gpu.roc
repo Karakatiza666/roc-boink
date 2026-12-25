@@ -389,9 +389,11 @@ results! = |io| {
 	task = { usage: [Storage], owner: Task }
 	a = gpu.upload!(task, u32s([0]))?
 	one = bump(add1, a)
-	# A list alone: its time is the clock's, from its send to its end.
-	alone = gpu.wait!(gpu.send!(read4(Encoder.new({}), a, 0), { ahead: 1 })?)?
-	clock = if (alone.exact) "exact" else if (alone.busy_ns > 0) "clock" else "no time"
+	# The time of a dispatch: the GPU's own where the device has timestamps, else the clock's.
+	long = gpu.buffer!({ size: 4 * 65536, usage: [Storage], owner: Task })?
+	alone = gpu.wait!(gpu.send!(Encoder.new({}).dispatch(add1, 65536, 1).bind(long.id), { ahead: 1 })?)?
+	source = if (alone.busy_ns == 0 or alone.busy_ns > 60_000_000_000) "time ${alone.busy_ns.to_str()}" else if (alone.exact) "gpu time" else "clock"
+	stamps = if (gpu.limits!()?.timestamps) "yes" else "no"
 	# 20 lists, the last with a read.
 	send_many!(gpu, one, 19)?
 	last = gpu.send!(read4(bump(add1, a), a, 0), { ahead: 3 })?
@@ -431,7 +433,7 @@ results! = |io| {
 	wp = gpu.pipeline!(wide8)?
 	unfit = gpu.send!(bump(wp, a), { ahead: 4 })?
 	fit = waited!(gpu, unfit)
-	Ok("sum ${twenty}, ${clock}; read ${read_after}; dispatch ${dispatch_after}; waits ${third}, ${first}, ${second}; again ${again}; unknown ${unknown}; stale ${stale}, around ${around}; unfit sent, wait ${fit}")
+	Ok("sum ${twenty}, ${source}, timestamps ${stamps}; read ${read_after}; dispatch ${dispatch_after}; waits ${third}, ${first}, ${second}; again ${again}; unknown ${unknown}; stale ${stale}, around ${around}; unfit sent, wait ${fit}")
 }
 
 # 70 lists with no wait: past 64 ended ones the oldest with no read is dropped.

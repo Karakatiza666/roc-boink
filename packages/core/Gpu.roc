@@ -31,8 +31,8 @@ Gpu(s) :: { device : GpuDevice(s) }.{
 	## A compiled compute pipeline. It belongs to the device.
 	Pipeline : Encoder.Pipeline
 
-	## What the device can do (kind 137). Sizes are bytes. `indirect` and `timestamps`: the host
-	## has the optional ops.
+	## What the device can do (kind 137). Sizes are bytes. `indirect`: the host has the indirect
+	## ops. `timestamps`: the device has GPU timestamps, so `wait!` gives the GPU's own time.
 	Limits : {
 		storage_buffers : U32,
 		storage_binding : U64,

@@ -6,5 +6,5 @@
     (hosts web blitz))
   (steps
     (click (css "#results"))
-    (until 20000 (expect-text (css "#log") "sum 20, clock; read 21; dispatch 23; waits 3:30:9, 1:10:7, 2:20:8; again invalid; unknown invalid; stale invalid command 1, around 25; unfit sent, wait invalid"))
+    (until 20000 (expect-text (css "#log") "sum 20, gpu time, timestamps yes; read 21; dispatch 23; waits 3:30:9, 1:10:7, 2:20:8; again invalid; unknown invalid; stale invalid command 1, around 25; unfit sent, wait invalid"))
     (expect-law)))

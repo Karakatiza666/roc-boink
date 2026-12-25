@@ -150,7 +150,7 @@ SendGroup :: [].{
 		once = gpu.send!(Encoder.new({}).write_buffer(b, 0, u32s([1])), { ahead: 1 })?
 		_ = gpu.wait!(once)?
 		second = kind_of(gpu.wait!(once))
-		Ok("sum ${tagged(sum.arrivals)}; exact ${if (sum.exact) "yes" else "no"}; in order ${words(r1)},${words(r2)}; out of order ${tagged(w3.arrivals)} ${tagged(w1.arrivals)} ${tagged(w2.arrivals)}; stale ${stale}, around ${tagged(around.arrivals)}; library ${lib_wait}; second wait ${second}")
+		Ok("sum ${tagged(sum.arrivals)}; exact ${if (sum.exact and sum.busy_ns > 0) "yes" else "no"}; in order ${words(r1)},${words(r2)}; out of order ${tagged(w3.arrivals)} ${tagged(w1.arrivals)} ${tagged(w2.arrivals)}; stale ${stale}, around ${tagged(around.arrivals)}; library ${lib_wait}; second wait ${second}")
 	}
 
 	# A task that ends with two lists in flight: a long one on its `Task` buffers, then one that

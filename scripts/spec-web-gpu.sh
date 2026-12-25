@@ -36,7 +36,7 @@ flock 9
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
-specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_send_results.scm tests/spec/specs/gpu_send_limit.scm tests/spec/specs/gpu_send_scope.scm tests/spec/specs/gpu_send_place.scm tests/spec/specs/gpu_send_cancel.scm tests/spec/specs/gpu_send_freed.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm)
+specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_send_results.scm tests/spec/specs/gpu_send_clock.scm tests/spec/specs/gpu_send_limit.scm tests/spec/specs/gpu_send_scope.scm tests/spec/specs/gpu_send_place.scm tests/spec/specs/gpu_send_cancel.scm tests/spec/specs/gpu_send_freed.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm)
 
 # The spec apps and the web runner: the specs and the mutants need them (the Mandelbrot app does not).
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
@@ -168,7 +168,7 @@ mutants=(
 	'the long form length is cut to 16 bits' gpu_commands game.js 'len = w(at + 4);' 'len = w(at + 4) & 0xffff;'
 	'the limits give another window alignment' gpu_commands game.js "['storage_offset', 256]" "['storage_offset', 128]"
 	'the y and z of a grid are swapped' gpu_commands game.js '[Math.ceil(arg(1) / p.wg), arg(2), arg(3)]' '[Math.ceil(arg(1) / p.wg), arg(3), arg(2)]'
-	'a submit with no read does not wait' gpu_send game.js 'd.queue.onSubmittedWorkDone()]).then' '0]).then'
+	'a submit with no read does not wait' gpu_send game.js 'd.queue.onSubmittedWorkDone(), stamped]' '0, stamped]'
 	'kinds 132 to 138 answer 3' gpu_commands gpu.js 'if (!k || k > 131 && k < 139) return' 'if (!k) return'
 	'the workgroups of a dispatch are rounded down' gpu_atomics game.js '[Math.ceil(arg(1) / p.wg), 1, 1]' '[Math.floor(arg(1) / p.wg), 1, 1]'
 	'an answer is given twice' gpu_readback game.js 'listOf(s.arrived.splice(0))' 'listOf(s.arrived.slice(0))'
@@ -186,6 +186,10 @@ mutants=(
 	'the error of a sent list is dropped' gpu_send_results game.js 'end(err ? [' 'end(0 ? ['
 	'a failed list nobody waited for is silent' gpu_send_scope game.js 'status === 200 || console.error(' 'status === 200 || String('
 	'a ticket outlives its scope' gpu_send_scope game.js 'm.forEach((y, id) => y.sc === sc && drop(m, id))' '0'
+	'no timestamps are asked for' gpu_send_results gpu.js "? ['timestamp-query'] : []" '? [] : []'
+	'wait never gives the GPU time' gpu_send_results game.js 'gpuNs > 0 ?' '0 ?'
+	'the GPU time has no start' gpu_send_results game.js 'mark?.(e, 0);' ''
+	'the clock is told as exact' gpu_send_clock game.js '`${ns}\t0`' '`${ns}\t1`'
 )
 # game_here K: whether this part runs mutant K of the list above.
 game_here() {

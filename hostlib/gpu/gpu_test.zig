@@ -881,7 +881,7 @@ test "kinds 136 and 137: a task list, its errors, the limits" {
     var lim = call(f.s, 137, 0, "", "", 0);
     defer lim.deinit(gpa);
     try expectStatus(200, &lim);
-    for ([_][]const u8{ "storage_buffers ", "storage_binding ", "\nbuffer ", "storage_offset 256", "workgroups ", "invocations ", "workgroup_bytes ", "readback_bytes 4194304", "readback_records 256", "indirect 1", "timestamps 0" }) |part|
+    for ([_][]const u8{ "storage_buffers ", "storage_binding ", "\nbuffer ", "storage_offset 256", "workgroups ", "invocations ", "workgroup_bytes ", "readback_bytes 4194304", "readback_records 256", "indirect 1", "timestamps 1" }) |part|
         try std.testing.expect(std.mem.indexOf(u8, lim.text, part) != null);
 }
 
@@ -956,11 +956,12 @@ fn waitSent(f: *Fixture, ticket: u64, scope: u64) gpu.Answer {
     return call(f.s, 138, ticket, "", "", scope);
 }
 
-/// The text of a 138 answer is "BUSY_NS\tEXACT", EXACT 0 with no timestamps.
-fn expectBusy(a: *const gpu.Answer) !void {
+/// The text of a 138 answer is "BUSY_NS\tEXACT": BUSY_NS, with EXACT `exact` (1 from the GPU's
+/// timestamps, which the test adapters have).
+fn expectBusy(a: *const gpu.Answer, exact: []const u8) !u64 {
     const tab = std.mem.indexOfScalar(u8, a.text, '\t') orelse return error.TestUnexpectedResult;
-    _ = try std.fmt.parseInt(u64, a.text[0..tab], 10);
-    try std.testing.expectEqualStrings("0", a.text[tab + 1 ..]);
+    try std.testing.expectEqualStrings(exact, a.text[tab + 1 ..]);
+    return std.fmt.parseInt(u64, a.text[0..tab], 10);
 }
 
 test "sent lists: tickets, waits in any order, errors at the send and at the wait" {
@@ -980,7 +981,7 @@ test "sent lists: tickets, waits in any order, errors at the send and at the wai
     var w = waitSent(&f, last, 0);
     defer w.deinit(gpa);
     try expectStatus(200, &w);
-    try expectBusy(&w);
+    try std.testing.expect(try expectBusy(&w, "1") > 0);
     try std.testing.expectEqual(@as(u32, 20), u32At((try readsOf(w.body, &out))[0].data, 0));
     // Three lists, each with its own tag and bytes, waited for as 3, 1, 2.
     var tickets: [3]u64 = undefined;
@@ -1079,7 +1080,7 @@ test "sent lists: ahead holds a send of its own task only, a canceled send never
     var wd = waitSent(&f, da.num, 6);
     defer wd.deinit(gpa);
     try expectStatus(200, &wd);
-    try expectBusy(&wd);
+    _ = try expectBusy(&wd, "1");
     var out: [8]Read = undefined;
     const r = (try readsOf(wd.body, &out))[0];
     try std.testing.expectEqual(@as(u32, 7), r.tag);
@@ -1131,6 +1132,42 @@ test "sent lists: a lost device answers 11 at the wait and at a later send" {
     var again = call(f.s, 136, 2, "", l.b.items, 0);
     defer again.deinit(gpa);
     try expectStatus(11, &again);
+}
+
+test "sent lists: timestamps give the GPU time of a list" {
+    var f = try Fixture.init(4096) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const slow = try f.pipeline(slow_kernel, "main\n64\n0 rw 4\n");
+    var ns: [2]u64 = undefined;
+    // A clear of 16 bytes, then a long kernel.
+    for (&ns, 0..) |*t, k| {
+        var l = try List.init();
+        defer l.deinit();
+        if (k == 0) try l.write(f.buf, 0, &.{1}) else try l.dispatch(slow, 4096, f.buf);
+        var a = waitSent(&f, try send(&f, &l, 1, 0), 0);
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
+        t.* = try expectBusy(&a, "1");
+    }
+    try std.testing.expect(ns[1] > 4 * ns[0]);
+}
+
+test "sent lists: with no timestamps, the clock and EXACT 0" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend(), .no_timestamps = true });
+    defer s.stop();
+    (try open(s)) orelse return error.SkipZigTest;
+    var lim = call(s, 137, 0, "", "", 0);
+    defer lim.deinit(gpa);
+    try std.testing.expect(std.mem.indexOf(u8, lim.text, "timestamps 0") != null);
+    var l = try List.init();
+    defer l.deinit();
+    var t = call(s, 136, 1, "", l.b.items, 0);
+    defer t.deinit(gpa);
+    try expectStatus(200, &t);
+    var a = call(s, 138, t.num, "", "", 0);
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    try std.testing.expect(try expectBusy(&a, "0") > 0);
 }
 
 test "kind 125 is a batch: the GPU thread does not wait for a dispatch" {

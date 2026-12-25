@@ -56,7 +56,9 @@ export function gpu(files, prefix, root, module, signal, addon) {
     if (!a) return [6, 'WebGPU: no adapter'];
     // The adapter's buffer limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
     const { maxBufferSize, maxStorageBufferBindingSize } = a.limits;
-    const d = await a.requestDevice({ requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
+    // Timestamps, where the adapter has them, give `wait!` the GPU time of a list.
+    const requiredFeatures = a.features.has('timestamp-query') ? ['timestamp-query'] : [];
+    const d = await a.requestDevice({ requiredFeatures, requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
     // The adapter for kind 120's `text` (GPUAdapterInfo; native hosts give theirs too).
     const i = a.info || {};
     adapter = [i.vendor, i.architecture, i.description].filter(Boolean).join(' ') || 'WebGPU';

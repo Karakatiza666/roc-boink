@@ -11,7 +11,7 @@
 //! | Render records | 0x0101 to 0x010C; a depth texture of another size than the target skips the pass and reports `PassInvalid` (a task's list fails) |
 //! | Indirect (0x010B, 0x010C, 0x0209) | the arguments are in a buffer of the `Indirect` usage, the offset is a multiple of 4 and they end inside it; a dispatch that writes its own arguments is refused |
 //! | Waits | a list is mapped into a slab of a ring of 8 (full: status 12); the poll thread fires the map, the UI thread never waits |
-//! | Sent lists (kinds 136 and 138) | a task's list is submitted at once; the poll thread or the map's callback notes its end; `ahead` and the 64 ended lists kept count per task, a ticket ends with its scope |
+//! | Sent lists (kinds 136 and 138) | a task's list is submitted at once; the poll thread or the map's callback notes its end; `ahead` and the 64 ended lists kept count per task, a ticket ends with its scope; with timestamps, the slab has them behind the reads and they give the time |
 //! | Answers | in ask order |
 //! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing |
 //! | Mail | the answers of the services are `mail`, and run an arrival turn; `ServiceLost` and `ServiceBehind` are reports |
@@ -681,6 +681,46 @@ fn pow2(n: u64) -> u64 {
     n.max(256).next_power_of_two()
 }
 
+/// The queries of the GPU time of a sent list: a timestamp at its start and one at its end,
+/// resolved and copied into the slab behind its reads (`TIMES` bytes).
+struct Timer {
+    set: wgpu::QuerySet,
+    resolved: wgpu::Buffer,
+}
+
+/// The bytes of the two timestamps in a slab.
+const TIMES: u64 = 16;
+
+impl Timer {
+    /// None on a device with no timestamps.
+    fn new(d: &wgpu::Device) -> Option<Timer> {
+        d.features().contains(wgpu::Features::TIMESTAMP_QUERY).then(|| Timer {
+            set: d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("boink list time"), ty: wgpu::QueryType::Timestamp, count: 2 }),
+            resolved: d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink list time"), size: TIMES, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }),
+        })
+    }
+
+    /// An empty compute pass that writes timestamp `end` (0 the start, 1 the end).
+    fn mark(&self, e: &mut wgpu::CommandEncoder, end: u32) {
+        e.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: None,
+            timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                query_set: &self.set,
+                beginning_of_pass_write_index: (end == 0).then_some(0),
+                end_of_pass_write_index: (end == 1).then_some(1),
+            }),
+        });
+    }
+}
+
+/// The GPU time in ns between the two timestamps of `bytes`, `period` ns a tick; None when the
+/// device wrote none.
+fn gpu_ns(bytes: &[u8], period: f32) -> Option<u64> {
+    let at = |i: usize| bytes.get(8 * i..8 * i + 8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+    let ticks = at(1)?.checked_sub(at(0)?)?;
+    Some((ticks as f64 * f64::from(period)) as u64).filter(|ns| *ns > 0)
+}
+
 /// Encode and submit a checked plan. `slab`: the buffer to read into (None: no read, or a full
 /// ring). `Post` records were sent before (`route`). The error of the GPU library is the reply.
 fn encode(
@@ -690,6 +730,7 @@ fn encode(
     upload: u64,
     up: &mut Option<wgpu::Buffer>,
     slab: Option<&wgpu::Buffer>,
+    timer: Option<&Timer>,
 ) -> Result<Sent, Reply> {
     let mut reads = Vec::new();
     let mut end = 0u64;
@@ -698,6 +739,7 @@ fn encode(
             *up = Some(d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink upload"), size: pow2(upload), usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
         }
         let mut e = d.create_command_encoder(&Default::default());
+        timer.iter().for_each(|t| t.mark(&mut e, 0));
         let mut pass: Option<wgpu::ComputePass<'static>> = None;
         let mut draw: Option<wgpu::RenderPass<'static>> = None;
         for s in steps {
@@ -812,6 +854,11 @@ fn encode(
             }
         }
         drop((pass, draw));
+        if let (Some(t), Some(slab)) = (timer, slab) {
+            t.mark(&mut e, 1);
+            e.resolve_query_set(&t.set, 0..2, &t.resolved, 0);
+            e.copy_buffer_to_buffer(&t.resolved, 0, slab, end, TIMES);
+        }
         q.submit([e.finish()])
     })?;
     Ok(Sent { index, reads, end })
@@ -1176,7 +1223,7 @@ fn replay(list: &[u8], frame: u64, arrival: bool) {
             let reads = steps.iter().filter(|s| matches!(s, Step::Read { .. })).count();
             let slab = if reads > 0 { slab_for(l, &d, plan.read_bytes + 8 * READ_RECORDS as u64) } else { None };
             let buf = slab.map(|i| l.slabs[i].buf.clone().expect("made"));
-            let sent = encode(&d, &q, steps, plan.upload, &mut l.up, buf.as_ref());
+            let sent = encode(&d, &q, steps, plan.upload, &mut l.up, buf.as_ref(), None);
             let state = Arc::new(AtomicU8::new(1));
             let mut job = Waiting { frame, reads: Vec::new(), slab: None, status: 200, state: state.clone() };
             match sent {
@@ -1289,7 +1336,7 @@ fn flush() {
 // ---------------------------------------------------------------- the task kinds
 
 /// Kind 137: the limits of the device, one `NAME VALUE` a line.
-fn limits_text(l: &wgpu::Limits) -> String {
+fn limits_text(l: &wgpu::Limits, timestamps: bool) -> String {
     let align = if mutant("game-limits-align") { 128 } else { WINDOW_ALIGN };
     let lines: [(&str, u64); 11] = [
         ("storage_buffers", u64::from(l.max_storage_buffers_per_shader_stage)),
@@ -1302,7 +1349,7 @@ fn limits_text(l: &wgpu::Limits) -> String {
         ("readback_bytes", READ_BYTES),
         ("readback_records", READ_RECORDS as u64),
         ("indirect", u64::from(!mutant("game-limits-no-indirect"))),
-        ("timestamps", 0),
+        ("timestamps", u64::from(timestamps)),
     ];
     lines.map(|(n, v)| format!("{n} {v}")).join("\n")
 }
@@ -1326,6 +1373,8 @@ struct List {
     /// The mapping buffer of the reads and the bytes of it used.
     slab: Option<wgpu::Buffer>,
     end: u64,
+    /// The last `TIMES` bytes are the list's timestamps, of this many ns a tick.
+    period: Option<f32>,
     error: Option<(u16, String)>,
     cell: EndCell,
 }
@@ -1365,8 +1414,34 @@ impl List {
     }
 }
 
-/// The list of `cell`, submitted at `sent`, has ended: note its time and wake its waiter.
-fn finish(cell: &Mutex<End>, sent: Instant, ok: bool) {
+/// Spec host only (`host gpu-hold`): while held, the lists that ended are not told to their
+/// tasks, as on a GPU that has not finished them.
+#[cfg(feature = "spec")]
+static HELD: Mutex<Option<Vec<(EndCell, Instant, bool)>>> = Mutex::new(None);
+
+/// `host gpu-hold` (true) and `host gpu-release`: the release tells the held lists, in order.
+#[cfg(feature = "spec")]
+pub(crate) fn hold(on: bool) {
+    let mut held = lock(&HELD);
+    if on {
+        held.get_or_insert_with(Vec::new);
+    } else {
+        held.take().into_iter().flatten().for_each(|(cell, sent, ok)| tell(&cell, sent, ok));
+    }
+}
+
+/// The list of `cell`, submitted at `sent`, has ended.
+fn finish(cell: &EndCell, sent: Instant, ok: bool) {
+    #[cfg(feature = "spec")]
+    if let Some(held) = lock(&HELD).as_mut() {
+        held.push((cell.clone(), sent, ok));
+        return;
+    }
+    tell(cell, sent, ok);
+}
+
+/// Note the time of the list of `cell` and wake its waiter.
+fn tell(cell: &Mutex<End>, sent: Instant, ok: bool) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let now = Instant::now();
     let from = lock(&LAST).replace(now).map_or(sent, |last| last.max(sent));
@@ -1398,8 +1473,9 @@ fn ended(cell: &EndCell, io: &mut dyn gpu::TaskIo) -> Option<(u64, bool)> {
 }
 
 /// Check, encode and submit a task's list, on the main stack. An error of the check is the
-/// reply; an error of the GPU library is the list's.
-fn submit(body: &[u8]) -> Result<List, Reply> {
+/// reply; an error of the GPU library is the list's. `timed`: a sent list, whose GPU time the
+/// wait gives where the device has timestamps.
+fn submit(body: &[u8], timed: bool) -> Result<List, Reply> {
     let (d, q) = device()?;
     let limits = d.limits();
     gpu::sync_targets();
@@ -1408,14 +1484,17 @@ fn submit(body: &[u8]) -> Result<List, Reply> {
         return Err(gpu::fail(9, why.clone()));
     }
     // A task's own buffer, not one of the ring: the task waits for it.
-    let slab = (plan.reads > 0).then(|| {
-        d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink task read"), size: pow2(plan.read_bytes + 8 * READ_RECORDS as u64), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+    let timer = if timed { Timer::new(&d) } else { None };
+    let slab = (plan.reads > 0 || timer.is_some()).then(|| {
+        d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink task read"), size: pow2(plan.read_bytes + 8 * READ_RECORDS as u64 + TIMES), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
     });
     let cell = EndCell::default();
     let sent = Instant::now();
     // A task's list sends no `Post`.
-    match with(|l| encode(&d, &q, &plan.steps, plan.upload, &mut l.up, slab.as_ref())) {
-        Ok(Sent { index, reads, end }) => {
+    match with(|l| encode(&d, &q, &plan.steps, plan.upload, &mut l.up, slab.as_ref(), timer.as_ref())) {
+        Ok(Sent { index, reads, mut end }) => {
+            let period = timer.map(|_| q.get_timestamp_period());
+            end += period.map_or(0, |_| TIMES);
             plan.surfaces.iter().for_each(|k| redraw(*k));
             let done = cell.clone();
             match &slab {
@@ -1425,20 +1504,20 @@ fn submit(body: &[u8]) -> Result<List, Reply> {
                     let _ = tx.send(Job { device: d, index, then: Some(Box::new(move |ok| finish(&done, sent, ok))) });
                 }
             }
-            Ok(List { reads, slab, end, error: None, cell })
+            Ok(List { reads, slab, end, period, error: None, cell })
         }
         Err(r) => {
             lock(&cell).done = Some((0, true));
             let why = format!("command {NO_INDEX}: {}", String::from_utf8_lossy(&r.text));
             let error = (!mutant("game-send-error-dropped")).then_some((r.status, why));
-            Ok(List { reads: Vec::new(), slab, end: 0, error, cell })
+            Ok(List { reads: Vec::new(), slab, end: 0, period: None, error, cell })
         }
     }
 }
 
 /// The answer of an ended list, on the main stack.
 fn answer_of(list: List, ok: bool, text: String) -> Reply {
-    let List { reads, slab, end, error, .. } = list;
+    let List { reads, slab, end, period, error, .. } = list;
     let bytes = slab.as_ref().filter(|_| end > 0).and_then(|b| take_mapped(b, end, ok));
     let failed = !ok || (end > 0 && bytes.is_none());
     drop(slab);
@@ -1451,6 +1530,12 @@ fn answer_of(list: List, ok: bool, text: String) -> Reply {
     }
     let mut records = Vec::new();
     answers(&mut records, &reads, 0, if failed { 11 } else { 200 }, bytes.as_deref());
+    // The GPU's own time, where the list was timed; else `text`, the clock's.
+    let stamped = period.and_then(|p| gpu_ns(bytes.as_deref()?.get((end - TIMES) as usize..)?, p));
+    let text = match stamped {
+        Some(ns) if !text.is_empty() => format!("{ns}\t1"),
+        _ => text,
+    };
     Reply { status: 200, num: 0, text: text.into_bytes(), body: list_of(&records) }
 }
 
@@ -1504,7 +1589,7 @@ pub(crate) fn end_scope(scope: u64) {
 pub fn task(kind: u32, num: u64, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply {
     if kind == 137 {
         return gpu::on_main(|| match device() {
-            Ok((d, _)) => gpu::done(0, limits_text(&d.limits())),
+            Ok((d, _)) => gpu::done(0, limits_text(&d.limits(), d.features().contains(wgpu::Features::TIMESTAMP_QUERY))),
             Err(r) => r,
         });
     }
@@ -1530,23 +1615,27 @@ pub fn task(kind: u32, num: u64, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply
         });
     }
     // `send!` waits for its place before the check: for the oldest of `num` unfinished lists.
-    while num > 0 {
+    let early = mutant("game-send-before-place").then(|| gpu::on_main(|| submit(body, true)));
+    while num > 0 && !mutant("game-ahead-ignored") {
         let oldest = SENDS.with_borrow(|s| {
-            let mut open = s.tickets.iter().filter(|t| t.task == task && !t.list.ended());
+            let mut open = s.tickets.iter().filter(|t| (t.task == task || mutant("game-ahead-per-app")) && !t.list.ended());
             let first = open.next()?;
             (1 + open.count() as u64 >= num).then(|| first.list.cell.clone())
         });
         let Some(cell) = oldest else { break };
         if ended(&cell, io).is_none() {
+            if mutant("game-cancel-sends") {
+                break;
+            }
             return gpu::canceled();
         }
     }
-    let list = match gpu::on_main(|| submit(body)) {
+    let list = match early.unwrap_or_else(|| gpu::on_main(|| submit(body, num > 0))) {
         Ok(list) => list,
         Err(r) => return r,
     };
     if num == 0 {
-        let end = ended(&list.cell, io);
+        let end = if mutant("game-submit-no-wait") { Some((0, true)) } else { ended(&list.cell, io) };
         return gpu::on_main(|| match end {
             Some((_, ok)) => answer_of(list, ok, String::new()),
             None => {

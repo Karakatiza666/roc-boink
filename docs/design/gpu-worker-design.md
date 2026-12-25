@@ -461,7 +461,7 @@ The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. A
 | 138 | `Gpu` | wait for a sent list (`wait!`) | `num` the ticket | 200 `body` the readbacks, `text` `BUSY_NS\tEXACT` (`EXACT` 1 or 0); 8; 9 (also: unknown ticket); 11 | yes | 3 |
 | 139 | | kept free for GPU work | | | | |
 
-Kind 138 and a `num` of 136 above 0 are in the web host, the Blitz host and the GPU service of the Zig hosts (`hostlib/gpu/gpu.zig`: Android, macOS and DVUI), with `EXACT` 0. A host without them answers status 3 to kind 138 and runs kind 136 as `submit!` with `num` 0 in the answer; `send!` gives `Unsupported` for that answer.
+Kind 138 and a `num` of 136 above 0 are in the web host, the Blitz host and the GPU service of the Zig hosts (`hostlib/gpu/gpu.zig`: Android, macOS and DVUI), with `EXACT` 1 where the device has GPU timestamps (the time between a timestamp at the start and one at the end of the list), else 0 (the clock). A host without them answers status 3 to kind 138 and runs kind 136 as `submit!` with `num` 0 in the answer; `send!` gives `Unsupported` for that answer.
 | 140 to 142 | `Worker` | submit; wait; cancel | section 7.1 | | 140 no, 141 yes, 142 no | 1 |
 | 143 to 145 | `Asset` | texture; sound; bytes | `gpu-game-design.md` 8.1 | | yes | 2 |
 | 146, 147 | `Audio` | commands; resume | `gpu-game-design.md` 9.1 | | 146 no, 147 yes | 2 |

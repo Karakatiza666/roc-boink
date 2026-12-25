@@ -473,9 +473,11 @@ impl App {
             v.doc.viewport_mut().color_scheme = color_scheme(dark);
         }
         let tr = Instant::now();
+        // The GPU kinds run on the window's device too: it asks for their features.
+        let options = VelloRendererOptions::default().features(crate::gpu_compute::features());
         let mut renderer = match &self.gpu {
-            Some(g) => VelloWindowRenderer::with_shared_context(VelloRendererOptions::default(), g),
-            None => VelloWindowRenderer::new(),
+            Some(g) => VelloWindowRenderer::with_shared_context(options, g),
+            None => VelloWindowRenderer::with_options(options),
         };
         renderer.resume(Arc::new(window.clone()), surface.width, surface.height, || {});
         if !renderer.complete_resume() && let Some(e) = renderer.take_resume_error() {

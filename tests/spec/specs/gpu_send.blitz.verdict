@@ -1,0 +1,10 @@
+test "GPU send: a submit with no read waits for the GPU"
+ok 1 host "gpu-hold"
+ok 2 click css "#send"
+ok 3 until 10000 expect-text css "#log" "sending"
+ok 4 advance 1000
+ok 5 expect-text css "#log" "sending"
+ok 6 host "gpu-release"
+ok 7 until 10000 expect-text css "#log" "sending | waited"
+ok 8 expect-law
+passed 8 of 8

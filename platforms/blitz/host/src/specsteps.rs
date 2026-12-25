@@ -1113,6 +1113,11 @@ impl Spec {
                     let part = |v: &str| v.parse::<f32>().map_err(|_| format!("not a number: {v}"));
                     return self.wheel_in_box(canvas, part(fx)?, part(fy)?, f64::from(part(dy)?));
                 }
+                // `host gpu-hold`, `host gpu-release`: sent and submitted lists stay unfinished.
+                if w[1] == "gpu-hold" || w[1] == "gpu-release" {
+                    crate::game::hold(w[1] == "gpu-hold");
+                    return Ok(());
+                }
                 // `host gpu-task N`: the GPU handles that running tasks own.
                 if w[1] == "gpu-task" {
                     let [_, _, n] = w.as_slice() else { return Err("usage: host gpu-task N".into()) };
