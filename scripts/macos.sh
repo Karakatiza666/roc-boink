@@ -143,6 +143,8 @@
 #   GPU_DIR/THIRD_PARTY_LICENSES.md; both of zig build -Dgpu macos-gpu)
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
 #   scripts/macos.sh info-plist-check  the goldens of tests/macos/info/ (no Mac needed)
+#   scripts/macos.sh src-check         each app built by name is an app of platforms/macos, and the
+#                                      check fails with tests/boink before tests/macos (no Mac needed)
 #   scripts/macos.sh deeplink          the unit test of the scheme URL mapping (Deeplink.swift, on
 #                                      tests/deeplink/cases.tsv; swiftc)
 #   scripts/macos.sh bundle-check APP  a file check of that bundle, no launch: the executable, the
@@ -276,12 +278,33 @@ sysroot() {
 	python3 -I scripts/macos-sysroot.py "$sdk" "$PF/targets/macos-sysroot" $roots
 }
 
-# app_src APP: examples/macos/APP/app.roc, tests/boink/APP/app.roc for a boink target case, or tests/spec/APP.roc for an app of the shared specs.
+# app_src APP: APP/app.roc of the first folder of APP_DIRS that has one, else tests/spec/APP.roc (an app
+# of the shared specs). tests/macos is before tests/boink: tests/boink/frame is a web app.
+APP_DIRS="examples/macos tests/macos tests/boink"
 app_src() {
-	if [ -d "examples/macos/$1" ]; then echo "examples/macos/$1/app.roc"
-	elif [ -f "tests/boink/$1/app.roc" ]; then echo "tests/boink/$1/app.roc"
-	elif [ -f "tests/macos/$1/app.roc" ]; then echo "tests/macos/$1/app.roc"
-	else echo "tests/spec/$1.roc"; fi
+	local d
+	for d in $APP_DIRS; do
+		if [ -f "$d/$1/app.roc" ]; then echo "$d/$1/app.roc"; return; fi
+	done
+	echo "tests/spec/$1.roc"
+}
+
+# Every app that this script or ci/macos-jobs builds by name, and each app of tests/macos, resolves to
+# an app of the macOS platform: the Mac jobs build the targets of no other platform.
+src_check() {
+	local app src n=0 bad=0
+	for app in $({
+		sed -n 's/^[[:space:]]*build \([a-z0-9_]*\)$/\1/p' scripts/macos.sh
+		sed -n 's/#.*//; s/^\(app\|bundle\|live\|release\|shot\|window\|tab\|edit\|spec\|[a-z-]*-mutant\|ax\|keys\) \([a-z0-9_]*\).*/\2/p' ci/macos-jobs
+		for src in tests/macos/*/app.roc; do basename "${src%/app.roc}"; done
+	} | grep -vx all | sort -u); do
+		src=$(app_src "$app")
+		n=$((n + 1))
+		grep -qs 'platform "\(\.\./\)*platforms/macos/main\.roc"' "$src" ||
+			{ echo "macos: FAIL src-check: $app is $src, which is not an app of platforms/macos"; bad=1; }
+	done
+	[ $bad -eq 0 ] || return 1
+	echo "macos: src-check: pass ($n apps of platforms/macos)"
 }
 
 build() { # app
@@ -1288,6 +1311,14 @@ checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "us
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 info-plist) [ $# -ge 2 ] && [ $# -le 3 ] || { echo "usage: scripts/macos.sh info-plist NAME [SCHEME]" >&2; exit 2; }; info_plist "$2" "${3:-}" ;;
 info-plist-check) info_plist_check ;;
+src-check)
+	src_check
+	# The built-in mutant: the order that gave `build frame` the web app of tests/boink/frame.
+	if (APP_DIRS="examples/macos tests/boink tests/macos"; src_check) > /dev/null; then
+		echo "macos: FAIL src-check: its mutant (tests/boink first) passed" >&2
+		exit 1
+	fi
+	;;
 gpu) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh gpu" >&2; exit 2; }; gpu ;;
 deeplink) deeplink_test ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
