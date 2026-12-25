@@ -8,7 +8,8 @@
 //! | Arrival turn (GL1) | after a task turn (`tasks::real_turn`), when the last turn set `on_arrival`, answers are there and no redraw is queued (T4) |
 //! | All or nothing (R12) | every record is checked before the first is encoded; one list is one command encoder and one submission |
 //! | Split (R13) | a list with a render pass after a `ReadBuffer` is two submissions, split after the last such read, so that read does not wait for the render work |
-//! | Render records | 0x0101 to 0x010A; a depth texture of another size than the target skips the pass and reports `PassInvalid` (a task's list fails); indirect draws are `Unsupported` |
+//! | Render records | 0x0101 to 0x010C; a depth texture of another size than the target skips the pass and reports `PassInvalid` (a task's list fails) |
+//! | Indirect (0x010B, 0x010C, 0x0209) | the arguments are in a buffer of the `Indirect` usage, the offset is a multiple of 4 and they end inside it; a dispatch that writes its own arguments is refused |
 //! | Waits | a list is mapped into a slab of a ring of 8 (full: status 12); the poll thread fires the map, the UI thread never waits |
 //! | Answers | in ask order |
 //! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing |
@@ -120,8 +121,9 @@ impl<'a> Iterator for Records<'a> {
 enum Cmd<'a> {
     Write { buffer: u32, offset: u64, data: &'a [u8] },
     /// `invocations`: x, y and z count invocations, else x, y and z are workgroups and each
-    /// entry is (handle, offset, size).
-    Dispatch { pipeline: u32, x: u32, y: u32, z: u32, windows: bool, invocations: bool, entries: &'a [u8] },
+    /// entry is (handle, offset, size). `indirect` (`DispatchIndirect`): the buffer and offset
+    /// that hold the workgroups; x, y and z are then 0.
+    Dispatch { pipeline: u32, x: u32, y: u32, z: u32, windows: bool, invocations: bool, indirect: Option<(u32, u64)>, entries: &'a [u8] },
     Copy { source: u32, source_offset: u64, target: u32, target_offset: u64, len: u64 },
     Clear { buffer: u32, offset: u64, len: u64 },
     Read { buffer: u32, offset: u64, len: u32, tag: u32, stamp: u64 },
@@ -139,6 +141,9 @@ enum Cmd<'a> {
     DrawIndexed { indices: u32, instances: u32, first: u32, base: i32, first_instance: u32 },
     Viewport([f32; 6]),
     Scissor([u32; 4]),
+    /// `DrawIndirect` and, `indexed`, `DrawIndexedIndirect`: the buffer and offset of the
+    /// arguments.
+    DrawIndirect { args: u32, offset: u64, indexed: bool },
     WriteTexture { texture: u32, at: [u32; 4], bytes_per_row: u32, data: &'a [u8] },
 }
 
@@ -209,6 +214,10 @@ fn decode<'a>(r: &Record<'a>, arrival: bool) -> Result<Cmd<'a>, (String, u16)> {
             want(4)?;
             Cmd::Scissor(four())
         }
+        0x010b | 0x010c => {
+            want(3)?;
+            Cmd::DrawIndirect { args: a.at(0), offset: a.wide(1), indexed: r.op == 0x010c }
+        }
         0x0201 => Cmd::Write { buffer: a.at(0), offset: a.wide(1), data: payload(3, 4)? },
         0x0203..=0x0205 => {
             let fixed = if r.op == 0x0203 { 3 } else { 5 };
@@ -216,7 +225,7 @@ fn decode<'a>(r: &Record<'a>, arrival: bool) -> Result<Cmd<'a>, (String, u16)> {
             let windows = r.op == 0x0205;
             want(fixed as u64 + u64::from(ents) * if windows { 5 } else { 1 })?;
             let (y, z) = if r.op == 0x0203 { (1, 1) } else { (a.at(2), a.at(3)) };
-            Cmd::Dispatch { pipeline: a.at(0), x: a.at(1), y, z, windows, invocations: !windows, entries: &r.args[fixed * 4..] }
+            Cmd::Dispatch { pipeline: a.at(0), x: a.at(1), y, z, windows, invocations: !windows, indirect: None, entries: &r.args[fixed * 4..] }
         }
         0x0206 => {
             want(8)?;
@@ -239,7 +248,11 @@ fn decode<'a>(r: &Record<'a>, arrival: bool) -> Result<Cmd<'a>, (String, u16)> {
             let data = payload(6, 7)?;
             Cmd::WriteTexture { texture: a.at(0), at: [a.at(1), a.at(2), a.at(3), a.at(4)], bytes_per_row: a.at(5), data }
         }
-        0x0209 => return Err(("DispatchIndirect: not on this host yet".into(), 3)),
+        0x0209 => {
+            let ents = a.at(4);
+            want(5 + 5 * u64::from(ents))?;
+            Cmd::Dispatch { pipeline: a.at(0), x: 0, y: 0, z: 0, windows: true, invocations: false, indirect: Some((a.at(1), a.wide(2))), entries: &r.args[20..] }
+        }
         op if op >> 8 == 1 => return Err((format!("op 0x{op:x}: not on this host yet"), 3)),
         op => return Err((format!("unknown op 0x{op:x}"), 9)),
     })
@@ -270,6 +283,18 @@ fn window(len: u64, off: u64, size: u64, stride: u64, max: u64) -> Result<u64, S
 
 // ---------------------------------------------------------------- the check
 
+/// The buffer of the `size` bytes of indirect arguments at `off` of buffer `id`, or why not.
+fn indirect(g: &gpu::Gpu, id: u32, off: u64, size: u64) -> Result<wgpu::Buffer, String> {
+    let Some((buf, len)) = buffer(g, id) else { return Err(format!("stale or wrong buffer {id}")) };
+    if !buf.usage().contains(wgpu::BufferUsages::INDIRECT) && !mutant("game-indirect-usage") {
+        return Err(format!("buffer {id} has no Indirect usage"));
+    }
+    if (off % 4 != 0 && !mutant("game-indirect-align")) || (!within(off, size, len) && !mutant("game-indirect-end")) {
+        return Err(format!("indirect {off}+{size} of {len} bytes (offset: a multiple of 4)"));
+    }
+    Ok(buf)
+}
+
 enum Res {
     Buffer(wgpu::Buffer, Option<(u64, u64)>),
     View(wgpu::TextureView),
@@ -278,7 +303,8 @@ enum Res {
 /// A checked record, holding its GPU objects.
 enum Step<'a> {
     Write { to: wgpu::Buffer, offset: u64, data: &'a [u8], up: u64 },
-    Dispatch { p: wgpu::ComputePipeline, entries: Vec<(u32, Res)>, groups: [u32; 3] },
+    Dispatch { p: wgpu::ComputePipeline, entries: Vec<(u32, Res)>, groups: [u32; 3], indirect: Option<(wgpu::Buffer, u64)> },
+    DrawIndirect { args: wgpu::Buffer, offset: u64, indexed: bool },
     Copy { from: wgpu::Buffer, from_offset: u64, to: wgpu::Buffer, to_offset: u64, len: u64 },
     Clear { buffer: wgpu::Buffer, offset: u64, len: u64 },
     Read { from: wgpu::Buffer, offset: u64, len: u32, tag: u32, stamp: u64 },
@@ -336,7 +362,7 @@ fn check<'a>(g: &gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool)
             return Err(bad("a compute, write or copy record inside a render pass".into()));
         }
         let cmd = decode(&r, arrival).map_err(|(why, status)| Bad { at, why, status })?;
-        if (0x0101..=0x010a).contains(&r.op) {
+        if (0x0101..=0x010c).contains(&r.op) {
             if r.op == 0x0101 && pass.is_some() && !mutant("render-pass-in-pass") {
                 return Err(bad("BeginPass inside a pass".into()));
             }
@@ -356,7 +382,7 @@ fn check<'a>(g: &gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool)
                 plan.upload += gpu::pad4_all(data.len() as u64);
                 Step::Write { to, offset, data, up }
             }
-            Cmd::Dispatch { pipeline, x, y, z, windows, invocations, entries } => {
+            Cmd::Dispatch { pipeline, x, y, z, windows, invocations, indirect: args, entries } => {
                 let Some((Obj::Pipeline { p, wg, binds, .. }, _)) = g.h.get(&u64::from(pipeline)) else {
                     return Err(bad(format!("stale or wrong pipeline {pipeline}")));
                 };
@@ -405,7 +431,17 @@ fn check<'a>(g: &gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool)
                     };
                     bound.push((*slot, res));
                 }
-                Step::Dispatch { p: p.clone(), entries: bound, groups }
+                let args = match args {
+                    None => None,
+                    Some((id, off)) => {
+                        let buf = indirect(g, id, off, 12).map_err(bad)?;
+                        if access.iter().any(|a| a.0 == u64::from(id) && a.1 == "rw") && !mutant("game-indirect-own") {
+                            return Err(bad(format!("the indirect buffer {id} is bound rw in this dispatch")));
+                        }
+                        Some((buf, if mutant("game-indirect-dispatch-offset") { 0 } else { off }))
+                    }
+                };
+                Step::Dispatch { p: p.clone(), entries: bound, groups, indirect: args }
             }
             Cmd::Copy { source, source_offset, target, target_offset, len } => {
                 let (from, from_len) = buffer(g, source).ok_or_else(|| stale(source))?;
@@ -523,6 +559,17 @@ fn check<'a>(g: &gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool)
             Cmd::DrawIndexed { indices, instances, first, base, first_instance } => {
                 let instances = if mutant("render-one-instance") { 1 } else { instances };
                 Step::DrawIndexed { indices, instances, first, base, first_instance }
+            }
+            Cmd::DrawIndirect { args: id, offset, indexed } => {
+                let size = match indexed {
+                    false if mutant("game-indirect-draw-words") => 12,
+                    false => 16,
+                    true if mutant("game-indirect-indexed-words") => 16,
+                    true => 20,
+                };
+                let args = indirect(g, id, offset, size).map_err(bad)?;
+                let dropped = if indexed { "game-indirect-indexed-offset" } else { "game-indirect-draw-offset" };
+                Step::DrawIndirect { args, offset: if mutant(dropped) { 0 } else { offset }, indexed }
             }
             Cmd::Viewport(v) => {
                 if mutant("render-no-viewport") {
@@ -653,7 +700,7 @@ fn encode(
         let mut draw: Option<wgpu::RenderPass<'static>> = None;
         for s in steps {
             match s {
-                Step::Dispatch { p, entries, groups } => {
+                Step::Dispatch { p, entries, groups, indirect } => {
                     let pass = pass.get_or_insert_with(|| e.begin_compute_pass(&Default::default()).forget_lifetime());
                     let entries: Vec<wgpu::BindGroupEntry> = entries
                         .iter()
@@ -669,8 +716,10 @@ fn encode(
                     let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &p.get_bind_group_layout(0), entries: &entries });
                     pass.set_pipeline(p);
                     pass.set_bind_group(0, &group, &[]);
-                    if groups.iter().all(|x| *x > 0) {
-                        pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+                    match indirect {
+                        Some((args, offset)) => pass.dispatch_workgroups_indirect(args, *offset),
+                        None if groups.iter().all(|x| *x > 0) => pass.dispatch_workgroups(groups[0], groups[1], groups[2]),
+                        None => {}
                     }
                 }
                 Step::Mark(label) => match (draw.as_mut(), pass.as_mut()) {
@@ -702,6 +751,8 @@ fn encode(
                 Step::DrawIndexed { indices, instances, first, base, first_instance } => {
                     draw.iter_mut().for_each(|r| r.draw_indexed(*first..first.saturating_add(*indices), *base, *first_instance..first_instance.saturating_add(*instances)))
                 }
+                Step::DrawIndirect { args, offset, indexed: false } => draw.iter_mut().for_each(|r| r.draw_indirect(args, *offset)),
+                Step::DrawIndirect { args, offset, indexed: true } => draw.iter_mut().for_each(|r| r.draw_indexed_indirect(args, *offset)),
                 Step::Viewport([x, y, w, h, near, far]) => draw.iter_mut().for_each(|r| r.set_viewport(*x, *y, *w, *h, *near, *far)),
                 Step::Scissor([x, y, w, h]) => draw.iter_mut().for_each(|r| r.set_scissor_rect(*x, *y, *w, *h)),
                 Step::WriteTexture { to, at: [x, y, w, h], bytes_per_row, row, pitch, data, up: at } => {
@@ -1247,7 +1298,7 @@ fn limits_text(l: &wgpu::Limits) -> String {
         ("workgroup_bytes", u64::from(l.max_compute_workgroup_storage_size)),
         ("readback_bytes", READ_BYTES),
         ("readback_records", READ_RECORDS as u64),
-        ("indirect", 0),
+        ("indirect", u64::from(!mutant("game-limits-no-indirect"))),
         ("timestamps", 0),
     ];
     lines.map(|(n, v)| format!("{n} {v}")).join("\n")
@@ -1369,7 +1420,12 @@ mod tests {
         assert!(d(0x0104, &[1, 8, 2, 256], false).is_err());
         assert_eq!(d(0x0108, &[6, 2, 1, u32::MAX, 3], false).unwrap(), "DrawIndexed { indices: 6, instances: 2, first: 1, base: -1, first_instance: 3 }");
         assert_eq!(d(0x0202, &[4, 1, 1, 1, 1, 4, 5, 0x04030201, 5], false).unwrap(), "WriteTexture { texture: 4, at: [1, 1, 1, 1], bytes_per_row: 4, data: [1, 2, 3, 4, 5] }");
-        assert_eq!(d(0x010b, &[], false).unwrap_err().1, 3);
+        assert_eq!(d(0x010b, &[7, 4, 1], false).unwrap(), "DrawIndirect { args: 7, offset: 4294967300, indexed: false }");
+        assert_eq!(d(0x010c, &[7, 20, 0], false).unwrap(), "DrawIndirect { args: 7, offset: 20, indexed: true }");
+        assert!(d(0x010b, &[7, 4], false).is_err());
+        assert!(d(0x0209, &[3, 7, 16, 0, 1, 9, 256, 0, 4, 0], false).unwrap().contains("indirect: Some((7, 16))"));
+        assert!(d(0x0209, &[3, 7, 16, 0, 1], false).is_err());
+        assert_eq!(d(0x010d, &[], false).unwrap_err().1, 3);
         assert_eq!(d(0x0777, &[], false).unwrap_err().1, 9);
     }
 

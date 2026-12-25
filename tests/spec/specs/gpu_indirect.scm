@@ -4,13 +4,13 @@
 ; draw, an indirect draw and an indexed indirect draw. Then what the host refuses: a buffer with
 ; no Indirect usage, an offset that is not a multiple of 4, arguments past the end (the last offset
 ; that fits runs), a stale handle, a dispatch that writes its own arguments, and the pass rules.
-; Each picture is row 0 of the target; the red channel is in the low byte. The web runs it (zig
-; build spec-web-gpu) and DVUI (zig build -Dgpu spec-dvui-gpu); Blitz answers Unsupported.
+; Each picture is row 0 of the target; the red channel is in the low byte. The web (zig build
+; spec-web-gpu), Blitz and DVUI (zig build -Dgpu spec-dvui-gpu) run it.
 (test "GPU indirect: arguments from a buffer, and vertex shaders that read storage"
   (setup
     (app "tests/spec/gpu_indirect.roc")
     (app "tests/spec/gpu_indirect_dvui.roc" dvui)
-    (hosts web dvui))
+    (hosts web blitz dvui))
   (steps
     (only dvui (host sim))
     (click (css "#indirect"))

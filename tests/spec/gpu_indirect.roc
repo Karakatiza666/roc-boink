@@ -8,7 +8,7 @@ import core.App
 import core.Ctx
 import IndirectPage
 
-# tests/spec/specs/gpu_indirect.scm on the web (IndirectPage.roc).
+# tests/spec/specs/gpu_indirect.scm on web and Blitz (IndirectPage.roc).
 Model : IndirectPage.Model
 
 main = App.{ init!, view: IndirectPage.view }

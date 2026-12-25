@@ -695,6 +695,16 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-arrival-render-unsupported "a render op in an arrival turn is Unsupported" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-unrun-dropped "the reads of a list that did not run are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-post-silent "a Post gets no answer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-usage "the Indirect usage is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-align "the indirect offset is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-end "the end of the indirect arguments is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-draw-words "an indirect draw takes 3 argument words" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-indexed-words "an indexed indirect draw takes 4 argument words" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-dispatch-offset "an indirect dispatch ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-draw-offset "an indirect draw ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-indexed-offset "an indexed indirect draw ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-own "a dispatch writes its own argument buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-limits-no-indirect "the limits report no indirect ops" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		# The facts of core Controls (controls.rs).
 		f=tests/spec/specs/controls.scm
 		kill_host_mutant $f controls-typed-counted "the keys of a text field count" '^fail [0-9]* expect-text ' "at the facts after the field" || exit 1
