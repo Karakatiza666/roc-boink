@@ -62,7 +62,8 @@ function work() {
   const crashed = (e) => {
     let why = e.message;
     if (x && x.log_len() >= 3) {
-      const [p, n] = new Uint32Array(x.memory.buffer, x.log_ptr() + 4 * (x.log_len() - 3), 2);
+      const at = x.log_ptr() + 4 * (x.log_len() - 3);
+      const [p, n] = new Uint32Array(x.memory.buffer, at, 2);
       why = decoder.decode(mem().slice(p, p + n));
     }
     return why;

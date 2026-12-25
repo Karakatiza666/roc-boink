@@ -960,7 +960,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
 
   // `t0`: when the update started, for `stats.ms` (host and DOM work, without the law check).
   function apply(t0 = performance.now()) {
-    const ops = () => new Uint32Array(x.memory.buffer, x.cmd_ptr(), x.cmd_len());
+    // The pointer and length are read before the view: a call can grow the memory and detach the buffer.
+    const ops = () => { const p = x.cmd_ptr(), n = x.cmd_len(); return new Uint32Array(x.memory.buffer, p, n); };
     let w = ops();
     let mode = APPLY;
     if (hydrating) {
@@ -2083,7 +2084,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   function readEffects() {
     const n = x.effects_len();
     if (n === 0) return [];
-    const w = new Uint32Array(x.memory.buffer, x.effects_ptr(), n);
+    const p = x.effects_ptr();
+    const w = new Uint32Array(x.memory.buffer, p, n);
     const out = [];
     let i = 0;
     const text = () => {
@@ -2833,7 +2835,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   function drainLog() {
     const n = x.log_len();
     if (n === 0) return '';
-    const w = new Uint32Array(x.memory.buffer, x.log_ptr(), n);
+    const p = x.log_ptr();
+    const w = new Uint32Array(x.memory.buffer, p, n);
     let last = '';
     for (let i = 0; i + 2 < n; i += 3) console.log((last = str(w[i], w[i + 1])));
     x.log_clear();

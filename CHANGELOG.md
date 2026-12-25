@@ -65,6 +65,7 @@
 - The packages `bigfloat` and `floatexp` left this repository for releases of their own, [roc-bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [roc-floatexp](https://github.com/Karakatiza666/roc-floatexp): name the URL of a release in your header in place of the path. Some names changed: `add`, `sub` and `mul` are `plus`, `minus` and `times` (or the operators), `compare` is `order_relative_to`, `x.prec` is `x.precision()`, and values have a JSON codec, so `Json` reads and writes a model that holds one.
 - `examples/mandelbrot` and `examples/blitz/mandelbrot` build from the released bundles of 0.0.8; the tests build them on the source tree (`scripts/source-deps.sh`).
 - In `boink dev`, both apps keep the view over a build (`Explorer.keep`).
+- The web frame loop no longer fails with "detached or out-of-bounds ArrayBuffer" when a turn grows the wasm memory: `game.js` makes each typed-array view of the memory after the call that can grow it, and so do `runtime.js` and `jobs.js` (the command list, the effects, the log and a crash message).
 
 ## 0.0.8 (2026-12-24)
 

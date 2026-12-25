@@ -497,7 +497,8 @@ function loop(x, guarded, apply, env, s) {
     new Float32Array(fixed.buffer, 48, 1)[0] = devicePixelRatio;
     facts?.(fixed, !n, c || null, width, height);
     const lists = [new Uint8Array(fixed.buffer), listOf(s.reports.splice(0)), listOf(s.arrived.splice(0)), listOf(s.mail.splice(0))];
-    lists.forEach((l, i) => new Uint32Array(mem(), desc, 8).set(put(l), 2 * i));
+    // put can grow the memory, which detaches the buffer: the view is made after it.
+    lists.forEach((l, i) => { const at = put(l); new Uint32Array(mem(), desc, 8).set(at, 2 * i); });
     const r = guarded(() => x.frame(desc));
     if (r === false) return false;
     const [cp, cl, run, onArrival, drew] = new Uint32Array(mem(), r, 5);
