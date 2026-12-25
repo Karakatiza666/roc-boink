@@ -206,9 +206,10 @@ Render :: [].{
 
 	## How `refine!` cuts the work into passes. `Fixed`: that many turns each, with a present after
 	## each one. `Paced`: passes of about `ms` ms, from a first one that a slow GPU ends in time,
-	## with `now!` the clock in ms, and a present every `show` ms, then at the end.
+	## with `now!` the clock in ms, and a present every `show` ms, then at the end. `turns`: about how
+	## many turns in F32 this GPU does in `ms`, over all pixels, for the first pass (0: not known).
 	## A cancel waits for the pass that runs, so `ms` is also how long a drag may stall.
-	Pace : [Fixed(U32), Paced({ ms : U64, now! : () => U64, show : U64 })]
+	Pace : [Fixed(U32), Paced({ ms : U64, now! : () => U64, show : U64, turns : U32 })]
 
 	## What the step kernel of a picture reads besides its states: the pipeline, the orbit and
 	## its table in buffers of the task, `bla`, the entries of the table (`Math.PerturbParams`), and the series of the orbit.
@@ -333,6 +334,8 @@ Render :: [].{
 		where [g.Compute(p, b, sf, t, e)]
 	refine! = |gpu, target, picture, opts, keep!| {
 		view = picture.view
+		# The turns after which every pixel is done. A pass may take them all: then nothing is left to count.
+		all = view.limit + 1
 		perturb = picture.kind == Perturb
 		sources = Render.sources!(gpu, picture, { orbit: opts.orbit, plain: opts.plain, series: opts.series, table: opts.table })?
 		reduce = gpu.pipeline!(Kernels.reduce)?
@@ -347,10 +350,14 @@ Render :: [].{
 		var $shown = now!()
 		for block in if (picture.block > 1) [picture.block, 1] else [1] {
 			params_of! = |chunk| gpu.upload!({ usage: [Storage], owner: Task }, Render.step_bytes({ ..picture, block }, sources, chunk, Next))
-			first = match opts.pace {
+			least = match opts.pace {
 				Fixed(n) => n
 				# The last pass of the blocks knows how fast this GPU is.
-				Paced(_) => Render.first_chunk(count // (block * block), sources.deep).max($times.chunk // (picture.block * picture.block)).min(view.limit)
+				Paced(_) => Render.first_chunk(count // (block * block), sources.deep).max($times.chunk // (picture.block * picture.block)).min(all)
+			}
+			first = match opts.pace {
+				Fixed(n) => n
+				Paced(p) => least.max(p.turns // (count // (block * block)).max(1) // (if (sources.deep) 3 else 1)).min(all)
 			}
 			# The levels of the count: blocks of 16 until the CPU can take the sum. (Longer blocks need fewer
 			# dispatches, but at 4K they cost twice the time.)
@@ -371,7 +378,7 @@ Render :: [].{
 			var $before = { chunk: 0, took: 0 }
 			var $params = params_of!($chunk)?
 			# Every pass does one iteration of each pixel at least, so the passes are bounded.
-			var $left = view.limit + 1
+			var $left = all
 			while $left > 0 {
 				room = $picture.room
 				start = now!()
@@ -380,12 +387,12 @@ Render :: [].{
 				$picture = { ..$picture, room: { ..room, next: room.now, now: room.next } }
 				$times = { ..$times, chunk: $chunk, passes: $times.passes + 1, step: $times.step + (stepped - start) }
 				ran = $left.minus_wrap($chunk.min($left))
-				# A count costs about as much as a pass, so `Paced` counts when it presents, and after
-				# the first pass (with a table that one is often the last). After `limit` turns every
+				# A count costs about as much as a short pass, so `Paced` counts when it presents, and with a
+				# table after the first pass, which is often the last. After `all` turns every
 				# pixel is done.
 				due = match opts.pace {
 					Fixed(_) => Bool.True
-					Paced(p) => ran == 0 or $times.passes == 1 or stepped - $shown >= p.show
+					Paced(p) => ran == 0 or (sources.bla > 0 and $times.passes == 1) or stepped - $shown >= p.show
 				}
 				$left = ran
 				if due {
@@ -417,7 +424,7 @@ Render :: [].{
 				}
 				next = match opts.pace {
 					Fixed(n) => n
-					Paced(p) => Render.next_chunk($before, { chunk: $chunk, took: stepped - start }, p.ms, first).min(view.limit)
+					Paced(p) => Render.next_chunk($before, { chunk: $chunk, took: stepped - start }, p.ms, least).min(all)
 				}
 				$before = { chunk: $chunk, took: stepped - start }
 				if next != $chunk and $left > 0 {
@@ -502,6 +509,22 @@ Render :: [].{
 	show! = |gpu, target, scene, params| {
 		Render.paint!(gpu, target, scene, params)?
 		gpu.frame!(target.surface)
+	}
+
+	## The pipelines that a view may need, so that no picture waits for a compiler.
+	warm! : g => Try({}, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(p, b, sf, t, e)]
+	warm! = |gpu| {
+		# (One by one: a list would hold a second copy of each source.)
+		_ = gpu.pipeline!(Kernels.colour)?
+		_ = gpu.pipeline!(Kernels.lay)?
+		_ = gpu.pipeline!(Kernels.shallow)?
+		_ = gpu.pipeline!(Kernels.perturb)?
+		_ = gpu.pipeline!(Kernels.direct)?
+		_ = gpu.pipeline!(Kernels.carry_perturb)?
+		_ = gpu.pipeline!(Kernels.carry_direct)?
+		_ = gpu.pipeline!(Kernels.reduce)?
+		Ok({})
 	}
 
 	## `show!` without the present.

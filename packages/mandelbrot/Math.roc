@@ -418,7 +418,8 @@ Math :: [].{
 	## and within 16 iterations of each other.
 	##
 	## The slope is that of the four neighbours in the same grid, one grid pixel away (a block
-	## where the pixel shows the first one of its block), over one pixel of the surface. A
+	## where the pixel shows the first one of its block, and about one pixel of the surface in a finer
+	## grid, so that it looks as the picture of this view does), over one pixel of the surface. A
 	## neighbour that is inside the set, not finished or not there counts as the pixel itself.
 	##
 	## All the reads are here, in one loop over the grid pixels that are needed: the reify
@@ -559,6 +560,9 @@ Math :: [].{
 					$sy = $sy.max(d.abs())
 				}
 			}
+			if $k < 6 and $word != 0 and $step == 1 and $params.ratio >= 1.5 {
+				$step = ($params.ratio + 0.5).to_u32_wrap()
+			}
 			# Once a grid has the pixel: its corners when it is stretched, else its neighbours.
 			$k = if ($k < 6 and $word != 0) (if ($stretched) 6 else 10) else if ($k == 5) end else $k.plus_wrap(1)
 		}
@@ -670,15 +674,18 @@ Math :: [].{
 		Paint.lit(shown.word, index, shown.around)
 	}
 
-	## One block of 16 items of a sum: the count of the zero words (`mode` 0), their sum (1), or
-	## the count of the words that are 1 (2).
+	## A sum of 16 items: the count of the zero words (`mode` 0), their sum (1), or the count of the
+	## words that are 1 (2). The items are as far apart as there are sums, so invocations that are
+	## neighbours read words that are: with 16 words in a row each, every read of the states missed the
+	## cache of the GPU, and the count took 2.5 times as long.
 	reduce : U32, { params : q, words : w } -> U32
 		where [q.at : q, U32 -> Math.ReduceParams, w.at : w, U32 -> U32]
 	reduce = |index, inputs| {
 		params = inputs.params.at(0)
+		sums = params.len.plus_wrap(15).div_trunc_by(16)
 		var $total = 0
 		for j in 0.U32..<16 {
-			item = index * 16 + j
+			item = index + j * sums
 			if item < params.len {
 				v = inputs.words.at(item * params.stride)
 				first = params.block <= 1 or (item.rem_by(params.width).rem_by(params.block) == 0 and item.div_trunc_by(params.width).rem_by(params.block) == 0)

@@ -7,6 +7,7 @@ import explorer.Explorer
 
 # The record of `Explorer.Model`, spelled out for the template compiler.
 Model : {
+	began : { at : F64, period : U64, spare : U64 },
 	cursor : { x : F64, y : F64 },
 	drag : [Idle, At(F64, F64)],
 	drawn : U64,
@@ -16,6 +17,7 @@ Model : {
 	fling : Camera.Fling,
 	frame : Explorer.Frame,
 	glide : F64,
+	lag : U64,
 	lattice : [None, Some(Explorer.Lattice)],
 	levels : List(Levels.Level),
 	message : Str,
@@ -33,6 +35,7 @@ Model : {
 	size : Explorer.Size,
 	slots : [None, Some(Explorer.Slots)],
 	sums : [None, Some(Explorer.Sums)],
+	taken : U64,
 	ticket : U64,
 	tiles : [None, Some(Explorer.Tiles)],
 	trail : List(Camera.Sample),
