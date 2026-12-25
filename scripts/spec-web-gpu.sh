@@ -169,37 +169,49 @@ app_mutant_here() {
 	*) [ $((($1 - 1) % 4 + 5)) = "$part" ] ;;
 	esac
 }
-# Mutants: name, the file of the app, its text, its replacement.
+# Mutants: name, the file of the app, its text, its replacement, and the checks of mandelbrot_web.mjs
+# that it is aimed at (a regular expression on their text). Only the failure of one of these kills it.
 mutants=(
-	'a new view does not cancel the old render' Mandelbrot.boink 'ctx.latest!("render", Explorer.render!)' 'ctx.run!(Explorer.render!)'
-	'the orbit is not reused' explorer/Explorer.roc 'Some(r) if Camera.fits(' 'Some(r) if Bool.False and Camera.fits('
-	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }'
-	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)'
-	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, from, seen, level, next, spare)' 'Render.move!(gpu, { ..from, anchor: { im: from.anchor.re, re: from.anchor.im } }, seen, level, next, spare)'
-	'a drag draws no level' explorer/Explorer.roc 'if busy and $held >= 3 {' 'if busy and $held >= 3 and m.drag == Idle {'
-	'a frame waits for the levels' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'if busy { io.when!(|n| if (n.filled != m.filled) Ok({}) else Err({}))? }
-			gpu.frame!(surface).map_err(gpu_error)?'
-	'a click ends the render' Mandelbrot.boink 'drawn = moves + 1' 'drawn = moves'
-	'a release has no inertia' Mandelbrot.boink 'fling = next' 'fling = Camera.still'
+	'a new view does not cancel the old render' Mandelbrot.boink 'view = Camera.home
+			glide = 0
+			fling = Camera.still
+			moves = moves + 1
+			ctx.latest!("render", Explorer.render!)' 'view = Camera.home
+			glide = 0
+			fling = Camera.still
+			moves = moves + 1
+			ctx.run!(Explorer.render!)' 'the old buffers are freed at once|no pass of the old view comes after'
+	'the orbit is not reused' explorer/Explorer.roc 'Some(r) if Camera.fits(' 'Some(r) if Bool.False and Camera.fits(' 'a pan reuses the orbit'
+	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }' '^pan with the orbit.* equal the same view drawn from nothing'
+	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)' 'no pass runs before the drag ends'
+	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, from, seen, level, next, spare)' 'Render.move!(gpu, { ..from, anchor: { im: from.anchor.re, re: from.anchor.im } }, seen, level, next, spare)' 'after a drag there and back every pixel goes on'
+	'a drag draws no level' explorer/Explorer.roc 'if busy and $held >= 3 {' 'if busy and $held >= 3 and m.drag == Idle {' 'the strip it uncovers shows a level|a tile of a level is on its way'
+	'a frame waits for the levels' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'while busy and io.read!(|n| n.filled == m.filled and n.planned != n.moves) and io.now!() - time < 4000 {
+				io.write!(|n| { ..n, ticket: n.ticket + 1 })
+				io.sleep!(10)?
+			}
+			gpu.frame!(surface).map_err(gpu_error)?' 'the frames of a drag do not wait for the levels'
+	'a click ends the render' Mandelbrot.boink 'drawn = moves + 1' 'drawn = moves' 'the render goes on after a click'
+	'a release has no inertia' Mandelbrot.boink 'fling = next' 'fling = Camera.still' 'the view goes on after the release'
 	'a press does not stop the inertia' Mandelbrot.boink 'fling = Camera.still
-			trail = [' 'trail = ['
-	'the frames show the last level only' explorer/Explorer.roc 'Levels.order(Explorer.shown(m), Explorer.screen(m)).fold' 'Levels.order(Explorer.shown(m).take_last(1), Explorer.screen(m)).fold'
-	'a glide ends between the pixels of the levels' explorer/Explorer.roc 'if (step.left == 0) Explorer.landed(m, view) else view' 'view'
-	'the plain switch changes nothing' explorer/Explorer.roc 'if (m.plain) Plain else Full' 'if (m.plain) Full else Full'
-	'the plain picture gets more samples' explorer/Explorer.roc 'if look == Full {' 'if look != Full or look != Plain {'
-	'the picture at rest has one sample' explorer/Explorer.roc 'if look == Full {' 'if look == Full and io.read!(|now| now.moves) > 1000000 {'
+			trail = [' 'trail = [' 'a press stops the inertia'
+	'the frames show the last level only' explorer/Explorer.roc 'Levels.order(Explorer.shown(m), Explorer.screen(m)).fold' 'Levels.order(Explorer.shown(m).take_last(1), Explorer.screen(m)).fold' 'the canvas shows the old picture moved|the strip it uncovers shows a level'
+	'a glide ends between the pixels of the levels' explorer/Explorer.roc 'if (step.left == 0) Explorer.landed(m, view) else view' 'view' 'the glide ends on the pixels of the old view'
+	'the plain switch changes nothing' explorer/Explorer.roc 'if (m.plain) Plain else Full' 'if (m.plain) Full else Full' 'the plain picture is another one'
+	'the plain picture gets more samples' explorer/Explorer.roc 'if look == Full {' 'if look != Full or look != Plain {' 'the plain picture has one sample'
+	'the picture at rest has one sample' explorer/Explorer.roc 'if look == Full {' 'if look == Full and io.read!(|now| now.moves) > 1000000 {' 'the picture gets more samples'
 	'a wheel turn does not stop the samples' Mandelbrot.boink 'fling = Camera.still
 			ctx.cancel!("render")
 			ctx.first!("live"' 'fling = Camera.still
-			ctx.first!("live"'
-	'the samples stop at the limit of the depth' explorer/Explorer.roc 'Sampler.run!(gpu, target, picture, use.sources' 'Sampler.run!(gpu, target, { ..picture, view: { ..picture.view, limit: Camera.limit(picture.view.scale) } }, use.sources'
-	'the picture is a 64th of a pixel off' explorer/Explorer.roc '		offset: Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '		offset: (|at| { x: at.x + 0.015625, y: at.y })(Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height))'
-	'the picture at rest is not checked' explorer/Explorer.roc 'if Check.skips(picture, bytes) => {' 'if Check.skips(picture, bytes) and io.read!(|now| now.moves) > 1000000 => {'
+			ctx.first!("live"' 'the turn frees the buffers of the samples|no sample is shown after the turn began'
+	'the samples stop at the limit of the depth' explorer/Explorer.roc 'Sampler.run!(gpu, target, picture, use.sources' 'Sampler.run!(gpu, target, { ..picture, view: { ..picture.view, limit: Camera.limit(picture.view.scale) } }, use.sources' '^open, samples.* equal the same view drawn from nothing'
+	'the picture is a 64th of a pixel off' explorer/Explorer.roc '		offset: Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '		offset: (|at| { x: at.x + 0.015625, y: at.y })(Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height))' ' equal the CPU twin| equal the same view drawn from nothing'
+	'the picture at rest is not checked' explorer/Explorer.roc 'if Check.skips(picture, bytes) => {' 'if Check.skips(picture, bytes) and io.read!(|now| now.moves) > 1000000 => {' 'the check of the deep view finds the table sound'
 )
-for ((i = 0; i < ${#mutants[@]}; i += 4)); do
-	app_mutant_here $((i / 4 + 1)) || continue
-	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
-	dir=.tmp/mandelbrot-mutant-$((i / 4 + 1))
+for ((i = 0; i < ${#mutants[@]}; i += 5)); do
+	app_mutant_here $((i / 5 + 1)) || continue
+	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]} aim=${mutants[i + 4]}
+	dir=.tmp/mandelbrot-mutant-$((i / 5 + 1))
 	rm -rf "$dir"
 	cp -r examples/mandelbrot "$dir"
 	rm -rf "$dir/.boink" "$dir/dist"
@@ -208,11 +220,15 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	scripts/roc-build-app.sh "$roc" "$opt" "$dir/app.roc" "$dir/app.wasm" > "$dir/build.log" 2>&1 ||
 		{ cat "$dir/build.log" >&2; echo "spec-web-gpu: mutant '$name' did not build" >&2; bad=1; continue; }
 	since=$SECONDS
-	if GPU_FAST=1 mandelbrot www platforms/web/www "$dir/app.wasm" > "$dir/log" 2>&1; then
-		echo "spec-web-gpu: mutant '$name' survived (log $dir/log)" >&2
-		bad=1
-	else
-		echo "spec-web-gpu: mutant '$name' killed after $((SECONDS - since)) s: $(grep -m1 '^FAIL' "$dir/log")"
-	fi
+	MUTANT_AIM=$aim mandelbrot www platforms/web/www "$dir/app.wasm" > "$dir/log" 2>&1
+	code=$?
+	took=$((SECONDS - since))
+	# The checks that failed and say nothing of this mutant.
+	others=$(grep -c '^FAIL' "$dir/log")
+	case $code in
+	3) echo "spec-web-gpu: mutant '$name' killed after $took s ($((others - 1)) other checks failed): $(grep '^FAIL' "$dir/log" | tail -n 1)" ;;
+	0) echo "spec-web-gpu: mutant '$name' survived after $took s: no check aimed at it failed, $others others did (log $dir/log)" >&2; bad=1 ;;
+	*) echo "spec-web-gpu: mutant '$name' not killed: its run ended with exit $code after $took s (log $dir/log)" >&2; tail -n 5 "$dir/log" >&2; bad=1 ;;
+	esac
 done
 exit $bad

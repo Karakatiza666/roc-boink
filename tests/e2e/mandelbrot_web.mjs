@@ -13,7 +13,9 @@
 // each pixel: their mean is that of the twin, and a gesture stops them at once. A resting picture with a
 // table is checked against rows solved without it. Without WebGPU the app says so.
 // HARDWARE_GPU=1 asks for the Vulkan adapter of the machine in place of SwiftShader. The bounds are the same.
-// Exit 1 on a failed check. GPU_FAST=1 (a mutant run): stop at the first one.
+// Exit 1 on a failed check. MUTANT_AIM=<regular expression> (a mutant run): only a failed check whose
+// text it matches kills the mutant, and ends the run with exit 3. The run goes on after other
+// failures. Exit 4: no check with such a text ran.
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -29,10 +31,15 @@ const [dir] = paths;
 const wasm = mode === 'www' ? paths[1] : null;
 const twin = paths.at(-1);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+const aim = process.env.MUTANT_AIM ? new RegExp(process.env.MUTANT_AIM) : null;
 let fails = 0;
+let aimed = 0;
 function check(ok, what) {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
-  if (!ok && process.env.GPU_FAST) process.exit(1);
+  if (aim?.test(what)) {
+    aimed++;
+    if (!ok) process.exit(3);
+  }
   if (!ok) fails++;
   return ok;
 }
@@ -52,8 +59,8 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
-// The wait for a render, in ms. A mutant that stops one fails at its end: less there.
-const LONG = process.env.GPU_FAST ? 40000 : 90000;
+// The wait for a render that does nothing, in ms (`works`). A mutant that stops one waits for all of it: less there.
+const LONG = aim ? 30000 : 90000;
 const until = async (probe, ms = 30000) => {
   for (const end = Date.now() + ms; Date.now() < end; ) {
     try {
@@ -78,15 +85,21 @@ async function open(args, init) {
 
 // `boinkHold = true`: the GPU does not end a dispatch of a step kernel (`boinkHeld` of them so
 // far) until it is false again. The other dispatches go on. `boinkDeep`: the dispatches so far of the
-// step kernels that need an orbit.
+// step kernels that need an orbit. `boinkWork`: the dispatches so far of all kernels.
 function hold() {
   window.boinkHeld = 0;
   window.boinkDeep = 0;
+  window.boinkWork = 0;
   const step = new WeakSet();
   const orbit = new WeakSet();
-  let last = null;
-  const [device, pass, queue] = [GPUDevice.prototype, GPUComputePassEncoder.prototype, GPUQueue.prototype];
-  const [shader, pipeline, set, done] = [device.createShaderModule, device.createComputePipelineAsync, pass.setPipeline, queue.onSubmittedWorkDone];
+  // The pipeline of a pass, of its encoder, then of its command buffer.
+  const uses = new WeakMap();
+  // Those of the submitted dispatches whose wait has not begun. gpu.js asks for its error scopes
+  // between the submit and the wait, and another task may dispatch then: the last pipeline that was
+  // set is not always that of the wait. The waits begin in the order of the submits.
+  const sent = [];
+  const [device, encoder, pass, queue] = [GPUDevice.prototype, GPUCommandEncoder.prototype, GPUComputePassEncoder.prototype, GPUQueue.prototype];
+  const [shader, pipeline, begin, finish, set, submit, done] = [device.createShaderModule, device.createComputePipelineAsync, encoder.beginComputePass, encoder.finish, pass.setPipeline, queue.submit, queue.onSubmittedWorkDone];
   device.createShaderModule = function (d) {
     const m = shader.call(this, d);
     if (/mandelbrot\.Math\.(direct|shallow|perturb)\b/.test(d.code)) step.add(m);
@@ -99,13 +112,29 @@ function hold() {
     if (orbit.has(d.compute.module)) orbit.add(p);
     return p;
   };
+  const owner = new WeakMap();
+  encoder.beginComputePass = function (d) {
+    const q = begin.call(this, d);
+    owner.set(q, this);
+    return q;
+  };
   pass.setPipeline = function (p) {
-    last = p;
+    uses.set(owner.get(this), p);
+    window.boinkWork++;
     if (orbit.has(p)) window.boinkDeep++;
     return set.call(this, p);
   };
+  encoder.finish = function (d) {
+    const b = finish.call(this, d);
+    if (uses.has(this)) uses.set(b, uses.get(this));
+    return b;
+  };
+  queue.submit = function (list) {
+    for (const b of list) if (uses.has(b)) sent.push(uses.get(b));
+    return submit.call(this, list);
+  };
   queue.onSubmittedWorkDone = async function () {
-    const held = step.has(last) && window.boinkHold;
+    const held = step.has(sent.shift()) && window.boinkHold;
     await done.call(this);
     if (held) window.boinkHeld++;
     while (held && window.boinkHold) await new Promise((r) => setTimeout(r, 5));
@@ -124,11 +153,26 @@ const shot = async () => {
   const [width, height, re, im, m, e, limit, kernel, look] = line;
   return { args: line, full: look === 'full', width: +width, height: +height, re: Number(re), im: Number(im), step: new DataView(new Uint32Array([+m]).buffer).getFloat32(0, true) * 2 ** +e, limit: +limit, kernel };
 };
+// Until `probe`, or until the app did nothing for LONG ms: no dispatch and no word in the status.
+// A busy machine makes a render slow, not wrong.
+async function works(probe) {
+  let last = '';
+  for (let end = Date.now() + LONG; Date.now() < end; ) {
+    if (await until(probe, 300)) return true;
+    const now = await page.evaluate(() => [window.boinkWork, ...['status', 'timing', 'samples', 'checked'].map((id) => document.getElementById(id)?.textContent)].join());
+    if (now !== last) end = Date.now() + LONG;
+    last = now;
+  }
+  return false;
+}
+const stats = () => page.evaluate(async () => (await import('/gpu.js')).gpuStats());
+// Until no task has a buffer: also the work after `done` (the levels, the samples, the check) is over.
+const idle = () => works(async () => (await text('message')) === 'done' && (await stats()).task.length === 0);
 // Run `act`, then wait for the render of the new view to end.
 let shown = '';
 async function step(what, act) {
   await act();
-  const ok = await until(async () => (await text('shot')) !== shown && (await text('message')) === 'done', LONG);
+  const ok = await works(async () => (await text('shot')) !== shown && (await text('message')) === 'done');
   check(ok, `${what}: a new view is drawn (${await text('message')}, ${await text('method')}, ${await text('orbit')})`);
   shown = await text('shot');
   return shot();
@@ -146,11 +190,11 @@ const holdAt = (id, start) => page.evaluate(([id, start]) => {
 // The samples of the picture at rest are all there.
 async function smooth(what) {
   let shown = 0;
-  const ok = await until(async () => {
+  const ok = await works(async () => {
     const [n, of] = (await text('samples')).split(' of ').map(Number);
     shown = n;
     return n === of && (await text('rest')) === 'still';
-  }, LONG);
+  });
   check(ok && shown >= 2, `${what}: the picture gets more samples (${await text('samples')})`);
 }
 const canvas = () => page.evaluate(() => window.boinkPixels());
@@ -170,6 +214,8 @@ function against(got, want) {
   }
   return { steady: has / total, equal: has ? n / has : 0 };
 }
+// A mutant run leaves out the slow comparisons that it is not aimed at.
+const skips = (what) => aim !== null && !aim.test(what);
 const percent = (x) => `${(x * 100).toFixed(2)}%`;
 // The kernels are right: the canvas against the CPU twin, which has its reference at the view center and
 // runs every iteration. The twin leaves out the pixels whose colour changes when they move by 1/256 of
@@ -177,6 +223,7 @@ const percent = (x) => `${(x * 100).toFixed(2)}%`;
 // reference rounds another way). `least`: the share of pixels that must be left to compare. With
 // `samples` the twin takes the reference and the samples of the app.
 const pixels = async (what, least, samples = false) => {
+  if (skips(`${what}: 0% of the steady pixels equal the CPU twin`)) return true;
   const { steady, equal } = against(await canvas(), twinned(samples ? [...(await text('drawn')).split(' '), 'steady'] : (await shot()).args));
   return check(equal >= 0.9995 && steady >= least, `${what}: ${percent(equal)} of the steady pixels equal the CPU twin (at least 99.95%), and ${percent(steady)} are steady (at least ${percent(least)})`);
 };
@@ -184,6 +231,7 @@ const pixels = async (what, least, samples = false) => {
 // passes and up to a limit that rose, against the same view (limit, reference, samples) drawn from
 // nothing on the same GPU. Every pixel counts, also the chaotic ones.
 const exact = async (what) => {
+  if (skips(`${what}: 0% of the pixels equal the same view drawn from nothing`)) return true;
   const got = await canvas();
   const { equal } = against(got, (await draw(bare, twinned([...(await text('drawn')).split(' '), 'job']), got.width, got.height)).hex);
   return check(equal >= 0.9995, `${what}: ${percent(equal)} of the pixels equal the same view drawn from nothing (at least 99.95%)`);
@@ -253,33 +301,41 @@ const box = async () => {
   return page.locator('#fractal').boundingBox();
 };
 // A drag by `dx` CSS px with a move every 20 ms, in the page, so that the events have these times.
-// The pointer goes up `rest` ms after the last move; `then` follows 60 ms later: 'press' (a click
-// of 300 ms where the pointer is) or 'wheel' (a notch out about the middle).
+// The pointer goes up `rest` ms after the last move; `then` follows 3 frames later: 'press' (a click
+// of 300 ms where the pointer is) or 'wheel' (a notch out about the middle). A frame moves the view on
+// by 50 ms at most, so on a slow machine too most of the inertia is left then.
 const flick = (dx, rest = 0, then = null) => page.evaluate(async ([dx, rest, then]) => {
   scrollTo(0, 0);
   const el = document.getElementById('fractal');
   const r = el.getBoundingClientRect();
   const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
-  const fire = (type, at, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: at, clientY: y }));
+  // `time`: the ms since the press that the event has, whatever the machine took.
+  const began = performance.now();
+  const fire = (type, at, buttons, time) => {
+    const e = new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: at, clientY: y });
+    Object.defineProperty(e, 'timeStamp', { value: began + time });
+    el.dispatchEvent(e);
+  };
   // A busy wait: a timer would be late by as much as a frame.
   const spin = (ms) => { for (const end = performance.now() + ms; performance.now() < end; ); };
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-  fire('pointerdown', x, 1);
+  fire('pointerdown', x, 1, 0);
   for (let i = 1; i <= 4; i++) {
     spin(20);
-    fire('pointermove', x + (dx * i) / 4, 1);
+    fire('pointermove', x + (dx * i) / 4, 1, 20 * i);
   }
   spin(rest);
-  fire('pointerup', x + dx, 0);
+  fire('pointerup', x + dx, 0, 80 + rest);
   if (!then) return;
-  await sleep(60);
+  for (const n = window.boinkFrames.length; window.boinkFrames.length < n + 3; ) await new Promise(requestAnimationFrame);
   if (then === 'wheel') {
     el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100, clientX: x, clientY: y }));
     return;
   }
-  fire('pointerdown', x + dx, 1);
+  const pressed = performance.now() - began;
+  fire('pointerdown', x + dx, 1, pressed);
   await sleep(300);
-  fire('pointerup', x + dx, 0);
+  fire('pointerup', x + dx, 0, pressed + 300);
 }, [dx, rest, then]);
 // `during` runs with the button still down, and the pointer rests before it goes up.
 async function drag(dx, dy, during) {
@@ -476,6 +532,8 @@ if (mode === 'www') {
   await exact('pan with the orbit');
   // A GPU that does not end a tile of a level: the frames go on without it.
   old = await canvas();
+  // The render still draws levels after `done`: with one of those held too there were two.
+  check(await idle(), 'the render before the slow level is over');
   await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkHold = true)));
   await step('pan with a slow level', () => drag(-240, 0, async () => {
     const b = await box();
@@ -522,7 +580,10 @@ if (mode === 'www') {
     check(await until(() => page.evaluate(() => window.boinkHeld > 0), 30000), `a sample is held (${await text('samples')})`);
     const from = await frameCount();
     await step('a wheel turn during the samples', async () => {
-      await page.evaluate(() => {
+      await page.evaluate(async () => {
+        const { gpuStats } = await import('/gpu.js');
+        const held = gpuStats().task;
+        window.freed = null;
         window.first = null;
         window.mixed = 0;
         new MutationObserver(() => {
@@ -535,8 +596,20 @@ if (mode === 'www') {
         const el = document.getElementById('fractal');
         const r = el.getBoundingClientRect();
         el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -100, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+        // The end of the glide cancels the samples too. That is 14 frames later at least, as a frame
+        // moves the view on by 50 ms at most; the turn itself has to do it.
+        const watch = () => {
+          const stay = gpuStats().task.filter((id) => held.includes(id)).length;
+          const frames = window.boinkFrames.length - n;
+          if (stay === 0 || frames >= 10) window.freed = { held: held.length, stay, frames };
+          else setTimeout(watch, 1);
+        };
+        watch();
       });
       check(await until(async () => (await frameCount()) >= from + 5, 5000), `the frames of a wheel turn do not wait for a sample (${(await frameCount()) - from} frames, the first after ${(await page.evaluate(() => window.first))?.toFixed(0)} ms)`);
+      await until(() => page.evaluate(() => window.freed !== null));
+      const freed = await page.evaluate(() => window.freed);
+      check(freed?.held > 0 && freed.stay === 0 && freed.frames < 10, `the turn frees the buffers of the samples, with the GPU still at one (${JSON.stringify(freed)})`);
       // Free again, while the view still glides: two more samples would be there soon.
       await page.evaluate(() => (window.boinkHold = false));
       await until(async () => (await text('message')) === 'drawing' || !(await text('samples')).startsWith('2 of'), 5000);
@@ -544,8 +617,8 @@ if (mode === 'www') {
     });
     await smooth('after the wheel turn');
     await exact('samples after a wheel turn');
-    const left = (await page.evaluate(async () => (await import('/gpu.js')).gpuStats())).task;
-    check(await until(async () => (await page.evaluate(async () => (await import('/gpu.js')).gpuStats())).task.length === 0, 2000), `the samples leave no buffer behind (${JSON.stringify(left)})`);
+    const left = (await stats()).task;
+    check(await idle(), `the samples leave no buffer behind (${JSON.stringify(left)})`);
     await page.click('#seahorse');
     await until(async () => (await text('message')) === 'done', 30000);
     await press();
@@ -558,7 +631,7 @@ if (mode === 'www') {
   await passTime('deep, table', n);
   await pixels('deep', 0.99);
   // At rest three rows are solved again without the table (`mandelbrot.Check`): none differs here.
-  await until(async () => (await text('checked')) !== '', LONG);
+  await works(async () => (await text('checked')) !== '');
   const found = /^(\d+) of (\d+) steady pixels differ$/.exec(await text('checked'));
   check(found && Number(found[1]) === 0 && Number(found[2]) >= 3 * deep.width * 0.99, `the check of the deep view finds the table sound (${await text('checked')}, ${deep.width} wide)`);
   await step('deep pan', () => drag(40, 0));
@@ -567,9 +640,8 @@ if (mode === 'www') {
 
   // A new view during a long render (a large canvas): the old passes stop and their buffers
   // are freed, and the picture that stays is the new view's.
-  const stats = () => page.evaluate(async () => (await import('/gpu.js')).gpuStats());
   await page.click('#seahorse');
-  await until(async () => (await text('message')) === 'done' && (await text('method')) === 'perturbation', LONG);
+  await works(async () => (await text('message')) === 'done' && (await text('method')) === 'perturbation');
   // A drag there and back stops the render on the way; it goes on from the pass it had reached, so
   // its first pass finishes pixels: from nothing, that pass would finish none of those that were left.
   await page.evaluate(() => {
@@ -583,12 +655,12 @@ if (mode === 'www') {
   await page.setViewportSize({ width: 1000, height: 800 });
   check(await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number(await text('passes')) >= 1 && Number((await text('shot')).split(' ')[0]) > 600), `a resize renders again (${await text('shot').then((s) => s.split(' ').slice(0, 2).join('x'))})`);
   // A hardware GPU is done by now: no render to stop, so only the kept share is checked there.
-  if (!process.env.HARDWARE_GPU) check(await until(() => page.evaluate(() => window.lefts.some(([, left]) => left > 0)), LONG), 'the large render is on its way');
+  if (!process.env.HARDWARE_GPU) check(await works(() => page.evaluate(() => window.lefts.some(([, left]) => left > 0))), 'the large render is on its way');
   await drag(9, 0, async () => {
     const b = await box();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   });
-  check(await until(async () => (await text('message')) === 'done', LONG), 'the render goes on after the drag');
+  check(await works(async () => (await text('message')) === 'done'), 'the render goes on after the drag');
   const lefts = await page.evaluate(() => window.lefts);
   // The render that goes on starts at pass 0.
   const again = lefts.findLastIndex(([pass]) => pass === 0);
@@ -598,11 +670,11 @@ if (mode === 'www') {
   await exact('resumed');
   // A press stops the render, so that a drag has the GPU; with no drag it goes on.
   await page.setViewportSize({ width: 1100, height: 850 });
-  await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number((await text('shot')).split(' ')[0]) > 800, LONG);
+  await works(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number((await text('shot')).split(' ')[0]) > 800);
   await page.mouse.down();
   await page.waitForTimeout(100);
   await page.mouse.up();
-  check(await until(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing')), LONG), `the render goes on after a click (${await text('message')}, ${await text('timing')})`);
+  check(await works(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing'))), `the render goes on after a click (${await text('message')}, ${await text('timing')})`);
   await exact('after a click');
   n = await frameCount();
   // The GPU holds this render after its first pass, so that it is still on its way when the new
@@ -634,13 +706,14 @@ if (mode === 'www') {
   const stay = async () => (await stats()).task.filter((id) => held.includes(id));
   await step('a new view during it', async () => {
     await page.click('#home');
-    // The GPU still holds the old pass: the cancel does not wait for it.
-    check(await until(async () => (await stay()).length === 0, 1000), `the old buffers are freed at once (${JSON.stringify(await stay())} of ${JSON.stringify(held)})`);
+    // The GPU holds the old pass until the end of this check: only a cancel that does not wait for it
+    // frees them, also when a busy machine takes seconds for it.
+    check(await until(async () => (await stay()).length === 0, 15000), `the old buffers are freed at once (${JSON.stringify(await stay())} of ${JSON.stringify(held)})`);
     await page.evaluate(() => (window.boinkHold = false));
   });
   const last = await text('passes');
   // The new render goes on after `done` (the levels at rest), and keeps its buffers until it ends.
-  check(await until(async () => (await stats()).task.length === 0, LONG), `the new view leaves no buffer behind (${JSON.stringify((await stats()).task)})`);
+  check(await works(async () => (await stats()).task.length === 0), `the new view leaves no buffer behind (${JSON.stringify((await stats()).task)})`);
   await page.waitForTimeout(1500);
   // The status line alone does not tell: a short old render may end before the new one.
   const more = (await deepRuns()) - ran;
@@ -665,5 +738,9 @@ if (mode === 'www') {
 }
 
 server.close();
+if (aim) {
+  console.log(aimed ? `mandelbrot ${mode}: the ${aimed} checks aimed at the mutant passed, ${fails} others failed` : `mandelbrot ${mode}: no check with the text /${aim.source}/ ran`);
+  process.exit(aimed ? 0 : 4);
+}
 console.log(fails ? `mandelbrot ${mode}: ${fails} check(s) failed` : `mandelbrot ${mode}: all checks passed`);
 process.exit(fails ? 1 : 0);

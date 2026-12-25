@@ -236,8 +236,11 @@ def arrays():
     s = "scripts/spec-web-gpu.sh"
     for name, _, old, _ in array_after(s, 0, 4):
         check(s, name, "platforms/web/www/gpu.js", old, once=False)
-    for name, f, old, _ in array_after(s, 1, 4):
+    for name, f, old, _, aim in array_after(s, 1, 5):
         check(s, name, "examples/mandelbrot/" + f, old, once=False)
+        # Each literal part of the texts of the checks that the mutant is aimed at.
+        for part in re.split(r"\.\*|\|", aim):
+            check(s, name, "tests/e2e/mandelbrot_web.mjs", part.strip("^").strip(), once=False)
     s = "scripts/gpu-web.sh"
     for name, f, old, _ in array_after(s, 0, 4):
         check(s, name, "platforms/web/www/" + f, old, once=False)
