@@ -107,9 +107,9 @@ Levels :: [].{
 		}
 	}
 
-	## The levels that a frame colours from, the first one with an outcome at a pixel wins: finer
-	## than the view by less than 2, coarser by up to 2, coarser by up to 4, finer by up to 4,
-	## then the coarser ones, and last the ones that are so fine that they would alias. At most
+	## The levels that a frame colours from, the first one with an outcome at a pixel wins: those
+	## that are finer than the view, the nearest first (the nearest point of a finer grid is as good as a
+	## sample of the view itself), then the coarser ones. At most
 	## `layers` of those that have something in the view; when those leave a part of the view
 	## bare, the last one gives way to the finest that has something there.
 	order : List(Levels.Level), Levels.Screen -> List(Levels.Level)
@@ -137,14 +137,14 @@ Levels :: [].{
 	}
 
 	## Whether every pixel of the view has a level that fills it with pixels of at most `most`
-	## pixels of the view (and not finer than a quarter).
+	## pixels of the view (and not finer than a sixteenth).
 	covers : List(Levels.Level), Levels.Screen, F64 -> Bool
 	covers = |levels, screen, most|
 		levels.fold(
 			[screen_box(screen)],
 			|left, level| {
 				g = grain(level, screen.view)
-				if (g > most * 1.000001 or g < 0.24 or left.is_empty()) left else minus(left, shown(level, screen))
+				if (g > most * 1.000001 or g < 0.06 or left.is_empty()) left else minus(left, shown(level, screen))
 			},
 		).is_empty()
 
@@ -516,16 +516,10 @@ footprint = |at, screen| {
 
 rank : F64 -> F64
 rank = |g|
-	if g > 0.5 and g <= 1.000001 {
+	if g > 1.000001 {
+		10 + g.min(1.0e9)
+	} else if g > 0.03 {
 		1 - g
-	} else if g > 1.000001 and g <= 2.000001 {
-		10 + g
-	} else if g > 2.000001 and g <= 4.000001 {
-		20 + g
-	} else if g > 0.24 and g <= 0.5 {
-		30 - g
-	} else if g > 4 {
-		40 + g.min(1.0e9)
 	} else {
 		2.0e9 - g
 	}
@@ -1065,8 +1059,7 @@ expect {
 	Levels.evict(held, base.lat, screen.view, []) == Some(1) and Levels.evict(held, base.lat, screen.view, [-5]) == Some(0) and Levels.evict(held, base.lat, screen.view, [-5, 1, 3]) == None
 }
 
-# Finer by less than 2 first, then coarser by up to 2 and 4, finer by up to 4, coarser, and the
-# ones that would alias last.
+# The finer ones first, the nearest of them before the others, then the coarser ones.
 expect {
 	base = rest(test_view(1.0e-6))
 	view = Camera.zoom(test_view(1.0e-6), test_height, 1.5, { x: 0, y: 0 })
@@ -1077,7 +1070,7 @@ expect {
 		{ at, parts: [{ height: test_height, width: test_width, x: 0, y: 0 }], slot }
 	}
 	held = [level(-3, 0), level(4, 1), level(2, 2), level(-1, 3), level(0, 4), level(1, 5)]
-	!all.is_empty() and Levels.order(held, screen).map(|l| Levels.number(base.lat, l)) == [0, 1, 2, -1, 4]
+	!all.is_empty() and Levels.order(held, screen).map(|l| Levels.number(base.lat, l)) == [0, -1, -3, 1, 2]
 }
 
 # The view that a lattice is made of is on it, also with a center that has bits below 1/256 of a

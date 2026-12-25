@@ -418,7 +418,8 @@ Math :: [].{
 	## and within 16 iterations of each other.
 	##
 	## The slope is that of the four neighbours in the same grid, one grid pixel away (a block
-	## where the pixel shows the first one of its block), over one pixel of the surface. A
+	## where the pixel shows the first one of its block, and about one pixel of the surface in a finer
+	## grid, so that it looks as the picture of this view does), over one pixel of the surface. A
 	## neighbour that is inside the set, not finished or not there counts as the pixel itself.
 	##
 	## All the reads are here, in one loop over the grid pixels that are needed: the reify
@@ -558,6 +559,9 @@ Math :: [].{
 					$cy = $cy + signed
 					$sy = $sy.max(d.abs())
 				}
+			}
+			if $k < 6 and $word != 0 and $step == 1 and $params.ratio >= 1.5 {
+				$step = ($params.ratio + 0.5).to_u32_wrap()
 			}
 			# Once a grid has the pixel: its corners when it is stretched, else its neighbours.
 			$k = if ($k < 6 and $word != 0) (if ($stretched) 6 else 10) else if ($k == 5) end else $k.plus_wrap(1)

@@ -208,7 +208,7 @@ paced! = || {
 		Ok((done.times, Fake.state!({})))
 	}
 	now! = || Fake.state!({}).dispatches * 100
-	match (draw!(Fixed(3000)), draw!(Paced({ ms: 40, now!, show: 700 }))) {
+	match (draw!(Fixed(3000)), draw!(Paced({ ms: 40, now!, show: 700, turns: 0 }))) {
 		(Ok((times, fixed)), Ok((quick, state))) => {
 			fine = state.surfaces == fixed.surfaces and quick.passes > times.passes and state.frames < quick.passes and quick.step == quick.passes * 100
 			"paced: ${if (fine) "ok" else "FAIL"} (${quick.passes.to_str()} passes, ${state.frames.to_str()} presents; ${times.passes.to_str()} passes of 3000 turns)\n"

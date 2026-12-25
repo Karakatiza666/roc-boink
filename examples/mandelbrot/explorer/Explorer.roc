@@ -446,6 +446,10 @@ Explorer :: [].{
 	live! : Io(Explorer.Model) => Try({}, [Canceled])
 	live! = |io| told!(io, follow!(io))
 
+	## What is in the surface goes to the canvas, under `ctx.first!("present", ...)`.
+	present! : Io(Explorer.Model) => Try({}, [Canceled])
+	present! = |io| told!(io, present_now!(io))
+
 	## The levels for `live!`, under `ctx.first!("fill", ...)`. `render!` ends it.
 	fill! : Io(Explorer.Model) => Try({}, [Canceled])
 	fill! = |io| told!(io, fill_in!(io))
@@ -582,7 +586,10 @@ draw! = |io| {
 		}
 		scene = { layers, main: None }
 		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m)))?
-		Render.show!(gpu, target, scene, params)
+		Render.paint!(gpu, target, scene, params)?
+		# The rest does not wait for the frame.
+		io.first!("present", Explorer.present!)
+		Ok({})
 	}
 	rough = io.read!(|m| !Levels.covers(Explorer.shown(m), Explorer.screen(m), 4))
 	if rough {
@@ -674,11 +681,13 @@ draw! = |io| {
 	anchor_text = "${anchor.re.to_str_digits(anchor_digits)} ${anchor.im.to_str_digits(anchor_digits)}"
 	io.write!(|m| { ..m, trash: [], message: "drawing", frame: { ..m.frame, anchor: anchor_text, checked: "", kept, limit, method: said, ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: if (look == Full) Samples.most else 1 }, shot } })
 	since! = || (io.now!() - start).to_u64_wrap()
+	# `Model.piece` is for `Explorer.slice` ms, less than a third of a pass.
+	turns = io.read!(|m| m.piece).min(Explorer.most_first) * 3
 	keep! = |p, times| {
 		ms = since!()
 		io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: times }, picture: Some(p) })
 	}
-	done = Render.refine!(gpu, target, picture, { look, orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), plain, series, table }, keep!).map_err(gpu_error)?
+	done = Render.refine!(gpu, target, picture, { look, orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80, turns }), plain, series, table }, keep!).map_err(gpu_error)?
 	io.write!(|n| { ..n, picture: Some(done.picture) })
 	# Past the limit of the depth, while that frees pixels. A round takes a longer orbit where the
 	# one there ends before its limit.
@@ -702,7 +711,7 @@ draw! = |io| {
 		ms = since!()
 		io.write!(|m| { ..m, flat: Bool.False, picture: Some(p), slots: with_spare(m.slots, free), frame: { ..m.frame, limit: p.view.limit, ms, passes: times, shot: shot_of(p.view.limit) } })
 	}
-	deep = Rest.deepen!(gpu, target, done.picture, spare_now, { base, look, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), times: done.times }, bytes!, raised!).map_err(rest_error)?
+	deep = Rest.deepen!(gpu, target, done.picture, spare_now, { base, look, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80, turns }), times: done.times }, bytes!, raised!).map_err(rest_error)?
 	flatten!(io, gpu)?
 	# The picture is a level, when its pixels are on the lattice.
 	n = io.read!(|now| now)
@@ -722,7 +731,8 @@ draw! = |io| {
 	}
 	ms = since!()
 	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: deep.times }, message: "done" })
-	# The GPU has time now: the levels that the next gesture needs first.
+	# The GPU has time now: the pipelines of other views, and the levels that the next gesture needs first.
+	Render.warm!(gpu).map_err(gpu_error)?
 	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok(Explorer.slice))?
 	# With the orbit of the limit that the rounds reached.
 	bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
@@ -1217,6 +1227,13 @@ fill_in! = |io| {
 		_ = next!()?
 		$sources = levels!(io, gpu, painter, $sources, Explorer.work, time!)?
 	}
+}
+
+present_now! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
+present_now! = |io| {
+	device = GpuDevice.open!(io).map_err(gpu_error)?
+	surface = device.surface!("fractal").map_err(gpu_error)?
+	Gpu.on(device).frame!(surface).map_err(gpu_error)
 }
 
 # A new reference for the view of now, while the levels go on with the old one.
