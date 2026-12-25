@@ -230,14 +230,20 @@ Cpu :: [].{
 		{ block: at(0), chunk: at(1), ci: F32.from_bits(at(2)), cr: F32.from_bits(at(3)), height: at(4), limit: at(5), off_x: F32.from_bits(at(6)), off_y: F32.from_bits(at(7)), step: F32.from_bits(at(8)), width: at(9) }
 	}
 
+	## The parameters of the perturbation kernels for nothing, with no table and no series: a
+	## caller sets the view.
+	perturb_view : Math.PerturbParams
+	perturb_view = { bla: 0, block: 1, chunk: 1, height: 0, limit: 0, off_x: 0, off_y: 0, orbit_len: 0, s1i: 0, s1r: 0, s2i: 0, s2r: 0, s3i: 0, s3r: 0, shrink: 0, skip: 0, step_e: 0, step_m: 0, width: 0 }
+
 	perturb_params_bytes : Math.PerturbParams -> List(U8)
-	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.block, p.chunk, p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.orbit_len, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
+	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.block, p.chunk, p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.orbit_len, p.s1i.to_bits(), p.s1r.to_bits(), p.s2i.to_bits(), p.s2r.to_bits(), p.s3i.to_bits(), p.s3r.to_bits(), p.shrink.to_bits(), p.skip, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
 
 	perturb_params : List(U8) -> Math.PerturbParams
 	perturb_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ bla: at(0), block: at(1), chunk: at(2), height: at(3), limit: at(4), off_x: F32.from_bits(at(5)), off_y: F32.from_bits(at(6)), orbit_len: at(7), step_e: at(8).to_i32_wrap(), step_m: F32.from_bits(at(9)), width: at(10) }
+		real = |k| F32.from_bits(at(k))
+		{ bla: at(0), block: at(1), chunk: at(2), height: at(3), limit: at(4), off_x: F32.from_bits(at(5)), off_y: F32.from_bits(at(6)), orbit_len: at(7), s1i: real(8), s1r: real(9), s2i: real(10), s2r: real(11), s3i: real(12), s3r: real(13), shrink: real(14), skip: at(15), step_e: at(16).to_i32_wrap(), step_m: real(17), width: at(18) }
 	}
 
 	grid_params_bytes : Math.GridParams -> List(U8)
@@ -350,7 +356,7 @@ expect {
 }
 
 expect {
-	p = { bla: 9, block: 4, chunk: 1, height: 2, limit: 3, off_x: -2.5, off_y: 8, orbit_len: 4, step_e: -100, step_m: 1.5, width: 7 }
+	p = { bla: 9, block: 4, chunk: 1, height: 2, limit: 3, off_x: -2.5, off_y: 8, orbit_len: 4, s1i: 1, s1r: 2, s2i: 3, s2r: 4, s3i: 5, s3r: 6, shrink: 0.5, skip: 11, step_e: -100, step_m: 1.5, width: 7 }
 	Cpu.perturb_params(Cpu.perturb_params_bytes(p)) == p
 }
 
@@ -440,7 +446,7 @@ one_turn = |dzr| {
 	point = |re| Complex.from_parts({ re, im: 0, e: 0 })
 	inputs = {
 		orbit: Cpu.Buf.from_list([point(0), point(1), point(1), point(1)]),
-		params: Cpu.Buf.from_list([{ bla: 0, block: 1, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 4, step_e: -100, step_m: 1, width: 1 }]),
+		params: Cpu.Buf.from_list([{ ..Cpu.perturb_view, bla: 0, block: 1, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 4, step_e: -100, step_m: 1, width: 1 }]),
 		plain: Cpu.Buf.from_list([{ im: 0, re: 0 }, { im: 0, re: 1 }, { im: 0, re: 1 }, { im: 0, re: 1 }]),
 		state: Cpu.Buf.from_list([{ done: 0, dze: 0, dzi: 0, dzr, k: 1, n: 0 }]),
 		table: Cpu.Buf.from_list([]),
@@ -464,7 +470,7 @@ one_small_turn = |dzr| {
 	point = |re, e| Complex.from_parts({ re, im: 0, e })
 	inputs = {
 		orbit: Cpu.Buf.from_list([point(0, 0), point(1, -60), point(1, -120), point(1, -120)]),
-		params: Cpu.Buf.from_list([{ bla: 0, block: 1, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 4, step_e: -300, step_m: 1, width: 1 }]),
+		params: Cpu.Buf.from_list([{ ..Cpu.perturb_view, bla: 0, block: 1, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 4, step_e: -300, step_m: 1, width: 1 }]),
 		plain: Cpu.Buf.from_list([]),
 		state: Cpu.Buf.from_list([{ done: 0, dze: -60, dzi: 0, dzr, k: 1, n: 0 }]),
 		table: Cpu.Buf.from_list([]),

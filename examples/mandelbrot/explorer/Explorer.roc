@@ -384,10 +384,10 @@ draw! = |io| {
 		show!().map_err(gpu_error)?
 	}
 	found = reference!(io, view, surface, method)?
-	(anchor, { orbit, plain, table }) =
+	(anchor, { orbit, plain, series, table }) =
 		match found {
-			Some(r) => ({ im: r.im, re: r.re }, { orbit: r.orbit, plain: r.plain, table: if (method == Bla) r.table else [] })
-			None => (counted_from(old, view, pixel), { orbit: [], plain: [], table: [] })
+			Some(r) => ({ im: r.im, re: r.re }, { orbit: r.orbit, plain: r.plain, series: r.series, table: if (method == Bla) r.table else [] })
+			None => (counted_from(old, view, pixel), { orbit: [], plain: [], series: [], table: [] })
 		}
 	if rough {
 		pad = io.when!(
@@ -449,7 +449,7 @@ draw! = |io| {
 		ms = since!()
 		io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: times }, picture: Some(p) })
 	}
-	done = Render.refine!(gpu, target, picture, { orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), plain, table }, keep!).map_err(gpu_error)?
+	done = Render.refine!(gpu, target, picture, { orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), plain, series, table }, keep!).map_err(gpu_error)?
 	ms = since!()
 	io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: done.times }, message: "done" })
 	Ok({})
@@ -572,13 +572,13 @@ plan = |m, pad, grain, area| {
 	method = Camera.method(scale)
 	found =
 		if method == Direct {
-			Some({ anchor: { im: m.view.im, re: m.view.re }, limit: Camera.limit(pixel), orbit: [], plain: [], table: [] })
+			Some({ anchor: { im: m.view.im, re: m.view.re }, limit: Camera.limit(pixel), orbit: [], plain: [], series: [], table: [] })
 		} else {
 			match m.reference {
 				None => None
 				Some(r) =>
 					match Camera.serves(r, m.view, area.width, area.height) {
-						Some(good) => Some({ anchor: { im: r.im, re: r.re }, limit: good.limit, orbit: r.orbit, plain: r.plain, table: if (method == Bla and good.table) r.table else [] })
+						Some(good) => Some({ anchor: { im: r.im, re: r.re }, limit: good.limit, orbit: r.orbit, plain: r.plain, series: r.series, table: if (method == Bla and good.table) r.table else [] })
 						None => None
 					}
 			}
@@ -587,7 +587,7 @@ plan = |m, pad, grain, area| {
 		None => None
 		Some(use) =>
 			Some({
-				bytes: { orbit: use.orbit, plain: use.plain, table: use.table },
+				bytes: { orbit: use.orbit, plain: use.plain, series: use.series, table: use.table },
 				picture: {
 					anchor: use.anchor,
 					block: 1,

@@ -6,6 +6,7 @@ import Cpu
 import Kernels
 import Math
 import Orbit
+import Series
 
 ## The render loop, generic over a GPU handle: `core.Gpu` on a device, or any value with the
 ## same methods (the CPU fake of the tests). `render!` draws one view: the first pixel of each
@@ -52,11 +53,12 @@ Render :: [].{
 	## approximation table of the orbit (`Bla.table`), or empty: then every iteration runs.
 	## With a table, `chunk` counts turns, and one turn may take many iterations. `offset`: the
 	## view center minus the center of the orbit, in pixels of the surface (`x` right, `y` up),
-	## when the orbit is of another view (`Camera.offset`).
-	Options : { chunk : U32, coarse : U32, method : [Auto, Direct, Perturb], offset : { x : F32, y : F32 }, table : List(U8) }
+	## when the orbit is of another view (`Camera.offset`). `series`: the series of the orbit (`Series.bytes`), or empty: then
+	## `Math.shallow` runs every iteration.
+	Options : { chunk : U32, coarse : U32, method : [Auto, Direct, Perturb], offset : { x : F32, y : F32 }, series : List(U8), table : List(U8) }
 
 	options : Render.Options
-	options = { chunk: 200, coarse: 4, method: Auto, offset: { x: 0, y: 0 }, table: [] }
+	options = { chunk: 200, coarse: 4, method: Auto, offset: { x: 0, y: 0 }, series: [], table: [] }
 
 	## A surface and its size in device pixels.
 	Target(sf) : { height : U32, surface : sf, width : U32 }
@@ -115,7 +117,7 @@ Render :: [].{
 			view,
 			width: target.width,
 		}
-		done = Render.refine!(gpu, target, picture, { orbit, pace: Fixed(opts.chunk.max(1)), plain: if (perturb) Orbit.plain(orbit) else [], table: opts.table }, |_, _| {})?
+		done = Render.refine!(gpu, target, picture, { orbit, pace: Fixed(opts.chunk.max(1)), plain: if (perturb) Orbit.plain(orbit) else [], series: opts.series, table: opts.table }, |_, _| {})?
 		Ok({ passes: done.times.passes, state: [done.picture.room.now] })
 	}
 
@@ -150,17 +152,17 @@ Render :: [].{
 	Pace : [Fixed(U32), Paced({ ms : U64, now! : () => U64, show : U64 })]
 
 	## What the step kernel of a picture reads besides its states: the pipeline, the orbit and
-	## its table in buffers of the task, and `bla`, the entries of the table (`Math.PerturbParams`).
+	## its table in buffers of the task, `bla`, the entries of the table (`Math.PerturbParams`), and the series of the orbit.
 	## Good for each picture of the same kind, orbit and table whose pixel is `2^-60` or more
 	## (`deep` is `False`), or of any size when `deep` is `True`.
-	Sources(b, p) : { bla : U32, deep : Bool, orbit : [None, Shallow(b), Deep({ orbit : b, plain : b, table : b })], step : p }
+	Sources(b, p) : { bla : U32, deep : Bool, orbit : [None, Shallow(b), Deep({ orbit : b, plain : b, table : b })], series : List(U8), step : p }
 
-	## The bytes of a reference orbit (`Orbit.bytes`, `Orbit.plain`) and its table; empty for `Direct`.
-	Bytes : { orbit : List(U8), plain : List(U8), table : List(U8) }
+	## The bytes of a reference orbit (`Orbit.bytes`, `Orbit.plain`), its series (`Series.bytes`) and its table; empty for `Direct`.
+	Bytes : { orbit : List(U8), plain : List(U8), series : List(U8), table : List(U8) }
 
 	sources! : g, Render.Picture(b), Render.Bytes => Try(Render.Sources(b, p), [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
-	sources! = |gpu, picture, { orbit, plain, table }| {
+	sources! = |gpu, picture, { orbit, plain, series, table }| {
 		perturb = picture.kind == Perturb
 		# In F32 alone where no value leaves its range.
 		deep = perturb and !(table.is_empty() and picture.view.scale.e >= -60)
@@ -180,7 +182,7 @@ Render :: [].{
 			} else {
 				None
 			}
-		Ok({ bla, deep, orbit: buffers, step })
+		Ok({ bla, deep, orbit: buffers, series: if (perturb and !deep) series else [], step })
 	}
 
 	step_binds : Render.Sources(b, p), b, b, b -> List([Buf(b), Tex(t), Surf(sf)])
@@ -192,12 +194,13 @@ Render :: [].{
 		}
 
 	# The parameters of the step kernel for `chunk` turns of `picture`.
-	step_bytes : Render.Picture(b), U32, U32 -> List(U8)
-	step_bytes = |picture, bla, chunk| {
+	step_bytes : Render.Picture(b), Render.Sources(b, p), U32 -> List(U8)
+	step_bytes = |picture, sources, chunk| {
 		view = picture.view
 		if picture.kind == Perturb {
+			first = Series.start(sources.series, { limit: view.limit, reach: Camera.reach(view.scale, picture.width, picture.height, picture.offset), step: view.scale })
 			Cpu.perturb_params_bytes({
-				bla,
+				bla: sources.bla,
 				block: picture.block,
 				chunk,
 				height: picture.height,
@@ -205,6 +208,14 @@ Render :: [].{
 				off_x: picture.offset.x,
 				off_y: picture.offset.y,
 				orbit_len: picture.points.to_u32_wrap(),
+				s1i: first.s1i,
+				s1r: first.s1r,
+				s2i: first.s2i,
+				s2r: first.s2r,
+				s3i: first.s3i,
+				s3r: first.s3r,
+				shrink: first.shrink,
+				skip: first.skip,
 				step_e: view.scale.e,
 				step_m: view.scale.m,
 				width: picture.width,
@@ -247,12 +258,12 @@ Render :: [].{
 	}
 
 	## The size of a buffer for `sketch_bytes`: whole numbers of the parameters of each step
-	## kernel (40 and 44 bytes), as a binding must be.
+	## kernel (40 and 76 bytes), as a binding must be.
 	sketch_params : U64
-	sketch_params = 440
+	sketch_params = 760
 
 	sketch_bytes : Render.Picture(b), Render.Sources(b, p), U32 -> List(U8)
-	sketch_bytes = |picture, sources, turns| Render.step_bytes(picture, sources.bla, turns)
+	sketch_bytes = |picture, sources, turns| Render.step_bytes(picture, sources, turns)
 
 	## Some turns of a coarse `picture` (`sketch_size`) in one dispatch, with no count and no
 	## present: from nothing (`First`), or on from the turns before (`Next`). It is done after
@@ -269,13 +280,13 @@ Render :: [].{
 
 	## Go on with `picture` until every pixel is done: `block` pixels first, then all of them.
 	## After each pass and its count `keep!` gets the picture as it is now: keep that one to
-	## go on from it when the task is canceled. `orbit`, `plain` and `table` are those of the anchor (empty for `Direct`).
-	refine! : g, Render.Target(sf), Render.Picture(b), { orbit : List(U8), pace : Render.Pace, plain : List(U8), table : List(U8) }, (Render.Picture(b), Render.Times => {}) => Try({ picture : Render.Picture(b), times : Render.Times }, [Canceled, Invalid(Str), ..e])
+	## go on from it when the task is canceled. `orbit`, `plain`, `series` and `table` are those of the anchor (empty for `Direct`).
+	refine! : g, Render.Target(sf), Render.Picture(b), { orbit : List(U8), pace : Render.Pace, plain : List(U8), series : List(U8), table : List(U8) }, (Render.Picture(b), Render.Times => {}) => Try({ picture : Render.Picture(b), times : Render.Times }, [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
 	refine! = |gpu, target, picture, opts, keep!| {
 		view = picture.view
 		perturb = picture.kind == Perturb
-		sources = Render.sources!(gpu, picture, { orbit: opts.orbit, plain: opts.plain, table: opts.table })?
+		sources = Render.sources!(gpu, picture, { orbit: opts.orbit, plain: opts.plain, series: opts.series, table: opts.table })?
 		reduce = gpu.pipeline!(Kernels.reduce)?
 		count = picture.width * picture.height
 		show_params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes({ main: picture, rest: None }, view, target.width, target.height))?
@@ -287,7 +298,7 @@ Render :: [].{
 		var $picture = picture
 		var $shown = now!()
 		for block in if (picture.block > 1) [picture.block, 1] else [1] {
-			params_of! = |chunk| gpu.upload!({ usage: [Storage], owner: Task }, Render.step_bytes({ ..picture, block }, sources.bla, chunk))
+			params_of! = |chunk| gpu.upload!({ usage: [Storage], owner: Task }, Render.step_bytes({ ..picture, block }, sources, chunk))
 			first = match opts.pace {
 				Fixed(n) => n
 				# The last pass of the blocks knows how fast this GPU is.

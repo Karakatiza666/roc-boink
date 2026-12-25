@@ -29,7 +29,9 @@ Math :: [].{
 	## grid center is `off_x` pixels right of and `off_y` pixels above the center of the reference
 	## orbit of `orbit_len` points (0 when the orbit is of this view). `bla` is the number of
 	## iterations that the table starts at (`Bla.starts`), 0 for no table. `block` as in `DirectParams`.
-	PerturbParams : { bla : U32, block : U32, chunk : U32, height : U32, limit : U32, off_x : F32, off_y : F32, orbit_len : U32, step_e : I32, step_m : F32, width : U32 }
+	## The series of `shallow` (`Series.Start`): a pixel starts at iteration `skip` (0: none) with
+	## `s1 u + s2 u^2 + s3 u^3`, `u` its `dc` in units of `2^step_e` times `shrink`.
+	PerturbParams : { bla : U32, block : U32, chunk : U32, height : U32, limit : U32, off_x : F32, off_y : F32, orbit_len : U32, s1i : F32, s1r : F32, s2i : F32, s2r : F32, s3i : F32, s3r : F32, shrink : F32, skip : U32, step_e : I32, step_m : F32, width : U32 }
 
 	## A point of the reference orbit in F32 (`Orbit.plain`); a part below `2^-126` is 0.
 	PlainPoint : { im : F32, re : F32 }
@@ -98,8 +100,8 @@ Math :: [].{
 	## Perturbation against the reference orbit `Z`: `dz' = (2 Z + dz) dz + dc`, with
 	## Zhuoran rebasing (restart at `Z_0` when `|Z + dz| < |dz|` or the orbit ends), all in F32:
 	## for a pixel of `2^-60` and more (`Camera.method` takes it down to `2^-52`), where no value
-	## leaves the range of F32. `plain` is the orbit in F32 (`Orbit.plain`). No table. The states
-	## are those of `perturb`.
+	## leaves the range of F32. `plain` is the orbit in F32 (`Orbit.plain`). No table: a new pixel
+	## starts after the iterations of the series (`params.skip`). The states are those of `perturb`.
 	shallow : U32, { params : q, plain : r, state : p } -> Math.PerturbState
 		where [q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint, p.at : p, U32 -> Math.PerturbState]
 	shallow = |index, inputs| {
@@ -110,15 +112,30 @@ Math :: [].{
 		if start.done != 0 or x.rem_by(params.block) != 0 or y.rem_by(params.block) != 0 {
 			return start
 		}
-		dcr = Math.plain((x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m, params.step_e)
-		dci = Math.plain((params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m, params.step_e)
-		end = params.limit.min(start.n.plus_wrap(params.chunk))
+		right = (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m
+		up = (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m
+		dcr = Math.plain(right, params.step_e)
+		dci = Math.plain(up, params.step_e)
 		last = params.orbit_len.minus_wrap(1)
 		var $x = Math.plain(start.dzr, start.dze)
 		var $y = Math.plain(start.dzi, start.dze)
 		var $n = start.n
 		var $k = start.k
-		var $z = inputs.plain.at(start.k)
+		if start.n == 0 and params.skip > 0 {
+			ur = right * params.shrink
+			ui = up * params.shrink
+			# ((s3 u + s2) u + s1) u
+			ar = params.s3r * ur - params.s3i * ui + params.s2r
+			ai = params.s3r * ui + params.s3i * ur + params.s2i
+			br = ar * ur - ai * ui + params.s1r
+			bi = ar * ui + ai * ur + params.s1i
+			$x = br * ur - bi * ui
+			$y = br * ui + bi * ur
+			$n = params.skip
+			$k = params.skip
+		}
+		end = params.limit.min($n.plus_wrap(params.chunk))
+		var $z = inputs.plain.at($k)
 		var $done = 0
 		var $size = 0.F32
 		while $n < end {

@@ -13,6 +13,7 @@ C = "packages/mandelbrot/Camera.roc"
 K = "tests/mandelbrot/Fake.roc"
 L = "packages/mandelbrot/Levels.roc"
 P = "packages/mandelbrot/Paint.roc"
+S = "packages/mandelbrot/Series.roc"
 muts = [
     ("kernel: the orbit point of the step is one off", M, "z = inputs.orbit.at($k)\n", "z = inputs.orbit.at($k.plus_wrap(1).min(params.orbit_len.minus_wrap(1)))\n"),
     ("kernel: the orbit point of the escape test is one off", M, "full = inputs.orbit.at($k).plus($dz)", "full = inputs.orbit.at($k.minus_wrap(1)).plus($dz)"),
@@ -87,6 +88,21 @@ muts = [
     ("palette: the phase loses the fraction", P, "word.bitwise_and(0x003F_FFFF).to_f32()", "word.bitwise_and(0x003F_0000).to_f32()"),
     ("palette: a count past the limit of the view keeps its colour", M, " or word.div_trunc_by(65536) > limit {", " {"),
     ("palette: the period is half", P, "word.bitwise_and(0x003F_FFFF)", "word.bitwise_and(0x001F_FFFF)"),
+    ("series: the kernel drops the cubic term", M, "ar = params.s3r * ur - params.s3i * ui + params.s2r", "ar = params.s2r"),
+    ("series: the orbit index is one off", M, "$k = params.skip\n", "$k = params.skip.plus_wrap(1)\n"),
+    ("series: the count starts at zero", M, "$n = params.skip\n", "$n = 0\n"),
+    ("series: every pass starts again", M, "if start.n == 0 and params.skip > 0 {", "if params.skip > 0 {"),
+    ("series: an entry holds for any view", S, " and FloatExp.order_relative_to(reach, radius) != After {", " {"),
+    ("series: it drops 2^-14 of the step", S, "epsilon = 5.9604644775390625e-8", "epsilon = 6.103515625e-5"),
+    ("series: the start is past the limit", S, "if n <= limit and ", "if "),
+    ("series: the last entry is not the longest one", S, "var $at = list.len() // stride\n", "var $at = (list.len() // stride).min(4)\n"),
+    ("series: an entry holds where the orbit is near zero", S, ".pow(0.3333333333333333).min(near)", ".pow(0.3333333333333333)"),
+    ("series: an entry past the end of the orbit", S, "while $n + 2 < orbit.len() {", "while $n + 1 < orbit.len() {"),
+    ("series: the second term takes the first power of the reach", S, "s2r: part(5, 2)", "s2r: part(5, 1)"),
+    ("series: the job gives none", C, "series: Series.bytes(Series.entries(points))", "series: []"),
+    ("series: the answer mixes the series and the table", C, "table: bytes.drop_first(12 + orbit + plain + series)", "table: bytes.drop_first(12 + orbit + plain)"),
+    ("series: the render takes the reach of one pixel", R, "reach: Camera.reach(view.scale, picture.width, picture.height, picture.offset)", "reach: view.scale"),
+    ("series: the render takes none", R, "series: if (perturb and !deep) series else []", "series: if (perturb and !deep) series.take_first(0) else []"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0

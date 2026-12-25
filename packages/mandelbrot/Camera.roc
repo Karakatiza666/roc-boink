@@ -2,6 +2,7 @@ import bigfloat.BigFloat
 import floatexp.FloatExp
 import Bla
 import Orbit
+import Series
 
 ## The view of an explorer app: pan and zoom, the method and the iteration limit for a depth,
 ## the glide of a zoom and the inertia of a drag, and the reuse of a reference orbit. Pure, so every platform (and `roc test`) shares it.
@@ -11,10 +12,10 @@ Camera :: [].{
 	## The width follows from the shape of the surface.
 	View : { im : BigFloat, re : BigFloat, span : FloatExp }
 
-	## The reference orbit of one view (`orbit`, in F32 as `plain`, and its `table`, empty for none), with what
+	## The reference orbit of one view (`orbit`, in F32 as `plain`, its `series`, and its `table`, empty for none), with what
 	## `fits` needs: the center it was made at, its iteration limit and the radius of the
 	## largest `dc` of the table.
-	Reference : { im : BigFloat, limit : U32, orbit : List(U8), plain : List(U8), radius : FloatExp, re : BigFloat, table : List(U8) }
+	Reference : { im : BigFloat, limit : U32, orbit : List(U8), plain : List(U8), radius : FloatExp, re : BigFloat, series : List(U8), table : List(U8) }
 
 	## The input of the orbit job: builtins only, so a message codec takes it.
 	Request : { im : Camera.Parts, limit : U32, radius_e : I32, radius_m : U32, re : Camera.Parts, table : Bool }
@@ -22,8 +23,8 @@ Camera :: [].{
 	## The fields of a `BigFloat`.
 	Parts : { exp : I64, limbs : List(U64), neg : Bool, prec : U64 }
 
-	## The answer of the orbit job: the orbit bytes (`Orbit.bytes`, `Orbit.plain`) and the table bytes.
-	Answer : { orbit : List(U8), plain : List(U8), table : List(U8) }
+	## The answer of the orbit job: the orbit bytes (`Orbit.bytes`, `Orbit.plain`), the series (`Series.bytes`) and the table bytes.
+	Answer : { orbit : List(U8), plain : List(U8), series : List(U8), table : List(U8) }
 
 	## The whole set, 3 units high.
 	home : Camera.View
@@ -309,15 +310,16 @@ Camera :: [].{
 	big : Camera.Parts -> BigFloat
 	big = |p| BigFloat.from_parts({ neg: p.neg, mantissa: p.limbs, exp: p.exp }, p.prec)
 
-	## The orbit job: the reference orbit, and its table when asked for one.
+	## The orbit job: the reference orbit, its series, and its table when asked for one.
 	orbit_job : Camera.Request -> Camera.Answer
 	orbit_job = |r| {
-		orbit = Orbit.reference({ center_im: Camera.big(r.im), center_re: Camera.big(r.re), limit: r.limit, scale: FloatExp.zero })
+		points = Orbit.points({ center_im: Camera.big(r.im), center_re: Camera.big(r.re), limit: r.limit, scale: FloatExp.zero })
+		orbit = Orbit.bytes(points)
 		table = if (r.table) Bla.table(orbit, { m: F32.from_bits(r.radius_m), e: r.radius_e }) else []
-		{ orbit, plain: Orbit.plain(orbit), table }
+		{ orbit, plain: Orbit.plain(orbit), series: Series.bytes(Series.entries(points)), table }
 	}
 
-	## The bytes of an answer: the lengths of `orbit` and `plain` (4 bytes each), then the three
+	## The bytes of an answer: the lengths of `orbit`, `plain` and `series` (4 bytes each), then the four
 	## lists. A general codec reads them byte by byte, which takes longer than a frame.
 	pack : Camera.Answer -> List(U8)
 	pack = |a| {
@@ -325,17 +327,18 @@ Camera :: [].{
 			n = list.len()
 			[1.U64, 256, 65536, 16777216].map(|part| (n // part % 256).to_u8_wrap())
 		}
-		length(a.orbit).concat(length(a.plain)).concat(a.orbit).concat(a.plain).concat(a.table)
+		length(a.orbit).concat(length(a.plain)).concat(length(a.series)).concat(a.orbit).concat(a.plain).concat(a.series).concat(a.table)
 	}
 
 	unpack : List(U8) -> Camera.Answer
 	unpack = |bytes| {
 		length = |at| [3.U64, 2, 1, 0].fold(0.U64, |sum, i| sum * 256 + (bytes.get(at + i) ?? 0).to_u64())
-		(orbit, plain) = (length(0), length(4))
+		(orbit, plain, series) = (length(0), length(4), length(8))
 		{
-			orbit: bytes.sublist({ start: 8, len: orbit }),
-			plain: bytes.sublist({ start: 8 + orbit, len: plain }),
-			table: bytes.drop_first(8 + orbit + plain),
+			orbit: bytes.sublist({ start: 12, len: orbit }),
+			plain: bytes.sublist({ start: 12 + orbit, len: plain }),
+			series: bytes.sublist({ start: 12 + orbit + plain, len: series }),
+			table: bytes.drop_first(12 + orbit + plain + series),
 		}
 	}
 
@@ -348,6 +351,7 @@ Camera :: [].{
 		plain: a.plain,
 		radius: { m: F32.from_bits(r.radius_m), e: r.radius_e },
 		re: Camera.big(r.re),
+		series: a.series,
 		table: a.table,
 	}
 }
@@ -416,8 +420,8 @@ expect Camera.precision({ m: 1, e: 0 }) == 2 and Camera.precision({ m: 1, e: -10
 expect Camera.depth(Camera.home) == "1e0" and Camera.depth({ ..Camera.home, span: FloatExp.from_f64(3.0e-20) }) == "1e20"
 
 expect {
-	answer = { orbit: List.repeat(1, 70000), plain: List.repeat(2, 300), table: [3, 4] }
-	Camera.unpack(Camera.pack(answer)) == answer and Camera.unpack(Camera.pack({ orbit: [], plain: [], table: [] })) == { orbit: [], plain: [], table: [] }
+	answer = { orbit: List.repeat(1, 70000), plain: List.repeat(2, 300), series: [5, 6, 7], table: [3, 4] }
+	Camera.unpack(Camera.pack(answer)) == answer and Camera.unpack(Camera.pack({ orbit: [], plain: [], series: [], table: [] })) == { orbit: [], plain: [], series: [], table: [] }
 }
 
 # A zoom keeps the anchor where it is: its place in the plane does not change.
@@ -547,4 +551,14 @@ expect {
 		and longer.orbit.len() > reference.orbit.len()
 		and longer.orbit.take_first(reference.orbit.len()) == reference.orbit
 		and Camera.big(moved.re) != reference.re
+}
+
+# The orbit job gives the series with the orbit, and a longer orbit at the same center has the
+# same entries first: a zoom takes a later one.
+expect {
+	view = { ..Camera.home, im: Camera.number(0.13182590420533, 3), re: Camera.number(-0.743643887037151, 3), span: { m: 1, e: -36 } }
+	request = Camera.request(view, 1920, 1080, Bool.False, None)
+	reference = Camera.made(request, Camera.orbit_job(request))
+	skip = |e| Series.start(reference.series, { limit: 2200, reach: { m: 1, e: e + 10 }, step: { m: 1, e } }).skip
+	skip(-46) > 600 and skip(-40) > 0 and skip(-40) < skip(-46) and skip(-20) == 0
 }

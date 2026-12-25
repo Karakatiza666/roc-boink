@@ -25,13 +25,13 @@ Kernels :: [].{
 	## the view (`Math.PerturbParams`), the orbit in F32 (`Orbit.plain`), the states, the bilinear approximation table
 	## (`Bla.table`, any one entry when `bla` is 0), the new states.
 	perturb : Kernels.Kernel
-	perturb = kernel(perturb_source, [{ slot: 0, access: Read, stride: 12 }, { slot: 1, access: Read, stride: 44 }, { slot: 2, access: Read, stride: 8 }, { slot: 3, access: Read, stride: 24 }, { slot: 4, access: Read, stride: 32 }, { slot: 5, access: ReadWrite, stride: 24 }])
+	perturb = kernel(perturb_source, [{ slot: 0, access: Read, stride: 12 }, { slot: 1, access: Read, stride: 76 }, { slot: 2, access: Read, stride: 8 }, { slot: 3, access: Read, stride: 24 }, { slot: 4, access: Read, stride: 32 }, { slot: 5, access: ReadWrite, stride: 24 }])
 
 	## `perturb` in F32 only, with no table, for a pixel of `2^-60` and more (`Math.shallow`).
 	## Bindings: the view (`Math.PerturbParams`), the orbit in F32 (`Orbit.plain`), the states,
 	## the new states.
 	shallow : Kernels.Kernel
-	shallow = kernel(shallow_source, [{ slot: 0, access: Read, stride: 44 }, { slot: 1, access: Read, stride: 8 }, { slot: 2, access: Read, stride: 24 }, { slot: 3, access: ReadWrite, stride: 24 }])
+	shallow = kernel(shallow_source, [{ slot: 0, access: Read, stride: 76 }, { slot: 1, access: Read, stride: 8 }, { slot: 2, access: Read, stride: 24 }, { slot: 3, access: ReadWrite, stride: 24 }])
 
 	## Two kept grids as colours in the surface (`Math.colour`), at other places when the view
 	## moved. Bindings: the two places (`Math.GridParams`), the state words of the second grid,
