@@ -513,9 +513,15 @@ Render :: [].{
 	warm! : g => Try({}, [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
 	warm! = |gpu| {
-		for kernel in [Kernels.colour, Kernels.lay, Kernels.shallow, Kernels.perturb, Kernels.direct, Kernels.carry_perturb, Kernels.carry_direct, Kernels.reduce] {
-			_ = gpu.pipeline!(kernel)?
-		}
+		# (One by one: a list would hold a second copy of each source.)
+		_ = gpu.pipeline!(Kernels.colour)?
+		_ = gpu.pipeline!(Kernels.lay)?
+		_ = gpu.pipeline!(Kernels.shallow)?
+		_ = gpu.pipeline!(Kernels.perturb)?
+		_ = gpu.pipeline!(Kernels.direct)?
+		_ = gpu.pipeline!(Kernels.carry_perturb)?
+		_ = gpu.pipeline!(Kernels.carry_direct)?
+		_ = gpu.pipeline!(Kernels.reduce)?
 		Ok({})
 	}
 
