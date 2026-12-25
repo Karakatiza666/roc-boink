@@ -17,6 +17,7 @@ S = "packages/mandelbrot/Series.roc"
 T = "packages/mandelbrot/Rest.roc"
 X = "packages/mandelbrot/Samples.roc"
 Y = "packages/mandelbrot/Sampler.roc"
+H = "packages/mandelbrot/Check.roc"
 muts = [
     ("kernel: the orbit point of the step is one off", M, "z = inputs.orbit.at($k)\n", "z = inputs.orbit.at($k.plus_wrap(1).min(params.orbit_len.minus_wrap(1)))\n"),
     ("kernel: the orbit point of the escape test is one off", M, "full = inputs.orbit.at($k).plus($dz)", "full = inputs.orbit.at($k.minus_wrap(1)).plus($dz)"),
@@ -161,6 +162,16 @@ muts = [
     ("samples: every tile is the first strip", Y, "picture.offset.y + (up + by.y)", "picture.offset.y + (up * 0 + by.y)"),
     ("samples: a tile ends after its first piece", Y, "while $left > 0 {", "while $left == begun.view.limit {"),
     ("samples: the light is not mixed in linear light", P, "b: Paint.encode(c.b) + dither", "b: c.b + dither"),
+    ("check: it solves with the table and the series", H, "{ ..bytes, series: [], table: [] }", "bytes"),
+    ("check: it solves with the series", H, "{ ..bytes, series: [], table: [] }", "{ ..bytes, table: [] }"),
+    ("check: the rows are not moved", H, "[{ x: 0.00390625, y: 0.001953125 }, { x: -0.001953125, y: -0.00390625 }]", "[{ x: 0, y: 0 }, { x: 0, y: 0 }]"),
+    ("check: every pixel counts as steady", H, "if !moved.all(|row| !apart(a, row.get(i) ?? 0, 4096)) {", "if Bool.False {"),
+    ("check: a tenth of the pixels may be wrong", H, "t.bad.to_u64() * 200 > t.seen.to_u64()", "t.bad.to_u64() * 2 > t.seen.to_u64()"),
+    ("check: a single pixel says wrong", H, "t.bad > 4 and ", "t.bad > 0 and "),
+    ("check: it compares the row with itself", H, "moved: $solved.drop_first(1), shown, truth:", "moved: $solved.drop_first(1), shown: $solved.get(0) ?? shown, truth:"),
+    ("check: the rows go on from what the tiles hold", H, "var $part = First\n", "var $part = Next\n"),
+    ("check: a row ends after its first piece", H, "while $left > 0 {", "while $left == tile.view.limit {"),
+    ("check: the series is no skip", H, "or (view.scale.e >= -60 and", "or (view.scale.e >= 60 and"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0

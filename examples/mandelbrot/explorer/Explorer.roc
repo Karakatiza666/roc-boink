@@ -8,6 +8,7 @@ import bigfloat.BigFloat
 import floatexp.FloatExp
 import mandelbrot.Bla
 import mandelbrot.Camera
+import mandelbrot.Check
 import mandelbrot.Levels
 import mandelbrot.Orbit
 import mandelbrot.Render
@@ -31,13 +32,19 @@ import mandelbrot.Samples
 ## while it serves the view. Its passes are short, as a new gesture waits for the one that runs.
 ## Then it goes on past the limit of the depth while that frees pixels (`Rest`), and draws the next
 ## level out, so that a zoom out starts with one. Last, `rest!` smooths the picture at the limit
-## that it reached: more samples of each pixel that is not flat (`Sampler`), in pieces too.
+## that it reached: more samples of each pixel that is not flat (`Sampler`), in pieces too. At the
+## end three rows of it are solved again with no table and no series (`Check`): where they are
+## wrong, the orbit does without those, and the view is drawn anew.
 Explorer :: [].{
 
 	## What the last render did, for the status lines.
 	Frame : {
 		## The center of the reference orbit (or the point that the F32 kernel counts from).
 		anchor : Str,
+
+		## What the check of the resting picture found (`Check`), empty before it and for a picture
+		## that skips nothing.
+		checked : Str,
 
 		## How much of the picture came from the one before.
 		kept : Str,
@@ -153,6 +160,10 @@ Explorer :: [].{
 		## Handles that no picture uses any more: the next render frees them.
 		trash : List(U64),
 
+		## The center of a reference orbit whose table and series a check found wrong: with it,
+		## every iteration runs.
+		unsound : [None, Some({ im : BigFloat, re : BigFloat })],
+
 		view : Camera.View,
 	}
 
@@ -165,7 +176,7 @@ Explorer :: [].{
 		filled: 0,
 		flat: Bool.False,
 		fling: Camera.still,
-		frame: { anchor: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: 1 }, shot: "" },
+		frame: { anchor: "", checked: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: 1 }, shot: "" },
 		glide: 0,
 		lattice: None,
 		levels: [],
@@ -188,6 +199,7 @@ Explorer :: [].{
 		tiles: None,
 		trail: [],
 		trash: [],
+		unsound: None,
 		view: Camera.home,
 	}
 
@@ -556,7 +568,8 @@ draw! = |io| {
 		Some(r) => { im: r.im, re: r.re }
 		None => counted_from(old, view, pixel)
 	}
-	{ orbit, plain, series, table } = bytes_of(found, method)
+	used = trusted(io.read!(|m| m), bytes_of(found, method), anchor)
+	{ orbit, plain, series, table } = used
 	painter = painter!(gpu)?
 	if rough {
 		# A coarse cover first, all of it before the picture.
@@ -589,7 +602,9 @@ draw! = |io| {
 	}
 	(from, first) = match old {
 		Some(p) => (p, Bool.False)
-		None => (blank, Bool.True)
+		# Named as the other kernel, so that no state goes over (`Render.reuse`): after a failed
+		# check the room still holds the states of the wrong picture.
+		None => ({ ..blank, kind: if (method == Direct) Perturb else Direct }, Bool.True)
 	}
 	# The same buffers while they are big enough.
 	own = if (from.room.capacity == room.capacity) from.room else room
@@ -622,12 +637,14 @@ draw! = |io| {
 		Perturb => "perturbation"
 		Bla => "perturbation with the approximation table"
 	}
+	# What a check found wrong for this orbit is not used.
+	said = if (method != Direct and distrusted(io.read!(|m| m), anchor)) "perturbation, no skips: a check found them wrong" else name
 	digits = view.re.precision() * 19
 	shot_of = |at| "${width.to_str()} ${height.to_str()} ${view.re.to_str_digits(digits)} ${view.im.to_str_digits(digits)} ${pixel.m.to_bits().to_str()} ${pixel.e.to_str()} ${at.to_str()} ${if (method == Direct) "direct" else "perturb"}${if (look == Full) " full" else ""}"
 	shot = shot_of(limit)
 	anchor_digits = anchor.re.precision() * 19
 	anchor_text = "${anchor.re.to_str_digits(anchor_digits)} ${anchor.im.to_str_digits(anchor_digits)}"
-	io.write!(|m| { ..m, trash: [], message: "drawing", frame: { ..m.frame, anchor: anchor_text, kept, limit, method: name, ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: if (look == Full) Samples.most else 1 }, shot } })
+	io.write!(|m| { ..m, trash: [], message: "drawing", frame: { ..m.frame, anchor: anchor_text, checked: "", kept, limit, method: said, ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: if (look == Full) Samples.most else 1 }, shot } })
 	since! = || (io.now!() - start).to_u64_wrap()
 	keep! = |p, times| {
 		ms = since!()
@@ -649,7 +666,8 @@ draw! = |io| {
 					Some(r) => r
 					None => first_orbit
 				}
-				Ok(bytes_of(Some(long_enough!(io, view, surface, method, have, wanted)?), method))
+				longer = long_enough!(io, view, surface, method, have, wanted)?
+				Ok(trusted(io.read!(|n| n), bytes_of(Some(longer), method), anchor))
 			}
 		}
 	raised! = |p, free, times| {
@@ -678,12 +696,56 @@ draw! = |io| {
 	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: deep.times }, message: "done" })
 	# The GPU has time now: the levels that the next gesture needs first.
 	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
+	# With the orbit of the limit that the rounds reached.
+	bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
 	if look == Full {
-		# With the orbit of the limit that the rounds reached.
-		bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
 		rest!(io, gpu, target, painter, bytes, sources)?
 	}
+	if checked!(io, gpu, painter, bytes)? {
+		# Without the skips now, so this one has no check.
+		return draw!(io)
+	}
 	Ok({})
+}
+
+# Check the resting picture against three of its rows solved with nothing skipped (`Check`).
+# `True` when it is wrong: then the model has no picture and no levels, and the orbit of the
+# picture is `unsound`.
+checked! : Io(Explorer.Model), Gpu(s), Painter, Render.Bytes => Try(Bool, [Canceled, Gpu(GpuDevice.Error), ..e])
+checked! = |io, gpu, painter, bytes| {
+	m = io.read!(|now| now)
+	match (m.picture, m.tiles) {
+		(Some(picture), Some(tiles)) if Check.skips(picture, bytes) => {
+			place! = |params| {
+				gpu.write!(painter.params, 0, params)?
+				Ok(painter.params)
+			}
+			# As for a tile of a level; a row has no table.
+			turns = m.piece // (picture.width * (if (picture.view.scale.e < -60) 3 else 1)).max(1)
+			tally = Check.run!(gpu, picture, bytes, tiles, { ms: 8, now!: || io.now!().to_u64_wrap(), turns }, place!).map_err(gpu_error)?
+			wrong = Check.wrong(tally)
+			checked = "${tally.bad.to_str()} of ${tally.seen.to_str()} steady pixels differ"
+			io.write!(
+				|n| {
+					told = { ..n, frame: { ..n.frame, checked } }
+					if wrong {
+						# The levels have outcomes of the same skips. The next picture takes the buffers of
+						# this one: `Model.room` is the record from before its layers went round, and its
+						# `under` is another layer's buffer now.
+						room = match n.room {
+							Some(r) if r.capacity == picture.room.capacity => Some(picture.room)
+							other => other
+						}
+						{ ..told, flat: Bool.False, levels: [], picture: None, room, unsound: Some(picture.anchor) }
+					} else {
+						told
+					}
+				},
+			)
+			Ok(wrong)
+		}
+		_ => Ok(Bool.False)
+	}
 }
 
 # More samples of the finished picture, as part of the render: a new view cancels it, and waits for
@@ -845,6 +907,19 @@ bytes_of = |found, method|
 		None => { orbit: [], plain: [], series: [], table: [] }
 	}
 
+# `bytes` of the reference at `at`, without the table and the series when a check found them
+# wrong for it.
+trusted : Explorer.Model, Render.Bytes, { im : BigFloat, re : BigFloat } -> Render.Bytes
+trusted = |m, bytes, at|
+	if distrusted(m, at) { ..bytes, series: [], table: [] } else bytes
+
+distrusted : Explorer.Model, { im : BigFloat, re : BigFloat } -> Bool
+distrusted = |m, at|
+	match m.unsound {
+		Some(u) => u.im == at.im and u.re == at.re
+		None => Bool.False
+	}
+
 # The views of the kept picture and of the levels that have a part of `area` (`Rest.start`).
 seen_of : Explorer.Model, [None, Some(Explorer.Picture)], Orbit.View -> List(Orbit.View)
 seen_of = |m, old, area| {
@@ -892,7 +967,7 @@ long_enough! = |io, view, surface, method, reference, limit| {
 }
 
 # What the step kernel reads for the tiles, and what it was made from.
-Sources : { made : { deep : Bool, kind : [Direct, Perturb], orbits : U64, table : Bool }, sources : Render.Sources(GpuDevice.Buffer, Gpu.Pipeline) }
+Sources : { made : { deep : Bool, kind : [Direct, Perturb], orbits : U64, series : Bool, table : Bool }, sources : Render.Sources(GpuDevice.Buffer, Gpu.Pipeline) }
 
 # A tile to draw: a picture in the buffers of `Model.tiles`, and its orbit.
 Plan : { bytes : Render.Bytes, picture : Explorer.Picture }
@@ -913,7 +988,10 @@ plan = |m, tiles, into, rect| {
 				None => None
 				Some(r) =>
 					match Camera.serves(r, center, rect.width, rect.height) {
-						Some(good) if good.limit >= view.limit and (method != Bla or good.table) => Some({ anchor: { im: r.im, re: r.re }, orbit: r.orbit, plain: r.plain, series: r.series, table: if (method == Bla) r.table else [] })
+						Some(good) if good.limit >= view.limit and (method != Bla or good.table or distrusted(m, { im: r.im, re: r.re })) => {
+							use = trusted(m, bytes_of(Some(r), method), { im: r.im, re: r.re })
+							Some({ anchor: { im: r.im, re: r.re }, orbit: use.orbit, plain: use.plain, series: use.series, table: use.table })
+						}
 						_ => None
 					}
 			}
@@ -957,7 +1035,7 @@ point = |m, center, scale| {
 # The sources of `p`: those of the last tile while they serve.
 sources_of! : Gpu(s), Plan, U64, [None, Some(Sources)] => Try(Sources, [Canceled, Gpu(GpuDevice.Error), ..e])
 sources_of! = |gpu, p, orbits, last| {
-	made = { deep: p.picture.view.scale.e < -60, kind: p.picture.kind, orbits, table: !p.bytes.table.is_empty() }
+	made = { deep: p.picture.view.scale.e < -60, kind: p.picture.kind, orbits, series: !p.bytes.series.is_empty(), table: !p.bytes.table.is_empty() }
 	match last {
 		Some(k) if k.made == made => Ok(k)
 		_ => Ok({ made, sources: Render.sources!(gpu, p.picture, p.bytes).map_err(gpu_error)? })
