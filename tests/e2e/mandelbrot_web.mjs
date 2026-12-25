@@ -134,8 +134,9 @@ async function same(anchored) {
   }
   return n / total;
 }
-// What a hardware GPU may round otherwise: pixels at the boundary, whose count is chaotic.
-const least = (share) => (process.env.HARDWARE_GPU ? Math.min(share, 0.94) : share);
+// What a hardware GPU may round otherwise: pixels at the boundary, whose count is chaotic (about
+// 5% in the sea horses), and some more whose colour differs in the fraction of the count alone.
+const least = (share) => (process.env.HARDWARE_GPU ? Math.min(share, 0.88) : share);
 const pixels = async (what, bound) => {
   const share = least(bound);
   const s = await same();
@@ -332,7 +333,8 @@ if (mode === 'www') {
   }));
   await step('zoom with the orbit', () => page.click('#in'));
   check((await text('orbit')) === 'orbit reused', `a zoom step reuses the orbit (${await text('orbit')})`);
-  await pixels('zoom with the orbit', 0.9);
+  // The colours follow the fraction of the count, so more of the chaotic pixels show another one.
+  await pixels('zoom with the orbit', 0.85);
   await exact('zoom with the orbit');
   await step('zoom out with the orbit', () => page.click('#out'));
   check((await text('orbit')) === 'orbit reused', `a zoom step out reuses the orbit (${await text('orbit')})`);

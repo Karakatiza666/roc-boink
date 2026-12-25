@@ -66,7 +66,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 		let n18_t0 = n17_0;
 		n18_0 = n18_t0;
 	}
-	var n135_0 : S1;
+	var n195_0 : S1;
 	if (n18_0) {
 		let n19 = n3.k;
 		let n20 = n3.n;
@@ -111,7 +111,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 		let n46 = n8.chunk;
 		let n47 = (n20 + n46);
 		let n48 = min(n45, n47);
-		let n50 = 4f;
+		let n50 = 256f;
 		let n51 = 1u;
 		let n64 = n8.step_e;
 		let n65 = (n64 < n24);
@@ -177,7 +177,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 		var n127_1 : u32;
 		var n127_2 : f32;
 		var n127_3 : f32;
-		var n127_4 : u32;
+		var n127_4 : f32;
+		var n127_5 : u32;
 		loop {
 			let n49 = (a127_1 < n48);
 			if (n49) {
@@ -211,12 +212,14 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 					let n127_t1 = n124;
 					let n127_t2 = n84;
 					let n127_t3 = n109;
-					let n127_t4 = n51;
+					let n127_t4 = n112;
+					let n127_t5 = n51;
 					n127_0 = n127_t0;
 					n127_1 = n127_t1;
 					n127_2 = n127_t2;
 					n127_3 = n127_t3;
 					n127_4 = n127_t4;
+					n127_5 = n127_t5;
 					break;
 				} else {
 					let n114 = (n84 * n84);
@@ -269,16 +272,18 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 				let n127_t1 = a127_1;
 				let n127_t2 = a127_3;
 				let n127_t3 = a127_4;
-				let n127_t4 = n5;
+				let n127_t4 = n34;
+				let n127_t5 = n5;
 				n127_0 = n127_t0;
 				n127_1 = n127_t1;
 				n127_2 = n127_t2;
 				n127_3 = n127_t3;
 				n127_4 = n127_t4;
+				n127_5 = n127_t5;
 				break;
 			}
 		}
-		let n128 = (n127_4 == n5);
+		let n128 = (n127_5 == n5);
 		var n130_0 : bool = n128;
 		if (n130_0) {
 			let n129 = (n45 <= n127_1);
@@ -291,17 +296,84 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 			let n132_t0 = n131;
 			n132_0 = n132_t0;
 		} else {
-			let n132_t0 = n127_4;
+			let n132_t0 = n127_5;
 			n132_0 = n132_t0;
 		}
 		let n133 = 0i;
-		let n134 = S1(n132_0, n133, n127_3, n127_2, n127_0, n127_1);
-		let n135_t0 = n134;
-		n135_0 = n135_t0;
+		var n193_0 : u32;
+		if (n132_0 == 1u) {
+			let n134 = 4u;
+			let n135 = (n127_1 + n134);
+			let n136 = 65536u;
+			let n137 = (n135 * n136);
+			let n138 = bitcast<u32>(n127_4);
+			let n139 = 23u;
+			let n140 = (n138 >> u32(n139));
+			let n141 = bitcast<i32>(n140);
+			let n142 = 127i;
+			let n143 = (n141 - n142);
+			let n144 = f32(n143);
+			let n145 = 8388607u;
+			let n146 = (n138 & n145);
+			let n147 = 1065353216u;
+			let n148 = (n146 | n147);
+			let n149 = bitcast<f32>(n148);
+			let n150 = 1f;
+			let n151 = (n149 - n150);
+			let n152 = (n150 - n151);
+			let n153 = (n151 * n152);
+			let n154 = (-0.045149025f);
+			let n155 = (n151 * n154);
+			let n156 = 0.1484266f;
+			let n157 = (n155 + n156);
+			let n158 = (n157 * n151);
+			let n159 = 0.2671794f;
+			let n160 = (n158 - n159);
+			let n161 = (n160 * n151);
+			let n162 = 0.44191703f;
+			let n163 = (n161 + n162);
+			let n164 = (n153 * n163);
+			let n165 = (n151 + n164);
+			let n166 = (n144 + n165);
+			let n167 = bitcast<u32>(n166);
+			let n168 = (n167 >> u32(n139));
+			let n169 = bitcast<i32>(n168);
+			let n170 = (n169 - n142);
+			let n171 = f32(n170);
+			let n172 = (n167 & n145);
+			let n173 = (n172 | n147);
+			let n174 = bitcast<f32>(n173);
+			let n175 = (n174 - n150);
+			let n176 = (n150 - n175);
+			let n177 = (n175 * n176);
+			let n178 = (n175 * n154);
+			let n179 = (n178 + n156);
+			let n180 = (n179 * n175);
+			let n181 = (n180 - n159);
+			let n182 = (n181 * n175);
+			let n183 = (n182 + n162);
+			let n184 = (n177 * n183);
+			let n185 = (n175 + n184);
+			let n186 = (n171 + n185);
+			let n187 = 65536f;
+			let n188 = (n186 * n187);
+			let n189 = 0.5f;
+			let n190 = (n188 + n189);
+			let n191 = u32(n190);
+			let n192 = (n137 - n191);
+			let n193_t0 = n192;
+			n193_0 = n193_t0;
+		} else {
+			let n193_t0 = n127_1;
+			n193_0 = n193_t0;
+		}
+		let n194 = S1(n132_0, n133, n127_3, n127_2, n127_0, n193_0);
+		let n195_t0 = n194;
+		n195_0 = n195_t0;
 	} else {
-		let n135_t0 = n3;
-		n135_0 = n135_t0;
+		let n195_t0 = n3;
+		n195_0 = n195_t0;
 	}
-	result[item] = n135_0;
+	result[item] = n195_0;
 	return;
 }

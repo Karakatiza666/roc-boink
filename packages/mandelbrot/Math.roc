@@ -1,5 +1,6 @@
 import floatexp.FloatExp
 import floatexp.Complex
+import Paint
 
 ## The kernel functions. The generator app (tests/mandelbrot) translates each of them to the
 ## `.wgsl` text in `Kernels`, and `Cpu` calls the same function on the CPU. Each takes the
@@ -10,7 +11,7 @@ import floatexp.Complex
 Math :: [].{
 
 	## The state of one pixel of the F32 kernel: `z` and the iterations done. `done`: 0 runs, 1
-	## left the disk `|z| <= 2`, 2 reached the limit (a higher limit resumes it from this state),
+	## left the disk `|z| <= 16` (then `n` is the field word, `Paint.field`, not the count), 2 reached the limit (a higher limit resumes it from this state),
 	## 3 as 2, but its `z` is lost, so a higher limit starts it again.
 	DirectState : { done : U32, n : U32, zi : F32, zr : F32 }
 
@@ -21,7 +22,7 @@ Math :: [].{
 	DirectParams : { block : U32, chunk : U32, ci : F32, cr : F32, height : U32, limit : U32, off_x : F32, off_y : F32, step : F32, width : U32 }
 
 	## The state of one pixel of the perturbation kernel: `dz = (dzr + i dzi) * 2^dze`, the
-	## iterations done `n` and the reference orbit index `k`. `done` as in `DirectState`.
+	## iterations done `n` and the reference orbit index `k`. `done` and `n` as in `DirectState`.
 	PerturbState : { done : U32, dze : I32, dzi : F32, dzr : F32, k : U32, n : U32 }
 
 	## The view of the perturbation kernel: the pixel step is `step_m * 2^step_e`, the
@@ -52,7 +53,7 @@ Math :: [].{
 	## A colour, each channel in [0, 1].
 	Colour : { a : F32, b : F32, g : F32, r : F32 }
 
-	## `z' = z^2 + c` in F32, at most `chunk` turns, until `|z|^2 > 4` or `limit`.
+	## `z' = z^2 + c` in F32, at most `chunk` turns, until `|z|^2 > 256` or `limit`.
 	direct : U32, { params : q, state : p } -> Math.DirectState
 		where [q.at : q, U32 -> Math.DirectParams, p.at : p, U32 -> Math.DirectState]
 	direct = |index, inputs| {
@@ -69,6 +70,7 @@ Math :: [].{
 		var $zi = start.zi
 		var $n = start.n
 		var $done = 0
+		var $size = 0.F32
 		var $turn = 0
 		while $turn < params.chunk {
 			if $n >= params.limit {
@@ -79,7 +81,9 @@ Math :: [].{
 			$zi = 2 * $zr * $zi + ci
 			$zr = r
 			$n = $n.plus_wrap(1)
-			if $zr * $zr + $zi * $zi > 4 {
+			size = $zr * $zr + $zi * $zi
+			if size > 256 {
+				$size = size
 				$done = 1
 				break
 			}
@@ -88,7 +92,7 @@ Math :: [].{
 		if $n >= params.limit and $done == 0 {
 			$done = 2
 		}
-		{ done: $done, n: $n, zi: $zi, zr: $zr }
+		{ done: $done, n: if ($done == 1) Paint.field($n, $size) else $n, zi: $zi, zr: $zr }
 	}
 
 	## Perturbation against the reference orbit `Z`: `dz' = (2 Z + dz) dz + dc`, with
@@ -116,6 +120,7 @@ Math :: [].{
 		var $k = start.k
 		var $z = inputs.plain.at(start.k)
 		var $done = 0
+		var $size = 0.F32
 		while $n < end {
 			r = $z.re + $z.re + $x
 			i = $z.im + $z.im + $y
@@ -127,9 +132,10 @@ Math :: [].{
 			fr = $z.re + nx
 			fi = $z.im + ny
 			size = fr * fr + fi * fi
-			if size > 4 {
+			if size > 256 {
 				$x = nx
 				$y = ny
+				$size = size
 				$done = 1
 				break
 			}
@@ -146,7 +152,7 @@ Math :: [].{
 		if $done == 0 and $n >= params.limit {
 			$done = 2
 		}
-		{ done: $done, dze: 0, dzi: $y, dzr: $x, k: $k, n: $n }
+		{ done: $done, dze: 0, dzi: $y, dzr: $x, k: $k, n: if ($done == 1) Paint.field($n, $size) else $n }
 	}
 
 	## `shallow` for every depth. `dz` may be far below the range of F32, so it is a floatexp;
@@ -179,6 +185,7 @@ Math :: [].{
 		var $n = start.n
 		var $k = start.k
 		var $done = 0
+		var $size = 0.F32
 		var $turn = 0
 		while $done == 0 and $turn < params.chunk and $n < params.limit {
 			# The longest entry from `k`: up the levels while the next one still holds. No entry
@@ -228,9 +235,10 @@ Math :: [].{
 					fr = $z.re + nx
 					fi = $z.im + ny
 					size = fr * fr + fi * fi
-					if size > 4 {
+					if size > 256 {
 						$x = nx
 						$y = ny
+						$size = size
 						$done = 1
 						break
 					}
@@ -266,7 +274,8 @@ Math :: [].{
 				}
 				full = inputs.orbit.at($k).plus($dz)
 				size = full.norm_sq()
-				if size.e > 2 or (size.e == 2 and size.m > 1) {
+				if size.e > 8 or (size.e == 8 and size.m > 1) {
+					$size = Math.plain(size.m, size.e)
 					$done = 1
 				} else {
 					if Math.below(size, $dz.norm_sq()) or $k >= last {
@@ -280,7 +289,7 @@ Math :: [].{
 		if $done == 0 and $n >= params.limit {
 			$done = 2
 		}
-		{ done: $done, dze: $dz.e, dzi: $dz.im, dzr: $dz.re, k: $k, n: $n }
+		{ done: $done, dze: $dz.e, dzi: $dz.im, dzr: $dz.re, k: $k, n: if ($done == 1) Paint.field($n, $size) else $n }
 	}
 
 	## The smallest `dz` of an F32 turn of `perturb`, `2^-50`, and the bound of the table, `2^-22`.
@@ -315,7 +324,7 @@ Math :: [].{
 		}
 	}
 
-	## What a finished state shows: its iteration count, `inside` for a pixel that reached the
+	## What a finished state shows: the field word of a pixel that left the disk, `inside` for a pixel that reached the
 	## limit, 0 for an unfinished one.
 	outcome : U32, U32 -> U32
 	outcome = |done, n| if (done == 0) 0 else if (done == 1) n else Math.inside
@@ -397,22 +406,18 @@ Math :: [].{
 		}
 
 	## The colour of one surface pixel: black for a pixel inside the set or with nothing to
-	## show (`lay`), else a smooth ramp over the iteration count.
+	## show (`lay`), else that of its field word (`Paint.shade`). Black too for a count past the
+	## limit of the view: a pixel that a zoom out keeps, which a new picture finds inside. (The
+	## whole part of a word is at most the iteration where it left the disk.)
 	colour : U32, { params : q, rest : r, under : u, words : w } -> Math.Colour
 		where [q.at : q, U32 -> Math.GridParams, r.at : r, U32 -> U32, u.at : u, U32 -> U32, w.at : w, U32 -> U32]
 	colour = |index, inputs| {
-		params = inputs.params.at(0)
-		n = Math.lay(index, inputs)
-		if n == 0 or n >= params.limit {
+		limit = inputs.params.at(0).limit
+		word = Math.lay(index, inputs)
+		if word == 0 or word == Math.inside or word.div_trunc_by(65536) > limit {
 			{ a: 1, b: 0, g: 0, r: 0 }
 		} else {
-			t = (n.to_f32() / params.limit.to_f32()).sqrt()
-			{
-				a: 1,
-				b: 0.5 - 0.5 * (t * 9.424778).cos(),
-				g: 0.5 - 0.5 * (t * 6.2831855).cos(),
-				r: 0.5 - 0.5 * (t * 3.1415927).cos(),
-			}
+			Paint.shade(word)
 		}
 	}
 

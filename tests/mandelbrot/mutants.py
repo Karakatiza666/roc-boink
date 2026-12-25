@@ -10,6 +10,8 @@ M = "packages/mandelbrot/Math.roc"
 R = "packages/mandelbrot/Render.roc"
 B = "packages/mandelbrot/Bla.roc"
 K = "tests/mandelbrot/Fake.roc"
+P = "packages/mandelbrot/Paint.roc"
+P = "packages/mandelbrot/Paint.roc"
 muts = [
     ("kernel: the orbit point of the step is one off", M, "z = inputs.orbit.at($k)\n", "z = inputs.orbit.at($k.plus_wrap(1).min(params.orbit_len.minus_wrap(1)))\n"),
     ("kernel: the orbit point of the escape test is one off", M, "full = inputs.orbit.at($k).plus($dz)", "full = inputs.orbit.at($k.minus_wrap(1)).plus($dz)"),
@@ -42,6 +44,16 @@ muts = [
     ("scene: the second picture is not drawn", M, "if spot.hit != 0 {", "if spot.hit == 99 {"),
     ("scene: the second picture shows unfinished pixels", M, "Math.outcome(inputs.rest.at(from), inputs", "Math.outcome(1 + inputs.rest.at(from) * 0, inputs"),
     ("reuse: the kept picture is the buffer of the next pass", R, "				keep!($picture, $times)\n", "				keep!({ ..$picture, room }, $times)\n"),
+    ("smooth: one log is dropped", P, "Paint.log2(Paint.log2(size)) * 65536", "Paint.log2(size) * 65536"),
+    ("smooth: the fraction is dropped", P, "n.plus_wrap(4).times_wrap(65536).minus_wrap(fraction)", "n.plus_wrap(4).times_wrap(65536).minus_wrap(fraction).bitwise_and(0xFFFF_0000)"),
+    ("smooth: log2 takes the mantissa as linear", P, "(t + t * (1 - t) * p)", "(t + t * (1 - t) * p * 0)"),
+    ("smooth: the F32 kernel escapes at 4", M, "if size > 256 {\n\t\t\t\t$size = size", "if size > 4 {\n\t\t\t\t$size = size"),
+    ("smooth: the shallow kernel escapes at 4", M, "if size > 256 {\n\t\t\t\t$x = nx", "if size > 4 {\n\t\t\t\t$x = nx"),
+    ("smooth: the F32 turns of the deep kernel escape at 4", M, "if size > 256 {\n\t\t\t\t\t\t$x = nx", "if size > 4 {\n\t\t\t\t\t\t$x = nx"),
+    ("smooth: the floatexp turns of the deep kernel escape at 4", M, "size.e > 8 or (size.e == 8", "size.e > 2 or (size.e == 2"),
+    ("palette: the phase loses the fraction", P, "word.bitwise_and(0x003F_FFFF).to_f32()", "word.bitwise_and(0x003F_0000).to_f32()"),
+    ("palette: a count past the limit of the view keeps its colour", M, " or word.div_trunc_by(65536) > limit {", " {"),
+    ("palette: the period is half", P, "word.bitwise_and(0x003F_FFFF)", "word.bitwise_and(0x001F_FFFF)"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0
