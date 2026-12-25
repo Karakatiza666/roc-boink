@@ -202,7 +202,7 @@ test "errors: WGSL, stale handles, owners, sizes, kinds of stage 2" {
     defer arity.deinit(gpa);
     try expectStatus(9, &arity);
 
-    var s2 = call(s, 138, 0, "", "", 0);
+    var s2 = call(s, 139, 0, "", "", 0);
     defer s2.deinit(gpa);
     try expectStatus(3, &s2);
 
@@ -931,6 +931,252 @@ test "a canceled task list answers 2" {
     defer b.deinit(gpa);
     try expectStatus(200, &b);
     try std.testing.expect(f.s.take(t) == null);
+}
+
+// ------------------------------------------------------------------ sent lists (kinds 136 and 138)
+
+const adding =
+    \\@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+    \\@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    \\  if (id.x < arrayLength(&data)) { data[id.x] = data[id.x] + 1u; }
+    \\}
+;
+
+/// Kind 136 with `num` `ahead`: a send of task scope `scope`; its ticket.
+fn send(f: *Fixture, l: *const List, ahead: u64, scope: u64) !u64 {
+    var a = call(f.s, 136, ahead, "", l.b.items, scope);
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    try std.testing.expect(a.num != 0);
+    return a.num;
+}
+
+/// Kind 138: the wait for a sent list.
+fn waitSent(f: *Fixture, ticket: u64, scope: u64) gpu.Answer {
+    return call(f.s, 138, ticket, "", "", scope);
+}
+
+/// The text of a 138 answer is "BUSY_NS\tEXACT", EXACT 0 with no timestamps.
+fn expectBusy(a: *const gpu.Answer) !void {
+    const tab = std.mem.indexOfScalar(u8, a.text, '\t') orelse return error.TestUnexpectedResult;
+    _ = try std.fmt.parseInt(u64, a.text[0..tab], 10);
+    try std.testing.expectEqualStrings("0", a.text[tab + 1 ..]);
+}
+
+test "sent lists: tickets, waits in any order, errors at the send and at the wait" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const add = try f.pipeline(adding, "main\n64\n0 rw 4\n");
+    var out: [8]Read = undefined;
+    // 20 sends with `ahead` 3, each adds 1; the last one reads.
+    var last: u64 = 0;
+    for (0..20) |i| {
+        var l = try List.init();
+        defer l.deinit();
+        try l.dispatch(add, 16, f.buf);
+        if (i == 19) try l.read(f.buf, 0, 4, 1);
+        last = try send(&f, &l, 3, 0);
+    }
+    var w = waitSent(&f, last, 0);
+    defer w.deinit(gpa);
+    try expectStatus(200, &w);
+    try expectBusy(&w);
+    try std.testing.expectEqual(@as(u32, 20), u32At((try readsOf(w.body, &out))[0].data, 0));
+    // Three lists, each with its own tag and bytes, waited for as 3, 1, 2.
+    var tickets: [3]u64 = undefined;
+    for (&tickets, 0..) |*t, k| {
+        var l = try List.init();
+        defer l.deinit();
+        try l.write(f.buf, 4, &.{@intCast(10 + k)});
+        try l.read(f.buf, 4, 4, @intCast(k + 1));
+        t.* = try send(&f, &l, 4, 0);
+    }
+    for ([_]usize{ 2, 0, 1 }) |k| {
+        var a = waitSent(&f, tickets[k], 0);
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
+        const r = (try readsOf(a.body, &out))[0];
+        try std.testing.expectEqual(@as(u32, @intCast(k + 1)), r.tag);
+        try std.testing.expectEqual(@as(u32, @intCast(10 + k)), u32At(r.data, 0));
+    }
+    // A second wait, an unknown ticket, and the list of another task: 9.
+    for ([_][2]u64{ .{ tickets[0], 0 }, .{ 999_999, 0 } }) |x| {
+        var a = waitSent(&f, x[0], x[1]);
+        defer a.deinit(gpa);
+        try expectStatus(9, &a);
+    }
+    var none = try List.init();
+    defer none.deinit();
+    try none.write(f.buf, 8, &.{1});
+    const mine = try send(&f, &none, 1, 0);
+    var other = waitSent(&f, mine, 3);
+    defer other.deinit(gpa);
+    try expectStatus(9, &other);
+    var own = waitSent(&f, mine, 0);
+    defer own.deinit(gpa);
+    try expectStatus(200, &own);
+    try std.testing.expectEqual(@as(usize, 0), own.body.len);
+    // A stale handle: the send answers 9 with the command; nothing runs.
+    var bad = try List.init();
+    defer bad.deinit();
+    try bad.rec(0x0207, &.{ 9999, 0, 0, 0, 0 });
+    var b = call(f.s, 136, 2, "", bad.b.items, 0);
+    defer b.deinit(gpa);
+    try expectStatus(9, &b);
+    try std.testing.expect(std.mem.indexOf(u8, b.text, "command 0: stale") != null);
+    // An error that only the GPU library finds (a uniform buffer bound as storage): the send is
+    // 200, its wait 9.
+    var u = call(f.s, 123, 16, "2\tapp", "", 0);
+    defer u.deinit(gpa);
+    try expectStatus(200, &u);
+    var lib_err = try List.init();
+    defer lib_err.deinit();
+    try lib_err.dispatch(f.double, 4, u.num);
+    const t = try send(&f, &lib_err, 2, 0);
+    var e = waitSent(&f, t, 0);
+    defer e.deinit(gpa);
+    try expectStatus(9, &e);
+}
+
+test "sent lists: ahead holds a send of its own task only, a canceled send never runs, the scope ends the tickets" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const add = try f.pipeline(adding, "main\n64\n0 rw 4\n");
+    var tb = call(f.s, 123, 16, "1\ttask", "", 5);
+    defer tb.deinit(gpa);
+    try expectStatus(200, &tb);
+    f.s.testKeepMaps(true);
+    var add1 = try List.init();
+    defer add1.deinit();
+    try add1.dispatch(add, 4, tb.num);
+    const a = try send(&f, &add1, 2, 5);
+    _ = try send(&f, &add1, 2, 5);
+    // The third send of task 5 waits for its place; the GPU thread goes on.
+    var hundred = try List.init();
+    defer hundred.deinit();
+    try hundred.write(f.buf, 0, &.{100});
+    const c = try f.s.submit(136, 2, "", hundred.b.items, 5);
+    // Another task has its own count.
+    var reads = try List.init();
+    defer reads.deinit();
+    try reads.read(f.buf, 0, 4, 7);
+    const dt = try f.s.submit(136, 1, "", reads.b.items, 6);
+    f.s.sync();
+    try std.testing.expect(f.s.take(c) == null);
+    var da = f.s.take(dt) orelse return error.TestUnexpectedResult;
+    defer da.deinit(gpa);
+    try expectStatus(200, &da);
+    f.s.cancel(c);
+    f.s.testKeepMaps(false);
+    var ca = f.s.wait(c);
+    defer ca.deinit(gpa);
+    try expectStatus(2, &ca);
+    // The scope ends with a list in flight on its Task buffer: its tickets go.
+    f.s.endScope(5);
+    var wa = waitSent(&f, a, 5);
+    defer wa.deinit(gpa);
+    try expectStatus(9, &wa);
+    var wd = waitSent(&f, da.num, 6);
+    defer wd.deinit(gpa);
+    try expectStatus(200, &wd);
+    try expectBusy(&wd);
+    var out: [8]Read = undefined;
+    const r = (try readsOf(wd.body, &out))[0];
+    try std.testing.expectEqual(@as(u32, 7), r.tag);
+    // The canceled list did not run, and the device works.
+    var rb = call(f.s, 126, f.buf, "0\t4", "", 0);
+    defer rb.deinit(gpa);
+    try expectStatus(200, &rb);
+    try std.testing.expectEqual(@as(u32, 0), u32At(rb.body, 0));
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+}
+
+test "sent lists: 64 finished lists of a task are kept; past that the oldest one with no read goes" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    var rl = try List.init();
+    defer rl.deinit();
+    try rl.read(f.buf, 0, 4, 1);
+    const with_read = try send(&f, &rl, 4, 2);
+    var no_read: [65]u64 = undefined;
+    for (&no_read, 0..) |*t, i| {
+        var l = try List.init();
+        defer l.deinit();
+        try l.write(f.buf, 4, &.{@intCast(i)});
+        t.* = try send(&f, &l, 4, 2);
+    }
+    // A task list answers after every batch before it.
+    var sub = f.submit(&rl);
+    defer sub.deinit(gpa);
+    try expectStatus(200, &sub);
+    for ([_]struct { t: u64, status: u16 }{ .{ .t = no_read[0], .status = 9 }, .{ .t = no_read[1], .status = 9 }, .{ .t = no_read[2], .status = 200 }, .{ .t = with_read, .status = 200 } }) |x| {
+        var a = waitSent(&f, x.t, 2);
+        defer a.deinit(gpa);
+        try expectStatus(x.status, &a);
+    }
+}
+
+test "sent lists: a lost device answers 11 at the wait and at a later send" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    f.s.testKeepMaps(true);
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(f.buf, 0, 4, 1);
+    const t = try send(&f, &l, 2, 0);
+    f.s.testLose();
+    var w = waitSent(&f, t, 0);
+    defer w.deinit(gpa);
+    try expectStatus(11, &w);
+    var again = call(f.s, 136, 2, "", l.b.items, 0);
+    defer again.deinit(gpa);
+    try expectStatus(11, &again);
+}
+
+test "kind 125 is a batch: the GPU thread does not wait for a dispatch" {
+    var f = try Fixture.init(4096) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const slow = try f.pipeline(slow_kernel, "main\n64\n0 rw 4\n");
+    var text_buf: [64]u8 = undefined;
+    const t = try f.s.submit(125, slow, try std.fmt.bufPrint(&text_buf, "{d}\t4096", .{f.buf}), "", 0);
+    // A frame list after it runs while the dispatch runs; its read sees the dispatch.
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(f.buf, 0, 4, 1);
+    try f.s.frameList(l.b.items, 1, false);
+    f.s.sync();
+    try std.testing.expect(f.s.take(t) == null);
+    var d = f.s.wait(t);
+    defer d.deinit(gpa);
+    try expectStatus(200, &d);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 200), reads[0].status);
+    try std.testing.expect(u32At(reads[0].data, 0) != 0);
+}
+
+test "a full ring: a task list waits for a free slab, the GPU thread does not" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    f.s.testKeepMaps(true);
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(f.buf, 0, 4, 1);
+    for (1..9) |i| try f.s.frameList(l.b.items, i, false);
+    const t = try f.s.submit(136, 0, "", l.b.items, 0);
+    f.s.sync();
+    try std.testing.expect(f.s.take(t) == null);
+    var lim = call(f.s, 137, 0, "", "", 0);
+    defer lim.deinit(gpa);
+    try expectStatus(200, &lim);
+    f.s.testKeepMaps(false);
+    var a = f.s.wait(t);
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    var out: [8]Read = undefined;
+    try std.testing.expectEqual(@as(u32, 200), (try readsOf(a.body, &out))[0].status);
 }
 
 test "a frame list with no adapter: its reads answer 3 and the report says why" {

@@ -1,4 +1,4 @@
-//! The GPU kinds 120 to 137 of the native hosts on `wgpu-native` (docs/design/gpu-worker-design.md
+//! The GPU kinds 120 to 138 of the native hosts on `wgpu-native` (docs/design/gpu-worker-design.md
 //! 6.4, 6.5, 6.8): one shared implementation for Android, macOS and DVUI. It follows the wire forms
 //! of the web host (`platforms/web/www/gpu.js`).
 //!
@@ -20,6 +20,12 @@
 //! frame loop; kind 136 runs one for a task. The host checks the whole list, encodes it, and never
 //! waits for its reads: the thread polls, and the answers of frame lists collect under the service
 //! lock (`wake` with ticket 0, then `takeFrame`), those of a task are its answer.
+//!
+//! Sent lists (`Gpu.send!`, kind 136 with `num` 1 to 4, and `Gpu.wait!`, kind 138; design
+//! docs/design/gpu-submit-batching-design.md 5): the ticket of the 136 request is the ticket of
+//! the list. It stays (`Sent`) until its task waits for it or the task scope ends. A request that
+//! must wait (for its place under `ahead`, or for a free slab) is parked: the task waits, the GPU
+//! thread does not. Kind 125 is a batch too, so a long dispatch does not stop the frame lists.
 //!
 //! Statuses (6.3): 200 done, 2 canceled, 3 not on this host or this stage, 6 no adapter or no
 //! surface (6.13, `text`), 8 out of memory, 9 invalid (`text`), 11 device lost (`text`).
@@ -131,6 +137,8 @@ const Job = struct {
     arrival: bool = false,
     /// A frame list runs when P's count of records reaches this (0: at once).
     gate: u64 = 0,
+    /// A parked kind 125 or 136 that runs now: it is not parked again.
+    unparked: bool = false,
 };
 
 pub const Service = struct {
@@ -140,6 +148,9 @@ pub const Service = struct {
     lock: Lock = .{},
     cond: Cond = .{},
     jobs: std.ArrayList(Job) = .empty,
+    /// Kinds 125 and 136 that wait for a free slab or for their place under `ahead`, in ask order.
+    /// Under the lock: `cancel` takes one out before the GPU thread can run it.
+    parked: std.ArrayList(Job) = .empty,
     done: std.AutoHashMapUnmanaged(u64, Answer) = .empty,
     next_ticket: u64 = 1,
     /// The readbacks and the reports of the frame lists, not yet taken (the layouts of
@@ -185,6 +196,8 @@ pub const Service = struct {
         if (s.thread) |t| t.join();
         for (s.jobs.items) |*j| s.dropJob(j);
         s.jobs.deinit(s.gpa);
+        for (s.parked.items) |*j| s.dropJob(j);
+        s.parked.deinit(s.gpa);
         var it = s.done.valueIterator();
         while (it.next()) |a| a.deinit(s.gpa);
         s.done.deinit(s.gpa);
@@ -232,19 +245,20 @@ pub const Service = struct {
         return s.wait(t);
     }
 
-    /// Cancel a waiting kind: a request not started answers 2; a wait for a surface (128, 129)
-    /// answers 2. A running dispatch or read ends first.
+    /// Cancel a waiting kind: a request not started (also a parked one: it never runs) answers
+    /// 2; a wait for a surface (128, 129) or for a sent list (138) answers 2. A dispatch (125) or a
+    /// task list that was submitted answers 2 and runs to its end; a read ends first.
     pub fn cancel(s: *Service, ticket: u64) void {
         s.lock.lock();
-        for (s.jobs.items, 0..) |*j, i| {
+        for ([_]*std.ArrayList(Job){ &s.jobs, &s.parked }) |list| for (list.items, 0..) |*j, i| {
             if (j.op == .kind and j.ticket == ticket) {
-                var job = s.jobs.orderedRemove(i);
+                var job = list.orderedRemove(i);
                 s.dropJob(&job);
                 s.lock.unlock();
                 s.answer(ticket, .{ .status = 2 });
                 return;
             }
-        }
+        };
         s.lock.unlock();
         s.push(.{ .op = .cancel, .ticket = ticket }) catch {};
     }
@@ -496,7 +510,7 @@ pub const Service = struct {
             // While a map is pending the thread polls every millisecond; it never waits on one.
             if (deferred) {
                 if (!s.gpu.stopping) s.cond.timedWait(&s.lock, 1);
-            } else if (s.gpu.inflight.items.len > 0) {
+            } else if (s.gpu.inflight.items.len > 0 or s.parked.items.len > 0) {
                 if (s.jobs.items.len == 0 and !s.gpu.stopping) s.cond.timedWait(&s.lock, 1);
             } else while (s.jobs.items.len == 0 and !s.gpu.stopping) s.cond.wait(&s.lock);
             deferred = false;
@@ -535,6 +549,7 @@ pub const Service = struct {
                 s.dropJob(j);
             }
             s.gpu.poll();
+            s.gpu.unpark();
             s.dev.unlockG();
             // After the poll: the arrivals of the list are out before the waiters wake.
             if (ran) |f| {
@@ -573,6 +588,8 @@ const win = struct {
     extern "kernel32" fn ReleaseSRWLockExclusive(l: *?*anyopaque) callconv(.winapi) void;
     extern "kernel32" fn SleepConditionVariableSRW(cv: *?*anyopaque, l: *?*anyopaque, ms: u32, flags: u32) callconv(.winapi) i32;
     extern "kernel32" fn WakeAllConditionVariable(cv: *?*anyopaque) callconv(.winapi) void;
+    extern "kernel32" fn QueryPerformanceCounter(n: *i64) callconv(.winapi) i32;
+    extern "kernel32" fn QueryPerformanceFrequency(f: *i64) callconv(.winapi) i32;
 };
 
 const Thread = if (windows) struct {
@@ -781,8 +798,29 @@ const max_slabs = 8;
 const Pending = struct { tag: u32, stamp: u64, len: u32, status: u16 = 200, at: u64 = 0 };
 
 /// The reads of one command list, in the order of the lists. `ticket` 0: a frame list, else the
-/// ticket of a kind 136. No slab: nothing to wait for.
-const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, used: u64 = 0, reads: []Pending = &.{} };
+/// ticket of a kind 136 or 125 (no reads). No slab: nothing to wait for. `sent`: a list of
+/// `Gpu.send!`, whose answer goes to its `Sent`. `submit_ns`: the clock at its submit.
+const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{} };
+
+/// A list of `Gpu.send!` (design 5.3): it belongs to the task scope `scope` until a kind 138 of
+/// that scope takes its answer or the scope ends. `id` is the ticket of its kind 136.
+const Sent = struct {
+    id: u64,
+    scope: u64,
+    /// The list has a `ReadBuffer` record: the 64-ticket limit does not drop it.
+    reads: bool,
+    done: bool = false,
+    /// Once `done`: readbacks and "BUSY_NS\tEXACT", or the error of the list.
+    answer: Answer = .{ .status = 0 },
+    /// The ticket of a kind 138 that waits for it, else 0.
+    waiter: u64 = 0,
+};
+
+/// A task keeps at most this many finished sent lists that it did not wait for (design 5.3 rule 7).
+pub const max_sent_done = 64;
+
+/// The most lists of one task in flight that `ahead` allows (`Gpu.send!` clamps to 1 to 4).
+const max_ahead = 4;
 
 /// Why a list does not run.
 const Fail = struct {
@@ -806,6 +844,10 @@ const Gpu = struct {
     s: *Service,
     slabs: [max_slabs]Slab = @splat(.{}),
     inflight: std.ArrayList(Batch) = .empty,
+    /// The sent lists that no task waited for yet, in send order.
+    sent: std.ArrayList(Sent) = .empty,
+    /// The clock when the last batch with a slab was found finished (`busy_ns`, design 6).
+    last_end_ns: u64 = 0,
     /// The bytes of the `WriteBuffer` records of a list.
     upload: c.WGPUBuffer = null,
     upload_cap: u64 = 0,
@@ -859,6 +901,8 @@ const Gpu = struct {
         g.dropSlabs();
         for (g.inflight.items) |b| g.s.gpa.free(b.reads);
         g.inflight.deinit(g.s.gpa);
+        for (g.sent.items) |*x| x.answer.deinit(g.s.gpa);
+        g.sent.deinit(g.s.gpa);
         if (g.upload != null) lib.wgpuBufferRelease(g.upload);
         g.handles.ctx = g;
         g.handles.deinit();
@@ -923,7 +967,10 @@ const Gpu = struct {
         switch (j.op) {
             .stop => {},
             .free => _ = g.handles.free(j.num),
-            .end_scope => _ = g.handles.sweep(.{ .task = j.scope }),
+            .end_scope => {
+                g.endSent(j.scope);
+                _ = g.handles.sweep(.{ .task = j.scope });
+            },
             .cancel => {
                 for (g.waiters.items, 0..) |w, i| if (w.ticket == j.ticket) {
                     _ = g.waiters.orderedRemove(i);
@@ -931,14 +978,20 @@ const Gpu = struct {
                     g.s.answer(j.ticket, .{ .status = 2 });
                     break;
                 };
-                for (g.inflight.items) |*b| if (b.ticket == j.ticket and !b.dropped) {
+                // A sent list stays: its send answered, and its task may still wait for it.
+                for (g.inflight.items) |*b| if (b.ticket == j.ticket and !b.dropped and !b.sent) {
                     b.dropped = true;
+                    g.s.answer(j.ticket, .{ .status = 2 });
+                };
+                // A canceled wait (138): the list stays for another wait.
+                for (g.sent.items) |*x| if (x.waiter == j.ticket) {
+                    x.waiter = 0;
                     g.s.answer(j.ticket, .{ .status = 2 });
                 };
             },
             .frame_list => {
                 g.framed = true;
-                _ = g.runList(j.body, j.num, 0, j.arrival);
+                _ = g.runList(j.body, j.num, 0, j.arrival, null);
             },
             .hold => g.hold = j.w != 0,
             .sleep => {},
@@ -973,7 +1026,7 @@ const Gpu = struct {
 
     /// One GPU kind; null when the answer comes later (a wait for a host event).
     fn kind(g: *Gpu, j: *Job) ?Answer {
-        if (j.kind < 120 or j.kind > 137) return g.textAnswer(3, "not in this stage of the GPU kinds on {s}: kind {d}", .{ g.s.opts.host, j.kind });
+        if (j.kind < 120 or j.kind > 138) return g.textAnswer(3, "not in this stage of the GPU kinds on {s}: kind {d}", .{ g.s.opts.host, j.kind });
         if (j.kind == 127) {
             _ = g.handles.free(j.num);
             return .{ .status = 200 };
@@ -981,6 +1034,7 @@ const Gpu = struct {
         if (!g.opened) g.open();
         if (g.fail) |f| return g.textAnswer(f.status, "{s}", .{f.text});
         if (g.isLost()) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
+        if ((j.kind == 125 or j.kind == 136) and !j.unparked and g.park(j)) return null;
         return switch (j.kind) {
             120 => .{ .status = 200, .num = 1, .text = g.s.gpa.dupe(u8, g.adapter_text[0..g.adapter_len]) catch &.{} },
             121 => g.pipeline(j),
@@ -997,8 +1051,9 @@ const Gpu = struct {
             133 => g.surface(j),
             134 => g.renderPipeline(j),
             135 => g.bindGroup(j),
-            136 => g.runList(j.body, 0, j.ticket, false),
+            136 => g.runList(j.body, 0, j.ticket, false, if (j.num > 0) j.scope else null),
             137 => g.limitsAnswer(),
+            138 => g.waitSent(j),
             else => unreachable,
         };
     }
@@ -1431,8 +1486,9 @@ const Gpu = struct {
         return .{ .status = 200, .num = id };
     }
 
-    // Kind 125: `num` the pipeline, `text` "ID,ID,...\tITEMS". Waits until the GPU is done.
-    fn dispatch(g: *Gpu, j: *Job) Answer {
+    // Kind 125: `num` the pipeline, `text` "ID,ID,...\tITEMS". The answer comes when the GPU is
+    // done: a batch with a slab of 4 bytes, so the GPU thread does not wait (design 7). Null: later.
+    fn dispatch(g: *Gpu, j: *Job) ?Answer {
         const pe = g.handles.get(j.num, .pipeline) orelse return g.stale(j.num);
         const p = pe.obj.pipeline;
         var d = table.parseDispatch(g.s.gpa, j.text) catch return g.textAnswer(9, "dispatch: {s}", .{j.text});
@@ -1472,6 +1528,8 @@ const Gpu = struct {
         const groups = table.workgroups(d.items, p.workgroup);
         const max = g.limits.maxComputeWorkgroupsPerDimension;
         if (groups > max or d.y > max or d.z > max) return g.textAnswer(9, "{d} by {d} by {d} items need {d} by {d} by {d} workgroups, over {d} in one dimension", .{ d.items, d.y, d.z, groups, d.y, d.z, max });
+        // `park` saw a free slab; null here is out of memory.
+        const slab = g.takeSlab(4) orelse return .{ .status = 8 };
         g.push();
         const bgl = lib.wgpuComputePipelineGetBindGroupLayout(p.p, 0);
         var bgd = std.mem.zeroes(c.WGPUBindGroupDescriptor);
@@ -1486,16 +1544,22 @@ const Gpu = struct {
         if (groups > 0 and d.y > 0 and d.z > 0) lib.wgpuComputePassEncoderDispatchWorkgroups(pass, groups, d.y, d.z);
         lib.wgpuComputePassEncoderEnd(pass);
         lib.wgpuComputePassEncoderRelease(pass);
+        lib.wgpuCommandEncoderClearBuffer(enc, g.slabs[slab].buf, 0, 4);
         const cmd = lib.wgpuCommandEncoderFinish(enc, null);
         lib.wgpuCommandEncoderRelease(enc);
-        const idx = lib.wgpuQueueSubmitForIndex(g.queue, 1, &cmd);
+        lib.wgpuQueueSubmit(g.queue, 1, &cmd);
+        const at = monoNs();
         lib.wgpuCommandBufferRelease(cmd);
         if (bg != null) lib.wgpuBindGroupRelease(bg);
         if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
-        if (g.pop()) |err| return err;
-        _ = lib.wgpuDevicePoll(g.device, 1, &idx);
-        if (g.isLost()) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
-        return .{ .status = 200 };
+        if (g.pop()) |err| {
+            g.slabs[slab].used = false;
+            return err;
+        }
+        g.mapSlab(slab, 4);
+        var none: std.ArrayList(Pending) = .empty;
+        g.queueBatch(.{ .slab = slab, .ticket = j.ticket, .used = 4, .submit_ns = at }, &none) catch return .{ .status = 8 };
+        return null;
     }
 
     const MapReq = struct { done: std.atomic.Value(bool) = .init(false), ok: std.atomic.Value(bool) = .init(false) };
@@ -1575,8 +1639,9 @@ const Gpu = struct {
     }
 
     /// Run a command list: all of it or nothing (R12). `ticket` 0: a frame list, answered in the
-    /// arrivals; else kind 136, whose answer comes when its slab is mapped (null) or now.
-    fn runList(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, arrival: bool) ?Answer {
+    /// arrivals; else kind 136, whose answer comes when its slab is mapped (null) or now. `send`:
+    /// the task scope of a `Gpu.send!`, answered now with its ticket (design 5.2).
+    fn runList(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, arrival: bool, send: ?u64) ?Answer {
         var reads: std.ArrayList(Pending) = .empty;
         defer reads.deinit(g.s.gpa);
         // The reads first: a list that does not run answers each of them.
@@ -1589,7 +1654,7 @@ const Gpu = struct {
             }
         }
         if (g.check(list, arrival, ticket != 0)) |f| return g.reject(f, frame_no, ticket, &reads);
-        return g.encode(list, frame_no, ticket, &reads);
+        return g.encode(list, frame_no, ticket, &reads, send);
     }
 
     /// A list that does not run. A task gets the answer; a frame list gets a report, and each
@@ -1907,7 +1972,7 @@ const Gpu = struct {
 
     /// Encode and submit a checked list. A frame list ends its first submission after its last
     /// `ReadBuffer` (R13), so the map does not wait for the work that follows.
-    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending)) ?Answer {
+    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64) ?Answer {
         const oom = "out of memory";
         var upload: std.ArrayList(u8) = .empty;
         defer upload.deinit(g.s.gpa);
@@ -1938,20 +2003,18 @@ const Gpu = struct {
         }
         const split: ?u32 = if (ticket == 0 and last_read != null and last_read.? < last_work) last_read else null;
 
-        g.push();
         var slab: ?u8 = null;
-        // A task waits until its list has run, so it takes a slab with no reads too.
+        // A task waits until its list has run, so it takes a slab with no reads too. `park` saw a
+        // free slab for it: null here is out of memory, and the list does not run.
         if (bytes > 0 or ticket != 0) {
             slab = g.takeSlab(@max(bytes, 4));
-            if (slab == null and ticket != 0) {
-                g.drain();
-                slab = g.takeSlab(@max(bytes, 4));
-            }
+            if (slab == null and ticket != 0) return g.reject(failed(8, commands.no_index, "out of memory: no readback buffer", .{}), frame_no, ticket, reads);
             // A full ring: the list runs, its reads are refused.
             if (slab == null) for (reads.items) |*x| {
                 x.status = 12;
             };
         }
+        g.push();
         var ok = upload.items.len == 0 or g.fillUpload(upload.items);
         // The temporary buffers of the copies within one buffer.
         var temps: std.ArrayList(c.WGPUBuffer) = .empty;
@@ -2080,32 +2143,38 @@ const Gpu = struct {
                 f = failed(x.status, commands.no_index, "{s}", .{x.text[0..@min(x.text.len, 200)]});
                 x.deinit(g.s.gpa);
             }
+            // A sent list: an error that only the GPU library finds is the answer of its wait
+            // (design 5.3 rule 4). Nothing of it ran.
+            if (send) |scope| {
+                const a = g.reject(f, frame_no, ticket, reads).?;
+                return g.addSent(ticket, scope, reads.items.len > 0, a);
+            }
             return g.reject(f, frame_no, ticket, reads);
         }
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &first) else lib.wgpuQueueSubmit(g.queue, 1, &last);
+        const at = monoNs();
         const used = @max(bytes, 4);
-        if (slab) |s| {
-            var info = std.mem.zeroes(c.WGPUBufferMapCallbackInfo);
-            info.mode = c.WGPUCallbackMode_AllowProcessEvents;
-            info.callback = onSlab;
-            info.userdata1 = &g.slabs[s];
-            _ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);
-        }
+        if (slab) |s| g.mapSlab(s, used);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &last);
         g.s.lock.lock();
         g.s.submits += if (first != null) 2 else 1;
         g.s.lock.unlock();
-        g.queueBatch(.{ .slab = slab, .ticket = ticket, .frame = frame_no, .used = used }, reads) catch {
+        const has_reads = reads.items.len > 0;
+        g.queueBatch(.{ .slab = slab, .ticket = ticket, .frame = frame_no, .used = used, .sent = send != null, .submit_ns = at }, reads) catch {
             // The slab stays used until the end: its map is pending.
+            if (send) |scope| return g.addSent(ticket, scope, has_reads, .{ .status = 8 });
             if (ticket != 0) return .{ .status = 8 };
         };
+        if (send) |scope| return g.addSent(ticket, scope, has_reads, null);
         return null;
     }
 
-    /// Wait for every pending map (a task list that finds the ring full).
-    fn drain(g: *Gpu) void {
-        _ = lib.wgpuDevicePoll(g.device, 1, null);
-        g.poll();
+    fn mapSlab(g: *Gpu, s: u8, used: u64) void {
+        var info = std.mem.zeroes(c.WGPUBufferMapCallbackInfo);
+        info.mode = c.WGPUCallbackMode_AllowProcessEvents;
+        info.callback = onSlab;
+        info.userdata1 = &g.slabs[s];
+        _ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);
     }
 
     /// Run the callbacks of the maps without waiting, and give the batches that are ready, the
@@ -2155,29 +2224,206 @@ const Gpu = struct {
             if (g.slabs[s].ok.load(.acquire)) lib.wgpuBufferUnmap(g.slabs[s].buf);
             g.slabs[s].used = false;
         };
+        // `busy_ns` without timestamps (design 6): the end, minus the later of the submit and the
+        // end of the list before it on this device.
+        var busy: u64 = 0;
+        if (b.slab != null) {
+            const now = monoNs();
+            busy = now -| @max(b.submit_ns, g.last_end_ns);
+            g.last_end_ns = now;
+        }
         if (b.dropped) return;
-        if (b.ticket != 0 and b.lost) return g.s.answer(b.ticket, g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]}));
-        if (b.ticket != 0 and b.slab != null and mapped.len == 0) return g.s.answer(b.ticket, g.textAnswer(11, "the reads of the list did not map", .{}));
-        var out: std.ArrayList(u8) = .empty;
-        defer out.deinit(g.s.gpa);
-        if (b.ticket == 0) g.s.lock.lock();
-        const list = if (b.ticket == 0) &g.s.arrivals else &out;
+        if (b.sent) return g.sentDone(b.ticket, g.taskAnswer(b, mapped, busy));
+        if (b.ticket != 0) return g.s.answer(b.ticket, g.taskAnswer(b, mapped, null));
+        g.s.lock.lock();
+        defer g.s.lock.unlock();
         for (b.reads) |r| {
             var status = r.status;
             var data: []const u8 = "";
             if (status == 200 and r.len > 0) {
                 if (mapped.len == 0) status = 11 else data = mapped[@intCast(r.at)..][0..r.len];
             }
-            commands.putReadback(list, g.s.gpa, r.tag, r.stamp, b.frame, status, data) catch break;
+            commands.putReadback(&g.s.arrivals, g.s.gpa, r.tag, r.stamp, b.frame, status, data) catch break;
         }
-        if (b.ticket == 0) {
-            g.news = g.news or b.reads.len > 0;
-            g.s.cond.broadcast();
+        g.news = g.news or b.reads.len > 0;
+        g.s.cond.broadcast();
+    }
+
+    /// The answer of a task's list (136) or dispatch (125): its readbacks; with `busy`, a sent
+    /// list's "BUSY_NS\tEXACT" (EXACT 0: from the clock; timestamps are a later step).
+    fn taskAnswer(g: *Gpu, b: Batch, mapped: []const u8, busy: ?u64) Answer {
+        if (b.lost) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
+        if (b.slab != null and mapped.len == 0) return g.textAnswer(11, "the reads of the list did not map", .{});
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(g.s.gpa);
+        for (b.reads) |r| {
+            var status = r.status;
+            var data: []const u8 = "";
+            if (status == 200 and r.len > 0) {
+                if (mapped.len == 0) status = 11 else data = mapped[@intCast(r.at)..][0..r.len];
+            }
+            commands.putReadback(&out, g.s.gpa, r.tag, r.stamp, b.frame, status, data) catch return .{ .status = 8 };
+        }
+        const body = out.toOwnedSlice(g.s.gpa) catch return .{ .status = 8 };
+        if (busy) |ns| {
+            const text = std.fmt.allocPrint(g.s.gpa, "{d}\t0", .{ns}) catch {
+                g.s.gpa.free(body);
+                return .{ .status = 8 };
+            };
+            return .{ .status = 200, .body = body, .text = text };
+        }
+        return .{ .status = 200, .body = body };
+    }
+
+    // ---------------------------------------------------------------- sent lists (design 5)
+
+    /// A kind 125 or 136 that cannot run now goes to `parked` (true): when no slab is free, when
+    /// a parked request waits for one before it, or (a send) when `ahead` lists of its task are
+    /// not finished. The check of a list comes when it runs, after that wait (rule 2).
+    fn park(g: *Gpu, j: *Job) bool {
+        g.s.lock.lock();
+        defer g.s.lock.unlock();
+        var wait = !g.placeFree(j) or !g.slabFree();
+        if (!wait) for (g.s.parked.items) |*p| if (g.placeFree(p)) {
+            wait = true;
+            break;
+        };
+        if (!wait) return false;
+        g.s.parked.append(g.s.gpa, j.*) catch return false;
+        j.text = &.{};
+        j.body = &.{};
+        return true;
+    }
+
+    /// The parked requests that can run now, in ask order (after each poll).
+    fn unpark(g: *Gpu) void {
+        while (true) {
+            g.s.lock.lock();
+            var job: ?Job = null;
+            for (g.s.parked.items, 0..) |*p, i| {
+                if (!g.placeFree(p)) continue;
+                if (!g.slabFree() and !g.isLost()) break;
+                job = g.s.parked.orderedRemove(i);
+                break;
+            }
             g.s.lock.unlock();
-            return;
+            var j = job orelse return;
+            j.unparked = true;
+            g.run(&j);
+            g.s.dropJob(&j);
         }
-        const body = out.toOwnedSlice(g.s.gpa) catch return g.s.answer(b.ticket, .{ .status = 8 });
-        g.s.answer(b.ticket, .{ .status = 200, .body = body });
+    }
+
+    fn slabFree(g: *const Gpu) bool {
+        for (&g.slabs) |*sl| if (!sl.used) return true;
+        return false;
+    }
+
+    /// A send (136, `num` 1 to 4) has its place: fewer than `ahead` lists of its task run.
+    fn placeFree(g: *const Gpu, j: *const Job) bool {
+        if (j.kind != 136 or j.num == 0) return true;
+        var n: u64 = 0;
+        for (g.sent.items) |x| {
+            if (x.scope == j.scope and !x.done) n += 1;
+        }
+        return n < @min(j.num, max_ahead);
+    }
+
+    /// A list was sent: the answer of its send (200, `num` its ticket). `done`: it failed already.
+    fn addSent(g: *Gpu, id: u64, scope: u64, reads: bool, done: ?Answer) Answer {
+        g.sent.append(g.s.gpa, .{ .id = id, .scope = scope, .reads = reads, .done = done != null, .answer = done orelse .{ .status = 0 } }) catch {
+            if (done) |d| {
+                var x = d;
+                x.deinit(g.s.gpa);
+            }
+            return .{ .status = 8 };
+        };
+        if (done != null) g.keepSent(scope);
+        return .{ .status = 200, .num = id };
+    }
+
+    /// A sent list finished: its waiter gets the answer, else its task keeps it.
+    fn sentDone(g: *Gpu, id: u64, a: Answer) void {
+        for (g.sent.items, 0..) |*x, i| if (x.id == id) {
+            if (x.waiter != 0) {
+                const w = x.waiter;
+                _ = g.sent.orderedRemove(i);
+                return g.s.answer(w, a);
+            }
+            x.done = true;
+            x.answer = a;
+            return g.keepSent(x.scope);
+        };
+        // Its scope ended, or no memory for its `Sent`.
+        var x = a;
+        if (x.status != 200) unwaited(x.text);
+        x.deinit(g.s.gpa);
+    }
+
+    /// At most `max_sent_done` finished lists of a task: past that the oldest one with no read
+    /// goes (rule 7).
+    fn keepSent(g: *Gpu, scope: u64) void {
+        var n: usize = 0;
+        var oldest: ?usize = null;
+        for (g.sent.items, 0..) |x, i| if (x.scope == scope and x.done) {
+            n += 1;
+            if (oldest == null and !x.reads) oldest = i;
+        };
+        if (n <= max_sent_done) return;
+        var x = g.sent.orderedRemove(oldest orelse return);
+        if (x.answer.status != 200) unwaited(x.answer.text);
+        x.answer.deinit(g.s.gpa);
+    }
+
+    /// Kind 138: `num` the ticket of a sent list of this task. Its answer now, or null when it
+    /// is not finished (then `sentDone` answers).
+    fn waitSent(g: *Gpu, j: *Job) ?Answer {
+        for (g.sent.items, 0..) |*x, i| if (x.id == j.num and x.scope == j.scope) {
+            if (x.waiter != 0) return g.textAnswer(9, "wait: the list {d} has a wait already", .{j.num});
+            if (!x.done) {
+                x.waiter = j.ticket;
+                return null;
+            }
+            const a = x.answer;
+            _ = g.sent.orderedRemove(i);
+            return a;
+        };
+        return g.textAnswer(9, "wait: no sent list {d} of this task (waited for, dropped, or never sent)", .{j.num});
+    }
+
+    /// The task scope ended: its sent lists go (a list on the GPU runs to its end), its parked
+    /// requests and waits answer 2.
+    fn endSent(g: *Gpu, scope: u64) void {
+        var i: usize = 0;
+        while (i < g.sent.items.len) {
+            var x = g.sent.items[i];
+            if (x.scope != scope) {
+                i += 1;
+                continue;
+            }
+            _ = g.sent.orderedRemove(i);
+            if (x.waiter != 0) g.s.answer(x.waiter, .{ .status = 2 });
+            if (x.done and x.answer.status != 200) unwaited(x.answer.text);
+            x.answer.deinit(g.s.gpa);
+            for (g.inflight.items) |*b| if (b.sent and b.ticket == x.id) {
+                b.dropped = true;
+            };
+        }
+        var gone: std.ArrayList(u64) = .empty;
+        defer gone.deinit(g.s.gpa);
+        g.s.lock.lock();
+        i = 0;
+        while (i < g.s.parked.items.len) {
+            if (g.s.parked.items[i].scope != scope) {
+                i += 1;
+                continue;
+            }
+            var j = g.s.parked.orderedRemove(i);
+            g.s.dropJob(&j);
+            gone.append(g.s.gpa, j.ticket) catch {};
+        }
+        g.s.lock.unlock();
+        for (gone.items) |t| g.s.answer(t, .{ .status = 2 });
     }
 
     /// The wgpu format of each `table.formats` entry, in its order.
@@ -3398,6 +3644,26 @@ const Dyn = struct {
 };
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+
+/// A failed sent list that no task waited for: one line on stderr (design 5.3 rule 5).
+fn unwaited(text: []const u8) void {
+    std.debug.print("[gpu] a sent list failed and no task waited for it: {s}\n", .{text});
+}
+
+/// A monotonic clock in nanoseconds (`busy_ns`).
+fn monoNs() u64 {
+    if (windows) {
+        var n: i64 = 0;
+        var f: i64 = 1;
+        _ = win.QueryPerformanceCounter(&n);
+        _ = win.QueryPerformanceFrequency(&f);
+        const q: u128 = @as(u128, @intCast(n)) * std.time.ns_per_s / @as(u128, @intCast(@max(f, 1)));
+        return @truncate(q);
+    }
+    var t: std.c.timespec = undefined;
+    _ = posix.clock_gettime(@intCast(@intFromEnum(std.c.CLOCK.MONOTONIC)), &t);
+    return @as(u64, @intCast(t.sec)) * std.time.ns_per_s + @as(u64, @intCast(t.nsec));
+}
 
 fn copyText(buf: []u8, s: []const u8) usize {
     const n = @min(s.len, buf.len);

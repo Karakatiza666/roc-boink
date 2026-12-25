@@ -2133,7 +2133,9 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         // (137) (hostlib/gpu, `gpuCall`); the others are not on DVUI (status 3).
         120...126, 128...135 => return gpuCall(i, kind, num, a),
         136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
-        138, 139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
+        // 138 `Gpu.wait!` of a list that `Gpu.send!` (136 with `num` 1 to 4) sent.
+        138 => return if (gpuMutant("dvui-gpu-no-wait")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
+        139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");
@@ -2480,7 +2482,8 @@ fn gpuCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
 }
 
 /// After a 200: 128 and 133 name their surface, 130 asks for the picture of its surface, and 136
-/// for those of the `Target` surfaces (the passes draw with no `frame!`).
+/// and 138 (the wait of a sent list) for those of the `Target` surfaces (the passes draw with no
+/// `frame!`).
 fn gpuAnswered(kind: u32, num: u64, name: []const u8, id: u64) void {
     if (kind == 128 or kind == 133) {
         for (gpu_names.items) |nm| if (nm.id == id) return;
@@ -2488,13 +2491,13 @@ fn gpuAnswered(kind: u32, num: u64, name: []const u8, id: u64) void {
         return;
     }
     // The GPU host: the canvas shows the surface at its next frame.
-    if (comptime gpu_inproc) if (kind == 136) {
+    if (comptime gpu_inproc) if (kind == 136 or kind == 138) {
         gpu_redraw = true;
     };
     if (!gpu_screen) return;
     if (kind == 130 and !gpuMutant("dvui-gpu-unread")) {
         for (gpu_names.items) |nm| if (nm.id == num) return gpuShoot(nm.name);
-    } else if (kind == 136 and !gpuMutant("dvui-gpu-target-unread")) {
+    } else if ((kind == 136 or kind == 138) and !gpuMutant("dvui-gpu-target-unread")) {
         for (gpu_names.items) |nm| if (nm.target) gpuShoot(nm.name);
     }
 }
@@ -2521,7 +2524,8 @@ fn gpuDrop(t: *const gpu_api.Api, g: *anyopaque, n: usize) Answer {
 
 /// A test-only host mutant of the spec host (`BOINK_SPEC_MUTANT`, scripts/spec-driver.sh):
 /// `dvui-gpu-unread` reads no picture after `frame!`, `dvui-gpu-scope-kept` keeps the `Task`
-/// resources of an ended task, `dvui-gpu-free-ignored` frees nothing at kind 127, and
+/// resources of an ended task, `dvui-gpu-free-ignored` frees nothing at kind 127,
+/// `dvui-gpu-no-wait` refuses kind 138 (`Gpu.wait!`), and
 /// `dvui-frame-*` break one rule of the frame loop.
 fn gpuMutant(name: []const u8) bool {
     if (!spec_host) return false;

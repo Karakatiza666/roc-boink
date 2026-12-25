@@ -461,7 +461,7 @@ The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. A
 | 138 | `Gpu` | wait for a sent list (`wait!`) | `num` the ticket | 200 `body` the readbacks, `text` `BUSY_NS\tEXACT` (`EXACT` 1 or 0); 8; 9 (also: unknown ticket); 11 | yes | 3 |
 | 139 | | kept free for GPU work | | | | |
 
-Kind 138 and a `num` of 136 above 0 are not in any host yet. A host without them answers status 3 to kind 138 and runs kind 136 as `submit!` with `num` 0 in the answer; `send!` gives `Unsupported` for that answer.
+Kind 138 and a `num` of 136 above 0 are in the GPU service of the Zig hosts (`hostlib/gpu/gpu.zig`: Android, macOS and DVUI), with `EXACT` 0. A host without them answers status 3 to kind 138 and runs kind 136 as `submit!` with `num` 0 in the answer; `send!` gives `Unsupported` for that answer.
 | 140 to 142 | `Worker` | submit; wait; cancel | section 7.1 | | 140 no, 141 yes, 142 no | 1 |
 | 143 to 145 | `Asset` | texture; sound; bytes | `gpu-game-design.md` 8.1 | | yes | 2 |
 | 146, 147 | `Audio` | commands; resume | `gpu-game-design.md` 9.1 | | 146 no, 147 yes | 2 |
@@ -630,7 +630,7 @@ Stage 1 as built (0.0.9): The first build of this stage read the canvas back int
 
 | Part | As built |
 | --- | --- |
-| Kinds | 120 to 131 on `window-gpu` and `headless`, as on macOS and Android (one GPU thread, the task as the scope, a wait as 141's). 132 to 135 (render), 136 and 137 (command list, limits) too. 138, 139 and 143 to 149: status 3, `not on dvui` |
+| Kinds | 120 to 131 on `window-gpu` and `headless`, as on macOS and Android (one GPU thread, the task as the scope, a wait as 141's). 132 to 135 (render), 136 to 138 (command list and sent list, limits, wait) too. 139 and 143 to 149: status 3, `not on dvui` |
 | Element | `<canvas gpu="NAME">` (`Dvui.gpu`, prop `gpu`). The canvas gives the surface its content size in device pixels (128, 129). A surface whose canvas is not in the tree after a walk goes |
 | Specs | `spec-dvui-gpu -Dgpu`: the shared GPU specs (`gpu_specs` of scripts/spec-driver.sh) on the DVUI spec host (`libboink_gpu`, SwiftShader), with host mutants. `dvui-gpu-window` and `dvui-gpu-window-mutants -Ddvui -Dgpu`: `window-gpu` on SDL's offscreen driver and on an Xvfb swapchain, goldens of the offscreen target, the frame loop (input lines `window hide`, `show`, `turns`, `click SEL`), the failed starts of 6.13, and the test hooks `BOINK_GPU_TEST_SLOW_PRESENT` and `BOINK_GPU_TEST_THROTTLE` (check runs only). `gpu-present-x11` runs P on an X11 window. The CI job `gpu-x64glibc` runs the three steps on Linux x86_64 |
 

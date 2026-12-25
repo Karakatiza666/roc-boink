@@ -9,7 +9,7 @@
 
 ### New
 
-- `Gpu.send!` sends a command list without a wait for the GPU, with at most `ahead` (1 to 4) lists of the task not finished, and `Gpu.wait!` gives its reads and the GPU time of the list (`Gpu.Sent`, `Gpu.Done`). No host runs them yet: `send!` gives `Unsupported`.
+- `Gpu.send!` sends a command list without a wait for the GPU, with at most `ahead` (1 to 4) lists of the task not finished, and `Gpu.wait!` gives its reads and the GPU time of the list (`Gpu.Sent`, `Gpu.Done`). Android, macOS and DVUI run them; there `busy_ns` comes from the clock (`exact` is False), and `dispatch!` and `dispatch_grid!` no longer stop the other GPU work of the app while they wait. The other hosts do not run them yet: `send!` gives `Unsupported`.
 - For CPU fakes of a GPU handle: `Encoder.fold` reads the records of a command list, and `Frame.Arrivals.empty` and `answer` make the answers of its reads.
 - The package `packages/rocco` (release artifact `rocco`, alias `rocco`) connects the rocconstein game packages to Boink: `RoccoFrame` (loop spec, labels, turn output, draw commands), `RoccoGpu` (device and surface, `Solid` and `Sprites` scenes, resizes, load errors), `RoccoWorker` (the physics service) and `RoccoInput` (controls to actions). It is not in a release yet: it needs rocconstein 0.1.0.
 - Tests of the adapter in `tests/rocco` (the `ci.sh` step `rocco`): the draw words against `core.Encoder` ("GPU words v1"), the particle compute words on WebGPU, a check that `GpuDevice`, `Gpu`, `Controls` and `Frame.Arrivals` fit the rocconstein `where` clauses, and the game `rocks` on `packages/rocco` in a browser.

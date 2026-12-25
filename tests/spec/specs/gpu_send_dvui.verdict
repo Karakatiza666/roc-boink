@@ -1,0 +1,10 @@
+test "GPU send on DVUI: tickets, ahead, waits, errors, lists in flight at the end of a task"
+ok 1 host "sim"
+ok 2 click css "#send"
+ok 3 until 20000 expect-text css "#log" "sum 0:20; exact no; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid"
+ok 4 click css "#leave"
+ok 5 until 20000 expect-text css "#log" "sum 0:20; exact no; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid | left"
+ok 6 click css "#count"
+ok 7 until 20000 expect-text css "#log" "sum 0:20; exact no; in order 7,28; out of order 3:12 1:10 2:11; stale invalid command 0, around 0:2; library invalid; second wait invalid | left | count 1"
+ok 8 expect-law
+passed 8 of 8

@@ -343,7 +343,7 @@ textures! = |io| {
 			_ => "sampler not invalid"
 		}
 	var $missing = []
-	for k in [132, 133, 134, 135, 138, 139, 143, 144, 145, 146, 147, 148, 149] {
+	for k in [132, 133, 134, 135, 139, 143, 144, 145, 146, 147, 148, 149] {
 		match device.op!(k, 0, "", []) {
 			Err(Unsupported(_)) => {}
 			_ => {
@@ -352,7 +352,7 @@ textures! = |io| {
 		}
 	}
 	missing = $missing
-	others = if (missing.is_empty()) "132 to 149 unsupported but 136 and 137" else "answered: ${Str.join_with(missing, ",")}"
+	others = if (missing.is_empty()) "132 to 149 unsupported but 136 to 138" else "answered: ${Str.join_with(missing, ",")}"
 	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}")
 }
 
