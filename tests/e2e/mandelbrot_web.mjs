@@ -324,7 +324,8 @@ if (mode === 'www') {
       if (!(await until(async () => (await frameCount()) > n, 3000))) break;
     }
     const [frames, held] = [(await frameCount()) - from, await page.evaluate(() => window.boinkHeld)];
-    check(frames >= 6 && held === 1, `the frames of a drag do not wait for the coarse picture (${frames} frames for 6 moves, ${held} dispatches held)`);
+    // The sketch sends a piece before it waits for the one before, so two can be held.
+    check(frames >= 6 && held >= 1 && held <= 2, `the frames of a drag do not wait for the coarse picture (${frames} frames for 6 moves, ${held} dispatches held)`);
     await page.mouse.move(b.x + b.width / 2 + 40, b.y + b.height / 2);
     await preview('with a slow sketch', old, (x, y) => [x - 40, y]);
     await page.evaluate(() => (window.boinkHold = false));

@@ -1,4 +1,8 @@
 import bigfloat.BigFloat
+import core.Encoder
+import core.Frame
+import core.Gpu
+import core.GpuDevice
 import floatexp.FloatExp
 import Bla
 import Camera
@@ -12,6 +16,10 @@ import Orbit
 ## block, then all of them; each pass runs the step kernel for `chunk` iterations of every
 ## pixel, writes the colours into the surface, presents, and counts the unfinished pixels with
 ## `Math.reduce`.
+##
+## The GPU work goes as command lists (`core.Encoder`): a pass is one list, its count and its
+## colours are a second one, and `refine!` sends the next pass before it waits for the one before
+## (`send!`, `wait!`). It sizes the passes by the GPU time that `wait!` gives.
 ##
 ## An app that pans and zooms keeps the `Picture` instead: `room!` makes its buffers, `refine!`
 ## draws it and gives it back after each pass, `show!` puts it into the surface as another view
@@ -72,24 +80,43 @@ Render :: [].{
 	grid : U32 -> { x : U32, y : U32, z : U32 }
 	grid = |items| { x: items.min(4096), y: (items + 4095).div_trunc_by(4096), z: 1 }
 
-	## The methods a GPU handle needs, as `core.Gpu` has them. `b` is the buffer type, `p`
-	## the pipeline type, `sf` the surface, `t` a texture (unused).
-	g.Compute(p, b, sf, t, e) :
+	## The methods a GPU handle needs, as `core.Gpu` has them. Its buffers and surfaces are
+	## those of `core.GpuDevice`.
+	g.Compute(e) :
 		where [
-			g.upload! : g, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(sf)] }, List(U8) => Try(b, [Canceled, Invalid(Str), ..e]),
-			g.buffer! : g, { size : U64, usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(sf)] } => Try(b, [Canceled, Invalid(Str), ..e]),
-			g.pipeline! : g, Kernels.Kernel => Try(p, [Canceled, Invalid(Str), ..e]),
-			g.dispatch_grid! : g, p, List([Buf(b), Tex(t), Surf(sf)]), { x : U32, y : U32, z : U32 } => Try({}, [Canceled, Invalid(Str), ..e]),
-			g.read! : g, b, U64, U64 => Try(List(U8), [Canceled, Invalid(Str), ..e]),
-			g.frame! : g, sf => Try({}, [Canceled, Invalid(Str), ..e]),
+			g.upload! : g, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(GpuDevice.Surface)] }, List(U8) => Try(GpuDevice.Buffer, [Canceled, Invalid(Str), ..e]),
+			g.buffer! : g, { size : U64, usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(GpuDevice.Surface)] } => Try(GpuDevice.Buffer, [Canceled, Invalid(Str), ..e]),
+			g.pipeline! : g, Kernels.Kernel => Try(Encoder.Pipeline, [Canceled, Invalid(Str), ..e]),
+			g.submit! : g, Encoder => Try(Frame.Arrivals, [Canceled, Invalid(Str), ..e]),
+			g.send! : g, Encoder, { ahead : U32 } => Try(Gpu.Sent, [Canceled, Invalid(Str), ..e]),
+			g.wait! : g, Gpu.Sent => Try(Gpu.Done, [Canceled, Invalid(Str), ..e]),
+			g.frame! : g, GpuDevice.Surface => Try({}, [Canceled, Invalid(Str), ..e]),
 		]
+
+	## The dispatch of `pipeline` over the grid `n` with the handles `ids` in binding order, at
+	## the end of `list`.
+	dispatched : Encoder, Encoder.Pipeline, List(U64), { x : U32, y : U32, z : U32 } -> Encoder
+	dispatched = |list, pipeline, ids, n| ids.fold(list.dispatch_grid(pipeline, n, ids.len().to_u32_wrap()), |e, id| e.bind(id))
+
+	## The GPU time of a sent list in microseconds, for the size of the next work. A time from
+	## GPU timestamps (`exact`) is taken as it is; one from the clock counts as 1 ms at least,
+	## as a short list can seem to take almost no time when another is in flight.
+	took_us : Gpu.Done -> U64
+	took_us = |done| (if (done.exact) done.busy_ns else done.busy_ns.max(1_000_000)) // 1000
+
+	## The time of a pass of `chunk` turns for the size of the next one, from its `took` and the
+	## `before` of the pass before it. Times from the clock may split unevenly between two lists
+	## in flight, so two passes of the same turns count together when that gives a longer time.
+	sized : Bool, { chunk : U32, took : U64 }, U32, U64 -> U64
+	sized = |exact, before, chunk, took|
+		if (!exact and before.chunk == chunk) took.max((before.took + took) // 2) else took
 
 	## Draw `view` into the target, with the orbit bytes of `Orbit.reference(view)` (empty
 	## for `Direct`); presents after each pass. `passes`: the number of step dispatches;
 	## `state`: the buffer of the final states (one, or none for an empty target; it may be
 	## longer than the grid). Buffers belong to the calling task.
-	render! : g, Render.Target(sf), Orbit.View, List(U8), Render.Options => Try({ passes : U64, state : List(b) }, [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
+	render! : g, Render.Target(GpuDevice.Surface), Orbit.View, List(U8), Render.Options => Try({ passes : U64, state : List(GpuDevice.Buffer) }, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
 	render! = |gpu, target, view, orbit, opts| {
 		pixels = target.width.to_u64() * target.height.to_u64()
 		if pixels == 0 {
@@ -120,8 +147,8 @@ Render :: [].{
 	}
 
 	## Buffers for pictures of up to `pixels` pixels: 56 bytes a pixel.
-	room! : g, [Task, App, Surface(sf)], U32 => Try(Render.Room(b), [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
+	room! : g, [Task, App, Surface(GpuDevice.Surface)], U32 => Try(Render.Room(GpuDevice.Buffer), [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
 	room! = |gpu, owner, pixels| {
 		# A whole number of states of both kernels.
 		capacity = (pixels + 63).div_trunc_by(64) * 64
@@ -135,8 +162,8 @@ Render :: [].{
 		Ok({ capacity, next, now, spare, under })
 	}
 
-	## The time of a `refine!` so far, in ms: `step` (the iterations), `count` (the count of the
-	## unfinished pixels) and `show` (colours and present), each with its wait for the GPU.
+	## The time of a `refine!` so far, in ms: `step` (the iterations) and `count` (the count of
+	## the unfinished pixels), each the GPU time from `wait!`, and `show` (colours and present).
 	## `chunk`: the turns of the last pass. `left`: the unfinished pixels at the last count.
 	Times : { chunk : U32, count : U64, left : U32, passes : U64, show : U64, step : U64 }
 
@@ -144,9 +171,10 @@ Render :: [].{
 	no_times = { chunk: 0, count: 0, left: 0, passes: 0, show: 0, step: 0 }
 
 	## How `refine!` cuts the work into passes. `Fixed`: that many turns each, with a present after
-	## each one. `Paced`: passes of about `ms` ms, from a first one that a slow GPU ends in time,
-	## with `now!` the clock in ms, and a present every `show` ms, then at the end.
-	## A cancel waits for the pass that runs, so `ms` is also how long a drag may stall.
+	## each one. `Paced`: passes of about `ms` ms of GPU time, from a first one that a slow GPU ends
+	## in time, with `now!` the clock in ms, and a present every `show` ms, then at the end.
+	## A cancel does not stop the lists that were sent, at most two, so two times `ms` is how long
+	## a drag may stall.
 	Pace : [Fixed(U32), Paced({ ms : U64, now! : () => U64, show : U64 })]
 
 	## What the step kernel of a picture reads besides its states: the pipeline, the orbit and
@@ -158,8 +186,8 @@ Render :: [].{
 	## The bytes of a reference orbit (`Orbit.bytes`, `Orbit.plain`) and its table; empty for `Direct`.
 	Bytes : { orbit : List(U8), plain : List(U8), table : List(U8) }
 
-	sources! : g, Render.Picture(b), Render.Bytes => Try(Render.Sources(b, p), [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
+	sources! : g, Render.Picture(GpuDevice.Buffer), Render.Bytes => Try(Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
 	sources! = |gpu, picture, { orbit, plain, table }| {
 		perturb = picture.kind == Perturb
 		# In F32 alone where no value leaves its range.
@@ -183,12 +211,12 @@ Render :: [].{
 		Ok({ bla, deep, orbit: buffers, step })
 	}
 
-	step_binds : Render.Sources(b, p), b, b, b -> List([Buf(b), Tex(t), Surf(sf)])
+	step_binds : Render.Sources(GpuDevice.Buffer, p), GpuDevice.Buffer, GpuDevice.Buffer, GpuDevice.Buffer -> List(U64)
 	step_binds = |sources, params, from, to|
 		match sources.orbit {
-			Deep(d) => [Buf(d.orbit), Buf(params), Buf(d.plain), Buf(from), Buf(d.table), Buf(to)]
-			Shallow(plain) => [Buf(params), Buf(plain), Buf(from), Buf(to)]
-			None => [Buf(params), Buf(from), Buf(to)]
+			Deep(d) => [d.orbit.id, params.id, d.plain.id, from.id, d.table.id, to.id]
+			Shallow(plain) => [params.id, plain.id, from.id, to.id]
+			None => [params.id, from.id, to.id]
 		}
 
 	# The parameters of the step kernel for `chunk` turns of `picture`.
@@ -229,8 +257,8 @@ Render :: [].{
 	## writes, and two rooms, one for the sketch on the screen and one for the next.
 	Pad(b) : { blank : b, one : Render.Room(b), two : Render.Room(b) }
 
-	pad! : g, [Task, App, Surface(sf)], U32 => Try(Render.Pad(b), [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
+	pad! : g, [Task, App, Surface(GpuDevice.Surface)], U32 => Try(Render.Pad(GpuDevice.Buffer), [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
 	pad! = |gpu, owner, pixels| {
 		one = Render.room!(gpu, owner, pixels)?
 		two = Render.room!(gpu, owner, pixels)?
@@ -254,29 +282,41 @@ Render :: [].{
 	sketch_bytes : Render.Picture(b), Render.Sources(b, p), U32 -> List(U8)
 	sketch_bytes = |picture, sources, turns| Render.step_bytes(picture, sources.bla, turns)
 
-	## Some turns of a coarse `picture` (`sketch_size`) in one dispatch, with no count and no
-	## present: from nothing (`First`), or on from the turns before (`Next`). It is done after
-	## `limit` turns in all. `picture.room` is a room of `pad`. `params`: a buffer with
-	## `sketch_bytes`. The caller sees to it that the work is short.
-	sketch! : g, Render.Picture(b), Render.Pad(b), Render.Sources(b, p), b, [First, Next] => Try(Render.Picture(b), [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
-	sketch! = |gpu, picture, pad, sources, params, part| {
+	## Some turns of a coarse `picture` (`sketch_size`) in one dispatch at the end of `list`,
+	## with no count and no present: from nothing (`First`), or on from the turns before (`Next`).
+	## It is done after `limit` turns in all. `picture.room` is a room of `pad`. `params`: a
+	## buffer with `sketch_bytes`. The caller sends the list and sees to it that the work is short.
+	sketch_list : Encoder, Render.Picture(GpuDevice.Buffer), Render.Pad(GpuDevice.Buffer), Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), GpuDevice.Buffer, [First, Next] -> { list : Encoder, picture : Render.Picture(GpuDevice.Buffer) }
+	sketch_list = |list, picture, pad, sources, params, part| {
 		room = picture.room
 		from = if (part == First) pad.blank else room.now
-		gpu.dispatch_grid!(sources.step, Render.step_binds(sources, params, from, room.next), Render.grid(picture.width * picture.height))?
-		Ok({ ..picture, room: { ..room, next: room.now, now: room.next } })
+		{
+			list: Render.dispatched(list, sources.step, Render.step_binds(sources, params, from, room.next), Render.grid(picture.width * picture.height)),
+			picture: { ..picture, room: { ..room, next: room.now, now: room.next } },
+		}
+	}
+
+	## `sketch_list` in a list of its own, waited for.
+	sketch! : g, Render.Picture(GpuDevice.Buffer), Render.Pad(GpuDevice.Buffer), Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), GpuDevice.Buffer, [First, Next] => Try(Render.Picture(GpuDevice.Buffer), [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
+	sketch! = |gpu, picture, pad, sources, params, part| {
+		made = Render.sketch_list(Encoder.new({}), picture, pad, sources, params, part)
+		_ = gpu.submit!(made.list)?
+		Ok(made.picture)
 	}
 
 	## Go on with `picture` until every pixel is done: `block` pixels first, then all of them.
-	## After each pass and its count `keep!` gets the picture as it is now: keep that one to
-	## go on from it when the task is canceled. `orbit`, `plain` and `table` are those of the anchor (empty for `Direct`).
-	refine! : g, Render.Target(sf), Render.Picture(b), { orbit : List(U8), pace : Render.Pace, plain : List(U8), table : List(U8) }, (Render.Picture(b), Render.Times => {}) => Try({ picture : Render.Picture(b), times : Render.Times }, [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
+	## After each pass is sent, and its count is there when it has one, `keep!` gets the picture
+	## as it is now: keep that one to go on from it when the task is canceled. `orbit`, `plain` and `table` are those of the anchor (empty
+	## for `Direct`). It returns when the GPU has ended every list.
+	refine! : g, Render.Target(GpuDevice.Surface), Render.Picture(GpuDevice.Buffer), { orbit : List(U8), pace : Render.Pace, plain : List(U8), table : List(U8) }, (Render.Picture(GpuDevice.Buffer), Render.Times => {}) => Try({ picture : Render.Picture(GpuDevice.Buffer), times : Render.Times }, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
 	refine! = |gpu, target, picture, opts, keep!| {
 		view = picture.view
 		perturb = picture.kind == Perturb
 		sources = Render.sources!(gpu, picture, { orbit: opts.orbit, plain: opts.plain, table: opts.table })?
 		reduce = gpu.pipeline!(Kernels.reduce)?
+		colour = gpu.pipeline!(Kernels.colour)?
 		count = picture.width * picture.height
 		show_params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes({ main: picture, rest: None }, view, target.width, target.height))?
 		now! = || match opts.pace {
@@ -284,6 +324,8 @@ Render :: [].{
 			Paced(p) => (p.now!)()
 		}
 		var $times = Render.no_times
+		var $step_us = 0
+		var $count_us = 0
 		var $picture = picture
 		var $shown = now!()
 		for block in if (picture.block > 1) [picture.block, 1] else [1] {
@@ -311,64 +353,106 @@ Render :: [].{
 			var $chunk = first.max(1)
 			var $before = { chunk: 0, took: 0 }
 			var $params = params_of!($chunk)?
+			# The lists that were sent and not waited for, the oldest first.
+			var $sent = []
 			# Every pass does one iteration of each pixel at least, so the passes are bounded.
 			var $left = view.limit + 1
 			while $left > 0 {
 				room = $picture.room
 				start = now!()
-				gpu.dispatch_grid!(sources.step, Render.step_binds(sources, $params, room.now, room.next), Render.grid(count))?
-				stepped = now!()
 				$picture = { ..$picture, room: { ..room, next: room.now, now: room.next } }
-				$times = { ..$times, chunk: $chunk, passes: $times.passes + 1, step: $times.step + (stepped - start) }
+				$times = { ..$times, chunk: $chunk, passes: $times.passes + 1 }
 				ran = $left.minus_wrap($chunk.min($left))
 				# A count costs about as much as a pass, so `Paced` counts when it presents, and after
 				# the first pass (with a table that one is often the last). After `limit` turns every
 				# pixel is done.
-				due = match opts.pace {
-					Fixed(_) => Bool.True
-					Paced(p) => ran == 0 or $times.passes == 1 or stepped - $shown >= p.show
+				(due, paint) = match opts.pace {
+					Fixed(_) => (Bool.True, Bool.True)
+					Paced(p) => {
+						late = start - $shown >= p.show
+						(ran == 0 or $times.passes == 1 or late, late or (ran == 0 and block == 1))
+					}
 				}
+				counting = due and ran > 0
+				# The iterations in a list of their own, so that its time sizes the next pass; the
+				# count and the colours behind it, with no wait in between.
+				stepping = gpu.send!(Render.dispatched(Encoder.new({}), sources.step, Render.step_binds(sources, $params, room.now, room.next), Render.grid(count)), { ahead: 2 })?
+				$sent = $sent.append({ chunk: $chunk, list: stepping })
 				$left = ran
-				if due {
-					unfinished =
-						if ran == 0 {
-							0
-						} else {
-							var $words = $picture.room.now
-							for level in $levels {
-								gpu.dispatch_grid!(reduce, [Buf(level.params), Buf($words), Buf(level.out)], Render.grid(level.sums))?
-								$words = level.out
-							}
-							Cpu.words_of(gpu.read!($words, 0, $len.to_u64() * 4)?).fold(0.U32, |a, n| a.plus_wrap(n))
+				if due and ran == 0 {
+					$times = { ..$times, left: 0 }
+				}
+				var $seen = []
+				if counting or paint {
+					var $list = Encoder.new({})
+					if counting {
+						var $words = $picture.room.now
+						for level in $levels {
+							$list = Render.dispatched($list, reduce, [level.params.id, $words.id, level.out.id], Render.grid(level.sums))
+							$words = level.out
 						}
-					$times = { ..$times, count: $times.count + (now!() - stepped), left: unfinished }
-					$left = if (unfinished == 0) 0 else ran
+						$list = $list.read_buffer($words, 0, $len * 4, { tag: 1, stamp: 0 })
+					}
+					if paint {
+						$list = Render.dispatched($list, colour, Render.scene_binds({ main: $picture, rest: None }, show_params).append(target.surface.id), Render.grid(target.width * target.height))
+					}
+					$seen = [gpu.send!($list, { ahead: 2 })?]
 				}
+				# Wait for all of them when the count is needed or no pass comes; else the newest
+				# pass stays on its way.
+				waited = if (counting or ran == 0) $sent.len() else $sent.len() - 1
+				for one in $sent.take_first(waited) {
+					done = gpu.wait!(one.list)?
+					took = Render.took_us(done)
+					$step_us = $step_us + done.busy_ns // 1000
+					match opts.pace {
+						Fixed(_) => {}
+						Paced(p) => {
+							last_pass = { chunk: one.chunk, took: Render.sized(done.exact, $before, one.chunk, took) }
+							next = Render.next_chunk($before, last_pass, p.ms * 1000, first).min(view.limit)
+							$before = { chunk: one.chunk, took }
+							if next != $chunk and $left > 0 {
+								$chunk = next
+								$params = params_of!(next)?
+							}
+						}
+					}
+				}
+				for list in $seen {
+					done = gpu.wait!(list)?
+					if counting {
+						$count_us = $count_us + done.busy_ns // 1000
+						unfinished = Cpu.words_of(Render.read_bytes(done.arrivals)).fold(0.U32, |n, w| n.plus_wrap(w))
+						$times = { ..$times, left: unfinished }
+						$left = if (unfinished == 0) 0 else ran
+					} else {
+						$times = { ..$times, show: $times.show + done.busy_ns // 1_000_000 }
+					}
+				}
+				$times = { ..$times, count: $count_us // 1000, step: $step_us // 1000 }
+				$sent = $sent.drop_first(waited)
 				keep!($picture, $times)
-				ready = now!()
-				last = $left == 0 and block == 1
-				show = match opts.pace {
-					Fixed(_) => Bool.True
-					Paced(p) => last or ready - $shown >= p.show
+				if paint {
+					before_present = now!()
+					gpu.frame!(target.surface)?
+					$shown = now!()
+					$times = { ..$times, show: $times.show + ($shown - before_present) }
 				}
-				if show {
+				last = $left == 0 and block == 1
+				if last and !paint {
+					before_present = now!()
 					Render.show!(gpu, target, { main: $picture, rest: None }, show_params)?
 					$shown = now!()
-					$times = { ..$times, show: $times.show + ($shown - ready) }
-				}
-				next = match opts.pace {
-					Fixed(n) => n
-					Paced(p) => Render.next_chunk($before, { chunk: $chunk, took: stepped - start }, p.ms, first).min(view.limit)
-				}
-				$before = { chunk: $chunk, took: stepped - start }
-				if next != $chunk and $left > 0 {
-					$chunk = next
-					$params = params_of!(next)?
+					$times = { ..$times, show: $times.show + ($shown - before_present) }
 				}
 			}
 		}
 		Ok({ picture: $picture, times: $times })
 	}
+
+	## The bytes of the reads of a list, in order.
+	read_bytes : Frame.Arrivals -> List(U8)
+	read_bytes = |all| all.fold([], |acc, a| acc.concat(all.copy_into(a.at, a.len, List.repeat(0, a.len.to_u64()), 0)))
 
 	## The turns of the first paced pass over `pixels` pixels: 240 million turns in all in F32,
 	## 5 ms on the GPU of a laptop and 0.6 s on a software one. `deep`: a third of that, as a turn
@@ -428,38 +512,39 @@ Render :: [].{
 	grain : Render.Place -> F64
 	grain = |place| if (place.ratio <= 0) 1.0e9 else (1 / place.ratio).max(1)
 
-	## Colour the surface with `scene` and present it: no iteration runs. `params`: a buffer
-	## with `scene_bytes`, which says as what view.
-	show! : g, Render.Target(sf), Render.Scene(b), b => Try({}, [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
+	## Colour the surface with `scene` and present it: no iteration runs, and nothing waits for
+	## the GPU. `params`: a buffer with `scene_bytes`, which says as what view.
+	show! : g, Render.Target(GpuDevice.Surface), Render.Scene(GpuDevice.Buffer), GpuDevice.Buffer => Try({}, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
 	show! = |gpu, target, layers, params| {
-		Render.paint!(gpu, target, layers, params)?
+		list = Render.paint_list!(gpu, Encoder.new({}), target, layers, params)?
+		_ = gpu.send!(list, { ahead: 2 })?
 		gpu.frame!(target.surface)
 	}
 
-	## `show!` without the present.
-	paint! : g, Render.Target(sf), Render.Scene(b), b => Try({}, [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
-	paint! = |gpu, target, layers, params| {
+	## The dispatch that colours the surface with `scene`, at the end of `list`.
+	paint_list! : g, Encoder, Render.Target(GpuDevice.Surface), Render.Scene(GpuDevice.Buffer), GpuDevice.Buffer => Try(Encoder, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
+	paint_list! = |gpu, list, target, layers, params| {
 		colour = gpu.pipeline!(Kernels.colour)?
-		gpu.dispatch_grid!(colour, Render.scene_binds(layers, params).append(Surf(target.surface)), Render.grid(target.width * target.height))
+		Ok(Render.dispatched(list, colour, Render.scene_binds(layers, params).append(target.surface.id), Render.grid(target.width * target.height)))
 	}
 
-	scene_binds : Render.Scene(b), b -> List([Buf(b), Tex(t), Surf(sf)])
+	scene_binds : Render.Scene(GpuDevice.Buffer), GpuDevice.Buffer -> List(U64)
 	scene_binds = |layers, params| {
 		rest = match layers.rest {
 			Some(p) => p
 			None => layers.main
 		}
-		[Buf(params), Buf(rest.room.now), Buf(layers.main.room.under), Buf(layers.main.room.now)]
+		[params.id, rest.room.now.id, layers.main.room.under.id, layers.main.room.now.id]
 	}
 
 	## The picture `next` (its `room` new or that of `old`) with what `old` knows of it. Each
 	## pixel of `next` on a point of `old` takes its state (`reuse`); every pixel gets under it
 	## what `seen` shows there, a scene of `next.view` with `old` in it. `old` stays whole until
-	## the caller lets go of it.
-	move! : g, Render.Picture(b), [None, Some(Render.Scene(b))], Render.Picture(b) => Try(Render.Picture(b), [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
+	## the caller lets go of it. One list, waited for.
+	move! : g, Render.Picture(GpuDevice.Buffer), [None, Some(Render.Scene(GpuDevice.Buffer))], Render.Picture(GpuDevice.Buffer) => Try(Render.Picture(GpuDevice.Buffer), [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
 	move! = |gpu, old, seen, next| {
 		lay = gpu.pipeline!(Kernels.lay)?
 		carry = gpu.pipeline!(if (next.kind == Perturb) Kernels.carry_perturb else Kernels.carry_direct)?
@@ -473,11 +558,11 @@ Render :: [].{
 				}
 			}
 		lay_params = gpu.upload!({ usage: [Storage], owner: Task }, lay_bytes)?
-		gpu.dispatch_grid!(lay, Render.scene_binds(layers, lay_params).append(Buf(next.room.spare)), items)?
+		laid = Render.dispatched(Encoder.new({}), lay, Render.scene_binds(layers, lay_params).append(next.room.spare.id), items)
 		place = Render.locate(old, next.view, next.width, next.height)
 		carry_bytes = Cpu.grid_params_bytes({ ..Render.grid_params(old, place, next.width), limit: next.view.limit, reuse: Render.reuse(old, next) })
 		carry_params = gpu.upload!({ usage: [Storage], owner: Task }, carry_bytes)?
-		gpu.dispatch_grid!(carry, [Buf(carry_params), Buf(old.room.now), Buf(next.room.next)], items)?
+		_ = gpu.submit!(Render.dispatched(laid, carry, [carry_params.id, old.room.now.id, next.room.next.id], items))?
 		Ok({ ..next, room: { ..next.room, next: next.room.now, now: next.room.next, spare: next.room.under, under: next.room.spare } })
 	}
 
@@ -586,6 +671,15 @@ max_u64 = Render.max_pixels.to_u64()
 expect Render.sketch_size(1864, 757, 8) == { height: 96, width: 234 } and Render.sketch_size(3, 1, 8) == { height: 2, width: 2 }
 
 expect Render.first_chunk(720_000, Bool.False) == 333 and Render.first_chunk(8_000_000, Bool.True) == 16
+
+# A time from the clock counts as 1 ms at least; one from timestamps is as it is.
+expect {
+	arrivals = Frame.Arrivals.empty({})
+	Render.took_us({ arrivals, busy_ns: 200, exact: Bool.False }) == 1000 and Render.took_us({ arrivals, busy_ns: 7_000_000, exact: Bool.False }) == 7000 and Render.took_us({ arrivals, busy_ns: 2000, exact: Bool.True }) == 2
+}
+
+# Two passes of the same turns count together when the second seems short.
+expect Render.sized(Bool.False, { chunk: 5, took: 30 }, 5, 10) == 20 and Render.sized(Bool.False, { chunk: 5, took: 10 }, 5, 30) == 30 and Render.sized(Bool.False, { chunk: 4, took: 30 }, 5, 10) == 10 and Render.sized(Bool.True, { chunk: 5, took: 30 }, 5, 10) == 10
 
 # Passes of 40 ms: grow by 16 at most, stay when near, shrink to fit, but not under the least.
 expect [1, 10, 20, 35, 45, 400].map(|took| Render.next_chunk({ chunk: 0, took: 0 }, { chunk: 100, took }, 40, 16)) == [1600, 400, 200, 100, 100, 16]

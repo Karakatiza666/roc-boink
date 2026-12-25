@@ -109,7 +109,7 @@ mutants=(
 	'mips of R32Float are made' gpu_textures "if (generate && !can.includes('g')) return [3, " "if (Number.isNaN(px)) return [3, "
 	'every level goes to level 0' gpu_textures 'texture: obj, mipLevel: i }' 'texture: obj, mipLevel: 0 }'
 	'generated mips take the first texel' gpu_textures 'const m = sum / (4 * zs);' 'const m = src[0];'
-	'a grid dispatch of one workgroup' gpu_mandelbrot 'pass.dispatchWorkgroups(...groups);' 'pass.dispatchWorkgroups(1);'
+	'a grid dispatch of one workgroup' gpu_kinds 'pass.dispatchWorkgroups(...groups);' 'pass.dispatchWorkgroups(1);'
 	'a kernel reads the other shift' gpu_mandelbrot 'code: source' "code: source.replaceAll(' >> u32(', ' << u32(')"
 	'the index of a kernel ignores the grid row' gpu_mandelbrot 'code: source' "code: source.replaceAll('gid.y * (groups.x', '0u * (groups.x')"
 	'the device keeps the default buffer limits' gpu_mandelbrot 'requiredLimits: { maxBufferSize, maxStorageBufferBindingSize }' 'requiredLimits: {}'
@@ -353,11 +353,17 @@ mandelbrot() { timeout 400 node tests/e2e/mandelbrot_web.mjs "$@" "$work/twin"; 
 scripts/roc-build-app.sh "$roc" "$opt" examples/mandelbrot/app.roc "build/$opt/mandelbrot.wasm" > "$work/explorer.log" 2>&1 ||
 	{ cat "$work/explorer.log" >&2; echo "spec-web-gpu: examples/mandelbrot did not build" >&2; exit 1; }
 mandelbrot www platforms/web/www "build/$opt/mandelbrot.wasm" || bad=1
-# A built site, on the released bundles that the header names (www above is on this tree): gpu.js and jobs.js come with it. The copy is as deep as the app.
+# A built site: gpu.js, game.js and jobs.js come with it. The copy is as deep as the app. The released bundles that the
+# headers name have no `Gpu.send!` yet, so the copy names this tree's core, html and web platform.
 rm -rf .tmp/mandelbrot-site
 cp -r examples/mandelbrot .tmp/mandelbrot-site
 rm -rf .tmp/mandelbrot-site/.boink .tmp/mandelbrot-site/dist
 boink=$root/zig-out/bin/boink
+while read -r _ && read -r old && read -r new; do
+	for f in .tmp/mandelbrot-site/app.roc .tmp/mandelbrot-site/explorer/main.roc; do
+		sed -i "s|$old|$(realpath --relative-to="$(dirname "$f")" "$new")|" "$f"
+	done
+done < <(scripts/source-deps.sh examples/mandelbrot/app.roc)
 if (cd .tmp/mandelbrot-site && timeout 300 "$boink" build --opt="$opt" --roc="$roc" app.roc) > "$work/site.log" 2>&1; then
 	mandelbrot site .tmp/mandelbrot-site/dist || bad=1
 else

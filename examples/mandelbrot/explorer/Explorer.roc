@@ -1,5 +1,6 @@
 import core.Codec
 import core.Ctx
+import core.Encoder
 import core.Gpu
 import core.GpuDevice
 import core.Io
@@ -19,7 +20,7 @@ import mandelbrot.Render
 ## waits for one and a new part may be empty for some frames. A wheel turn is a glide: the view
 ## goes there over some frames. When the view rests, `render!` goes on from the kept picture: the
 ## pixels on the same points keep their state, and the reference orbit stays while it serves the
-## view. Its passes are short, as a new gesture waits for the one that runs.
+## view. Its passes are short, as a new gesture waits for those that are on their way.
 Explorer :: [].{
 
 	## What the last render did, for the status lines.
@@ -83,7 +84,7 @@ Explorer :: [].{
 		pad : [None, Some(Explorer.Pad)],
 
 		## The work of the first piece of a sketch, in turns of a pixel in F32 (a turn of
-		## `Math.perturb` counts as 3): about `share` ms on this GPU.
+		## `Math.perturb` counts as 3): about `share` ms of GPU time on this GPU.
 		piece : U32,
 		picture : [None, Some(Explorer.Picture)],
 		reference : [None, Some(Camera.Reference)],
@@ -95,8 +96,8 @@ Explorer :: [].{
 		## The last sketch, in the buffers of `pad`.
 		sketch : [None, Some(Explorer.Picture)],
 
-		## The ms that a sketch may take in a frame, with its wait for the GPU: half of the frame,
-		## or less when other programs keep the GPU busy.
+		## The ms of GPU time that a sketch may take in a frame: half of the frame, or less when
+		## other programs keep the GPU busy.
 		share : U64,
 
 		## The frames so far that had time for a sketch.
@@ -145,8 +146,8 @@ Explorer :: [].{
 		},
 	}
 
-	## Where the time of the picture went, for the status lines: the orbit job, then the passes by
-	## kind of work, each with its wait for the GPU, and the rest.
+	## Where the time of the picture went, for the status lines: the orbit job, then the GPU time
+	## of the passes by kind of work, the presents, and the rest.
 	timing : Explorer.Frame -> Str
 	timing = |frame| {
 		p = frame.passes
@@ -243,10 +244,10 @@ Explorer :: [].{
 		!good(m.picture) and !good(m.sketch)
 	}
 
-	## The next `piece` of `ms` after the one `last`, which came after `before`: at most 4 times
-	## the work, as the clock is too coarse for a short one.
+	## The next `piece` of `time` after the one `last`, which came after `before`: at most 4 times
+	## the work, as the time of a short one says little. `time` and the two `took` are in one unit.
 	next_piece : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
-	next_piece = |ms, before, last| Render.next_chunk(before, last, ms, 2_000_000).min(last.chunk * 4).min(200_000_000)
+	next_piece = |time, before, last| Render.next_chunk(before, last, time, 2_000_000).min(last.chunk * 4).min(200_000_000)
 
 	## The next `grain` after a sketch that took `ms`: finer when there is time, coarser when it
 	## is long on its way; 16 only for a slow GPU, as a short wait may be for the work of another program.
@@ -431,6 +432,8 @@ draw! = |io| {
 		ms = since!()
 		io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: times }, picture: Some(p) })
 	}
+	# Two passes can be on their way, so a drag may wait for both. Not shorter: at 3784 by 1512
+	# the states alone take more than 10 ms to read and write.
 	done = Render.refine!(gpu, target, picture, { orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), plain, table }, keep!).map_err(gpu_error)?
 	ms = since!()
 	io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: done.times }, message: "done" })
@@ -586,20 +589,23 @@ outline! = |io, gpu, pad| {
 			kept = sources_of!(gpu, p, m.orbits, None)?
 			params = gpu.buffer!({ size: Render.sketch_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
 			gpu.write!(params, 0, Render.sketch_bytes(p.picture, kept.sources, p.picture.view.limit)).map_err(gpu_error)?
-			start = io.now!()
-			sketch = Render.sketch!(gpu, p.picture, pad, kept.sources, params, First).map_err(gpu_error)?
-			took = (io.now!() - start).to_u64_wrap()
-			io.write!(|n| { ..n, grain: Explorer.regrained(n.grain, took), sketch: Some(sketch) })
+			made = Render.sketch_list(Encoder.new({}), p.picture, pad, kept.sources, params, First)
+			sent = gpu.send!(made.list, { ahead: 1 }).map_err(gpu_error)?
+			done = gpu.wait!(sent).map_err(gpu_error)?
+			took = Render.took_us(done) // 1000
+			io.write!(|n| { ..n, grain: Explorer.regrained(n.grain, took), sketch: Some(made.picture) })
 			Ok({})
 		}
 	}
 }
 
 # The sketches of a moving view, beside `follow!`, which never waits for them. A sketch is wider
-# than the view, so that one is good for many frames, and is drawn in pieces: `Model.share` ms
-# for each `Model.ticket`, which `follow!` gives when a frame is on its way and the GPU has time
+# than the view, so that one is good for many frames, and is drawn in pieces, one command list
+# each: `Model.share` ms of GPU time for each `Model.ticket`, which `follow!` gives when a frame is on its way and the GPU has time
 # until the next one. It gets into the model when it is whole. `follow!` paints before it gives a
-# ticket, so no piece writes into the sketch of a frame that is still to be painted.
+# ticket, so no piece writes into the sketch of a frame that is still to be painted. A piece is
+# sent before the one before it is waited for, so the GPU has no gap between them; the time of a
+# piece is thus known one piece late.
 fill_in! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 fill_in! = |io| {
 	device = GpuDevice.open!(io).map_err(gpu_error)?
@@ -629,43 +635,59 @@ fill_in! = |io| {
 				var $picture = p.picture
 				var $part = First
 				var $left = p.picture.view.limit
+				# In microseconds.
 				var $spent = 0
 				var $slot = 0
 				var $piece = io.read!(|n| n.piece)
 				var $before = { chunk: 0, took: 0 }
-				while $left > 0 {
-					share = io.read!(|n| n.share)
-					turns = ($piece // cost).max(8).min($left)
-					gpu.write!(params, 0, Render.sketch_bytes($picture, kept.sources, turns)).map_err(gpu_error)?
-					start = io.now!()
-					$picture = Render.sketch!(gpu, $picture, pad, kept.sources, params, $part).map_err(gpu_error)?
-					took = (io.now!() - start).to_u64_wrap()
-					last = { chunk: $piece, took }
-					if $part == First {
-						# The later pieces cost less, as pixels finish: they say nothing of the next sketch.
-						piece = Explorer.next_piece(share, $first, last)
-						$first = last
-						io.write!(|n| { ..n, piece })
+				# The piece that is on its way, and the time that the last one took (0: not known).
+				var $sent = []
+				var $guess = 0
+				while $left > 0 or !$sent.is_empty() {
+					share = io.read!(|n| n.share) * 1000
+					var $newest = []
+					if $left > 0 {
+						turns = ($piece // cost).max(8).min($left)
+						made = Render.sketch_list(Encoder.new({}).write_buffer(params, 0, Render.sketch_bytes($picture, kept.sources, turns)), $picture, pad, kept.sources, params, $part)
+						sent = gpu.send!(made.list, { ahead: 2 }).map_err(gpu_error)?
+						$newest = [{ list: sent, chunk: $piece, first: $part == First }]
+						$picture = made.picture
+						$part = Next
+						$left = $left - turns
 					}
-					$part = Next
-					$left = $left - turns
-					$spent = $spent + took
-					$piece = Explorer.next_piece(share, $before, last)
-					$before = last
-					# A short piece leaves time for one more in this frame.
-					$slot = $slot + took.max(1)
-					if $left > 0 and $slot + took >= share {
-						$ticket = ticket!($ticket)?
-						$slot = 0
-						if !io.read!(|n| near(n, $picture)) {
-							# The view is far away by now.
-							$left = 0
-							$part = First
+					for one in $sent {
+						done = gpu.wait!(one.list).map_err(gpu_error)?
+						took = Render.took_us(done)
+						last = { chunk: one.chunk, took }
+						if one.first {
+							# The later pieces cost less, as pixels finish: they say nothing of the next sketch.
+							piece = Explorer.next_piece(share, $first, last)
+							$first = last
+							io.write!(|n| { ..n, piece })
+						}
+						$piece = Explorer.next_piece(share, $before, last)
+						$before = last
+						$spent = $spent + took
+						$guess = took
+					}
+					$sent = $newest
+					if !$newest.is_empty() {
+						# A short piece leaves time for one more in this frame.
+						expected = if ($guess == 0) share else $guess
+						$slot = $slot + expected
+						if $left > 0 and $slot + expected >= share {
+							$ticket = ticket!($ticket)?
+							$slot = 0
+							if !io.read!(|n| near(n, p.picture)) {
+								# The view is far away by now.
+								$left = 0
+								$part = First
+							}
 						}
 					}
 				}
 				if $part == Next {
-					(sketch, spent) = ($picture, $spent)
+					(sketch, spent) = ($picture, $spent // 1000)
 					io.write!(|n| { ..n, grain: Explorer.regrained(n.grain, spent), sketch: Some(sketch) })
 				}
 			}
@@ -714,6 +736,8 @@ follow! = |io| {
 	var $sketch = 0
 	var $held = 0
 	var $share = 3
+	# The colours of the frame before.
+	var $painted = []
 	var $time = io.now!() - 16
 	while Bool.True {
 		time = io.now!()
@@ -751,11 +775,20 @@ follow! = |io| {
 			}
 			match Render.scene(m.picture, m.sketch, area, width, height) {
 				Some(scene) => {
-					gpu.write!(params, 0, Render.scene_bytes(scene, area, width, height)).map_err(gpu_error)?
-					start = io.now!()
-					Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
-					# A long wait: the GPU is busy, so the sketch gets a part of the frames only.
-					quiet = io.now!() - start <= 6
+					written = Encoder.new({}).write_buffer(params, 0, Render.scene_bytes(scene, area, width, height))
+					list = Render.paint_list!(gpu, written, target, scene, params).map_err(gpu_error)?
+					sent = gpu.send!(list, { ahead: 2 }).map_err(gpu_error)?
+					# The colours of the frame before, which the GPU had a frame to end. A long wait
+					# for them, or a long time on the GPU: it is busy, so the sketch gets a part of the
+					# frames only.
+					var $quiet = Bool.True
+					for before in $painted {
+						start = io.now!()
+						done = gpu.wait!(before).map_err(gpu_error)?
+						$quiet = io.now!() - start <= 6 and done.busy_ns <= 6_000_000
+					}
+					$painted = [sent]
+					quiet = $quiet
 					$held = if (quiet) 3 else $held + 1
 					$share = if (quiet) (between // 2).max(3).min(8) else 3
 				}

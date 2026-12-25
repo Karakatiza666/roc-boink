@@ -10,6 +10,8 @@ app [Model, main] {
 import core.App
 import core.Codec
 import core.Ctx
+import core.Encoder
+import core.Frame
 import core.Gpu
 import core.GpuDevice
 import core.Io
@@ -55,8 +57,14 @@ Quiet(s) := { gpu : Gpu(s) }.{
 	pipeline! : Quiet(s), Gpu.Kernel => Try(Gpu.Pipeline, GpuDevice.Error)
 	pipeline! = |q, k| q.gpu.pipeline!(k)
 
-	dispatch_grid! : Quiet(s), Gpu.Pipeline, List(Gpu.Bind), { x : U32, y : U32, z : U32 } => Try({}, GpuDevice.Error)
-	dispatch_grid! = |q, p, binds, n| q.gpu.dispatch_grid!(p, binds, n)
+	submit! : Quiet(s), Encoder => Try(Frame.Arrivals, GpuDevice.Error)
+	submit! = |q, list| q.gpu.submit!(list)
+
+	send! : Quiet(s), Encoder, { ahead : U32 } => Try(Gpu.Sent, GpuDevice.Error)
+	send! = |q, list, o| q.gpu.send!(list, o)
+
+	wait! : Quiet(s), Gpu.Sent => Try(Gpu.Done, GpuDevice.Error)
+	wait! = |q, sent| q.gpu.wait!(sent)
 
 	read! : Quiet(s), GpuDevice.Buffer, U64, U64 => Try(List(U8), GpuDevice.Error)
 	read! = |q, b, offset, len| q.gpu.read!(b, offset, len)
