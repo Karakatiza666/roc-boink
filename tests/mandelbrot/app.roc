@@ -21,8 +21,11 @@ import mandelbrot.Camera
 import mandelbrot.Cpu
 import mandelbrot.Math
 import mandelbrot.Orbit
+import mandelbrot.Paint
 import mandelbrot.Render
 import mandelbrot.Rest
+import mandelbrot.Sampler
+import mandelbrot.Samples
 import mandelbrot.Series
 import Fake
 
@@ -69,6 +72,7 @@ run! = || {
 	}
 	$report = $report.append(too_large!())
 	$report = $report.append(four_k!())
+	$report = $report.append(sampled!({ ..still, name: "samples, F32" })).append(sampled!({ ..near, name: "samples, perturbation" }))
 	$report = $report.append(paced!()).append(levelled!()).append(widened!()).append(started!("spiral", spiral.re, spiral.im)).append(started!("seahorse", near.re, near.im))
 	for m in moves {
 		$report = $report.append(moved!(m))
@@ -405,6 +409,162 @@ levelled! = || {
 		Err(Invalid(e)) => "level: FAIL ${e}\n"
 	}
 }
+
+# The samples of a picture at rest (`Sampler`): their mean is at most half as far from a picture with
+# 4 by 4 pixels for each one as the picture alone is, a flat pixel keeps its colour, the picture stays
+# as it is, also when a cancel stops the samples, and a slow GPU gets fewer.
+sampled! : Move => Str
+sampled! = |m| {
+	(width, height) = (m.width, m.height)
+	count = width * height
+	draw! = || {
+		(gpu, surface) = Fake.start!(width, height)
+		target = { surface, width, height }
+		view = camera_of(m)
+		reference = reference_of(m, view, width, height)
+		opts = { look: Full, orbit: reference.orbit, pace: Fixed(400), plain: reference.plain, series: [], table: [] }
+		drawn = (Render.refine!(gpu, target, blank(m, view, reference, width, height, Render.room!(gpu, App, count)?, 1), opts, |_, _| {})?).picture
+		one = (Fake.state!({})).surfaces.get(0) ?? []
+		states! = || gpu.read!(drawn.room.now, 0, count.to_u64() * 24)
+		before = states!()?
+		sources = Render.sources!(gpu, drawn, { orbit: reference.orbit, plain: reference.plain, series: [], table: [] })?
+		tiles = Render.tiles!(gpu, App, Samples.tile_pixels(target))?
+		sums = Sampler.sums!(gpu, App, Samples.strip_pixels(target))?
+		params = gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task })?
+		place! = |bytes| {
+			Fake.put_bytes!(params, bytes)
+			Ok(params)
+		}
+		# A clock that goes on `ms` ms a dispatch. The progress goes into cell 1.
+		samples! = |ms| {
+			nothing : List(Sampler.Progress)
+			nothing = []
+			Host.cell_put!(1, Box.box(nothing))
+			now! = || (Fake.state!({})).dispatches * ms
+			done = Sampler.run!(
+				gpu,
+				target,
+				drawn,
+				sources,
+				{ sums, tiles },
+				{ ms: 8, now!, turns: 40 },
+				place!,
+				|p| {
+					told : List(Sampler.Progress)
+					told = Box.unbox(Host.cell_take!(1))
+					Host.cell_put!(1, Box.box(told.append(p)))
+				},
+			)
+			told : List(Sampler.Progress)
+			told = Box.unbox(Host.cell_take!(1))
+			(done, told.map(|p| (p.shown, p.wanted)))
+		}
+		(slow, few) = samples!(15)
+		slow?
+		Fake.cancel_after!(90)
+		(canceled, _) = samples!(0)
+		Fake.cancel_after!(1_000_000)
+		frames = (Fake.state!({})).frames
+		(done, progress) = samples!(0)
+		done?
+		after = Fake.state!({})
+		smooth = after.surfaces.get(0) ?? []
+
+		# Each pixel as 4 by 4, and the light of these with the slope over a pixel of the surface.
+		(_, big) = Fake.start_more!(width * 4, height * 4)
+		fine_view = { ..drawn, height: height * 4, offset: { x: drawn.offset.x * 4, y: drawn.offset.y * 4 }, room: Render.room!(gpu, App, count * 16)?, view: { ..drawn.view, scale: drawn.view.scale.times_pow2(-2) }, width: width * 4 }
+		fine = (Render.refine!(gpu, { surface: big, width: width * 4, height: height * 4 }, fine_view, opts, |_, _| {})?).picture
+		stride = if (drawn.kind == Perturb) 24 else 16
+		counts = outcomes(gpu.read!(fine.room.now, 0, (count * 16).to_u64() * stride)?, drawn.kind == Perturb)
+		want = oversampled(counts, width, height, drawn.view.limit)
+		(near_it, far) = (distance(smooth, want), distance(one, want))
+
+		# The flat pixels, found from the outcomes, and how far they moved.
+		own = outcomes(before, drawn.kind == Perturb)
+		still_ones = flat_pixels(own, width, height)
+		moved_off = still_ones.keep_if(|i| !alike(one, smooth, i)).len()
+		problems = [
+			if (near_it * 2 < far) "" else "the mean is ${near_it.to_str()} off, the picture ${far.to_str()}",
+			if (!still_ones.is_empty() and moved_off == 0) "" else "${moved_off.to_str()} of ${still_ones.len().to_str()} flat pixels changed",
+			if (states!()? == before) "" else "the picture changed",
+			if (canceled == Err(Canceled)) "" else "not canceled",
+			if (progress == [(2, 16), (4, 16), (8, 16), (16, 16)] and after.frames == frames + 4) "" else "other presents",
+			if (few.len() < 4 and few.last() == Ok((few.len().to_u32_wrap() * 2, few.len().to_u32_wrap() * 2))) "" else "a slow GPU gets as many samples",
+		].keep_if(|text| !text.is_empty())
+		Ok((problems, near_it, far, still_ones.len()))
+	}
+	match draw!() {
+		Ok((problems, near_it, far, flat)) => "${m.name}: ${if (problems.is_empty()) "ok" else "FAIL ${Str.join_with(problems, "; ")}"} (${near_it.to_str()} from 4 by 4 pixels for one, ${far.to_str()} with one sample; ${flat.to_str()} of ${count.to_str()} pixels are flat)\n"
+		Err(Canceled) => "${m.name}: FAIL canceled\n"
+		Err(Invalid(e)) => "${m.name}: FAIL ${e}\n"
+	}
+}
+
+# The colours of a picture from the outcomes of a grid with 4 by 4 pixels for each of its own: the
+# mean of their light, with the slope from the pixels 4 away.
+oversampled : List(U32), U32, U32, U32 -> List(U8)
+oversampled = |counts, width, height, limit| {
+	(across, down) = ((width * 4).to_i64(), (height * 4).to_i64())
+	at = |x, y| if (x < 0 or y < 0 or x >= across or y >= down) 0 else counts.get((y * across + x).to_u64_wrap()) ?? 0
+	byte = |x| (x.max(0).min(1) * 255 + 0.5).to_u32_wrap().to_u8_wrap()
+	var $out = []
+	for index in 0.U32..<(width * height) {
+		(left, top) = (index.rem_by(width).to_i64() * 4, index.div_trunc_by(width).to_i64() * 4)
+		var $sum = { b: 0.0.F32, g: 0.0.F32, r: 0.0.F32 }
+		for k in 0.I64..<16 {
+			(x, y) = (left + k.rem_by(4), top + k.div_trunc_by(4))
+			word = at(x, y)
+			if Math.escaped(word, limit) {
+				rise = |u, v| {
+					n = at(u, v)
+					if (Math.escaped(n, limit)) Math.rise(word, n) else 0
+				}
+				(l, r, u, d) = (rise(x - 4, y), rise(x + 4, y), rise(x, y - 4), rise(x, y + 4))
+				(sx, sy) = (l.abs().max(r.abs()), u.abs().max(d.abs()))
+				c = Paint.light(word, { cx: (r - l) * 0.5, cy: (d - u) * 0.5, steep: (sx * sx + sy * sy).sqrt() })
+				$sum = { b: $sum.b + c.b, g: $sum.g + c.g, r: $sum.r + c.r }
+			}
+		}
+		c = Paint.screen({ b: $sum.b / 16, g: $sum.g / 16, r: $sum.r / 16 }, index)
+		$out = $out.append(byte(c.r)).append(byte(c.g)).append(byte(c.b)).append(255)
+	}
+	$out
+}
+
+# The root of the mean square of the difference of two pictures, in 8-bit steps.
+distance : List(U8), List(U8) -> F64
+distance = |a, b| {
+	sum = a.fold_with_index(
+		0.0.F64,
+		|total, x, i| {
+			d = x.to_f64() - (b.get(i) ?? 0).to_f64()
+			total + d * d
+		},
+	)
+	(sum / a.len().max(1).to_f64()).sqrt()
+}
+
+# The pixels with 8 neighbours of about the same count: at most a quarter of an iteration off, or
+# all in the set.
+flat_pixels : List(U32), U32, U32 -> List(U64)
+flat_pixels = |counts, width, height| {
+	at = |x, y| counts.get((y * width + x).to_u64()) ?? 0
+	var $out = []
+	for y in 1.U32..<(height - 1) {
+		for x in 1.U32..<(width - 1) {
+			own = at(x, y)
+			around = [at(x - 1, y - 1), at(x, y - 1), at(x + 1, y - 1), at(x - 1, y), at(x + 1, y), at(x - 1, y + 1), at(x, y + 1), at(x + 1, y + 1)]
+			if around.all(|n| if (own == Math.inside or n == Math.inside) own == n else (n.to_i64() - own.to_i64()).abs() <= 16384) {
+				$out = $out.append((y * width + x).to_u64())
+			}
+		}
+	}
+	$out
+}
+
+# Pixel `i` of the two pictures, within a step in each channel.
+alike : List(U8), List(U8), U64 -> Bool
+alike = |a, b, i| [0.U64, 1, 2].all(|c| ((a.get(i * 4 + c) ?? 0).to_i64() - (b.get(i * 4 + c) ?? 0).to_i64()).abs() <= 1)
 
 # A 4K surface, more pixels than one dispatch of 65535 workgroups: every pixel is drawn, and
 # pixels past that count have the colour of the twin kernel at their index.

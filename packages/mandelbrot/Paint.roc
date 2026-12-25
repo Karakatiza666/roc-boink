@@ -41,7 +41,12 @@ Paint :: [].{
 	## pixels; a relief light from the gradient of the count; a glow where the set is within a
 	## part of a pixel; a dither of less than one 8-bit step, by the pixel `index` of the surface.
 	lit : U32, U32, Paint.Around -> { a : F32, b : F32, g : F32, r : F32 }
-	lit = |word, index, around| {
+	lit = |word, index, around| Paint.screen(Paint.light(word, around), index)
+
+	## The linear light of the full look, before the dither: what samples of a pixel add up in
+	## (`Samples`).
+	light : U32, Paint.Around -> { b : F32, g : F32, r : F32 }
+	light = |word, around| {
 		# Cycles of the palette over one pixel.
 		q = around.steep * (1.0 / 64.0)
 		a1 = 1 - 0.7 * Paint.ramp(q, 0.0833, 0.3333)
@@ -58,7 +63,7 @@ Paint :: [].{
 		unit = 1 / (nx * nx + ny * ny + 1).sqrt()
 		# A light from the upper left. A flat part keeps its colour.
 		diffuse = (nx * -0.4804 + ny * -0.6005 + 0.6394) * unit
-		light = 1 + 0.8 * (diffuse - 0.6394)
+		lamp = 1 + 0.8 * (diffuse - 0.6394)
 		half = ((nx * -0.2653 + ny * -0.3316 + 0.9053) * unit).max(0)
 		h2 = half * half
 		h4 = h2 * h2
@@ -71,14 +76,19 @@ Paint :: [].{
 		near = Paint.ramp(0.6 - distance, 0, 0.6)
 		glow = 0.22 * near * (1 - Paint.ramp(q, 0.125, 0.75))
 
+		{
+			b: Paint.shoulder(base.b * lamp + shine + glow),
+			g: Paint.shoulder(base.g * lamp + shine + glow * 0.75),
+			r: Paint.shoulder(base.r * lamp + shine + glow * 0.45),
+		}
+	}
+
+	## Linear light as the sRGB colour of the surface pixel `index`, with its dither.
+	screen : { b : F32, g : F32, r : F32 }, U32 -> { a : F32, b : F32, g : F32, r : F32 }
+	screen = |c, index| {
 		h = Paint.hash(index)
 		dither = (h.shr_zf_wrap(24).to_f32() - 127.5) * (1.0 / 256.0) * (1.0 / 255.0)
-		{
-			a: 1,
-			b: Paint.encode(Paint.shoulder(base.b * light + shine + glow)) + dither,
-			g: Paint.encode(Paint.shoulder(base.g * light + shine + glow * 0.75)) + dither,
-			r: Paint.encode(Paint.shoulder(base.r * light + shine + glow * 0.45)) + dither,
-		}
+		{ a: 1, b: Paint.encode(c.b) + dither, g: Paint.encode(c.g) + dither, r: Paint.encode(c.r) + dither }
 	}
 
 	## The place of a word in the cycle of the palette, in radians.

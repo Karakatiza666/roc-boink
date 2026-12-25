@@ -12,6 +12,8 @@ import mandelbrot.Levels
 import mandelbrot.Orbit
 import mandelbrot.Render
 import mandelbrot.Rest
+import mandelbrot.Sampler
+import mandelbrot.Samples
 
 ## The model and the tasks of the explorer. Only `core` and `mandelbrot`: the web app and the
 ## Blitz app use it with the same page.
@@ -28,7 +30,8 @@ import mandelbrot.Rest
 ## there: the pixels on the same points keep what is known of them, and the reference orbit stays
 ## while it serves the view. Its passes are short, as a new gesture waits for the one that runs.
 ## Then it goes on past the limit of the depth while that frees pixels (`Rest`), and draws the next
-## level out, so that a zoom out starts with one.
+## level out, so that a zoom out starts with one. Last, `rest!` smooths the picture at the limit
+## that it reached: more samples of each pixel that is not flat (`Sampler`), in pieces too.
 Explorer :: [].{
 
 	## What the last render did, for the status lines.
@@ -49,6 +52,10 @@ Explorer :: [].{
 		## The passes, and the ms that they took by kind.
 		passes : Render.Times,
 
+		## The samples of a pixel in the picture on the surface, and how many there will be: 1 of 1 is
+		## the picture alone.
+		samples : Sampler.Progress,
+
 		## The surface, the pixel step, the view center and the limit of the picture.
 		shot : Str,
 	}
@@ -59,6 +66,9 @@ Explorer :: [].{
 	Slots : Render.Slots(GpuDevice.Buffer)
 
 	Tiles : Render.Tiles(GpuDevice.Buffer)
+
+	## The buffers of the samples at rest.
+	Sums : Sampler.Sums(GpuDevice.Buffer)
 
 	## The lattice of the levels, and the `span` of a view with the step of its level 0.
 	Lattice : { lattice : Levels.Lattice, span : FloatExp }
@@ -131,6 +141,7 @@ Explorer :: [].{
 		## or less when other programs keep the GPU busy.
 		share : U64,
 		slots : [None, Some(Explorer.Slots)],
+		sums : [None, Some(Explorer.Sums)],
 
 		## The frames so far that had time for a tile.
 		ticket : U64,
@@ -154,7 +165,7 @@ Explorer :: [].{
 		filled: 0,
 		flat: Bool.False,
 		fling: Camera.still,
-		frame: { anchor: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, shot: "" },
+		frame: { anchor: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: 1 }, shot: "" },
 		glide: 0,
 		lattice: None,
 		levels: [],
@@ -172,6 +183,7 @@ Explorer :: [].{
 		size: { height: 1, width: 1 },
 		share: 3,
 		slots: None,
+		sums: None,
 		ticket: 0,
 		tiles: None,
 		trail: [],
@@ -200,6 +212,15 @@ Explorer :: [].{
 		rest = if (frame.ms > known) frame.ms - known else 0
 		"orbit ${frame.orbit_ms.to_str()} ms, iterate ${p.step.to_str()} ms (the last pass: ${p.chunk.to_str()} turns, ${p.left.to_str()} pixels left), count ${p.count.to_str()} ms, show ${p.show.to_str()} ms, other ${rest.to_str()} ms"
 	}
+
+	## What the surface shows, for a check of its pixels: the picture (`Frame.shot`), the center of its reference
+	## orbit, and the samples when it has more than one.
+	drawn : Explorer.Frame -> Str
+	drawn = |frame| "${frame.shot} ${frame.anchor}${if (frame.samples.shown > 1) " x${frame.samples.shown.to_str()}" else ""}"
+
+	## Whether the picture has all of its samples, in a word.
+	resting : Explorer.Frame -> Str
+	resting = |frame| if (frame.samples.shown == frame.samples.wanted) "still" else "smoothing"
 
 	## A preset: a valley of the sea horses, where F32 is not enough.
 	seahorse : Camera.View
@@ -606,7 +627,7 @@ draw! = |io| {
 	shot = shot_of(limit)
 	anchor_digits = anchor.re.precision() * 19
 	anchor_text = "${anchor.re.to_str_digits(anchor_digits)} ${anchor.im.to_str_digits(anchor_digits)}"
-	io.write!(|m| { ..m, trash: [], message: "drawing", frame: { ..m.frame, anchor: anchor_text, kept, limit, method: name, ms: 0, passes: Render.no_times, shot } })
+	io.write!(|m| { ..m, trash: [], message: "drawing", frame: { ..m.frame, anchor: anchor_text, kept, limit, method: name, ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: if (look == Full) Samples.most else 1 }, shot } })
 	since! = || (io.now!() - start).to_u64_wrap()
 	keep! = |p, times| {
 		ms = since!()
@@ -656,8 +677,35 @@ draw! = |io| {
 	ms = since!()
 	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: deep.times }, message: "done" })
 	# The GPU has time now: the levels that the next gesture needs first.
-	_ = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
+	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
+	if look == Full {
+		# With the orbit of the limit that the rounds reached.
+		bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
+		rest!(io, gpu, target, painter, bytes, sources)?
+	}
 	Ok({})
+}
+
+# More samples of the finished picture, as part of the render: a new view cancels it, and waits for
+# one piece at most. The picture and the levels stay as they are, so the first frame of the next gesture has
+# one sample again.
+rest! : Io(Explorer.Model), Gpu(s), Render.Target(GpuDevice.Surface), Painter, Render.Bytes, [None, Some(Sources)] => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
+rest! = |io, gpu, target, painter, bytes, last| {
+	m = io.read!(|now| now)
+	match (m.picture, m.tiles, m.sums) {
+		(Some(picture), Some(tiles), Some(sums)) => {
+			use = sources_of!(gpu, { bytes, picture }, m.orbits, last)?
+			place! = |params| {
+				gpu.write!(painter.params, 0, params)?
+				Ok(painter.params)
+			}
+			# As for a tile of a level (`Model.piece` is for `share` ms).
+			turns = m.piece // (Samples.tile_pixels(picture) * (if (use.sources.deep) 3 else 1)).max(1)
+			progress! = |samples| io.write!(|n| { ..n, frame: { ..n.frame, samples } })
+			Sampler.run!(gpu, target, picture, use.sources, { sums, tiles }, { ms: 8, now!: || io.now!().to_u64_wrap(), turns }, place!, progress!).map_err(gpu_error)
+		}
+		_ => Ok({})
+	}
 }
 
 # The level that has pixels of `area`: the one of the same step, else the next one out.
@@ -687,9 +735,19 @@ slot_ids = |m| {
 		Some(s) => s.all.append(s.spare).map(|b| b.id)
 		None => []
 	}
-	match m.tiles {
-		Some(t) => slots.concat([t.next.id, t.now.id])
-		None => slots
+	slots.concat(sample_ids(m))
+}
+
+# The buffers of the tiles and of the samples.
+sample_ids : Explorer.Model -> List(U64)
+sample_ids = |m| {
+	tiles = match m.tiles {
+		Some(t) => [t.next.id, t.now.id]
+		None => []
+	}
+	match m.sums {
+		Some(s) => tiles.concat(s.all.append(s.spare).map(|b| b.id))
+		None => tiles
 	}
 }
 
@@ -1177,10 +1235,16 @@ watch_size! = |io| {
 		if pixels > have {
 			room = Render.room!(Gpu.on(device), Surface(surface), pixels).map_err(gpu_error)?
 			slots = Render.slots!(Gpu.on(device), Surface(surface), pixels, Render.slot_count(pixels)).map_err(gpu_error)?
-			tiles = Render.tiles!(Gpu.on(device), Surface(surface), pixels // 4 + 1).map_err(gpu_error)?
+			(tiles, sums) = strips!(device, surface)?
 			io.cancel!("live")
 			io.cancel!("fill")
-			io.write!(|m| { ..m, room: Some(room), slots: Some(slots), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)) })
+			io.write!(|m| { ..m, room: Some(room), slots: Some(slots), sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)) })
+		} else if io.read!(|m| !strips_fit(m, surface)) {
+			# Fewer pixels, but longer rows.
+			(tiles, sums) = strips!(device, surface)?
+			io.cancel!("live")
+			io.cancel!("fill")
+			io.write!(|m| { ..m, sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(sample_ids(m)) })
 		}
 		# A level is a grid of the size of the surface.
 		size = { height: surface.height, width: surface.width }
@@ -1191,6 +1255,22 @@ watch_size! = |io| {
 		$surface = device.resized!(surface).map_err(gpu_error)?
 	}
 }
+
+# The buffers of a tile, for the levels and the samples, and of the samples. A tile of a level has a
+# quarter of the pixels of the surface at most, which is less than that of a strip.
+strips! : GpuDevice, GpuDevice.Surface => Try((Explorer.Tiles, Explorer.Sums), [Canceled, Gpu(GpuDevice.Error), ..e])
+strips! = |device, surface| {
+	tiles = Render.tiles!(Gpu.on(device), Surface(surface), Samples.tile_pixels(surface)).map_err(gpu_error)?
+	sums = Sampler.sums!(Gpu.on(device), Surface(surface), Samples.strip_pixels(surface)).map_err(gpu_error)?
+	Ok((tiles, sums))
+}
+
+strips_fit : Explorer.Model, GpuDevice.Surface -> Bool
+strips_fit = |m, surface|
+	match (m.tiles, m.sums) {
+		(Some(tiles), Some(sums)) => Sampler.fits({ height: surface.height, width: surface.width }, tiles, sums)
+		_ => Bool.False
+	}
 
 # The buffers of `Model.room` when no picture is in them.
 unused : Explorer.Model -> List(U64)

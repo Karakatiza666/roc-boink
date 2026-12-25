@@ -2,6 +2,7 @@ import floatexp.Complex
 import Kernels
 import Math
 import Orbit
+import Samples
 
 ## The CPU twin of each kernel: the same function of `Math`, run for every invocation of a
 ## dispatch, over the bytes of the buffers. For tests, for a CPU fake of the GPU handle, and
@@ -50,6 +51,12 @@ Cpu :: [].{
 			Cpu.carry_perturb(first, second, third, rounded.min(out_len // 24))
 		} else if kernel.source == Kernels.reduce.source {
 			Cpu.reduce(first, second, rounded.min(out_len // 4))
+		} else if kernel.source == Kernels.flat.source {
+			Cpu.flat(first, second, rounded.min(out_len // 4))
+		} else if kernel.source == Kernels.gather.source {
+			Cpu.gather(first, second, third, rounded.min(out_len // 8))
+		} else if kernel.source == Kernels.resolve.source {
+			Cpu.resolve(first, [second, third, fourth, fifth], rounded.min(out_len // 4))
 		} else {
 			crash "Cpu.dispatch: not a kernel of mandelbrot"
 		}
@@ -134,6 +141,40 @@ Cpu :: [].{
 	reduce = |params, words, count| {
 		inputs = { params: Cpu.Buf.from_list([reduce_params(params)]), words: Cpu.Buf.from_list(words_of(words)) }
 		each(count, |i| word_bytes([Math.reduce(i, inputs)]))
+	}
+
+	## `Samples.flat`: the words of the first states.
+	flat : List(U8), List(U8), U64 -> List(U8)
+	flat = |params, words, count| {
+		inputs = { params: Cpu.Buf.from_list([sample_params(params)]), words: Cpu.Buf.from_list(words_of(words)) }
+		each(count, |i| word_bytes([Samples.flat(i, inputs)]))
+	}
+
+	## `Samples.gather`: the new sums, 8 bytes each.
+	gather : List(U8), List(U8), List(U8), U64 -> List(U8)
+	gather = |params, sum, words, count| {
+		inputs = { params: Cpu.Buf.from_list([sample_params(params)]), sum: Cpu.Buf.from_list(sums(sum)), words: Cpu.Buf.from_list(words_of(words)) }
+		each(
+			count,
+			|i| {
+				s = Samples.gather(i, inputs)
+				word_bytes([s.high, s.low])
+			},
+		)
+	}
+
+	## `Samples.resolve`, each pixel as four `rgba8unorm` bytes.
+	resolve : List(U8), List(List(U8)), U64 -> List(U8)
+	resolve = |params, strips, count| {
+		strip = |i| Cpu.Buf.from_list(sums(strips.get(i) ?? []))
+		inputs = { params: Cpu.Buf.from_list([sample_params(params)]), sum1: strip(0), sum2: strip(1), sum3: strip(2), sum4: strip(3) }
+		each(
+			count,
+			|i| {
+				c = Samples.resolve(i, inputs)
+				[unorm(c.r), unorm(c.g), unorm(c.b), unorm(c.a)]
+			},
+		)
 	}
 
 	## The words of bytes, little endian.
@@ -272,6 +313,16 @@ Cpu :: [].{
 		count = p.width.to_u64() * p.height.to_u64()
 		params = { block: 1, grid_height: p.height, grid_width: p.width, limit: p.limit, look: if (p.full) 1 else 0, n_word: if (p.perturb) 5 else 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: if (p.perturb) 6 else 4, width: p.width }
 		Cpu.colour({ layers: [], params: Cpu.grid_params_bytes(params), words: state }, count)
+	}
+
+	sample_params_bytes : Samples.Params -> List(U8)
+	sample_params_bytes = |p| Cpu.word_bytes([p.count, p.height, p.limit, p.n_word, p.rows, p.stride, p.top, p.width])
+
+	sample_params : List(U8) -> Samples.Params
+	sample_params = |bytes| {
+		w = Cpu.words_of(bytes)
+		at = |k| w.get(k) ?? 0
+		{ count: at(0), height: at(1), limit: at(2), n_word: at(3), rows: at(4), stride: at(5), top: at(6), width: at(7) }
 	}
 
 	reduce_params_bytes : Math.ReduceParams -> List(U8)
@@ -418,6 +469,17 @@ read = |grids| {
 	}
 }
 
+# The sums of `gather`.
+sums : List(U8) -> List(Samples.Sum)
+sums = |bytes| {
+	w = Cpu.words_of(bytes)
+	var $out = []
+	for i in 0.U64..<(w.len() // 2) {
+		$out = $out.append({ high: w.get(i * 2) ?? 0, low: w.get(i * 2 + 1) ?? 0 })
+	}
+	$out
+}
+
 # The bytes of `f(i)` for `i` from 0 to `count - 1`, joined.
 each : U64, (U32 -> List(U8)) -> List(U8)
 each = |count, f| {
@@ -459,6 +521,48 @@ expect {
 expect {
 	p = { block: 4, len: 1, mode: 2, stride: 3, width: 7 }
 	Cpu.reduce_params(Cpu.reduce_params_bytes(p)) == p
+}
+
+expect {
+	p = { count: 3, height: 9, limit: 300, n_word: 5, rows: 2, stride: 6, top: 4, width: 7 }
+	Cpu.sample_params(Cpu.sample_params_bytes(p)) == p
+}
+
+# The `done` and the count that `flat` gives the pixels of rows 1 and 2 of a grid of 4 by 4 states
+# of the F32 kernel with these counts (`Math.inside`: in the set).
+flat_states : List(U32) -> List((U32, U32))
+flat_states = |counts| {
+	words = counts.fold([], |out, n| out.concat(if (n == Math.inside) [2, 90, 0, 0] else [1, n, 0, 0]))
+	params = { count: 0, height: 4, limit: 90, n_word: 1, rows: 2, stride: 4, top: 1, width: 4 }
+	Cpu.direct_states(Cpu.flat(Cpu.sample_params_bytes(params), Cpu.word_bytes(words), 40)).map(|s| (s.done, s.n))
+}
+
+# A pixel among counts within a quarter of an iteration is finished; one with a neighbour further off
+# is not, also at a corner. The words past the part are 0.
+expect {
+	quiet = List.repeat(70000, 16)
+	but = |at, n| flat_states(quiet.set(at, n) ?? [])
+	start = (0, 0)
+	same = (1, 70000)
+	flat_states(quiet) == List.repeat(same, 8).concat([start, start])
+		and but(15, 70000 + 16384) == flat_states(quiet)
+		and but(15, 70000 + 16385) == [same, same, same, same, same, same, start, start, start, start]
+		and but(5, Math.inside) == [start, start, start, same, start, start, start, same, start, start]
+}
+
+# In the set among pixels in the set.
+expect flat_states(List.repeat(Math.inside, 16)).take_first(8) == List.repeat((3, 90), 8)
+
+# The sum of a strip from the states of a picture is its light, with the slope of `colour`: after one
+# sample the surface shows the picture.
+expect {
+	counts = [20, 21, 22, 30, 32, 36, 40, 43, 45, Math.inside, 50, 52]
+	words = Cpu.word_bytes(counts.fold([], |out, n| out.concat(if (n == Math.inside) [2, 1000, 0, 0] else [1, n * 65536, 0, 0])))
+	params = { count: 0, height: 4, limit: 1000, n_word: 1, rows: 1, stride: 4, top: 0, width: 3 }
+	strips = [0.U32, 1, 2, 3].map(|top| Cpu.gather(Cpu.sample_params_bytes({ ..params, top }), [], words, 3))
+	shown = Cpu.resolve(Cpu.sample_params_bytes({ ..params, count: 1 }), strips, 12)
+	want = Cpu.picture({ full: Bool.True, height: 4, limit: 1000, perturb: Bool.False, width: 3 }, words)
+	shown.map2(want, |a, b| (a.to_i64() - b.to_i64()).abs()).all(|d| d <= 1)
 }
 
 # A kept grid of 4 by 2 states, seen from a grid of the same size with this place.
