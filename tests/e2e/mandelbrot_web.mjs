@@ -2,23 +2,23 @@
 // Chromium with WebGPU (SwiftShader) and the stand-in canvas context of gpu_present.mjs:
 //   node mandelbrot_web.mjs www <www dir> <app.wasm> <twin>   the whole spec
 //   node mandelbrot_web.mjs site <dist dir> <twin>            a `boink build` site: open and zoom
-// The app opens, zooms, pans and turns the wheel; after each step the pixels are compared with
-// the CPU twin of the kernels (tests/mandelbrot/twin.roc, built as <twin>) for the view the app
-// shows. During a drag and a wheel turn the old picture moves, and its frames do not wait for the
+// The app opens, zooms, pans and turns the wheel; after each step the pixels are compared twice for the
+// view the app shows: with the same view drawn from nothing on the same GPU (mandelbrot_fresh.mjs), and
+// with the CPU twin of the kernels (tests/mandelbrot/twin.roc, built as <twin>). During a drag and a wheel turn the old picture moves, and its frames do not wait for the
 // levels that fill the new parts; a zoom in and back shows the old picture with no GPU work but the
 // frames; after a gesture the pixels
 // on the same points go on from their states, also those of a render that the drag stopped. A
 // perturbation and a deep view use the worker job, and a pan reuses its orbit. A new
 // view during a long render cancels it and frees its buffers. At rest the full look gets more samples of
 // each pixel: their mean is that of the twin, and a gesture stops them at once. Without WebGPU the app says so.
-// HARDWARE_GPU=1 asks for the Vulkan adapter of the machine in place of SwiftShader (single pixels may
-// differ from the twin there: a GPU may fuse a product and a sum).
+// HARDWARE_GPU=1 asks for the Vulkan adapter of the machine in place of SwiftShader. The bounds are the same.
 // Exit 1 on a failed check. GPU_FAST=1 (a mutant run): stop at the first one.
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { browserEnv } from '../../scripts/browser-env.mjs';
+import { draw } from './mandelbrot_fresh.mjs';
 import { present } from './gpu_present.mjs';
 
 const { chromium } = await import(process.env.PW);
@@ -42,7 +42,8 @@ const server = http.createServer((req, res) => {
   if (mode === 'site') file = !p.includes('..') && path.join(dir, p === '/' ? 'index.html' : p);
   else file = p === '/' ? path.join(dir, 'index.html') : p === '/app.wasm' ? wasm : /^\/[a-z-]+\.js$/.test(p) ? path.join(dir, p.slice(1)) : null;
   try {
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file || '')] ?? 'text/html', 'cache-control': 'no-store' }).end(readFileSync(file));
+    const bytes = readFileSync(file);
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'text/html', 'cache-control': 'no-store' }).end(bytes);
   } catch {
     res.writeHead(404).end('no');
   }
@@ -50,6 +51,8 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
+// The wait for a render, in ms. A mutant that stops one fails at its end: less there.
+const LONG = process.env.GPU_FAST ? 40000 : 90000;
 const until = async (probe, ms = 30000) => {
   for (const end = Date.now() + ms; Date.now() < end; ) {
     try {
@@ -109,6 +112,9 @@ function hold() {
 }
 
 const { browser, page, errors, text } = await open(['--enable-unsafe-webgpu', ...(process.env.HARDWARE_GPU ? ['--enable-features=Vulkan', '--use-vulkan=native', '--use-angle=vulkan', '--ignore-gpu-blocklist'] : [])], `(${present})(); (${hold})();`);
+// For `exact`: a page of its own (a 404), as the GPU of the app's page may be held.
+const bare = await browser.newPage();
+await bare.goto(`${url}bare`);
 console.log(`ADAPTER ${await page.evaluate(async () => Object.values(await navigator.gpu.requestAdapter().then(({ info: { vendor, architecture } }) => ({ vendor, architecture }))).join(' '))}`);
 
 // The view that the app shows: the line of `#shot`, with a ninth word in the full look.
@@ -121,7 +127,7 @@ const shot = async () => {
 let shown = '';
 async function step(what, act) {
   await act();
-  const ok = await until(async () => (await text('shot')) !== shown && (await text('message')) === 'done', 90000);
+  const ok = await until(async () => (await text('shot')) !== shown && (await text('message')) === 'done', LONG);
   check(ok, `${what}: a new view is drawn (${await text('message')}, ${await text('method')}, ${await text('orbit')})`);
   shown = await text('shot');
   return shot();
@@ -143,50 +149,43 @@ async function smooth(what) {
     const [n, of] = (await text('samples')).split(' of ').map(Number);
     shown = n;
     return n === of && (await text('rest')) === 'still';
-  }, 40000);
+  }, LONG);
   check(ok && shown >= 2, `${what}: the picture gets more samples (${await text('samples')})`);
 }
 const canvas = () => page.evaluate(() => window.boinkPixels());
-// The share of the pixels of the canvas that equal the twin's (each channel within `off`). `anchored`:
-// the twin takes the reference point of the app (and its samples), else that of the view center.
-async function same(anchored, off = 2) {
-  const got = await canvas();
-  const s = await shot();
-  if (got.width !== s.width || got.height !== s.height) return 0;
-  const args = anchored ? (await text('drawn')).split(' ') : s.args;
-  const want = execFileSync(twin, args, { maxBuffer: 1 << 28, timeout: 120000 }).toString().trim();
-  let n = 0;
-  const total = s.width * s.height;
+// The CPU twin's output for these words.
+const twinned = (args) => execFileSync(twin, args, { maxBuffer: 1 << 28, timeout: 120000 }).toString().trim();
+// The canvas against the picture `want` (hex RGBA): the share of the pixels that `want` has (alpha
+// not 0), and the share of these that are equal, each channel within 2.
+function against(got, want) {
   const byte = (h, i) => parseInt(h.substr(i * 2, 2), 16);
+  const total = got.width * got.height;
+  if (want.length !== total * 8 || got.hex.length !== total * 8) return { steady: 0, equal: 0 };
+  let [has, n] = [0, 0];
   for (let p = 0; p < total; p++) {
-    if ([0, 1, 2, 3].every((c) => Math.abs(byte(got.hex, p * 4 + c) - byte(want, p * 4 + c)) <= off)) n++;
+    if (byte(want, p * 4 + 3) === 0) continue;
+    has++;
+    if ([0, 1, 2, 3].every((c) => Math.abs(byte(got.hex, p * 4 + c) - byte(want, p * 4 + c)) <= 2)) n++;
   }
-  return n / total;
+  return { steady: has / total, equal: has ? n / has : 0 };
 }
-// What a hardware GPU may round otherwise: pixels at the boundary, whose count is chaotic (about
-// 5% in the sea horses), and some more whose colour differs in the fraction of the count alone.
-const least = (share) => (process.env.HARDWARE_GPU ? Math.min(share, 0.88) : share);
-const pixels = async (what, bound) => {
-  const share = least(bound);
-  const s = await same();
-  return check(s >= share, `${what}: ${(s * 100).toFixed(2)}% of the pixels equal the CPU twin (at least ${share * 100}%)`);
+const percent = (x) => `${(x * 100).toFixed(2)}%`;
+// The kernels are right: the canvas against the CPU twin, which has its reference at the view center and
+// runs every iteration. The twin leaves out the pixels whose colour changes when they move by 1/256 of
+// a pixel; no two right computations agree on those (a GPU may fuse a product and a sum, another
+// reference rounds another way). `least`: the share of pixels that must be left to compare. With
+// `samples` the twin takes the reference and the samples of the app.
+const pixels = async (what, least, samples = false) => {
+  const { steady, equal } = against(await canvas(), twinned(samples ? [...(await text('drawn')).split(' '), 'steady'] : (await shot()).args));
+  return check(equal >= 0.9995 && steady >= least, `${what}: ${percent(equal)} of the steady pixels equal the CPU twin (at least 99.95%), and ${percent(steady)} are steady (at least ${percent(least)})`);
 };
-// The same with the app's own reference point: what a picture that goes on from an older one
-// must equal.
-// `hardware`: the bound there, lower than the others after a zoom with an orbit, where the higher
-// limit at rest colours many pixels whose count is chaotic.
-const exact = async (what, hardware = 0.88) => {
-  const share = process.env.HARDWARE_GPU ? hardware : 0.9995;
-  const s = await same(true);
-  return check(s >= share, `${what}: ${(s * 100).toFixed(2)}% of the pixels equal the twin with the same reference (at least ${share * 100}%)`);
-};
-// `exact` for a picture with more samples. On a hardware GPU each of them may have another chaotic pixel, so
-// more pixels differ than with one sample, but by less: within 16 steps nearly all are equal (of the
-// pixels with one sample 5% are further than that from the mean).
-const mean = async (what) => {
-  const [share, off] = process.env.HARDWARE_GPU ? [0.97, 16] : [0.999, 2];
-  const s = await same(true, off);
-  return check(s >= share, `${what}: ${(s * 100).toFixed(2)}% of the pixels equal the twin with the same samples (within ${off}, at least ${share * 100}%)`);
+// What the app kept is right: the canvas, whose pixels went on from older pictures and levels, in many
+// passes and up to a limit that rose, against the same view (limit, reference, samples) drawn from
+// nothing on the same GPU. Every pixel counts, also the chaotic ones.
+const exact = async (what) => {
+  const got = await canvas();
+  const { equal } = against(got, (await draw(bare, twinned([...(await text('drawn')).split(' '), 'job']), got.width, got.height)).hex);
+  return check(equal >= 0.9995, `${what}: ${percent(equal)} of the pixels equal the same view drawn from nothing (at least 99.95%)`);
 };
 // Of the pixels of `now` whose place `from(x, y)` in `old` is inside it, the share that show it.
 const moved = (now, old, from) => {
@@ -237,8 +236,7 @@ async function strip(what, during) {
       if (hit) near++;
     }
   const all = 40 * end.height;
-  const share = process.env.HARDWARE_GPU ? 0.9 : 0.97;
-  check(near / all > share && black / all < 0.9, `${what}: the strip it uncovers shows a level of the view (${((100 * near) / all).toFixed(1)}% as near by in the final picture, ${((100 * black) / all).toFixed(1)}% black)`);
+  check(near / all > 0.97 && black / all < 0.9, `${what}: the strip it uncovers shows a level of the view (${((100 * near) / all).toFixed(1)}% as near by in the final picture, ${((100 * black) / all).toFixed(1)}% black)`);
 }
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 // The median time between the presents since `from`.
@@ -301,11 +299,12 @@ check((await text('method')) === 'F32' && (await text('orbit')) === 'no orbit' &
 await passTime('home, F32', n);
 check(home.full, 'the app opens in the full look');
 await smooth('open');
-await mean('open, samples');
+await exact('open, samples');
+await pixels('open, samples', 0.94, true);
 // The mean is another picture than one sample, at the boundary of the set.
 {
-  const share = await same();
-  check(share < 0.97, `the samples change the picture (${(share * 100).toFixed(2)}% of the pixels as with one)`);
+  const { equal } = against(await canvas(), twinned([...home.args, ...(await text('drawn')).split(' ').slice(9, 11)]));
+  check(equal < 0.97, `the samples change the picture (${percent(equal)} of the pixels as with one)`);
 }
 
 // The switch to the plain picture: each pixel is the colour of its own count. The checks of the
@@ -319,13 +318,17 @@ if (mode === 'www') {
   check((await page.getAttribute('#plain', 'aria-pressed')) === 'true' && /^(99|100)% of the pixels go on$/.test(await text('kept')), `the switch is pressed and every state goes on (${await text('kept')})`);
   await page.waitForTimeout(300);
   check((await text('samples')) === '1 of 1', `the plain picture has one sample (${await text('samples')})`);
-  await pixels('plain', 0.999);
+  await exact('plain');
+  await pixels('plain', 0.97);
 }
 
 // A zoom step: half the pixel size, the same center.
 const near = await step('zoom in', () => page.click('#in'));
 check(Math.abs(near.step / home.step - 0.5) < 1e-6 && near.re === home.re && near.im === home.im, `zoom in halves the pixel size (${home.step} to ${near.step})`);
-await pixels('zoom in', 0.999);
+// (The site is still in the full look, with its samples.)
+if (near.full) await smooth('zoom in');
+await exact('zoom in');
+await pixels('zoom in', near.full ? 0.9 : 0.94, near.full);
 
 if (mode === 'www') {
   // A drag to the right: the center moves left by the same number of pixels.
@@ -344,8 +347,7 @@ if (mode === 'www') {
   check(stays >= Math.round((1 - 40 / near.width) * 100), `the pan keeps what it can (${await text('kept')})`);
   await exact('pan');
   check(Math.abs((near.re - panned.re) / near.step - 40) < 0.5 && Math.abs(panned.im - near.im) < near.step / 2, `a drag of 40 px moves the center by ${((near.re - panned.re) / near.step).toFixed(2)} pixels`);
-  // The twin counts from the new center, which F32 rounds to another point: single pixels differ.
-  await pixels('pan', 0.99);
+  await pixels('pan', 0.95);
 
   // The wheel zooms about the pointer: the point under it stays.
   const b = await box();
@@ -372,7 +374,7 @@ if (mode === 'www') {
   await exact('wheel');
   const [a0, a1] = [under(panned), under(wheeled)];
   check(Math.abs(wheeled.step / panned.step - Math.SQRT1_2) < 1e-5 && Math.abs(a0[0] - a1[0]) < panned.step && Math.abs(a0[1] - a1[1]) < panned.step, `the wheel zooms about the pointer (${JSON.stringify(a0)} and ${JSON.stringify(a1)})`);
-  await pixels('wheel', 0.99);
+  await pixels('wheel', 0.95);
 
   // Notches while the view still glides: the view goes on moving, no pass runs before it rests,
   // and it ends where all of them lead.
@@ -434,9 +436,8 @@ if (mode === 'www') {
   check((await text('kept')) === 'nothing kept' && Number(await text('passes')) >= 1, `a jump keeps nothing (${await text('kept')}, ${await text('passes')} passes)`);
   check(/^orbit \d+ ms, iterate \d+ ms \(the last pass: [1-9]\d* turns, 0 pixels left\), count \d+ ms, show \d+ ms, other \d+ ms$/.test(await text('timing')), `the status says where the time went (${await text('timing')})`);
   await passTime('sea horses, perturbation', n);
-  // The twin of `shot` runs every iteration, the app starts past the first ones (the series), and at
-  // rest the limit rises, so more of the chaotic pixels have a colour.
-  await pixels('sea horses', 0.95);
+  await exact('sea horses');
+  await pixels('sea horses', 0.83);
   // In by 2 octaves and back, while the GPU ends no step: the levels have the old picture, and the
   // glide ends on its pixels.
   {
@@ -463,8 +464,6 @@ if (mode === 'www') {
     check(/^the finished ones of (99|100)% of the pixels stay$/.test(await text('kept')), `the old view is kept whole (${await text('kept')})`);
     await exact('wheel in and back');
   }
-  // The twin of a reused orbit computes a new one at the new center, which moves single pixels
-  // at the boundary of the set (their count is chaotic), so the bound is lower.
   old = await canvas();
   await step('pan with the orbit', () => drag(40, 0, async () => {
     await preview('during the drag with the orbit', old, (x, y) => [x - 40, y]);
@@ -472,7 +471,7 @@ if (mode === 'www') {
   }));
   await strip('during the drag with the orbit', during);
   check((await text('orbit')) === 'orbit reused', `a pan reuses the orbit (${await text('orbit')})`);
-  await pixels('pan with the orbit', 0.85);
+  await pixels('pan with the orbit', 0.73);
   await exact('pan with the orbit');
   // A GPU that does not end a tile of a level: the frames go on without it.
   old = await canvas();
@@ -495,23 +494,25 @@ if (mode === 'www') {
   }));
   await step('zoom with the orbit', () => page.click('#in'));
   check((await text('orbit')) === 'orbit reused', `a zoom step reuses the orbit (${await text('orbit')})`);
-  // The colours follow the fraction of the count, so more of the chaotic pixels show another one.
-  await pixels('zoom with the orbit', 0.8);
-  await exact('zoom with the orbit', 0.8);
+  // A third of this view is chaotic: a pixel spans over 1000 counts there.
+  await pixels('zoom with the orbit', 0.62);
+  await exact('zoom with the orbit');
   await step('zoom out with the orbit', () => page.click('#out'));
   check((await text('orbit')) === 'orbit reused', `a zoom step out reuses the orbit (${await text('orbit')})`);
-  await exact('zoom out with the orbit', 0.8);
+  await pixels('zoom out with the orbit', 0.65);
+  await exact('zoom out with the orbit');
   // The full look with a reference orbit: the light and the glow come from the neighbours of
   // each pixel, so one chaotic pixel moves five.
   {
     // First the picture alone: the GPU holds the samples.
     await holdAt('message', 'done');
     const lit = await press();
-    const one = await same(true);
-    check(lit.full && (await text('samples')) === '1 of 16' && one >= least(0.995), `the full look again, with one sample: ${(one * 100).toFixed(2)}% of the pixels equal the twin with the same reference (${await text('samples')})`);
+    check(lit.full && (await text('samples')) === '1 of 16', `the full look again, with one sample (${await text('samples')})`);
+    await exact('the full look, one sample');
+    await pixels('the full look, one sample', 0.69);
     await page.evaluate(() => (window.boinkHold = false));
     await smooth('the full look with the orbit');
-    await mean('the full look with the orbit');
+    await exact('the full look with the orbit');
     await press();
     // A GPU that does not end a sample: the frames of a wheel turn do not wait for it, no sample comes
     // after the turn began, and the buffers of the samples are freed.
@@ -541,7 +542,7 @@ if (mode === 'www') {
       check((await page.evaluate(() => window.mixed)) === 0, 'no sample is shown after the turn began');
     });
     await smooth('after the wheel turn');
-    await mean('samples after a wheel turn');
+    await exact('samples after a wheel turn');
     const left = (await page.evaluate(async () => (await import('/gpu.js')).gpuStats())).task;
     check(await until(async () => (await page.evaluate(async () => (await import('/gpu.js')).gpuStats())).task.length === 0, 2000), `the samples leave no buffer behind (${JSON.stringify(left)})`);
     await page.click('#seahorse');
@@ -563,7 +564,7 @@ if (mode === 'www') {
   // are freed, and the picture that stays is the new view's.
   const stats = () => page.evaluate(async () => (await import('/gpu.js')).gpuStats());
   await page.click('#seahorse');
-  await until(async () => (await text('message')) === 'done' && (await text('method')) === 'perturbation', 90000);
+  await until(async () => (await text('message')) === 'done' && (await text('method')) === 'perturbation', LONG);
   // A drag there and back stops the render on the way; it goes on from the pass it had reached, so
   // its first pass finishes pixels: from nothing, that pass would finish none of those that were left.
   await page.evaluate(() => {
@@ -577,12 +578,12 @@ if (mode === 'www') {
   await page.setViewportSize({ width: 1000, height: 800 });
   check(await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number(await text('passes')) >= 1 && Number((await text('shot')).split(' ')[0]) > 600), `a resize renders again (${await text('shot').then((s) => s.split(' ').slice(0, 2).join('x'))})`);
   // A hardware GPU is done by now: no render to stop, so only the kept share is checked there.
-  if (!process.env.HARDWARE_GPU) check(await until(() => page.evaluate(() => window.lefts.some(([, left]) => left > 0)), 90000), 'the large render is on its way');
+  if (!process.env.HARDWARE_GPU) check(await until(() => page.evaluate(() => window.lefts.some(([, left]) => left > 0)), LONG), 'the large render is on its way');
   await drag(9, 0, async () => {
     const b = await box();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   });
-  check(await until(async () => (await text('message')) === 'done', 90000), 'the render goes on after the drag');
+  check(await until(async () => (await text('message')) === 'done', LONG), 'the render goes on after the drag');
   const lefts = await page.evaluate(() => window.lefts);
   // The render that goes on starts at pass 0.
   const again = lefts.findLastIndex(([pass]) => pass === 0);
@@ -592,11 +593,11 @@ if (mode === 'www') {
   await exact('resumed');
   // A press stops the render, so that a drag has the GPU; with no drag it goes on.
   await page.setViewportSize({ width: 1100, height: 850 });
-  await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number((await text('shot')).split(' ')[0]) > 800, 90000);
+  await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number((await text('shot')).split(' ')[0]) > 800, LONG);
   await page.mouse.down();
   await page.waitForTimeout(100);
   await page.mouse.up();
-  check(await until(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing')), 90000), `the render goes on after a click (${await text('message')}, ${await text('timing')})`);
+  check(await until(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing')), LONG), `the render goes on after a click (${await text('message')}, ${await text('timing')})`);
   await exact('after a click');
   n = await frameCount();
   // The GPU holds this render after its first pass, so that it is still on its way when the new
@@ -634,7 +635,8 @@ if (mode === 'www') {
   // The status line alone does not tell: a short old render may end before the new one.
   const more = (await deepRuns()) - ran;
   check(more === 0 && (await text('passes')) === last && (await text('method')) === 'F32', `no pass of the old view comes after (${more} passes, ${last} then ${await text('passes')}, ${await text('method')})`);
-  await pixels('after the cancel', 0.999);
+  await exact('after the cancel');
+  await pixels('after the cancel', 0.98);
 }
 check(errors.length === 0, `no console error (${JSON.stringify(errors.slice(0, 3))})`);
 await browser.close();

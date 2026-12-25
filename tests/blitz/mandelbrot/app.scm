@@ -1,10 +1,11 @@
 ; examples/blitz/mandelbrot (GPU11b): the Mandelbrot explorer on Blitz with the GPU of lavapipe or
 ; SwiftShader and no window. `host surface` compares the pixels of the canvas with the CPU twin of
 ; the kernels (tests/mandelbrot/twin.roc) for the view that `#shot` names. The surface is
-; so small that the first pass of each view (`Render.first_chunk`) reaches the limit: one pass. With `#shot` the twin takes a reference at the new center, which moves
-; single pixels at the boundary of the set (the bound is 99% in F32, 90% with a kept orbit, as
-; tests/e2e/mandelbrot_web.mjs; 85% for the zoom step with a kept orbit, where the colours of the
-; smooth count show more of the chaotic pixels); with `#drawn` it takes the app's own, and every pixel is the same.
+; so small that the first pass of each view (`Render.first_chunk`) reaches the limit of the depth: one pass,
+; and one for each round at rest. With `#drawn` the twin takes the app's own reference, and every pixel is the
+; same. With `#shot` it takes one at the center of the view and runs every iteration, and leaves out the
+; pixels that such a change of rounding may colour in another way (alpha 0, so they count as different here):
+; the bound is just below the share of the others in this view, so nearly all of them must be equal.
 (test "Mandelbrot on Blitz: passes, pan, zoom, the worker's orbit and its reuse, a canceled render"
   (setup
     (app "examples/blitz/mandelbrot/app.roc")
@@ -22,12 +23,12 @@
     (click (css "#plain"))
     (until 30000 (expect-text (css "#kept") "99% of the pixels go on"))
     (until 30000 (expect-text (css "#message") "done"))
-    (only blitz (host surface "#fractal" "#shot" "99.9"))
+    (only blitz (host surface "#fractal" "#shot" "98.2"))
     (only blitz (drag (css "#fractal") 0.5 0.5 0.75 0.5))
     (until 30000 (expect-text (css "#shot") "224 140 -1.7000000327825546264648437500000000000e0 0 1068468985 -6 4800 direct"))
     (until 30000 (expect-text (css "#message") "done"))
     (expect-text (css "#passes") "1")
-    (only blitz (host surface "#fractal" "#shot" "99"))
+    (only blitz (host surface "#fractal" "#shot" "98.2"))
     (only blitz (host surface "#fractal" "#drawn" "99.9"))
     (expect-text (css "#kept") "75% of the pixels go on")
     ; A notch: a glide of the view (off the middle; tests/e2e/mandelbrot_web.mjs checks where it goes).
@@ -35,7 +36,7 @@
     ; The last bits of the center depend on the frames of the glide, so not `#shot`: the pixels.
     (until 30000 (expect-text (css "#kept") "nothing kept"))
     (until 30000 (expect-text (css "#message") "done"))
-    (only blitz (host surface "#fractal" "#shot" "99"))
+    (only blitz (host surface "#fractal" "#shot" "98.4"))
     (only blitz (host surface "#fractal" "#drawn" "99.9"))
     (click (css "#seahorse"))
     (only blitz (await-work))
@@ -44,7 +45,7 @@
     (expect-text (css "#method") "perturbation")
     (expect-text (css "#orbit") "new orbit")
     (expect-text (css "#passes") "6")
-    (only blitz (host surface "#fractal" "#shot" "95"))
+    (only blitz (host surface "#fractal" "#shot" "83.7"))
     ; The full look of this view (light and glow from the neighbours of each pixel), and back.
     (click (css "#plain"))
     (until 30000 (expect-text (css "#kept") "99% of the pixels go on"))
@@ -59,13 +60,13 @@
     (until 30000 (expect-text (css "#message") "done"))
     (expect-text (css "#orbit") "orbit reused")
     (expect-text (css "#passes") "3")
-    (only blitz (host surface "#fractal" "#shot" "85"))
+    (only blitz (host surface "#fractal" "#shot" "72.6"))
     (only blitz (host surface "#fractal" "#drawn" "99.9"))
     (click (css "#in"))
     (until 30000 (expect-text (css "#shot") "224 140 -7.43644208465714773304000573261873796582221984863281250000e-1 1.31826054205326420598609615808527451008558273315429687500e-1 1073048892 -29 1350 perturb"))
     (until 30000 (expect-text (css "#message") "done"))
     (expect-text (css "#orbit") "orbit reused")
-    (only blitz (host surface "#fractal" "#shot" "80"))
+    (only blitz (host surface "#fractal" "#shot" "59.6"))
     (only blitz (host surface "#fractal" "#drawn" "99.9"))
     (expect-text (css "#kept") "25% of the pixels go on")
     (click (css "#deep"))
@@ -75,12 +76,12 @@
     (expect-text (css "#method") "perturbation with the approximation table")
     (expect-text (css "#orbit") "new orbit")
     (expect-text (css "#passes") "1")
-    (only blitz (host surface "#fractal" "#shot" "99"))
+    (only blitz (host surface "#fractal" "#shot" "99.5"))
     (only blitz (drag (css "#fractal") 0.5 0.5 0.7 0.5))
     (until 30000 (expect-text (css "#shot") "224 140 -3.214285601681283586864416444057837731009250899591186839969643440628743746856e-31 1.000000000000000000000000000000000000000000000000000000000000000000000000000e0 1066686961 -107 5250 perturb"))
     (until 30000 (expect-text (css "#message") "done"))
     (expect-text (css "#orbit") "orbit reused")
-    (only blitz (host surface "#fractal" "#shot" "99"))
+    (only blitz (host surface "#fractal" "#shot" "99.4"))
     (click (css "#seahorse"))
     (only blitz (await-work))
     (until 30000 (expect-text (css "#method") "perturbation"))
@@ -90,7 +91,7 @@
     (wait 1000)
     (expect-text (css "#passes") "5")
     (expect-text (css "#method") "F32")
-    (only blitz (host surface "#fractal" "#shot" "99.9"))
+    (only blitz (host surface "#fractal" "#shot" "98.2"))
     ; The canceled render and the ones before it left no buffer behind.
     (only blitz (host gpu-task 0))
     (expect-law)))

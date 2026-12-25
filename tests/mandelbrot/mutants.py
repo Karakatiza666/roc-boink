@@ -145,6 +145,7 @@ muts = [
     ("rest: there is no round", T, "var $going = Rest.worth(pixels - $escaped, pixels)", "var $going = Bool.False"),
     ("rest: a pan starts at the limit of the depth", T, "limit.max(view.limit.min(Rest.most(base)))", "limit"),
     ("rest: a grid of another pixel size counts", T, "if (view.scale == pixel) limit.max", "if (view.limit > 0) limit.max"),
+    ("reuse: a pixel whose state is lost stays inside at a higher limit", M, "		} else if params.reuse == 2 and done != 3 {\n			0\n", "		} else if params.reuse == 2 {\n			done\n"),
     ("samples: all at the center of the pixel", X, "if (k == 0) { x: 0, y: 0 }", "if (k < 99) { x: 0, y: 0 }"),
     ("samples: more pixels count as flat", X, "(if (a > b) a - b else b - a) <= 16384", "(if (a > b) a - b else b - a) <= 163840"),
     ("samples: a pixel at the edge of the set is flat", X, "			a == b\n", "			b != 0\n"),

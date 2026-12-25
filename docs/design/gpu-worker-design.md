@@ -844,7 +844,7 @@ Time of a jump to a view, from the click to "done" (headless Chromium, median of
 | Spiral, `2^-142` | 490 ms | 124 ms | 1370 ms | 308 ms |
 | Spiral, `2^-341` | 513 ms | 138 ms | 1416 ms | 304 ms |
 
-On that GPU 1 to 4 % of the pixels near the boundary differ from the CPU twin, with the old kernels and the new ones alike; on SwiftShader none do. A dispatch waits for the GPU by itself, so a pass costs about 5 ms of waits besides its work (`reduce` and the read), and a present waits for the next animation frame.
+On that GPU 1 to 4 % of the pixels near the boundary differ from the CPU twin, with the old kernels and the new ones alike; on SwiftShader none do. With the higher limit at rest it is up to 17 % in a sea horse view, where a pixel spans over 1000 counts. That is rounding, not an error: against an iteration in quad precision the GPU has 83.7 % of those pixels right and the twin 83.1 %, both place half of the pixels within `2^-14` of a pixel, and the picture that the app put together from kept pixels equals one drawn from nothing on the same GPU. So the browser spec compares with that one (`tests/e2e/mandelbrot_fresh.mjs`, every pixel), and with the twin where a move by 1/256 of a pixel does not change the colour (at least 99.95 % on any GPU). A dispatch waits for the GPU by itself, so a pass costs about 5 ms of waits besides its work (`reduce` and the read), and a present waits for the next animation frame.
 
 ### 8.6 The kept picture and the sketch
 

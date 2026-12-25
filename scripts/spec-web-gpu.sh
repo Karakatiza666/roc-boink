@@ -7,20 +7,21 @@
 # Last, the spec of examples/mandelbrot (tests/e2e/mandelbrot_web.mjs): on www, on a built site,
 # and its mutants, each a copy of the app with one change (zig build boink first).
 # Usage: spec-web-gpu.sh <roc> <opt> <port> [part]. Work files: .tmp/spec-web-gpu/ (with a part,
-# .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts, each well under 300 s (zig build
-# spec-web-gpu-1 to -4): 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5,
-# 3 the mutants 6 to 10, 4 the mutants 11 to 14. No part runs all of them; no part runs
+# .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts, each under 300 s (zig build
+# spec-web-gpu-1 to -8): 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5,
+# 3 the mutants 6 to 10, 4 the mutants 11 to 14, 5 to 8 the mutants of the Mandelbrot app
+# (app_mutant_here). No part runs all of them; no part runs
 # twice. Parts share build/$opt, so they hold .tmp/spec-web-gpu.lock: one runs at a time.
-# No part (zig build spec-web-gpu runs the four parts) runs all of them in one process.
+# No part (zig build spec-web-gpu runs the eight parts) runs all of them in one process.
 # BLESS=1 writes the goldens from the lines (no mutant).
 . "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 base_port=$3 part=${4:-}
-case $part in '' | 1 | 2 | 3 | 4) ;; *) echo "spec-web-gpu: no part $part (1 to 4)" >&2; exit 2 ;; esac
+case $part in '' | [1-8]) ;; *) echo "spec-web-gpu: no part $part (1 to 8)" >&2; exit 2 ;; esac
 cd "$root" || exit 2
-# Parts 2 to 4 under BLESS write no goldens: they have nothing to do.
+# Parts 2 to 8 under BLESS write no goldens: they have nothing to do.
 [ -n "${BLESS:-}" ] && [ -n "$part" ] && [ "$part" != 1 ] && exit 0
 export TMPDIR=$root/.tmp/tmp
 work=$root/.tmp/spec-web-gpu${part:+-$part}
@@ -33,7 +34,8 @@ pw="$root/tools/playwright/node_modules/.bin"
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm)
 
-# The spec apps and the web runner: the specs and the mutants need them (the Mandelbrot app does not).
+# The spec apps and the web runner: the specs and the gpu.js mutants need them (the Mandelbrot app does not).
+if [ "${part:-1}" -le 4 ]; then
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/mandelbrot_gpu.roc "build/$opt/mandelbrot_gpu.wasm" > "$work/mandelbrot.log" 2>&1 ||
@@ -41,6 +43,7 @@ scripts/roc-build-app.sh "$roc" "$opt" tests/spec/mandelbrot_gpu.roc "build/$opt
 # roc exits 2 on a warning (roc-playwright 0.15.1 has one), so the binary decides.
 "$roc" build $ROC_LOWER --output="$work/web.bin" tests/spec/web.roc > "$work/web.build" 2>&1
 [ -x "$work/web.bin" ] || { cat "$work/web.build" >&2; echo "spec-web-gpu: the web runner did not build" >&2; exit 1; }
+fi
 
 # serve DIR LOG: serve.mjs in DIR on a free port from base_port; sets srv and url.
 serve() {
@@ -133,14 +136,15 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	wait $srv 2> /dev/null
 done
 
-# The Mandelbrot app: the page's pixels against the CPU twin of its kernels (part 1).
-if [ -z "$part" ] || [ "$part" = 1 ]; then
+# The Mandelbrot app: the page's pixels against the CPU twin of its kernels (part 1), and its mutants (parts 5 to 8).
+case $part in 2 | 3 | 4) exit $bad ;; esac
 # The Blitz app (tests/blitz/mandelbrot) has a copy of the page, byte for byte.
 cmp examples/mandelbrot/Mandelbrot.boink examples/blitz/mandelbrot/Mandelbrot.boink || bad=1
 export PW="$root/tools/playwright/node_modules/playwright/index.mjs"
 "$roc" build $ROC_LOWER --opt=speed --output="$work/twin" tests/mandelbrot/twin.roc > "$work/twin.build" 2>&1
 [ -x "$work/twin" ] || { cat "$work/twin.build" >&2; echo "spec-web-gpu: tests/mandelbrot/twin.roc did not build" >&2; exit 1; }
 mandelbrot() { timeout 400 node tests/e2e/mandelbrot_web.mjs "$@" "$work/twin"; }
+if [ -z "$part" ] || [ "$part" = 1 ]; then
 scripts/roc-build-app.sh "$roc" "$opt" examples/mandelbrot/app.roc "build/$opt/mandelbrot.wasm" > "$work/explorer.log" 2>&1 ||
 	{ cat "$work/explorer.log" >&2; echo "spec-web-gpu: examples/mandelbrot did not build" >&2; exit 1; }
 mandelbrot www platforms/web/www "build/$opt/mandelbrot.wasm" || bad=1
@@ -156,6 +160,15 @@ else
 	echo "spec-web-gpu: boink build made no Mandelbrot site" >&2
 	bad=1
 fi
+fi
+[ "$part" = 1 ] && exit $bad
+# app_mutant_here K: whether this part runs mutant K of the app.
+app_mutant_here() {
+	case $part in
+	'') return 0 ;;
+	*) [ $((($1 - 1) % 4 + 5)) = "$part" ] ;;
+	esac
+}
 # Mutants: name, the file of the app, its text, its replacement.
 mutants=(
 	'a new view does not cancel the old render' Mandelbrot.boink 'ctx.latest!("render", Explorer.render!)' 'ctx.run!(Explorer.render!)'
@@ -179,8 +192,11 @@ mutants=(
 			ctx.cancel!("render")
 			ctx.first!("live"' 'fling = Camera.still
 			ctx.first!("live"'
+	'the samples stop at the limit of the depth' explorer/Explorer.roc 'Sampler.run!(gpu, target, picture, use.sources' 'Sampler.run!(gpu, target, { ..picture, view: { ..picture.view, limit: Camera.limit(picture.view.scale) } }, use.sources'
+	'the picture is a 64th of a pixel off' explorer/Explorer.roc '		offset: Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '		offset: (|at| { x: at.x + 0.015625, y: at.y })(Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height))'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do
+	app_mutant_here $((i / 4 + 1)) || continue
 	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
 	dir=.tmp/mandelbrot-mutant-$((i / 4 + 1))
 	rm -rf "$dir"
@@ -190,12 +206,12 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 		{ echo "spec-web-gpu: mutant '$name': its text is not in $f" >&2; bad=1; continue; }
 	scripts/roc-build-app.sh "$roc" "$opt" "$dir/app.roc" "$dir/app.wasm" > "$dir/build.log" 2>&1 ||
 		{ cat "$dir/build.log" >&2; echo "spec-web-gpu: mutant '$name' did not build" >&2; bad=1; continue; }
+	since=$SECONDS
 	if GPU_FAST=1 mandelbrot www platforms/web/www "$dir/app.wasm" > "$dir/log" 2>&1; then
 		echo "spec-web-gpu: mutant '$name' survived (log $dir/log)" >&2
 		bad=1
 	else
-		echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$dir/log")"
+		echo "spec-web-gpu: mutant '$name' killed after $((SECONDS - since)) s: $(grep -m1 '^FAIL' "$dir/log")"
 	fi
 done
-fi
 exit $bad
