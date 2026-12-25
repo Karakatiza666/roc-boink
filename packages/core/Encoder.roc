@@ -9,7 +9,8 @@ import GpuDevice
 ##
 ## The host checks the whole list first: a bad record gives `CommandInvalid` and nothing runs.
 ## A render pass in the list of an arrival turn (`Frame.Input.turn`) is a bad record.
-## `Gpu.submit!` sends a list from a task; a frame loop returns one as `Frame.Out.commands`.
+## `Gpu.submit!` and `Gpu.send!` send a list from a task; a frame loop returns one as
+## `Frame.Out.commands`. `fold` reads the records back, for a CPU fake of a GPU handle.
 ##
 ## A dispatch is followed by its `n` entries, in binding order: `bind` after `dispatch` and
 ## `dispatch_grid`, `bind_at` after `dispatch_groups` and `dispatch_indirect`. `write_header` and `post_header` are
@@ -34,6 +35,47 @@ Encoder :: { bytes : List(U8) }.{
 
 	## The depth texture of a pass and the value that `Clear` writes into it.
 	Depth : [NoDepth, Depth(GpuDevice.Texture, F32)]
+
+	## One record of a list, as `fold` gives it. Handles are their `id`. `Dispatch`: a `dispatch`
+	## (`y` and `z` are 1) or a `dispatch_grid`; `x`, `y`, `z` count invocations. In
+	## `DispatchGroups` they count workgroups. `Other`: the op of every other record (render,
+	## `mark`, `post`).
+	Record : [
+		WriteBuffer({ buffer : U64, offset : U64, data : List(U8) }),
+		Dispatch({ pipeline : U64, x : U32, y : U32, z : U32, binds : List(U64) }),
+		DispatchGroups({ pipeline : U64, x : U32, y : U32, z : U32, binds : List(Encoder.Window) }),
+		DispatchIndirect({ pipeline : U64, args : U64, offset : U64, binds : List(Encoder.Window) }),
+		CopyBuffer({ source : U64, source_offset : U64, target : U64, target_offset : U64, count : U64 }),
+		ClearBuffer({ buffer : U64, offset : U64, count : U64 }),
+		ReadBuffer({ buffer : U64, offset : U64, count : U32, tag : U32, stamp : U64 }),
+		Other(U32),
+	]
+
+	## An entry of `bind_at`.
+	Window : { id : U64, offset : U64, size : U64 }
+
+	## The records of the list in order. A record that does not fit in the list ends the fold. It
+	## checks no more than that: the host checks a list.
+	fold : Encoder, a, (a, Encoder.Record -> a) -> a
+	fold = |e, init, f| {
+		b = e.bytes
+		var $acc = init
+		var $at = 4.U64
+		var $on = Bool.True
+		while $on and $at + 4 <= b.len() {
+			head = read_u32(b, $at)
+			short = head.shr_zf_wrap(16).to_u64()
+			(len, args) = if (short == 0) (read_u32(b, $at + 4).to_u64(), $at + 8) else (short, $at + 4)
+			end = $at + 4 * len
+			if len == 0 or end > b.len() or end < args {
+				$on = Bool.False
+			} else {
+				$acc = f($acc, record_of(b, head.bitwise_and(0xFFFF), args, end))
+				$at = end
+			}
+		}
+		$acc
+	}
 
 	## A list with the contract word only.
 	new : {} -> Encoder
@@ -338,6 +380,42 @@ Encoder :: { bytes : List(U8) }.{
 		e.u32(x.to_u32_wrap()).u32(x.shr_zf_wrap(32).to_u32_wrap())
 }
 
+# The word at byte `at`; 0 past the end.
+read_u32 : List(U8), U64 -> U32
+read_u32 = |b, at| U32.from_le_bytes(b, at) ?? 0
+
+# The record of `op`, whose arguments are the bytes from `args` to `end`.
+record_of : List(U8), U32, U64, U64 -> Encoder.Record
+record_of = |b, op, args, end| {
+	# Argument word `i`, the 64-bit value from word `i`, the bytes from word `i`.
+	arg = |i| if (args + 4 * i < end) read_u32(b, args + 4 * i) else 0
+	id = |i| arg(i).to_u64()
+	wide_at = |i| id(i) + id(i + 1).shl_wrap(32)
+	data = |i, count| b.sublist({ start: args + 4 * i, len: count.to_u64().min(end - args.min(end)) })
+	# The entries from word `first`, at most `n`, of `size` words each.
+	entries = |first, n, size| {
+		var $out = []
+		var $i = 0.U64
+		while $i < n and args + 4 * (first + size * ($i + 1)) <= end {
+			$out = $out.append(first + size * $i)
+			$i = $i + 1
+		}
+		$out
+	}
+	windows = |first, n| entries(first, n, 5).map(|w| { id: id(w), offset: wide_at(w + 1), size: wide_at(w + 3) })
+	match op {
+		0x0201 => WriteBuffer({ buffer: id(0), offset: wide_at(1), data: data(4, arg(3)) })
+		0x0203 => Dispatch({ pipeline: id(0), x: arg(1), y: 1, z: 1, binds: entries(3, id(2), 1).map(id) })
+		0x0204 => Dispatch({ pipeline: id(0), x: arg(1), y: arg(2), z: arg(3), binds: entries(5, id(4), 1).map(id) })
+		0x0205 => DispatchGroups({ pipeline: id(0), x: arg(1), y: arg(2), z: arg(3), binds: windows(5, id(4)) })
+		0x0206 => CopyBuffer({ source: id(0), source_offset: wide_at(1), target: id(3), target_offset: wide_at(4), count: wide_at(6) })
+		0x0207 => ClearBuffer({ buffer: id(0), offset: wide_at(1), count: wide_at(3) })
+		0x0208 => ReadBuffer({ buffer: id(0), offset: wide_at(1), count: arg(3), tag: arg(4), stamp: wide_at(5) })
+		0x0209 => DispatchIndirect({ pipeline: id(0), args: id(1), offset: wide_at(2), binds: windows(5, id(4)) })
+		_ => Other(op)
+	}
+}
+
 # The words of `count` bytes.
 words_of : U32 -> U64
 words_of = |count| (count.to_u64() + 3) // 4
@@ -472,3 +550,34 @@ expect words(Encoder.new({}).post_header(1, 0, 262120)) == [0xFFFF_0601, 1, 0, 0
 expect words(Encoder.new({}).dispatch_groups(pipe, { x: 1, y: 1, z: 1 }, 13105)) == [0xFFFB_0205, 3, 1, 1, 1, 13105]
 
 expect words(Encoder.new({}).dispatch_groups(pipe, { x: 1, y: 1, z: 1 }, 13106)) == [0x0205, 65537, 3, 1, 1, 1, 13106]
+
+# ------------------------------------------------------------ tests: `fold`
+
+records : Encoder -> List(Encoder.Record)
+records = |e| e.fold([], |acc, r| acc.append(r))
+
+expect records(Encoder.new({})) == []
+
+expect records(Encoder.new({}).write_buffer(buf, big, [1, 2, 3, 4, 5]).mark("x")) == [WriteBuffer({ buffer: 7, offset: big, data: [1, 2, 3, 4, 5] }), Other(0x0401)]
+
+expect records(Encoder.new({}).dispatch(pipe, 100, 2).bind(7).bind(9)) == [Dispatch({ pipeline: 3, x: 100, y: 1, z: 1, binds: [7, 9] })]
+
+expect records(Encoder.new({}).dispatch_grid(pipe, { x: 4, y: 5, z: 6 }, 1).bind(7)) == [Dispatch({ pipeline: 3, x: 4, y: 5, z: 6, binds: [7] })]
+
+expect records(Encoder.new({}).dispatch_groups(pipe, { x: 4, y: 5, z: 6 }, 2).bind_at(7, 256, 512).bind_at(9, big, big + 1)) == [DispatchGroups({ pipeline: 3, x: 4, y: 5, z: 6, binds: [{ id: 7, offset: 256, size: 512 }, { id: 9, offset: big, size: big + 1 }] })]
+
+expect records(Encoder.new({}).dispatch_indirect(pipe, buf, big, 1).bind_at(9, 256, 4)) == [DispatchIndirect({ pipeline: 3, args: 7, offset: big, binds: [{ id: 9, offset: 256, size: 4 }] })]
+
+expect records(Encoder.new({}).copy_buffer(buf, 4, other, big, big + 8)) == [CopyBuffer({ source: 7, source_offset: 4, target: 9, target_offset: big, count: big + 8 })]
+
+expect records(Encoder.new({}).clear_buffer(buf, big, 8).read_buffer(other, 4, 12, { tag: 5, stamp: big })) == [ClearBuffer({ buffer: 7, offset: big, count: 8 }), ReadBuffer({ buffer: 9, offset: 4, count: 12, tag: 5, stamp: big })]
+
+# The long form of a record.
+expect
+	records(Encoder.new({}).write_buffer(buf, 0, List.repeat(3, 262121)).end_pass())
+		== [WriteBuffer({ buffer: 7, offset: 0, data: List.repeat(3, 262121) }), Other(0x0102)]
+
+# More entries than the record holds, and a record past the end of the list.
+expect records(Encoder.new({}).dispatch(pipe, 1, 3).bind(7).end_pass()).len() <= 2
+
+expect records(Encoder.new({}).u32(0x0009_0206).u32(1)) == []

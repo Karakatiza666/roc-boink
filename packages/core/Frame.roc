@@ -82,7 +82,43 @@ Frame :: [].{
 	Arrivals :: { bytes : List(U8) }.{
 
 		from_bytes : List(U8) -> Frame.Arrivals
-		from_bytes = |bytes| { bytes: bytes }
+		from_bytes = |b| { bytes: b }
+
+		## No answers. With `answer`, a CPU fake of a GPU handle makes the answers of a list.
+		empty : {} -> Frame.Arrivals
+		empty = |{}| { bytes: [1, 0, 0, 0] }
+
+		## The answers and one more, done (status 200), of a task list (frame 0).
+		answer : Frame.Arrivals, { tag : U32, stamp : U64, bytes : List(U8) } -> Frame.Arrivals
+		answer = |arrivals, r| {
+			len = r.bytes.len()
+			header = [
+				(8 + (len + 3) // 4).to_u32_wrap(),
+				r.tag,
+				r.stamp.to_u32_wrap(),
+				r.stamp.shr_zf_wrap(32).to_u32_wrap(),
+				0,
+				0,
+				200,
+				len.to_u32_wrap(),
+			]
+			var $out = header.fold(
+				arrivals.bytes,
+				|b, w|
+					b.append(w.to_u8_wrap())
+					.append(w.shr_zf_wrap(8).to_u8_wrap())
+					.append(w.shr_zf_wrap(16).to_u8_wrap())
+					.append(w.shr_zf_wrap(24).to_u8_wrap()),
+			).concat(r.bytes)
+			while $out.len() % 4 != 0 {
+				$out = $out.append(0)
+			}
+			{ bytes: $out }
+		}
+
+		## The bytes of the list of answers.
+		bytes : Frame.Arrivals -> List(U8)
+		bytes = |arrivals| arrivals.bytes
 
 		## The answers in order. A broken record ends the fold.
 		fold : Frame.Arrivals, a, (a, Frame.Arrival -> a) -> a
@@ -438,3 +474,17 @@ expect {
 	r = Frame.advance(Frame.clock(0, 3), 10)
 	r.steps == 0 and r.clock.last_ns == 10
 }
+
+# The answers that a fake makes, read back: tag, stamp, frame, status and the bytes.
+read_back : Frame.Arrivals -> List((U32, U64, U64, U32, List(U8)))
+read_back = |all|
+	all.fold(
+		[],
+		|acc, a| acc.append((a.tag, a.stamp, a.frame, a.status, all.copy_into(a.at, a.len, List.repeat(0, a.len.to_u64()), 0))),
+	)
+
+expect read_back(Frame.Arrivals.empty({})) == []
+
+expect read_back(Frame.Arrivals.empty({}).answer({ tag: 5, stamp: 0x1_0000_0002, bytes: [1, 2, 3, 4, 5] }).answer({ tag: 6, stamp: 7, bytes: [] })) == [(5, 0x1_0000_0002, 0, 200, [1, 2, 3, 4, 5]), (6, 7, 0, 200, [])]
+
+expect Frame.Arrivals.empty({}).answer({ tag: 0, stamp: 0, bytes: [1] }).bytes().len() == 4 + 32 + 4

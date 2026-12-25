@@ -4,7 +4,7 @@ import Encoder
 import Frame
 
 ## Compute on the GPU: pipelines from WGSL kernels, dispatches, command lists (`Encoder`) and
-## the limits, over `Io.op!` kinds 121, 125, 136 and 137 (docs/design/gpu-worker-design.md 5.3,
+## the limits, over `Io.op!` kinds 121, 125, 136, 137 and 138 (docs/design/gpu-worker-design.md 5.3,
 ## 6.4, 6.5). Make the handle with `Gpu.on(device)`.
 ## It also forwards the buffer functions of `GpuDevice`, so `Gpu(s)` alone satisfies the compute
 ## alias of a package. A kernel is hand-written WGSL text; a translator package can make one too.
@@ -47,6 +47,16 @@ Gpu(s) :: { device : GpuDevice(s) }.{
 		timestamps : Bool,
 	}
 
+	## A command list that `send!` sent. It belongs to the task that sent it, until `wait!` or
+	## the end of that task.
+	Sent := { id : U64 }
+
+	## What a sent list gave (`wait!`). `arrivals`: the answers of its `read_buffer` records, in
+	## the order of the list. `busy_ns`: the time that the GPU spent on the list. `exact`: True
+	## when that time is from GPU timestamps; False when the host took it from the clock, from
+	## the later of the send and the end of the list before it, to the end of this list.
+	Done : { arrivals : Frame.Arrivals, busy_ns : U64, exact : Bool }
+
 	## One resource for a binding of a dispatch, in binding order.
 	Bind : [Buf(GpuDevice.Buffer), Tex(GpuDevice.Texture), Surf(GpuDevice.Surface)]
 
@@ -88,6 +98,41 @@ Gpu(s) :: { device : GpuDevice(s) }.{
 		Ok(Frame.Arrivals.from_bytes(a.body))
 	}
 
+	## Send one command list from a task and go on without waiting for the GPU: kind 136. Get the
+	## `read_buffer` answers and the time with `wait!`. `submit!` is `send!` and `wait!` in turn.
+	##
+	## `ahead` (1 to 4; a smaller or larger number counts as 1 or 4): when that many lists of
+	## this task are not finished, `send!` waits for the oldest one first. That wait is a
+	## cancellation point, and a canceled `send!` sends nothing. A list that was sent runs to its
+	## end.
+	##
+	## Lists run in the order of the calls, so a later `send!`, `write!`, `read!`, `dispatch!` or
+	## `frame!` sees their results. A bad record or a stale handle is the error of `send!`, and
+	## nothing of the list runs. An error that only the GPU library finds (a bind group that does
+	## not fit the shader, out of memory) is the error of `wait!`.
+	##
+	## A host that cannot send answers `Unsupported`. It can have run the list by then, so do not
+	## run the list again with `submit!`.
+	send! : Gpu(s), Encoder, { ahead : U32 } => Try(Gpu.Sent, GpuDevice.Error)
+	send! = |g, encoder, o| {
+		a = g.device.op!(136, ahead_num(o.ahead), "", encoder.bytes())?
+		sent_of(a.num)
+	}
+
+	## Wait until the GPU has finished a sent list: kind 138. Lists can be waited for in any
+	## order. A second `wait!` of the same list is `Invalid`. A task keeps at most 64 finished
+	## lists that it has not waited for: past that the oldest one with no read is dropped, and
+	## `wait!` on it is `Invalid`.
+	##
+	## Before you give the GPU more work because of `busy_ns`, add it up over several lists, and
+	## count a time below 1 ms as 1 ms: with more than one list in flight, a short list can seem
+	## to take almost no time. With `exact` False the time also holds the work of other programs.
+	wait! : Gpu(s), Gpu.Sent => Try(Gpu.Done, GpuDevice.Error)
+	wait! = |g, sent| {
+		a = g.device.op!(138, sent.id, "", [])?
+		Ok(done_of(a.text, a.body))
+	}
+
 	## The limits of the device: kind 137. A host without it gives the WebGPU defaults.
 	limits! : Gpu(s) => Try(Gpu.Limits, GpuDevice.Error)
 	limits! = |g|
@@ -120,6 +165,30 @@ Gpu(s) :: { device : GpuDevice(s) }.{
 	## `GpuDevice.frame!` on the device of the handle.
 	frame! : Gpu(s), GpuDevice.Surface => Try({}, GpuDevice.Error)
 	frame! = |g, sf| g.device.frame!(sf)
+}
+
+# Kind 136 `num` of a `send!`: 1 to 4 (0 is `submit!`).
+ahead_num : U32 -> U64
+ahead_num = |n| if (n < 1) 1 else if (n > 4) 4 else n.to_u64()
+
+# The answer of a `send!`: `num` is the ticket, from 1. A host that does not know `num` runs the
+# list as `submit!` and answers 0.
+sent_of : U64 -> Try(Gpu.Sent, GpuDevice.Error)
+sent_of = |num|
+	if (num == 0) {
+		Err(Unsupported("Gpu.send!: this host ran the list as submit! and gave no ticket"))
+	} else {
+		Ok({ id: num })
+	}
+
+# Kind 138: `text` "BUSY_NS\tEXACT" (EXACT 1 or 0), `body` the answers of the reads.
+done_of : Str, List(U8) -> Gpu.Done
+done_of = |text, body| {
+	(busy_ns, exact) = match text.split_first("\t") {
+		Ok({ before, after }) => (U64.from_str(before) ?? 0, after == "1")
+		Err(_) => (0, Bool.False)
+	}
+	{ arrivals: Frame.Arrivals.from_bytes(body), busy_ns, exact }
 }
 
 # Kind 137 `text`: a line "NAME VALUE" per limit. A line that is missing keeps the WebGPU
@@ -218,4 +287,34 @@ expect {
 expect {
 	l = limits_of("storage_buffers x\nnew_limit 3\nindirect 0")
 	l.storage_buffers == 8 and !l.indirect
+}
+
+expect ahead_num(0) == 1 and ahead_num(1) == 1 and ahead_num(2) == 2 and ahead_num(4) == 4 and ahead_num(5) == 4 and ahead_num(9) == 4
+
+expect
+	match sent_of(7) {
+		Ok(s) => s.id == 7
+		Err(_) => Bool.False
+	}
+
+expect
+	match sent_of(0) {
+		Err(Unsupported(_)) => Bool.True
+		_ => Bool.False
+	}
+
+expect {
+	body = Frame.Arrivals.empty({}).answer({ tag: 3, stamp: 4, bytes: [9] })
+	d = done_of("1500\t1", body.bytes())
+	d.busy_ns == 1500 and d.exact and d.arrivals.fold([], |acc, a| acc.append(a.tag)) == [3]
+}
+
+expect {
+	d = done_of("20\t0", [])
+	d.busy_ns == 20 and !d.exact
+}
+
+expect {
+	d = done_of("", [])
+	d.busy_ns == 0 and !d.exact
 }

@@ -454,8 +454,14 @@ The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. A
 | 131 | `GpuDevice` | texture | `num` packed size; `text` `FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE`; `body` bytes | 200 `num` texture; 3; 8; 9 | yes | 1 |
 | 132 | `GpuDevice` | sampler | `text` `FILTER\tWRAP_U\tWRAP_V\tWRAP_W\tCOMPARE\tANISOTROPY\tLOD_MIN\tLOD_MAX` | 200 `num` sampler; 3; 9 | yes | 2 |
 | 133 | `GpuDevice` | surface (`Target`) | `text` name | as 128, `text` `W\tH\tFORMAT` | yes | 2 |
-| 134 to 136 | `Render` | render pipeline; bind group; submit a command list | `gpu-game-design.md` 11.3 | | yes | 2 |
-| 137 to 139 | | kept free for GPU work | | | | |
+| 134, 135 | `Render` | render pipeline; bind group | `gpu-game-design.md` 11.3 | | yes | 2 |
+| 136 | `Gpu`, `Render` | submit a command list (`submit!`) | `num` 0; `body` the list | 200 `body` the readbacks, after the GPU; 3; 8; 9; 11 | yes | 2 |
+| 136 | `Gpu` | send a command list (`send!`) | `num` `ahead`, 1 to 4; `body` the list | 200 `num` the ticket, from 1, once the list is submitted; 3, 9 or 11 when the list did not run | yes | 3 |
+| 137 | `Gpu` | limits | | 200 `text` a line `NAME VALUE` per limit; 3 | yes | 2 |
+| 138 | `Gpu` | wait for a sent list (`wait!`) | `num` the ticket | 200 `body` the readbacks, `text` `BUSY_NS\tEXACT` (`EXACT` 1 or 0); 8; 9 (also: unknown ticket); 11 | yes | 3 |
+| 139 | | kept free for GPU work | | | | |
+
+Kind 138 and a `num` of 136 above 0 are not in any host yet. A host without them answers status 3 to kind 138 and runs kind 136 as `submit!` with `num` 0 in the answer; `send!` gives `Unsupported` for that answer.
 | 140 to 142 | `Worker` | submit; wait; cancel | section 7.1 | | 140 no, 141 yes, 142 no | 1 |
 | 143 to 145 | `Asset` | texture; sound; bytes | `gpu-game-design.md` 8.1 | | yes | 2 |
 | 146, 147 | `Audio` | commands; resume | `gpu-game-design.md` 9.1 | | 146 no, 147 yes | 2 |

@@ -9,6 +9,8 @@
 
 ### New
 
+- `Gpu.send!` sends a command list without a wait for the GPU, with at most `ahead` (1 to 4) lists of the task not finished, and `Gpu.wait!` gives its reads and the GPU time of the list (`Gpu.Sent`, `Gpu.Done`). No host runs them yet: `send!` gives `Unsupported`.
+- For CPU fakes of a GPU handle: `Encoder.fold` reads the records of a command list, and `Frame.Arrivals.empty` and `answer` make the answers of its reads.
 - `plugins/rocco`: a marked stub (README "Not built yet") for the 0.0.9 plugin plan: one `RoccoPlugin.plugin` for the own formats and, behind an `imports` option, Tiled, LDtk, glTF and CSV; the release artifact will be `plugin-rocco` (Talon: `roc-boink/plugin-rocco`). No code yet.
 - `core.Encoder` writes the GPU command list: buffer writes, compute dispatches (also a grid, and workgroups with windows of buffers), buffer copy, clear and read, marks and posts to a service. `Gpu.submit!` runs a list from a task and gives the reads back; `Gpu.limits!` gives the limits of the device.
 - Indirect dispatch and draw on the web and Blitz: `core.Encoder` has `dispatch_indirect`, `draw_indirect` and `draw_indexed_indirect`, which take their counts from a buffer with the `Indirect` usage, and `Gpu.limits!` says `indirect` there. The host refuses a buffer with no `Indirect` usage, an offset that is not a multiple of 4, arguments past the end of the buffer, and a dispatch that writes its own arguments.

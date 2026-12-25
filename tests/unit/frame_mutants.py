@@ -1,4 +1,4 @@
-# Mutants of the command list, the frame loop and the limits of core (Encoder, Frame, Gpu, Render): each
+# Mutants of the command list, the frame loop, `send!` and the limits of core (Encoder, Frame, Gpu, Render): each
 # edit must make an expect of those modules fail under `roc test`. Run by the test-roc step
 # (zig build test-roc), inside its capped job; alone: python3 -I tests/unit/frame_mutants.py [ROC]
 # Exits 1 when a mutant survives, does not apply or does not compile.
@@ -71,6 +71,23 @@ muts = [
     ("limits: names mixed", G, '"storage_binding" => { ..l, storage_binding: n }', '"storage_binding" => { ..l, buffer: n }'),
     ("limits: another default", G, "readback_records: 256,", "readback_records: 257,"),
     ("limits: any value turns indirect on", G, "indirect: n == 1 }", "indirect: n >= 0 }"),
+    ("send: ahead 0 stays 0", G, "if (n < 1) 1 else", "if (n < 1) 0 else"),
+    ("send: ahead has no upper bound", G, "else if (n > 4) 4 else", "else if (n > 99) 4 else"),
+    ("send: ticket 0 is a ticket", G, "if (num == 0) {", "if (num == 99) {"),
+    ("wait: exact read the wrong way", G, 'after == "1")', 'after == "0")'),
+    ("wait: the time is dropped", G, "(U64.from_str(before) ?? 0, after", "(0, after"),
+    ("wait: the reads are dropped", G, "arrivals: Frame.Arrivals.from_bytes(body), busy_ns", "arrivals: Frame.Arrivals.from_bytes([]), busy_ns"),
+    ("answer: no padding", F, "while $out.len() % 4 != 0 {", "while $out.len() % 4 == 99 {"),
+    ("answer: the size without the data", F, "(8 + (len + 3) // 4).to_u32_wrap(),", "8,"),
+    ("answer: stamp high word dropped", F, "r.stamp.shr_zf_wrap(32).to_u32_wrap(),", "0,"),
+    ("fold: the long form read as short", E, "if (short == 0) (read_u32", "if (short == 99999) (read_u32"),
+    ("fold: stops after one record", E, "$at = end\n", "$at = b.len()\n"),
+    ("fold: grid y and z swapped", E, "y: arg(2), z: arg(3), binds: entries(5", "y: arg(3), z: arg(2), binds: entries(5"),
+    ("fold: a window of 3 words", E, "entries(first, n, 5)", "entries(first, n, 3)"),
+    ("fold: 64 bits from one word", E, "wide_at = |i| id(i) + id(i + 1).shl_wrap(32)", "wide_at = |i| id(i)"),
+    ("fold: write data is the whole record", E, "count.to_u64().min(end - args.min(end))", "end - args.min(end)"),
+    ("fold: read tag and count swapped", E, "count: arg(3), tag: arg(4)", "count: arg(4), tag: arg(3)"),
+    ("fold: copy takes the source as target", E, "target: id(3)", "target: id(0)"),
 ]
 work = os.path.join(".tmp", "frame-mutants")
 killed = 0
