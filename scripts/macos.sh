@@ -138,6 +138,8 @@
 #                                      (gpu-nolib.steps), beside the program and in a Frameworks folder
 #                                      (gpu.steps: the groups kinds and owners), tests/macos/frame (the frame loop: frame-nolib.steps and
 #                                      frame.steps, and, reported, its display link), and, reported, a surface
+#   scripts/macos.sh gpu-check         `gpu` with stubs (no Mac needed): the libraries are beside the
+#                                      program for the cases with them alone; with a built-in mutant
 #   An app that uses core GpuDevice gets libboink_gpu.dylib and libwgpu_native.dylib (GPU_DIR) into
 #   Contents/Frameworks at `bundle`, and wgpu-native's notices (GPU_LICENSES, default
 #   GPU_DIR/THIRD_PARTY_LICENSES.md; both of zig build -Dgpu macos-gpu)
@@ -1202,10 +1204,11 @@ gpu() {
 	echo "macos: gpu: Metal device: $dev"
 	build gpu
 	uses_gpu "$exe" || { echo "macos: FAIL gpu: $exe has no mark of GpuDevice.open!"; return 1; }
-	# No library in the app: status 3, shown as the app's error.
+	build frame
+	# No library in the app: status 3, shown as the app's error. After both builds: each `boink build`
+	# puts the libraries beside its program.
 	rm -f "$OUT"/libboink_gpu.dylib "$OUT"/libwgpu_native.dylib
 	gpu_run nolib "$exe" tests/macos/gpu-nolib
-	build frame
 	gpu_run frame-nolib "$ROOT/$OUT/frame" tests/macos/frame-nolib
 	# Beside the program.
 	gpu_libs "$ROOT/$OUT"
@@ -1241,9 +1244,46 @@ gpu() {
 	echo "macos: gpu: pass"
 }
 
+# `gpu` with stubs for what needs a Mac, so its order of builds and library copies runs anywhere.
+# `build` puts the libraries beside the program, as `boink build` does; each step list answers its golden.
+gpu_stubbed() (
+	OUT=$OUT/gpu-check
+	rm -rf "$OUT"
+	mkdir -p "$OUT"
+	swift() { echo stub; }
+	gpu_libs() { mkdir -p "$1"; : > "$1/libboink_gpu.dylib"; : > "$1/libwgpu_native.dylib"; }
+	build() { : > "$OUT/$1"; gpu_libs "$OUT"; }
+	uses_gpu() { :; }
+	run_steps() { cp "${2%.steps}.out" "$3" 2> /dev/null || : > "$3"; }
+	gpu
+)
+
+gpu_check() {
+	local log body mutant
+	log=$(gpu_stubbed 2>&1 || true)
+	case $log in
+	*"macos: FAIL"*) echo "$log"; echo "macos: FAIL gpu-check"; return 1 ;;
+	*"macos: gpu: pass"*) ;;
+	*) echo "$log"; echo "macos: FAIL gpu-check: gpu did not reach its end"; return 1 ;;
+	esac
+	# The built-in mutant: `build frame` after the libraries are removed.
+	body=$(declare -f gpu)
+	mutant=${body/gpu_run frame-nolib/build frame; gpu_run frame-nolib}
+	[ "$mutant" != "$body" ] || { echo "macos: FAIL gpu-check: its mutant changes nothing"; return 1; }
+	log=$(eval "$mutant"; gpu_stubbed 2>&1 || true)
+	case $log in
+	*"macos: FAIL gpu frame-nolib: libboink_gpu.dylib"*) ;;
+	*) echo "$log"; echo "macos: FAIL gpu-check: its mutant passed"; return 1 ;;
+	esac
+	echo "macos: gpu-check: pass (each case of gpu runs with or without the libraries as its name says)"
+}
+
 # STEPS.steps on EXE, its transcript against STEPS.out (the Linux test host's golden).
 gpu_run() { # what exe steps
-	local what=$1 code=0 out=$OUT/gpu-$1.out
+	local what=$1 code=0 out=$OUT/gpu-$1.out has=no want=no
+	[ ! -e "$(dirname "$2")/libboink_gpu.dylib" ] || has=yes
+	case $what in beside | frame) want=yes ;; esac
+	[ "$has" = "$want" ] || { echo "macos: FAIL gpu $what: libboink_gpu.dylib beside the program: $has, want $want"; return 1; }
 	BOINK_EXE=$2 run_steps gpu "$ROOT/$3.steps" "$out" || code=$?
 	show_err "$OUT/gpu-$what.err" "gpu $what"
 	diff -u "$3.out" "$out" || { echo "macos: FAIL gpu $what: the transcript differs from $3.out"; return 1; }
@@ -1320,6 +1360,7 @@ src-check)
 	fi
 	;;
 gpu) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh gpu" >&2; exit 2; }; gpu ;;
+gpu-check) gpu_check ;;
 deeplink) deeplink_test ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;
