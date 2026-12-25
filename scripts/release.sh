@@ -20,7 +20,7 @@
 #                                  and the add-ons; the server is part of boink). boink picks check/ or dev/
 #                                  with `--replace-dep <URL> <roc cache>/<hash>/check/main.roc`
 #                                  (zig/boink/src/stage.zig). Plain and template apps share it.
-# TODO(RS13): roc-boink-rocco (packages/rocco, alias `rocco`) is not bundled yet. Its bundle
+# TODO(RS13): rocco (packages/rocco, alias `rocco`) is not bundled yet. Its bundle
 # needs rocconstein 0.1.0: replace "../core/main.roc" by the core URL, and each
 # "../../.tmp/rocconstein/packages/<name>/main.roc" by the URL of the rocconstein 0.1.0
 # bundle <name> (packages/rocco/README.md).

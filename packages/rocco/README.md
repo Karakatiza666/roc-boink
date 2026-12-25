@@ -1,6 +1,6 @@
 # rocco
 
-The adapter from the [rocconstein](https://github.com/Karakatiza666/rocconstein) game packages to the Boink APIs `Frame`, `GpuDevice`, `Render` and `Worker`. The release artifact is `roc-boink-rocco` (`roc-boink/rocco` in a Talon registry). Apps import it as `rocco`.
+The adapter from the [rocconstein](https://github.com/Karakatiza666/rocconstein) game packages to the Boink APIs `Frame`, `GpuDevice`, `Render` and `Worker`. The release artifact is `rocco` (bundle `rocco-<hash>.tar.zst`; `roc-boink/rocco` in a Talon registry). Apps import it as `rocco`.
 
 | Module | Content |
 | --- | --- |
@@ -28,4 +28,4 @@ In an app inside this repository, name the same paths, for example `draw: "../..
 
 | Row | Work |
 | --- | --- |
-| RS13 | `scripts/release.sh` bundles `roc-boink-rocco`: it turns the `core` path into the core URL and each `.tmp/rocconstein` path into the URL of the rocconstein 0.1.0 bundle. Then `.rocconstein-version` names the 0.1.0 tag commit, and `roc-boink-rocco` leaves `PENDING` in `scripts/package-toml.py` |
+| RS13 | `scripts/release.sh` bundles `rocco`: it turns the `core` path into the core URL and each `.tmp/rocconstein` path into the URL of the rocconstein 0.1.0 bundle. Then `.rocconstein-version` names the 0.1.0 tag commit, and `rocco` leaves `PENDING` in `scripts/package-toml.py` |

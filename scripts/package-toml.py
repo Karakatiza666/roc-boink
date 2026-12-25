@@ -19,7 +19,7 @@ SOURCES = {
     "roc-boink-plugin-api": "packages/plugin",
     "roc-boink-dvui": "packages/dvui",
     "roc-boink-mobile": "packages/mobile",
-    "roc-boink-rocco": "packages/rocco",
+    "rocco": "packages/rocco",
     "roc-boink-web": "platforms/web",
     "roc-boink-blitz": "platforms/blitz",
     "roc-boink-macos": "platforms/macos",
@@ -32,8 +32,8 @@ SOURCES = {
 }
 
 # Bundles with a source that no release script makes yet. TODO(RS13): scripts/release.sh makes
-# roc-boink-rocco; remove it from here then.
-PENDING = {"roc-boink-rocco"}
+# rocco; remove it from here then.
+PENDING = {"rocco"}
 
 KEYS = {"description", "tags", "license", "docs", "examples"}
 DROPPED = {"roc", "roc-lang", "package", "library", "platform"}
