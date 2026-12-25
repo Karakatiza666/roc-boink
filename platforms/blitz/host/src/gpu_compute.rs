@@ -1,4 +1,4 @@
-//! The GPU kinds 120 to 137 on Blitz (docs/design/gpu-worker-design.md 6.5 to 6.8, milestone
+//! The GPU kinds 120 to 138 on Blitz (docs/design/gpu-worker-design.md 6.5 to 6.8, milestone
 //! M1): the port of platforms/web/www/gpu.js and hostlib/gpu/gpu.zig on `wgpu`. The wire forms,
 //! the statuses, the handle table, the owners and the pipeline cache key (the whole kind 121
 //! `body` and the source) are theirs.
@@ -6,7 +6,7 @@
 //! | Rule | How |
 //! | --- | --- |
 //! | Render | kinds 132, 134 and 135 are `render.rs`; kind 133 is the `Target` surface here (kind 128) |
-//! | Command lists | kinds 136 and 137 and the frame loop of `main.game` are `game.rs`, on this handle table |
+//! | Command lists | kinds 136 to 138 and the frame loop of `main.game` are `game.rs`, on this handle table |
 //! | Main stack | every wgpu call runs in `on_main` (`sched::call_on_main`), never on a fiber; a free from a fiber (kind 127, a scope's end) only moves the object to `dead`, dropped on the main stack |
 //! | Device (design 6.7, rule D1) | one per app: in a window app the device of the first window that has one (Vello's shared device; with `BOINK_SHARED_GPU=0` the first window's); with no window (the spec host, `--boink-run`, screenshots) a device of this module's own; no adapter: 6, `NoGpu` |
 //! | Surface on another device | `BOINK_SHARED_GPU=0` only: a canvas in a window with its own device answers 3 (no copy between devices) |
@@ -110,8 +110,8 @@ pub(crate) struct Dev {
 pub(crate) struct Job {
     pub(crate) device: wgpu::Device,
     pub(crate) index: wgpu::SubmissionIndex,
-    /// The completion to push after the wait; None when a map callback pushes it.
-    pub(crate) then: Option<(Waiter, Queue)>,
+    /// What to run after the wait, with whether it worked; None when a map callback does it.
+    pub(crate) then: Option<Box<dyn FnOnce(bool) + Send>>,
 }
 
 #[derive(Default)]
@@ -129,7 +129,7 @@ pub(crate) struct Gpu {
     /// Surfaces by element name.
     names: HashMap<String, u64>,
     dead: Vec<Obj>,
-    poll: Option<mpsc::Sender<Job>>,
+    poll: Option<(mpsc::Sender<Job>, std::thread::JoinHandle<()>)>,
     version: u64,
 }
 
@@ -439,23 +439,23 @@ fn halve(src: &[u8], w: u32, h: u32, n: u32, volume: bool, px: u32, srgb: bool) 
 }
 
 pub(crate) fn poller(g: &mut Gpu) -> mpsc::Sender<Job> {
-    g.poll
+    let (tx, _) = g.poll
         .get_or_insert_with(|| {
             let (tx, rx) = mpsc::channel::<Job>();
             let spawned = std::thread::Builder::new().name("boink-gpu-poll".into()).spawn(move || {
                 for j in rx {
-                    let _ = j.device.poll(wgpu::PollType::Wait { submission_index: Some(j.index), timeout: None });
-                    if let Some((w, q)) = j.then {
-                        q.push(Completion::new(w, 200, 0, Vec::new(), Vec::new()));
+                    let waited = j.device.poll(wgpu::PollType::Wait { submission_index: Some(j.index), timeout: None });
+                    if let Some(then) = j.then {
+                        then(waited.is_ok());
                     }
                 }
             });
-            if let Err(e) = spawned {
-                crate::roc::fatal(&format!("gpu: cannot start the poll thread: {e}"));
+            match spawned {
+                Ok(thread) => (tx, thread),
+                Err(e) => crate::roc::fatal(&format!("gpu: cannot start the poll thread: {e}")),
             }
-            tx
-        })
-        .clone()
+        });
+    tx.clone()
 }
 
 // ---------------------------------------------------------------- the window side
@@ -627,13 +627,27 @@ pub fn read_surface(name: &str) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((w, h, rgba))
 }
 
+/// A mapping buffer that is not needed any more: dropped on the main stack, from any stack.
+pub(crate) fn bury(buf: wgpu::Buffer) {
+    with(|g| g.dead.push(Obj::Staging { _buf: buf }));
+}
+
+/// The bit of a `TaskIo::own` id that stands for the sent lists of a scope (`game::end_scope`).
+pub(crate) const SENT: u64 = 1 << 57;
+
 /// A handle that a task's scope ends with (`tasks.rs`, owner `Task`): freed, from any stack.
 pub fn release(id: u64) {
     with(|g| g.free(id));
 }
 
-/// The end of the run: every handle goes, on the main stack.
+/// The end of the run: every handle goes, on the main stack. The poll thread ends first: a
+/// sent list that nobody waited for is still on it, and the device must not drop there while
+/// the process exits.
 pub fn shutdown() {
+    if let Some((tx, thread)) = with(|g| g.poll.take()) {
+        drop(tx);
+        let _ = thread.join();
+    }
     let all = with(|g| {
         g.names.clear();
         g.cache.clear();
@@ -654,11 +668,14 @@ pub trait TaskIo {
     fn wait(&mut self, start: &mut dyn FnMut(Waiter, Queue)) -> Option<Completion>;
     /// The handle belongs to the innermost scope of the running task.
     fn own(&mut self, id: u64);
+    /// The running task and its innermost scope.
+    fn scope(&mut self) -> (u64, u64);
+    fn canceled(&self) -> bool;
 }
 
-/// Kind `kind` (120 to 137) from a task.
+/// Kind `kind` (120 to 138) from a task.
 pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -> Reply {
-    if !matches!(kind, 120..=137) {
+    if !matches!(kind, 120..=138) {
         return fail(3, format!("not in this stage of the GPU kinds: kind {kind}"));
     }
     if kind == 127 {
@@ -698,7 +715,7 @@ pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -
             let r = on_main(|| with(|g| texture(g, num, text, body)));
             own(r, text.split('\t').nth(3).unwrap_or(""), 131, io)
         }
-        136 | 137 => crate::game::task(kind, body, io),
+        136..=138 => crate::game::task(kind, num, body, io),
         _ => fail(3, format!("not on this host: GPU kind {kind}")),
     }
 }
@@ -936,7 +953,8 @@ fn dispatch(pid: u64, text: &str, io: &mut dyn TaskIo) -> Reply {
     let mut job = Some((device, index));
     let r = io.wait(&mut |w, q| {
         if let Some((device, index)) = job.take() {
-            let _ = tx.send(Job { device, index, then: Some((w, q)) });
+            let then = move |_| q.push(Completion::new(w, 200, 0, Vec::new(), Vec::new()));
+            let _ = tx.send(Job { device, index, then: Some(Box::new(then)) });
         }
     });
     match r {

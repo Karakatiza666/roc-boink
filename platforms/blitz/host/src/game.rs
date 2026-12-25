@@ -11,6 +11,7 @@
 //! | Render records | 0x0101 to 0x010C; a depth texture of another size than the target skips the pass and reports `PassInvalid` (a task's list fails) |
 //! | Indirect (0x010B, 0x010C, 0x0209) | the arguments are in a buffer of the `Indirect` usage, the offset is a multiple of 4 and they end inside it; a dispatch that writes its own arguments is refused |
 //! | Waits | a list is mapped into a slab of a ring of 8 (full: status 12); the poll thread fires the map, the UI thread never waits |
+//! | Sent lists (kinds 136 and 138) | a task's list is submitted at once; the poll thread or the map's callback notes its end; `ahead` and the 64 ended lists kept count per task, a ticket ends with its scope |
 //! | Answers | in ask order |
 //! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing |
 //! | Mail | the answers of the services are `mail`, and run an arrival turn; `ServiceLost` and `ServiceBehind` are reports |
@@ -20,9 +21,10 @@ use crate::gpu_compute::{self as gpu, Job, Obj, Open, Reply};
 use crate::roc_platform_abi::{AnonStruct7b4b272252381730 as Raw, ContinueOrIdle, RocListWith, roc_frame, roc_frame_spec};
 use crate::store::mutant;
 use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::sync::Arc;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// The completion of a mapped slab: it wakes the loop and waits in no task.
 pub const TASK: u64 = u64::MAX - 4;
@@ -981,6 +983,7 @@ pub fn pump() {
 /// The end of the run or a restart: forget the loop and its GPU objects.
 pub fn shutdown() {
     crate::controls::reset();
+    drop(SENDS.take());
     drop(with(std::mem::take));
 }
 
@@ -1304,69 +1307,264 @@ fn limits_text(l: &wgpu::Limits) -> String {
     lines.map(|(n, v)| format!("{n} {v}")).join("\n")
 }
 
-/// Kinds 136 and 137 from a task, the device open (`gpu_compute::call`).
-pub fn task(kind: u32, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply {
+// ---------------------------------------------------------------- the task's lists
+
+/// How a task's list ended: `ns` from the later of its submit and the end of the list before
+/// it (the clock's time), `ok` false when the wait or the mapping failed. Filled by the map's
+/// callback or by the poll thread.
+#[derive(Default)]
+struct End {
+    done: Option<(u64, bool)>,
+    waker: Option<(Waiter, Queue)>,
+}
+
+type EndCell = Arc<Mutex<End>>;
+
+/// A task's list: submitted, or failed in the GPU library (`error`).
+struct List {
+    reads: Vec<ReadAt>,
+    /// The mapping buffer of the reads and the bytes of it used.
+    slab: Option<wgpu::Buffer>,
+    end: u64,
+    error: Option<(u16, String)>,
+    cell: EndCell,
+}
+
+/// A list of `send!` that nobody has waited for.
+struct Ticket {
+    n: u64,
+    task: u64,
+    scope: u64,
+    list: List,
+}
+
+#[derive(Default)]
+struct Sends {
+    /// The last ticket.
+    n: u64,
+    /// In the order of their sends.
+    tickets: Vec<Ticket>,
+    /// The scopes that drop their tickets at their end.
+    scopes: HashSet<u64>,
+}
+
+thread_local! {
+    static SENDS: RefCell<Sends> = RefCell::new(Sends::default());
+}
+
+/// The most ended lists a task keeps.
+const ENDED_LISTS: usize = 64;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl List {
+    fn ended(&self) -> bool {
+        lock(&self.cell).done.is_some()
+    }
+}
+
+/// The list of `cell`, submitted at `sent`, has ended: note its time and wake its waiter.
+fn finish(cell: &Mutex<End>, sent: Instant, ok: bool) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let now = Instant::now();
+    let from = lock(&LAST).replace(now).map_or(sent, |last| last.max(sent));
+    let ns = now.saturating_duration_since(from).as_nanos() as u64;
+    let waker = {
+        let mut end = lock(cell);
+        end.done = Some((ns, ok));
+        end.waker.take()
+    };
+    if let Some((w, q)) = waker {
+        q.push(Completion::new(w, 200, 0, Vec::new(), Vec::new()));
+    }
+}
+
+/// Wait until the list of `cell` has ended; None when canceled.
+fn ended(cell: &EndCell, io: &mut dyn gpu::TaskIo) -> Option<(u64, bool)> {
+    let done = lock(cell).done;
+    if done.is_some() {
+        return done;
+    }
+    io.wait(&mut |w, q| {
+        let mut end = lock(cell);
+        match end.done {
+            Some(_) => q.push(Completion::new(w, 200, 0, Vec::new(), Vec::new())),
+            None => end.waker = Some((w, q)),
+        }
+    })?;
+    lock(cell).done
+}
+
+/// Check, encode and submit a task's list, on the main stack. An error of the check is the
+/// reply; an error of the GPU library is the list's.
+fn submit(body: &[u8]) -> Result<List, Reply> {
+    let (d, q) = device()?;
+    let limits = d.limits();
+    gpu::sync_targets();
+    let plan = gpu::with(|g| check(g, &limits, body, false)).map_err(|b| gpu::fail(b.status, format!("command {}: {}", b.at, b.why)))?;
+    if let Some(why) = plan.reports.first() {
+        return Err(gpu::fail(9, why.clone()));
+    }
+    // A task's own buffer, not one of the ring: the task waits for it.
+    let slab = (plan.reads > 0).then(|| {
+        d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink task read"), size: pow2(plan.read_bytes + 8 * READ_RECORDS as u64), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+    });
+    let cell = EndCell::default();
+    let sent = Instant::now();
+    // A task's list sends no `Post`.
+    match with(|l| encode(&d, &q, &plan.steps, plan.upload, &mut l.up, slab.as_ref())) {
+        Ok(Sent { index, reads, end }) => {
+            plan.surfaces.iter().for_each(|k| redraw(*k));
+            let done = cell.clone();
+            match &slab {
+                Some(buf) if end > 0 => map(buf, end, d, index, move |ok| finish(&done, sent, ok)),
+                _ => {
+                    let tx = gpu::with(gpu::poller);
+                    let _ = tx.send(Job { device: d, index, then: Some(Box::new(move |ok| finish(&done, sent, ok))) });
+                }
+            }
+            Ok(List { reads, slab, end, error: None, cell })
+        }
+        Err(r) => {
+            lock(&cell).done = Some((0, true));
+            let why = format!("command {NO_INDEX}: {}", String::from_utf8_lossy(&r.text));
+            let error = (!mutant("game-send-error-dropped")).then_some((r.status, why));
+            Ok(List { reads: Vec::new(), slab, end: 0, error, cell })
+        }
+    }
+}
+
+/// The answer of an ended list, on the main stack.
+fn answer_of(list: List, ok: bool, text: String) -> Reply {
+    let List { reads, slab, end, error, .. } = list;
+    let bytes = slab.as_ref().filter(|_| end > 0).and_then(|b| take_mapped(b, end, ok));
+    let failed = !ok || (end > 0 && bytes.is_none());
+    drop(slab);
+    // A lost device first: no error of the list says more.
+    if let Err(r) = device() {
+        return r;
+    }
+    if let Some((status, why)) = error {
+        return gpu::fail(status, why);
+    }
+    let mut records = Vec::new();
+    answers(&mut records, &reads, 0, if failed { 11 } else { 200 }, bytes.as_deref());
+    Reply { status: 200, num: 0, text: text.into_bytes(), body: list_of(&records) }
+}
+
+/// Forget a list that nobody will wait for: its error is still told. From any stack.
+fn discard(list: List) {
+    if let Some((_, why)) = list.error {
+        if !mutant("game-send-silent") {
+            eprintln!("boink: Gpu list not waited for: {}", why.replace('\n', " "));
+            // The spec's `host expect log`: the text is the GPU library's, so not in it.
+            #[cfg(feature = "spec")]
+            crate::links::testing::REPORTS.with_borrow_mut(|r| r.push("boink: Gpu list not waited for".into()));
+        }
+    }
+    if let Some(buf) = list.slab {
+        gpu::bury(buf);
+    }
+}
+
+/// Past `ENDED_LISTS` ended lists of `task`, the oldest one with no read goes.
+fn prune(task: u64) {
+    while !mutant("game-sent-all-kept") {
+        let gone = SENDS.with_borrow_mut(|s| {
+            let ended = |t: &Ticket| t.task == task && t.list.ended();
+            if s.tickets.iter().filter(|t| ended(t)).count() <= ENDED_LISTS {
+                return None;
+            }
+            let k = s.tickets.iter().position(|t| ended(t) && (t.list.reads.is_empty() || mutant("game-sent-drops-read")))?;
+            Some(s.tickets.remove(k).list)
+        });
+        let Some(list) = gone else { return };
+        discard(list);
+    }
+}
+
+/// A scope ended: its tickets go.
+pub(crate) fn end_scope(scope: u64) {
+    if mutant("game-ticket-kept") {
+        return;
+    }
+    let gone: Vec<Ticket> = SENDS.with_borrow_mut(|s| {
+        s.scopes.remove(&scope);
+        let (gone, kept) = std::mem::take(&mut s.tickets).into_iter().partition(|t| t.scope == scope);
+        s.tickets = kept;
+        gone
+    });
+    gone.into_iter().for_each(|t| discard(t.list));
+}
+
+/// Kinds 136 to 138 from a task, the device open (`gpu_compute::call`). 136 with `num` 0 is
+/// `submit!`, with `num` 1 to 4 (`ahead`) `send!`; 138 waits for the ticket `num`.
+pub fn task(kind: u32, num: u64, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply {
     if kind == 137 {
         return gpu::on_main(|| match device() {
             Ok((d, _)) => gpu::done(0, limits_text(&d.limits())),
             Err(r) => r,
         });
     }
-    let sent = gpu::on_main(|| {
-        let (d, q) = device()?;
-        let limits = d.limits();
-        gpu::sync_targets();
-        let plan = gpu::with(|g| check(g, &limits, body, false)).map_err(|b| gpu::fail(b.status, format!("command {}: {}", b.at, b.why)))?;
-        if let Some(why) = plan.reports.first() {
-            return Err(gpu::fail(9, why.clone()));
-        }
-        // A task's own buffer, not one of the ring: the task waits for it.
-        let slab = (plan.reads > 0).then(|| {
-            d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink task read"), size: pow2(plan.read_bytes + 8 * READ_RECORDS as u64), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+    // A canceled task sends nothing.
+    if io.canceled() {
+        return gpu::canceled();
+    }
+    let (task, scope) = io.scope();
+    if kind == 138 {
+        prune(task);
+        let found = SENDS.with_borrow_mut(|s| {
+            let k = s.tickets.iter().position(|t| t.task == task && (t.n == num || mutant("game-wait-oldest")))?;
+            Some(s.tickets.remove(k).list)
         });
-        // A task's list sends no `Post`.
-        let s = with(|l| encode(&d, &q, &plan.steps, plan.upload, &mut l.up, slab.as_ref()))
-            .map_err(|r| gpu::fail(9, format!("command {NO_INDEX}: {}", String::from_utf8_lossy(&r.text))))?;
-        plan.surfaces.iter().for_each(|k| redraw(*k));
-        Ok::<_, Reply>((d, slab, s))
-    });
-    let (device, slab, s) = match sent {
-        Ok(x) => x,
-        Err(r) => return r,
-    };
-    let Sent { index, reads, end } = s;
-    let mapped = slab.as_ref().filter(|_| end > 0).cloned();
-    let ok = Arc::new(AtomicU8::new(1));
-    let mut job = Some((device, index));
-    let r = io.wait(&mut |w, q| {
-        let Some((device, index)) = job.take() else { return };
-        gpu::on_main(|| match &mapped {
-            Some(buf) => {
-                let (ok, q2) = (ok.clone(), q.clone());
-                map(buf, end, device, index, move |good| {
-                    ok.store(if good { 1 } else { 2 }, Ordering::SeqCst);
-                    q2.push(Completion::new(w, 200, 0, Vec::new(), Vec::new()));
-                });
-            }
+        let Some(list) = found else { return gpu::fail(9, format!("stale or wrong ticket {num}")) };
+        let end = ended(&list.cell, io);
+        return gpu::on_main(|| match end {
+            Some((ns, ok)) => answer_of(list, ok, format!("{ns}\t0")),
             None => {
-                let tx = gpu::with(gpu::poller);
-                let _ = tx.send(Job { device, index, then: Some((w, q.clone())) });
+                list.slab.into_iter().for_each(gpu::bury);
+                gpu::canceled()
             }
         });
-    });
-    let out = gpu::on_main(|| {
-        if r.is_none() {
+    }
+    // `send!` waits for its place before the check: for the oldest of `num` unfinished lists.
+    while num > 0 {
+        let oldest = SENDS.with_borrow(|s| {
+            let mut open = s.tickets.iter().filter(|t| t.task == task && !t.list.ended());
+            let first = open.next()?;
+            (1 + open.count() as u64 >= num).then(|| first.list.cell.clone())
+        });
+        let Some(cell) = oldest else { break };
+        if ended(&cell, io).is_none() {
             return gpu::canceled();
         }
-        let good = ok.load(Ordering::SeqCst) == 1;
-        let bytes = mapped.as_ref().and_then(|b| take_mapped(b, end, good));
-        let status = if mapped.is_some() && bytes.is_none() { 11 } else { 200 };
-        let mut records = Vec::new();
-        answers(&mut records, &reads, 0, status, bytes.as_deref());
-        Reply { status: 200, num: 0, text: Vec::new(), body: list_of(&records) }
+    }
+    let list = match gpu::on_main(|| submit(body)) {
+        Ok(list) => list,
+        Err(r) => return r,
+    };
+    if num == 0 {
+        let end = ended(&list.cell, io);
+        return gpu::on_main(|| match end {
+            Some((_, ok)) => answer_of(list, ok, String::new()),
+            None => {
+                list.slab.into_iter().for_each(gpu::bury);
+                gpu::canceled()
+            }
+        });
+    }
+    let (n, first) = SENDS.with_borrow_mut(|s| {
+        s.n += 1;
+        s.tickets.push(Ticket { n: s.n, task, scope, list });
+        (s.n, s.scopes.insert(scope))
     });
-    gpu::on_main(|| drop((slab, mapped)));
-    out
+    if first {
+        io.own(gpu::SENT | scope);
+    }
+    prune(task);
+    gpu::done(n, "")
 }
 
 #[cfg(test)]

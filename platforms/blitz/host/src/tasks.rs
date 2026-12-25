@@ -2367,10 +2367,10 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         80..=82 => picked_call(i, kind, num, a),
         105..=109 => xfer_call(i, kind, num, a),
         140..=142 => job_call(i, kind, num, a),
-        120..=137 => gpu_call(i, kind, num, a),
+        120..=138 => gpu_call(i, kind, num, a),
         150..=152 => service_call(i, kind, num, a),
         // The other GPU kinds (GPU2) and the other Worker kinds: not on this host yet (status 3).
-        138..=139 | 143..=149 | 153..=159 => answer(3, 0, b"not on blitz", b""),
+        139 | 143..=149 | 153..=159 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")
@@ -2529,6 +2529,12 @@ impl crate::gpu_compute::TaskIo for GpuIo {
     }
     fn own(&mut self, id: u64) {
         sched::add_conn(TAG_GPU | id);
+    }
+    fn scope(&mut self) -> (u64, u64) {
+        (inf(self.0).id, sched::scope_id())
+    }
+    fn canceled(&self) -> bool {
+        inf(self.0).canceled
     }
 }
 
@@ -2811,8 +2817,14 @@ fn expect_sent(url: &str, w: &[String]) {
 fn release_conn(t: *mut Task, id: u64) {
     let label = unsafe { (*t).label };
     if id & TAG_GPU != 0 {
-        note(format!("t{label} gpu g{} released (scope end)", id & !TAG_MASK));
-        crate::gpu_compute::release(id & !TAG_MASK);
+        let n = id & !TAG_MASK;
+        if n & crate::gpu_compute::SENT != 0 {
+            note(format!("t{label} gpu sent lists dropped (scope end)"));
+            crate::game::end_scope(n & !crate::gpu_compute::SENT);
+        } else {
+            note(format!("t{label} gpu g{n} released (scope end)"));
+            crate::gpu_compute::release(n);
+        }
         return;
     }
     if mode() == Mode::Real {
