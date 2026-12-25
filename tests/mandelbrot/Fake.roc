@@ -14,6 +14,9 @@ Fake := { tag : {} }.{
 		dispatches : U64,
 		frames : U64,
 		reads : U64,
+		# The step dispatches, and the dispatches left before `Canceled` (a cancel of the task).
+		steps : U64,
+		fuse : U64,
 	}
 
 	Buffer := { id : U64 }
@@ -21,7 +24,7 @@ Fake := { tag : {} }.{
 	Surface := { id : U64, width : U32, height : U32 }
 
 	empty : Fake.State
-	empty = { buffers: [], surfaces: [], log: [], dispatches: 0, frames: 0, reads: 0 }
+	empty = { buffers: [], surfaces: [], log: [], dispatches: 0, frames: 0, reads: 0, steps: 0, fuse: 1_000_000 }
 
 	## A new fake device with one surface.
 	start! : U32, U32 => (Fake, Fake.Surface)
@@ -30,6 +33,22 @@ Fake := { tag : {} }.{
 		_ = Host.cell_take!(0)
 		put!({ ..Fake.empty, surfaces: [zeros] })
 		({ tag: {} }, { id: 0, width, height })
+	}
+
+	## Another surface on the same device.
+	start_more! : U32, U32 => (Fake, Fake.Surface)
+	start_more! = |width, height| {
+		state = take!({})
+		id = state.surfaces.len()
+		put!({ ..state, surfaces: state.surfaces.append(List.repeat(0, width.to_u64() * height.to_u64() * 4)) })
+		({ tag: {} }, { id, width, height })
+	}
+
+	## Cancel the task at the dispatch after the next `n`.
+	cancel_after! : U64 => {}
+	cancel_after! = |n| {
+		state = take!({})
+		put!({ ..state, fuse: n })
 	}
 
 	state! : {} => Fake.State
@@ -45,16 +64,28 @@ Fake := { tag : {} }.{
 	buffer! : Fake, { size : U64, usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(Fake.Surface)] } => Try(Fake.Buffer, [Canceled, Invalid(Str)])
 	buffer! = |_, options| Ok(add!(List.repeat(0, options.size)))
 
+	## `write!` of a buffer from its start.
+	put_bytes! : Fake.Buffer, List(U8) => {}
+	put_bytes! = |buffer, bytes| {
+		state = take!({})
+		old = state.buffers.get(buffer.id) ?? []
+		put!({ ..state, buffers: state.buffers.set(buffer.id, bytes.concat(old.drop_first(bytes.len()))) ?? state.buffers })
+	}
+
 	pipeline! : Fake, Kernels.Kernel => Try(Kernels.Kernel, [Canceled, Invalid(Str)])
 	pipeline! = |_, kernel| {
 		state = take!({})
-		put!({ ..state, log: state.log.append(if (kernel.source == Kernels.direct.source) "direct" else if (kernel.source == Kernels.perturb.source) "perturb" else "other") })
+		put!({ ..state, log: state.log.append(if (kernel.source == Kernels.direct.source) "direct" else if (kernel.source == Kernels.perturb.source or kernel.source == Kernels.shallow.source) "perturb" else "other") })
 		Ok(kernel)
 	}
 
 	dispatch_grid! : Fake, Kernels.Kernel, List([Buf(Fake.Buffer), Tex({}), Surf(Fake.Surface)]), { x : U32, y : U32, z : U32 } => Try({}, [Canceled, Invalid(Str)])
 	dispatch_grid! = |_, kernel, binds, n| {
 		state = take!({})
+		if state.fuse == 0 {
+			put!(state)
+			return Err(Canceled)
+		}
 		# The workgroups of each dimension, and the items as the kernel counts them.
 		groups = (n.x + 63).div_trunc_by(64)
 		if groups > 65535 or n.y > 65535 or n.z != 1 {
@@ -116,7 +147,8 @@ Fake := { tag : {} }.{
 				bytes = out.concat(old.drop_first(out.len()))
 				{ ..state, buffers: state.buffers.set($out_buffer, bytes) ?? state.buffers }
 			}
-		put!({ ..new_state, dispatches: new_state.dispatches + 1 })
+		stepped = if (kernel.source == Kernels.direct.source or kernel.source == Kernels.perturb.source or kernel.source == Kernels.shallow.source) 1 else 0
+		put!({ ..new_state, dispatches: new_state.dispatches + 1, fuse: new_state.fuse - 1, steps: new_state.steps + stepped })
 		Ok({})
 	}
 

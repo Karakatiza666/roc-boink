@@ -9,35 +9,45 @@ import floatexp.Complex
 ## alphabetical order.
 Math :: [].{
 
-	## The state of one pixel of the F32 kernel: `z` and the iterations done.
+	## The state of one pixel of the F32 kernel: `z` and the iterations done. `done`: 0 runs, 1
+	## left the disk `|z| <= 2`, 2 reached the limit (a higher limit resumes it from this state),
+	## 3 as 2, but its `z` is lost, so a higher limit starts it again.
 	DirectState : { done : U32, n : U32, zi : F32, zr : F32 }
 
-	## The view of the F32 kernel: a grid of `width` by `height` pixels around `c`, `step`
-	## apart. One dispatch runs at most `chunk` iterations for a pixel.
-	DirectParams : { chunk : U32, ci : F32, cr : F32, height : U32, limit : U32, step : F32, width : U32 }
+	## The view of the F32 kernel: a grid of `width` by `height` pixels, `step` apart, whose
+	## center is `off_x` pixels right of and `off_y` pixels above `c`. One dispatch runs at most
+	## `chunk` iterations for a pixel, and only for the first pixel of each `block` by `block`
+	## block (1: every pixel).
+	DirectParams : { block : U32, chunk : U32, ci : F32, cr : F32, height : U32, limit : U32, off_x : F32, off_y : F32, step : F32, width : U32 }
 
 	## The state of one pixel of the perturbation kernel: `dz = (dzr + i dzi) * 2^dze`, the
-	## iterations done `n` and the reference orbit index `k`.
+	## iterations done `n` and the reference orbit index `k`. `done` as in `DirectState`.
 	PerturbState : { done : U32, dze : I32, dzi : F32, dzr : F32, k : U32, n : U32 }
 
 	## The view of the perturbation kernel: the pixel step is `step_m * 2^step_e`, the
 	## grid center is `off_x` pixels right of and `off_y` pixels above the center of the reference
 	## orbit of `orbit_len` points (0 when the orbit is of this view). `bla` is the number of
-	## level 0 entries of the table (`Bla.starts`), 0 for no table.
-	PerturbParams : { bla : U32, chunk : U32, height : U32, limit : U32, off_x : F32, off_y : F32, orbit_len : U32, step_e : I32, step_m : F32, width : U32 }
+	## iterations that the table starts at (`Bla.starts`), 0 for no table. `block` as in `DirectParams`.
+	PerturbParams : { bla : U32, block : U32, chunk : U32, height : U32, limit : U32, off_x : F32, off_y : F32, orbit_len : U32, step_e : I32, step_m : F32, width : U32 }
+
+	## A point of the reference orbit in F32 (`Orbit.plain`); a part below `2^-126` is 0.
+	PlainPoint : { im : F32, re : F32 }
 
 	## One entry of the bilinear approximation table (`Bla`): `A = (are + i aim) * 2^ae`, `B`
 	## likewise, and `r^2 = r2m * 2^r2e`.
 	BlaEntry : { ae : I32, aim : F32, are : F32, be : I32, bim : F32, bre : F32, r2e : I32, r2m : F32 }
 
-	## The view of the colour kernel: the state words of a grid `grid_width` wide, `stride`
-	## words per pixel, the count at word `n_word`; a pixel of the surface (`width` wide)
-	## shows the grid pixel of its `scale` by `scale` block.
-	ColourParams : { grid_width : U32, limit : U32, n_word : U32, scale : U32, stride : U32, width : U32 }
+	## Where the pixels of a surface or of a new grid (`width` wide) are in the kept grid of
+	## `grid_width` by `grid_height` states: pixel `x` is at `x * ratio + shift_x`, `y` likewise.
+	## A state is `stride` words, its iteration count the word `n_word`. `block` above 1: a pixel
+	## that shows nothing takes the first pixel of its block. `reuse` (`carry_direct`,
+	## `carry_perturb`): 0 no state, 1 the finished ones, 2 all.
+	GridParams : { block : U32, grid_height : U32, grid_width : U32, limit : U32, n_word : U32, ratio : F32, reuse : U32, shift_x : F32, shift_y : F32, stride : U32, width : U32 }
 
 	## One level of the count of unfinished pixels: `len` items `stride` words apart, `mode`
-	## 0 counts the zero words, `mode` 1 adds them.
-	ReduceParams : { len : U32, mode : U32, stride : U32 }
+	## 0 counts the zero words (of the first pixel of each `block` by `block` block of a grid
+	## `width` wide), `mode` 1 adds them.
+	ReduceParams : { block : U32, len : U32, mode : U32, stride : U32, width : U32 }
 
 	## A colour, each channel in [0, 1].
 	Colour : { a : F32, b : F32, g : F32, r : F32 }
@@ -48,13 +58,13 @@ Math :: [].{
 	direct = |index, inputs| {
 		params = inputs.params.at(0)
 		start = inputs.state.at(index)
-		if start.done == 1 {
-			return start
-		}
 		x = index.rem_by(params.width)
 		y = index.div_trunc_by(params.width)
-		cr = params.cr + (x.to_f32() - params.width.to_f32() * 0.5 + 0.5) * params.step
-		ci = params.ci + (params.height.to_f32() * 0.5 - y.to_f32() - 0.5) * params.step
+		if start.done != 0 or x.rem_by(params.block) != 0 or y.rem_by(params.block) != 0 {
+			return start
+		}
+		cr = params.cr + (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step
+		ci = params.ci + (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step
 		var $zr = start.zr
 		var $zi = start.zi
 		var $n = start.n
@@ -62,7 +72,7 @@ Math :: [].{
 		var $turn = 0
 		while $turn < params.chunk {
 			if $n >= params.limit {
-				$done = 1
+				$done = 2
 				break
 			}
 			r = $zr * $zr - $zi * $zi + cr
@@ -75,56 +85,118 @@ Math :: [].{
 			}
 			$turn = $turn.plus_wrap(1)
 		}
-		if $n >= params.limit {
-			$done = 1
+		if $n >= params.limit and $done == 0 {
+			$done = 2
 		}
 		{ done: $done, n: $n, zi: $zi, zr: $zr }
 	}
 
 	## Perturbation against the reference orbit `Z`: `dz' = (2 Z + dz) dz + dc`, with
-	## Zhuoran rebasing (restart at `Z_0` when `|Z + dz| < |dz|` or the orbit ends), in
-	## floatexp, so `dz` may be far below the range of F32. With a table, a turn takes the
-	## longest entry that starts at the orbit index and holds for `dz` (2 iterations or more),
+	## Zhuoran rebasing (restart at `Z_0` when `|Z + dz| < |dz|` or the orbit ends), all in F32:
+	## for a pixel of `2^-60` and more (`Camera.method` takes it down to `2^-52`), where no value
+	## leaves the range of F32. `plain` is the orbit in F32 (`Orbit.plain`). No table. The states
+	## are those of `perturb`.
+	shallow : U32, { params : q, plain : r, state : p } -> Math.PerturbState
+		where [q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint, p.at : p, U32 -> Math.PerturbState]
+	shallow = |index, inputs| {
+		params = inputs.params.at(0)
+		start = inputs.state.at(index)
+		x = index.rem_by(params.width)
+		y = index.div_trunc_by(params.width)
+		if start.done != 0 or x.rem_by(params.block) != 0 or y.rem_by(params.block) != 0 {
+			return start
+		}
+		dcr = Math.plain((x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m, params.step_e)
+		dci = Math.plain((params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m, params.step_e)
+		end = params.limit.min(start.n.plus_wrap(params.chunk))
+		last = params.orbit_len.minus_wrap(1)
+		var $x = Math.plain(start.dzr, start.dze)
+		var $y = Math.plain(start.dzi, start.dze)
+		var $n = start.n
+		var $k = start.k
+		var $z = inputs.plain.at(start.k)
+		var $done = 0
+		while $n < end {
+			r = $z.re + $z.re + $x
+			i = $z.im + $z.im + $y
+			nx = r * $x - i * $y + dcr
+			ny = r * $y + i * $x + dci
+			$k = $k.plus_wrap(1)
+			$n = $n.plus_wrap(1)
+			$z = inputs.plain.at($k)
+			fr = $z.re + nx
+			fi = $z.im + ny
+			size = fr * fr + fi * fi
+			if size > 4 {
+				$x = nx
+				$y = ny
+				$done = 1
+				break
+			}
+			if size < nx * nx + ny * ny or $k >= last {
+				$x = fr
+				$y = fi
+				$k = 0
+				$z = { im: 0, re: 0 }
+			} else {
+				$x = nx
+				$y = ny
+			}
+		}
+		if $done == 0 and $n >= params.limit {
+			$done = 2
+		}
+		{ done: $done, dze: 0, dzi: $y, dzr: $x, k: $k, n: $n }
+	}
+
+	## `shallow` for every depth. `dz` may be far below the range of F32, so it is a floatexp;
+	## but while a part of it is `2^-50` or more, the turns run in F32. There no square that
+	## decides something is below `2^-100`: after the test for rebasing `|2 Z + dz| >= |dz|`, so
+	## what F32 loses below `2^-126` is far under the last bit. With a table, a turn takes the
+	## longest entry that starts at the orbit index and holds for `dz` (8 iterations or more),
 	## else one iteration.
-	perturb : U32, { orbit : o, params : q, state : p, table : t } -> Math.PerturbState
-		where [o.at : o, U32 -> Complex, q.at : q, U32 -> Math.PerturbParams, p.at : p, U32 -> Math.PerturbState, t.at : t, U32 -> Math.BlaEntry]
+	perturb : U32, { orbit : o, params : q, plain : r, state : p, table : t } -> Math.PerturbState
+		where [o.at : o, U32 -> Complex, q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint, p.at : p, U32 -> Math.PerturbState, t.at : t, U32 -> Math.BlaEntry]
 	perturb = |index, inputs| {
 		params = inputs.params.at(0)
 		start = inputs.state.at(index)
-		if start.done == 1 {
-			return start
-		}
 		x = index.rem_by(params.width)
 		y = index.div_trunc_by(params.width)
+		if start.done != 0 or x.rem_by(params.block) != 0 or y.rem_by(params.block) != 0 {
+			return start
+		}
 		dc = Complex.from_parts({
 			re: (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m,
 			im: (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m,
 			e: params.step_e,
 		})
+		dcr = Math.plain(dc.re, dc.e)
+		dci = Math.plain(dc.im, dc.e)
+		last = params.orbit_len.minus_wrap(1)
+		# The orbit indices where an entry can start: `k - 1` a multiple of 8.
+		mask = if (params.bla >= 8) 7.U32 else 0xFFFF_FFFF
 		var $dz = Complex.from_parts({ re: start.dzr, im: start.dzi, e: start.dze })
 		var $n = start.n
 		var $k = start.k
 		var $done = 0
 		var $turn = 0
-		while $turn < params.chunk {
-			if $n >= params.limit {
-				$done = 1
-				break
-			}
-			# The longest entry from `k`: up the levels while the next one still holds.
+		while $done == 0 and $turn < params.chunk and $n < params.limit {
+			# The longest entry from `k`: up the levels while the next one still holds. No entry
+			# holds for a `dz` of `2^-22` or more (`Bla.epsilon`, `|Z| <= 2`).
 			var $skip = 0.U32
 			var $entry = 0.U32
-			if params.bla > 0 and $k > 0 {
+			from = $k.minus_wrap(1)
+			if params.bla >= 8 and $k > 0 and ($dz.e < -22 or $dz.is_zero()) and from.bitwise_and(7) == 0 {
 				size = $dz.norm_sq()
-				from = $k.minus_wrap(1)
-				var $len = 1.U32
+				var $len = 8.U32
+				var $place = from.shr_zf_wrap(3)
 				var $offset = 0.U32
-				var $count = params.bla
+				var $count = params.bla.shr_zf_wrap(3)
 				while $count > 0 {
-					if from.rem_by($len) != 0 or from.div_trunc_by($len) >= $count or $n.plus_wrap($len) > params.limit {
+					if from.bitwise_and($len.minus_wrap(1)) != 0 or $place >= $count or $n.plus_wrap($len) > params.limit {
 						break
 					}
-					at = $offset.plus_wrap(from.div_trunc_by($len))
+					at = $offset.plus_wrap($place)
 					held = inputs.table.at(at)
 					if !Math.below(size, { m: held.r2m, e: held.r2e }) {
 						break
@@ -132,58 +204,206 @@ Math :: [].{
 					$skip = $len
 					$entry = at
 					$offset = $offset.plus_wrap($count)
-					$count = $count.div_trunc_by(2)
-					$len = $len.times_wrap(2)
+					$count = $count.shr_zf_wrap(1)
+					$len = $len.plus_wrap($len)
+					$place = $place.shr_zf_wrap(1)
 				}
 			}
-			if $skip > 1 {
-				taken = inputs.table.at($entry)
-				a = Complex.from_parts({ re: taken.are, im: taken.aim, e: taken.ae })
-				b = Complex.from_parts({ re: taken.bre, im: taken.bim, e: taken.be })
-				$dz = a.mul($dz).add(b.mul(dc))
-				$k = $k.plus_wrap($skip)
-				$n = $n.plus_wrap($skip)
+			if $skip == 0 and $dz.e >= -50 and !$dz.is_zero() {
+				# F32 until the chunk ends, `dz` is too small, or an entry may hold.
+				end = params.limit.min($n.plus_wrap(params.chunk.minus_wrap($turn)))
+				before = $n
+				var $x = Math.plain($dz.re, $dz.e)
+				var $y = Math.plain($dz.im, $dz.e)
+				var $z = inputs.plain.at($k)
+				var $run = 1.U32
+				while $run == 1 {
+					r = $z.re + $z.re + $x
+					i = $z.im + $z.im + $y
+					nx = r * $x - i * $y + dcr
+					ny = r * $y + i * $x + dci
+					$k = $k.plus_wrap(1)
+					$n = $n.plus_wrap(1)
+					$z = inputs.plain.at($k)
+					fr = $z.re + nx
+					fi = $z.im + ny
+					size = fr * fr + fi * fi
+					if size > 4 {
+						$x = nx
+						$y = ny
+						$done = 1
+						break
+					}
+					if size < nx * nx + ny * ny or $k >= last {
+						$x = fr
+						$y = fi
+						$k = 0
+						$z = { im: 0, re: 0 }
+					} else {
+						$x = nx
+						$y = ny
+					}
+					big = $x.abs().max($y.abs())
+					if $n >= end or big < Math.least or (big < Math.wide and $k.minus_wrap(1).bitwise_and(mask) == 0) {
+						$run = 0
+					}
+				}
+				$dz = Complex.from_parts({ re: $x, im: $y, e: 0 })
+				$turn = $turn.plus_wrap($n.minus_wrap(before))
 			} else {
-				z = inputs.orbit.at($k)
-				$dz = z.double().add($dz).mul($dz).add(dc)
-				$k = $k.plus_wrap(1)
-				$n = $n.plus_wrap(1)
+				if $skip > 0 {
+					taken = inputs.table.at($entry)
+					a = Complex.from_parts({ re: taken.are, im: taken.aim, e: taken.ae })
+					b = Complex.from_parts({ re: taken.bre, im: taken.bim, e: taken.be })
+					$dz = a.times($dz).plus(b.times(dc))
+					$k = $k.plus_wrap($skip)
+					$n = $n.plus_wrap($skip)
+				} else {
+					z = inputs.orbit.at($k)
+					$dz = z.double().plus($dz).times($dz).plus(dc)
+					$k = $k.plus_wrap(1)
+					$n = $n.plus_wrap(1)
+				}
+				full = inputs.orbit.at($k).plus($dz)
+				size = full.norm_sq()
+				if size.e > 2 or (size.e == 2 and size.m > 1) {
+					$done = 1
+				} else {
+					if Math.below(size, $dz.norm_sq()) or $k >= last {
+						$dz = full
+						$k = 0
+					}
+					$turn = $turn.plus_wrap(1)
+				}
 			}
-			full = inputs.orbit.at($k).add($dz)
-			size = full.norm_sq()
-			if size.e > 2 or (size.e == 2 and size.m > 1) {
-				$done = 1
-				break
-			}
-			if Math.below(size, $dz.norm_sq()) or $k.plus_wrap(1) >= params.orbit_len {
-				$dz = full
-				$k = 0
-			}
-			$turn = $turn.plus_wrap(1)
 		}
-		if $n >= params.limit {
-			$done = 1
+		if $done == 0 and $n >= params.limit {
+			$done = 2
 		}
 		{ done: $done, dze: $dz.e, dzi: $dz.im, dzr: $dz.re, k: $k, n: $n }
 	}
 
-	## `a < b` for two values that are not negative (`FloatExp.compare` gives a tag, which
+	## The smallest `dz` of an F32 turn of `perturb`, `2^-50`, and the bound of the table, `2^-22`.
+	least : F32
+	least = 8.881784197001252e-16
+
+	wide : F32
+	wide = 2.384185791015625e-7
+
+	## `m * 2^e` in F32, 0 when it is too small for a normal one. `m` is below 2, `e` below 127.
+	plain : F32, I32 -> F32
+	plain = |m, e| if (e < -126) 0 else m * F32.from_bits((e + 127).to_u32_wrap().shl_wrap(23))
+
+	## `a < b` for two values that are not negative (`FloatExp.order_relative_to` gives a tag, which
 	## WGSL has not).
 	below : FloatExp, FloatExp -> Bool
 	below = |a, b| b.m != 0 and (a.m == 0 or a.e < b.e or (a.e == b.e and a.m < b.m))
 
-	## The colour of one surface pixel: black for a pixel inside the set or not done, else a
-	## smooth ramp over the iteration count.
-	colour : U32, { params : q, words : w } -> Math.Colour
-		where [q.at : q, U32 -> Math.ColourParams, w.at : w, U32 -> U32]
+	## The place of pixel `index` in the kept grid: the nearest state, and `hit` 0 outside the
+	## grid, 1 near the state, 2 exactly on it (the same point of the plane).
+	source : U32, Math.GridParams -> { at : U32, hit : U32 }
+	source = |index, params| {
+		x = index.rem_by(params.width).to_f32() * params.ratio + params.shift_x
+		y = index.div_trunc_by(params.width).to_f32() * params.ratio + params.shift_y
+		if x < -0.5 or y < -0.5 or x >= params.grid_width.to_f32() - 0.5 or y >= params.grid_height.to_f32() - 0.5 {
+			{ at: 0, hit: 0 }
+		} else {
+			column = (x + 0.5).to_u32_wrap()
+			row = (y + 0.5).to_u32_wrap()
+			same = column.to_f32() == x and row.to_f32() == y
+			{ at: row * params.grid_width + column, hit: if (same) 2 else 1 }
+		}
+	}
+
+	## What a finished state shows: its iteration count, `inside` for a pixel that reached the
+	## limit, 0 for an unfinished one.
+	outcome : U32, U32 -> U32
+	outcome = |done, n| if (done == 0) 0 else if (done == 1) n else Math.inside
+
+	inside : U32
+	inside = 0xFFFF_FFFF
+
+	## What pixel `index` shows of two kept grids, as `outcome`. The first one (`params` 0): its
+	## state, else the picture under it, else the first pixel of its block. Where that has
+	## nothing, the finished states of the second (`rest`, at `params` 1), a coarse one of the
+	## whole view for example. A second grid of no width shows nothing.
+	lay : U32, { params : q, rest : r, under : u, words : w } -> U32
+		where [q.at : q, U32 -> Math.GridParams, r.at : r, U32 -> U32, u.at : u, U32 -> U32, w.at : w, U32 -> U32]
+	lay = |index, inputs| {
+		params = inputs.params.at(0)
+		place = Math.source(index, params)
+		var $n = 0
+		if place.hit != 0 {
+			base = place.at * params.stride
+			$n = Math.outcome(inputs.words.at(base), inputs.words.at(base + params.n_word))
+			if $n == 0 {
+				$n = inputs.under.at(place.at)
+			}
+			if $n == 0 and params.block > 1 {
+				x = place.at.rem_by(params.grid_width)
+				y = place.at.div_trunc_by(params.grid_width)
+				first = ((y - y.rem_by(params.block)) * params.grid_width + x - x.rem_by(params.block)) * params.stride
+				$n = Math.outcome(inputs.words.at(first), inputs.words.at(first + params.n_word))
+			}
+		}
+		if $n == 0 {
+			second = inputs.params.at(1)
+			spot = Math.source(index, second)
+			if spot.hit != 0 {
+				from = spot.at * second.stride
+				$n = Math.outcome(inputs.rest.at(from), inputs.rest.at(from + second.n_word))
+			}
+		}
+		$n
+	}
+
+	## The state that a pixel of a new grid takes from the kept one: only on exactly the same
+	## point. An unfinished state goes on where it was, and so does one that reached a lower
+	## limit. With `reuse` 1 (another reference orbit, so `dz` and `k` mean nothing) only the
+	## outcome of a finished pixel stays.
+	carry_direct : U32, { params : q, state : p } -> Math.DirectState
+		where [q.at : q, U32 -> Math.GridParams, p.at : p, U32 -> Math.DirectState]
+	carry_direct = |index, inputs| {
+		params = inputs.params.at(0)
+		place = Math.source(index, params)
+		old = inputs.state.at(place.at)
+		kept = if (place.hit == 2) Math.carried(old.done, old.n, params) else 4
+		if (kept == 4) { done: 0, n: 0, zi: 0, zr: 0 } else { ..old, done: kept }
+	}
+
+	carry_perturb : U32, { params : q, state : p } -> Math.PerturbState
+		where [q.at : q, U32 -> Math.GridParams, p.at : p, U32 -> Math.PerturbState]
+	carry_perturb = |index, inputs| {
+		params = inputs.params.at(0)
+		place = Math.source(index, params)
+		old = inputs.state.at(place.at)
+		kept = if (place.hit == 2) Math.carried(old.done, old.n, params) else 4
+		if (kept == 4) { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 } else { ..old, done: kept }
+	}
+
+	## The `done` of a state in the new grid; 4 when the pixel starts again.
+	carried : U32, U32, Math.GridParams -> U32
+	carried = |done, n, params|
+		if params.reuse == 0 {
+			4
+		} else if done == 1 {
+			1
+		} else if done != 0 and n >= params.limit {
+			if (params.reuse == 2) done else 3
+		} else if params.reuse == 2 and done != 3 {
+			0
+		} else {
+			4
+		}
+
+	## The colour of one surface pixel: black for a pixel inside the set or with nothing to
+	## show (`lay`), else a smooth ramp over the iteration count.
+	colour : U32, { params : q, rest : r, under : u, words : w } -> Math.Colour
+		where [q.at : q, U32 -> Math.GridParams, r.at : r, U32 -> U32, u.at : u, U32 -> U32, w.at : w, U32 -> U32]
 	colour = |index, inputs| {
 		params = inputs.params.at(0)
-		x = index.rem_by(params.width).div_trunc_by(params.scale)
-		y = index.div_trunc_by(params.width).div_trunc_by(params.scale)
-		base = (y * params.grid_width + x) * params.stride
-		done = inputs.words.at(base)
-		n = inputs.words.at(base + params.n_word)
-		if done == 0 or n >= params.limit {
+		n = Math.lay(index, inputs)
+		if n == 0 or n >= params.limit {
 			{ a: 1, b: 0, g: 0, r: 0 }
 		} else {
 			t = (n.to_f32() / params.limit.to_f32()).sqrt()
@@ -206,7 +426,8 @@ Math :: [].{
 			item = index * 16 + j
 			if item < params.len {
 				v = inputs.words.at(item * params.stride)
-				add = if (params.mode == 1) v else if (v == 0) 1 else 0
+				first = params.block <= 1 or (item.rem_by(params.width).rem_by(params.block) == 0 and item.div_trunc_by(params.width).rem_by(params.block) == 0)
+				add = if (params.mode == 1) v else if (v == 0 and first) 1 else 0
 				$total = $total.plus_wrap(add)
 			}
 		}

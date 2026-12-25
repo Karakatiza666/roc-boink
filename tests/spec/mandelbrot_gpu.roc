@@ -1,7 +1,7 @@
 app [Model, main] {
-	bigfloat: "../../packages/bigfloat/main.roc",
+	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
 	core: "../../packages/core/main.roc",
-	floatexp: "../../packages/floatexp/main.roc",
+	floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst",
 	html: "../../packages/html/main.roc",
 	mandelbrot: "../../packages/mandelbrot/main.roc",
 	pf: platform "../../platforms/web/main.roc",
@@ -30,7 +30,7 @@ import mandelbrot.Render
 # line per view: the pixels whose iteration count differs, against a bound that
 # docs/design/gpu-worker-design.md 8.3 records. A view with a table builds it with a
 # `core.Worker` job. The `4k` button draws a 3840 by 2160 surface, more pixels than one 1-D
-# dispatch, and compares the states of a few pixels with `Math.perturb` at their index.
+# dispatch, and compares the states of a few pixels with `Math.shallow` at their index.
 Model : { log : List(Str) }
 
 main = App.{ init!, view, jobs: [Worker.entry(bla_job)] }
@@ -113,10 +113,11 @@ shoot! = |io, shot| {
 	zeros = List.repeat(0, count * stride * 4)
 	want =
 		if shot.perturb {
-			params = Cpu.perturb_params_bytes({ bla: starts, chunk: shot.limit, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
-			Cpu.perturb(orbit, params, zeros, table, count)
+			params = Cpu.perturb_params_bytes({ bla: starts, block: 1, chunk: shot.limit, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
+			# The kernel that `render!` takes: F32 alone where that is enough.
+			if (!shot.table and area.scale.e >= -60) Cpu.shallow(params, Orbit.plain(orbit), zeros, count) else Cpu.perturb(orbit, params, zeros, table, count)
 		} else {
-			params = Cpu.direct_params_bytes({ chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), height: surface.height, limit: shot.limit, step: shot.step.to_f32_wrap(), width: surface.width })
+			params = Cpu.direct_params_bytes({ block: 1, chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, step: shot.step.to_f32_wrap(), width: surface.width })
 			Cpu.direct(params, zeros, count)
 		}
 	counts = |bytes|
@@ -136,7 +137,7 @@ shoot! = |io, shot| {
 		if n != expected {
 			$differ = $differ + 1
 		}
-		if done != 1 {
+		if done == 0 {
 			$unfinished = $unfinished + 1
 		}
 		if !$values.contains(n) {
@@ -175,6 +176,7 @@ four_k! = |io| {
 	params : Math.PerturbParams
 	params = {
 		bla: 0,
+		block: 1,
 		chunk: 40,
 		height: surface.height,
 		limit: 40,
@@ -185,11 +187,11 @@ four_k! = |io| {
 		step_m: area.scale.m,
 		width: surface.width,
 	}
-	inputs = { orbit: Cpu.Buf.from_list(Cpu.orbit_points(orbit)), params: Cpu.Buf.from_list([params]), state: Fresh.({ tag: {} }), table: Cpu.Buf.from_list([]) }
+	inputs = { params: Cpu.Buf.from_list([params]), plain: Cpu.Buf.from_list(Cpu.plain_points(Orbit.plain(orbit))), state: Fresh.({ tag: {} }) }
 	var $differ = 0.U64
 	var $values = []
 	for index in [0, 4194239, 4194240, 5000001, 6000000, 7000123, 8294399] {
-		want = Math.perturb(index.to_u32_wrap(), inputs)
+		want = Math.shallow(index.to_u32_wrap(), inputs)
 		got =
 			match drawn.state {
 				[buffer] => gpu.read!(buffer, index * 24, 24)?

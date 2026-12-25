@@ -432,17 +432,15 @@ pub fn build(b: *std.Build) void {
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
-    // The numeric and Mandelbrot packages (packages/floatexp, packages/bigfloat,
-    // packages/mandelbrot): their expects, also part of test-roc; gpu-packages-test adds their
-    // mutants, the timing of a 10000-digit product (tests/numeric) and the render loop and the
-    // `where` fixture on CPU fakes (tests/mandelbrot/run.sh).
-    const gpu_packages = b.step("gpu-packages-test", "roc test of packages/floatexp, bigfloat and mandelbrot, their mutants, mandelbrot's render! on a CPU fake, and the time of a 10000-digit BigFloat product at --opt=speed");
-    for ([_][]const u8{ "packages/floatexp/main.roc", "packages/bigfloat/main.roc", "packages/mandelbrot/main.roc" }) |f| {
-        const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
-        t.has_side_effects = true;
-        test_roc.dependOn(&t.step);
-        gpu_packages.dependOn(&t.step);
-    }
+    // The Mandelbrot package (packages/mandelbrot, on the released bigfloat and floatexp): its
+    // expects, also part of test-roc; gpu-packages-test adds its mutants, the timing of a
+    // 10000-digit product (tests/numeric) and the render loop and the `where` fixture on CPU
+    // fakes (tests/mandelbrot/run.sh).
+    const gpu_packages = b.step("gpu-packages-test", "roc test of packages/mandelbrot, its mutants, its render! on a CPU fake, and the time of a 10000-digit BigFloat product at --opt=speed");
+    const mandelbrot_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/mandelbrot/main.roc" });
+    mandelbrot_test.has_side_effects = true;
+    test_roc.dependOn(&mandelbrot_test.step);
+    gpu_packages.dependOn(&mandelbrot_test.step);
     const numeric_timing = b.addSystemCommand(&.{ "tests/numeric/timing.sh", roc, b.graph.zig_exe, "build/numeric" });
     numeric_timing.has_side_effects = true;
     gpu_packages.dependOn(&numeric_timing.step);
@@ -450,9 +448,6 @@ pub fn build(b: *std.Build) void {
     mandelbrot_run.has_side_effects = true;
     mandelbrot_run.step.dependOn(&numeric_timing.step);
     gpu_packages.dependOn(&mandelbrot_run.step);
-    const numeric_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/numeric/mutants.py", roc });
-    numeric_mutants.has_side_effects = true;
-    numeric_timing.step.dependOn(&numeric_mutants.step);
     // packages/mandelbrot's committed WGSL against its generator (tests/mandelbrot/gen.roc), which
     // needs the reify compiler; without one the step only says so (as wgsl-test).
     const kernels_step = b.step("mandelbrot-kernels", "Optional: the committed .wgsl of packages/mandelbrot equals the generator output (-Dreify-roc or ROC_REIFY; BLESS=1 writes them)");

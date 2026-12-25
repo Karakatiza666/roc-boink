@@ -53,6 +53,17 @@
 - `boink dev` on the web answers 403 to a request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` (any port). It sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` header.
 - The Talon install line is `tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned`: Talon builds boink with the Roc nightly of the release.
 
+### Mandelbrot and the number packages
+
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: while a drag or a wheel turn moves the view, each frame shows the picture that is drawn already at its new place and a coarse sketch of the rest. The sketch is drawn beside the frames, in short pieces: no frame waits for it. The wheel zooms in a smooth glide, by the square root of 2 a notch (it was a jump by 2). When the view rests, the picture is drawn in short passes; after a pan every pixel on the same point goes on from its state, also when the gesture stopped a render, and the reference orbit stays while it serves the view.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot` draw most perturbation views 2.5 to 7 times faster, and those that took under 200 ms about as fast as before (measured on one integrated GPU): a new kernel iterates in plain F32 down to a pixel of `2^-52`, the deep one does so while the difference to the reference is large enough, passes are cut by the clock, and there are fewer counts and presents. A status line says where the time went.
+- `mandelbrot`: `Math.shallow` and `Kernels.shallow`; `Render.refine!` takes a `Pace` (`Fixed` turns or `Paced` by a clock) and gives `Times`; `Bla.table` stores only the steps of 8 iterations and more; `Kernels.perturb` has one more binding, the orbit in F32 (`Orbit.plain`).
+- `mandelbrot`: `Render.sketch!` draws a coarse picture, in one dispatch or in pieces, `Render.paint!` is `Render.show!` without the present, `Camera.pack` and `Camera.unpack` are the bytes of an orbit answer, `Render.scene` says which of two pictures is on top, and `Kernels.colour` and `Kernels.lay` take two grids.
+- `mandelbrot`: `Render.Picture` with `room!`, `refine!`, `show!` and `move!` keeps a picture over a change of the view. The kernels, `Cpu` and `Camera.zoom` and `Camera.pan` (now in pixels) changed with it; `Render.render!` is the same.
+- The packages `bigfloat` and `floatexp` left this repository for releases of their own, [roc-bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [roc-floatexp](https://github.com/Karakatiza666/roc-floatexp): name the URL of a release in your header in place of the path. Some names changed: `add`, `sub` and `mul` are `plus`, `minus` and `times` (or the operators), `compare` is `order_relative_to`, `x.prec` is `x.precision()`, and values have a JSON codec, so `Json` reads and writes a model that holds one.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot` build from the released bundles of 0.0.8; the tests build them on the source tree (`scripts/source-deps.sh`).
+- In `boink dev`, both apps keep the view over a build (`Explorer.keep`).
+
 ## 0.0.8 (2026-12-24)
 
 ### Breaking

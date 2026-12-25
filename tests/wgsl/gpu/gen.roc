@@ -191,7 +191,7 @@ mandelbrot_reduce_count : List(Str)
 mandelbrot_reduce_count = {
 	name = "mandelbrot_reduce_count"
 	compiled = Wgsl.compile(reduce)
-	params = [Value.Fields([field("len", Value.U32(40)), field("mode", Value.U32(0)), field("stride", Value.U32(1))])]
+	params = [Value.Fields([field("block", Value.U32(1)), field("len", Value.U32(40)), field("mode", Value.U32(0)), field("stride", Value.U32(1)), field("width", Value.U32(40))])]
 	words = ids(40).map(|i| Value.U32(if i.rem_by(3) == 0 0 else i + 1))
 	buffers = [{ name: "params", items: params }, { name: "words", items: words }]
 	result = Interp.dispatch(Wgsl.describe(reduce), buffers, 3)
@@ -206,7 +206,7 @@ mandelbrot_reduce_sum : List(Str)
 mandelbrot_reduce_sum = {
 	name = "mandelbrot_reduce_sum"
 	compiled = Wgsl.compile(reduce)
-	params = [Value.Fields([field("len", Value.U32(40)), field("mode", Value.U32(1)), field("stride", Value.U32(2))])]
+	params = [Value.Fields([field("block", Value.U32(1)), field("len", Value.U32(40)), field("mode", Value.U32(1)), field("stride", Value.U32(2)), field("width", Value.U32(40))])]
 	words = ids(80).map(|i| Value.U32((i * 7).rem_by(11) + 1))
 	buffers = [{ name: "params", items: params }, { name: "words", items: words }]
 	result = Interp.dispatch(Wgsl.describe(reduce), buffers, 3)
@@ -223,11 +223,14 @@ mandelbrot_direct = {
 	compiled = Wgsl.compile(direct)
 	params = [
 		Value.Fields([
+			field("block", Value.U32(1)),
 			field("chunk", Value.U32(20)),
 			field("ci", Value.F32(0.0)),
 			field("cr", Value.F32(-0.5)),
 			field("height", Value.U32(2)),
 			field("limit", Value.U32(20)),
+			field("off_x", Value.F32(0.0)),
+			field("off_y", Value.F32(0.0)),
 			field("step", Value.F32(0.25)),
 			field("width", Value.U32(4)),
 		]),

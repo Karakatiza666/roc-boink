@@ -159,7 +159,7 @@ work = os.path.join(".tmp", "wgsl-mutants")
 killed = 0
 for name, f, old, new in muts:
     shutil.rmtree(work, ignore_errors=True)
-    for d in ["packages/wgsl", "packages/floatexp", "tests/wgsl"]:
+    for d in ["packages/wgsl", "tests/wgsl"]:
         shutil.copytree(d, os.path.join(work, d), ignore=shutil.ignore_patterns("expected"))
     path = os.path.join(work, "packages", f)
     text = open(path).read()

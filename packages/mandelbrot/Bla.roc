@@ -21,7 +21,7 @@ Bla :: [].{
 	radius = |pixel, width, height, margin| {
 		w = (width + margin).to_f32()
 		h = (height + margin).to_f32()
-		pixel.mul(FloatExp.from_f32((w * w + h * h).sqrt() * 0.5))
+		pixel.times(FloatExp.from_f32((w * w + h * h).sqrt() * 0.5))
 	}
 
 	## The number of iterations from an orbit index that the table of an orbit of `orbit_len`
@@ -49,7 +49,7 @@ Bla :: [].{
 		var $level = []
 		for i in 0.U64..<Bla.starts(orbit.len()) {
 			a = (orbit.get(i + 1) ?? Complex.zero).double()
-			$level = $level.append({ a, b: one, r: Bla.epsilon.mul(root(a.norm_sq())) })
+			$level = $level.append({ a, b: one, r: Bla.epsilon.times(root(a.norm_sq())) })
 		}
 		var $out = $level
 		while $level.len() > 1 {
@@ -70,7 +70,7 @@ Bla :: [].{
 	merge : Bla.Step, Bla.Step, FloatExp -> Bla.Step
 	merge = |x, y, dc| {
 		size = root(x.a.norm_sq())
-		room = y.r.sub(root(x.b.norm_sq()).mul(dc))
+		room = y.r.minus(root(x.b.norm_sq()).times(dc))
 		r =
 			if room.m <= 0 or size.m == 0 {
 				FloatExp.zero
@@ -78,8 +78,13 @@ Bla :: [].{
 				q = FloatExp.from_parts({ m: room.m / size.m, e: room.e - size.e })
 				if (Math.below(q, x.r)) q else x.r
 			}
-		{ a: y.a.mul(x.a), b: y.a.mul(x.b).add(y.b), r }
+		{ a: y.a.times(x.a), b: y.a.times(x.b).plus(y.b), r }
 	}
+
+	## The entries that `table` holds, for `n` starts: the levels of 8 iterations and more. The
+	## shorter ones cost a test each and save next to nothing.
+	stored : U64 -> U64
+	stored = |n| Bla.entries(n // 8)
 
 	## The table buffer of `Kernels.perturb`: 32 bytes a step, the words of `Math.BlaEntry`.
 	bytes : List(Bla.Step) -> List(U8)
@@ -94,9 +99,12 @@ Bla :: [].{
 	)
 
 	## The table bytes of the orbit bytes of `Orbit.reference`, for pixels within `dc` of the
-	## reference.
+	## reference: the levels of 8 iterations and more (`stored`), empty for a short orbit.
 	table : List(U8), FloatExp -> List(U8)
-	table = |orbit, dc| Bla.bytes(Bla.steps(points_of(orbit), dc))
+	table = |orbit, dc| {
+		n = Bla.starts(orbit.len() // 12)
+		Bla.bytes(Bla.steps(points_of(orbit), dc).drop_first(Bla.entries(n) - Bla.stored(n)))
+	}
 
 	## The input of `job`: the radius `dc` (`e`, `m`), then the orbit bytes.
 	input : List(U8), FloatExp -> List(U8)

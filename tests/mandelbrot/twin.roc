@@ -1,10 +1,12 @@
 # The CPU twin of a picture of examples/mandelbrot, for tests/e2e/mandelbrot_web.mjs: the
 # kernel of `mandelbrot.Math` run to its end on the CPU and coloured, as hex RGBA on stdout.
-#   twin WIDTH HEIGHT RE IM STEP_M_BITS STEP_E LIMIT direct|perturb
-# (the line of the app's `#shot`).
+#   twin WIDTH HEIGHT RE IM STEP_M_BITS STEP_E LIMIT direct|perturb [ANCHOR_RE ANCHOR_IM]
+# (the line of the app's `#shot`). Pixel (WIDTH / 2, HEIGHT / 2) is the center, as the app draws
+# (`Camera.grid_offset`). With the anchor (the app's `#drawn`), the reference orbit is that of the
+# app; without it, that of the center.
 app [main!] {
-	bigfloat: "../../packages/bigfloat/main.roc",
-	floatexp: "../../packages/floatexp/main.roc",
+	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
+	floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst",
 	mandelbrot: "../../packages/mandelbrot/main.roc",
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.33.0/Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2.tar.zst",
 }
@@ -12,6 +14,7 @@ app [main!] {
 import pf.OsStr
 import pf.Stdout
 import bigfloat.BigFloat
+import mandelbrot.Camera
 import mandelbrot.Cpu
 import mandelbrot.Orbit
 
@@ -26,26 +29,31 @@ main! = |raw_args| {
 	limit = number(6).to_u32_wrap()
 	perturb = arg(7) == "perturb"
 	view = { center_im: big(3), center_re: big(2), limit, scale: pixel }
+	anchored = args.len() > 9
+	anchor = { im: if (anchored) big(9) else big(3), re: if (anchored) big(8) else big(2) }
+	off = Camera.grid_offset(Camera.offset(anchor, { im: big(3), re: big(2), span: pixel }, pixel), width, height)
 	count = width.to_u64() * height.to_u64()
 	words =
 		if perturb {
-			orbit = Orbit.reference(view)
-			params = Cpu.perturb_params_bytes({ bla: 0, chunk: limit, height, limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: pixel.e, step_m: pixel.m, width })
+			orbit = Orbit.reference({ ..view, center_im: anchor.im, center_re: anchor.re })
+			params = Cpu.perturb_params_bytes({ bla: 0, block: 1, chunk: limit, height, limit, off_x: off.x, off_y: off.y, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: pixel.e, step_m: pixel.m, width })
 			Cpu.perturb(orbit, params, List.repeat(0, count * 24), [], count)
 		} else {
 			params = Cpu.direct_params_bytes({
+				block: 1,
 				chunk: limit,
-				ci: view.center_im.to_f64().to_f32_wrap(),
-				cr: view.center_re.to_f64().to_f32_wrap(),
+				ci: anchor.im.to_f64().to_f32_wrap(),
+				cr: anchor.re.to_f64().to_f32_wrap(),
 				height,
 				limit,
+				off_x: off.x,
+				off_y: off.y,
 				step: pixel.to_f64().to_f32_wrap(),
 				width,
 			})
 			Cpu.direct(params, List.repeat(0, count * 16), count)
 		}
-	colour = Cpu.colour_params_bytes({ grid_width: width, limit, n_word: if (perturb) 5 else 1, scale: 1, stride: if (perturb) 6 else 4, width })
-	rgba = Cpu.colour(colour, words, count)
+	rgba = Cpu.picture({ height, limit, perturb, width }, words)
 	digits = "0123456789abcdef".to_utf8()
 	hex = rgba.fold(
 		List.with_capacity(rgba.len() * 2),

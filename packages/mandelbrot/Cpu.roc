@@ -1,6 +1,7 @@
 import floatexp.Complex
 import Kernels
 import Math
+import Orbit
 
 ## The CPU twin of each kernel: the same function of `Math`, run for every invocation of a
 ## dispatch, over the bytes of the buffers. For tests, for a CPU fake of the GPU handle, and
@@ -31,12 +32,21 @@ Cpu :: [].{
 		second = inputs.get(1) ?? []
 		third = inputs.get(2) ?? []
 		fourth = inputs.get(3) ?? []
+		fifth = inputs.get(4) ?? []
 		if kernel.source == Kernels.direct.source {
 			Cpu.direct(first, second, rounded.min(out_len // 16))
 		} else if kernel.source == Kernels.perturb.source {
-			Cpu.perturb(first, second, third, fourth, rounded.min(out_len // 24))
+			Cpu.perturb_plain(first, second, third, fourth, fifth, rounded.min(out_len // 24))
+		} else if kernel.source == Kernels.shallow.source {
+			Cpu.shallow(first, second, third, rounded.min(out_len // 24))
 		} else if kernel.source == Kernels.colour.source {
-			Cpu.colour(first, second, rounded.min(out_len // 4))
+			Cpu.colour(first, second, third, fourth, rounded.min(out_len // 4))
+		} else if kernel.source == Kernels.lay.source {
+			Cpu.lay(first, second, third, fourth, rounded.min(out_len // 4))
+		} else if kernel.source == Kernels.carry_direct.source {
+			Cpu.carry_direct(first, second, rounded.min(out_len // 16))
+		} else if kernel.source == Kernels.carry_perturb.source {
+			Cpu.carry_perturb(first, second, rounded.min(out_len // 24))
 		} else if kernel.source == Kernels.reduce.source {
 			Cpu.reduce(first, second, rounded.min(out_len // 4))
 		} else {
@@ -54,20 +64,36 @@ Cpu :: [].{
 	## `Math.perturb`, over the orbit bytes of `Orbit.reference` and the table bytes of
 	## `Bla.table` (empty when the params have `bla` 0).
 	perturb : List(U8), List(U8), List(U8), List(U8), U64 -> List(U8)
-	perturb = |orbit, params, state, table, count| {
+	perturb = |orbit, params, state, table, count| Cpu.perturb_plain(orbit, params, Orbit.plain(orbit), state, table, count)
+
+	## `perturb` with the bytes of `Orbit.plain(orbit)` as well.
+	perturb_plain : List(U8), List(U8), List(U8), List(U8), List(U8), U64 -> List(U8)
+	perturb_plain = |orbit, params, plain, state, table, count| {
 		inputs = {
 			orbit: Cpu.Buf.from_list(orbit_points(orbit)),
 			params: Cpu.Buf.from_list([perturb_params(params)]),
+			plain: Cpu.Buf.from_list(plain_points(plain)),
 			state: Cpu.Buf.from_list(perturb_states(state)),
 			table: Cpu.Buf.from_list(bla_entries(table)),
 		}
 		each(count, |i| perturb_bytes(Math.perturb(i, inputs)))
 	}
 
+	## `Math.shallow`, over the bytes of `Orbit.plain`.
+	shallow : List(U8), List(U8), List(U8), U64 -> List(U8)
+	shallow = |params, plain, state, count| {
+		inputs = {
+			params: Cpu.Buf.from_list([perturb_params(params)]),
+			plain: Cpu.Buf.from_list(plain_points(plain)),
+			state: Cpu.Buf.from_list(perturb_states(state)),
+		}
+		each(count, |i| perturb_bytes(Math.shallow(i, inputs)))
+	}
+
 	## `Math.colour`, each pixel as four `rgba8unorm` bytes.
-	colour : List(U8), List(U8), U64 -> List(U8)
-	colour = |params, words, count| {
-		inputs = { params: Cpu.Buf.from_list([colour_params(params)]), words: Cpu.Buf.from_list(words_of(words)) }
+	colour : List(U8), List(U8), List(U8), List(U8), U64 -> List(U8)
+	colour = |params, rest, under, words, count| {
+		inputs = { params: Cpu.Buf.from_list(places(params)), rest: Cpu.Buf.from_list(words_of(rest)), under: Cpu.Buf.from_list(words_of(under)), words: Cpu.Buf.from_list(words_of(words)) }
 		each(
 			count,
 			|i| {
@@ -75,6 +101,27 @@ Cpu :: [].{
 				[unorm(c.r), unorm(c.g), unorm(c.b), unorm(c.a)]
 			},
 		)
+	}
+
+	## `Math.lay`: a word per pixel.
+	lay : List(U8), List(U8), List(U8), List(U8), U64 -> List(U8)
+	lay = |params, rest, under, words, count| {
+		inputs = { params: Cpu.Buf.from_list(places(params)), rest: Cpu.Buf.from_list(words_of(rest)), under: Cpu.Buf.from_list(words_of(under)), words: Cpu.Buf.from_list(words_of(words)) }
+		each(count, |i| word_bytes([Math.lay(i, inputs)]))
+	}
+
+	## `Math.carry_direct`: the new state bytes.
+	carry_direct : List(U8), List(U8), U64 -> List(U8)
+	carry_direct = |params, state, count| {
+		inputs = { params: Cpu.Buf.from_list([grid_params(params)]), state: Cpu.Buf.from_list(direct_states(state)) }
+		each(count, |i| direct_bytes(Math.carry_direct(i, inputs)))
+	}
+
+	## `Math.carry_perturb`: the new state bytes.
+	carry_perturb : List(U8), List(U8), U64 -> List(U8)
+	carry_perturb = |params, state, count| {
+		inputs = { params: Cpu.Buf.from_list([grid_params(params)]), state: Cpu.Buf.from_list(perturb_states(state)) }
+		each(count, |i| perturb_bytes(Math.carry_perturb(i, inputs)))
 	}
 
 	## `Math.reduce`: a word per block of 16.
@@ -155,6 +202,18 @@ Cpu :: [].{
 		$out
 	}
 
+	## The points of `Orbit.plain`.
+	plain_points : List(U8) -> List(Math.PlainPoint)
+	plain_points = |bytes| {
+		w = Cpu.words_of(bytes)
+		var $out = []
+		for i in 0.U64..<(w.len() // 2) {
+			at = |k| F32.from_bits(w.get(i * 2 + k) ?? 0)
+			$out = $out.append({ im: at(0), re: at(1) })
+		}
+		$out
+	}
+
 	direct_bytes : Math.DirectState -> List(U8)
 	direct_bytes = |s| Cpu.word_bytes([s.done, s.n, s.zi.to_bits(), s.zr.to_bits()])
 
@@ -162,45 +221,61 @@ Cpu :: [].{
 	perturb_bytes = |s| Cpu.word_bytes([s.done, s.dze.to_u32_wrap(), s.dzi.to_bits(), s.dzr.to_bits(), s.k, s.n])
 
 	direct_params_bytes : Math.DirectParams -> List(U8)
-	direct_params_bytes = |p| Cpu.word_bytes([p.chunk, p.ci.to_bits(), p.cr.to_bits(), p.height, p.limit, p.step.to_bits(), p.width])
+	direct_params_bytes = |p| Cpu.word_bytes([p.block, p.chunk, p.ci.to_bits(), p.cr.to_bits(), p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.step.to_bits(), p.width])
 
 	direct_params : List(U8) -> Math.DirectParams
 	direct_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ chunk: at(0), ci: F32.from_bits(at(1)), cr: F32.from_bits(at(2)), height: at(3), limit: at(4), step: F32.from_bits(at(5)), width: at(6) }
+		{ block: at(0), chunk: at(1), ci: F32.from_bits(at(2)), cr: F32.from_bits(at(3)), height: at(4), limit: at(5), off_x: F32.from_bits(at(6)), off_y: F32.from_bits(at(7)), step: F32.from_bits(at(8)), width: at(9) }
 	}
 
 	perturb_params_bytes : Math.PerturbParams -> List(U8)
-	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.chunk, p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.orbit_len, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
+	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.block, p.chunk, p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.orbit_len, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
 
 	perturb_params : List(U8) -> Math.PerturbParams
 	perturb_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ bla: at(0), chunk: at(1), height: at(2), limit: at(3), off_x: F32.from_bits(at(4)), off_y: F32.from_bits(at(5)), orbit_len: at(6), step_e: at(7).to_i32_wrap(), step_m: F32.from_bits(at(8)), width: at(9) }
+		{ bla: at(0), block: at(1), chunk: at(2), height: at(3), limit: at(4), off_x: F32.from_bits(at(5)), off_y: F32.from_bits(at(6)), orbit_len: at(7), step_e: at(8).to_i32_wrap(), step_m: F32.from_bits(at(9)), width: at(10) }
 	}
 
-	colour_params_bytes : Math.ColourParams -> List(U8)
-	colour_params_bytes = |p| Cpu.word_bytes([p.grid_width, p.limit, p.n_word, p.scale, p.stride, p.width])
+	grid_params_bytes : Math.GridParams -> List(U8)
+	grid_params_bytes = |p| Cpu.word_bytes([p.block, p.grid_height, p.grid_width, p.limit, p.n_word, p.ratio.to_bits(), p.reuse, p.shift_x.to_bits(), p.shift_y.to_bits(), p.stride, p.width])
 
-	colour_params : List(U8) -> Math.ColourParams
-	colour_params = |bytes| {
+	grid_params : List(U8) -> Math.GridParams
+	grid_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ grid_width: at(0), limit: at(1), n_word: at(2), scale: at(3), stride: at(4), width: at(5) }
+		{ block: at(0), grid_height: at(1), grid_width: at(2), limit: at(3), n_word: at(4), ratio: F32.from_bits(at(5)), reuse: at(6), shift_x: F32.from_bits(at(7)), shift_y: F32.from_bits(at(8)), stride: at(9), width: at(10) }
+	}
+
+	## The place of a second grid that is not there (`Math.lay`), on a surface `width` wide.
+	no_grid : U32 -> Math.GridParams
+	no_grid = |width| { block: 1, grid_height: 0, grid_width: 0, limit: 0, n_word: 0, ratio: 0, reuse: 0, shift_x: 0, shift_y: 0, stride: 4, width }
+
+	## The colours of the final states of a grid of `width` by `height` pixels.
+	picture : { height : U32, limit : U32, perturb : Bool, width : U32 }, List(U8) -> List(U8)
+	picture = |p, state| {
+		count = p.width.to_u64() * p.height.to_u64()
+		params = { block: 1, grid_height: p.height, grid_width: p.width, limit: p.limit, n_word: if (p.perturb) 5 else 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: if (p.perturb) 6 else 4, width: p.width }
+		Cpu.colour(Cpu.grid_params_bytes(params).concat(Cpu.grid_params_bytes(Cpu.no_grid(p.width))), [], List.repeat(0, count * 4), state, count)
 	}
 
 	reduce_params_bytes : Math.ReduceParams -> List(U8)
-	reduce_params_bytes = |p| Cpu.word_bytes([p.len, p.mode, p.stride])
+	reduce_params_bytes = |p| Cpu.word_bytes([p.block, p.len, p.mode, p.stride, p.width])
 
 	reduce_params : List(U8) -> Math.ReduceParams
 	reduce_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ len: at(0), mode: at(1), stride: at(2) }
+		{ block: at(0), len: at(1), mode: at(2), stride: at(3), width: at(4) }
 	}
 }
+
+# The places of the two grids of `Math.lay`.
+places : List(U8) -> List(Math.GridParams)
+places = |bytes| [Cpu.grid_params(bytes.take_first(44)), Cpu.grid_params(bytes.drop_first(44))]
 
 # The bytes of `f(i)` for `i` from 0 to `count - 1`, joined.
 each : U64, (U32 -> List(U8)) -> List(U8)
@@ -226,13 +301,88 @@ expect {
 }
 
 expect {
-	p = { bla: 9, chunk: 1, height: 2, limit: 3, off_x: -2.5, off_y: 8, orbit_len: 4, step_e: -100, step_m: 1.5, width: 7 }
+	p = { bla: 9, block: 4, chunk: 1, height: 2, limit: 3, off_x: -2.5, off_y: 8, orbit_len: 4, step_e: -100, step_m: 1.5, width: 7 }
 	Cpu.perturb_params(Cpu.perturb_params_bytes(p)) == p
 }
 
 expect {
-	p = { chunk: 1, ci: -0.5, cr: 0.25, height: 2, limit: 3, step: 0.125, width: 7 }
+	p = { block: 4, chunk: 1, ci: -0.5, cr: 0.25, height: 2, limit: 3, off_x: 1.5, off_y: -7, step: 0.125, width: 7 }
 	Cpu.direct_params(Cpu.direct_params_bytes(p)) == p
+}
+
+expect {
+	p = { block: 4, grid_height: 9, grid_width: 8, limit: 3, n_word: 5, ratio: 0.5, reuse: 2, shift_x: -1.5, shift_y: 2, stride: 6, width: 7 }
+	Cpu.grid_params(Cpu.grid_params_bytes(p)) == p
+}
+
+expect {
+	p = { block: 4, len: 1, mode: 2, stride: 3, width: 7 }
+	Cpu.reduce_params(Cpu.reduce_params_bytes(p)) == p
+}
+
+# A kept grid of 4 by 2 states, seen from a grid of the same size with this place.
+carried_states : { limit : U32, ratio : F32, reuse : U32, shift_x : F32, shift_y : F32 }, List(Math.PerturbState) -> List(Math.PerturbState)
+carried_states = |at, old| {
+	inputs = {
+		params: Cpu.Buf.from_list([{ block: 1, grid_height: 2, grid_width: 4, limit: at.limit, n_word: 5, ratio: at.ratio, reuse: at.reuse, shift_x: at.shift_x, shift_y: at.shift_y, stride: 6, width: 4 }]),
+		state: Cpu.Buf.from_list(old),
+	}
+	[0, 1, 2, 3, 4, 5, 6, 7].map(|i| Math.carry_perturb(i, inputs))
+}
+
+# States that differ in every pixel: `done` in turn, 10 iterations and more.
+kept_states : List(Math.PerturbState)
+kept_states = [0, 1, 2, 3, 4, 5, 6, 7].map(|i| { done: i.rem_by(3), dze: -9, dzi: 0.5, dzr: i.to_f32(), k: i + 1, n: 10 + i })
+
+fresh_state : Math.PerturbState
+fresh_state = { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 }
+
+# A pan by one pixel keeps the states of the other pixels, and starts the uncovered ones.
+expect {
+	moved = carried_states({ limit: 5, ratio: 1, reuse: 2, shift_x: 1, shift_y: 0 }, kept_states)
+	at = |i| kept_states.get(i) ?? fresh_state
+	moved == [at(1), at(2), at(3), fresh_state, at(5), at(6), at(7), fresh_state]
+}
+
+# A zoom in by 2 keeps every second pixel; a pixel between two points takes no state.
+expect {
+	zoomed = carried_states({ limit: 5, ratio: 0.5, reuse: 2, shift_x: 1, shift_y: 0 }, kept_states)
+	at = |i| kept_states.get(i) ?? fresh_state
+	zoomed == [at(1), fresh_state, at(2), fresh_state, fresh_state, fresh_state, fresh_state, fresh_state]
+}
+
+# A higher limit goes on from a pixel that reached the old one, not from one that left the disk.
+expect carried_states({ limit: 100, ratio: 1, reuse: 2, shift_x: 0, shift_y: 0 }, kept_states).map(|s| s.done) == [0, 1, 0, 0, 1, 0, 0, 1]
+
+# Another reference: only the outcomes stay, and a pixel inside the set cannot go on later.
+expect {
+	other = carried_states({ limit: 5, ratio: 1, reuse: 1, shift_x: 0, shift_y: 0 }, kept_states)
+	later = carried_states({ limit: 100, ratio: 1, reuse: 2, shift_x: 0, shift_y: 0 }, other)
+	other.map(|s| s.done) == [0, 1, 3, 0, 1, 3, 0, 1] and other.first() == Ok(fresh_state) and later.get(2) == Ok(fresh_state) and later.get(1).map_ok(|s| s.n) == Ok(11)
+}
+
+# No reuse: every pixel starts.
+expect carried_states({ limit: 5, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0 }, kept_states).all(|s| s == fresh_state)
+
+# What a pixel shows: its state, the picture under it, the first pixel of its block, nothing.
+expect {
+	place = { block: 2, grid_height: 2, grid_width: 4, limit: 50, n_word: 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: 4, width: 4 }
+	words = [1, 7, 0, 0, 0, 3, 0, 0, 2, 50, 0, 0, 1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	shows = |p| Cpu.words_of(Cpu.lay(Cpu.grid_params_bytes(p).concat(Cpu.grid_params_bytes(Cpu.no_grid(4))), [], Cpu.word_bytes([0, 0, 0, 0, 0, 4, 0, 0]), Cpu.word_bytes(words), 8))
+	shows(place) == [7, 7, Math.inside, 9, 7, 4, Math.inside, Math.inside]
+		and shows({ ..place, block: 1 }) == [7, 0, Math.inside, 9, 0, 4, 0, 0]
+		and shows({ ..place, block: 1, shift_x: 2 }) == [Math.inside, 9, 0, 0, 0, 0, 0, 0]
+		and shows({ ..place, block: 1, ratio: 0.5, shift_x: 0 }) == [7, 0, 0, Math.inside, 0, 4, 4, 0]
+}
+
+# Two grids: the second one, a pixel for 2 by 2, fills what the first one has not, and only with
+# finished pixels.
+expect {
+	first = { block: 1, grid_height: 2, grid_width: 4, limit: 50, n_word: 1, ratio: 1, reuse: 0, shift_x: 2, shift_y: 0, stride: 4, width: 4 }
+	second = { ..first, grid_height: 1, grid_width: 2, n_word: 5, ratio: 0.5, shift_x: -0.25, shift_y: -0.25, stride: 6 }
+	words = [1, 7, 0, 0, 0, 0, 0, 0, 1, 8, 0, 0, 1, 9, 0, 0, 1, 1, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 1, 6, 0, 0]
+	rest = [1, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 31]
+	Cpu.words_of(Cpu.lay(Cpu.grid_params_bytes(first).concat(Cpu.grid_params_bytes(second)), Cpu.word_bytes(rest), Cpu.word_bytes([0, 0, 0, 0, 0, 0, 0, 0]), Cpu.word_bytes(words), 8)) == [8, 9, 0, 0, 30, 6, 0, 0]
 }
 
 # One turn of the perturbation kernel over the orbit 0, 1, 1, 1 from `dz = dzr` at index 1.
@@ -241,7 +391,8 @@ one_turn = |dzr| {
 	point = |re| Complex.from_parts({ re, im: 0, e: 0 })
 	inputs = {
 		orbit: Cpu.Buf.from_list([point(0), point(1), point(1), point(1)]),
-		params: Cpu.Buf.from_list([{ bla: 0, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 4, step_e: -100, step_m: 1, width: 1 }]),
+		params: Cpu.Buf.from_list([{ bla: 0, block: 1, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 4, step_e: -100, step_m: 1, width: 1 }]),
+		plain: Cpu.Buf.from_list([{ im: 0, re: 0 }, { im: 0, re: 1 }, { im: 0, re: 1 }, { im: 0, re: 1 }]),
 		state: Cpu.Buf.from_list([{ done: 0, dze: 0, dzi: 0, dzr, k: 1, n: 0 }]),
 		table: Cpu.Buf.from_list([]),
 	}
@@ -257,3 +408,24 @@ expect {
 
 # A small `dz` stays on the orbit.
 expect one_turn(0.001).k == 2
+
+# The same below F32: over the orbit 0, 2^-60, 2^-120, `dz = dzr * 2^-60` at index 1.
+one_small_turn : F32 -> Math.PerturbState
+one_small_turn = |dzr| {
+	point = |re, e| Complex.from_parts({ re, im: 0, e })
+	inputs = {
+		orbit: Cpu.Buf.from_list([point(0, 0), point(1, -60), point(1, -120), point(1, -120)]),
+		params: Cpu.Buf.from_list([{ bla: 0, block: 1, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 4, step_e: -300, step_m: 1, width: 1 }]),
+		plain: Cpu.Buf.from_list([]),
+		state: Cpu.Buf.from_list([{ done: 0, dze: -60, dzi: 0, dzr, k: 1, n: 0 }]),
+		table: Cpu.Buf.from_list([]),
+	}
+	Math.perturb(0, inputs)
+}
+
+# `dz' = -0.99 * 2^-120` and `|Z + dz'|` is smaller: rebase. With `dz' = 0.21 * 2^-120` it is not.
+expect {
+	got = one_small_turn(-0.9)
+	full = Complex.from_parts({ re: got.dzr, im: got.dzi, e: got.dze + 120 }).to_f64().re
+	got.k == 0 and got.n == 1 and got.done == 0 and (full - 0.01).abs() < 0.001 and one_small_turn(0.1).k == 2
+}

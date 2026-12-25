@@ -1,11 +1,11 @@
 app [Model, main] {
-	bigfloat: "../../../packages/bigfloat/main.roc",
-	core: "../../../packages/core/main.roc",
+	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
+	core: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.8/roc-boink-core-BpVmrXbNiWv7TCahuTy7BSavgE25KWvrPcnTxL47rvx5.tar.zst",
 	explorer: "../../mandelbrot/explorer/main.roc",
-	floatexp: "../../../packages/floatexp/main.roc",
-	html: "../../../packages/html/main.roc",
+	floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst",
+	html: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.8/roc-boink-html-gY2pCS3b9nx63qRGRdXSrRPx8tAbp1cjisp53M4Tv1Z.tar.zst",
 	mandelbrot: "../../../packages/mandelbrot/main.roc",
-	pf: platform "../../../platforms/blitz/main.roc",
+	pf: platform "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.8/roc-boink-blitz-6EktpxE7cSKJj5urX3TiCWAmUY5JnDFhFwS7B8F9PMiz.tar.zst",
 }
 
 import core.App
@@ -22,7 +22,7 @@ import Mandelbrot
 # reference orbit is a `core.Worker` job on a job thread.
 Model : Mandelbrot.Model
 
-main = App.{ init!, view, ops, jobs: [Worker.entry(Explorer.orbit_job)] }
+main = App.{ init!, view, ops, jobs: [Worker.entry(Explorer.orbit_job)], keep: Explorer.keep }
 
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| { ..Mandelbrot.init!(flags, ctx), native: Bool.True }

@@ -1,6 +1,6 @@
 # The kernel generator of packages/mandelbrot (scripts/mandelbrot-kernels.sh), built with the
 # reify compiler: it translates each kernel function of `mandelbrot.Math` and prints its WGSL.
-app [main!] { fe: "../../packages/floatexp/main.roc", mandelbrot: "../../packages/mandelbrot/main.roc", wgsl: "../../packages/wgsl/main.roc" }
+app [main!] { fe: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst", mandelbrot: "../../packages/mandelbrot/main.roc", wgsl: "../../packages/wgsl/main.roc" }
 
 import wgsl.Wgsl
 import mandelbrot.Math
@@ -9,14 +9,28 @@ import fe.Complex
 direct : Wgsl.Id, { params : Wgsl.Buffer(Math.DirectParams), state : Wgsl.Buffer(Math.DirectState) } -> Math.DirectState
 direct = |id, inputs| Math.direct(id.index, inputs)
 
-perturb : Wgsl.Id, { orbit : Wgsl.Buffer(Complex), params : Wgsl.Buffer(Math.PerturbParams), state : Wgsl.Buffer(Math.PerturbState), table : Wgsl.Buffer(Math.BlaEntry) } -> Math.PerturbState
+perturb : Wgsl.Id, { orbit : Wgsl.Buffer(Complex), params : Wgsl.Buffer(Math.PerturbParams), plain : Wgsl.Buffer(Math.PlainPoint), state : Wgsl.Buffer(Math.PerturbState), table : Wgsl.Buffer(Math.BlaEntry) } -> Math.PerturbState
 perturb = |id, inputs| Math.perturb(id.index, inputs)
 
-colour : Wgsl.Id, { params : Wgsl.Buffer(Math.ColourParams), words : Wgsl.Buffer(U32) } -> Wgsl.Rgba
+shallow : Wgsl.Id, { params : Wgsl.Buffer(Math.PerturbParams), plain : Wgsl.Buffer(Math.PlainPoint), state : Wgsl.Buffer(Math.PerturbState) } -> Math.PerturbState
+shallow = |id, inputs| Math.shallow(id.index, inputs)
+
+Grid : { params : Wgsl.Buffer(Math.GridParams), rest : Wgsl.Buffer(U32), under : Wgsl.Buffer(U32), words : Wgsl.Buffer(U32) }
+
+colour : Wgsl.Id, Grid -> Wgsl.Rgba
 colour = |id, inputs| {
 	c = Math.colour(id.index, inputs)
 	Wgsl.Rgba.({ r: c.r, g: c.g, b: c.b, a: c.a })
 }
+
+lay : Wgsl.Id, Grid -> U32
+lay = |id, inputs| Math.lay(id.index, inputs)
+
+carry_direct : Wgsl.Id, { params : Wgsl.Buffer(Math.GridParams), state : Wgsl.Buffer(Math.DirectState) } -> Math.DirectState
+carry_direct = |id, inputs| Math.carry_direct(id.index, inputs)
+
+carry_perturb : Wgsl.Id, { params : Wgsl.Buffer(Math.GridParams), state : Wgsl.Buffer(Math.PerturbState) } -> Math.PerturbState
+carry_perturb = |id, inputs| Math.carry_perturb(id.index, inputs)
 
 reduce : Wgsl.Id, { params : Wgsl.Buffer(Math.ReduceParams), words : Wgsl.Buffer(U32) } -> U32
 reduce = |id, inputs| Math.reduce(id.index, inputs)
@@ -26,7 +40,11 @@ kernels : List((Str, Try(Wgsl.Compiled, Wgsl.Error)))
 kernels = [
 	("direct", Wgsl.compile(direct)),
 	("perturb", Wgsl.compile(perturb)),
+	("shallow", Wgsl.compile(shallow)),
 	("colour", Wgsl.compile(colour)),
+	("lay", Wgsl.compile(lay)),
+	("carry_direct", Wgsl.compile(carry_direct)),
+	("carry_perturb", Wgsl.compile(carry_perturb)),
 	("reduce", Wgsl.compile(reduce)),
 ]
 

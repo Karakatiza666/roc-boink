@@ -225,7 +225,7 @@
 #   spec-dvui-gpu      zig build -Dgpu spec-dvui-gpu  (the shared GPU specs, the frame loop spec of tests/spec/gpu_frame and their host mutants on the DVUI spec host, libboink_gpu.so and wgpu-native over the SwiftShader ICD; fetches wgpu-native for Linux x64)
 #   dvui-gpu-window    zig build dvui-gpu-window -Ddvui -Dgpu  (the DVUI GPU host, window-gpu: goldens of the offscreen target, the frame loop, failed starts, a swapchain under an Xvfb; about 3 min; Linux x64; skipped without Xvfb)
 #   dvui-gpu-window-mutants  tests/dvui/gpu/mutant.sh: each mutant of the GPU host must fail dvui-gpu-window; one job a mutant (about 2 min each, 30 min in all); run dvui-gpu-window too, which shows that the unedited host passes
-#   gpu-packages-test  zig build gpu-packages-test  (roc test of packages/floatexp, bigfloat and mandelbrot, their mutants, render! and the `where` fixture on CPU fakes of a GPU handle)
+#   gpu-packages-test  zig build gpu-packages-test  (roc test of packages/mandelbrot, its mutants, render! and the `where` fixture on CPU fakes of a GPU handle)
 #   mandelbrot-kernels zig build mandelbrot-kernels  (the committed .wgsl of packages/mandelbrot equals the generator output; optional: only with ROC_REIFY, the reify compiler, else skipped)
 #   ios-core-test      zig build ios-core-test  (the Swift core of the iOS host, no SwiftUI, with swiftc on Linux: the ios recordings through the Swift mirror, the animation vectors, the plan and registry cases, against the shared Zig parser; no swiftc: skipped, IOS_CORE_REQUIRED=1 fails it)
 #   mobile-mutants     zig build mobile-mutants  (each mutant of packages/mobile must make a test or typing case fail)

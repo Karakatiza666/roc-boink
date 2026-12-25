@@ -4,7 +4,7 @@
 package
 	[Bla, Camera, Cpu, Kernels, Math, Orbit, Render]
 	{
-		bigfloat: "../bigfloat/main.roc",
-		floatexp: "../floatexp/main.roc",
+		bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
+		floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst",
 		roc: "nightly-2026-12-16-0107675",
 	}

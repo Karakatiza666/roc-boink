@@ -17,6 +17,7 @@
 # (platforms/web/nosets-release.roc), with the view lowered at run time also for a template
 # app: the baseline of scripts/boink-ops-diff.sh and scripts/l3-sets.sh.
 # zig build makes every platform flavor (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md).
+# An app whose header names released roc-boink bundles is built on this tree (source-deps.sh).
 # Run from the repo root.
 #
 # roc exits 1 on an error but still writes the output, and 2 when it only warns. So the
@@ -26,6 +27,7 @@
 set -u
 roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}
 extra=()
+platform=$PWD/platforms/web/main.roc
 app_dir=$(dirname "$src")
 # A template app (an app directory with .boink files or a routes/ tree (RT3), or with a Build.roc whose plugins
 # make them, PL1, or a local package with .boink files in its header) is built by boink.
@@ -51,7 +53,10 @@ if [ -n "$axes" ]; then
   file=$("$boink" flavor --pick --platform=web --axes="$axes") || exit 1
   [ -f "platforms/web/$file" ] || { echo "platforms/web/$file is missing: run zig build first (it makes the platform flavors)" >&2; exit 1; }
   extra=(--replace-dep ./platforms/web/main.roc "./platforms/web/$file")
+  platform=$PWD/platforms/web/$file
 fi
+source_deps=$("$(dirname "$0")/source-deps.sh" "$src" "$platform") || exit 1
+[ -z "$source_deps" ] || mapfile -t extra <<<"$source_deps"
 # Templates (layer 4, docs/TEMPLATES_DESIGN.md): an app directory with .boink files is
 # built by boink, which compiles the templates into a copy of the app
 # (<app dir>/.boink/<app>/), runs roc build there and maps roc's errors back to the

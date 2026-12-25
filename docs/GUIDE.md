@@ -624,7 +624,7 @@ Software adapters (lavapipe, SwiftShader, WARP) are not used for an app that a p
 | `examples/mandelbrot` | A deep-zoom Mandelbrot on the web. The reference orbit is a `Worker` job, and the GPU draws the view |
 | `examples/blitz/mandelbrot` | The same app in a native window on Blitz, with the same tasks (`examples/mandelbrot/explorer`) |
 
-The packages `floatexp` and `bigfloat` (numbers beyond `F64`) and `mandelbrot` (the orbit, the kernels and the render) work by path from a checkout. They import neither `core` nor a platform.
+Both name released bundles in their headers. The package `mandelbrot` (the orbit, the kernels and the render) works by path from a checkout. It imports neither `core` nor a platform. Its numbers beyond `F64` are the released packages [bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [floatexp](https://github.com/Karakatiza666/roc-floatexp).
 
 ## HTTP
 

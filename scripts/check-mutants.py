@@ -13,7 +13,7 @@ scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-blitz.sh scripts/spec-macos
 scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native/run.sh tests/web/fl1_mutants/mutant.sh
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
-tests/mandelbrot/mutants.py tests/numeric/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py tests/jobs/mutants.py tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py tests/boink/dev_start_mutants.py tests/boink/no_node_mutants.py tests/macos/frame_write_mutants.py""".split()
+tests/mandelbrot/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py tests/jobs/mutants.py tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py tests/boink/dev_start_mutants.py tests/boink/no_node_mutants.py tests/macos/frame_write_mutants.py""".split()
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), ".."))
 bad = []
 counts = {}
@@ -348,7 +348,7 @@ def python_lists():
     for name, f, old, new in module(s)["MUTANTS"]:
         parts = [(f, *e) if len(e) == 2 else tuple(e) for e in old] if isinstance(old, list) else [(f, old, new)]
         apply(s, name, "platforms/ios/host/Core/", parts, once=False)
-    for s, base in [("tests/mandelbrot/mutants.py", ""), ("tests/numeric/mutants.py", "packages/"), ("tests/wgsl/mutants.py", "packages/"), ("tests/wgsl/gpu/mutants.py", ""),
+    for s, base in [("tests/mandelbrot/mutants.py", ""), ("tests/wgsl/mutants.py", "packages/"), ("tests/wgsl/gpu/mutants.py", ""),
                     ("tests/unit/frame_mutants.py", "packages/core/")]:
         for name, f, old, _ in module(s)["muts"]:
             check(s, name, base + f, old)
