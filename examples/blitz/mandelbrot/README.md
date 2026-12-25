@@ -25,4 +25,5 @@ picture, and the octave levels, grids of finished pixels at steps a power of 2 a
 short pieces, and stay while there is a buffer for them, so a zoom back shows them again. No
 frame waits for them: a new part may be coarse, or black for some frames. When the view rests, the pixels on the same points go on from their states, and the
 others start. Then more samples of each pixel make its edges smooth (`packages/mandelbrot/Sampler.roc`),
-until the next gesture. A reference orbit is kept while it serves the view. A machine with no GPU adapter gets a line of text.
+until the next gesture. At the end, three rows of a picture that skipped iterations are solved again with all of them
+(`packages/mandelbrot/Check.roc`); where they differ, the view is drawn again without the skips. A reference orbit is kept while it serves the view. A machine with no GPU adapter gets a line of text.

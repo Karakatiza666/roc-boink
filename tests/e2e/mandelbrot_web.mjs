@@ -10,7 +10,8 @@
 // on the same points go on from their states, also those of a render that the drag stopped. A
 // perturbation and a deep view use the worker job, and a pan reuses its orbit. A new
 // view during a long render cancels it and frees its buffers. At rest the full look gets more samples of
-// each pixel: their mean is that of the twin, and a gesture stops them at once. Without WebGPU the app says so.
+// each pixel: their mean is that of the twin, and a gesture stops them at once. A resting picture with a
+// table is checked against rows solved without it. Without WebGPU the app says so.
 // HARDWARE_GPU=1 asks for the Vulkan adapter of the machine in place of SwiftShader. The bounds are the same.
 // Exit 1 on a failed check. GPU_FAST=1 (a mutant run): stop at the first one.
 import http from 'node:http';
@@ -556,6 +557,10 @@ if (mode === 'www') {
   check((await text('method')) === 'perturbation with the approximation table' && (await text('depth')) === '1e30' && deep.limit > 4000, `the deep view takes the table (${await text('method')}, ${await text('depth')}, ${deep.limit})`);
   await passTime('deep, table', n);
   await pixels('deep', 0.99);
+  // At rest three rows are solved again without the table (`mandelbrot.Check`): none differs here.
+  await until(async () => (await text('checked')) !== '', LONG);
+  const found = /^(\d+) of (\d+) steady pixels differ$/.exec(await text('checked'));
+  check(found && Number(found[1]) === 0 && Number(found[2]) >= 3 * deep.width * 0.99, `the check of the deep view finds the table sound (${await text('checked')}, ${deep.width} wide)`);
   await step('deep pan', () => drag(40, 0));
   check((await text('orbit')) === 'orbit reused', `a deep pan reuses the orbit and the table (${await text('orbit')})`);
   await pixels('deep pan', 0.99);

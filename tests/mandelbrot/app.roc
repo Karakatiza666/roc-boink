@@ -18,6 +18,7 @@ import core.Worker
 import floatexp.FloatExp
 import mandelbrot.Bla
 import mandelbrot.Camera
+import mandelbrot.Check
 import mandelbrot.Cpu
 import mandelbrot.Math
 import mandelbrot.Orbit
@@ -74,6 +75,7 @@ run! = || {
 	$report = $report.append(four_k!())
 	$report = $report.append(sampled!({ ..still, name: "samples, F32" })).append(sampled!({ ..near, name: "samples, perturbation" }))
 	$report = $report.append(paced!()).append(levelled!()).append(widened!()).append(started!("spiral", spiral.re, spiral.im)).append(started!("seahorse", near.re, near.im))
+	$report = $report.append(checked!("table", -90)).append(checked!("series", -46))
 	for m in moves {
 		$report = $report.append(moved!(m))
 	}
@@ -273,6 +275,84 @@ turns_of = |name, re, im, depth| {
 	iterations = a.iterations
 	fine = !wide.table.is_empty() and wide.table != fitted and a.turns * 10 <= b.turns * 11 and a.turns * 2 < iterations and differ == 0
 	"widened, ${name}: ${if (fine) "ok" else "FAIL"} (${(a.turns // 32).to_str()} turns a pixel, ${(b.turns // 32).to_str()} with the fitted table, ${(iterations // 32).to_str()} iterations; ${differ.to_str()} of 32 counts differ)\n"
+}
+
+# The self-check of a resting picture (`Check.run!`) of 256 by 4 pixels of a spiral, `2^depth`
+# each (`Check` reads three rows): with its table (or series) it finds no bad pixel, with one that holds too long it says wrong.
+# It leaves the picture as it was, also when a cancel stops it.
+checked! : Str, I32 => Str
+checked! = |skip, depth| {
+	(width, height) = (256.U32, 4.U32)
+	pixel : FloatExp
+	pixel = { m: 1, e: depth }
+	big = |t| BigFloat.from_str(t, 5) ?? BigFloat.zero(5)
+	view = {
+		re: big("-0.77661059259970185656403950255299474932817032143986600096924365785204686"),
+		im: big("0.13460896167502816605673727023305780954118749622040361733997923275543996"),
+		span: pixel.times(FloatExp.from_f64(height.to_f64())),
+	}
+	deep = skip == "table"
+	# The picture is where the edge of a view of 1920 by 1080 is, away from its reference.
+	away = { x: 700.0.F32, y: 400.0.F32 }
+	request = Camera.request(view, 1920, 1080, deep, None)
+	reference = Camera.made(request, Camera.orbit_job(request))
+	scale = Camera.step(view, height)
+	points = Orbit.points({ center_im: view.im, center_re: view.re, limit: request.limit, scale: FloatExp.zero })
+	sound = { orbit: reference.orbit, plain: reference.plain, series: if (deep) [] else reference.series, table: reference.table }
+	# The radius of every step 2^20 times too large, or a series that drops 2^-8 of a step.
+	broken =
+		if deep {
+			starts = Bla.starts(points.len())
+			steps = Bla.steps(points, reference.radius).map(|x| { ..x, r: x.r.times_pow2(20) })
+			{ ..sound, table: Bla.bytes(steps.drop_first(Bla.entries(starts) - Bla.stored(starts))) }
+		} else {
+			{ ..sound, series: Series.bytes(Series.entries_of(points, 3.90625e-3)) }
+		}
+	draw! = |bytes| {
+		(gpu, surface) = Fake.start!(width, height)
+		room = Render.room!(gpu, App, width * height)?
+		picture = {
+			anchor: { im: view.im, re: view.re },
+			block: 1,
+			height,
+			kind: Perturb,
+			offset: Camera.grid_offset(away, width, height),
+			points: points.len(),
+			room,
+			view: { center_im: view.im, center_re: view.re, limit: Camera.limit(scale), scale },
+			width,
+		}
+		done = (Render.refine!(gpu, { surface, width, height }, picture, { look: Plain, orbit: bytes.orbit, pace: Fixed(20000), plain: bytes.plain, series: bytes.series, table: bytes.table }, |_, _| {})?).picture
+		tiles = Render.tiles!(gpu, App, width)?
+		params = gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task })?
+		place! = |b| {
+			Fake.put_bytes!(params, b)
+			Ok(params)
+		}
+		tried! = || Check.run!(gpu, done, bytes, tiles, { ms: 8, now!: || (Fake.state!({})).dispatches * 3, turns: 100 }, place!)
+		before = gpu.read!(done.room.now, 0, (width * height).to_u64() * 24)?
+		tally = tried!()?
+		Fake.cancel_after!(3)
+		stopped = tried!()
+		Fake.cancel_after!(1_000_000)
+		after = gpu.read!(done.room.now, 0, (width * height).to_u64() * 24)?
+		kept = before == after and stopped == Err(Canceled)
+		Ok({ kept, skips: Check.skips(done, bytes), tally })
+	}
+	nothing = { ..sound, series: [], table: [] }
+	match (draw!(sound), draw!(broken), draw!(nothing)) {
+		(Ok(a), Ok(b), Ok(c)) => {
+			problems = [
+				if (broken != sound and a.skips and b.skips and !c.skips) "" else "nothing is skipped",
+				if (a.tally.bad == 0 and a.tally.seen >= 400 and !Check.wrong(a.tally)) "" else "the sound ${skip} counts as wrong",
+				if (c.tally == { bad: 0, seen: a.tally.seen }) "" else "a picture with nothing skipped differs from the check",
+				if (Check.wrong(b.tally)) "" else "the broken ${skip} is not found",
+				if (a.kept and b.kept and c.kept) "" else "the check or its cancel changes the picture",
+			].keep_if(|t| !t.is_empty())
+			"checked, ${skip}: ${if (problems.is_empty()) "ok" else "FAIL ${Str.join_with(problems, "; ")}"} (${a.tally.bad.to_str()} of ${a.tally.seen.to_str()} steady pixels differ, ${b.tally.bad.to_str()} of ${b.tally.seen.to_str()} when broken)\n"
+		}
+		_ => "checked, ${skip}: FAIL not drawn\n"
+	}
 }
 
 # The state of a pixel before the first pass.

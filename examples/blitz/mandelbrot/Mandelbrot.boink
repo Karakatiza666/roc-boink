@@ -1,5 +1,6 @@
 <script lang="roc">
 import core.Ctx
+import bigfloat.BigFloat
 import mandelbrot.Camera
 import mandelbrot.Levels
 import explorer.Explorer
@@ -36,6 +37,7 @@ Model : {
 	tiles : [None, Some(Explorer.Tiles)],
 	trail : List(Camera.Sample),
 	trash : List(U64),
+	unsound : [None, Some({ im : BigFloat, re : BigFloat })],
 	view : Camera.View,
 }
 
@@ -158,5 +160,6 @@ init! = |_flags, ctx| {
 	<p id="drawn" hidden>{Explorer.drawn(frame)}</p>
 	<p id="samples" hidden>{frame.samples.shown} of {frame.samples.wanted}</p>
 	<p id="rest" hidden>{Explorer.resting(frame)}</p>
+	<p id="checked" hidden>{frame.checked}</p>
 </main>
 
