@@ -1,6 +1,6 @@
 # The CPU twin of a picture of examples/mandelbrot, for tests/e2e/mandelbrot_web.mjs: the
 # kernel of `mandelbrot.Math` run to its end on the CPU and coloured, as hex RGBA on stdout.
-#   twin WIDTH HEIGHT RE IM STEP_M_BITS STEP_E LIMIT direct|perturb [ANCHOR_RE ANCHOR_IM]
+#   twin WIDTH HEIGHT RE IM STEP_M_BITS STEP_E LIMIT direct|perturb [full] [ANCHOR_RE ANCHOR_IM]
 # (the line of the app's `#shot`). Pixel (WIDTH / 2, HEIGHT / 2) is the center, as the app draws
 # (`Camera.grid_offset`). With the anchor (the app's `#drawn`), the reference orbit is that of the
 # app; without it, that of the center.
@@ -19,7 +19,10 @@ import mandelbrot.Cpu
 import mandelbrot.Orbit
 
 main! = |raw_args| {
-	args = raw_args.map(|a| OsStr.to_str_try(a) ?? "")
+	words_of_line = raw_args.map(|a| OsStr.to_str_try(a) ?? "")
+	# The last word of the app's `#shot` when its look is the full one.
+	full = words_of_line.contains("full")
+	args = words_of_line.keep_if(|a| a != "full")
 	arg = |i| args.get(i) ?? ""
 	number = |i| U64.from_str(arg(i)) ?? 0
 	width = number(0).to_u32_wrap()
@@ -53,7 +56,7 @@ main! = |raw_args| {
 			})
 			Cpu.direct(params, List.repeat(0, count * 16), count)
 		}
-	rgba = Cpu.picture({ height, limit, perturb, width }, words)
+	rgba = Cpu.picture({ full, height, limit, perturb, width }, words)
 	digits = "0123456789abcdef".to_utf8()
 	hex = rgba.fold(
 		List.with_capacity(rgba.len() * 2),

@@ -241,24 +241,25 @@ Cpu :: [].{
 	}
 
 	grid_params_bytes : Math.GridParams -> List(U8)
-	grid_params_bytes = |p| Cpu.word_bytes([p.block, p.grid_height, p.grid_width, p.limit, p.n_word, p.ratio.to_bits(), p.reuse, p.shift_x.to_bits(), p.shift_y.to_bits(), p.stride, p.width])
+	grid_params_bytes = |p| Cpu.word_bytes([p.block, p.grid_height, p.grid_width, p.limit, p.look, p.n_word, p.ratio.to_bits(), p.reuse, p.shift_x.to_bits(), p.shift_y.to_bits(), p.stride, p.width])
 
 	grid_params : List(U8) -> Math.GridParams
 	grid_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ block: at(0), grid_height: at(1), grid_width: at(2), limit: at(3), n_word: at(4), ratio: F32.from_bits(at(5)), reuse: at(6), shift_x: F32.from_bits(at(7)), shift_y: F32.from_bits(at(8)), stride: at(9), width: at(10) }
+		{ block: at(0), grid_height: at(1), grid_width: at(2), limit: at(3), look: at(4), n_word: at(5), ratio: F32.from_bits(at(6)), reuse: at(7), shift_x: F32.from_bits(at(8)), shift_y: F32.from_bits(at(9)), stride: at(10), width: at(11) }
 	}
 
 	## The place of a second grid that is not there (`Math.lay`), on a surface `width` wide.
 	no_grid : U32 -> Math.GridParams
-	no_grid = |width| { block: 1, grid_height: 0, grid_width: 0, limit: 0, n_word: 0, ratio: 0, reuse: 0, shift_x: 0, shift_y: 0, stride: 4, width }
+	no_grid = |width| { block: 1, grid_height: 0, grid_width: 0, limit: 0, look: 0, n_word: 0, ratio: 0, reuse: 0, shift_x: 0, shift_y: 0, stride: 4, width }
 
-	## The colours of the final states of a grid of `width` by `height` pixels.
-	picture : { height : U32, limit : U32, perturb : Bool, width : U32 }, List(U8) -> List(U8)
+	## The colours of the final states of a grid of `width` by `height` pixels, with the full
+	## look or plain (`Math.GridParams.look`).
+	picture : { full : Bool, height : U32, limit : U32, perturb : Bool, width : U32 }, List(U8) -> List(U8)
 	picture = |p, state| {
 		count = p.width.to_u64() * p.height.to_u64()
-		params = { block: 1, grid_height: p.height, grid_width: p.width, limit: p.limit, n_word: if (p.perturb) 5 else 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: if (p.perturb) 6 else 4, width: p.width }
+		params = { block: 1, grid_height: p.height, grid_width: p.width, limit: p.limit, look: if (p.full) 1 else 0, n_word: if (p.perturb) 5 else 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: if (p.perturb) 6 else 4, width: p.width }
 		Cpu.colour(Cpu.grid_params_bytes(params).concat(Cpu.grid_params_bytes(Cpu.no_grid(p.width))), [], List.repeat(0, count * 4), state, count)
 	}
 
@@ -304,7 +305,7 @@ expect {
 expect {
 	low = row({ left: 0.2, limit: 20, step: 0.01, width: 64 })
 	high = row({ left: 0.2, limit: 200, step: 0.01, width: 64 })
-	colours = |limit, states| Cpu.picture({ height: 1, limit, perturb: Bool.False, width: 64 }, states.fold([], |out, s| out.concat(Cpu.direct_bytes(s))))
+	colours = |limit, states| Cpu.picture({ full: Bool.False, height: 1, limit, perturb: Bool.False, width: 64 }, states.fold([], |out, s| out.concat(Cpu.direct_bytes(s))))
 	a = colours(20, low)
 	b = colours(200, high)
 	var $same = 0.U64
@@ -322,9 +323,71 @@ expect {
 	$compared > 16 and $compared < 64 and $same == $compared and colours(20, high) == a
 }
 
+# `Math.look` of surface pixel `index` over a grid of 3 by 3 finished pixels with these counts
+# (0: unfinished; `Math.inside`: in the set), in the full look.
+look_at : { block : U32, look : U32, ratio : F32, shift : F32, width : U32 }, List(U32), U32 -> Math.Shown
+look_at = |p, counts, index| {
+	place = { block: p.block, grid_height: 3, grid_width: 3, limit: 1000, look: p.look, n_word: 1, ratio: p.ratio, reuse: 0, shift_x: p.shift, shift_y: p.shift, stride: 4, width: p.width }
+	words = counts.fold(
+		[],
+		|out, n| out.append(if (n == 0) 0 else if (n == Math.inside) 2 else 1).append(if (n == Math.inside) 0 else n * 65536).append(0).append(0),
+	)
+	inputs = {
+		params: Cpu.Buf.from_list([place, Cpu.no_grid(p.width)]),
+		rest: Cpu.Buf.from_list([]),
+		under: Cpu.Buf.from_list(List.repeat(0, 9)),
+		words: Cpu.Buf.from_list(words),
+	}
+	Math.look(index, inputs, p.look == 1)
+}
+
+one_to_one : { block : U32, look : U32, ratio : F32, shift : F32, width : U32 }
+one_to_one = { block: 1, look: 1, ratio: 1, shift: 0, width: 3 }
+
+# The slope is that of the four neighbours, right and down, over a pixel.
+expect look_at(one_to_one, [20, 21, 22, 30, 32, 36, 40, 43, 45], 4) == { around: { cx: 3, cy: 11, steep: 137.0.F32.sqrt() }, word: 32 * 65536 }
+
+# A neighbour that is inside the set or unfinished counts as the pixel, and so does one that
+# the grid does not have.
+expect {
+	got = look_at(one_to_one, [20, Math.inside, 22, 0, 32, 36, 40, 43, 45], 4)
+	corner = look_at(one_to_one, [20, 21, 22, 30, 32, 36, 40, 43, 45], 0)
+	got.around == { cx: 2, cy: 5.5, steep: 137.0.F32.sqrt() } and corner.around == { cx: 0.5, cy: 5, steep: 101.0.F32.sqrt() }
+}
+
+# A grid stretched by 2: the slope is over a pixel of the surface, and between grid pixels the
+# word is between theirs.
+expect {
+	stretched = { ..one_to_one, ratio: 0.5, width: 5 }
+	counts = [20, 24, 28, 22, 26, 30, 24, 28, 32]
+	# Surface pixel (1, 1) is the grid place (0.5, 0.5), (2, 2) the pixel (1, 1).
+	mid = look_at(stretched, counts, 6)
+	on = look_at(stretched, counts, 12)
+	mid.word == 23 * 65536 and on.word == 26 * 65536 and on.around.cx == 2 and on.around.cy == 1
+}
+
+# No count between pixels that are 16 or more apart, or with one unfinished, or in the plain look.
+expect {
+	stretched = { ..one_to_one, ratio: 0.5, width: 5 }
+	at = |p, counts| look_at(p, counts, 1).word
+	close = [20, 24, 0, 22, 26, 0, 0, 0, 0]
+	at(stretched, close) == 22 * 65536
+		and at(stretched, [20, 80, 0, 22, 26, 0, 0, 0, 0]) == 80 * 65536
+		and at(stretched, [20, 24, 0, 0, 26, 0, 0, 0, 0]) == 24 * 65536
+		and at({ ..stretched, look: 0 }, close) == 24 * 65536
+}
+
+# A pixel that shows the first one of its block takes its slope from the blocks about it, over
+# the pixels of a block.
+expect {
+	got = look_at({ ..one_to_one, block: 2 }, [20, 0, 26, 0, 0, 0, 28, 0, 30], 4)
+	first = look_at({ ..one_to_one, block: 2 }, [20, 0, 26, 0, 0, 0, 28, 0, 30], 1)
+	got == first and first.word == 20 * 65536 and first.around == { cx: 1.5, cy: 2, steep: 5 }
+}
+
 # The places of the two grids of `Math.lay`.
 places : List(U8) -> List(Math.GridParams)
-places = |bytes| [Cpu.grid_params(bytes.take_first(44)), Cpu.grid_params(bytes.drop_first(44))]
+places = |bytes| [Cpu.grid_params(bytes.take_first(48)), Cpu.grid_params(bytes.drop_first(48))]
 
 # The bytes of `f(i)` for `i` from 0 to `count - 1`, joined.
 each : U64, (U32 -> List(U8)) -> List(U8)
@@ -360,7 +423,7 @@ expect {
 }
 
 expect {
-	p = { block: 4, grid_height: 9, grid_width: 8, limit: 3, n_word: 5, ratio: 0.5, reuse: 2, shift_x: -1.5, shift_y: 2, stride: 6, width: 7 }
+	p = { block: 4, grid_height: 9, grid_width: 8, limit: 3, look: 1, n_word: 5, ratio: 0.5, reuse: 2, shift_x: -1.5, shift_y: 2, stride: 6, width: 7 }
 	Cpu.grid_params(Cpu.grid_params_bytes(p)) == p
 }
 
@@ -373,7 +436,7 @@ expect {
 carried_states : { limit : U32, ratio : F32, reuse : U32, shift_x : F32, shift_y : F32 }, List(Math.PerturbState) -> List(Math.PerturbState)
 carried_states = |at, old| {
 	inputs = {
-		params: Cpu.Buf.from_list([{ block: 1, grid_height: 2, grid_width: 4, limit: at.limit, n_word: 5, ratio: at.ratio, reuse: at.reuse, shift_x: at.shift_x, shift_y: at.shift_y, stride: 6, width: 4 }]),
+		params: Cpu.Buf.from_list([{ block: 1, grid_height: 2, grid_width: 4, limit: at.limit, look: 0, n_word: 5, ratio: at.ratio, reuse: at.reuse, shift_x: at.shift_x, shift_y: at.shift_y, stride: 6, width: 4 }]),
 		state: Cpu.Buf.from_list(old),
 	}
 	[0, 1, 2, 3, 4, 5, 6, 7].map(|i| Math.carry_perturb(i, inputs))
@@ -415,7 +478,7 @@ expect carried_states({ limit: 5, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0 }, 
 
 # What a pixel shows: its state, the picture under it, the first pixel of its block, nothing.
 expect {
-	place = { block: 2, grid_height: 2, grid_width: 4, limit: 50, n_word: 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: 4, width: 4 }
+	place = { block: 2, grid_height: 2, grid_width: 4, limit: 50, look: 0, n_word: 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: 4, width: 4 }
 	words = [1, 7, 0, 0, 0, 3, 0, 0, 2, 50, 0, 0, 1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	shows = |p| Cpu.words_of(Cpu.lay(Cpu.grid_params_bytes(p).concat(Cpu.grid_params_bytes(Cpu.no_grid(4))), [], Cpu.word_bytes([0, 0, 0, 0, 0, 4, 0, 0]), Cpu.word_bytes(words), 8))
 	shows(place) == [7, 7, Math.inside, 9, 7, 4, Math.inside, Math.inside]
@@ -427,7 +490,7 @@ expect {
 # Two grids: the second one, a pixel for 2 by 2, fills what the first one has not, and only with
 # finished pixels.
 expect {
-	first = { block: 1, grid_height: 2, grid_width: 4, limit: 50, n_word: 1, ratio: 1, reuse: 0, shift_x: 2, shift_y: 0, stride: 4, width: 4 }
+	first = { block: 1, grid_height: 2, grid_width: 4, limit: 50, look: 0, n_word: 1, ratio: 1, reuse: 0, shift_x: 2, shift_y: 0, stride: 4, width: 4 }
 	second = { ..first, grid_height: 1, grid_width: 2, n_word: 5, ratio: 0.5, shift_x: -0.25, shift_y: -0.25, stride: 6 }
 	words = [1, 7, 0, 0, 0, 0, 0, 0, 1, 8, 0, 0, 1, 9, 0, 0, 1, 1, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 1, 6, 0, 0]
 	rest = [1, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 31]

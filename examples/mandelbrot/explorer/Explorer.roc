@@ -90,6 +90,9 @@ Explorer :: [].{
 		## The work of the first piece of a sketch, in turns of a pixel in F32 (a turn of
 		## `Math.perturb` counts as 3): about `share` ms on this GPU.
 		piece : U32,
+
+		## The picture without the light, glow and damping of the full look (`Render.Look`).
+		plain : Bool,
 		picture : [None, Some(Explorer.Picture)],
 		reference : [None, Some(Camera.Reference)],
 
@@ -131,6 +134,7 @@ Explorer :: [].{
 		orbits: 0,
 		pad: None,
 		piece: 20_000_000,
+		plain: Bool.False,
 		picture: None,
 		reference: None,
 		room: None,
@@ -227,6 +231,10 @@ Explorer :: [].{
 		view = if (step.dx == 0 and step.dy == 0) next.view else Camera.pan(next.view, next.size.height, step.dx, step.dy)
 		{ ..next, fling: step.left, moves: m.moves + 1, view }
 	}
+
+	## How the picture of `m` is painted.
+	look : Explorer.Model -> Render.Look
+	look = |m| if (m.plain) Plain else Full
 
 	## The grain of the finest sketch.
 	finest : U32
@@ -361,6 +369,7 @@ draw! = |io| {
 	# A render is of a view at rest: no motion is left over for the next gesture.
 	io.write!(|m| { ..m, drawn: m.moves, fling: Camera.still, glide: 0, message: "drawing" })
 	view = io.read!(|m| m.view)
+	look = io.read!(Explorer.look)
 	old = io.read!(|m| m.picture)
 	gpu = Gpu.on(device)
 	target = { surface, width, height }
@@ -373,7 +382,7 @@ draw! = |io| {
 		m = io.read!(|now| now)
 		match Render.scene(m.picture, m.sketch, area, width, height) {
 			Some(scene) => {
-				params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, area, width, height))?
+				params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, area, width, height, Explorer.look(m)))?
 				Render.show!(gpu, target, scene, params)
 			}
 			None => Ok({})
@@ -418,7 +427,7 @@ draw! = |io| {
 				own = if (p.room.capacity == room.capacity) p.room else room
 				next = { ..blank, room: own }
 				seen = Render.scene(Some(p), io.read!(|m| m.sketch), area, width, height)
-				moved = Render.move!(gpu, p, seen, next).map_err(gpu_error)?
+				moved = Render.move!(gpu, p, seen, next, look).map_err(gpu_error)?
 				gone = if (p.room.capacity == room.capacity) [] else room_ids(p.room)
 				io.write!(|m| { ..m, picture: Some(moved), trash: m.trash.concat(gone) })
 				(moved, kept_text(Render.reuse(p, next), covered, Render.locate(p, area, width, height)))
@@ -426,7 +435,7 @@ draw! = |io| {
 			None => {
 				# The sketch under the new picture. There is no old one, so it has nothing to give.
 				seen = Render.scene(None, io.read!(|m| m.sketch), area, width, height)
-				moved = Render.move!(gpu, blank, seen, blank).map_err(gpu_error)?
+				moved = Render.move!(gpu, blank, seen, blank, look).map_err(gpu_error)?
 				io.write!(|m| { ..m, picture: Some(moved) })
 				(moved, "nothing kept")
 			}
@@ -440,7 +449,7 @@ draw! = |io| {
 		Bla => "perturbation with the approximation table"
 	}
 	digits = view.re.precision() * 19
-	shot = "${width.to_str()} ${height.to_str()} ${view.re.to_str_digits(digits)} ${view.im.to_str_digits(digits)} ${pixel.m.to_bits().to_str()} ${pixel.e.to_str()} ${limit.to_str()} ${if (method == Direct) "direct" else "perturb"}"
+	shot = "${width.to_str()} ${height.to_str()} ${view.re.to_str_digits(digits)} ${view.im.to_str_digits(digits)} ${pixel.m.to_bits().to_str()} ${pixel.e.to_str()} ${limit.to_str()} ${if (method == Direct) "direct" else "perturb"}${if (look == Full) " full" else ""}"
 	anchor_digits = anchor.re.precision() * 19
 	anchor_text = "${anchor.re.to_str_digits(anchor_digits)} ${anchor.im.to_str_digits(anchor_digits)}"
 	io.write!(|m| { ..m, trash: [], message: "drawing", frame: { ..m.frame, anchor: anchor_text, kept, limit, method: name, ms: 0, passes: Render.no_times, shot } })
@@ -449,7 +458,7 @@ draw! = |io| {
 		ms = since!()
 		io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: times }, picture: Some(p) })
 	}
-	done = Render.refine!(gpu, target, picture, { orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), plain, table }, keep!).map_err(gpu_error)?
+	done = Render.refine!(gpu, target, picture, { look, orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), plain, table }, keep!).map_err(gpu_error)?
 	ms = since!()
 	io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: done.times }, message: "done" })
 	Ok({})
@@ -747,7 +756,7 @@ follow! = |io| {
 	(width, height) = (surface.width, surface.height)
 	gpu = Gpu.on(device)
 	target = { surface, width, height }
-	params = gpu.buffer!({ size: 88, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
+	params = gpu.buffer!({ size: 96, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
 	say!(io, "moving")
 	io.first!("fill", Explorer.fill!)
 	var $seen = 0
@@ -791,7 +800,7 @@ follow! = |io| {
 			}
 			match Render.scene(m.picture, m.sketch, area, width, height) {
 				Some(scene) => {
-					gpu.write!(params, 0, Render.scene_bytes(scene, area, width, height)).map_err(gpu_error)?
+					gpu.write!(params, 0, Render.scene_bytes(scene, area, width, height, Explorer.look(m))).map_err(gpu_error)?
 					start = io.now!()
 					Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
 					# A long wait: the GPU is busy, so the sketch gets a part of the frames only.

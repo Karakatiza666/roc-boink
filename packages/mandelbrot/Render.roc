@@ -45,6 +45,10 @@ Render :: [].{
 	## likewise. `aligned`: the pixels of the two grids meet exactly, so states can go over.
 	Place : { aligned : Bool, ratio : F64, shift_x : F64, shift_y : F64 }
 
+	## How the colour kernel paints (`Math.GridParams.look`): `Full` with the neighbours of each
+	## pixel (`Paint.lit`), `Plain` each pixel on its own.
+	Look : [Full, Plain]
+
 	## `method`: `Direct` iterates in F32, `Perturb` uses the reference orbit, `Auto` takes
 	## `Perturb` when a pixel is smaller than `2^-16`. `chunk`: iterations of a pixel in one
 	## pass (a pass must not run long enough to reset the GPU). `coarse`: the first grid has
@@ -53,10 +57,10 @@ Render :: [].{
 	## With a table, `chunk` counts turns, and one turn may take many iterations. `offset`: the
 	## view center minus the center of the orbit, in pixels of the surface (`x` right, `y` up),
 	## when the orbit is of another view (`Camera.offset`).
-	Options : { chunk : U32, coarse : U32, method : [Auto, Direct, Perturb], offset : { x : F32, y : F32 }, table : List(U8) }
+	Options : { chunk : U32, coarse : U32, look : Render.Look, method : [Auto, Direct, Perturb], offset : { x : F32, y : F32 }, table : List(U8) }
 
 	options : Render.Options
-	options = { chunk: 200, coarse: 4, method: Auto, offset: { x: 0, y: 0 }, table: [] }
+	options = { chunk: 200, coarse: 4, look: Full, method: Auto, offset: { x: 0, y: 0 }, table: [] }
 
 	## A surface and its size in device pixels.
 	Target(sf) : { height : U32, surface : sf, width : U32 }
@@ -115,7 +119,7 @@ Render :: [].{
 			view,
 			width: target.width,
 		}
-		done = Render.refine!(gpu, target, picture, { orbit, pace: Fixed(opts.chunk.max(1)), plain: if (perturb) Orbit.plain(orbit) else [], table: opts.table }, |_, _| {})?
+		done = Render.refine!(gpu, target, picture, { look: opts.look, orbit, pace: Fixed(opts.chunk.max(1)), plain: if (perturb) Orbit.plain(orbit) else [], table: opts.table }, |_, _| {})?
 		Ok({ passes: done.times.passes, state: [done.picture.room.now] })
 	}
 
@@ -270,7 +274,7 @@ Render :: [].{
 	## Go on with `picture` until every pixel is done: `block` pixels first, then all of them.
 	## After each pass and its count `keep!` gets the picture as it is now: keep that one to
 	## go on from it when the task is canceled. `orbit`, `plain` and `table` are those of the anchor (empty for `Direct`).
-	refine! : g, Render.Target(sf), Render.Picture(b), { orbit : List(U8), pace : Render.Pace, plain : List(U8), table : List(U8) }, (Render.Picture(b), Render.Times => {}) => Try({ picture : Render.Picture(b), times : Render.Times }, [Canceled, Invalid(Str), ..e])
+	refine! : g, Render.Target(sf), Render.Picture(b), { look : Render.Look, orbit : List(U8), pace : Render.Pace, plain : List(U8), table : List(U8) }, (Render.Picture(b), Render.Times => {}) => Try({ picture : Render.Picture(b), times : Render.Times }, [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
 	refine! = |gpu, target, picture, opts, keep!| {
 		view = picture.view
@@ -278,7 +282,7 @@ Render :: [].{
 		sources = Render.sources!(gpu, picture, { orbit: opts.orbit, plain: opts.plain, table: opts.table })?
 		reduce = gpu.pipeline!(Kernels.reduce)?
 		count = picture.width * picture.height
-		show_params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes({ main: picture, rest: None }, view, target.width, target.height))?
+		show_params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes({ main: picture, rest: None }, view, target.width, target.height, opts.look))?
 		now! = || match opts.pace {
 			Fixed(_) => 0
 			Paced(p) => (p.now!)()
@@ -458,15 +462,15 @@ Render :: [].{
 	## pixel of `next` on a point of `old` takes its state (`reuse`); every pixel gets under it
 	## what `seen` shows there, a scene of `next.view` with `old` in it. `old` stays whole until
 	## the caller lets go of it.
-	move! : g, Render.Picture(b), [None, Some(Render.Scene(b))], Render.Picture(b) => Try(Render.Picture(b), [Canceled, Invalid(Str), ..e])
+	move! : g, Render.Picture(b), [None, Some(Render.Scene(b))], Render.Picture(b), Render.Look => Try(Render.Picture(b), [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
-	move! = |gpu, old, seen, next| {
+	move! = |gpu, old, seen, next, look| {
 		lay = gpu.pipeline!(Kernels.lay)?
 		carry = gpu.pipeline!(if (next.kind == Perturb) Kernels.carry_perturb else Kernels.carry_direct)?
 		items = Render.grid(next.width * next.height)
 		(layers, lay_bytes) =
 			match seen {
-				Some(s) => (s, Render.scene_bytes(s, next.view, next.width, next.height))
+				Some(s) => (s, Render.scene_bytes(s, next.view, next.width, next.height, look))
 				None => {
 					nothing = Cpu.grid_params_bytes(Cpu.no_grid(next.width))
 					({ main: old, rest: None }, nothing.concat(nothing))
@@ -547,9 +551,9 @@ Render :: [].{
 
 	## The bytes of the `params` of `show!`: `scene` as `view` on a surface sees it, in the
 	## colours of the limit of `view`.
-	scene_bytes : Render.Scene(b), Orbit.View, U32, U32 -> List(U8)
-	scene_bytes = |layers, view, width, height| {
-		bytes = |p| Cpu.grid_params_bytes({ ..Render.grid_params(p, Render.locate(p, view, width, height), width), limit: view.limit })
+	scene_bytes : Render.Scene(b), Orbit.View, U32, U32, Render.Look -> List(U8)
+	scene_bytes = |layers, view, width, height, look| {
+		bytes = |p| Cpu.grid_params_bytes({ ..Render.grid_params(p, Render.locate(p, view, width, height), width), limit: view.limit, look: if (look == Full) 1 else 0 })
 		bytes(layers.main).concat(
 			match layers.rest {
 				Some(p) => bytes(p)
@@ -564,6 +568,7 @@ Render :: [].{
 		grid_height: picture.height,
 		grid_width: picture.width,
 		limit: picture.view.limit,
+		look: 0,
 		n_word: if (picture.kind == Perturb) 5 else 1,
 		ratio: place.ratio.to_f32_wrap(),
 		reuse: 0,

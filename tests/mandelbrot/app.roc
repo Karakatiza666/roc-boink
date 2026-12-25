@@ -113,7 +113,7 @@ check! = |c| {
 		NoTable => 0
 		Table(_) => {
 			(plain_gpu, plain_surface) = Fake.start!(c.width, c.height)
-			plain = Render.render!(plain_gpu, { surface: plain_surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method, offset: { x: 0, y: 0 }, table: [] })
+			plain = Render.render!(plain_gpu, { surface: plain_surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, look: Full, method: c.method, offset: { x: 0, y: 0 }, table: [] })
 			match plain {
 				Ok(done) => done.passes
 				Err(_) => 0
@@ -121,7 +121,7 @@ check! = |c| {
 		}
 	}
 	(gpu, surface) = Fake.start!(c.width, c.height)
-	result = Render.render!(gpu, { surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method, offset: { x: 0, y: 0 }, table })
+	result = Render.render!(gpu, { surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, look: Full, method: c.method, offset: { x: 0, y: 0 }, table })
 	state = Fake.state!({})
 	passes = match result {
 		Ok(done) => done.passes
@@ -129,7 +129,7 @@ check! = |c| {
 	}
 	shown = state.surfaces.get(0) ?? []
 	states = twin_states(c, view, orbit, perturb, table)
-	twin = Cpu.picture({ height: c.height, limit: c.limit, perturb, width: c.width }, states)
+	twin = Cpu.picture({ full: Bool.True, height: c.height, limit: c.limit, perturb, width: c.width }, states)
 	from_plain = match c.bla {
 		NoTable => 0
 		Table(_) => apart(outcomes(states, perturb), outcomes(twin_states(c, view, orbit, perturb, []), perturb))
@@ -190,7 +190,7 @@ paced! = || {
 		(gpu, surface) = Fake.start!(c.width, c.height)
 		room = Render.room!(gpu, App, c.width * c.height)?
 		start = { anchor: { im: view.center_im, re: view.center_re }, block: 4, height: c.height, kind: Perturb, offset: { x: 0, y: 0 }, points: Orbit.count(orbit), room, view, width: c.width }
-		done = Render.refine!(gpu, { surface, width: c.width, height: c.height }, start, { orbit, pace, plain: Orbit.plain(orbit), table }, |_, _| {})?
+		done = Render.refine!(gpu, { surface, width: c.width, height: c.height }, start, { look: Full, orbit, pace, plain: Orbit.plain(orbit), table }, |_, _| {})?
 		Ok((done.times, Fake.state!({})))
 	}
 	now! = || Fake.state!({}).dispatches * 100
@@ -279,7 +279,7 @@ sketched! = || {
 		first = camera_of(m)
 		second = Camera.pan(first, m.height, 12, 0)
 		reference = reference_of(m, first, m.width, m.height)
-		opts = { orbit: reference.orbit, pace: Fixed(400), plain: reference.plain, table: [] }
+		opts = { look: Plain, orbit: reference.orbit, pace: Fixed(400), plain: reference.plain, table: [] }
 		old = (Render.refine!(gpu, target, blank(m, first, reference, m.width, m.height, Render.room!(gpu, App, m.width * m.height)?, 1), opts, |_, _| {})?).picture
 		shown = (Fake.state!({})).surfaces.get(0) ?? []
 
@@ -311,11 +311,11 @@ sketched! = || {
 		match scene {
 			Some({ main, rest: Some(rest) }) => {
 				layers = { main, rest: Some(rest) }
-				bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(layers, next.view, m.width, m.height))?
+				bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(layers, next.view, m.width, m.height, Plain))?
 				Render.show!(gpu, target, layers, bytes)?
 				frame = (Fake.state!({})).surfaces.get(0) ?? []
 				alone = { main: sketch, rest: None }
-				sketch_bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone, next.view, m.width, m.height))?
+				sketch_bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone, next.view, m.width, m.height, Plain))?
 				Render.show!(gpu, target, alone, sketch_bytes)?
 				coarse = (Fake.state!({})).surfaces.get(0) ?? []
 				moved = transformed(shown, m, Render.locate(old, next.view, m.width, m.height))
@@ -329,9 +329,9 @@ sketched! = || {
 						}
 					}
 				}
-				carried = Render.move!(gpu, old, Some(layers), next)?
+				carried = Render.move!(gpu, old, Some(layers), next, Plain)?
 				start = { main: carried, rest: None }
-				start_bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(start, next.view, m.width, m.height))?
+				start_bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(start, next.view, m.width, m.height, Plain))?
 				Render.show!(gpu, target, start, start_bytes)?
 				under = (Fake.state!({})).surfaces.get(0) ?? []
 				strip = frame.sublist({ start: 0, len: 48 })
@@ -355,7 +355,7 @@ four_k! = || {
 	height = 2160.U32
 	view = view_of({ name: "", width, height, re: -0.5, im: 0.0, step: 0.0008, limit: 3, method: Direct, coarse: 4, chunk: 3, allowed: 0, reference: Double, bla: NoTable })
 	(gpu, surface) = Fake.start!(width, height)
-	result = Render.render!(gpu, { surface, width, height }, view, [], { chunk: 3, coarse: 4, method: Direct, offset: { x: 0, y: 0 }, table: [] })
+	result = Render.render!(gpu, { surface, width, height }, view, [], { chunk: 3, coarse: 4, look: Full, method: Direct, offset: { x: 0, y: 0 }, table: [] })
 	shown = Fake.state!({}).surfaces.get(0) ?? []
 	params = { block: 1, chunk: 3, ci: 0, cr: -0.5, height, limit: 3, off_x: 0, off_y: 0, step: 0.0008, width }
 	var $wrong = 0.U64
@@ -363,7 +363,7 @@ four_k! = || {
 		pixel = index.to_u32_wrap()
 		s = Math.direct(pixel, { params: Cpu.Buf.from_list([params]), state: Fresh.({ tag: {} }) })
 		words = [s.done, s.n, 0, 0]
-		want = Cpu.picture({ height: 1, limit: 3, perturb: Bool.False, width: 1 }, Cpu.word_bytes(words))
+		want = Cpu.picture({ full: Bool.True, height: 1, limit: 3, perturb: Bool.False, width: 1 }, Cpu.word_bytes(words))
 		if shown.sublist({ start: index * 4, len: 4 }) != want {
 			$wrong = $wrong + 1
 		}
@@ -651,7 +651,7 @@ blank = |m, view, reference, width, height, room, block| {
 
 go! : Fake, Render.Target(Fake.Surface), Move, Camera.View, Camera.View, Camera.Reference, Camera.Reference => Try(Str, [Canceled, Invalid(Str)])
 go! = |gpu, target, m, first, second, reference, reference2| {
-	opts = |r| { orbit: r.orbit, pace: Fixed(40), plain: r.plain, table: if (m.table) r.table else [] }
+	opts = |r| { look: Plain, orbit: r.orbit, pace: Fixed(40), plain: r.plain, table: if (m.table) r.table else [] }
 	room = Render.room!(gpu, App, m.width * m.height)?
 	start = blank(m, first, reference, m.width, m.height, room, 4)
 	Host.cell_put!(1, Box.box(start))
@@ -670,7 +670,7 @@ go! = |gpu, target, m, first, second, reference, reference2| {
 	old = Box.unbox(Host.cell_take!(1))
 	# What the surface shows now: after a cancel, the last pass may not be on it.
 	alone_in = |p| { main: p, rest: None }
-	here = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), old.view, m.width, m.height))?
+	here = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), old.view, m.width, m.height, Plain))?
 	Render.show!(gpu, target, alone_in(old), here)?
 	before = Fake.state!({})
 	shown = before.surfaces.get(0) ?? []
@@ -683,20 +683,20 @@ go! = |gpu, target, m, first, second, reference, reference2| {
 	place = Render.locate(old, next.view, next.width, next.height)
 	# In the colours of the old limit, to compare them.
 	seen_as = { ..next.view, limit: old.view.limit }
-	there = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), seen_as, next.width, next.height))?
+	there = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), seen_as, next.width, next.height, Plain))?
 	Render.show!(gpu, next_target, alone_in(old), there)?
 	during = Fake.state!({})
 	preview = during.surfaces.get(1) ?? []
 	expected = transformed(shown, m, place)
 
 	# After it: on from the states.
-	carried = Render.move!(gpu, old, Some(alone_in(old)), next)?
+	carried = Render.move!(gpu, old, Some(alone_in(old)), next, Plain)?
 	limit = next.view.limit
 	stride = if (next.kind == Perturb) 24 else 16
 	items = (next.width * next.height).to_u64()
 	start_states = gpu.read!(carried.room.now, 0, items * stride)?
 	# The first frame of the new picture still shows the old one (in the colours of its limit).
-	first_place = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(carried), seen_as, next.width, next.height))?
+	first_place = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(carried), seen_as, next.width, next.height, Plain))?
 	Render.show!(gpu, next_target, alone_in(carried), first_place)?
 	kept_picture = (Fake.state!({})).surfaces.get(1) ?? []
 	done = Render.refine!(gpu, next_target, carried, opts(reference2), |_, _| {})?

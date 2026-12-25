@@ -18,6 +18,7 @@ Model : {
 	orbits : U64,
 	pad : [None, Some(Explorer.Pad)],
 	piece : U32,
+	plain : Bool,
 	picture : [None, Some(Explorer.Picture)],
 	reference : [None, Some(Camera.Reference)],
 	room : [None, Some(Explorer.Room)],
@@ -133,6 +134,13 @@ init! = |_flags, ctx| {
 			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Deep</button>
+		<button id="plain" aria-pressed={plain} onclick={|_, ctx| {
+			plain = !plain
+			glide = 0
+			fling = Camera.still
+			moves = moves + 1
+			ctx.latest!("render", Explorer.render!)
+		}}>Plain picture</button>
 	</p>
 	<p id="status" role="status">
 		<span id="message">{message}</span> | zoom <span id="depth">{Camera.depth(view)}</span> | <span id="method">{frame.method}</span> | <span id="orbit">{frame.orbit}</span> | <span id="kept">{frame.kept}</span> | <span id="limit">{frame.limit}</span> iterations | <span id="passes">{frame.passes.passes}</span> passes | <span id="ms">{frame.ms}</span> ms
