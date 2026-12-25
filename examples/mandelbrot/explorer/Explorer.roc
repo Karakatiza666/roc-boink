@@ -87,6 +87,9 @@ Explorer :: [].{
 	Size : { height : U32, width : U32 }
 
 	Model : {
+		## When the last frame began, and the ms from one to the next.
+		began : { at : F64, period : U64 },
+
 		## The last pointer position, in heights right of and above the middle of the canvas.
 		cursor : { x : F64, y : F64 },
 		drag : [Idle, At(F64, F64)],
@@ -109,6 +112,9 @@ Explorer :: [].{
 
 		## The glide that is left: the zoom to go, in powers of 2 (above 0 is out).
 		glide : F64,
+
+		## The ms from a short dispatch to its answer: the way there and back, which is no work of the GPU.
+		lag : U64,
 
 		lattice : [None, Some(Explorer.Lattice)],
 
@@ -150,6 +156,9 @@ Explorer :: [].{
 		slots : [None, Some(Explorer.Slots)],
 		sums : [None, Some(Explorer.Sums)],
 
+		## The last `ticket` that `fill!` has used.
+		taken : U64,
+
 		## The frames so far that had time for a tile.
 		ticket : U64,
 		tiles : [None, Some(Explorer.Tiles)],
@@ -169,6 +178,7 @@ Explorer :: [].{
 
 	start : Explorer.Model
 	start = {
+		began: { at: 0, period: 17 },
 		cursor: { x: 0, y: 0 },
 		drag: Idle,
 		drawn: 0,
@@ -178,6 +188,7 @@ Explorer :: [].{
 		fling: Camera.still,
 		frame: { anchor: "", checked: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: 1 }, shot: "" },
 		glide: 0,
+		lag: 0,
 		lattice: None,
 		levels: [],
 		message: "starting",
@@ -195,6 +206,7 @@ Explorer :: [].{
 		share: 3,
 		slots: None,
 		sums: None,
+		taken: 0,
 		ticket: 0,
 		tiles: None,
 		trail: [],
@@ -404,9 +416,25 @@ Explorer :: [].{
 		if (waits) last.chunk * 4 else Render.next_chunk(before, last, ms, 8).min(last.chunk * 4)
 	}
 
+	## The ms of a piece that `Model.piece` and the turns of a tile stand for: about half a frame.
+	slice : U64
+	slice = 8
+
+	## The ms that a piece can have at `now` and be done before the next frame, at most `Model.share`.
+	left : Explorer.Model, F64 -> U64
+	left = |m, now| {
+		gone = (now - m.began.at).max(0).min(1000).to_u64_wrap() + m.lag
+		m.began.period.minus_wrap(gone.min(m.began.period)).min(m.share)
+	}
+
+	## `Model.lag` after a short dispatch of `took` ms: a step towards it, up to 6 ms, as a longer wait is that
+	## for other work.
+	next_lag : U64, U64 -> U64
+	next_lag = |lag, took| if (took > lag) (lag + 1).min(6) else if (took < lag) lag - 1 else lag
+
 	## The most for the first piece of a tile: the pixels of another tile may all run on.
 	most_first : U32
-	most_first = 200_000_000
+	most_first = 500_000_000
 
 	## The render task, under `ctx.latest!("render", ...)`: a new view cancels it, with its job
 	## and its GPU work. What it has drawn stays in `Model.picture`.
@@ -578,7 +606,7 @@ draw! = |io| {
 				(Some(l), Some(slots)) if !Levels.covers(Explorer.shown(m), Explorer.screen(m), 16) => Levels.cover(l.lattice, Explorer.planned(m), Explorer.screen(m), slots.all.len().to_u32_wrap())
 				_ => Nothing
 			}
-		_ = levels!(io, gpu, painter, None, cover, || Ok({}))?
+		_ = levels!(io, gpu, painter, None, cover, || Ok(Explorer.slice))?
 		show!().map_err(gpu_error)?
 	}
 	blank = {
@@ -695,7 +723,7 @@ draw! = |io| {
 	ms = since!()
 	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: deep.times }, message: "done" })
 	# The GPU has time now: the levels that the next gesture needs first.
-	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
+	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok(Explorer.slice))?
 	# With the orbit of the limit that the rounds reached.
 	bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
 	if look == Full {
@@ -1048,16 +1076,14 @@ Painter : { params : GpuDevice.Buffer }
 painter! : Gpu(s) => Try(Painter, [Canceled, Gpu(GpuDevice.Error), ..e])
 painter! = |gpu| Ok({ params: gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)? })
 
-# Draw levels as long as `next` has work that can be done now. `tick!`: waits until the GPU has
-# time for the next `Model.share` ms. The levels in the model change when a layer is whole; the
+# Draw levels as long as `next` has work that can be done now. `time!`: waits until the GPU has
+# time for a piece, and says how many ms. The levels in the model change when a layer is whole; the
 # buffer of the one before is the spare then, which is not written while `Model.drawing`, as that
 # frame may read it.
-levels! : Io(Explorer.Model), Gpu(s), Painter, [None, Some(Sources)], (Explorer.Model -> Levels.Work), (() => Try({}, [Canceled])) => Try([None, Some(Sources)], [Canceled, Gpu(GpuDevice.Error), ..e])
-levels! = |io, gpu, painter, last, next, tick!| {
+levels! : Io(Explorer.Model), Gpu(s), Painter, [None, Some(Sources)], (Explorer.Model -> Levels.Work), (() => Try(U64, [Canceled])) => Try([None, Some(Sources)], [Canceled, Gpu(GpuDevice.Error), ..e])
+levels! = |io, gpu, painter, last, next, time!| {
 	var $sources = last
 	var $going = Bool.True
-	# The time that this frame has given so far.
-	var $slot = 0.U64
 	while $going {
 		m = io.read!(|now| now)
 		work = next(m)
@@ -1079,9 +1105,7 @@ levels! = |io, gpu, painter, last, next, tick!| {
 								Some(p) => {
 									use = sources_of!(gpu, p, m.orbits, $sources)?
 									$sources = Some(use)
-									drawn = tile!(io, gpu, painter, p.picture, use.sources, $slot, tick!)?
-									$slot = drawn.slot
-									match drawn.picture {
+									match tile!(io, gpu, painter, p.picture, use.sources, time!)? {
 										None => None
 										Some(picture) => Some({ into, scene: { layers: kept(keep), main: Some(picture) } })
 									}
@@ -1103,15 +1127,12 @@ levels! = |io, gpu, painter, last, next, tick!| {
 						$going = Bool.False
 					}
 					Some(slots) => {
+						_ = time!()?
+						io.when!(|n| if (n.drawing) Err({}) else Ok({}))?
 						start = io.now!()
 						_ = Render.lay!(gpu, scene, into.at, { height: m.size.height, width: m.size.width }, slots.spare).map_err(gpu_error)?
-						io.write!(|n| { ..n, filled: n.filled + 1, levels: Levels.put(n.levels, into), slots: Some(Render.swapped(slots, into.slot)) })
-						$slot = $slot + (io.now!() - start).to_u64_wrap().max(1)
-						if $slot >= io.read!(|n| n.share) {
-							tick!()?
-							$slot = 0
-						}
-						io.when!(|n| if (n.drawing) Err({}) else Ok({}))?
+						passed = (io.now!() - start).to_u64_wrap()
+						io.write!(|n| { ..n, filled: n.filled + 1, lag: Explorer.next_lag(n.lag, passed), levels: Levels.put(n.levels, into), slots: Some(Render.swapped(slots, into.slot)) })
 					}
 				}
 		}
@@ -1119,46 +1140,42 @@ levels! = |io, gpu, painter, last, next, tick!| {
 	Ok($sources)
 }
 
-# All turns of a tile in pieces of about `Model.share` ms, one or more in a tick. `None` when the view is far away
-# before the end. `slot`: the ms of the tick that are gone.
-tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), U64, (() => Try({}, [Canceled])) => Try({ picture : [None, Some(Explorer.Picture)], slot : U64 }, [Canceled, Gpu(GpuDevice.Error), ..e])
-tile! = |io, gpu, painter, picture, sources, slot, tick!| {
+# All turns of a tile, each piece of the ms that `time!` gives. `None` when the view is far away
+# before the end.
+tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), (() => Try(U64, [Canceled])) => Try([None, Some(Explorer.Picture)], [Canceled, Gpu(GpuDevice.Error), ..e])
+tile! = |io, gpu, painter, picture, sources, time!| {
 	pixels = picture.width * picture.height
 	cost = pixels * (if (sources.deep) 3 else 1)
 	var $picture = picture
 	var $part = First
 	var $left = picture.view.limit
 	var $spent = 0
-	var $slot = slot
+	# The turns of a piece of `Explorer.slice` ms.
 	var $turns = (io.read!(|m| m.piece) // cost.max(1)).max(8)
 	var $before = { chunk: 0, took: 0 }
 	while $left > 0 {
-		share = io.read!(|m| m.share)
-		turns = $turns.min($left)
+		ms = time!()?
+		if !io.read!(|m| useful(m, picture.view.scale)) {
+			return Ok(None)
+		}
+		turns = ($turns.to_u64() * ms // Explorer.slice).to_u32_wrap().max(8).min($left)
 		gpu.write!(painter.params, 0, Render.step_bytes($picture, sources, turns, $part)).map_err(gpu_error)?
 		start = io.now!()
 		$picture = Render.piece!(gpu, $picture, sources, painter.params).map_err(gpu_error)?
-		took = (io.now!() - start).to_u64_wrap()
+		passed = (io.now!() - start).to_u64_wrap()
+		# The work, without the way to the GPU and back.
+		took = passed.minus_wrap(io.read!(|m| m.lag).min(passed))
 		$left = $left - turns
-		$spent = $spent + took
+		$spent = $spent + passed
 		done = { chunk: turns, took }
 		if $part == First {
 			# The later pieces cost less, as pixels finish: they say nothing of the next tile.
-			first = Explorer.next_piece(share, { chunk: 0, took: 0 }, { chunk: turns.times_wrap(cost), took })
+			first = Explorer.next_piece(Explorer.slice, { chunk: 0, took: 0 }, { chunk: turns.times_wrap(cost), took })
 			io.write!(|m| { ..m, piece: first.min(Explorer.most_first) })
 		}
 		$part = Next
-		$turns = Explorer.next_turns(share, $before, done)
+		$turns = Explorer.next_turns(Explorer.slice, $before, done)
 		$before = done
-		# A short piece leaves time for one more in this frame.
-		$slot = $slot + took.max(1)
-		if $left > 0 and $slot + took >= share {
-			tick!()?
-			$slot = 0
-			if !io.read!(|m| useful(m, picture.view.scale)) {
-				return Ok({ picture: None, slot: 0 })
-			}
-		}
 	}
 	spent = $spent
 	surface = io.read!(|m| m.size.width * m.size.height)
@@ -1171,29 +1188,34 @@ tile! = |io, gpu, painter, picture, sources, slot, tick!| {
 			},
 		)
 	}
-	Ok({ picture: Some($picture), slot: $slot })
+	Ok(Some($picture))
 }
 
 # A level with this step is near the view of now.
 useful : Explorer.Model, FloatExp -> Bool
 useful = |m, scale| (scale.e - Camera.step(m.view, m.size.height).e).abs() <= 6
 
-# The levels of a moving view, beside `follow!`, which never waits for them: `Model.share` ms
-# for each `Model.ticket`, which `follow!` gives when a frame is on its way and the GPU has time
-# until the next one.
+# The levels of a moving view, beside `follow!`, which never waits for more than the piece that runs. After each
+# `Model.ticket`, which `follow!` gives when a frame is on its way, the pieces have the time up to the
+# next frame.
 fill_in! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 fill_in! = |io| {
 	device = GpuDevice.open!(io).map_err(gpu_error)?
 	gpu = Gpu.on(device)
 	painter = painter!(gpu)?
-	tick! = || {
-		last = io.read!(|m| m.ticket)
-		io.when!(|m| if (m.ticket != last) Ok({}) else Err({}))
+	next! = || {
+		ticket = io.when!(|m| if (m.ticket != m.taken) Ok(m.ticket) else Err({}))?
+		io.write!(|m| { ..m, taken: ticket })
+		Ok(Explorer.left(io.read!(|m| m), io.now!().to_f64()).max(3))
+	}
+	time! = || {
+		left = Explorer.left(io.read!(|m| m), io.now!().to_f64())
+		if (left >= 2) Ok(left) else next!()
 	}
 	var $sources = None
 	while Bool.True {
-		tick!()?
-		$sources = levels!(io, gpu, painter, $sources, Explorer.work, tick!)?
+		_ = next!()?
+		$sources = levels!(io, gpu, painter, $sources, Explorer.work, time!)?
 	}
 }
 
@@ -1241,6 +1263,8 @@ follow! = |io| {
 			io.write!(|m| Explorer.moved_on(m, ms))
 		}
 		$time = time
+		period = between.max(8).min(17)
+		io.write!(|m| { ..m, began: { at: time.to_f64(), period } })
 		m = io.read!(|now| now)
 		busy = m.planned != m.moves
 		if m.moves == $seen and m.drag == Idle {
@@ -1279,10 +1303,11 @@ follow! = |io| {
 				start = io.now!()
 				Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
 				io.write!(|n| { ..n, drawing: Bool.False })
-				# A long wait: the GPU is busy, so the levels get a part of the frames only.
-				quiet = io.now!() - start <= 6
+				# The dispatch waits for the piece that runs. A longer wait: other programs have the GPU, so
+				# the levels get a part of the frames only.
+				quiet = (io.now!() - start).to_u64_wrap() <= $share + 5
 				$held = if (quiet) 3 else $held + 1
-				$share = if (quiet) (between // 2).max(3).min(8) else 3
+				$share = if (quiet) 8 else 3
 			}
 			if busy and $held >= 3 {
 				$held = 0

@@ -670,15 +670,18 @@ Math :: [].{
 		Paint.lit(shown.word, index, shown.around)
 	}
 
-	## One block of 16 items of a sum: the count of the zero words (`mode` 0), their sum (1), or
-	## the count of the words that are 1 (2).
+	## A sum of 16 items: the count of the zero words (`mode` 0), their sum (1), or the count of the
+	## words that are 1 (2). The items are as far apart as there are sums, so invocations that are
+	## neighbours read words that are: with 16 words in a row each, every read of the states missed the
+	## cache of the GPU, and the count took 2.5 times as long.
 	reduce : U32, { params : q, words : w } -> U32
 		where [q.at : q, U32 -> Math.ReduceParams, w.at : w, U32 -> U32]
 	reduce = |index, inputs| {
 		params = inputs.params.at(0)
+		sums = params.len.plus_wrap(15).div_trunc_by(16)
 		var $total = 0
 		for j in 0.U32..<16 {
-			item = index * 16 + j
+			item = index + j * sums
 			if item < params.len {
 				v = inputs.words.at(item * params.stride)
 				first = params.block <= 1 or (item.rem_by(params.width).rem_by(params.block) == 0 and item.div_trunc_by(params.width).rem_by(params.block) == 0)
