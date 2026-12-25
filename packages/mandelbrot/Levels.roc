@@ -45,11 +45,12 @@ Levels :: [].{
 	fast = 3
 
 	## How many octaves coarser than the view the new parts of a zoom out are drawn: 0 when it is
-	## slow, or `budget` has the time for every octave in full. Else it is 1: a new part has a grain of 2 to 4 when it comes into the
+	## slow, or `budget` has the time for every octave in full, with as much again for the strips and the layers,
+	## which `octave_ms` leaves out. Else it is 1: a new part has a grain of 2 to 4 when it comes into the
 	## view, and 1 to 2 an octave later. That is a quarter of the pixels (0.19 of a surface an
 	## octave, not 0.75), and at that speed a pixel is at the edge for some frames only.
 	coarse : Levels.Motion, Levels.Budget -> I64
-	coarse = |motion, budget| if (motion.octaves >= Levels.fast and Levels.stride(motion.octaves, budget.octave_ms, budget.ms) > 1) 1 else 0
+	coarse = |motion, budget| if (motion.octaves >= Levels.fast and Levels.stride(motion.octaves, budget.octave_ms * 2, budget.ms) > 1) 1 else 0
 
 	## One piece of work. `into`: the level as it is after the work (`put` it then). `keep`: the
 	## level that had this slot, when its content stays, at its own center: lay it in along.
@@ -322,9 +323,13 @@ Levels :: [].{
 					},
 				)
 		wanted = (if (bare) [Levels.covering(lat, screen.view) + 2] else []).concat([need, ahead])
+		# A tile costs a layer whatever its size, so a sliver of what comes next on a zoom out waits until it
+		# is worth one.
+		early = motion.octaves > 0 and !bare and now.is_empty() and Levels.landing(lat, screen, motion) == None
 		for goal in goals {
 			match work(lat, levels, screen, motion, budget, goal, wanted) {
 				Nothing => {}
+				Tile({ rect: r, .. }) if early and r.width.to_u64() * r.height.to_u64() * 64 < screen.width.to_u64() * screen.height.to_u64() => {}
 				found => return found
 			}
 		}
