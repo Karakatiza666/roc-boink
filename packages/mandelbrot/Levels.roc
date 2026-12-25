@@ -909,6 +909,27 @@ expect {
 	fast.good and fast.octave <= 250 and fast.octave >= 150 and slow_gpu.good and slow_gpu.octave <= 160
 }
 
+# A zoom out by small steps, about a point near a corner, draws no sliver under 1/64 of the surface: each tile costs a layer.
+expect {
+	base = rest(test_view(1.0e-6))
+	factor = (2.0.F64).pow(0.05)
+	var $view = test_view(1.0e-6)
+	var $levels = base.levels
+	var $drawn = []
+	for _ in 0.U32..<60 {
+		$view = Camera.zoom($view, test_height, factor, { x: -30, y: 20 })
+		motion = { octaves: 2, x: -30, y: 20 }
+		match Levels.next(base.lat, $levels, test_screen($view), motion, test_budget) {
+			Tile({ rect: r, .. }) => {
+				$drawn = $drawn.append(r.width.to_i64() * r.height.to_i64())
+			}
+			_ => {}
+		}
+		$levels = settle(base.lat, $levels, test_screen($view), motion, test_budget).levels
+	}
+	!$drawn.is_empty() and $drawn.all(|n| n * 64 >= 3072)
+}
+
 # At a speed for which only every second level is drawn on the way in: no more than 0.6 of the
 # surface an octave.
 expect {

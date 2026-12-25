@@ -842,7 +842,7 @@ Bloom (a quarter and an eighth of the size, after the colours) and contrast-adap
 
 The reuse of whole rows and columns (the idea of XaoS) was built as a working prototype, `Lines`, and not taken (2026-12-25, commit `92007167` on the branch `009-mp-w11`). One grid has columns and rows at places of their own. The CPU keeps the old lines for the next view and adds new ones, the widest gaps first; the GPU solves the pixels on new lines, weaves them into the next grid, and a frame reads it through a table of places. The ring that a zoom out uncovers must then be solved at the scale of each frame, about `2 ln 2 = 1.39` surfaces an octave, where the ring of a level takes 0.75. Measured on an AMD RDNA 3 iGPU at 1824 by 1080, 4 octaves out in 0.7 s, as the 8 by 8 blocks of moving frames that are more than 10% off the finished picture, at the sea horses, `2^-46` and `2^-142`: with the pixels of the levels of that day (7.1 to 7.5 million) 8.8, 3.1 and 14.2%, against 7.9, 3.3 and 5.4% with the levels. With all the pixels it asks for (8.8 to 11.1 million) 7.1, 1.8 and 8.4%. On the way in and on the way back it was no sharper either. Only a drag was cheaper: 36% less GPU time than with the levels, mostly because its strips need no `lay` of the whole surface.
 
-A fast zoom out (`Levels.fast`, 3 octaves a second) draws its new parts one octave coarser, and any zoom out only draws what the view comes to soon (`Levels.reach`). In the same gesture that is 2.9 to 3.1 million pixels for 7.4, half the time of the step kernel, and 5 to 16% less GPU time with the finished picture included, as the colours of the frames (about 90 ms) and the finished picture cost the same. The price is a coarser edge: 16.9, 13.1 and 14.4% of the blocks are off, for 7.9, 3.3 and 5.4%. With the fine grain kept, `reach` alone took more GPU time than whole rings: each of its many small tiles needs a `lay` of the whole surface.
+A fast zoom out (`Levels.fast`, 3 octaves a second) draws its new parts one octave coarser when the GPU has not the time for all of their pixels, and any zoom out only draws what the view comes to soon (`Levels.reach`). In the same gesture that is 2.9 to 3.1 million pixels for 7.4, half the time of the step kernel, and 5 to 16% less GPU time with the finished picture included, as the colours of the frames (about 90 ms) and the finished picture cost the same. The price is a coarser edge: 16.9, 13.1 and 14.4% of the blocks are off, for 7.9, 3.3 and 5.4%. With the fine grain kept, `reach` alone took more GPU time than whole rings: each of its many small tiles needs a `lay` of the whole surface.
 
 On Android the template uses the Android vocabulary element in place of `<canvas>`. The Roc code is the same.
 
@@ -876,22 +876,22 @@ The end of a pan or a zoom does not draw the picture again, and a frame of a ges
 
 A glide ends on the pixels of a level where one has its step (two notches, a factor of 2), so the picture at rest keeps them.
 
-**What a frame shows.** `Levels.order` gives at most 5 layers; at each pixel the first with an outcome wins: finer than the view by less than 2, then coarser by up to 2 and up to 4, then finer by up to 4, then the coarser ones. So a part that is not drawn yet is coarse, or black on new ground for some frames.
+**What a frame shows.** `Levels.order` gives at most 5 layers; at each pixel the first with an outcome wins: the finer ones first, the nearest to the view first, then the coarser ones. So a part that is not drawn yet is coarse, or black on new ground for some frames.
 
 **What `fill!` draws** (`Levels.next`), in this order:
 
 1. A coarse cover of the view when a part has nothing at all.
 2. The level that brings the view to a grain of `2^k` or less. `k` (`Levels.stride`) is 1 to 4, the smallest at which the levels of the motion fit the GPU time of a frame.
 3. In a zoom in, the next level, all of it, the tile nearest the pointer first.
-4. In a zoom out, only what the view comes to soon (`Levels.reach`), and at the end of the glide the level that it rests on. From 3 octaves a second on (`Levels.fast`) these new parts are one octave coarser: a quarter of the pixels, and a grain of 2 to 4 at the edge for some frames.
+4. In a zoom out, only what the view comes to soon (`Levels.reach`), and at the end of the glide the level that it rests on. From 3 octaves a second on (`Levels.fast`), and only when the GPU has not the time for all of their pixels (`Levels.coarse`), these new parts are one octave coarser: a quarter of the pixels, and a grain of 2 to 4 at the edge for some frames. A sliver under 1/64 of the surface waits until it is larger, as each tile needs a `lay` of the whole surface.
 
 No frame waits for a level:
 
 | Rule | How |
 | --- | --- |
-| Work goes in right after a frame, for a part of the time until the next one | `live!` gives a ticket (`Model.ticket`) with each present; `fill!` waits for it and draws pieces for `Model.share` ms, half of the time between two frames (3 to 8 ms). One dispatch is in flight at most |
-| A busy GPU gets less | when the wait for `colour` is over 6 ms, every fourth frame gives a ticket, for 3 ms |
-| The size of a piece follows the GPU | from the time of the one before, at most 4 times its turns |
+| Work goes in right after a frame, for a part of the time until the next one | `live!` gives a ticket (`Model.ticket`) with each present; `fill!` waits for it and draws pieces of up to `Model.share` ms, each no longer than the time left before the next frame needs the GPU. The wait of a short dispatch (`Model.lag`) does not count as work. One dispatch is in flight at most |
+| A busy GPU gets less | when `colour`, with its wait for the piece before it, takes over 5 ms more than the share of that piece, every fourth frame gives a ticket, for 3 ms |
+| The size of a piece follows the GPU | from the time of the one before, at most 8 times its turns |
 | A frame never reads half a level | a layer is written into the spare buffer, and gets into the model when it is whole. While a frame reads the layers (`Model.drawing`), the spare is not written |
 
 A new orbit or table is asked for while the levels go on with the old one (`extend!`).
