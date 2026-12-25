@@ -334,6 +334,8 @@ Render :: [].{
 		where [g.Compute(p, b, sf, t, e)]
 	refine! = |gpu, target, picture, opts, keep!| {
 		view = picture.view
+		# The turns after which every pixel is done. A pass may take them all: then nothing is left to count.
+		all = view.limit + 1
 		perturb = picture.kind == Perturb
 		sources = Render.sources!(gpu, picture, { orbit: opts.orbit, plain: opts.plain, series: opts.series, table: opts.table })?
 		reduce = gpu.pipeline!(Kernels.reduce)?
@@ -351,11 +353,11 @@ Render :: [].{
 			least = match opts.pace {
 				Fixed(n) => n
 				# The last pass of the blocks knows how fast this GPU is.
-				Paced(_) => Render.first_chunk(count // (block * block), sources.deep).max($times.chunk // (picture.block * picture.block)).min(view.limit)
+				Paced(_) => Render.first_chunk(count // (block * block), sources.deep).max($times.chunk // (picture.block * picture.block)).min(all)
 			}
 			first = match opts.pace {
 				Fixed(n) => n
-				Paced(p) => least.max(p.turns // (count // (block * block)).max(1) // (if (sources.deep) 3 else 1)).min(view.limit)
+				Paced(p) => least.max(p.turns // (count // (block * block)).max(1) // (if (sources.deep) 3 else 1)).min(all)
 			}
 			# The levels of the count: blocks of 16 until the CPU can take the sum. (Longer blocks need fewer
 			# dispatches, but at 4K they cost twice the time.)
@@ -376,7 +378,7 @@ Render :: [].{
 			var $before = { chunk: 0, took: 0 }
 			var $params = params_of!($chunk)?
 			# Every pass does one iteration of each pixel at least, so the passes are bounded.
-			var $left = view.limit + 1
+			var $left = all
 			while $left > 0 {
 				room = $picture.room
 				start = now!()
@@ -386,7 +388,7 @@ Render :: [].{
 				$times = { ..$times, chunk: $chunk, passes: $times.passes + 1, step: $times.step + (stepped - start) }
 				ran = $left.minus_wrap($chunk.min($left))
 				# A count costs about as much as a short pass, so `Paced` counts when it presents, and with a
-				# table after the first pass, which is often the last. After `limit` turns every
+				# table after the first pass, which is often the last. After `all` turns every
 				# pixel is done.
 				due = match opts.pace {
 					Fixed(_) => Bool.True
@@ -422,7 +424,7 @@ Render :: [].{
 				}
 				next = match opts.pace {
 					Fixed(n) => n
-					Paced(p) => Render.next_chunk($before, { chunk: $chunk, took: stepped - start }, p.ms, least).min(view.limit)
+					Paced(p) => Render.next_chunk($before, { chunk: $chunk, took: stepped - start }, p.ms, least).min(all)
 				}
 				$before = { chunk: $chunk, took: stepped - start }
 				if next != $chunk and $left > 0 {
