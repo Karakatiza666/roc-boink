@@ -408,14 +408,16 @@ Explorer :: [].{
 		Render.next_chunk(before, { ..last, chunk }, ms, 2_000_000).min(chunk * 4)
 	}
 
-	## The turns of the next piece of a tile, of about `ms`, after one of `last.chunk` turns: at
-	## most 8 times as many. When a piece took no longer than one before it with no more turns, its
-	## time is the wait for the GPU, not the work: most pixels have finished.
+	## The turns of the next piece of a tile, of about `ms`, after one of `last.chunk` turns. The clock
+	## counts whole ms, so a piece of `took` may have taken one more: `ms` times as many turns at most, and no more
+	## than the pixels that are left can take in time. A piece that took too long: as `Render.next_chunk`.
 	next_turns : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
-	next_turns = |ms, before, last| {
-		waits = before.chunk > 0 and last.chunk >= before.chunk and last.took <= before.took and last.took <= ms
-		if (waits) last.chunk.min(500_000_000) * 8 else Render.next_chunk(before, last, ms, 8).min(last.chunk.min(500_000_000) * 8)
-	}
+	next_turns = |ms, before, last|
+		if last.took > ms {
+			Render.next_chunk(before, last, ms, 8)
+		} else {
+			(last.chunk.to_u64() * ms // (last.took + 1)).min(4_000_000_000).to_u32_wrap().max(8)
+		}
 
 	## The ms of a piece that `Model.piece` and the turns of a tile stand for: about half a frame.
 	slice : U64
@@ -429,10 +431,10 @@ Explorer :: [].{
 		all.minus_wrap(gone.min(all)).min(m.share)
 	}
 
-	## `Model.lag` after a short dispatch of `took` ms: a step towards it (the first is taken as it is), up to
-	## 6 ms, as a longer wait is that for other work.
+	## `Model.lag` after a `lay` of `took` ms: a step towards it, up to 2 ms. The rest is the work of the `lay`
+	## and the wait for others. Too much here makes a piece of 7 ms look like one of 1, and the next one far too long.
 	next_lag : U64, U64 -> U64
-	next_lag = |lag, took| if (lag == 0) took.min(6) else if (took > lag) (lag + 1).min(6) else if (took < lag) lag - 1 else lag
+	next_lag = |lag, took| if (took > lag) (lag + 1).min(2) else if (took < lag) lag - 1 else lag
 
 	## The most for the first piece of a tile: the pixels of another tile may all run on.
 	most_first : U32
@@ -1221,8 +1223,10 @@ fill_in! = |io| {
 		Ok(Explorer.left(io.read!(|m| m), io.now!().to_f64()).max(3))
 	}
 	time! = || {
-		left = Explorer.left(io.read!(|m| m), io.now!().to_f64())
-		if (left >= 2) Ok(left) else next!()
+		m = io.read!(|now| now)
+		left = Explorer.left(m, io.now!().to_f64())
+		# Not behind the colours of a frame: their end is known only when the piece ends too.
+		if (left >= 2 and !m.drawing) Ok(left) else next!()
 	}
 	var $sources = None
 	while Bool.True {
@@ -1441,13 +1445,17 @@ expect {
 		and (($m.view.span.to_f64() / Camera.home.span.to_f64()) - 0.7071067811865).abs() < 1.0e-5 and $frames > 30 and $frames < 60
 }
 
+# The wait that is taken off a piece is never more than 2 ms.
+expect Explorer.next_lag(0, 9) == 1 and Explorer.next_lag(2, 9) == 2 and Explorer.next_lag(2, 1) == 1 and Explorer.next_lag(1, 1) == 1
+
 # A short piece says little, so the next one is 4 times as long at most; a long one is cut.
 expect Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 20_000_000, took: 0 }) == 80_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 80_000_000, took: 24 }) == 20_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 150_000_000, took: 1 }) == 600_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 4_294_967_295, took: 0 }) == 1_000_000_000
 
-# A short piece is followed by one of 8 times the turns, a long one by a shorter one; and one that
-# took as long as a smaller one before it says that the GPU waits, not works.
-expect Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: 1 }) == 800 and Explorer.next_turns(4, { chunk: 100, took: 2 }, { chunk: 400, took: 8 }) == 200
-expect Explorer.next_turns(3, { chunk: 100, took: 3 }, { chunk: 100, took: 3 }) == 800 and Explorer.next_turns(3, { chunk: 100, took: 5 }, { chunk: 100, took: 5 }) == 60
+# A piece of 1 ms may have taken 2, so the next one of 8 ms has 4 times its turns; a long one is cut, and one
+# that filled its time does not grow, whatever the one before it took.
+expect Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: 1 }) == 400 and Explorer.next_turns(4, { chunk: 100, took: 2 }, { chunk: 400, took: 8 }) == 200
+expect Explorer.next_turns(3, { chunk: 100, took: 3 }, { chunk: 100, took: 3 }) == 75 and Explorer.next_turns(3, { chunk: 100, took: 5 }, { chunk: 100, took: 5 }) == 60
+expect Explorer.next_turns(8, { chunk: 100, took: 0 }, { chunk: 800, took: 0 }) == 6400
 
 # A glide of two notches ends on the lattice, on the pixels of the level 1 step out; one notch ends
 # between the steps, where the view is left as it is.

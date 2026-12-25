@@ -889,9 +889,9 @@ No frame waits for a level:
 
 | Rule | How |
 | --- | --- |
-| Work goes in right after a frame, for a part of the time until the next one | `live!` gives a ticket (`Model.ticket`) with each present; `fill!` waits for it and draws pieces of up to `Model.share` ms, each no longer than the time left before the next frame needs the GPU. The wait of a short dispatch (`Model.lag`) does not count as work. One dispatch is in flight at most |
+| Work goes in right after a frame, for a part of the time until the next one | `live!` gives a ticket (`Model.ticket`) with each present; `fill!` waits for it and draws pieces of up to `Model.share` ms, each no longer than the time left before the next frame needs the GPU. The wait of a dispatch (`Model.lag`, at most 2 ms) does not count as work. No piece is sent while the colours of a frame are on their way: their end is known only when a piece behind them ends too |
 | A busy GPU gets less | when `colour`, with its wait for the piece before it, takes over 5 ms more than the share of that piece, every fourth frame gives a ticket, for 3 ms |
-| The size of a piece follows the GPU | from the time of the one before, at most 8 times its turns |
+| The size of a piece follows the GPU | from the time of the one before, taken 1 ms longer than the clock says: a piece that filled its time is not followed by a longer one |
 | A frame never reads half a level | a layer is written into the spare buffer, and gets into the model when it is whole. While a frame reads the layers (`Model.drawing`), the spare is not written |
 
 A new orbit or table is asked for while the levels go on with the old one (`extend!`).
