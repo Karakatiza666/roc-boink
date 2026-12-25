@@ -28,6 +28,7 @@ Cpu :: [].{
 	dispatch : Kernels.Kernel, List(List(U8)), U64, U64 -> List(U8)
 	dispatch = |kernel, inputs, items, out_len| {
 		rounded = (items + 63) // 64 * 64
+		grids = || { layers: inputs.take_first(5), params: inputs.get(5) ?? [], words: inputs.get(6) ?? [] }
 		first = inputs.get(0) ?? []
 		second = inputs.get(1) ?? []
 		third = inputs.get(2) ?? []
@@ -40,13 +41,13 @@ Cpu :: [].{
 		} else if kernel.source == Kernels.shallow.source {
 			Cpu.shallow(first, second, third, rounded.min(out_len // 24))
 		} else if kernel.source == Kernels.colour.source {
-			Cpu.colour(first, second, third, fourth, rounded.min(out_len // 4))
+			Cpu.colour(grids(), rounded.min(out_len // 4))
 		} else if kernel.source == Kernels.lay.source {
-			Cpu.lay(first, second, third, fourth, rounded.min(out_len // 4))
+			Cpu.lay(grids(), rounded.min(out_len // 4))
 		} else if kernel.source == Kernels.carry_direct.source {
-			Cpu.carry_direct(first, second, rounded.min(out_len // 16))
+			Cpu.carry_direct(first, second, third, rounded.min(out_len // 16))
 		} else if kernel.source == Kernels.carry_perturb.source {
-			Cpu.carry_perturb(first, second, rounded.min(out_len // 24))
+			Cpu.carry_perturb(first, second, third, rounded.min(out_len // 24))
 		} else if kernel.source == Kernels.reduce.source {
 			Cpu.reduce(first, second, rounded.min(out_len // 4))
 		} else {
@@ -90,10 +91,14 @@ Cpu :: [].{
 		each(count, |i| perturb_bytes(Math.shallow(i, inputs)))
 	}
 
+	## What `colour` and `lay` read: up to five layers of field words, the six places
+	## (`Math.GridParams`; the ones left out show nothing) and the state words of the picture.
+	Grids : { layers : List(List(U8)), params : List(U8), words : List(U8) }
+
 	## `Math.colour`, each pixel as four `rgba8unorm` bytes.
-	colour : List(U8), List(U8), List(U8), List(U8), U64 -> List(U8)
-	colour = |params, rest, under, words, count| {
-		inputs = { params: Cpu.Buf.from_list(places(params)), rest: Cpu.Buf.from_list(words_of(rest)), under: Cpu.Buf.from_list(words_of(under)), words: Cpu.Buf.from_list(words_of(words)) }
+	colour : Cpu.Grids, U64 -> List(U8)
+	colour = |grids, count| {
+		inputs = read(grids)
 		each(
 			count,
 			|i| {
@@ -104,23 +109,23 @@ Cpu :: [].{
 	}
 
 	## `Math.lay`: a word per pixel.
-	lay : List(U8), List(U8), List(U8), List(U8), U64 -> List(U8)
-	lay = |params, rest, under, words, count| {
-		inputs = { params: Cpu.Buf.from_list(places(params)), rest: Cpu.Buf.from_list(words_of(rest)), under: Cpu.Buf.from_list(words_of(under)), words: Cpu.Buf.from_list(words_of(words)) }
+	lay : Cpu.Grids, U64 -> List(U8)
+	lay = |grids, count| {
+		inputs = read(grids)
 		each(count, |i| word_bytes([Math.lay(i, inputs)]))
 	}
 
-	## `Math.carry_direct`: the new state bytes.
-	carry_direct : List(U8), List(U8), U64 -> List(U8)
-	carry_direct = |params, state, count| {
-		inputs = { params: Cpu.Buf.from_list([grid_params(params)]), state: Cpu.Buf.from_list(direct_states(state)) }
+	## `Math.carry_direct`: the new state bytes. `words`: the layer.
+	carry_direct : List(U8), List(U8), List(U8), U64 -> List(U8)
+	carry_direct = |params, state, words, count| {
+		inputs = { params: Cpu.Buf.from_list(places(params)), state: Cpu.Buf.from_list(direct_states(state)), words: Cpu.Buf.from_list(words_of(words)) }
 		each(count, |i| direct_bytes(Math.carry_direct(i, inputs)))
 	}
 
 	## `Math.carry_perturb`: the new state bytes.
-	carry_perturb : List(U8), List(U8), U64 -> List(U8)
-	carry_perturb = |params, state, count| {
-		inputs = { params: Cpu.Buf.from_list([grid_params(params)]), state: Cpu.Buf.from_list(perturb_states(state)) }
+	carry_perturb : List(U8), List(U8), List(U8), U64 -> List(U8)
+	carry_perturb = |params, state, words, count| {
+		inputs = { params: Cpu.Buf.from_list(places(params)), state: Cpu.Buf.from_list(perturb_states(state)), words: Cpu.Buf.from_list(words_of(words)) }
 		each(count, |i| perturb_bytes(Math.carry_perturb(i, inputs)))
 	}
 
@@ -221,29 +226,29 @@ Cpu :: [].{
 	perturb_bytes = |s| Cpu.word_bytes([s.done, s.dze.to_u32_wrap(), s.dzi.to_bits(), s.dzr.to_bits(), s.k, s.n])
 
 	direct_params_bytes : Math.DirectParams -> List(U8)
-	direct_params_bytes = |p| Cpu.word_bytes([p.block, p.chunk, p.ci.to_bits(), p.cr.to_bits(), p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.step.to_bits(), p.width])
+	direct_params_bytes = |p| Cpu.word_bytes([p.block, p.chunk, p.ci.to_bits(), p.cr.to_bits(), p.fresh, p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.step.to_bits(), p.width])
 
 	direct_params : List(U8) -> Math.DirectParams
 	direct_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ block: at(0), chunk: at(1), ci: F32.from_bits(at(2)), cr: F32.from_bits(at(3)), height: at(4), limit: at(5), off_x: F32.from_bits(at(6)), off_y: F32.from_bits(at(7)), step: F32.from_bits(at(8)), width: at(9) }
+		{ block: at(0), chunk: at(1), ci: F32.from_bits(at(2)), cr: F32.from_bits(at(3)), fresh: at(4), height: at(5), limit: at(6), off_x: F32.from_bits(at(7)), off_y: F32.from_bits(at(8)), step: F32.from_bits(at(9)), width: at(10) }
 	}
 
 	## The parameters of the perturbation kernels for nothing, with no table and no series: a
 	## caller sets the view.
 	perturb_view : Math.PerturbParams
-	perturb_view = { bla: 0, block: 1, chunk: 1, height: 0, limit: 0, off_x: 0, off_y: 0, orbit_len: 0, s1i: 0, s1r: 0, s2i: 0, s2r: 0, s3i: 0, s3r: 0, shrink: 0, skip: 0, step_e: 0, step_m: 0, width: 0 }
+	perturb_view = { bla: 0, block: 1, chunk: 1, fresh: 0, height: 0, limit: 0, off_x: 0, off_y: 0, orbit_len: 0, s1i: 0, s1r: 0, s2i: 0, s2r: 0, s3i: 0, s3r: 0, shrink: 0, skip: 0, step_e: 0, step_m: 0, width: 0 }
 
 	perturb_params_bytes : Math.PerturbParams -> List(U8)
-	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.block, p.chunk, p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.orbit_len, p.s1i.to_bits(), p.s1r.to_bits(), p.s2i.to_bits(), p.s2r.to_bits(), p.s3i.to_bits(), p.s3r.to_bits(), p.shrink.to_bits(), p.skip, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
+	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.block, p.chunk, p.fresh, p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.orbit_len, p.s1i.to_bits(), p.s1r.to_bits(), p.s2i.to_bits(), p.s2r.to_bits(), p.s3i.to_bits(), p.s3r.to_bits(), p.shrink.to_bits(), p.skip, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
 
 	perturb_params : List(U8) -> Math.PerturbParams
 	perturb_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
 		real = |k| F32.from_bits(at(k))
-		{ bla: at(0), block: at(1), chunk: at(2), height: at(3), limit: at(4), off_x: F32.from_bits(at(5)), off_y: F32.from_bits(at(6)), orbit_len: at(7), s1i: real(8), s1r: real(9), s2i: real(10), s2r: real(11), s3i: real(12), s3r: real(13), shrink: real(14), skip: at(15), step_e: at(16).to_i32_wrap(), step_m: real(17), width: at(18) }
+		{ bla: at(0), block: at(1), chunk: at(2), fresh: at(3), height: at(4), limit: at(5), off_x: real(6), off_y: real(7), orbit_len: at(8), s1i: real(9), s1r: real(10), s2i: real(11), s2r: real(12), s3i: real(13), s3r: real(14), shrink: real(15), skip: at(16), step_e: at(17).to_i32_wrap(), step_m: real(18), width: at(19) }
 	}
 
 	grid_params_bytes : Math.GridParams -> List(U8)
@@ -256,7 +261,7 @@ Cpu :: [].{
 		{ block: at(0), grid_height: at(1), grid_width: at(2), limit: at(3), look: at(4), n_word: at(5), ratio: F32.from_bits(at(6)), reuse: at(7), shift_x: F32.from_bits(at(8)), shift_y: F32.from_bits(at(9)), stride: at(10), width: at(11) }
 	}
 
-	## The place of a second grid that is not there (`Math.lay`), on a surface `width` wide.
+	## The place of a grid that is not there, on a surface `width` wide.
 	no_grid : U32 -> Math.GridParams
 	no_grid = |width| { block: 1, grid_height: 0, grid_width: 0, limit: 0, look: 0, n_word: 0, ratio: 0, reuse: 0, shift_x: 0, shift_y: 0, stride: 4, width }
 
@@ -266,7 +271,7 @@ Cpu :: [].{
 	picture = |p, state| {
 		count = p.width.to_u64() * p.height.to_u64()
 		params = { block: 1, grid_height: p.height, grid_width: p.width, limit: p.limit, look: if (p.full) 1 else 0, n_word: if (p.perturb) 5 else 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: if (p.perturb) 6 else 4, width: p.width }
-		Cpu.colour(Cpu.grid_params_bytes(params).concat(Cpu.grid_params_bytes(Cpu.no_grid(p.width))), [], List.repeat(0, count * 4), state, count)
+		Cpu.colour({ layers: [], params: Cpu.grid_params_bytes(params), words: state }, count)
 	}
 
 	reduce_params_bytes : Math.ReduceParams -> List(U8)
@@ -284,7 +289,7 @@ Cpu :: [].{
 # run to the end with this limit: the states.
 row : { left : F32, limit : U32, step : F32, width : U32 } -> List(Math.DirectState)
 row = |p| {
-	params = { block: 1, chunk: p.limit, ci: 0, cr: p.left, height: 1, limit: p.limit, off_x: p.width.to_f32() * 0.5 - 0.5, off_y: 0, step: p.step, width: p.width }
+	params = { block: 1, chunk: p.limit, ci: 0, cr: p.left, fresh: 0, height: 1, limit: p.limit, off_x: p.width.to_f32() * 0.5 - 0.5, off_y: 0, step: p.step, width: p.width }
 	Cpu.direct_states(Cpu.direct(Cpu.direct_params_bytes(params), List.repeat(0, p.width.to_u64() * 16), p.width.to_u64()))
 }
 
@@ -338,13 +343,7 @@ look_at = |p, counts, index| {
 		[],
 		|out, n| out.append(if (n == 0) 0 else if (n == Math.inside) 2 else 1).append(if (n == Math.inside) 0 else n * 65536).append(0).append(0),
 	)
-	inputs = {
-		params: Cpu.Buf.from_list([place, Cpu.no_grid(p.width)]),
-		rest: Cpu.Buf.from_list([]),
-		under: Cpu.Buf.from_list(List.repeat(0, 9)),
-		words: Cpu.Buf.from_list(words),
-	}
-	Math.look(index, inputs, p.look == 1)
+	Math.look(index, read({ layers: [], params: Cpu.grid_params_bytes(place), words: Cpu.word_bytes(words) }), p.look == 1)
 }
 
 one_to_one : { block : U32, look : U32, ratio : F32, shift : F32, width : U32 }
@@ -391,9 +390,33 @@ expect {
 	got == first and first.word == 20 * 65536 and first.around == { cx: 1.5, cy: 2, steep: 5 }
 }
 
-# The places of the two grids of `Math.lay`.
+# The places of the grids of a kernel: those of the bytes, then grids that show nothing, six
+# in all.
 places : List(U8) -> List(Math.GridParams)
-places = |bytes| [Cpu.grid_params(bytes.take_first(48)), Cpu.grid_params(bytes.drop_first(48))]
+places = |bytes| {
+	first = Cpu.grid_params(bytes.take_first(48))
+	[0, 1, 2, 3, 4, 5].map(
+		|i| {
+			part = bytes.sublist({ start: i * 48, len: 48 })
+			if (part.len() == 48) Cpu.grid_params(part) else Cpu.no_grid(first.width)
+		},
+	)
+}
+
+# What `Math.look` reads.
+read : Cpu.Grids -> { layer1 : Cpu.Buf(U32), layer2 : Cpu.Buf(U32), layer3 : Cpu.Buf(U32), layer4 : Cpu.Buf(U32), layer5 : Cpu.Buf(U32), params : Cpu.Buf(Math.GridParams), words : Cpu.Buf(U32) }
+read = |grids| {
+	layer = |i| Cpu.Buf.from_list(Cpu.words_of(grids.layers.get(i) ?? []))
+	{
+		layer1: layer(0),
+		layer2: layer(1),
+		layer3: layer(2),
+		layer4: layer(3),
+		layer5: layer(4),
+		params: Cpu.Buf.from_list(places(grids.params)),
+		words: Cpu.Buf.from_list(Cpu.words_of(grids.words)),
+	}
+}
 
 # The bytes of `f(i)` for `i` from 0 to `count - 1`, joined.
 each : U64, (U32 -> List(U8)) -> List(U8)
@@ -419,12 +442,12 @@ expect {
 }
 
 expect {
-	p = { bla: 9, block: 4, chunk: 1, height: 2, limit: 3, off_x: -2.5, off_y: 8, orbit_len: 4, s1i: 1, s1r: 2, s2i: 3, s2r: 4, s3i: 5, s3r: 6, shrink: 0.5, skip: 11, step_e: -100, step_m: 1.5, width: 7 }
+	p = { bla: 9, block: 4, chunk: 1, fresh: 1, height: 2, limit: 3, off_x: -2.5, off_y: 8, orbit_len: 4, s1i: 1, s1r: 2, s2i: 3, s2r: 4, s3i: 5, s3r: 6, shrink: 0.5, skip: 11, step_e: -100, step_m: 1.5, width: 7 }
 	Cpu.perturb_params(Cpu.perturb_params_bytes(p)) == p
 }
 
 expect {
-	p = { block: 4, chunk: 1, ci: -0.5, cr: 0.25, height: 2, limit: 3, off_x: 1.5, off_y: -7, step: 0.125, width: 7 }
+	p = { block: 4, chunk: 1, ci: -0.5, cr: 0.25, fresh: 1, height: 2, limit: 3, off_x: 1.5, off_y: -7, step: 0.125, width: 7 }
 	Cpu.direct_params(Cpu.direct_params_bytes(p)) == p
 }
 
@@ -440,10 +463,15 @@ expect {
 
 # A kept grid of 4 by 2 states, seen from a grid of the same size with this place.
 carried_states : { limit : U32, ratio : F32, reuse : U32, shift_x : F32, shift_y : F32 }, List(Math.PerturbState) -> List(Math.PerturbState)
-carried_states = |at, old| {
+carried_states = |at, old| given_states(at, old, Cpu.no_grid(4), [0])
+
+# The same with a layer of field words at `level`.
+given_states : { limit : U32, ratio : F32, reuse : U32, shift_x : F32, shift_y : F32 }, List(Math.PerturbState), Math.GridParams, List(U32) -> List(Math.PerturbState)
+given_states = |at, old, level, words| {
 	inputs = {
-		params: Cpu.Buf.from_list([{ block: 1, grid_height: 2, grid_width: 4, limit: at.limit, look: 0, n_word: 5, ratio: at.ratio, reuse: at.reuse, shift_x: at.shift_x, shift_y: at.shift_y, stride: 6, width: 4 }]),
+		params: Cpu.Buf.from_list([{ block: 1, grid_height: 2, grid_width: 4, limit: at.limit, look: 0, n_word: 5, ratio: at.ratio, reuse: at.reuse, shift_x: at.shift_x, shift_y: at.shift_y, stride: 6, width: 4 }, level]),
 		state: Cpu.Buf.from_list(old),
+		words: Cpu.Buf.from_list(words),
 	}
 	[0, 1, 2, 3, 4, 5, 6, 7].map(|i| Math.carry_perturb(i, inputs))
 }
@@ -479,28 +507,52 @@ expect {
 	other.map(|s| s.done) == [0, 1, 3, 0, 1, 3, 0, 1] and other.first() == Ok(fresh_state) and later.get(2) == Ok(fresh_state) and later.get(1).map_ok(|s| s.n) == Ok(11)
 }
 
+# A layer of 4 by 2 words, one pixel to the right: the pixels that the states leave unfinished
+# take its outcomes, also in place of a state on its way; inside the set only where the layer has
+# the limit (`reuse` 1). A finished pixel keeps its own.
+expect {
+	level = { ..Cpu.no_grid(4), grid_height: 2, grid_width: 4, limit: 5, ratio: 1, reuse: 1, shift_x: 1, stride: 1 }
+	words = [70000, 80000, 0, Math.inside, 90000, Math.inside, 0, 100000]
+	at = { limit: 5, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0 }
+	brief = |states| states.map(|s| (s.done, s.n))
+	trusted = brief(given_states(at, kept_states, level, words))
+	lower = brief(given_states(at, kept_states, { ..level, reuse: 0 }, words))
+	over = brief(given_states({ ..at, reuse: 2 }, kept_states, level, words))
+	trusted == [(1, 80000), (0, 0), (3, 5), (0, 0), (3, 5), (0, 0), (1, 100000), (0, 0)]
+		and lower == [(1, 80000), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (1, 100000), (0, 0)]
+		and over == [(1, 80000), (1, 11), (2, 12), (0, 13), (1, 14), (2, 15), (1, 100000), (1, 17)]
+}
+
+# A layer that is stretched by 2 gives only the pixels on its points.
+expect {
+	level = { ..Cpu.no_grid(4), grid_height: 1, grid_width: 2, limit: 5, ratio: 0.5, reuse: 1, stride: 1 }
+	given_states({ limit: 5, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0 }, kept_states, level, [70000, 80000]).map(|s| s.n) == [70000, 0, 80000, 0, 0, 0, 0, 0]
+}
+
 # No reuse: every pixel starts.
 expect carried_states({ limit: 5, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0 }, kept_states).all(|s| s == fresh_state)
 
-# What a pixel shows: its state, the picture under it, the first pixel of its block, nothing.
+# What a pixel shows: its state, the first pixel of its block, the layer under it, nothing.
 expect {
 	place = { block: 2, grid_height: 2, grid_width: 4, limit: 50, look: 0, n_word: 1, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: 4, width: 4 }
 	words = [1, 7, 0, 0, 0, 3, 0, 0, 2, 50, 0, 0, 1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-	shows = |p| Cpu.words_of(Cpu.lay(Cpu.grid_params_bytes(p).concat(Cpu.grid_params_bytes(Cpu.no_grid(4))), [], Cpu.word_bytes([0, 0, 0, 0, 0, 4, 0, 0]), Cpu.word_bytes(words), 8))
-	shows(place) == [7, 7, Math.inside, 9, 7, 4, Math.inside, Math.inside]
+	under = |p| { ..p, block: 1, stride: 1 }
+	shows = |p| Cpu.words_of(Cpu.lay({ layers: [Cpu.word_bytes([0, 0, 0, 0, 0, 4, 0, 0])], params: Cpu.grid_params_bytes(p).concat(Cpu.grid_params_bytes(under(p))), words: Cpu.word_bytes(words) }, 8))
+	shows(place) == [7, 7, Math.inside, 9, 7, 7, Math.inside, Math.inside]
 		and shows({ ..place, block: 1 }) == [7, 0, Math.inside, 9, 0, 4, 0, 0]
 		and shows({ ..place, block: 1, shift_x: 2 }) == [Math.inside, 9, 0, 0, 0, 0, 0, 0]
 		and shows({ ..place, block: 1, ratio: 0.5, shift_x: 0 }) == [7, 0, 0, Math.inside, 0, 4, 4, 0]
 }
 
-# Two grids: the second one, a pixel for 2 by 2, fills what the first one has not, and only with
-# finished pixels.
+# Six grids: each pixel is of the first one that has something there, at the place of that grid.
 expect {
-	first = { block: 1, grid_height: 2, grid_width: 4, limit: 50, look: 0, n_word: 1, ratio: 1, reuse: 0, shift_x: 2, shift_y: 0, stride: 4, width: 4 }
-	second = { ..first, grid_height: 1, grid_width: 2, n_word: 5, ratio: 0.5, shift_x: -0.25, shift_y: -0.25, stride: 6 }
-	words = [1, 7, 0, 0, 0, 0, 0, 0, 1, 8, 0, 0, 1, 9, 0, 0, 1, 1, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 1, 6, 0, 0]
-	rest = [1, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 31]
-	Cpu.words_of(Cpu.lay(Cpu.grid_params_bytes(first).concat(Cpu.grid_params_bytes(second)), Cpu.word_bytes(rest), Cpu.word_bytes([0, 0, 0, 0, 0, 0, 0, 0]), Cpu.word_bytes(words), 8)) == [8, 9, 0, 0, 30, 6, 0, 0]
+	picture = { block: 1, grid_height: 1, grid_width: 8, limit: 50, look: 0, n_word: 5, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: 6, width: 8 }
+	# Layer `i` is a grid of `i + 1` words, one pixel for 2 of the surface in the fourth.
+	layer = |i| { ..picture, grid_width: i + 1, n_word: 0, ratio: if (i == 4) 0.5 else 1, stride: 1 }
+	bytes = [1, 2, 3, 4, 5].fold(Cpu.grid_params_bytes(picture), |out, i| out.concat(Cpu.grid_params_bytes(layer(i))))
+	words = [1, 0, 0, 0, 0, 10].concat(List.repeat(0, 42))
+	layers = [[21, 22], [31, 32, 33], [0, 0, 0, 44], [51, 52, 53, 54, 55], [61, 62, 63, 64, 65, 66]].map(Cpu.word_bytes)
+	Cpu.words_of(Cpu.lay({ layers, params: bytes, words: Cpu.word_bytes(words) }, 8)) == [10, 22, 33, 44, 53, 54, 54, 55]
 }
 
 # One turn of the perturbation kernel over the orbit 0, 1, 1, 1 from `dz = dzr` at index 1.

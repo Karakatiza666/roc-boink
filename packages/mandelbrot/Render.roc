@@ -15,16 +15,35 @@ import Series
 ## `Math.reduce`.
 ##
 ## An app that pans and zooms keeps the `Picture` instead: `room!` makes its buffers, `refine!`
-## draws it and gives it back after each pass, `show!` puts it into the surface as another view
-## sees it with no iteration, and `move!` makes the picture of a new view from it: each pixel
-## on the same point of the plane goes on from its state.
+## draws it and gives it back after each pass, and `move!` makes the picture of a new view from
+## it: each pixel on the same point of the plane goes on from its state.
+##
+## Beside the picture there are layers: grids of field words alone, 4 bytes a pixel, so many
+## of them fit (`slots!`). `show!` puts a `Scene`, a picture and up to five layers, into the
+## surface as any view sees it, with no iteration, and `lay!` puts one into a layer. While a view
+## moves, the layers are the octave levels of `Levels`: a tile of one is a small picture in `tiles!`, drawn
+## with `piece!`.
 Render :: [].{
 
-	## The buffers of a picture of at most `capacity` pixels: the states and the picture under
-	## them (what a pixel with no outcome shows, `Math.lay`), each with the buffer that the next
-	## dispatch writes. Only `next` and `spare` are written, so a task that is canceled in a
+	## The buffers of a picture of at most `capacity` pixels: its states, `now`, the buffer
+	## that the next pass writes, and the layer under them (what a pixel with no outcome
+	## shows). Only `next` and the spare layer (`Slots`) are written, so a task that is canceled in a
 	## dispatch leaves the picture whole.
-	Room(b) : { capacity : U32, next : b, now : b, spare : b, under : b }
+	Room(b) : { capacity : U32, next : b, now : b, under : b }
+
+	## Buffers of layers of at most `capacity` pixels. Only `spare` is written; the layer in it
+	## then takes the place of an older one, whose buffer is the next spare one.
+	Slots(b) : { all : List(b), capacity : U32, spare : b }
+
+	## Two buffers of states of at most `capacity` pixels, for the tiles of the levels.
+	Tiles(b) : { capacity : U32, next : b, now : b }
+
+	## A grid of field words: pixel `(width // 2, height // 2)` is the center of `view`.
+	Layer(b) : { height : U32, view : Orbit.View, width : U32, words : b }
+
+	## What a frame shows: of `main`, then of the first of the `layers` (at most five) that
+	## has something at a pixel.
+	Scene(b) : { layers : List(Render.Layer(b)), main : [None, Some(Render.Picture(b))] }
 
 	## A picture and how far it is. `anchor`: the center of its reference orbit (`Perturb`), or
 	## the point that the F32 kernel counts from. `offset`: the view center minus the anchor, in
@@ -125,20 +144,56 @@ Render :: [].{
 		Ok({ passes: done.times.passes, state: [done.picture.room.now] })
 	}
 
-	## Buffers for pictures of up to `pixels` pixels: 56 bytes a pixel.
+	## Buffers for pictures of up to `pixels` pixels: 52 bytes a pixel.
 	room! : g, [Task, App, Surface(sf)], U32 => Try(Render.Room(b), [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
 	room! = |gpu, owner, pixels| {
-		# A whole number of states of both kernels.
-		capacity = (pixels + 63).div_trunc_by(64) * 64
+		capacity = rounded(pixels)
 		usage = [Storage, CopySrc]
 		states = capacity.to_u64() * 24
 		words = capacity.to_u64() * 4
 		now = gpu.buffer!({ size: states, usage, owner })?
 		next = gpu.buffer!({ size: states, usage, owner })?
-		under = gpu.buffer!({ size: words, usage, owner })?
-		spare = gpu.buffer!({ size: words, usage, owner })?
-		Ok({ capacity, next, now, spare, under })
+		below = gpu.buffer!({ size: words, usage, owner })?
+		Ok({ capacity, next, now, under: below })
+	}
+
+	## Buffers for `count` layers of up to `pixels` pixels and a spare one: 4 bytes a pixel each.
+	slots! : g, [Task, App, Surface(sf)], U32, U32 => Try(Render.Slots(b), [Canceled, Invalid(Str), ..e])
+		where [g.Compute(p, b, sf, t, e)]
+	slots! = |gpu, owner, pixels, count| {
+		capacity = rounded(pixels)
+		words = { size: capacity.to_u64() * 4, usage: [Storage, CopySrc], owner }
+		var $all = []
+		for _ in 0.U32..<count {
+			$all = $all.append(gpu.buffer!(words)?)
+		}
+		spare = gpu.buffer!(words)?
+		Ok({ all: $all, capacity, spare })
+	}
+
+	## How many layers fit beside a picture of `pixels` pixels: what 80 MB hold and two more, from
+	## 4 to 6.
+	slot_count : U32 -> U32
+	slot_count = |pixels| (2 + 80_000_000.U32.div_trunc_by(pixels.max(1).min(20_000_000) * 4)).max(4).min(6)
+
+	## Slot `at` holds the layer that is in the spare buffer.
+	swapped : Render.Slots(b), U32 -> Render.Slots(b)
+	swapped = |slots, at|
+		match slots.all.get(at.to_u64()) {
+			Ok(old) => { ..slots, all: slots.all.set(at.to_u64(), slots.spare) ?? slots.all, spare: old }
+			Err(_) => slots
+		}
+
+	## Buffers for tiles of up to `pixels` pixels: 48 bytes a pixel.
+	tiles! : g, [Task, App, Surface(sf)], U32 => Try(Render.Tiles(b), [Canceled, Invalid(Str), ..e])
+		where [g.Compute(p, b, sf, t, e)]
+	tiles! = |gpu, owner, pixels| {
+		capacity = rounded(pixels)
+		states = { size: capacity.to_u64() * 24, usage: [Storage, CopySrc], owner }
+		now = gpu.buffer!(states)?
+		next = gpu.buffer!(states)?
+		Ok({ capacity, next, now })
 	}
 
 	## The time of a `refine!` so far, in ms: `step` (the iterations), `count` (the count of the
@@ -197,9 +252,11 @@ Render :: [].{
 			None => [Buf(params), Buf(from), Buf(to)]
 		}
 
-	# The parameters of the step kernel for `chunk` turns of `picture`.
-	step_bytes : Render.Picture(b), Render.Sources(b, p), U32 -> List(U8)
-	step_bytes = |picture, sources, chunk| {
+	## The parameters of the step kernel for `chunk` turns of `picture`: from nothing (`First`),
+	## or on from its states (`Next`).
+	step_bytes : Render.Picture(b), Render.Sources(b, p), U32, [First, Next] -> List(U8)
+	step_bytes = |picture, sources, chunk, part| {
+		fresh = if (part == First) 1 else 0
 		view = picture.view
 		if picture.kind == Perturb {
 			first = Series.start(sources.series, { limit: view.limit, reach: Camera.reach(view.scale, picture.width, picture.height, picture.offset), step: view.scale })
@@ -207,6 +264,7 @@ Render :: [].{
 				bla: sources.bla,
 				block: picture.block,
 				chunk,
+				fresh,
 				height: picture.height,
 				limit: view.limit,
 				off_x: picture.offset.x,
@@ -230,6 +288,7 @@ Render :: [].{
 				chunk,
 				ci: picture.anchor.im.to_f64().to_f32_wrap(),
 				cr: picture.anchor.re.to_f64().to_f32_wrap(),
+				fresh,
 				height: picture.height,
 				limit: view.limit,
 				off_x: picture.offset.x,
@@ -240,45 +299,30 @@ Render :: [].{
 		}
 	}
 
-	## The buffers of sketches of at most `capacity` pixels: `blank`, states that no dispatch
-	## writes, and two rooms, one for the sketch on the screen and one for the next.
-	Pad(b) : { blank : b, one : Render.Room(b), two : Render.Room(b) }
+	## The size of a buffer for `step_bytes`: whole numbers of the parameters of each step
+	## kernel (44 and 80 bytes), as a binding must be.
+	step_params : U64
+	step_params = 880
 
-	pad! : g, [Task, App, Surface(sf)], U32 => Try(Render.Pad(b), [Canceled, Invalid(Str), ..e])
-		where [g.Compute(p, b, sf, t, e)]
-	pad! = |gpu, owner, pixels| {
-		one = Render.room!(gpu, owner, pixels)?
-		two = Render.room!(gpu, owner, pixels)?
-		blank = gpu.buffer!({ size: one.capacity.to_u64() * 24, usage: [Storage, CopySrc], owner })?
-		Ok({ blank, one, two })
+	## The view of the part `rect` of a grid of `size` pixels whose view is `outer`,
+	## as a grid of its own on the same points.
+	part_view : Orbit.View, { height : U32, width : U32 }, { height : U32, width : U32, x : U32, y : U32 } -> Orbit.View
+	part_view = |outer, size, rect| {
+		by = |n, center| center.plus(Camera.number(n.to_f64() * outer.scale.m.to_f64(), center.precision()).times_pow2(outer.scale.e.to_i64()))
+		half = |n| n.div_trunc_by(2).to_i64()
+		right = rect.x.to_i64() + half(rect.width) - half(size.width)
+		down = rect.y.to_i64() + half(rect.height) - half(size.height)
+		{ ..outer, center_im: by(0 - down, outer.center_im), center_re: by(right, outer.center_re) }
 	}
 
-	## The size of the grid that has a pixel for `side` by `side` pixels of a surface, and one
-	## more: its middle pixel is on the middle of the surface, so half a pixel is missing at an end.
-	sketch_size : U32, U32, U32 -> { height : U32, width : U32 }
-	sketch_size = |width, height, side| {
-		part = |n| (n + side - 1).div_trunc_by(side) + 1
-		{ height: part(height), width: part(width) }
-	}
-
-	## The size of a buffer for `sketch_bytes`: whole numbers of the parameters of each step
-	## kernel (40 and 76 bytes), as a binding must be.
-	sketch_params : U64
-	sketch_params = 760
-
-	sketch_bytes : Render.Picture(b), Render.Sources(b, p), U32 -> List(U8)
-	sketch_bytes = |picture, sources, turns| Render.step_bytes(picture, sources, turns)
-
-	## Some turns of a coarse `picture` (`sketch_size`) in one dispatch, with no count and no
-	## present: from nothing (`First`), or on from the turns before (`Next`). It is done after
-	## `limit` turns in all. `picture.room` is a room of `pad`. `params`: a buffer with
-	## `sketch_bytes`. The caller sees to it that the work is short.
-	sketch! : g, Render.Picture(b), Render.Pad(b), Render.Sources(b, p), b, [First, Next] => Try(Render.Picture(b), [Canceled, Invalid(Str), ..e])
+	## Some turns of `picture` in one dispatch, with no count and no present. It is done after
+	## `limit` turns in all. `params`: a buffer with `step_bytes`. The caller sees to it that the
+	## work is short.
+	piece! : g, Render.Picture(b), Render.Sources(b, p), b => Try(Render.Picture(b), [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
-	sketch! = |gpu, picture, pad, sources, params, part| {
+	piece! = |gpu, picture, sources, params| {
 		room = picture.room
-		from = if (part == First) pad.blank else room.now
-		gpu.dispatch_grid!(sources.step, Render.step_binds(sources, params, from, room.next), Render.grid(picture.width * picture.height))?
+		gpu.dispatch_grid!(sources.step, Render.step_binds(sources, params, room.now, room.next), Render.grid(picture.width * picture.height))?
 		Ok({ ..picture, room: { ..room, next: room.now, now: room.next } })
 	}
 
@@ -293,7 +337,7 @@ Render :: [].{
 		sources = Render.sources!(gpu, picture, { orbit: opts.orbit, plain: opts.plain, series: opts.series, table: opts.table })?
 		reduce = gpu.pipeline!(Kernels.reduce)?
 		count = picture.width * picture.height
-		show_params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes({ main: picture, rest: None }, view, target.width, target.height, opts.look))?
+		show_params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(Render.alone(picture), view, target.width, target.height, opts.look))?
 		now! = || match opts.pace {
 			Fixed(_) => 0
 			Paced(p) => (p.now!)()
@@ -302,7 +346,7 @@ Render :: [].{
 		var $picture = picture
 		var $shown = now!()
 		for block in if (picture.block > 1) [picture.block, 1] else [1] {
-			params_of! = |chunk| gpu.upload!({ usage: [Storage], owner: Task }, Render.step_bytes({ ..picture, block }, sources, chunk))
+			params_of! = |chunk| gpu.upload!({ usage: [Storage], owner: Task }, Render.step_bytes({ ..picture, block }, sources, chunk, Next))
 			first = match opts.pace {
 				Fixed(n) => n
 				# The last pass of the blocks knows how fast this GPU is.
@@ -367,7 +411,7 @@ Render :: [].{
 					Paced(p) => last or ready - $shown >= p.show
 				}
 				if show {
-					Render.show!(gpu, target, { main: $picture, rest: None }, show_params)?
+					Render.show!(gpu, target, Render.alone($picture), show_params)?
 					$shown = now!()
 					$times = { ..$times, show: $times.show + ($shown - ready) }
 				}
@@ -416,84 +460,89 @@ Render :: [].{
 		next.max(least)
 	}
 
-	## One or two pictures of parts of a view: `main` where it has something, else `rest`.
-	Scene(b) : { main : Render.Picture(b), rest : [None, Some(Render.Picture(b))] }
+	## The scene of a picture: its states, and the layer under them.
+	alone : Render.Picture(b) -> Render.Scene(b)
+	alone = |picture| { layers: [Render.beneath(picture)], main: Some(picture) }
 
-	## What two pictures show of `view`, the one with the finer pixels first (`one` of equals).
-	## `None` when no part of either is in the view.
-	scene : [None, Some(Render.Picture(b))], [None, Some(Render.Picture(b))], Orbit.View, U32, U32 -> [None, Some(Render.Scene(b))]
-	scene = |one, two, view, width, height| {
-		seen = |layer|
-			match layer {
-				Some(p) => {
-					place = Render.locate(p, view, width, height)
-					if (Render.overlap(p, place, width, height) > 0) Some({ grain: Render.grain(place), p }) else None
-				}
-				None => None
-			}
-		match (seen(one), seen(two)) {
-			(Some(a), Some(b)) => if (b.grain < a.grain) Some({ main: b.p, rest: Some(a.p) }) else Some({ main: a.p, rest: Some(b.p) })
-			(Some(a), None) => Some({ main: a.p, rest: None })
-			(None, Some(b)) => Some({ main: b.p, rest: None })
-			(None, None) => None
-		}
-	}
+	## The layer under a picture.
+	beneath : Render.Picture(b) -> Render.Layer(b)
+	beneath = |p| { height: p.height, view: p.view, width: p.width, words: p.room.under }
 
 	## The size of a pixel of the picture at `place`, in pixels of the view; at least 1.
 	grain : Render.Place -> F64
 	grain = |place| if (place.ratio <= 0) 1.0e9 else (1 / place.ratio).max(1)
 
-	## Colour the surface with `scene` and present it: no iteration runs. `params`: a buffer
-	## with `scene_bytes`, which says as what view.
+	## Colour the surface with a scene and present it: no iteration runs. `params`: a buffer
+	## with `scene_bytes`, which says as what view. The scene has a picture or a layer.
 	show! : g, Render.Target(sf), Render.Scene(b), b => Try({}, [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
-	show! = |gpu, target, layers, params| {
-		Render.paint!(gpu, target, layers, params)?
+	show! = |gpu, target, scene, params| {
+		Render.paint!(gpu, target, scene, params)?
 		gpu.frame!(target.surface)
 	}
 
 	## `show!` without the present.
 	paint! : g, Render.Target(sf), Render.Scene(b), b => Try({}, [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
-	paint! = |gpu, target, layers, params| {
+	paint! = |gpu, target, scene, params| {
 		colour = gpu.pipeline!(Kernels.colour)?
-		gpu.dispatch_grid!(colour, Render.scene_binds(layers, params).append(Surf(target.surface)), Render.grid(target.width * target.height))
+		gpu.dispatch_grid!(colour, Render.scene_binds(scene, params, params).append(Surf(target.surface)), Render.grid(target.width * target.height))
 	}
 
-	scene_binds : Render.Scene(b), b -> List([Buf(b), Tex(t), Surf(sf)])
-	scene_binds = |layers, params| {
-		rest = match layers.rest {
-			Some(p) => p
-			None => layers.main
-		}
-		[Buf(params), Buf(rest.room.now), Buf(layers.main.room.under), Buf(layers.main.room.now)]
-	}
-
-	## The picture `next` (its `room` new or that of `old`) with what `old` knows of it. Each
-	## pixel of `next` on a point of `old` takes its state (`reuse`); every pixel gets under it
-	## what `seen` shows there, a scene of `next.view` with `old` in it. `old` stays whole until
-	## the caller lets go of it.
-	move! : g, Render.Picture(b), [None, Some(Render.Scene(b))], Render.Picture(b), Render.Look => Try(Render.Picture(b), [Canceled, Invalid(Str), ..e])
+	## Put what a scene shows of `view`, drawn `width` by `height` pixels, into the buffer `out`:
+	## the layer that it is then. The words are those of the nearest pixels. `out` is in no layer of the scene.
+	lay! : g, Render.Scene(b), Orbit.View, { height : U32, width : U32 }, b => Try(Render.Layer(b), [Canceled, Invalid(Str), ..e])
 		where [g.Compute(p, b, sf, t, e)]
-	move! = |gpu, old, seen, next, look| {
+	lay! = |gpu, scene, view, { height, width }, out| {
 		lay = gpu.pipeline!(Kernels.lay)?
+		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, view, width, height, Plain))?
+		gpu.dispatch_grid!(lay, Render.scene_binds(scene, params, params).append(Buf(out)), Render.grid(width * height))?
+		Ok({ height, view, width, words: out })
+	}
+
+	# What `colour` and `lay` read. A grid that is not there has another one's buffer, or `filler`:
+	# no pixel reads it.
+	scene_binds : Render.Scene(b), b, b -> List([Buf(b), Tex(t), Surf(sf)])
+	scene_binds = |scene, params, filler| {
+		any = match scene.layers.first() {
+			Ok(l) => l.words
+			Err(_) => filler
+		}
+		layer = |i| Buf(scene.layers.get(i).map_ok(|l| l.words) ?? any)
+		words = match scene.main {
+			Some(p) => p.room.now
+			None => any
+		}
+		[layer(0), layer(1), layer(2), layer(3), layer(4), Buf(params), Buf(words)]
+	}
+
+	## The picture `next` (its `room` new or that of `old`) with what is known of it, and the buffer
+	## that is spare then. Each pixel of `next` on a point of `old` takes its state (`reuse`), and with
+	## no finished one the outcome of the layer `level` on the same point; every pixel gets
+	## under it what `seen` shows there. `old` stays whole until the caller lets go of it.
+	move! : g, Render.Picture(b), Render.Scene(b), [None, Some(Render.Layer(b))], Render.Picture(b), b => Try({ picture : Render.Picture(b), spare : b }, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(p, b, sf, t, e)]
+	move! = |gpu, old, seen, level, next, spare| {
 		carry = gpu.pipeline!(if (next.kind == Perturb) Kernels.carry_perturb else Kernels.carry_direct)?
-		items = Render.grid(next.width * next.height)
-		(layers, lay_bytes) =
-			match seen {
-				Some(s) => (s, Render.scene_bytes(s, next.view, next.width, next.height, look))
-				None => {
-					nothing = Cpu.grid_params_bytes(Cpu.no_grid(next.width))
-					({ main: old, rest: None }, nothing.concat(nothing))
-				}
+		below = Render.lay!(gpu, seen, next.view, { height: next.height, width: next.width }, spare)?
+		place = |g| Render.locate(g, next.view, next.width, next.height)
+		states = { ..Render.grid_params(old, place(old), next.width), limit: next.view.limit, reuse: Render.reuse(old, next) }
+		(layer, words) =
+			match level {
+				Some(l) if place(l).aligned => ({ ..Render.layer_params(l, place(l), next.width), reuse: if (l.view.limit >= next.view.limit) 1 else 0 }, l.words)
+				_ => (Cpu.no_grid(next.width), old.room.under)
 			}
-		lay_params = gpu.upload!({ usage: [Storage], owner: Task }, lay_bytes)?
-		gpu.dispatch_grid!(lay, Render.scene_binds(layers, lay_params).append(Buf(next.room.spare)), items)?
-		place = Render.locate(old, next.view, next.width, next.height)
-		carry_bytes = Cpu.grid_params_bytes({ ..Render.grid_params(old, place, next.width), limit: next.view.limit, reuse: Render.reuse(old, next) })
-		carry_params = gpu.upload!({ usage: [Storage], owner: Task }, carry_bytes)?
-		gpu.dispatch_grid!(carry, [Buf(carry_params), Buf(old.room.now), Buf(next.room.next)], items)?
-		Ok({ ..next, room: { ..next.room, next: next.room.now, now: next.room.next, spare: next.room.under, under: next.room.spare } })
+		params = gpu.upload!({ usage: [Storage], owner: Task }, Cpu.grid_params_bytes(states).concat(Cpu.grid_params_bytes(layer)))?
+		gpu.dispatch_grid!(carry, [Buf(params), Buf(old.room.now), Buf(words), Buf(next.room.next)], Render.grid(next.width * next.height))?
+		Ok({ picture: { ..next, room: { ..next.room, next: next.room.now, now: next.room.next, under: below.words } }, spare: next.room.under })
+	}
+
+	## `picture` with all that it shows in the layer under it, and the buffer that is spare then.
+	flat! : g, Render.Picture(b), b => Try({ picture : Render.Picture(b), spare : b }, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(p, b, sf, t, e)]
+	flat! = |gpu, picture, spare| {
+		below = Render.lay!(gpu, Render.alone(picture), picture.view, { height: picture.height, width: picture.width }, spare)?
+		Ok({ picture: { ..picture, room: { ..picture.room, under: below.words } }, spare: picture.room.under })
 	}
 
 	## Which states go from `old` to `next` (`Math.GridParams.reuse`): all of them (2) with the
@@ -517,9 +566,9 @@ Render :: [].{
 	nowhere : Render.Place
 	nowhere = { aligned: Bool.False, ratio: 0, shift_x: -10, shift_y: -10 }
 
-	## The place of `view`, drawn `width` by `height` pixels, in `picture`. A view with nothing
+	## The place of `view`, drawn `width` by `height` pixels, in `picture` (or a layer). A view with nothing
 	## in common, or of another scale by `2^20` and more, is `nowhere`.
-	locate : Render.Picture(b), Orbit.View, U32, U32 -> Render.Place
+	locate : { height : U32, view : Orbit.View, width : U32, .. }, Orbit.View, U32, U32 -> Render.Place
 	locate = |picture, view, width, height| {
 		old = picture.view
 		finer = view.scale.e - old.scale.e
@@ -542,12 +591,12 @@ Render :: [].{
 	## The part of a `width` by `height` grid at `place` that `picture` covers, 0 to 1. A
 	## picture of another scale by more than 16 counts as 0: the blocks of the new view say more
 	## than its pixels do.
-	covered : Render.Picture(b), Render.Place, U32, U32 -> F64
+	covered : { height : U32, width : U32, .. }, Render.Place, U32, U32 -> F64
 	covered = |picture, place, width, height|
 		if (place.ratio < 0.0625 or place.ratio > 16) 0 else Render.overlap(picture, place, width, height)
 
 	## `covered` at any scale.
-	overlap : Render.Picture(b), Render.Place, U32, U32 -> F64
+	overlap : { height : U32, width : U32, .. }, Render.Place, U32, U32 -> F64
 	overlap = |picture, place, width, height| {
 		if place.ratio <= 0 {
 			return 0
@@ -560,17 +609,45 @@ Render :: [].{
 		part(picture.width, width, place.shift_x) * part(picture.height, height, place.shift_y)
 	}
 
-	## The bytes of the `params` of `show!`: `scene` as `view` on a surface sees it, in the
+	## The bytes of the `params` of `show!` and `lay!`: a scene as `view` on a surface sees it, in the
 	## colours of the limit of `view`.
 	scene_bytes : Render.Scene(b), Orbit.View, U32, U32, Render.Look -> List(U8)
-	scene_bytes = |layers, view, width, height, look| {
-		bytes = |p| Cpu.grid_params_bytes({ ..Render.grid_params(p, Render.locate(p, view, width, height), width), limit: view.limit, look: if (look == Full) 1 else 0 })
-		bytes(layers.main).concat(
-			match layers.rest {
-				Some(p) => bytes(p)
-				None => Cpu.grid_params_bytes(Cpu.no_grid(width))
-			},
+	scene_bytes = |scene, view, width, height, look| {
+		as_view = |p| Cpu.grid_params_bytes({ ..p, limit: view.limit, look: if (look == Full) 1 else 0 })
+		none = as_view(Cpu.no_grid(width))
+		main = match scene.main {
+			Some(p) => as_view(Render.grid_params(p, Render.locate(p, view, width, height), width))
+			None => none
+		}
+		[0.U64, 1, 2, 3, 4].fold(
+			main,
+			|bytes, i| bytes.concat(
+				match scene.layers.get(i) {
+					Ok(l) => as_view(Render.layer_params(l, Render.locate(l, view, width, height), width))
+					Err(_) => none
+				},
+			),
 		)
+	}
+
+	## The size of a buffer for `scene_bytes`.
+	scene_params : U64
+	scene_params = 288
+
+	layer_params : Render.Layer(b), Render.Place, U32 -> Math.GridParams
+	layer_params = |layer, place, width| {
+		block: 1,
+		grid_height: layer.height,
+		grid_width: layer.width,
+		limit: layer.view.limit,
+		look: 0,
+		n_word: 0,
+		ratio: place.ratio.to_f32_wrap(),
+		reuse: 0,
+		shift_x: place.shift_x.to_f32_wrap(),
+		shift_y: place.shift_y.to_f32_wrap(),
+		stride: 1,
+		width,
 	}
 
 	grid_params : Render.Picture(b), Render.Place, U32 -> Math.GridParams
@@ -590,6 +667,10 @@ Render :: [].{
 	}
 }
 
+# A whole number of states of both kernels.
+rounded : U32 -> U32
+rounded = |pixels| (pixels + 63).div_trunc_by(64) * 64
+
 whole : F64 -> Bool
 whole = |x| match x.floor_to_i64_try() {
 	Ok(n) => n.to_f64() == x
@@ -599,7 +680,14 @@ whole = |x| match x.floor_to_i64_try() {
 max_u64 : U64
 max_u64 = Render.max_pixels.to_u64()
 
-expect Render.sketch_size(1864, 757, 8) == { height: 96, width: 234 } and Render.sketch_size(3, 1, 8) == { height: 2, width: 2 }
+# The layers beside a picture: 6 at 1080p, fewer on a large surface.
+expect [1920 * 1080, 3728 * 1512, 3840 * 2160, 7680 * 4320, 1].map(Render.slot_count) == [6, 5, 4, 4, 6]
+
+# The layer in the spare buffer takes a slot, and the buffer of the old one is spare.
+expect {
+	slots = { all: ["a", "b", "c"], capacity: 64, spare: "d" }
+	Render.swapped(slots, 1) == { ..slots, all: ["a", "d", "c"], spare: "b" } and Render.swapped(slots, 3) == slots
+}
 
 expect Render.first_chunk(720_000, Bool.False) == 333 and Render.first_chunk(8_000_000, Bool.True) == 16
 
@@ -635,7 +723,7 @@ test_picture = |view| {
 	kind: Perturb,
 	offset: { x: 0, y: 0 },
 	points: 10,
-	room: { capacity: 1200, next: {}, now: {}, spare: {}, under: {} },
+	room: { capacity: 1200, next: {}, now: {}, under: {} },
 	view: test_view(view),
 	width: 40,
 }
@@ -682,22 +770,25 @@ expect {
 	!place.aligned and place.ratio == 0.0009765625 and Render.covered(test_picture(test_camera), place, 40, 30) == 0
 }
 
-# Of two pictures of a view, the finer one is on top: a sketch of one pixel for 4 by 4 until the
-# old picture is stretched by more. A picture of another place is not there.
+# The parts of a grid are grids on its points: pixel (0, 0) of the part is the pixel (x, y) of the
+# grid, for even and odd sizes.
 expect {
-	old = test_picture(test_camera)
-	at = |factor| test_view(Camera.zoom(test_camera, 30, factor, { x: 0, y: 0 }))
-	size = Render.sketch_size(40, 30, 4)
-	sketch = |v| { ..old, height: size.height, view: { ..v, scale: v.scale.times_pow2(2) }, width: size.width }
-	top = |v|
-		match Render.scene(Some(old), Some(sketch(v)), v, 40, 30) {
-			Some({ main, rest: Some(_) }) => main.width
-			_ => 0
-		}
-	covers = Render.overlap(sketch(at(0.125)), Render.locate(sketch(at(0.125)), at(0.125), 40, 30), 40, 30)
-	far = Render.scene(Some(old), None, test_view(Camera.pan(test_camera, 30, 400, 0)), 40, 30)
-	top(at(0.5)) == 40 and top(at(2.0)) == 40 and top(at(0.125)) == size.width and covers > 0.99 and match far {
-		None => Bool.True
-		Some(_) => Bool.False
+	grid = test_view(test_camera)
+	at = |size, rect| {
+		part = { height: rect.height, view: Render.part_view(grid, size, rect), width: rect.width }
+		# The grid as the part sees it.
+		Render.locate(part, grid, size.width, size.height) == { aligned: Bool.True, ratio: 1, shift_x: 0 - rect.x.to_f64(), shift_y: 0 - rect.y.to_f64() }
 	}
+	at({ height: 30, width: 40 }, { height: 30, width: 40, x: 0, y: 0 })
+		and at({ height: 30, width: 40 }, { height: 7, width: 11, x: 29, y: 23 })
+		and at({ height: 31, width: 41 }, { height: 8, width: 41, x: 0, y: 5 })
+}
+
+# A scene of nothing is 6 places that show nothing, in the look and the limit of the view.
+expect {
+	empty : Render.Scene({})
+	empty = { layers: [], main: None }
+	bytes = Render.scene_bytes(empty, test_view(test_camera), 40, 30, Full)
+	head = Cpu.grid_params(bytes.take_first(48))
+	bytes.len() == Render.scene_params and head.grid_width == 0 and head.look == 1 and head.limit == 100 and head.width == 40
 }

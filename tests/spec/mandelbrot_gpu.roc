@@ -125,7 +125,7 @@ shoot! = |io, shot| {
 			# The kernel that `render!` takes: F32 alone where that is enough.
 			if (!shot.table and area.scale.e >= -60) Cpu.shallow(params, Orbit.plain(orbit), zeros, count) else Cpu.perturb(orbit, params, zeros, table, count)
 		} else {
-			params = Cpu.direct_params_bytes({ block: 1, chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, step: shot.step.to_f32_wrap(), width: surface.width })
+			params = Cpu.direct_params_bytes({ block: 1, chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), fresh: 0, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, step: shot.step.to_f32_wrap(), width: surface.width })
 			Cpu.direct(params, zeros, count)
 		}
 	counts = |bytes|

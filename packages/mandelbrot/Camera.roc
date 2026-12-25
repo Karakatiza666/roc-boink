@@ -269,7 +269,7 @@ Camera :: [].{
 		Some({ input: Bla.input(reference.orbit, radius), radius })
 	}
 
-	## What a `reference` can do for a sketch of `view` when it does not fit (any more): the limit
+	## What a `reference` can do for a tile with `view` when it does not fit (any more): the limit
 	## that its orbit is long enough for, and whether its table covers the view. `None` when it is
 	## too far away or not precise enough.
 	serves : Camera.Reference, Camera.View, U32, U32 -> [None, Some({ limit : U32, table : Bool })]

@@ -15,7 +15,7 @@ perturb = |id, inputs| Math.perturb(id.index, inputs)
 shallow : Wgsl.Id, { params : Wgsl.Buffer(Math.PerturbParams), plain : Wgsl.Buffer(Math.PlainPoint), state : Wgsl.Buffer(Math.PerturbState) } -> Math.PerturbState
 shallow = |id, inputs| Math.shallow(id.index, inputs)
 
-Grid : { params : Wgsl.Buffer(Math.GridParams), rest : Wgsl.Buffer(U32), under : Wgsl.Buffer(U32), words : Wgsl.Buffer(U32) }
+Grid : { layer1 : Wgsl.Buffer(U32), layer2 : Wgsl.Buffer(U32), layer3 : Wgsl.Buffer(U32), layer4 : Wgsl.Buffer(U32), layer5 : Wgsl.Buffer(U32), params : Wgsl.Buffer(Math.GridParams), words : Wgsl.Buffer(U32) }
 
 colour : Wgsl.Id, Grid -> Wgsl.Rgba
 colour = |id, inputs| {
@@ -26,10 +26,10 @@ colour = |id, inputs| {
 lay : Wgsl.Id, Grid -> U32
 lay = |id, inputs| Math.lay(id.index, inputs)
 
-carry_direct : Wgsl.Id, { params : Wgsl.Buffer(Math.GridParams), state : Wgsl.Buffer(Math.DirectState) } -> Math.DirectState
+carry_direct : Wgsl.Id, { params : Wgsl.Buffer(Math.GridParams), state : Wgsl.Buffer(Math.DirectState), words : Wgsl.Buffer(U32) } -> Math.DirectState
 carry_direct = |id, inputs| Math.carry_direct(id.index, inputs)
 
-carry_perturb : Wgsl.Id, { params : Wgsl.Buffer(Math.GridParams), state : Wgsl.Buffer(Math.PerturbState) } -> Math.PerturbState
+carry_perturb : Wgsl.Id, { params : Wgsl.Buffer(Math.GridParams), state : Wgsl.Buffer(Math.PerturbState), words : Wgsl.Buffer(U32) } -> Math.PerturbState
 carry_perturb = |id, inputs| Math.carry_perturb(id.index, inputs)
 
 reduce : Wgsl.Id, { params : Wgsl.Buffer(Math.ReduceParams), words : Wgsl.Buffer(U32) } -> U32

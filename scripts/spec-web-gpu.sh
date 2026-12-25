@@ -162,14 +162,16 @@ mutants=(
 	'the orbit is not reused' explorer/Explorer.roc 'Some(r) if Camera.fits(' 'Some(r) if Bool.False and Camera.fits('
 	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }'
 	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)'
-	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, p, seen, next, look)' 'Render.move!(gpu, { ..p, anchor: { im: p.anchor.re, re: p.anchor.im } }, seen, next, look)'
-	'a drag shows no sketch' explorer/Explorer.roc 'if rough and $held >= 3 {' 'if rough and $held >= 3 and m.drag == Idle {'
-	'a frame waits for the sketch' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'if rough { io.when!(|n| if (sketch_id(n) != sketch_id(m)) Ok({}) else Err({}))? }
+	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, from, seen, level, next, spare)' 'Render.move!(gpu, { ..from, anchor: { im: from.anchor.re, re: from.anchor.im } }, seen, level, next, spare)'
+	'a drag draws no level' explorer/Explorer.roc 'if busy and $held >= 3 {' 'if busy and $held >= 3 and m.drag == Idle {'
+	'a frame waits for the levels' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'if busy { io.when!(|n| if (n.filled != m.filled) Ok({}) else Err({}))? }
 			gpu.frame!(surface).map_err(gpu_error)?'
 	'a click ends the render' Mandelbrot.boink 'drawn = moves + 1' 'drawn = moves'
 	'a release has no inertia' Mandelbrot.boink 'fling = next' 'fling = Camera.still'
 	'a press does not stop the inertia' Mandelbrot.boink 'fling = Camera.still
 			trail = [' 'trail = ['
+	'the frames show the last level only' explorer/Explorer.roc 'Levels.order(Explorer.shown(m), Explorer.screen(m)).fold' 'Levels.order(Explorer.shown(m).take_last(1), Explorer.screen(m)).fold'
+	'a glide ends between the pixels of the levels' explorer/Explorer.roc 'if (step.left == 0) Explorer.landed(m, view) else view' 'view'
 	'the plain switch changes nothing' explorer/Explorer.roc 'if (m.plain) Plain else Full' 'if (m.plain) Full else Full'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do

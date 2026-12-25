@@ -34,7 +34,9 @@ Levels :: [].{
 	Motion : { octaves : F64, x : F64, y : F64 }
 
 	## `octave_ms`: the GPU ms that the levels of one octave take at stride 1 (0.75 of a surface),
-	## `ms`: the GPU ms a second for them. `slots`: how many levels may be held at once.
+	## `ms`: the GPU ms a second for them. `slots`: how many levels may be held at once, in the
+	## slots below it. A level with a higher slot is one that the caller has elsewhere, on points of
+	## the lattice (its finished picture): it is read, and never written or given up.
 	Budget : { ms : F64, octave_ms : F64, slots : U32 }
 
 	## One piece of work. `into`: the level as it is after the work (`put` it then). `keep`: the
@@ -51,15 +53,10 @@ Levels :: [].{
 	layers : U64
 	layers = 5
 
-	## A lattice that has the center of `view` (to 1/256 of a pixel) and its pixel step, so
-	## that the view is level 0.
+	## A lattice that has the center of `view`, to its last bit, and its pixel step, so that the
+	## view is level 0 and its picture can be one.
 	lattice : Orbit.View -> Levels.Lattice
-	lattice = |view| {
-		base = view.scale
-		grid = base.e.to_i64() - 8
-		snap = |c| c.with_precision(precision(c.precision(), base.e.to_i64())).times_pow2(0 - grid).floor().times_pow2(grid)
-		{ im: snap(view.center_im), re: snap(view.center_re), step: base }
-	}
+	lattice = |view| { im: view.center_im, re: view.center_re, step: view.scale }
 
 	## The pixel step of level `j`.
 	step : Levels.Lattice, I64 -> FloatExp
@@ -182,14 +179,65 @@ Levels :: [].{
 		if (best.far < 0) None else Some(best.slot)
 	}
 
+	## The level that a finished picture of `view` is, when its pixels are points of the lattice:
+	## in the slot of the level of that step, else in a free one, else in that of the farthest level.
+	picture : Levels.Lattice, List(Levels.Level), Levels.Screen, U32 -> [None, Some(Levels.Level)]
+	picture = |lat, levels, screen, slots| {
+		view = screen.view
+		if !Levels.aligned(lat, view) {
+			return None
+		}
+		j = Levels.covering(lat, view)
+		slot = match levels.keep_if(|l| Levels.number(lat, l) == j).first() {
+			Ok(old) => Some(old.slot)
+			Err(_) => slot_for(lat, levels, view, slots, [j])
+		}
+		match slot {
+			Some(id) => Some({ at: view, parts: rects(full({ height: screen.height, width: screen.width })), slot: id })
+			None => None
+		}
+	}
+
+	## Whether the pixels of `view` are points of the lattice.
+	aligned : Levels.Lattice, Orbit.View -> Bool
+	aligned = |lat, view| {
+		if view.scale.m != lat.step.m {
+			return Bool.False
+		}
+		near = Levels.centre(lat, { height: 1, view, width: 1 }, Levels.covering(lat, view), { octaves: 0, x: 0, y: 0 })
+		near.center_im == view.center_im and near.center_re == view.center_re
+	}
+
+	## The work for a coarse cover of the view alone (the first goal of `next`): for a jump.
+	cover : Levels.Lattice, List(Levels.Level), Levels.Screen, U32 -> Levels.Work
+	cover = |lat, levels, screen, slots| {
+		if screen.width == 0 or screen.height == 0 or Levels.covers(levels, screen, 16) {
+			return Nothing
+		}
+		j = Levels.covering(lat, screen.view) + 2
+		work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots }, { j, whole: Bool.False }, [j])
+	}
+
+	## Whether a level within 4 octaves of the step of the view has a part of it. When none has, the
+	## view is a jump, and a new lattice (of its own pixels) serves it better than the old one.
+	touches : List(Levels.Level), Levels.Screen -> Bool
+	touches = |levels, screen|
+		levels.any(
+			|level| {
+				g = grain(level, screen.view)
+				g > 0.06 and g < 16.1 and !shown(level, screen).is_empty()
+			},
+		)
+
 	## `levels` with `level` in the place of the one that had its slot.
 	put : List(Levels.Level), Levels.Level -> List(Levels.Level)
 	put = |levels, level| levels.keep_if(|l| l.slot != level.slot).append(level)
 
 	## The next piece of work, in this order: a coarse cover of the view when a part has nothing
 	## at all; the level that brings the view to grain `2^k` or less (`k`: `stride`), the part of
-	## it that the view sees; the next level in the direction of the motion, all of it; and,
-	## while that one lies where the motion goes (the pointer rests), one more. A tile has at most
+	## it that the view sees, which a view that does not zoom gets even when it has that grain; the next level in the direction of the motion, all of it; and,
+	## while that one lies where the motion goes (the pointer rests), one more, but not for a view
+	## that does not zoom. A tile has at most
 	## a quarter of the pixels of the surface: the one nearest the view first, of those the one
 	## nearest the pointer.
 	next : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget -> Levels.Work
@@ -202,7 +250,7 @@ Levels :: [].{
 		need = seen + (k - seen % k) % k
 		ahead = if (motion.octaves < 0) need - k else need + k
 		further = if (motion.octaves < 0) ahead - k else ahead + k
-		cover = !Levels.covers(levels, screen, 16)
+		bare = !Levels.covers(levels, screen, 16)
 		# The first one ahead is where it would be drawn now: the pointer rests, and a level
 		# further ahead is worth drawing. A pointer that moves would leave it far off.
 		steady = match levels.keep_if(|l| Levels.number(lat, l) == ahead).first() {
@@ -213,11 +261,11 @@ Levels :: [].{
 			Err(_) => Bool.False
 		}
 		goals =
-			(if (cover) [{ j: seen + 2, whole: Bool.False }] else [])
-				.concat(if (Levels.covers(levels, screen, (2.0.F64).pow(k.to_f64()))) [] else [{ j: need, whole: Bool.False }])
+			(if (bare) [{ j: seen + 2, whole: Bool.False }] else [])
+				.concat(if (motion.octaves != 0 and Levels.covers(levels, screen, (2.0.F64).pow(k.to_f64()))) [] else [{ j: need, whole: Bool.False }])
 				.concat([{ j: ahead, whole: Bool.True }])
-				.concat(if (steady) [{ j: further, whole: Bool.True }] else [])
-		wanted = (if (cover) [seen + 2] else []).concat([need, ahead, further])
+				.concat(if (steady and motion.octaves != 0) [{ j: further, whole: Bool.True }] else [])
+		wanted = (if (bare) [seen + 2] else []).concat([need, ahead, further])
 		for goal in goals {
 			match work(lat, levels, screen, motion, budget, goal, wanted) {
 				Nothing => {}
@@ -326,7 +374,9 @@ apart = |a, b| {
 projected : Levels.Level, Orbit.View, Size -> List(Bounds)
 projected = |a, at, size| {
 	d = at.scale.e - a.at.scale.e
-	if d < 0 or d > 20 {
+	# A level 5 octaves finer has a thousandth of the grid, and `Math.source` finds the points of
+	# a grid up to 16 times finer exactly.
+	if d < 0 or d > 4 {
 		return []
 	}
 	off = apart(a.at, at)
@@ -414,20 +464,48 @@ rank = |g|
 		2.0e9 - g
 	}
 
+# A slot that no level has, of `slots`, else the one to give up.
+slot_for : Levels.Lattice, List(Levels.Level), Orbit.View, U32, List(I64) -> [None, Some(U32)]
+slot_for = |lat, levels, view, slots, wanted| {
+	used = levels.map(|l| l.slot)
+	var $i = 0.U32
+	while $i < slots {
+		if !used.contains($i) {
+			return Some($i)
+		}
+		$i = $i + 1
+	}
+	Levels.evict(levels.keep_if(|l| l.slot < slots), lat, view, wanted)
+}
+
 # The work that fills `target` (all of level `j`, or what the view sees of it), if any.
 work : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget, { j : I64, whole : Bool }, List(I64) -> Levels.Work
 work = |lat, levels, screen, motion, budget, goal, wanted| {
 	size = { height: screen.height, width: screen.width }
 	grid = { x0: 0, x1: size.width.to_i64(), y0: 0, y1: size.height.to_i64() }
-	found = levels.keep_if(|l| Levels.number(lat, l) == goal.j).first()
+	mine = levels.keep_if(|l| Levels.number(lat, l) == goal.j)
+	found = mine.keep_if(|l| l.slot < budget.slots).first()
 	ideal = Levels.centre(lat, screen, goal.j, motion)
+	near = |a| {
+		off = apart(a, ideal)
+		off.x.abs() <= (size.width // 2).max(1).to_i64() and off.y.abs() <= (size.height // 2).max(1).to_i64()
+	}
+	# What the caller has elsewhere serves as it is.
+	serves = |l|
+		if goal.whole {
+			near(l.at) and minus([grid], boxes_of(l.parts)).is_empty()
+		} else {
+			minus([footprint(l.at, screen)], boxes_of(l.parts)).is_empty()
+		}
+	if mine.any(|l| l.slot >= budget.slots and serves(l)) {
+		return Nothing
+	}
 	(at, keep) =
 		match found {
 			Ok(old) => {
 				stays =
 					if goal.whole {
-						off = apart(old.at, ideal)
-						off.x.abs() <= (size.width // 2).max(1).to_i64() and off.y.abs() <= (size.height // 2).max(1).to_i64()
+						near(old.at)
 					} else {
 						seen = footprint(old.at, screen)
 						area(intersect(seen, grid)) == area(seen)
@@ -439,21 +517,7 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 	slot =
 		match keep {
 			Some(old) => Some(old.slot)
-			None => {
-				used = levels.map(|l| l.slot)
-				var $free = None
-				var $i = 0.U32
-				while $i < budget.slots and $free == None {
-					if !used.contains($i) {
-						$free = Some($i)
-					}
-					$i = $i + 1
-				}
-				match $free {
-					Some(s) => Some(s)
-					None => Levels.evict(levels, lat, screen.view, wanted)
-				}
-			}
+			None => slot_for(lat, levels, screen.view, budget.slots, wanted)
 		}
 	id = match slot {
 		Some(s) => s
@@ -470,11 +534,11 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 	if needed.is_empty() {
 		return Nothing
 	}
-	# The finer level that gives the most of it.
+	# The finer level that gives the most of it, or one as fine that the caller has elsewhere.
 	best = levels.fold(
 		{ from: no_level, gain: 0.I64 },
 		|a, l|
-			if l.at.scale.e < at.scale.e and l.slot != id {
+			if l.at.scale.e <= at.scale.e and l.slot != id {
 				gain = total(needed) - total(minus(needed, projected(l, at, size)))
 				if (gain > a.gain) { from: l, gain } else a
 			} else {
@@ -508,7 +572,9 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 		# On a zoom in the view covers all of a finer level, so the pointer alone decides there.
 		(to_view, to_point)
 	}
-	tiles = needed.fold([], |out, b| out.concat(split(b, most)))
+	# Strips around what is there are one tile when that is small: a tile has a cost of its own.
+	around = hull(needed)
+	tiles = if (area(around) <= (most // 4).max(total(needed) * 5 // 4).min(most)) [around] else needed.fold([], |out, b| out.concat(split(b, most)))
 	tile = tiles.fold(
 		{ box: { x0: 0, x1: 0, y0: 0, y1: 0 }, first: 0.I64, second: 0.I64 },
 		|a, b| {
@@ -518,6 +584,14 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 	)
 	Tile({ into: { ..into, parts: rects(union(held, [tile.box])) }, keep, rect: to_rect(tile.box) })
 }
+
+# The box around all of `boxes`.
+hull : List(Bounds) -> Bounds
+hull = |boxes|
+	match boxes.first() {
+		Ok(one) => boxes.fold(one, |a, b| { x0: a.x0.min(b.x0), x1: a.x1.max(b.x1), y0: a.y0.min(b.y0), y1: a.y1.max(b.y1) })
+		Err(_) => { x0: 0, x1: 0, y0: 0, y1: 0 }
+	}
 
 # `box` in equal parts of at most `most` pixels, cut across its longer side.
 split : Bounds, I64 -> List(Bounds)
@@ -805,7 +879,9 @@ expect {
 	view = test_view(1.0e-6)
 	base = rest(view)
 	screen = test_screen(Camera.pan(view, test_height, 40, 30))
-	match Levels.next(base.lat, base.levels, screen, { octaves: 0, x: 0, y: 0 }, test_budget) {
+	# With the level 2 octaves out, which covers the new view.
+	levels = settle(base.lat, base.levels, test_screen(view), { octaves: 1, x: 0, y: 0 }, test_budget).levels
+	match Levels.next(base.lat, levels, screen, { octaves: 0, x: 0, y: 0 }, test_budget) {
 		Tile({ into, keep: Some(old), rect: r }) =>
 			Levels.number(base.lat, into) == 0
 				and old.slot == into.slot
@@ -896,6 +972,105 @@ expect {
 	}
 	held = [level(-3, 0), level(4, 1), level(2, 2), level(-1, 3), level(0, 4), level(1, 5)]
 	!all.is_empty() and Levels.order(held, screen).map(|l| Levels.number(base.lat, l)) == [0, 1, 2, -1, 4]
+}
+
+# The view that a lattice is made of is on it, also with a center that has bits below 1/256 of a
+# pixel; and so are its zooms by 2, as deep as they go.
+expect {
+	view = { ..test_view(1.0e-6), re: Camera.number(-0.743643887037151, 3) }
+	lat = Levels.lattice(test_screen(view).view)
+	[1.0.F64, 0.5, 2, 0.0009765625].all(|factor| Levels.aligned(lat, test_screen(Camera.zoom(view, test_height, factor, { x: 0, y: 0 })).view))
+}
+
+# A finished picture on the lattice is a level: whole, in the slot of the one of its step. One
+# half a pixel off, or with another step, is none.
+expect {
+	base = rest(test_view(1.0e-6))
+	view = Camera.pan(test_view(1.0e-6), test_height, 3, -2)
+	as_level = |v| Levels.picture(base.lat, base.levels, test_screen(v), 6)
+	mine = base.levels.keep_if(|l| Levels.number(base.lat, l) == 0).map(|l| l.slot)
+	at_rest = test_screen(view).view
+	on = { ..at_rest, center_im: Levels.centre(base.lat, test_screen(view), 0, { octaves: 0, x: 0, y: 0 }).center_im, center_re: Levels.centre(base.lat, test_screen(view), 0, { octaves: 0, x: 0, y: 0 }).center_re }
+	good = match Levels.picture(base.lat, base.levels, { ..test_screen(view), view: on }, 6) {
+		Some(l) => mine == [l.slot] and total(boxes_of(l.parts)) == 3072 and l.at.center_re == on.center_re
+		None => Bool.False
+	}
+	good and as_level(Camera.pan(view, test_height, 0.5, 0)) == None and as_level(Camera.zoom(view, test_height, 1.4, { x: 0, y: 0 })) == None
+}
+
+# A picture that the caller has elsewhere is a level that is there: a slot without its level is
+# not filled again, no work goes into it, and a view that moved off it copies what it has.
+expect {
+	view = test_view(1.0e-6)
+	base = rest(view)
+	mine = base.levels.keep_if(|l| Levels.number(base.lat, l) == 0).map(|l| { ..l, slot: 99 })
+	others = base.levels.keep_if(|l| Levels.number(base.lat, l) != 0)
+	still = { octaves: 0, x: 0, y: 0 }
+	moved = test_screen(Camera.pan(view, test_height, 8, 0))
+	copied = match Levels.next(base.lat, others.concat(mine), moved, still, test_budget) {
+		Copy({ from, into, .. }) => from.slot == 99 and into.slot < 6
+		_ => Bool.False
+	}
+	mine.len() == 1 and Levels.next(base.lat, others.concat(mine), test_screen(view), still, test_budget) == Nothing
+		and Levels.next(base.lat, others, test_screen(view), still, test_budget) != Nothing and copied
+}
+
+# The cover around one finer level is one copy and one tile, not a tile for each side.
+expect {
+	view = test_view(1.0e-6)
+	lat = Levels.lattice(test_screen(view).view)
+	fine = { at: test_screen(view).view, parts: [{ height: test_height, width: test_width, x: 0, y: 0 }], slot: 0 }
+	out = test_screen(Camera.zoom(view, test_height, 4, { x: 0, y: 0 }))
+	match Levels.cover(lat, [fine], out, 6) {
+		Copy({ into, .. }) =>
+			match Levels.cover(lat, [fine, into], out, 6) {
+				Tile({ into: whole, .. }) => Levels.cover(lat, [fine, whole], out, 6) == Nothing
+				_ => Bool.False
+			}
+		_ => Bool.False
+	}
+}
+
+# A level of the whole set is no reason to keep the lattice for a view 10 octaves deeper in it.
+expect {
+	view = test_view(1.0e-6)
+	base = rest(view)
+	seen = |v| Levels.touches(base.levels, test_screen(v))
+	seen(Camera.zoom(view, test_height, 1.4, { x: 0, y: 0 })) and seen(Camera.pan(view, test_height, 30, 0)) and !seen(Camera.zoom(view, test_height, 0.0009765625, { x: 0, y: 0 })) and !seen(Camera.pan(view, test_height, 4000, 0))
+}
+
+# When every slot is taken, the farthest level in a slot gives way, not a picture that is elsewhere
+# and farther.
+expect {
+	view = test_view(1.0e-6)
+	lat = Levels.lattice(test_screen(view).view)
+	at = |j, slot| { at: Levels.centre(lat, test_screen(view), j, { octaves: 0, x: 0, y: 0 }), parts: [], slot }
+	full_slots = [at(1, 0), at(2, 1), at(3, 2), at(4, 3), at(-9, 99)]
+	match Levels.picture(lat, full_slots, test_screen(view), 4) {
+		Some(l) => l.slot == 3
+		None => Bool.False
+	}
+}
+
+# A level gives points to one 4 octaves out, and none to one 5 out, where the kernel would not
+# find them exactly.
+expect {
+	view = test_view(1.0e-6)
+	screen = test_screen(view)
+	lat = Levels.lattice(screen.view)
+	at = |j| { at: Levels.centre(lat, screen, j, { octaves: 0, x: 0, y: 0 }), parts: [], slot: 1 }
+	fine = { at: screen.view, parts: [{ height: test_height, width: test_width, x: 0, y: 0 }], slot: 0 }
+	Levels.missing(at(4), [fine], screen).len() == 4 and Levels.missing(at(5), [fine], screen).len() == 1
+}
+
+# A cover takes one small tile and then nothing.
+expect {
+	screen = test_screen(test_view(1.0e-6))
+	lat = Levels.lattice(screen.view)
+	match Levels.cover(lat, [], screen, 6) {
+		Tile({ into, rect: r, .. }) => r.width <= 18 and Levels.cover(lat, [into], screen, 6) == Nothing
+		_ => Bool.False
+	}
 }
 
 mid : U32 -> { x : F64, y : F64 }

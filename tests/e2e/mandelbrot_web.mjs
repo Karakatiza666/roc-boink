@@ -4,8 +4,9 @@
 //   node mandelbrot_web.mjs site <dist dir> <twin>            a `boink build` site: open and zoom
 // The app opens, zooms, pans and turns the wheel; after each step the pixels are compared with
 // the CPU twin of the kernels (tests/mandelbrot/twin.roc, built as <twin>) for the view the app
-// shows. During a drag and a wheel turn the old picture moves and no pass runs, and its frames do not
-// wait for the coarse picture that fills the new parts; after it the pixels
+// shows. During a drag and a wheel turn the old picture moves, and its frames do not wait for the
+// levels that fill the new parts; a zoom in and back shows the old picture with no GPU work but the
+// frames; after a gesture the pixels
 // on the same points go on from their states, also those of a render that the drag stopped. A
 // perturbation and a deep view use the worker job, and a pan reuses its orbit. A new
 // view during a long render cancels it and frees its buffers. Without WebGPU the app says so.
@@ -189,7 +190,7 @@ async function filled() {
   await until(async () => empty((now = await canvas())) < 0.9, 10000);
   return now;
 }
-// The strip of 40 pixels that a drag to the right uncovers has the picture already, a coarse one:
+// The strip of 40 pixels that a drag to the right uncovers has the picture already, of a coarser level:
 // near every pixel of it (in `during`) the final picture has that colour.
 async function strip(what, during) {
   const end = await canvas();
@@ -206,7 +207,7 @@ async function strip(what, during) {
     }
   const all = 40 * end.height;
   const share = process.env.HARDWARE_GPU ? 0.9 : 0.97;
-  check(near / all > share && black / all < 0.9, `${what}: the strip it uncovers shows a sketch of the view (${((100 * near) / all).toFixed(1)}% as near by in the final picture, ${((100 * black) / all).toFixed(1)}% black)`);
+  check(near / all > share && black / all < 0.9, `${what}: the strip it uncovers shows a level of the view (${((100 * near) / all).toFixed(1)}% as near by in the final picture, ${((100 * black) / all).toFixed(1)}% black)`);
 }
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 // The median time between the presents since `from`.
@@ -299,7 +300,9 @@ if (mode === 'www') {
     check((await text('passes')) === passes && (await text('shot')) === shown && (await text('message')) === 'moving', `no pass runs before the drag ends (${await text('message')})`);
   }));
   await strip('during the drag', during);
-  check((await text('kept')) === `${Math.round((1 - 40 / near.width) * 100)}% of the pixels go on`, `the pan keeps what it can (${await text('kept')})`);
+  // All but the strip, and what the levels have of that.
+  const stays = Number(/(\d+)% of the pixels/.exec(await text('kept'))?.[1] ?? 0);
+  check(stays >= Math.round((1 - 40 / near.width) * 100), `the pan keeps what it can (${await text('kept')})`);
   await exact('pan');
   check(Math.abs((near.re - panned.re) / near.step - 40) < 0.5 && Math.abs(panned.im - near.im) < near.step / 2, `a drag of 40 px moves the center by ${((near.re - panned.re) / near.step).toFixed(2)} pixels`);
   // The twin counts from the new center, which F32 rounds to another point: single pixels differ.
@@ -393,6 +396,32 @@ if (mode === 'www') {
   check(/^orbit \d+ ms, iterate \d+ ms \(the last pass: [1-9]\d* turns, 0 pixels left\), count \d+ ms, show \d+ ms, other \d+ ms$/.test(await text('timing')), `the status says where the time went (${await text('timing')})`);
   await passTime('sea horses, perturbation', n);
   await pixels('sea horses', 0.97);
+  // In by 2 octaves and back, while the GPU ends no step: the levels have the old picture, and the
+  // glide ends on its pixels.
+  {
+    const start = await shot();
+    old = await canvas();
+    const notches = async (dy) => {
+      const b = await box();
+      await page.mouse.move(b.x + b.width / 4, b.y + b.height / 3);
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.wheel(0, dy);
+        await page.waitForTimeout(60);
+      }
+    };
+    await step('wheel in by 2 octaves', () => notches(-100));
+    await page.waitForTimeout(500);
+    await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkHold = true)));
+    await step('wheel back', async () => {
+      await notches(100);
+      await preview('the way back, with no step done', old, (x, y) => [x, y]);
+      await page.evaluate(() => (window.boinkHold = false));
+    });
+    const end = await shot();
+    check(end.args.slice(0, 7).join() === start.args.slice(0, 7).join(), `the glide ends on the pixels of the old view (${end.args.slice(2, 6).join(' ')})`);
+    check(/^the finished ones of (99|100)% of the pixels stay$/.test(await text('kept')), `the old view is kept whole (${await text('kept')})`);
+    await exact('wheel in and back');
+  }
   // The twin of a reused orbit computes a new one at the new center, which moves single pixels
   // at the boundary of the set (their count is chaotic), so the bound is lower.
   old = await canvas();
@@ -404,12 +433,12 @@ if (mode === 'www') {
   check((await text('orbit')) === 'orbit reused', `a pan reuses the orbit (${await text('orbit')})`);
   await pixels('pan with the orbit', 0.9);
   await exact('pan with the orbit');
-  // A GPU that does not end the coarse picture: the frames go on without it.
+  // A GPU that does not end a tile of a level: the frames go on without it.
   old = await canvas();
-  await page.evaluate(() => (window.boinkHold = true));
-  await step('pan with a slow sketch', () => drag(-240, 0, async () => {
+  await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkHold = true)));
+  await step('pan with a slow level', () => drag(-240, 0, async () => {
     const b = await box();
-    check(await until(() => page.evaluate(() => window.boinkHeld > 0), 10000), 'the coarse picture is on its way');
+    check(await until(() => page.evaluate(() => window.boinkHeld > 0), 10000), 'a tile of a level is on its way');
     const from = await frameCount();
     for (let i = 1; i <= 6; i++) {
       const n = await frameCount();
@@ -417,11 +446,11 @@ if (mode === 'www') {
       if (!(await until(async () => (await frameCount()) > n, 3000))) break;
     }
     const [frames, held] = [(await frameCount()) - from, await page.evaluate(() => window.boinkHeld)];
-    check(frames >= 6 && held === 1, `the frames of a drag do not wait for the coarse picture (${frames} frames for 6 moves, ${held} dispatches held)`);
+    check(frames >= 6 && held === 1, `the frames of a drag do not wait for the levels (${frames} frames for 6 moves, ${held} dispatches held)`);
     await page.mouse.move(b.x + b.width / 2 + 40, b.y + b.height / 2);
-    await preview('with a slow sketch', old, (x, y) => [x - 40, y]);
+    await preview('with a slow level', old, (x, y) => [x - 40, y]);
     await page.evaluate(() => (window.boinkHold = false));
-    check(empty(await filled()) < 0.9, 'the coarse picture comes when the GPU ends it');
+    check(empty(await filled()) < 0.9, 'the level comes when the GPU ends it');
   }));
   await step('zoom with the orbit', () => page.click('#in'));
   check((await text('orbit')) === 'orbit reused', `a zoom step reuses the orbit (${await text('orbit')})`);

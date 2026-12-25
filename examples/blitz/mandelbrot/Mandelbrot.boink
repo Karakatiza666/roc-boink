@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import mandelbrot.Camera
+import mandelbrot.Levels
 import explorer.Explorer
 
 # The record of `Explorer.Model`, spelled out for the template compiler.
@@ -8,24 +9,30 @@ Model : {
 	cursor : { x : F64, y : F64 },
 	drag : [Idle, At(F64, F64)],
 	drawn : U64,
+	drawing : Bool,
+	filled : U64,
+	flat : Bool,
 	fling : Camera.Fling,
 	frame : Explorer.Frame,
 	glide : F64,
-	grain : U32,
+	lattice : [None, Some(Explorer.Lattice)],
+	levels : List(Levels.Level),
 	message : Str,
 	moves : U64,
 	native : Bool,
+	octave_ms : F64,
 	orbits : U64,
-	pad : [None, Some(Explorer.Pad)],
 	piece : U32,
 	plain : Bool,
+	planned : U64,
 	picture : [None, Some(Explorer.Picture)],
 	reference : [None, Some(Camera.Reference)],
 	room : [None, Some(Explorer.Room)],
 	share : U64,
 	size : Explorer.Size,
-	sketch : [None, Some(Explorer.Picture)],
+	slots : [None, Some(Explorer.Slots)],
 	ticket : U64,
+	tiles : [None, Some(Explorer.Tiles)],
 	trail : List(Camera.Sample),
 	trash : List(U64),
 	view : Camera.View,

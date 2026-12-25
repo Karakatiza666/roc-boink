@@ -8,20 +8,25 @@ import bigfloat.BigFloat
 import floatexp.FloatExp
 import mandelbrot.Bla
 import mandelbrot.Camera
+import mandelbrot.Levels
 import mandelbrot.Orbit
 import mandelbrot.Render
 
 ## The model and the tasks of the explorer. Only `core` and `mandelbrot`: the web app and the
 ## Blitz app use it with the same page.
 ##
-## While the view moves, `live!` draws every frame from what there is: the kept picture at its new
-## place and the last sketch, a coarse picture of more than the view, the finer one on top. Beside
-## it `fill!` draws the sketches in short pieces, in the time that the frames leave, so no frame
-## waits for one and a new part may be empty for some frames. A wheel turn is a glide: the view
-## goes there over some frames. A drag that is let go while it moves goes on for a while
-## (inertia); a new input stops both. When the view rests, `render!` goes on from the kept picture: the
-## pixels on the same points keep their state, and the reference orbit stays while it serves the
-## view. Its passes are short, as a new gesture waits for the one that runs.
+## While the view moves, `live!` draws every frame from what there is: the octave levels
+## (`Levels`), grids of finished pixels at steps a power of 2 apart, and the kept picture. Beside it
+## `fill!` draws the levels ahead of the motion, tile by tile in short pieces, in the time that the
+## frames leave, so no frame waits for one and a new part may be coarse or empty for some frames. A
+## level that is drawn stays while there is a slot for it, so the way back shows it again; only the
+## levels past those are drawn then. A wheel
+## turn is a glide: the view goes there over some frames, and ends on the pixels of a level where
+## one has its step. A drag that is let go while it moves goes on for a while (inertia); a new
+## input stops both. When the view rests, `render!` goes on from the kept picture and the level
+## there: the pixels on the same points keep what is known of them, and the reference orbit stays
+## while it serves the view. Its passes are short, as a new gesture waits for the one that runs.
+## Then it draws the next level out, so that a zoom out starts with one.
 Explorer :: [].{
 
 	## What the last render did, for the status lines.
@@ -48,8 +53,13 @@ Explorer :: [].{
 
 	Room : Render.Room(GpuDevice.Buffer)
 
-	## The buffers of the sketches.
-	Pad : Render.Pad(GpuDevice.Buffer)
+	## The buffers of the levels, and of a tile of one.
+	Slots : Render.Slots(GpuDevice.Buffer)
+
+	Tiles : Render.Tiles(GpuDevice.Buffer)
+
+	## The lattice of the levels, and the `span` of a view with the step of its level 0.
+	Lattice : { lattice : Levels.Lattice, span : FloatExp }
 
 	## The picture that is drawn, with its GPU buffers: every pass puts its result here.
 	Picture : Render.Picture(GpuDevice.Buffer)
@@ -65,6 +75,15 @@ Explorer :: [].{
 		## `moves` when the last render started: another count means that the view moved since.
 		drawn : U64,
 
+		## A frame has read which layers there are, and is not on its way to the GPU yet.
+		drawing : Bool,
+
+		## The layers that `fill!` has finished so far.
+		filled : U64,
+
+		## The layer under `picture` has all that the picture shows, so a frame needs no states.
+		flat : Bool,
+
 		## The inertia of the last drag.
 		fling : Camera.Fling,
 		frame : Explorer.Frame,
@@ -72,9 +91,10 @@ Explorer :: [].{
 		## The glide that is left: the zoom to go, in powers of 2 (above 0 is out).
 		glide : F64,
 
-		## A pixel of a sketch stands for `grain` by `grain` pixels of the surface, as the time of
-		## the last one asks for.
-		grain : U32,
+		lattice : [None, Some(Explorer.Lattice)],
+
+		## The levels that are drawn, in the buffers of `slots`.
+		levels : List(Levels.Level),
 		message : Str,
 
 		## The changes of the view so far.
@@ -83,16 +103,21 @@ Explorer :: [].{
 		## Not in a browser: the words for a GPU that is missing say so.
 		native : Bool,
 
+		## The GPU ms that the levels of one octave take, as the last tiles tell.
+		octave_ms : F64,
+
 		## The reference orbits so far.
 		orbits : U64,
-		pad : [None, Some(Explorer.Pad)],
 
-		## The work of the first piece of a sketch, in turns of a pixel in F32 (a turn of
+		## The work of the first piece of a tile, in turns of a pixel in F32 (a turn of
 		## `Math.perturb` counts as 3): about `share` ms on this GPU.
 		piece : U32,
 
 		## The picture without the light, glow and damping of the full look (`Render.Look`).
 		plain : Bool,
+
+		## `moves` when `fill!` had no more to draw.
+		planned : U64,
 		picture : [None, Some(Explorer.Picture)],
 		reference : [None, Some(Camera.Reference)],
 
@@ -100,15 +125,14 @@ Explorer :: [].{
 		room : [None, Some(Explorer.Room)],
 		size : Explorer.Size,
 
-		## The last sketch, in the buffers of `pad`.
-		sketch : [None, Some(Explorer.Picture)],
-
-		## The ms that a sketch may take in a frame, with its wait for the GPU: half of the frame,
+		## The ms that a tile may take in a frame, with its wait for the GPU: half of the frame,
 		## or less when other programs keep the GPU busy.
 		share : U64,
+		slots : [None, Some(Explorer.Slots)],
 
-		## The frames so far that had time for a sketch.
+		## The frames so far that had time for a tile.
 		ticket : U64,
+		tiles : [None, Some(Explorer.Tiles)],
 
 		## The last samples of the drag, for its inertia (`Camera.released`).
 		trail : List(Camera.Sample),
@@ -124,24 +148,30 @@ Explorer :: [].{
 		cursor: { x: 0, y: 0 },
 		drag: Idle,
 		drawn: 0,
+		drawing: Bool.False,
+		filled: 0,
+		flat: Bool.False,
 		fling: Camera.still,
 		frame: { anchor: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, shot: "" },
 		glide: 0,
-		grain: 8,
+		lattice: None,
+		levels: [],
 		message: "starting",
 		moves: 0,
 		native: Bool.False,
+		octave_ms: 100,
 		orbits: 0,
-		pad: None,
 		piece: 20_000_000,
 		plain: Bool.False,
+		planned: 0,
 		picture: None,
 		reference: None,
 		room: None,
 		size: { height: 1, width: 1 },
 		share: 3,
-		sketch: None,
+		slots: None,
 		ticket: 0,
+		tiles: None,
 		trail: [],
 		trash: [],
 		view: Camera.home,
@@ -214,7 +244,7 @@ Explorer :: [].{
 	}
 
 	## A frame of the motion that goes on by itself, `ms` after the last one: a step of the glide
-	## about the pointer, and of the inertia.
+	## about the pointer, and of the inertia. A glide ends on the lattice where that has the step.
 	moved_on : Explorer.Model, F64 -> Explorer.Model
 	moved_on = |m, ms| {
 		next =
@@ -222,7 +252,10 @@ Explorer :: [].{
 				m
 			} else {
 				step = Camera.glided(m.glide, ms.max(1))
-				{ ..m, glide: step.left, view: Explorer.zoomed(m.view, m.size, (2.0.F64).pow(step.go), m.cursor) }
+				{
+					view = Explorer.zoomed(m.view, m.size, (2.0.F64).pow(step.go), m.cursor)
+					{ ..m, glide: step.left, view: if (step.left == 0) Explorer.landed(m, view) else view }
+				}
 			}
 		if !Camera.coasting(next.fling) {
 			return { ..next, moves: m.moves + 1 }
@@ -236,13 +269,27 @@ Explorer :: [].{
 	look : Explorer.Model -> Render.Look
 	look = |m| if (m.plain) Plain else Full
 
-	## The grain of the finest sketch.
-	finest : U32
-	finest = 4
-
-	## The width or height of a sketch for `n` pixels of the surface: a quarter more at each side.
-	wide : U32 -> U32
-	wide = |n| n + n // 2
+	## `view` on the pixels of the lattice, less than a pixel away, when its step is that of a
+	## level up to the errors of a glide: the level is then the picture.
+	landed : Explorer.Model, Camera.View -> Camera.View
+	landed = |m, view|
+		match m.lattice {
+			None => view
+			Some({ lattice, span }) => {
+				ratio = view.span.div_by(span)
+				close = if (ratio.m < 1.0001) Some(ratio.e) else if (ratio.m > 1.9999) Some(ratio.e + 1) else None
+				match close {
+					None => view
+					Some(j) => {
+						at = Levels.step(lattice, j.to_i64())
+						seen = { center_im: view.im, center_re: view.re, limit: 0, scale: at }
+						center = Levels.centre(lattice, { height: m.size.height, view: seen, width: m.size.width }, j.to_i64(), { octaves: 0, x: 0, y: 0 })
+						prec = Camera.precision(view.span).max(view.re.precision())
+						{ im: center.center_im.with_precision(prec), re: center.center_re.with_precision(prec), span: span.times_pow2(j) }
+					}
+				}
+			}
+		}
 
 	## What the view shows on the surface.
 	area : Explorer.Model -> Orbit.View
@@ -251,39 +298,75 @@ Explorer :: [].{
 		{ center_im: m.view.im, center_re: m.view.re, limit: Camera.limit(pixel), scale: pixel }
 	}
 
-	## A new sketch would show more of the view, or show it finer: neither picture has all of it
-	## with pixels up to twice the grain.
-	rough : Explorer.Model -> Bool
-	rough = |m| {
-		seen = Explorer.area(m)
-		(width, height) = (m.size.width, m.size.height)
-		good = |layer|
-			match layer {
-				Some(p) => {
-					place = Render.locate(p, seen, width, height)
-					Render.overlap(p, place, width, height) > 0.999 and Render.grain(place) < m.grain.to_f64() * 2
-				}
-				None => Bool.False
-			}
-		!good(m.picture) and !good(m.sketch)
+	## The view on the surface, as the planner of the levels takes it.
+	screen : Explorer.Model -> Levels.Screen
+	screen = |m| { height: m.size.height, view: Explorer.area(m), width: m.size.width }
+
+	## The zoom of now: `Camera.glided` goes a part `1 / 170` of what is left in a ms.
+	motion : Explorer.Model -> Levels.Motion
+	motion = |m| {
+		h = m.size.height.to_f64()
+		{ octaves: m.glide / 0.17, x: rounded(m.cursor.x * h), y: rounded(m.cursor.y * h) }
 	}
+
+	## The next work for the levels, with `share` ms of each frame of 60 a second.
+	work : Explorer.Model -> Levels.Work
+	work = |m|
+		match (m.lattice, m.slots) {
+			(Some({ lattice, .. }), Some(slots)) => Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), Explorer.motion(m), { ms: m.share.to_f64() * 60, octave_ms: m.octave_ms, slots: slots.all.len().to_u32_wrap() })
+			_ => Nothing
+		}
+
+	## The levels, with the kept picture as one more (`kept_slot`) when a frame can take it from
+	## its layer and no level is that picture.
+	shown : Explorer.Model -> List(Levels.Level)
+	shown = |m|
+		match m.picture {
+			Some(p) if m.flat and p.width == m.size.width and p.height == m.size.height => {
+				same = |l| l.at.scale == p.view.scale and l.at.center_re == p.view.center_re and l.at.center_im == p.view.center_im and l.parts == [{ height: p.height, width: p.width, x: 0, y: 0 }]
+				if (m.levels.any(same)) m.levels else m.levels.append({ at: p.view, parts: [{ height: p.height, width: p.width, x: 0, y: 0 }], slot: Explorer.kept_slot })
+			}
+			_ => m.levels
+		}
+
+	## The levels for the planner: the kept picture counts when its pixels are on the lattice.
+	planned : Explorer.Model -> List(Levels.Level)
+	planned = |m| {
+		all = Explorer.shown(m)
+		match m.lattice {
+			Some({ lattice, .. }) => all.keep_if(|l| l.slot != Explorer.kept_slot or Levels.aligned(lattice, l.at))
+			None => m.levels
+		}
+	}
+
+	kept_slot : U32
+	kept_slot = 0xFFFF
+
+	## The layers that a frame of the view of now colours from (`Levels.order`).
+	layers : Explorer.Model -> List(Render.Layer(GpuDevice.Buffer))
+	layers = |m| Levels.order(Explorer.shown(m), Explorer.screen(m)).fold([], |out, level| out.concat(layer_of(m, level)))
 
 	## The next `piece` of `ms` after the one `last`, which came after `before`: at most 4 times
 	## the work, as the clock is too coarse for a short one.
 	next_piece : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
-	next_piece = |ms, before, last| Render.next_chunk(before, last, ms, 2_000_000).min(last.chunk * 4).min(200_000_000)
+	next_piece = |ms, before, last| {
+		# 16 times this is still a `U32`.
+		chunk = last.chunk.min(250_000_000)
+		Render.next_chunk(before, { ..last, chunk }, ms, 2_000_000).min(chunk * 4)
+	}
 
-	## The next `grain` after a sketch that took `ms`: finer when there is time, coarser when it
-	## is long on its way; 16 only for a slow GPU, as a short wait may be for the work of another program.
-	regrained : U32, U64 -> U32
-	regrained = |grain, ms|
-		if ms > 10 {
-			(grain * 2).min(if (ms > 30) 16 else grain.max(8))
-		} else if ms < 4 {
-			(grain // 2).max(Explorer.finest)
-		} else {
-			grain
-		}
+	## The turns of the next piece of a tile, of about `ms`, after one of `last.chunk` turns: at
+	## most 4 times as many. When a piece took no longer than one before it with no more turns, its
+	## time is the wait for the GPU, not the work: most pixels have finished.
+	next_turns : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
+	next_turns = |ms, before, last| {
+		waits = before.chunk > 0 and last.chunk >= before.chunk and last.took <= before.took and last.took <= ms
+		if (waits) last.chunk * 4 else Render.next_chunk(before, last, ms, 8).min(last.chunk * 4)
+	}
+
+	## The most for the first piece of a tile: the pixels of another tile may all run on.
+	most_first : U32
+	most_first = 200_000_000
 
 	## The render task, under `ctx.latest!("render", ...)`: a new view cancels it, with its job
 	## and its GPU work. What it has drawn stays in `Model.picture`.
@@ -295,7 +378,7 @@ Explorer :: [].{
 	live! : Io(Explorer.Model) => Try({}, [Canceled])
 	live! = |io| told!(io, follow!(io))
 
-	## The sketches for `live!`, under `ctx.first!("fill", ...)`. `render!` ends it.
+	## The levels for `live!`, under `ctx.first!("fill", ...)`. `render!` ends it.
 	fill! : Io(Explorer.Model) => Try({}, [Canceled])
 	fill! = |io| told!(io, fill_in!(io))
 
@@ -349,6 +432,41 @@ gpu_error = |e|
 		other => Gpu(other)
 	}
 
+# The layer of a level (none when there is no buffer of it).
+layer_of : Explorer.Model, Levels.Level -> List(Render.Layer(GpuDevice.Buffer))
+layer_of = |m, level| {
+	(height, width) = (m.size.height, m.size.width)
+	if level.slot == Explorer.kept_slot {
+		return match m.picture {
+			Some(p) => [Render.beneath(p)]
+			None => []
+		}
+	}
+	match m.slots {
+		Some(slots) =>
+			match slots.all.get(level.slot.to_u64()) {
+				Ok(words) => [{ height, view: level.at, width, words }]
+				Err(_) => []
+			}
+		None => []
+	}
+}
+
+# Everything that the kept picture shows goes into the layer under it, unless it is there: after a
+# render that was canceled, one short dispatch.
+flatten! : Io(Explorer.Model), Gpu(s) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
+flatten! = |io, gpu| {
+	m = io.read!(|now| now)
+	match (m.picture, m.slots) {
+		(Some(p), Some(slots)) if !m.flat => {
+			done = Render.flat!(gpu, p, slots.spare).map_err(gpu_error)?
+			io.write!(|n| { ..n, flat: Bool.True, picture: Some(done.picture), slots: Some({ ..slots, spare: done.spare }) })
+			Ok({})
+		}
+		_ => Ok({})
+	}
+}
+
 draw! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), Job(Worker.Error)])
 draw! = |io| {
 	start = io.now!()
@@ -358,7 +476,7 @@ draw! = |io| {
 	# `watch!` makes the buffers: it is never canceled, so none is lost between here and the model.
 	room = io.when!(
 		|m| match m.room {
-			Some(r) if r.capacity >= width * height => Ok(r)
+			Some(r) if r.capacity >= width * height and m.size == { height, width } => Ok(r)
 			_ => Err({})
 		},
 	)?
@@ -366,29 +484,38 @@ draw! = |io| {
 	io.cancel!("live")
 	io.cancel!("fill")
 	io.cancel!("orbit")
-	# A render is of a view at rest: no motion is left over for the next gesture.
-	io.write!(|m| { ..m, drawn: m.moves, fling: Camera.still, glide: 0, message: "drawing" })
+	# A render is of a view at rest: no motion is left over for the next gesture. A view that shares
+	# nothing with the levels starts a new lattice.
+	io.write!(
+		|m| {
+			view = Explorer.area(m)
+			stays = m.lattice != None and Levels.touches(m.levels, Explorer.screen(m))
+			(lattice, levels) = if (stays) (m.lattice, m.levels) else (Some({ lattice: Levels.lattice(view), span: m.view.span }), [])
+			{ ..m, drawn: m.moves, drawing: Bool.False, fling: Camera.still, glide: 0, lattice, levels, message: "drawing" }
+		},
+	)
 	view = io.read!(|m| m.view)
 	look = io.read!(Explorer.look)
-	old = io.read!(|m| m.picture)
 	gpu = Gpu.on(device)
 	target = { surface, width, height }
 	pixel = Camera.step(view, height)
 	limit = Camera.limit(pixel)
 	method = Camera.method(pixel)
 	area = { center_im: view.im, center_re: view.re, limit, scale: pixel }
+	flatten!(io, gpu)?
+	old = io.read!(|m| m.picture)
 	# The new view at once, also before a long orbit job: what there is of it.
 	show! = || {
 		m = io.read!(|now| now)
-		match Render.scene(m.picture, m.sketch, area, width, height) {
-			Some(scene) => {
-				params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, area, width, height, Explorer.look(m)))?
-				Render.show!(gpu, target, scene, params)
-			}
-			None => Ok({})
+		layers = Explorer.layers(m)
+		if layers.is_empty() {
+			return Ok({})
 		}
+		scene = { layers, main: None }
+		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, area, width, height, Explorer.look(m)))?
+		Render.show!(gpu, target, scene, params)
 	}
-	rough = io.read!(Explorer.rough)
+	rough = io.read!(|m| !Levels.covers(Explorer.shown(m), Explorer.screen(m), 4))
 	if rough {
 		show!().map_err(gpu_error)?
 	}
@@ -398,14 +525,15 @@ draw! = |io| {
 			Some(r) => ({ im: r.im, re: r.re }, { orbit: r.orbit, plain: r.plain, series: r.series, table: if (method == Bla) r.table else [] })
 			None => (counted_from(old, view, pixel), { orbit: [], plain: [], series: [], table: [] })
 		}
+	painter = painter!(gpu)?
 	if rough {
-		pad = io.when!(
-			|m| match m.pad {
-				Some(r) if r.one.capacity >= sketch_pixels(width, height) => Ok(r)
-				_ => Err({})
-			},
-		)?
-		outline!(io, gpu, pad)?
+		# A coarse cover first, all of it before the picture.
+		cover = |m|
+			match (m.lattice, m.slots) {
+				(Some(l), Some(slots)) if !Levels.covers(Explorer.shown(m), Explorer.screen(m), 16) => Levels.cover(l.lattice, Explorer.planned(m), Explorer.screen(m), slots.all.len().to_u32_wrap())
+				_ => Nothing
+			}
+		_ = levels!(io, gpu, painter, None, cover, || Ok({}))?
 		show!().map_err(gpu_error)?
 	}
 	blank = {
@@ -419,28 +547,42 @@ draw! = |io| {
 		view: area,
 		width,
 	}
-	(picture, kept) =
-		match old {
-			Some(p) => {
-				covered = Render.covered(p, Render.locate(p, area, width, height), width, height)
-				# The same buffers while they are big enough.
-				own = if (p.room.capacity == room.capacity) p.room else room
-				next = { ..blank, room: own }
-				seen = Render.scene(Some(p), io.read!(|m| m.sketch), area, width, height)
-				moved = Render.move!(gpu, p, seen, next, look).map_err(gpu_error)?
-				gone = if (p.room.capacity == room.capacity) [] else room_ids(p.room)
-				io.write!(|m| { ..m, picture: Some(moved), trash: m.trash.concat(gone) })
-				(moved, kept_text(Render.reuse(p, next), covered, Render.locate(p, area, width, height)))
+	known = io.read!(|now| now)
+	seen = { layers: Explorer.layers(known), main: None }
+	# The level with the pixels of this view, else the one a step out, which has a quarter of them.
+	level = level_for(known, area)
+	spare = match known.slots {
+		Some(slots) => slots.spare
+		None => return Ok({})
+	}
+	(from, first) = match old {
+		Some(p) => (p, Bool.False)
+		None => (blank, Bool.True)
+	}
+	# The same buffers while they are big enough.
+	own = if (from.room.capacity == room.capacity) from.room else room
+	next = { ..blank, room: own }
+	moved = Render.move!(gpu, from, seen, level, next, spare).map_err(gpu_error)?
+	gone = if (from.room.capacity == room.capacity) [] else room_ids(from.room)
+	io.write!(|n| { ..n, flat: Bool.False, picture: Some(moved.picture), slots: with_spare(n.slots, moved.spare), trash: n.trash.concat(gone) })
+	picture = moved.picture
+	part = |grid| {
+		place = Render.locate(grid, area, width, height)
+		(Render.covered(grid, place, width, height), place)
+	}
+	kept = {
+		reuse = if (first) 0 else Render.reuse(from, next)
+		(covered, place) = part(from)
+		by_picture = if (reuse == 0) 0 else covered * place.ratio.min(1) * place.ratio.min(1)
+		match level {
+			Some(l) => {
+				(more, at) = part(l)
+				if (at.aligned and more * at.ratio.min(1) * at.ratio.min(1) > by_picture) kept_text(1, more, at) else kept_text(reuse, covered, place)
 			}
-			None => {
-				# The sketch under the new picture. There is no old one, so it has nothing to give.
-				seen = Render.scene(None, io.read!(|m| m.sketch), area, width, height)
-				moved = Render.move!(gpu, blank, seen, blank, look).map_err(gpu_error)?
-				io.write!(|m| { ..m, picture: Some(moved) })
-				(moved, "nothing kept")
-			}
+			None => kept_text(reuse, covered, place)
 		}
-	for id in io.read!(|m| m.trash) {
+	}
+	for id in io.read!(|n| n.trash) {
 		gpu.free!(id)
 	}
 	name = match method {
@@ -459,20 +601,64 @@ draw! = |io| {
 		io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: times }, picture: Some(p) })
 	}
 	done = Render.refine!(gpu, target, picture, { look, orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80 }), plain, series, table }, keep!).map_err(gpu_error)?
+	io.write!(|n| { ..n, picture: Some(done.picture) })
+	flatten!(io, gpu)?
+	# The picture is a level, when its pixels are on the lattice.
+	n = io.read!(|now| now)
+	match (n.lattice, n.slots, n.picture) {
+		(Some({ lattice, .. }), Some(slots), Some(p)) =>
+			match Levels.picture(lattice, n.levels, Explorer.screen(n), slots.all.len().to_u32_wrap()) {
+				Some(whole) => {
+					# (`p`, not `done.picture`: the layer under that one is the spare buffer now.)
+					_ = Render.lay!(gpu, Render.alone(p), area, { height, width }, slots.spare).map_err(gpu_error)?
+					io.write!(|now| { ..now, filled: now.filled + 1, levels: Levels.put(now.levels, whole), slots: Some(Render.swapped(slots, whole.slot)) })
+				}
+				None => {}
+			}
+		_ => {}
+	}
 	ms = since!()
-	io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: done.times }, message: "done" })
+	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: done.times }, message: "done" })
+	# The GPU has time now: the levels that the next gesture needs first.
+	_ = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
 	Ok({})
 }
 
-pad_ids : [None, Some(Explorer.Pad)] -> List(U64)
-pad_ids = |pad|
-	match pad {
-		Some(p) => room_ids(p.one).concat(room_ids(p.two)).append(p.blank.id)
-		None => []
+# The level that has pixels of `area`: the one of the same step, else the next one out.
+level_for : Explorer.Model, Orbit.View -> [None, Some(Render.Layer(GpuDevice.Buffer))]
+level_for = |m, area| {
+	of = |finer| m.levels.keep_if(|l| l.at.scale.m == area.scale.m and l.at.scale.e == area.scale.e + finer)
+	match of(0).concat(of(1)).first() {
+		Ok(l) =>
+			match layer_of(m, l).first() {
+				Ok(layer) => Some(layer)
+				Err(_) => None
+			}
+		Err(_) => None
+	}
+}
+
+with_spare : [None, Some(Explorer.Slots)], GpuDevice.Buffer -> [None, Some(Explorer.Slots)]
+with_spare = |slots, spare|
+	match slots {
+		Some(all) => Some({ ..all, spare })
+		None => None
 	}
 
+slot_ids : Explorer.Model -> List(U64)
+slot_ids = |m| {
+	slots = match m.slots {
+		Some(s) => s.all.append(s.spare).map(|b| b.id)
+		None => []
+	}
+	match m.tiles {
+		Some(t) => slots.concat([t.next.id, t.now.id])
+		None => slots
+	}
+}
+
 room_ids : Explorer.Room -> List(U64)
-room_ids = |r| [r.next.id, r.now.id, r.spare.id, r.under.id]
+room_ids = |r| [r.next.id, r.now.id, r.under.id]
 
 # The words for `Render.reuse`: the part of the new pixels that are points of the old picture.
 kept_text : U32, F64, Render.Place -> Str
@@ -557,38 +743,30 @@ asked! = |io, view, width, height, table, kept| {
 	}
 }
 
-# The pixels of the finest sketch of a surface, with its margin.
-sketch_pixels : U32, U32 -> U32
-sketch_pixels = |width, height| {
-	size = Render.sketch_size(Explorer.wide(width), Explorer.wide(height), Explorer.finest)
-	size.width * size.height
-}
-
-# What the step kernel reads for the sketches, and what it was made from.
+# What the step kernel reads for the tiles, and what it was made from.
 Sources : { made : { deep : Bool, kind : [Direct, Perturb], orbits : U64, table : Bool }, sources : Render.Sources(GpuDevice.Buffer, Gpu.Pipeline) }
 
-# A sketch to draw: the picture in the free room of the pad, and its orbit.
+# A tile to draw: a picture in the buffers of `Model.tiles`, and its orbit.
 Plan : { bytes : Render.Bytes, picture : Explorer.Picture }
 
-# The sketch of `width` by `height` pixels of the surface about the view of now, a pixel for
-# `grain` by `grain` of them, when the kept
-# orbit is good enough for one.
-plan : Explorer.Model, Explorer.Pad, U32, { height : U32, width : U32 } -> [None, Some(Plan)]
-plan = |m, pad, grain, area| {
-	size = Render.sketch_size(area.width, area.height, grain)
-	pixel = Camera.step(m.view, m.size.height)
-	scale = pixel.times(FloatExp.from_f64(grain.to_f64()))
+# The pixels of the part `rect` of the level `into`, when the kept orbit serves them to the full
+# limit of the level: a tile is not drawn twice.
+plan : Explorer.Model, Explorer.Tiles, Levels.Level, Levels.Rect -> [None, Some(Plan)]
+plan = |m, tiles, into, rect| {
+	scale = into.at.scale
+	view = Render.part_view(into.at, { height: m.size.height, width: m.size.width }, rect)
+	center = { im: view.center_im, re: view.center_re, span: scale.times(FloatExp.from_f64(rect.height.to_f64())) }
 	method = Camera.method(scale)
 	found =
 		if method == Direct {
-			Some({ anchor: { im: m.view.im, re: m.view.re }, limit: Camera.limit(pixel), orbit: [], plain: [], series: [], table: [] })
+			Some({ anchor: point(m, center, scale), orbit: [], plain: [], series: [], table: [] })
 		} else {
 			match m.reference {
 				None => None
 				Some(r) =>
-					match Camera.serves(r, m.view, area.width, area.height) {
-						Some(good) => Some({ anchor: { im: r.im, re: r.re }, limit: good.limit, orbit: r.orbit, plain: r.plain, series: r.series, table: if (method == Bla and good.table) r.table else [] })
-						None => None
+					match Camera.serves(r, center, rect.width, rect.height) {
+						Some(good) if good.limit >= view.limit and (method != Bla or good.table) => Some({ anchor: { im: r.im, re: r.re }, orbit: r.orbit, plain: r.plain, series: r.series, table: if (method == Bla) r.table else [] })
+						_ => None
 					}
 			}
 		}
@@ -600,23 +778,35 @@ plan = |m, pad, grain, area| {
 				picture: {
 					anchor: use.anchor,
 					block: 1,
-					height: size.height,
+					height: rect.height,
 					kind: if (method == Direct) Direct else Perturb,
-					offset: Camera.grid_offset(Camera.offset(use.anchor, m.view, scale), size.width, size.height),
+					offset: Camera.grid_offset(Camera.offset(use.anchor, center, scale), rect.width, rect.height),
 					points: Orbit.count(use.orbit),
-					room: match m.sketch {
-						# Not the one on the screen.
-						Some(p) if p.room.under.id == pad.one.under.id => pad.two
-						_ => pad.one
-					},
-					view: { center_im: m.view.im, center_re: m.view.re, limit: use.limit, scale },
-					width: size.width,
+					# Nothing reads the layer under a tile.
+					room: { capacity: tiles.capacity, next: tiles.next, now: tiles.now, under: tiles.now },
+					view,
+					width: rect.width,
 				},
 			})
 	}
 }
 
-# The sources of `p`: those of the last sketch while they serve.
+# The point that the F32 kernel counts from in a level: that of the kept picture, so that its
+# pixels are the same points to the last bit, else that of the lattice, while they are near.
+point : Explorer.Model, Camera.View, FloatExp -> { im : BigFloat, re : BigFloat }
+point = |m, center, scale| {
+	near = |at| Camera.near(Camera.offset(at, center, scale))
+	base = match m.lattice {
+		Some({ lattice, .. }) if near({ im: lattice.im, re: lattice.re }) => { im: lattice.im, re: lattice.re }
+		_ => { im: center.im, re: center.re }
+	}
+	match m.picture {
+		Some(p) if p.kind == Direct and near(p.anchor) => p.anchor
+		_ => base
+	}
+}
+
+# The sources of `p`: those of the last tile while they serve.
 sources_of! : Gpu(s), Plan, U64, [None, Some(Sources)] => Try(Sources, [Canceled, Gpu(GpuDevice.Error), ..e])
 sources_of! = |gpu, p, orbits, last| {
 	made = { deep: p.picture.view.scale.e < -60, kind: p.picture.kind, orbits, table: !p.bytes.table.is_empty() }
@@ -626,118 +816,169 @@ sources_of! = |gpu, p, orbits, last| {
 	}
 }
 
-# The sketch of a jump: all of it in one dispatch. It has no margin, so it can be finer.
-outline! : Io(Explorer.Model), Gpu(s), Explorer.Pad => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
-outline! = |io, gpu, pad| {
-	m = io.read!(|now| now)
-	match plan(m, pad, (m.grain * 2 + 2) // 3, m.size) {
-		None => Ok({})
-		Some(p) => {
-			kept = sources_of!(gpu, p, m.orbits, None)?
-			params = gpu.buffer!({ size: Render.sketch_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
-			gpu.write!(params, 0, Render.sketch_bytes(p.picture, kept.sources, p.picture.view.limit)).map_err(gpu_error)?
-			start = io.now!()
-			sketch = Render.sketch!(gpu, p.picture, pad, kept.sources, params, First).map_err(gpu_error)?
-			took = (io.now!() - start).to_u64_wrap()
-			io.write!(|n| { ..n, grain: Explorer.regrained(n.grain, took), sketch: Some(sketch) })
-			Ok({})
+# What a task draws levels with: the parameters of its tiles.
+Painter : { params : GpuDevice.Buffer }
+
+painter! : Gpu(s) => Try(Painter, [Canceled, Gpu(GpuDevice.Error), ..e])
+painter! = |gpu| Ok({ params: gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)? })
+
+# Draw levels as long as `next` has work that can be done now. `tick!`: waits until the GPU has
+# time for the next `Model.share` ms. The levels in the model change when a layer is whole; the
+# buffer of the one before is the spare then, which is not written while `Model.drawing`, as that
+# frame may read it.
+levels! : Io(Explorer.Model), Gpu(s), Painter, [None, Some(Sources)], (Explorer.Model -> Levels.Work), (() => Try({}, [Canceled])) => Try([None, Some(Sources)], [Canceled, Gpu(GpuDevice.Error), ..e])
+levels! = |io, gpu, painter, last, next, tick!| {
+	var $sources = last
+	var $going = Bool.True
+	# The time that this frame has given so far.
+	var $slot = 0.U64
+	while $going {
+		m = io.read!(|now| now)
+		work = next(m)
+		kept = |keep| match keep {
+			Some(level) => layer_of(m, level)
+			None => []
+		}
+		# The layer that goes into the spare buffer, and the level that it is.
+		laid =
+			match work {
+				Nothing => None
+				Copy({ from, into, keep }) => Some({ into, scene: { layers: kept(keep).concat(layer_of(m, from)), main: None } })
+				Tile({ into, keep, rect }) =>
+					match m.tiles {
+						None => None
+						Some(tiles) =>
+							match plan(m, tiles, into, rect) {
+								None => None
+								Some(p) => {
+									use = sources_of!(gpu, p, m.orbits, $sources)?
+									$sources = Some(use)
+									drawn = tile!(io, gpu, painter, p.picture, use.sources, $slot, tick!)?
+									$slot = drawn.slot
+									match drawn.picture {
+										None => None
+										Some(picture) => Some({ into, scene: { layers: kept(keep), main: Some(picture) } })
+									}
+								}
+							}
+					}
+			}
+		match laid {
+			# Nothing to do, or no orbit for it yet.
+			None => {
+				$going = Bool.False
+				if work == Nothing {
+					io.write!(|n| { ..n, planned: m.moves })
+				}
+			}
+			Some({ into, scene }) =>
+				match m.slots {
+					None => {
+						$going = Bool.False
+					}
+					Some(slots) => {
+						start = io.now!()
+						_ = Render.lay!(gpu, scene, into.at, { height: m.size.height, width: m.size.width }, slots.spare).map_err(gpu_error)?
+						io.write!(|n| { ..n, filled: n.filled + 1, levels: Levels.put(n.levels, into), slots: Some(Render.swapped(slots, into.slot)) })
+						$slot = $slot + (io.now!() - start).to_u64_wrap().max(1)
+						if $slot >= io.read!(|n| n.share) {
+							tick!()?
+							$slot = 0
+						}
+						io.when!(|n| if (n.drawing) Err({}) else Ok({}))?
+					}
+				}
 		}
 	}
+	Ok($sources)
 }
 
-# The sketches of a moving view, beside `follow!`, which never waits for them. A sketch is wider
-# than the view, so that one is good for many frames, and is drawn in pieces: `Model.share` ms
+# All turns of a tile in pieces of about `Model.share` ms, one or more in a tick. `None` when the view is far away
+# before the end. `slot`: the ms of the tick that are gone.
+tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), U64, (() => Try({}, [Canceled])) => Try({ picture : [None, Some(Explorer.Picture)], slot : U64 }, [Canceled, Gpu(GpuDevice.Error), ..e])
+tile! = |io, gpu, painter, picture, sources, slot, tick!| {
+	pixels = picture.width * picture.height
+	cost = pixels * (if (sources.deep) 3 else 1)
+	var $picture = picture
+	var $part = First
+	var $left = picture.view.limit
+	var $spent = 0
+	var $slot = slot
+	var $turns = (io.read!(|m| m.piece) // cost.max(1)).max(8)
+	var $before = { chunk: 0, took: 0 }
+	while $left > 0 {
+		share = io.read!(|m| m.share)
+		turns = $turns.min($left)
+		gpu.write!(painter.params, 0, Render.step_bytes($picture, sources, turns, $part)).map_err(gpu_error)?
+		start = io.now!()
+		$picture = Render.piece!(gpu, $picture, sources, painter.params).map_err(gpu_error)?
+		took = (io.now!() - start).to_u64_wrap()
+		$left = $left - turns
+		$spent = $spent + took
+		done = { chunk: turns, took }
+		if $part == First {
+			# The later pieces cost less, as pixels finish: they say nothing of the next tile.
+			first = Explorer.next_piece(share, { chunk: 0, took: 0 }, { chunk: turns.times_wrap(cost), took })
+			io.write!(|m| { ..m, piece: first.min(Explorer.most_first) })
+		}
+		$part = Next
+		$turns = Explorer.next_turns(share, $before, done)
+		$before = done
+		# A short piece leaves time for one more in this frame.
+		$slot = $slot + took.max(1)
+		if $left > 0 and $slot + took >= share {
+			tick!()?
+			$slot = 0
+			if !io.read!(|m| useful(m, picture.view.scale)) {
+				return Ok({ picture: None, slot: 0 })
+			}
+		}
+	}
+	spent = $spent
+	surface = io.read!(|m| m.size.width * m.size.height)
+	# The time of a strip is mostly the wait for the GPU, so it says nothing of an octave.
+	if pixels >= surface // 16 {
+		io.write!(
+			|m| {
+				octave = spent.to_f64() * 0.75 * surface.to_f64() / pixels.max(1).to_f64()
+				{ ..m, octave_ms: m.octave_ms * 0.7 + octave * 0.3 }
+			},
+		)
+	}
+	Ok({ picture: Some($picture), slot: $slot })
+}
+
+# A level with this step is near the view of now.
+useful : Explorer.Model, FloatExp -> Bool
+useful = |m, scale| (scale.e - Camera.step(m.view, m.size.height).e).abs() <= 6
+
+# The levels of a moving view, beside `follow!`, which never waits for them: `Model.share` ms
 # for each `Model.ticket`, which `follow!` gives when a frame is on its way and the GPU has time
-# until the next one. It gets into the model when it is whole. `follow!` paints before it gives a
-# ticket, so no piece writes into the sketch of a frame that is still to be painted.
+# until the next one.
 fill_in! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 fill_in! = |io| {
 	device = GpuDevice.open!(io).map_err(gpu_error)?
 	gpu = Gpu.on(device)
-	params = gpu.buffer!({ size: Render.sketch_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
-	ticket! = |last| io.when!(|m| if (m.ticket != last) Ok(m.ticket) else Err({}))
-	var $ticket = io.read!(|m| m.ticket)
+	painter = painter!(gpu)?
+	tick! = || {
+		last = io.read!(|m| m.ticket)
+		io.when!(|m| if (m.ticket != last) Ok({}) else Err({}))
+	}
 	var $sources = None
-	var $first = { chunk: 0, took: 0 }
 	while Bool.True {
-		$ticket = ticket!($ticket)?
-		m = io.read!(|now| now)
-		found = match m.pad {
-			Some(pad) if Explorer.rough(m) =>
-				match plan(m, pad, m.grain, { height: Explorer.wide(m.size.height), width: Explorer.wide(m.size.width) }) {
-					Some(p) => Some({ p, pad })
-					None => None
-				}
-			_ => None
-		}
-		match found {
-			None => {}
-			Some({ p, pad }) => {
-				kept = sources_of!(gpu, p, m.orbits, $sources)?
-				$sources = Some(kept)
-				cost = p.picture.width * p.picture.height * (if (kept.sources.deep) 3 else 1)
-				var $picture = p.picture
-				var $part = First
-				var $left = p.picture.view.limit
-				var $spent = 0
-				var $slot = 0
-				var $piece = io.read!(|n| n.piece)
-				var $before = { chunk: 0, took: 0 }
-				while $left > 0 {
-					share = io.read!(|n| n.share)
-					turns = ($piece // cost).max(8).min($left)
-					gpu.write!(params, 0, Render.sketch_bytes($picture, kept.sources, turns)).map_err(gpu_error)?
-					start = io.now!()
-					$picture = Render.sketch!(gpu, $picture, pad, kept.sources, params, $part).map_err(gpu_error)?
-					took = (io.now!() - start).to_u64_wrap()
-					last = { chunk: $piece, took }
-					if $part == First {
-						# The later pieces cost less, as pixels finish: they say nothing of the next sketch.
-						piece = Explorer.next_piece(share, $first, last)
-						$first = last
-						io.write!(|n| { ..n, piece })
-					}
-					$part = Next
-					$left = $left - turns
-					$spent = $spent + took
-					$piece = Explorer.next_piece(share, $before, last)
-					$before = last
-					# A short piece leaves time for one more in this frame.
-					$slot = $slot + took.max(1)
-					if $left > 0 and $slot + took >= share {
-						$ticket = ticket!($ticket)?
-						$slot = 0
-						if !io.read!(|n| near(n, $picture)) {
-							# The view is far away by now.
-							$left = 0
-							$part = First
-						}
-					}
-				}
-				if $part == Next {
-					(sketch, spent) = ($picture, $spent)
-					io.write!(|n| { ..n, grain: Explorer.regrained(n.grain, spent), sketch: Some(sketch) })
-				}
-			}
-		}
+		tick!()?
+		$sources = levels!(io, gpu, painter, $sources, Explorer.work, tick!)?
 	}
 }
 
-# A picture shows a good part of the view of now.
-near : Explorer.Model, Explorer.Picture -> Bool
-near = |m, p| {
-	area = Explorer.area(m)
-	Render.overlap(p, Render.locate(p, area, m.size.width, m.size.height), m.size.width, m.size.height) > 0.4
-}
-
-# A new reference for the view of now, while the sketches go on with the old one.
+# A new reference for the view of now, while the levels go on with the old one.
 extend! : Io(Explorer.Model) => Try({}, [Canceled])
 extend! = |io| {
 	m = io.read!(|now| now)
 	table = Camera.method(Camera.step(m.view, m.size.height)) == Bla
 	match asked!(io, m.view, m.size.width, m.size.height, table, m.reference) {
 		Ok(made) => {
-			io.write!(|n| { ..n, orbits: n.orbits + 1, reference: Some(made) })
+			io.write!(|n| { ..n, orbits: n.orbits + 1, planned: 0, reference: Some(made) })
 			Ok({})
 		}
 		Err(Canceled) => Err(Canceled)
@@ -747,7 +988,7 @@ extend! = |io| {
 }
 
 # One frame after the other, with the newest view: a step of the glide and of the inertia, one dispatch that shows
-# the pictures there are, and a present. It waits for no other work: the coarse parts are those of
+# the layers there are, and a present. It waits for no other work: the levels are those of
 # `fill_in!`, and the render of the old view is canceled (`ctx.cancel!("render")`).
 follow! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 follow! = |io| {
@@ -756,11 +997,13 @@ follow! = |io| {
 	(width, height) = (surface.width, surface.height)
 	gpu = Gpu.on(device)
 	target = { surface, width, height }
-	params = gpu.buffer!({ size: 96, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
+	params = gpu.buffer!({ size: Render.scene_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
 	say!(io, "moving")
+	io.write!(|m| { ..m, drawing: Bool.False })
+	flatten!(io, gpu)?
 	io.first!("fill", Explorer.fill!)
 	var $seen = 0
-	var $sketch = 0
+	var $filled = 0
 	var $held = 0
 	var $share = 3
 	var $time = io.now!() - 16
@@ -773,47 +1016,49 @@ follow! = |io| {
 		}
 		$time = time
 		m = io.read!(|now| now)
-		rough = Explorer.rough(m)
+		busy = m.planned != m.moves
 		if m.moves == $seen and m.drag == Idle {
 			# No wait up to the end of the task, so no gesture comes in between.
 			io.latest!("render", Explorer.settle!)
 			return Ok({})
 		}
-		if m.moves == $seen and sketch_id(m) == $sketch and !rough {
+		if m.moves == $seen and m.filled == $filled and !busy {
 			# The hand rests with the button down, and there is nothing to fill in.
 			seen = $seen
 			io.when!(|n| if (n.moves != seen or n.drag == Idle or n.glide != 0) Ok({}) else Err({}))?
 			$time = io.now!() - 16
 		} else {
 			$seen = m.moves
-			$sketch = sketch_id(m)
+			$filled = m.filled
 			area = Explorer.area(m)
 			method = Camera.method(area.scale)
-			if rough and method != Direct {
+			if method != Direct {
 				wanted = match m.reference {
-					Some(r) => Camera.wants(r, m.view, width, height, method == Bla)
+					# On the way in the finer levels take a longer orbit.
+					Some(r) => Camera.wants(r, m.view, width, height, method == Bla) or (m.glide < 0 and short(r, area.limit + 150))
 					None => Bool.True
 				}
 				if wanted {
 					io.first!("orbit", extend!)
 				}
 			}
-			match Render.scene(m.picture, m.sketch, area, width, height) {
-				Some(scene) => {
-					gpu.write!(params, 0, Render.scene_bytes(scene, area, width, height, Explorer.look(m))).map_err(gpu_error)?
-					start = io.now!()
-					Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
-					# A long wait: the GPU is busy, so the sketch gets a part of the frames only.
-					quiet = io.now!() - start <= 6
-					$held = if (quiet) 3 else $held + 1
-					$share = if (quiet) (between // 2).max(3).min(8) else 3
-				}
+			layers = Explorer.layers(m)
+			io.write!(|n| { ..n, drawing: !layers.is_empty() })
+			if layers.is_empty() {
 				# Nothing of this view yet.
-				None => {
-					$held = 3
-				}
+				$held = 3
+			} else {
+				scene = { layers, main: None }
+				gpu.write!(params, 0, Render.scene_bytes(scene, area, width, height, Explorer.look(m))).map_err(gpu_error)?
+				start = io.now!()
+				Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
+				io.write!(|n| { ..n, drawing: Bool.False })
+				# A long wait: the GPU is busy, so the levels get a part of the frames only.
+				quiet = io.now!() - start <= 6
+				$held = if (quiet) 3 else $held + 1
+				$share = if (quiet) (between // 2).max(3).min(8) else 3
 			}
-			if rough and $held >= 3 {
+			if busy and $held >= 3 {
 				$held = 0
 				# The present goes to the GPU before the task that waits for this wakes up.
 				share = $share
@@ -824,13 +1069,9 @@ follow! = |io| {
 	}
 }
 
-# Another number for each new sketch: they take turns in the rooms of the pad.
-sketch_id : Explorer.Model -> U64
-sketch_id = |m|
-	match m.sketch {
-		Some(p) => p.room.under.id
-		None => 0
-	}
+# The orbit ends before `limit`, and not because it left the disk.
+short : Camera.Reference, U32 -> Bool
+short = |r, limit| r.limit < limit.min(20000) and Orbit.count(r.orbit) > r.limit.to_u64()
 
 watch_size! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 watch_size! = |io| {
@@ -845,10 +1086,17 @@ watch_size! = |io| {
 		}
 		if pixels > have {
 			room = Render.room!(Gpu.on(device), Surface(surface), pixels).map_err(gpu_error)?
-			pad = Render.pad!(Gpu.on(device), Surface(surface), sketch_pixels(surface.width, surface.height)).map_err(gpu_error)?
-			io.write!(|m| { ..m, room: Some(room), pad: Some(pad), sketch: None, trash: m.trash.concat(unused(m)).concat(pad_ids(m.pad)) })
+			slots = Render.slots!(Gpu.on(device), Surface(surface), pixels, Render.slot_count(pixels)).map_err(gpu_error)?
+			tiles = Render.tiles!(Gpu.on(device), Surface(surface), pixels // 4 + 1).map_err(gpu_error)?
+			io.cancel!("live")
+			io.cancel!("fill")
+			io.write!(|m| { ..m, room: Some(room), slots: Some(slots), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)) })
 		}
-		io.write!(|m| { ..m, size: { height: surface.height, width: surface.width } })
+		# A level is a grid of the size of the surface.
+		size = { height: surface.height, width: surface.width }
+		io.cancel!("live")
+		io.cancel!("fill")
+		io.write!(|m| if (m.size == size) m else { ..m, lattice: None, levels: [], size })
 		io.latest!("render", Explorer.render!)
 		$surface = device.resized!(surface).map_err(gpu_error)?
 	}
@@ -897,13 +1145,36 @@ expect {
 		and (($m.view.span.to_f64() / Camera.home.span.to_f64()) - 0.7071067811865).abs() < 1.0e-5 and $frames > 30 and $frames < 60
 }
 
-expect Explorer.regrained(8, 2) == 4 and Explorer.regrained(4, 2) == 4 and Explorer.regrained(8, 7) == 8 and Explorer.regrained(4, 20) == 8 and Explorer.regrained(8, 20) == 8 and Explorer.regrained(8, 40) == 16 and Explorer.regrained(16, 40) == 16
-
 # A short piece says little, so the next one is 4 times as long at most; a long one is cut.
-expect Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 20_000_000, took: 0 }) == 80_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 80_000_000, took: 24 }) == 20_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 150_000_000, took: 1 }) == 200_000_000
+expect Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 20_000_000, took: 0 }) == 80_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 80_000_000, took: 24 }) == 20_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 150_000_000, took: 1 }) == 600_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 4_294_967_295, took: 0 }) == 1_000_000_000
 
-# With no picture there is all to fill in.
-expect Explorer.rough({ ..Explorer.start, size: { height: 100, width: 200 } }) and Explorer.wide(100) == 150
+# A short piece is followed by one of 4 times the turns, a long one by a shorter one; and one that
+# took as long as a smaller one before it says that the GPU waits, not works.
+expect Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: 1 }) == 400 and Explorer.next_turns(4, { chunk: 100, took: 2 }, { chunk: 400, took: 8 }) == 200
+expect Explorer.next_turns(3, { chunk: 100, took: 3 }, { chunk: 100, took: 3 }) == 400 and Explorer.next_turns(3, { chunk: 100, took: 5 }, { chunk: 100, took: 5 }) == 60
+
+# A glide of two notches ends on the lattice, on the pixels of the level 1 step out; one notch ends
+# between the steps, where the view is left as it is.
+expect {
+	size = { height: 100, width: 200 }
+	base = { ..Explorer.start, cursor: { x: 0.31, y: 0.17 }, size }
+	area = Explorer.area(base)
+	lattice = Levels.lattice(area)
+	run = |glide| {
+		var $m = { ..base, glide, lattice: Some({ lattice, span: base.view.span }) }
+		var $frames = 0
+		while $m.glide != 0 and $frames < 200 {
+			$m = Explorer.moved_on($m, 13)
+			$frames = $frames + 1
+		}
+		$m
+	}
+	(two, one) = (run(1), run(0.5))
+	free = Explorer.zoomed(base.view, size, 2, base.cursor)
+	near = Camera.offset(free, two.view, Camera.step(free, 100))
+	Levels.aligned(lattice, Explorer.area(two)) and two.view.span == base.view.span.times_pow2(1) and near.x.abs() < 1.5 and near.y.abs() < 1.5
+		and !Levels.aligned(lattice, Explorer.area(one)) and run(-1).view.span == base.view.span.times_pow2(-1)
+}
 
 # The view of a deep zoom survives `keep` with every bit.
 expect {

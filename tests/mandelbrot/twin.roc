@@ -53,6 +53,7 @@ main! = |raw_args| {
 				chunk: limit,
 				ci: anchor.im.to_f64().to_f32_wrap(),
 				cr: anchor.re.to_f64().to_f32_wrap(),
+				fresh: 1,
 				height,
 				limit,
 				off_x: off.x,

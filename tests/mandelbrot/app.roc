@@ -68,7 +68,7 @@ run! = || {
 	}
 	$report = $report.append(too_large!())
 	$report = $report.append(four_k!())
-	$report = $report.append(paced!()).append(sketched!()).append(widened!()).append(started!("spiral", spiral.re, spiral.im)).append(started!("seahorse", near.re, near.im))
+	$report = $report.append(paced!()).append(levelled!()).append(widened!()).append(started!("spiral", spiral.re, spiral.im)).append(started!("seahorse", near.re, near.im))
 	for m in moves {
 		$report = $report.append(moved!(m))
 	}
@@ -270,84 +270,132 @@ Fresh := { tag : {} }.{
 	at = |_, _| { done: 0, n: 0, zi: 0, zr: 0 }
 }
 
-# A gesture as the explorer draws it: a picture dragged by 12 pixels, and a sketch of the new view.
-# The strip that the drag uncovers has the colours of the sketch, which are those of the first
-# kernel run at the middle of its blocks; the rest is the old picture. Then the new picture has
-# both under it before its first pass.
-sketched! : () => Str
-sketched! = || {
-	m = { ..near, name: "sketch" }
+# A gesture as the explorer draws it, from layers alone: a picture dragged by 12 pixels, and a level
+# 2 octaves out under it, drawn as a tile. The strip that the drag uncovers has the colours of the
+# level, the rest is the old picture; the new picture starts with that. Then a level with the
+# pixels of the new view, which gives a new picture all of its finished pixels.
+levelled! : () => Str
+levelled! = || {
+	m = { ..near, name: "level" }
+	(width, height) = (m.width, m.height)
+	count = width * height
 	draw! = || {
-		(gpu, surface) = Fake.start!(m.width, m.height)
-		target = { surface, width: m.width, height: m.height }
+		(gpu, surface) = Fake.start!(width, height)
+		target = { surface, width, height }
 		first = camera_of(m)
-		second = Camera.pan(first, m.height, 12, 0)
-		reference = reference_of(m, first, m.width, m.height)
+		second = Camera.pan(first, height, 12, 0)
+		reference = reference_of(m, first, width, height)
 		opts = { look: Plain, orbit: reference.orbit, pace: Fixed(400), plain: reference.plain, series: [], table: [] }
-		old = (Render.refine!(gpu, target, blank(m, first, reference, m.width, m.height, Render.room!(gpu, App, m.width * m.height)?, 1), opts, |_, _| {})?).picture
+		new! = |view, block| Ok(blank(m, view, reference, width, height, Render.room!(gpu, App, count)?, block))
+		started = new!(first, 1)?
+		drawn = (Render.refine!(gpu, target, started, opts, |_, _| {})?).picture
 		shown = (Fake.state!({})).surfaces.get(0) ?? []
+		slots = Render.slots!(gpu, App, count, 2)?
+		flat = Render.flat!(gpu, drawn, slots.spare)?
+		old = flat.picture
 
-		size = Render.sketch_size(m.width, m.height, 4)
-		pad = Render.pad!(gpu, App, size.width * size.height)?
-		next = blank(m, second, reference, m.width, m.height, Render.room!(gpu, App, m.width * m.height)?, 1)
-		scale = next.view.scale.times_pow2(2)
-		plan = { ..next, height: size.height, offset: Camera.grid_offset(Camera.offset(reference, second, scale), size.width, size.height), room: pad.one, view: { ..next.view, scale }, width: size.width }
-		sources = Render.sources!(gpu, plan, { orbit: reference.orbit, plain: reference.plain, series: [], table: [] })?
-		params = gpu.buffer!({ size: Render.sketch_params, usage: [Storage, CopyDst], owner: Task })?
-		# The sketches of other views before it leave nothing in it: it is that of a new pad.
-		other = { ..plan, offset: { x: plan.offset.x + 9, y: plan.offset.y - 5 } }
-		Fake.put_bytes!(params, Render.sketch_bytes(other, sources, other.view.limit))
-		once = Render.sketch!(gpu, other, pad, sources, params, First)?
-		twice = Render.sketch!(gpu, once, pad, sources, params, First)?
-		# In pieces, as beside a moving view.
-		piece = plan.view.limit.div_trunc_by(3) + 1
-		Fake.put_bytes!(params, Render.sketch_bytes(plan, sources, piece))
-		part1 = Render.sketch!(gpu, { ..plan, room: twice.room }, pad, sources, params, First)?
-		part2 = Render.sketch!(gpu, part1, pad, sources, params, Next)?
-		sketch = Render.sketch!(gpu, part2, pad, sources, params, Next)?
-		Fake.put_bytes!(params, Render.sketch_bytes(plan, sources, plan.view.limit))
-		pad2 = Render.pad!(gpu, App, size.width * size.height)?
-		first_one = Render.sketch!(gpu, { ..plan, room: pad2.one }, pad2, sources, params, First)?
-		states! = |picture| gpu.read!(picture.room.now, 0, (size.width * size.height).to_u64() * 24)
-		same = states!(sketch)? == states!(first_one)? and states!(sketch)? != states!(twice)?
-
-		scene = Render.scene(Some(old), Some(sketch), next.view, m.width, m.height)
-		match scene {
-			Some({ main, rest: Some(rest) }) => {
-				layers = { main, rest: Some(rest) }
-				bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(layers, next.view, m.width, m.height, Plain))?
-				Render.show!(gpu, target, layers, bytes)?
-				frame = (Fake.state!({})).surfaces.get(0) ?? []
-				alone = { main: sketch, rest: None }
-				sketch_bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone, next.view, m.width, m.height, Plain))?
-				Render.show!(gpu, target, alone, sketch_bytes)?
-				coarse = (Fake.state!({})).surfaces.get(0) ?? []
-				moved = transformed(shown, m, Render.locate(old, next.view, m.width, m.height))
-				var $wrong = 0.U64
-				for y in 0.U64..<m.height.to_u64() {
-					for x in 0.U64..<m.width.to_u64() {
-						at = { start: (y * m.width.to_u64() + x) * 4, len: 4 }
-						want = if (x < 12) coarse.sublist(at) else moved.sublist(at)
-						if frame.sublist(at) != want {
-							$wrong = $wrong + 1
-						}
-					}
-				}
-				carried = Render.move!(gpu, old, Some(layers), next, Plain)?
-				start = { main: carried, rest: None }
-				start_bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(start, next.view, m.width, m.height, Plain))?
-				Render.show!(gpu, target, start, start_bytes)?
-				under = (Fake.state!({})).surfaces.get(0) ?? []
-				strip = frame.sublist({ start: 0, len: 48 })
-				Ok((same, $wrong, differing(under, frame), distinct(coarse), main.width == m.width and !strip.is_empty()))
-			}
-			_ => Err(Invalid("no scene of two pictures"))
+		# The part of the level that the new view sees is one tile.
+		next = new!(second, 1)?
+		level_view = { ..next.view, scale: next.view.scale.times_pow2(2) }
+		rect = { height: 8.U32, width: 12.U32, x: 18.U32, y: 12.U32 }
+		tiles = Render.tiles!(gpu, App, count)?
+		part = Render.part_view(level_view, { height, width }, rect)
+		center = { im: part.center_im, re: part.center_re, span: part.scale }
+		tile = {
+			..next,
+			height: rect.height,
+			offset: Camera.grid_offset(Camera.offset(reference, center, part.scale), rect.width, rect.height),
+			room: { capacity: tiles.capacity, next: tiles.next, now: tiles.now, under: tiles.now },
+			view: part,
+			width: rect.width,
 		}
+		sources = Render.sources!(gpu, tile, { orbit: reference.orbit, plain: reference.plain, series: [], table: [] })?
+		params = gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task })?
+		step! = |picture, turns_now, which| {
+			Fake.put_bytes!(params, Render.step_bytes(picture, sources, turns_now, which))
+			Render.piece!(gpu, picture, sources, params)
+		}
+		states! = |picture| gpu.read!(picture.room.now, 0, (rect.width * rect.height).to_u64() * 24)
+		limit = part.limit
+		# Two tiles of other places leave nothing in the buffers. Then one in pieces, as beside a
+		# moving view, and one at once.
+		other = { ..tile, offset: { x: tile.offset.x + 9, y: tile.offset.y - 5 } }
+		once = step!(other, limit, First)?
+		twice = step!({ ..other, room: once.room }, limit, First)?
+		others = states!(twice)?
+		piece = limit.div_trunc_by(3) + 1
+		part1 = step!({ ..tile, room: twice.room }, piece, First)?
+		part2 = step!(part1, piece, Next)?
+		pieces = step!(part2, piece, Next)?
+		by_pieces = states!(pieces)?
+		whole = step!({ ..tile, room: pieces.room }, limit, First)?
+		same = by_pieces == states!(whole)? and by_pieces != others
+
+		level = Render.lay!(gpu, { layers: [], main: Some(whole) }, level_view, { height, width }, flat.spare)?
+		# The words of the level: those of a picture of its whole grid in the tile, nothing outside.
+		all = (Render.refine!(gpu, target, { ..new!(second, 1)?, offset: Camera.grid_offset(Camera.offset(reference, second, level_view.scale), width, height), view: level_view }, opts, |_, _| {})?).picture
+		want = outcomes(gpu.read!(all.room.now, 0, count.to_u64() * 24)?, Bool.True)
+		words = Cpu.words_of(gpu.read!(level.words, 0, count.to_u64() * 4)?)
+		var $off = 0.U64
+		for i in 0.U32..<count {
+			(x, y) = (i.rem_by(width), i.div_trunc_by(width))
+			inside = x >= rect.x and x < rect.x + rect.width and y >= rect.y and y < rect.y + rect.height
+			if words.get(i.to_u64()) != (if (inside) want.get(i.to_u64()) else Ok(0)) {
+				$off = $off + 1
+			}
+		}
+
+		show! = |scene| {
+			bytes = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, next.view, width, height, Plain))?
+			Render.show!(gpu, target, scene, bytes)?
+			Ok((Fake.state!({})).surfaces.get(0) ?? [])
+		}
+		seen = { layers: [Render.beneath(old), level], main: None }
+		frame = show!(seen)?
+		coarse = show!({ layers: [level], main: None })?
+		moved = transformed(shown, m, Render.locate(old, next.view, width, height))
+		var $wrong = 0.U64
+		for y in 0.U64..<height.to_u64() {
+			for x in 0.U64..<width.to_u64() {
+				at = { start: (y * width.to_u64() + x) * 4, len: 4 }
+				if frame.sublist(at) != (if (x < 12) coarse.sublist(at) else moved.sublist(at)) {
+					$wrong = $wrong + 1
+				}
+			}
+		}
+		carried = Render.move!(gpu, old, seen, None, next, slots.all.get(0) ?? flat.spare)?
+		start = show!(Render.alone(carried.picture))?
+
+		# A level with the pixels of a new view, and a picture of nothing that takes them.
+		done = (Render.refine!(gpu, target, carried.picture, opts, |_, _| {})?).picture
+		final = (Fake.state!({})).surfaces.get(0) ?? []
+		kept = Render.lay!(gpu, Render.alone(done), next.view, { height, width }, carried.spare)?
+		nothing = new!(first, 1)?
+		again = Render.move!(gpu, nothing, { layers: [], main: None }, Some(kept), new!(second, 1)?, slots.all.get(1) ?? flat.spare)?
+		given = Cpu.perturb_states(gpu.read!(again.picture.room.now, 0, count.to_u64() * 24)?).keep_if(|state| state.done == 0).len()
+		# With a lower limit, what is inside there may leave the disk here.
+		low = { ..kept, view: { ..kept.view, limit: kept.view.limit - 1 } }
+		less = Render.move!(gpu, nothing, { layers: [], main: None }, Some(low), new!(second, 1)?, slots.all.get(1) ?? flat.spare)?
+		open = Cpu.perturb_states(gpu.read!(less.picture.room.now, 0, count.to_u64() * 24)?)
+		insides = outcomes(gpu.read!(done.room.now, 0, count.to_u64() * 24)?, Bool.True).keep_if(|word| word == Math.inside).len()
+		_ = Render.refine!(gpu, target, again.picture, opts, |_, _| {})?
+		from_level = (Fake.state!({})).surfaces.get(0) ?? []
+		problems = [
+			if (same) "" else "a tile in pieces is not the tile",
+			if ($off == 0) "" else "${$off.to_str()} words of the level are wrong",
+			if ($wrong == 0) "" else "${$wrong.to_str()} pixels of the frame are wrong",
+			if (differing(start, frame) == 0) "" else "the new picture starts with ${differing(start, frame).to_str()} other pixels",
+			if (distinct(coarse) > 2) "" else "the level has no detail",
+			if (given == 0) "" else "${given.to_str()} pixels go on that the level has",
+			if (insides > 0 and open.keep_if(|state| state.done == 0).len() == insides) "" else "a level of a lower limit gives inside pixels",
+			if (differing(from_level, final) == 0) "" else "the picture from the level differs in ${differing(from_level, final).to_str()} pixels",
+		].keep_if(|text| !text.is_empty())
+		Ok(problems)
 	}
 	match draw!() {
-		Ok((same, wrong, under, colours, old_on_top)) => "sketch: ${if (same and wrong == 0 and under == 0 and colours > 2 and old_on_top) "ok" else "FAIL"} (${wrong.to_str()} pixels of the frame and ${under.to_str()} of the start of the new picture are wrong, ${colours.to_str()} colours, ${if (same) "" else "not "}the same after other views)\n"
-		Err(Canceled) => "sketch: FAIL canceled\n"
-		Err(Invalid(e)) => "sketch: FAIL ${e}\n"
+		Ok(problems) => "level: ${if (problems.is_empty()) "ok" else "FAIL ${Str.join_with(problems, "; ")}"}\n"
+		Err(Canceled) => "level: FAIL canceled\n"
+		Err(Invalid(e)) => "level: FAIL ${e}\n"
 	}
 }
 
@@ -361,7 +409,7 @@ four_k! = || {
 	(gpu, surface) = Fake.start!(width, height)
 	result = Render.render!(gpu, { surface, width, height }, view, [], { chunk: 3, coarse: 4, look: Full, method: Direct, offset: { x: 0, y: 0 }, series: [], table: [] })
 	shown = Fake.state!({}).surfaces.get(0) ?? []
-	params = { block: 1, chunk: 3, ci: 0, cr: -0.5, height, limit: 3, off_x: 0, off_y: 0, step: 0.0008, width }
+	params = { block: 1, chunk: 3, ci: 0, cr: -0.5, fresh: 0, height, limit: 3, off_x: 0, off_y: 0, step: 0.0008, width }
 	var $wrong = 0.U64
 	for index in [0, 4194239, 4194240, 6000000, 8294399, 7000123, 5000001] {
 		pixel = index.to_u32_wrap()
@@ -389,7 +437,7 @@ twin_states = |c, view, orbit, perturb, table| {
 		if perturb {
 			Cpu.perturb_params_bytes({ ..Cpu.perturb_view, bla: if (table.is_empty()) 0 else Bla.starts(orbit.len() // 12).to_u32_wrap(), block: 1, chunk: c.limit, height: c.height, limit: c.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: view.scale.e, step_m: view.scale.m, width: c.width })
 		} else {
-			Cpu.direct_params_bytes({ block: 1, chunk: c.limit, ci: c.im.to_f32_wrap(), cr: c.re.to_f32_wrap(), height: c.height, limit: c.limit, off_x: 0, off_y: 0, step: c.step.to_f32_wrap(), width: c.width })
+			Cpu.direct_params_bytes({ block: 1, chunk: c.limit, ci: c.im.to_f32_wrap(), cr: c.re.to_f32_wrap(), fresh: 0, height: c.height, limit: c.limit, off_x: 0, off_y: 0, step: c.step.to_f32_wrap(), width: c.width })
 		}
 	$state = if (perturb) Cpu.perturb(orbit, params, $state, table, count) else Cpu.direct(params, $state, count)
 	$state
@@ -716,9 +764,8 @@ go! = |gpu, target, m, first, second, reference, reference2| {
 	old : Render.Picture(Fake.Buffer)
 	old = Box.unbox(Host.cell_take!(1))
 	# What the surface shows now: after a cancel, the last pass may not be on it.
-	alone_in = |p| { main: p, rest: None }
-	here = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), old.view, m.width, m.height, Plain))?
-	Render.show!(gpu, target, alone_in(old), here)?
+	here = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(Render.alone(old), old.view, m.width, m.height, Plain))?
+	Render.show!(gpu, target, Render.alone(old), here)?
 	before = Fake.state!({})
 	shown = before.surfaces.get(0) ?? []
 
@@ -730,21 +777,22 @@ go! = |gpu, target, m, first, second, reference, reference2| {
 	place = Render.locate(old, next.view, next.width, next.height)
 	# In the colours of the old limit, to compare them.
 	seen_as = { ..next.view, limit: old.view.limit }
-	there = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), seen_as, next.width, next.height, Plain))?
-	Render.show!(gpu, next_target, alone_in(old), there)?
+	there = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(Render.alone(old), seen_as, next.width, next.height, Plain))?
+	Render.show!(gpu, next_target, Render.alone(old), there)?
 	during = Fake.state!({})
 	preview = during.surfaces.get(1) ?? []
 	expected = transformed(shown, m, place)
 
 	# After it: on from the states.
-	carried = Render.move!(gpu, old, Some(alone_in(old)), next, Plain)?
+	spare = (Render.slots!(gpu, App, m.next_width * m.next_height, 0)?).spare
+	carried = (Render.move!(gpu, old, Render.alone(old), None, next, spare)?).picture
 	limit = next.view.limit
 	stride = if (next.kind == Perturb) 24 else 16
 	items = (next.width * next.height).to_u64()
 	start_states = gpu.read!(carried.room.now, 0, items * stride)?
 	# The first frame of the new picture still shows the old one (in the colours of its limit).
-	first_place = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(carried), seen_as, next.width, next.height, Plain))?
-	Render.show!(gpu, next_target, alone_in(carried), first_place)?
+	first_place = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(Render.alone(carried), seen_as, next.width, next.height, Plain))?
+	Render.show!(gpu, next_target, Render.alone(carried), first_place)?
 	kept_picture = (Fake.state!({})).surfaces.get(1) ?? []
 	done = Render.refine!(gpu, next_target, carried, opts(reference2), |_, _| {})?
 	final = (Fake.state!({})).surfaces.get(1) ?? []
