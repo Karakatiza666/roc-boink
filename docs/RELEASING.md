@@ -55,7 +55,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | File | Made by |
 |---|---|
 | `roc-boink-runtime.js`, the browser runtime a page hosts | `scripts/release.sh` |
-| `roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js` and `roc-boink-locks.js`, the add-ons of the runtime (the router, pointer capture and lock, HTTP transfers, `io.exclusive!`), for a hand-written page: its mount option `addons` names them. All are stripped of comments like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site | `scripts/release.sh` |
+| The nine add-ons of the runtime (`roc-boink-router.js` to `roc-boink-controls.js`), for a hand-written page: its mount option `addons` names them. All are stripped of comments like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
 | `manifest.json`: version, commit, Roc version, base URL, and the name, hash, file, URL, sha256 and size of every bundle, the runtime and the archives | `scripts/release.sh`; the platform and tools steps add their rows |
 | `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
 | `urls.txt`: one line for each bundle that an app header names, the name then the URL | `scripts/release.sh`; the platform steps add their rows |
@@ -66,6 +66,25 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `header-android.roc`: the header of an Android app (platform `roc-boink-android`, with core and `roc-boink-mobile`) | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE`, `licenses-joy-README.md` | `scripts/release.sh` |
 
+### The browser files
+
+These ten files are uploaded beside `roc-boink-runtime.js`. Each add-on is loaded by the runtime (or by the add-on that names it) only when the app needs it, through the page's `addons` option. A site (`boink build`) takes an add-on only when the app's wasm has its mark (the text in `zig/boink/src/site.zig`, `addon_names` and `usedAddons`).
+
+| File | Loaded by | In a site when |
+|---|---|---|
+| `roc-boink-runtime.js` | The page: a hand-written page's script, or `_boink/boot.js` of a site | always |
+| `roc-boink-router.js` | The runtime, at the first use of the app's router port `boink.nav` | always |
+| `roc-boink-pointer.js` | The runtime, at the first `on` op of a pointer event, a context menu or a pointer flag | always |
+| `roc-boink-stream.js` | The runtime, at the first transfer of core `Http` (`Http.open!`, kinds 105 to 109) | always |
+| `roc-boink-locks.js` | The runtime, at the first lock of core `Io.exclusive!` (kinds 78 and 79) | always |
+| `roc-boink-gpu.js` | The runtime, at the first call of a GPU kind (`GpuDevice` and `Gpu`, kinds 120 to 131) | the wasm has `boink:core.GpuDevice.open!` or `boink:core.Frame.loop` |
+| `roc-boink-jobs.js` | The runtime, at the first job (core `Worker`, kinds 140 to 142) | the wasm has `boink:core.Worker.submit!` |
+| `roc-boink-game.js` | `roc-boink-gpu.js`, for the command list (kinds 136 and 137) and the frame loop (core `Frame`) | the wasm has `boink:core.Frame.loop` or `boink:core.GpuDevice.open!` |
+| `roc-boink-render.js` | `roc-boink-gpu.js`, for the render kinds 132 to 135 (core `Render`, `GpuDevice.sampler!`, `GpuDevice.target!`) | the wasm has `boink:core.Render` |
+| `roc-boink-controls.js` | `roc-boink-game.js`, before the first turn of the frame loop (core `Controls`) | the wasm has `boink:core.Controls` |
+
+`dev-client.js` is in `roc-boink-web` under `dev/www/` only, and `boink dev` serves it. It is not a release file.
+
 The plugin platform and the macOS platform have no header file: a plugin names `roc-boink-plugin` and `roc-boink-plugin-api` in its `Build.roc`, and a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`), and `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
 
 `roc-boink-web` is the one web platform URL. Its root is the release platform (the release host, the release law), so `roc build app.roc` is the production build. `check/` holds the check platform (the check host, the render law) and `dev/` the dev platform (the dev host, `dev_specs`, and in `dev/www/` the files of the `boink dev` server), each a whole platform directory with its own `main.roc`, `Host.roc`, `Law.roc`, `Task.roc`, `WebSocket.roc` and `targets/wasm32/host.wasm`; the license files are at the root only. `boink check`, `boink build --check` and `boink dev` build an app that names the URL on `check/` or `dev/` with `roc --replace-dep <URL> <roc cache>/<hash>/check/main.roc` (`zig/boink/src/stage.zig`).
@@ -73,6 +92,8 @@ The plugin platform and the macOS platform have no header file: a plugin names `
 ## Running long jobs
 
 The builds below are long and use much memory. On a machine that is shared, run each through `scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND`. It takes a free slot of its tier, caps the memory and sets a time limit. A job is 600 s at most. See [Capped jobs](DEVELOPING.md#capped-jobs).
+
+The capped jobs need `systemd-run` (package `systemd`, which Debian and Ubuntu install with systemd) and a user systemd session: `systemd-run --user --scope true` must exit 0. Without the session it prints `Failed to connect to user scope bus` and the job does not start. `scripts/job.sh` and `scripts/package-blitz.sh` have no fallback, and `scripts/release-platforms.sh build`, `scripts/release-tools.sh`, `scripts/release-dvui.sh` and `scripts/perf-record.sh` stop at their first capped step. `scripts/package-dvui.sh` runs its small steps without the cap. `scripts/release.sh` needs neither. On a machine with no user systemd (a plain container, such as this devcontainer), run a step by hand with `timeout N COMMAND` on a machine that no other user shares, and say in the release log that no memory cap was set. A size that `perf-record.sh` measured this way is recorded by hand, with a note in `perf/sizes.tsv`.
 
 `scripts/release-platforms.sh build` runs each host build as its own capped job (`scripts/job.sh heavy --peak`) and stops at the first failure. `scripts/release-platforms.sh steps` prints the commands, to run them one by one.
 
@@ -283,7 +304,7 @@ The extension (`editors/vscode`) ships as `boink-vscode-VERSION.vsix`. Its versi
 
 ### Install with Talon
 
-Users install boink with `tln tool install Karakatiza666/roc-boink/boink@VERSION`. Talon takes the one `boink-HASH.tar.zst` asset of the release, runs `roc build --opt` on its `main.roc` and installs the executable as `boink`.
+Users install boink with `tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned`. The flag makes Talon build boink with the Roc nightly that the release pins (`.roc-version`); without it, Talon can use another installed compiler. Talon takes the one `boink-HASH.tar.zst` asset of the release, runs `roc build --opt` on its `main.roc` and installs the executable as `boink`.
 
 | Part | Contents | Made by |
 |---|---|---|
@@ -395,7 +416,7 @@ COMMIT is the release commit (`git rev-parse HEAD`). Push the branch with the re
 
 ## 5. The GitHub release
 
-The notes are short: the release in one line, a link to `CHANGELOG.md` at the tag, the install lines, the app headers and the downloads. The install lines are the `tln tool install` line (tln 0.0.5 or later) and a `boink new` line. The notes list every `header*.roc` that the release ships, one line for each, with its platform and packages read from the file. `scripts/release-notes.py` makes them from `dist/` and writes `.tmp/notes-VERSION.md`:
+The notes are short: the release in one line, a link to `CHANGELOG.md` at the tag, the install lines, the app headers and the downloads. The install lines are the `tln tool install` line (tln 0.0.5 or later, with `--roc pinned`) and a `boink new` line. The notes list every `header*.roc` that the release ships, one line for each, with its platform and packages read from the file. `scripts/release-notes.py` makes them from `dist/` and writes `.tmp/notes-VERSION.md`:
 
 ```
 python3 -I scripts/release-notes.py VERSION

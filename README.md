@@ -139,6 +139,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 | `boink lsp` | The language server, on stdio |
 | `boink plugin pin [app.roc]` | Write the `sha256` of each Exe plugin into `Build.roc` |
 | `boink flavor ...` | Pick or make a build flavor of a platform ([docs/BUILD_FLAVORS.md](docs/BUILD_FLAVORS.md)) |
+| `boink strip-js IN OUT` | Write the JavaScript file IN to OUT without its comments (no Node.js; the release runtime is stripped this way) |
 | `boink --version` | The version |
 
 `check`, `build`, `test`, `run` and `dev` also take `--roc=PATH` (else `$ROC`, else `roc` on `PATH`), `--no-plugins` and `--verify-plugins` (plugins are in the [guide](docs/GUIDE.md#plugins)); every other option goes to roc.
