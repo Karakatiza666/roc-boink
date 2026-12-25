@@ -911,7 +911,7 @@ bytes_of = |found, method|
 # wrong for it.
 trusted : Explorer.Model, Render.Bytes, { im : BigFloat, re : BigFloat } -> Render.Bytes
 trusted = |m, bytes, at|
-	if distrusted(m, at) { ..bytes, series: [], table: [] } else bytes
+	if (distrusted(m, at)) { ..bytes, series: [], table: [] } else bytes
 
 distrusted : Explorer.Model, { im : BigFloat, re : BigFloat } -> Bool
 distrusted = |m, at|

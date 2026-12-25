@@ -401,14 +401,14 @@ one_to_one : { block : U32, look : U32, ratio : F32, shift : F32, width : U32 }
 one_to_one = { block: 1, look: 1, ratio: 1, shift: 0, width: 3 }
 
 # The slope is that of the four neighbours, right and down, over a pixel.
-expect look_at(one_to_one, [20, 21, 22, 30, 32, 36, 40, 43, 45], 4) == { around: { cx: 3, cy: 11, steep: 137.0.F32.sqrt() }, word: 32 * 65536 }
+expect look_at(one_to_one, [20, 21, 22, 30, 32, 36, 40, 43, 45], 4) == { around: { cx: 3, cy: 11, steep: (137.0.F32).sqrt() }, word: 32 * 65536 }
 
 # A neighbour that is inside the set or unfinished counts as the pixel, and so does one that
 # the grid does not have.
 expect {
 	got = look_at(one_to_one, [20, Math.inside, 22, 0, 32, 36, 40, 43, 45], 4)
 	corner = look_at(one_to_one, [20, 21, 22, 30, 32, 36, 40, 43, 45], 0)
-	got.around == { cx: 2, cy: 5.5, steep: 137.0.F32.sqrt() } and corner.around == { cx: 0.5, cy: 5, steep: 101.0.F32.sqrt() }
+	got.around == { cx: 2, cy: 5.5, steep: (137.0.F32).sqrt() } and corner.around == { cx: 0.5, cy: 5, steep: (101.0.F32).sqrt() }
 }
 
 # A grid stretched by 2: the slope is over a pixel of the surface, and between grid pixels the

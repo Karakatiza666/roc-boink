@@ -142,7 +142,7 @@ job_of = |picture, { full, params_of, reads, samples, step }| {
 	size = |rows| (rows * width * all.stride * 4).to_str()
 	# `perturb` has its parameters between the orbit and the rest.
 	binds = |params, from, to|
-		if step == "perturb" "read0 ${params} read1 ${from} read2 ${to}" else if step == "shallow" "${params} read0 ${from} ${to}" else "${params} ${from} ${to}"
+		if (step == "perturb") "read0 ${params} read1 ${from} read2 ${to}" else if (step == "shallow") "${params} read0 ${from} ${to}" else "${params} ${from} ${to}"
 	place = Cpu.grid_params_bytes({ block: 1, grid_height: picture.height, grid_width: width, limit: all.limit, look: if (full) 1 else 0, n_word: all.n_word, ratio: 1, reuse: 0, shift_x: 0, shift_y: 0, stride: all.stride, width })
 	scene = [1.U32, 2, 3, 4, 5].fold(place, |bytes, _| bytes.concat(Cpu.grid_params_bytes(Cpu.no_grid(width))))
 	pixels = |rows| (rows * width).to_str()

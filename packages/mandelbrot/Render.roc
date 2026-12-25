@@ -175,7 +175,7 @@ Render :: [].{
 	## How many layers fit beside a picture of `pixels` pixels: what 80 MB hold and two more, from
 	## 4 to 6.
 	slot_count : U32 -> U32
-	slot_count = |pixels| (2 + 80_000_000.U32.div_trunc_by(pixels.max(1).min(20_000_000) * 4)).max(4).min(6)
+	slot_count = |pixels| (2 + (80_000_000.U32).div_trunc_by(pixels.max(1).min(20_000_000) * 4)).max(4).min(6)
 
 	## Slot `at` holds the layer that is in the spare buffer.
 	swapped : Render.Slots(b), U32 -> Render.Slots(b)

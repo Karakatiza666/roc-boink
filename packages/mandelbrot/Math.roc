@@ -478,7 +478,7 @@ Math :: [].{
 			}
 			if $k >= 10 and slope and Math.escaped($word, head.limit) {
 				away = $step.to_i32_wrap()
-				move = if ($k == 10 or $k == 12) 0.I32.minus_wrap(away) else away
+				move = if ($k == 10 or $k == 12) (0.I32).minus_wrap(away) else away
 				$x = if ($k < 12) $column.plus_wrap(move) else $column
 				$y = if ($k < 12) $row else $row.plus_wrap(move)
 				$wanted = Bool.True

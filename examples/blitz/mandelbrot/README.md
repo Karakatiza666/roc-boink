@@ -11,6 +11,7 @@ scripts/blitz.sh run examples/blitz/mandelbrot/app.roc
 | Drag | Pan; let go while moving and it goes on for a while |
 | Wheel | Zoom about the pointer, in a short glide |
 | Zoom in, Zoom out, Home, Sea horses, Deep | Fixed views |
+| Plain picture | Each pixel coloured on its own, with one sample |
 
 | Part | What it does |
 | --- | --- |
