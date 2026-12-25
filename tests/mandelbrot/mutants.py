@@ -69,9 +69,8 @@ muts = [
     ("levels: the ring is solved, not copied from the finer level", L, "if best.gain > 0 {", "if best.gain > 1000000 {"),
     ("levels: a level that moves loses its content", L, "Some(old) => projected(old, at, size)", "Some(_) => []"),
     ("levels: a level never moves", L, "(if (stays) old.at else ideal, Some(old))", "(old.at, Some(old))"),
-    ("levels: the second level ahead follows a pointer that moves", L, "if (steady and motion.octaves != 0) [", "if (motion.octaves != 0) ["),
     ("levels: every level is drawn at any speed", L, "if fits(0.75) {", "if fits(0.0) {"),
-    ("levels: nothing is drawn ahead", L, ".concat([{ j: ahead, whole: Bool.True }])", ".concat([])"),
+    ("levels: nothing is drawn ahead of a zoom in", L, "[{ j: if (motion.octaves < 0) need - k else need + k, part: Whole }]", "(if (motion.octaves < 0) [] else [{ j: need + k, part: Whole }])"),
     ("levels: the nearest level gives up its slot", L, "if (far > a.far and !wanted.contains(j))", "if ((a.far < 0 or far < a.far) and !wanted.contains(j))"),
     ("levels: coarser levels come before the slightly finer one", L, "\t\t1 - g\n", "\t\t15 - g\n"),
     ("levels: a tile is as large as what is missing", L, "out.concat(split(b, most))", "out.append(b)"),
@@ -121,7 +120,7 @@ muts = [
     ("level: a pixel inside at a lower limit is taken", M, "} else if level.reuse == 1 {", "} else if level.reuse < 9 {"),
     ("levels: the kept picture is drawn again", L, "if mine.any(|l| l.slot >= budget.slots and serves(l)) {", "if Bool.False {"),
     ("levels: the slot of the kept picture is given up", L, "Levels.evict(levels.keep_if(|l| l.slot < slots), lat,", "Levels.evict(levels, lat,"),
-    ("levels: a view that rests keeps the grain of 2", L, "if (motion.octaves != 0 and Levels.covers(", "if (Levels.covers("),
+    ("levels: a view that rests keeps the grain of 2", L, "if motion.octaves != 0 and Levels.covers(levels, screen, most) {", "if Levels.covers(levels, screen, most) {"),
     ("levels: a tile for each side of a small ring", L, "tiles = if (area(around) <=", "tiles = if (area(around) * 0 >"),
     ("levels: any picture is on the lattice", L, "near.center_im == view.center_im and near.center_re == view.center_re", "near.scale == view.scale"),
     ("levels: a level 5 octaves finer is copied", L, "if d < 0 or d > 4 {", "if d < 0 or d > 20 {"),
@@ -161,6 +160,11 @@ muts = [
     ("samples: every tile is the first strip", Y, "picture.offset.y + (up + by.y)", "picture.offset.y + (up * 0 + by.y)"),
     ("samples: a tile ends after its first piece", Y, "while $left > 0 {", "while $left == begun.view.limit {"),
     ("samples: the light is not mixed in linear light", P, "b: Paint.encode(c.b) + dither", "b: c.b + dither"),
+    ("levels: a fast zoom out is as fine as a slow one", L, "if (motion.octaves >= Levels.fast) 1 else 0", "if (motion.octaves >= Levels.fast * 1000) 1 else 0"),
+    ("levels: a single notch is a fast zoom out", L, "	fast = 3\n", "	fast = 1.5\n"),
+    ("levels: a zoom out draws all of the next level", L, "{ from, to: from + (if (Levels.coarse(motion) > 0) 1 else 0.5) }", "{ from: 1, to: 2 }"),
+    ("levels: a zoom out draws the wrong side of the pointer", L, "center.with_precision(prec).minus(exact(p * (factor - 1)", "center.with_precision(prec).plus(exact(p * (factor - 1)"),
+    ("levels: the level that a glide rests on is not drawn", L, "if left <= 0 or left > 0.1 {", "if left <= 0 or left > 0 {"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0

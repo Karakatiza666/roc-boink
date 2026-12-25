@@ -39,6 +39,17 @@ Levels :: [].{
 	## the lattice (its finished picture): it is read, and never written or given up.
 	Budget : { ms : F64, octave_ms : F64, slots : U32 }
 
+	## A zoom out of this many octaves a second or more is `coarse` 1.
+	fast : F64
+	fast = 3
+
+	## How many octaves coarser than the view the new parts of a zoom out are drawn: 0 when it is
+	## slow. At `fast` and more it is 1: a new part has a grain of 2 to 4 when it comes into the
+	## view, and 1 to 2 an octave later. That is a quarter of the pixels (0.19 of a surface an
+	## octave, not 0.75), and at that speed a pixel is at the edge for some frames only.
+	coarse : Levels.Motion -> I64
+	coarse = |motion| if (motion.octaves >= Levels.fast) 1 else 0
+
 	## One piece of work. `into`: the level as it is after the work (`put` it then). `keep`: the
 	## level that had this slot, when its content stays, at its own center: lay it in along.
 	## `Copy`: lay the level `from`, which is finer, into it; no solving. `Tile`: solve the
@@ -215,7 +226,7 @@ Levels :: [].{
 			return Nothing
 		}
 		j = Levels.covering(lat, screen.view) + 2
-		work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots }, { j, whole: Bool.False }, [j])
+		work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots }, { j, part: Seen }, [j])
 	}
 
 	## Whether a level within 4 octaves of the step of the view has a part of it. When none has, the
@@ -233,11 +244,33 @@ Levels :: [].{
 	put : List(Levels.Level), Levels.Level -> List(Levels.Level)
 	put = |levels, level| levels.keep_if(|l| l.slot != level.slot).append(level)
 
+	## How far ahead a zoom out draws, in octaves: when the view `from` octaves on has a part with no
+	## level, what the view sees `to` octaves on is drawn. Further ahead when it is fast, and in larger
+	## steps when they are `coarse`, as each tile has a cost of its own.
+	reach : Levels.Motion -> { from : F64, to : F64 }
+	reach = |motion| {
+		from = (0.1 + 0.1 * motion.octaves).min(1)
+		{ from, to: from + (if (Levels.coarse(motion) > 0) 1 else 0.5) }
+	}
+
+	## Where a zoom out that is about to end comes to rest, when that has the step of a level: its
+	## pixels are the finished picture. A glide of `octaves` a second has 0.17 of them left (`Camera.glided`).
+	landing : Levels.Lattice, Levels.Screen, Levels.Motion -> [None, Some(Levels.Screen)]
+	landing = |lat, screen, motion| {
+		left = motion.octaves * 0.17
+		if left <= 0 or left > 0.1 {
+			return None
+		}
+		end = later(lat, screen, motion, (2.0.F64).pow(left))
+		ratio = Levels.step(lat, Levels.covering(lat, end.view)).div_by(end.view.scale).to_f64()
+		if (ratio < 1.0001) Some(end) else if (ratio > 1.9998) Some({ ..end, view: { ..end.view, scale: end.view.scale.times(FloatExp.from_f64(0.9998)) } }) else None
+	}
+
 	## The next piece of work, in this order: a coarse cover of the view when a part has nothing
-	## at all; the level that brings the view to grain `2^k` or less (`k`: `stride`), the part of
-	## it that the view sees, which a view that does not zoom gets even when it has that grain; the next level in the direction of the motion, all of it; and,
-	## while that one lies where the motion goes (the pointer rests), one more, but not for a view
-	## that does not zoom. A tile has at most
+	## at all; the level that brings the view to grain `2^(k + c)` or less (`k`: `stride`, `c`: `coarse`), the part of
+	## it that the view sees, which a view that does not zoom gets even when it has that grain; and what comes next.
+	## On a zoom out that is the same for the view as it will soon be (`reach`), so that nothing is drawn
+	## that the view does not come to, and at its end the level that it comes to rest on (`landing`); else all of the next level. A tile has at most
 	## a quarter of the pixels of the surface: the one nearest the view first, of those the one
 	## nearest the pointer.
 	next : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget -> Levels.Work
@@ -245,27 +278,49 @@ Levels :: [].{
 		if screen.width == 0 or screen.height == 0 {
 			return Nothing
 		}
-		k = Levels.stride(motion.octaves, budget.octave_ms, budget.ms)
-		seen = Levels.covering(lat, screen.view)
-		need = seen + (k - seen % k) % k
-		ahead = if (motion.octaves < 0) need - k else need + k
-		further = if (motion.octaves < 0) ahead - k else ahead + k
+		c = Levels.coarse(motion)
+		# A coarse octave has a quarter of the pixels.
+		k = Levels.stride(motion.octaves, if (c > 0) budget.octave_ms * 0.25 else budget.octave_ms, budget.ms)
+		grain_of = |j| j + (k - j % k) % k + c
+		most = (2.0.F64).pow((k + c).to_f64())
+		need = grain_of(Levels.covering(lat, screen.view))
 		bare = !Levels.covers(levels, screen, 16)
-		# The first one ahead is where it would be drawn now: the pointer rests, and a level
-		# further ahead is worth drawing. A pointer that moves would leave it far off.
-		steady = match levels.keep_if(|l| Levels.number(lat, l) == ahead).first() {
-			Ok(a) => {
-				off = apart(a.at, Levels.centre(lat, screen, ahead, motion))
-				off.x.abs() <= 1 and off.y.abs() <= 1
+		# On a zoom out a part is drawn as far as the view goes that needs its level, up to `to` octaves on:
+		# not a strip for each frame.
+		onward = |j, to| {
+			room = Levels.step(lat, j - c).div_by(screen.view.scale).to_f64().max(1)
+			{ j, part: At(later(lat, screen, motion, (2.0.F64).pow(to).min(room))) }
+		}
+		soon =
+			if motion.octaves > 0 {
+				{ from, to } = Levels.reach(motion)
+				early = later(lat, screen, motion, (2.0.F64).pow(from))
+				if (Levels.covers(levels, early, most)) [] else [onward(grain_of(Levels.covering(lat, early.view)), to)]
+			} else {
+				[{ j: if (motion.octaves < 0) need - k else need + k, part: Whole }]
 			}
-			Err(_) => Bool.False
+		now =
+			if motion.octaves != 0 and Levels.covers(levels, screen, most) {
+				[]
+			} else if motion.octaves > 0 {
+				[onward(need, Levels.reach(motion).to)]
+			} else {
+				[{ j: need, part: Seen }]
+			}
+		ahead = match soon.first() {
+			Ok(goal) => goal.j
+			Err(_) => need + k
 		}
 		goals =
-			(if (bare) [{ j: seen + 2, whole: Bool.False }] else [])
-				.concat(if (motion.octaves != 0 and Levels.covers(levels, screen, (2.0.F64).pow(k.to_f64()))) [] else [{ j: need, whole: Bool.False }])
-				.concat([{ j: ahead, whole: Bool.True }])
-				.concat(if (steady and motion.octaves != 0) [{ j: further, whole: Bool.True }] else [])
-		wanted = (if (bare) [seen + 2] else []).concat([need, ahead, further])
+			(if (bare) [{ j: Levels.covering(lat, screen.view) + 2, part: Seen }] else [])
+				.concat(now)
+				.concat(
+					match Levels.landing(lat, screen, motion) {
+						Some(end) => [{ j: Levels.covering(lat, end.view), part: At(end) }]
+						None => soon
+					},
+				)
+		wanted = (if (bare) [Levels.covering(lat, screen.view) + 2] else []).concat([need, ahead])
 		for goal in goals {
 			match work(lat, levels, screen, motion, budget, goal, wanted) {
 				Nothing => {}
@@ -402,6 +457,17 @@ minus_all = |region, level, levels, size|
 			},
 	)
 
+# The view after a zoom out by `factor` about the pointer.
+later : Levels.Lattice, Levels.Screen, Levels.Motion, F64 -> Levels.Screen
+later = |lat, screen, motion, factor| {
+	view = screen.view
+	scale = view.scale.times(FloatExp.from_f64(factor))
+	prec = precision(lat.re.precision().max(view.center_re.precision()), view.scale.e.to_i64())
+	# The point under the pointer stays there.
+	moved = |center, p| center.with_precision(prec).minus(exact(p * (factor - 1) * view.scale.m.to_f64(), view.scale.e, prec))
+	{ ..screen, view: { ..view, center_im: moved(view.center_im, motion.y), center_re: moved(view.center_re, motion.x), scale } }
+}
+
 # A surface pixel `x` of the view is at `x * ratio + shift_x` in the grid of `level`, as
 # `Render.locate` has it.
 Place : { ratio : F64, shift_x : F64, shift_y : F64 }
@@ -478,8 +544,9 @@ slot_for = |lat, levels, view, slots, wanted| {
 	Levels.evict(levels.keep_if(|l| l.slot < slots), lat, view, wanted)
 }
 
-# The work that fills `target` (all of level `j`, or what the view sees of it), if any.
-work : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget, { j : I64, whole : Bool }, List(I64) -> Levels.Work
+# The work that fills a part of level `j`, if any: what the view sees of it, now (`Seen`) or as it will
+# be (`At`), or all of it (`Whole`).
+work : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget, { j : I64, part : [At(Levels.Screen), Seen, Whole] }, List(I64) -> Levels.Work
 work = |lat, levels, screen, motion, budget, goal, wanted| {
 	size = { height: screen.height, width: screen.width }
 	grid = { x0: 0, x1: size.width.to_i64(), y0: 0, y1: size.height.to_i64() }
@@ -490,13 +557,15 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 		off = apart(a, ideal)
 		off.x.abs() <= (size.width // 2).max(1).to_i64() and off.y.abs() <= (size.height // 2).max(1).to_i64()
 	}
-	# What the caller has elsewhere serves as it is.
-	serves = |l|
-		if goal.whole {
-			near(l.at) and minus([grid], boxes_of(l.parts)).is_empty()
-		} else {
-			minus([footprint(l.at, screen)], boxes_of(l.parts)).is_empty()
+	# The part that is wanted of the level when its grid is at `at`.
+	wanted_of = |at|
+		match goal.part {
+			Seen => footprint(at, screen)
+			At(then) => footprint(at, then)
+			Whole => grid
 		}
+	# What the caller has elsewhere serves as it is.
+	serves = |l| (goal.part != Whole or near(l.at)) and minus([wanted_of(l.at)], boxes_of(l.parts)).is_empty()
 	if mine.any(|l| l.slot >= budget.slots and serves(l)) {
 		return Nothing
 	}
@@ -504,10 +573,10 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 		match found {
 			Ok(old) => {
 				stays =
-					if goal.whole {
+					if goal.part == Whole {
 						near(old.at)
 					} else {
-						seen = footprint(old.at, screen)
+						seen = wanted_of(old.at)
 						area(intersect(seen, grid)) == area(seen)
 					}
 				(if (stays) old.at else ideal, Some(old))
@@ -529,7 +598,7 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 		None => []
 	}
 	into = { at, parts: rects(held), slot: id }
-	region = if (goal.whole) [grid] else [intersect(footprint(at, screen), grid)]
+	region = [intersect(wanted_of(at), grid)]
 	needed = minus(region, held)
 	if needed.is_empty() {
 		return Nothing
@@ -810,31 +879,68 @@ expect {
 	into.bare + slower.bare == 0 and per_octave(into.solved, 16, 40) <= 1050 and per_octave(slower.solved, 16, 40) <= 1050 and on_lattice(into.levels)
 }
 
-# At a speed for which only every second level is drawn: less than half of the surface an
-# octave on the way out, no more than 0.6 on the way in, and no pixel with a grain above 4.
+# 6 octaves at 8 octaves a second, `most` the coarsest grain in the view: whether that held, and
+# the pixels of an octave in thousandths of the surface.
+hurried : Levels.Budget, F64, F64 -> { good : Bool, octave : I64 }
+hurried = |budget, octaves, most| {
+	base = rest(test_view(1.0e-6))
+	factor = (2.0.F64).pow(if (octaves < 0) -0.125 else 0.125)
+	var $view = test_view(1.0e-6)
+	var $levels = base.levels
+	var $solved = 0
+	var $good = Bool.True
+	for frame in 0.U32..<64 {
+		$view = Camera.zoom($view, test_height, factor, { x: 10, y: -7 })
+		screen = test_screen($view)
+		run = settle(base.lat, $levels, screen, { octaves, x: 10, y: -7 }, budget)
+		$levels = run.levels
+		$good = $good and run.done and within($levels, screen, most)
+		if frame >= 16 {
+			$solved = $solved + run.solved
+		}
+	}
+	{ good: $good and on_lattice($levels), octave: $solved * 1000 // (6 * 3072) }
+}
+
+# A fast zoom out draws its new parts coarser: a quarter of the pixels, and no pixel with a grain
+# above 4. Where the GPU is slow for that too, every second level.
+expect {
+	(fast, slow_gpu) = (hurried(test_budget, 8, 4), hurried({ ..test_budget, octave_ms: 400 }, 8, 8))
+	fast.good and fast.octave <= 250 and fast.octave >= 150 and slow_gpu.good and slow_gpu.octave <= 160
+}
+
+# At a speed for which only every second level is drawn on the way in: no more than 0.6 of the
+# surface an octave.
+expect {
+	into = hurried(test_budget, -8, 4)
+	Levels.stride(8, test_budget.octave_ms, test_budget.ms) == 2 and into.good and into.octave <= 600
+}
+
+# A zoom out that ends has drawn no more than the view came to and half an octave: from a view at
+# rest 1.6 octaves out, at one octave a second, less than 1.3 surfaces.
 expect {
 	base = rest(test_view(1.0e-6))
-	ran = |factor, octaves| {
-		var $view = test_view(1.0e-6)
-		var $levels = base.levels
-		var $solved = 0
-		var $good = Bool.True
-		for frame in 0.U32..<64 {
-			$view = Camera.zoom($view, test_height, factor, { x: 10, y: -7 })
-			screen = test_screen($view)
-			run = settle(base.lat, $levels, screen, { octaves, x: 10, y: -7 }, test_budget)
-			$levels = run.levels
-			$good = $good and run.done and within($levels, screen, 4)
-			if frame >= 16 {
-				$solved = $solved + run.solved
-			}
-		}
-		{ good: $good and on_lattice($levels), octave: $solved * 1000 // (6 * 3072) }
-	}
-	out = ran((2.0.F64).pow(0.125), 8)
-	into = ran((2.0.F64).pow(-0.125), -8)
-	Levels.stride(8, test_budget.octave_ms, test_budget.ms) == 2 and out.good and into.good and out.octave <= 500 and into.octave <= 600
+	out = glide(base.lat, base.levels, test_view(1.0e-6), 1, middle, 13)
+	out.bare == 0 and out.solved.fold(0, |x, n| x + n) * 10 < 3072 * 13
 }
+
+# At the end of a glide out the level that it rests on is drawn, though the view is covered by a
+# coarser one; not when it ends between two levels.
+expect {
+	base = rest(test_view(1.0e-6))
+	coarser = settle(base.lat, base.levels, test_screen(test_view(1.0e-6)), { octaves: 0, x: 0, y: 0 }, test_budget).levels
+	view = |left| test_screen(Camera.zoom(test_view(1.0e-6), test_height, (2.0.F64).pow(2 - left), { x: 5, y: 3 }))
+	at_end = |end, left| Levels.landing(base.lat, test_screen(Camera.zoom(test_view(1.0e-6), test_height, (2.0.F64).pow(end - left), { x: 5, y: 3 })), { octaves: left / 0.17, x: 5, y: 3 })
+	motion = { octaves: 0.05 / 0.17, x: 5, y: 3 }
+	# Up to grain 4 at first.
+	held = settle(base.lat, coarser, view(0.6), { octaves: 6, x: 5, y: 3 }, test_budget).levels
+	done = settle(base.lat, held, view(0.05), motion, test_budget)
+	whole = done.levels.keep_if(|l| Levels.number(base.lat, l) == 2 and total(boxes_of(l.parts)) >= 3000)
+	done.solved > 0 and whole.len() == 1 and at_end(2, 0.05) != None and at_end(1.5, 0.05) == None and at_end(2, 0.3) == None
+}
+
+# One notch of the wheel, half an octave to go at first, is no fast zoom; two are.
+expect [0.5.F64, 1, -1].map(|left| Levels.coarse({ octaves: left / 0.17, x: 0, y: 0 })) == [0, 1, 0]
 
 # The way back solves nothing: about the middle, from rest.
 expect {
@@ -880,7 +986,7 @@ expect {
 	base = rest(view)
 	screen = test_screen(Camera.pan(view, test_height, 40, 30))
 	# With the level 2 octaves out, which covers the new view.
-	levels = settle(base.lat, base.levels, test_screen(view), { octaves: 1, x: 0, y: 0 }, test_budget).levels
+	levels = settle(base.lat, base.levels, test_screen(Camera.zoom(view, test_height, 2, { x: 0, y: 0 })), { octaves: 1, x: 0, y: 0 }, test_budget).levels
 	match Levels.next(base.lat, levels, screen, { octaves: 0, x: 0, y: 0 }, test_budget) {
 		Tile({ into, keep: Some(old), rect: r }) =>
 			Levels.number(base.lat, into) == 0
@@ -915,7 +1021,7 @@ expect {
 		parts: [part(16, 0, 48, 12), part(0, 12, 48, 36), part(48, 12, 16, 6), part(48, 30, 16, 18)],
 		slot: 1,
 	}
-	match Levels.next(base.lat, [near, holed], screen, { octaves: 1, x: -30, y: 22 }, test_budget) {
+	match Levels.next(base.lat, [near, holed], screen, { octaves: 0, x: -30, y: 22 }, test_budget) {
 		Tile({ rect: r, .. }) => r == part(48, 18, 16, 12)
 		_ => Bool.False
 	}
