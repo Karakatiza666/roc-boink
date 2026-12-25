@@ -630,12 +630,17 @@ if (mode === 'www') {
   shown = await text('shot');
   const deepRuns = () => page.evaluate(() => window.boinkDeep);
   const ran = await deepRuns();
+  // Of the held render's buffers: the new view has Task buffers of its own.
+  const stay = async () => (await stats()).task.filter((id) => held.includes(id));
   await step('a new view during it', async () => {
     await page.click('#home');
+    // The GPU still holds the old pass: the cancel does not wait for it.
+    check(await until(async () => (await stay()).length === 0, 1000), `the old buffers are freed at once (${JSON.stringify(await stay())} of ${JSON.stringify(held)})`);
     await page.evaluate(() => (window.boinkHold = false));
   });
   const last = await text('passes');
-  check(await until(async () => (await stats()).task.length === 0, 1000), `the old buffers are freed at once (${JSON.stringify((await stats()).task)} of ${JSON.stringify(held)})`);
+  // The new render goes on after `done` (the levels at rest), and keeps its buffers until it ends.
+  check(await until(async () => (await stats()).task.length === 0, LONG), `the new view leaves no buffer behind (${JSON.stringify((await stats()).task)})`);
   await page.waitForTimeout(1500);
   // The status line alone does not tell: a short old render may end before the new one.
   const more = (await deepRuns()) - ran;
