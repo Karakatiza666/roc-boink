@@ -2127,7 +2127,7 @@ pub struct HostJoinArgs {
 }
 
 /// Arguments for Host.model!
-/// Roc signature: U64 => Box(rigid)
+/// Roc signature: Host.Model(rigid) => Box(rigid)
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -2175,7 +2175,7 @@ pub struct HostStartArgs {
 }
 
 /// Arguments for Host.take!
-/// Roc signature: U64 => Box({} -> rigid)
+/// Roc signature: Host.Child(rigid) => Box({} -> rigid)
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -2673,7 +2673,7 @@ impl ServiceForHostArg0Result {
             ServiceForHostArg0ResultTag::Err => {},
             ServiceForHostArg0ResultTag::Ok => {
                 let payload = unsafe { value.take_payload_ok_unchecked() };
-                unsafe { decref_box_with(payload as RocBox, core::mem::align_of::<WorkerRun>(), true, Some(decref_box_payload_type95), roc_host); }
+                unsafe { decref_box_with(payload as RocBox, core::mem::align_of::<WorkerRun>(), true, Some(decref_box_payload_type99), roc_host); }
             },
         }
     }
@@ -2797,7 +2797,7 @@ pub unsafe fn decref_list_of_str(value: RocList<RocStr>, roc_host: &RocHost) {
     unsafe { value.release_with::<RocStrRelease>(roc_host); }
 }
 
-unsafe extern "C" fn decref_box_payload_type27(data_ptr: *mut c_void, roc_host: *mut RocHost) {
+unsafe extern "C" fn decref_box_payload_type31(data_ptr: *mut c_void, roc_host: *mut RocHost) {
     if data_ptr.is_null() || roc_host.is_null() {
         return;
     }
@@ -2806,7 +2806,7 @@ unsafe extern "C" fn decref_box_payload_type27(data_ptr: *mut c_void, roc_host: 
     unsafe { payload.decref(roc_host); }
 }
 
-unsafe extern "C" fn decref_box_payload_type95(data_ptr: *mut c_void, roc_host: *mut RocHost) {
+unsafe extern "C" fn decref_box_payload_type99(data_ptr: *mut c_void, roc_host: *mut RocHost) {
     if data_ptr.is_null() || roc_host.is_null() {
         return;
     }
@@ -2924,7 +2924,7 @@ unsafe extern "C" {
     pub fn roc_join(arg0: u64) -> u16;
 
     /// Hosted symbol for Host.model!
-    /// Roc signature: U64 => Box(rigid)
+    /// Roc signature: Host.Model(rigid) => Box(rigid)
     /// The result is owned by Roc: return exactly one owned reference.
     pub fn roc_model(arg0: u64) -> RocBox;
 
@@ -2944,7 +2944,7 @@ unsafe extern "C" {
     /// Roc signature: U64, Box(Template(rigid)) => {}
     /// Owned arguments. Release each exactly once before returning, unless it is
     /// moved into storage or into the result:
-    ///     unsafe { decref_box_with(arg1 as RocBox, core::mem::align_of::<Template>(), true, Some(decref_box_payload_type27), roc_host); }
+    ///     unsafe { decref_box_with(arg1 as RocBox, core::mem::align_of::<Template>(), true, Some(decref_box_payload_type31), roc_host); }
     pub fn roc_settle(arg0: u64, arg1: *mut Template);
 
     /// Hosted symbol for Host.spawn!
@@ -2963,7 +2963,7 @@ unsafe extern "C" {
     pub fn roc_start(arg0: u64, arg1: RocStr, arg2: RocErasedCallable);
 
     /// Hosted symbol for Host.take!
-    /// Roc signature: U64 => Box({} -> rigid)
+    /// Roc signature: Host.Child(rigid) => Box({} -> rigid)
     /// The result is owned by Roc: return exactly one owned reference.
     pub fn roc_take(arg0: u64) -> RocErasedCallable;
 

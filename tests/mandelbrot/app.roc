@@ -559,7 +559,7 @@ go! = |gpu, target, m, first, second, reference, reference2| {
 	start = blank(m, first, reference, m.width, m.height, room, 4)
 	Host.cell_put!(1, Box.box(start))
 	keep! = |p, _| {
-		_ = Host.cell_take!(1)
+		_ = Host.cell_take!(Host.Slot.Slot(1))
 		Host.cell_put!(1, Box.box(p))
 	}
 	match m.cancel {
@@ -570,7 +570,7 @@ go! = |gpu, target, m, first, second, reference, reference2| {
 	canceled = drawn.is_err()
 	Fake.cancel_after!(1_000_000)
 	old : Render.Picture(GpuDevice.Buffer)
-	old = Box.unbox(Host.cell_take!(1))
+	old = Box.unbox(Host.cell_take!(Host.Slot.Slot(1)))
 	# What the surface shows now: after a cancel, the last pass may not be on it.
 	alone_in = |p| { main: p, rest: None }
 	here = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(alone_in(old), old.view, m.width, m.height))?

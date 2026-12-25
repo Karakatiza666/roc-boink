@@ -40,7 +40,7 @@ Fake := { tag : {} }.{
 	## A new fake device with one surface.
 	start! : U32, U32 => (Fake, GpuDevice.Surface)
 	start! = |width, height| {
-		_ = Host.cell_take!(0)
+		_ = Host.cell_take!(Host.Slot.Slot(0))
 		put!(Fake.empty)
 		Fake.start_more!(width, height)
 	}
@@ -142,7 +142,7 @@ Fake := { tag : {} }.{
 }
 
 take! : {} => Fake.State
-take! = |{}| Box.unbox(Host.cell_take!(0))
+take! = |{}| Box.unbox(Host.cell_take!(Host.Slot.Slot(0)))
 
 put! : Fake.State => {}
 put! = |state| Host.cell_put!(0, Box.box(state))

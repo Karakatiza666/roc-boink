@@ -84,7 +84,7 @@ Handle := { tag : {} }.{
 }
 
 take! : {} => Handle.State
-take! = |{}| Box.unbox(Host.cell_take!(0))
+take! = |{}| Box.unbox(Host.cell_take!(Host.Slot.Slot(0)))
 
 put! : Handle.State => {}
 put! = |state| Host.cell_put!(0, Box.box(state))

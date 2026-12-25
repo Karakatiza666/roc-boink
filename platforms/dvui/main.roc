@@ -221,7 +221,7 @@ io_for = |block|
 	Io.new({
 		call!: |k, n, t, b| Host.call!(k, n, t, b),
 		write!: |mode, f| Host.write!(block, mode, Box.box(|{ model, env }| Box.box(f(Box.unbox(model), env)))),
-		model!: |{}| (Box.unbox(Host.model!(block)), Host.env!(block)),
+		model!: |{}| (Box.unbox(Host.model!(Host.Model.Model(block))), Host.env!(block)),
 		start!: |key, task!| Host.start!(
 			block,
 			key,
@@ -322,7 +322,7 @@ ctx_for = |block| {
 		if U32.bitwise_and(mode, 255) < 2 {
 			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
 		}
-		(Box.unbox(Host.model!(block)), Host.env!(block))
+		(Box.unbox(Host.model!(Host.Model.Model(block))), Host.env!(block))
 	},
 }
 

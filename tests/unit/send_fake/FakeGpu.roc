@@ -49,7 +49,7 @@ FakeGpu := { tag : {} }.{
 }
 
 take! : {} => FakeGpu.State
-take! = |{}| Box.unbox(Host.cell_take!(0))
+take! = |{}| Box.unbox(Host.cell_take!(Host.Slot.Slot(0)))
 
 put! : FakeGpu.State => {}
 put! = |state| Host.cell_put!(0, Box.box(state))

@@ -10,6 +10,14 @@ import core.Template exposing [Block]
 ## one place: a timer sets `time`, a `Call` all but `headers`.
 Host :: [].{
 
+	## A child or job id, typed by its result: `take!` gives the thunk of the type the caller
+	## names (Roc nightly-2026-12-24 and later need a typed handle for a type variable in a hosted result).
+	Child(a) := [Child(U64)]
+
+	## A write mode, typed by the model: `access!` gives the model of the type the caller names
+	## (Roc nightly-2026-12-24 and later need a typed handle for a type variable in a hosted result).
+	Mode(a) := [Mode(U32)]
+
 	## key ("": none), delay in ms. The reply gets the time. A new timer with the same key replaces the old one.
 	timer! : Block, Str, U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
@@ -41,7 +49,7 @@ Host :: [].{
 	## write to the model now (dropped once the task is canceled), 1 keeps it for
 	## the end of the task (`Io.defer!`), 2 only reads. Gives the model after it
 	## and the env of the task's block. Only in a running task; the host knows which.
-	access! : U32, Box(({ model : Box(a), env : List(U64) } -> Box(a))) => { model : Box(a), env : List(U64) }
+	access! : Host.Mode(a), Box(({ model : Box(a), env : List(U64) } -> Box(a))) => { model : Box(a), env : List(U64) }
 
 	## Experimental: wait in a task (JSPI) for kind, number, text a, text b,
 	## bytes c. Gives a status (0: no result) and the body. Kinds: `Await.roc`;
@@ -56,7 +64,7 @@ Host :: [].{
 	spawn! : Box(({} => Box(({} -> a)))) => U64
 
 	## The result of a child that ended (`Task.await!`). The host adds a reference.
-	take! : U64 => Box(({} -> a))
+	take! : Host.Child(a) => Box(({} -> a))
 
 	## The frame loop of `main.game` (core `Frame`): the platform calls it once, after `init!`,
 	## only for an app with a `game`. The host then runs the loop. `mark` is the text by which

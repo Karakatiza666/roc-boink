@@ -21,7 +21,7 @@ Task :: [].{
 				Done(v) => v
 				Running(id) =>
 					if Host.join!(id) == 3 {
-						thunk = Box.unbox(Host.take!(id))
+						thunk = Box.unbox(Host.take!(Host.Child.Child(id)))
 						thunk({})
 					} else {
 						Err(Canceled)

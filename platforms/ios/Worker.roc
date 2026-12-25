@@ -54,7 +54,7 @@ Worker :: [].{
 				Box.box(|{}| out)
 			},
 		)
-		{ id: Host.work!("${spec.name}\t${timeout.to_str()}\t${cancel}", job), take!: Host.work_take! }
+		{ id: Host.work!("${spec.name}\t${timeout.to_str()}\t${cancel}", job), take!: |id| Host.work_take!(Host.Child.Child(id)) }
 	}
 
 	## Wait for a job's answer. A cancellation point: `Err(Canceled)` when this task is

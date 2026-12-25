@@ -154,7 +154,7 @@ ctx_for = |block| {
 # new closure body (DESIGN.md, implementation notes).
 io_access! : U32, Out.Reply(Model) => (Model, List(U64))
 io_access! = |mode, r| {
-	got = Host.access!(mode, Box.box(after_task(r)))
+	got = Host.access!(Host.Mode.Mode(mode), Box.box(after_task(r)))
 	(Box.unbox(got.model), got.env)
 }
 

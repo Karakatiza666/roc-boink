@@ -1780,7 +1780,7 @@ pub const HostJoinArgs = extern struct {
 };
 
 /// Arguments for Host.model!
-/// Roc signature: U64 => Box(rigid)
+/// Roc signature: Host.Model(rigid) => Box(rigid)
 /// Refcounted fields are owned by the hosted function.
 pub const HostModelArgs = extern struct {
     arg0: u64,
@@ -1818,7 +1818,7 @@ pub const HostStartArgs = extern struct {
 };
 
 /// Arguments for Host.take!
-/// Roc signature: U64 => Box({} -> rigid)
+/// Roc signature: Host.Child(rigid) => Box({} -> rigid)
 /// Refcounted fields are owned by the hosted function.
 pub const HostTakeArgs = extern struct {
     arg0: u64,
@@ -1954,7 +1954,7 @@ fn decrefService_for_hostArg0Result(value: Service_for_hostArg0Result, roc_host:
     switch (value.tag) {
         .Err => {},
         .Ok => {
-            decrefBoxWith(@ptrCast(value.payload_ok()), @alignOf(WorkerRun), true, &decrefBoxPayloadType95, roc_host);
+            decrefBoxWith(@ptrCast(value.payload_ok()), @alignOf(WorkerRun), true, &decrefBoxPayloadType99, roc_host);
         },
     }
 }
@@ -2010,12 +2010,12 @@ pub fn decrefListOfStr(value: RocList(RocStr), roc_host: *RocHost) void {
     value.deinitWith(RocStrRelease, roc_host);
 }
 
-fn decrefBoxPayloadType27(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
+fn decrefBoxPayloadType31(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
     const payload: *Template = @ptrCast(@alignCast(data_ptr orelse return));
     payload.*.decref(roc_host);
 }
 
-fn decrefBoxPayloadType95(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
+fn decrefBoxPayloadType99(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
     const payload: *WorkerRun = @ptrCast(@alignCast(data_ptr orelse return));
     payload.*.decref(roc_host);
 }
@@ -2113,7 +2113,7 @@ pub extern fn roc_first(arg0: RocListWith(u64, false)) callconv(.c) u64;
 pub extern fn roc_join(arg0: u64) callconv(.c) u16;
 
 /// Hosted symbol for Host.model!
-/// Roc signature: U64 => Box(rigid)
+/// Roc signature: Host.Model(rigid) => Box(rigid)
 /// The result is owned by Roc: return exactly one owned reference.
 pub extern fn roc_model(arg0: u64) callconv(.c) RocBox;
 
@@ -2133,7 +2133,7 @@ pub extern fn roc_services() callconv(.c) void;
 /// Roc signature: U64, Box(Template(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
-///     decrefBoxWith(@ptrCast(arg1), @alignOf(Template), true, &decrefBoxPayloadType27, roc_host);
+///     decrefBoxWith(@ptrCast(arg1), @alignOf(Template), true, &decrefBoxPayloadType31, roc_host);
 pub extern fn roc_settle(arg0: u64, arg1: *Template) callconv(.c) void;
 
 /// Hosted symbol for Host.spawn!
@@ -2152,7 +2152,7 @@ pub extern fn roc_spawn(arg0: RocErasedCallable) callconv(.c) u64;
 pub extern fn roc_start(arg0: u64, arg1: RocStr, arg2: RocErasedCallable) callconv(.c) void;
 
 /// Hosted symbol for Host.take!
-/// Roc signature: U64 => Box({} -> rigid)
+/// Roc signature: Host.Child(rigid) => Box({} -> rigid)
 /// The result is owned by Roc: return exactly one owned reference.
 pub extern fn roc_take(arg0: u64) callconv(.c) RocErasedCallable;
 

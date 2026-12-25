@@ -10,7 +10,7 @@ Task :: [].{
 				Done(a) => Ok(a)
 				Running(id) =>
 					if Host.join!(id) == 3 {
-						thunk = Box.unbox(Host.take!(id))
+						thunk = Box.unbox(Host.take!(Host.Child.Child(id)))
 						Ok(thunk({}))
 					} else {
 						Err(Crashed)
@@ -26,7 +26,7 @@ Task :: [].{
 				BDone(a) => Ok(a)
 				BRunning(id) =>
 					if Host.join!(id) == 3 {
-						Ok(Box.unbox(Host.take_box!(id)))
+						Ok(Box.unbox(Host.take_box!(Host.Child.Child(id))))
 					} else {
 						Err(Crashed)
 					}

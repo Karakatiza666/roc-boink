@@ -20,6 +20,14 @@ import core.Template exposing [Block]
 ## (the adapter's `startAwait`), and its end hands the settled part's table to `settle!`.
 Host :: [].{
 
+	## A block, typed by its model: `model!` gives the model of the type the caller names
+	## (Roc nightly-2026-12-24 and later need a typed handle for a type variable in a hosted result).
+	Model(m) := [Model(Block)]
+
+	## A child or job id, typed by its result: `work_take!` gives the thunk of the type the caller
+	## names (Roc nightly-2026-12-24 and later need a typed handle for a type variable in a hosted result).
+	Child(a) := [Child(U64)]
+
 	## block, key ("": none), delay in ms. The reply gets the time. A new timer with
 	## the same key replaces the old one.
 	timer! : Block, Str, U64, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
@@ -55,7 +63,7 @@ Host :: [].{
 	write! : Block, U32, Box(({ model : Box(m), env : List(U64) } -> Box(m))) => {}
 
 	## The model now (the host adds a reference) and the env of `block`.
-	model! : Block => Box(m)
+	model! : Host.Model(m) => Box(m)
 	env! : Block => List(U64)
 
 	## Start a task. From a handler: owned by `block`. From a task: owned by the owner of
@@ -91,5 +99,5 @@ Host :: [].{
 
 	## The answer of a job that kind 40 gave as done: the thunk, which the host hands over
 	## (it keeps no reference). Once per job.
-	work_take! : U64 => Box(({} -> a))
+	work_take! : Host.Child(a) => Box(({} -> a))
 }
