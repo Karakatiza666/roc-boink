@@ -17,8 +17,6 @@ Model : {
 	glide : F64,
 	lattice : [None, Some(Explorer.Lattice)],
 	levels : List(Levels.Level),
-	lined : Bool,
-	loom : [None, Some(Explorer.Loom)],
 	message : Str,
 	moves : U64,
 	native : Bool,
@@ -144,13 +142,6 @@ init! = |_flags, ctx| {
 			moves = moves + 1
 			ctx.latest!("render", Explorer.render!)
 		}}>Deep</button>
-		<button id="lines" aria-pressed={lined} onclick={|_, ctx| {
-			lined = !lined
-			glide = 0
-			fling = Camera.still
-			moves = moves + 1
-			ctx.latest!("render", Explorer.render!)
-		}}>Rows and columns</button>
 		<button id="plain" aria-pressed={plain} onclick={|_, ctx| {
 			plain = !plain
 			glide = 0

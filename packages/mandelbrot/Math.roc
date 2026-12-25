@@ -90,12 +90,6 @@ Math :: [].{
 		}
 		cr = params.cr + (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step
 		ci = params.ci + (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step
-		Math.direct_run(params, start, cr, ci)
-	}
-
-	## The turns of `direct` for the pixel at `cr`, `ci`, which is not finished.
-	direct_run : Math.DirectParams, Math.DirectState, F32, F32 -> Math.DirectState
-	direct_run = |params, start, cr, ci| {
 		if start.n == 0 and Math.interior(cr, ci) {
 			return { done: 2, n: Math.inside, zi: 0, zr: 0 }
 		}
@@ -164,17 +158,10 @@ Math :: [].{
 		}
 		right = (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m
 		up = (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m
-		Math.shallow_run(params, start, right, up, inputs.plain)
-	}
-
-	## The turns of `shallow` for the pixel `right` of and `up` from the center of the orbit, in units of `2^step_e`.
-	shallow_run : Math.PerturbParams, Math.PerturbState, F32, F32, r -> Math.PerturbState
-		where [r.at : r, U32 -> Math.PlainPoint]
-	shallow_run = |params, start, right, up, orbit| {
 		dcr = Math.plain(right, params.step_e)
 		dci = Math.plain(up, params.step_e)
 		# The second point of the orbit is its `c`.
-		center = orbit.at(1)
+		center = inputs.plain.at(1)
 		if start.n == 0 and params.orbit_len > 1 and Math.interior(center.re + dcr, center.im + dci) {
 			return { done: 2, dze: 0, dzi: 0, dzr: 0, k: 0, n: Math.inside }
 		}
@@ -197,7 +184,7 @@ Math :: [].{
 			$k = params.skip
 		}
 		end = params.limit.min($n.plus_wrap(params.chunk))
-		var $z = orbit.at($k)
+		var $z = inputs.plain.at($k)
 		var $done = 0
 		var $size = 0.F32
 		while $n < end {
@@ -207,7 +194,7 @@ Math :: [].{
 			ny = r * $y + i * $x + dci
 			$k = $k.plus_wrap(1)
 			$n = $n.plus_wrap(1)
-			$z = orbit.at($k)
+			$z = inputs.plain.at($k)
 			fr = $z.re + nx
 			fi = $z.im + ny
 			size = fr * fr + fi * fi
@@ -251,16 +238,11 @@ Math :: [].{
 		if start.done != 0 or x.rem_by(params.block) != 0 or y.rem_by(params.block) != 0 {
 			return start
 		}
-		right = (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m
-		up = (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m
-		Math.perturb_run(params, start, right, up, { orbit: inputs.orbit, plain: inputs.plain, table: inputs.table })
-	}
-
-	## The turns of `perturb` for a pixel, as `shallow_run`.
-	perturb_run : Math.PerturbParams, Math.PerturbState, F32, F32, { orbit : o, plain : r, table : t } -> Math.PerturbState
-		where [o.at : o, U32 -> Complex, r.at : r, U32 -> Math.PlainPoint, t.at : t, U32 -> Math.BlaEntry]
-	perturb_run = |params, start, right, up, inputs| {
-		dc = Complex.from_parts({ re: right, im: up, e: params.step_e })
+		dc = Complex.from_parts({
+			re: (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m,
+			im: (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m,
+			e: params.step_e,
+		})
 		dcr = Math.plain(dc.re, dc.e)
 		dci = Math.plain(dc.im, dc.e)
 		last = params.orbit_len.minus_wrap(1)
@@ -496,7 +478,7 @@ Math :: [].{
 			}
 			if $k >= 10 and slope and Math.escaped($word, head.limit) {
 				away = $step.to_i32_wrap()
-				move = if ($k == 10 or $k == 12) (0.I32).minus_wrap(away) else away
+				move = if ($k == 10 or $k == 12) 0.I32.minus_wrap(away) else away
 				$x = if ($k < 12) $column.plus_wrap(move) else $column
 				$y = if ($k < 12) $row else $row.plus_wrap(move)
 				$wanted = Bool.True

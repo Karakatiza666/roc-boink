@@ -5,7 +5,6 @@ app [main!] { fe: "https://github.com/Karakatiza666/roc-floatexp/releases/downlo
 import wgsl.Wgsl
 import mandelbrot.Math
 import mandelbrot.Samples
-import mandelbrot.Lines
 import fe.Complex
 
 direct : Wgsl.Id, { params : Wgsl.Buffer(Math.DirectParams), state : Wgsl.Buffer(Math.DirectState) } -> Math.DirectState
@@ -49,29 +48,6 @@ resolve = |id, inputs| {
 	Wgsl.Rgba.({ r: c.r, g: c.g, b: c.b, a: c.a })
 }
 
-direct_lines : Wgsl.Id, { cells : Wgsl.Buffer(U32), params : Wgsl.Buffer(Math.DirectParams), state : Wgsl.Buffer(Math.DirectState) } -> Math.DirectState
-direct_lines = |id, inputs| Lines.direct(id.index, inputs)
-
-shallow_lines : Wgsl.Id, { cells : Wgsl.Buffer(U32), params : Wgsl.Buffer(Math.PerturbParams), plain : Wgsl.Buffer(Math.PlainPoint), state : Wgsl.Buffer(Math.PerturbState) } -> Math.PerturbState
-shallow_lines = |id, inputs| Lines.shallow(id.index, inputs)
-
-perturb_lines : Wgsl.Id, { cells : Wgsl.Buffer(U32), orbit : Wgsl.Buffer(Complex), params : Wgsl.Buffer(Math.PerturbParams), plain : Wgsl.Buffer(Math.PlainPoint), state : Wgsl.Buffer(Math.PerturbState), table : Wgsl.Buffer(Math.BlaEntry) } -> Math.PerturbState
-perturb_lines = |id, inputs| Lines.perturb(id.index, inputs)
-
-weave : Wgsl.Id, { map : Wgsl.Buffer(U32), old : Wgsl.Buffer(U32), words : Wgsl.Buffer(U32) } -> U32
-weave = |id, inputs| Lines.weave(id.index, inputs)
-
-Woven : { layer1 : Wgsl.Buffer(U32), layer2 : Wgsl.Buffer(U32), layer3 : Wgsl.Buffer(U32), layer4 : Wgsl.Buffer(U32), layer5 : Wgsl.Buffer(U32), lines : Wgsl.Buffer(U32), looks : Wgsl.Buffer(U32), params : Wgsl.Buffer(Math.GridParams) }
-
-colour_lines : Wgsl.Id, Woven -> Wgsl.Rgba
-colour_lines = |id, inputs| {
-	c = Lines.colour(id.index, inputs)
-	Wgsl.Rgba.({ r: c.r, g: c.g, b: c.b, a: c.a })
-}
-
-lay_lines : Wgsl.Id, { layer1 : Wgsl.Buffer(U32), layer2 : Wgsl.Buffer(U32), layer3 : Wgsl.Buffer(U32), layer4 : Wgsl.Buffer(U32), lines : Wgsl.Buffer(U32), looks : Wgsl.Buffer(U32), params : Wgsl.Buffer(Math.GridParams) } -> U32
-lay_lines = |id, inputs| Lines.lay(id.index, inputs)
-
 # `compile_inline` for the kernels that are one function; `compile` (the graph view) for
 # `perturb`, which calls floatexp: the reify compiler crashes on its inline view
 # (github.com/Karakatiza666/roc/issues/20), and the graph view inlines the one call of
@@ -90,12 +66,6 @@ kernels = [
 	("flat", "Samples", Wgsl.compile_inline(flat)),
 	("gather", "Samples", Wgsl.compile_inline(gather)),
 	("resolve", "Samples", Wgsl.compile_inline(resolve)),
-	("direct_lines", "Lines", Wgsl.compile_inline(direct_lines)),
-	("shallow_lines", "Lines", Wgsl.compile_inline(shallow_lines)),
-	("perturb_lines", "Lines", Wgsl.compile(perturb_lines)),
-	("weave", "Lines", Wgsl.compile_inline(weave)),
-	("colour_lines", "Lines", Wgsl.compile_inline(colour_lines)),
-	("lay_lines", "Lines", Wgsl.compile_inline(lay_lines)),
 ]
 
 ## The `// layout:` line of a kernel: slot, access and stride of each binding.

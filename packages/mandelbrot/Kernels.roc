@@ -1,10 +1,4 @@
 import "direct.wgsl" as direct_source : Str
-import "direct_lines.wgsl" as direct_lines_source : Str
-import "shallow_lines.wgsl" as shallow_lines_source : Str
-import "perturb_lines.wgsl" as perturb_lines_source : Str
-import "weave.wgsl" as weave_source : Str
-import "colour_lines.wgsl" as colour_lines_source : Str
-import "lay_lines.wgsl" as lay_lines_source : Str
 import "perturb.wgsl" as perturb_source : Str
 import "shallow.wgsl" as shallow_source : Str
 import "carry_direct.wgsl" as carry_direct_source : Str
@@ -81,33 +75,7 @@ Kernels :: [].{
 	## sums of the four strips, the surface.
 	resolve : Kernels.Kernel
 	resolve = kernel(resolve_source, [{ slot: 0, access: Read, stride: 32 }].concat([1, 2, 3, 4].map(|slot| { slot, access: Read, stride: 8 })).concat([{ slot: 5, access: Surface, stride: 0 }]))
-
-	## The step kernels for the new lines of a grid (`Lines.direct`, `Lines.shallow`, `Lines.perturb`):
-	## as those of `Math`, with the places of the pixels first (`Lines.cell`).
-	direct_lines : Kernels.Kernel
-	direct_lines = kernel(direct_lines_source, slots([4, 44, 16], ReadWrite, 16))
-
-	shallow_lines : Kernels.Kernel
-	shallow_lines = kernel(shallow_lines_source, slots([4, 80, 8, 24], ReadWrite, 24))
-
-	perturb_lines : Kernels.Kernel
-	perturb_lines = kernel(perturb_lines_source, slots([4, 12, 80, 8, 24, 32], ReadWrite, 24))
-
-	## The next grid from the old one and the new lines (`Lines.weave`).
-	weave : Kernels.Kernel
-	weave = kernel(weave_source, slots([4, 4, 4], ReadWrite, 4))
-
-	## `colour` and `lay` for a grid of lines over five layers (`Lines.colour`, `Lines.lay`).
-	colour_lines : Kernels.Kernel
-	colour_lines = kernel(colour_lines_source, slots([4, 4, 4, 4, 4, 4, 4, 48], Surface, 0))
-
-	lay_lines : Kernels.Kernel
-	lay_lines = kernel(lay_lines_source, slots([4, 4, 4, 4, 4, 4, 48], ReadWrite, 4))
 }
-
-# Bindings that are read, with these strides, then the last one.
-slots : List(U32), [Read, ReadWrite, Surface], U32 -> List(Kernels.Binding)
-slots = |strides, access, stride| strides.map_with_index(|n, i| { slot: i.to_u32_wrap(), access: Read, stride: n }).append({ slot: strides.len().to_u32_wrap(), access, stride })
 
 # What `colour` and `lay` read.
 layers : List(Kernels.Binding)
@@ -132,4 +100,4 @@ layout_line = |k| {
 	"// layout: ${Str.join_with(parts, ", ")}\n"
 }
 
-expect [Kernels.direct, Kernels.perturb, Kernels.shallow, Kernels.colour, Kernels.lay, Kernels.carry_direct, Kernels.carry_perturb, Kernels.reduce, Kernels.flat, Kernels.gather, Kernels.resolve, Kernels.direct_lines, Kernels.shallow_lines, Kernels.perturb_lines, Kernels.weave, Kernels.colour_lines, Kernels.lay_lines].all(|k| k.source.contains(layout_line(k)))
+expect [Kernels.direct, Kernels.perturb, Kernels.shallow, Kernels.colour, Kernels.lay, Kernels.carry_direct, Kernels.carry_perturb, Kernels.reduce, Kernels.flat, Kernels.gather, Kernels.resolve].all(|k| k.source.contains(layout_line(k)))
