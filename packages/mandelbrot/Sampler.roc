@@ -34,8 +34,9 @@ Sampler :: [].{
 
 	## Add samples to a finished `picture` and show their mean after 2, 4, 8 and 16 of them.
 	## `place!` puts the parameters of a step into a buffer (`Render.step_params` bytes). `told!`
-	## gets the progress after each present, and once when the number of samples is known. Nothing is
-	## done when the tiles or the sums are too small for the surface.
+	## gets the progress after each present. Nothing is done when the tiles or the sums are too small
+	## for the surface. A picture that runs every iteration in floatexp stays the only sample, 1 of 1,
+	## when the next one would take too long (`Samples.hopeless`).
 	run! : g, Render.Target(sf), Render.Picture(b), Render.Sources(b, p), { sums : Sampler.Sums(b), tiles : Render.Tiles(b) }, Sampler.Pace, (List(U8) => Try(b, [Canceled, Invalid(Str), ..e])), (Sampler.Progress => {}) => Try({}, [Canceled, Invalid(Str), ..e])
 		where [g.Render.Compute(p, b, sf, t, e)]
 	run! = |gpu, target, picture, sources, { sums, tiles }, pace, place!, told!| {
@@ -73,6 +74,7 @@ Sampler :: [].{
 		var $tiles = tiles
 		var $wanted = Samples.most
 		var $count = 1.U32
+		unaided = sources.deep and sources.bla == 0
 		while $count < $wanted {
 			start = now!()
 			$i = 0
@@ -89,6 +91,10 @@ Sampler :: [].{
 				$spare = old
 				$parts = $parts.set($i, { ..part, turns: done.turns }) ?? $parts
 				$i = $i + 1
+				if unaided and $count == 1 and Samples.hopeless(now!() - start, $i, strips.len()) {
+					told!({ shown: 1, wanted: 1 })
+					return Ok({})
+				}
 			}
 			$count = $count + 1
 			if $count == 2 {

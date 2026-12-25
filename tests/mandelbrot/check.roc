@@ -3,8 +3,8 @@
 # from the rows with nothing skipped:
 #   - a sound table (or series), and ones made wrong on purpose, which the check must find;
 #   - `floatexp`: the orbit in floatexp against the F32 orbit of `shallow`;
-#   - `orbit F32`: perturbation all in F64, with the orbit in F64 against the orbit rounded to F32,
-#     the test for an orbit of hi and lo pairs.
+#   - `orbit F32`: perturbation all in F64, with the orbit in F64 against each point rounded to the
+#     nearest F32. At `2^-342` that is WRONG, so `Orbit.points` does not round so.
 # Usage, from the repo root: roc build --opt=speed tests/mandelbrot/check.roc --output=<dir>/check && <dir>/check [name]
 # (a name: only the views that have it).
 app [main!] {
@@ -49,6 +49,7 @@ views = [
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -60 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -90 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -142 },
+	{ name: "spiral", re: spiral_re, im: spiral_im, e: -342 },
 	{ name: "seahorse", re: "-0.743643887037151", im: "0.13182590420533", e: -30 },
 	{ name: "seahorse", re: "-0.743643887037151", im: "0.13182590420533", e: -46 },
 	{ name: "seahorse", re: "-0.743643887037151", im: "0.13182590420533", e: -56 },

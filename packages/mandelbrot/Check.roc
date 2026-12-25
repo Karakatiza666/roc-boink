@@ -57,7 +57,7 @@ Check :: [].{
 	added = |a, b| { bad: a.bad + b.bad, seen: a.seen + b.seen }
 
 	## More than 4 bad pixels, and more than 1 in 200 of the steady ones. Sound tables and series
-	## had 3 of 4887 at most, ones that damage the picture 42 of 4887 and more
+	## had 1 of 4893 at most, ones that damage the picture 32 of 4896 and more
 	## (`tests/mandelbrot/check.roc`).
 	wrong : Check.Tally -> Bool
 	wrong = |t| t.bad > 4 and t.bad.to_u64() * 200 > t.seen.to_u64()

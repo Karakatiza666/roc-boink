@@ -75,7 +75,7 @@ run! = || {
 	$report = $report.append(four_k!())
 	$report = $report.append(sampled!({ ..still, name: "samples, F32" })).append(sampled!({ ..near, name: "samples, perturbation" }))
 	$report = $report.append(paced!()).append(levelled!()).append(widened!()).append(started!("spiral", spiral.re, spiral.im)).append(started!("seahorse", near.re, near.im))
-	$report = $report.append(checked!("table", -90)).append(checked!("series", -46))
+	$report = $report.append(checked!("table", -90)).append(checked!("table", -342)).append(checked!("series", -46))
 	for m in moves {
 		$report = $report.append(moved!(m))
 	}
@@ -285,10 +285,11 @@ checked! = |skip, depth| {
 	(width, height) = (256.U32, 4.U32)
 	pixel : FloatExp
 	pixel = { m: 1, e: depth }
-	big = |t| BigFloat.from_str(t, 5) ?? BigFloat.zero(5)
+	big = |t| BigFloat.from_str(t, 7) ?? BigFloat.zero(7)
+	# 118 digits, for a pixel of `2^-342`, where the orbit has 13000 points near a cycle.
 	view = {
-		re: big("-0.77661059259970185656403950255299474932817032143986600096924365785204686"),
-		im: big("0.13460896167502816605673727023305780954118749622040361733997923275543996"),
+		re: big("-0.77661059259970185656403950255299474932817032143986600096924365785204686090459870878696142803205041429132937443851811918717"),
+		im: big("0.134608961675028166056737270233057809541187496220403617339979232755439969261824346863746737537208675713465421561764115586677"),
 		span: pixel.times(FloatExp.from_f64(height.to_f64())),
 	}
 	deep = skip == "table"
@@ -349,7 +350,7 @@ checked! = |skip, depth| {
 				if (Check.wrong(b.tally)) "" else "the broken ${skip} is not found",
 				if (a.kept and b.kept and c.kept) "" else "the check or its cancel changes the picture",
 			].keep_if(|t| !t.is_empty())
-			"checked, ${skip}: ${if (problems.is_empty()) "ok" else "FAIL ${Str.join_with(problems, "; ")}"} (${a.tally.bad.to_str()} of ${a.tally.seen.to_str()} steady pixels differ, ${b.tally.bad.to_str()} of ${b.tally.seen.to_str()} when broken)\n"
+			"checked, ${skip} at 2^${depth.to_str()}: ${if (problems.is_empty()) "ok" else "FAIL ${Str.join_with(problems, "; ")}"} (${a.tally.bad.to_str()} of ${a.tally.seen.to_str()} steady pixels differ, ${b.tally.bad.to_str()} of ${b.tally.seen.to_str()} when broken)\n"
 		}
 		_ => "checked, ${skip}: FAIL not drawn\n"
 	}
@@ -492,7 +493,8 @@ levelled! = || {
 
 # The samples of a picture at rest (`Sampler`): their mean is at most half as far from a picture with
 # 4 by 4 pixels for each one as the picture alone is, a flat pixel keeps its colour, the picture stays
-# as it is, also when a cancel stops the samples, and a slow GPU gets fewer.
+# as it is, also when a cancel stops the samples, and a slow GPU gets fewer. It gets none, and is told
+# so, when every iteration runs in floatexp (`deep` with no table).
 sampled! : Move => Str
 sampled! = |m| {
 	(width, height) = (m.width, m.height)
@@ -516,7 +518,7 @@ sampled! = |m| {
 			Ok(params)
 		}
 		# A clock that goes on `ms` ms a dispatch. The progress goes into cell 1.
-		samples! = |ms| {
+		samples! = |ms, use| {
 			nothing : List(Sampler.Progress)
 			nothing = []
 			Host.cell_put!(1, Box.box(nothing))
@@ -525,7 +527,7 @@ sampled! = |m| {
 				gpu,
 				target,
 				drawn,
-				sources,
+				use,
 				{ sums, tiles },
 				{ ms: 8, now!, turns: 40 },
 				place!,
@@ -539,13 +541,20 @@ sampled! = |m| {
 			told = Box.unbox(Host.cell_take!(1))
 			(done, told.map(|p| (p.shown, p.wanted)))
 		}
-		(slow, few) = samples!(15)
+		(slow, few) = samples!(15, sources)
 		slow?
+		bare = { ..sources, bla: 0, deep: Bool.True }
+		(very_slow, two) = samples!(2000, sources)
+		very_slow?
+		(given_up, none) = samples!(2000, bare)
+		given_up?
+		(quick, all) = samples!(0, bare)
+		quick?
 		Fake.cancel_after!(90)
-		(canceled, _) = samples!(0)
+		(canceled, _) = samples!(0, sources)
 		Fake.cancel_after!(1_000_000)
 		frames = (Fake.state!({})).frames
-		(done, progress) = samples!(0)
+		(done, progress) = samples!(0, sources)
 		done?
 		after = Fake.state!({})
 		smooth = after.surfaces.get(0) ?? []
@@ -569,6 +578,7 @@ sampled! = |m| {
 			if (states!()? == before) "" else "the picture changed",
 			if (canceled == Err(Canceled)) "" else "not canceled",
 			if (progress == [(2, 16), (4, 16), (8, 16), (16, 16)] and after.frames == frames + 4) "" else "other presents",
+			if (two == [(2, 2)] and none == [(1, 1)] and all.last() == Ok((16, 16))) "" else "a picture with no skips waits for a long sample",
 			if (few.len() < 4 and few.last() == Ok((few.len().to_u32_wrap() * 2, few.len().to_u32_wrap() * 2))) "" else "a slow GPU gets as many samples",
 		].keep_if(|text| !text.is_empty())
 		Ok((problems, near_it, far, still_ones.len()))

@@ -18,6 +18,7 @@ T = "packages/mandelbrot/Rest.roc"
 X = "packages/mandelbrot/Samples.roc"
 Y = "packages/mandelbrot/Sampler.roc"
 H = "packages/mandelbrot/Check.roc"
+O = "packages/mandelbrot/Orbit.roc"
 muts = [
     ("kernel: the orbit point of the step is one off", M, "z = inputs.orbit.at($k)\n", "z = inputs.orbit.at($k.plus_wrap(1).min(params.orbit_len.minus_wrap(1)))\n"),
     ("kernel: the orbit point of the escape test is one off", M, "full = inputs.orbit.at($k).plus($dz)", "full = inputs.orbit.at($k.minus_wrap(1)).plus($dz)"),
@@ -31,7 +32,9 @@ muts = [
     ("render: the end is not presented", R, "last = $left == 0 and block == 1", "last = Bool.False"),
     ("bla: the kernel reads a wrong table level", M, "$offset = $offset.plus_wrap($count)", "$offset = $offset"),
     ("bla: the kernel skips the iterations of the level above", M, "$skip = $len\n", "$skip = $len.times_wrap(2)\n"),
-    ("bla: the merge takes the two steps in the wrong order", B, "b: y.a.times(x.b).plus(y.b)", "b: x.a.times(y.b).plus(x.b)"),
+    ("bla: the merge takes the two steps in the wrong order", B, "b: sum(product(y.a, x.b), y.b)", "b: sum(product(x.a, y.b), x.b)"),
+    ("bla: each merge rounds to F32", B, "wide({ re: a.re * b.re - a.im * b.im, im: a.re * b.im + a.im * b.re,", "wide({ re: (a.re * b.re - a.im * b.im).to_f32_wrap().to_f64(), im: (a.re * b.im + a.im * b.re).to_f32_wrap().to_f64(),"),
+    ("orbit: each point is the nearest one", O, "Complex.from_f64(x - (x * off.re - y * off.im), y - (x * off.im + y * off.re))", "Complex.from_f64(x, y)"),
     ("bla: the radius of a merged step ignores the second step", B, "room = y.r.minus(", "room = x.r.minus("),
     ("bla: the radius keeps 2^-20 of the step", B, "epsilon = { m: 1, e: -24 }", "epsilon = { m: 1, e: -20 }"),
     ("render: the last row of the grid is dropped", R, "y: (items + 4095).div_trunc_by(4096)", "y: items.div_trunc_by(4096).max(1)"),
@@ -157,6 +160,7 @@ muts = [
     ("samples: the second strip shows another one", X, "} else if strip == 1 {", "} else if strip == 9 {"),
     ("samples: a tile has no row more", X, "top = if (from == 0) 0 else from - 1", "top = from"),
     ("samples: a slow GPU takes them all", Y, "$wanted = Samples.wanted(now!() - start)", "$wanted = Samples.wanted((now!() - start) * 0)"),
+    ("samples: a picture with no skips waits for a long one", Y, "Samples.hopeless(now!() - start,", "Samples.hopeless((now!() - start) * 0,"),
     ("samples: shown at the end only", Y, "if Samples.shows($count) {", "if $count == $wanted {"),
     ("samples: every tile is the first strip", Y, "picture.offset.y + (up + by.y)", "picture.offset.y + (up * 0 + by.y)"),
     ("samples: a tile ends after its first piece", Y, "while $left > 0 {", "while $left == begun.view.limit {"),

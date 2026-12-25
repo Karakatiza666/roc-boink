@@ -693,13 +693,23 @@ draw! = |io| {
 		_ => {}
 	}
 	ms = since!()
-	io.write!(|now| { ..now, frame: { ..now.frame, ms, passes: deep.times }, message: "done" })
+	# With no skips a sample takes as long as the picture. After a long one there is none, and the
+	# page says so now, not after the levels.
+	alone = method != Direct and distrusted(n, anchor) and Samples.hopeless(deep.times.step, 1, 1)
+	io.write!(
+		|now| {
+			samples = if (alone) { shown: 1, wanted: 1 } else now.frame.samples
+			{ ..now, frame: { ..now.frame, ms, passes: deep.times, samples }, message: "done" }
+		},
+	)
 	# The GPU has time now: the levels that the next gesture needs first.
 	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
 	# With the orbit of the limit that the rounds reached.
 	bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
 	if look == Full {
-		rest!(io, gpu, target, painter, bytes, sources)?
+		if !alone {
+			rest!(io, gpu, target, painter, bytes, sources)?
+		}
 	}
 	if checked!(io, gpu, painter, bytes)? {
 		# Without the skips now, so this one has no check.

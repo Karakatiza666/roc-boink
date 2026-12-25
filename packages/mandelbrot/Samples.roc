@@ -184,6 +184,12 @@ Samples :: [].{
 	wanted : U64 -> U32
 	wanted = |ms| if (ms <= 200) 16 else if (ms <= 400) 8 else if (ms <= 800) 4 else 2
 
+	## Whether the first sample after the picture takes over 3 seconds, when `done` of its `of`
+	## strips took `ms`. For a picture with no table far below F32 (`Check` found its table wrong): there a
+	## sample runs every iteration, as long as the picture itself, so it gets none.
+	hopeless : U64, U64, U64 -> Bool
+	hopeless = |ms, done, of| ms * of > done * 3000
+
 	## One of the up to 4 strips of a surface: `rows` rows from row `from`. Its tile has a row more
 	## above and below, where the surface has one, for the slope: `height` rows from row `top`.
 	Strip : { from : U32, height : U32, rows : U32, top : U32 }
@@ -268,3 +274,5 @@ expect [1.U32, 2, 5, 8, 9, 140, 1080, 2101].all(
 )
 
 expect [0.U64, 200, 300, 600, 5000].map(Samples.wanted) == [16, 16, 8, 4, 2]
+
+expect Samples.hopeless(751, 1, 4) and !Samples.hopeless(750, 1, 4) and !Samples.hopeless(3000, 4, 4) and Samples.hopeless(3001, 1, 1)

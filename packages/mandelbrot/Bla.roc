@@ -8,8 +8,14 @@ import Math
 ## `core.Worker` job can build it.
 Bla :: [].{
 
-	## One step: `A`, `B` and `r`.
-	Step : { a : Complex, b : Complex, r : FloatExp }
+	## `(re + i im) * 2^e`, the larger part in `[1, 2)`; zero is all 0.
+	Wide : { e : I32, im : F64, re : F64 }
+
+	## One step: `A`, `B` and `r`. `A` and `B` are rounded to F32 only in `bytes`: a merge that
+	## rounds adds its error to those of its two parts, which are the same ones over and over for an
+	## orbit near a cycle, so an entry of 8192 iterations was off by 3e-4, a quarter of a pixel at
+	## the edge of a view.
+	Step : { a : Bla.Wide, b : Bla.Wide, r : FloatExp }
 
 	## The relative error that a step drops: `dz^2` against `2 Z dz`, for an `F32` mantissa.
 	epsilon : FloatExp
@@ -45,11 +51,11 @@ Bla :: [].{
 	## iterations from index `1 + j * 2^v`. A level holds half the entries of the one before.
 	steps : List(Complex), FloatExp -> List(Bla.Step)
 	steps = |orbit, dc| {
-		one = Complex.from_parts({ re: 1, im: 0, e: 0 })
+		one = { re: 1, im: 0, e: 0 }
 		var $level = []
 		for i in 0.U64..<Bla.starts(orbit.len()) {
 			a = (orbit.get(i + 1) ?? Complex.zero).double()
-			$level = $level.append({ a, b: one, r: Bla.epsilon.times(root(a.norm_sq())) })
+			$level = $level.append({ a: { re: a.re.to_f64(), im: a.im.to_f64(), e: a.e }, b: one, r: Bla.epsilon.times(root(a.norm_sq())) })
 		}
 		var $out = $level
 		while $level.len() > 1 {
@@ -69,8 +75,8 @@ Bla :: [].{
 	## the range of `y`: `r = min(rx, (ry - |Bx| |dc|) / |Ax|)`, not below 0.
 	merge : Bla.Step, Bla.Step, FloatExp -> Bla.Step
 	merge = |x, y, dc| {
-		size = root(x.a.norm_sq())
-		room = y.r.minus(root(x.b.norm_sq()).times(dc))
+		size = root(narrow(x.a).norm_sq())
+		room = y.r.minus(root(narrow(x.b).norm_sq()).times(dc))
 		r =
 			if room.m <= 0 or size.m == 0 {
 				FloatExp.zero
@@ -78,7 +84,7 @@ Bla :: [].{
 				q = FloatExp.from_parts({ m: room.m / size.m, e: room.e - size.e })
 				if (Math.below(q, x.r)) q else x.r
 			}
-		{ a: y.a.times(x.a), b: y.a.times(x.b).plus(y.b), r }
+		{ a: product(y.a, x.a), b: sum(product(y.a, x.b), y.b), r }
 	}
 
 	## The entries that `table` holds, for `n` starts: the levels of 8 iterations and more. The
@@ -92,8 +98,9 @@ Bla :: [].{
 		List.with_capacity(list.len() * 32),
 		|out, s| {
 			r2 = s.r.square()
-			a = word(word(word(out, s.a.e.to_u32_wrap()), s.a.im.to_bits()), s.a.re.to_bits())
-			b = word(word(word(a, s.b.e.to_u32_wrap()), s.b.im.to_bits()), s.b.re.to_bits())
+			(sa, sb) = (narrow(s.a), narrow(s.b))
+			a = word(word(word(out, sa.e.to_u32_wrap()), sa.im.to_bits()), sa.re.to_bits())
+			b = word(word(word(a, sb.e.to_u32_wrap()), sb.im.to_bits()), sb.re.to_bits())
 			word(word(b, r2.e.to_u32_wrap()), r2.m.to_bits())
 		},
 	)
@@ -120,7 +127,42 @@ Bla :: [].{
 }
 
 no_step : Bla.Step
-no_step = { a: Complex.zero, b: Complex.zero, r: FloatExp.zero }
+no_step = { a: { re: 0, im: 0, e: 0 }, b: { re: 0, im: 0, e: 0 }, r: FloatExp.zero }
+
+narrow : Bla.Wide -> Complex
+narrow = |z| Complex.from_parts({ re: z.re.to_f32_wrap(), im: z.im.to_f32_wrap(), e: z.e })
+
+# `2^k` for `-1022 <= k <= 1023`.
+pow2 : I32 -> F64
+pow2 = |k| F64.from_bits((k + 1023).to_u64_wrap().shl_wrap(52))
+
+wide : Bla.Wide -> Bla.Wide
+wide = |z| {
+	top = z.re.abs().max(z.im.abs())
+	if top == 0 {
+		{ re: 0, im: 0, e: 0 }
+	} else {
+		# The exponent field: `top` is never near the ends of the range.
+		k = top.to_bits().shr_zf_wrap(52).to_i32_wrap() - 1023
+		by = pow2(0 - k)
+		{ re: z.re * by, im: z.im * by, e: z.e + k }
+	}
+}
+
+product : Bla.Wide, Bla.Wide -> Bla.Wide
+product = |a, b| wide({ re: a.re * b.re - a.im * b.im, im: a.re * b.im + a.im * b.re, e: a.e + b.e })
+
+sum : Bla.Wide, Bla.Wide -> Bla.Wide
+sum = |a, b| {
+	(high, low) = if (b == no_step.a or (a != no_step.a and a.e >= b.e)) (a, b) else (b, a)
+	gap = high.e - low.e
+	if low == no_step.a or gap > 200 {
+		high
+	} else {
+		by = pow2(0 - gap)
+		wide({ re: high.re + low.re * by, im: high.im + low.im * by, e: high.e })
+	}
+}
 
 # The square root of a value that is not negative.
 root : FloatExp -> FloatExp
@@ -168,8 +210,27 @@ expect {
 	steps = Bla.steps(orbit, FloatExp.from_f64(1.0e-30))
 	two = steps.get(4) ?? no_step
 	# A = (2 Z_2) (2 Z_1) = (-2+2i)(2i) = -4 - 4i; B = 2 Z_2 + 1 = -1 + 2i.
-	steps.len() == 7 and two.a == at(-4, -4) and two.b == at(-1, 2) and two.r.m > 0 and two.r.e == -24
+	steps.len() == 7 and narrow(two.a) == at(-4, -4) and narrow(two.b) == at(-1, 2) and two.r.m > 0 and two.r.e == -24
 }
+
+# A long entry is its iterations up to one rounding: 8192 of the same point, whose rounding is the
+# same in every merge. `|A|^2` of the entry against the power, by squaring in F64.
+expect {
+	point = Complex.from_f64(-0.4390123, 0.2790456)
+	last = Bla.steps(List.repeat(point, 8194), FloatExp.from_f64(1.0e-300)).last() ?? no_step
+	z = point.to_f64()
+	var $size = 4 * (z.re * z.re + z.im * z.im)
+	var $e = 0.I32
+	for _ in 0.U32..<13 {
+		scaled = wide({ re: $size * $size, im: 0, e: $e * 2 })
+		$size = scaled.re
+		$e = scaled.e
+	}
+	got = narrow(last.a).norm_sq()
+	(got.m.to_f64() * pow2(got.e - $e) / $size - 1).abs() < 1.0e-6
+}
+
+expect sum({ re: 1, im: 0, e: 3 }, { re: -1, im: 0, e: 3 }) == no_step.a and sum(no_step.a, { re: 1, im: 1, e: -9 }) == { re: 1, im: 1, e: -9 } and sum({ re: 1, im: 0, e: 0 }, { re: 1, im: 1.5, e: 1 }) == { re: 1.5, im: 1.5, e: 1 }
 
 # A reference point at zero allows no step.
 expect {
