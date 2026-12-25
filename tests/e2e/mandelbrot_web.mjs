@@ -71,25 +71,31 @@ async function open(args, init) {
 }
 
 // `boinkHold = true`: the GPU does not end a dispatch of a step kernel (`boinkHeld` of them so
-// far) until it is false again. The other dispatches go on.
+// far) until it is false again. The other dispatches go on. `boinkDeep`: the dispatches so far of the
+// step kernels that need an orbit.
 function hold() {
   window.boinkHeld = 0;
+  window.boinkDeep = 0;
   const step = new WeakSet();
+  const orbit = new WeakSet();
   let last = null;
   const [device, pass, queue] = [GPUDevice.prototype, GPUComputePassEncoder.prototype, GPUQueue.prototype];
   const [shader, pipeline, set, done] = [device.createShaderModule, device.createComputePipelineAsync, pass.setPipeline, queue.onSubmittedWorkDone];
   device.createShaderModule = function (d) {
     const m = shader.call(this, d);
     if (/mandelbrot\.Math\.(direct|shallow|perturb)\b/.test(d.code)) step.add(m);
+    if (/mandelbrot\.Math\.(shallow|perturb)\b/.test(d.code)) orbit.add(m);
     return m;
   };
   device.createComputePipelineAsync = async function (d) {
     const p = await pipeline.call(this, d);
     if (step.has(d.compute.module)) step.add(p);
+    if (orbit.has(d.compute.module)) orbit.add(p);
     return p;
   };
   pass.setPipeline = function (p) {
     last = p;
+    if (orbit.has(p)) window.boinkDeep++;
     return set.call(this, p);
   };
   queue.onSubmittedWorkDone = async function () {
@@ -103,10 +109,11 @@ function hold() {
 const { browser, page, errors, text } = await open(['--enable-unsafe-webgpu', ...(process.env.HARDWARE_GPU ? ['--enable-features=Vulkan', '--use-vulkan=native', '--use-angle=vulkan', '--ignore-gpu-blocklist'] : [])], `(${present})(); (${hold})();`);
 console.log(`ADAPTER ${await page.evaluate(async () => Object.values(await navigator.gpu.requestAdapter().then(({ info: { vendor, architecture } }) => ({ vendor, architecture }))).join(' '))}`);
 
-// The view that the app shows: the line of `#shot`.
+// The view that the app shows: the line of `#shot`, with a ninth word in the full look.
 const shot = async () => {
-  const [width, height, re, im, m, e, limit, kernel] = (await text('shot')).split(' ');
-  return { args: [width, height, re, im, m, e, limit, kernel], width: +width, height: +height, re: Number(re), im: Number(im), step: new DataView(new Uint32Array([+m]).buffer).getFloat32(0, true) * 2 ** +e, limit: +limit, kernel };
+  const line = (await text('shot')).split(' ');
+  const [width, height, re, im, m, e, limit, kernel, look] = line;
+  return { args: line, full: look === 'full', width: +width, height: +height, re: Number(re), im: Number(im), step: new DataView(new Uint32Array([+m]).buffer).getFloat32(0, true) * 2 ** +e, limit: +limit, kernel };
 };
 // Run `act`, then wait for the render of the new view to end.
 let shown = '';
@@ -260,7 +267,20 @@ let n = await frameCount();
 const home = await step('open', async () => {});
 check((await text('method')) === 'F32' && (await text('orbit')) === 'no orbit' && home.kernel === 'direct' && home.re === -0.5 && home.im === 0, `the home view (${home.width}x${home.height}, ${home.limit} iterations)`);
 await passTime('home, F32', n);
+check(home.full, 'the app opens in the full look');
 await pixels('open', 0.999);
+
+// The switch to the plain picture: each pixel is the colour of its own count. The checks of the
+// gestures below compare pixels of moved pictures, which only the plain one keeps.
+const press = () => step('the look switch', () => page.click('#plain'));
+if (mode === 'www') {
+  const full = await canvas();
+  const plain = await press();
+  const share = moved(await canvas(), full, (x, y) => [x, y]);
+  check(!plain.full && share < 0.8, `the plain picture is another one (${(share * 100).toFixed(2)}% of its pixels as in the full look)`);
+  check((await page.getAttribute('#plain', 'aria-pressed')) === 'true' && /^(99|100)% of the pixels go on$/.test(await text('kept')), `the switch is pressed and every state goes on (${await text('kept')})`);
+  await pixels('plain', 0.999);
+}
 
 // A zoom step: half the pixel size, the same center.
 const near = await step('zoom in', () => page.click('#in'));
@@ -411,6 +431,15 @@ if (mode === 'www') {
   await step('zoom out with the orbit', () => page.click('#out'));
   check((await text('orbit')) === 'orbit reused', `a zoom step out reuses the orbit (${await text('orbit')})`);
   await exact('zoom out with the orbit');
+  // The full look with a reference orbit: the light and the glow come from the neighbours of
+  // each pixel, so one chaotic pixel moves five.
+  {
+    const lit = await press();
+    check(lit.full, 'the full look again');
+    const share = await same(true);
+    check(share >= least(0.995), `the full look with the orbit: ${(share * 100).toFixed(2)}% of the pixels equal the twin with the same reference (at least ${least(0.995) * 100}%)`);
+    await press();
+  }
 
   // Deep: floatexp and the approximation table.
   n = await frameCount();
@@ -462,17 +491,41 @@ if (mode === 'www') {
   check(await until(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing')), 90000), `the render goes on after a click (${await text('message')}, ${await text('timing')})`);
   await exact('after a click');
   n = await frameCount();
+  // The GPU holds this render after its first pass, so that it is still on its way when the new
+  // view comes, however fast the GPU is.
+  await page.evaluate(() => {
+    // An earlier part held a pass too.
+    window.boinkHeld = 0;
+    let started = false;
+    const watch = new MutationObserver(() => {
+      const passes = Number(document.getElementById('passes').textContent);
+      started ||= passes === 0;
+      if (!started || passes < 1) return;
+      window.boinkHeld = 0;
+      window.boinkHold = true;
+      watch.disconnect();
+    });
+    watch.observe(document.getElementById('status').parentElement, { subtree: true, characterData: true, childList: true });
+  });
   await page.setViewportSize({ width: 1200, height: 900 });
-  check(await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number(await text('passes')) >= 1 && Number((await text('shot')).split(' ')[0]) > 1000), `a larger size renders again (${await text('shot').then((s) => s.split(' ').slice(0, 2).join('x'))})`);
+  check(await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number(await text('passes')) >= 1 && Number((await text('shot')).split(' ')[0]) > 1100), `a larger size renders again (${await text('shot').then((s) => s.split(' ').slice(0, 2).join('x'))})`);
+  check(await until(() => page.evaluate(() => window.boinkHeld > 0), 60000), 'a pass of the large render is held');
   const held = (await stats()).task;
   if (!process.env.HARDWARE_GPU) check(held.length > 0, `the long render holds Task buffers (${held.length})`);
   await passTime('sea horses, large', n);
   shown = await text('shot');
-  await step('a new view during it', () => page.click('#home'));
+  const deepRuns = () => page.evaluate(() => window.boinkDeep);
+  const ran = await deepRuns();
+  await step('a new view during it', async () => {
+    await page.click('#home');
+    await page.evaluate(() => (window.boinkHold = false));
+  });
   const last = await text('passes');
   check(await until(async () => (await stats()).task.length === 0, 1000), `the old buffers are freed at once (${JSON.stringify((await stats()).task)} of ${JSON.stringify(held)})`);
   await page.waitForTimeout(1500);
-  check((await text('passes')) === last && (await text('method')) === 'F32', `no pass of the old view comes after (${last} then ${await text('passes')}, ${await text('method')})`);
+  // The status line alone does not tell: a short old render may end before the new one.
+  const more = (await deepRuns()) - ran;
+  check(more === 0 && (await text('passes')) === last && (await text('method')) === 'F32', `no pass of the old view comes after (${more} passes, ${last} then ${await text('passes')}, ${await text('method')})`);
   await pixels('after the cancel', 0.999);
 }
 check(errors.length === 0, `no console error (${JSON.stringify(errors.slice(0, 3))})`);

@@ -110,7 +110,7 @@ shoot! = |io, shot| {
 	list = if (shot.series) Series.bytes(Series.entries(Cpu.orbit_points(orbit))) else []
 	first = Series.start(list, { limit: shot.limit, reach: Camera.reach(area.scale, surface.width, surface.height, { x: 0, y: 0 }), step: area.scale })
 	starts = if (shot.table) Bla.starts(orbit.len() // 12).to_u32_wrap() else 0
-	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, method, offset: { x: 0, y: 0 }, series: list, table })?
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, look: Full, method, offset: { x: 0, y: 0 }, series: list, table })?
 	count = surface.width.to_u64() * surface.height.to_u64()
 	stride = if (shot.perturb) 6 else 4
 	got =
@@ -180,7 +180,7 @@ four_k! = |io| {
 	gpu = Gpu.on(device)
 	area = { center_re: number(-0.75), center_im: number(0.1), limit: 40, scale: FloatExp.from_f64(0.0008) }
 	orbit = Orbit.reference(area)
-	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 40, coarse: 4, method: Perturb, offset: { x: 0, y: 0 }, series: [], table: [] })?
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 40, coarse: 4, look: Full, method: Perturb, offset: { x: 0, y: 0 }, series: [], table: [] })?
 	params : Math.PerturbParams
 	params = {
 		..Cpu.perturb_view,

@@ -162,7 +162,7 @@ mutants=(
 	'the orbit is not reused' explorer/Explorer.roc 'Some(r) if Camera.fits(' 'Some(r) if Bool.False and Camera.fits('
 	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }'
 	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)'
-	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, p, seen, next)' 'Render.move!(gpu, { ..p, anchor: { im: p.anchor.re, re: p.anchor.im } }, seen, next)'
+	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, p, seen, next, look)' 'Render.move!(gpu, { ..p, anchor: { im: p.anchor.re, re: p.anchor.im } }, seen, next, look)'
 	'a drag shows no sketch' explorer/Explorer.roc 'if rough and $held >= 3 {' 'if rough and $held >= 3 and m.drag == Idle {'
 	'a frame waits for the sketch' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'if rough { io.when!(|n| if (sketch_id(n) != sketch_id(m)) Ok({}) else Err({}))? }
 			gpu.frame!(surface).map_err(gpu_error)?'
@@ -170,6 +170,7 @@ mutants=(
 	'a release has no inertia' Mandelbrot.boink 'fling = next' 'fling = Camera.still'
 	'a press does not stop the inertia' Mandelbrot.boink 'fling = Camera.still
 			trail = [' 'trail = ['
+	'the plain switch changes nothing' explorer/Explorer.roc 'if (m.plain) Plain else Full' 'if (m.plain) Full else Full'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}

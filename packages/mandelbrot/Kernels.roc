@@ -37,20 +37,20 @@ Kernels :: [].{
 	## moved. Bindings: the two places (`Math.GridParams`), the state words of the second grid,
 	## the picture under the first one, its state words, the surface.
 	colour : Kernels.Kernel
-	colour = kernel(colour_source, [{ slot: 0, access: Read, stride: 44 }, { slot: 1, access: Read, stride: 4 }, { slot: 2, access: Read, stride: 4 }, { slot: 3, access: Read, stride: 4 }, { slot: 4, access: Surface, stride: 0 }])
+	colour = kernel(colour_source, [{ slot: 0, access: Read, stride: 48 }, { slot: 1, access: Read, stride: 4 }, { slot: 2, access: Read, stride: 4 }, { slot: 3, access: Read, stride: 4 }, { slot: 4, access: Surface, stride: 0 }])
 
 	## What two kept grids show at other places (`Math.lay`): the picture under the next grid.
 	## Bindings as `colour`, but the last is the new picture, a word a pixel.
 	lay : Kernels.Kernel
-	lay = kernel(lay_source, [{ slot: 0, access: Read, stride: 44 }, { slot: 1, access: Read, stride: 4 }, { slot: 2, access: Read, stride: 4 }, { slot: 3, access: Read, stride: 4 }, { slot: 4, access: ReadWrite, stride: 4 }])
+	lay = kernel(lay_source, [{ slot: 0, access: Read, stride: 48 }, { slot: 1, access: Read, stride: 4 }, { slot: 2, access: Read, stride: 4 }, { slot: 3, access: Read, stride: 4 }, { slot: 4, access: ReadWrite, stride: 4 }])
 
 	## The states of a kept grid that the next grid goes on from (`Math.carry_direct`,
 	## `Math.carry_perturb`). Bindings: the place (`Math.GridParams`), the states, the new states.
 	carry_direct : Kernels.Kernel
-	carry_direct = kernel(carry_direct_source, [{ slot: 0, access: Read, stride: 44 }, { slot: 1, access: Read, stride: 16 }, { slot: 2, access: ReadWrite, stride: 16 }])
+	carry_direct = kernel(carry_direct_source, [{ slot: 0, access: Read, stride: 48 }, { slot: 1, access: Read, stride: 16 }, { slot: 2, access: ReadWrite, stride: 16 }])
 
 	carry_perturb : Kernels.Kernel
-	carry_perturb = kernel(carry_perturb_source, [{ slot: 0, access: Read, stride: 44 }, { slot: 1, access: Read, stride: 24 }, { slot: 2, access: ReadWrite, stride: 24 }])
+	carry_perturb = kernel(carry_perturb_source, [{ slot: 0, access: Read, stride: 48 }, { slot: 1, access: Read, stride: 24 }, { slot: 2, access: ReadWrite, stride: 24 }])
 
 	## A sum of blocks of 16 (`Math.reduce`). Bindings: `Math.ReduceParams`, the words, the
 	## sums.
