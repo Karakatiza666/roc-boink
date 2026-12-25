@@ -24,6 +24,17 @@ tools/roc/roc test packages/rocco/main.roc
 
 In an app inside this repository, name the same paths, for example `draw: "../../.tmp/rocconstein/packages/draw/main.roc"`.
 
+## Tests
+
+The `ci.sh` step `rocco` runs the checks of this package and those of `tests/rocco`:
+
+| Folder | Check |
+| --- | --- |
+| `encoder` | the draw words are the words of `core.Encoder` ("GPU words v1") |
+| `particles` | the compute words of `gpu` in `core.Encoder` give on WebGPU the buffers of the CPU executor |
+| `types` | the Boink values fit the `where` clauses of `gpu`, `input` and `phys-worker` |
+| `rocks` | a game on this package in a browser (`tests/rocco/web.sh`, after `zig build host`) |
+
 ## TODO
 
 | Row | Work |

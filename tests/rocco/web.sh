@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The browser checks of the adapter, in headless Chromium with WebGPU (SwiftShader):
+# - the particle cases (particles/): the compute words in core's `Encoder` give the buffers of
+#   the CPU executor (tests/gpu/run.mjs of the rocconstein checkout);
+# - rocks (rocks/app.roc on packages/rocco): rocks/web.mjs, the B0 pass criteria of rocconstein,
+#   built with --opt=speed (the pass run) and --opt=dev (counts logged only). The pass run counts
+#   2000 frames, so that the script fits the 600 s of a ci.sh job; give 10000 for the bar of B0.
+# Needs scripts/fetch-rocconstein.sh and `zig build host` first. No Playwright: nothing runs.
+# Usage: tests/rocco/web.sh [roc] [frames]. Work files: .tmp/rocco-web/.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+roc=${1:-tools/roc/roc}
+roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
+frames=${2:-2000}
+. scripts/roc-env.sh
+pw=$root/tools/playwright/node_modules/playwright/index.mjs
+[ -f "$pw" ] || { echo "rocco-web: skipped (not passed): no Playwright (scripts/fetch-tools.sh)"; exit 0; }
+node=$root/tools/node/bin/node
+[ -x "$node" ] || node=node
+export PW=$pw PLAYWRIGHT_BROWSERS_PATH=$root/tools/ms-playwright
+work=.tmp/rocco-web
+mkdir -p "$work"
+bad=0
+
+# -j1: nightly-2026-12-16 can segfault when its threads lower with --specialize=yes. It also
+# crashes at random: one retry then.
+for attempt in 1 2; do
+	status=0
+	"$roc" test -j1 $ROC_LOWER --no-cache tests/rocco/particles/main.roc > "$work/particles.txt" 2>&1 || status=$?
+	[ "$attempt" = 1 ] && grep -q 'in the Roc compiler' "$work/particles.txt" || break
+done
+# A case that crashes, or a module that does not compile, must not pass as fewer cases.
+[ "$status" = 0 ] || { grep -v 'CASE {' "$work/particles.txt" | tail -40 >&2; echo "rocco-web: roc test of particles failed ($status)" >&2; exit 1; }
+timeout 200 "$node" .tmp/rocconstein/tests/gpu/run.mjs "$root" "$work/particles.txt" || bad=1
+
+for opt in speed dev; do
+	scripts/roc-build-app.sh "$roc" $opt tests/rocco/rocks/app.roc "$work/rocks-$opt.wasm" || { echo "rocco-web: rocks did not build ($opt)" >&2; exit 1; }
+done
+timeout 400 "$node" tests/rocco/rocks/web.mjs "$work/rocks-speed.wasm" "$frames" || bad=1
+timeout 200 "$node" tests/rocco/rocks/web.mjs "$work/rocks-dev.wasm" 600 dev || bad=1
+exit $bad

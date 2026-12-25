@@ -231,7 +231,12 @@
 #   dvui-gpu-window-mutants  tests/dvui/gpu/mutant.sh: each mutant of the GPU host must fail dvui-gpu-window; one job a mutant (about 2 min each, 30 min in all); run dvui-gpu-window too, which shows that the unedited host passes
 #   gpu-packages-test  zig build gpu-packages-test  (roc test of packages/mandelbrot, its mutants, render! and the `where` fixture on CPU fakes of a GPU handle)
 #   rocco              scripts/fetch-rocconstein.sh (network at a new pin), roc check and roc test of
-#                      packages/rocco, and tests/rocco/mutants.py (its mutants)
+#                      packages/rocco, and tests/rocco/mutants.py (its mutants); roc test of
+#                      tests/rocco/encoder (the draw words against core's Encoder) and roc check
+#                      and roc test of tests/rocco/types (the Boink values fit the `where`
+#                      clauses); zig build host and tests/rocco/web.sh (the particle cases and
+#                      the game tests/rocco/rocks in headless Chromium; no Playwright: web.sh
+#                      is skipped, and the step fails with RELEASE_GATE=1)
 #   mandelbrot-kernels zig build mandelbrot-kernels  (the committed .wgsl of packages/mandelbrot equals the generator output; optional: only with ROC_REIFY, the reify compiler, else skipped)
 #   ios-core-test      zig build ios-core-test  (the Swift core of the iOS host, no SwiftUI, with swiftc on Linux: the ios recordings through the Swift mirror, the animation vectors, the plan and registry cases, against the shared Zig parser; no swiftc: skipped, IOS_CORE_REQUIRED=1 fails it)
 #   mobile-mutants     zig build mobile-mutants  (each mutant of packages/mobile must make a test or typing case fail)
@@ -806,7 +811,7 @@ if wanted pins; then pins; fi
 prefetch_plain=0
 prefetch_dvui=0
 for s in $STEPS; do
-	[ "$s" = pins ] || [ "$s" = package-toml ] || [ "$s" = rocco ] || ! wanted "$s" || prefetch_plain=1
+	[ "$s" = pins ] || [ "$s" = package-toml ] || ! wanted "$s" || prefetch_plain=1
 	case $s in *dvui*) ! wanted "$s" || prefetch_dvui=1 ;; esac
 done
 if [ $prefetch_plain -eq 1 ] && [ -z "${CI_NO_PREFETCH:-}" ]; then
@@ -1130,7 +1135,7 @@ else
 	skip gpu-present-x11 "no Xvfb on Linux x64"
 fi
 capped gpu-packages-test "${Z[@]}" gpu-packages-test
-capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "$ROC check packages/rocco/main.roc" "$ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC"
+capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "$ROC check packages/rocco/main.roc" "$ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "$ROC test tests/rocco/encoder/main.roc" "$ROC check tests/rocco/types/main.roc" "$ROC test tests/rocco/types/main.roc" "${Z[*]} host" "bash tests/rocco/web.sh $ROC"
 if [ -n "${ROC_REIFY:-}" ]; then
 	capped mandelbrot-kernels "${Z[@]}" -Dreify-roc="$ROC_REIFY" mandelbrot-kernels
 else
