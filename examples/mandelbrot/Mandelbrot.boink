@@ -31,6 +31,7 @@ Model : {
 	share : U64,
 	size : Explorer.Size,
 	slots : [None, Some(Explorer.Slots)],
+	sums : [None, Some(Explorer.Sums)],
 	ticket : U64,
 	tiles : [None, Some(Explorer.Tiles)],
 	trail : List(Camera.Sample),
@@ -154,6 +155,8 @@ init! = |_flags, ctx| {
 	</p>
 	<p id="timing">{Explorer.timing(frame)}</p>
 	<p id="shot" hidden>{frame.shot}</p>
-	<p id="drawn" hidden>{frame.shot} {frame.anchor}</p>
+	<p id="drawn" hidden>{Explorer.drawn(frame)}</p>
+	<p id="samples" hidden>{frame.samples.shown} of {frame.samples.wanted}</p>
+	<p id="rest" hidden>{Explorer.resting(frame)}</p>
 </main>
 

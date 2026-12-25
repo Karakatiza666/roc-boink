@@ -4,8 +4,11 @@ import "shallow.wgsl" as shallow_source : Str
 import "carry_direct.wgsl" as carry_direct_source : Str
 import "carry_perturb.wgsl" as carry_perturb_source : Str
 import "colour.wgsl" as colour_source : Str
+import "flat.wgsl" as flat_source : Str
+import "gather.wgsl" as gather_source : Str
 import "lay.wgsl" as lay_source : Str
 import "reduce.wgsl" as reduce_source : Str
+import "resolve.wgsl" as resolve_source : Str
 
 ## The kernels of the package as `core.Gpu` takes them (`Gpu.Kernel`): the WGSL text that
 ## the generator wrote from the functions of `Math` (scripts/mandelbrot-kernels.sh), and the
@@ -57,6 +60,21 @@ Kernels :: [].{
 	## sums.
 	reduce : Kernels.Kernel
 	reduce = kernel(reduce_source, [{ slot: 0, access: Read, stride: 20 }, { slot: 1, access: Read, stride: 4 }, { slot: 2, access: ReadWrite, stride: 4 }])
+
+	## The first states of a sample (`Samples.flat`), word by word. Bindings: `Samples.Params`, the
+	## state words of the picture, those of the tile.
+	flat : Kernels.Kernel
+	flat = kernel(flat_source, [{ slot: 0, access: Read, stride: 32 }, { slot: 1, access: Read, stride: 4 }, { slot: 2, access: ReadWrite, stride: 4 }])
+
+	## A sample more in the sum of a strip (`Samples.gather`). Bindings: `Samples.Params`, the old
+	## sum, the state words, the new sum.
+	gather : Kernels.Kernel
+	gather = kernel(gather_source, [{ slot: 0, access: Read, stride: 32 }, { slot: 1, access: Read, stride: 8 }, { slot: 2, access: Read, stride: 4 }, { slot: 3, access: ReadWrite, stride: 8 }])
+
+	## The mean of the samples in the surface (`Samples.resolve`). Bindings: `Samples.Params`, the
+	## sums of the four strips, the surface.
+	resolve : Kernels.Kernel
+	resolve = kernel(resolve_source, [{ slot: 0, access: Read, stride: 32 }].concat([1, 2, 3, 4].map(|slot| { slot, access: Read, stride: 8 })).concat([{ slot: 5, access: Surface, stride: 0 }]))
 }
 
 # What `colour` and `lay` read.
@@ -82,4 +100,4 @@ layout_line = |k| {
 	"// layout: ${Str.join_with(parts, ", ")}\n"
 }
 
-expect [Kernels.direct, Kernels.perturb, Kernels.shallow, Kernels.colour, Kernels.lay, Kernels.carry_direct, Kernels.carry_perturb, Kernels.reduce].all(|k| k.source.contains(layout_line(k)))
+expect [Kernels.direct, Kernels.perturb, Kernels.shallow, Kernels.colour, Kernels.lay, Kernels.carry_direct, Kernels.carry_perturb, Kernels.reduce, Kernels.flat, Kernels.gather, Kernels.resolve].all(|k| k.source.contains(layout_line(k)))

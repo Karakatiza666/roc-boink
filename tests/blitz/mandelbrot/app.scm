@@ -15,7 +15,9 @@
     (expect-text (css "#method") "F32")
     (expect-text (css "#orbit") "no orbit")
     (expect-text (css "#passes") "1")
-    (only blitz (host surface "#fractal" "#shot" "99.9"))
+    ; The full look at rest: the mean of the samples of each pixel (`#drawn` says how many).
+    (until 30000 (expect-text (css "#rest") "still"))
+    (only blitz (host surface "#fractal" "#drawn" "99.9"))
     ; The plain picture: each pixel the colour of its own count, with nothing computed again.
     (click (css "#plain"))
     (until 30000 (expect-text (css "#kept") "99% of the pixels go on"))
@@ -47,6 +49,7 @@
     (click (css "#plain"))
     (until 30000 (expect-text (css "#kept") "99% of the pixels go on"))
     (until 30000 (expect-text (css "#message") "done"))
+    (until 30000 (expect-text (css "#rest") "still"))
     (only blitz (host surface "#fractal" "#drawn" "99"))
     (click (css "#plain"))
     (until 30000 (expect-text (css "#shot") "224 140 -7.43643887037151007923796441900776699185371398925781250000e-1 1.31825904205329996754514354506682138890027999877929687500e-1 1073048892 -28 1300 perturb"))

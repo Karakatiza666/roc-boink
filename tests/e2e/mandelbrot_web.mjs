@@ -9,7 +9,8 @@
 // frames; after a gesture the pixels
 // on the same points go on from their states, also those of a render that the drag stopped. A
 // perturbation and a deep view use the worker job, and a pan reuses its orbit. A new
-// view during a long render cancels it and frees its buffers. Without WebGPU the app says so.
+// view during a long render cancels it and frees its buffers. At rest the full look gets more samples of
+// each pixel: their mean is that of the twin, and a gesture stops them at once. Without WebGPU the app says so.
 // HARDWARE_GPU=1 asks for the Vulkan adapter of the machine in place of SwiftShader (single pixels may
 // differ from the twin there: a GPU may fuse a product and a sum).
 // Exit 1 on a failed check. GPU_FAST=1 (a mutant run): stop at the first one.
@@ -125,10 +126,30 @@ async function step(what, act) {
   shown = await text('shot');
   return shot();
 }
+// From the moment that the text of `id` starts with `start`, the GPU ends no step.
+const holdAt = (id, start) => page.evaluate(([id, start]) => {
+  window.boinkHeld = 0;
+  const seen = new MutationObserver(() => {
+    if (!document.getElementById(id).textContent.startsWith(start)) return;
+    window.boinkHold = true;
+    seen.disconnect();
+  });
+  seen.observe(document.getElementById(id), { subtree: true, characterData: true, childList: true });
+}, [id, start]);
+// The samples of the picture at rest are all there.
+async function smooth(what) {
+  let shown = 0;
+  const ok = await until(async () => {
+    const [n, of] = (await text('samples')).split(' of ').map(Number);
+    shown = n;
+    return n === of && (await text('rest')) === 'still';
+  }, 40000);
+  check(ok && shown >= 2, `${what}: the picture gets more samples (${await text('samples')})`);
+}
 const canvas = () => page.evaluate(() => window.boinkPixels());
-// The share of the pixels of the canvas that equal the twin's (each channel within 2). `anchored`:
-// the twin takes the reference point of the app, else that of the view center.
-async function same(anchored) {
+// The share of the pixels of the canvas that equal the twin's (each channel within `off`). `anchored`:
+// the twin takes the reference point of the app (and its samples), else that of the view center.
+async function same(anchored, off = 2) {
   const got = await canvas();
   const s = await shot();
   if (got.width !== s.width || got.height !== s.height) return 0;
@@ -138,7 +159,7 @@ async function same(anchored) {
   const total = s.width * s.height;
   const byte = (h, i) => parseInt(h.substr(i * 2, 2), 16);
   for (let p = 0; p < total; p++) {
-    if ([0, 1, 2, 3].every((c) => Math.abs(byte(got.hex, p * 4 + c) - byte(want, p * 4 + c)) <= 2)) n++;
+    if ([0, 1, 2, 3].every((c) => Math.abs(byte(got.hex, p * 4 + c) - byte(want, p * 4 + c)) <= off)) n++;
   }
   return n / total;
 }
@@ -156,6 +177,14 @@ const exact = async (what) => {
   const share = least(0.9995);
   const s = await same(true);
   return check(s >= share, `${what}: ${(s * 100).toFixed(2)}% of the pixels equal the twin with the same reference (at least ${share * 100}%)`);
+};
+// `exact` for a picture with more samples. On a hardware GPU each of them may have another chaotic pixel, so
+// more pixels differ than with one sample, but by less: within 16 steps nearly all are equal (of the
+// pixels with one sample 5% are further than that from the mean).
+const mean = async (what) => {
+  const [share, off] = process.env.HARDWARE_GPU ? [0.97, 16] : [0.999, 2];
+  const s = await same(true, off);
+  return check(s >= share, `${what}: ${(s * 100).toFixed(2)}% of the pixels equal the twin with the same samples (within ${off}, at least ${share * 100}%)`);
 };
 // Of the pixels of `now` whose place `from(x, y)` in `old` is inside it, the share that show it.
 const moved = (now, old, from) => {
@@ -269,7 +298,13 @@ const home = await step('open', async () => {});
 check((await text('method')) === 'F32' && (await text('orbit')) === 'no orbit' && home.kernel === 'direct' && home.re === -0.5 && home.im === 0, `the home view (${home.width}x${home.height}, ${home.limit} iterations)`);
 await passTime('home, F32', n);
 check(home.full, 'the app opens in the full look');
-await pixels('open', 0.999);
+await smooth('open');
+await mean('open, samples');
+// The mean is another picture than one sample, at the boundary of the set.
+{
+  const share = await same();
+  check(share < 0.97, `the samples change the picture (${(share * 100).toFixed(2)}% of the pixels as with one)`);
+}
 
 // The switch to the plain picture: each pixel is the colour of its own count. The checks of the
 // gestures below compare pixels of moved pictures, which only the plain one keeps.
@@ -280,6 +315,8 @@ if (mode === 'www') {
   const share = moved(await canvas(), full, (x, y) => [x, y]);
   check(!plain.full && share < 0.8, `the plain picture is another one (${(share * 100).toFixed(2)}% of its pixels as in the full look)`);
   check((await page.getAttribute('#plain', 'aria-pressed')) === 'true' && /^(99|100)% of the pixels go on$/.test(await text('kept')), `the switch is pressed and every state goes on (${await text('kept')})`);
+  await page.waitForTimeout(300);
+  check((await text('samples')) === '1 of 1', `the plain picture has one sample (${await text('samples')})`);
   await pixels('plain', 0.999);
 }
 
@@ -463,10 +500,48 @@ if (mode === 'www') {
   // The full look with a reference orbit: the light and the glow come from the neighbours of
   // each pixel, so one chaotic pixel moves five.
   {
+    // First the picture alone: the GPU holds the samples.
+    await holdAt('message', 'done');
     const lit = await press();
-    check(lit.full, 'the full look again');
-    const share = await same(true);
-    check(share >= least(0.995), `the full look with the orbit: ${(share * 100).toFixed(2)}% of the pixels equal the twin with the same reference (at least ${least(0.995) * 100}%)`);
+    const one = await same(true);
+    check(lit.full && (await text('samples')) === '1 of 16' && one >= least(0.995), `the full look again, with one sample: ${(one * 100).toFixed(2)}% of the pixels equal the twin with the same reference (${await text('samples')})`);
+    await page.evaluate(() => (window.boinkHold = false));
+    await smooth('the full look with the orbit');
+    await mean('the full look with the orbit');
+    await press();
+    // A GPU that does not end a sample: the frames of a wheel turn do not wait for it, no sample comes
+    // after the turn began, and the buffers of the samples are freed.
+    await holdAt('samples', '2 of');
+    await press();
+    check(await until(() => page.evaluate(() => window.boinkHeld > 0), 30000), `a sample is held (${await text('samples')})`);
+    const from = await frameCount();
+    await step('a wheel turn during the samples', async () => {
+      await page.evaluate(() => {
+        window.first = null;
+        window.mixed = 0;
+        new MutationObserver(() => {
+          if (/^(4|8|16) of/.test(document.getElementById('samples').textContent) && document.getElementById('message').textContent === 'moving') window.mixed++;
+        }).observe(document.getElementById('samples'), { subtree: true, characterData: true, childList: true });
+        const t = performance.now();
+        const n = window.boinkFrames.length;
+        const look = () => (window.boinkFrames.length > n ? (window.first = window.boinkFrames[n] - t) : setTimeout(look, 1));
+        look();
+        const el = document.getElementById('fractal');
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -100, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      });
+      check(await until(async () => (await frameCount()) >= from + 5, 5000), `the frames of a wheel turn do not wait for a sample (${(await frameCount()) - from} frames, the first after ${(await page.evaluate(() => window.first))?.toFixed(0)} ms)`);
+      // Free again, while the view still glides: two more samples would be there soon.
+      await page.evaluate(() => (window.boinkHold = false));
+      await until(async () => (await text('message')) === 'drawing' || !(await text('samples')).startsWith('2 of'), 5000);
+      check((await page.evaluate(() => window.mixed)) === 0, 'no sample is shown after the turn began');
+    });
+    await smooth('after the wheel turn');
+    await mean('samples after a wheel turn');
+    const left = (await page.evaluate(async () => (await import('/gpu.js')).gpuStats())).task;
+    check(await until(async () => (await page.evaluate(async () => (await import('/gpu.js')).gpuStats())).task.length === 0, 2000), `the samples leave no buffer behind (${JSON.stringify(left)})`);
+    await page.click('#seahorse');
+    await until(async () => (await text('message')) === 'done', 30000);
     await press();
   }
 

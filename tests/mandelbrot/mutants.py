@@ -14,6 +14,8 @@ K = "tests/mandelbrot/Fake.roc"
 L = "packages/mandelbrot/Levels.roc"
 P = "packages/mandelbrot/Paint.roc"
 S = "packages/mandelbrot/Series.roc"
+X = "packages/mandelbrot/Samples.roc"
+Y = "packages/mandelbrot/Sampler.roc"
 muts = [
     ("kernel: the orbit point of the step is one off", M, "z = inputs.orbit.at($k)\n", "z = inputs.orbit.at($k.plus_wrap(1).min(params.orbit_len.minus_wrap(1)))\n"),
     ("kernel: the orbit point of the escape test is one off", M, "full = inputs.orbit.at($k).plus($dz)", "full = inputs.orbit.at($k.minus_wrap(1)).plus($dz)"),
@@ -122,6 +124,21 @@ muts = [
     ("levels: a tile for each side of a small ring", L, "tiles = if (area(around) <=", "tiles = if (area(around) * 0 >"),
     ("levels: any picture is on the lattice", L, "near.center_im == view.center_im and near.center_re == view.center_re", "near.scale == view.scale"),
     ("levels: a level 5 octaves finer is copied", L, "if d < 0 or d > 4 {", "if d < 0 or d > 20 {"),
+    ("samples: all at the center of the pixel", X, "if (k == 0) { x: 0, y: 0 }", "if (k < 99) { x: 0, y: 0 }"),
+    ("samples: more pixels count as flat", X, "(if (a > b) a - b else b - a) <= 16384", "(if (a > b) a - b else b - a) <= 163840"),
+    ("samples: a pixel at the edge of the set is flat", X, "			a == b\n", "			b != 0\n"),
+    ("samples: the row below does not count for flat", X, "while $k < 9 and $same {", "while $k < 6 and $same {"),
+    ("samples: a flat pixel starts again", X, "		if !$same {\n", "		if word != 0 {\n"),
+    ("samples: the sum has the last one only", X, "if (params.count == 0) { high: 0, low: 0 }", "if (params.count < 2) { high: 0, low: 0 }"),
+    ("samples: the slope is lost", X, "cx: $cx * 0.5, cy: $cy * 0.5,", "cx: 0, cy: 0,"),
+    ("samples: green loses its high bits", X, ".bitwise_or(g.shr_zf_wrap(11))", ""),
+    ("samples: the second strip shows another one", X, "} else if strip == 1 {", "} else if strip == 9 {"),
+    ("samples: a tile has no row more", X, "top = if (from == 0) 0 else from - 1", "top = from"),
+    ("samples: a slow GPU takes them all", Y, "$wanted = Samples.wanted(now!() - start)", "$wanted = Samples.wanted((now!() - start) * 0)"),
+    ("samples: shown at the end only", Y, "if Samples.shows($count) {", "if $count == $wanted {"),
+    ("samples: every tile is the first strip", Y, "picture.offset.y + (up + by.y)", "picture.offset.y + (up * 0 + by.y)"),
+    ("samples: a tile ends after its first piece", Y, "while $left > 0 {", "while $left == begun.view.limit {"),
+    ("samples: the light is not mixed in linear light", P, "b: Paint.encode(c.b) + dither", "b: c.b + dither"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
 killed = 0

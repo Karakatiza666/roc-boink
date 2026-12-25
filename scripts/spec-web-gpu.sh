@@ -173,6 +173,12 @@ mutants=(
 	'the frames show the last level only' explorer/Explorer.roc 'Levels.order(Explorer.shown(m), Explorer.screen(m)).fold' 'Levels.order(Explorer.shown(m).take_last(1), Explorer.screen(m)).fold'
 	'a glide ends between the pixels of the levels' explorer/Explorer.roc 'if (step.left == 0) Explorer.landed(m, view) else view' 'view'
 	'the plain switch changes nothing' explorer/Explorer.roc 'if (m.plain) Plain else Full' 'if (m.plain) Full else Full'
+	'the plain picture gets more samples' explorer/Explorer.roc 'if look == Full {' 'if look != Full or look != Plain {'
+	'the picture at rest has one sample' explorer/Explorer.roc 'if look == Full {' 'if look == Full and io.read!(|now| now.moves) > 1000000 {'
+	'a wheel turn does not stop the samples' Mandelbrot.boink 'fling = Camera.still
+			ctx.cancel!("render")
+			ctx.first!("live"' 'fling = Camera.still
+			ctx.first!("live"'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
