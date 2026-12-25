@@ -39,16 +39,17 @@ Levels :: [].{
 	## the lattice (its finished picture): it is read, and never written or given up.
 	Budget : { ms : F64, octave_ms : F64, slots : U32 }
 
-	## A zoom out of this many octaves a second or more is `coarse` 1.
+	## A zoom out of this many octaves a second or more is `coarse` 1 when the GPU has not the time for
+	## all of its pixels.
 	fast : F64
 	fast = 3
 
 	## How many octaves coarser than the view the new parts of a zoom out are drawn: 0 when it is
-	## slow. At `fast` and more it is 1: a new part has a grain of 2 to 4 when it comes into the
+	## slow, or `budget` has the time for every octave in full. Else it is 1: a new part has a grain of 2 to 4 when it comes into the
 	## view, and 1 to 2 an octave later. That is a quarter of the pixels (0.19 of a surface an
 	## octave, not 0.75), and at that speed a pixel is at the edge for some frames only.
-	coarse : Levels.Motion -> I64
-	coarse = |motion| if (motion.octaves >= Levels.fast) 1 else 0
+	coarse : Levels.Motion, Levels.Budget -> I64
+	coarse = |motion, budget| if (motion.octaves >= Levels.fast and Levels.stride(motion.octaves, budget.octave_ms, budget.ms) > 1) 1 else 0
 
 	## One piece of work. `into`: the level as it is after the work (`put` it then). `keep`: the
 	## level that had this slot, when its content stays, at its own center: lay it in along.
@@ -247,10 +248,10 @@ Levels :: [].{
 	## How far ahead a zoom out draws, in octaves: when the view `from` octaves on has a part with no
 	## level, what the view sees `to` octaves on is drawn. Further ahead when it is fast, and in larger
 	## steps when they are `coarse`, as each tile has a cost of its own.
-	reach : Levels.Motion -> { from : F64, to : F64 }
-	reach = |motion| {
+	reach : Levels.Motion, I64 -> { from : F64, to : F64 }
+	reach = |motion, c| {
 		from = (0.1 + 0.1 * motion.octaves).min(1)
-		{ from, to: from + (if (Levels.coarse(motion) > 0) 1 else 0.5) }
+		{ from, to: from + (if (c > 0) 1 else 0.5) }
 	}
 
 	## Where a zoom out that is about to end comes to rest, when that has the step of a level: its
@@ -278,7 +279,7 @@ Levels :: [].{
 		if screen.width == 0 or screen.height == 0 {
 			return Nothing
 		}
-		c = Levels.coarse(motion)
+		c = Levels.coarse(motion, budget)
 		# A coarse octave has a quarter of the pixels.
 		k = Levels.stride(motion.octaves, if (c > 0) budget.octave_ms * 0.25 else budget.octave_ms, budget.ms)
 		grain_of = |j| j + (k - j % k) % k + c
@@ -293,7 +294,7 @@ Levels :: [].{
 		}
 		soon =
 			if motion.octaves > 0 {
-				{ from, to } = Levels.reach(motion)
+				{ from, to } = Levels.reach(motion, c)
 				early = later(lat, screen, motion, (2.0.F64).pow(from))
 				if (Levels.covers(levels, early, most)) [] else [onward(grain_of(Levels.covering(lat, early.view)), to)]
 			} else {
@@ -303,7 +304,7 @@ Levels :: [].{
 			if motion.octaves != 0 and Levels.covers(levels, screen, most) {
 				[]
 			} else if motion.octaves > 0 {
-				[onward(need, Levels.reach(motion).to)]
+				[onward(need, Levels.reach(motion, c).to)]
 			} else {
 				[{ j: need, part: Seen }]
 			}
@@ -934,7 +935,14 @@ expect {
 }
 
 # One notch of the wheel, half an octave to go at first, is no fast zoom; two are.
-expect [0.5.F64, 1, -1].map(|left| Levels.coarse({ octaves: left / 0.17, x: 0, y: 0 })) == [0, 1, 0]
+expect [0.5.F64, 1, -1].map(|left| Levels.coarse({ octaves: left / 0.17, x: 0, y: 0 }, test_budget)) == [0, 1, 0]
+
+# A GPU that has the time for a fast zoom draws all of its pixels: none with a grain above 2.
+expect {
+	quick = { ..test_budget, octave_ms: 30 }
+	run = hurried(quick, 8, 2)
+	Levels.coarse({ octaves: 8, x: 0, y: 0 }, quick) == 0 and run.good and run.octave <= 800
+}
 
 # The way back solves nothing: about the middle, from rest.
 expect {

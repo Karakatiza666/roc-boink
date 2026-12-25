@@ -7,7 +7,7 @@ import explorer.Explorer
 
 # The record of `Explorer.Model`, spelled out for the template compiler.
 Model : {
-	began : { at : F64, period : U64 },
+	began : { at : F64, period : U64, spare : U64 },
 	cursor : { x : F64, y : F64 },
 	drag : [Idle, At(F64, F64)],
 	drawn : U64,

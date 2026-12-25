@@ -87,8 +87,9 @@ Explorer :: [].{
 	Size : { height : U32, width : U32 }
 
 	Model : {
-		## When the last frame began, and the ms from one to the next.
-		began : { at : F64, period : U64 },
+		## When the last frame began, the ms from one to the next, and how many ms into the next one a piece may run: what
+		## that has beside its colours.
+		began : { at : F64, period : U64, spare : U64 },
 
 		## The last pointer position, in heights right of and above the middle of the canvas.
 		cursor : { x : F64, y : F64 },
@@ -178,7 +179,7 @@ Explorer :: [].{
 
 	start : Explorer.Model
 	start = {
-		began: { at: 0, period: 17 },
+		began: { at: 0, period: 17, spare: 0 },
 		cursor: { x: 0, y: 0 },
 		drag: Idle,
 		drawn: 0,
@@ -408,12 +409,12 @@ Explorer :: [].{
 	}
 
 	## The turns of the next piece of a tile, of about `ms`, after one of `last.chunk` turns: at
-	## most 4 times as many. When a piece took no longer than one before it with no more turns, its
+	## most 8 times as many. When a piece took no longer than one before it with no more turns, its
 	## time is the wait for the GPU, not the work: most pixels have finished.
 	next_turns : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
 	next_turns = |ms, before, last| {
 		waits = before.chunk > 0 and last.chunk >= before.chunk and last.took <= before.took and last.took <= ms
-		if (waits) last.chunk * 4 else Render.next_chunk(before, last, ms, 8).min(last.chunk * 4)
+		if (waits) last.chunk.min(500_000_000) * 8 else Render.next_chunk(before, last, ms, 8).min(last.chunk.min(500_000_000) * 8)
 	}
 
 	## The ms of a piece that `Model.piece` and the turns of a tile stand for: about half a frame.
@@ -424,13 +425,14 @@ Explorer :: [].{
 	left : Explorer.Model, F64 -> U64
 	left = |m, now| {
 		gone = (now - m.began.at).max(0).min(1000).to_u64_wrap() + m.lag
-		m.began.period.minus_wrap(gone.min(m.began.period)).min(m.share)
+		all = m.began.period + m.began.spare
+		all.minus_wrap(gone.min(all)).min(m.share)
 	}
 
-	## `Model.lag` after a short dispatch of `took` ms: a step towards it, up to 6 ms, as a longer wait is that
-	## for other work.
+	## `Model.lag` after a short dispatch of `took` ms: a step towards it (the first is taken as it is), up to
+	## 6 ms, as a longer wait is that for other work.
 	next_lag : U64, U64 -> U64
-	next_lag = |lag, took| if (took > lag) (lag + 1).min(6) else if (took < lag) lag - 1 else lag
+	next_lag = |lag, took| if (lag == 0) took.min(6) else if (took > lag) (lag + 1).min(6) else if (took < lag) lag - 1 else lag
 
 	## The most for the first piece of a tile: the pixels of another tile may all run on.
 	most_first : U32
@@ -1271,6 +1273,8 @@ follow! = |io| {
 	var $filled = 0
 	var $held = 0
 	var $share = 3
+	# The ms of the last colours, with the wait for the piece before them.
+	var $paint = 10.U64
 	var $time = io.now!() - 16
 	while Bool.True {
 		time = io.now!()
@@ -1281,7 +1285,8 @@ follow! = |io| {
 		}
 		$time = time
 		period = between.max(8).min(17)
-		io.write!(|m| { ..m, began: { at: time.to_f64(), period } })
+		spare = period.minus_wrap(($paint + 5).min(period)).min(6)
+		io.write!(|m| { ..m, began: { at: time.to_f64(), period, spare } })
 		m = io.read!(|now| now)
 		busy = m.planned != m.moves
 		if m.moves == $seen and m.drag == Idle {
@@ -1322,7 +1327,8 @@ follow! = |io| {
 				io.write!(|n| { ..n, drawing: Bool.False })
 				# The dispatch waits for the piece that runs. A longer wait: other programs have the GPU, so
 				# the levels get a part of the frames only.
-				quiet = (io.now!() - start).to_u64_wrap() <= $share + 5
+				$paint = (io.now!() - start).to_u64_wrap()
+				quiet = $paint <= $share + 5
 				$held = if (quiet) 3 else $held + 1
 				$share = if (quiet) 8 else 3
 			}
@@ -1438,10 +1444,10 @@ expect {
 # A short piece says little, so the next one is 4 times as long at most; a long one is cut.
 expect Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 20_000_000, took: 0 }) == 80_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 80_000_000, took: 24 }) == 20_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 150_000_000, took: 1 }) == 600_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 4_294_967_295, took: 0 }) == 1_000_000_000
 
-# A short piece is followed by one of 4 times the turns, a long one by a shorter one; and one that
+# A short piece is followed by one of 8 times the turns, a long one by a shorter one; and one that
 # took as long as a smaller one before it says that the GPU waits, not works.
-expect Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: 1 }) == 400 and Explorer.next_turns(4, { chunk: 100, took: 2 }, { chunk: 400, took: 8 }) == 200
-expect Explorer.next_turns(3, { chunk: 100, took: 3 }, { chunk: 100, took: 3 }) == 400 and Explorer.next_turns(3, { chunk: 100, took: 5 }, { chunk: 100, took: 5 }) == 60
+expect Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: 1 }) == 800 and Explorer.next_turns(4, { chunk: 100, took: 2 }, { chunk: 400, took: 8 }) == 200
+expect Explorer.next_turns(3, { chunk: 100, took: 3 }, { chunk: 100, took: 3 }) == 800 and Explorer.next_turns(3, { chunk: 100, took: 5 }, { chunk: 100, took: 5 }) == 60
 
 # A glide of two notches ends on the lattice, on the pixels of the level 1 step out; one notch ends
 # between the steps, where the view is left as it is.
