@@ -393,14 +393,25 @@ pub const Present = struct {
     /// skipped the records handed before it that sample a surface that the list writes
     /// (frame-pipelining.md 4). Every list goes here (arrival turns too), so the order stays.
     pub fn frameList(p: *Present, list: []const u8, frame: u64, arrival: bool) !void {
+        try p.s.frameListGated(list, frame, arrival, p.gateSnap());
+    }
+
+    /// `frameList` with no copy of the list: G reads `list` until it calls `held.release`
+    /// (`gpu.Service.frameListHeld`, perf-010 P5).
+    pub fn frameListHeld(p: *Present, list: []const u8, frame: u64, arrival: bool, held: gpu.Held) !void {
+        try p.s.frameListHeld(list, frame, arrival, p.gateSnap(), held);
+    }
+
+    /// The gate snapshot of a frame list queued now.
+    fn gateSnap(p: *Present) gpu.GateSnap {
         var snap: gpu.GateSnap = .{};
         p.m.lock();
+        defer p.m.unlock();
         snap.all_seq = p.handed;
         const done = p.processed.load(.acquire);
         for (p.queue.items) |r| p.snapRecord(&snap, r, done);
         if (p.cur) |r| p.snapRecord(&snap, r, done);
-        p.m.unlock();
-        try p.s.frameListGated(list, frame, arrival, snap);
+        return snap;
     }
 
     /// Under `m`: a handed record that P has not submitted yet joins the snapshot.

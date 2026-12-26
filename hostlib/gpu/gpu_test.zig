@@ -386,6 +386,12 @@ const List = struct {
         try l.words(&.{ id(buf), off, 0, n * 4 });
         try l.words(data);
     }
+    /// `WriteBuffer` of the first `len` bytes of `data` (a length that need not be a multiple of 4).
+    fn writeBytes(l: *List, buf: u64, off: u32, data: []const u32, len: u32) !void {
+        const n: u32 = @intCast(data.len);
+        try l.words(&.{ 0x0201 | (n + 5) << 16, id(buf), off, 0, len });
+        try l.words(data);
+    }
     fn dispatch(l: *List, pipe: u64, items: u32, buf: u64) !void {
         try l.rec(0x0203, &.{ id(pipe), items, 1, id(buf) });
     }
@@ -487,7 +493,11 @@ const Fixture = struct {
         return initWith(n, frame_scopes, null);
     }
     fn initWith(n: u32, frame_scopes: ?bool, log: ?*gpu.EventLog) !?Fixture {
-        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend(), .frame_scopes = frame_scopes, .log = log });
+        return initOpts(n, .{ .frame_scopes = frame_scopes, .log = log });
+    }
+    const Opts = struct { frame_scopes: ?bool = null, log: ?*gpu.EventLog = null, no_ring: bool = false };
+    fn initOpts(n: u32, o: Opts) !?Fixture {
+        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend(), .frame_scopes = o.frame_scopes, .log = o.log, .no_ring = o.no_ring });
         errdefer s.stop();
         (try open(s)) orelse {
             s.stop();
@@ -1057,6 +1067,191 @@ test "a repeated frame list makes no bind group the second time (perf-010 P1)" {
     }
 }
 
+/// The `release` of held frame lists (`gpu.Held`): how many came, and the last token.
+const Releases = struct {
+    n: std.atomic.Value(u32) = .init(0),
+    last: std.atomic.Value(u64) = .init(0),
+
+    fn release(ctx: ?*anyopaque, token: u64) void {
+        const r: *Releases = @ptrCast(@alignCast(ctx.?));
+        r.last.store(token, .release);
+        _ = r.n.fetchAdd(1, .acq_rel);
+    }
+    fn held(r: *Releases, token: u64) gpu.Held {
+        return .{ .ctx = r, .release = release, .token = token };
+    }
+};
+
+/// Frame `k` of the one-copy tests: a write before any use (it may go straight to the buffer),
+/// a dispatch that doubles all 16 words, a write after it (8 bytes of ones in frame 1, 6 bytes
+/// in later frames: the 2 bytes of padding must be zeros, also in a reused chunk), a read.
+fn oneCopyList(l: *List, f: *const Fixture, k: u32) !u64 {
+    try l.write(f.buf, 0, &.{ k, k, k, k });
+    try l.dispatch(f.double, 4, f.buf);
+    if (k == 1) {
+        try l.write(f.buf, 16, &.{ 0xFFFF_FFFF, 0xFFFF_FFFF });
+        try l.read(f.buf, 0, 32, 1);
+        return 16 + 8;
+    }
+    try l.writeBytes(f.buf, 16, &.{ 7 * k, 0xAAAA_0605 }, 6);
+    try l.read(f.buf, 0, 32, 1);
+    return 16 + 6;
+}
+
+fn expectOneCopyReads(data: []const u8, k: u32) !void {
+    for (0..4) |i| try std.testing.expectEqual(2 * k, u32At(data, i));
+    // The write after the dispatch is not doubled: it ran after it.
+    try std.testing.expectEqual(@as(u32, if (k == 1) 0xFFFF_FFFF else 7 * k), u32At(data, 4));
+    try std.testing.expectEqual(@as(u32, if (k == 1) 0xFFFF_FFFF else 0x0605), u32At(data, 5));
+    try std.testing.expectEqual(@as(u32, 0), u32At(data, 6));
+}
+
+test "one copy: a held frame list copies each payload byte once, also on a steady second frame (perf-010 P5)" {
+    inline for (.{ false, true }) |no_ring| {
+        var f = try Fixture.initOpts(16, .{ .no_ring = no_ring }) orelse return error.SkipZigTest;
+        defer f.s.stop();
+        var rel: Releases = .{};
+        for (1..4) |frame| {
+            const k: u32 = @intCast(frame);
+            var l = try List.init();
+            defer l.deinit();
+            const payload = try oneCopyList(&l, &f, k);
+            try f.s.frameListHeld(l.b.items, frame, false, .{}, rel.held(frame));
+            var a: gpu.Answer = .{ .status = 0 };
+            defer a.deinit(gpa);
+            var out: [8]Read = undefined;
+            const reads = try expectReads(f.s, &out, 1, &a);
+            try std.testing.expectEqual(@as(u32, 200), reads[0].status);
+            try expectOneCopyReads(reads[0].data, k);
+            f.s.sync();
+            // Released once, after the list ran (the bytes of `l` stay until then).
+            try std.testing.expectEqual(k, rel.n.load(.acquire));
+            try std.testing.expectEqual(@as(u64, frame), rel.last.load(.acquire));
+            const st = f.s.listStats();
+            try std.testing.expectEqual(payload, st.last_payload);
+            // Each payload byte is copied at most once on the CPU (T7: k = 1 on DVUI).
+            std.testing.expect(st.last_copied <= st.last_payload) catch |e| {
+                std.debug.print("[gpu-zig-test] frame {d}: {d} bytes copied for {d} payload bytes\n", .{ frame, st.last_copied, st.last_payload });
+                return e;
+            };
+        }
+        var st = f.s.listStats();
+        if (no_ring) {
+            try std.testing.expectEqual(@as(u64, 0), st.ring_chunks_made);
+            try std.testing.expectEqual(@as(u64, 3), st.ring_misses);
+        } else {
+            // A steady loop reuses its chunk: the map of the last one came back.
+            try std.testing.expectEqual(@as(u64, 1), st.ring_chunks_made);
+            try std.testing.expectEqual(@as(u64, 0), st.ring_misses);
+        }
+        // The copying entry counts its copy of the whole list.
+        var l = try List.init();
+        defer l.deinit();
+        const payload = try oneCopyList(&l, &f, 4);
+        try runOnce(&f, &l, 4);
+        st = f.s.listStats();
+        try std.testing.expectEqual(payload + l.b.items.len, st.last_copied);
+        try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+    }
+}
+
+test "the staging ring: a list never takes a chunk that the GPU may still read (perf-010 P5)" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const busy = try f.buffer(4096 * 4);
+    const slow = try f.pipeline(slow_kernel, "main\n64\n0 rw 4\n");
+    var rel: Releases = .{};
+    // Three lists back to back: each keeps the GPU busy, then writes through its chunk.
+    var lists: [3]List = undefined;
+    for (&lists, 1..) |*l, k| {
+        l.* = try List.init();
+        try l.dispatch(slow, 4096, busy);
+        try l.write(f.buf, @intCast(4 * k), &.{@intCast(11 * k)});
+        if (k == 3) try l.read(f.buf, 0, 16, 1);
+    }
+    defer for (&lists) |*l| l.deinit();
+    for (&lists, 1..) |*l, k| try f.s.frameListHeld(l.b.items, k, false, .{}, rel.held(k));
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    var reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 200), reads[0].status);
+    for (1..4) |k| try std.testing.expectEqual(@as(u32, @intCast(11 * k)), u32At(reads[0].data, k));
+    f.s.sync();
+    try std.testing.expectEqual(@as(u32, 3), rel.n.load(.acquire));
+    var st = f.s.listStats();
+    try std.testing.expectEqual(@as(u64, 0), st.ring_misses);
+    const chunks = st.ring_chunks_made;
+    try std.testing.expect(chunks >= 1 and chunks <= 3);
+    // Then one list at a time: the chunks come back and are used again, none is made.
+    for (4..10) |k| {
+        var l = try List.init();
+        defer l.deinit();
+        try l.write(f.buf, 0, &.{@intCast(k)});
+        try l.read(f.buf, 0, 4, 1);
+        try f.s.frameListHeld(l.b.items, k, false, .{}, rel.held(k));
+        reads = try expectReads(f.s, &out, 1, &a);
+        try std.testing.expectEqual(@as(u32, @intCast(k)), u32At(reads[0].data, 0));
+        f.s.sync();
+    }
+    st = f.s.listStats();
+    try std.testing.expectEqual(chunks, st.ring_chunks_made);
+    try std.testing.expectEqual(@as(u64, 0), st.ring_misses);
+    try std.testing.expectEqual(@as(u32, 9), rel.n.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+}
+
+test "a held frame list is released once: when it ran, when it was refused, on a lost device" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    var rel: Releases = .{};
+    var bad = try List.init();
+    defer bad.deinit();
+    try bad.write(999, 0, &.{1});
+    try bad.read(f.buf, 0, 4, 1);
+    try f.s.frameListHeld(bad.b.items, 1, false, .{}, rel.held(1));
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 9), reads[0].status);
+    f.s.sync();
+    try std.testing.expectEqual(@as(u32, 1), rel.n.load(.acquire));
+    var good = try List.init();
+    defer good.deinit();
+    try good.write(f.buf, 0, &.{2});
+    try f.s.frameListHeld(good.b.items, 2, false, .{}, rel.held(2));
+    f.s.sync();
+    try std.testing.expectEqual(@as(u32, 2), rel.n.load(.acquire));
+    f.s.testLose();
+    try f.s.frameListHeld(good.b.items, 3, false, .{}, rel.held(3));
+    f.s.sync();
+    try std.testing.expectEqual(@as(u32, 3), rel.n.load(.acquire));
+    // A list still queued when the service stops is released by `stop`.
+    f.s.testCloseLatch();
+    try f.s.frameListHeld(good.b.items, 4, false, .{}, rel.held(4));
+    f.s.stop();
+    try std.testing.expectEqual(@as(u32, 4), rel.n.load(.acquire));
+    try std.testing.expectEqual(@as(u64, 4), rel.last.load(.acquire));
+}
+
+test "no staging ring: WriteTexture first in a list goes straight to the texture, later through the upload buffer (perf-010 P5)" {
+    var x = try Scene.initWith(true) orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    // First in the list: no record before it uses the GPU.
+    var w = try List.init();
+    defer w.deinit();
+    try w.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0x01010101, 0x02020202, 0x99999999, 0x03030303, 0x04040404 });
+    try std.testing.expectEqual([_]u32{ 0x01010101, 0x02020202, 0x03030303, 0x04040404 }, try x.shot(&w, 4, .{ 5, 6, 9, 10 }));
+    // After a pass that clears the target: in order after it.
+    var v = try List.init();
+    defer v.deinit();
+    try x.pass(&v, x.target, 0, black, 0);
+    try v.rec(0x0102, &.{});
+    try v.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0x05050505, 0x06060606, 0x99999999, 0x07070707, 0x08080808 });
+    try std.testing.expectEqual([_]u32{ 0xFF000000, 0x05050505, 0x06060606, 0x07070707, 0x08080808, 0xFF000000 }, try x.shot(&v, 6, .{ 0, 5, 6, 9, 10, 15 }));
+    try std.testing.expectEqual(@as(u64, 0), x.f.s.listStats().ring_chunks_made);
+}
+
 test "a canceled task list answers 2" {
     var f = try Fixture.init(16) orelse return error.SkipZigTest;
     defer f.s.stop();
@@ -1443,7 +1638,11 @@ const Scene = struct {
     out: u64,
 
     fn init() !?Scene {
-        const f = try Fixture.init(4) orelse return null;
+        return initWith(false);
+    }
+    /// `no_ring`: every payload through the queue (`gpu.Options.no_ring`).
+    fn initWith(no_ring: bool) !?Scene {
+        const f = try Fixture.initOpts(4, .{ .no_ring = no_ring }) orelse return null;
         errdefer f.s.stop();
         var x: Scene = .{ .f = f, .target = 0, .reader = 0, .out = 0 };
         x.target = try x.texture("Rgba8\t21\t1\tapp", 4);

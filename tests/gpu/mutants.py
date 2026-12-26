@@ -2,7 +2,9 @@
 # present.zig, uiframe.zig): each edit must fail a test of gpu_test.zig or present_test.zig on a
 # real adapter. Run by gpu-zig-test on a Linux x64 build host, which gives
 # the arguments: python3 -I tests/gpu/mutants.py ZIG WGPU_C.zig LIBWGPU.a
-# Exits 1 when a mutant survives, does not apply or does not compile. No adapter: skipped.
+# Exits 1 when a mutant survives, does not apply or does not compile. No adapter: skipped. A
+# mutant whose test skips here for another reason (a hardware adapter) is named and left out.
+# BOINK_GPU_MUTANTS=A:B runs only the mutants A to B - 1 of the list (a part of a long run).
 import os, shutil, subprocess, sys
 
 G = "gpu.zig"
@@ -19,7 +21,7 @@ muts = [
     ("R12: the reads of a list that does not run keep 200", G, "for (reads.items) |*r| r.status = status;", "_ = status;", "a bad record"),
     ("R6: no usage scope check", G, "if (o.access == .read and d.entry(m).id == en.id) return", "if (o.access == .surface and d.entry(m).id == en.id) return", "a bad record"),
     ("R5: any window offset", C, "if (offset % window_align != 0)", "if (offset % 4 != 0)", "a bad record"),
-    ("write: straight to the queue", G, "if (n > 0) lib.wgpuCommandEncoderCopyBufferToBuffer(enc, g.upload, up_at, g.bufferOf(w.buffer).?.b, w.offset, n);", "if (n > 0) lib.wgpuQueueWriteBuffer(g.queue, g.bufferOf(w.buffer).?.b, w.offset, w.data.ptr, n);", "write order"),
+    ("write: straight to the queue", G, "if (n > 0) lib.wgpuCommandEncoderCopyBufferToBuffer(enc, up_buf, up_at, to, w.offset, n);", "if (n > 0) lib.wgpuQueueWriteBuffer(g.queue, to, w.offset, w.data.ptr, n);", "write order"),
     ("write: every record from the start of the upload", G, "up_at += n;", "up_at += 0;", "write order"),
     ("long form: 16 bits of the length", C, "len = word(it.list[it.at..], 1);", "len = word(it.list[it.at..], 1) & 0xFFFF;", "long form"),
     ("windows: the whole buffer", G, "entries[k].offset = en.offset;", "entries[k].offset = 0;", "windows"),
@@ -60,7 +62,7 @@ muts = [
     ("render: no scissor", G, ".scissor => |x| if (draw != null) lib", ".scissor => |x| if (draw != null and x[0] == 9999) lib", "render: bind groups"),
     ("render: no viewport", G, ".viewport => |v| if (draw != null) lib", ".viewport => |v| if (draw != null and v[0] == 9999) lib", "render: bind groups"),
     ("render: no blending", G, "if (from.blend != .Replace) {", "if (from.blend != .Replace and targets.len > 9) {", "render: bind groups"),
-    ("render: the rows of WriteTexture are read without their padding", G, "x.data[y * x.bytes_per_row ..][0..row]", "x.data[y * row ..][0..row]", "render: depth"),
+    ("render: the rows of WriteTexture are read without their padding", G, "w.data[y * w.bytes_per_row ..][0..row]", "w.data[y * row ..][0..row]", "render: depth"),
     ("render: WriteTexture writes at the origin", G, "to.origin = .{ .x = w.x, .y = w.y, .z = 0 };", "to.origin = .{ .x = 0, .y = 0, .z = 0 };", "render: depth"),
     ("render: a write past the edge is taken", G, "@as(u64, x.x) + x.w > tw or", "", "render: depth"),
     ("render: a depth texture of another size is used", G, "if (skipped == null and (d.w != to.w or d.h != to.h))", "if (skipped == null and d.w == 9999)", "render: depth"),
@@ -88,6 +90,17 @@ muts = [
     ("cache: a freed handle stays in the cache", G, "        g.cache.evictId(id);\n", "        _ = id;\n", "repeated frame list"),
     ("cache: every dispatch makes a bind group", G, "const bg = g.cache.lookup() orelse try g.makeGroup(p, d, &owned);", "owned = true;\n            const bg = try g.makeGroup(p, d, &owned);\n            owned = true;", "repeated frame list"),
     ("P7: the sink does not take the error of a frame list", G, "            if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;\n            return;", "            if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;", "no error scope on frame lists"),
+    # The staging ring and the held lists (perf-010 P5, W14; the "one copy", "staging ring",
+    # "released once" and "no staging ring" tests of gpu_test.zig).
+    ("ring: a chunk is never mapped again", G, "_ = lib.wgpuBufferMapAsync(ch.buf, c.WGPUMapMode_Write, 0, @intCast(ch.cap), info);", "if (info.mode == 9999) _ = lib.wgpuBufferMapAsync(ch.buf, c.WGPUMapMode_Write, 0, @intCast(ch.cap), info);", "one copy"),
+    ("ring: a list takes a chunk whose map is pending", G, "if (ch.ptr == null or ch.cap < len) continue;", "if ((ch.ptr == null and !ch.pending) or ch.cap < len) continue;", "staging ring"),
+    ("ring: the chunk stays mapped in its submission", G, "lib.wgpuBufferUnmap(ch.buf);", "", "one copy"),
+    ("ring: every payload at the start of the chunk", G, "@memcpy(ch.ptr.?[@intCast(up_at)..][0..w.data.len], w.data);", "@memcpy(ch.ptr.?[0..w.data.len], w.data);", "one copy"),
+    ("ring: no zero padding in a reused chunk", G, "@memset(ch.ptr.?[@intCast(up_at + w.data.len)..@intCast(up_at + n)], 0);", "", "one copy"),
+    ("no ring: a write after a use goes straight to its buffer", G, "} else if (r.index < plan.first_use) {", "} else if (true) {", "one copy"),
+    ("no ring: WriteTexture after a use goes straight to the texture", G, "if (chunk == null and r.index < plan.first_use) {", "if (chunk == null) {", "no staging ring"),
+    ("count: the copy of a list is not counted", G, "if (j.held == null) j.body.len else 0", "0", "one copy"),
+    ("held: the service frees a held list", G, "return h.release(h.ctx, h.token);", "_ = h;", "released once"),
     # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
     ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),
     ("P: the canvas texture is not bound", P, "const t = e.refs.get(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),
@@ -139,9 +152,19 @@ muts = [
 ]
 
 
+# The line of gpu_test.zig, present_test.zig, uirec_test.zig and start_test.zig with no adapter.
+NO_ADAPTER = "SKIP: no GPU adapter here"
+
+
 def main():
     zig, wgpu_c, lib = sys.argv[1:4]
-    work = os.path.join(".tmp", "gpu-mutants")
+    part = os.environ.get("BOINK_GPU_MUTANTS", "")
+    chosen = muts
+    if part:
+        a, b = (int(x) if x else None for x in part.split(":"))
+        chosen = muts[a:b]
+        print(f"gpu mutants: part {part}, {len(chosen)} of {len(muts)}")
+    work = os.path.join(".tmp", "gpu-mutants" + (part.replace(":", "-") if part else ""))
     cache = os.path.join(work, "cache")
 
     def run(d, name_filter):
@@ -160,17 +183,28 @@ def main():
 
     d = os.path.join(work, "src")
     copy(d)
-    # Without a mutant each filter runs and passes; a skip is no adapter.
-    for name_filter in sorted({m[4] for m in muts}):
+    # Without a mutant each filter runs and passes. Only the line of a test with no adapter skips
+    # the run. A filter whose test skips for another reason (start_test.zig on a hardware adapter:
+    # "SKIP: a hardware adapter here") cannot kill its mutants here: they are named and left out.
+    skips = {}
+    for name_filter in sorted({m[4] for m in chosen}):
         r = run(d, name_filter)
-        if "SKIP" in r.stderr:
+        if NO_ADAPTER in r.stderr:
             print("gpu mutants: SKIP, no GPU adapter here")
             return 0
         if r.returncode != 0:
             print(f"gpu mutants: the tests '{name_filter}' fail without a mutant\n{r.stderr[-3000:]}")
             return 1
+        lines = [l for l in r.stderr.splitlines() if "SKIP: " in l]
+        if lines:
+            skips[name_filter] = lines[0][lines[0].index("SKIP: "):].strip()
     killed = 0
-    for name, f, old, new, name_filter in muts:
+    left_out = 0
+    for name, f, old, new, name_filter in chosen:
+        if name_filter in skips:
+            print("LEFT OUT", name, "(its test skips here:", skips[name_filter] + ")")
+            left_out += 1
+            continue
         copy(d)
         path = os.path.join(d, f)
         text = open(path).read()
@@ -190,8 +224,8 @@ def main():
         if not failed and r.returncode != 0:
             print(r.stderr[-2000:])
     shutil.rmtree(work, ignore_errors=True)
-    print(f"gpu mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    print(f"gpu mutants: {killed} of {len(chosen) - left_out} killed" + (f", {left_out} left out" if left_out else ""))
+    return 0 if killed == len(chosen) - left_out else 1
 
 
 if __name__ == "__main__":
