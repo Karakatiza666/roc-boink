@@ -27,6 +27,16 @@ fn sleepMs(ms: u64) void {
     _ = std.c.nanosleep(&ts, null);
 }
 
+/// Wait until `check(ctx)` holds: a counter wait (no time is asserted). Gives up after a long
+/// bound so that a broken build fails and does not hang.
+fn until(ctx: anytype, comptime check: fn (@TypeOf(ctx)) bool) !void {
+    var n: u32 = 0;
+    while (!check(ctx)) : (n += 1) {
+        if (n > 20000) return error.Timeout;
+        sleepMs(1);
+    }
+}
+
 fn expect200(a: *gpu.Answer) !void {
     if (a.status != 200) {
         std.debug.print("[present-test] status {d}: {s}\n", .{ a.status, a.text });
@@ -41,7 +51,11 @@ const Fix = struct {
     ids: ui.Ids = .{},
 
     fn init(slots: u8) !?Fix {
-        const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+        return initWith(.{ .slots = slots }, null);
+    }
+
+    fn initWith(popts: gpu.present.Options, log: ?*gpu.EventLog) !?Fix {
+        const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend(), .log = log });
         var a = s.call(120, 0, "", "", 0);
         defer a.deinit(gpa);
         if (a.status == 6) {
@@ -51,7 +65,7 @@ const Fix = struct {
             return null;
         }
         try expect200(&a);
-        const p = try Present.start(gpa, s, .{ .slots = slots });
+        const p = try Present.start(gpa, s, popts);
         const win = try p.addOffscreen(W, H);
         return .{ .s = s, .p = p, .win = win };
     }
@@ -260,7 +274,12 @@ test "present: two records per window and the gate: the canvas is never newer th
     try quad(r2, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 64, 32, white, null);
     try r2.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out2);
     const s2 = try f.p.hand(r2);
-    sleepMs(150);
+    // G has seen the list of frame 2 and held it at its gate.
+    try until(f.s, struct {
+        fn c(s: *gpu.Service) bool {
+            return s.pipeStats().gate_waits >= 1;
+        }
+    }.c);
     f.p.testKeepRecords(false);
     f.p.wait(s1);
     f.p.wait(s2);
@@ -337,6 +356,108 @@ test "present: the device lock defers the rounds of G while P holds it" {
     var a = f.s.wait(t);
     defer a.deinit(gpa);
     try expect200(&a);
+}
+
+// ------------------------------------------------------------------ test tools (frame-pipelining.md 12)
+
+const Wakes = struct {
+    m: gpu.Lock = .{},
+    last: ?gpu.present.Event = null,
+    throttled: u32 = 0,
+
+    fn wake(ctx: ?*anyopaque, ev: gpu.present.Event) void {
+        const w: *Wakes = @ptrCast(@alignCast(ctx.?));
+        w.m.lock();
+        defer w.m.unlock();
+        w.last = ev;
+        if (ev.kind == .throttled) w.throttled += 1;
+    }
+};
+
+test "present: a fake surface: outdated and lost configure again, both records present (T-surface-1)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initWith(.{ .slots = 2 }, &log) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const fw = try f.p.addFake(W, H, &.{ .outdated, .ok, .lost, .ok });
+    const before = f.p.statsNow();
+    var out: [W * H * 4]u8 = undefined;
+    var seqs: [2]u64 = undefined;
+    for (&seqs, 0..) |*sq, i| {
+        const r = f.p.record(fw, W, H, 0) orelse return error.NoFreeRecord;
+        try quad(r, .none, .over, 0, 0, W, H, .{ @intCast(10 + i), 20, 30, 255 }, null);
+        if (i == 1) try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+        sq.* = try f.p.hand(r);
+    }
+    // P waits at the latch, as in a Fifo acquire, until the test lets it through.
+    try until(.{ f.p, fw }, struct {
+        fn c(x: struct { *Present, u32 }) bool {
+            return x[0].fakeState(x[1]).waiting == 1;
+        }
+    }.c);
+    try std.testing.expectEqual(@as(u64, 0), f.p.fakeState(fw).presents);
+    f.p.fakeRelease(fw, 4);
+    f.p.wait(seqs[1]);
+    const st = f.p.statsNow();
+    try std.testing.expectEqual(before.reconfigured + 2, st.reconfigured);
+    try std.testing.expectEqual(before.presented + 2, st.presented);
+    const fs = f.p.fakeState(fw);
+    try std.testing.expectEqual(@as(u64, 4), fs.acquires);
+    try std.testing.expectEqual(@as(u64, 2), fs.presents);
+    try expectPx(&out, 8, 8, .{ 11, 20, 30, 255 });
+    // The order of one record in the log.
+    for (seqs) |sq| {
+        const take = log.find(.rec_take, sq) orelse return error.NoEvent;
+        const acq = log.find(.acquire, sq) orelse return error.NoEvent;
+        const sub = log.find(.rec_submit, sq) orelse return error.NoEvent;
+        const pre = log.find(.present, sq) orelse return error.NoEvent;
+        try std.testing.expect(take < acq and acq < sub and sub < pre);
+    }
+}
+
+test "present: a fake surface: a timeout throttles the window and opens the gate (T-surface-2)" {
+    var wakes: Wakes = .{};
+    var f = try Fix.initWith(.{ .slots = 2, .wake = Wakes.wake, .ctx = &wakes }, null) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    const fw = try f.p.addFake(W, H, &.{.timeout});
+    f.p.fakeRelease(fw, 1);
+    const r = f.p.record(fw, W, H, 0) orelse return error.NoFreeRecord;
+    try quad(r, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, W, H, white, null);
+    const sq = try f.p.hand(r);
+    // The list after the record waits for it; it runs once P skipped the record.
+    try cv.send(f.p, 3, .{ 1, 2, 3, 255 });
+    f.p.wait(sq);
+    try std.testing.expect(f.s.waitFrameRun(3, 20000));
+    const st = f.p.statsNow();
+    try std.testing.expectEqual(@as(u64, 1), st.throttled);
+    try std.testing.expectEqual(@as(u64, 0), f.p.fakeState(fw).presents);
+    wakes.m.lock();
+    defer wakes.m.unlock();
+    try std.testing.expectEqual(@as(u32, 1), wakes.throttled);
+}
+
+test "present: P waits for a frame list with no polling quantum (T-wait-1)" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    f.s.testCloseLatch();
+    try cv.send(f.p, 1, .{ 0, 9, 0, 255 });
+    const r = try f.record(1);
+    try quad(r, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 8, 8, white, null);
+    const sq = try f.p.hand(r);
+    try until(f.s, struct {
+        fn c(s: *gpu.Service) bool {
+            return s.pipeStats().frame_waiters == 1;
+        }
+    }.c);
+    const a = f.s.pipeStats();
+    // Setup only: P waits a while; no wake may come in that time.
+    sleepMs(40);
+    f.s.testOpenLatch();
+    f.p.wait(sq);
+    const b = f.s.pipeStats();
+    try std.testing.expect(b.frame_wakes - a.frame_wakes <= b.frame_signals - a.frame_signals);
+    try std.testing.expectEqual(@as(u64, 0), f.p.statsNow().late);
 }
 
 /// An allocator that never gives memory back and writes zeros over what is freed: a read after

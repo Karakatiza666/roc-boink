@@ -90,6 +90,70 @@ pub const Options = struct {
     /// its errors come from the uncaptured-error callback while G encodes and submits it, with
     /// no spin on the events. Null: on in Debug builds only. Task lists always have scopes.
     frame_scopes: ?bool = null,
+    /// Tests: the event log of G and P (frame-pipelining.md 12.1). Null: no log.
+    log: ?*EventLog = null,
+};
+
+/// The counts of the pipelining of G and P (frame-pipelining.md 12.1), under the service lock.
+pub const PipeStats = struct {
+    /// Frame lists that waited at least one round for their gate.
+    gate_waits: u64 = 0,
+    /// Frame lists that ran while the global gate (all records handed before them) would have
+    /// held them.
+    gate_open_early: u64 = 0,
+    /// Rounds of G deferred because P had the device lock.
+    g_deferred: u64 = 0,
+    /// Broadcasts of `frame_cv` (a change of `frame_run`, a loss, the end of G).
+    frame_signals: u64 = 0,
+    /// Wakes of the waiters of `frame_cv` (each return from a wait).
+    frame_wakes: u64 = 0,
+    /// The threads that wait in `waitFrameRun` now.
+    frame_waiters: u32 = 0,
+    /// Blocking polls of G (a wait for the GPU in a round).
+    g_wait_polls: u64 = 0,
+};
+
+/// A test log of ordered events of G and P: a fixed ring under its own lock. Tests assert the
+/// order of events, never a time.
+pub const EventLog = struct {
+    pub const Who = enum(u8) { g, p, ui };
+    pub const Ev = enum(u8) { list_run, list_submit, rec_take, rec_submit, acquire, present, gate_wait, g_deferred, answer, g_wait_poll };
+    pub const Entry = struct { thread: Who, ev: Ev, seq: u64, handle: u64 };
+    pub const cap = 4096;
+
+    m: Lock = .{},
+    items: [cap]Entry = undefined,
+    n: usize = 0,
+
+    pub fn add(l: *EventLog, thread: Who, ev: Ev, seq: u64, handle: u64) void {
+        l.m.lock();
+        defer l.m.unlock();
+        if (l.n == cap) return;
+        l.items[l.n] = .{ .thread = thread, .ev = ev, .seq = seq, .handle = handle };
+        l.n += 1;
+    }
+
+    /// The place of the first `ev` with `seq`, else null.
+    pub fn find(l: *EventLog, ev: Ev, seq: u64) ?usize {
+        l.m.lock();
+        defer l.m.unlock();
+        for (l.items[0..l.n], 0..) |e, i| if (e.ev == ev and e.seq == seq) return i;
+        return null;
+    }
+
+    pub fn count(l: *EventLog, ev: Ev) usize {
+        l.m.lock();
+        defer l.m.unlock();
+        var k: usize = 0;
+        for (l.items[0..l.n]) |e| k += @intFromBool(e.ev == ev);
+        return k;
+    }
+
+    pub fn clear(l: *EventLog) void {
+        l.m.lock();
+        defer l.m.unlock();
+        l.n = 0;
+    }
 };
 
 /// The counts of the replay (docs/design/perf/bindgroup-cache.md 7): totals of every list, and
@@ -160,6 +224,10 @@ const Job = struct {
     gate: u64 = 0,
     /// A parked kind 125 or 136 that runs now: it is not parked again.
     unparked: bool = false,
+    /// A frame list: the global gate, P's count of records when it was queued (`gate_open_early`).
+    all_gate: u64 = 0,
+    /// A frame list waited for its gate at least once (`gate_waits`).
+    gate_waited: bool = false,
 };
 
 pub const Service = struct {
@@ -207,6 +275,8 @@ pub const Service = struct {
     uncaptured: std.atomic.Value(u32) = .init(0),
     /// Under the lock.
     stats: ListStats = .{},
+    /// Under the lock.
+    pipe: PipeStats = .{},
     /// GPU thread state.
     gpu: Gpu = undefined,
 
@@ -315,7 +385,7 @@ pub const Service = struct {
     /// gives the gate). The jobs behind it wait too, so the order stays.
     pub fn frameListAfter(s: *Service, list: []const u8, frame: u64, arrival: bool, gate: u64) !void {
         const b = try s.gpa.dupe(u8, list);
-        s.push(.{ .op = .frame_list, .num = frame, .body = b, .arrival = arrival, .gate = gate }) catch |e| {
+        s.push(.{ .op = .frame_list, .num = frame, .body = b, .arrival = arrival, .gate = gate, .all_gate = gate }) catch |e| {
             s.gpa.free(b);
             return e;
         };
@@ -380,11 +450,14 @@ pub const Service = struct {
         s.lock.lock();
         defer s.lock.unlock();
         const end = monoNs() + @as(u64, ms) * std.time.ns_per_ms;
+        s.pipe.frame_waiters += 1;
+        defer s.pipe.frame_waiters -= 1;
         while (s.frame_run < frame) {
             if (s.gpu.isLost() or s.gpu.stopping or s.g_done) return false;
             const now = monoNs();
             if (now >= end) return false;
             s.frame_cv.timedWait(&s.lock, @intCast(@max((end - now) / std.time.ns_per_ms, 1)));
+            s.pipe.frame_wakes += 1;
         }
         return true;
     }
@@ -450,6 +523,18 @@ pub const Service = struct {
             if (s.takeFrameLocked()) |a| return a;
             s.answers_cv.wait(&s.lock);
         }
+    }
+
+    /// The counts of the pipelining of G and P.
+    pub fn pipeStats(s: *Service) PipeStats {
+        s.lock.lock();
+        defer s.lock.unlock();
+        return s.pipe;
+    }
+
+    /// Test log: an event of G or P (no log: nothing).
+    pub fn note(s: *Service, thread: EventLog.Who, ev: EventLog.Ev, seq: u64, handle: u64) void {
+        if (s.opts.log) |l| l.add(thread, ev, seq, handle);
     }
 
     /// The bind groups and dispatches of the replay (under the lock).
@@ -576,6 +661,7 @@ pub const Service = struct {
 
     /// GPU thread: post an answer and wake the host.
     fn answer(s: *Service, ticket: u64, a: Answer) void {
+        s.note(.g, .answer, ticket, 0);
         s.lock.lock();
         s.done.put(s.gpa, ticket, a) catch {
             var x = a;
@@ -645,19 +731,42 @@ pub const Service = struct {
             // Each round (a job and a poll) holds the device lock; G never waits for it.
             seen_kicks = s.kicks;
             if (!s.dev.tryG()) {
+                s.pipe.g_deferred += 1;
                 s.lock.unlock();
+                s.note(.g, .g_deferred, 0, 0);
                 deferred = true;
                 continue;
             }
             var job: ?Job = null;
+            var gate_wait: ?u64 = null;
             if (s.jobs.items.len > 0) {
-                if (s.gateOpen(&s.jobs.items[0])) job = s.jobs.orderedRemove(0) else deferred = true;
+                const head = &s.jobs.items[0];
+                if (s.gateOpen(head)) {
+                    if (head.op == .frame_list and head.all_gate > 0) {
+                        if (s.present_gate) |g| if (g.load(.acquire) < head.all_gate) {
+                            s.pipe.gate_open_early += 1;
+                        };
+                    }
+                    job = s.jobs.orderedRemove(0);
+                } else {
+                    deferred = true;
+                    if (!head.gate_waited) {
+                        head.gate_waited = true;
+                        s.pipe.gate_waits += 1;
+                        gate_wait = head.num;
+                    }
+                }
             }
             s.lock.unlock();
+            if (gate_wait) |f| s.note(.g, .gate_wait, f, 0);
             var ran: ?u64 = null;
             if (job) |*j| {
-                if (j.op == .frame_list) ran = j.num;
+                if (j.op == .frame_list) {
+                    ran = j.num;
+                    s.note(.g, .list_run, j.num, 0);
+                }
                 s.gpu.run(j);
+                if (j.op == .frame_list) s.note(.g, .list_submit, j.num, 0);
                 s.dropJob(j);
             }
             s.gpu.poll();
@@ -669,12 +778,14 @@ pub const Service = struct {
                 s.lock.lock();
                 if (ran) |f| s.frame_run = @max(s.frame_run, f);
                 lost_woken = lost_woken or lost;
+                s.pipe.frame_signals += 1;
                 s.frame_cv.broadcast();
                 s.lock.unlock();
             }
         }
         s.lock.lock();
         s.g_done = true;
+        s.pipe.frame_signals += 1;
         s.frame_cv.broadcast();
         s.lock.unlock();
         s.dev.endG();
@@ -1852,6 +1963,10 @@ const Gpu = struct {
 
     /// Copy `size` bytes of `src` at `off` into a mapped buffer and give them (owned).
     fn readBack(g: *Gpu, enc: c.WGPUCommandEncoder, tmp: c.WGPUBuffer, size: u64) ?[]u8 {
+        g.s.lock.lock();
+        g.s.pipe.g_wait_polls += 1;
+        g.s.lock.unlock();
+        g.s.note(.g, .g_wait_poll, 0, 0);
         const cmd = lib.wgpuCommandEncoderFinish(enc, null);
         const idx = lib.wgpuQueueSubmitForIndex(g.queue, 1, &cmd);
         lib.wgpuCommandBufferRelease(cmd);

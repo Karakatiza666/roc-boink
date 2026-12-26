@@ -66,6 +66,29 @@ pub const Stats = struct {
     stale: u64 = 0,
     /// Records whose frame list did not run in 2 s.
     late: u64 = 0,
+    /// Configures after an Outdated or Lost acquire.
+    reconfigured: u64 = 0,
+};
+
+/// One scripted acquire of a fake surface (`Present.addFake`).
+pub const FakeAcquire = enum { ok, timeout, outdated, lost };
+
+/// What a fake surface counts (`Present.fakeState`).
+pub const FakeState = struct {
+    /// P waits at the latch now (in place of a Fifo wait).
+    waiting: u32 = 0,
+    acquires: u64 = 0,
+    presents: u64 = 0,
+};
+
+/// A fake surface: an offscreen texture with a script of acquire results and a latch. Each acquire
+/// takes one permit of the latch (`fakeRelease`), under the surface lock, as a Fifo acquire blocks.
+const Fake = struct {
+    script: [16]FakeAcquire = undefined,
+    n: usize = 0,
+    at: usize = 0,
+    permits: u32 = 0,
+    state: FakeState = .{},
 };
 
 const max_slots = 2;
@@ -83,6 +106,8 @@ const Win = struct {
     /// The window texture has CopySrc (reads of the window).
     can_copy: bool = false,
     visible: bool = true,
+    /// Tests: a fake surface (`addFake`).
+    fake: ?Fake = null,
     slots: u8,
     records: [max_slots]uiframe.Record,
     busy: [max_slots]bool = @splat(false),
@@ -102,6 +127,7 @@ const Tex = struct {
 const Ctl = struct {
     op: enum { add, remove },
     native: gpu.Native = .none,
+    fake: ?[]const FakeAcquire = null,
     w: u32 = 0,
     h: u32 = 0,
     id: u32 = 0,
@@ -216,6 +242,33 @@ pub const Present = struct {
     /// A window that draws into a texture (BGRA8Unorm): no surface, no acquire, no present.
     pub fn addOffscreen(p: *Present, w: u32, h: u32) !u32 {
         return p.add(.none, w, h);
+    }
+
+    /// Tests: a window with a fake surface (12.1): an offscreen texture whose acquires follow
+    /// `script` (then `ok`), and wait at a latch for a permit (`fakeRelease`) in place of a Fifo
+    /// wait. The same on lavapipe, SwiftShader and hardware.
+    pub fn addFake(p: *Present, w: u32, h: u32, script: []const FakeAcquire) !u32 {
+        if (script.len > 16) return error.NoSurface;
+        var ct: Ctl = .{ .op = .add, .native = .none, .w = w, .h = h, .fake = script };
+        p.control(&ct);
+        if (!ct.ok) return error.NoSurface;
+        return ct.id;
+    }
+
+    /// Tests: let `n` more acquires of the fake surface of window `id` through.
+    pub fn fakeRelease(p: *Present, id: u32, n: u32) void {
+        p.m.lock();
+        defer p.m.unlock();
+        const w = p.findLocked(id) orelse return;
+        if (w.fake) |*f| f.permits += n;
+        p.cv.broadcast();
+    }
+
+    pub fn fakeState(p: *Present, id: u32) FakeState {
+        p.m.lock();
+        defer p.m.unlock();
+        const w = p.findLocked(id) orelse return .{};
+        return if (w.fake) |f| f.state else .{};
     }
 
     fn add(p: *Present, native: gpu.Native, w: u32, h: u32) !u32 {
@@ -410,6 +463,7 @@ pub const Present = struct {
             const w = p.findLocked(r.window);
             const visible = if (w) |x| x.visible else false;
             p.m.unlock();
+            p.s.note(.p, .rec_take, r.seq, 0);
             if (p.opts.test_delay_ms > 0) p.napMs(p.opts.test_delay_ms);
             const kind = p.draw(r, w, visible);
             // The record is the UI's again once free.
@@ -447,6 +501,11 @@ pub const Present = struct {
             .add => {
                 const w = p.gpa.create(Win) catch return;
                 w.* = .{ .id = 0, .slots = p.opts.slots, .records = .{ uiframe.Record.init(p.gpa), uiframe.Record.init(p.gpa) } };
+                if (ct.fake) |sc| {
+                    var f: Fake = .{ .n = sc.len };
+                    @memcpy(f.script[0..sc.len], sc);
+                    w.fake = f;
+                }
                 p.surfaceHold();
                 const ok = p.openWindow(w, ct.native, @max(ct.w, 1), @max(ct.h, 1));
                 p.surfaceRelease();
@@ -805,13 +864,16 @@ pub const Present = struct {
         const draws_window = r.window_part and visible and r.w > 0 and r.h > 0 and buffers_ok;
         if (draws_window) {
             p.surfaceHold();
-            if (w.surface == null) {
+            if (w.fake != null) {
+                frame_tex = p.fakeAcquire(w, r, &kind);
+            } else if (w.surface == null) {
                 if (w.w != r.w or w.h != r.h) _ = p.sizeOffscreen(w, r.w, r.h);
                 frame_tex = w.offscreen;
             } else {
                 frame_tex = p.acquire(w, r, &st, &kind);
             }
             p.surfaceRelease();
+            if (frame_tex != null) p.s.note(.p, .acquire, r.seq, 0);
         }
         if (frame_tex == null and draws_window) kind = .throttled;
         if (r.seq == p.opts.test_throttle) kind = .throttled;
@@ -823,6 +885,7 @@ pub const Present = struct {
         var n_pending: usize = 0;
         if (buffers_ok) p.encode(r, w, frame_tex, &targets, &pending, &n_pending);
         p.release();
+        p.s.note(.p, .rec_submit, r.seq, 0);
         p.opened(r.seq);
         gate_open = true;
 
@@ -832,6 +895,14 @@ pub const Present = struct {
             if (frame_tex != null) _ = lib.wgpuSurfacePresent(w.surface);
             lib.wgpuTextureRelease(st.texture);
             p.surfaceRelease();
+            if (frame_tex != null) p.s.note(.p, .present, r.seq, 0);
+        } else if (w.fake != null and frame_tex != null) {
+            p.surfaceHold();
+            p.m.lock();
+            w.fake.?.state.presents += 1;
+            p.m.unlock();
+            p.surfaceRelease();
+            p.s.note(.p, .present, r.seq, 0);
         }
         if (frame_tex != null) p.count("presented");
         p.hold();
@@ -856,6 +927,7 @@ pub const Present = struct {
                 c.WGPUSurfaceGetCurrentTextureStatus_Outdated, c.WGPUSurfaceGetCurrentTextureStatus_Lost => {
                     if (st.texture != null) lib.wgpuTextureRelease(st.texture);
                     st.texture = null;
+                    p.count("reconfigured");
                     if (!p.configure(w, r.w, r.h)) return null;
                 },
                 c.WGPUSurfaceGetCurrentTextureStatus_Timeout => {
@@ -869,6 +941,39 @@ pub const Present = struct {
                     if (st.texture != null) lib.wgpuTextureRelease(st.texture);
                     st.texture = null;
                     return null;
+                },
+            }
+        }
+        return null;
+    }
+
+    /// The acquire of a fake surface: a permit of the latch, then the next result of the script.
+    /// Outdated and Lost configure again once, as `acquire`.
+    fn fakeAcquire(p: *Present, w: *Win, r: *const uiframe.Record, kind: *Event.Kind) c.WGPUTexture {
+        if (w.w != r.w or w.h != r.h) _ = p.sizeOffscreen(w, r.w, r.h);
+        var tries: u32 = 0;
+        while (tries < 2) : (tries += 1) {
+            p.m.lock();
+            const f = &w.fake.?;
+            f.state.waiting += 1;
+            p.cv.broadcast();
+            while (f.permits == 0 and !p.stopping) p.cv.wait(&p.m);
+            f.state.waiting -= 1;
+            if (f.permits > 0) f.permits -= 1;
+            const step: FakeAcquire = if (f.at < f.n) f.script[f.at] else .ok;
+            f.at += 1;
+            f.state.acquires += 1;
+            p.m.unlock();
+            switch (step) {
+                .ok => return w.offscreen,
+                .timeout => {
+                    kind.* = .throttled;
+                    p.count("throttled");
+                    return null;
+                },
+                .outdated, .lost => {
+                    p.count("reconfigured");
+                    if (!p.sizeOffscreen(w, r.w, r.h)) return null;
                 },
             }
         }

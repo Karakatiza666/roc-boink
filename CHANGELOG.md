@@ -22,6 +22,8 @@
 - Check hosts: the frame counters have `largest`, the largest single Roc request of one turn (`(host expect frame-stats largest max N)`, web `stat_all(29)`). The web allocator and the DVUI spec hosts feed it (`framestats.note`). rocconstein's browser checks read it to see a store copy that stays inside the allowance of 2 allocations.
 - DVUI GPU host: `Present.stop` detaches P's count of records from the GPU service, so a gated frame list that is still queued runs and does not read freed memory. P's wait for a frame list and its wait for the device lock use condition variables, with no 10 ms or 1 ms steps; G, the host and P wait on separate condition variables.
 
+- DVUI GPU host tests: an event log of G and P (`gpu.EventLog`), the counts of `Service.pipeStats` (gate waits, deferred rounds, wakes of P), and a fake surface (`Present.addFake`) with a script of acquire results and a latch in place of a Fifo wait. The test of the gate waits for a count, not for 150 ms.
+
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)
