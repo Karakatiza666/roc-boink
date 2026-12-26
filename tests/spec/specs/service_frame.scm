@@ -51,7 +51,7 @@
     (only web (wait 500))
     (click (css "#show"))
     (only dvui
-      (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 unsupported core GpuDevice: libboink_gpu.so is not in this app"))
+      (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 unsupported core GpuDevice: the boink_gpu library is not in this app"))
     (only web
       (expect-text (css "#shown") "6.1 1:4=6@6; 7.0 unsupported WebGPU: no adapter"))
     (only blitz

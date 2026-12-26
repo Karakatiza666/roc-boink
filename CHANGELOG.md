@@ -1,3 +1,9 @@
+## Unreleased
+
+### Changed
+
+- DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
+
 ## 0.0.9 (2026-12-26)
 
 ### Breaking

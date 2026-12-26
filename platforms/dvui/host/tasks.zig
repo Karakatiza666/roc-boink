@@ -2339,8 +2339,9 @@ const gpu_lib_name = switch (builtin.os.tag) {
     else => "libboink_gpu.so",
 };
 
-/// The text of status 3: the library is not beside the program, or the window host has no GPU.
-const gpu_not_in_app = if (gpu_none) "core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)" else "core GpuDevice: " ++ gpu_lib_name ++ " is not in this app";
+/// The text of status 3: the library is not beside the program, or the window host has no GPU. It is
+/// the same on every OS (the specs check it): no file name.
+const gpu_not_in_app = if (gpu_none) "core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)" else "core GpuDevice: the boink_gpu library is not in this app";
 
 const dl = if (builtin.os.tag == .windows) struct {
     extern "kernel32" fn LoadLibraryA(path: [*:0]const u8) callconv(.winapi) ?*anyopaque;
