@@ -203,8 +203,12 @@ const Canvas = struct {
     color: u64,
 
     fn init(s: *gpu.Service) !Canvas {
-        const t = try s.submit(128, 0, "canvas", "", 1);
-        s.surfaceReady("canvas", .none, 16, 16);
+        return initNamed(s, "canvas");
+    }
+
+    fn initNamed(s: *gpu.Service, name: []const u8) !Canvas {
+        const t = try s.submit(128, 0, name, "", 1);
+        s.surfaceReady(name, .none, 16, 16);
         var sf = s.wait(t);
         defer sf.deinit(gpa);
         try expect200(&sf);
@@ -254,8 +258,9 @@ test "present: the canvas texture of the app is drawn after the frame list of it
     try std.testing.expectEqual(@as(u64, 0), f.p.statsNow().late);
 }
 
-test "present: two records per window and the gate: the canvas is never newer than the record" {
-    var f = try Fix.init(2) orelse return error.SkipZigTest;
+test "present: two records per window and the gate: the canvas is never newer than the record (T-gate-1, T-gate-3)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initWith(.{ .slots = 2 }, &log) orelse return error.SkipZigTest;
     defer f.deinit();
     const cv = try Canvas.init(f.s);
     var out1: [W * H * 4]u8 = undefined;
@@ -287,6 +292,93 @@ test "present: two records per window and the gate: the canvas is never newer th
     try expectPx(&out1, 8, 8, .{ 200, 0, 0, 255 });
     try expectPx(&out2, 8, 8, .{ 0, 0, 200, 255 });
     try std.testing.expectEqual(@as(u32, 2), f.p.freeSlots(f.win));
+    // The list of frame 2 writes the canvas of record 1: it ran after P submitted record 1.
+    const sub = log.find(.rec_submit, s1) orelse return error.NoEvent;
+    const run2 = log.find(.list_run, 2) orelse return error.NoEvent;
+    try std.testing.expect(sub < run2);
+    try std.testing.expectEqual(@as(u64, 0), f.s.pipeStats().gate_open_early);
+}
+
+test "present: the gate is per surface: a list that writes another canvas runs at once (T-gate-2)" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const a = try Canvas.initNamed(f.s, "ca");
+    const b = try Canvas.initNamed(f.s, "cb");
+    var out: [W * H * 4]u8 = undefined;
+    f.p.testKeepRecords(true);
+    try a.send(f.p, 1, .{ 200, 0, 0, 255 });
+    const r1 = try f.record(1);
+    try quad(r1, .{ .canvas = .{ .handle = a.handle } }, .over, 0, 0, W, H, white, null);
+    try r1.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+    const s1 = try f.p.hand(r1);
+    // List 2 writes canvas B only: it runs while P still keeps record 1.
+    try b.send(f.p, 2, .{ 0, 0, 200, 255 });
+    try std.testing.expect(f.s.waitFrameRun(2, 20000));
+    try std.testing.expectEqual(@as(u64, 0), f.p.finishedCount());
+    try std.testing.expectEqual(@as(u64, 1), f.s.pipeStats().gate_open_early);
+    f.p.testKeepRecords(false);
+    f.p.wait(s1);
+    try std.testing.expect(r1.readsOk());
+    try expectPx(&out, 8, 8, .{ 200, 0, 0, 255 });
+}
+
+test "present: the gate keeps the order of the queue: a kind behind a gated list waits (T-gate-4)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initWith(.{ .slots = 2 }, &log) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    f.p.testKeepRecords(true);
+    const r1 = try f.record(0);
+    try quad(r1, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, W, H, white, null);
+    const s1 = try f.p.hand(r1);
+    try cv.send(f.p, 2, .{ 0, 0, 200, 255 });
+    const t = try f.s.submit(137, 0, "", "", 0);
+    try until(f.s, struct {
+        fn c(s: *gpu.Service) bool {
+            return s.pipeStats().gate_waits >= 1;
+        }
+    }.c);
+    if (f.s.take(t)) |x| {
+        var y = x;
+        y.deinit(gpa);
+        return error.TestUnexpectedResult;
+    }
+    f.p.testKeepRecords(false);
+    f.p.wait(s1);
+    var ans = f.s.wait(t);
+    defer ans.deinit(gpa);
+    try expect200(&ans);
+    const run2 = log.find(.list_run, 2) orelse return error.NoEvent;
+    const answered = log.find(.answer, t) orelse return error.NoEvent;
+    try std.testing.expect(run2 < answered);
+}
+
+test "present: the gate falls back to all records when a record samples 9 canvases (T-gate-5)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initWith(.{ .slots = 2 }, &log) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const a = try Canvas.initNamed(f.s, "ca");
+    const b = try Canvas.initNamed(f.s, "cb");
+    f.p.testKeepRecords(true);
+    const r1 = try f.record(0);
+    try quad(r1, .{ .canvas = .{ .handle = a.handle } }, .over, 0, 0, 8, 8, white, null);
+    // 8 more canvas handles (no such surface: stale draws) overflow the 8 samples of a record.
+    for (0..8) |i| try quad(r1, .{ .canvas = .{ .handle = 100000 + i } }, .over, 0, 0, 8, 8, white, null);
+    const s1 = try f.p.hand(r1);
+    // List 2 writes canvas B, which record 1 does not name: with the overflow it still waits.
+    try b.send(f.p, 2, .{ 0, 0, 200, 255 });
+    try until(f.s, struct {
+        fn c(s: *gpu.Service) bool {
+            return s.pipeStats().gate_waits >= 1;
+        }
+    }.c);
+    f.p.testKeepRecords(false);
+    f.p.wait(s1);
+    try std.testing.expect(f.s.waitFrameRun(2, 20000));
+    const sub = log.find(.rec_submit, s1) orelse return error.NoEvent;
+    const run2 = log.find(.list_run, 2) orelse return error.NoEvent;
+    try std.testing.expect(sub < run2);
+    try std.testing.expectEqual(@as(u64, 0), f.s.pipeStats().gate_open_early);
 }
 
 test "present: a hidden window keeps the ops and the targets of its records" {

@@ -94,6 +94,58 @@ pub const Options = struct {
     log: ?*EventLog = null,
 };
 
+/// The gate of a frame list (frame-pipelining.md 4.4): for each canvas handle that a record
+/// handed and not yet submitted samples, the highest sequence number of such a record. P makes it
+/// under its lock when the list is queued (`Present.frameList`).
+pub const GateSnap = struct {
+    pub const max = 8;
+    handles: [max]u64 = undefined,
+    seqs: [max]u64 = undefined,
+    n: u8 = 0,
+    /// A record sampled more canvases than fit: every list that writes a surface waits for `all_seq`.
+    all: bool = false,
+    /// P's count of handed records when the list was queued (the global gate); 0: no gate.
+    all_seq: u64 = 0,
+
+    pub fn add(sn: *GateSnap, handle: u64, seq: u64) void {
+        for (sn.handles[0..sn.n], 0..) |h, i| if (h == handle) {
+            sn.seqs[i] = @max(sn.seqs[i], seq);
+            return;
+        };
+        if (sn.n == max) {
+            sn.all = true;
+            return;
+        }
+        sn.handles[sn.n] = handle;
+        sn.seqs[sn.n] = seq;
+        sn.n += 1;
+    }
+};
+
+/// The surfaces that a frame list writes (render pass targets and storage textures of
+/// dispatches): at most 8, else `all`.
+pub const WriteSet = struct {
+    handles: [8]u64 = undefined,
+    n: u8 = 0,
+    all: bool = false,
+
+    fn add(ws: *WriteSet, handle: u64) void {
+        for (ws.handles[0..ws.n]) |h| if (h == handle) return;
+        if (ws.n == ws.handles.len) {
+            ws.all = true;
+            return;
+        }
+        ws.handles[ws.n] = handle;
+        ws.n += 1;
+    }
+
+    fn has(ws: *const WriteSet, handle: u64) bool {
+        if (ws.all) return true;
+        for (ws.handles[0..ws.n]) |h| if (h == handle) return true;
+        return false;
+    }
+};
+
 /// The counts of the pipelining of G and P (frame-pipelining.md 12.1), under the service lock.
 pub const PipeStats = struct {
     /// Frame lists that waited at least one round for their gate.
@@ -220,12 +272,12 @@ const Job = struct {
     w: u32 = 0,
     h: u32 = 0,
     arrival: bool = false,
-    /// A frame list runs when P's count of records reaches this (0: at once).
-    gate: u64 = 0,
+    /// A frame list: the records of P that it waits for (`GateSnap`; `all_seq` 0: none).
+    snap: GateSnap = .{},
+    /// A frame list: the count of P that its gate needs, once G has worked it out.
+    need: ?u64 = null,
     /// A parked kind 125 or 136 that runs now: it is not parked again.
     unparked: bool = false,
-    /// A frame list: the global gate, P's count of records when it was queued (`gate_open_early`).
-    all_gate: u64 = 0,
     /// A frame list waited for its gate at least once (`gate_waits`).
     gate_waited: bool = false,
 };
@@ -381,11 +433,17 @@ pub const Service = struct {
         return s.frameListAfter(list, frame, arrival, 0);
     }
 
-    /// `frameList` that runs only when P has submitted or skipped `gate` records (`present.zig`
-    /// gives the gate). The jobs behind it wait too, so the order stays.
+    /// `frameList` that runs only when P has submitted or skipped `gate` records. The jobs behind
+    /// it wait too, so the order stays.
     pub fn frameListAfter(s: *Service, list: []const u8, frame: u64, arrival: bool, gate: u64) !void {
+        return s.frameListGated(list, frame, arrival, .{ .all = true, .all_seq = gate });
+    }
+
+    /// `frameList` with a per-surface gate (`present.zig` gives the snapshot): it waits only for
+    /// the records that sample a surface that it writes. The jobs behind it wait too.
+    pub fn frameListGated(s: *Service, list: []const u8, frame: u64, arrival: bool, snap: GateSnap) !void {
         const b = try s.gpa.dupe(u8, list);
-        s.push(.{ .op = .frame_list, .num = frame, .body = b, .arrival = arrival, .gate = gate, .all_gate = gate }) catch |e| {
+        s.push(.{ .op = .frame_list, .num = frame, .body = b, .arrival = arrival, .snap = snap }) catch |e| {
             s.gpa.free(b);
             return e;
         };
@@ -672,11 +730,19 @@ pub const Service = struct {
         s.opts.wake(s.opts.ctx, ticket);
     }
 
-    /// A frame list with a gate waits for P's count of records.
-    fn gateOpen(s: *Service, j: *const Job) bool {
-        if (j.op != .frame_list or j.gate == 0) return true;
+    /// A frame list with a gate waits for P's count of records: up to the records that sample a
+    /// surface that the list writes (G, under the lock, at the head of the queue).
+    fn gateOpen(s: *Service, j: *Job) bool {
+        if (j.op != .frame_list or j.snap.all_seq == 0) return true;
         const g = s.present_gate orelse return true;
-        return g.load(.acquire) >= j.gate;
+        const done = g.load(.acquire);
+        if (done >= j.snap.all_seq) return true;
+        const need = j.need orelse blk: {
+            const n = s.gpu.gateNeed(j);
+            j.need = n;
+            break :blk n;
+        };
+        return done >= need;
     }
 
     fn threadMain(s: *Service) void {
@@ -742,8 +808,8 @@ pub const Service = struct {
             if (s.jobs.items.len > 0) {
                 const head = &s.jobs.items[0];
                 if (s.gateOpen(head)) {
-                    if (head.op == .frame_list and head.all_gate > 0) {
-                        if (s.present_gate) |g| if (g.load(.acquire) < head.all_gate) {
+                    if (head.op == .frame_list and head.snap.all_seq > 0) {
+                        if (s.present_gate) |g| if (g.load(.acquire) < head.snap.all_seq) {
                             s.pipe.gate_open_early += 1;
                         };
                     }
@@ -1962,6 +2028,49 @@ const Gpu = struct {
     }
 
     /// Copy `size` bytes of `src` at `off` into a mapped buffer and give them (owned).
+    /// The count of P that a frame list waits for (frame-pipelining.md 4.4): the highest seq of
+    /// its snapshot whose canvas the list writes; `all_seq` when the snapshot overflowed; 0 when
+    /// it writes no sampled surface. G only (the handle table).
+    fn gateNeed(g: *Gpu, j: *const Job) u64 {
+        const sn = &j.snap;
+        if (sn.n == 0 and !sn.all) return 0;
+        const ws = g.writeSet(j.body);
+        if (ws.n == 0 and !ws.all) return 0;
+        if (sn.all) return sn.all_seq;
+        var need: u64 = 0;
+        for (sn.handles[0..sn.n], sn.seqs[0..sn.n]) |h, seq| {
+            if (ws.has(h)) need = @max(need, seq);
+        }
+        return need;
+    }
+
+    /// The surfaces that a frame list writes: the target of a render pass and the surfaces bound
+    /// to a dispatch. Each record kind is classified here (no `else`), so a new kind does not
+    /// compile until it is. A list that does not decode writes `all` (it fails its check anyway).
+    fn writeSet(g: *Gpu, list: []const u8) WriteSet {
+        var ws: WriteSet = .{};
+        var it = commands.Iterator.init(list) catch return .{ .all = true };
+        while (it.next() catch return .{ .all = true }) |r| {
+            const cmd = commands.decode(r) catch return .{ .all = true };
+            switch (cmd) {
+                .begin_pass => |b| if (g.isSurface(b.target)) ws.add(b.target),
+                .dispatch => |d| for (0..d.n) |k| {
+                    const id = d.entry(k).id;
+                    if (g.isSurface(id)) ws.add(id);
+                },
+                // Buffers, textures (WriteTexture takes no surface), and the state of a pass.
+                .write, .copy, .clear, .read, .nothing, .post, .end_pass, .pipeline, .group, .vertex, .index, .draw, .draw_indexed, .viewport, .scissor, .draw_indirect, .draw_indexed_indirect, .write_texture, .later => {},
+            }
+            if (ws.all) return ws;
+        }
+        return ws;
+    }
+
+    fn isSurface(g: *Gpu, id: u64) bool {
+        const e = g.handles.getAny(id) orelse return false;
+        return e.kind == .surface;
+    }
+
     fn readBack(g: *Gpu, enc: c.WGPUCommandEncoder, tmp: c.WGPUBuffer, size: u64) ?[]u8 {
         g.s.lock.lock();
         g.s.pipe.g_wait_polls += 1;

@@ -91,8 +91,8 @@ muts = [
     # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
     ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),
     ("P: the canvas texture is not bound", P, "const t = p.s.canvasTexture(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),
-    ("P: frame lists have no gate", P, "try p.s.frameListAfter(list, frame, arrival, gate);", "try p.s.frameListAfter(list, frame, arrival, gate * 0);", "present: two records"),
-    ("G: the gate is always open", G, "return g.load(.acquire) >= j.gate;", "return g.load(.acquire) >= 0;", "present: two records"),
+    ("P: frame lists have no gate", P, "snap.all_seq = p.handed;", "snap.all_seq = 0;", "present: two records"),
+    ("G: the gate is always open", G, "return done >= need;", "return done >= need * 0;", "present: two records"),
     ("P: the scissor is ignored", P, "lib.wgpuRenderPassEncoderSetScissorRect(e.pass, sx, sy, sw, sh);", "lib.wgpuRenderPassEncoderSetScissorRect(e.pass, 0, 0, e.tw, e.th);", "present: a record"),
     ("P: blend add as over", P, ".dstFactor = if (blend == .add) one else", ".dstFactor = if (blend == .copy) one else", "present: a record"),
     ("P: blend copy as over", P, "target.blend = if (blend == .copy) null else &bs;", "target.blend = &bs;", "present: a record"),
@@ -105,6 +105,11 @@ muts = [
     ("G: rounds ignore the device lock", G, "        if (d.owner != .none) {", "        if (false) {", "present: the device lock"),
     # Frame pipelining (docs/design/perf/frame-pipelining.md; perf-010 W10).
     ("wait: P wakes every 10 ms", G, "s.frame_cv.timedWait(&s.lock, @intCast(@max((end - now) / std.time.ns_per_ms, 1)));", "s.frame_cv.timedWait(&s.lock, 10);", "present: P waits for a frame list"),
+    ("gate: the write set is always empty", G, "if (g.isSurface(id)) ws.add(id);", "_ = id;", "present: two records"),
+    ("gate: the snapshot ignores the handle", G, "if (ws.has(h)) need = @max(need, seq);", "if (ws.has(h) or true) need = @max(need, seq);", "present: the gate is per surface"),
+    ("gate: the samples of a record are not filled", P, "const samples = Samples.of(r);", "const samples: Samples = .{};", "present: two records"),
+    ("gate: the overflow of the samples is ignored", P, "if (sm.all) snap.all = true;", "", "present: the gate falls back"),
+    ("gate: a kind behind a gated list runs first", G, "                } else {\n                    deferred = true;\n                    if (!head.gate_waited) {", "                } else if (s.jobs.items.len > 1 and s.jobs.items[1].op == .kind) {\n                    job = s.jobs.orderedRemove(1);\n                } else {\n                    deferred = true;\n                    if (!head.gate_waited) {", "present: the gate keeps the order"),
     ("stop: detachPresent not called", P, "        p.s.detachPresent();\n        for (p.wins.items) |w| {", "        for (p.wins.items) |w| {", "present: stop with a gated list"),
     # The recording side of a window of the DVUI GPU host (uirec.zig; uirec_test.zig).
     ("uirec: no mouse motion scale", R, "else pixel_width / window_width;", "else pixel_width / window_width * 0 + 1.0;", "uirec: the mouse"),

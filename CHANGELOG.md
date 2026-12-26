@@ -24,6 +24,8 @@
 
 - DVUI GPU host tests: an event log of G and P (`gpu.EventLog`), the counts of `Service.pipeStats` (gate waits, deferred rounds, wakes of P), and a fake surface (`Present.addFake`) with a script of acquire results and a latch in place of a Fifo wait. The test of the gate waits for a count, not for 150 ms.
 
+- DVUI GPU host: the gate of a frame list is per surface. A list waits only for the records handed before it that sample a canvas that the list writes (a render pass target or a storage texture of a dispatch). A list that writes no such canvas, such as most arrival lists, runs at once. A record that samples more than 8 canvases makes the lists wait for all records, as before. The order of the queue does not change.
+
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)

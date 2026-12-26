@@ -9,11 +9,12 @@
 //! | --- | --- |
 //! | UI | takes a free record of a window (`record`), writes it, hands it (`hand`); hands the frame list of each turn with `frameList`, before the record of that turn |
 //! | P | per record, in hand order: waits until G ran the frame list of `Record.frame`, runs the texture ops, acquires, encodes, submits, presents, then gives the record back (`Event.done`) |
-//! | G | the `gpu.Service` thread; a frame list waits until P has submitted the records handed before it, so the queue keeps "UI pass of frame f" before "app work of frame f + 1" |
+//! | G | the `gpu.Service` thread; a frame list waits until P has submitted the records handed before it that sample a surface that the list writes, so the queue keeps "UI pass of frame f" before "app work of frame f + 1" on each canvas |
 //!
 //! The gate is what makes 2 records per window correct: without it, G writes the canvas of frame
 //! f + 1 before P samples it for the record of frame f (spike DVP0: newer content in 47 to 61 of 74
-//! checks with 2 records, none with 1).
+//! checks with 2 records, none with 1). It is per surface (docs/design/perf/frame-pipelining.md 4):
+//! a list that writes no canvas of an earlier record runs at once.
 //!
 //! P holds the device lock (`gpu.DeviceLock`) around its wgpu calls, and pushes no error scope.
 //! Stop P (`stop`) before the service.
@@ -92,6 +93,35 @@ const Fake = struct {
 };
 
 const max_slots = 2;
+
+/// The canvas handles that a record samples (its `.draw` steps), at most 8, else `all`.
+const Samples = struct {
+    h: [gpu.GateSnap.max]u64 = undefined,
+    n: u8 = 0,
+    all: bool = false,
+
+    fn of(r: *const uiframe.Record) Samples {
+        var s: Samples = .{};
+        for (r.steps.items) |st| switch (st) {
+            .draw => |d| switch (d.source) {
+                .canvas => |cv| s.add(cv.handle),
+                .none, .texture => {},
+            },
+            .target, .clear, .read => {},
+        };
+        return s;
+    }
+
+    fn add(s: *Samples, handle: u64) void {
+        for (s.h[0..s.n]) |x| if (x == handle) return;
+        if (s.n == s.h.len) {
+            s.all = true;
+            return;
+        }
+        s.h[s.n] = handle;
+        s.n += 1;
+    }
+};
 const timeout_frame_ms = 2000;
 
 const Win = struct {
@@ -111,6 +141,8 @@ const Win = struct {
     slots: u8,
     records: [max_slots]uiframe.Record,
     busy: [max_slots]bool = @splat(false),
+    /// The canvases that each handed record samples (the gate snapshot of `frameList`).
+    samples: [max_slots]Samples = @splat(.{}),
     queued: u32 = 0,
 };
 
@@ -166,6 +198,8 @@ pub const Present = struct {
     next_win: u32 = 1,
     handed: u64 = 0,
     finished: u64 = 0,
+    /// The record that P draws now (taken from `queue`, not yet back).
+    cur: ?*uiframe.Record = null,
     ctl: ?*Ctl = null,
     stopping: bool = false,
     paused: bool = false,
@@ -331,23 +365,48 @@ pub const Present = struct {
     /// Hand a record to P; its number (`wait`). In a frame loop the record of frame f goes before
     /// the frame list of f + 1, so that G writes the canvas of f + 1 after P has drawn f.
     pub fn hand(p: *Present, r: *uiframe.Record) !u64 {
+        // The canvases it samples, before the lock (the gate of later frame lists).
+        const samples = Samples.of(r);
         p.m.lock();
         defer p.m.unlock();
         try p.queue.append(p.gpa, r);
         p.handed += 1;
         r.seq = p.handed;
-        if (p.findLocked(r.window)) |w| w.queued += 1;
+        if (p.findLocked(r.window)) |w| {
+            w.queued += 1;
+            if (slotOf(w, r)) |i| w.samples[i] = samples;
+        }
         p.cv.broadcast();
         return r.seq;
     }
 
-    /// The frame list of a turn (`gpu.Service.frameList`): G runs it after P has submitted or skipped
-    /// the records handed before it. Every list goes here (arrival turns too), so the order stays.
+    fn slotOf(w: *Win, r: *const uiframe.Record) ?usize {
+        for (&w.records, 0..) |*x, i| if (x == r) return i;
+        return null;
+    }
+
+    /// The frame list of a turn (`gpu.Service.frameList`): G runs it after P has submitted or
+    /// skipped the records handed before it that sample a surface that the list writes
+    /// (frame-pipelining.md 4). Every list goes here (arrival turns too), so the order stays.
     pub fn frameList(p: *Present, list: []const u8, frame: u64, arrival: bool) !void {
+        var snap: gpu.GateSnap = .{};
         p.m.lock();
-        const gate = p.handed;
+        snap.all_seq = p.handed;
+        const done = p.processed.load(.acquire);
+        for (p.queue.items) |r| p.snapRecord(&snap, r, done);
+        if (p.cur) |r| p.snapRecord(&snap, r, done);
         p.m.unlock();
-        try p.s.frameListAfter(list, frame, arrival, gate);
+        try p.s.frameListGated(list, frame, arrival, snap);
+    }
+
+    /// Under `m`: a handed record that P has not submitted yet joins the snapshot.
+    fn snapRecord(p: *Present, snap: *gpu.GateSnap, r: *const uiframe.Record, done: u64) void {
+        if (r.seq <= done) return;
+        const w = p.findLocked(r.window) orelse return;
+        const i = slotOf(w, r) orelse return;
+        const sm = &w.samples[i];
+        if (sm.all) snap.all = true;
+        for (sm.h[0..sm.n]) |h| snap.add(h, r.seq);
     }
 
     /// The records handed, and those that P is done with (presented or skipped).
@@ -460,6 +519,7 @@ pub const Present = struct {
                 break;
             }
             const r = p.queue.orderedRemove(0);
+            p.cur = r;
             const w = p.findLocked(r.window);
             const visible = if (w) |x| x.visible else false;
             p.m.unlock();
@@ -470,6 +530,7 @@ pub const Present = struct {
             const ev: Event = .{ .kind = kind, .window = r.window, .seq = r.seq, .frame = r.frame };
             p.m.lock();
             if (w) |x| x.queued -= 1;
+            p.cur = null;
             p.free(r);
             p.finished = ev.seq;
             p.cv.broadcast();
