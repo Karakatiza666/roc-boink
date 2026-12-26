@@ -144,6 +144,7 @@ function check(b, d, env, arrival, memo) {
         continue;
       }
     }
+    const start = at;
     const args = (end - a) / 4;
     const arg = (j) => w(a + 4 * j);
     const big2 = (j) => big(a + 4 * j);
@@ -249,7 +250,7 @@ function check(b, d, env, arrival, memo) {
         uses.push(t);
       }
       Object.assign(r, { p, groups, entries, uses, key });
-      if (memo) memo[slot] = { epoch: env.cache.epoch, w: new Uint32Array(b.slice(at, end).buffer), r };
+      if (memo) memo[slot] = { epoch: env.cache.epoch, w: new Uint32Array(b.slice(start, end).buffer), r };
     } else if (op === 0x0206) {
       const e = want(8);
       if (e) return e;
