@@ -171,6 +171,10 @@ Explorer :: [].{
 		unsound : [None, Some({ im : BigFloat, re : BigFloat })],
 
 		view : Camera.View,
+
+		## Every pixel of `picture` has been finished once, up to the limit of its depth at least. Before that the layer
+		## under it has coarse pixels of other levels, which a frame may show, but which are not its own.
+		whole : Bool,
 	}
 
 	start : Explorer.Model
@@ -209,6 +213,7 @@ Explorer :: [].{
 		trash: [],
 		unsound: None,
 		view: Camera.home,
+		whole: Bool.False,
 	}
 
 	## For `boink dev`: a new build starts at the same view. The rest of the model stays behind:
@@ -412,12 +417,13 @@ Explorer :: [].{
 			_ => m.levels
 		}
 
-	## The levels for the planner: the kept picture counts when its pixels are on the lattice.
+	## The levels for the planner: the kept picture counts when its pixels are on the lattice, and all its own
+	## (`Model.whole`): what the planner copies from it into a level is taken as finished pixels later (`Render.move!`).
 	planned : Explorer.Model -> List(Levels.Level)
 	planned = |m| {
 		all = Explorer.shown(m)
 		match m.lattice {
-			Some({ lattice, .. }) => all.keep_if(|l| l.slot != Explorer.kept_slot or Levels.aligned(lattice, l.at))
+			Some({ lattice, .. }) => all.keep_if(|l| l.slot != Explorer.kept_slot or (m.whole and Levels.aligned(lattice, l.at)))
 			None => m.levels
 		}
 	}
@@ -656,7 +662,7 @@ draw! = |io| {
 	next = { ..blank, room: own }
 	moved = Render.move!(gpu, from, seen, level, next, spare).map_err(gpu_error)?
 	gone = if (from.room.capacity == room.capacity) [] else room_ids(from.room)
-	io.write!(|n| { ..n, flat: Bool.False, partial: None, picture: Some(moved.picture), slots: with_spare(n.slots, moved.spare), trash: n.trash.concat(gone) })
+	io.write!(|n| { ..n, flat: Bool.False, partial: None, picture: Some(moved.picture), slots: with_spare(n.slots, moved.spare), trash: n.trash.concat(gone), whole: Bool.False })
 	picture = moved.picture
 	part = |grid| {
 		place = Render.locate(grid, area, width, height)
@@ -700,7 +706,8 @@ draw! = |io| {
 	# Two passes can be on their way, so a drag may wait for both. Not shorter: at 3784 by 1512
 	# the states alone take more than 10 ms to read and write.
 	done = Render.refine!(gpu, target, picture, { look, orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80, turns }), plain, series, table }, keep!).map_err(gpu_error)?
-	io.write!(|n| { ..n, picture: Some(done.picture) })
+	# (A round after this resumes only pixels that are inside up to the limit of now.)
+	io.write!(|n| { ..n, picture: Some(done.picture), whole: Bool.True })
 	# Past the limit of the depth, while that frees pixels. A round takes a longer orbit where the
 	# one there ends before its limit.
 	spare_now = match io.read!(|n| n.slots) {

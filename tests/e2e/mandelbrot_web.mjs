@@ -87,16 +87,19 @@ async function open(args, init) {
 // far) until it is false again. The other dispatches go on. `boinkDeep`: the dispatches so far of the
 // step kernels that need an orbit. `boinkLate`: each answer of the GPU comes so many ms late, as on a
 // busy machine. `boinkRuns`: the dispatches so far of the step kernels, and of the others.
-// `boinkHalf`: the colours so far that read the states or the words that the last step kernel wrote, before a `lay` put them into a level. `boinkWork`: the dispatches so far of all kernels.
+// `boinkNext = true`: `boinkHold` from the next `carry` on, so that the first pass of the next render is held.
+// `boinkHalf`: the colours so far that read the states or the words that the last step kernel wrote, before a `lay` put them into a level. `boinkLays`: the dispatches of `lay` so far. `boinkWork`: the dispatches so far of all kernels.
 function hold() {
   window.boinkLate = 0;
   window.boinkRuns = [0, 0];
   window.boinkHalf = 0;
+  window.boinkLays = 0;
   const colour = new WeakSet();
   const lay = new WeakSet();
   // The step kernels with no states, for a band of a tile (`boinkBands`: the dispatches of them so far).
   const band = new WeakSet();
   window.boinkBands = 0;
+  const carry = new WeakSet();
   const parts = new WeakMap();
   let states = [];
   window.boinkHeld = 0;
@@ -119,6 +122,7 @@ function hold() {
     if (/mandelbrot\.Math\.(whole_)?(shallow|perturb)\b/.test(d.code)) orbit.add(m);
     if (/mandelbrot\.Math\.colour\b/.test(d.code)) colour.add(m);
     if (/mandelbrot\.Math\.lay\b/.test(d.code)) lay.add(m);
+    if (/mandelbrot\.Math\.carry_\w+/.test(d.code)) carry.add(m);
     return m;
   };
   device.createComputePipelineAsync = async function (d) {
@@ -128,6 +132,7 @@ function hold() {
     if (orbit.has(d.compute.module)) orbit.add(p);
     if (colour.has(d.compute.module)) colour.add(p);
     if (lay.has(d.compute.module)) lay.add(p);
+    if (carry.has(d.compute.module)) carry.add(p);
     return p;
   };
   const owner = new WeakMap();
@@ -142,6 +147,8 @@ function hold() {
     window.boinkRuns[step.has(p) ? 0 : 1]++;
     if (orbit.has(p)) window.boinkDeep++;
     if (band.has(p)) window.boinkBands++;
+    if (lay.has(p)) window.boinkLays++;
+    if (carry.has(p) && window.boinkNext) [window.boinkNext, window.boinkHold] = [false, true];
     return set.call(this, p);
   };
   const [group, bind] = [device.createBindGroup, pass.setBindGroup];
@@ -265,11 +272,12 @@ const pixels = async (what, least, samples = false) => {
 };
 // What the app kept is right: the canvas, whose pixels went on from older pictures and levels, in many
 // passes and up to a limit that rose, against the same view (limit, reference, samples) drawn from
-// nothing on the same GPU. Every pixel counts, also the chaotic ones.
+// nothing on the same GPU. Every pixel counts, also the chaotic ones, whose counts change with the iterations
+// that a series skips: when the app draws without it (its own check found a picture wrong), so does this.
 const exact = async (what) => {
   if (skips(`${what}: 0% of the pixels equal the same view drawn from nothing`)) return true;
   const got = await canvas();
-  const { equal } = against(got, (await draw(bare, twinned([...(await text('drawn')).split(' '), 'job']), got.width, got.height)).hex);
+  const { equal } = against(got, (await draw(bare, twinned([...(await text('drawn')).split(' '), ...((await text('method')).includes('no skips') ? ['unskipped'] : []), 'job']), got.width, got.height)).hex);
   return check(equal >= 0.9995, `${what}: ${percent(equal)} of the pixels equal the same view drawn from nothing (at least 99.95%)`);
 };
 // Of the pixels of `now` whose place `from(x, y)` in `old` is inside it, the share that show it.
@@ -734,6 +742,27 @@ if (mode === 'www') {
   await page.mouse.up();
   check(await works(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing'))), `the render goes on after a click (${await text('message')}, ${await text('timing')})`);
   await exact('after a click');
+  // A drag there and back stops a render that has finished no pixel. What the picture shows then are coarse
+  // pixels of a level, near the points and not on them: none of them may get into another level as its own, as
+  // the next render takes the pixels of a level as they are.
+  check(await idle(), 'the render before the one that a drag stops is over');
+  await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkNext = true)));
+  await page.setViewportSize({ width: 1050, height: 820 });
+  check(await until(() => page.evaluate(() => window.boinkHeld > 0), 60000), 'the first pass of a render is held');
+  await drag(9, 0, async () => {
+    // The first tile is held until the pointer is there: a strip of a coarse level. The levels with the pixels of
+    // the view and of the one a step out come after it, from what there is or as tiles: two `lay` for the strips at
+    // most, so the fourth is of those. Then the way back.
+    check(await until(() => page.evaluate(() => window.boinkHeld > 1), 60000), 'a tile of the drag is held');
+    const lays = await page.evaluate(() => ((window.boinkHold = false), window.boinkLays));
+    check(await works(() => page.evaluate((lays) => window.boinkLays >= lays + 4, lays)), 'the levels of the drag get pixels');
+    const b = await box();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  });
+  check(await works(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing'))), `the render goes on after a drag that stopped it at its start (${await text('message')}, ${await text('timing')})`);
+  await exact('stopped at the start');
+  // The app checks its picture too, and draws a wrong one again with no skips: that would hide it here.
+  check((await idle()) && (await text('method')) === 'perturbation', `the app finds no wrong pixel in its pictures (${await text('method')}, ${await text('checked')})`);
   n = await frameCount();
   // The GPU holds this render after its first pass, so that it is still on its way when the new
   // view comes, however fast the GPU is.

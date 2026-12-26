@@ -43,6 +43,7 @@ Model : {
 	trash : List(U64),
 	unsound : [None, Some({ im : BigFloat, re : BigFloat })],
 	view : Camera.View,
+	whole : Bool,
 }
 
 init! : Str, Ctx(Model) => Model
