@@ -14,6 +14,7 @@ app [run!] {
 import pf.Host
 import bigfloat.BigFloat
 import core.Codec
+import core.Encoder
 import core.GpuDevice
 import core.Worker
 import floatexp.FloatExp
@@ -186,6 +187,7 @@ check! = |c| {
 		if (counted >= least) "" else "only ${counted.to_str()} pixels are steady",
 		if (state.frames == passes and passes > 0) "" else "${state.frames.to_str()} frames for ${passes.to_str()} passes",
 		if (distinct(Cpu.word_bytes(reference)) > 2) "" else "the reference picture has no detail",
+		if (banded!(c, view, orbit, perturb, table) == Ok(outcomes(states, perturb))) "" else "the bands give other words than the passes",
 		table_problem,
 	].keep_if(|p| !p.is_empty())
 	verdict = if (problems.is_empty()) "ok" else "FAIL ${Str.join_with(problems, "; ")}"
@@ -741,6 +743,37 @@ twin_states = |c, view, orbit, perturb, table| {
 		}
 	$state = if (perturb) Cpu.perturb(orbit, params, $state, table, count) else Cpu.direct(params, $state, count)
 	$state
+}
+
+# The words of the grid from `Render.band_list`, in a buffer full of other words: two bands above the last one and then that, each in a
+# list that is not waited for, as `Explorer.tile!` sends them. A dispatch past its band would write over the one before it.
+banded! : Case, Orbit.View, List(U8), Bool, List(U8) => Try(List(U32), [Canceled, Invalid(Str)])
+banded! = |c, view, orbit, perturb, table| {
+	(gpu, _) = Fake.start!(c.width, c.height)
+	count = c.width * c.height
+	slots = Render.slots!(gpu, App, count, 0)?
+	Fake.put_bytes!(slots.tile, List.repeat(7, count.to_u64() * 4))
+	picture = {
+		anchor: { im: view.center_im, re: view.center_re },
+		block: 1,
+		height: c.height,
+		kind: if (perturb) Perturb else Direct,
+		offset: { x: 0, y: 0 },
+		points: Orbit.count(orbit),
+		room: { capacity: slots.capacity, next: slots.tile, now: slots.tile, under: slots.tile },
+		view,
+		width: c.width,
+	}
+	sources = Render.sources!(gpu, picture, { orbit, plain: if (perturb) Orbit.plain(orbit) else [], series: [], table })?
+	params = gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task })?
+	step = Render.band_rows(c.width).min(c.height)
+	last = (c.height - 1) // step * step
+	middle = last // step // 2 * step
+	bands = [{ from: middle, rows: last - middle }, { from: 0, rows: middle }, { from: last, rows: c.height - last }].keep_if(|b| b.rows > 0)
+	for band in bands {
+		_ = gpu.send!(Render.band_list(Encoder.new({}), picture, sources, { params, words: slots.tile }, band), { ahead: 2 })?
+	}
+	Ok(Cpu.words_of(gpu.read!(slots.tile, 0, count.to_u64() * 4)?))
 }
 
 # What each pixel of states shows (`Math.outcome`).

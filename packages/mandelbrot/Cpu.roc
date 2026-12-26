@@ -41,6 +41,12 @@ Cpu :: [].{
 			Cpu.perturb_plain(first, second, third, fourth, fifth, rounded.min(out_len // 24))
 		} else if kernel.source == Kernels.shallow.source {
 			Cpu.shallow(first, second, third, rounded.min(out_len // 24))
+		} else if kernel.source == Kernels.whole_direct.source {
+			Cpu.whole_direct(first, rounded.min(out_len // 4))
+		} else if kernel.source == Kernels.whole_perturb.source {
+			Cpu.whole_perturb(first, second, third, fourth, rounded.min(out_len // 4))
+		} else if kernel.source == Kernels.whole_shallow.source {
+			Cpu.whole_shallow(first, second, rounded.min(out_len // 4))
 		} else if kernel.source == Kernels.colour.source {
 			Cpu.colour(grids(), rounded.min(out_len // 4))
 		} else if kernel.source == Kernels.lay.source {
@@ -96,6 +102,32 @@ Cpu :: [].{
 			state: Cpu.Buf.from_list(perturb_states(state)),
 		}
 		each(count, |i| perturb_bytes(Math.shallow(i, inputs)))
+	}
+
+	## `Math.whole_direct`: a field word per pixel.
+	whole_direct : List(U8), U64 -> List(U8)
+	whole_direct = |params, count| {
+		inputs = { params: Cpu.Buf.from_list([direct_params(params)]) }
+		each(count, |i| word_bytes([Math.whole_direct(i, inputs)]))
+	}
+
+	## `Math.whole_perturb`, over the bytes of `Orbit.reference`, `Orbit.plain` and `Bla.table`.
+	whole_perturb : List(U8), List(U8), List(U8), List(U8), U64 -> List(U8)
+	whole_perturb = |orbit, params, plain, table, count| {
+		inputs = {
+			orbit: Cpu.Buf.from_list(orbit_points(orbit)),
+			params: Cpu.Buf.from_list([perturb_params(params)]),
+			plain: Cpu.Buf.from_list(plain_points(plain)),
+			table: Cpu.Buf.from_list(bla_entries(table)),
+		}
+		each(count, |i| word_bytes([Math.whole_perturb(i, inputs)]))
+	}
+
+	## `Math.whole_shallow`, over the bytes of `Orbit.plain`.
+	whole_shallow : List(U8), List(U8), U64 -> List(U8)
+	whole_shallow = |params, plain, count| {
+		inputs = { params: Cpu.Buf.from_list([perturb_params(params)]), plain: Cpu.Buf.from_list(plain_points(plain)) }
+		each(count, |i| word_bytes([Math.whole_shallow(i, inputs)]))
 	}
 
 	## What `colour` and `lay` read: up to five layers of field words, the six places

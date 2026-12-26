@@ -87,13 +87,16 @@ async function open(args, init) {
 // far) until it is false again. The other dispatches go on. `boinkDeep`: the dispatches so far of the
 // step kernels that need an orbit. `boinkLate`: each answer of the GPU comes so many ms late, as on a
 // busy machine. `boinkRuns`: the dispatches so far of the step kernels, and of the others.
-// `boinkHalf`: the colours so far that read the states that the last step kernel wrote, before a `lay` put them into a level. `boinkWork`: the dispatches so far of all kernels.
+// `boinkHalf`: the colours so far that read the states or the words that the last step kernel wrote, before a `lay` put them into a level. `boinkWork`: the dispatches so far of all kernels.
 function hold() {
   window.boinkLate = 0;
   window.boinkRuns = [0, 0];
   window.boinkHalf = 0;
   const colour = new WeakSet();
   const lay = new WeakSet();
+  // The step kernels with no states, for a band of a tile (`boinkBands`: the dispatches of them so far).
+  const band = new WeakSet();
+  window.boinkBands = 0;
   const parts = new WeakMap();
   let states = [];
   window.boinkHeld = 0;
@@ -111,8 +114,9 @@ function hold() {
   const [shader, pipeline, begin, finish, set, submit, done] = [device.createShaderModule, device.createComputePipelineAsync, encoder.beginComputePass, encoder.finish, pass.setPipeline, queue.submit, queue.onSubmittedWorkDone];
   device.createShaderModule = function (d) {
     const m = shader.call(this, d);
-    if (/mandelbrot\.Math\.(direct|shallow|perturb)\b/.test(d.code)) step.add(m);
-    if (/mandelbrot\.Math\.(shallow|perturb)\b/.test(d.code)) orbit.add(m);
+    if (/mandelbrot\.Math\.(whole_)?(direct|shallow|perturb)\b/.test(d.code)) step.add(m);
+    if (/mandelbrot\.Math\.whole_/.test(d.code)) band.add(m);
+    if (/mandelbrot\.Math\.(whole_)?(shallow|perturb)\b/.test(d.code)) orbit.add(m);
     if (/mandelbrot\.Math\.colour\b/.test(d.code)) colour.add(m);
     if (/mandelbrot\.Math\.lay\b/.test(d.code)) lay.add(m);
     return m;
@@ -120,6 +124,7 @@ function hold() {
   device.createComputePipelineAsync = async function (d) {
     const p = await pipeline.call(this, d);
     if (step.has(d.compute.module)) step.add(p);
+    if (band.has(d.compute.module)) band.add(p);
     if (orbit.has(d.compute.module)) orbit.add(p);
     if (colour.has(d.compute.module)) colour.add(p);
     if (lay.has(d.compute.module)) lay.add(p);
@@ -136,6 +141,7 @@ function hold() {
     window.boinkWork++;
     window.boinkRuns[step.has(p) ? 0 : 1]++;
     if (orbit.has(p)) window.boinkDeep++;
+    if (band.has(p)) window.boinkBands++;
     return set.call(this, p);
   };
   const [group, bind] = [device.createBindGroup, pass.setBindGroup];
@@ -147,8 +153,8 @@ function hold() {
   pass.setBindGroup = function (i, g, ...rest) {
     const own = parts.get(g) ?? [];
     const now = uses.get(owner.get(this));
-    // The states that a step reads and writes are its last two buffers.
-    if (step.has(now)) states = own.slice(-2);
+    // The states that a step reads and writes are its last two buffers; a band writes words into its last one.
+    if (step.has(now)) states = own.slice(band.has(now) ? -1 : -2);
     else if (lay.has(now)) states = [];
     else if (colour.has(now) && own.some((b) => states.includes(b))) window.boinkHalf++;
     return bind.call(this, i, g, ...rest);
@@ -583,7 +589,8 @@ if (mode === 'www') {
   await exact('pan with the orbit');
   // A GPU that does not end a tile of a level: the frames go on without it.
   old = await canvas();
-  // The render still draws levels after `done`: with one of those held too there were two.
+  // Two bands of the tile are on their way at a time (`Explorer.enough`). The render still draws levels after `done`: with one of
+  // those held too there were more.
   check(await idle(), 'the render before the slow level is over');
   await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkHold = true)));
   await step('pan with a slow level', () => drag(-240, 0, async () => {
@@ -596,7 +603,7 @@ if (mode === 'www') {
       if (!(await until(async () => (await frameCount()) > n, 3000))) break;
     }
     const [frames, held] = [(await frameCount()) - from, await page.evaluate(() => window.boinkHeld)];
-    check(frames >= 6 && held === 1, `the frames of a drag do not wait for the levels (${frames} frames for 6 moves, ${held} dispatches held)`);
+    check(frames >= 6 && held === 2, `the frames of a drag do not wait for the levels (${frames} frames for 6 moves, ${held} dispatches held)`);
     await page.mouse.move(b.x + b.width / 2 + 40, b.y + b.height / 2);
     await preview('with a slow level', old, (x, y) => [x - 40, y]);
     await page.evaluate(() => (window.boinkHold = false));

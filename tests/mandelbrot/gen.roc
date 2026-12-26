@@ -16,6 +16,15 @@ perturb = |id, inputs| Math.perturb(id.index, inputs)
 shallow : Wgsl.Id, { params : Wgsl.Buffer(Math.PerturbParams), plain : Wgsl.Buffer(Math.PlainPoint), state : Wgsl.Buffer(Math.PerturbState) } -> Math.PerturbState
 shallow = |id, inputs| Math.shallow(id.index, inputs)
 
+whole_direct : Wgsl.Id, { params : Wgsl.Buffer(Math.DirectParams) } -> U32
+whole_direct = |id, inputs| Math.whole_direct(id.index, inputs)
+
+whole_shallow : Wgsl.Id, { params : Wgsl.Buffer(Math.PerturbParams), plain : Wgsl.Buffer(Math.PlainPoint) } -> U32
+whole_shallow = |id, inputs| Math.whole_shallow(id.index, inputs)
+
+whole_perturb : Wgsl.Id, { orbit : Wgsl.Buffer(Complex), params : Wgsl.Buffer(Math.PerturbParams), plain : Wgsl.Buffer(Math.PlainPoint), table : Wgsl.Buffer(Math.BlaEntry) } -> U32
+whole_perturb = |id, inputs| Math.whole_perturb(id.index, inputs)
+
 Grid : { layer1 : Wgsl.Buffer(U32), layer2 : Wgsl.Buffer(U32), layer3 : Wgsl.Buffer(U32), layer4 : Wgsl.Buffer(U32), layer5 : Wgsl.Buffer(U32), params : Wgsl.Buffer(Math.GridParams), words : Wgsl.Buffer(U32) }
 
 colour : Wgsl.Id, Grid -> Wgsl.Rgba
@@ -55,6 +64,9 @@ kernels = [
 	("direct", "Math", Wgsl.compile(direct)),
 	("perturb", "Math", Wgsl.compile(perturb)),
 	("shallow", "Math", Wgsl.compile(shallow)),
+	("whole_direct", "Math", Wgsl.compile(whole_direct)),
+	("whole_perturb", "Math", Wgsl.compile(whole_perturb)),
+	("whole_shallow", "Math", Wgsl.compile(whole_shallow)),
 	("colour", "Math", Wgsl.compile(colour)),
 	("lay", "Math", Wgsl.compile(lay)),
 	("carry_direct", "Math", Wgsl.compile(carry_direct)),

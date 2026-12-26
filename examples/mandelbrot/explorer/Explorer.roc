@@ -1,5 +1,6 @@
 import core.Codec
 import core.Ctx
+import core.Encoder
 import core.Gpu
 import core.GpuDevice
 import core.Io
@@ -88,9 +89,8 @@ Explorer :: [].{
 	Size : { height : U32, width : U32 }
 
 	Model : {
-		## When the last frame began, the ms from one to the next, and how many ms into the next one a piece may run: what
-		## that has beside its colours.
-		began : { at : F64, period : U64, spare : U64 },
+		## The most turns that a band of pixels has: about `share` ms on this GPU if every pixel runs on.
+		band : U64,
 
 		## The last pointer position, in heights right of and above the middle of the canvas.
 		cursor : { x : F64, y : F64 },
@@ -115,13 +115,7 @@ Explorer :: [].{
 		## The glide that is left: the zoom to go, in powers of 2 (above 0 is out).
 		glide : F64,
 
-		## The ms from a short dispatch to its answer: the way there and back, which is no work of the GPU.
-		lag : U64,
-
 		lattice : [None, Some(Explorer.Lattice)],
-
-		## The ms of the shortest colours on this surface.
-		least : U64,
 
 		## The levels that are drawn, in the buffers of `slots`.
 		levels : List(Levels.Level),
@@ -139,18 +133,11 @@ Explorer :: [].{
 		## The reference orbits so far.
 		orbits : U64,
 
-		## The work of the first piece of a tile, in turns of a pixel in F32 (a turn of
-		## `Math.perturb` counts as 3): about `share` ms on this GPU.
-		piece : U32,
-
 		## The picture without the light, glow and damping of the full look (`Render.Look`).
 		plain : Bool,
 
-		## The tile that is being drawn, and its place in its level: a frame shows its finished pixels.
-		partial : [None, Some({ level : Levels.Level, picture : Explorer.Picture })],
-
-		## A piece of `fill!` is on its way to the GPU and back.
-		piecing : Bool,
+		## The tile that is being drawn, in `slots.tile`, and its place in its level: a frame shows its finished pixels.
+		partial : [None, Some({ level : Levels.Level, words : Render.Layer(GpuDevice.Buffer) })],
 
 		## `moves` when `fill!` had no more to draw.
 		planned : U64,
@@ -161,7 +148,7 @@ Explorer :: [].{
 		room : [None, Some(Explorer.Room)],
 		size : Explorer.Size,
 
-		## The ms that a tile may take in a frame: half of the frame, or a quarter when the colours take long.
+		## The ms of a band of pixels. Two of them are on their way at a time, and the colours of a frame wait for both.
 		share : U64,
 		slots : [None, Some(Explorer.Slots)],
 		sums : [None, Some(Explorer.Sums)],
@@ -184,15 +171,11 @@ Explorer :: [].{
 		unsound : [None, Some({ im : BigFloat, re : BigFloat })],
 
 		view : Camera.View,
-
-		## How much longer than `least` the last colours with no piece before them took: the wait for a busy CPU, or
-		## for other programs on the GPU. A piece waits as long, and that is no work of it either.
-		wait : U64,
 	}
 
 	start : Explorer.Model
 	start = {
-		began: { at: 0, period: 17, spare: 0 },
+		band: 100_000_000,
 		cursor: { x: 0, y: 0 },
 		drag: Idle,
 		drawn: 0,
@@ -202,18 +185,14 @@ Explorer :: [].{
 		fling: Camera.still,
 		frame: { anchor: "", checked: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: 1 }, shot: "" },
 		glide: 0,
-		lag: 0,
 		lattice: None,
-		least: 1000,
 		levels: [],
 		message: "starting",
 		moves: 0,
 		native: Bool.False,
 		octave_ms: 100,
 		orbits: 0,
-		piece: 20_000_000,
 		partial: None,
-		piecing: Bool.False,
 		plain: Bool.False,
 		planned: 0,
 		picture: None,
@@ -230,7 +209,6 @@ Explorer :: [].{
 		trash: [],
 		unsound: None,
 		view: Camera.home,
-		wait: 0,
 	}
 
 	## For `boink dev`: a new build starts at the same view. The rest of the model stays behind:
@@ -379,13 +357,13 @@ Explorer :: [].{
 		{ octaves: m.glide / 0.17, x: rounded(m.cursor.x * h), y: rounded(m.cursor.y * h) }
 	}
 
-	## The next work for the levels, with `share` ms of each frame of 60 a second. A zoom in has no such bound: its work
+	## The next work for the levels, with two bands of `share` ms in each frame of 60 a second. A zoom in has no such bound: its work
 	## goes from coarse to fine, so a slow GPU gets less far, and a GPU with nothing to do would only make the view wait.
 	work : Explorer.Model -> Levels.Work
 	work = |m| {
 		speed = Explorer.motion(m)
 		match (m.lattice, m.slots) {
-			(Some({ lattice, .. }), Some(slots)) => Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), speed, { ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 60, octave_ms: m.octave_ms, slots: slots.all.len().to_u32_wrap() })
+			(Some({ lattice, .. }), Some(slots)) => Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), speed, { ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 120, octave_ms: m.octave_ms, slots: slots.all.len().to_u32_wrap(), tiles: 1 })
 			_ => Nothing
 		}
 	}
@@ -394,23 +372,32 @@ Explorer :: [].{
 	ahead : Explorer.Model -> Camera.View
 	ahead = |m| if (m.glide < 0) Explorer.zoomed(m.view, m.size, (2.0.F64).pow(m.glide), m.cursor) else m.view
 
-	## Whether a frame that took `paint` ms for its colours leaves the levels their time: also on a large surface, whose
-	## colours take 5 to 10 ms on a GPU that does nothing else. Else other programs have the GPU, or the CPU.
-	quiet : U64 -> Bool
-	quiet = |paint| paint <= 13
+	## The ms of a band beside a frame every `period` ms whose colours take `paint`: two bands and the colours fit in it, with
+	## some of it left for the CPU. At least 2, however late the frame is: with less a busy machine would show no finer
+	## pixel until the view rests.
+	band_ms : U64, U64 -> U64
+	band_ms = |period, paint| (period.minus_wrap((paint + 3).min(period)) // 2).max(2).min(5)
 
-	## The least time that a piece gets in each frame, in ms, however late the frame is: with less, or only in some
-	## frames, a busy machine would show no finer pixel until the view rests.
-	least_piece : U64
-	least_piece = 4
+	## `Model.band` after a band of `turns` turns that took `us`, for bands of `ms`: at most 4 times as many, and
+	## one late answer takes at most half.
+	next_band : U64, { ms : U64, turns : U64, us : U64 } -> U64
+	next_band = |was, { ms, turns, us }| (turns * 1000 * ms // us.max(1)).min(was * 4).max(was // 2).max(100_000).min(Explorer.most_band)
 
-	## The work in a piece whose answer came after `passed` ms: without the way there and back (`Model.lag`) and the wait
-	## of now (`Model.wait`), of which at most half is believed, as too much makes the next piece far too long. A piece
-	## that is measured with its wait gets shorter and shorter on a busy machine, and its tile never ends.
-	worked : U64, U64, U64 -> U64
-	worked = |passed, lag, wait| {
-		took = passed.minus_wrap(lag.min(passed))
-		took - wait.min(took // 2)
+	## The most turns of a band: the pixels of the next one may all run to the limit, where those of the last ones left
+	## the disk at once.
+	most_band : U64
+	most_band = 1_000_000_000
+
+	## Whether the lists on their way, of so many turns at most, are work enough for the GPU until one of them ends: more than one
+	## band of `band` turns. Short ones may be three, as on a busy machine the answer comes long after the work.
+	enough : List(U64), U64 -> Bool
+	enough = |turns, band| turns.len() > 3 or (turns.len() > 1 and turns.sum() > band)
+
+	## The rows of a band of a grid `width` pixels wide whose pixels take at most `turns` each: a multiple of `Render.band_rows`.
+	rows_of : U64, U32, U64 -> U32
+	rows_of = |band, width, turns| {
+		step = Render.band_rows(width).to_u64()
+		(band // (width.to_u64() * turns).max(1) // step * step).max(step).min(1_000_000).to_u32_wrap()
 	}
 
 	## The levels, with the kept picture as one more (`kept_slot`) when a frame can take it from
@@ -446,64 +433,17 @@ Explorer :: [].{
 	## finer level is, as the tile would hide that.
 	scene : Explorer.Model -> Render.Scene(GpuDevice.Buffer)
 	scene = |m| {
-		layers: Explorer.layers(m),
-		main: match m.partial {
-			Some(t) if Levels.finest_there(Explorer.shown(m), Explorer.screen(m), t.level) => Some(t.picture)
-			_ => None
-		},
-	}
-
-	## The next `piece` of `ms` after the one `last`, which came after `before`: at most 4 times
-	## the work, as the clock is too coarse for a short one.
-	next_piece : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
-	next_piece = |ms, before, last| {
-		# 16 times this is still a `U32`.
-		chunk = last.chunk.min(250_000_000)
-		Render.next_chunk(before, { ..last, chunk }, ms, 2_000_000).min(chunk * 4)
-	}
-
-	## The turns of the next piece of a tile, of about `ms`, after one of `last.chunk` turns. The clock
-	## counts whole ms, so a piece of `took` may have taken one more: `ms` times as many turns at most, and no more
-	## than the pixels that are left can take in time. A piece that took too long: as `Render.next_chunk`.
-	next_turns : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
-	next_turns = |ms, before, last|
-		if last.took > ms {
-			Render.next_chunk(before, last, ms, 8)
-		} else {
-			(last.chunk.to_u64() * ms // (last.took + 1)).min(4_000_000_000).to_u32_wrap().max(8)
+		over = match m.partial {
+			Some(t) if Levels.finest_there(Explorer.shown(m), Explorer.screen(m), t.level) => [t.words]
+			_ => []
 		}
-
-	## Of two pieces of a tile the one with the most turns a ms. `took` is all of the time to the answer but `Model.lag`, so it is never
-	## less than the work was, and the turns of a tile only get cheaper as its pixels finish: the pieces after it can be as long.
-	## Without this one late answer makes the next piece short, and a short one is mostly the fixed cost of a
-	## dispatch (2 ms on a large tile), so it looks slow too: the pieces stay at a few turns, and the tile never ends.
-	fastest : { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> { chunk : U32, took : U64 }
-	fastest = |best, done| if (done.chunk.to_u64() * (best.took + 1) >= best.chunk.to_u64() * (done.took + 1)) done else best
-
-	## `Model.piece` after a tile whose first piece says `first`: one late answer takes at most half of it.
-	steady_piece : U32, U32 -> U32
-	steady_piece = |was, first| first.max(was // 2).min(Explorer.most_first)
-
-	## The ms of a piece that `Model.piece` and the turns of a tile stand for: about half a frame.
-	slice : U64
-	slice = 8
-
-	## The ms that a piece can have at `now` and be done before the next frame, at most `Model.share`.
-	left : Explorer.Model, F64 -> U64
-	left = |m, now| {
-		gone = (now - m.began.at).max(0).min(1000).to_u64_wrap() + m.lag
-		all = m.began.period + m.began.spare
-		all.minus_wrap(gone.min(all)).min(m.share)
+		{ layers: over.concat(Explorer.layers(m)).take_first(Levels.layers), main: None }
 	}
 
-	## `Model.lag` after a `lay` of `took` ms: a step towards it, up to 2 ms. The rest is the work of the `lay`
-	## and the wait for others. Too much here makes a piece of 7 ms look like one of 1, and the next one far too long.
-	next_lag : U64, U64 -> U64
-	next_lag = |lag, took| if (took > lag) (lag + 1).min(2) else if (took < lag) lag - 1 else lag
-
-	## The most for the first piece of a tile: the pixels of another tile may all run on.
-	most_first : U32
-	most_first = 500_000_000
+	## The turns of F32 that this GPU does in about 8 ms, for the first pass of a picture and the first piece of a
+	## sample: as the bands say, so too many where their pixels left the disk early. The next pass goes by the time of the first.
+	turns_of : Explorer.Model -> U32
+	turns_of = |m| (m.band * 8 // m.share.max(1)).min(500_000_000).to_u32_wrap()
 
 	## The render task, under `ctx.latest!("render", ...)`: a new view cancels it, with its job
 	## and its GPU work. What it has drawn stays in `Model.picture`.
@@ -683,7 +623,7 @@ draw! = |io| {
 				(Some(l), Some(slots)) if !Levels.covers(Explorer.shown(m), Explorer.screen(m), 16) => Levels.cover(l.lattice, Explorer.planned(m), Explorer.screen(m), slots.all.len().to_u32_wrap())
 				_ => Nothing
 			}
-		_ = levels!(io, gpu, painter, None, cover, || Ok(Explorer.slice))?
+		_ = levels!(io, gpu, painter, None, cover)?
 		show!().map_err(gpu_error)?
 	}
 	blank = {
@@ -751,8 +691,8 @@ draw! = |io| {
 	anchor_text = "${anchor.re.to_str_digits(anchor_digits)} ${anchor.im.to_str_digits(anchor_digits)}"
 	io.write!(|m| { ..m, trash: [], message: "drawing", frame: { ..m.frame, anchor: anchor_text, checked: "", kept, limit, method: said, ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: if (look == Full) Samples.most else 1 }, shot } })
 	since! = || (io.now!() - start).to_u64_wrap()
-	# `Model.piece` is for `Explorer.slice` ms, less than a third of a pass.
-	turns = io.read!(|m| m.piece).min(Explorer.most_first) * 3
+	# Less than a third of a pass.
+	turns = io.read!(Explorer.turns_of) * 3
 	keep! = |p, times| {
 		ms = since!()
 		io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: times }, picture: Some(p) })
@@ -813,7 +753,7 @@ draw! = |io| {
 	)
 	# The GPU has time now: the pipelines of other views, and the levels that the next gesture needs first.
 	Render.warm!(gpu).map_err(gpu_error)?
-	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok(Explorer.slice))?
+	sources = levels!(io, gpu, painter, None, Explorer.work)?
 	# With the orbit of the limit that the rounds reached.
 	bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
 	if look == Full {
@@ -840,8 +780,8 @@ checked! = |io, gpu, painter, bytes| {
 				gpu.write!(painter.params, 0, params)?
 				Ok(painter.params)
 			}
-			# As for a tile of a level; a row has no table.
-			turns = m.piece // (picture.width * (if (picture.view.scale.e < -60) 3 else 1)).max(1)
+			# A row has no table.
+			turns = Explorer.turns_of(m) // (picture.width * (if (picture.view.scale.e < -60) 3 else 1)).max(1)
 			tally = Check.run!(gpu, picture, bytes, tiles, { ms: 8, now!: || io.now!().to_u64_wrap(), turns }, place!).map_err(gpu_error)?
 			wrong = Check.wrong(tally)
 			checked = "${tally.bad.to_str()} of ${tally.seen.to_str()} steady pixels differ"
@@ -881,8 +821,7 @@ rest! = |io, gpu, target, painter, bytes, last| {
 				gpu.write!(painter.params, 0, params)?
 				Ok(painter.params)
 			}
-			# As for a tile of a level (`Model.piece` is for `share` ms).
-			turns = m.piece // (Samples.tile_pixels(picture) * (if (use.sources.deep) 3 else 1)).max(1)
+			turns = Explorer.turns_of(m) // (Samples.tile_pixels(picture) * (if (use.sources.deep) 3 else 1)).max(1)
 			progress! = |samples| io.write!(|n| { ..n, frame: { ..n.frame, samples } })
 			Sampler.run!(gpu, target, picture, use.sources, { sums, tiles }, { ms: 8, now!: || io.now!().to_u64_wrap(), turns }, place!, progress!).map_err(gpu_error)
 		}
@@ -914,7 +853,7 @@ with_spare = |slots, spare|
 slot_ids : Explorer.Model -> List(U64)
 slot_ids = |m| {
 	slots = match m.slots {
-		Some(s) => s.all.append(s.spare).map(|b| b.id)
+		Some(s) => s.all.concat([s.spare, s.tile]).map(|b| b.id)
 		None => []
 	}
 	slots.concat(sample_ids(m))
@@ -1089,13 +1028,13 @@ long_enough! = |io, view, surface, method, reference, limit| {
 # What the step kernel reads for the tiles, and what it was made from.
 Sources : { made : { deep : Bool, kind : [Direct, Perturb], orbits : U64, series : Bool, table : Bool }, sources : Render.Sources(GpuDevice.Buffer, Gpu.Pipeline) }
 
-# A tile to draw: a picture in the buffers of `Model.tiles`, and its orbit.
+# A tile to draw: a picture with its words in `slots.tile`, and its orbit.
 Plan : { bytes : Render.Bytes, picture : Explorer.Picture }
 
 # The pixels of the part `rect` of the level `into`, when the kept orbit serves them to the full
 # limit of the level: a tile is not drawn twice.
-plan : Explorer.Model, Explorer.Tiles, Levels.Level, Levels.Rect -> [None, Some(Plan)]
-plan = |m, tiles, into, rect| {
+plan : Explorer.Model, Explorer.Slots, Levels.Level, Levels.Rect -> [None, Some(Plan)]
+plan = |m, slots, into, rect| {
 	scale = into.at.scale
 	view = Render.part_view(into.at, { height: m.size.height, width: m.size.width }, rect)
 	center = { im: view.center_im, re: view.center_re, span: scale.times(FloatExp.from_f64(rect.height.to_f64())) }
@@ -1128,8 +1067,8 @@ plan = |m, tiles, into, rect| {
 					kind: if (method == Direct) Direct else Perturb,
 					offset: Camera.grid_offset(Camera.offset(use.anchor, center, scale), rect.width, rect.height),
 					points: Orbit.count(use.orbit),
-					# Nothing reads the layer under a tile.
-					room: { capacity: tiles.capacity, next: tiles.next, now: tiles.now, under: tiles.now },
+					# No states: only the words of its pixels.
+					room: { capacity: slots.capacity, next: slots.tile, now: slots.tile, under: slots.tile },
 					view,
 					width: rect.width,
 				},
@@ -1168,14 +1107,31 @@ Painter : { params : GpuDevice.Buffer }
 painter! : Gpu(s) => Try(Painter, [Canceled, Gpu(GpuDevice.Error), ..e])
 painter! = |gpu| Ok({ params: gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)? })
 
-# Draw levels as long as `next` has work that can be done now. `time!`: waits until the GPU has
-# time for a piece, and says how many ms. The levels in the model change when a layer is whole; the
-# buffer of the one before is the spare then, which is not written while `Model.drawing`, as that
+# A band of pixels that was sent and not waited for.
+Band : { pixels : U64, sent : Gpu.Sent, turns : U64 }
+
+# Wait for a band, for the size of the next ones and the time of an octave.
+ended! : Io(Explorer.Model), Gpu(s), Band => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
+ended! = |io, gpu, band| {
+	us = Render.took_us(gpu.wait!(band.sent).map_err(gpu_error)?)
+	io.write!(
+		|m| {
+			octave = us.to_f64() * 0.00075 * (m.size.width.to_u64() * m.size.height.to_u64()).to_f64() / band.pixels.max(1).to_f64()
+			{ ..m, band: Explorer.next_band(m.band, { ms: m.share, turns: band.turns, us }), octave_ms: m.octave_ms * 0.8 + octave * 0.2 }
+		},
+	)
+	Ok({})
+}
+
+# Draw levels as long as `next` has work that can be done now. All of it goes to the GPU with no wait but for the band before the
+# last one, so that the GPU has the next one when it ends one. The levels in the model change when the `lay` of a layer is sent: a list that is sent later sees it.
+# The buffer of the layer before is the spare then, which is not written while `Model.drawing`, as that
 # frame may read it.
-levels! : Io(Explorer.Model), Gpu(s), Painter, [None, Some(Sources)], (Explorer.Model -> Levels.Work), (() => Try(U64, [Canceled])) => Try([None, Some(Sources)], [Canceled, Gpu(GpuDevice.Error), ..e])
-levels! = |io, gpu, painter, last, next, time!| {
+levels! : Io(Explorer.Model), Gpu(s), Painter, [None, Some(Sources)], (Explorer.Model -> Levels.Work) => Try([None, Some(Sources)], [Canceled, Gpu(GpuDevice.Error), ..e])
+levels! = |io, gpu, painter, last, next| {
 	var $sources = last
 	var $going = Bool.True
+	var $bands = []
 	while $going {
 		m = io.read!(|now| now)
 		work = next(m)
@@ -1189,18 +1145,17 @@ levels! = |io, gpu, painter, last, next, time!| {
 				Nothing => None
 				Copy({ from, into, keep }) => Some({ into, scene: { layers: kept(keep).concat(layer_of(m, from)), main: None } })
 				Tile({ into, keep, rect }) =>
-					match m.tiles {
+					match m.slots {
 						None => None
-						Some(tiles) =>
-							match plan(m, tiles, into, rect) {
+						Some(slots) =>
+							match plan(m, slots, into, rect) {
 								None => None
 								Some(p) => {
 									use = sources_of!(gpu, p, m.orbits, $sources)?
 									$sources = Some(use)
-									match tile!(io, gpu, painter, p.picture, { ..into, parts: [rect] }, use.sources, time!)? {
-										None => None
-										Some(picture) => Some({ into, scene: { layers: kept(keep), main: Some(picture) } })
-									}
+									tile = tile!(io, gpu, painter, p.picture, { ..into, parts: [rect] }, use.sources, $bands)?
+									$bands = tile.bands
+									if (tile.whole) Some({ into, scene: { layers: [Render.beneath(p.picture)].concat(kept(keep)), main: None } }) else None
 								}
 							}
 					}
@@ -1219,76 +1174,71 @@ levels! = |io, gpu, painter, last, next, time!| {
 						$going = Bool.False
 					}
 					Some(slots) => {
-						_ = time!()?
 						io.when!(|n| if (n.drawing) Err({}) else Ok({}))?
-						start = io.now!()
 						_ = Render.lay!(gpu, scene, into.at, { height: m.size.height, width: m.size.width }, slots.spare).map_err(gpu_error)?
-						passed = (io.now!() - start).to_u64_wrap()
-						io.write!(|n| { ..n, filled: n.filled + 1, lag: Explorer.next_lag(n.lag, passed), levels: Levels.put(n.levels, into), partial: None, slots: Some(Render.swapped(slots, into.slot)) })
+						io.write!(|n| { ..n, filled: n.filled + 1, levels: Levels.put(n.levels, into), partial: None, slots: Some(Render.swapped(slots, into.slot)) })
 					}
 				}
 		}
 	}
+	for band in $bands {
+		ended!(io, gpu, band)?
+	}
 	Ok($sources)
 }
 
-# All turns of a tile, each piece of the ms that `time!` gives. `None` when the view is far away
-# before the end. A frame shows what is finished of it after each piece (`Model.partial`): a piece reads the states that
-# a frame may read too, and writes the others.
-tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Levels.Level, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), (() => Try(U64, [Canceled])) => Try([None, Some(Explorer.Picture)], [Canceled, Gpu(GpuDevice.Error), ..e])
-tile! = |io, gpu, painter, picture, level, sources, time!| {
-	# The first piece writes over the states of the tile before.
+# All pixels of a tile, in bands of `Model.share` ms from the row of the pointer outward. `whole` is `False` when the view is far away
+# before the end. A frame shows each band from the moment that it is sent (`Model.partial`). `bands`: those
+# that are on their way, before and after.
+tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Levels.Level, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), List(Band) => Try({ bands : List(Band), whole : Bool }, [Canceled, Gpu(GpuDevice.Error), ..e])
+tile! = |io, gpu, painter, picture, level, sources, before| {
+	# The tile before is in its level. A frame that has read the model may still show it from here.
 	io.write!(|m| { ..m, partial: None })
-	pixels = picture.width * picture.height
-	cost = pixels * (if (sources.deep) 3 else 1)
-	var $picture = picture
-	var $part = First
-	var $left = picture.view.limit
-	var $spent = 0
-	# The turns of a piece of `Explorer.slice` ms.
-	var $turns = (io.read!(|m| m.piece) // cost.max(1)).max(8)
-	var $before = { chunk: 0, took: 0 }
-	var $best = { chunk: 0, took: 0 }
-	while $left > 0 {
-		ms = time!()?
+	io.when!(|m| if (m.drawing) Err({}) else Ok({}))?
+	(width, height) = (picture.width, picture.height)
+	words = Render.beneath(picture)
+	most = (picture.view.limit.to_u64() + 1) * (if (sources.deep) 3 else 1)
+	step = Render.band_rows(width)
+	middle = io.read!(|m| pointer_row(m, picture)) // step * step
+	var $low = middle
+	var $high = middle
+	var $bands = before
+	while $low > 0 or $high < height {
 		if !io.read!(|m| useful(m, picture.view.scale) and !late(m, picture.view.scale)) {
 			io.write!(|m| { ..m, partial: None })
-			return Ok(None)
+			return Ok({ bands: $bands, whole: Bool.False })
 		}
-		turns = ($turns.to_u64() * ms // Explorer.slice).to_u32_wrap().max(8).min($left)
-		gpu.write!(painter.params, 0, Render.step_bytes($picture, sources, turns, $part)).map_err(gpu_error)?
-		start = io.now!()
-		io.write!(|m| { ..m, piecing: Bool.True })
-		$picture = Render.piece!(gpu, $picture, sources, painter.params).map_err(gpu_error)?
-		done_now = $picture
-		io.write!(|m| { ..m, partial: Some({ level, picture: done_now }), piecing: Bool.False })
-		passed = (io.now!() - start).to_u64_wrap()
-		took = io.read!(|m| Explorer.worked(passed, m.lag, m.wait))
-		$best = Explorer.fastest($best, { chunk: turns, took: io.read!(|m| passed.minus_wrap(m.lag.min(passed))) })
-		$left = $left - turns
-		$spent = $spent + passed
-		done = { chunk: turns, took }
-		if $part == First {
-			# The later pieces cost less, as pixels finish: they say nothing of the next tile.
-			first = Explorer.next_piece(Explorer.slice, { chunk: 0, took: 0 }, { chunk: turns.times_wrap(cost), took })
-			io.write!(|m| { ..m, piece: Explorer.steady_piece(m.piece, first) })
+		rows = Explorer.rows_of(io.read!(|m| m.band), width, most)
+		# The side that is nearer to the pointer.
+		down = $high < height and ($low == 0 or $high - middle <= middle - $low)
+		band = if (down) { from: $high, rows: rows.min(height - $high) } else { from: $low.minus_wrap(rows.min($low)), rows: rows.min($low) }
+		list = if ($low == $high) Encoder.new({}).clear_buffer(words.words, 0, width.to_u64() * height.to_u64() * 4) else Encoder.new({})
+		sent = gpu.send!(Render.band_list(list, picture, sources, { params: painter.params, words: words.words }, band), { ahead: 4 }).map_err(gpu_error)?
+		io.write!(|m| { ..m, partial: Some({ level, words }) })
+		if down {
+			$high = band.from + band.rows
+		} else {
+			$low = band.from
 		}
-		$part = Next
-		$turns = Explorer.next_turns(Explorer.slice, $before, done).max(Explorer.next_turns(Explorer.slice, { chunk: 0, took: 0 }, $best))
-		$before = done
+		pixels = width.to_u64() * band.rows.to_u64()
+		$bands = $bands.append({ pixels, sent, turns: pixels * most })
+		while Explorer.enough($bands.map(|b| b.turns), io.read!(|m| m.band)) {
+			match $bands.first() {
+				Ok(first) => ended!(io, gpu, first)?
+				Err(_) => {}
+			}
+			$bands = $bands.drop_first(1)
+		}
 	}
-	spent = $spent
-	surface = io.read!(|m| m.size.width * m.size.height)
-	# The time of a strip is mostly the wait for the GPU, so it says nothing of an octave.
-	if pixels >= surface // 16 {
-		io.write!(
-			|m| {
-				octave = spent.to_f64() * 0.75 * surface.to_f64() / pixels.max(1).to_f64()
-				{ ..m, octave_ms: m.octave_ms * 0.7 + octave * 0.3 }
-			},
-		)
-	}
-	Ok(Some($picture))
+	Ok({ bands: $bands, whole: Bool.True })
+}
+
+# The row of `picture` that the pointer is on, or the nearest.
+pointer_row : Explorer.Model, Explorer.Picture -> U32
+pointer_row = |m, picture| {
+	at = Render.locate(picture, Explorer.area(m), m.size.width, m.size.height)
+	y = (m.size.height.to_f64() * (0.5 - m.cursor.y)) * at.ratio + at.shift_y
+	if (at.ratio <= 0) 0 else (y.max(0).min((picture.height - 1).to_f64()).floor_to_i64_try() ?? 0).to_u32_wrap()
 }
 
 # A level with this step is near the view of now.
@@ -1304,29 +1254,18 @@ late = |m, scale|
 		_ => Bool.False
 	}
 
-# The levels of a moving view, beside `follow!`, which never waits for more than the piece that runs. After each
-# `Model.ticket`, which `follow!` gives when a frame is on its way, the pieces have the time up to the
-# next frame.
+# The levels of a moving view, beside `follow!`, which never waits for more than two bands. When there is no more to draw it waits
+# for the next `Model.ticket`, which `follow!` gives when a frame is on its way.
 fill_in! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 fill_in! = |io| {
 	device = GpuDevice.open!(io).map_err(gpu_error)?
 	gpu = Gpu.on(device)
 	painter = painter!(gpu)?
-	next! = || {
-		ticket = io.when!(|m| if (m.ticket != m.taken) Ok(m.ticket) else Err({}))?
-		io.write!(|m| { ..m, taken: ticket })
-		Ok(Explorer.left(io.read!(|m| m), io.now!().to_f64()).max(Explorer.least_piece))
-	}
-	time! = || {
-		m = io.read!(|now| now)
-		left = Explorer.left(m, io.now!().to_f64())
-		# Not behind the colours of a frame: their end is known only when the piece ends too.
-		if (left >= 2 and !m.drawing) Ok(left) else next!()
-	}
 	var $sources = None
 	while Bool.True {
-		_ = next!()?
-		$sources = levels!(io, gpu, painter, $sources, Explorer.work, time!)?
+		ticket = io.when!(|m| if (m.ticket != m.taken) Ok(m.ticket) else Err({}))?
+		io.write!(|m| { ..m, taken: ticket })
+		$sources = levels!(io, gpu, painter, $sources, Explorer.work)?
 	}
 }
 
@@ -1396,14 +1335,14 @@ follow! = |io| {
 	params = gpu.buffer!({ size: Render.scene_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
 	say!(io, "moving")
 	# (The task that a canceled piece belonged to is gone.)
-	io.write!(|m| { ..m, drawing: Bool.False, partial: None, piecing: Bool.False })
+	io.write!(|m| { ..m, drawing: Bool.False, partial: None })
 	flatten!(io, gpu)?
 	io.first!("fill", Explorer.fill!)
 	var $seen = 0
 	var $filled = 0
-	var $share = 8
-	# The ms of the last colours, with the wait for the piece before them.
-	var $paint = 10.U64
+	# The ms of the last colours, and the lists of colours that were not waited for, the oldest first.
+	var $paint = 5.U64
+	var $colours = []
 	var $time = io.now!() - 16
 	while Bool.True {
 		time = io.now!()
@@ -1413,9 +1352,7 @@ follow! = |io| {
 			io.write!(|m| Explorer.moved_on(m, ms))
 		}
 		$time = time
-		period = between.max(8).min(17)
-		spare = period.minus_wrap(($paint + 5).min(period)).min(6)
-		io.write!(|m| { ..m, began: { at: time.to_f64(), period, spare } })
+		share = Explorer.band_ms(between.max(8).min(17), $paint)
 		m = io.read!(|now| now)
 		busy = m.planned != m.moves
 		if m.moves == $seen and m.drag == Idle {
@@ -1440,26 +1377,25 @@ follow! = |io| {
 			# With no layer there is nothing of this view yet.
 			if !scene.layers.is_empty() {
 				gpu.write!(params, 0, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m))).map_err(gpu_error)?
-				alone = !io.read!(|n| n.piecing)
-				start = io.now!()
-				Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
-				$paint = (io.now!() - start).to_u64_wrap()
-				paint = $paint
-				io.write!(
-					|n| {
-						least = n.least.min(paint)
-						{ ..n, drawing: Bool.False, least, wait: if (alone) paint - least else n.wait }
-					},
-				)
-				# A long one: other programs have the GPU or the CPU, so the levels get less of each frame.
-				$share = if (Explorer.quiet($paint)) Explorer.slice else Explorer.least_piece
+				list = Render.paint_list!(gpu, Encoder.new({}), target, scene, params).map_err(gpu_error)?
+				$colours = $colours.append(gpu.send!(list, { ahead: 2 }).map_err(gpu_error)?)
+				io.write!(|n| { ..n, drawing: Bool.False })
 			}
 			if busy {
 				# The present goes to the GPU before the task that waits for this wakes up.
-				share = $share
 				io.write!(|n| { ..n, share, ticket: n.ticket + 1 })
 			}
 			gpu.frame!(surface).map_err(gpu_error)?
+			# The colours of this frame may still run, those of the one before may not: no more than one frame is on its way.
+			while $colours.len() > 1 {
+				match $colours.first() {
+					Ok(first) => {
+						$paint = Render.took_us(gpu.wait!(first).map_err(gpu_error)?) // 1000
+					}
+					Err(_) => {}
+				}
+				$colours = $colours.drop_first(1)
+			}
 		}
 	}
 }
@@ -1497,7 +1433,7 @@ watch_size! = |io| {
 		size = { height: surface.height, width: surface.width }
 		io.cancel!("live")
 		io.cancel!("fill")
-		io.write!(|m| if (m.size == size) m else { ..m, lattice: None, least: 1000, levels: [], size, wait: 0 })
+		io.write!(|m| if (m.size == size) m else { ..m, lattice: None, levels: [], size })
 		io.latest!("render", Explorer.render!)
 		$surface = device.resized!(surface).map_err(gpu_error)?
 	}
@@ -1562,17 +1498,15 @@ expect {
 		and (($m.view.span.to_f64() / Camera.home.span.to_f64()) - 0.7071067811865).abs() < 1.0e-5 and $frames > 30 and $frames < 60
 }
 
-# The wait that is taken off a piece is never more than 2 ms.
-expect Explorer.next_lag(0, 9) == 1 and Explorer.next_lag(2, 9) == 2 and Explorer.next_lag(2, 1) == 1 and Explorer.next_lag(1, 1) == 1
-
-# A short piece says little, so the next one is 4 times as long at most; a long one is cut.
-expect Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 20_000_000, took: 0 }) == 80_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 80_000_000, took: 24 }) == 20_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 150_000_000, took: 1 }) == 600_000_000 and Explorer.next_piece(6, { chunk: 0, took: 0 }, { chunk: 4_294_967_295, took: 0 }) == 1_000_000_000
-
-# A piece of 1 ms may have taken 2, so the next one of 8 ms has 4 times its turns; a long one is cut, and one
-# that filled its time does not grow, whatever the one before it took.
-expect Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: 1 }) == 400 and Explorer.next_turns(4, { chunk: 100, took: 2 }, { chunk: 400, took: 8 }) == 200
-expect Explorer.next_turns(3, { chunk: 100, took: 3 }, { chunk: 100, took: 3 }) == 75 and Explorer.next_turns(3, { chunk: 100, took: 5 }, { chunk: 100, took: 5 }) == 60
-expect Explorer.next_turns(8, { chunk: 100, took: 0 }, { chunk: 800, took: 0 }) == 6400
+# The colours and two bands fit in a frame, and a late one still gets 2 ms. A band has the turns of its time; one late answer
+# takes at most half of them, and pixels that leave the disk at once at most 4 times as many.
+expect Explorer.band_ms(17, 3) == 5 and Explorer.band_ms(17, 8) == 3 and Explorer.band_ms(17, 30) == 2
+expect {
+	next = |was, turns, us| Explorer.next_band(was, { ms: 4, turns, us })
+	next(100_000_000, 100_000_000, 2000) == 200_000_000 and next(100_000_000, 100_000_000, 90_000) == 50_000_000 and next(100_000_000, 100_000_000, 10) == 400_000_000 and next(900_000_000, 900_000_000, 10) == Explorer.most_band
+}
+expect Explorer.enough([90, 90], 100) and !Explorer.enough([200], 100) and !Explorer.enough([20, 20, 20], 100) and Explorer.enough([20, 20, 20, 20], 100)
+expect Explorer.rows_of(1_000_000, 1864, 10) == 48 and Explorer.rows_of(1, 1864, 2000) == 8
 
 # A glide of two notches ends on the lattice, on the pixels of the level 1 step out; one notch ends
 # between the steps, where the view is left as it is.
@@ -1607,9 +1541,6 @@ expect {
 	}
 }
 
-# The colours of a large surface alone do not take the time of the levels away; those of a busy GPU do.
-expect Explorer.quiet(6) and Explorer.quiet(9) and Explorer.quiet(11) and !Explorer.quiet(20)
-
 # A model in the middle of a zoom in: `glide` still to go, with a reference that was made for `at`.
 zooming : Camera.View, Camera.View, F64 -> Explorer.Model
 zooming = |view, at, glide| {
@@ -1628,31 +1559,3 @@ expect {
 	!lacks(still) and !lacks(near) and lacks({ ..deeper(4), glide: -3 }) and !lacks({ ..deeper(1), glide: 0 })
 		and lacks({ ..near, reference: None }) and !lacks({ ..near, reference: None, view: Camera.home })
 }
-
-# A machine that is busy adds a wait to each answer: a piece of 6 ms that is back after 18, where the colours take 14 ms more than they
-# need, does not make the next one shorter; one that worked for all of that time does.
-expect Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: Explorer.worked(18, 2, 14) }) >= 80 and Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: Explorer.worked(18, 2, 0) }) <= 50
-	and Explorer.worked(1, 2, 5) == 0 and Explorer.worked(20, 0, 100) == 10
-
-# One late answer does not make the pieces of a tile short: with 2 ms for each dispatch and 1 for 100 turns, and every other answer 20 ms
-# late, a tile of 5000 turns takes at most 24 pieces.
-expect {
-	var $turns = 100
-	var $left = 5000
-	var $pieces = 0
-	var $before = { chunk: 0, took: 0 }
-	var $best = { chunk: 0, took: 0 }
-	while $left > 0 and $pieces < 100 {
-		turns = $turns.min($left)
-		extra = if ($pieces % 2 == 0) 20 else 0
-		done = { chunk: turns, took: 2 + turns.to_u64() // 100 + extra }
-		$best = Explorer.fastest($best, done)
-		$turns = Explorer.next_turns(Explorer.slice, $before, done).max(Explorer.next_turns(Explorer.slice, { chunk: 0, took: 0 }, $best))
-		$before = done
-		$left = $left - turns
-		$pieces = $pieces + 1
-	}
-	$pieces <= 24
-}
-expect Explorer.fastest({ chunk: 100, took: 3 }, { chunk: 100, took: 14 }) == { chunk: 100, took: 3 } and Explorer.fastest({ chunk: 0, took: 0 }, { chunk: 100, took: 14 }).took == 14
-expect Explorer.steady_piece(80_000_000, 1_000_000) == 40_000_000 and Explorer.steady_piece(80_000_000, 90_000_000) == 90_000_000

@@ -39,9 +39,10 @@ Render :: [].{
 	## dispatch leaves the picture whole.
 	Room(b) : { capacity : U32, next : b, now : b, under : b }
 
-	## Buffers of layers of at most `capacity` pixels. Only `spare` is written; the layer in it
-	## then takes the place of an older one, whose buffer is the next spare one.
-	Slots(b) : { all : List(b), capacity : U32, spare : b }
+	## Buffers of layers of at most `capacity` pixels. Only `spare` and `tile` are written: the layer in `spare`
+	## then takes the place of an older one, whose buffer is the next spare one. `tile`: the part of a level that is
+	## being solved (`band_list`).
+	Slots(b) : { all : List(b), capacity : U32, spare : b, tile : b }
 
 	## Two buffers of states of at most `capacity` pixels, for the tiles of the levels.
 	Tiles(b) : { capacity : U32, next : b, now : b }
@@ -194,7 +195,7 @@ Render :: [].{
 		Ok({ capacity, next, now, under: below })
 	}
 
-	## Buffers for `count` layers of up to `pixels` pixels and a spare one: 4 bytes a pixel each.
+	## Buffers for `count` layers of up to `pixels` pixels, a spare one and one for a tile: 4 bytes a pixel each.
 	slots! : g, [Task, App, Surface(GpuDevice.Surface)], U32, U32 => Try(Render.Slots(GpuDevice.Buffer), [Canceled, Invalid(Str), ..e])
 		where [g.Compute(e)]
 	slots! = |gpu, owner, pixels, count| {
@@ -205,7 +206,8 @@ Render :: [].{
 			$all = $all.append(gpu.buffer!(words)?)
 		}
 		spare = gpu.buffer!(words)?
-		Ok({ all: $all, capacity, spare })
+		tile = gpu.buffer!(words)?
+		Ok({ all: $all, capacity, spare, tile })
 	}
 
 	## How many layers fit beside a picture of `pixels` pixels: what 80 MB hold and two more, from
@@ -248,11 +250,11 @@ Render :: [].{
 	## a drag may stall.
 	Pace : [Fixed(U32), Paced({ ms : U64, now! : () => U64, show : U64, turns : U32 })]
 
-	## What the step kernel of a picture reads besides its states: the pipeline, the orbit and
+	## What the step kernel of a picture reads besides its states: the pipeline (`whole`: of the kernel that needs no states), the orbit and
 	## its table in buffers of the task, `bla`, the entries of the table (`Math.PerturbParams`), and the series of the orbit.
 	## Good for each picture of the same kind, orbit and table whose pixel is `2^-60` or more
 	## (`deep` is `False`), or of any size when `deep` is `True`.
-	Sources(b, p) : { bla : U32, deep : Bool, orbit : [None, Shallow(b), Deep({ orbit : b, plain : b, table : b })], series : List(U8), step : p }
+	Sources(b, p) : { bla : U32, deep : Bool, orbit : [None, Shallow(b), Deep({ orbit : b, plain : b, table : b })], series : List(U8), step : p, whole : p }
 
 	## The bytes of a reference orbit (`Orbit.bytes`, `Orbit.plain`), its series (`Series.bytes`) and its table; empty for `Direct`.
 	Bytes : { orbit : List(U8), plain : List(U8), series : List(U8), table : List(U8) }
@@ -264,6 +266,7 @@ Render :: [].{
 		# In F32 alone where no value leaves its range.
 		deep = perturb and !(table.is_empty() and picture.view.scale.e >= -60)
 		step = gpu.pipeline!(if (deep) Kernels.perturb else if (perturb) Kernels.shallow else Kernels.direct)?
+		whole_step = gpu.pipeline!(if (deep) Kernels.whole_perturb else if (perturb) Kernels.whole_shallow else Kernels.whole_direct)?
 		starts = Bla.starts(Orbit.count(orbit))
 		bla = if (perturb and !table.is_empty()) starts.to_u32_wrap() else 0
 		if bla > 0 and table.len() != Bla.stored(starts) * 32 {
@@ -279,7 +282,7 @@ Render :: [].{
 			} else {
 				None
 			}
-		Ok({ bla, deep, orbit: buffers, series: if (perturb and !deep) series else [], step })
+		Ok({ bla, deep, orbit: buffers, series: if (perturb and !deep) series else [], step, whole: whole_step })
 	}
 
 	step_binds : Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), GpuDevice.Buffer, GpuDevice.Buffer, GpuDevice.Buffer -> List(U64)
@@ -363,6 +366,42 @@ Render :: [].{
 			list: Render.dispatched(list, sources.step, Render.step_binds(sources, params, room.now, room.next), Render.grid(picture.width * picture.height)),
 			picture: { ..picture, room: { ..room, next: room.now, now: room.next } },
 		}
+	}
+
+	## The rows that a band of a grid `width` pixels wide is a whole number of: its words are a window of the
+	## buffer, which starts at a multiple of 256 bytes.
+	band_rows : U32 -> U32
+	band_rows = |width| {
+		var $rows = 64.U32
+		var $width = width.max(1)
+		while $rows > 1 and $width.bitwise_and(1) == 0 {
+			$rows = $rows // 2
+			$width = $width // 2
+		}
+		$rows
+	}
+
+	## `rows` rows of `picture` from row `from` on (a multiple of `band_rows`), each pixel from its first
+	## iteration to its last, at the end of `list`: the field words go to their places in `to.words`. There are no states to read and to
+	## write, which take longer than the iterations do in most views, so work that must be short is cut in bands and not in
+	## turns. `to.params`: a buffer of `step_params` bytes that is free when the list runs.
+	band_list : Encoder, Render.Picture(GpuDevice.Buffer), Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), { params : GpuDevice.Buffer, words : GpuDevice.Buffer }, { from : U32, rows : U32 } -> Encoder
+	band_list = |list, picture, sources, to, { from, rows }| {
+		offset = { ..picture.offset, y: picture.offset.y + ((picture.height.to_f32() - rows.to_f32()) * 0.5 - from.to_f32()) }
+		params = Render.step_bytes({ ..picture, block: 1, height: rows, offset }, sources, picture.view.limit + 1, First)
+		reads = match sources.orbit {
+			Deep(d) => [d.orbit.id, to.params.id, d.plain.id, d.table.id]
+			Shallow(plain) => [to.params.id, plain.id]
+			None => [to.params.id]
+		}
+		n = Render.grid(picture.width * rows)
+		row = picture.width.to_u64() * 4
+		reads
+			.fold(
+				list.write_buffer(to.params, 0, params).dispatch_groups(sources.whole, { ..n, x: (n.x + 63).div_trunc_by(64) }, reads.len().to_u32_wrap() + 1),
+				|e, id| e.bind_at(id, 0, 0),
+			)
+			.bind_at(to.words.id, from.to_u64() * row, rows.to_u64() * row)
 	}
 
 	## `piece_list` in a list of its own, waited for.
@@ -632,6 +671,9 @@ Render :: [].{
 		_ = gpu.pipeline!(Kernels.carry_perturb)?
 		_ = gpu.pipeline!(Kernels.carry_direct)?
 		_ = gpu.pipeline!(Kernels.reduce)?
+		_ = gpu.pipeline!(Kernels.whole_shallow)?
+		_ = gpu.pipeline!(Kernels.whole_perturb)?
+		_ = gpu.pipeline!(Kernels.whole_direct)?
 		Ok({})
 	}
 
@@ -665,12 +707,12 @@ Render :: [].{
 		})
 	}
 
-	## `lay_list!` in a list of its own, waited for.
+	## `lay_list!` in a list of its own. It does not wait: a list that is sent later sees the layer.
 	lay! : g, Render.Scene(GpuDevice.Buffer), Orbit.View, { height : U32, width : U32 }, GpuDevice.Buffer => Try(Render.Layer(GpuDevice.Buffer), [Canceled, Invalid(Str), ..e])
 		where [g.Compute(e)]
 	lay! = |gpu, scene, view, size, out| {
 		made = Render.lay_list!(gpu, Encoder.new({}), scene, view, size, out)?
-		_ = gpu.submit!(made.list)?
+		_ = gpu.send!(made.list, { ahead: 2 })?
 		Ok(made.layer)
 	}
 
@@ -859,9 +901,12 @@ expect [1920 * 1080, 3728 * 1512, 3840 * 2160, 7680 * 4320, 1].map(Render.slot_c
 
 # The layer in the spare buffer takes a slot, and the buffer of the old one is spare.
 expect {
-	slots = { all: ["a", "b", "c"], capacity: 64, spare: "d" }
+	slots = { all: ["a", "b", "c"], capacity: 64, spare: "d", tile: "e" }
 	Render.swapped(slots, 1) == { ..slots, all: ["a", "d", "c"], spare: "b" } and Render.swapped(slots, 3) == slots
 }
+
+# A window of a band starts at a multiple of 256 bytes.
+expect [1864, 3728, 1920, 64, 3841, 1].map(Render.band_rows) == [8, 4, 1, 1, 64, 64] and [1864.U32, 3728, 3841].all(|w| (Render.band_rows(w) * w * 4).rem_by(256) == 0)
 
 # A time from the clock counts as 1 ms at least; one from timestamps is as it is.
 expect {

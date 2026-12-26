@@ -164,6 +164,7 @@ run! = |encoder| {
 		|r|
 			match r {
 				Dispatch(_) => Bool.True
+				DispatchGroups(_) => Bool.True
 				_ => Bool.False
 			},
 	)
@@ -176,8 +177,13 @@ run! = |encoder| {
 	var $ns = 0
 	for r in records {
 		match r {
-			Dispatch(d) =>
-				match dispatched($state, d.pipeline, d.binds, d.x, d.y, d.z) {
+			Dispatch(_) | DispatchGroups(_) => {
+				ran = match r {
+					DispatchGroups(d) => dispatched($state, d.pipeline, d.binds, d.x * 64, d.y, d.z)
+					Dispatch(d) => dispatched($state, d.pipeline, d.binds.map(|id| { id, offset: 0, size: 0 }), d.x, d.y, d.z)
+					_ => Err("not a dispatch")
+				}
+				match ran {
 					Ok(next) => {
 						$ns = $ns + (next.steps - $state.steps) * Fake.step_ns
 						$state = next
@@ -187,6 +193,13 @@ run! = |encoder| {
 						return Err(Invalid(e))
 					}
 				}
+			}
+			WriteBuffer(w) => {
+				$state = put_at($state, w.buffer, w.offset, w.data)
+			}
+			ClearBuffer(c) => {
+				$state = put_at($state, c.buffer, c.offset, List.repeat(0, c.count))
+			}
 			ReadBuffer(read) => {
 				bytes = ($state.objects.get(read.buffer) ?? []).sublist({ start: read.offset, len: read.count.to_u64() })
 				$arrivals = $arrivals.answer({ tag: read.tag, stamp: read.stamp, bytes })
@@ -199,7 +212,14 @@ run! = |encoder| {
 	Ok({ arrivals: $arrivals, busy_ns: $ns, exact: Bool.False })
 }
 
-dispatched : Fake.State, U64, List(U64), U32, U32, U32 -> Try(Fake.State, Str)
+# `bytes` in the buffer `id` from `offset` on.
+put_at : Fake.State, U64, U64, List(U8) -> Fake.State
+put_at = |state, id, offset, bytes| {
+	old = state.objects.get(id) ?? []
+	{ ..state, objects: state.objects.set(id, old.take_first(offset).concat(bytes).concat(old.drop_first(offset + bytes.len()))) ?? state.objects }
+}
+
+dispatched : Fake.State, U64, List(Encoder.Window), U32, U32, U32 -> Try(Fake.State, Str)
 dispatched = |state, pipeline, binds, x, y, z| {
 	kernel = match state.pipelines.get(pipeline) {
 		Ok(k) => k
@@ -216,11 +236,16 @@ dispatched = |state, pipeline, binds, x, y, z| {
 	}
 	var $inputs = []
 	var $out = 0
+	var $out_at = 0
 	var $out_len = 0
 	var $slot = 0
-	for id in binds {
+	for { id, offset, size } in binds {
 		binding = kernel.bindings.get($slot) ?? { slot: 0, access: Read, stride: 0 }
-		bytes = state.objects.get(id) ?? []
+		all = state.objects.get(id) ?? []
+		if offset % 256 != 0 or offset + size > all.len() {
+			return Err("the window of binding ${$slot.to_str()}")
+		}
+		bytes = all.drop_first(offset).take_first(if (size == 0) all.len() - offset else size)
 		surface = state.screens.any(|s| s.id == id)
 		if binding.access == Surface {
 			if !surface {
@@ -234,6 +259,7 @@ dispatched = |state, pipeline, binds, x, y, z| {
 			}
 			if binding.access == ReadWrite {
 				$out = id
+				$out_at = offset
 				$out_len = bytes.len()
 			} else {
 				$inputs = $inputs.append(bytes)
@@ -242,9 +268,8 @@ dispatched = |state, pipeline, binds, x, y, z| {
 		$slot = $slot + 1
 	}
 	out = Cpu.dispatch(kernel, $inputs, items, $out_len)
-	old = state.objects.get($out) ?? []
 	# The invocations past the grid keep the old words.
-	bytes = out.concat(old.drop_first(out.len()))
+	next = put_at(state, $out, $out_at, out)
 	stepped = if (kernel.source == Kernels.direct.source or kernel.source == Kernels.perturb.source or kernel.source == Kernels.shallow.source) 1 else 0
-	Ok({ ..state, objects: state.objects.set($out, bytes) ?? state.objects, dispatches: state.dispatches + 1, steps: state.steps + stepped })
+	Ok({ ..next, dispatches: state.dispatches + 1, steps: state.steps + stepped })
 }

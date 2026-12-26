@@ -359,6 +359,43 @@ Math :: [].{
 		{ done: $done, dze: $dz.e, dzi: $dz.im, dzr: $dz.re, k: $k, n: if ($done == 1) Paint.field($n, $size) else $n }
 	}
 
+	## The states of a new grid: a buffer of nothing, for the kernels that take a pixel from its start to
+	## its end in one dispatch (`params.fresh` 1).
+	NoDirect := {}.{
+		at : NoDirect, U32 -> Math.DirectState
+		at = |_, _| { done: 0, n: 0, zi: 0, zr: 0 }
+	}
+
+	NoPerturb := {}.{
+		at : NoPerturb, U32 -> Math.PerturbState
+		at = |_, _| { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 }
+	}
+
+	## `direct` from the first iteration to the last (`params.chunk` past the limit): the field word of
+	## the pixel (`outcome`) and no state.
+	whole_direct : U32, { params : q } -> U32
+		where [q.at : q, U32 -> Math.DirectParams]
+	whole_direct = |index, inputs| {
+		s = Math.direct(index, { params: inputs.params, state: Math.NoDirect.({}) })
+		Math.outcome(s.done, s.n)
+	}
+
+	## `shallow` from the first iteration to the last.
+	whole_shallow : U32, { params : q, plain : r } -> U32
+		where [q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint]
+	whole_shallow = |index, inputs| {
+		s = Math.shallow(index, { params: inputs.params, plain: inputs.plain, state: Math.NoPerturb.({}) })
+		Math.outcome(s.done, s.n)
+	}
+
+	## `perturb` from the first iteration to the last.
+	whole_perturb : U32, { orbit : o, params : q, plain : r, table : t } -> U32
+		where [o.at : o, U32 -> Complex, q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint, t.at : t, U32 -> Math.BlaEntry]
+	whole_perturb = |index, inputs| {
+		s = Math.perturb(index, { orbit: inputs.orbit, params: inputs.params, plain: inputs.plain, state: Math.NoPerturb.({}), table: inputs.table })
+		Math.outcome(s.done, s.n)
+	}
+
 	## The smallest `dz` of an F32 turn of `perturb`, `2^-50`, and the bound of the table, `2^-22`.
 	least : F32
 	least = 8.881784197001252e-16

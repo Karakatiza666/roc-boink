@@ -36,8 +36,8 @@ Levels :: [].{
 	## `octave_ms`: the GPU ms that the levels of one octave take at stride 1 (0.75 of a surface),
 	## `ms`: the GPU ms a second for them. `slots`: how many levels may be held at once, in the
 	## slots below it. A level with a higher slot is one that the caller has elsewhere, on points of
-	## the lattice (its finished picture): it is read, and never written or given up.
-	Budget : { ms : F64, octave_ms : F64, slots : U32 }
+	## the lattice (its finished picture): it is read, and never written or given up. `tiles`: how many tiles the grid of a level is, at least.
+	Budget : { ms : F64, octave_ms : F64, slots : U32, tiles : U32 }
 
 	## A zoom out of this many octaves a second or more is `coarse` 1 when the GPU has not the time for
 	## all of its pixels.
@@ -236,7 +236,7 @@ Levels :: [].{
 			return Nothing
 		}
 		j = Levels.covering(lat, screen.view) + 2
-		work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots }, { j, part: Seen }, [j])
+		work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots, tiles: 1 }, { j, part: Seen }, [j])
 	}
 
 	## Whether a level within 4 octaves of the step of the view has a part of it. When none has, the
@@ -326,7 +326,7 @@ Levels :: [].{
 	## On a zoom out that is the same for the view as it will soon be (`reach`), so that nothing is drawn
 	## that the view does not come to, and at its end the level that it comes to rest on (`landing`); on a zoom in it is what `inward`
 	## says; else all of the next level. A tile has at most
-	## a quarter of the pixels of the surface: the one nearest the view first, of those the one
+	## one part in `Budget.tiles` of the pixels of the surface: the one nearest the view first, of those the one
 	## nearest the pointer.
 	next : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget -> Levels.Work
 	next = |lat, levels, screen, motion, budget| {
@@ -674,7 +674,7 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 		parts = rects(union(held, projected(best.from, at, size)))
 		return Copy({ from: best.from, into: { ..into, parts }, keep })
 	}
-	most = (size.width.to_i64() * size.height.to_i64() // 4).max(1)
+	most = (size.width.to_i64() * size.height.to_i64() // budget.tiles.max(1).to_i64()).max(1)
 	view = footprint(at, screen)
 	p = place(at, screen)
 	pointer = {
@@ -699,7 +699,7 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 	}
 	# Strips around what is there are one tile when that is small: a tile has a cost of its own.
 	around = hull(needed)
-	tiles = if (area(around) <= (most // 4).max(total(needed) * 5 // 4).min(most)) [around] else needed.fold([], |out, b| out.concat(split(b, most)))
+	tiles = if (area(around) <= (size.width.to_i64() * size.height.to_i64() // 16).max(total(needed) * 5 // 4).min(most)) [around] else needed.fold([], |out, b| out.concat(split(b, most)))
 	tile = tiles.fold(
 		{ box: { x0: 0, x1: 0, y0: 0, y1: 0 }, first: 0.I64, second: 0.I64 },
 		|a, b| {
@@ -755,7 +755,7 @@ test_view : F64 -> Camera.View
 test_view = |span| { im: Camera.number(0.13182590420533, 6), re: Camera.number(-0.743643887037151, 6), span: FloatExp.from_f64(span) }
 
 test_budget : Levels.Budget
-test_budget = { ms: 500, octave_ms: 100, slots: 6 }
+test_budget = { ms: 500, octave_ms: 100, slots: 6, tiles: 4 }
 
 # The work that `next` gives, done as soon as it is given: the levels after it, the pixels
 # solved, and whether it came to an end with no tile of more than a quarter of the surface.

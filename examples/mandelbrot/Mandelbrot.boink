@@ -1,13 +1,15 @@
 <script lang="roc">
 import core.Ctx
+import core.GpuDevice
 import bigfloat.BigFloat
 import mandelbrot.Camera
 import mandelbrot.Levels
+import mandelbrot.Render
 import explorer.Explorer
 
 # The record of `Explorer.Model`, spelled out for the template compiler.
 Model : {
-	began : { at : F64, period : U64, spare : U64 },
+	band : U64,
 	cursor : { x : F64, y : F64 },
 	drag : [Idle, At(F64, F64)],
 	drawn : U64,
@@ -17,18 +19,14 @@ Model : {
 	fling : Camera.Fling,
 	frame : Explorer.Frame,
 	glide : F64,
-	lag : U64,
 	lattice : [None, Some(Explorer.Lattice)],
-	least : U64,
 	levels : List(Levels.Level),
 	message : Str,
 	moves : U64,
 	native : Bool,
 	octave_ms : F64,
 	orbits : U64,
-	piece : U32,
-	partial : [None, Some({ level : Levels.Level, picture : Explorer.Picture })],
-	piecing : Bool,
+	partial : [None, Some({ level : Levels.Level, words : Render.Layer(GpuDevice.Buffer) })],
 	plain : Bool,
 	planned : U64,
 	picture : [None, Some(Explorer.Picture)],
@@ -45,7 +43,6 @@ Model : {
 	trash : List(U64),
 	unsound : [None, Some({ im : BigFloat, re : BigFloat })],
 	view : Camera.View,
-	wait : U64,
 }
 
 init! : Str, Ctx(Model) => Model
