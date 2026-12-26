@@ -199,6 +199,12 @@ for dir in examples/*/ examples/macos/*/ examples/android/*/ examples/ios/*/; do
     case $dir in examples/macos/*/) roc_check "${dir}app.roc"; roc_test "${dir}app.roc" ;; esac
     continue
   fi
+  # An app whose header names released roc-boink bundles (examples/mandelbrot) builds against that
+  # release, not this tree; spec-web-gpu checks it on this tree through scripts/source-deps.sh.
+  if sed -n '1,/^}/p' "${dir}app.roc" | grep -q 'github\.com/Karakatiza666/roc-boink/releases/download/'; then
+    echo "SKIP boink check ${dir}app.roc (names released bundles; spec-web-gpu checks it on this tree)"
+    continue
+  fi
   for f in "$dir"*.boink; do
     if ! scope=$(cd "$dir" && timeout 20 "$boink" explain "$(basename "$f")" 2>&1 >/dev/null); then
       echo "FAIL explain of $f (the scope check)"; printf '%s\n' "$scope" | head -12; fail=1
