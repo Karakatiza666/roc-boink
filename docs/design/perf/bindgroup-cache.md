@@ -74,10 +74,23 @@ The key is built in a buffer that the cache keeps, so a hit does not allocate.
 | --- | --- |
 | `bind_groups_made` | bind groups made by the replay of frame lists (cache misses) |
 | `dispatches` | dispatch records encoded |
-| per list (`lastList`) | the same two counts for the last frame list |
+| `last_bind_groups`, `last_dispatches` | the same two counts for the last frame list |
+| `cached_groups` | the bind groups in the cache at the end of the last list |
 
 `Service.listStats()` gives them on the native hosts. The test "a repeated frame list makes no bind group the second time" of `gpu_test.zig` checks 0 on the second list.
 
-## 8. What to measure later
+## 8. Error scopes of frame lists (P7)
+
+| List | Errors |
+| --- | --- |
+| Frame list, release build | No error scope. G sets a thread-local sink while it encodes and submits the list. The uncaptured-error callback writes to the sink when it runs on G (wgpu-native calls it in the call that failed). An error before the submission: nothing is submitted, the report is `CommandInvalid(0xFFFFFFFF, text)`, the reads answer 9, the new bind groups of the list go. An error that only the submission finds: the same report and status 9. |
+| Frame list, Debug build | Two error scopes, as before (`Options.frame_scopes`, null: on in Debug). |
+| Task list (kinds 125, 136) | Two error scopes, as before. |
+
+Errors in the sink do not count in `Service.uncapturedErrors`.
+
+On the web the same rule is: no `pushErrorScope` for a frame list; an `uncapturederror` event while the list is encoded (a flag set around the encode) gives the report.
+
+## 9. What to measure later
 
 See `.tmp/perf/measure-later.md` of the perf-010 work: CPU time of the G thread per frame on phys-gpu 3D, before and after.

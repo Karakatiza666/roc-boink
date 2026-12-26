@@ -32,6 +32,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const table = @import("table.zig");
+const bindcache = @import("bindcache.zig");
 pub const commands = @import("commands.zig");
 pub const c = @import("wgpu_c");
 
@@ -85,6 +86,24 @@ pub const Options = struct {
     /// The DVUI GPU host: a `none` surface has no screen texture, kind 130 draws nothing (P draws the
     /// canvas) and `screen` answers an error.
     no_screen: bool = false,
+    /// Error scopes around each frame list (perf-010 P7). Off: a frame list pushes no scope and
+    /// its errors come from the uncaptured-error callback while G encodes and submits it, with
+    /// no spin on the events. Null: on in Debug builds only. Task lists always have scopes.
+    frame_scopes: ?bool = null,
+};
+
+/// The counts of the replay (docs/design/perf/bindgroup-cache.md 7): totals of every list, and
+/// those of the last frame list.
+pub const ListStats = struct {
+    /// Bind groups made for dispatches (cache misses).
+    bind_groups_made: u64 = 0,
+    /// Dispatch records encoded.
+    dispatches: u64 = 0,
+    /// The last frame list: bind groups made, dispatches.
+    last_bind_groups: u32 = 0,
+    last_dispatches: u32 = 0,
+    /// The bind groups in the cache at the end of the last list.
+    cached_groups: u32 = 0,
 };
 
 /// Why the device could not be made, once a kind has answered it (`Service.openFail`).
@@ -169,8 +188,11 @@ pub const Service = struct {
     present_gate: ?*const std.atomic.Value(u64) = null,
     /// The frame number of the last frame list that G ran (submitted or refused).
     frame_run: u64 = 0,
-    /// Errors outside an error scope (P pushes none).
+    /// Errors outside an error scope (P pushes none), less those of a frame list that G
+    /// encodes with no scope (they are its report).
     uncaptured: std.atomic.Value(u32) = .init(0),
+    /// Under the lock.
+    stats: ListStats = .{},
     /// GPU thread state.
     gpu: Gpu = undefined,
 
@@ -391,6 +413,13 @@ pub const Service = struct {
             if (s.takeFrameLocked()) |a| return a;
             s.cond.wait(&s.lock);
         }
+    }
+
+    /// The bind groups and dispatches of the replay (under the lock).
+    pub fn listStats(s: *Service) ListStats {
+        s.lock.lock();
+        defer s.lock.unlock();
+        return s.stats;
     }
 
     pub fn submitCount(s: *Service) u64 {
@@ -762,6 +791,8 @@ const Surface = struct {
     id_hint: u32 = 0,
     /// Kind 133: render passes draw into `storage`, and no kernel binds it.
     target: bool = false,
+    /// Changes each time `storage` is made again (the cache key, bindgroup-cache.md 4).
+    gen: u32 = 0,
 };
 
 /// A render pipeline: its group layouts (explicit, for the dynamic offsets) and their slots.
@@ -854,6 +885,21 @@ fn failed(status: u16, index: u32, comptime fmt: []const u8, args: anytype) Fail
     return f;
 }
 
+/// A frame list with no error scope (P7): the uncaptured-error callback writes here when it runs
+/// on G while G encodes or submits the list (wgpu-native calls it in the call that failed).
+const FrameSink = struct { hit: bool = false, oom: bool = false, buf: [256]u8 = undefined, len: usize = 0 };
+
+/// Set on G while it encodes and submits a frame list with no error scope.
+threadlocal var frame_sink: ?*FrameSink = null;
+
+/// What `check` finds for `encode`, so `encode` walks the list once (perf-010 P11).
+const Plan = struct {
+    last_read: ?u32 = null,
+    last_work: u32 = 0,
+    /// The bytes of the upload buffer that the list fills.
+    upload: u64 = 0,
+};
+
 const Gpu = struct {
     s: *Service,
     slabs: [max_slabs]Slab = @splat(.{}),
@@ -898,6 +944,18 @@ const Gpu = struct {
     adapter_text: [256]u8 = undefined,
     adapter_len: usize = 0,
     handles: table.Table(Obj) = undefined,
+    /// The bind groups of dispatches and the views of textures (bindgroup-cache.md).
+    cache: bindcache.Cache(c.WGPUBindGroup, c.WGPUTextureView) = undefined,
+    /// The generation counter of the cache keys.
+    gen: u32 = 0,
+    /// The bytes of the `WriteBuffer` and `WriteTexture` records of a list; its capacity stays.
+    stage: std.ArrayList(u8) = .empty,
+    /// A frame list with no error scope: what the uncaptured-error callback said while G encoded
+    /// and submitted it.
+    sink: FrameSink = .{},
+    /// The counts of the list that runs now.
+    made_now: u32 = 0,
+    dispatched_now: u32 = 0,
     known: std.StringHashMapUnmanaged(Known) = .empty,
     waiters: std.ArrayList(Waiter) = .empty,
     blit: ?struct { module: c.WGPUShaderModule, pipes: [4]?struct { format: c.WGPUTextureFormat, p: c.WGPURenderPipeline } } = null,
@@ -905,7 +963,40 @@ const Gpu = struct {
     fn init(s: *Service) Gpu {
         var g: Gpu = .{ .s = s };
         g.handles = table.Table(Obj).init(s.gpa, releaseObj, null);
+        g.cache = .init(s.gpa, releaseGroup, releaseView);
         return g;
+    }
+
+    fn releaseGroup(x: c.WGPUBindGroup) void {
+        lib.wgpuBindGroupRelease(x);
+    }
+
+    fn releaseView(x: c.WGPUTextureView) void {
+        lib.wgpuTextureViewRelease(x);
+    }
+
+    fn nextGen(g: *Gpu) u32 {
+        g.gen +%= 1;
+        if (g.gen == 0) g.gen = 1;
+        return g.gen;
+    }
+
+    /// The storage texture of `sf` is made again or dropped: keys with the old one never match,
+    /// and what the cache holds of it goes.
+    fn renewed(g: *Gpu, sf: *Surface) void {
+        sf.gen = g.nextGen();
+        if (sf.id_hint != 0) g.cache.evictId(sf.id_hint);
+    }
+
+    /// The default view of a texture or a surface's storage, kept in the cache. Null when it
+    /// cannot be made. `owned`: the caller releases it (the cache did not keep it).
+    fn viewOf(g: *Gpu, id: u32, gen: u32, tex: c.WGPUTexture, owned: *bool) c.WGPUTextureView {
+        owned.* = false;
+        if (g.cache.view(id, gen)) |v| return v;
+        const v = lib.wgpuTextureCreateView(tex, null);
+        if (v == null) return null;
+        owned.* = !g.cache.putView(id, gen, v);
+        return v;
     }
 
     fn deinit(g: *Gpu) void {
@@ -926,6 +1017,8 @@ const Gpu = struct {
         }
         g.handles.ctx = g;
         g.handles.deinit();
+        g.cache.deinit();
+        g.stage.deinit(g.s.gpa);
         var it = g.known.iterator();
         while (it.next()) |e| g.s.gpa.free(e.key_ptr.*);
         g.known.deinit(g.s.gpa);
@@ -941,8 +1034,10 @@ const Gpu = struct {
         if (g.instance != null) lib.wgpuInstanceRelease(g.instance);
     }
 
-    fn releaseObj(ctx: ?*anyopaque, _: table.Kind, obj: *Obj) void {
+    fn releaseObj(ctx: ?*anyopaque, _: table.Kind, id: u32, obj: *Obj) void {
         const g: *Gpu = @ptrCast(@alignCast(ctx.?));
+        // Before the object goes: a bind group or a view of it must not outlive it.
+        g.cache.evictId(id);
         switch (obj.*) {
             .buffer => |b| {
                 lib.wgpuBufferDestroy(b.b);
@@ -1150,7 +1245,13 @@ const Gpu = struct {
     }
 
     /// Errors outside an error scope: P's calls (P pushes no scope) and bugs. Any thread.
-    fn onUncaptured(_: [*c]const c.WGPUDevice, _: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+    fn onUncaptured(_: [*c]const c.WGPUDevice, kind_: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+        if (frame_sink) |fs| {
+            if (!fs.hit) fs.len = copyView(&fs.buf, message);
+            fs.hit = true;
+            if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;
+            return;
+        }
         if (ud1) |p| _ = @as(*std.atomic.Value(u32), @ptrCast(@alignCast(p))).fetchAdd(1, .monotonic);
         var buf: [512]u8 = undefined;
         const n = copyView(&buf, message);
@@ -1422,6 +1523,22 @@ const Gpu = struct {
         _ = lib.wgpuDevicePopErrorScope(g.device, info);
         var n: usize = 0;
         while (!r.done.load(.acquire) and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
+    }
+
+    /// Frame lists push error scopes (P7): in Debug builds, or when the options say so.
+    fn frameScopes(g: *const Gpu) bool {
+        return g.s.opts.frame_scopes orelse (builtin.mode == .debug);
+    }
+
+    fn openSink(g: *Gpu) void {
+        g.sink = .{};
+        frame_sink = &g.sink;
+    }
+
+    /// The error that the callback gave since `openSink`, as `pop` gives it.
+    fn sinkError(g: *Gpu) ?Answer {
+        if (!g.sink.hit) return null;
+        return g.textAnswer(if (g.sink.oom) 8 else 9, "{s}", .{g.sink.buf[0..g.sink.len]});
     }
 
     // ---------------------------------------------------------------- kinds
@@ -1703,17 +1820,38 @@ const Gpu = struct {
     fn runList(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, arrival: bool, send: ?u64) ?Answer {
         var reads: std.ArrayList(Pending) = .empty;
         defer reads.deinit(g.s.gpa);
-        // The reads first: a list that does not run answers each of them.
-        scan: {
-            var it = commands.Iterator.init(list) catch break :scan;
-            while (it.next() catch break :scan) |r| {
-                const cmd = commands.decode(r) catch continue;
-                if (cmd == .read) reads.append(g.s.gpa, .{ .tag = cmd.read.tag, .stamp = cmd.read.stamp, .len = cmd.read.len }) catch
-                    return g.reject(failed(8, commands.no_index, "out of memory", .{}), frame_no, ticket, &reads);
+        g.made_now = 0;
+        g.dispatched_now = 0;
+        defer g.noteList(ticket == 0);
+        // `check` takes the reads and the plan of `encode` in its walk (P11).
+        var plan: Plan = .{};
+        if (g.check(list, arrival, ticket != 0, &reads, &plan)) |f| {
+            // A list that does not run answers each of its reads, also those after the bad record.
+            reads.clearRetainingCapacity();
+            scan: {
+                var it = commands.Iterator.init(list) catch break :scan;
+                while (it.next() catch break :scan) |r| {
+                    const cmd = commands.decode(r) catch continue;
+                    if (cmd == .read) reads.append(g.s.gpa, .{ .tag = cmd.read.tag, .stamp = cmd.read.stamp, .len = cmd.read.len }) catch
+                        return g.reject(failed(8, commands.no_index, "out of memory", .{}), frame_no, ticket, &reads);
+                }
             }
+            return g.reject(f, frame_no, ticket, &reads);
         }
-        if (g.check(list, arrival, ticket != 0)) |f| return g.reject(f, frame_no, ticket, &reads);
-        return g.encode(list, frame_no, ticket, &reads, send);
+        return g.encode(list, frame_no, ticket, &reads, send, plan);
+    }
+
+    /// The counts of the list that ran (`ListStats`).
+    fn noteList(g: *Gpu, is_frame: bool) void {
+        g.s.lock.lock();
+        defer g.s.lock.unlock();
+        g.s.stats.bind_groups_made += g.made_now;
+        g.s.stats.dispatches += g.dispatched_now;
+        g.s.stats.cached_groups = @intCast(g.cache.groups.count());
+        if (is_frame) {
+            g.s.stats.last_bind_groups = g.made_now;
+            g.s.stats.last_dispatches = g.dispatched_now;
+        }
     }
 
     /// A list that does not run. A task gets the answer; a frame list gets a report, and each
@@ -1756,7 +1894,8 @@ const Gpu = struct {
 
     /// The first record that cannot run, else null (R3 to R11; nothing is encoded before). A pass
     /// with a depth texture of another size is skipped: a task's list (`task`) fails for it.
-    fn check(g: *Gpu, list: []const u8, arrival: bool, task: bool) ?Fail {
+    /// Its walk also gives the reads of the list (`reads`) and what `encode` needs (`plan`).
+    fn check(g: *Gpu, list: []const u8, arrival: bool, task: bool, reads: *std.ArrayList(Pending), plan: *Plan) ?Fail {
         var it = commands.Iterator.init(list) catch return failed(9, 0, "the command list has no contract word 1", .{});
         if (!g.opened) g.open();
         if (g.fail) |f| return failed(3, commands.no_index, "{s}", .{f.text});
@@ -1789,6 +1928,7 @@ const Gpu = struct {
                         if (skipped == null and (d.w != to.w or d.h != to.h)) skipped = failed(9, i, "a {d}x{d} depth texture for a {d}x{d} target", .{ d.w, d.h, to.w, to.h });
                     }
                     pass = true;
+                    plan.last_work = i;
                 },
                 .end_pass => pass = false,
                 .pipeline => |id| if (g.handles.get(id, .render_pipeline) == null) return failed(9, i, "stale or wrong pipeline {d}", .{id}),
@@ -1804,17 +1944,27 @@ const Gpu = struct {
                 .draw, .draw_indexed, .viewport, .scissor => {},
                 .draw_indirect => |x| if (g.checkIndirect(x, 16, i)) |f| return f,
                 .draw_indexed_indirect => |x| if (g.checkIndirect(x, 20, i)) |f| return f,
-                .write_texture => |x| if (g.checkWriteTexture(x, i)) |f| return f,
+                .write_texture => |x| {
+                    if (g.checkWriteTexture(x, i)) |f| return f;
+                    plan.upload = std.mem.alignForward(u64, plan.upload, 256) + @as(u64, g.pitchOf(x)) * x.h;
+                    plan.last_work = i;
+                },
                 .later => return failed(3, i, "op 0x{x} is not on {s} yet", .{ r.op, g.s.opts.host }),
-                .dispatch => |d| if (g.checkDispatch(d, i)) |f| return f,
+                .dispatch => |d| {
+                    if (g.checkDispatch(d, i)) |f| return f;
+                    plan.last_work = i;
+                },
                 .write => |w| {
                     const b = g.bufferOf(w.buffer) orelse return staleAt(i, w.buffer);
                     if (w.offset % 4 != 0 or !commands.within(w.offset, w.data.len, b.len)) return failed(9, i, "write {d}+{d} of {d} bytes (offset: a multiple of 4)", .{ w.offset, w.data.len, b.len });
+                    plan.upload += commands.pad4(w.data.len);
+                    plan.last_work = i;
                 },
                 .copy => |x| {
                     const from = g.bufferOf(x.source) orelse return staleAt(i, x.source);
                     const to = g.bufferOf(x.target) orelse return staleAt(i, x.target);
                     if (commands.copyRule(from.len, x.source_offset, to.len, x.target_offset, x.len, x.source == x.target)) |why| return failed(9, i, "{s}", .{why});
+                    plan.last_work = i;
                 },
                 .clear => |x| {
                     const b = g.bufferOf(x.buffer) orelse return staleAt(i, x.buffer);
@@ -1822,6 +1972,7 @@ const Gpu = struct {
                         .size => {},
                         .bad => |why| return failed(9, i, "{s}", .{why}),
                     }
+                    plan.last_work = i;
                 },
                 .read => |x| {
                     const b = g.bufferOf(x.buffer) orelse return staleAt(i, x.buffer);
@@ -1829,6 +1980,8 @@ const Gpu = struct {
                     n_reads += 1;
                     read_bytes += x.len;
                     if (n_reads > commands.max_reads or read_bytes > commands.max_read_bytes) return failed(9, i, "over {d} reads or {d} read bytes in one list", .{ commands.max_reads, commands.max_read_bytes });
+                    reads.append(g.s.gpa, .{ .tag = x.tag, .stamp = x.stamp, .len = x.len }) catch return failed(8, commands.no_index, "out of memory", .{});
+                    plan.last_read = i;
                 },
             }
         }
@@ -1911,53 +2064,78 @@ const Gpu = struct {
         return .{ if (d.invocations) table.workgroups(d.x, workgroup) else d.x, d.y, d.z };
     }
 
-    /// The dispatch of a checked record into the open pass.
+    /// The dispatch of a checked record into the open pass. Its bind group comes from the cache
+    /// (bindgroup-cache.md): a list that the frame before also sent makes none.
     fn encodeDispatch(g: *Gpu, pass: c.WGPUComputePassEncoder, d: commands.Dispatch) !void {
         const p = g.handles.get(d.pipeline, .pipeline).?.obj.pipeline;
+        lib.wgpuComputePassEncoderSetPipeline(pass, p.p);
+        if (p.bindings.len > 0) {
+            try g.cache.begin(d.pipeline);
+            for (p.bindings, 0..) |b, k| {
+                const en = d.entry(k);
+                switch (g.handles.getAny(en.id).?.obj) {
+                    .buffer => |x| try g.cache.add(en.id, 0, en.offset, g.entrySize(d, x.len, en, b)),
+                    .texture => try g.cache.add(en.id, 0, 0, 0),
+                    .surface => |sf| try g.cache.add(en.id, sf.gen, 0, 0),
+                    else => unreachable,
+                }
+            }
+            var owned = false;
+            const bg = g.cache.lookup() orelse try g.makeGroup(p, d, &owned);
+            if (bg != null) {
+                lib.wgpuComputePassEncoderSetBindGroup(pass, 0, bg, 0, null);
+                if (owned) lib.wgpuBindGroupRelease(bg);
+            }
+        }
+        g.dispatched_now +|= 1;
+        if (d.indirect) |x| return lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, x.offset);
+        const groups = dispatchGroups(d, p.workgroup);
+        if (groups[0] > 0 and groups[1] > 0 and groups[2] > 0) lib.wgpuComputePassEncoderDispatchWorkgroups(pass, groups[0], groups[1], groups[2]);
+    }
+
+    /// The size of a buffer entry of a dispatch.
+    fn entrySize(g: *Gpu, d: commands.Dispatch, len: u64, en: commands.Dispatch.Entry, b: table.Binding) u64 {
+        return if (d.windows) commands.window(len, en.offset, en.size, b.stride, g.limits.maxStorageBufferBindingSize).size else commands.pad4(len);
+    }
+
+    /// A cache miss: a new bind group, kept under the key of `encodeDispatch`. `owned`: the cache
+    /// did not keep it, and the caller releases it after its use.
+    fn makeGroup(g: *Gpu, p: Pipeline, d: commands.Dispatch, owned: *bool) !c.WGPUBindGroup {
         const entries = try g.s.gpa.alloc(c.WGPUBindGroupEntry, p.bindings.len);
         defer g.s.gpa.free(entries);
         const views = try g.s.gpa.alloc(c.WGPUTextureView, p.bindings.len);
         defer g.s.gpa.free(views);
         @memset(views, null);
+        // The views that the cache did not keep.
         defer for (views) |v| if (v != null) lib.wgpuTextureViewRelease(v);
         for (p.bindings, 0..) |b, k| {
             const en = d.entry(k);
             entries[k] = std.mem.zeroes(c.WGPUBindGroupEntry);
             entries[k].binding = b.slot;
+            var own = false;
             switch (g.handles.getAny(en.id).?.obj) {
                 .buffer => |x| {
                     entries[k].buffer = x.b;
                     entries[k].offset = en.offset;
-                    entries[k].size = if (d.windows) commands.window(x.len, en.offset, en.size, b.stride, g.limits.maxStorageBufferBindingSize).size else commands.pad4(x.len);
+                    entries[k].size = g.entrySize(d, x.len, en, b);
                 },
-                .texture => |t| {
-                    views[k] = lib.wgpuTextureCreateView(t, null);
-                    entries[k].textureView = views[k];
-                },
-                .surface => |sf| {
-                    views[k] = lib.wgpuTextureCreateView(sf.storage, null);
-                    entries[k].textureView = views[k];
-                },
+                .texture => |t| entries[k].textureView = g.viewOf(en.id, 0, t, &own),
+                .surface => |sf| entries[k].textureView = g.viewOf(en.id, sf.gen, sf.storage, &own),
                 else => unreachable,
             }
+            if (own) views[k] = entries[k].textureView;
         }
-        lib.wgpuComputePassEncoderSetPipeline(pass, p.p);
-        if (entries.len > 0) {
-            const bgl = lib.wgpuComputePipelineGetBindGroupLayout(p.p, 0);
-            var bgd = std.mem.zeroes(c.WGPUBindGroupDescriptor);
-            bgd.layout = bgl;
-            bgd.entryCount = entries.len;
-            bgd.entries = entries.ptr;
-            const bg = lib.wgpuDeviceCreateBindGroup(g.device, &bgd);
-            if (bg != null) {
-                lib.wgpuComputePassEncoderSetBindGroup(pass, 0, bg, 0, null);
-                lib.wgpuBindGroupRelease(bg);
-            }
-            if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
-        }
-        if (d.indirect) |x| return lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, x.offset);
-        const groups = dispatchGroups(d, p.workgroup);
-        if (groups[0] > 0 and groups[1] > 0 and groups[2] > 0) lib.wgpuComputePassEncoderDispatchWorkgroups(pass, groups[0], groups[1], groups[2]);
+        const bgl = lib.wgpuComputePipelineGetBindGroupLayout(p.p, 0);
+        defer if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
+        var bgd = std.mem.zeroes(c.WGPUBindGroupDescriptor);
+        bgd.layout = bgl;
+        bgd.entryCount = entries.len;
+        bgd.entries = entries.ptr;
+        const bg = lib.wgpuDeviceCreateBindGroup(g.device, &bgd);
+        if (bg == null) return null;
+        g.made_now +|= 1;
+        owned.* = !g.cache.insert(bg);
+        return bg;
     }
 
     fn newBuf(g: *Gpu, size: u64, usage: c.WGPUBufferUsage) c.WGPUBuffer {
@@ -2002,17 +2180,17 @@ const Gpu = struct {
         sl.done.store(true, .release);
     }
 
-    /// Put `bytes` into the upload buffer; it runs before the next submission, so earlier ones
-    /// keep what they read.
-    fn fillUpload(g: *Gpu, bytes: []const u8) bool {
-        if (g.upload_cap < bytes.len) {
+    /// An upload buffer of at least `len` bytes. `encode` writes it (`stage`) just before its
+    /// submission; the queue runs that write after the earlier submissions, so they keep what
+    /// they read.
+    fn sizeUpload(g: *Gpu, len: u64) bool {
+        if (g.upload_cap < len) {
             if (g.upload != null) lib.wgpuBufferRelease(g.upload);
-            g.upload_cap = std.math.ceilPowerOfTwo(u64, @max(bytes.len, 4096)) catch return false;
+            g.upload_cap = std.math.ceilPowerOfTwo(u64, @max(len, 4096)) catch return false;
             g.upload = g.newBuf(g.upload_cap, c.WGPUBufferUsage_CopySrc | c.WGPUBufferUsage_CopyDst);
             if (g.upload == null) g.upload_cap = 0;
             if (g.upload == null) return false;
         }
-        lib.wgpuQueueWriteBuffer(g.queue, g.upload, 0, bytes.ptr, bytes.len);
         return true;
     }
 
@@ -2031,36 +2209,16 @@ const Gpu = struct {
 
     /// Encode and submit a checked list. A frame list ends its first submission after its last
     /// `ReadBuffer` (R13), so the map does not wait for the work that follows.
-    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64) ?Answer {
+    /// One walk of the list: `plan` (from `check`) gives the split, the reads and the upload size.
+    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64, plan: Plan) ?Answer {
         const oom = "out of memory";
-        var upload: std.ArrayList(u8) = .empty;
-        defer upload.deinit(g.s.gpa);
-        var last_read: ?u32 = null;
-        var last_work: u32 = 0;
-        var it = commands.Iterator.init(list) catch unreachable;
-        while (it.next() catch unreachable) |r| {
-            switch (commands.decode(r) catch unreachable) {
-                .write => |w| {
-                    upload.appendSlice(g.s.gpa, w.data) catch return g.reject(failed(8, commands.no_index, oom, .{}), frame_no, ticket, reads);
-                    upload.appendNTimes(g.s.gpa, 0, @intCast(commands.pad4(w.data.len) - w.data.len)) catch return g.reject(failed(8, commands.no_index, oom, .{}), frame_no, ticket, reads);
-                    last_work = r.index;
-                },
-                .read => last_read = r.index,
-                .dispatch, .copy, .clear, .begin_pass => last_work = r.index,
-                .write_texture => |w| {
-                    g.stageRows(&upload, w) catch return g.reject(failed(8, commands.no_index, oom, .{}), frame_no, ticket, reads);
-                    last_work = r.index;
-                },
-                else => {},
-            }
-        }
         var bytes: u64 = 0;
         for (reads.items) |*x| {
             x.at = bytes;
             // Map offsets are multiples of 8.
             bytes += (commands.pad4(x.len) + 7) & ~@as(u64, 7);
         }
-        const split: ?u32 = if (ticket == 0 and last_read != null and last_read.? < last_work) last_read else null;
+        const split: ?u32 = if (ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;
 
         const times: ?Times = if (send != null) g.times else null;
         const timing: u64 = if (times != null) time_bytes else 0;
@@ -2075,8 +2233,17 @@ const Gpu = struct {
                 x.status = 12;
             };
         }
-        g.push();
-        var ok = upload.items.len == 0 or g.fillUpload(upload.items);
+        const serial = g.cache.nextList();
+        // P7: a frame list pushes no error scope (but in Debug builds); its errors come through
+        // the sink, with no spin on the events.
+        const scoped = ticket != 0 or g.frameScopes();
+        if (scoped) g.push() else g.openSink();
+        defer frame_sink = null;
+        g.stage.clearRetainingCapacity();
+        var ok = plan.upload == 0 or g.sizeUpload(plan.upload);
+        if (ok) g.stage.ensureTotalCapacity(g.s.gpa, plan.upload) catch {
+            ok = false;
+        };
         // The temporary buffers of the copies within one buffer.
         var temps: std.ArrayList(c.WGPUBuffer) = .empty;
         defer {
@@ -2091,7 +2258,7 @@ const Gpu = struct {
         if (times) |t| mark(t, enc, 0);
         var up_at: u64 = 0;
         var n_read: usize = 0;
-        it = commands.Iterator.init(list) catch unreachable;
+        var it = commands.Iterator.init(list) catch unreachable;
         while (ok) {
             const r = (it.next() catch unreachable) orelse break;
             switch (commands.decode(r) catch unreachable) {
@@ -2104,6 +2271,12 @@ const Gpu = struct {
                 .write => |w| {
                     endPass(&pass);
                     const n = commands.pad4(w.data.len);
+                    g.stage.appendSlice(g.s.gpa, w.data) catch {
+                        ok = false;
+                    };
+                    g.stage.appendNTimes(g.s.gpa, 0, @intCast(n - w.data.len)) catch {
+                        ok = false;
+                    };
                     if (n > 0) lib.wgpuCommandEncoderCopyBufferToBuffer(enc, g.upload, up_at, g.bufferOf(w.buffer).?.b, w.offset, n);
                     up_at += n;
                 },
@@ -2147,7 +2320,7 @@ const Gpu = struct {
                         var text: [128]u8 = undefined;
                         const why = std.fmt.bufPrint(&text, "command {d}: a {d}x{d} depth texture for a {d}x{d} target", .{ r.index, depth.?.w, depth.?.h, to.w, to.h }) catch &text;
                         g.report(commands.pass_invalid, 0, why);
-                    } else draw = beginDraw(enc, b.keep, b.clear, b.depth_clear, to, depth);
+                    } else draw = g.beginDraw(enc, b.keep, b.clear, b.depth_clear, to, depth);
                 },
                 .end_pass => endDraw(&draw),
                 .pipeline => |id| if (draw != null) lib.wgpuRenderPassEncoderSetPipeline(draw, g.handles.get(id, .render_pipeline).?.obj.render.p),
@@ -2168,6 +2341,9 @@ const Gpu = struct {
                 .scissor => |x| if (draw != null) lib.wgpuRenderPassEncoderSetScissorRect(draw, x[0], x[1], x[2], x[3]),
                 .write_texture => |w| {
                     endPass(&pass);
+                    g.stageRows(&g.stage, w) catch {
+                        ok = false;
+                    };
                     const pitch = g.pitchOf(w);
                     up_at = std.mem.alignForward(u64, up_at, 256);
                     var from = std.mem.zeroes(c.WGPUTexelCopyBufferInfo);
@@ -2201,8 +2377,10 @@ const Gpu = struct {
         const last = finish(enc);
         defer lib.wgpuCommandBufferRelease(last);
         defer if (first != null) lib.wgpuCommandBufferRelease(first);
-        const err = g.pop();
+        const err = if (scoped) g.pop() else g.sinkError();
         if (err != null or !ok) {
+            // Its new bind groups may be error objects.
+            g.cache.evictBorn(serial);
             if (slab) |s| g.slabs[s].used = false;
             var f = failed(8, commands.no_index, oom, .{});
             if (err) |e| {
@@ -2218,11 +2396,22 @@ const Gpu = struct {
             }
             return g.reject(f, frame_no, ticket, reads);
         }
+        // The bytes of the copies from the upload buffer: before the submission that reads them.
+        if (g.stage.items.len > 0) lib.wgpuQueueWriteBuffer(g.queue, g.upload, 0, g.stage.items.ptr, g.stage.items.len);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &first) else lib.wgpuQueueSubmit(g.queue, 1, &last);
         const at = monoNs();
         const used = @max(bytes + timing, 4);
         if (slab) |s| g.mapSlab(s, used);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &last);
+        if (!scoped and g.sink.hit) {
+            // An error that only the submission found: the report, and the reads answer 9.
+            frame_sink = null;
+            g.cache.evictBorn(serial);
+            g.report(commands.command_invalid, commands.no_index, g.sink.buf[0..g.sink.len]);
+            for (reads.items) |*x| if (x.status == 200) {
+                x.status = 9;
+            };
+        }
         g.s.lock.lock();
         g.s.submits += if (first != null) 2 else 1;
         g.s.lock.unlock();
@@ -2267,6 +2456,7 @@ const Gpu = struct {
     /// host that takes the reads has it too.
     fn lose(g: *Gpu) void {
         g.lost_done = true;
+        g.cache.clear();
         g.hold = false;
         if (g.framed) g.report(commands.device_lost, 0, g.lost_buf[0..g.lost_len]);
         for (g.inflight.items) |*b| {
@@ -2899,16 +3089,17 @@ const Gpu = struct {
 
     // ---------------------------------------------------------------- render passes
 
-    const Attached = struct { tex: c.WGPUTexture, w: u32, h: u32, stencil: bool = false };
+    /// `id` and `gen`: the key of its view in the cache (P14).
+    const Attached = struct { tex: c.WGPUTexture, w: u32, h: u32, stencil: bool = false, id: u32 = 0, gen: u32 = 0 };
 
     /// The color target of a pass: a `Target` surface, or a texture with `Target` usage.
     fn passTarget(g: *Gpu, id: u64) ?Attached {
         const e = g.handles.getAny(id) orelse return null;
         switch (e.obj) {
-            .surface => |sf| return if (sf.target) .{ .tex = sf.storage, .w = sf.w, .h = sf.h } else null,
+            .surface => |sf| return if (sf.target) .{ .tex = sf.storage, .w = sf.w, .h = sf.h, .id = @intCast(id), .gen = sf.gen } else null,
             .texture => |t| {
                 if (lib.wgpuTextureGetUsage(t) & c.WGPUTextureUsage_RenderAttachment == 0) return null;
-                return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t) };
+                return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t), .id = @intCast(id) };
             },
             else => return null,
         }
@@ -2919,13 +3110,15 @@ const Gpu = struct {
         const f = lib.wgpuTextureGetFormat(t);
         const stencil = f == c.WGPUTextureFormat_Depth24PlusStencil8;
         if (f != c.WGPUTextureFormat_Depth32Float and !stencil) return null;
-        return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t), .stencil = stencil };
+        return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t), .stencil = stencil, .id = @intCast(id) };
     }
 
-    fn beginDraw(enc: c.WGPUCommandEncoder, keep: bool, clear: [4]f32, depth_clear: f32, to: Attached, depth: ?Attached) c.WGPURenderPassEncoder {
+    /// The views of the target and of the depth texture come from the cache (P14).
+    fn beginDraw(g: *Gpu, enc: c.WGPUCommandEncoder, keep: bool, clear: [4]f32, depth_clear: f32, to: Attached, depth: ?Attached) c.WGPURenderPassEncoder {
         const load: c.WGPULoadOp = if (keep) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
-        const color_view = lib.wgpuTextureCreateView(to.tex, null);
-        defer if (color_view != null) lib.wgpuTextureViewRelease(color_view);
+        var own_color = false;
+        const color_view = g.viewOf(to.id, to.gen, to.tex, &own_color);
+        defer if (own_color) lib.wgpuTextureViewRelease(color_view);
         var att = std.mem.zeroes(c.WGPURenderPassColorAttachment);
         att.view = color_view;
         att.depthSlice = std.math.maxInt(u32);
@@ -2933,8 +3126,9 @@ const Gpu = struct {
         att.storeOp = c.WGPUStoreOp_Store;
         att.clearValue = .{ .r = clear[0], .g = clear[1], .b = clear[2], .a = clear[3] };
         var z = std.mem.zeroes(c.WGPURenderPassDepthStencilAttachment);
-        const depth_view = if (depth) |d| lib.wgpuTextureCreateView(d.tex, null) else null;
-        defer if (depth_view != null) lib.wgpuTextureViewRelease(depth_view);
+        var own_depth = false;
+        const depth_view = if (depth) |d| g.viewOf(d.id, d.gen, d.tex, &own_depth) else null;
+        defer if (own_depth) lib.wgpuTextureViewRelease(depth_view);
         var rp = std.mem.zeroes(c.WGPURenderPassDescriptor);
         rp.colorAttachmentCount = 1;
         rp.colorAttachments = &att;
@@ -3154,8 +3348,9 @@ const Gpu = struct {
         return lib.wgpuInstanceCreateSurface(g.instance, &d) orelse error.NoSurface;
     }
 
-    fn dropSurfaceTextures(_: *Gpu, sf: *Surface) void {
+    fn dropSurfaceTextures(g: *Gpu, sf: *Surface) void {
         if (sf.storage != null) {
+            g.renewed(sf);
             lib.wgpuTextureDestroy(sf.storage);
             lib.wgpuTextureRelease(sf.storage);
             sf.storage = null;
@@ -3203,6 +3398,7 @@ const Gpu = struct {
             lib.wgpuTextureRelease(sf.storage);
         }
         sf.storage = t;
+        g.renewed(sf);
         var presents = true;
         if (sf.wsurf == null and !g.s.opts.no_screen) {
             if (sf.screen != null) {

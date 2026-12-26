@@ -3,6 +3,10 @@
 ### Changed
 
 - `core`: `Encoder.u32`, its 64-bit values and `Frame.Arrivals.answer` write each word with one bulk append, and `Frame.Arrivals.copy_into` copies blocks of 16 bytes. The bytes do not change.
+- DVUI, Android and macOS GPU hosts (`hostlib/gpu`): the replay of a frame list keeps the bind groups of its dispatches and the views of its textures in a cache (docs/design/perf/bindgroup-cache.md). A frame list that the frame before also sent makes no bind group. A freed handle or a resized surface removes its entries.
+- The same hosts: in a release build a frame list pushes no error scope and does not wait for the GPU library to pop it. An error that only the GPU library finds still gives `CommandInvalid(0xFFFFFFFF, ...)` and status 9 for the reads of the list. Debug builds and task lists keep their error scopes.
+- The same hosts: the GPU thread walks a command list 2 times (check, encode) in place of 4, and the DVUI UI thread walks it 1 time in `route` in place of 2. The bytes of the writes go to a staging buffer that the GPU thread keeps.
+
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)

@@ -14,7 +14,7 @@ S = "start.zig"
 muts = [
     ("slot: a task's kernel binds by its place", G, "entries[i].binding = b.slot;", "entries[i].binding = @intCast(i);", "by its slot"),
     ("slot: a list's kernel binds by its place", G, "entries[k].binding = b.slot;", "entries[k].binding = @intCast(k);", "by its slot"),
-    ("R13: one submission", G, "if (ticket == 0 and last_read != null and last_read.? < last_work) last_read else null;", "null;", "R13"),
+    ("R13: one submission", G, "if (ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;", "null;", "R13"),
     ("T5: a render pass of an arrival turn is only unsupported", G, "if (r.op == 0x0101 and arrival) return failed(9, i,", "if (r.op == 0x0101 and arrival and i == 9999) return failed(9, i,", "render passes"),
     ("R12: the reads of a list that does not run keep 200", G, "for (reads.items) |*r| r.status = status;", "_ = status;", "a bad record"),
     ("R6: no usage scope check", G, "if (o.access == .read and d.entry(m).id == en.id) return", "if (o.access == .surface and d.entry(m).id == en.id) return", "a bad record"),
@@ -84,6 +84,10 @@ muts = [
     ("indirect: an indexed draw reads from offset 0", G, "lib.wgpuRenderPassEncoderDrawIndexedIndirect(draw, g.bufferOf(x.buffer).?.b, x.offset)", "lib.wgpuRenderPassEncoderDrawIndexedIndirect(draw, g.bufferOf(x.buffer).?.b, 0)", "indirect"),
     ("indirect: a dispatch reads from offset 0", G, "lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, x.offset)", "lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, 0)", "indirect"),
     ("indirect: no validation of the counts", G, "extras.flags = c.WGPUInstanceFlag_ValidationIndirectCall;", "extras.flags = c.WGPUInstanceFlag_Empty;", "indirect"),
+    # The bind group cache and the frame lists with no error scope (perf-010 P1, P7; docs/design/perf/bindgroup-cache.md).
+    ("cache: a freed handle stays in the cache", G, "        g.cache.evictId(id);\n", "        _ = id;\n", "repeated frame list"),
+    ("cache: every dispatch makes a bind group", G, "const bg = g.cache.lookup() orelse try g.makeGroup(p, d, &owned);", "owned = true;\n            const bg = try g.makeGroup(p, d, &owned);\n            owned = true;", "repeated frame list"),
+    ("P7: the sink does not take the error of a frame list", G, "            if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;\n            return;", "            if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;", "no error scope on frame lists"),
     # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
     ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),
     ("P: the canvas texture is not bound", P, "const t = p.s.canvasTexture(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),

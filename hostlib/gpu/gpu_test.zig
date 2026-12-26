@@ -480,7 +480,11 @@ const Fixture = struct {
     params: u64,
 
     fn init(n: u32) !?Fixture {
-        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend() });
+        return initScopes(n, null);
+    }
+    /// `frame_scopes`: `gpu.Options.frame_scopes` (null: on in Debug builds).
+    fn initScopes(n: u32, frame_scopes: ?bool) !?Fixture {
+        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend(), .frame_scopes = frame_scopes });
         errdefer s.stop();
         (try open(s)) orelse {
             s.stop();
@@ -911,6 +915,95 @@ test "an error that only the GPU library finds: nothing runs, the index is 0xFFF
     defer r.deinit(gpa);
     try expectStatus(200, &r);
     try std.testing.expectEqual(@as(u32, 0), u32At(r.body, 0));
+}
+
+test "an error that only the GPU library finds, with no error scope on frame lists: the same answers" {
+    var f = try Fixture.initScopes(16, false) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    var u = call(f.s, 123, 16, "2\tapp", "", 0);
+    defer u.deinit(gpa);
+    try expectStatus(200, &u);
+    var l = try List.init();
+    defer l.deinit();
+    try l.write(f.buf, 0, &.{7});
+    try l.dispatch(f.double, 4, u.num);
+    try l.read(f.buf, 0, 4, 1);
+    try f.s.frameList(l.b.items, 1, false);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 9), reads[0].status);
+    try expectReport(&a, 0x8001, 0xFFFFFFFF, "");
+    // The callback took the error: it is not an uncaptured one.
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+    var r = call(f.s, 126, f.buf, "0\t4", "", 0);
+    defer r.deinit(gpa);
+    try expectStatus(200, &r);
+    try std.testing.expectEqual(@as(u32, 0), u32At(r.body, 0));
+    // The bad bind group is not kept: a good list after it runs.
+    var good = try List.init();
+    defer good.deinit();
+    try good.write(f.buf, 0, &.{7});
+    try good.dispatch(f.double, 4, f.buf);
+    try good.read(f.buf, 0, 4, 2);
+    try f.s.frameList(good.b.items, 2, false);
+    const again = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 200), again[0].status);
+    try std.testing.expectEqual(@as(u32, 14), u32At(again[0].data, 0));
+}
+
+/// Run a frame list and wait for its one read.
+fn runOnce(f: *Fixture, l: *const List, frame: u64) !void {
+    try f.s.frameList(l.b.items, frame, false);
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 200), reads[0].status);
+}
+
+test "a repeated frame list makes no bind group the second time (perf-010 P1)" {
+    inline for (.{ false, true }) |scopes| {
+        var f = try Fixture.initScopes(16, scopes) orelse return error.SkipZigTest;
+        defer f.s.stop();
+        const other = try f.buffer(64);
+        var l = try List.init();
+        defer l.deinit();
+        try l.write(f.buf, 0, &.{ 1, 2, 3, 4 });
+        try l.dispatch(f.double, 4, f.buf);
+        try l.dispatch(f.triple, 4, f.buf);
+        try l.dispatch(f.double, 4, other);
+        try l.dispatch(f.double, 4, f.buf);
+        try l.read(f.buf, 0, 16, 1);
+        try runOnce(&f, &l, 1);
+        var st = f.s.listStats();
+        try std.testing.expectEqual(@as(u32, 4), st.last_dispatches);
+        // Two dispatches of `double` on `buf`: one bind group.
+        try std.testing.expectEqual(@as(u32, 3), st.last_bind_groups);
+        try runOnce(&f, &l, 2);
+        st = f.s.listStats();
+        try std.testing.expectEqual(@as(u32, 4), st.last_dispatches);
+        try std.testing.expectEqual(@as(u32, 0), st.last_bind_groups);
+        try std.testing.expectEqual(@as(u64, 3), st.bind_groups_made);
+        try std.testing.expectEqual(@as(u64, 8), st.dispatches);
+        // A freed buffer leaves the cache: the list on a new one makes its bind groups again.
+        f.s.free(f.buf);
+        f.buf = try f.buffer(64);
+        var m = try List.init();
+        defer m.deinit();
+        try m.dispatch(f.double, 4, f.buf);
+        try m.dispatch(f.double, 4, other);
+        try m.read(f.buf, 0, 4, 1);
+        try runOnce(&f, &m, 3);
+        st = f.s.listStats();
+        try std.testing.expectEqual(@as(u32, 1), st.last_bind_groups);
+        // The two groups of the freed buffer went; `double` on `other` stays, one is new.
+        try std.testing.expectEqual(@as(u32, 2), st.cached_groups);
+        try runOnce(&f, &m, 4);
+        try std.testing.expectEqual(@as(u32, 0), f.s.listStats().last_bind_groups);
+        try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+    }
 }
 
 test "a canceled task list answers 2" {
