@@ -138,6 +138,14 @@ Levels :: [].{
 		}
 	}
 
+	## Whether nothing of the part `tile` of a level in the view is on a finer level of `levels`.
+	finest_there : List(Levels.Level), Levels.Screen, Levels.Level -> Bool
+	finest_there = |levels, screen, tile| {
+		boxes = shown(tile, screen)
+		own = grain(tile, screen.view)
+		levels.all(|l| grain(l, screen.view) > own * 0.999 or minus(boxes, shown(l, screen)) == boxes)
+	}
+
 	## Whether every pixel of the view has a level that fills it with pixels of at most `most`
 	## pixels of the view (and not finer than a sixteenth).
 	covers : List(Levels.Level), Levels.Screen, F64 -> Bool
@@ -268,17 +276,65 @@ Levels :: [].{
 		if (ratio < 1.0001) Some(end) else if (ratio > 1.9998) Some({ ..end, view: { ..end.view, scale: end.view.scale.times(FloatExp.from_f64(0.9998)) } }) else None
 	}
 
+	## The view that a glide ends on: `octaves` a second has 0.17 of them left (`Camera.glided`).
+	bound : Levels.Lattice, Levels.Screen, Levels.Motion -> Levels.Screen
+	bound = |lat, screen, motion| if (motion.octaves == 0) screen else later(lat, screen, motion, (2.0.F64).pow(motion.octaves * 0.17))
+
+	## The finest step of a zoom in that `budget` has the time for, in octaves coarser than the pixels of its end: all
+	## of a surface an octave for 0, and a quarter and a sixteenth of one for 1.
+	finest : Levels.Motion, Levels.Budget -> I64
+	finest = |motion, budget| {
+		fits = |part| motion.octaves.abs() * budget.octave_ms * part / 0.75 <= budget.ms
+		if (fits(1)) 0 else if (fits(0.3125)) 1 else 2
+	}
+
+	## The next piece of work of a zoom in. The view goes to its end (`bound`), and all that is drawn for it on the way stays good, so
+	## that is what is drawn, and not the views before it, which are over sooner than their pixels are done: first
+	## with pixels of 4 to 8 of its own, a sixteenth of a surface or less, then twice as fine, then with its own; what
+	## is there is not drawn again. So the view gets sharper from the pointer outward from the first frames on, however heavy it is.
+	## Then all of the level after that, for the next turn of the wheel. A coarser step takes the slot
+	## of a finer one, never the other way round, and none takes one that the view of now needs.
+	inward : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget -> Levels.Work
+	inward = |lat, levels, screen, motion, budget| {
+		then = Levels.bound(lat, screen, motion)
+		(at, to) = (Levels.covering(lat, screen.view), Levels.covering(lat, then.view))
+		low = Levels.finest(motion, budget)
+		bare = if (Levels.covers(levels, screen, 16)) [] else [{ j: at + 2, part: Seen }]
+		fine = |seen, g| Levels.covers(levels, seen, (2.0.F64).pow((g + 1).to_f64()))
+		# At the end of the glide, or in a slow one, the two views are about the same, and that of now is the wider one.
+		close = motion.octaves > -1.5
+		steps = [2.I64, 1, 0]
+			.keep_if(|g| g >= low and !(fine(then, g) and (!close or fine(screen, g))))
+			.map(|g| { j: to + g, part: if (close and !fine(screen, g)) Seen else At(then) })
+		goals = bare.concat(steps).concat(if (low == 0) [{ j: to - 1, part: Whole }] else [])
+		for goal in goals {
+			wanted = [at, at + 1].concat(bare.map(|b| b.j)).concat([2.I64, 1, 0, -1].map(|g| to + g).keep_if(|j| j >= goal.j))
+			match work(lat, levels, screen, motion, budget, goal, wanted) {
+				Nothing => {}
+				# A pointer that moves leaves a strip bare at the edge of a level that is there: the view of now does
+				# not see it yet, and it may be less by then.
+				Tile({ rect: r, .. }) if goal.j == to and close and fine(screen, 0) and r.width.to_u64() * r.height.to_u64() * 8 < screen.width.to_u64() * screen.height.to_u64() => {}
+				found => return found
+			}
+		}
+		Nothing
+	}
+
 	## The next piece of work, in this order: a coarse cover of the view when a part has nothing
 	## at all; the level that brings the view to grain `2^(k + c)` or less (`k`: `stride`, `c`: `coarse`), the part of
 	## it that the view sees, which a view that does not zoom gets even when it has that grain; and what comes next.
 	## On a zoom out that is the same for the view as it will soon be (`reach`), so that nothing is drawn
-	## that the view does not come to, and at its end the level that it comes to rest on (`landing`); else all of the next level. A tile has at most
+	## that the view does not come to, and at its end the level that it comes to rest on (`landing`); on a zoom in it is what `inward`
+	## says; else all of the next level. A tile has at most
 	## a quarter of the pixels of the surface: the one nearest the view first, of those the one
 	## nearest the pointer.
 	next : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget -> Levels.Work
 	next = |lat, levels, screen, motion, budget| {
 		if screen.width == 0 or screen.height == 0 {
 			return Nothing
+		}
+		if motion.octaves < 0 {
+			return Levels.inward(lat, levels, screen, motion, budget)
 		}
 		c = Levels.coarse(motion, budget)
 		# A coarse octave has a quarter of the pixels.
@@ -299,7 +355,7 @@ Levels :: [].{
 				early = later(lat, screen, motion, (2.0.F64).pow(from))
 				if (Levels.covers(levels, early, most)) [] else [onward(grain_of(Levels.covering(lat, early.view)), to)]
 			} else {
-				[{ j: if (motion.octaves < 0) need - k else need + k, part: Whole }]
+				[{ j: need + k, part: Whole }]
 			}
 		now =
 			if motion.octaves != 0 and Levels.covers(levels, screen, most) {
@@ -1208,3 +1264,103 @@ expect {
 
 mid : U32 -> { x : F64, y : F64 }
 mid = |frame| { x: frame.to_f64() * 0.5 - 10, y: frame.to_f64() * 0.25 - 5 }
+
+# One notch from rest: the first piece is for the view that the glide ends on, not for that of now. It is coarse and small, and
+# shows the picture there with pixels half as large as those there were; the pieces after it are finer, and the last
+# makes the end whole. So something sharper comes at once, and the view at the end of the glide is done before it.
+expect {
+	view = test_view(1.0e-6)
+	screen = test_screen(view)
+	lat = Levels.lattice(screen.view)
+	# Only a picture 3 octaves out is there, as at the end of a long scroll.
+	wide = { at: Levels.centre(lat, screen, 3, { octaves: 0, x: 0, y: 0 }), parts: [{ height: test_height, width: test_width, x: 0, y: 0 }], slot: 0 }
+	motion = { octaves: -0.5 / 0.17, x: 12, y: 5 }
+	then = Levels.bound(lat, screen, motion)
+	drawn = |levels, out| match Levels.next(lat, levels, screen, motion, { ..test_budget, ms: 100000 }) {
+		Tile({ into, rect: r, .. }) if out.len() < 20 => drawn(Levels.put(levels, into), out.append({ j: Levels.number(lat, into), levels: Levels.put(levels, into), pixels: r.width * r.height }))
+		Copy({ into, .. }) if out.len() < 20 => drawn(Levels.put(levels, into), out)
+		_ => out
+	}
+	steps = drawn([wide], [])
+	js = steps.map(|p| p.j)
+	match (steps.first(), steps.last()) {
+		(Ok(first), Ok(last)) => first.j == 2 and first.pixels <= 3072 // 8 and Levels.covers(first.levels, then, 8) and js.contains(1) and js.contains(0) and last.j == -1 and whole_view(last.levels, then) and steps.len() < 20
+		_ => Bool.False
+	}
+}
+
+# A finer step of a zoom in does not take the buffer of the coarser one that shows its end now: with 3 buffers, for the view of now, for the
+# level out of it and for the coarse step, there is none left.
+expect {
+	screen = test_screen(test_view(1.0e-6))
+	lat = Levels.lattice(screen.view)
+	motion = { octaves: -5 / 0.17, x: 12, y: 5 }
+	then = Levels.bound(lat, screen, motion)
+	whole = |seen, j, slot| { at: Levels.centre(lat, seen, j, { octaves: 0, x: 0, y: 0 }), parts: [{ height: test_height, width: test_width, x: 0, y: 0 }], slot }
+	coarse = Levels.covering(lat, then.view) + 2
+	levels = [whole(screen, 0, 0), whole(screen, 1, 1), whole(then, coarse, 2)]
+	Levels.covers(levels, then, 8) and !Levels.covers(levels, then, 2) and match Levels.next(lat, levels, screen, motion, { ..test_budget, ms: 100000, slots: 3 }) {
+		Tile({ into, .. }) => into.slot != 2
+		Copy({ into, .. }) => into.slot != 2
+		Nothing => Bool.True
+	}
+}
+
+# The end of a glide is where the view then is.
+expect {
+	screen = test_screen(test_view(1.0e-6))
+	lat = Levels.lattice(screen.view)
+	then = Levels.bound(lat, screen, { octaves: -1 / 0.17, x: 12, y: 5 })
+	there = test_screen(Camera.zoom(test_view(1.0e-6), test_height, 0.5, { x: 12, y: 5 }))
+	off = |a, b| Camera.pixels(a.minus(b), there.view.scale).abs() < 0.001
+	(grain({ at: then.view, parts: [], slot: 0 }, there.view) - 1).abs() < 0.00001 and off(then.view.center_re, there.view.center_re) and off(then.view.center_im, there.view.center_im)
+}
+
+# While the wheel turns on, 8 octaves a second and 4 slots, on a GPU that does one tile of a quarter surface in 3 frames: what is new at the
+# pointer comes on time, with no pixel there over 4 and none in the view over 16.
+expect {
+	base = rest(test_view(1.0e-6))
+	budget = { ..test_budget, ms: 100000, slots: 4 }
+	motion = { octaves: -8, x: 10, y: -7 }
+	var $view = test_view(1.0e-6)
+	var $levels = base.levels.keep_if(|l| l.slot < 4)
+	var $time = 0
+	var $good = Bool.True
+	for frame in 0.U32..<64 {
+		$view = Camera.zoom($view, test_height, (2.0.F64).pow(-0.125), { x: 10, y: -7 })
+		screen = test_screen($view)
+		# 256 pixels a frame.
+		$time = ($time + 256).min(256)
+		while $time > 0 {
+			match Levels.next(base.lat, $levels, screen, motion, budget) {
+				Nothing => {
+					$time = 0
+				}
+				Copy({ into, .. }) => {
+					$time = $time - 64
+					$levels = Levels.put($levels, into)
+				}
+				Tile({ into, rect: r, .. }) => {
+					$time = $time - r.width.to_i64() * r.height.to_i64()
+					$levels = Levels.put($levels, into)
+				}
+			}
+		}
+		if frame >= 16 {
+			pointer = [{ x0: 40, x1: 44, y0: 29, y1: 33 }]
+			sharp = $levels.fold(pointer, |left, l| if (grain(l, screen.view) <= 4) minus(left, shown(l, screen)) else left)
+			$good = $good and sharp.is_empty() and Levels.covers($levels, screen, 16) and $levels.len() <= 4
+		}
+	}
+	$good
+}
+
+# A tile that is being drawn shows over coarser levels and beside finer ones, not over a finer one.
+expect {
+	screen = test_screen(test_view(1.0e-6))
+	lat = Levels.lattice(screen.view)
+	part = |j, slot, rect| { at: Levels.centre(lat, screen, j, { octaves: 0, x: 0, y: 0 }), parts: [rect], slot }
+	left = { height: test_height, width: test_width // 2, x: 0, y: 0 }
+	right = { ..left, x: test_width // 2 }
+	Levels.finest_there([part(2, 0, left), part(1, 1, left)], screen, part(1, 2, left)) and !Levels.finest_there([part(0, 0, left)], screen, part(1, 2, left)) and Levels.finest_there([part(0, 0, right)], screen, part(0, 2, left)) and !Levels.finest_there([part(0, 0, right)], screen, part(1, 2, right))
+}

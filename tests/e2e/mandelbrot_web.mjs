@@ -85,8 +85,17 @@ async function open(args, init) {
 
 // `boinkHold = true`: the GPU does not end a dispatch of a step kernel (`boinkHeld` of them so
 // far) until it is false again. The other dispatches go on. `boinkDeep`: the dispatches so far of the
-// step kernels that need an orbit. `boinkWork`: the dispatches so far of all kernels.
+// step kernels that need an orbit. `boinkLate`: each answer of the GPU comes so many ms late, as on a
+// busy machine. `boinkRuns`: the dispatches so far of the step kernels, and of the others.
+// `boinkHalf`: the colours so far that read the states that the last step kernel wrote, before a `lay` put them into a level. `boinkWork`: the dispatches so far of all kernels.
 function hold() {
+  window.boinkLate = 0;
+  window.boinkRuns = [0, 0];
+  window.boinkHalf = 0;
+  const colour = new WeakSet();
+  const lay = new WeakSet();
+  const parts = new WeakMap();
+  let states = [];
   window.boinkHeld = 0;
   window.boinkDeep = 0;
   window.boinkWork = 0;
@@ -104,12 +113,16 @@ function hold() {
     const m = shader.call(this, d);
     if (/mandelbrot\.Math\.(direct|shallow|perturb)\b/.test(d.code)) step.add(m);
     if (/mandelbrot\.Math\.(shallow|perturb)\b/.test(d.code)) orbit.add(m);
+    if (/mandelbrot\.Math\.colour\b/.test(d.code)) colour.add(m);
+    if (/mandelbrot\.Math\.lay\b/.test(d.code)) lay.add(m);
     return m;
   };
   device.createComputePipelineAsync = async function (d) {
     const p = await pipeline.call(this, d);
     if (step.has(d.compute.module)) step.add(p);
     if (orbit.has(d.compute.module)) orbit.add(p);
+    if (colour.has(d.compute.module)) colour.add(p);
+    if (lay.has(d.compute.module)) lay.add(p);
     return p;
   };
   const owner = new WeakMap();
@@ -121,8 +134,24 @@ function hold() {
   pass.setPipeline = function (p) {
     uses.set(owner.get(this), p);
     window.boinkWork++;
+    window.boinkRuns[step.has(p) ? 0 : 1]++;
     if (orbit.has(p)) window.boinkDeep++;
     return set.call(this, p);
+  };
+  const [group, bind] = [device.createBindGroup, pass.setBindGroup];
+  device.createBindGroup = function (d) {
+    const g = group.call(this, d);
+    parts.set(g, [...d.entries].map((e) => e.resource.buffer).filter(Boolean));
+    return g;
+  };
+  pass.setBindGroup = function (i, g, ...rest) {
+    const own = parts.get(g) ?? [];
+    const now = uses.get(owner.get(this));
+    // The states that a step reads and writes are its last two buffers.
+    if (step.has(now)) states = own.slice(-2);
+    else if (lay.has(now)) states = [];
+    else if (colour.has(now) && own.some((b) => states.includes(b))) window.boinkHalf++;
+    return bind.call(this, i, g, ...rest);
   };
   encoder.finish = function (d) {
     const b = finish.call(this, d);
@@ -138,6 +167,7 @@ function hold() {
     await done.call(this);
     if (held) window.boinkHeld++;
     while (held && window.boinkHold) await new Promise((r) => setTimeout(r, 5));
+    if (window.boinkLate) await new Promise((r) => setTimeout(r, window.boinkLate));
   };
 }
 
@@ -508,7 +538,28 @@ if (mode === 'www') {
         await page.waitForTimeout(60);
       }
     };
+    // Finer pixels come while the view still moves, also where each answer of the GPU is late: a piece of a level in at
+    // least every second frame, or the final pixels are there already when the render begins, right after the glide.
+    await page.evaluate(() => {
+      window.early = null;
+      window.boinkRuns = [0, 0];
+      window.boinkHalf = 0;
+      window.boinkLate = 15;
+      const message = document.getElementById('message');
+      const seen = new MutationObserver(() => {
+        if (message.textContent !== 'drawing') return;
+        seen.disconnect();
+        window.boinkLate = 0;
+        window.early = { half: window.boinkHalf, runs: [...window.boinkRuns], canvas: window.boinkPixels() };
+      });
+      seen.observe(message, { subtree: true, characterData: true, childList: true });
+    });
     await step('wheel in by 2 octaves', () => notches(-100));
+    const early = await page.evaluate(async () => window.early && { half: window.early.half, runs: window.early.runs, canvas: await window.early.canvas });
+    const share = early ? moved(early.canvas, await canvas(), (x, y) => [x, y]) : 0;
+    const [pieces, others] = early?.runs ?? [0, 0];
+    check(share >= 0.8 || (pieces > 0 && pieces * 2 >= others), `finer pixels come during a zoom in on a busy machine (${pieces} pieces beside ${others} other dispatches, ${percent(share)} of the pixels are final when it ends)`);
+    check((early?.half ?? 0) > 0, `a frame shows what is finished of a tile that is being drawn (${early?.half} frames)`);
     await page.waitForTimeout(500);
     await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkHold = true)));
     await step('wheel back', async () => {

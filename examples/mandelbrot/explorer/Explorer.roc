@@ -26,7 +26,8 @@ import mandelbrot.Samples
 ## level that is drawn stays while there is a slot for it, so the way back shows it again; only the
 ## levels past those are drawn then. A wheel
 ## turn is a glide: the view goes there over some frames, and ends on the pixels of a level where
-## one has its step. A drag that is let go while it moves goes on for a while (inertia); a new
+## one has its step. On the way in the levels are drawn for the view at its end, coarse first, so the
+## picture gets sharper from the first frames on and not only when the view rests. A drag that is let go while it moves goes on for a while (inertia); a new
 ## input stops both. When the view rests, `render!` goes on from the kept picture and the level
 ## there: the pixels on the same points keep what is known of them, and the reference orbit stays
 ## while it serves the view. Its passes are short, as a new gesture waits for the one that runs.
@@ -119,6 +120,9 @@ Explorer :: [].{
 
 		lattice : [None, Some(Explorer.Lattice)],
 
+		## The ms of the shortest colours on this surface.
+		least : U64,
+
 		## The levels that are drawn, in the buffers of `slots`.
 		levels : List(Levels.Level),
 		message : Str,
@@ -142,6 +146,12 @@ Explorer :: [].{
 		## The picture without the light, glow and damping of the full look (`Render.Look`).
 		plain : Bool,
 
+		## The tile that is being drawn, and its place in its level: a frame shows its finished pixels.
+		partial : [None, Some({ level : Levels.Level, picture : Explorer.Picture })],
+
+		## A piece of `fill!` is on its way to the GPU and back.
+		piecing : Bool,
+
 		## `moves` when `fill!` had no more to draw.
 		planned : U64,
 		picture : [None, Some(Explorer.Picture)],
@@ -151,8 +161,7 @@ Explorer :: [].{
 		room : [None, Some(Explorer.Room)],
 		size : Explorer.Size,
 
-		## The ms that a tile may take in a frame, with its wait for the GPU: half of the frame,
-		## or less when other programs keep the GPU busy.
+		## The ms that a tile may take in a frame: half of the frame, or a quarter when the colours take long.
 		share : U64,
 		slots : [None, Some(Explorer.Slots)],
 		sums : [None, Some(Explorer.Sums)],
@@ -175,6 +184,10 @@ Explorer :: [].{
 		unsound : [None, Some({ im : BigFloat, re : BigFloat })],
 
 		view : Camera.View,
+
+		## How much longer than `least` the last colours with no piece before them took: the wait for a busy CPU, or
+		## for other programs on the GPU. A piece waits as long, and that is no work of it either.
+		wait : U64,
 	}
 
 	start : Explorer.Model
@@ -191,6 +204,7 @@ Explorer :: [].{
 		glide: 0,
 		lag: 0,
 		lattice: None,
+		least: 1000,
 		levels: [],
 		message: "starting",
 		moves: 0,
@@ -198,13 +212,15 @@ Explorer :: [].{
 		octave_ms: 100,
 		orbits: 0,
 		piece: 20_000_000,
+		partial: None,
+		piecing: Bool.False,
 		plain: Bool.False,
 		planned: 0,
 		picture: None,
 		reference: None,
 		room: None,
 		size: { height: 1, width: 1 },
-		share: 3,
+		share: 4,
 		slots: None,
 		sums: None,
 		taken: 0,
@@ -214,6 +230,7 @@ Explorer :: [].{
 		trash: [],
 		unsound: None,
 		view: Camera.home,
+		wait: 0,
 	}
 
 	## For `boink dev`: a new build starts at the same view. The rest of the model stays behind:
@@ -362,13 +379,39 @@ Explorer :: [].{
 		{ octaves: m.glide / 0.17, x: rounded(m.cursor.x * h), y: rounded(m.cursor.y * h) }
 	}
 
-	## The next work for the levels, with `share` ms of each frame of 60 a second.
+	## The next work for the levels, with `share` ms of each frame of 60 a second. A zoom in has no such bound: its work
+	## goes from coarse to fine, so a slow GPU gets less far, and a GPU with nothing to do would only make the view wait.
 	work : Explorer.Model -> Levels.Work
-	work = |m|
+	work = |m| {
+		speed = Explorer.motion(m)
 		match (m.lattice, m.slots) {
-			(Some({ lattice, .. }), Some(slots)) => Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), Explorer.motion(m), { ms: m.share.to_f64() * 60, octave_ms: m.octave_ms, slots: slots.all.len().to_u32_wrap() })
+			(Some({ lattice, .. }), Some(slots)) => Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), speed, { ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 60, octave_ms: m.octave_ms, slots: slots.all.len().to_u32_wrap() })
 			_ => Nothing
 		}
+	}
+
+	## The view that the glide ends on, for which a zoom in draws.
+	ahead : Explorer.Model -> Camera.View
+	ahead = |m| if (m.glide < 0) Explorer.zoomed(m.view, m.size, (2.0.F64).pow(m.glide), m.cursor) else m.view
+
+	## Whether a frame that took `paint` ms for its colours leaves the levels their time: also on a large surface, whose
+	## colours take 5 to 10 ms on a GPU that does nothing else. Else other programs have the GPU, or the CPU.
+	quiet : U64 -> Bool
+	quiet = |paint| paint <= 13
+
+	## The least time that a piece gets in each frame, in ms, however late the frame is: with less, or only in some
+	## frames, a busy machine would show no finer pixel until the view rests.
+	least_piece : U64
+	least_piece = 4
+
+	## The work in a piece whose answer came after `passed` ms: without the way there and back (`Model.lag`) and the wait
+	## of now (`Model.wait`), of which at most half is believed, as too much makes the next piece far too long. A piece
+	## that is measured with its wait gets shorter and shorter on a busy machine, and its tile never ends.
+	worked : U64, U64, U64 -> U64
+	worked = |passed, lag, wait| {
+		took = passed.minus_wrap(lag.min(passed))
+		took - wait.min(took // 2)
+	}
 
 	## The levels, with the kept picture as one more (`kept_slot`) when a frame can take it from
 	## its layer and no level is that picture.
@@ -399,6 +442,17 @@ Explorer :: [].{
 	layers : Explorer.Model -> List(Render.Layer(GpuDevice.Buffer))
 	layers = |m| Levels.order(Explorer.shown(m), Explorer.screen(m)).fold([], |out, level| out.concat(layer_of(m, level)))
 
+	## What a frame shows: those layers, and over them the finished pixels of the tile that is being drawn. Not where a
+	## finer level is, as the tile would hide that.
+	scene : Explorer.Model -> Render.Scene(GpuDevice.Buffer)
+	scene = |m| {
+		layers: Explorer.layers(m),
+		main: match m.partial {
+			Some(t) if Levels.finest_there(Explorer.shown(m), Explorer.screen(m), t.level) => Some(t.picture)
+			_ => None
+		},
+	}
+
 	## The next `piece` of `ms` after the one `last`, which came after `before`: at most 4 times
 	## the work, as the clock is too coarse for a short one.
 	next_piece : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
@@ -418,6 +472,17 @@ Explorer :: [].{
 		} else {
 			(last.chunk.to_u64() * ms // (last.took + 1)).min(4_000_000_000).to_u32_wrap().max(8)
 		}
+
+	## Of two pieces of a tile the one with the most turns a ms. `took` is all of the time to the answer but `Model.lag`, so it is never
+	## less than the work was, and the turns of a tile only get cheaper as its pixels finish: the pieces after it can be as long.
+	## Without this one late answer makes the next piece short, and a short one is mostly the fixed cost of a
+	## dispatch (2 ms on a large tile), so it looks slow too: the pieces stay at a few turns, and the tile never ends.
+	fastest : { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> { chunk : U32, took : U64 }
+	fastest = |best, done| if (done.chunk.to_u64() * (best.took + 1) >= best.chunk.to_u64() * (done.took + 1)) done else best
+
+	## `Model.piece` after a tile whose first piece says `first`: one late answer takes at most half of it.
+	steady_piece : U32, U32 -> U32
+	steady_piece = |was, first| first.max(was // 2).min(Explorer.most_first)
 
 	## The ms of a piece that `Model.piece` and the turns of a tile stand for: about half a frame.
 	slice : U64
@@ -459,10 +524,12 @@ Explorer :: [].{
 	fill! = |io| told!(io, fill_in!(io))
 
 	## `render!` when the glide and the inertia are over, unless the wheel turns again soon: a notch should not find
-	## the GPU at work on the picture of the one before.
+	## the GPU at work on the picture of the one before. A view that is still coarse does not wait for that.
 	settle! : Io(Explorer.Model) => Try({}, [Canceled])
 	settle! = |io| {
-		io.sleep!(100)?
+		if io.read!(|m| Levels.covers(Explorer.shown(m), Explorer.screen(m), 2)) {
+			io.sleep!(100)?
+		}
 		Explorer.render!(io)
 	}
 
@@ -584,11 +651,10 @@ draw! = |io| {
 	# The new view at once, also before a long orbit job: what there is of it.
 	show! = || {
 		m = io.read!(|now| now)
-		layers = Explorer.layers(m)
-		if layers.is_empty() {
+		scene = Explorer.scene(m)
+		if scene.layers.is_empty() {
 			return Ok({})
 		}
-		scene = { layers, main: None }
 		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m)))?
 		Render.paint!(gpu, target, scene, params)?
 		# The rest does not wait for the frame.
@@ -632,7 +698,7 @@ draw! = |io| {
 		width,
 	}
 	known = io.read!(|now| now)
-	seen = { layers: Explorer.layers(known), main: None }
+	seen = Explorer.scene(known)
 	# The level with the pixels of this view, else the one a step out, which has a quarter of them.
 	level = level_for(known, area)
 	spare = match known.slots {
@@ -650,7 +716,7 @@ draw! = |io| {
 	next = { ..blank, room: own }
 	moved = Render.move!(gpu, from, seen, level, next, spare).map_err(gpu_error)?
 	gone = if (from.room.capacity == room.capacity) [] else room_ids(from.room)
-	io.write!(|n| { ..n, flat: Bool.False, picture: Some(moved.picture), slots: with_spare(n.slots, moved.spare), trash: n.trash.concat(gone) })
+	io.write!(|n| { ..n, flat: Bool.False, partial: None, picture: Some(moved.picture), slots: with_spare(n.slots, moved.spare), trash: n.trash.concat(gone) })
 	picture = moved.picture
 	part = |grid| {
 		place = Render.locate(grid, area, width, height)
@@ -1129,7 +1195,7 @@ levels! = |io, gpu, painter, last, next, time!| {
 								Some(p) => {
 									use = sources_of!(gpu, p, m.orbits, $sources)?
 									$sources = Some(use)
-									match tile!(io, gpu, painter, p.picture, use.sources, time!)? {
+									match tile!(io, gpu, painter, p.picture, { ..into, parts: [rect] }, use.sources, time!)? {
 										None => None
 										Some(picture) => Some({ into, scene: { layers: kept(keep), main: Some(picture) } })
 									}
@@ -1156,7 +1222,7 @@ levels! = |io, gpu, painter, last, next, time!| {
 						start = io.now!()
 						_ = Render.lay!(gpu, scene, into.at, { height: m.size.height, width: m.size.width }, slots.spare).map_err(gpu_error)?
 						passed = (io.now!() - start).to_u64_wrap()
-						io.write!(|n| { ..n, filled: n.filled + 1, lag: Explorer.next_lag(n.lag, passed), levels: Levels.put(n.levels, into), slots: Some(Render.swapped(slots, into.slot)) })
+						io.write!(|n| { ..n, filled: n.filled + 1, lag: Explorer.next_lag(n.lag, passed), levels: Levels.put(n.levels, into), partial: None, slots: Some(Render.swapped(slots, into.slot)) })
 					}
 				}
 		}
@@ -1165,9 +1231,12 @@ levels! = |io, gpu, painter, last, next, time!| {
 }
 
 # All turns of a tile, each piece of the ms that `time!` gives. `None` when the view is far away
-# before the end.
-tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), (() => Try(U64, [Canceled])) => Try([None, Some(Explorer.Picture)], [Canceled, Gpu(GpuDevice.Error), ..e])
-tile! = |io, gpu, painter, picture, sources, time!| {
+# before the end. A frame shows what is finished of it after each piece (`Model.partial`): a piece reads the states that
+# a frame may read too, and writes the others.
+tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Levels.Level, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), (() => Try(U64, [Canceled])) => Try([None, Some(Explorer.Picture)], [Canceled, Gpu(GpuDevice.Error), ..e])
+tile! = |io, gpu, painter, picture, level, sources, time!| {
+	# The first piece writes over the states of the tile before.
+	io.write!(|m| { ..m, partial: None })
 	pixels = picture.width * picture.height
 	cost = pixels * (if (sources.deep) 3 else 1)
 	var $picture = picture
@@ -1177,28 +1246,33 @@ tile! = |io, gpu, painter, picture, sources, time!| {
 	# The turns of a piece of `Explorer.slice` ms.
 	var $turns = (io.read!(|m| m.piece) // cost.max(1)).max(8)
 	var $before = { chunk: 0, took: 0 }
+	var $best = { chunk: 0, took: 0 }
 	while $left > 0 {
 		ms = time!()?
-		if !io.read!(|m| useful(m, picture.view.scale)) {
+		if !io.read!(|m| useful(m, picture.view.scale) and !late(m, picture.view.scale)) {
+			io.write!(|m| { ..m, partial: None })
 			return Ok(None)
 		}
 		turns = ($turns.to_u64() * ms // Explorer.slice).to_u32_wrap().max(8).min($left)
 		gpu.write!(painter.params, 0, Render.step_bytes($picture, sources, turns, $part)).map_err(gpu_error)?
 		start = io.now!()
+		io.write!(|m| { ..m, piecing: Bool.True })
 		$picture = Render.piece!(gpu, $picture, sources, painter.params).map_err(gpu_error)?
+		done_now = $picture
+		io.write!(|m| { ..m, partial: Some({ level, picture: done_now }), piecing: Bool.False })
 		passed = (io.now!() - start).to_u64_wrap()
-		# The work, without the way to the GPU and back.
-		took = passed.minus_wrap(io.read!(|m| m.lag).min(passed))
+		took = io.read!(|m| Explorer.worked(passed, m.lag, m.wait))
+		$best = Explorer.fastest($best, { chunk: turns, took: io.read!(|m| passed.minus_wrap(m.lag.min(passed))) })
 		$left = $left - turns
 		$spent = $spent + passed
 		done = { chunk: turns, took }
 		if $part == First {
 			# The later pieces cost less, as pixels finish: they say nothing of the next tile.
 			first = Explorer.next_piece(Explorer.slice, { chunk: 0, took: 0 }, { chunk: turns.times_wrap(cost), took })
-			io.write!(|m| { ..m, piece: first.min(Explorer.most_first) })
+			io.write!(|m| { ..m, piece: Explorer.steady_piece(m.piece, first) })
 		}
 		$part = Next
-		$turns = Explorer.next_turns(Explorer.slice, $before, done)
+		$turns = Explorer.next_turns(Explorer.slice, $before, done).max(Explorer.next_turns(Explorer.slice, { chunk: 0, took: 0 }, $best))
 		$before = done
 	}
 	spent = $spent
@@ -1219,6 +1293,15 @@ tile! = |io, gpu, painter, picture, sources, time!| {
 useful : Explorer.Model, FloatExp -> Bool
 useful = |m, scale| (scale.e - Camera.step(m.view, m.size.height).e).abs() <= 6
 
+# A zoom in went on while a level with this step was drawn, and has nothing yet of where it goes now: a coarser tile
+# of that is due first.
+late : Explorer.Model, FloatExp -> Bool
+late = |m, scale|
+	m.glide < 0 and match Explorer.work(m) {
+		Tile({ into, .. }) => into.at.scale.e > scale.e
+		_ => Bool.False
+	}
+
 # The levels of a moving view, beside `follow!`, which never waits for more than the piece that runs. After each
 # `Model.ticket`, which `follow!` gives when a frame is on its way, the pieces have the time up to the
 # next frame.
@@ -1230,7 +1313,7 @@ fill_in! = |io| {
 	next! = || {
 		ticket = io.when!(|m| if (m.ticket != m.taken) Ok(m.ticket) else Err({}))?
 		io.write!(|m| { ..m, taken: ticket })
-		Ok(Explorer.left(io.read!(|m| m), io.now!().to_f64()).max(3))
+		Ok(Explorer.left(io.read!(|m| m), io.now!().to_f64()).max(Explorer.least_piece))
 	}
 	time! = || {
 		m = io.read!(|now| now)
@@ -1252,12 +1335,18 @@ present_now! = |io| {
 	Gpu.on(device).frame!(surface).map_err(gpu_error)
 }
 
-# A new reference for the view of now, while the levels go on with the old one.
+# A new reference for the view that the glide ends on, while the levels go on with the old one.
 extend! : Io(Explorer.Model) => Try({}, [Canceled])
 extend! = |io| {
 	m = io.read!(|now| now)
-	table = Camera.method(Camera.step(m.view, m.size.height)) == Bla
-	match asked!(io, m.view, m.size.width, m.size.height, table, m.reference) {
+	view = Explorer.ahead(m)
+	table = Camera.method(Camera.step(view, m.size.height)) == Bla
+	# One that a zoom in soon leaves (`lacks`) does not give its center.
+	kept = match m.reference {
+		Some(r) if beside(m, r) => Some(r)
+		_ => None
+	}
+	match asked!(io, view, m.size.width, m.size.height, table, kept) {
 		Ok(made) => {
 			io.write!(|n| { ..n, orbits: n.orbits + 1, planned: 0, reference: Some(made) })
 			Ok({})
@@ -1265,6 +1354,30 @@ extend! = |io| {
 		Err(Canceled) => Err(Canceled)
 		# `render!` asks again and says what is wrong.
 		Err(_) => Ok({})
+	}
+}
+
+# Whether the center of `r` serves a zoom in 2 octaves past the end of the glide too.
+beside : Explorer.Model, Camera.Reference -> Bool
+beside = |m, r| {
+	view = if (m.glide < 0) Explorer.zoomed(Explorer.ahead(m), m.size, 0.25, m.cursor) else m.view
+	Camera.near(Camera.offset(r, view, Camera.step(view, m.size.height)))
+}
+
+# Whether the levels need another reference than the one there is, now or soon: a zoom in draws where it ends, so what that
+# needs must be there before the view is.
+lacks : Explorer.Model -> Bool
+lacks = |m| {
+	(height, width) = (m.size.height, m.size.width)
+	view = Explorer.ahead(m)
+	pixel = Camera.step(view, height)
+	# 2 octaves past the end, for the kernel.
+	if Camera.method(if (m.glide < 0) pixel.times_pow2(-2) else pixel) == Direct {
+		return Bool.False
+	}
+	match m.reference {
+		None => Bool.True
+		Some(r) => Camera.wants(r, view, width, height, Camera.method(pixel) == Bla) or (m.glide < 0 and (short(r, Camera.limit(pixel) + 200) or !beside(m, r)))
 	}
 }
 
@@ -1280,13 +1393,13 @@ follow! = |io| {
 	target = { surface, width, height }
 	params = gpu.buffer!({ size: Render.scene_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
 	say!(io, "moving")
-	io.write!(|m| { ..m, drawing: Bool.False })
+	# (The task that a canceled piece belonged to is gone.)
+	io.write!(|m| { ..m, drawing: Bool.False, partial: None, piecing: Bool.False })
 	flatten!(io, gpu)?
 	io.first!("fill", Explorer.fill!)
 	var $seen = 0
 	var $filled = 0
-	var $held = 0
-	var $share = 3
+	var $share = 8
 	# The ms of the last colours, with the wait for the piece before them.
 	var $paint = 10.U64
 	var $time = io.now!() - 16
@@ -1317,37 +1430,29 @@ follow! = |io| {
 			$seen = m.moves
 			$filled = m.filled
 			area = Explorer.area(m)
-			method = Camera.method(area.scale)
-			if method != Direct {
-				wanted = match m.reference {
-					# On the way in the finer levels take a longer orbit.
-					Some(r) => Camera.wants(r, m.view, width, height, method == Bla) or (m.glide < 0 and short(r, area.limit + 150))
-					None => Bool.True
-				}
-				if wanted {
-					io.first!("orbit", extend!)
-				}
+			if lacks(m) {
+				io.first!("orbit", extend!)
 			}
-			layers = Explorer.layers(m)
-			io.write!(|n| { ..n, drawing: !layers.is_empty() })
-			if layers.is_empty() {
-				# Nothing of this view yet.
-				$held = 3
-			} else {
-				scene = { layers, main: None }
+			scene = Explorer.scene(m)
+			io.write!(|n| { ..n, drawing: !scene.layers.is_empty() })
+			# With no layer there is nothing of this view yet.
+			if !scene.layers.is_empty() {
 				gpu.write!(params, 0, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m))).map_err(gpu_error)?
+				alone = !io.read!(|n| n.piecing)
 				start = io.now!()
 				Render.paint!(gpu, target, scene, params).map_err(gpu_error)?
-				io.write!(|n| { ..n, drawing: Bool.False })
-				# The dispatch waits for the piece that runs. A longer wait: other programs have the GPU, so
-				# the levels get a part of the frames only.
 				$paint = (io.now!() - start).to_u64_wrap()
-				quiet = $paint <= $share + 5
-				$held = if (quiet) 3 else $held + 1
-				$share = if (quiet) 8 else 3
+				paint = $paint
+				io.write!(
+					|n| {
+						least = n.least.min(paint)
+						{ ..n, drawing: Bool.False, least, wait: if (alone) paint - least else n.wait }
+					},
+				)
+				# A long one: other programs have the GPU or the CPU, so the levels get less of each frame.
+				$share = if (Explorer.quiet($paint)) Explorer.slice else Explorer.least_piece
 			}
-			if busy and $held >= 3 {
-				$held = 0
+			if busy {
 				# The present goes to the GPU before the task that waits for this wakes up.
 				share = $share
 				io.write!(|n| { ..n, share, ticket: n.ticket + 1 })
@@ -1378,19 +1483,19 @@ watch_size! = |io| {
 			(tiles, sums) = strips!(device, surface)?
 			io.cancel!("live")
 			io.cancel!("fill")
-			io.write!(|m| { ..m, room: Some(room), slots: Some(slots), sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)) })
+			io.write!(|m| { ..m, partial: None, room: Some(room), slots: Some(slots), sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)) })
 		} else if io.read!(|m| !strips_fit(m, surface)) {
 			# Fewer pixels, but longer rows.
 			(tiles, sums) = strips!(device, surface)?
 			io.cancel!("live")
 			io.cancel!("fill")
-			io.write!(|m| { ..m, sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(sample_ids(m)) })
+			io.write!(|m| { ..m, partial: None, sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(sample_ids(m)) })
 		}
 		# A level is a grid of the size of the surface.
 		size = { height: surface.height, width: surface.width }
 		io.cancel!("live")
 		io.cancel!("fill")
-		io.write!(|m| if (m.size == size) m else { ..m, lattice: None, levels: [], size })
+		io.write!(|m| if (m.size == size) m else { ..m, lattice: None, least: 1000, levels: [], size, wait: 0 })
 		io.latest!("render", Explorer.render!)
 		$surface = device.resized!(surface).map_err(gpu_error)?
 	}
@@ -1499,3 +1604,53 @@ expect {
 		Err(_) => Bool.False
 	}
 }
+
+# The colours of a large surface alone do not take the time of the levels away; those of a busy GPU do.
+expect Explorer.quiet(6) and Explorer.quiet(9) and Explorer.quiet(11) and !Explorer.quiet(20)
+
+# A model in the middle of a zoom in: `glide` still to go, with a reference that was made for `at`.
+zooming : Camera.View, Camera.View, F64 -> Explorer.Model
+zooming = |view, at, glide| {
+	size = { height: 1512, width: 3728 }
+	request = Camera.request(at, size.width, size.height, Bool.False, None)
+	made = Camera.made(request, { orbit: List.repeat(0, 12 * (request.limit.to_u64() + 1)), plain: [], series: [], table: [] })
+	{ ..Explorer.start, cursor: { x: 0.3, y: 0.1 }, glide, reference: Some(made), size, view }
+}
+
+# The orbit is asked for before the view needs it: at the end of the glide, its digits, its length and its center.
+expect {
+	view = Explorer.seahorse
+	still = zooming(view, view, 0)
+	near = zooming(view, view, -0.5)
+	deeper = |octaves| { ..near, view: Explorer.zoomed(view, near.size, (2.0.F64).pow(0 - octaves), near.cursor) }
+	!lacks(still) and !lacks(near) and lacks({ ..deeper(4), glide: -3 }) and !lacks({ ..deeper(1), glide: 0 })
+		and lacks({ ..near, reference: None }) and !lacks({ ..near, reference: None, view: Camera.home })
+}
+
+# A machine that is busy adds a wait to each answer: a piece of 6 ms that is back after 18, where the colours take 14 ms more than they
+# need, does not make the next one shorter; one that worked for all of that time does.
+expect Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: Explorer.worked(18, 2, 14) }) >= 80 and Explorer.next_turns(8, { chunk: 0, took: 0 }, { chunk: 100, took: Explorer.worked(18, 2, 0) }) <= 50
+	and Explorer.worked(1, 2, 5) == 0 and Explorer.worked(20, 0, 100) == 10
+
+# One late answer does not make the pieces of a tile short: with 2 ms for each dispatch and 1 for 100 turns, and every other answer 20 ms
+# late, a tile of 5000 turns takes at most 24 pieces.
+expect {
+	var $turns = 100
+	var $left = 5000
+	var $pieces = 0
+	var $before = { chunk: 0, took: 0 }
+	var $best = { chunk: 0, took: 0 }
+	while $left > 0 and $pieces < 100 {
+		turns = $turns.min($left)
+		extra = if ($pieces % 2 == 0) 20 else 0
+		done = { chunk: turns, took: 2 + turns.to_u64() // 100 + extra }
+		$best = Explorer.fastest($best, done)
+		$turns = Explorer.next_turns(Explorer.slice, $before, done).max(Explorer.next_turns(Explorer.slice, { chunk: 0, took: 0 }, $best))
+		$before = done
+		$left = $left - turns
+		$pieces = $pieces + 1
+	}
+	$pieces <= 24
+}
+expect Explorer.fastest({ chunk: 100, took: 3 }, { chunk: 100, took: 14 }) == { chunk: 100, took: 3 } and Explorer.fastest({ chunk: 0, took: 0 }, { chunk: 100, took: 14 }).took == 14
+expect Explorer.steady_piece(80_000_000, 1_000_000) == 40_000_000 and Explorer.steady_piece(80_000_000, 90_000_000) == 90_000_000

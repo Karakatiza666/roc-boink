@@ -872,18 +872,18 @@ The end of a pan or a zoom does not draw the picture again, and a frame of a ges
 | Time | What runs |
 | --- | --- |
 | A drag or a wheel turn | `live!`, each frame: a step of the glide and of the inertia, one `colour` dispatch over the levels and the picture there are, and a present. `fill!`, beside it: tiles of the levels. The running render is canceled, for a drag when the button goes down |
-| 100 ms after a glide or the inertia | nothing, so that the next notch finds the GPU free; then `render!` (`settle!`) |
+| 100 ms after a glide or the inertia | nothing, so that the next notch finds the GPU free; then `render!` (`settle!`). There is no such wait when no level of a grain of 2 or less covers the view |
 | Its end (the button goes up; the view rests) | `render!`: a coarse level first when a part of the view has nothing; `move!` (`lay`, `carry_*`), then `refine!` from the pixels that are kept; `Rest`; the next level out; the samples and the check (8.5) |
 
 A glide ends on the pixels of a level where one has its step (two notches, a factor of 2), so the picture at rest keeps them.
 
-**What a frame shows.** `Levels.order` gives at most 5 layers; at each pixel the first with an outcome wins: the finer ones first, the nearest to the view first, then the coarser ones. So a part that is not drawn yet is coarse, or black on new ground for some frames.
+**What a frame shows.** `Levels.order` gives at most 5 layers; at each pixel the first with an outcome wins: the finer ones first, the nearest to the view first, then the coarser ones. So a part that is not drawn yet is coarse, or black on new ground for some frames. The tile that is being drawn (`Model.partial`) comes before the layers, so its finished pixels show after each piece; a pixel of it with no outcome shows the layers, so there is no hole. It is left out where a finer level is there (`Levels.finest_there`), as it would hide that.
 
 **What `fill!` draws** (`Levels.next`), in this order:
 
 1. A coarse cover of the view when a part has nothing at all.
 2. The level that brings the view to a grain of `2^k` or less. `k` (`Levels.stride`) is 1 to 4, the smallest at which the levels of the motion fit the GPU time of a frame.
-3. In a zoom in, the next level, all of it, the tile nearest the pointer first.
+3. In a zoom in (`Levels.inward`), steps 1 and 2 are not used. The rest of the glide says where the view ends (`Levels.bound`), and that view is drawn, the tile nearest the pointer first: with pixels of 4 to 8 of its own (a sixteenth of a surface), then twice as fine, then with its own, then all of the level after it for the next notch. What the GPU has not the time for at this speed is left out (`Levels.finest`). A coarser step takes the slot of a finer one, never the other way round.
 4. In a zoom out, only what the view comes to soon (`Levels.reach`), and at the end of the glide the level that it rests on. From 3 octaves a second on (`Levels.fast`), and only when the GPU has not the time for all of their pixels (`Levels.coarse`), these new parts are one octave coarser: a quarter of the pixels, and a grain of 2 to 4 at the edge for some frames. A sliver under 1/64 of the surface waits until it is larger, as each tile needs a `lay` of the whole surface.
 
 No frame waits for a level:
@@ -891,11 +891,11 @@ No frame waits for a level:
 | Rule | How |
 | --- | --- |
 | Work goes in right after a frame, for a part of the time until the next one | `live!` gives a ticket (`Model.ticket`) with each present; `fill!` waits for it and draws pieces of up to `Model.share` ms, each no longer than the time left before the next frame needs the GPU. The wait of a dispatch (`Model.lag`, at most 2 ms) does not count as work. No piece is sent while the colours of a frame are on their way: their end is known only when a piece behind them ends too |
-| A busy GPU gets less | when `colour`, with its wait for the piece before it, takes over 5 ms more than the share of that piece, every fourth frame gives a ticket, for 3 ms |
-| The size of a piece follows the GPU | from the time of the one before, taken 1 ms longer than the clock says: a piece that filled its time is not followed by a longer one |
-| A frame never reads half a level | a layer is written into the spare buffer, and gets into the model when it is whole. While a frame reads the layers (`Model.drawing`), the spare is not written |
+| A busy machine gives less, never nothing | when `colour` takes over 13 ms, the levels get 4 ms of the frame and not 8, but in each frame. (At first only every fourth frame gave a ticket after a paint of over 8 ms. On a large surface each paint takes that long, so the levels stood still until the view rested) |
+| The size of a piece follows the GPU | from the time of the one before, taken 1 ms longer than the clock says: a piece that filled its time is not followed by a longer one. The wait of a busy machine (`Model.wait`: how much longer than their best time the last colours took) is not work of the piece either, up to half of its time. A late answer does not make the pieces after it short: a piece is at least as long as the fastest one of its tile allows (`Explorer.fastest`, on the whole time to the answer, so never too long), and the first piece of the next tile at least half as long as before (`Explorer.steady_piece`). Without that, short pieces are mostly the fixed cost of a dispatch (about 2 ms on a large tile), look slow, stay short, and the tile does not end before the view rests |
+| A frame never reads what is being written | a layer is written into the spare buffer, and gets into the model when it is whole. A piece of a tile reads one of its two state buffers and writes the other, and a frame reads the one that the last whole piece wrote; `Model.partial` is empty from the start of a tile to the end of its first piece. While a frame reads the layers (`Model.drawing`), the spare is not written |
 
-A new orbit or table is asked for while the levels go on with the old one (`extend!`).
+A new orbit or table is asked for while the levels go on with the old one (`extend!`), in a zoom in for the view at its end. An orbit has digits for 24 octaves more than its view, and serves a tile of any height in it: a low strip has a small span, and once asked for more digits than the orbit had, which stopped the levels until the view rested.
 
 What `move!` keeps of a pixel of the new view:
 

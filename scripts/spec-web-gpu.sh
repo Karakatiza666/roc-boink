@@ -185,7 +185,9 @@ mutants=(
 	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }' '^pan with the orbit.* equal the same view drawn from nothing'
 	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)' 'no pass runs before the drag ends'
 	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, from, seen, level, next, spare)' 'Render.move!(gpu, { ..from, anchor: { im: from.anchor.re, re: from.anchor.im } }, seen, level, next, spare)' 'after a drag there and back every pixel goes on'
-	'a drag draws no level' explorer/Explorer.roc 'if busy and $held >= 3 {' 'if busy and $held >= 3 and m.drag == Idle {' 'the strip it uncovers shows a level|a tile of a level is on its way'
+	'a drag draws no level' explorer/Explorer.roc 'if busy {' 'if busy and m.drag == Idle {' 'the strip it uncovers shows a level|a tile of a level is on its way'
+	'a busy machine gets no level' explorer/Explorer.roc 'if busy {' 'if busy and Explorer.quiet($paint) {' 'finer pixels come during a zoom in on a busy machine'
+	'a zoom in draws nothing until it ends' explorer/Explorer.roc 'if busy {' 'if busy and m.glide >= 0 {' 'finer pixels come during a zoom in on a busy machine'
 	'a frame waits for the levels' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'while busy and io.read!(|n| n.filled == m.filled and n.planned != n.moves) and io.now!() - time < 4000 {
 				io.write!(|n| { ..n, ticket: n.ticket + 1 })
 				io.sleep!(10)?
@@ -206,6 +208,7 @@ mutants=(
 			ctx.first!("live"' 'the turn frees the buffers of the samples|no sample is shown after the turn began'
 	'the samples stop at the limit of the depth' explorer/Explorer.roc 'Sampler.run!(gpu, target, picture, use.sources' 'Sampler.run!(gpu, target, { ..picture, view: { ..picture.view, limit: Camera.limit(picture.view.scale) } }, use.sources' '^open, samples.* equal the same view drawn from nothing'
 	'the picture is a 64th of a pixel off' explorer/Explorer.roc '		offset: Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '		offset: (|at| { x: at.x + 0.015625, y: at.y })(Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height))' ' equal the CPU twin| equal the same view drawn from nothing'
+	'a tile shows only when it is whole' explorer/Explorer.roc 'Some(t) if Levels.finest_there(' 'Some(t) if Bool.False and Levels.finest_there(' 'a frame shows what is finished of a tile that is being drawn'
 	'the picture at rest is not checked' explorer/Explorer.roc 'if Check.skips(picture, bytes) => {' 'if Check.skips(picture, bytes) and io.read!(|now| now.moves) > 1000000 => {' 'the check of the deep view finds the table sound'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 5)); do

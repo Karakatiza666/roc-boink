@@ -19,6 +19,7 @@ Model : {
 	glide : F64,
 	lag : U64,
 	lattice : [None, Some(Explorer.Lattice)],
+	least : U64,
 	levels : List(Levels.Level),
 	message : Str,
 	moves : U64,
@@ -26,6 +27,8 @@ Model : {
 	octave_ms : F64,
 	orbits : U64,
 	piece : U32,
+	partial : [None, Some({ level : Levels.Level, picture : Explorer.Picture })],
+	piecing : Bool,
 	plain : Bool,
 	planned : U64,
 	picture : [None, Some(Explorer.Picture)],
@@ -42,6 +45,7 @@ Model : {
 	trash : List(U64),
 	unsound : [None, Some({ im : BigFloat, re : BigFloat })],
 	view : Camera.View,
+	wait : U64,
 }
 
 init! : Str, Ctx(Model) => Model

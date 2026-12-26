@@ -271,12 +271,13 @@ Camera :: [].{
 
 	## What a `reference` can do for a tile with `view` when it does not fit (any more): the limit
 	## that its orbit is long enough for, and whether its table covers the view. `None` when it is
-	## too far away or not precise enough.
+	## too far away or not precise enough: for a pixel of this size, however few of them the tile is high, as a low tile
+	## needs no more digits than the picture that it is a part of.
 	serves : Camera.Reference, Camera.View, U32, U32 -> [None, Some({ limit : U32, table : Bool })]
 	serves = |reference, view, width, height| {
 		pixel = Camera.step(view, height)
 		off = Camera.offset(reference, view, pixel)
-		if reference.re.precision() < Camera.precision(view.span) or !Camera.near(off) {
+		if reference.re.precision() < Camera.precision(pixel.times_pow2(12)) or !Camera.near(off) {
 			return None
 		}
 		full = Camera.limit(pixel)
@@ -299,7 +300,8 @@ Camera :: [].{
 			}
 		radius = Camera.reach(pixel, width, height, off).times_pow2(Camera.widening(pixel))
 		parts = |x| {
-			p = Camera.precision(view.span).max(view.re.precision()).max(x.precision())
+			# Digits for 24 octaves of zoom in, as a tile ahead of the view must not wait for a new orbit.
+			p = Camera.precision(view.span.times_pow2(-24)).max(view.re.precision()).max(x.precision())
 			y = x.with_precision(p).to_parts()
 			{ exp: y.exp, limbs: y.mantissa, neg: y.neg, prec: p }
 		}
@@ -562,3 +564,16 @@ expect {
 	skip = |e| Series.start(reference.series, { limit: 2200, reach: { m: 1, e: e + 10 }, step: { m: 1, e } }).skip
 	skip(-46) > 600 and skip(-40) > 0 and skip(-40) < skip(-46) and skip(-20) == 0
 }
+
+# The orbit of a view serves every part of it, also a strip a few pixels high: at any depth.
+expect [-20.I32, -22, -23, -24, -25, -26, -27, -30].all(
+	|e| {
+		view = { ..Camera.home, span: { m: 1.5, e } }
+		request = Camera.request(view, 300, 200, Bool.False, None)
+		# With the digits of the view, and none to spare.
+		have = Camera.made(request, { orbit: [], plain: [], series: [], table: [] })
+		tight = { ..have, im: have.im.with_precision(Camera.precision(view.span)), re: have.re.with_precision(Camera.precision(view.span)) }
+		pixel = Camera.step(view, 200)
+		[1.U32, 3, 20, 200].all(|rows| Camera.serves(tight, { ..view, span: pixel.times(FloatExp.from_f64(rows.to_f64())) }, 300, rows) != None)
+	},
+)
