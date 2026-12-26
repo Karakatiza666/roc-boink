@@ -88,11 +88,12 @@ async function open(args, init) {
 // step kernels that need an orbit. `boinkLate`: each answer of the GPU comes so many ms late, as on a
 // busy machine. `boinkRuns`: the dispatches so far of the step kernels, and of the others.
 // `boinkNext = true`: `boinkHold` from the next `carry` on, so that the first pass of the next render is held.
-// `boinkHalf`: the colours so far that read the states that the last step kernel wrote, before a `lay` put them into a level. `boinkWork`: the dispatches so far of all kernels.
+// `boinkHalf`: the colours so far that read the states that the last step kernel wrote, before a `lay` put them into a level. `boinkLays`: the dispatches of `lay` so far. `boinkWork`: the dispatches so far of all kernels.
 function hold() {
   window.boinkLate = 0;
   window.boinkRuns = [0, 0];
   window.boinkHalf = 0;
+  window.boinkLays = 0;
   const colour = new WeakSet();
   const lay = new WeakSet();
   const carry = new WeakSet();
@@ -140,6 +141,7 @@ function hold() {
     window.boinkWork++;
     window.boinkRuns[step.has(p) ? 0 : 1]++;
     if (orbit.has(p)) window.boinkDeep++;
+    if (lay.has(p)) window.boinkLays++;
     if (carry.has(p) && window.boinkNext) [window.boinkNext, window.boinkHold] = [false, true];
     return set.call(this, p);
   };
@@ -741,11 +743,14 @@ if (mode === 'www') {
   await page.setViewportSize({ width: 1050, height: 820 });
   check(await until(() => page.evaluate(() => window.boinkHeld > 0), 60000), 'the first pass of a render is held');
   await drag(9, 0, async () => {
-    // The copies into a level come before its first tile, which the GPU holds too.
-    check(await until(() => page.evaluate(() => window.boinkHeld > 1), 60000), 'a level of the drag has what there is, and its first tile is on its way');
+    // The first tile is held until the pointer is there: a strip of a coarse level. The levels with the pixels of
+    // the view and of the one a step out come after it, from what there is or as tiles: two `lay` for the strips at
+    // most, so the fourth is of those. Then the way back.
+    check(await until(() => page.evaluate(() => window.boinkHeld > 1), 60000), 'a tile of the drag is held');
+    const lays = await page.evaluate(() => ((window.boinkHold = false), window.boinkLays));
+    check(await works(() => page.evaluate((lays) => window.boinkLays >= lays + 4, lays)), 'the levels of the drag get pixels');
     const b = await box();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-    await page.evaluate(() => (window.boinkHold = false));
   });
   check(await works(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing'))), `the render goes on after a drag that stopped it at its start (${await text('message')}, ${await text('timing')})`);
   await exact('stopped at the start');
