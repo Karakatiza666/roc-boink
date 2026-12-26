@@ -1,6 +1,6 @@
 # Worker fork and join: split, work, join on the host pool
 
-Status: steps 1 to 7 built. Steps 1 to 3 on branch perf-w11 and step 4 (Blitz) on perf-w11b (section 16 says what differs from this text); step 5 on perf-w11w (section 17); steps 6 and 7 on perf-w11s6 (section 19); section 18 is the note on the compiler fault of two forking services. Step 8 (physics) is not built. Date: 2026-12-26. Work package W11 of the perf-010 review (findings P4, P13, P17), and the plan of W13 (P3 (e)). The CPU physics design (`docs/design/perf/cpu-physics.md` on branch perf-010, section 8.1) lists what it needs from this API (N1 to N5). Section 11 maps each need to this design.
+Status: steps 1 to 7 built. Steps 1 to 3 on branch perf-w11 and step 4 (Blitz) on perf-w11b (section 16 says what differs from this text); step 5 on perf-w11w (section 17); steps 6 and 7 on perf-w11s6 (section 19); section 18 is the note on the compiler fault of two forking services. Step 8 (physics) on perf-w13 (section 20). Date: 2026-12-26. Work package W11 of the perf-010 review (findings P4, P13, P17), and the plan of W13 (P3 (e)). The CPU physics design (`docs/design/perf/cpu-physics.md` on branch perf-010, section 8.1) lists what it needs from this API (N1 to N5). Section 11 maps each need to this design.
 
 Trees and marks:
 
@@ -587,3 +587,30 @@ The rows are for the Zig pool (step 3). The last rows say where the Blitz port (
 | Results | `owned` (jobs.zig) and the glue's `isUnique` take a count of 0 as unique, so a result that is `shared` would move with no copy and alias it. |
 | Option | The pinned Roc uses atomic counts (`RC_TYPE = .atomic`). A biased count (a large N in place of 0 for the fork, then the count minus N plus 1 at the thaw) would count the kept references. It needs proof that generated code never uses `single_thread` updates on a list from the host. Not tried. |
 | Now | Each lane copies `shared` once a fork (section 16). Measure later. |
+
+## 20. As built (step 8, physics)
+
+The physics side is `docs/design/perf/cpu-physics.md` stage 2 (S12 to S14) on rocconstein branch perf-w13. This section gives what differs from section 10.
+
+### 20.1 Shape
+
+| Topic | Design text (section 10) | As built | Why |
+| --- | --- | --- | --- |
+| Turn | `CpuWorld.begin` gives a structural `[Done, Fork]` with the world in the state | `CpuWorld.begin` and `CpuWorld.resume` give `(CpuWorld, Pending, List(List(U8)), Writer)`; `Pending` holds only numbers. `RoccoWorker.phys_turn` builds the `Worker.Turn` from `Service.begin`, `Service.resume`, `Service.ended` and `Service.answer` | On nightly 12-16 a world inside a tag or a record copies every list of the world each step (the copy trap of cpu-physics.md 8.2). The world goes in plain arguments and tuples. |
+| Kernels | two kernels, `"phys.narrow"` and `"phys.islands"`, each with `setup` and `run` | one kernel `"phys.part"` (`Service.kernel`, `Service.lane`, `Service.work`); the first word of a part says narrow phase or solve | One lane context (the meshes and the work lists of both phases) for each stamp. |
+| Stamp and consts | consts are the meshes | `Service.consts` is the start bytes of the service, stamp 1 for the life of the service | The meshes never change after the start. |
+| `shared` | phase data in `shared` | `shared` is empty; each part carries the bodies it needs | No copy of `shared` for each lane (section 19.3). |
+| Sequential driver | `CpuWorld.run` drives `begin` | `CpuWorld.run` and `Inline` keep `CpuWorld.serial` (no part). `Service.here` is the sequential driver of the parts on one lane (tests, the fake hosts) | The golden file and `Inline` stay as they are. |
+| Replayed steps | not said | the steps of a `Correct` record run in place on the service thread; only the new step makes parts | N2 in part. Measure later. |
+| Small steps | not said | no part below `CpuWorld.pooled` (512 tested pairs, 1,024 points); a phase with 1 part runs in place | A fork costs more than a small step. |
+| `Service.step` | stays for old apps | stays: rocconstein on roc-boink 0.0.9 builds `Worker.service(..., Service.step)` and stays serial | rocconstein main pins 0.0.9, which has no fork API. |
+
+### 20.2 Tests
+
+| Id | As built |
+| --- | --- |
+| F6 | rocconstein `tests/determinism`: the small scene in parts of 8 (6 orders) and the large scene with `CpuWorld.pooled` (2 orders) give the words of golden.txt, on x64, arm64 and wasm32. `CpuWorld` expects: 1, 2, 3, 7 and 64 parts, shuffled orders, a used lane against a new lane. |
+| F7 | rocconstein `phys-conformance` `same_in_parts` (every scene in parts, shuffled, against `Inline`). Here: `tests/rocco/phys` (160 stacks of 4 boxes on a mesh floor, 40 steps): every answer of `RoccoWorker.phys` equals `Service.step`. DVUI specs `phys_fork.scm` (pool 4) and `phys_fork_one.scm` (pool 1), with `(host expect fork-copies 0)` (`tests/rocco/dvui.sh`, in the ci.sh step `rocco`); web `tests/rocco/phys/web.mjs` with pool 1, pool 4 and shuffle mode (`tests/rocco/web.sh`). The 2,000-body, 600-step form is not built (no benchmarks in perf-010). |
+| Mutants | `tests/rocco/mutants.py`: another service name, another kernel name. |
+| Copies | rocconstein `tests/copies` case `physf` (both phases in parts on `Service.here`): 0 allocations a turn on x64 and wasm32. |
+
