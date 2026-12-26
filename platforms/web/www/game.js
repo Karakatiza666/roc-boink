@@ -9,9 +9,11 @@
 // A list runs whole or not at all (R12): every record is checked before the first is encoded.
 // One list is one command encoder and one submit; with a render pass after a `ReadBuffer` it is
 // two (R13): the first ends after the last read before the first pass, and its map starts at
-// once, so a read does not wait for the render work. `WriteBuffer` and `WriteTexture` bytes go
-// into one upload buffer and a copy at the record's place, so a later record sees them and an
-// earlier one does not. `ReadBuffer` copies into a slab of the ring (at most 8; a full ring
+// once, so a read does not wait for the render work. A later record sees the bytes of a
+// `WriteBuffer` or `WriteTexture` and an earlier one does not: they go straight to the target
+// with the queue when no earlier record of the submit used it, else into one upload buffer and a
+// copy at the record's place. Compute bind groups and texture views are cached (gpu.js). A list
+// of the frame loop has no error scope in a release build. `ReadBuffer` copies into a slab of the ring (at most 8; a full ring
 // answers 12, Refused, and the list still runs); a mapped slab gives its answers in ask order to
 // the next turn (`Frame.Raw.readbacks`), and to an arrival turn at once when the last turn asked
 // for one (`on_arrival`). The `Post` records of a
@@ -24,8 +26,9 @@
 //
 // The turn (`frame` in host.zig): x.frame(0) gives the surface name, x.frame(1) whether an update
 // ran since the last turn (an `Idle` loop starts again then), x.frame(P) runs one turn with the
-// 8 words at P: [ptr, len] of `fixed`, `events`, `readbacks` and `mail`, js_alloc blocks that
-// the call takes. Its answer: [commands ptr, len, 1 Continue, on_arrival, 1 when the
+// 8 words at P: [ptr, len] of `fixed`, `events`, `readbacks` and `mail`, js_alloc blocks. The
+// call takes the last three ([0, 0]: empty); `fixed` is one block for the life of the loop.
+// An `Idle` loop asks no animation frame until runtime.js tells it of an update. Its answer: [commands ptr, len, 1 Continue, on_arrival, 1 when the
 // turn refreshed the view (`changed`)].
 
 const RING = 8;
@@ -96,7 +99,9 @@ function listOf(records) {
 
 // Check every record of `b` (a Uint8Array) on device `d`: the plan, or `{ at, why, status }`
 // (9 CommandInvalid, 3 Unsupported) for the first bad record, `at` its index from 0.
-function check(b, d, env, arrival) {
+// `memo`: the dispatch records of the last list that this caller checked, kept by their place among
+// the dispatches. A record with the same words, and no handle freed or remade since, is used again.
+function check(b, d, env, arrival, memo) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const n = b.byteLength - (b.byteLength % 4);
   const w = (at) => v.getUint32(at, true);
@@ -108,6 +113,7 @@ function check(b, d, env, arrival) {
   let reads = 0;
   let readBytes = 0;
   let upload = 0;
+  let dispatches = 0;
   if (n < 4 || w(0) !== 1) return { at: 0, why: `contract ${n < 4 ? 'missing' : w(0)}: this host knows contract 1`, status: 9 };
   const max = d.limits;
   let i = 0;
@@ -125,6 +131,18 @@ function check(b, d, env, arrival) {
     }
     const end = at + 4 * len;
     if (end > n) return bad(`${len} words past the end of the list`);
+    const dispatch = (op >= 0x0203 && op <= 0x0205) || op === 0x0209;
+    let slot = -1;
+    if (dispatch && !pass) {
+      slot = dispatches++;
+      const m = memo?.[slot];
+      if (m && m.epoch === env.cache.epoch && m.w.length === (end - at) / 4 && m.w.every((x, j) => x === w(at + 4 * j))) {
+        plan.push(m.r);
+        at = end;
+        continue;
+      }
+    }
+    const start = at;
     const args = (end - a) / 4;
     const arg = (j) => w(a + 4 * j);
     const big2 = (j) => big(a + 4 * j);
@@ -165,7 +183,8 @@ function check(b, d, env, arrival) {
       const count = arg(6);
       const e = want(7 + pad4(count) / 4);
       if (e) return e;
-      const t = env.get(arg(0), 'texture')?.obj;
+      const tex = env.get(arg(0), 'texture');
+      const t = tex?.obj;
       if (!t) return bad(`stale or wrong texture ${arg(0)}`);
       const [x, y, w, h, bpr] = [arg(1), arg(2), arg(3), arg(4), arg(5)];
       const row = w * PIXEL[t.format];
@@ -174,9 +193,9 @@ function check(b, d, env, arrival) {
       if (bpr < row || count < bpr * (h - 1) + row) return bad(`${count} bytes with ${bpr} bytes a row for ${w}x${h} texels`);
       const pitch = Math.ceil(row / 256) * 256;
       const up = Math.ceil(upload / 256) * 256;
-      Object.assign(r, { t, x, y, w, h, row, bpr, pitch, data: a + 28, up });
+      Object.assign(r, { tex, t, x, y, w, h, row, bpr, pitch, data: a + 28, up });
       upload = up + pitch * h;
-    } else if ((op >= 0x0203 && op <= 0x0205) || op === 0x0209) {
+    } else if (dispatch) {
       const fixed = op === 0x0203 ? 3 : 5;
       const ents = arg(fixed - 1);
       const each = op === 0x0205 || op === 0x0209 ? 5 : 1;
@@ -189,6 +208,10 @@ function check(b, d, env, arrival) {
       if (groups.some((g) => g > max.maxComputeWorkgroupsPerDimension)) return bad(`${groups.join(' by ')} workgroups, over ${max.maxComputeWorkgroupsPerDimension} in one dimension`);
       const entries = [];
       const access = new Map();
+      // The resources, and the key of the bind group (gpu.js).
+      const uses = [];
+      const ids = [p.id];
+      let key = `${p.id}`;
       for (let j = 0; j < ents; j++) {
         const q = fixed + each * j;
         const bnd = p.binds[j];
@@ -200,7 +223,10 @@ function check(b, d, env, arrival) {
         const size0 = each > 1 ? big2(q + 3) : 0;
         if (x.kind !== 'buffer') {
           if (off || size0) return bad(`entry ${j}: a ${x.kind} has offset 0 and size 0`);
-          entries.push({ binding: bnd.slot, resource: x.obj.createView() });
+          entries.push({ binding: bnd.slot, resource: env.view(x) });
+          uses.push(x);
+          ids.push(x.id);
+          key += `,${x.id},${x.gen ?? 0},0,0`;
           continue;
         }
         const size = size0 || x.len - off;
@@ -212,14 +238,19 @@ function check(b, d, env, arrival) {
         if (was && was !== bnd.access) return bad(`entry ${j}: buffer ${arg(q)} is bound r and rw in one dispatch`);
         access.set(x, bnd.access);
         entries.push({ binding: bnd.slot, resource: each > 1 ? { buffer: x.obj, offset: off, size } : { buffer: x.obj } });
+        uses.push(x);
+        ids.push(x.id);
+        key += `,${x.id},0,${off},${each > 1 ? size : x.obj.size}`;
       }
       if (op === 0x0209) {
         const t = indirect(arg(1), big2(2), 12);
         if (typeof t === 'string') return bad(t);
         if (access.get(t) === 'rw') return bad(`the indirect buffer ${arg(1)} is bound rw in this dispatch`);
         Object.assign(r, { t, off: big2(2) });
+        uses.push(t);
       }
-      Object.assign(r, { p, groups, entries });
+      Object.assign(r, { p, groups, entries, uses, ids, key, bound: null });
+      if (memo) memo[slot] = { epoch: env.cache.epoch, w: Uint32Array.from({ length: (end - start) / 4 }, (_, j) => w(start + 4 * j)), r };
     } else if (op === 0x0206) {
       const e = want(8);
       if (e) return e;
@@ -331,13 +362,26 @@ function slabFor(s, d, need) {
 // record `c.split` (R13). `take()` gives the slab of one submission to read into (null: a full
 // ring), called at its first read. One job for each submission, in order: { done } resolves with
 // `{ err, records }` once the GPU and the map are done: the error of the GPU library (or null)
-// and the answers, in ask order.
-function encode(s, d, b, c, frame, take, mark) {
-  if (c.upload && (!s.up || s.up.size < c.upload)) {
-    const old = s.up;
-    s.up = d.createBuffer({ size: pow2(c.upload), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-    if (old) d.queue.onSubmittedWorkDone().then(() => old.destroy());
-  }
+// and the answers, in ask order. `scoped`: with error scopes (a task's list, and every list of a
+// check build). Without them `err` stays null, and the reads of a submission after which the
+// device told of an error answer 9.
+// A write goes straight to its target when no command of the submission used the target before
+// it (`sub` of the handle); else into the upload buffer, with a copy at its place.
+function encode(s, d, env, b, c, frame, take, scoped, mark) {
+  const cache = env.cache;
+  const serial = ++cache.serial;
+  const { made, dispatches } = cache;
+  let sub;
+  let up = null;
+  const upload = () => {
+    if (up) return up;
+    if (!s.up || s.up.size < c.upload) {
+      const old = s.up;
+      s.up = d.createBuffer({ size: pow2(c.upload), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      if (old) d.queue.onSubmittedWorkDone().then(() => old.destroy());
+    }
+    return (up = s.up);
+  };
   const jobs = [];
   let e = null;
   let pass = null;
@@ -346,8 +390,11 @@ function encode(s, d, b, c, frame, take, mark) {
   let reads;
   let at;
   const begin = () => {
-    d.pushErrorScope('out-of-memory');
-    d.pushErrorScope('validation');
+    if (scoped) {
+      d.pushErrorScope('out-of-memory');
+      d.pushErrorScope('validation');
+    }
+    sub = ++cache.sub;
     e = d.createCommandEncoder();
     mark?.(e, 0);
     [slab, reads, at] = [undefined, [], 0];
@@ -357,23 +404,30 @@ function encode(s, d, b, c, frame, take, mark) {
   const submit = () => {
     out();
     mark?.(e, 1);
+    const told = env.errors.n;
     d.queue.submit([e.finish()]);
-    const scope = Promise.all([d.popErrorScope(), d.popErrorScope()]).then(([v, m]) => v || m);
+    const scope = scoped ? Promise.all([d.popErrorScope(), d.popErrorScope()]).then(([v, m]) => v || m) : null;
     const [x, list, used] = [slab, reads, at];
     const mapped = x && used ? x.buf.mapAsync(GPUMapMode.READ, 0, used).then(() => true, () => false) : true;
     const done = (async () => {
-      const err = await scope;
+      const err = scope && (await scope);
+      if (err) cache.failed(serial);
       let bytes = null;
       let status = 0;
+      let map = false;
       if (x) {
         if (!(await mapped)) status = 11;
-        else if (used) {
-          if (!err) bytes = new Uint8Array(x.buf.getMappedRange(0, used)).slice();
-          x.buf.unmap();
-        }
+        else if (used) map = true;
+      }
+      const failed = err || env.errors.n !== told;
+      if (map && !failed) bytes = new Uint8Array(x.buf.getMappedRange(0, used));
+      // The bytes of the mapped slab go straight into the answer records.
+      const records = list.map((r) => answer(r.tag, r.stamp, frame, status || (failed ? 9 : r.status), r.status === 200 && bytes && !status ? bytes.subarray(r.at, r.at + r.count) : null));
+      if (x) {
+        if (map) x.buf.unmap();
         x.busy = false;
       }
-      return { err, records: list.map((r) => answer(r.tag, r.stamp, frame, status || (err ? 9 : r.status), r.status === 200 && bytes && !status ? bytes.subarray(r.at, r.at + r.count) : null)) };
+      return { err, records };
     })();
     jobs.push({ done });
   };
@@ -382,31 +436,46 @@ function encode(s, d, b, c, frame, take, mark) {
     if ((r.op >= 0x0203 && r.op <= 0x0205) || r.op === 0x0209) {
       pass ??= e.beginComputePass();
       pass.setPipeline(r.p.obj);
-      pass.setBindGroup(0, d.createBindGroup({ layout: r.p.obj.getBindGroupLayout(0), entries: r.entries }));
+      let g = r.bound;
+      if (!g || g.dead) g = r.bound = cache.get(r.key) ?? cache.add(r.key, r.ids, d.createBindGroup({ layout: r.p.obj.getBindGroupLayout(0), entries: r.entries }));
+      g.used = serial;
+      cache.dispatches++;
+      for (const u of r.uses) u.sub = sub;
+      pass.setBindGroup(0, g.group);
       if (r.op === 0x0209) pass.dispatchWorkgroupsIndirect(r.t.obj, r.off);
       else if (r.groups.every((g) => g > 0)) pass.dispatchWorkgroups(...r.groups);
     } else if (r.op === 0x0401) {
       (draw ?? pass ?? e).insertDebugMarker(r.label);
     } else if (r.op >> 8 === 1) {
       out();
-      draw = renderer.encode(e, draw, r);
+      draw = renderer.encode(e, draw, r, sub);
     } else if (r.op !== 0x0601) {
       out();
       if (r.op === 0x0201) {
         if (!r.count) continue;
-        d.queue.writeBuffer(s.up, r.up, b.buffer, b.byteOffset + r.data, pad4(r.count));
-        e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));
+        if (r.t.sub !== sub) d.queue.writeBuffer(r.t.obj, r.off, b.buffer, b.byteOffset + r.data, pad4(r.count));
+        else {
+          upload();
+          d.queue.writeBuffer(s.up, r.up, b.buffer, b.byteOffset + r.data, pad4(r.count));
+          e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));
+        }
       } else if (r.op === 0x0202) {
-        // Rows of 256-byte steps in the upload buffer, as the copy to a texture needs.
-        const rows = new Uint8Array(r.pitch * r.h);
-        for (let y = 0; y < r.h; y++) rows.set(b.subarray(r.data + y * r.bpr, r.data + y * r.bpr + r.row), y * r.pitch);
-        d.queue.writeBuffer(s.up, r.up, rows);
-        e.copyBufferToTexture({ buffer: s.up, offset: r.up, bytesPerRow: r.pitch }, { texture: r.t, origin: [r.x, r.y] }, [r.w, r.h]);
+        if (r.tex.sub !== sub) d.queue.writeTexture({ texture: r.t, origin: [r.x, r.y] }, b, { offset: r.data, bytesPerRow: r.bpr, rowsPerImage: r.h }, [r.w, r.h]);
+        else {
+          // Rows of 256-byte steps in the upload buffer, as the copy to a texture needs.
+          const rows = new Uint8Array(r.pitch * r.h);
+          for (let y = 0; y < r.h; y++) rows.set(b.subarray(r.data + y * r.bpr, r.data + y * r.bpr + r.row), y * r.pitch);
+          d.queue.writeBuffer(upload(), r.up, rows);
+          e.copyBufferToTexture({ buffer: s.up, offset: r.up, bytesPerRow: r.pitch }, { texture: r.t, origin: [r.x, r.y] }, [r.w, r.h]);
+        }
       } else if (r.op === 0x0206) {
+        r.src.sub = r.dst.sub = sub;
         if (r.count) e.copyBufferToBuffer(r.src.obj, r.so, r.dst.obj, r.to, r.count);
       } else if (r.op === 0x0207) {
+        r.t.sub = sub;
         if (r.count) e.clearBuffer(r.t.obj, r.off, r.count);
       } else if (r.op === 0x0208) {
+        r.t.sub = sub;
         const size = Math.min(pad4(Math.max(r.count, 4)), r.t.obj.size - r.off);
         slab ??= take();
         reads.push({ tag: r.tag, stamp: r.stamp, at, count: r.count, status: slab ? 200 : 12 });
@@ -420,6 +489,7 @@ function encode(s, d, b, c, frame, take, mark) {
     }
   }
   submit();
+  cache.end(made, dispatches);
   return jobs;
 }
 
@@ -480,11 +550,11 @@ async function task(k, num, body, ac, env, s) {
   if (c.reports.length) return [9, c.reports[0]];
   // A task's own slab, not one of the ring: the task waits for it.
   const reads = c.plan.some((r) => r.op === 0x0208);
-  const slab = reads ? { buf: d.createBuffer({ size: pow2(c.readBytes + 8 * READ_RECORDS), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: true } : null;
+  const slab = reads ? { buf: env.staging.take(d, c.readBytes + 8 * READ_RECORDS), busy: true } : null;
   c.split = -1;
   const sent = performance.now();
   const time = num && d.features.has('timestamp-query') ? timer(d) : null;
-  const [job] = encode(s, d, body, c, 0, () => slab, time?.mark);
+  const [job] = encode(s, d, env, body, c, 0, () => slab, true, time?.mark);
   const stamped = time?.ns();
   // No wait may stay open on a lost device.
   s.gone ||= d.lost.then(() => s.open.forEach((end) => end([11, env.lost()])));
@@ -497,7 +567,8 @@ async function task(k, num, body, ac, env, s) {
       const ns = ((now - Math.max(sent, s.end)) * 1e6).toFixed();
       s.end = now;
       s.open.delete(end);
-      slab?.buf.destroy();
+      // Unmapped and done: `status` 11 (a lost device) gives the buffer back too, to no harm.
+      if (slab) env.staging.give(slab.buf);
       end(err ? [err instanceof GPUOutOfMemoryError ? 8 : 9, `command 4294967295: ${err.message}`] : [200, gpuNs > 0 ? `${gpuNs}\t1` : `${ns}\t0`, listOf(records)]);
     }, () => end([11, env.lost()]));
   });
@@ -524,10 +595,22 @@ function loop(x, guarded, apply, env, s) {
   const [np, nl] = new Uint32Array(mem(), spec, 2);
   const surface = text8.decode(new Uint8Array(mem(), np, nl));
   const desc = x.js_alloc(32);
-  const canvas = () => surface && env.root.querySelector(`canvas[data-gpu="${CSS.escape(surface)}"]`);
+  // `Frame.Raw.fixed`: one block for the life of the loop (the host does not free it).
+  const fixedAt = x.js_alloc(148);
+  const fixed = new Uint32Array(37);
+  // A check build (the export `debug_on`) keeps the error scopes on its frame lists.
+  const scoped = !!x.debug_on;
+  const memo = [];
+  // The canvas of the surface, kept while it is in the document.
+  let node = null;
+  const canvas = () => {
+    if (surface && !(node?.isConnected && node.dataset.gpu === surface)) node = env.root.querySelector(`canvas[data-gpu="${CSS.escape(surface)}"]`);
+    return node;
+  };
   const facts = reader?.(canvas);
   // frame: the vsync turns so far. t, tp: the last vsync's time stamp and its performance.now().
-  const L = { frame: 0, arrivals: 0, t: 0, tp: 0, last: 0, gap: 0, idle: false, want: false, soon: false, d: null, chain: null };
+  // stopped: an idle loop asks no animation frame; `wake` asks again after an update.
+  const L = { frame: 0, arrivals: 0, t: 0, tp: 0, last: 0, gap: 0, idle: false, stopped: false, want: false, soon: false, d: null, chain: null };
   const nsOf = (ms) => Math.max(1, Math.round(ms * 1e6));
   // jobs.js posts and tells of the ports through this object on the root.
   const hub = (env.root[Symbol.for('boink.services')] ??= {});
@@ -552,10 +635,21 @@ function loop(x, guarded, apply, env, s) {
       if (L.want && !L.dead && s.arrived.length + s.mail.length) L.dead = !turn(nsOf(L.t + performance.now() - L.tp), ++L.arrivals);
     });
   };
-  const put = (bytes) => {
-    const p = x.js_alloc(bytes.length);
-    new Uint8Array(mem(), p, bytes.length).set(bytes);
-    return [p, bytes.length];
+  // A list of `records` (the contract word first), made in the block that Roc gets; [0, 0] when
+  // there is none.
+  const put = (records) => {
+    if (!records.length) return [0, 0];
+    let n = 4;
+    for (const r of records) n += r.byteLength;
+    const p = x.js_alloc(n);
+    const out = new Uint8Array(mem(), p, n);
+    out.set([1, 0, 0, 0]);
+    let at = 4;
+    for (const r of records) {
+      out.set(new Uint8Array(r.buffer, r.byteOffset, r.byteLength), at);
+      at += r.byteLength;
+    }
+    return [p, n];
   };
   // One turn at `ns`: arrival `n` (0 a vsync turn). False once the instance ended.
   const turn = (ns, n) => {
@@ -567,13 +661,21 @@ function loop(x, guarded, apply, env, s) {
     const target = env.h.get(env.names.get(surface));
     const width = target?.t ? target.w : c ? Math.round(c.clientWidth * devicePixelRatio) : 0;
     const height = target?.t ? target.h : c ? Math.round(c.clientHeight * devicePixelRatio) : 0;
-    const fixed = new Uint32Array(37);
+    fixed.fill(0);
     fixed.set([1, 37, ...wide(L.frame), ...wide(ns), ...wide(ns + (L.gap || 16666667)), ...wide(gap), width, height, 0, n]);
     new Float32Array(fixed.buffer, 48, 1)[0] = devicePixelRatio;
     facts?.(fixed, !n, c || null, width, height);
-    const lists = [new Uint8Array(fixed.buffer), listOf(s.reports.splice(0)), listOf(s.arrived.splice(0)), listOf(s.mail.splice(0))];
+    new Uint32Array(mem(), fixedAt, 37).set(fixed);
+    const events = put(s.reports.splice(0));
+    const readbacks = put(s.arrived.splice(0));
+    const mail = put(s.mail.splice(0));
     // put can grow the memory, which detaches the buffer: the view is made after it.
-    lists.forEach((l, i) => { const at = put(l); new Uint32Array(mem(), desc, 8).set(at, 2 * i); });
+    const at = new Uint32Array(mem(), desc, 8);
+    at[0] = fixedAt;
+    at[1] = 148;
+    [at[2], at[3]] = events;
+    [at[4], at[5]] = readbacks;
+    [at[6], at[7]] = mail;
     const r = guarded(() => x.frame(desc));
     if (r === false) return false;
     const [cp, cl, run, onArrival, drew] = new Uint32Array(mem(), r, 5);
@@ -581,7 +683,14 @@ function loop(x, guarded, apply, env, s) {
     L.want = !!onArrival;
     if (cl > 4) submit(new Uint8Array(mem(), cp, cl), n > 0);
     if (drew) apply();
+    // An arrival turn can ask for Continue after the loop stopped.
+    if (!L.idle) resume();
     return true;
+  };
+  const resume = () => {
+    if (!L.stopped || L.dead) return;
+    L.stopped = false;
+    requestAnimationFrame(tick);
   };
   // Replay the list of this turn: now when the device is there, else a copy once it is.
   const submit = (b, arrival) => {
@@ -606,13 +715,13 @@ function loop(x, guarded, apply, env, s) {
       d.lost.then((i) => report(s, 0x8004, [], i.message || 'device lost'));
     }
     if (env.lost()) return s.arrived.push(...unrun(b, frame, 11));
-    const c = check(b, d, env, arrival);
+    const c = check(b, d, env, arrival, memo);
     if (!c.plan) {
       report(s, c.status === 3 ? 0x8005 : 0x8001, c.status === 3 ? [] : [c.at], c.status === 3 ? `command ${c.at}: ${c.why}` : c.why);
       return push({ ready: unrun(b, frame, 9) });
     }
     for (const t of c.reports) report(s, 0x8002, [], t);
-    for (const job of encode(s, d, b, c, frame, () => slabFor(s, d, c.readBytes + 8 * READ_RECORDS))) {
+    for (const job of encode(s, d, env, b, c, frame, () => slabFor(s, d, c.readBytes + 8 * READ_RECORDS), scoped)) {
       push({ done: job.done.then(({ err, records }) => (err && report(s, 0x8001, [0xffffffff], err.message), records)) });
     }
   };
@@ -632,7 +741,7 @@ function loop(x, guarded, apply, env, s) {
     if (L.idle) {
       const woke = guarded(() => x.frame(1));
       if (woke === false) return (L.dead = true);
-      if (!woke) return requestAnimationFrame(tick);
+      if (!woke) return (L.stopped = true);
     }
     L.frame++;
     L.arrivals = 0;
@@ -641,6 +750,20 @@ function loop(x, guarded, apply, env, s) {
     if (!turn(nsOf(t), 0)) return (L.dead = true);
     requestAnimationFrame(tick);
   };
+  // runtime.js calls this after each call into the instance and after task work: a stopped
+  // loop starts again when an update ran since its last turn.
+  env.root[Symbol.for('boink.wake')] = () => {
+    if (!L.stopped || L.dead) return;
+    let woke;
+    try {
+      woke = x.frame(1);
+    } catch {
+      return;
+    }
+    if (woke) resume();
+  };
+  // Errors outside every scope are those of the frame lists of a release build.
+  if (!scoped) env.errors.listeners.push((e) => report(s, 0x8001, [0xffffffff], e.message));
   requestAnimationFrame(tick);
   return [200];
 }

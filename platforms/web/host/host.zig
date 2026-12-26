@@ -678,20 +678,25 @@ var GAME_EPOCH: u32 = 0;
 /// The frame counters (check host, hostlib/framestats.zig): `stat_all(18 + k)`, `(100)` zeroes them.
 var STATS: lib.framestats.Stats = .{};
 
-/// The list `old` (a js_alloc block, consumed) with `more` at its end. Check host.
+/// The list `old` (a js_alloc block, consumed; empty: no block) with `more` at its end; an empty
+/// list has no contract word, so it gets one. Check host.
 fn appended(old: abi.RocListWith(u8, false), more: []const u8) abi.RocListWith(u8, false) {
     const s = old.items();
-    const p = lib.alloc.allocOrTrap(4 + s.len + more.len, 4);
+    const head = if (s.len == 0) 4 else s.len;
+    const p = lib.alloc.allocOrTrap(4 + head + more.len, 4);
     mem.wr32(p, 1);
-    mem.copyBytes(p + 4, @intFromPtr(s.ptr), s.len);
-    mem.copyBytes(p + 4 + s.len, @intFromPtr(more.ptr), more.len);
-    lib.alloc.hostDealloc(@intFromPtr(s.ptr) - 4);
-    return bytesFrom(p + 4, s.len + more.len);
+    if (s.len == 0) mem.wr32(p + 4, 1) else {
+        mem.copyBytes(p + 4, @intFromPtr(s.ptr), s.len);
+        lib.alloc.hostDealloc(@intFromPtr(s.ptr) - 4);
+    }
+    mem.copyBytes(p + 4 + head, @intFromPtr(more.ptr), more.len);
+    return bytesFrom(p + 4, head + more.len);
 }
 
 /// p 0: the spec, as [surface ptr, surface len]. p 1: 1 when an update ran since the last
 /// turn (an idle loop starts again). Else p is the address of 8 words, [ptr, len] of the
-/// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`, which the call takes: one turn.
+/// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`: one turn. The call takes the
+/// last three ([0, 0]: an empty list). `fixed` stays JS's block.
 /// The answer: [commands ptr, commands len, 1 Continue or 0 Idle, on_arrival, 1 when there are
 /// ops to apply (a labeled refresh) or a report to read].
 fn gameCall(p: usize) callconv(.c) usize {
@@ -708,6 +713,9 @@ fn gameCall(p: usize) callconv(.c) usize {
     const w: [*]const u32 = @ptrFromInt(p);
     GAME_CMDS.decref(ROC_HOST);
     const fixed = bytesFrom(w[0], w[1]);
+    // JS keeps the block of `fixed` for the life of the loop and writes it before each turn, so
+    // Roc gets it as constant data (refcount 0): it never writes or frees it.
+    mem.wrUsize(w[0] - 4, 0);
     // Words 4 and 5 of `fixed`: `now_ns`. The call takes the list, so read it first.
     const now = mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 16) | @as(u64, mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 20)) << 32;
     var events = bytesFrom(w[2], w[3]);
