@@ -1,5 +1,13 @@
 ## Unreleased
 
+### New
+
+- `core.Worker`: a service step can fork (docs/design/perf/worker-fork-join.md, W11). `Worker.forking` makes a service whose step gives a `Worker.Turn`: `Done(state, answer)`, or `Fork` with chunks of bytes, the name of a kernel and a join. `Worker.kernel` makes a kernel (`setup` from constant bytes, `run` for one chunk). The join gets the results in chunk order and can fork again. `Worker.run_turn` runs a turn in Roc with no host (the sequential path).
+
+### Breaking
+
+- `core.Worker`: `Worker.Service` has a third field `kernels`. A service record that an app writes by hand needs `kernels: []`; `Worker.service` gives it.
+
 ### Changed
 
 - `core`: `Encoder.u32`, its 64-bit values and `Frame.Arrivals.answer` write each word with one bulk append, and `Frame.Arrivals.copy_into` copies blocks of 16 bytes. The bytes do not change.
