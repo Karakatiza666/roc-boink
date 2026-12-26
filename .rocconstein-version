@@ -2,4 +2,4 @@
 # (scripts/fetch-rocconstein.sh). At the rocconstein 0.1.0 release it
 # moves to the tag commit (docs/RELEASING.md "rocconstein and roc-boink").
 repo=https://github.com/Karakatiza666/rocconstein
-commit=b87a9be3bad4f5a761fafd58d627f601d0f6709d
+commit=b1b5af9c66a20f15b1165330dce53cba1e12be2d
