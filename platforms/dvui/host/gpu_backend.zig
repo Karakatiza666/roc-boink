@@ -205,6 +205,16 @@ pub fn frameList(list: []const u8, frame: u64, arrival: bool) !void {
     list_frame = frame;
 }
 
+/// A frame list held by reference (`gpu.Held`).
+pub const Held = gpu.Held;
+
+/// `frameList` with no copy: G reads `list` until it calls `held.release` (`Present.frameListHeld`).
+pub fn frameListHeld(list: []const u8, frame: u64, arrival: bool, held: gpu.Held) !void {
+    const p = present orelse return error.NoPresent;
+    try p.frameListHeld(list, frame, arrival, held);
+    list_frame = frame;
+}
+
 /// The turn of the last frame list: a record drawn after it waits until G ran that list.
 var list_frame: u64 = 0;
 

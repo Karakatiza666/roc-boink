@@ -96,7 +96,9 @@ pub const State = struct {
     last_ns: u64 = 0,
     /// Reads of the frame lists with no answer yet.
     reads_out: u32 = 0,
-    /// `Frame.Raw.readbacks` and `Frame.Raw.events` for the next turn.
+    /// `Frame.Raw.readbacks` and `Frame.Raw.events` for the next turn. With `mail`, their
+    /// allocator in `tasks.zig` (`roc_block`) gives blocks that are Roc lists: a turn lends them
+    /// to Roc with no copy (perf-010 P12). Give every call here the same allocator.
     readbacks: std.ArrayList(u8) = .empty,
     events: std.ArrayList(u8) = .empty,
     /// `Frame.Raw.mail`: the answers of the services, the contract word first, or empty.

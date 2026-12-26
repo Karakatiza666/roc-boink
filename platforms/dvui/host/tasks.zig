@@ -2200,9 +2200,9 @@ pub fn servicesOn() void {
 fn serviceEvent(e: jobs.Event) void {
     if (game_spec == null or !game_spec.?.present) return;
     switch (e) {
-        .mail => |m| if (!gpuMutant("dvui-service-mail-dropped")) commands.putReadback(&game.mail, gpa, m.port, m.stamp, m.frame, m.status, m.data) catch oom(),
-        .lost => |l| if (!gpuMutant("dvui-service-no-report")) commands.putReport(&game.events, gpa, commands.service_lost, l.port, l.text) catch oom(),
-        .behind => |b| commands.putBehind(&game.events, gpa, b.port, b.depth) catch oom(),
+        .mail => |m| if (!gpuMutant("dvui-service-mail-dropped")) commands.putReadback(&game.mail, roc_block, m.port, m.stamp, m.frame, m.status, m.data) catch oom(),
+        .lost => |l| if (!gpuMutant("dvui-service-no-report")) commands.putReport(&game.events, roc_block, commands.service_lost, l.port, l.text) catch oom(),
+        .behind => |b| commands.putBehind(&game.events, roc_block, b.port, b.depth) catch oom(),
     }
 }
 
@@ -2654,6 +2654,11 @@ fn gpuStop() void {
         // P draws with G's device: it stops first.
         if (comptime gpu_inproc) @import("root").gpu_host.stopPresent();
         t.stop(g);
+        // The service released every list it held (`stop` drops its queue).
+        if (comptime gpu_inproc) {
+            held_lists.drain();
+            std.debug.assert(held_lists.count() == 0);
+        }
     };
     gpu_svc = null;
     for (gpu_waits.items) |w| gpa.free(w.name);
@@ -2779,7 +2784,9 @@ const GameSpec = struct { present: bool, surface: []u8, every_ns: u64 };
 var game_spec: ?GameSpec = null;
 
 fn gameStop() void {
-    game.deinit(gpa);
+    game.deinit(roc_block);
+    game_fixed.deinit(roc_block);
+    game_fixed = .empty;
     if (game_spec) |s| gpa.free(s.surface);
     game_spec = null;
     controls.surface = null;
@@ -2880,7 +2887,7 @@ fn gameTake(t: *const gpu_api.Api, g: *anyopaque) void {
     var x: gpu_api.Answer = .{};
     if (t.take_frame(g, &x) == 0) return;
     defer t.drop(g, &x);
-    game.take(gpa, if (x.body) |p| p[0..x.body_len] else "", if (x.text) |p| p[0..x.text_len] else "") catch oom();
+    game.take(roc_block, if (x.body) |p| p[0..x.body_len] else "", if (x.text) |p| p[0..x.text_len] else "") catch oom();
 }
 
 /// An arrival turn when one is due; not while a vsync turn is due (it takes the reads).
@@ -2901,29 +2908,40 @@ fn gameTurn(now: u64, arrival: bool) void {
     if (comptime gpu_inproc) if (!arrival and game.vsync.slot != null and !gpuMutant("dvui-slot-no-frame")) {
         gpu_redraw = true;
     };
-    var words: [56 + controls.WORDS * 4]u8 = undefined;
+    // The lists that the GPU thread no longer reads.
+    if (comptime gpu_inproc) held_lists.drain();
+    // `Frame.Raw.fixed`, written in place in its kept block (perf-010 P12).
+    const n_fixed = 56 + controls.WORDS * 4;
+    game_fixed.resize(roc_block, n_fixed) catch oom();
+    const words = game_fixed.items[0..n_fixed];
     words[0..56].* = game_mod.fixed(t, size, game.scale);
-    std.mem.writeInt(u32, words[4..8], words.len / 4, .little);
+    std.mem.writeInt(u32, words[4..8], n_fixed / 4, .little);
     controls.put(words[56..], !arrival, size.w, size.h, game.scale);
     if (spec_host) {
         frame_stats.given(arrival, game.readbacks.items, game.events.items);
         if (frame_stats.report()) |rec| if (!gpuMutant("dvui-frame-no-stats")) {
-            if (game.events.items.len == 0) game.events.appendSlice(gpa, &.{ 1, 0, 0, 0 }) catch oom();
-            game.events.appendSlice(gpa, &rec) catch oom();
+            if (game.events.items.len == 0) game.events.appendSlice(roc_block, &.{ 1, 0, 0, 0 }) catch oom();
+            game.events.appendSlice(roc_block, &rec) catch oom();
         };
     }
-    // Before the arguments of the call: they are Roc lists of the host's, not of the frame.
+    // Before the arguments of the call: they are Roc lists of the host's, not of the frame. The
+    // four lists are lent with no copy: their blocks are Roc allocations (`roc_block`), and Roc
+    // gets a reference of its own (perf-010 P12).
     var args: @typeInfo(@TypeOf(abi.roc_frame)).@"fn".param_types[1].? = undefined;
     args = .{
-        .events = bytesOf(game.events.items),
-        .fixed = bytesOf(&words),
-        .mail = bytesOf(game.mail.items),
-        .readbacks = bytesOf(game.readbacks.items),
+        .events = lend(&game.events),
+        .fixed = lend(&game_fixed),
+        .mail = lend(&game.mail),
+        .readbacks = lend(&game.readbacks),
     };
     const allocs = roc.frame_allocs;
     const bytes = roc.frame_bytes;
     const r = abi.roc_frame(E.Core.MODEL, args);
     E.Core.MODEL = r.model;
+    reclaim(&game.events, args.events);
+    reclaim(&game_fixed, args.fixed);
+    reclaim(&game.mail, args.mail);
+    reclaim(&game.readbacks, args.readbacks);
     const out = r.out;
     defer out.decref(&roc.host);
     if (spec_host) {
@@ -2939,17 +2957,115 @@ fn gameTurn(now: u64, arrival: bool) void {
         afterWrite();
     }
     game.end(out.on_arrival, goes_idle, E.epoch());
-    const list = out.commands.items();
     // A list of the contract word alone has nothing to run.
-    if (list.len > 4) gameSend(list, t.frame, arrival);
+    if (out.commands.len() > 4) gameSend(out.commands, t.frame, arrival);
 }
 
-fn bytesOf(b: []const u8) Bytes {
-    return if (b.len == 0) Bytes.empty() else Bytes.fromSlice(b, &roc.host);
+/// The allocator of the host's lists that go to Roc (`Frame.Raw`): each block is a Roc list
+/// allocation (a reference count of 1 in the word before the data), so `lend` gives it to Roc
+/// with no copy. Its blocks are freed only while the host holds the one reference.
+const roc_block: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
+    .alloc = rocBlockAlloc,
+    .resize = rocBlockResize,
+    .remap = rocBlockRemap,
+    .free = rocBlockFree,
+} };
+
+/// The word of the reference count before the data (`RocListWith(u8, false)`).
+const roc_header = @sizeOf(usize);
+
+fn rocBlockAlloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
+    if (alignment.toByteUnits() > roc_header) return null;
+    const base: [*]u8 = @ptrCast(roc.host.roc_alloc(&roc.host, len + roc_header, roc_header));
+    @as(*isize, @ptrCast(@alignCast(base))).* = 1;
+    return base + roc_header;
 }
+
+fn rocBlockResize(_: *anyopaque, memory: []u8, _: std.mem.Alignment, new_len: usize, _: usize) bool {
+    return new_len <= memory.len;
+}
+
+fn rocBlockRemap(_: *anyopaque, memory: []u8, _: std.mem.Alignment, new_len: usize, _: usize) ?[*]u8 {
+    return if (new_len <= memory.len) memory.ptr else null;
+}
+
+fn rocBlockFree(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
+    roc.host.roc_dealloc(&roc.host, memory.ptr - roc_header, roc_header);
+}
+
+/// A host list in a `roc_block` block for one `roc_frame`: Roc gets a reference of its own, the
+/// host keeps its one. Roc sees a shared list, so it never writes the block in place. Empty:
+/// the empty list.
+fn lend(l: *std.ArrayList(u8)) Bytes {
+    if (l.items.len == 0) return Bytes.empty();
+    // The capacity Roc sees is the length: the bytes after it are the host's.
+    const b: Bytes = .{ .elements_ptr = l.items.ptr, .length = l.items.len, .capacity_or_alloc_ptr = l.items.len << 1 };
+    b.incref(1);
+    return b;
+}
+
+/// After `roc_frame`: the block of `l` is the host's again when Roc dropped its reference.
+/// Else Roc keeps the list (in the model): the host drops its own reference and takes a new
+/// block next time.
+fn reclaim(l: *std.ArrayList(u8), lent: Bytes) void {
+    if (lent.length == 0) return;
+    if (lent.isUnique()) return;
+    lent.decref(&roc.host);
+    l.* = .empty;
+}
+
+/// `Frame.Raw.fixed` in its kept `roc_block` block.
+var game_fixed: std.ArrayList(u8) = .empty;
+
+/// The command lists of turns that the GPU thread holds by reference (perf-010 P5): one
+/// reference each, taken on this thread and dropped on this thread (`drain`) once the GPU thread
+/// says that it no longer reads the bytes (`release`, on any thread). No copy of the list.
+const HeldLists = struct {
+    const max = 64;
+    lists: [max]Bytes = @splat(Bytes.empty()),
+    used: [max]bool = @splat(false),
+    done: [max]std.atomic.Value(bool) = @splat(.init(false)),
+
+    /// A slot for `list`, with a reference of its own; null when all are in use.
+    fn hold(h: *HeldLists, list: Bytes) ?u64 {
+        for (&h.used, 0..) |*u, i| {
+            if (u.*) continue;
+            u.* = true;
+            h.done[i].store(false, .release);
+            list.incref(1);
+            h.lists[i] = list;
+            return i;
+        }
+        return null;
+    }
+
+    fn release(ctx: ?*anyopaque, token: u64) void {
+        const h: *HeldLists = @ptrCast(@alignCast(ctx.?));
+        h.done[@intCast(token)].store(true, .release);
+    }
+
+    /// Drop the lists that the GPU thread released, or one that it never took (`token`).
+    fn drop(h: *HeldLists, i: usize) void {
+        h.lists[i].decref(&roc.host);
+        h.lists[i] = Bytes.empty();
+        h.used[i] = false;
+    }
+
+    fn drain(h: *HeldLists) void {
+        for (&h.used, 0..) |u, i| if (u and h.done[i].load(.acquire)) h.drop(i);
+    }
+
+    fn count(h: *const HeldLists) usize {
+        var n: usize = 0;
+        for (h.used) |u| n += @intFromBool(u);
+        return n;
+    }
+};
+var held_lists: HeldLists = .{};
 
 /// The posts of the list go to their services, then the rest to the GPU thread.
-fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
+fn gameSend(commands_list: Bytes, frame: u64, arrival: bool) void {
+    const list = commands_list.items();
     var posts: PostSink = .{ .frame = frame };
     if (!game_mod.route(list, arrival and !gpuMutant("dvui-service-pass-posts"), &posts)) return;
     const why: []const u8 = blk: {
@@ -2957,8 +3073,16 @@ fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
         const g = gpuService() orelse break :blk "the GPU thread did not start";
         const flag: u32 = @intFromBool(arrival and !gpuMutant("dvui-frame-arrival-flag"));
         // The GPU host: through P's gate, so the UI pass of a turn stays before the next turn's work.
+        // The GPU thread reads the Roc list itself, with no copy (P5); with no free slot, a copy.
         if (comptime gpu_inproc) {
-            @import("root").gpu_host.frameList(list, frame, flag != 0) catch break :blk "out of memory";
+            const gh = @import("root").gpu_host;
+            const slot = held_lists.hold(commands_list);
+            if (slot) |i| {
+                gh.frameListHeld(list, frame, flag != 0, gh.Held{ .ctx = &held_lists, .release = HeldLists.release, .token = i }) catch {
+                    held_lists.drop(i);
+                    break :blk "out of memory";
+                };
+            } else gh.frameList(list, frame, flag != 0) catch break :blk "out of memory";
             gpu_redraw = true;
             return game.sent(list);
         }
@@ -2966,7 +3090,7 @@ fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
         gpu_unflushed = true;
         return game.sent(list);
     };
-    game.refused(gpa, why) catch oom();
+    game.refused(roc_block, why) catch oom();
 }
 
 const PostSink = struct {
