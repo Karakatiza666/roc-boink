@@ -1,6 +1,6 @@
 # Worker fork and join: split, work, join on the host pool
 
-Status: steps 1 to 3 built on branch perf-w11 (see section 16 for what differs from this text); step 5 built on branch perf-w11w (section 17); steps 4, 6 and 7 not built. Date: 2026-12-26. Work package W11 of the perf-010 review (findings P4, P13, P17), and the plan of W13 (P3 (e)). The CPU physics design (`docs/design/perf/cpu-physics.md` on branch perf-010, section 8.1) lists what it needs from this API (N1 to N5). Section 11 maps each need to this design.
+Status: steps 1 to 7 built. Steps 1 to 3 on branch perf-w11 and step 4 (Blitz) on perf-w11b (section 16 says what differs from this text); step 5 on perf-w11w (section 17); steps 6 and 7 on perf-w11s6 (section 19); section 18 is the note on the compiler fault of two forking services. Step 8 (physics) is not built. Date: 2026-12-26. Work package W11 of the perf-010 review (findings P4, P13, P17), and the plan of W13 (P3 (e)). The CPU physics design (`docs/design/perf/cpu-physics.md` on branch perf-010, section 8.1) lists what it needs from this API (N1 to N5). Section 11 maps each need to this design.
 
 Trees and marks:
 
@@ -505,7 +505,9 @@ Rows for `.tmp/perf/measure-later.md`:
 6. May the read-only solver rule (10.3) change the golden hashes in W12?
 7. One FIFO for jobs and forks (proposed), or chunks first?
 
-## 16. As built (steps 1 to 3)
+## 16. As built (steps 1 to 4)
+
+The rows are for the Zig pool (step 3). The last rows say where the Blitz port (step 4) differs.
 
 | Topic | Design text | As built | Why |
 | --- | --- | --- | --- |
@@ -521,6 +523,10 @@ Rows for `.tmp/perf/measure-later.md`:
 | Chunk and result checks | moves, `fork_copies` in check builds | `RocHooks` copies a chunk or result that is not unique or is a seamless slice, and counts it in `fork_copies` (all builds) | A shared refcount between threads is never safe. |
 | Close in a fork | queued chunks dropped, running ones stopped after `CLOSE_NS` | as designed; lanes on chunks of the fork are stopped with the service thread; what the fork held leaks | |
 | Alloc counters | per-thread DVUI counters | not changed | Not needed for correctness. Measure later. |
+| Blitz: fork record | a `Run` that the service thread owns | `jobs/fork.rs`: an `Arc<Run>`. The service's `Sv` (`forking`) holds one reference, its ticket in the queue one, each lane in the fork one. Results go in `OnceLock` slots, one for each chunk | Rust ownership: the last of the three drops the record, also after a close in the fork. |
+| Blitz: lanes | as in step 3 | as in step 3: one FIFO of jobs and forks under `M`, chunks taken with one atomic add, the service thread helps, only the main thread starts lanes (`spawn_wanted`), limit 1 to 16, shuffle mode | A port of `jobs.zig`. |
+| Blitz: shared bytes and copies | as in step 3 | each lane copies the shared bytes once a fork (hook `copy`); a chunk or result that is not unique is copied and counted in `FORK_COPIES` | As in step 3. |
+| Blitz: tests | F3 | `jobs.rs` tests, 17 runs in tests/blitz/jobs/run.sh (one test a process, because the pool is global) | |
 
 
 ## 17. As built (step 5, web)
@@ -549,3 +555,35 @@ Rows for `.tmp/perf/measure-later.md`:
 | Platform option (not done) | Listing `roc_kernel` before `roc_fork_join`, or no `main.?services` match in `fork_join_for_host`, also avoided it in the repro. Platform files belong to other packages. |
 | `roc test` of core | Since step 1, `roc test --specialize=yes packages/core/main.roc` died in post-check `monotype`: the test kernel `no_lane` had a free context type. Its setup now has the type `List(U8) -> {}`; the 419 core expects pass. |
 | Section 16 | The `plain_of` path of `Worker.service` ("wrapped steps mixed up services") is probably the same fault. It stays. |
+
+## 19. As built (steps 6 and 7)
+
+### 19.1 Owned job answers (step 6, section 9)
+
+| Topic | Design text | As built | Why |
+| --- | --- | --- | --- |
+| `roc_job` | `Try(List(U8), Str)` | as designed: `job_for_host` in each `platforms/*/main.roc` finds the job by name and gives its `Try`. `Worker.run_message` stays, with its `[1].concat`, for its `expect` tests | `packages/core/Worker.roc` was not changed in this step. |
+| Native job answer (`hostlib/jobs`) | move the Roc list to the main thread | `Config.run` gives `Ran { ok, body, hold }`. `RocHooks.ran` keeps a unique list as `hold` and its bytes as the body: 0 copies. The task gets the list with one more reference (`RocHooks.take`); `release` and the teardown drop `hold` (`Config.drop`). A list that is not unique is copied once and counted in `job_copies` | The status is out of band, so no byte of the answer moves. |
+| Blitz job answer (`jobs.rs`) | as native | as native: `Ran`, `Held` (the list and its drop), `take`, `JOB_COPIES`. A moved list was allocated on a job thread, so `deliver` counts it as live on the main thread (`roc::adopt`) | `roc.rs` counts live blocks of the main thread only. |
+| Web job answer | 1 copy | `run_job` gives `[ok, ptr, len]`; jobs.js writes the name and input into the lane instance with no buffer before it, and copies the output once out of the instance | 2 copies fewer for each job (the `concat` in Roc and the input buffer). |
+| Service answer, native | 2 copies, down from about 5 | DVUI and macOS: 2 (the dupe on the service thread, then the copy into the `Frame.Raw` mail list that W14 lends from a Roc block). Blitz: 3 (`to_vec` on the service thread, the copy into `game.mail`, `from_slice` into the Roc list at the frame) | Blitz has no lent Roc block for `game.mail` yet. Measure later; a block that `game.rs` lends, as on DVUI, removes the third copy. |
+
+### 19.2 Tests (step 7, section 13)
+
+| Id | As built |
+| --- | --- |
+| F4 | `tests/spec/specs/service_fork.scm` (web, macOS, DVUI, Blitz; pool 4 on the native hosts) and `service_fork_one.scm` (native, pool 1) on the app `tests/spec/service_fork/` (`Fan.roc`): two phases, 0 chunks, 1 chunk, a new stamp, a kernel that writes into `shared`, a crash in a chunk, a job, and a close while a long fork runs. Every answer is checked against `Worker.run_turn`. The answers are the same bytes on every host; the web golden is `service_fork.verdict`, the native ones `service_fork.{dvui,blitz,macos}.verdict` (their steps differ: `worker-pool`, `await-work`, the copy counters). The closed fork has 40 slow chunks, so the close comes before its end on the web too. |
+| F5 | `tests/e2e/fork_lanes_web.mjs` (pool 2): a job takes a lane during a slow fork; the fork answers before the job times out (the busy rerun); the timeout terminates the lane; the next fork is right. Mutant: chunks behind a job wait for it. A mutant of `gone` (a terminated lane's chunks run again) survives this test: the busy rerun already moved them. `fork_web.mjs` keeps the kept-instance and memory-bound checks. |
+| F8 | The host steps `(host expect fork-copies N)` and `(host expect job-copies N)` on DVUI, Blitz and the macOS Linux host (`boink_engine_test_copies`); the F4 specs expect 0 and 0. The Zig and Blitz unit tests check that a job answer's body is the job's own buffer and that it goes once. The web counter `copied` is in `fork_web.mjs`, with a mutant. |
+| F9 | Not built. See 19.3. The kernel `poke` of F4 writes into `shared`; every chunk still reads the bytes of the step, with the copy for each lane. |
+| F10 | `tests/jobs/mutants.py`: a job answer is copied; a held answer never goes. worker-web.sh: the service worker does not help; chunks behind a job wait for it. New `tests/blitz/jobs/mutants.py` (`scripts/blitz.sh jobs-mutants`): a held answer is not read or never goes; a fork in shuffle mode gives its results in reverse order; a lane writes its results in finish order; a new stamp keeps the old lane context. |
+
+### 19.3 Why the static mark (F9) is not built
+
+| Point | Finding |
+| --- | --- |
+| The pinned Roc (nightly 12-16) | `src/builtins/utils.zig`: a count of 0 (`REFCOUNT_STATIC_DATA`) is never changed and never freed, and `isUnique` is false for it, so a write copies first. This part holds. |
+| The thaw | The host must set the count back to 1 before the join, which consumes `shared`. With a count of 0 nothing counts the references that a lane keeps. A kernel can keep `shared` in its lane context (contexts live across forks), or give it, or a slice of it, as its result. After the thaw such a reference is not counted: the join frees the bytes under it. |
+| Results | `owned` (jobs.zig) and the glue's `isUnique` take a count of 0 as unique, so a result that is `shared` would move with no copy and alias it. |
+| Option | The pinned Roc uses atomic counts (`RC_TYPE = .atomic`). A biased count (a large N in place of 0 for the fork, then the count minus N plus 1 at the thaw) would count the kept references. It needs proof that generated code never uses `single_thread` updates on a list from the host. Not tried. |
+| Now | Each lane copies `shared` once a fork (section 16). Measure later. |

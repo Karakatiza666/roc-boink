@@ -198,6 +198,7 @@ extern fn boink_engine_test_stub_reject(l: [*]const u8, ln: usize, kind: u32, d:
 extern fn boink_engine_test_run_effect(n: u64, len: *usize) [*]const u8;
 extern fn boink_engine_test_pending_effects() u32;
 extern fn boink_engine_test_worker_pool(n: u32) void;
+extern fn boink_engine_test_copies(which: u32) u64;
 extern fn boink_engine_test_workers(out: *[10]u64) void;
 extern fn boink_engine_test_work_wait(ms: u64) u32;
 extern fn boink_engine_work_done() void;
@@ -3512,6 +3513,13 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "running")) {
             const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
             return expectNum("running tasks", boink_engine_test_tasks(), want);
+        }
+        // `host "expect" "fork-copies" "N"`, `"job-copies"`: lists the job glue copied (F8).
+        if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect")) {
+            const what = try text1(rest, 1);
+            const which: u32 = if (eq(u8, what, "fork-copies")) 0 else if (eq(u8, what, "job-copies")) 1 else return error.BadStep;
+            const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
+            return expectNum(what, boink_engine_test_copies(which), want);
         }
         return error.BadStep;
     }

@@ -401,9 +401,14 @@ extension StepRun {
             try expectStr(got, try text1(rest, 0))
             return
         case "host":
-            // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
+            // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`;
+            // `host "expect" "fork-copies" "N"` and `"job-copies"`: lists the job glue copied (hostlib/jobs).
             let words = try (0..<rest.count).map { try text1(rest, $0) }
             if words == ["sim"] { return }
+            if words.count == 3, words[0] == "expect", words[1] == "fork-copies" || words[1] == "job-copies", let want = UInt64(words[2]) {
+                try expectNum(words[1], Int(boink_engine_test_copies(words[1] == "fork-copies" ? 0 : 1)), want)
+                return
+            }
             guard words.count == 3, words[0] == "expect", words[1] == "running", let want = UInt64(words[2]) else { throw Stop.bad }
             try expectNum("running tasks", Int(boink_engine_test_tasks()), want)
             return

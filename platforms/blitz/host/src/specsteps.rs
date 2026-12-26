@@ -1118,6 +1118,16 @@ impl Spec {
                     crate::game::hold(w[1] == "gpu-hold");
                     return Ok(());
                 }
+                // `host expect fork-copies N`, `host expect job-copies N`: lists that the job glue
+                // copied because they were not unique (jobs.rs; perf-010 P13, F8).
+                if w.len() == 4 && w[1] == "expect" && (w[2] == "fork-copies" || w[2] == "job-copies") {
+                    let counter = if w[2] == "fork-copies" { &crate::jobs::FORK_COPIES } else { &crate::jobs::JOB_COPIES };
+                    let (got, want) = (counter.load(std::sync::atomic::Ordering::Relaxed), num(&w[3])?);
+                    if u64::from(got) != want {
+                        return Err(format!("{}: expected {want}, got {got}", w[2]));
+                    }
+                    return Ok(());
+                }
                 // `host gpu-task N`: the GPU handles that running tasks own.
                 if w[1] == "gpu-task" {
                     let [_, _, n] = w.as_slice() else { return Err("usage: host gpu-task N".into()) };

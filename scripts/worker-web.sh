@@ -7,7 +7,9 @@
 # (with probe PH0, its times also in .tmp/worker-web/probe.tsv) and its own mutants of jobs.js.
 # Then the fork pool: tests/spec/service/app_wide.roc into build/<opt>/service_wide.wasm,
 # tests/e2e/fork_web.mjs (pool sizes 1 and 4, shuffle mode, a lane memory bound, a close in a
-# fork) and three mutants of jobs.js.
+# fork) and the mutants of jobs.js below. Then the lanes during a fork (F5):
+# tests/spec/service_fork/app.roc into build/<opt>/service_fork.wasm, tests/e2e/fork_lanes_web.mjs
+# (a job takes a lane mid-fork, its timeout ends the lane) and its mutant.
 # zig build worker-web (after zig build host and boink).
 # Usage: worker-web.sh <roc> <opt>. Work files: .tmp/worker-web/.
 . "$(dirname "$0")/roc-env.sh"
@@ -31,6 +33,8 @@ swasm=build/$opt/service.wasm
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/service/app.roc "$swasm" || { echo "worker-web: tests/spec/service did not build" >&2; exit 1; }
 fwasm=build/$opt/service_wide.wasm
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/service/app_wide.roc "$fwasm" || { echo "worker-web: tests/spec/service/app_wide.roc did not build" >&2; exit 1; }
+lwasm=build/$opt/service_fork.wasm
+scripts/roc-build-app.sh "$roc" "$opt" tests/spec/service_fork/app.roc "$lwasm" || { echo "worker-web: tests/spec/service_fork did not build" >&2; exit 1; }
 test=tests/e2e/worker_web.mjs
 run() {
 	PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" timeout 200 node "$test" "$@"
@@ -100,6 +104,17 @@ mutants=(
 	'lanes take no chunk' 'while (!l.busy && l.fly.length < 2 && fork.todo.length > 1) {' 'while (false) {'
 	'a missing answer is dropped' 'return again([i]);' 'return;'
 	'lane results go to the wrong slot' 'x.fork_run(i, 2, ...put(r));' 'x.fork_run(fork.n - 1 - i, 2, ...put(r));'
+	'the service worker does not help' 'kicked = false;
+    if (!fork) return;' 'kicked = false;
+    return;'
 )
 mutate fork-mutant "$fwasm"
+# The lanes during a fork (F5). A lane that ends (`gone`) has no chunk left to run again here:
+# the busy rerun moved them when the job came (no mutant of `gone`; the design doc, 17).
+test=tests/e2e/fork_lanes_web.mjs
+run platforms/web/www "$lwasm" || bad=1
+mutants=(
+	'chunks behind a job wait for it' 'if (fork) again(busy ? flying(l) : []);' 'if (fork) again([]);'
+)
+mutate lanes-mutant "$lwasm"
 exit $bad
