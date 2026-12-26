@@ -507,7 +507,7 @@ pub const Present = struct {
     // ---------------------------------------------------------------- the device lock
 
     /// The scope lock around P's create, write and encode calls and its submit (error scopes are
-    /// one stack per device in wgpu-native v29).
+    /// one stack per device in wgpu-native v29 and in the v30.0.0-rb.1 fork).
     fn hold(p: *Present) void {
         p.s.dev.lockP(.scope);
     }
@@ -1426,7 +1426,7 @@ pub const Present = struct {
             var all = true;
             for (pending) |*x| all = all and x.done.load(.acquire);
             if (all) break;
-            _ = lib.wgpuDevicePoll(p.dev.device, 1, null);
+            _ = lib.wgpuDevicePoll(p.dev.device, 1, null, 0);
         }
         for (pending) |*x| {
             const rd = &r.steps.items[x.step].read;

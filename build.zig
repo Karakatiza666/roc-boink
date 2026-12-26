@@ -1244,7 +1244,7 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
     unit_frame.has_side_effects = true;
     step.dependOn(&unit_frame.step);
 
-    const lic = b.step("wgpu-licenses", "The license list of wgpu-native v29.0.1.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
+    const lic = b.step("wgpu-licenses", "The license list of wgpu-native v30.0.0-rb.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
     // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
     const with_gpu = gpuFlag(b);
     addGpuSurface(b, with_gpu, dvui);

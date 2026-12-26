@@ -265,6 +265,18 @@ Step 0 answers (checked 2026-12-26 on the upstream release lists and sources):
 | (b) Error scopes per thread | No, in wgpu-native v29.0.1.1. `src/lib.rs` keeps one `ErrorSink = Arc<Mutex<ErrorSinkRaw>>` per device, and `ErrorSinkRaw.scopes` is one `Vec` for all threads. So `ScopeLock` is necessary. There is no wgpu-native release on wgpu-core 30 to check. |
 | (c) `wgpuSurfaceConfigure` waits for the device to be idle | Yes, in wgpu-core 29 (`Device::configure_surface`: "Wait for all work to finish before configuring the surface", `maintain` with `PollType::wait_indefinitely`). So configure keeps both locks (5.3). |
 
+Step 0 again, on the fork release v30.0.0-rb.1 (2026-12-26; gfx-rs/wgpu-native PR #630 at 8322fe1a, wgpu crates at gfx-rs/wgpu 1a3a4cc2, version 30.0.0):
+
+| Check | Answer |
+| --- | --- |
+| (a) A wgpu-native release on wgpu-core 30 | Yes: the fork release v30.0.0-rb.1 (Karakatiza666/wgpu-native, branch rb/wgpu30), pinned in `build.zig.zon` until upstream releases. |
+| (b) Error scopes per thread | No. `src/lib.rs` still keeps one `ErrorSink = Arc<Mutex<ErrorSinkRaw>>` per device with one `scopes` `Vec`. The per-thread scopes of wgpu 28 and later are in the Rust `wgpu` crate, not in wgpu-core or wgpu-native. `ScopeLock` stays. |
+| (c) `wgpuSurfaceConfigure` waits for idle | Yes (`Surface::configure` in `instance.rs`: `maintain(PollType::wait_indefinitely())`). A submit from another thread during the wait makes it fail with `GpuWaitTimeout`, which wgpu-native makes fatal. G must not submit while P configures. |
+| (d) Device locks of acquire and present | wgpu-core 30 has no fence lock (`Device.fence` is not a `RwLock`). Acquire holds no device lock across the HAL acquire. Present does an internal submit (`prepare_surface_texture_for_present`), takes `snatchable_lock.write()` for a short time, and holds `command_indices.write()` across the HAL present. A blocking `wgpuDevicePoll` holds `snatchable_lock.read()` across its fence wait, so a present waits for a blocking poll of G, and a submit of G waits for a HAL present. |
+| (e) Poll API | `wgpuDevicePoll` takes `timeout_ns` (0 is no limit) and returns `WGPUNativePollStatus` (`_Timeout` for a bounded wait that runs out; no abort). |
+
+Result for step 7: the acquire part of `surfaceHold` can be empty. The present part needs G to keep its blocking poll out of the present window (or to use a bounded or non-blocking poll). Configure keeps the surface lock.
+
 Notes of the implementation:
 
 | Step | Note |

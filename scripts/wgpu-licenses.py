@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The license list of libwgpu_native (wgpu-native v29.0.1.1, a Rust library), for a bundle or an
+"""The license list of libwgpu_native (wgpu-native v30.0.0-rb.1, a Rust library), for a bundle or an
 app that links it (hostlib/gpu/gpu.zig; docs/design/gpu-worker-plan-008.md 3.1).
 
     wgpu-licenses.py --src DIR [--target T]... STAGE           append the list to STAGE/THIRD_PARTY_LICENSES.md
@@ -30,7 +30,7 @@ TEXTS = "hostlib/gpu/licenses"
 TARGETS = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-darwin", "x86_64-pc-windows-gnu"]
 HEAD = "## wgpu-native Rust crates"
 # The release of the pinned zips (the source's Cargo.toml says 0.0.0; its CI sets the version).
-TAG = "v29.0.1.1"
+TAG = "v30.0.0-rb.1"
 bad = []
 
 args = sys.argv[1:]

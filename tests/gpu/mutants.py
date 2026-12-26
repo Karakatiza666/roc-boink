@@ -30,7 +30,7 @@ muts = [
     ("copy in one buffer: the temporary is not copied back", G, "lib.wgpuCommandEncoderCopyBufferToBuffer(enc, t, 0, to, x.target_offset, x.len);", "", "windows"),
     ("clear: from the start", G, "lib.wgpuCommandEncoderClearBuffer(enc, b.b, x.offset, n);", "lib.wgpuCommandEncoderClearBuffer(enc, b.b, 0, n);", "windows"),
     ("read: stamp and frame swapped", G, "commands.putReadback(&g.s.arrivals, g.s.gpa, r.tag, r.stamp, b.frame,", "commands.putReadback(&g.s.arrivals, g.s.gpa, r.tag, b.frame, r.stamp,", "write order"),
-    ("the thread waits for the map", G, "_ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);", "_ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);\n            _ = lib.wgpuDevicePoll(g.device, 1, null);", "does not wait"),
+    ("the thread waits for the map", G, "_ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);", "_ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);\n            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);", "does not wait"),
     ("full ring: the reads are not refused", G, "x.status = 12;", "x.len = 0;", "full ring"),
     ("full ring: twice the slabs", G, "const max_slabs = 8;", "const max_slabs = 16;", "full ring"),
     ("lost: the reads answer 9", G, "r.status = 11;\n            };", "r.status = 9;\n            };", "lost device"),
@@ -51,7 +51,7 @@ muts = [
     ("send: the error that only the GPU library finds is the error of the send", G, "return g.addSent(ticket, scope, reads.items.len > 0, a);", "_ = scope;\n                return a;", "sent lists: tickets"),
     ("send: no limit of 64 finished lists", G, "if (n <= max_sent_done) return;", "if (n <= 1000) return;", "sent lists: 64"),
     ("send: the limit drops a list with a read", G, "if (oldest == null and !x.reads) oldest = i;", "if (oldest == null) oldest = i;", "sent lists: 64"),
-    ("125: the GPU thread waits for a dispatch", G, "        g.mapSlab(slab, 4);\n", "        g.mapSlab(slab, 4);\n        _ = lib.wgpuDevicePoll(g.device, 1, null);\n", "kind 125 is a batch"),
+    ("125: the GPU thread waits for a dispatch", G, "        g.mapSlab(slab, 4);\n", "        g.mapSlab(slab, 4);\n        _ = lib.wgpuDevicePoll(g.device, 1, null, 0);\n", "kind 125 is a batch"),
     ("park: a task list does not wait for a free slab", G, "var wait = !g.placeFree(j) or !g.slabFree();", "var wait = !g.placeFree(j);", "a full ring: a task list"),
     # The render kinds and records (gpu.zig; the "render" tests of gpu_test.zig).
     ("render: no pipeline cache", G, "if (g.handles.cached(key)) |id| {\n            g.s.gpa.free(key);\n            return .{ .status = 200, .num = id };\n        }\n        var arena", "var arena", "render: depth"),
