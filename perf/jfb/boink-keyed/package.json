@@ -1,9 +1,9 @@
 {
   "name": "js-framework-benchmark-boink",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "Boink template app (examples/jsbench), keyed",
   "js-framework-benchmark": {
-    "frameworkVersion": "0.0.8",
+    "frameworkVersion": "0.0.9",
     "frameworkHomeURL": "https://github.com/Karakatiza666/roc-boink",
     "repoURL": "https://github.com/Karakatiza666/roc-boink",
     "language": "WebAssembly"

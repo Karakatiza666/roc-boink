@@ -65,7 +65,8 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `header-blitz.roc`: the header of a Blitz app | `scripts/release-platforms.sh VERSION` |
 | `header-dvui.roc`: the header of a DVUI app | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `header-android.roc`: the header of an Android app (platform `roc-boink-android`, with core and `roc-boink-mobile`) | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` |
-| `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE`, `licenses-joy-README.md` | `scripts/release.sh` |
+| `manifest-ios.json`: the same for the iOS half (core, `roc-boink-mobile` and the iOS platform), and `header-ios.roc`, the header of an iOS app | `scripts/release-ios.sh bundle VERSION` on the Mac; they land in `dist/ios-VERSION/` and are copied (section 3) |
+| `LICENSE`, `THIRD_PARTY_NOTICES.md` and one file for each file of `licenses/` (`licenses/joy/LICENSE` is `licenses-joy-LICENSE`; `licenses-joy-README.md` and the four `licenses-android-ndk-*` files too) | `scripts/release.sh` |
 
 ### The browser files
 
@@ -86,7 +87,7 @@ These ten files are uploaded beside `roc-boink-runtime.js`. Each add-on is loade
 
 `dev-client.js` is in `roc-boink-web` under `dev/www/` only, and `boink dev` serves it. It is not a release file.
 
-The plugin platform and the macOS platform have no header file: a plugin names `roc-boink-plugin` and `roc-boink-plugin-api` in its `Build.roc`, and a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`), and `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
+The plugin platform and the macOS platform have no header file: a plugin names `roc-boink-plugin` and `roc-boink-plugin-api` in its `Build.roc`, and a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`). A release page has no directories, so each `/` of a path under `licenses/` becomes `-`: `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
 
 `roc-boink-web` is the one web platform URL. Its root is the release platform (the release host, the release law), so `roc build app.roc` is the production build. `check/` holds the check platform (the check host, the render law) and `dev/` the dev platform (the dev host, `dev_specs`, and in `dev/www/` the files of the `boink dev` server), each a whole platform directory with its own `main.roc`, `Host.roc`, `Law.roc`, `Task.roc`, `WebSocket.roc` and `targets/wasm32/host.wasm`; the license files are at the root only. `boink check`, `boink build --check` and `boink dev` build an app that names the URL on `check/` or `dev/` with `roc --replace-dep <URL> <roc cache>/<hash>/check/main.roc` (`zig/boink/src/stage.zig`).
 
@@ -119,9 +120,10 @@ Set the version in every file that holds it, and date the CHANGELOG.
 - `editors/vscode/CHANGELOG.md`: a new `## VERSION` heading.
 - The goldens in `tests/boink`: each has the version in its first line. Run `scripts/golden-version.sh` after the change of `build.zig.zon`; the step `boink-test` fails without it.
 - The version in the examples of `README.md`, `docs/GUIDE.md` and `editors/vscode/README.md`.
-- `CHANGELOG.md`: change the heading `## VERSION (DATE)` to the day of the tag, `## VERSION (YYYY-MM-DD)`.
+- `CHANGELOG.md`: change the heading `## Unreleased` to the day of the tag, `## VERSION (YYYY-MM-DD)`. Read the section: a line that says what a host does not do yet must still be true.
+- `.rocconstein-version`: `commit=` is the commit of the rocconstein tag that `ROCCONSTEIN_URLS` names (section "rocconstein and roc-boink"). Then run the `ci.sh` step `rocco` (`tests/rocco`) on that commit.
 
-The tree-sitter grammar (`editors/tree-sitter-boink/tree-sitter.json`) keeps its own version: do not change it. Change nothing else. Commit it. This commit is the release commit: every later step builds from it, and the tag goes on it.
+The workflows read the version from `build.zig.zon` (`scripts/zon-version.sh`), so no workflow changes. The tree-sitter grammar (`editors/tree-sitter-boink/tree-sitter.json`) keeps its own version: do not change it. Change nothing else. Commit it. This commit is the release commit: every later step builds from it, and the tag goes on it.
 
 ## 2. The bundles
 
@@ -405,7 +407,7 @@ With `bundle_url` (the release URL of `roc-boink-blitz`), the jobs take `urls.tx
 
 A release is byte-reproducible: two builds of the same commit, with the same pinned tools, give the same assets. Most of them are path-independent; two hosts are reproducible only at the same checkout path.
 
-- Path-independent (identical across checkout paths and machines): `roc-boink-web`, `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-valid`, `roc-boink-markdown`, `roc-boink-plugin-api`, `roc-boink-plugin`, `roc-boink-tool`, `roc-boink-dvui`, `roc-boink-dvui-platform`, `roc-boink-appkit`, the boink app bundle, the four `boink-VERSION-TARGET.tar.gz` archives and the `.vsix`, with their rows in `urls.txt`, `manifest.json` and `SHA256SUMS`.
+- Path-independent (identical across checkout paths and machines): `roc-boink-web`, `rocco`, `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-valid`, `roc-boink-markdown`, `roc-boink-plugin-api`, `roc-boink-plugin`, `roc-boink-tool`, `roc-boink-dvui`, `roc-boink-dvui-platform`, `roc-boink-appkit`, the boink app bundle, the four `boink-VERSION-TARGET.tar.gz` archives and the `.vsix`, with their rows in `urls.txt`, `manifest.json` and `SHA256SUMS`.
 - Same path only: `targets/{x64glibc,arm64glibc,x64mingw}/libhost.a` of `roc-boink-blitz`, and so the Blitz bundle's hash and its rows in `urls.txt`, `manifest.json`, `SHA256SUMS` and `header-blitz.roc`; and `libhost.a` of the macOS platform bundle. Why: cargo hashes a path dependency outside the workspace root (the Blitz host's `../sched` and its `[patch]` sources under `.tmp/blitz/*-src`) by its absolute path into `-C metadata`, which goes into symbol names; on macOS, the Swift and Zig objects keep a layout or a hash that comes from the compile directory, even after stripping. To reproduce them, rebuild at the same checkout path: `/home/runner/work/roc-boink/roc-boink` for a CI build (GitHub's workspace path), or the same local path. For 0.0.6: a cargo workspace for the Blitz host, and on the Mac Swift's `-file-compilation-dir`/`-debug-prefix-map` and a fixed Zig compile directory.
 
 Two scripts make it so:
@@ -458,7 +460,7 @@ gh release create VERSION -R Karakatiza666/roc-boink --draft \
   dist/VERSION/*
 ```
 
-`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles, the four `boink` archives, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js`, `roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`, `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, and the macOS platform bundle and `manifest-macos.json` from section 3. The list is in "What a release holds". Do not rename a file.
+`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles (`rocco` too), the four `boink` archives, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js` and its nine add-ons (`roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`, `roc-boink-locks.js`, `roc-boink-gpu.js`, `roc-boink-jobs.js`, `roc-boink-game.js`, `roc-boink-render.js`, `roc-boink-controls.js`), `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, the macOS platform bundle and `manifest-macos.json`, and the iOS platform bundle, `manifest-ios.json` and `header-ios.roc` from section 3. The list is in "What a release holds". Do not rename a file.
 
 Check that the draft holds every file, and nothing else:
 
@@ -476,11 +478,11 @@ gh release edit VERSION -R Karakatiza666/roc-boink --draft=false
 
 ## 6. Check the live release
 
-Every URL of the manifests must answer 200, and the bytes must have the sha256 and the size of the manifest. This loop checks `manifest.json` and `manifest-macos.json` (it needs `jq` and `curl`):
+Every URL of the manifests must answer 200, and the bytes must have the sha256 and the size of the manifest. This loop checks `manifest.json`, `manifest-macos.json` and `manifest-ios.json` (it needs `jq` and `curl`):
 
 ```
 mkdir -p .tmp/live
-for m in dist/VERSION/manifest.json dist/VERSION/manifest-macos.json; do
+for m in dist/VERSION/manifest.json dist/VERSION/manifest-macos.json dist/VERSION/manifest-ios.json; do
   jq -r '.files[] | [.url, .sha256, .bytes] | @tsv' "$m"
 done | while IFS=$'\t' read -r url sha bytes; do
   code=$(curl -sSL -o .tmp/live/file -w '%{http_code}' "$url")
@@ -494,7 +496,7 @@ done | while IFS=$'\t' read -r url sha bytes; do
 done
 ```
 
-The loop covers the bundles (the app `boink` too), the runtime, the four `boink` archives and the extension. The manifests, `urls.txt`, `SHA256SUMS`, the headers and the license files are in no manifest. Check them against the local files:
+The loop covers the bundles (the app `boink` too), the runtime and its add-ons, the four `boink` archives and the extension. The manifests, `urls.txt`, `SHA256SUMS`, the headers and the license files are in no manifest. Check them against the local files:
 
 ```
 for f in dist/VERSION/manifest*.json dist/VERSION/urls.txt dist/VERSION/SHA256SUMS dist/VERSION/header*.roc dist/VERSION/LICENSE dist/VERSION/THIRD_PARTY_NOTICES.md dist/VERSION/licenses-*; do

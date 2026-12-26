@@ -2,6 +2,10 @@
 
 The extension has the version of the Boink release it ships with; the repository's CHANGELOG.md has the changes of each release.
 
+## 0.0.9
+
+- Part of Boink 0.0.9 (`boink-vscode-0.0.9.vsix`); no changes to the extension since 0.0.8.
+
 ## 0.0.8
 
 - Part of Boink 0.0.8 (`boink-vscode-0.0.8.vsix`). Highlighting of `{@load}`, the outline names `<script public>` and load lines. The language server of Boink 0.0.8 knows loads and `<boink:effect>`.

@@ -52,7 +52,7 @@ A click rewrites the number in the `<b>`, and the `<p>` is mounted when `count` 
 On Linux (x64, arm64), macOS on Apple silicon and Windows (x64), install `boink` with Talon 0.0.5 or later:
 
 ```sh
-tln tool install Karakatiza666/roc-boink/boink@0.0.8 --roc pinned
+tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 ```
 
 The flag makes Talon build boink with the Roc nightly that the release pins; without it, Talon can use another installed compiler.

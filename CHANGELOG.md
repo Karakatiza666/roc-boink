@@ -1,4 +1,4 @@
-## Unreleased
+## 0.0.9 (2026-12-26)
 
 ### Breaking
 
@@ -10,7 +10,7 @@
 
 ### New
 
-- `Gpu.send!` sends a command list without a wait for the GPU, with at most `ahead` (1 to 4) lists of the task not finished, and `Gpu.wait!` gives its reads and the GPU time of the list (`Gpu.Sent`, `Gpu.Done`). The web, Blitz, Android, macOS and DVUI run them. Where the device has GPU timestamps, `busy_ns` comes from them (`exact` is True, and `Gpu.limits!` gives `timestamps`); else it comes from the clock (`exact` is False). On Android, macOS and DVUI, `dispatch!` and `dispatch_grid!` no longer stop the other GPU work of the app while they wait. The other hosts do not run them yet: `send!` gives `Unsupported`.
+- `Gpu.send!` sends a command list without a wait for the GPU, with at most `ahead` (1 to 4) lists of the task not finished, and `Gpu.wait!` gives its reads and the GPU time of the list (`Gpu.Sent`, `Gpu.Done`). Every host with a GPU path runs them: the web, Blitz, Android, macOS and DVUI. Where the device has GPU timestamps, `busy_ns` comes from them (`exact` is True, and `Gpu.limits!` gives `timestamps`); else it comes from the clock (`exact` is False). On Android, macOS and DVUI, `dispatch!` and `dispatch_grid!` no longer stop the other GPU work of the app while they wait. iOS has no GPU path: there `send!` gives `Unsupported`, as the other GPU calls do.
 - For CPU fakes of a GPU handle: `Encoder.fold` reads the records of a command list, and `Frame.Arrivals.empty` and `answer` make the answers of its reads.
 - The package `packages/rocco` (release artifact `rocco`, alias `rocco`) connects the rocconstein game packages to Boink: `RoccoFrame` (loop spec, labels, turn output, draw commands), `RoccoGpu` (device and surface, `Solid` and `Sprites` scenes, resizes, load errors), `RoccoWorker` (the physics service) and `RoccoInput` (controls to actions). `scripts/release.sh` bundles it: the bundle `rocco-<hash>.tar.zst` names core by the URL of the roc-boink release and each rocconstein package by the URL of one rocconstein release, from the new required input `ROCCONSTEIN_URLS` (the `urls.txt` of that release; `none` leaves `rocco` out, for CI and local builds). docs/GUIDE.md has a section "Games with rocconstein", and docs/RELEASING.md gives the release order: rocconstein 0.1.0 first.
 - Tests of the adapter in `tests/rocco` (the `ci.sh` step `rocco`): the draw words against `core.Encoder` ("GPU words v1"), the particle compute words on WebGPU, a check that `GpuDevice`, `Gpu`, `Controls` and `Frame.Arrivals` fit the rocconstein `where` clauses, and the game `rocks` on `packages/rocco` in a browser.
@@ -47,14 +47,6 @@
 - `boink dev` on the web needs no Node.js: boink serves the page itself, on 127.0.0.1, and prints the URL at once. The server answers byte ranges of the files of `www/`, so a `<video>` seeks in `boink dev`.
 - `boink strip-js IN OUT` removes the comments of a JavaScript file, with the same output as the stripper of the repository's scripts.
 
-### Tests and tools
-
-- `zig build -Dgpu spec-dvui-gpu` runs the shared GPU specs, the frame loop spec of DVUI and their host mutants on the DVUI spec host with SwiftShader. `spec-dvui` leaves those specs out.
-- Three shared GPU specs run on the web with WebGPU (`zig build spec-web-gpu`, parts 5 to 7 for their 23 mutants): `gpu_commands.scm` (the records of a command list, their checks and their order), `gpu_atomics.scm` (atomic and workgroup kernels) and `gpu_readback.scm` (the frame loop: reads in order, the frame of each answer, an invalid list, a post and arrival turns).
-- `zig build wgsl-gpu-test` also runs a `Scatter`, an `Append`, every kind of bins and a kernel with three kinds on SwiftShader against `Interp`: an `Append` list is compared as a set.
-### Docs
-- `docs/gpu/WGSL.md` is the user guide of the `wgsl` package: the kernel shape, `compile` and `compile_with` with the options, buffer items and the layout, several outputs with `Wgsl.Own`, the output kinds, `Id.grid2` and `Id.grid3`, `Wgsl.function`, the refusals and `Interp.run_outputs`. `docs/design/gpu-worker-design.md` 8.2 matches the code, and the GUIDE links the guide from the GPU section.
-
 ### Changed
 
 - On the web, `Gpu.submit!` and `Render.submit!` of a command list with no `read_buffer` wait until the GPU has finished, as their doc comments say and as on the other hosts. Before, they returned as soon as the list was accepted.
@@ -70,9 +62,22 @@
 - `mandelbrot`: `Render.sketch!` draws a coarse picture, in one dispatch or in pieces, `Render.paint_list!` puts the colours of `Render.show!` into a command list, with no present, `Camera.pack` and `Camera.unpack` are the bytes of an orbit answer, `Render.scene` says which of two pictures is on top, and `Kernels.colour` and `Kernels.lay` take two grids.
 - `mandelbrot`: `Render.Picture` with `room!`, `refine!`, `show!` and `move!` keeps a picture over a change of the view. The kernels, `Cpu` and `Camera.zoom` and `Camera.pan` (now in pixels) changed with it; `Render.render!` is the same.
 - The packages `bigfloat` and `floatexp` left this repository for releases of their own, [roc-bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [roc-floatexp](https://github.com/Karakatiza666/roc-floatexp): name the URL of a release in your header in place of the path. Some names changed: `add`, `sub` and `mul` are `plus`, `minus` and `times` (or the operators), `compare` is `order_relative_to`, `x.prec` is `x.precision()`, and values have a JSON codec, so `Json` reads and writes a model that holds one.
-- `examples/mandelbrot` and `examples/blitz/mandelbrot` name the released bundles of 0.0.8, and the tests build them on the source tree (`scripts/source-deps.sh`). Their code needs `Gpu.send!`, which the 0.0.8 bundles do not have, so until their headers name the next release they build only on the source tree.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot` name the released bundles of 0.0.8, and the tests build them on the source tree (`scripts/source-deps.sh`). Their code needs `Gpu.send!`, which the 0.0.8 bundles do not have, so until their headers name the 0.0.9 bundles they build only on the source tree.
 - In `boink dev`, both apps keep the view over a build (`Explorer.keep`).
+
+### Fixed
+
 - The web frame loop no longer fails with "detached or out-of-bounds ArrayBuffer" when a turn grows the wasm memory: `game.js` makes each typed-array view of the memory after the call that can grow it, and so do `runtime.js` and `jobs.js` (the command list, the effects, the log and a crash message).
+
+### Tests and tools
+
+- `zig build -Dgpu spec-dvui-gpu` runs the shared GPU specs, the frame loop spec of DVUI and their host mutants on the DVUI spec host with SwiftShader. `spec-dvui` leaves those specs out.
+- Three shared GPU specs run on the web with WebGPU (`zig build spec-web-gpu`, parts 5 to 7 for their 23 mutants): `gpu_commands.scm` (the records of a command list, their checks and their order), `gpu_atomics.scm` (atomic and workgroup kernels) and `gpu_readback.scm` (the frame loop: reads in order, the frame of each answer, an invalid list, a post and arrival turns).
+- `zig build wgsl-gpu-test` also runs a `Scatter`, an `Append`, every kind of bins and a kernel with three kinds on SwiftShader against `Interp`: an `Append` list is compared as a set.
+
+### Docs
+
+- `docs/gpu/WGSL.md` is the user guide of the `wgsl` package: the kernel shape, `compile` and `compile_with` with the options, buffer items and the layout, several outputs with `Wgsl.Own`, the output kinds, `Id.grid2` and `Id.grid3`, `Wgsl.function`, the refusals and `Interp.run_outputs`. `docs/design/gpu-worker-design.md` 8.2 matches the code, and the GUIDE links the guide from the GPU section.
 
 ## 0.0.8 (2026-12-24)
 
