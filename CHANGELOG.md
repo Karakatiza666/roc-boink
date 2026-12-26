@@ -3,6 +3,7 @@
 ### New
 
 - `core.Worker`: a service step can fork (docs/design/perf/worker-fork-join.md, W11). `Worker.forking` makes a service whose step gives a `Worker.Turn`: `Done(state, answer)`, or `Fork` with chunks of bytes, the name of a kernel and a join. `Worker.kernel` makes a kernel (`setup` from constant bytes, `run` for one chunk). The join gets the results in chunk order and can fork again. `Worker.run_turn` runs a turn in Roc with no host (the sequential path).
+- Every host with services (the web, DVUI, Blitz, macOS, iOS, Android) runs a fork: the platforms provide two new entries, `roc_fork_join` and `roc_kernel`, and `roc_service` gives a turn record (`Worker.HostTurn`) in place of a pair. The glue files are made again; the wire version does not change. Until the pools take chunks, the service thread (on the web, the service's worker) runs all chunks of a fork itself, in order.
 
 ### Breaking
 

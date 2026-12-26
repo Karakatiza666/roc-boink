@@ -50,17 +50,48 @@ const CLOSE_NS: u64 = std.time.ns_per_s;
 /// A port with more messages than this waiting is reported behind, once.
 const BEHIND: usize = 8;
 
-/// What a service thread gives back for one message: the next `Run` (null: the start failed)
-/// and the answer (in `Config.gpa`).
-pub const Served = struct { run: ?*anyopaque, out: []u8 };
+/// A Roc list as the pool holds it (a chunk, a result, the shared or the constant bytes of a
+/// fork): three words that only the host's hooks read. Each one is owned by one holder.
+pub const List = extern struct { a: usize = 0, b: usize = 0, c: usize = 0 };
 
-/// The host's side of the services, given to `enableServices`.
+/// A fork of a service step (docs/design/perf/worker-fork-join.md 5.1): the pool runs kernel
+/// `kernel` on each chunk, then gives the results in chunk order to `join`. The pool owns all of
+/// it: `chunks` is in `Config.gpa`, each list and the `join` box go to the hooks.
+pub const Fork = struct {
+    join: *anyopaque,
+    kernel: u32,
+    stamp: u64,
+    consts: List,
+    shared: List,
+    chunks: []List,
+};
+
+/// What a service thread gives back for one message or one join: the next `Run` (null: the
+/// start failed, or a fork) and the answer (in `Config.gpa`), or a fork. `service` is the index
+/// of the service in `main.services` (from a start).
+pub const Served = struct { run: ?*anyopaque, out: []u8, fork: ?Fork = null, service: u32 = 0 };
+
+/// What one kernel call gives back: the lane's next context and the result.
+pub const Kerneled = struct { lane: *anyopaque, out: List };
+
+/// The host's side of the services, given to `enableServices`. All but `event` run on a service
+/// thread or a lane, on its fiber, and mark their Roc calls as `run` does. `RocHooks` makes them
+/// from the platform glue.
 pub const Hooks = struct {
-    /// On a service thread, on its fiber: the app's `roc_service`. With no `run`, `msg` is the
-    /// name, a 0 byte and the start bytes. It marks its Roc call as `run` does.
+    /// The app's `roc_service`. With no `run`, `msg` is the name, a 0 byte and the start bytes.
     serve: *const fn (run: ?*anyopaque, msg: []const u8) Served,
-    /// On a service thread, on its fiber: drop the `Run` of a closed service.
+    /// Drop the `Run` of a closed service.
     unserve: *const fn (run: *anyopaque) void,
+    /// The app's `roc_fork_join`: consumes `join`, the results and `shared`.
+    join: *const fn (join: *anyopaque, results: []const List, shared: List) Served,
+    /// The setup of kernel `kernel` of service `service` on a copy of `consts` (borrowed): a lane.
+    setup: *const fn (service: u32, kernel: u32, consts: List) *anyopaque,
+    /// One chunk on `lane` (consumed) with `shared` (borrowed) and `chunk` (consumed).
+    kernel: *const fn (service: u32, kernel: u32, lane: *anyopaque, shared: List, chunk: List) Kerneled,
+    /// Drop a lane, a join box, a list.
+    unlane: *const fn (lane: *anyopaque) void,
+    unjoin: *const fn (join: *anyopaque) void,
+    drop: *const fn (l: List) void,
     /// The answers of `post` and the reports of the ports (the frame path).
     event: ?*const fn (e: Event) void = null,
 };
@@ -194,6 +225,12 @@ pub const Thread = struct {
     // (under `M`) and when a closed one is stopped (under `M`; 0: not closed).
     service: bool = false,
     port: u32 = 0,
+    /// A service thread: its index in `main.services` (from its start), and the lane context of
+    /// the forks it runs itself, for kernel `lane_kernel` at stamp `lane_stamp`.
+    sindex: u32 = 0,
+    lane: ?*anyopaque = null,
+    lane_kernel: u32 = 0,
+    lane_stamp: u64 = 0,
     state: ?*anyopaque = null,
     inbox: std.ArrayList([]u8) = .empty,
     busy: bool = false,
@@ -1110,16 +1147,48 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
 /// On the fiber of a service thread.
 fn serviceBody(t: *Thread) void {
     if (t.what == .drop) {
-        hooks.unserve(t.state.?);
+        if (t.state) |s| hooks.unserve(s);
         t.state = null;
+        if (t.lane) |l| hooks.unlane(l);
+        t.lane = null;
         return;
     }
     // The step consumes the box: a step that is left leaks it.
     const state = t.state;
     t.state = null;
-    const r = hooks.serve(state, t.run_msg);
+    var r = hooks.serve(state, t.run_msg);
+    if (state == null) t.sindex = r.service;
+    while (r.fork) |f| {
+        gpa().free(r.out);
+        r = runFork(t, f);
+    }
     t.state = r.run;
     t.out = r.out;
+}
+
+/// One fork, on the service thread: each chunk in order on the thread's own lane, then the join.
+/// A crash in a chunk leaves the step, as a crash in a step does (what the fork held leaks).
+fn runFork(t: *Thread, f: Fork) Served {
+    defer gpa().free(f.chunks);
+    const results = gpa().alloc(List, f.chunks.len) catch lost(t, "out of memory");
+    defer gpa().free(results);
+    if (f.chunks.len > 0 and (t.lane == null or t.lane_kernel != f.kernel or t.lane_stamp != f.stamp)) {
+        if (t.lane) |l| hooks.unlane(l);
+        t.lane = null;
+        t.lane = hooks.setup(t.sindex, f.kernel, f.consts);
+        t.lane_kernel = f.kernel;
+        t.lane_stamp = f.stamp;
+    }
+    hooks.drop(f.consts);
+    for (f.chunks, 0..) |chunk, i| {
+        // The call consumes the lane: a chunk that is left leaks it.
+        const lane = t.lane.?;
+        t.lane = null;
+        const k = hooks.kernel(t.sindex, f.kernel, lane, f.shared, chunk);
+        t.lane = k.lane;
+        results[i] = k.out;
+    }
+    return hooks.join(f.join, results, f.shared);
 }
 
 /// A service thread (`M` held): one message a step, until a close or a lost step.
@@ -1158,7 +1227,7 @@ fn serviceLoop(t: *Thread) ?*anyopaque {
     t.stop_at = 0;
     t.stop.store(false, .release);
     unlock();
-    if (t.state != null) {
+    if (t.state != null or t.lane != null) {
         t.what = .drop;
         runJob(t, "");
     }
@@ -1275,6 +1344,134 @@ pub fn stderr(prefix: []const u8, m: []const u8) void {
     _ = write(2, prefix.ptr, prefix.len);
     _ = write(2, m.ptr, m.len);
     _ = write(2, "\n", 1);
+}
+
+// ---------------------------------------------------------------- the hooks of the platform glue
+
+/// The service hooks over the platform glue `abi` (a generated `roc_platform_abi.zig` with
+/// `roc_service`, `roc_fork_join` and `roc_kernel`) and the host's Roc runtime `host`. The heap
+/// is `Config.gpa`. DVUI and the engine hosts (macOS, iOS, Android) use it.
+pub fn RocHooks(comptime abi: type, comptime host: *abi.RocHost) type {
+    return struct {
+        const Bytes = abi.RocListWith(u8, false);
+        const Turn = @typeInfo(@TypeOf(abi.roc_service)).@"fn".return_type.?;
+        const RunTry = @typeInfo(@TypeOf(abi.roc_service)).@"fn".param_types[0].?;
+        const JoinBox = @typeInfo(@TypeOf(abi.roc_fork_join)).@"fn".param_types[0].?;
+        const Outer = @typeInfo(@TypeOf(abi.roc_fork_join)).@"fn".param_types[1].?;
+        const LaneTry = @typeInfo(@TypeOf(abi.roc_kernel)).@"fn".param_types[2].?;
+        const JoinTry = @FieldType(Turn, "join");
+
+        comptime {
+            if (@sizeOf(Bytes) != @sizeOf(List)) @compileError("jobs.List is not a Roc list");
+        }
+
+        pub fn hooks(event: ?*const fn (e: Event) void) Hooks {
+            return .{ .serve = &serve, .unserve = &unserve, .join = &join, .setup = &setup, .kernel = &kernel, .unlane = &unlane, .unjoin = &unjoin, .drop = &drop, .event = event };
+        }
+
+        fn list(b: Bytes) List {
+            return @as(*const List, @ptrCast(&b)).*;
+        }
+
+        fn bytes(l: List) Bytes {
+            return @as(*const Bytes, @ptrCast(&l)).*;
+        }
+
+        fn some(comptime Y: type, p: ?*anyopaque) Y {
+            var t: Y = undefined;
+            t.tag = if (p == null) .Err else .Ok;
+            if (p) |x| @as(*usize, @ptrCast(@alignCast(&t.payload))).* = @intFromPtr(x);
+            return t;
+        }
+
+        /// A turn as the pool takes it: the answer copied into the heap (the Roc list is
+        /// dropped here, so the next step can reuse it in place), the chunks moved out.
+        fn served(t: Turn) Served {
+            const me = onJob().?;
+            var out: []u8 = &.{};
+            if (t.answer.len() > 0) out = cfg.gpa.dupe(u8, t.answer.items()) catch lost(me, "out of memory");
+            t.answer.decref(host);
+            var r: Served = .{ .run = if (t.run.tag == .Ok) @ptrCast(t.run.payload_ok()) else null, .out = out, .service = t.service };
+            if (t.join.tag == .Ok) {
+                const n = t.chunks.len();
+                const chunks = cfg.gpa.alloc(List, n) catch lost(me, "out of memory");
+                // Each chunk is moved out of the outer list: a reference for the pool, then the
+                // outer list goes (with it its reference to each chunk).
+                for (t.chunks.items(), 0..) |ch, i| {
+                    ch.incref(1);
+                    chunks[i] = list(ch);
+                }
+                t.chunks.deinit(host);
+                r.fork = .{ .join = @ptrCast(t.join.payload_ok()), .kernel = t.kernel, .stamp = t.stamp, .consts = list(t.consts), .shared = list(t.shared), .chunks = chunks };
+            } else {
+                t.consts.decref(host);
+                t.shared.decref(host);
+                t.chunks.deinit(host);
+            }
+            return r;
+        }
+
+        fn serve(run: ?*anyopaque, msg: []const u8) Served {
+            const arg = some(RunTry, run);
+            const b = Bytes.fromSlice(msg, host);
+            roc(true);
+            const t = abi.roc_service(arg, b);
+            roc(false);
+            return served(t);
+        }
+
+        fn join(j: *anyopaque, results: []const List, shared: List) Served {
+            const outer = Outer.fromSlice(@as([*]const @typeInfo(@TypeOf(Outer.empty().items())).pointer.child, @ptrCast(results.ptr))[0..results.len], host);
+            roc(true);
+            const t = abi.roc_fork_join(@as(JoinBox, @ptrCast(@alignCast(j))), outer, bytes(shared));
+            roc(false);
+            return served(t);
+        }
+
+        fn setup(service: u32, k: u32, consts: List) *anyopaque {
+            // A copy of its own for each lane: the context may keep it.
+            const cs = bytes(consts);
+            const copy = if (cs.len() == 0) Bytes.empty() else Bytes.fromSlice(cs.items(), host);
+            roc(true);
+            const r = abi.roc_kernel(service, k, some(LaneTry, null), copy, Bytes.empty());
+            roc(false);
+            r._1.decref(host);
+            if (r._0.tag != .Ok) lost(onJob().?, "no lane");
+            return @ptrCast(r._0.payload_ok());
+        }
+
+        fn kernel(service: u32, k: u32, lane: *anyopaque, shared: List, chunk: List) Kerneled {
+            const s = bytes(shared);
+            s.incref(1);
+            roc(true);
+            const r = abi.roc_kernel(service, k, some(LaneTry, lane), s, bytes(chunk));
+            roc(false);
+            if (r._0.tag != .Ok) lost(onJob().?, "no lane");
+            return .{ .lane = @ptrCast(r._0.payload_ok()), .out = list(r._1) };
+        }
+
+        fn unserve(run: *anyopaque) void {
+            roc(true);
+            some(RunTry, run).decref(host);
+            roc(false);
+        }
+
+        fn unlane(lane: *anyopaque) void {
+            roc(true);
+            some(LaneTry, lane).decref(host);
+            roc(false);
+        }
+
+        fn unjoin(j: *anyopaque) void {
+            roc(true);
+            some(JoinTry, j).decref(host);
+            roc(false);
+        }
+
+        fn drop(l: List) void {
+            bytes(l).decref(host);
+        }
+    };
 }
 
 // ---------------------------------------------------------------- tests
@@ -1464,9 +1661,114 @@ fn testServe(run: ?*anyopaque, msg: []const u8) Served {
             std.mem.doNotOptimizeAway(&i);
         }
     }
+    if (std.mem.startsWith(u8, msg, "fork ")) return testForkOf(n, msg);
     n.* += msg.len;
     var buf: [20]u8 = undefined;
     return .{ .run = n, .out = gpa().dupe(u8, std.fmt.bufPrint(&buf, "{d}", .{n.*}) catch unreachable) catch @panic("oom") };
+}
+
+// The test's forks. `fork N P STAMP` forks N chunks (chunk i is the byte i) in P phases on the
+// kernel 0 (`2 x + consts + shared`, after a spin of `N - i` rounds, so later chunks end first),
+// with STAMP; the constant bytes are STAMP bytes long, the shared bytes 1 byte. The results of
+// a phase are the chunks of the next. The last join answers the results as text and adds their
+// count to the state. At stamp 0 a chunk of the byte 7 crashes; at stamp 3 a chunk of the byte
+// 5 never ends.
+// A `List` here is a heap slice: `a` the pointer, `b` the length.
+
+fn testList(b: []const u8) List {
+    const d = gpa().dupe(u8, b) catch @panic("oom");
+    return .{ .a = @intFromPtr(d.ptr), .b = d.len };
+}
+
+fn testBytes(l: List) []u8 {
+    if (l.b == 0) return &.{};
+    return @as([*]u8, @ptrFromInt(l.a))[0..l.b];
+}
+
+const TestJoin = struct { state: *u64, left: u32, stamp: u64 };
+
+fn testFork(state: *u64, left: u32, stamp: u64, chunks: []List) Fork {
+    const j = gpa().create(TestJoin) catch @panic("oom");
+    j.* = .{ .state = state, .left = left, .stamp = stamp };
+    const consts = gpa().alloc(u8, stamp) catch @panic("oom");
+    @memset(consts, 1);
+    defer gpa().free(consts);
+    return .{ .join = j, .kernel = 0, .stamp = stamp, .consts = testList(consts), .shared = testList("s"), .chunks = chunks };
+}
+
+fn testForkOf(state: *u64, msg: []const u8) Served {
+    var it = std.mem.splitScalar(u8, msg[5..], ' ');
+    const n = std.fmt.parseInt(u32, it.next() orelse "0", 10) catch 0;
+    const phases = std.fmt.parseInt(u32, it.next() orelse "1", 10) catch 1;
+    const stamp = std.fmt.parseInt(u64, it.next() orelse "0", 10) catch 0;
+    const chunks = gpa().alloc(List, n) catch @panic("oom");
+    for (chunks, 0..) |*ch, i| ch.* = testList(&.{@intCast(i)});
+    return .{ .run = null, .out = &.{}, .fork = testFork(state, phases - 1, stamp, chunks) };
+}
+
+var test_setups = std.atomic.Value(u32).init(0);
+var test_joins = std.atomic.Value(u32).init(0);
+
+fn testJoin(join: *anyopaque, results: []const List, shared: List) Served {
+    roc(true);
+    defer roc(false);
+    const j: *TestJoin = @ptrCast(@alignCast(join));
+    defer gpa().destroy(j);
+    _ = test_joins.fetchAdd(1, .seq_cst);
+    gpa().free(testBytes(shared));
+    if (j.left > 0) {
+        const chunks = gpa().alloc(List, results.len) catch @panic("oom");
+        @memcpy(chunks, results);
+        return .{ .run = null, .out = &.{}, .fork = testFork(j.state, j.left - 1, j.stamp, chunks) };
+    }
+    var out: std.ArrayList(u8) = .empty;
+    for (results) |r| {
+        const b = testBytes(r);
+        out.print(gpa(), "{d} ", .{b[0]}) catch @panic("oom");
+        gpa().free(b);
+    }
+    j.state.* += results.len;
+    return .{ .run = j.state, .out = out.toOwnedSlice(gpa()) catch @panic("oom") };
+}
+
+/// A lane context: the length of the constant bytes, and the chunks it ran.
+const TestLane = struct { consts: usize, ran: u32 = 0 };
+
+fn testSetup(_: u32, _: u32, consts: List) *anyopaque {
+    roc(true);
+    defer roc(false);
+    _ = test_setups.fetchAdd(1, .seq_cst);
+    const l = gpa().create(TestLane) catch @panic("oom");
+    l.* = .{ .consts = consts.b };
+    return l;
+}
+
+fn testKernel(_: u32, _: u32, lane: *anyopaque, shared: List, chunk: List) Kerneled {
+    roc(true);
+    defer roc(false);
+    const l: *TestLane = @ptrCast(@alignCast(lane));
+    const b = testBytes(chunk);
+    if (b[0] == 7 and l.consts == 0) crashed(T.?, "boom in a chunk");
+    var spin: u64 = if (b[0] == 5 and l.consts == 3) std.math.maxInt(u64) else 0;
+    while (spin > 0) : (spin -= 1) std.mem.doNotOptimizeAway(&spin);
+    l.ran += 1;
+    b[0] = b[0] *% 2 +% @as(u8, @intCast(l.consts)) +% @as(u8, @intCast(shared.b));
+    return .{ .lane = l, .out = chunk };
+}
+
+var test_lanes_dropped = std.atomic.Value(u32).init(0);
+
+fn testUnlane(lane: *anyopaque) void {
+    gpa().destroy(@as(*TestLane, @ptrCast(@alignCast(lane))));
+    _ = test_lanes_dropped.fetchAdd(1, .seq_cst);
+}
+
+fn testUnjoin(join: *anyopaque) void {
+    gpa().destroy(@as(*TestJoin, @ptrCast(@alignCast(join))));
+}
+
+fn testDrop(l: List) void {
+    gpa().free(testBytes(l));
 }
 
 var test_drops = std.atomic.Value(u32).init(0);
@@ -1493,9 +1795,12 @@ fn testServices() void {
     guard.install();
     test_now = 0;
     test_drops.store(0, .seq_cst);
+    test_setups.store(0, .seq_cst);
+    test_joins.store(0, .seq_cst);
+    test_lanes_dropped.store(0, .seq_cst);
     port_serial = 0;
     init(.{ .gpa = std.heap.c_allocator, .run = &testRun, .clock = &testClock, .notify = &testNotify, .fatal = &testFatal });
-    enableServices(.{ .serve = &testServe, .unserve = &testUnserve, .event = &testEvent });
+    enableServices(.{ .serve = &testServe, .unserve = &testUnserve, .join = &testJoin, .setup = &testSetup, .kernel = &testKernel, .unlane = &testUnlane, .unjoin = &testUnjoin, .drop = &testDrop, .event = &testEvent });
 }
 
 /// Events so far, then none.
@@ -1597,4 +1902,55 @@ test "services: a failed start, a crash, a canceled open, a closed spinning serv
     test_now = CLOSE_NS;
     expire(test_now);
     try testing.expectEqual(leaks_before + 1, leaks());
+}
+
+/// The answer of one message to port `p` (its texts copied: they leak).
+fn asked(p: u64, msg: []const u8) !Answer {
+    const q = askPort(1, p, msg).?;
+    var a = try settleAll(q);
+    a.body = try gpa().dupe(u8, a.body);
+    a.text = try gpa().dupe(u8, a.text);
+    release(q);
+    return a;
+}
+
+test "forks: chunk order, phases, no chunks, a new stamp, a crash in a chunk, a close in a fork" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testServices();
+    defer {
+        deinit();
+        test_events.clearAndFree(testing.allocator);
+    }
+    const a = try opened("add", "");
+    // One phase of 5 chunks: 2 x + 0 + 1, in chunk order.
+    try testing.expectEqualStrings("1 3 5 7 9 ", (try asked(a, "fork 5 1 0")).body);
+    try testing.expectEqual(@as(u32, 1), test_setups.load(.seq_cst));
+    // Two phases at stamp 2: (2 x + 3) then 2 y + 3; a new stamp runs the setup again.
+    try testing.expectEqualStrings("9 13 17 ", (try asked(a, "fork 3 2 2")).body);
+    try testing.expectEqual(@as(u32, 2), test_setups.load(.seq_cst));
+    // No chunks: the join runs at once, no setup.
+    try testing.expectEqualStrings("", (try asked(a, "fork 0 1 5")).body);
+    try testing.expectEqual(@as(u32, 2), test_setups.load(.seq_cst));
+    // The state counted 5 + 3 + 0 results; a plain step goes on from it.
+    try testing.expectEqualStrings("10", (try asked(a, "xx")).body);
+
+    // A crash in a chunk loses the service, as a crash in a step does.
+    const r = try asked(a, "fork 9 1 0");
+    try testing.expectEqual(@as(u16, 11), r.status);
+    try testing.expectEqualStrings("boom in a chunk", r.text);
+    try testing.expect(askPort(1, a, "x") == null);
+    test_events.clearRetainingCapacity();
+
+    // A close while a chunk never ends: the join does not run; the step is stopped at the deadline.
+    const b = try opened("add", "");
+    const joins = test_joins.load(.seq_cst);
+    post(@intCast(b), 1, 1, "fork 9 1 3");
+    os.sleepNs(20 * std.time.ns_per_ms);
+    close(b);
+    try expectEvents("mail 2:1@1 12 \n");
+    const leaks_before = leaks();
+    test_now = CLOSE_NS;
+    expire(test_now);
+    try testing.expectEqual(leaks_before + 1, leaks());
+    try testing.expectEqual(joins, test_joins.load(.seq_cst));
 }

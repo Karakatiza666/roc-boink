@@ -72,7 +72,7 @@ mutate mutant "$wasm"
 test=tests/e2e/service_web.mjs
 PROBE_OUT=$root/$work/probe.tsv run platforms/web/www "$swasm" || bad=1
 mkdir -p "$work/service"
-cp tests/spec/service/app.roc "$work/service/"
+cp tests/spec/service/app.roc tests/spec/service/Forks.roc "$work/service/"
 if (cd "$work/service" && timeout 300 "$boink" build --opt="$opt" --roc="$roc" app.roc >../service-site.log 2>&1); then
 	run --site "$work/service/dist" || bad=1
 else

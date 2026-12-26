@@ -319,6 +319,10 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
     let mut alt = vec![0u8; ALT_STACK];
     let tid = guard::adopt_job_thread(&mut alt);
     let mut run: Option<usize> = None;
+    // The index of the service in `main.services`, and the lane context of the forks this thread
+    // runs itself (kernel, stamp, box).
+    let mut sindex = 0u32;
+    let mut lane: Option<(u32, u64, usize)> = None;
     let mut g = lock();
     if let Some(s) = g.service(serial) {
         s.tid = tid;
@@ -343,7 +347,16 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
         // The step consumes the box: a step that is left leaks it.
         let held = run.take();
         let mut out = Vec::new();
-        let (back, left) = run_fiber(stack, &mut || (run, out) = (hooks.serve)(held, &msg));
+        let (back, left) = run_fiber(stack, &mut || {
+            let mut r = (hooks.serve)(held, &msg);
+            if starts {
+                sindex = r.service;
+            }
+            while let Some(f) = r.fork.take() {
+                r = run_fork(&hooks, sindex, &mut lane, f);
+            }
+            (run, out) = (r.run, r.out);
+        });
         stack = back;
         let (outcome, why) = left.err().unwrap_or((Outcome::Done, String::new()));
         g = lock();
@@ -376,8 +389,16 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
     }
     ctl.stop.store(false, Ordering::SeqCst);
     drop(g);
-    if let Some(r) = run.take() {
-        stack = run_fiber(stack, &mut || (hooks.unserve)(r)).0;
+    if run.is_some() || lane.is_some() {
+        stack = run_fiber(stack, &mut || {
+            if let Some(r) = run.take() {
+                (hooks.unserve)(r);
+            }
+            if let Some((_, _, l)) = lane.take() {
+                (hooks.unlane)(l);
+            }
+        })
+        .0;
     }
     guard::leave_job_thread();
     CTL.with(|c| c.set(std::ptr::null()));
@@ -389,9 +410,77 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
     drop(alt);
 }
 
+/// One fork, on the service thread: each chunk in order on the thread's own lane, then the join.
+/// A crash in a chunk leaves the step, as a crash in a step does (what the fork held leaks).
+fn run_fork(hooks: &Hooks, sindex: u32, lane: &mut Option<(u32, u64, usize)>, f: Fork) -> Served {
+    let mut results = Vec::with_capacity(f.chunks.len());
+    if !f.chunks.is_empty() && !matches!(*lane, Some((k, s, _)) if k == f.kernel && s == f.stamp) {
+        if let Some((_, _, l)) = lane.take() {
+            (hooks.unlane)(l);
+        }
+        *lane = Some((f.kernel, f.stamp, (hooks.setup)(sindex, f.kernel, f.consts)));
+    }
+    (hooks.drop)(f.consts);
+    for chunk in f.chunks {
+        // The call consumes the lane: a chunk that is left leaks it.
+        let (k, s, l) = lane.take().expect("jobs: a lane");
+        let (l2, out) = (hooks.kernel)(sindex, f.kernel, l, f.shared, chunk);
+        *lane = Some((k, s, l2));
+        results.push(out);
+    }
+    (hooks.join)(f.join, &results, f.shared)
+}
+
+/// The hooks of the app's platform glue: `roc_service`, `roc_fork_join`, `roc_kernel`.
+pub const ROC_HOOKS: Hooks = Hooks { serve: roc_serve, unserve: roc_unserve, join: roc_join, setup: roc_setup, kernel: roc_kernel_call, unlane: roc_unlane, unjoin: roc_unjoin, drop: roc_drop, event: |_| {} };
+
+type Bytes = crate::roc_platform_abi::RocListWith<u8, false>;
+
+fn rlist(b: Bytes) -> RList {
+    // SAFETY: a Roc list is three words, as `RList`.
+    unsafe { std::mem::transmute::<Bytes, RList>(b) }
+}
+
+fn bytes(l: RList) -> Bytes {
+    // SAFETY: `l` was made by `rlist`.
+    unsafe { std::mem::transmute::<RList, Bytes>(l) }
+}
+
+const _: () = assert!(std::mem::size_of::<Bytes>() == std::mem::size_of::<RList>());
+
+/// A turn as the pool takes it: the answer copied out (the Roc list is dropped here, so the
+/// next step can reuse it in place), the chunks moved out.
+fn served(t: crate::roc_platform_abi::AnonStruct22ff8545eaaefe89) -> Served {
+    use crate::roc_platform_abi::{RocListSpineRelease, ServiceForHostArg0ResultTag as Tag, TryType73Tag as JTag};
+    let host = crate::roc::host();
+    let out = t.answer.as_slice().to_vec();
+    unsafe { t.answer.decref(host) };
+    let run = (t.run.tag == Tag::Ok).then(|| unsafe { *t.run.borrow_payload_ok_unchecked() } as usize);
+    let mut r = Served { run, out, fork: None, service: t.service };
+    if t.join.tag == JTag::Ok {
+        // Each chunk is moved out of the outer list: a reference for the pool, then the outer
+        // list goes (with it its reference to each chunk).
+        let chunks = t.chunks.as_slice().iter().map(|c| {
+            unsafe { c.incref(1) };
+            rlist(*c)
+        });
+        let chunks: Vec<RList> = chunks.collect();
+        unsafe { t.chunks.release_with::<RocListSpineRelease>(host) };
+        let join = unsafe { *t.join.borrow_payload_ok_unchecked() } as usize;
+        r.fork = Some(Fork { join, kernel: t.kernel, stamp: t.stamp, consts: rlist(t.consts), shared: rlist(t.shared), chunks });
+    } else {
+        unsafe {
+            t.consts.decref(host);
+            t.shared.decref(host);
+            t.chunks.release_with::<RocListSpineRelease>(host);
+        }
+    }
+    r
+}
+
 /// The host's `serve`: `roc_service` of the app. With no `run` it starts (name, 0, start bytes);
 /// else it steps, which consumes the box. The answer list is copied out.
-pub fn roc_serve(run: Option<usize>, msg: &[u8]) -> (Option<usize>, Vec<u8>) {
+fn roc_serve(run: Option<usize>, msg: &[u8]) -> Served {
     use crate::roc_platform_abi::{RocListWith, ServiceForHostArg0Result as Arg, ServiceForHostArg0ResultPayload as Payload, ServiceForHostArg0ResultTag as Tag, WorkerRun, roc_service};
     let host = crate::roc::host();
     let arg = match run {
@@ -402,14 +491,81 @@ pub fn roc_serve(run: Option<usize>, msg: &[u8]) -> (Option<usize>, Vec<u8>) {
     roc(true);
     let r = unsafe { roc_service(arg, input) };
     roc(false);
-    let out = r._1.as_slice().to_vec();
+    served(r)
+}
+
+/// The host's `join`: `roc_fork_join` of the app with the results in chunk order.
+fn roc_join(join: usize, results: &[RList], shared: RList) -> Served {
+    use crate::roc_platform_abi::{RocList, WorkerJoin, roc_fork_join};
+    let host = crate::roc::host();
+    let items: Vec<Bytes> = results.iter().map(|&l| bytes(l)).collect();
+    let outer = unsafe { RocList::<Bytes>::from_slice(&items, host) };
+    roc(true);
+    let r = unsafe { roc_fork_join(join as *mut WorkerJoin, outer, bytes(shared)) };
+    roc(false);
+    served(r)
+}
+
+fn lane_arg(lane: Option<usize>) -> crate::roc_platform_abi::KernelForHostArg2Result {
+    use crate::roc_platform_abi::{KernelForHostArg2Result as Arg, KernelForHostArg2ResultPayload as Payload, KernelForHostArg2ResultTag as Tag, WorkerLane};
+    match lane {
+        Some(l) => Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(l as *mut WorkerLane) }, tag: Tag::Ok },
+        None => Arg { payload: Payload { err: [] }, tag: Tag::Err },
+    }
+}
+
+fn lane_of(r: &crate::roc_platform_abi::AnonStruct4988f2abacb09b0d) -> usize {
+    use crate::roc_platform_abi::KernelForHostArg2ResultTag as Tag;
+    if r._0.tag != Tag::Ok {
+        let m = b"no lane";
+        crate::roc::roc_crashed(m.as_ptr(), m.len());
+    }
+    unsafe { *r._0.borrow_payload_ok_unchecked() as usize }
+}
+
+/// The host's `setup`: `roc_kernel` with no lane, on a copy of the constant bytes of its own (the
+/// context may keep it).
+fn roc_setup(service: u32, kernel: u32, consts: RList) -> usize {
+    let host = crate::roc::host();
+    let c = bytes(consts);
+    let copy = if c.is_empty() { Bytes::empty() } else { unsafe { Bytes::from_slice(c.as_slice(), host) } };
+    roc(true);
+    let r = unsafe { crate::roc_platform_abi::roc_kernel(service, kernel, lane_arg(None), copy, Bytes::empty()) };
+    roc(false);
     unsafe { r._1.decref(host) };
-    let run = (r._0.tag == Tag::Ok).then(|| unsafe { *r._0.borrow_payload_ok_unchecked() } as usize);
-    (run, out)
+    lane_of(&r)
+}
+
+/// The host's `kernel`: `roc_kernel` of the app on one chunk.
+fn roc_kernel_call(service: u32, kernel: u32, lane: usize, shared: RList, chunk: RList) -> (usize, RList) {
+    let s = bytes(shared);
+    unsafe { s.incref(1) };
+    roc(true);
+    let r = unsafe { crate::roc_platform_abi::roc_kernel(service, kernel, lane_arg(Some(lane)), s, bytes(chunk)) };
+    roc(false);
+    (lane_of(&r), rlist(r._1))
+}
+
+fn roc_unlane(lane: usize) {
+    roc(true);
+    unsafe { lane_arg(Some(lane)).decref(crate::roc::host()) };
+    roc(false);
+}
+
+fn roc_unjoin(join: usize) {
+    use crate::roc_platform_abi::{TryType73 as Arg, TryType73Payload as Payload, TryType73Tag as Tag, WorkerJoin};
+    let arg = Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(join as *mut WorkerJoin) }, tag: Tag::Ok };
+    roc(true);
+    unsafe { arg.decref(crate::roc::host()) };
+    roc(false);
+}
+
+fn roc_drop(l: RList) {
+    unsafe { bytes(l).decref(crate::roc::host()) };
 }
 
 /// The host's `unserve`: drop the `Run` of a closed service.
-pub fn roc_unserve(run: usize) {
+fn roc_unserve(run: usize) {
     use crate::roc_platform_abi::{ServiceForHostArg0Result as Arg, ServiceForHostArg0ResultPayload as Payload, ServiceForHostArg0ResultTag as Tag, WorkerRun};
     let arg = Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(run as *mut WorkerRun) }, tag: Tag::Ok };
     roc(true);

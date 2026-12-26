@@ -2405,7 +2405,7 @@ fn job_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
 /// links without the service code.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_services() {
-    crate::jobs::enable(crate::jobs::Hooks { serve: crate::jobs::roc_serve, unserve: crate::jobs::roc_unserve, event: crate::game::service_event });
+    crate::jobs::enable(crate::jobs::Hooks { event: crate::game::service_event, ..crate::jobs::ROC_HOOKS });
 }
 
 /// `core.Worker` services (kinds 150 to 152, `jobs/services.rs`).

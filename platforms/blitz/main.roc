@@ -30,6 +30,7 @@ platform ""
 		"roc_drop_keys": drop_keys_for_host,
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
+		"roc_fork_join": fork_join_for_host,
 		"roc_frame": frame_for_host,
 		"roc_frame_spec": frame_spec_for_host,
 		"roc_init": init_for_host!,
@@ -37,6 +38,7 @@ platform ""
 		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
+		"roc_kernel": kernel_for_host,
 		"roc_render": render_for_host,
 		"roc_service": service_for_host,
 		"roc_view": view_for_host,
@@ -173,28 +175,33 @@ job_for_host = |msg|
 		Err(MissingField) => []
 	}
 
-# A service of `main.services` (`core.Worker`, kinds 150 to 152): with no run (`Err`), `msg` is the
-# name, a 0 byte and the start bytes; else it is one message of the run. A host service thread
-# (host/src/jobs/services.rs) calls it. A failed start is `Err` and why; with no `services` the
-# answer is empty.
-service_for_host : Try(Box(CoreWorker.Run), {}), List(U8) -> (Try(Box(CoreWorker.Run), {}), List(U8))
+# A service of `main.services` (core `Worker`), on a thread of the host that keeps its `Run`
+# (`Worker.serve`). With no `Run` (`Err({})`) the message is the name, a 0 byte and the start
+# bytes; with a `Run` it is one step, which consumes the box (the state is updated in place). A
+# step gives an answer, or a fork: its chunks for `roc_kernel`, then `roc_fork_join`. With no
+# `services` in `main` each entry is one line.
+service_for_host : Try(Box(CoreWorker.Run), {}), List(U8) -> CoreWorker.HostTurn
 service_for_host = |run, msg|
 	match main.?services {
-		Ok(services) =>
-			match run {
-				Ok(b) => {
-					(r, out) = CoreWorker.step(Box.unbox(b), msg)
-					(Ok(Box.box(r)), out)
-				}
-				# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes`
-				# (lambda_solve) of the apps with no services.
-				Err({}) =>
-					match CoreWorker.start_message(services, msg) {
-						Ok(r) => (Ok(Box.box(r)), [])
-						Err(why) => (Err({}), why.to_utf8())
-					}
-			}
-		Err(MissingField) => (run, [])
+		Ok(services) => CoreWorker.serve(services, run, msg)
+		Err(MissingField) => CoreWorker.idle_turn(run, Err({}))
+	}
+
+# The results of a fork in chunk order and its shared bytes: the next turn (`Worker.fork_join`).
+fork_join_for_host : Box(CoreWorker.Join), List(List(U8)), List(U8) -> CoreWorker.HostTurn
+fork_join_for_host = |join, results, shared|
+	match main.?services {
+		Ok(_) => CoreWorker.fork_join(join, results, shared)
+		Err(MissingField) => CoreWorker.idle_turn(Err({}), Ok(join))
+	}
+
+# One kernel call of a fork on a lane (`Worker.kernel_step`): with no `Lane` its setup on the
+# constant bytes, with a `Lane` one chunk with the shared bytes.
+kernel_for_host : U32, U32, Try(Box(CoreWorker.Lane), {}), List(U8), List(U8) -> (Try(Box(CoreWorker.Lane), {}), List(U8))
+kernel_for_host = |service, kernel, lane, bytes, chunk|
+	match main.?services {
+		Ok(services) => CoreWorker.kernel_step(services, service, kernel, lane, bytes, chunk)
+		Err(MissingField) => (lane, [])
 	}
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts

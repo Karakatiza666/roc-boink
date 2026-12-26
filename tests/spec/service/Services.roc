@@ -1,6 +1,7 @@
 import core.Io
 import core.View
 import core.Worker
+import Forks
 
 ## The services of app.roc in the core vocabulary only, for the native apps beside it:
 ## app_dvui.roc (tests/spec/specs/service.scm on DVUI) and app_macos.roc (the macOS Linux test
@@ -13,7 +14,7 @@ Services := [].{
 	init = |{}| { log: [] }
 
 	entries : List(Worker.Service)
-	entries = [counter, boom, picky]
+	entries = [counter, boom, picky, Forks.other, Forks.forker]
 
 	## The buttons and the log in a `column` element with the log in a `line` element.
 	view_of : Str, Str -> View(Services.Model)
@@ -27,6 +28,7 @@ Services := [].{
 				button("boom", boom!),
 				button("missing", missing!),
 				button("picky", picky!),
+				button("fork", fork!),
 				View.el(line, [Static("id", "log")], [View.text_of(|m| Str.join_with(m.log, ", "))]),
 			],
 		)
@@ -58,7 +60,7 @@ boom = Worker.service(
 
 # Its start refuses empty start bytes.
 picky : Worker.Service
-picky = Worker.service("picky", |bytes| if bytes.is_empty() Err("no start bytes") else Ok({}), |s, msg| (s, msg))
+picky = Worker.service("picky", |bytes| if (bytes.is_empty()) Err("no start bytes") else Ok({}), |s, msg| (s, msg))
 
 # Not in `main.services`.
 missing : Worker.Service
@@ -136,6 +138,20 @@ missing! = |io| run!(io, "missing", missing, [], [], Bool.False)
 
 picky! : Io(Services.Model) => Try({}, [Canceled])
 picky! = |io| run!(io, "picky", picky, [], [], Bool.False)
+
+# A service that forks: two phases, no chunks, a crash in a chunk, the same answers as with no host.
+fork! : Io(Services.Model) => Try({}, [Canceled])
+fork! = |io|
+	match Worker.open!(io, Forks.forker, []) {
+		Ok(port) => {
+			var $out = []
+			for msg in Forks.messages {
+				$out = $out.append(shown(call!(io, port, msg)))
+			}
+			say!(io, "fork: ${Str.join_with($out, " ")} ${Forks.same($out)}")
+		}
+		Err(e) => say!(io, "fork: ${Worker.message(e)}")
+	}
 
 button : Str, (Io(Services.Model) => Try({}, [Canceled])) -> View(Services.Model)
 button = |id, task!|

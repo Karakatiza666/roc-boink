@@ -205,33 +205,10 @@ pub fn runJob(msg: []const u8) []u8 {
     return out;
 }
 
-/// The app lists services. Nothing else refers to the two functions below, so an app with none
-/// links without them.
+/// The app lists services. Nothing else refers to the hooks, so an app with none links without
+/// them (hostlib/jobs `RocHooks`: `roc_service`, `roc_fork_join`, `roc_kernel`).
 export fn roc_services() callconv(.c) void {
-    jobs.enableServices(.{ .serve = &serveService, .unserve = &unserveService });
-}
-
-/// `serve` of the job pool (kinds 150 to 152): the app's `roc_service` on a service thread.
-/// With no `run` it starts (name, 0, start bytes); else it steps, which consumes the box.
-fn serveService(run: ?*anyopaque, msg: []const u8) jobs.Served {
-    var arg: abi.Service_for_hostArg0Result = undefined;
-    arg.tag = if (run == null) .Err else .Ok;
-    if (run) |r| @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(r);
-    const list = abi.RocListWith(u8, false).fromSlice(msg, &HOST);
-    jobs.roc(true);
-    const r = abi.roc_service(arg, list);
-    jobs.roc(false);
-    const out = heap.dupe(u8, r._1.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
-    r._1.decref(&HOST);
-    return .{ .run = if (r._0.tag == .Ok) @ptrCast(r._0.payload_ok()) else null, .out = out };
-}
-
-fn unserveService(run: *anyopaque) void {
-    var arg: abi.Service_for_hostArg0Result = undefined;
-    arg.tag = .Ok;
-    @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(run);
-    jobs.roc(true);
-    arg.decref(&HOST);
+    jobs.enableServices(jobs.RocHooks(abi, &HOST).hooks(null));
 }
 
 /// The bytes of a Roc string ("" for an empty heap string, whose pointer may be null).

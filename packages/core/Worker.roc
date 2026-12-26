@@ -97,7 +97,7 @@ Worker :: [].{
 	## `chunks` may be empty: then the join runs at once, and no lane is made. Nominal, because
 	## the join gives a `Turn` again; a package that does not import `core` gives a turn of its
 	## own shape, and the app maps it to this one.
-	Turn(st) :: [
+	Turn(st) := [
 		Done(st, List(U8)),
 		Fork(
 			{
@@ -205,16 +205,15 @@ Worker :: [].{
 	## The service `name`: the first function makes the first state from the start bytes, the
 	## second gives the next state and the answer of one message.
 	service : Str, (List(U8) -> Try(st, Str)), (st, List(U8) -> (st, List(U8))) -> Worker.Service
-	service = |name, start, on|
-		Worker.forking(
-			name,
-			start,
-			|st, msg| {
-				(st2, out) = on(st, msg)
-				Done(st2, out)
+	service = |name, start, on| {
+		name,
+		start: |bytes|
+			match start(bytes) {
+				Ok(st) => Ok(plain_of(st, on))
+				Err(why) => Err(why)
 			},
-			[],
-		)
+		kernels: [],
+	}
 
 	## A service whose steps may fork to `kernels`: as `service`, but a step gives a `Turn`.
 	forking : Str, (List(U8) -> Try(st, Str)), (st, List(U8) -> Worker.Turn(st)), List(Worker.Kernel) -> Worker.Service
@@ -383,23 +382,30 @@ start_at = |services, msg| {
 		$at = $at + 1
 	}
 	name = Str.from_utf8(msg.take_first($at)) ?? ""
-	var $i = 0
-	var $found = Err("no service ${name}")
-	while $i < services.len() {
-		match services.get($i) {
-			Ok(e) if e.name == name => {
-				$found = match (e.start)(msg.drop_first($at + 1)) {
-					Ok(r) => Ok(($i.to_u32_wrap(), r))
-					Err(why) => Err(why)
-				}
-				$i = services.len()
+	i = first_named(services.map(|e| e.name), name)
+	match services.get(i) {
+		Ok(e) =>
+			match (e.start)(msg.drop_first($at + 1)) {
+				Ok(r) => Ok((i.to_u32_wrap(), r))
+				Err(why) => Err(why)
 			}
-			_ => {
-				$i = $i + 1
-			}
-		}
+		Err(_) => Err("no service ${name}")
 	}
-	$found
+}
+
+# The index of the first `name` in `names`, or the length when there is none. A `for` loop:
+# a `while` loop with a guarded match gave a wrong index at --opt=speed.
+first_named : List(Str), Str -> U64
+first_named = |names, name| {
+	var $i = 0
+	var $hit = names.len()
+	for n in names {
+		if $hit == names.len() and n == name {
+			$hit = $i
+		}
+		$i = $i + 1
+	}
+	$hit
 }
 
 # A turn with no fork.
@@ -473,23 +479,19 @@ step_of = |turn, on, kernels|
 
 index_of : List(Worker.Kernel), Str -> U32
 index_of = |kernels, name| {
-	var $i = 0
-	var $found = Err({})
-	while $i < kernels.len() {
-		match kernels.get($i) {
-			Ok(k) if k.name == name => {
-				$found = Ok($i.to_u32_wrap())
-				$i = kernels.len()
-			}
-			_ => {
-				$i = $i + 1
-			}
-		}
-	}
-	match $found {
-		Ok(i) => i
-		Err({}) => crash "no kernel ${name}"
-	}
+	i = first_named(kernels.map(|k| k.name), name)
+	if (i < kernels.len()) i.to_u32_wrap() else crash "no kernel ${name}"
+}
+
+# The `Run` of a state of `Worker.service`: each step captures the next state, so the state
+# stays unique. Not `run_of` with a step that wraps `on`: with that, a service of an app with
+# many services ran the step of another one at --opt=speed (nightly 12-16).
+plain_of : st, (st, List(U8) -> (st, List(U8))) -> Worker.Run
+plain_of = |st, on| {
+	next: |msg| {
+		(st2, out) = on(st, msg)
+		Answer(plain_of(st2, on), out)
+	},
 }
 
 # The `Run` of a state: each step captures the next state, so the state stays unique.

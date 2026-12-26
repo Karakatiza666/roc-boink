@@ -482,7 +482,8 @@ var SERVICE_LAST: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length 
 /// A `core.Worker` service (jobs.js), in a worker's own instance that the host keeps and that
 /// never ran `start`. `run` 0: start, the bytes are the name, a 0 byte and the start bytes, and
 /// a box of 0 back means the start failed (the bytes are why). Else one step: `run` is consumed
-/// and the next one comes back with the answer.
+/// and the next one comes back with the answer. A step that forks runs each chunk here in
+/// order (`forkHere`), then its join, until the turn gives an answer.
 export fn service(run: usize, ptr: usize, len: usize) *const [3]u32 {
     lib.canary.writeStackCanary();
     lib.roc.LOG_CRASH = true;
@@ -490,11 +491,76 @@ export fn service(run: usize, ptr: usize, len: usize) *const [3]u32 {
     var arg: abi.Service_for_hostArg0Result = undefined;
     arg.tag = if (run == 0) .Err else .Ok;
     if (run != 0) @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = run;
-    const r = abi.roc_service(arg, bytesFrom(ptr, len));
-    SERVICE_LAST = r._1;
+    var t = abi.roc_service(arg, bytesFrom(ptr, len));
+    if (run == 0) SERVICE_INDEX = t.service;
+    while (t.join.tag == .Ok) t = forkHere(t);
+    t.consts.decref(ROC_HOST);
+    t.shared.decref(ROC_HOST);
+    t.chunks.deinit(ROC_HOST);
+    SERVICE_LAST = t.answer;
     const out = SERVICE_LAST.items();
-    SERVICE_OUT = .{ if (r._0.tag == .Ok) @intCast(@intFromPtr(r._0.payload_ok())) else 0, @intCast(@intFromPtr(out.ptr)), @intCast(out.len) };
+    SERVICE_OUT = .{ if (t.run.tag == .Ok) @intCast(@intFromPtr(t.run.payload_ok())) else 0, @intCast(@intFromPtr(out.ptr)), @intCast(out.len) };
     return &SERVICE_OUT;
+}
+
+/// The index of the service of this instance in `main.services` (from its start).
+var SERVICE_INDEX: u32 = 0;
+/// The lane of the forks of this instance: its `Lane` box (0: none), its kernel and stamp.
+var LANE: usize = 0;
+var LANE_KERNEL: u32 = 0;
+var LANE_STAMP: u64 = 0;
+
+const Turn = @typeInfo(@TypeOf(abi.roc_service)).@"fn".return_type.?;
+const LaneTry = @typeInfo(@TypeOf(abi.roc_kernel)).@"fn".param_types[2].?;
+const Outer = @typeInfo(@TypeOf(abi.roc_fork_join)).@"fn".param_types[1].?;
+const Bytes = abi.RocListWith(u8, false);
+
+fn laneArg(lane: usize) LaneTry {
+    var a: LaneTry = undefined;
+    a.tag = if (lane == 0) .Err else .Ok;
+    if (lane != 0) @as(*usize, @ptrCast(@alignCast(&a.payload))).* = lane;
+    return a;
+}
+
+fn laneOf(r: anytype) usize {
+    if (r._0.tag != .Ok) {
+        const m = "no lane";
+        ROC_HOST.roc_crashed(ROC_HOST, m.ptr, m.len);
+        unreachable;
+    }
+    return @intFromPtr(r._0.payload_ok());
+}
+
+/// One fork, in this instance (docs/design/perf/worker-fork-join.md): the chunks are moved out
+/// of their list, each runs on the lane in order (a new kernel or stamp makes the lane again
+/// from the constant bytes), and the results go to the join in chunk order. 0 copies.
+fn forkHere(t: Turn) Turn {
+    const n = t.chunks.len();
+    // Each chunk is moved out into `results` (which the kernel calls then fill in place): a
+    // reference for here, then the outer list goes with its reference to each.
+    const results = Outer.allocate(n, ROC_HOST);
+    for (t.chunks.items(), 0..) |c, i| {
+        c.incref(1);
+        results.elements_ptr.?[i] = c;
+    }
+    t.chunks.deinit(ROC_HOST);
+    if (n > 0 and (LANE == 0 or LANE_KERNEL != t.kernel or LANE_STAMP != t.stamp)) {
+        if (LANE != 0) laneArg(LANE).decref(ROC_HOST);
+        LANE = 0;
+        // One thread: the lane takes the constant bytes as they are.
+        LANE = laneOf(abi.roc_kernel(SERVICE_INDEX, t.kernel, laneArg(0), t.consts, Bytes.empty()));
+        LANE_KERNEL = t.kernel;
+        LANE_STAMP = t.stamp;
+    } else t.consts.decref(ROC_HOST);
+    for (0..n) |i| {
+        t.shared.incref(1);
+        const lane = LANE;
+        LANE = 0;
+        const r = abi.roc_kernel(SERVICE_INDEX, t.kernel, laneArg(lane), t.shared, results.elements_ptr.?[i]);
+        LANE = laneOf(r);
+        results.elements_ptr.?[i] = r._1;
+    }
+    return abi.roc_fork_join(@ptrCast(t.join.payload_ok()), results, t.shared);
 }
 
 // ---------------------------------------------------------------------------

@@ -31,7 +31,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 mod services;
-pub use services::{Event, ask, close, enable, enabled, open, post, roc_serve, roc_unserve};
+pub use services::{Event, ROC_HOOKS, ask, close, enable, enabled, open, post};
 
 /// A job's fiber stack: reserved, committed as it is used.
 const JOB_STACK: usize = 16 * 1024 * 1024;
@@ -66,23 +66,76 @@ pub struct Config {
     pub notify: fn(Waiter),
 }
 
-/// The host's side of the services.
+/// A Roc list as the pool holds it (a chunk, a result, the shared or the constant bytes of a
+/// fork): three words that only the hooks read. Each one is owned by one holder.
+#[derive(Clone, Copy, Default, Debug)]
+#[repr(C)]
+pub struct RList {
+    pub a: usize,
+    pub b: usize,
+    pub c: usize,
+}
+
+/// A fork of a service step (docs/design/perf/worker-fork-join.md 5.1): the pool runs kernel
+/// `kernel` on each chunk, then gives the results in chunk order to `join`. The pool owns all of it.
+pub struct Fork {
+    pub join: usize,
+    pub kernel: u32,
+    pub stamp: u64,
+    pub consts: RList,
+    pub shared: RList,
+    pub chunks: Vec<RList>,
+}
+
+/// What a service thread gives back for one message or one join: the next `Run` (None: the
+/// start failed, or a fork) and the answer, or a fork. `service` is the index of the service in
+/// `main.services` (from a start).
+pub struct Served {
+    pub run: Option<usize>,
+    pub out: Vec<u8>,
+    pub fork: Option<Fork>,
+    pub service: u32,
+}
+
+/// The host's side of the services. All but `event` run on a service thread or a lane, on its
+/// fiber, and mark their Roc calls as `run` does. `ROC_HOOKS` (services.rs) is the app's.
 #[derive(Clone, Copy)]
 pub struct Hooks {
-    /// On a service thread, on its fiber: the app's `roc_service` (`roc_serve`).
-    pub serve: fn(Option<usize>, &[u8]) -> (Option<usize>, Vec<u8>),
-    /// On a service thread, on its fiber: drop the `Run` of a closed service.
+    /// The app's `roc_service` (`roc_serve`).
+    pub serve: fn(Option<usize>, &[u8]) -> Served,
+    /// Drop the `Run` of a closed service.
     pub unserve: fn(usize),
+    /// The app's `roc_fork_join`: consumes the join box, the results and the shared bytes.
+    pub join: fn(usize, &[RList], RList) -> Served,
+    /// The setup of kernel `kernel` of service `service` on a copy of the constant bytes
+    /// (borrowed): a lane.
+    pub setup: fn(u32, u32, RList) -> usize,
+    /// One chunk on a lane (consumed) with the shared bytes (borrowed) and the chunk (consumed).
+    pub kernel: fn(u32, u32, usize, RList, RList) -> (usize, RList),
+    /// Drop a lane, a join box, a list.
+    pub unlane: fn(usize),
+    pub unjoin: fn(usize),
+    pub drop: fn(RList),
     /// Main thread: the answers of `post` and the reports of the ports (the frame path).
     pub event: fn(Event),
 }
 
-fn no_serve(_: Option<usize>, _: &[u8]) -> (Option<usize>, Vec<u8>) {
-    (None, Vec::new())
+fn no_serve(_: Option<usize>, _: &[u8]) -> Served {
+    Served { run: None, out: Vec::new(), fork: None, service: 0 }
 }
 fn no_unserve(_: usize) {}
+fn no_join(_: usize, _: &[RList], _: RList) -> Served {
+    no_serve(None, &[])
+}
+fn no_setup(_: u32, _: u32, _: RList) -> usize {
+    0
+}
+fn no_kernel(_: u32, _: u32, l: usize, _: RList, c: RList) -> (usize, RList) {
+    (l, c)
+}
+fn no_list(_: RList) {}
 fn no_event(_: Event) {}
-pub const NO_HOOKS: Hooks = Hooks { serve: no_serve, unserve: no_unserve, event: no_event };
+pub const NO_HOOKS: Hooks = Hooks { serve: no_serve, unserve: no_unserve, join: no_join, setup: no_setup, kernel: no_kernel, unlane: no_unserve, unjoin: no_unserve, drop: no_list, event: no_event };
 
 // ---------------------------------------------------------------- the shared state
 
@@ -965,7 +1018,9 @@ mod tests {
             guard::install();
             NOW.store(0, Ordering::SeqCst);
             init(Config { run: test_run, wake: None, clock, notify: |_| {} });
-            enable(Hooks { serve: test_serve, unserve: test_unserve, event: test_event });
+            enable(Hooks { serve: test_serve, unserve: test_unserve, join: test_join, setup: test_setup, kernel: test_kernel, unlane: test_unlane, unjoin: test_unjoin, drop: test_drop, event: test_event });
+            SETUPS.store(0, Ordering::SeqCst);
+            JOINS.store(0, Ordering::SeqCst);
             set_limit(limit);
             Pool(g)
         }
@@ -1085,8 +1140,13 @@ mod tests {
 
     /// The test's service: it answers the sum of the bytes so far as text; `boom` at the start
     /// name; the byte 7 crashes; the byte 200 loops. The `Run` is the sum plus 1.
-    fn test_serve(run: Option<usize>, msg: &[u8]) -> (Option<usize>, Vec<u8>) {
+    fn test_serve(run: Option<usize>, msg: &[u8]) -> Served {
         roc(true);
+        if let (Some(n), Some(rest)) = (run, msg.strip_prefix(b"fork ")) {
+            let r = test_fork_of(n, rest);
+            roc(false);
+            return r;
+        }
         let r = match run {
             None if msg.starts_with(b"no\0") => (None, b"no start".to_vec()),
             None => (Some(1), Vec::new()),
@@ -1105,7 +1165,87 @@ mod tests {
             }
         };
         roc(false);
+        Served { run: r.0, out: r.1, fork: None, service: 0 }
+    }
+
+    // The test's forks, as in hostlib/jobs/jobs.zig. `fork N P STAMP` forks N chunks (chunk i is
+    // the byte i) in P phases on the kernel 0 (`2 x + consts + shared`), with STAMP; the constant
+    // bytes are STAMP bytes long, the shared bytes 1 byte. The results of a phase are the chunks
+    // of the next. The last join answers the results as text and adds their count to the `Run`.
+    // At stamp 0 a chunk of the byte 7 crashes; at stamp 3 a chunk of the byte 5 never ends. An
+    // `RList` here is a leaked `Vec<u8>`: `a` the pointer, `b` the length, `c` the capacity.
+    fn tl(b: &[u8]) -> RList {
+        let mut v = std::mem::ManuallyDrop::new(b.to_vec());
+        RList { a: v.as_mut_ptr() as usize, b: v.len(), c: v.capacity() }
+    }
+    fn tv(l: RList) -> Vec<u8> {
+        unsafe { Vec::from_raw_parts(l.a as *mut u8, l.b, l.c) }
+    }
+    struct TJoin {
+        run: usize,
+        left: u32,
+        stamp: u64,
+    }
+    fn test_fork(run: usize, left: u32, stamp: u64, chunks: Vec<RList>) -> Fork {
+        let join = Box::into_raw(Box::new(TJoin { run, left, stamp })) as usize;
+        Fork { join, kernel: 0, stamp, consts: tl(&vec![1; stamp as usize]), shared: tl(b"s"), chunks }
+    }
+    fn test_fork_of(run: usize, rest: &[u8]) -> Served {
+        let text = String::from_utf8_lossy(rest);
+        let mut it = text.split(' ').map(|w| w.parse::<u64>().unwrap_or(0));
+        let (n, phases, stamp) = (it.next().unwrap_or(0), it.next().unwrap_or(1), it.next().unwrap_or(0));
+        let chunks = (0..n).map(|i| tl(&[i as u8])).collect();
+        Served { run: None, out: Vec::new(), fork: Some(test_fork(run, phases as u32 - 1, stamp, chunks)), service: 0 }
+    }
+    static SETUPS: AtomicU64 = AtomicU64::new(0);
+    static JOINS: AtomicU64 = AtomicU64::new(0);
+    fn test_join(join: usize, results: &[RList], shared: RList) -> Served {
+        roc(true);
+        let j = unsafe { Box::from_raw(join as *mut TJoin) };
+        JOINS.fetch_add(1, Ordering::SeqCst);
+        drop(tv(shared));
+        let r = if j.left > 0 {
+            Served { run: None, out: Vec::new(), fork: Some(test_fork(j.run, j.left - 1, j.stamp, results.to_vec())), service: 0 }
+        } else {
+            let mut out = String::new();
+            for &l in results {
+                out.push_str(&format!("{} ", tv(l)[0]));
+            }
+            Served { run: Some(j.run + results.len()), out: out.into_bytes(), fork: None, service: 0 }
+        };
+        roc(false);
         r
+    }
+    /// A lane context: the length of the constant bytes.
+    fn test_setup(_: u32, _: u32, consts: RList) -> usize {
+        SETUPS.fetch_add(1, Ordering::SeqCst);
+        Box::into_raw(Box::new(consts.b)) as usize
+    }
+    fn test_kernel(_: u32, _: u32, lane: usize, shared: RList, chunk: RList) -> (usize, RList) {
+        roc(true);
+        let consts = unsafe { *(lane as *const usize) };
+        let mut v = tv(chunk);
+        if v[0] == 7 && consts == 0 {
+            let m = b"boom in a chunk";
+            crate::roc::roc_crashed(m.as_ptr(), m.len());
+        }
+        if v[0] == 5 && consts == 3 {
+            loop {
+                SPINS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        v[0] = v[0].wrapping_mul(2).wrapping_add(consts as u8).wrapping_add(shared.b as u8);
+        roc(false);
+        (lane, tl(&v))
+    }
+    fn test_unlane(lane: usize) {
+        drop(unsafe { Box::from_raw(lane as *mut usize) });
+    }
+    fn test_unjoin(join: usize) {
+        drop(unsafe { Box::from_raw(join as *mut TJoin) });
+    }
+    fn test_drop(l: RList) {
+        drop(tv(l));
     }
     static DROPPED: AtomicU64 = AtomicU64::new(0);
     fn test_unserve(_: usize) {
@@ -1190,5 +1330,48 @@ mod tests {
             assert!(std::time::Instant::now() < end, "the closed service did not stop");
             std::thread::yield_now();
         }
+    }
+
+    fn asked(p: u32, msg: &[u8]) -> (u16, Vec<u8>) {
+        let j = ask(1, p.into(), msg).unwrap();
+        let r = settle_all(j);
+        release(j);
+        r
+    }
+
+    /// Forks: chunk order, phases, no chunks, a new stamp, a crash in a chunk, a close in a fork.
+    #[test]
+    fn a_fork_gives_its_results_in_chunk_order() {
+        let _p = Pool::new(1);
+        events();
+        let p = opened("sum");
+        assert_eq!(asked(p, b"fork 5 1 0"), (200, b"1 3 5 7 9 ".to_vec()));
+        assert_eq!(SETUPS.load(Ordering::SeqCst), 1);
+        assert_eq!(asked(p, b"fork 3 2 2"), (200, b"9 13 17 ".to_vec()));
+        assert_eq!(SETUPS.load(Ordering::SeqCst), 2);
+        assert_eq!(asked(p, b"fork 0 1 5"), (200, b"".to_vec()));
+        assert_eq!(SETUPS.load(Ordering::SeqCst), 2);
+        // The `Run` counted 5 + 3 + 0 results: 1 + 8, and a plain step goes on from it.
+        assert_eq!(asked(p, &[1]), (200, b"9".to_vec()));
+        assert_eq!(asked(p, b"fork 9 1 0"), (11, b"boom in a chunk".to_vec()));
+        assert!(ask(1, p.into(), &[1]).is_none());
+        events();
+        // A close while a chunk never ends: the join does not run; the step is stopped.
+        let q = opened("sum");
+        let joins = JOINS.load(Ordering::SeqCst);
+        let from = SPINS.load(Ordering::Relaxed);
+        post(q, 1, 0, b"fork 9 1 3");
+        spinning(from);
+        close(q.into());
+        assert_eq!(events(), ["mail 1 12 "]);
+        let at = next_deadline().expect("a stop time");
+        NOW.store(at, Ordering::SeqCst);
+        expire(at);
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while !lock().services.is_empty() {
+            assert!(std::time::Instant::now() < end, "the closed service did not stop");
+            std::thread::yield_now();
+        }
+        assert_eq!(JOINS.load(Ordering::SeqCst), joins);
     }
 }

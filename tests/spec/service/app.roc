@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 }
 
 import core.App
@@ -9,6 +9,7 @@ import core.Ctx
 import core.Io
 import core.View
 import core.Worker
+import Forks
 import html.Html exposing [attr, el, on_click_run, text, text_of]
 
 # `core.Worker` services: a state kept between messages on a worker of its own. Until command
@@ -43,7 +44,7 @@ boom = Worker.service(
 
 # Its start refuses empty start bytes.
 picky : Worker.Service
-picky = Worker.service("picky", |bytes| if bytes.is_empty() Err("no start bytes") else Ok({}), |s, msg| (s, msg))
+picky = Worker.service("picky", |bytes| if (bytes.is_empty()) Err("no start bytes") else Ok({}), |s, msg| (s, msg))
 
 # Not in `main.services`.
 missing : Worker.Service
@@ -59,7 +60,7 @@ probe_step = |hold| |s, _msg| {
 	i = steps % items.len()
 	v = items.get(i) ?? 0
 	next = items.set(i, v + 1) ?? []
-	(if hold { items: next, alias: next, steps: steps + 1 } else { items: next, alias, steps: steps + 1 }, (steps + 1).to_str().to_utf8())
+	(if (hold) { items: next, alias: next, steps: steps + 1 } else { items: next, alias, steps: steps + 1 }, (steps + 1).to_str().to_utf8())
 }
 
 probe_start : List(U8) -> Try(Probe, Str)
@@ -71,7 +72,7 @@ probe = Worker.service("probe", probe_start, probe_step(Bool.False))
 probe_copy : Worker.Service
 probe_copy = Worker.service("probe_copy", probe_start, probe_step(Bool.True))
 
-main = App.{ init!, view, services: [counter, boom, picky, probe, probe_copy] }
+main = App.{ init!, view, services: [counter, boom, picky, probe, probe_copy, Forks.other, Forks.forker] }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { log: [] }
@@ -172,6 +173,20 @@ probe! = |io| probe_of!(io, "probe", probe)
 probe_copy! : Io(Model) => Try({}, [Canceled])
 probe_copy! = |io| probe_of!(io, "probe_copy", probe_copy)
 
+# A service that forks: two phases, no chunks, a crash in a chunk, the same answers as with no host.
+fork! : Io(Model) => Try({}, [Canceled])
+fork! = |io|
+	match Worker.open!(io, Forks.forker, []) {
+		Ok(port) => {
+			var $out = []
+			for msg in Forks.messages {
+				$out = $out.append(shown(call!(io, port, msg)))
+			}
+			say!(io, "fork: ${Str.join_with($out, " ")} ${Forks.same($out)}")
+		}
+		Err(e) => say!(io, "fork: ${Worker.message(e)}")
+	}
+
 button : Str, (Io(Model) => Try({}, [Canceled])) -> View(Model)
 button = |id, task!| el("button", [attr("id", id), on_click_run(|m| m, task!)], [text(id)])
 
@@ -188,6 +203,7 @@ view =
 			button("picky", picky!),
 			button("probe", probe!),
 			button("probe_copy", probe_copy!),
+			button("fork", fork!),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, ", "))]),
 		],
 	)

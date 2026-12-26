@@ -2189,33 +2189,10 @@ fn workerRun(msg: []const u8) []u8 {
 }
 
 /// The hosted `roc_services`: the app lists services. Nothing else refers to the hooks, so an
-/// app with none links without them.
+/// app with none links without them (hostlib/jobs `RocHooks`: `roc_service`, `roc_fork_join`,
+/// `roc_kernel`).
 pub fn servicesOn() void {
-    jobs.enableServices(.{ .serve = &workerServe, .unserve = &workerUnserve, .event = &serviceEvent });
-}
-
-/// `serve` of the job pool: the app's `roc_service` on a service thread. With no `run` it
-/// starts (name, 0, start bytes); else it steps, which consumes the box. The answer list is
-/// copied into `gpa` and dropped.
-fn workerServe(run: ?*anyopaque, msg: []const u8) jobs.Served {
-    var arg: abi.Service_for_hostArg0Result = undefined;
-    arg.tag = if (run == null) .Err else .Ok;
-    if (run) |r| @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(r);
-    const bytes = Bytes.fromSlice(msg, &roc.host);
-    jobs.roc(true);
-    const r = abi.roc_service(arg, bytes);
-    jobs.roc(false);
-    const out = gpa.dupe(u8, r._1.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
-    r._1.decref(&roc.host);
-    return .{ .run = if (r._0.tag == .Ok) @ptrCast(r._0.payload_ok()) else null, .out = out };
-}
-
-fn workerUnserve(run: *anyopaque) void {
-    var arg: abi.Service_for_hostArg0Result = undefined;
-    arg.tag = .Ok;
-    @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(run);
-    jobs.roc(true);
-    arg.decref(&roc.host);
+    jobs.enableServices(jobs.RocHooks(abi, &roc.host).hooks(&serviceEvent));
 }
 
 /// The answers of posts and the reports of ports, for the next turn of the frame loop (dropped

@@ -11,7 +11,9 @@ muts = [
     ("every message of a lost service gets the crash", "if (n == 0) status else 12", "status"),
     ("a failed start keeps the port", "if (r.failed) {", "if (r.failed and r.job == 0) {"),
     ("a canceled open keeps the port", "if (opens) close(id);", "if (opens and id == 0) close(id);"),
-    ("a closed service keeps its state", "if (t.state != null) {", "if (t.state == null) {"),
+    ("a closed service keeps its state", "if (t.state != null or t.lane != null) {", "if (t.state == null and t.lane != null) {"),
+    ("a fork gives its results in reverse order", "results[i] = k.out;", "results[f.chunks.len - 1 - i] = k.out;"),
+    ("a new stamp keeps the old lane", "t.lane_kernel != f.kernel or t.lane_stamp != f.stamp", "t.lane_kernel != f.kernel"),
     ("a closed service is never stopped", "if (t.stop_at != 0 and t.stop_at <= now) halt(t);", "if (t.stop_at != 0 and t.stop_at > now) halt(t);"),
     ("a post to a closed port gets no answer", 'orelse return mail(id, stamp, frame, 12, "");', "orelse return;"),
 ]
