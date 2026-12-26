@@ -11,7 +11,7 @@
 //! | Render records | 0x0101 to 0x010C; a depth texture of another size than the target skips the pass and reports `PassInvalid` (a task's list fails) |
 //! | Indirect (0x010B, 0x010C, 0x0209) | the arguments are in a buffer of the `Indirect` usage, the offset is a multiple of 4 and they end inside it; a dispatch that writes its own arguments is refused |
 //! | Cache | a dispatch's bind group and the texture views of a list are kept (`bindcache.rs`): a list like the one before makes none |
-//! | Errors | a frame list: the uncaptured-error callback in release builds, error scopes in debug and spec builds (`gpu_compute::captured`); a task's list: error scopes. A list that fails drops the bind groups it made |
+//! | Errors | a frame list: the uncaptured-error callback in release builds (`gpu_compute::captured`; an error before the submit: nothing is submitted), error scopes in debug builds; a task's list: error scopes. A list that fails drops the bind groups it made |
 //! | Copies | a turn's command list is borrowed for its replay, and a write's bytes are copied once, into wgpu's staging memory |
 //! | Waits | a list is mapped into a slab of a ring of 8 (full: status 12); the poll thread fires the map, the UI thread never waits |
 //! | Sent lists (kinds 136 and 138) | a task's list is submitted at once; the poll thread or the map's callback notes its end; `ahead` and the 64 ended lists kept count per task, a ticket ends with its scope; with timestamps, the slab has them behind the reads and they give the time |
@@ -897,9 +897,13 @@ fn encode(
             e.resolve_query_set(&t.set, 0..2, &t.resolved, 0);
             e.copy_buffer_to_buffer(&t.resolved, 0, slab, end, TIMES);
         }
-        q.submit([e.finish()])
+        let buffer = e.finish();
+        // With no scope, a list that failed while it was encoded is not submitted.
+        (!gpu::capture_hit()).then(|| q.submit([buffer]))
     };
     let index = if scopes { gpu::scoped(d, record) } else { gpu::captured(record) };
+    // None only with a captured error, which `captured` gives as the error.
+    let index = index.and_then(|i| i.ok_or_else(|| gpu::fail(9, "the list was not submitted")));
     let index = index.inspect_err(|_| gpu::with(|g| g.binds.drop_made()))?;
     Ok(Sent { index, reads, end })
 }
@@ -1885,6 +1889,7 @@ mod tests {
         assert_eq!(counts(), (1, 2));
         let held = gpu::with(|g| g.binds.len());
         assert_eq!(held, (1, 2), "one bind group; the views of the texture and the target");
+        assert_eq!(gpu::with(|g| g.binds.cached_groups()), 1);
         assert_eq!(frame(&two), Vec::<u8>::new());
         assert_eq!(counts(), (0, 2));
         assert_eq!(gpu::with(|g| g.binds.len()), held);

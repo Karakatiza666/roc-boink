@@ -145,6 +145,12 @@ impl<G: Clone, V: Clone> Cache<G, V> {
         self.total
     }
 
+    /// The bind groups in the cache.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn cached_groups(&self) -> usize {
+        self.groups.len()
+    }
+
     /// The counts of the last list.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn last_list(&self) -> Counts {

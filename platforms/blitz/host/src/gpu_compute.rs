@@ -18,7 +18,7 @@
 //! | Frame | a window: a redraw of the canvas's window, the answer after the canvas painted; no window: one frame of 16 ms |
 //! | Gone | a surface whose element left the document is freed at the end of the turn, with what it owns |
 //! | Cache | the bind groups and texture views of command lists are kept (`bindcache.rs`); a free, a new surface texture and a lost device drop them |
-//! | Frame lists | release builds push no error scope around them (P7): the uncaptured-error callback collects their errors (`captured`); task lists and debug and spec builds keep the scopes |
+//! | Frame lists | release builds push no error scope around them (P7): the uncaptured-error callback collects their errors (`captured`), and a list with one before its submit is not submitted; task lists and debug builds keep the scopes |
 
 use crate::completion::{Completion, Queue, Waiter};
 use crate::store::mutant;
@@ -196,8 +196,8 @@ pub(crate) fn scoped<T>(d: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, Re
     }
 }
 
-/// Whether frame lists run in error scopes too.
-pub(crate) const FRAME_SCOPES: bool = cfg!(any(debug_assertions, feature = "spec"));
+/// Whether frame lists run in error scopes too: in debug builds, as on the native hosts.
+pub(crate) const FRAME_SCOPES: bool = cfg!(debug_assertions);
 
 thread_local! {
     /// Some while `captured` runs on this thread: the first uncaptured error of it.
@@ -217,6 +217,11 @@ pub(crate) fn on_uncaptured(e: wgpu::Error) {
     if let Some(e) = outside {
         panic!("wgpu error: {e}");
     }
+}
+
+/// Whether `captured` runs on this thread and has an error.
+pub(crate) fn capture_hit() -> bool {
+    CAPTURE.with(|c| matches!(*c.borrow(), Some(Some(_))))
 }
 
 /// Run `f` with no error scope: its value, or what the uncaptured-error callback got on this
