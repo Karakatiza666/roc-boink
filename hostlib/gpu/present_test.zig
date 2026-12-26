@@ -572,7 +572,7 @@ test "present: a canvas that G resizes while P holds it for a record is drawn as
     const cv = try Canvas.init(f.s);
     var out: [W * H * 4]u8 = undefined;
     try cv.send(f.p, 1, .{ 200, 0, 0, 255 });
-    f.p.testHoldCanvas(true);
+    f.p.testPauseCanvas(true);
     const r = try f.record(1);
     try quad(r, .{ .canvas = .{ .handle = cv.handle, .filter = .nearest } }, .over, 0, 0, W, H, white, null);
     try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
@@ -587,7 +587,7 @@ test "present: a canvas that G resizes while P holds it for a record is drawn as
     // G replaces the storage texture of the canvas (a new size) and releases the old one.
     f.s.surfaceResized("canvas", 32, 32);
     f.s.sync();
-    f.p.testHoldCanvas(false);
+    f.p.testPauseCanvas(false);
     f.p.wait(sq);
     try std.testing.expect(r.readsOk());
     try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());

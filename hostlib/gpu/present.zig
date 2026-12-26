@@ -201,7 +201,7 @@ pub const Present = struct {
     finished: u64 = 0,
     /// The record that P draws now (taken from `queue`, not yet back).
     cur: ?*uiframe.Record = null,
-    /// Test hook: P stops after it took the canvas references of a record (`testHoldCanvas`).
+    /// Test hook: P stops after it took the canvas references of a record (`testPauseCanvas`).
     canvas_hold: bool = false,
     canvas_waiting: u32 = 0,
     ctl: ?*Ctl = null,
@@ -471,7 +471,7 @@ pub const Present = struct {
 
     /// Test hook: P stops after it took the canvas references of a record, before its acquire
     /// and encode, while on. `canvasWaiting`: P waits there now.
-    pub fn testHoldCanvas(p: *Present, on: bool) void {
+    pub fn testPauseCanvas(p: *Present, on: bool) void {
         p.m.lock();
         defer p.m.unlock();
         p.canvas_hold = on;
