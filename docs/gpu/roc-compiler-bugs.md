@@ -861,7 +861,7 @@ of them) and reads entry fields through helper methods; it has no `Dict`.
 
 ## 21. Miscompile: a kernel of one forking service runs the `setup` closure of another service's kernel
 
-Upstream: not filed. A draft is in the perf-forkbug report (2026-12-26).
+Upstream: roc-lang/roc#15076 (a request for a regression test; fixed in nightly-2026-12-25-a513fe5).
 
 Compilers: `nightly-2026-12-16-0107675` (the pin) has it. `nightly-2026-12-25-a513fe5` gives the right
 answers for the repro and for the same app on the DVUI platform's three entries.
