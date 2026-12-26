@@ -175,6 +175,7 @@ pub const Present = struct {
         s.attachPresent(&p.processed);
         // WGSL compiles here: 8 MiB, as G (a secondary thread of Darwin has 512 KiB).
         p.thread = std.Thread.spawn(.{ .stack_size = 8 * 1024 * 1024 }, run, .{p}) catch |e| {
+            s.detachPresent();
             gpa.destroy(p);
             return e;
         };
@@ -189,6 +190,8 @@ pub const Present = struct {
         p.cv.broadcast();
         p.m.unlock();
         if (p.thread) |t| t.join();
+        // G may still hold a gated list: from now on it no longer reads `processed`.
+        p.s.detachPresent();
         for (p.wins.items) |w| {
             for (&w.records) |*r| r.deinit();
             p.gpa.destroy(w);

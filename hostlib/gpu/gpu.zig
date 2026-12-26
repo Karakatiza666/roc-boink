@@ -142,7 +142,7 @@ pub const Answer = struct {
 
 // ------------------------------------------------------------------ the host side
 
-const Op = enum { kind, free, end_scope, cancel, surface_ready, surface_resized, surface_gone, screen, frame_list, hold, lose, sleep, stop };
+const Op = enum { kind, free, end_scope, cancel, surface_ready, surface_resized, surface_gone, screen, frame_list, hold, lose, sleep, latch, stop };
 
 const Job = struct {
     op: Op,
@@ -167,7 +167,17 @@ pub const Service = struct {
     opts: Options,
     thread: ?Thread = null,
     lock: Lock = .{},
-    cond: Cond = .{},
+    /// G waits here for a job, a kick (P's count of records or the device lock changed) or the
+    /// test latch. One condition variable per wait reason (frame-pipelining.md 10).
+    jobs_cv: Cond = .{},
+    /// The host waits here for answers and arrivals (`wait`, `waitFrame`).
+    answers_cv: Cond = .{},
+    /// P waits here for `frame_run` (`waitFrameRun`); also signaled on loss and stop.
+    frame_cv: Cond = .{},
+    /// Under the lock: bumped by `kick`. G, when it defers a round, waits until it changes.
+    kicks: u64 = 0,
+    /// Under the lock: a test latch job at the head of the queue waits while this is false.
+    latch_open: bool = true,
     jobs: std.ArrayList(Job) = .empty,
     /// Kinds 125 and 136 that wait for a free slab or for their place under `ahead`, in ask order.
     /// Under the lock: `cancel` takes one out before the GPU thread can run it.
@@ -188,6 +198,10 @@ pub const Service = struct {
     present_gate: ?*const std.atomic.Value(u64) = null,
     /// The frame number of the last frame list that G ran (submitted or refused).
     frame_run: u64 = 0,
+    /// Under the lock: G left its loop (P's waits end).
+    g_done: bool = false,
+    /// Under the lock: G waits at a closed test latch.
+    at_latch: bool = false,
     /// Errors outside an error scope (P pushes none), less those of a frame list that G
     /// encodes with no scope (they are its report).
     uncaptured: std.atomic.Value(u32) = .init(0),
@@ -210,11 +224,14 @@ pub const Service = struct {
 
     /// Stop the thread; every handle and the device go. Answers not taken are dropped.
     pub fn stop(s: *Service) void {
+        s.lock.lock();
+        s.latch_open = true;
+        s.lock.unlock();
         s.push(.{ .op = .stop }) catch {
             // No memory for the job: stop by the flag.
             s.lock.lock();
             s.gpu.stopping = true;
-            s.cond.broadcast();
+            s.jobs_cv.broadcast();
             s.lock.unlock();
         };
         if (s.thread) |t| t.join();
@@ -259,7 +276,7 @@ pub const Service = struct {
         defer s.lock.unlock();
         while (true) {
             if (s.done.fetchRemove(ticket)) |kv| return kv.value;
-            s.cond.wait(&s.lock);
+            s.answers_cv.wait(&s.lock);
         }
     }
 
@@ -332,22 +349,42 @@ pub const Service = struct {
         s.present_gate = gate;
     }
 
-    /// Wake G (P's count of records changed).
+    /// P stops (`Present.stop`, after its join and before it frees the count): every gate is open
+    /// from now on, and G no longer reads the count. A gated list that G has not run yet runs.
+    pub fn detachPresent(s: *Service) void {
+        s.lock.lock();
+        defer s.lock.unlock();
+        s.present_gate = null;
+        s.kicks +%= 1;
+        s.jobs_cv.broadcast();
+    }
+
+    /// A count of records is attached (tests).
+    pub fn presentAttached(s: *Service) bool {
+        s.lock.lock();
+        defer s.lock.unlock();
+        return s.present_gate != null;
+    }
+
+    /// Wake G (P's count of records or the device lock changed).
     pub fn kick(s: *Service) void {
         s.lock.lock();
-        s.cond.broadcast();
+        s.kicks +%= 1;
+        s.jobs_cv.broadcast();
         s.lock.unlock();
     }
 
     /// Wait until G has run the frame list of `frame` (true), or the device is lost or `ms` passed.
+    /// G signals `frame_cv` when `frame_run` changes, on a loss and at its end: no polling quantum.
     pub fn waitFrameRun(s: *Service, frame: u64, ms: u32) bool {
         s.lock.lock();
         defer s.lock.unlock();
-        var waited: u32 = 0;
+        const end = monoNs() + @as(u64, ms) * std.time.ns_per_ms;
         while (s.frame_run < frame) {
-            if (s.gpu.isLost() or s.gpu.stopping or waited >= ms) return false;
-            s.cond.timedWait(&s.lock, 10);
-            waited += 10;
+            if (s.gpu.isLost() or s.gpu.stopping or s.g_done) return false;
+            const now = monoNs();
+            if (now >= end) return false;
+            s.frame_cv.timedWait(&s.lock, @intCast(@max((end - now) / std.time.ns_per_ms, 1)));
         }
         return true;
     }
@@ -411,7 +448,7 @@ pub const Service = struct {
         defer s.lock.unlock();
         while (true) {
             if (s.takeFrameLocked()) |a| return a;
-            s.cond.wait(&s.lock);
+            s.answers_cv.wait(&s.lock);
         }
     }
 
@@ -442,6 +479,29 @@ pub const Service = struct {
     /// lock).
     pub fn testSleep(s: *Service, ms: u32) void {
         s.push(.{ .op = .sleep, .w = ms }) catch {};
+    }
+
+    /// Test hook: close the latch and queue a latch job. G stops at that job (without the device
+    /// lock) until `testOpenLatch`. The jobs behind it wait, in order.
+    pub fn testCloseLatch(s: *Service) void {
+        s.lock.lock();
+        s.latch_open = false;
+        s.lock.unlock();
+        s.push(.{ .op = .latch }) catch {};
+    }
+
+    pub fn testOpenLatch(s: *Service) void {
+        s.lock.lock();
+        s.latch_open = true;
+        s.jobs_cv.broadcast();
+        s.lock.unlock();
+    }
+
+    /// Test hook: G waits at a closed latch (the latch job is at the head and taken).
+    pub fn testAtLatch(s: *Service) bool {
+        s.lock.lock();
+        defer s.lock.unlock();
+        return s.at_latch;
     }
 
     /// Kind 127 (no wait): free any handle. A later use answers 9.
@@ -506,7 +566,7 @@ pub const Service = struct {
         s.lock.lock();
         defer s.lock.unlock();
         try s.jobs.append(s.gpa, j);
-        s.cond.broadcast();
+        s.jobs_cv.broadcast();
     }
 
     fn dropJob(s: *Service, j: *Job) void {
@@ -521,7 +581,7 @@ pub const Service = struct {
             var x = a;
             x.deinit(s.gpa);
         };
-        s.cond.broadcast();
+        s.answers_cv.broadcast();
         s.lock.unlock();
         s.opts.wake(s.opts.ctx, ticket);
     }
@@ -534,16 +594,26 @@ pub const Service = struct {
     }
 
     fn threadMain(s: *Service) void {
-        // A round that could not run: the device lock was P's, or the first job waits for P.
+        // A round that could not run: the device lock was P's, or the first job waits for P. Then
+        // G waits for a kick (`kicks` changes): P's count of records or the device lock changed.
         var deferred = false;
+        var seen_kicks: u64 = 0;
+        var lost_woken = false;
         while (true) {
             s.lock.lock();
-            // While a map is pending the thread polls every millisecond; it never waits on one.
-            if (deferred) {
-                if (!s.gpu.stopping) s.cond.timedWait(&s.lock, 1);
-            } else if (s.gpu.inflight.items.len > 0 or s.parked.items.len > 0) {
-                if (s.jobs.items.len == 0 and !s.gpu.stopping) s.cond.timedWait(&s.lock, 1);
-            } else while (s.jobs.items.len == 0 and !s.gpu.stopping) s.cond.wait(&s.lock);
+            while (!s.gpu.stopping) {
+                if (s.jobs.items.len > 0 and s.jobs.items[0].op == .stop) break;
+                if (deferred) {
+                    if (s.kicks != seen_kicks) break;
+                } else if (s.jobs.items.len > 0) break;
+                // While a map is pending the thread polls every millisecond; it never waits on one
+                // (wgpu-native gives no event to wait on).
+                if (s.gpu.inflight.items.len > 0 or s.parked.items.len > 0) {
+                    s.jobs_cv.timedWait(&s.lock, 1);
+                    break;
+                }
+                s.jobs_cv.wait(&s.lock);
+            }
             deferred = false;
             if (s.jobs.items.len > 0 and s.jobs.items[0].op == .stop) {
                 var j = s.jobs.orderedRemove(0);
@@ -557,12 +627,23 @@ pub const Service = struct {
             }
             if (s.jobs.items.len > 0 and s.jobs.items[0].op == .sleep) {
                 const j = s.jobs.orderedRemove(0);
+                s.dev.dropWant();
                 var left = j.w;
-                while (left > 0) : (left -|= 5) s.cond.timedWait(&s.lock, 5);
+                while (left > 0) : (left -|= 5) s.jobs_cv.timedWait(&s.lock, 5);
+                s.lock.unlock();
+                continue;
+            }
+            if (s.jobs.items.len > 0 and s.jobs.items[0].op == .latch) {
+                _ = s.jobs.orderedRemove(0);
+                s.dev.dropWant();
+                s.at_latch = true;
+                while (!s.latch_open and !s.gpu.stopping) s.jobs_cv.wait(&s.lock);
+                s.at_latch = false;
                 s.lock.unlock();
                 continue;
             }
             // Each round (a job and a poll) holds the device lock; G never waits for it.
+            seen_kicks = s.kicks;
             if (!s.dev.tryG()) {
                 s.lock.unlock();
                 deferred = true;
@@ -583,13 +664,20 @@ pub const Service = struct {
             s.gpu.unpark();
             s.dev.unlockG();
             // After the poll: the arrivals of the list are out before the waiters wake.
-            if (ran) |f| {
+            const lost = s.gpu.isLost() and !lost_woken;
+            if (ran != null or lost) {
                 s.lock.lock();
-                s.frame_run = @max(s.frame_run, f);
-                s.cond.broadcast();
+                if (ran) |f| s.frame_run = @max(s.frame_run, f);
+                lost_woken = lost_woken or lost;
+                s.frame_cv.broadcast();
                 s.lock.unlock();
             }
         }
+        s.lock.lock();
+        s.g_done = true;
+        s.frame_cv.broadcast();
+        s.lock.unlock();
+        s.dev.endG();
         s.gpu.deinit();
     }
 };
@@ -694,11 +782,9 @@ pub const Cond = if (windows) struct {
     pub fn timedWait(cv: *@This(), l: *Lock, ms: u32) void {
         var t: std.c.timespec = undefined;
         _ = posix.clock_gettime(0, &t); // CLOCK_REALTIME, the clock of the condition variable
-        t.nsec += @intCast(ms * std.time.ns_per_ms);
-        if (t.nsec >= std.time.ns_per_s) {
-            t.sec += 1;
-            t.nsec -= std.time.ns_per_s;
-        }
+        const ns = @as(u64, @intCast(t.nsec)) + @as(u64, ms) * std.time.ns_per_ms;
+        t.sec += @intCast(ns / std.time.ns_per_s);
+        t.nsec = @intCast(ns % std.time.ns_per_s);
         _ = posix.pthread_cond_timedwait(&cv.cv, &l.m, &t);
     }
     pub fn broadcast(cv: *@This()) void {
@@ -725,6 +811,7 @@ pub const DeviceLock = struct {
     owner: enum { none, g, p } = .none,
     g_wants: bool = false,
     g_rounds: u64 = 0,
+    g_ended: bool = false,
 
     fn tryG(d: *DeviceLock) bool {
         d.m.lock();
@@ -746,13 +833,30 @@ pub const DeviceLock = struct {
         d.m.unlock();
     }
 
-    /// P: wait for the lock. When G waits for it, G first gets one round (P waits up to 3 ms).
+    /// G runs a test sleep or latch first: P need not give it a round.
+    fn dropWant(d: *DeviceLock) void {
+        d.m.lock();
+        d.g_wants = false;
+        d.cv.broadcast();
+        d.m.unlock();
+    }
+
+    /// G left its loop: it wants no round any more.
+    fn endG(d: *DeviceLock) void {
+        d.m.lock();
+        d.g_wants = false;
+        d.g_ended = true;
+        d.cv.broadcast();
+        d.m.unlock();
+    }
+
+    /// P: wait for the lock. When G waits for it (a round was deferred), G first gets one round:
+    /// P waits on `cv` until `unlockG` counts that round. No timed steps.
     pub fn lockP(d: *DeviceLock) void {
         d.m.lock();
         defer d.m.unlock();
         const round = d.g_rounds;
-        var tries: u32 = 0;
-        while (d.owner != .none or (d.g_wants and d.g_rounds == round and tries < 3)) : (tries += 1) d.cv.timedWait(&d.m, 1);
+        while (d.owner != .none or (d.g_wants and !d.g_ended and d.g_rounds == round)) d.cv.wait(&d.m);
         d.owner = .p;
     }
 
@@ -1109,7 +1213,7 @@ const Gpu = struct {
                 _ = g.runList(j.body, j.num, 0, j.arrival, null);
             },
             .hold => g.hold = j.w != 0,
-            .sleep => {},
+            .sleep, .latch => {},
             .lose => g.setLost("the test lost the device"),
             .surface_ready => g.surfaceReady(j.text, j.native, j.w, j.h),
             .surface_resized => g.surfaceResized(j.text, j.w, j.h),
@@ -2504,7 +2608,7 @@ const Gpu = struct {
             commands.putReadback(&g.s.arrivals, g.s.gpa, r.tag, r.stamp, b.frame, status, data) catch break;
         }
         g.news = g.news or b.reads.len > 0;
-        g.s.cond.broadcast();
+        g.s.answers_cv.broadcast();
     }
 
     /// The answer of a task's list (136) or dispatch (125): its readbacks; with `busy`, a sent

@@ -256,6 +256,14 @@ Step 7 needs a wgpu-native release on wgpu-core 30 or later (pin bump with user 
 | 7 | With wgpu-native on wgpu-core 30 or later: `surfaceHold` and `surfaceRelease` become empty; `finishReads` polls without a lock; `Options.latency`. | `present.zig`, `build.zig.zon` (pin, with approval), `docs/gpu` notes | S | Sonnet |
 | 8 | Optional: early record release after the submit (section 6). | `present.zig`, `uirec.zig`, `platforms/dvui/host/loop.zig` | S | Sonnet, after measurement |
 
+Step 0 answers (checked 2026-12-26 on the upstream release lists and sources):
+
+| Check | Answer |
+| --- | --- |
+| (a) A wgpu-native release on wgpu-core 30 or later | No. The newest wgpu-native release is v29.0.1.1 (2026-06-23). wgpu has v30.0.1, v30.0.2, v31.0.0 and v31.0.1, but no wgpu-native release is built on them yet. Step 7 waits. |
+| (b) Error scopes per thread | No, in wgpu-native v29.0.1.1. `src/lib.rs` keeps one `ErrorSink = Arc<Mutex<ErrorSinkRaw>>` per device, and `ErrorSinkRaw.scopes` is one `Vec` for all threads. So `ScopeLock` is necessary. There is no wgpu-native release on wgpu-core 30 to check. |
+| (c) `wgpuSurfaceConfigure` waits for the device to be idle | Yes, in wgpu-core 29 (`Device::configure_surface`: "Wait for all work to finish before configuring the surface", `maintain` with `PollType::wait_indefinitely`). So configure keeps both locks (5.3). |
+
 Order: 0, 1, 2, then 3 and 4 in parallel, then 5, then 6, then 7. Step 2 goes before 3 so that each
 later step lands with its ordering test.
 

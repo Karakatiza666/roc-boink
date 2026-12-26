@@ -339,6 +339,56 @@ test "present: the device lock defers the rounds of G while P holds it" {
     try expect200(&a);
 }
 
+/// An allocator that never gives memory back and writes zeros over what is freed: a read after
+/// free sees 0 (a gate count of 0 holds every gated list), so the fault shows in the test.
+const Poison = struct {
+    fn alloc(_: *anyopaque, n: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
+        return gpa.vtable.alloc(gpa.ptr, n, a, ra);
+    }
+    fn resize(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) bool {
+        return gpa.vtable.resize(gpa.ptr, m, a, n, ra);
+    }
+    fn remap(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
+        return gpa.vtable.remap(gpa.ptr, m, a, n, ra);
+    }
+    fn free(_: *anyopaque, m: []u8, _: std.mem.Alignment, _: usize) void {
+        @memset(m, 0);
+    }
+    const vtable: std.mem.Allocator.VTable = .{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
+    var dummy: u8 = 0;
+    const allocator: std.mem.Allocator = .{ .ptr = &dummy, .vtable = &vtable };
+};
+
+test "present: stop with a gated list queued: the list runs after P is gone (T-stop-1)" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+    var a = s.call(120, 0, "", "", 0);
+    defer a.deinit(gpa);
+    if (a.status == 6) {
+        s.stop();
+        if (required()) return error.NoAdapter;
+        return error.SkipZigTest;
+    }
+    try expect200(&a);
+    const cv = try Canvas.init(s);
+    const p = try Present.start(Poison.allocator, s, .{ .slots = 2 });
+    const win = try p.addOffscreen(W, H);
+    // P keeps record 1; G stops at the latch; the list of frame 5 waits for record 1, behind it.
+    p.testKeepRecords(true);
+    const r = p.record(win, W, H, 0) orelse return error.NoFreeRecord;
+    try quad(r, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 8, 8, white, null);
+    _ = try p.hand(r);
+    s.testCloseLatch();
+    try cv.send(p, 5, .{ 1, 2, 3, 255 });
+    // P draws record 1 and goes; its memory is zeros now.
+    p.stop();
+    try std.testing.expect(!s.presentAttached());
+    s.testOpenLatch();
+    // The list runs: G does not read the count of a stopped P.
+    const ran = s.waitFrameRun(5, 5000);
+    if (!ran) return error.TestUnexpectedResult; // G is stuck at the gate: no `s.stop` (it would wait)
+    s.stop();
+}
+
 // ------------------------------------------------------------------ a real swapchain (X11)
 
 /// The Xlib calls of the window test, loaded at run time (no build dependency on libX11).
