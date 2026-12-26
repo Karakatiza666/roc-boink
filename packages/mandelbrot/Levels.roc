@@ -239,6 +239,21 @@ Levels :: [].{
 		work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots, tiles: 1 }, { j, part: Seen }, [j])
 	}
 
+	## The work for the pixels of the view itself, for a render: what a picture takes as its own (`Render.move!`). `Nothing`
+	## when they are there, or are no points of the lattice.
+	exact_work : Levels.Lattice, List(Levels.Level), Levels.Screen, U32 -> Levels.Work
+	exact_work = |lat, levels, screen, slots| {
+		if screen.width == 0 or screen.height == 0 or !Levels.aligned(lat, screen.view) {
+			return Nothing
+		}
+		j = Levels.covering(lat, screen.view)
+		match work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots, tiles: 1 }, { j, part: Seen }, [j, j + 1, j + 2]) {
+			# A new level goes to the limit of `screen` at once; one with pixels in it has their limit.
+			Tile({ into, keep: None, rect }) => Tile({ into: { ..into, at: { ..into.at, limit: into.at.limit.max(screen.view.limit) } }, keep: None, rect })
+			found => found
+		}
+	}
+
 	## Whether a level within 4 octaves of the step of the view has a part of it. When none has, the
 	## view is a jump, and a new lattice (of its own pixels) serves it better than the old one.
 	touches : List(Levels.Level), Levels.Screen -> Bool
@@ -672,7 +687,14 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 	)
 	if best.gain > 0 {
 		parts = rects(union(held, projected(best.from, at, size)))
-		return Copy({ from: best.from, into: { ..into, parts }, keep })
+		# A pixel that is inside up to the lower limit says nothing of the higher one, so a level has the lowest limit of what is in it.
+		limit = at.limit.min(best.from.at.limit).min(
+			match keep {
+				Some(old) if !held.is_empty() => old.at.limit
+				_ => at.limit
+			},
+		)
+		return Copy({ from: best.from, into: { ..into, at: { ..at, limit }, parts }, keep })
 	}
 	most = (size.width.to_i64() * size.height.to_i64() // budget.tiles.max(1).to_i64()).max(1)
 	view = footprint(at, screen)
@@ -1077,6 +1099,23 @@ expect {
 				and old.slot == into.slot
 				and Levels.missing({ ..into, parts: rects(projected(old, into.at, { height: test_height, width: test_width })) }, [], screen).len() == 2
 				and r.width.to_i64() * r.height.to_i64() <= 768
+		_ => Bool.False
+	}
+}
+
+# A level whose limit was raised at rest takes the limit of the finer one that is copied into it, and a new level of a render that of the render.
+expect {
+	view = test_view(1.0e-6)
+	screen = test_screen(view)
+	lat = Levels.lattice(screen.view)
+	still = { octaves: 0, x: 0, y: 0 }
+	whole = |j, limit, parts, slot| { at: { ..Levels.centre(lat, screen, j, still), limit }, parts, slot }
+	all = [{ height: test_height, width: test_width, x: 0, y: 0 }]
+	corner = [{ height: 8, width: 8, x: 0, y: 0 }]
+	copied = Levels.exact_work(lat, [whole(0, 20000, corner, 0), whole(-1, 700, all, 1)], screen, 6)
+	raised = Levels.exact_work(lat, [], { ..screen, view: { ..screen.view, limit: 20000 } }, 6)
+	match (copied, raised) {
+		(Copy({ into: a, .. }), Tile({ into: b, .. })) => a.at.limit == 700 and b.at.limit == 20000
 		_ => Bool.False
 	}
 }

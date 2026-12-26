@@ -368,7 +368,7 @@ Explorer :: [].{
 	work = |m| {
 		speed = Explorer.motion(m)
 		match (m.lattice, m.slots) {
-			(Some({ lattice, .. }), Some(slots)) => Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), speed, { ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 120, octave_ms: m.octave_ms, slots: slots.all.len().to_u32_wrap(), tiles: 1 })
+			(Some({ lattice, .. }), Some(slots)) => Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), speed, { ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 120, octave_ms: m.octave_ms, slots: slots.all.len().to_u32_wrap(), tiles: Explorer.tiles_of(speed.octaves, Camera.step(m.view, m.size.height)) })
 			_ => Nothing
 		}
 	}
@@ -388,10 +388,15 @@ Explorer :: [].{
 	next_band : U64, { ms : U64, turns : U64, us : U64 } -> U64
 	next_band = |was, { ms, turns, us }| (turns * 1000 * ms // us.max(1)).min(was * 4).max(was // 2).max(100_000).min(Explorer.most_band)
 
-	## The most turns of a band: the pixels of the next one may all run to the limit, where those of the last ones left
-	## the disk at once.
+	## The tiles of a level. A zoom in without the approximation table solves a level in the time of a frame or two, so it is one, and
+	## costs one `lay`. Else a fast zoom may leave a tile before its end, and what it has done then is lost: quarters.
+	tiles_of : F64, FloatExp -> U32
+	tiles_of = |octaves, pixel| if (octaves < 0 and Camera.method(pixel) != Bla) 1 else 4
+
+	## The most turns of a band: a stop for pixels that left the disk at once, as the ones after them may not. The step from
+	## one band to the next (`next_band`) holds back a long one before that.
 	most_band : U64
-	most_band = 1_000_000_000
+	most_band = 8_000_000_000
 
 	## Whether the lists on their way, of so many turns at most, are work enough for the GPU until one of them ends: more than one
 	## band of `band` turns. Short ones may be three, as on a busy machine the answer comes long after the work.
@@ -445,6 +450,10 @@ Explorer :: [].{
 		}
 		{ layers: over.concat(Explorer.layers(m)).take_first(Levels.layers), main: None }
 	}
+
+	## The ms of a band when no frame waits behind it. A new gesture may wait for two.
+	slice : U64
+	slice = 8
 
 	## The turns of F32 that this GPU does in about 8 ms, for the first pass of a picture and the first piece of a
 	## sample: as the bands say, so too many where their pixels left the disk early. The next pass goes by the time of the first.
@@ -580,7 +589,7 @@ draw! = |io| {
 			view = Explorer.area(m)
 			stays = m.lattice != None and Levels.touches(m.levels, Explorer.screen(m))
 			(lattice, levels) = if (stays) (m.lattice, m.levels) else (Some({ lattice: Levels.lattice(view), span: m.view.span }), [])
-			{ ..m, drawn: m.moves, drawing: Bool.False, fling: Camera.still, glide: 0, lattice, levels, message: "drawing" }
+			{ ..m, drawn: m.moves, drawing: Bool.False, fling: Camera.still, glide: 0, lattice, levels, message: "drawing", share: Explorer.slice }
 		},
 	)
 	view = io.read!(|m| m.view)
@@ -592,7 +601,7 @@ draw! = |io| {
 	method = Camera.method(pixel)
 	flatten!(io, gpu)?
 	old = io.read!(|m| m.picture)
-	limit = Rest.start(base, pixel, seen_of(io.read!(|m| m), old, { center_im: view.im, center_re: view.re, limit: base, scale: pixel }))
+	limit = Rest.most(base).max(Rest.start(base, pixel, seen_of(io.read!(|m| m), old, { center_im: view.im, center_re: view.re, limit: base, scale: pixel })))
 	area = { center_im: view.im, center_re: view.re, limit, scale: pixel }
 	# The new view at once, also before a long orbit job: what there is of it.
 	show! = || {
@@ -602,7 +611,7 @@ draw! = |io| {
 			return Ok({})
 		}
 		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m)))?
-		Render.paint!(gpu, target, scene, params)?
+		_ = gpu.send!(Render.paint_list!(gpu, Encoder.new({}), target, scene, params)?, { ahead: 4 })?
 		# The rest does not wait for the frame.
 		io.first!("present", Explorer.present!)
 		Ok({})
@@ -629,9 +638,18 @@ draw! = |io| {
 				(Some(l), Some(slots)) if !Levels.covers(Explorer.shown(m), Explorer.screen(m), 16) => Levels.cover(l.lattice, Explorer.planned(m), Explorer.screen(m), slots.all.len().to_u32_wrap())
 				_ => Nothing
 			}
-		_ = levels!(io, gpu, painter, None, cover)?
+		_ = levels!(io, gpu, painter, None, cover, || Ok({}))?
 		show!().map_err(gpu_error)?
 	}
+	before = level_for(io.read!(|m| m), area)
+	# The pixels of the view, each to its end at once and shown as they come. The passes after it have only those left that are
+	# inside up to the limit of the depth: they read and write the states of every pixel.
+	own_pixels = |m|
+		match (m.lattice, m.slots) {
+			(Some(l), Some(slots)) => Levels.exact_work(l.lattice, Explorer.planned(m), { ..Explorer.screen(m), view: area }, slots.all.len().to_u32_wrap())
+			_ => Nothing
+		}
+	_ = levels!(io, gpu, painter, None, own_pixels, || show!().map_err(gpu_error))?
 	blank = {
 		anchor,
 		block: 1,
@@ -672,7 +690,7 @@ draw! = |io| {
 		reuse = if (first) 0 else Render.reuse(from, next)
 		(covered, place) = part(from)
 		by_picture = if (reuse == 0) 0 else covered * place.ratio.min(1) * place.ratio.min(1)
-		match level {
+		match before {
 			Some(l) => {
 				(more, at) = part(l)
 				if (at.aligned and more * at.ratio.min(1) * at.ratio.min(1) > by_picture) kept_text(1, more, at) else kept_text(reuse, covered, place)
@@ -760,7 +778,7 @@ draw! = |io| {
 	)
 	# The GPU has time now: the pipelines of other views, and the levels that the next gesture needs first.
 	Render.warm!(gpu).map_err(gpu_error)?
-	sources = levels!(io, gpu, painter, None, Explorer.work)?
+	sources = levels!(io, gpu, painter, None, Explorer.work, || Ok({}))?
 	# With the orbit of the limit that the rounds reached.
 	bytes = bytes!(deep.picture.view.limit).map_err(rest_error)?
 	if look == Full {
@@ -1133,9 +1151,9 @@ ended! = |io, gpu, band| {
 # Draw levels as long as `next` has work that can be done now. All of it goes to the GPU with no wait but for the band before the
 # last one, so that the GPU has the next one when it ends one. The levels in the model change when the `lay` of a layer is sent: a list that is sent later sees it.
 # The buffer of the layer before is the spare then, which is not written while `Model.drawing`, as that
-# frame may read it.
-levels! : Io(Explorer.Model), Gpu(s), Painter, [None, Some(Sources)], (Explorer.Model -> Levels.Work) => Try([None, Some(Sources)], [Canceled, Gpu(GpuDevice.Error), ..e])
-levels! = |io, gpu, painter, last, next| {
+# frame may read it. `show!`: called when there is more to see of a tile, at most every 25 ms.
+levels! : Io(Explorer.Model), Gpu(s), Painter, [None, Some(Sources)], (Explorer.Model -> Levels.Work), (() => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])) => Try([None, Some(Sources)], [Canceled, Gpu(GpuDevice.Error), ..e])
+levels! = |io, gpu, painter, last, next, show!| {
 	var $sources = last
 	var $going = Bool.True
 	var $bands = []
@@ -1160,7 +1178,7 @@ levels! = |io, gpu, painter, last, next| {
 								Some(p) => {
 									use = sources_of!(gpu, p, m.orbits, $sources)?
 									$sources = Some(use)
-									tile = tile!(io, gpu, painter, p.picture, { ..into, parts: [rect] }, use.sources, $bands)?
+									tile = tile!(io, gpu, painter, p.picture, { ..into, parts: [rect] }, use.sources, $bands, show!)?
 									$bands = tile.bands
 									if (tile.whole) Some({ into, scene: { layers: [Render.beneath(p.picture)].concat(kept(keep)), main: None } }) else None
 								}
@@ -1197,19 +1215,21 @@ levels! = |io, gpu, painter, last, next| {
 # All pixels of a tile, in bands of `Model.share` ms from the row of the pointer outward. `whole` is `False` when the view is far away
 # before the end. A frame shows each band from the moment that it is sent (`Model.partial`). `bands`: those
 # that are on their way, before and after.
-tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Levels.Level, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), List(Band) => Try({ bands : List(Band), whole : Bool }, [Canceled, Gpu(GpuDevice.Error), ..e])
-tile! = |io, gpu, painter, picture, level, sources, before| {
+tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Levels.Level, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), List(Band), (() => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])) => Try({ bands : List(Band), whole : Bool }, [Canceled, Gpu(GpuDevice.Error), ..e])
+tile! = |io, gpu, painter, picture, level, sources, before, show!| {
 	# The tile before is in its level. A frame that has read the model may still show it from here.
 	io.write!(|m| { ..m, partial: None })
 	io.when!(|m| if (m.drawing) Err({}) else Ok({}))?
 	(width, height) = (picture.width, picture.height)
 	words = Render.beneath(picture)
-	most = (picture.view.limit.to_u64() + 1) * (if (sources.deep) 3 else 1)
+	# A turn of `Math.perturb` takes as long as 3, and with the table it goes on by many iterations at once, by 16 at the least in the views measured.
+	most = ((picture.view.limit.to_u64() + 1) * (if (sources.deep) 3 else 1) // (if (sources.bla > 0) 16 else 1)).max(1)
 	step = Render.band_rows(width)
 	middle = io.read!(|m| pointer_row(m, picture)) // step * step
 	var $low = middle
 	var $high = middle
 	var $bands = before
+	var $shown = 0
 	while $low > 0 or $high < height {
 		if !io.read!(|m| useful(m, picture.view.scale) and !late(m, picture.view.scale)) {
 			io.write!(|m| { ..m, partial: None })
@@ -1235,6 +1255,11 @@ tile! = |io, gpu, painter, picture, level, sources, before| {
 				Err(_) => {}
 			}
 			$bands = $bands.drop_first(1)
+		}
+		now = io.now!()
+		if now - $shown >= 25 {
+			$shown = now
+			show!()?
 		}
 	}
 	Ok({ bands: $bands, whole: Bool.True })
@@ -1272,7 +1297,7 @@ fill_in! = |io| {
 	while Bool.True {
 		ticket = io.when!(|m| if (m.ticket != m.taken) Ok(m.ticket) else Err({}))?
 		io.write!(|m| { ..m, taken: ticket })
-		$sources = levels!(io, gpu, painter, $sources, Explorer.work)?
+		$sources = levels!(io, gpu, painter, $sources, Explorer.work, || Ok({}))?
 	}
 }
 
@@ -1510,7 +1535,11 @@ expect {
 expect Explorer.band_ms(17, 3) == 5 and Explorer.band_ms(17, 8) == 3 and Explorer.band_ms(17, 30) == 2
 expect {
 	next = |was, turns, us| Explorer.next_band(was, { ms: 4, turns, us })
-	next(100_000_000, 100_000_000, 2000) == 200_000_000 and next(100_000_000, 100_000_000, 90_000) == 50_000_000 and next(100_000_000, 100_000_000, 10) == 400_000_000 and next(900_000_000, 900_000_000, 10) == Explorer.most_band
+	next(100_000_000, 100_000_000, 2000) == 200_000_000 and next(100_000_000, 100_000_000, 90_000) == 50_000_000 and next(100_000_000, 100_000_000, 10) == 400_000_000 and next(7_000_000_000, 7_000_000_000, 10) == Explorer.most_band
+}
+expect {
+	tiles = |octaves, e| Explorer.tiles_of(octaves, { m: 1, e })
+	tiles(-3, -20) == 1 and tiles(-3, -100) == 4 and tiles(3, -20) == 4 and tiles(0, -20) == 4
 }
 expect Explorer.enough([90, 90], 100) and !Explorer.enough([200], 100) and !Explorer.enough([20, 20, 20], 100) and Explorer.enough([20, 20, 20, 20], 100)
 expect Explorer.rows_of(1_000_000, 1864, 10) == 48 and Explorer.rows_of(1, 1864, 2000) == 8

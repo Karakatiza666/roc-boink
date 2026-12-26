@@ -297,48 +297,9 @@ Render :: [].{
 	## or on from its states (`Next`).
 	step_bytes : Render.Picture(b), Render.Sources(b, p), U32, [First, Next] -> List(U8)
 	step_bytes = |picture, sources, chunk, part| {
-		fresh = if (part == First) 1 else 0
-		view = picture.view
-		if picture.kind == Perturb {
-			first = Series.start(sources.series, { limit: view.limit, reach: Camera.reach(view.scale, picture.width, picture.height, picture.offset), step: view.scale })
-			Cpu.perturb_params_bytes({
-				bla: sources.bla,
-				block: picture.block,
-				chunk,
-				fresh,
-				height: picture.height,
-				limit: view.limit,
-				off_x: picture.offset.x,
-				off_y: picture.offset.y,
-				orbit_len: picture.points.to_u32_wrap(),
-				s1i: first.s1i,
-				s1r: first.s1r,
-				s2i: first.s2i,
-				s2r: first.s2r,
-				s3i: first.s3i,
-				s3r: first.s3r,
-				shrink: first.shrink,
-				skip: first.skip,
-				step_e: view.scale.e,
-				step_m: view.scale.m,
-				width: picture.width,
-			})
-		} else {
-			Cpu.direct_params_bytes({
-				block: picture.block,
-				chunk,
-				ci: picture.anchor.im.to_f64().to_f32_wrap(),
-				cr: picture.anchor.re.to_f64().to_f32_wrap(),
-				fresh,
-				height: picture.height,
-				limit: view.limit,
-				off_x: picture.offset.x,
-				off_y: picture.offset.y,
-				step: view.scale.to_f64().to_f32_wrap(),
-				width: picture.width,
-			})
-		}
+		started_bytes(picture, sources, chunk, if (part == First) 1 else 0)
 	}
+
 
 	## The size of a buffer for `step_bytes`: whole numbers of the parameters of each step
 	## kernel (44 and 80 bytes), as a binding must be.
@@ -387,8 +348,7 @@ Render :: [].{
 	## turns. `to.params`: a buffer of `step_params` bytes that is free when the list runs.
 	band_list : Encoder, Render.Picture(GpuDevice.Buffer), Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), { params : GpuDevice.Buffer, words : GpuDevice.Buffer }, { from : U32, rows : U32 } -> Encoder
 	band_list = |list, picture, sources, to, { from, rows }| {
-		offset = { ..picture.offset, y: picture.offset.y + ((picture.height.to_f32() - rows.to_f32()) * 0.5 - from.to_f32()) }
-		params = Render.step_bytes({ ..picture, block: 1, height: rows, offset }, sources, picture.view.limit + 1, First)
+		params = started_bytes({ ..picture, block: 1 }, sources, picture.view.limit + 1, picture.width * from)
 		reads = match sources.orbit {
 			Deep(d) => [d.orbit.id, to.params.id, d.plain.id, d.table.id]
 			Shallow(plain) => [to.params.id, plain.id]
@@ -903,6 +863,51 @@ expect [1920 * 1080, 3728 * 1512, 3840 * 2160, 7680 * 4320, 1].map(Render.slot_c
 expect {
 	slots = { all: ["a", "b", "c"], capacity: 64, spare: "d", tile: "e" }
 	Render.swapped(slots, 1) == { ..slots, all: ["a", "d", "c"], spare: "b" } and Render.swapped(slots, 3) == slots
+}
+
+# `Render.step_bytes` with `fresh` as it is.
+started_bytes : Render.Picture(b), Render.Sources(b, p), U32, U32 -> List(U8)
+started_bytes = |picture, sources, chunk, fresh| {
+	view = picture.view
+	if picture.kind == Perturb {
+		first = Series.start(sources.series, { limit: view.limit, reach: Camera.reach(view.scale, picture.width, picture.height, picture.offset), step: view.scale })
+		Cpu.perturb_params_bytes({
+			bla: sources.bla,
+			block: picture.block,
+			chunk,
+			fresh,
+			height: picture.height,
+			limit: view.limit,
+			off_x: picture.offset.x,
+			off_y: picture.offset.y,
+			orbit_len: picture.points.to_u32_wrap(),
+			s1i: first.s1i,
+			s1r: first.s1r,
+			s2i: first.s2i,
+			s2r: first.s2r,
+			s3i: first.s3i,
+			s3r: first.s3r,
+			shrink: first.shrink,
+			skip: first.skip,
+			step_e: view.scale.e,
+			step_m: view.scale.m,
+			width: picture.width,
+		})
+	} else {
+		Cpu.direct_params_bytes({
+			block: picture.block,
+			chunk,
+			ci: picture.anchor.im.to_f64().to_f32_wrap(),
+			cr: picture.anchor.re.to_f64().to_f32_wrap(),
+			fresh,
+			height: picture.height,
+			limit: view.limit,
+			off_x: picture.offset.x,
+			off_y: picture.offset.y,
+			step: view.scale.to_f64().to_f32_wrap(),
+			width: picture.width,
+		})
+	}
 }
 
 # A window of a band starts at a multiple of 256 bytes.

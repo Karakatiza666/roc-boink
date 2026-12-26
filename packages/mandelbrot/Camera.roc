@@ -103,12 +103,16 @@ Camera :: [].{
 		"1e${(tenths.floor_to_i64_try() ?? 0).to_str()}"
 	}
 
+	## The octaves of a notch of a mouse wheel (100 px). With a half, every second notch ends on the pixels of the next level.
+	notch : F64
+	notch = 0.5
+
 	## The glide after the wheel turned by `dy` px, with `glide` (the zoom to go, in powers of 2,
-	## above 0 is out) still to go: a notch of a mouse (100 px) zooms by the square root of 2. A
+	## above 0 is out) still to go: `notch` octaves for 100 px. A
 	## turn the other way starts from here.
 	turned : F64, F64 -> F64
 	turned = |glide, dy| {
-		by = dy * 0.005
+		by = dy * 0.01 * Camera.notch
 		(if (glide * dy < 0) by else glide + by).max(-4).min(4)
 	}
 
