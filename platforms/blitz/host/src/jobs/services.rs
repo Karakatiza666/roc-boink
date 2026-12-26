@@ -90,6 +90,9 @@ pub(super) struct Port {
 /// One service thread, under `M`. The thread removes it when it ends.
 pub(super) struct Sv {
     ctl: Arc<Ctl>,
+    pub(super) port: u32,
+    /// The fork it waits for. Held here, not on its fiber: a step that is left abandons it.
+    pub(super) forking: Option<Arc<fork::Run>>,
     inbox: VecDeque<Vec<u8>>,
     busy: bool,
     quit: bool,
@@ -100,7 +103,7 @@ pub(super) struct Sv {
 }
 
 impl Shared {
-    fn service(&mut self, serial: u32) -> Option<&mut Sv> {
+    pub(super) fn service(&mut self, serial: u32) -> Option<&mut Sv> {
         self.services.iter_mut().find(|s| s.ctl.serial == serial)
     }
 }
@@ -117,7 +120,7 @@ fn job_of(asker: u64, port: u32, opens: bool) -> u64 {
     let m = st();
     m.job_serial += 1;
     let id = m.job_serial;
-    m.jobs.push(Job { id, asker, finish: false, deadline: 0, msg: Vec::new(), state: State::Running, thread: None, waiter: None, status: 0, body: Vec::new(), port, opens });
+    m.jobs.push(Job { id, asker, finish: false, deadline: 0, state: State::Pending, waiter: None, status: 0, body: Vec::new(), port, opens });
     id
 }
 
@@ -237,8 +240,20 @@ fn next_stop() -> Option<u64> {
 }
 
 fn halt_due(now: u64) {
-    for s in lock().services.iter_mut().filter(|s| s.stop_at != 0 && s.stop_at <= now) {
-        halt(s);
+    let mut lanes = Vec::new();
+    {
+        let mut g = lock();
+        let sh = &mut *g;
+        for s in sh.services.iter_mut().filter(|s| s.stop_at != 0 && s.stop_at <= now) {
+            // The lanes that still run chunks of its fork are stopped too.
+            if let Some(r) = &s.forking {
+                lanes.extend(sh.slots.iter().filter(|p| p.fork.as_ref().is_some_and(|f| Arc::ptr_eq(f, r))).map(|p| p.ctl.serial));
+            }
+            halt(s);
+        }
+    }
+    for serial in lanes {
+        stop_thread(serial);
     }
 }
 
@@ -299,7 +314,7 @@ fn spawn(port: u32, msg: Vec<u8>) -> Option<u32> {
     m.thread_serial += 1;
     let serial = m.thread_serial;
     let ctl = Arc::new(Ctl { serial, cond: Condvar::new(), stop: AtomicBool::new(false) });
-    lock().services.push(Sv { ctl: ctl.clone(), inbox: VecDeque::from([msg]), busy: false, quit: false, stop_at: 0, ready: false, tid: guard::ThreadId::default() });
+    lock().services.push(Sv { ctl: ctl.clone(), port, forking: None, inbox: VecDeque::from([msg]), busy: false, quit: false, stop_at: 0, ready: false, tid: guard::ThreadId::default() });
     let hooks = m.hooks;
     let started = std::thread::Builder::new()
         .name(format!("boink-service-{serial}"))
@@ -319,10 +334,9 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
     let mut alt = vec![0u8; ALT_STACK];
     let tid = guard::adopt_job_thread(&mut alt);
     let mut run: Option<usize> = None;
-    // The index of the service in `main.services`, and the lane context of the forks this thread
-    // runs itself (kernel, stamp, box).
-    let mut sindex = 0u32;
-    let mut lane: Option<(u32, u64, usize)> = None;
+    // What the thread keeps for the forks: the index of the service in `main.services`, and its
+    // own lane context (kernel, stamp, box).
+    let mut own = fork::Own { serial, port, sindex: 0, lane: None, forks: 0 };
     let mut g = lock();
     if let Some(s) = g.service(serial) {
         s.tid = tid;
@@ -350,16 +364,19 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
         let (back, left) = run_fiber(stack, &mut || {
             let mut r = (hooks.serve)(held, &msg);
             if starts {
-                sindex = r.service;
+                own.sindex = r.service;
             }
             while let Some(f) = r.fork.take() {
-                r = run_fork(&hooks, sindex, &mut lane, f);
+                r = fork::run_fork(&hooks, &mut own, f);
             }
             (run, out) = (r.run, r.out);
         });
         stack = back;
         let (outcome, why) = left.err().unwrap_or((Outcome::Done, String::new()));
         g = lock();
+        if let Some(r) = g.service(serial).and_then(|s| s.forking.take()) {
+            fork::abandon(&mut g, &r);
+        }
         let closed = g.closed;
         let quit = g.service(serial).is_none_or(|s| {
             s.busy = false;
@@ -389,12 +406,12 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
     }
     ctl.stop.store(false, Ordering::SeqCst);
     drop(g);
-    if run.is_some() || lane.is_some() {
+    if run.is_some() || own.lane.is_some() {
         stack = run_fiber(stack, &mut || {
             if let Some(r) = run.take() {
                 (hooks.unserve)(r);
             }
-            if let Some((_, _, l)) = lane.take() {
+            if let Some((_, _, l)) = own.lane.take() {
                 (hooks.unlane)(l);
             }
         })
@@ -410,29 +427,8 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
     drop(alt);
 }
 
-/// One fork, on the service thread: each chunk in order on the thread's own lane, then the join.
-/// A crash in a chunk leaves the step, as a crash in a step does (what the fork held leaks).
-fn run_fork(hooks: &Hooks, sindex: u32, lane: &mut Option<(u32, u64, usize)>, f: Fork) -> Served {
-    let mut results = Vec::with_capacity(f.chunks.len());
-    if !f.chunks.is_empty() && !matches!(*lane, Some((k, s, _)) if k == f.kernel && s == f.stamp) {
-        if let Some((_, _, l)) = lane.take() {
-            (hooks.unlane)(l);
-        }
-        *lane = Some((f.kernel, f.stamp, (hooks.setup)(sindex, f.kernel, f.consts)));
-    }
-    (hooks.drop)(f.consts);
-    for chunk in f.chunks {
-        // The call consumes the lane: a chunk that is left leaks it.
-        let (k, s, l) = lane.take().expect("jobs: a lane");
-        let (l2, out) = (hooks.kernel)(sindex, f.kernel, l, f.shared, chunk);
-        *lane = Some((k, s, l2));
-        results.push(out);
-    }
-    (hooks.join)(f.join, &results, f.shared)
-}
-
 /// The hooks of the app's platform glue: `roc_service`, `roc_fork_join`, `roc_kernel`.
-pub const ROC_HOOKS: Hooks = Hooks { serve: roc_serve, unserve: roc_unserve, join: roc_join, setup: roc_setup, kernel: roc_kernel_call, unlane: roc_unlane, unjoin: roc_unjoin, drop: roc_drop, event: |_| {} };
+pub const ROC_HOOKS: Hooks = Hooks { serve: roc_serve, unserve: roc_unserve, join: roc_join, setup: roc_setup, kernel: roc_kernel_call, copy: roc_copy, unlane: roc_unlane, unjoin: roc_unjoin, drop: roc_drop, event: |_| {} };
 
 type Bytes = crate::roc_platform_abi::RocListWith<u8, false>;
 
@@ -460,12 +456,12 @@ fn served(t: crate::roc_platform_abi::AnonStruct22ff8545eaaefe89) -> Served {
     if t.join.tag == JTag::Ok {
         // Each chunk is moved out of the outer list: a reference for the pool, then the outer
         // list goes (with it its reference to each chunk).
-        let chunks = t.chunks.as_slice().iter().map(|c| {
+        let moved: Vec<Bytes> = t.chunks.as_slice().iter().map(|c| {
             unsafe { c.incref(1) };
-            rlist(*c)
-        });
-        let chunks: Vec<RList> = chunks.collect();
+            *c
+        }).collect();
         unsafe { t.chunks.release_with::<RocListSpineRelease>(host) };
+        let chunks: Vec<RList> = moved.into_iter().map(|c| rlist(owned(c))).collect();
         let join = unsafe { *t.join.borrow_payload_ok_unchecked() } as usize;
         r.fork = Some(Fork { join, kernel: t.kernel, stamp: t.stamp, consts: rlist(t.consts), shared: rlist(t.shared), chunks });
     } else {
@@ -543,7 +539,30 @@ fn roc_kernel_call(service: u32, kernel: u32, lane: usize, shared: RList, chunk:
     roc(true);
     let r = unsafe { crate::roc_platform_abi::roc_kernel(service, kernel, lane_arg(Some(lane)), s, bytes(chunk)) };
     roc(false);
-    (lane_of(&r), rlist(r._1))
+    // The result goes to the service thread: the context may keep it too.
+    (lane_of(&r), rlist(owned(r._1)))
+}
+
+/// `b` if it is unique and not a slice of another list; else a copy of it (counted), and `b`
+/// dropped. A list that goes to another thread must not share a refcount.
+fn owned(b: Bytes) -> Bytes {
+    if b.is_unique() && !b.is_seamless_slice() {
+        return b;
+    }
+    let host = crate::roc::host();
+    let copy = if b.is_empty() {
+        Bytes::empty()
+    } else {
+        FORK_COPIES.fetch_add(1, Ordering::Relaxed);
+        unsafe { Bytes::from_slice(b.as_slice(), host) }
+    };
+    unsafe { b.decref(host) };
+    copy
+}
+
+fn roc_copy(l: RList) -> RList {
+    let b = bytes(l);
+    rlist(if b.is_empty() { Bytes::empty() } else { unsafe { Bytes::from_slice(b.as_slice(), crate::roc::host()) } })
 }
 
 fn roc_unlane(lane: usize) {

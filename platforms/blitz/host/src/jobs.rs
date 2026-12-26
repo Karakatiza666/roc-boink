@@ -8,7 +8,8 @@
 //!
 //! | Part | Rule |
 //! | --- | --- |
-//! | Pool | at most `limit` threads (the cores less one, 1 to 8; `BOINK_WORKERS`; the spec step `worker-pool N`); a FIFO queue; one job a thread |
+//! | Pool | at most `limit` lanes (the cores less one, 1 to 16; `BOINK_WORKERS`; the spec step `worker-pool N`); one FIFO of tickets (a job, or a fork with chunks left) under `M`; idle lanes wait on `WORK` and take the first ticket; only the main thread starts lanes (`pump`) |
+//! | Forks | docs/design/perf/worker-fork-join.md 5.1 (`jobs/fork.rs`): a service step that forks puts a `Run` ticket in the queue and runs chunks too; a lane takes chunks with one atomic add, on a context of its own for each port and kernel; the results go to the join in chunk order; `BOINK_FORK_SHUFFLE=SEED` runs each fork on its service thread in a seeded random order |
 //! | Guard | a thread calls `guard::adopt_job_thread` (its own guard state and alternate signal stack) and runs each job with `sched::run_on_stack`: the canary, a guard hit and `roc_crashed` lose only that job |
 //! | Stop | a cancel (`Stop`) or a timeout sets the stop flag and calls `guard::interrupt` (SIGUSR2; on Windows a suspend and a new context): Roc code is left at once, host code when it ends; the thread then ends, and what the job held leaks |
 //! | Finish | a canceled `Finish` job runs on (at most `FINISH_NS` with no timeout); its answer is dropped |
@@ -26,10 +27,11 @@ use boink_sched::guard::{self, Reason};
 use boink_sched::sched;
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
+mod fork;
 mod services;
 pub use services::{Event, ROC_HOOKS, ask, close, enable, enabled, open, post};
 
@@ -112,6 +114,8 @@ pub struct Hooks {
     pub setup: fn(u32, u32, RList) -> usize,
     /// One chunk on a lane (consumed) with the shared bytes (borrowed) and the chunk (consumed).
     pub kernel: fn(u32, u32, usize, RList, RList) -> (usize, RList),
+    /// A copy of the list (borrowed) for a lane: the shared bytes of a fork.
+    pub copy: fn(RList) -> RList,
     /// Drop a lane, a join box, a list.
     pub unlane: fn(usize),
     pub unjoin: fn(usize),
@@ -134,8 +138,11 @@ fn no_kernel(_: u32, _: u32, l: usize, _: RList, c: RList) -> (usize, RList) {
     (l, c)
 }
 fn no_list(_: RList) {}
+fn no_copy(_: RList) -> RList {
+    RList::default()
+}
 fn no_event(_: Event) {}
-pub const NO_HOOKS: Hooks = Hooks { serve: no_serve, unserve: no_unserve, join: no_join, setup: no_setup, kernel: no_kernel, unlane: no_unserve, unjoin: no_unserve, drop: no_list, event: no_event };
+pub const NO_HOOKS: Hooks = Hooks { serve: no_serve, unserve: no_unserve, join: no_join, setup: no_setup, kernel: no_kernel, copy: no_copy, unlane: no_unserve, unjoin: no_unserve, drop: no_list, event: no_event };
 
 // ---------------------------------------------------------------- the shared state
 
@@ -159,8 +166,10 @@ struct Ctl {
 /// One job thread, under `M`. The thread removes it when it ends.
 struct Slot {
     ctl: Arc<Ctl>,
-    msg: Option<Vec<u8>>,
+    /// The job it runs (0: none), the fork whose chunks it runs, whether it waits on `WORK`.
     job: u64,
+    fork: Option<Arc<fork::Run>>,
+    idle: bool,
     quit: bool,
     /// Out of the pool: its answers are not delivered.
     detached: bool,
@@ -187,11 +196,32 @@ struct Shared {
     closed: bool,
     wake_asked: bool,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    tickets: VecDeque<Ticket>,
+    /// Lanes that wait on `WORK`: for the wakes of a service thread only. `pump` counts the
+    /// slots that wait or did not start yet.
+    idle_lanes: u32,
+    /// A service thread wants more lanes: the main thread starts them at its next `pump`.
+    spawn_wanted: bool,
+    /// Tests: each service thread runs its forks itself, the chunks in a seeded random order, on
+    /// a fresh or a used lane context at random (`BOINK_FORK_SHUFFLE=SEED`).
+    shuffle: Option<u64>,
 }
 
-static M: Mutex<Shared> = Mutex::new(Shared { slots: Vec::new(), replies: Vec::new(), services: Vec::new(), closed: false, wake_asked: false, wake: None });
+/// The FIFO of work for lanes: a job (its id and message), or a fork with chunks that no thread
+/// took yet.
+enum Ticket {
+    Job { id: u64, msg: Vec<u8> },
+    Fork(Arc<fork::Run>),
+}
+
+/// Chunks and results that the platform glue copied because they were not unique (all builds).
+pub static FORK_COPIES: AtomicU32 = AtomicU32::new(0);
+
+static M: Mutex<Shared> = Mutex::new(Shared { slots: Vec::new(), replies: Vec::new(), services: Vec::new(), closed: false, wake_asked: false, wake: None, tickets: VecDeque::new(), idle_lanes: 0, spawn_wanted: false, shuffle: None });
 /// Signaled when a reply is queued (`wait_reply`).
 static DONE: Condvar = Condvar::new();
+/// Lanes wait on it for a ticket.
+static WORK: Condvar = Condvar::new();
 
 fn lock() -> MutexGuard<'static, Shared> {
     M.lock().unwrap_or_else(|e| e.into_inner())
@@ -207,8 +237,9 @@ impl Shared {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
-    Queued,
-    Running,
+    /// Until it ends: a job that is not in `tickets` runs on the thread whose `job` is its id
+    /// (`where_is`).
+    Pending,
     Finishing,
     Done,
 }
@@ -219,10 +250,7 @@ struct Job {
     finish: bool,
     /// Clock ns; 0: none.
     deadline: u64,
-    /// The message, until a thread takes it.
-    msg: Vec<u8>,
     state: State,
-    thread: Option<u32>,
     waiter: Option<Waiter>,
     /// 0 while pending; then 200, 7 timed out, 11 lost.
     status: u16,
@@ -236,7 +264,6 @@ struct Job {
 
 struct PoolThread {
     ctl: Arc<Ctl>,
-    current: Option<u64>,
 }
 
 struct Main {
@@ -245,7 +272,6 @@ struct Main {
     clock: fn() -> u64,
     notify: fn(Waiter),
     pool: Vec<PoolThread>,
-    queue: VecDeque<u64>,
     jobs: Vec<Job>,
     job_serial: u64,
     thread_serial: u32,
@@ -277,7 +303,6 @@ static MAIN: MainCell = MainCell(UnsafeCell::new(Main {
     clock: no_clock,
     notify: no_notify,
     pool: Vec::new(),
-    queue: VecDeque::new(),
     jobs: Vec::new(),
     job_serial: 0,
     thread_serial: 0,
@@ -305,6 +330,9 @@ pub fn init(cfg: Config) {
     let mut g = lock();
     g.closed = false;
     g.wake = cfg.wake;
+    if let Some(n) = std::env::var("BOINK_FORK_SHUFFLE").ok().and_then(|v| v.parse::<u64>().ok()) {
+        g.shuffle = Some(n);
+    }
     drop(g);
     guard::install_stop();
     m.on = true;
@@ -324,6 +352,9 @@ pub fn deinit() {
     g.closed = true;
     g.wake = None;
     g.replies.clear();
+    // The jobs that wait go; a fork's ticket goes with its service (what it held leaks).
+    g.tickets.clear();
+    g.spawn_wanted = false;
     drop(g);
     if let Some(s) = m.services {
         (s.end)();
@@ -333,7 +364,6 @@ pub fn deinit() {
         stop_thread(serial);
     }
     m.jobs.clear();
-    m.queue.clear();
     m.zombies = 0;
     m.on = false;
 }
@@ -345,7 +375,7 @@ fn default_limit() -> u32 {
         return n.min(64);
     }
     let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) as u32;
-    n.saturating_sub(1).clamp(1, 8)
+    n.saturating_sub(1).clamp(1, 16)
 }
 
 pub fn limit() -> u32 {
@@ -378,8 +408,13 @@ pub fn submit(asker: u64, spec: &str, input: &[u8]) -> u64 {
     m.job_serial += 1;
     let id = m.job_serial;
     let deadline = if timeout == 0 { 0 } else { (m.clock)().saturating_add(timeout.saturating_mul(MS)).max(1) };
-    m.jobs.push(Job { id, asker, finish, deadline, msg, state: State::Queued, thread: None, waiter: None, status: 0, body: Vec::new(), port: 0, opens: false });
-    m.queue.push_back(id);
+    m.jobs.push(Job { id, asker, finish, deadline, state: State::Pending, waiter: None, status: 0, body: Vec::new(), port: 0, opens: false });
+    let mut g = lock();
+    g.tickets.push_back(Ticket::Job { id, msg });
+    if g.idle_lanes > 0 {
+        WORK.notify_one();
+    }
+    drop(g);
     pump();
     id
 }
@@ -456,44 +491,57 @@ fn cancel_job(id: u64) {
         return;
     }
     match j.state {
-        State::Queued => {
-            st().queue.retain(|&q| q != id);
-            free_job(id);
-        }
-        State::Running => {
-            if j.finish {
-                j.state = State::Finishing;
-                if j.deadline == 0 {
-                    j.deadline = (st().clock)().saturating_add(FINISH_NS);
+        State::Pending => match where_is(id) {
+            Where::Queued => free_job(id),
+            Where::Running(t) => {
+                if j.finish {
+                    j.state = State::Finishing;
+                    if j.deadline == 0 {
+                        j.deadline = (st().clock)().saturating_add(FINISH_NS);
+                    }
+                    return;
                 }
-                return;
-            }
-            if let Some(t) = j.thread {
                 stop_thread(t);
+                free_job(id);
             }
-            free_job(id);
-        }
+            // It ended; its reply is not delivered yet, and finds no job.
+            Where::Gone => free_job(id),
+        },
         State::Finishing => {}
         State::Done => free_job(id),
+    }
+}
+
+enum Where {
+    Queued,
+    Running(u32),
+    Gone,
+}
+
+/// Where job `id` is now: in `tickets` (taken out: `Queued`), on a thread, or gone.
+fn where_is(id: u64) -> Where {
+    let m = st();
+    let mut g = lock();
+    if let Some(k) = g.tickets.iter().position(|t| matches!(t, Ticket::Job { id: x, .. } if *x == id)) {
+        g.tickets.remove(k);
+        return Where::Queued;
+    }
+    match m.pool.iter().map(|p| p.ctl.serial).find(|&s| g.slot(s).is_some_and(|s| s.job == id)) {
+        Some(s) => Where::Running(s),
+        None => Where::Gone,
     }
 }
 
 fn free_job(id: u64) {
     let m = st();
     let Some(k) = m.jobs.iter().position(|j| j.id == id) else { return };
-    let j = m.jobs.swap_remove(k);
-    if let Some(t) = j.thread {
-        if let Some(p) = m.pool.iter_mut().find(|p| p.ctl.serial == t && p.current == Some(id)) {
-            p.current = None;
-        }
-    }
+    m.jobs.swap_remove(k);
 }
 
 fn settle(id: u64, status: u16) {
     let Some(j) = find(id) else { return };
     j.status = status;
     j.state = State::Done;
-    j.thread = None;
     if let Some(w) = j.waiter.take() {
         (st().notify)(w);
     }
@@ -501,47 +549,47 @@ fn settle(id: u64, status: u16) {
 
 // ---------------------------------------------------------------- placement
 
+/// Main thread: start lanes for the tickets that no idle lane can take, up to `limit`.
 fn pump() {
     let m = st();
-    while let Some(&id) = m.queue.front() {
-        let Some(serial) = idle_thread() else {
-            if m.pool.is_empty() && m.zombies == 0 {
-                lose_queue("no job thread could be started");
-            }
-            return;
-        };
-        m.queue.pop_front();
-        let Some(j) = find(id) else { continue };
-        let msg = std::mem::take(&mut j.msg);
+    let (mut want, mut jobs_queued) = (0usize, false);
+    {
         let mut g = lock();
-        if let Some(s) = g.slot(serial) {
-            s.msg = Some(msg);
-            s.job = id;
-            s.ctl.cond.notify_one();
+        g.spawn_wanted = false;
+        for t in &g.tickets {
+            match t {
+                Ticket::Job { .. } => {
+                    want += 1;
+                    jobs_queued = true;
+                }
+                Ticket::Fork(r) => want += r.left_to_take(),
+            }
         }
-        drop(g);
-        j.state = State::Running;
-        j.thread = Some(serial);
-        if let Some(p) = m.pool.iter_mut().find(|p| p.ctl.serial == serial) {
-            p.current = Some(id);
+    }
+    loop {
+        let free = lock().slots.iter().filter(|s| !s.detached && (s.idle || !s.ready)).count();
+        if want <= free || m.pool.len() as u32 + m.zombies >= limit() {
+            break;
+        }
+        if spawn().is_none() {
+            break;
         }
     }
-}
-
-fn idle_thread() -> Option<u32> {
-    let m = st();
-    if let Some(p) = m.pool.iter().find(|p| p.current.is_none()) {
-        return Some(p.ctl.serial);
+    if jobs_queued && m.pool.is_empty() && m.zombies == 0 {
+        lose_queue("no job thread could be started");
     }
-    if m.pool.len() as u32 + m.zombies >= limit() {
-        return None;
-    }
-    spawn()
 }
 
 fn lose_queue(why: &str) {
-    let m = st();
-    while let Some(id) = m.queue.pop_front() {
+    let mut ids = Vec::new();
+    lock().tickets.retain(|t| match t {
+        Ticket::Job { id, .. } => {
+            ids.push(*id);
+            false
+        }
+        Ticket::Fork(_) => true,
+    });
+    for id in ids {
         if let Some(j) = find(id) {
             j.body = why.as_bytes().to_vec();
         }
@@ -555,7 +603,7 @@ fn spawn() -> Option<u32> {
     m.thread_serial += 1;
     let serial = m.thread_serial;
     let ctl = Arc::new(Ctl { serial, cond: Condvar::new(), stop: AtomicBool::new(false) });
-    lock().slots.push(Slot { ctl: ctl.clone(), msg: None, job: 0, quit: false, detached: false, ready: false, tid: guard::ThreadId::default() });
+    lock().slots.push(Slot { ctl: ctl.clone(), job: 0, fork: None, idle: false, quit: false, detached: false, ready: false, tid: guard::ThreadId::default() });
     let run = m.run;
     let c2 = ctl.clone();
     let started = std::thread::Builder::new()
@@ -566,7 +614,7 @@ fn spawn() -> Option<u32> {
         lock().slots.retain(|s| s.ctl.serial != serial);
         return None;
     }
-    m.pool.push(PoolThread { ctl, current: None });
+    m.pool.push(PoolThread { ctl });
     Some(serial)
 }
 
@@ -575,12 +623,7 @@ fn spawn() -> Option<u32> {
 fn stop_thread(serial: u32) {
     let m = st();
     let Some(k) = m.pool.iter().position(|p| p.ctl.serial == serial) else { return };
-    let p = m.pool.remove(k);
-    if let Some(id) = p.current {
-        if let Some(j) = find(id) {
-            j.thread = None;
-        }
-    }
+    m.pool.remove(k);
     m.zombies += 1;
     let mut g = lock();
     let mut tid = None;
@@ -588,7 +631,7 @@ fn stop_thread(serial: u32) {
         s.detached = true;
         s.quit = true;
         s.ctl.stop.store(true, Ordering::SeqCst);
-        s.ctl.cond.notify_one();
+        WORK.notify_all();
         if s.ready {
             tid = Some(s.tid);
         }
@@ -624,18 +667,14 @@ pub fn expire(now: u64) {
         let Some(j) = find(id) else { continue };
         j.deadline = 0;
         match j.state {
-            State::Queued => {
-                st().queue.retain(|&q| q != id);
-                settle(id, 7);
-            }
-            State::Running => {
-                if let Some(t) = j.thread {
+            State::Pending => {
+                if let Where::Running(t) = where_is(id) {
                     stop_thread(t);
                 }
                 settle(id, 7);
             }
             State::Finishing => {
-                if let Some(t) = j.thread {
+                if let Where::Running(t) = where_is(id) {
                     stop_thread(t);
                 }
                 free_job(id);
@@ -670,14 +709,12 @@ pub fn deliver() {
             m.zombies = m.zombies.saturating_sub(1);
             continue;
         }
-        let Some(p) = m.pool.iter_mut().find(|p| p.ctl.serial == r.thread) else { continue };
-        if p.current != Some(r.job) {
+        let Some(job) = find(r.job) else { continue };
+        if job.status != 0 {
             continue;
         }
-        p.current = None;
-        let Some(job) = find(r.job) else { continue };
         match job.state {
-            State::Running => {
+            State::Pending => {
                 if r.outcome == Outcome::Done {
                     answered(r.job, r.out);
                 } else {
@@ -686,7 +723,7 @@ pub fn deliver() {
                 }
             }
             State::Finishing => free_job(r.job),
-            _ => {}
+            State::Done => {}
         }
     }
     pump();
@@ -703,13 +740,18 @@ fn answered(id: u64, out: Vec<u8>) {
     settle(id, 11);
 }
 
-/// Jobs in flight, stopped threads that have not ended, or messages of services with no answer.
+/// Jobs or forks in flight, stopped threads that have not ended, or messages of services with no
+/// answer.
 pub fn busy() -> bool {
-    let m = st();
-    m.on && (!m.queue.is_empty() || m.zombies > 0 || m.pool.iter().any(|p| p.current.is_some()) || m.services.is_some_and(|s| (s.waiting)()))
+    st().on && busy_locked(&mut lock())
 }
 
-/// The simulation (`await-work`): 1 a reply waits (call `deliver`), 0 nothing in flight, 2 none
+fn busy_locked(g: &mut Shared) -> bool {
+    let m = st();
+    !g.tickets.is_empty() || m.zombies > 0 || m.services.is_some_and(|s| (s.waiting)()) || m.pool.iter().any(|p| g.slot(p.ctl.serial).is_some_and(|s| s.job != 0))
+}
+
+/// The simulation (`await-work`): 1 a reply or a wish for lanes waits (call `deliver`), 0 nothing in flight, 2 none
 /// came within `ms` of real time.
 pub fn wait_reply(ms: u64) -> u32 {
     if !st().on {
@@ -718,10 +760,10 @@ pub fn wait_reply(ms: u64) -> u32 {
     let end = std::time::Instant::now() + Duration::from_millis(ms);
     let mut g = lock();
     loop {
-        if !g.replies.is_empty() {
+        if !g.replies.is_empty() || g.spawn_wanted {
             return 1;
         }
-        if !busy() {
+        if !busy_locked(&mut g) {
             return 0;
         }
         let now = std::time::Instant::now();
@@ -735,7 +777,10 @@ pub fn wait_reply(ms: u64) -> u32 {
 /// Threads and jobs now, for tests: the pool, the stopped threads not ended, queued, running.
 pub fn counts() -> (usize, u32, usize, usize) {
     let m = st();
-    (m.pool.len(), m.zombies, m.queue.len(), m.pool.iter().filter(|p| p.current.is_some()).count())
+    let mut g = lock();
+    let queued = g.tickets.iter().filter(|t| matches!(t, Ticket::Job { .. })).count();
+    let running = m.pool.iter().filter(|p| g.slot(p.ctl.serial).is_some_and(|s| s.job != 0)).count();
+    (m.pool.len(), m.zombies, queued, running)
 }
 
 // ---------------------------------------------------------------- the thread
@@ -759,38 +804,71 @@ fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) 
         s.tid = tid;
         s.ready = true;
     }
+    let mut contexts: Vec<fork::Context> = Vec::new();
     loop {
-        loop {
-            let s = g.slot(serial).expect("jobs: a slot went");
-            if s.msg.is_some() || s.quit {
-                break;
-            }
-            g = ctl.cond.wait(g).unwrap_or_else(|e| e.into_inner());
-        }
         let s = g.slot(serial).expect("jobs: a slot went");
         if s.quit {
             break;
         }
-        let msg = s.msg.take().unwrap_or_default();
-        let id = s.job;
-        drop(g);
-        let (back, outcome, out, why) = run_job(stack, run, &msg);
-        stack = back;
-        drop(msg);
-        g = lock();
-        let detached = g.slot(serial).is_none_or(|s| s.detached);
-        if g.closed || detached {
+        match g.tickets.front() {
+            None => {
+                g.slot(serial).expect("jobs: a slot went").idle = true;
+                g.idle_lanes += 1;
+                g = WORK.wait(g).unwrap_or_else(|e| e.into_inner());
+                g.idle_lanes -= 1;
+                g.slot(serial).expect("jobs: a slot went").idle = false;
+                continue;
+            }
+            Some(Ticket::Fork(r)) => {
+                if r.left_to_take() == 0 {
+                    g.tickets.pop_front();
+                    continue;
+                }
+                let r = r.clone();
+                r.lanes.fetch_add(1, Ordering::SeqCst);
+                g.slot(serial).expect("jobs: a slot went").fork = Some(r.clone());
+                let dead = fork::dead_contexts(&g, &mut contexts);
+                drop(g);
+                stack = fork::drop_contexts(stack, dead);
+                stack = fork::lane_fork(stack, &r, &mut contexts);
+                g = lock();
+                if let Some(s) = g.slot(serial) {
+                    s.fork = None;
+                }
+                if r.left_to_take() == 0 {
+                    fork::remove_ticket(&mut g, &r);
+                }
+                if r.lanes.fetch_sub(1, Ordering::SeqCst) == 1 {
+                    r.cond.notify_all();
+                }
+            }
+            Some(Ticket::Job { .. }) => {
+                let Some(Ticket::Job { id, msg }) = g.tickets.pop_front() else { unreachable!() };
+                g.slot(serial).expect("jobs: a slot went").job = id;
+                drop(g);
+                let (back, outcome, out, why) = run_job(stack, run, &msg);
+                stack = back;
+                drop(msg);
+                g = lock();
+                let detached = g.slot(serial).is_none_or(|s| s.detached);
+                if g.closed || detached {
+                    break;
+                }
+                g.slot(serial).expect("jobs: a slot went").job = 0;
+                g.replies.push(Reply { thread: serial, job: id, outcome, out, why, service: false, failed: false });
+                DONE.notify_all();
+                let ask = if g.wake_asked { None } else { g.wake.clone() };
+                g.wake_asked = true;
+                drop(g);
+                if let Some(w) = ask {
+                    w();
+                }
+                g = lock();
+            }
+        }
+        if g.closed || g.slot(serial).is_none_or(|s| s.detached) {
             break;
         }
-        g.replies.push(Reply { thread: serial, job: id, outcome, out, why, service: false, failed: false });
-        DONE.notify_all();
-        let ask = if g.wake_asked { None } else { g.wake.clone() };
-        g.wake_asked = true;
-        drop(g);
-        if let Some(w) = ask {
-            w();
-        }
-        g = lock();
     }
     // The end: a stopped thread says so (it counts toward the limit until then).
     let detached = g.slot(serial).is_some_and(|s| s.detached);
@@ -1018,9 +1096,11 @@ mod tests {
             guard::install();
             NOW.store(0, Ordering::SeqCst);
             init(Config { run: test_run, wake: None, clock, notify: |_| {} });
-            enable(Hooks { serve: test_serve, unserve: test_unserve, join: test_join, setup: test_setup, kernel: test_kernel, unlane: test_unlane, unjoin: test_unjoin, drop: test_drop, event: test_event });
+            enable(Hooks { serve: test_serve, unserve: test_unserve, join: test_join, setup: test_setup, kernel: test_kernel, copy: test_copy, unlane: test_unlane, unjoin: test_unjoin, drop: test_drop, event: test_event });
             SETUPS.store(0, Ordering::SeqCst);
             JOINS.store(0, Ordering::SeqCst);
+            LANE_CHUNKS.store(0, Ordering::SeqCst);
+            lock().shuffle = None;
             set_limit(limit);
             Pool(g)
         }
@@ -1172,8 +1252,10 @@ mod tests {
     // the byte i) in P phases on the kernel 0 (`2 x + consts + shared`), with STAMP; the constant
     // bytes are STAMP bytes long, the shared bytes 1 byte. The results of a phase are the chunks
     // of the next. The last join answers the results as text and adds their count to the `Run`.
-    // At stamp 0 a chunk of the byte 7 crashes; at stamp 3 a chunk of the byte 5 never ends. An
-    // `RList` here is a leaked `Vec<u8>`: `a` the pointer, `b` the length, `c` the capacity.
+    // At stamp 0 a chunk of the byte 7 crashes; at stamp 3 a chunk of the byte 5 never ends; at
+    // stamp 4 chunk i spins about 64 - i, so later chunks end first; at stamp 6 chunk 0 waits until
+    // a lane ran a chunk. An `RList` here is a leaked `Vec<u8>`: `a` the pointer, `b` the length,
+    // `c` the capacity.
     fn tl(b: &[u8]) -> RList {
         let mut v = std::mem::ManuallyDrop::new(b.to_vec());
         RList { a: v.as_mut_ptr() as usize, b: v.len(), c: v.capacity() }
@@ -1225,6 +1307,21 @@ mod tests {
         roc(true);
         let consts = unsafe { *(lane as *const usize) };
         let mut v = tv(chunk);
+        let lane_thread = std::thread::current().name().is_some_and(|n| n.starts_with("boink-job-"));
+        if consts == 4 {
+            for i in 0..u64::from(64u8.saturating_sub(v[0])) * 20000 {
+                std::hint::black_box(i);
+            }
+        }
+        if lane_thread {
+            LANE_CHUNKS.fetch_add(1, Ordering::SeqCst);
+        }
+        if consts == 6 && v[0] == 0 {
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while LANE_CHUNKS.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < end {
+                std::thread::yield_now();
+            }
+        }
         if v[0] == 7 && consts == 0 {
             let m = b"boom in a chunk";
             crate::roc::roc_crashed(m.as_ptr(), m.len());
@@ -1237,6 +1334,11 @@ mod tests {
         v[0] = v[0].wrapping_mul(2).wrapping_add(consts as u8).wrapping_add(shared.b as u8);
         roc(false);
         (lane, tl(&v))
+    }
+    static LANE_CHUNKS: AtomicU64 = AtomicU64::new(0);
+    fn test_copy(l: RList) -> RList {
+        // SAFETY: an `RList` of `tl`, borrowed.
+        tl(unsafe { std::slice::from_raw_parts(l.a as *const u8, l.b) })
     }
     fn test_unlane(lane: usize) {
         drop(unsafe { Box::from_raw(lane as *mut usize) });
@@ -1340,17 +1442,20 @@ mod tests {
     }
 
     /// Forks: chunk order, phases, no chunks, a new stamp, a crash in a chunk, a close in a fork.
+    /// The count of setups depends on which threads ran chunks.
     #[test]
     fn a_fork_gives_its_results_in_chunk_order() {
         let _p = Pool::new(1);
         events();
         let p = opened("sum");
         assert_eq!(asked(p, b"fork 5 1 0"), (200, b"1 3 5 7 9 ".to_vec()));
-        assert_eq!(SETUPS.load(Ordering::SeqCst), 1);
+        let s1 = SETUPS.load(Ordering::SeqCst);
+        assert!(s1 >= 1);
         assert_eq!(asked(p, b"fork 3 2 2"), (200, b"9 13 17 ".to_vec()));
-        assert_eq!(SETUPS.load(Ordering::SeqCst), 2);
+        let s2 = SETUPS.load(Ordering::SeqCst);
+        assert!(s2 > s1);
         assert_eq!(asked(p, b"fork 0 1 5"), (200, b"".to_vec()));
-        assert_eq!(SETUPS.load(Ordering::SeqCst), 2);
+        assert_eq!(SETUPS.load(Ordering::SeqCst), s2);
         // The `Run` counted 5 + 3 + 0 results: 1 + 8, and a plain step goes on from it.
         assert_eq!(asked(p, &[1]), (200, b"9".to_vec()));
         assert_eq!(asked(p, b"fork 9 1 0"), (11, b"boom in a chunk".to_vec()));
@@ -1372,6 +1477,71 @@ mod tests {
             assert!(std::time::Instant::now() < end, "the closed service did not stop");
             std::thread::yield_now();
         }
+        // The lane that runs the endless chunk is stopped too.
+        drain();
+        assert_eq!(counts().1, 0);
         assert_eq!(JOINS.load(Ordering::SeqCst), joins);
+    }
+
+    /// The answer of `fork 64 2 4`: (2 x + 5) * 2 + 5 for x = 0 to 63, as text.
+    fn want64() -> Vec<u8> {
+        (0..64u8).map(|x| format!("{} ", x.wrapping_mul(2).wrapping_add(5).wrapping_mul(2).wrapping_add(5))).collect::<String>().into_bytes()
+    }
+
+    #[test]
+    fn a_fork_on_lanes_keeps_chunk_order_with_any_limit() {
+        for limit in [8, 1] {
+            let _p = Pool::new(limit);
+            events();
+            let p = opened("sum");
+            assert_eq!(asked(p, b"fork 64 2 4"), (200, want64()));
+            // One context for each thread and stamp at most: never one for each chunk.
+            assert!(SETUPS.load(Ordering::SeqCst) <= 2 * (u64::from(limit) + 1));
+        }
+    }
+
+    #[test]
+    fn a_shuffled_fork_gives_the_same_answer() {
+        let _p = Pool::new(8);
+        lock().shuffle = Some(7);
+        events();
+        let p = opened("sum");
+        assert_eq!(asked(p, b"fork 64 2 4"), (200, want64()));
+        assert_eq!(asked(p, b"fork 7 1 0"), (200, b"1 3 5 7 9 11 13 ".to_vec()));
+        assert_eq!(LANE_CHUNKS.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn lanes_run_forks_of_two_services_and_a_job() {
+        let _p = Pool::new(4);
+        events();
+        let (a, b) = (opened("sum"), opened("sum"));
+        // The chunk of byte 0 waits until a lane ran a chunk: the fork ends only with lanes.
+        assert_eq!(asked(a, b"fork 2 1 6"), (200, b"7 9 ".to_vec()));
+        assert!(LANE_CHUNKS.load(Ordering::SeqCst) > 0);
+        post(a, 1, 0, b"fork 64 2 4");
+        post(b, 2, 0, b"fork 64 2 4");
+        let j = submit(1, "sum\t0\t0", b"1000");
+        drain();
+        let want = String::from_utf8(want64()).unwrap();
+        let mut got = events();
+        got.sort();
+        assert_eq!(got, [format!("mail 1 200 {want}"), format!("mail 2 200 {want}")]);
+        assert_eq!(settle_all(j), (200, b"499500".to_vec()));
+        release(j);
+    }
+
+    #[test]
+    fn a_service_runs_its_fork_when_every_lane_is_busy() {
+        let _p = Pool::new(1);
+        events();
+        let p = opened("sum");
+        let from = SPINS.load(Ordering::Relaxed);
+        let k = submit(2, "spin\t0\t0", b"");
+        spinning(from);
+        assert_eq!(asked(p, b"fork 4 1 0"), (200, b"1 3 5 7 ".to_vec()));
+        assert_eq!(LANE_CHUNKS.load(Ordering::SeqCst), 0);
+        cancel(k);
+        drain();
     }
 }
