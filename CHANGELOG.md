@@ -9,6 +9,7 @@
 
 - Blitz: the replay of command lists keeps bind groups and texture views, so a list like the one before makes none. A turn's command list is no longer copied before its replay, and each write is copied once. Release builds catch the errors of a frame list with the uncaptured-error callback in place of error scopes. The canvas of a GPU surface is found once, not each turn. The empty lists of `Frame.Raw` have length 0.
 - Blitz: the replay of command lists keeps bind groups and texture views, so a list like the one before makes none. A turn's command list is no longer copied before its replay, and each write is copied once. Release builds catch the errors of a frame list with the uncaptured-error callback in place of error scopes. The canvas of a GPU surface is found once, not each turn.
+- Check hosts: the frame counters have `largest`, the largest single Roc request of one turn (`(host expect frame-stats largest max N)`, web `stat_all(29)`). The web allocator and the DVUI spec hosts feed it (`framestats.note`). rocconstein's browser checks read it to see a store copy that stays inside the allowance of 2 allocations.
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)

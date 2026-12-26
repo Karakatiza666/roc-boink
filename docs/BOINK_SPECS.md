@@ -1151,6 +1151,7 @@ The web check host and the DVUI spec hosts count each turn of a frame loop (`mai
 | `reads` | answers of `read_buffer` given to a turn |
 | `dropped` | `CommandInvalid` and `Unsupported` reports given to a turn |
 | `allocs`, `bytes` | the most Roc allocations and requested bytes of one turn. They include the model box and the list of reports |
+| `largest` | the largest single Roc request (`roc_alloc` or `roc_realloc`) of one turn. A copy of a store is one large request, also when the turn makes no more allocations than before. Web: `stat_all(29)` |
 | `moved` | turns whose command list has another data pointer or capacity than the list before |
 | `shared` | turns whose command list is not held exactly twice at return (the model and `out`); a list that the compiler made at build time counts |
 

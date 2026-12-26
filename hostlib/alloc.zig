@@ -28,6 +28,7 @@
 const std = @import("std");
 const mem = @import("mem.zig");
 const canary = @import("canary.zig");
+const framestats = @import("framestats.zig");
 const rdUsize = mem.rdUsize;
 const wrUsize = mem.wrUsize;
 const alignUp = mem.alignUp;
@@ -777,6 +778,7 @@ pub inline fn reallocOrTrap(ptr: usize, new_length: usize, alignment: usize) usi
 export fn roc_alloc(length: usize, alignment: usize) callconv(.c) ?*anyopaque {
     ROC_BYTES += length;
     ROC_ALLOCS += 1;
+    framestats.note(length);
     return @ptrFromInt(hostAlloc(length, alignment));
 }
 export fn roc_dealloc(ptr: ?*anyopaque, alignment: usize) callconv(.c) void {
@@ -788,6 +790,7 @@ export fn roc_dealloc(ptr: ?*anyopaque, alignment: usize) callconv(.c) void {
 pub inline fn rocRealloc(ptr: usize, new_length: usize, alignment: usize) usize {
     ROC_BYTES += new_length;
     ROC_ALLOCS += 1;
+    framestats.note(new_length);
     return hostRealloc(ptr, new_length, alignment);
 }
 export fn roc_realloc(ptr: ?*anyopaque, new_length: usize, alignment: usize) callconv(.c) ?*anyopaque {

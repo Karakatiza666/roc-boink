@@ -39,6 +39,7 @@ inline fn count(len: usize) void {
     if (!counting) return;
     frame_allocs += 1;
     frame_bytes += len;
+    @import("framestats").note(len);
 }
 
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) ?*anyopaque {
