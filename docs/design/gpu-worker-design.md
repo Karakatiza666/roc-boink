@@ -1001,6 +1001,8 @@ Not kept: a step from the F32 kernel to perturbation or back starts every state 
 
 **Not built.** Zoom-in points are not taken from the coarser level: a quarter of the pixels, but the others of a workgroup run on, so it saves nothing without a list of what is left. Levels up to the limit of the rest while the view moves slowly were tried and not taken (2026-12-26): no more of the screen was sharp, and frames came later. Motion TAA was not tried: it is only worth it if a slow zoom shimmers, which is not judged yet. The samples at rest do not go into the levels, so the first frame of a gesture has one sample.
 
+**A potential improvement, not built: workgroups of 8 by 8 pixels for `whole_*`.** They are 64 by 1 now (`Wgsl.workgroup_size`). A square has pixels with more alike counts, so fewer of them wait for the longest one. Measured with hand-edited kernels on the AMD iGPU (2026-12-26), with the same output: `whole_perturb` about 20% faster in a view of 1e-11, mostly 0 to 30% elsewhere, and one run 13% slower. It needs a change of the generator. Not for `colour` and `lay`, which were 3 to 12% slower with it.
+
 **Numbers.** Before is `b898d79a`, after is the app as it is (2026-12-25, `--opt=speed`, headless Chromium, the AMD RDNA 3 iGPU of
 8.5, 3728 by 1512 pixels, other work on the machine, load 12 to 30). Each cell is before -> after. Jumps, medians of 3; "First complete
 picture" is the picture at the normal limit of the depth, and "All samples" exists only after:
