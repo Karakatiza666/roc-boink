@@ -57,7 +57,7 @@ pub const Options = struct {
     test_throttle: u64 = 0,
     /// `desiredMaximumFrameLatency` of a window surface: 1 (the default, a UI first host) or 2
     /// (one more image in flight: more tolerance to a slow frame, about one refresh more input
-    /// latency). Where an app or host sets 2 is open (frame-pipelining.md Q2).
+    /// latency). On DVUI the app sets it (`Dvui.latency`).
     latency: u8 = 1,
 };
 

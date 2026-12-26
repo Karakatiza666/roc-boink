@@ -5,6 +5,7 @@
 # | Run | Video | Checks |
 # | --- | --- | --- |
 # | counter, windows | offscreen | screenshots of P's target against the goldens, the window shows with its first frame |
+# | counter, frame loop | offscreen | `Dvui.latency` reaches `Present.Options.latency` (1 with no prop, 2 for `Smooth`) |
 # | canvas | offscreen, P 40 ms per record | a GPU canvas in DVUI's pass (goldens), no read-back, `frame!` answers after its present, no wait for a record slot |
 # | frame loop, P 40 ms per record | P's record slots pace the turns, arrival turns come, a hidden window stops the loop (golden) |
 # | frame loop | with no vsync the turns run above 60 a second |
@@ -57,6 +58,11 @@ shot() {
 app counter "$COUNTER" "$HERE/counter.txt" offscreen
 shot counter.png
 shot counter-2.png
+# `Dvui.latency` reaches P's options: 1 with no prop, 2 for `Smooth` (the loop app).
+latency() { # name, want
+	grep -q "^\[host\] gpu: present latency $2\$" "$DIR/$1.err" || bad "$1: present latency is not $2"
+}
+latency counter 1
 app windows "$WINDOWS" "$HERE/windows.txt" offscreen
 shot windows.png
 
@@ -96,6 +102,7 @@ between "loop: 1 s at 40 ms per record" "$slow" 3 $(($(records loop 1 2) + 2))
 between "loop: hidden" "$(turns loop 3 4)" 0 1
 between "loop: shown again" "$(turns loop 4 5)" 2 $(($(records loop 4 5) + 2))
 shot loop.png
+latency loop 2
 # With no slow present and no vsync (offscreen): above the 60 a second of a timer or of max_fps.
 grep -v '#shown' "$HERE/loop.txt" | grep -v '#show$' > "$DIR/loop-fast.in"
 app loop-fast "$LOOP" "$DIR/loop-fast.in" offscreen

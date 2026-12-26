@@ -299,7 +299,7 @@ Step 7 as built (branch perf-w10s7, pin v30.0.0-rb.1):
 | Waits for the GPU | `gpu.waitPoll`: `wgpuDevicePoll` with `timeout_ns` 1 ms in a loop, up to 10000 slices. Used by P's reads and by G's blocking polls in kind 130 (screen texture) and the `screen` read-back (`readBack`). The fence wait holds the snatch lock (read) and a present takes it (write): between slices the present gets it. The polls at the end of G (`deinit`) stay unbounded (P is gone). |
 | G's own surfaces | A host with P gives G no native surface (DVUI has `no_screen`). So G never configures or presents while P presents. A host that does must keep G's configure out of P's present. |
 | Error scopes | Unchanged: one stack per device (step 0 (b)). Acquire and present report no error to the error sink (wgpu-native makes their errors fatal or a status), so they need no scope lock. |
-| Latency | `Present.Options.latency`: 1 (default) or 2, limited to 1..2 at start, read by `configure` (`desiredMaximumFrameLatency`). The DVUI host does not set it (Q2). |
+| Latency | `Present.Options.latency`: 1 (default) or 2, limited to 1..2 at start, read by `configure` (`desiredMaximumFrameLatency`). The DVUI host sets it from `Dvui.latency` of the main window (Q2). |
 | Tests | T-lock-1 (G runs a list and a kind while P waits in the acquire; log: `list_submit` before `acquire`), T-lock-4 (G submits the list of frame f + 1, which writes the sampled canvas, while P is held in the present of frame f; log: `rec_submit(f)` before `list_submit(f+1)` before `present(f)`), T-lock-5 (no round of G while P is held in a configure). New fake surface holds: `fakeHold(.present)`, `fakeHold(.configure)`. No timing. |
 | Mutants | The acquire with both locks or the scope lock (T-lock-1); the present with both locks or the scope lock (T-lock-4); the configure with only the scope lock (T-lock-5); no limit of the latency. |
 | ThreadSanitizer | `gpu_test.zig` with `-fsanitize-thread` passes. TSan reports races inside wgpu-core (malloc, free, memcpy of G's command buffers freed by P's poll): wgpu-native is not instrumented, so its own locks are not seen. A suppression file (`race:wgpu_core`, `race:wgpu_hal`, `race:wgpu_native`) hides them; no race has a Zig frame on top. |
@@ -391,6 +391,6 @@ with `nice -n 10` and `env -u DISPLAY -u WAYLAND_DISPLAY` on the loaded machine.
 | Id | Question |
 | --- | --- |
 | Q1 | Answered: yes. The pin is the fork release v30.0.0-rb.1 until upstream releases. |
-| Q2 | Open. `Present.Options.latency` exists (default 1). Should latency 2 be an app option, an environment variable, or a host default for games only? |
+| Q2 | Answered: an app option, default 1. `Dvui.latency(Smooth)` on the main window sets 2; `Low` (the default) is 1. The host reads it one time, before it starts P. No environment variable and no host default for games. tests/dvui/gpu/run.sh checks that the value reaches `Present.Options`. |
 | Q3 | Is step 8 (early slot release) wanted, given that it changes the pacing of `main.game`? |
 | Q4 | Is a separate `-fsanitize=thread` CI job for `gpu-zig-test` acceptable (CI time)? |

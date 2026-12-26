@@ -86,9 +86,9 @@ fn appName() []const u8 {
     return app_name;
 }
 
-/// Steps 1 and 2: wgpu-native, G and its device, P. `boot` starts G (the host's GPU kinds use the
+/// Steps 1 and 2: wgpu-native, G and its device, P (`latency`: `Dvui.latency`). `boot` starts G (the host's GPU kinds use the
 /// same service). Null, or the exit code after the line of the failed step.
-pub fn startGpu(app: []const u8, boot: *const fn () ?*anyopaque) ?u8 {
+pub fn startGpu(app: []const u8, latency: u8, boot: *const fn () ?*anyopaque) ?u8 {
     app_name = app;
     if (gpu.loadLibrary()) |f| return fail(.{ .library = .{ .path = f.path, .why = f.why } }, true);
     gpu_export.options = .{
@@ -119,7 +119,7 @@ pub fn startGpu(app: []const u8, boot: *const fn () ?*anyopaque) ?u8 {
     if (check) if (std.c.getenv("BOINK_GPU_TEST_THROTTLE")) |v| {
         throttle = std.fmt.parseInt(u64, std.mem.span(v), 10) catch 0;
     };
-    present = Present.start(gpa, s, .{ .wake = &onEvent, .test_delay_ms = delay, .test_throttle = throttle }) catch return fail(.{ .thread = "the present thread" }, true);
+    present = Present.start(gpa, s, .{ .wake = &onEvent, .latency = latency, .test_delay_ms = delay, .test_throttle = throttle }) catch return fail(.{ .thread = "the present thread" }, true);
     return null;
 }
 
@@ -537,6 +537,8 @@ pub fn renderPresent(self: *GpuBackend) void {
         const hidden = c.SDL_GetWindowFlags(self.window) & c.SDL_WINDOW_HIDDEN != 0;
         _ = c.SDL_ShowWindow(self.window);
         if (check) std.debug.print("[host] gpu: window {d} shown with frame {d} (hidden before: {s})\n", .{ r.id, r.handed, if (hidden) "yes" else "no" });
+        // Read back from P: `Options.latency` as `configure` uses it (tests/dvui/gpu/run.sh).
+        if (check) std.debug.print("[host] gpu: present latency {d}\n", .{present.?.latency()});
     }
 }
 
