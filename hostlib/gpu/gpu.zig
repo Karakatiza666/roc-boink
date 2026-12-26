@@ -1115,7 +1115,11 @@ const Pending = struct { tag: u32, stamp: u64, len: u32, status: u16 = 200, at: 
 /// ticket of a kind 136 or 125 (no reads). No slab: nothing to wait for. `sent`: a list of
 /// `Gpu.send!`, whose answer goes to its `Sent`. `submit_ns`: the clock at its submit.
 /// `timed`: the last `time_bytes` of the slab are the list's timestamps.
-const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, timed: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{} };
+/// `raw`: a kind 126, whose answer is the first `raw` bytes of the slab.
+const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, timed: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{}, raw: ?u64 = null };
+
+/// A slab bigger than this goes after a kind 126 that needed it (a big read does not stay).
+const max_kept_slab = 16 * 1024 * 1024;
 
 /// The bytes of the two timestamps of a sent list.
 const time_bytes = 16;
@@ -1430,7 +1434,7 @@ const Gpu = struct {
         if (!g.opened) g.open();
         if (g.fail) |f| return g.textAnswer(f.status, "{s}", .{f.text});
         if (g.isLost()) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
-        if ((j.kind == 125 or j.kind == 136) and !j.unparked and g.park(j)) return null;
+        if ((j.kind == 125 or j.kind == 126 or j.kind == 136) and !j.unparked and g.park(j)) return null;
         return switch (j.kind) {
             120 => .{ .status = 200, .num = 1, .text = g.s.gpa.dupe(u8, g.adapter_text[0..g.adapter_len]) catch &.{} },
             121 => g.pipeline(j),
@@ -2098,7 +2102,7 @@ const Gpu = struct {
     }
 
     // Kind 126: `num` the buffer, `text` "OFFSET\tLEN".
-    fn read(g: *Gpu, j: *Job) Answer {
+    fn read(g: *Gpu, j: *Job) ?Answer {
         const e = g.handles.get(j.num, .buffer) orelse return g.stale(j.num);
         const b = e.obj.buffer;
         const ol = table.parsePair(j.text) orelse return g.textAnswer(9, "read: {s}", .{j.text});
@@ -2106,27 +2110,28 @@ const Gpu = struct {
         const len = ol[1];
         if (off % 4 != 0 or off + len > b.len) return g.textAnswer(9, "read {d}+{d} of {d} bytes (offset: a multiple of 4)", .{ off, len, b.len });
         if (len == 0) return .{ .status = 200 };
+        // Through the slab ring, as a kind 136 (P16): the copy is submitted now, and the answer
+        // comes from `deliver` when the slab is mapped. G does not wait for the GPU.
         const size = table.pad4(len);
-        var d = std.mem.zeroes(c.WGPUBufferDescriptor);
-        d.usage = c.WGPUBufferUsage_MapRead | c.WGPUBufferUsage_CopyDst;
-        d.size = size;
-        const tmp = lib.wgpuDeviceCreateBuffer(g.device, &d) orelse return .{ .status = 8 };
-        defer {
-            lib.wgpuBufferDestroy(tmp);
-            lib.wgpuBufferRelease(tmp);
-        }
+        const slab = g.takeSlab(size) orelse return .{ .status = 8 };
         const enc = lib.wgpuDeviceCreateCommandEncoder(g.device, null);
-        defer lib.wgpuCommandEncoderRelease(enc);
-        lib.wgpuCommandEncoderCopyBufferToBuffer(enc, b.b, off, tmp, 0, @min(size, table.pad4(b.len) - off));
-        const bytes = g.readBack(enc, tmp, size) orelse return g.textAnswer(11, "read: the buffer did not map", .{});
-        if (bytes.len > len) {
-            const exact = g.s.gpa.dupe(u8, bytes[0..@intCast(len)]) catch {
-                g.s.gpa.free(bytes);
-                return .{ .status = 8 };
-            };
-            g.s.gpa.free(bytes);
-            return .{ .status = 200, .body = exact };
-        }
+        lib.wgpuCommandEncoderCopyBufferToBuffer(enc, b.b, off, g.slabs[slab].buf, 0, @min(size, table.pad4(b.len) - off));
+        const cmd = lib.wgpuCommandEncoderFinish(enc, null);
+        lib.wgpuCommandEncoderRelease(enc);
+        lib.wgpuQueueSubmit(g.queue, 1, &cmd);
+        lib.wgpuCommandBufferRelease(cmd);
+        g.mapSlab(slab, size);
+        var none: std.ArrayList(Pending) = .empty;
+        // Out of memory: the slab stays used (its map is pending), as for kind 125.
+        g.queueBatch(.{ .slab = slab, .ticket = j.ticket, .used = size, .submit_ns = monoNs(), .raw = len }, &none) catch return .{ .status = 8 };
+        return null;
+    }
+
+    /// The answer of a kind 126: the bytes it asked for.
+    fn rawAnswer(g: *Gpu, b: Batch, mapped: []const u8, len: u64) Answer {
+        if (b.lost) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
+        if (mapped.len < len) return g.textAnswer(11, "read: the buffer did not map", .{});
+        const bytes = g.s.gpa.dupe(u8, mapped[0..@intCast(len)]) catch return .{ .status = 8 };
         return .{ .status = 200, .body = bytes };
     }
 
@@ -2806,8 +2811,14 @@ const Gpu = struct {
             }
         }
         defer if (b.slab) |s| {
-            if (g.slabs[s].ok.load(.acquire)) lib.wgpuBufferUnmap(g.slabs[s].buf);
-            g.slabs[s].used = false;
+            const sl = &g.slabs[s];
+            if (sl.ok.load(.acquire)) lib.wgpuBufferUnmap(sl.buf);
+            sl.used = false;
+            if (b.raw != null and sl.cap > max_kept_slab) {
+                lib.wgpuBufferDestroy(sl.buf);
+                lib.wgpuBufferRelease(sl.buf);
+                sl.* = .{};
+            }
         };
         // `busy_ns` (design 6): the GPU's timestamps of a sent list; else the clock, the end minus
         // the later of the submit and the end of the list before it on this device.
@@ -2818,6 +2829,7 @@ const Gpu = struct {
             g.last_end_ns = now;
         }
         if (b.dropped) return;
+        if (b.raw) |n| return g.s.answer(b.ticket, g.rawAnswer(b, mapped, n));
         const stamped = if (b.timed and mapped.len >= time_bytes) g.gpuNs(mapped[mapped.len - time_bytes ..]) else null;
         if (b.sent) return g.sentDone(b.ticket, g.taskAnswer(b, mapped, .{ .ns = stamped orelse busy, .exact = stamped != null }));
         if (b.ticket != 0) return g.s.answer(b.ticket, g.taskAnswer(b, mapped, null));

@@ -110,6 +110,8 @@ muts = [
     ("gate: the samples of a record are not filled", P, "const samples = Samples.of(r);", "const samples: Samples = .{};", "present: two records"),
     ("gate: the overflow of the samples is ignored", P, "if (sm.all) snap.all = true;", "", "present: the gate falls back"),
     ("gate: a kind behind a gated list runs first", G, "                } else {\n                    deferred = true;\n                    if (!head.gate_waited) {", "                } else if (s.jobs.items.len > 1 and s.jobs.items[1].op == .kind) {\n                    job = s.jobs.orderedRemove(1);\n                } else {\n                    deferred = true;\n                    if (!head.gate_waited) {", "present: the gate keeps the order"),
+    ("126: the read waits for the GPU on G", G, "        g.mapSlab(slab, size);\n", "        g.mapSlab(slab, size);\n        if (g.readBack(lib.wgpuDeviceCreateCommandEncoder(g.device, null), g.upload, 0)) |x| g.s.gpa.free(x);\n", "kind 126 goes through"),
+    ("126: the read does not wait for a free slab", G, "if ((j.kind == 125 or j.kind == 126 or j.kind == 136) and", "if ((j.kind == 125 or j.kind == 136) and", "a full ring of slabs"),
     ("stop: detachPresent not called", P, "        p.s.detachPresent();\n        for (p.wins.items) |w| {", "        for (p.wins.items) |w| {", "present: stop with a gated list"),
     # The recording side of a window of the DVUI GPU host (uirec.zig; uirec_test.zig).
     ("uirec: no mouse motion scale", R, "else pixel_width / window_width;", "else pixel_width / window_width * 0 + 1.0;", "uirec: the mouse"),

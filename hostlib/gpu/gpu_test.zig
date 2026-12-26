@@ -484,7 +484,10 @@ const Fixture = struct {
     }
     /// `frame_scopes`: `gpu.Options.frame_scopes` (null: on in Debug builds).
     fn initScopes(n: u32, frame_scopes: ?bool) !?Fixture {
-        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend(), .frame_scopes = frame_scopes });
+        return initWith(n, frame_scopes, null);
+    }
+    fn initWith(n: u32, frame_scopes: ?bool, log: ?*gpu.EventLog) !?Fixture {
+        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend(), .frame_scopes = frame_scopes, .log = log });
         errdefer s.stop();
         (try open(s)) orelse {
             s.stop();
@@ -756,11 +759,19 @@ test "a full ring of slabs: the list runs, its reads are refused, in ask order" 
     }
     f.s.sync();
     try std.testing.expect(f.s.takeFrame() == null);
-    // The ninth list ran.
-    var r = call(f.s, 126, f.buf, "0\t4", "", 0);
-    defer r.deinit(gpa);
-    try std.testing.expectEqual(@as(u32, 9), u32At(r.body, 0));
+    // The ninth list ran. A kind 126 needs a slab too (P16): it waits for the ring.
+    const rt = try f.s.submit(126, f.buf, "0\t4", "", 0);
+    f.s.sync();
+    if (f.s.take(rt)) |x| {
+        var y = x;
+        y.deinit(gpa);
+        return error.TestUnexpectedResult;
+    }
     f.s.testKeepMaps(false);
+    var r = f.s.wait(rt);
+    defer r.deinit(gpa);
+    try expectStatus(200, &r);
+    try std.testing.expectEqual(@as(u32, 9), u32At(r.body, 0));
     var out: [16]Read = undefined;
     var tag: u32 = 1;
     while (tag <= 9) {
@@ -781,6 +792,46 @@ test "a full ring of slabs: the list runs, its reads are refused, in ask order" 
     defer t.deinit(gpa);
     try expectStatus(200, &t);
     try std.testing.expectEqual(@as(u32, 200), (try readsOf(t.body, &out))[0].status);
+}
+
+test "kind 126 goes through the slab ring: G does not wait for the GPU (T-126)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fixture.initWith(16, null, &log) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    var w = call(f.s, 124, f.buf, "0", &.{ 5, 0, 0, 0, 6, 0, 0, 0 }, 0);
+    defer w.deinit(gpa);
+    try expectStatus(200, &w);
+    const polls = f.s.pipeStats().g_wait_polls;
+    f.s.testKeepMaps(true);
+    const rt = try f.s.submit(126, f.buf, "4\t4", "", 0);
+    // A frame list behind the read runs; its arrival is held as the read is.
+    var l = try List.init();
+    defer l.deinit();
+    try l.write(f.buf, 0, &.{7});
+    try l.read(f.buf, 0, 4, 1);
+    try f.s.frameList(l.b.items, 1, false);
+    f.s.sync();
+    try std.testing.expect(f.s.takeFrame() == null);
+    if (f.s.take(rt)) |x| {
+        var y = x;
+        y.deinit(gpa);
+        return error.TestUnexpectedResult;
+    }
+    try std.testing.expect(log.find(.list_run, 1) != null);
+    f.s.testKeepMaps(false);
+    var r = f.s.wait(rt);
+    defer r.deinit(gpa);
+    try expectStatus(200, &r);
+    try std.testing.expectEqual(@as(usize, 4), r.body.len);
+    try std.testing.expectEqual(@as(u32, 6), u32At(r.body, 0));
+    var a: gpu.Answer = .{ .status = 0 };
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    const reads = try expectReads(f.s, &out, 1, &a);
+    try std.testing.expectEqual(@as(u32, 7), u32At(reads[0].data, 0));
+    // No blocking poll on G for the read.
+    try std.testing.expectEqual(polls, f.s.pipeStats().g_wait_polls);
+    try std.testing.expectEqual(@as(usize, 0), log.count(.g_wait_poll));
 }
 
 test "a lost device: pending reads answer 11 and the loss is reported" {

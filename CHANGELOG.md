@@ -26,6 +26,8 @@
 
 - DVUI GPU host: the gate of a frame list is per surface. A list waits only for the records handed before it that sample a canvas that the list writes (a render pass target or a storage texture of a dispatch). A list that writes no such canvas, such as most arrival lists, runs at once. A record that samples more than 8 canvases makes the lists wait for all records, as before. The order of the queue does not change.
 
+- DVUI, Android and macOS GPU hosts: a task's buffer read (kind 126) goes through the ring of mapped buffers, as a task list does. The GPU thread no longer waits for the GPU during a read, so frame lists and the present thread do not stop for it. The read makes no new staging buffer; a read that needs a buffer over 16 MiB gives it back after its answer.
+
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)
