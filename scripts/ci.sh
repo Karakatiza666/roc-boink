@@ -520,6 +520,9 @@ esac
 JOBS=${CI_JOBS:-}
 mkdir -p "$OUT" "$ROOT/.tmp/tmp"
 export TMPDIR=$ROOT/.tmp/tmp
+# The steps that run `zig build release` make no rocco bundle unless the caller names a
+# rocconstein release (scripts/release.sh).
+export ROCCONSTEIN_URLS=${ROCCONSTEIN_URLS:-none}
 RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig

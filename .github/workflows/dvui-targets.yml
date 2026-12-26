@@ -220,6 +220,9 @@ jobs:
             echo "$HOME/shim" >> "$GITHUB_PATH"
           fi
       - name: The web release (core, html, boink)
+        env:
+          # No rocco bundle: rocconstein has no release yet (scripts/release.sh, docs/RELEASING.md).
+          ROCCONSTEIN_URLS: none
         run: mkdir -p .tmp/ci-logs; set -o pipefail; tools/zig/zig build release -Dversion="$VERSION" 2>&1 | tee .tmp/ci-logs/release.log
       - name: The DVUI hosts and the boink of each target
         run: |

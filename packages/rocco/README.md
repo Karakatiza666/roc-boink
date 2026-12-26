@@ -35,8 +35,6 @@ The `ci.sh` step `rocco` runs the checks of this package and those of `tests/roc
 | `types` | the Boink values fit the `where` clauses of `gpu`, `input` and `phys-worker` |
 | `rocks` | a game on this package in a browser (`tests/rocco/web.sh`, after `zig build host`) |
 
-## TODO
+## Release
 
-| Row | Work |
-| --- | --- |
-| RS13 | `scripts/release.sh` bundles `rocco`: it turns the `core` path into the core URL and each `.tmp/rocconstein` path into the URL of the rocconstein 0.1.0 bundle. Then `.rocconstein-version` names the 0.1.0 tag commit, and `rocco` leaves `PENDING` in `scripts/package-toml.py` |
+`scripts/release.sh` makes the bundle `rocco`: it turns the `core` path into the core URL of the release, and each `.tmp/rocconstein` path into the URL of that bundle in the rocconstein release that `ROCCONSTEIN_URLS` names (docs/RELEASING.md "rocconstein and roc-boink"). At the rocconstein 0.1.0 release, `.rocconstein-version` moves to its tag commit.

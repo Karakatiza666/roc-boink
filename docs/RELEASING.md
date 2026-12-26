@@ -10,7 +10,7 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 
 Every file goes into `dist/VERSION/`, and from there to the release page. A release page has no directories.
 
-**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are eighteen: nine packages, eight platforms and one app.
+**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are nineteen: ten packages, eight platforms and one app.
 
 | Bundle | Kind in `manifest.json` | Made by | Row in `urls.txt` |
 |---|---|---|---|
@@ -20,6 +20,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `roc-boink-valid` | package | `scripts/release.sh` | yes |
 | `roc-boink-markdown` | package | `scripts/release.sh` | yes |
 | `roc-boink-appkit` | package | `scripts/release.sh` | yes |
+| `rocco` | package | `scripts/release.sh`, with `ROCCONSTEIN_URLS` (below) | yes |
 | `roc-boink-web` | platform | `scripts/release.sh` | yes |
 | `roc-boink-blitz` | platform | `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-plugin-api` | package | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
@@ -89,6 +90,16 @@ The plugin platform and the macOS platform have no header file: a plugin names `
 
 `roc-boink-web` is the one web platform URL. Its root is the release platform (the release host, the release law), so `roc build app.roc` is the production build. `check/` holds the check platform (the check host, the render law) and `dev/` the dev platform (the dev host, `dev_specs`, and in `dev/www/` the files of the `boink dev` server), each a whole platform directory with its own `main.roc`, `Host.roc`, `Law.roc`, `Task.roc`, `WebSocket.roc` and `targets/wasm32/host.wasm`; the license files are at the root only. `boink check`, `boink build --check` and `boink dev` build an app that names the URL on `check/` or `dev/` with `roc --replace-dep <URL> <roc cache>/<hash>/check/main.roc` (`zig/boink/src/stage.zig`).
 
+## rocconstein and roc-boink
+
+The bundle `rocco` (`packages/rocco`, `roc-boink/rocco` in a Talon registry) names the packages of [rocconstein](https://github.com/Karakatiza666/rocconstein) by the URLs of one rocconstein release. rocconstein names no bundle of roc-boink. So the releases go in this order:
+
+1. rocconstein 0.1.0, from a checkout of rocconstein: `scripts/release.sh 0.1.0`, then its upload and tag.
+2. roc-boink 0.0.9, with the bundle `rocco`. Give `ROCCONSTEIN_URLS` the `urls.txt` of step 1 (section 2). Set `.rocconstein-version` to the commit of the rocconstein tag 0.1.0, so that the `ci.sh` step `rocco` checks what the bundle names.
+3. rocconstein moves its `.roc-boink-version` to the commit of the roc-boink tag 0.0.9. It makes no new release.
+
+The plugin `plugins/rocco` is a stub with no `main.roc`: no release script reads it, and there is no bundle `plugin-rocco` yet.
+
 ## Running long jobs
 
 The builds below are long and use much memory. On a machine that is shared, run each through `scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND`. It takes a free slot of its tier, caps the memory and sets a time limit. A job is 600 s at most. See [Capped jobs](DEVELOPING.md#capped-jobs).
@@ -126,13 +137,20 @@ The first command prints nothing. The second shows the release commit.
 Build the hosts and `boink`, then make the release:
 
 ```
-tools/zig/zig build release -Dversion=VERSION
+curl -sSfL -o .tmp/rocconstein-urls.txt https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/urls.txt
+ROCCONSTEIN_URLS=.tmp/rocconstein-urls.txt tools/zig/zig build release -Dversion=VERSION
 ```
+
+`ROCCONSTEIN_URLS` is required: the `urls.txt` of the rocconstein release that the bundle `rocco` names (a path from the root of the repository, or an absolute path). The script replaces the `core` path of `packages/rocco` by the core URL of this release, and each path into `.tmp/rocconstein` by the URL of that package. It stops when the variable is not set, or when the file has no row for a package that `rocco` names. When the bundle files lie beside `urls.txt`, the checks take them from there; else Roc downloads them.
+
+For a dry run before rocconstein has a release, make the rocconstein release folder first, in a checkout of rocconstein: `scripts/release.sh 0.1.0 '' DIR`, then give `ROCCONSTEIN_URLS=DIR/urls.txt` here. `BOINK_DIR=dist/VERSION scripts/release-check.sh DIR` in that checkout then checks its examples on the two releases. The later steps of this page that fill a Roc cache from `dist/VERSION` download the rocconstein bundles, so they need the published rocconstein release.
+
+`ROCCONSTEIN_URLS=none` makes a release without `rocco`. It is for CI and local builds only (`ci.sh` sets it when the caller does not): never publish such a release.
 
 `zig build release` builds the hosts and `boink`, then runs `scripts/release.sh VERSION`. You can also run the script by itself after `tools/zig/zig build`:
 
 ```
-scripts/release.sh VERSION [base_url] [out_dir]
+ROCCONSTEIN_URLS=FILE scripts/release.sh VERSION [base_url] [out_dir]
 ```
 
 The default `base_url` is `https://github.com/Karakatiza666/roc-boink/releases/download/VERSION`. The default `out_dir` is `dist/VERSION`. The script replaces `out_dir` as a whole, and only after every check passed. It refuses an `out_dir` that has files and no `urls.txt`.

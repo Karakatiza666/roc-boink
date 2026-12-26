@@ -31,10 +31,6 @@ SOURCES = {
     "boink": "platforms/boink-tool/app",
 }
 
-# Bundles with a source that no release script makes yet. TODO(RS13): scripts/release.sh makes
-# rocco; remove it from here then.
-PENDING = {"rocco"}
-
 KEYS = {"description", "tags", "license", "docs", "examples"}
 DROPPED = {"roc", "roc-lang", "package", "library", "platform"}
 MAX_BYTES = 16 * 1024
@@ -155,7 +151,7 @@ def check_all():
     import glob
 
     made = "".join(open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(ROOT, "scripts", "release*.sh")))
-    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in SOURCES if name not in PENDING and not re.search(r"(bundle |NAME=)" + re.escape(name) + r"(?![\w-])", made)]
+    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in SOURCES if not re.search(r"(bundle |NAME=)" + re.escape(name) + r"(?![\w-])", made)]
     for b in bad:
         print(f"package-toml: {b}", file=sys.stderr)
     if bad:

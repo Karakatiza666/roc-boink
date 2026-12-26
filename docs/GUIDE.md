@@ -11,6 +11,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
 - [GPU compute and workers](#gpu-compute-and-workers)
+- [Games with rocconstein](#games-with-rocconstein)
 - [HTTP](#http)
 - [Loads and the cache](#loads-and-the-cache)
 - [Storage](#storage)
@@ -625,6 +626,39 @@ Software adapters (lavapipe, SwiftShader, WARP) are not used for an app that a p
 | `examples/blitz/mandelbrot` | The same app in a native window on Blitz, with the same tasks (`examples/mandelbrot/explorer`) |
 
 Both name released bundles in their headers. The package `mandelbrot` (the orbit, the kernels and the render) works by path from a checkout. It imports neither `core` nor a platform. Its numbers beyond `F64` are the released packages [bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [floatexp](https://github.com/Karakatiza666/roc-floatexp).
+
+## Games with rocconstein
+
+[rocconstein](https://github.com/Karakatiza666/rocconstein) is a game engine as pure Roc packages: entity stores, a fixed-step game spec, deterministic physics, GPU compute, drawing and input. Its packages import no platform. The package `rocco` of this repository connects them to Boink (`roc-boink/rocco` in a Talon registry). Apps import it as `rocco`.
+
+| Module | What it gives |
+| --- | --- |
+| `RoccoFrame` | the `Frame.Spec` of a game loop, the labels of a game, the `Frame.Out` of a turn, and the copy of draw commands into the command list of the frame |
+| `RoccoGpu` | the device and surface, the GPU objects of `Solid` (3D) and `Sprites` (2D) scenes, the resize loops, and the error line of a load task |
+| `RoccoWorker` | the physics service of the rocconstein package `phys-worker`, and how a load task opens it |
+| `RoccoInput` | the actions of the rocconstein package `input` from the controls of a frame |
+
+The header of an app names `rocco` and each rocconstein package that the app imports by URL. `core` is the core package of Boink, and `rb` is the core package of rocconstein:
+
+```roc
+app [Model, main] {
+	pf: platform "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-web-<hash>.tar.zst",
+	core: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-core-<hash>.tar.zst",
+	html: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-html-<hash>.tar.zst",
+	rocco: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/rocco-<hash>.tar.zst",
+	rb: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/core-<hash>.tar.zst",
+	draw: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/draw-<hash>.tar.zst",
+	input: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/input-<hash>.tar.zst",
+	phys_worker: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/phys-worker-<hash>.tar.zst",
+	roc: "<the Roc nightly of the release>",
+}
+```
+
+The `urls.txt` of each release gives the URLs, and its `header.roc` the Roc nightly.
+
+All rocconstein URLs of an app must be of one rocconstein release, the one that `rocco` names. Roc takes two URLs of one package as two packages with two sets of types, and the compiler refuses the mix. Roc-boink 0.0.9 names rocconstein 0.1.0.
+
+The [rocconstein README](https://github.com/Karakatiza666/rocconstein#readme) describes the packages and their examples.
 
 ## HTTP
 

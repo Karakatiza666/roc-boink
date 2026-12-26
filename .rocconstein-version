@@ -1,4 +1,5 @@
 # The rocconstein commit that packages/rocco and its checks build against
-# (scripts/fetch-rocconstein.sh). TODO(RS13): the 0.1.0 tag commit once it is released.
+# (scripts/fetch-rocconstein.sh). At the rocconstein 0.1.0 release it
+# moves to the tag commit (docs/RELEASING.md "rocconstein and roc-boink").
 repo=https://github.com/Karakatiza666/rocconstein
 commit=bde60623e3689144c9a9444df098da79a073f836
