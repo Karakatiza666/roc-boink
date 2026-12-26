@@ -29,8 +29,8 @@ import Series
 ## Beside the picture there are layers: grids of field words alone, 4 bytes a pixel, so many
 ## of them fit (`slots!`). `show!` puts a `Scene`, a picture and up to five layers, into the
 ## surface as any view sees it, with no iteration, and `lay!` puts one into a layer. While a view
-## moves, the layers are the octave levels of `Levels`: a tile of one is a small picture in `tiles!`, drawn
-## with `piece!`.
+## moves, the layers are the octave levels of `Levels`: a tile of one is solved in bands
+## of rows with no states (`band_list`).
 Render :: [].{
 
 	## The buffers of a picture of at most `capacity` pixels: its states, `now`, the buffer

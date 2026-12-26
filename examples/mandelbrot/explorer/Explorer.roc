@@ -580,6 +580,9 @@ draw! = |io| {
 	)?
 	# This task shows the view from here on. No wait before the reads, so they are of one moment.
 	io.cancel!("live")
+	# `first!` takes its key when the task begins, so this may come before that of a short gesture: the task then begins beside
+	# the render, which has the buffers to itself (`Slots.tile`, `Slots.spare`). With no ticket left it waits for the next gesture.
+	io.write!(|m| { ..m, taken: m.ticket })
 	io.cancel!("fill")
 	io.cancel!("orbit")
 	# A render is of a view at rest: no motion is left over for the next gesture. A view that shares
@@ -642,11 +645,12 @@ draw! = |io| {
 		show!().map_err(gpu_error)?
 	}
 	before = level_for(io.read!(|m| m), area)
-	# The pixels of the view, each to its end at once and shown as they come. The passes after it have only those left that are
-	# inside up to the limit of the depth: they read and write the states of every pixel.
+	# In F32 the pixels of the view, each to its end at once and shown as they come: the passes, which read and write the states of
+	# every pixel, have none left. With an orbit the passes draw them: with bands first, up to the limit of the depth, two of three
+	# jumps were sharp sooner and one later.
 	own_pixels = |m|
 		match (m.lattice, m.slots) {
-			(Some(l), Some(slots)) => Levels.exact_work(l.lattice, Explorer.planned(m), { ..Explorer.screen(m), view: area }, slots.all.len().to_u32_wrap())
+			(Some(l), Some(slots)) if method == Direct => Levels.exact_work(l.lattice, Explorer.planned(m), { ..Explorer.screen(m), view: area }, slots.all.len().to_u32_wrap())
 			_ => Nothing
 		}
 	_ = levels!(io, gpu, painter, None, own_pixels, || show!().map_err(gpu_error))?
@@ -1359,6 +1363,8 @@ lacks = |m| {
 # `fill_in!`, and the render of the old view is canceled (`ctx.cancel!("render")`).
 follow! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 follow! = |io| {
+	# After a gesture that was over before this task began there is a render already. This task ends with a new one.
+	io.cancel!("render")
 	device = GpuDevice.open!(io).map_err(gpu_error)?
 	surface = device.surface!("fractal").map_err(gpu_error)?
 	(width, height) = (surface.width, surface.height)

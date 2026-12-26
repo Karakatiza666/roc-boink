@@ -308,9 +308,15 @@ const empty = (c) => {
   for (let y = 0; y < c.height; y++) for (let x = 0; x < 40; x++) if (c.hex.substr((y * c.width + x) * 8, 8) === '000000ff') black++;
   return black / (40 * c.height);
 };
+// A strip comes in bands: the one that is returned stays as it is for 300 ms.
 async function filled() {
   let now = null;
   await until(async () => empty((now = await canvas())) < 0.9, 10000);
+  await until(async () => {
+    const before = now;
+    await new Promise((done) => setTimeout(done, 300));
+    return (now = await canvas()).hex === before.hex;
+  }, 10000);
   return now;
 }
 // The strip of 40 pixels that a drag to the right uncovers has the picture already, of a coarser level:
