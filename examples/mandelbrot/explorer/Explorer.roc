@@ -1363,8 +1363,10 @@ lacks = |m| {
 # `fill_in!`, and the render of the old view is canceled (`ctx.cancel!("render")`).
 follow! : Io(Explorer.Model) => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 follow! = |io| {
-	# After a gesture that was over before this task began there is a render already. This task ends with a new one.
-	io.cancel!("render")
+	# After a gesture that was over before this task began there may be a render already. This task ends with a new one.
+	if io.read!(|m| m.drag == Idle and m.glide == 0 and !Camera.coasting(m.fling)) {
+		io.cancel!("render")
+	}
 	device = GpuDevice.open!(io).map_err(gpu_error)?
 	surface = device.surface!("fractal").map_err(gpu_error)?
 	(width, height) = (surface.width, surface.height)

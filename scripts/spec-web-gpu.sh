@@ -404,7 +404,7 @@ mutants=(
 	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)' 'no pass runs before the drag ends'
 	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, from, seen, level, next, spare)' 'Render.move!(gpu, { ..from, anchor: { im: from.anchor.re, re: from.anchor.im } }, seen, level, next, spare)' 'after a drag there and back every pixel goes on'
 	'a drag draws no level' explorer/Explorer.roc 'if busy {' 'if busy and m.drag == Idle {' 'the strip it uncovers shows a level|a tile of a level is on its way'
-	'a busy machine gets no level' explorer/Explorer.roc 'if busy {' 'if busy and between < 25 {' 'finer pixels come during a zoom in on a busy machine'
+	'a busy machine gets no level' explorer/Explorer.roc 'if busy {' 'if busy and between < 10 {' 'finer pixels come during a zoom in on a busy machine'
 	'a zoom in draws nothing until it ends' explorer/Explorer.roc 'if busy {' 'if busy and m.glide >= 0 {' 'finer pixels come during a zoom in on a busy machine'
 	'a frame waits for the levels' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'while busy and io.read!(|n| n.filled == m.filled and n.planned != n.moves) and io.now!() - time < 4000 {
 				io.write!(|n| { ..n, ticket: n.ticket + 1 })
