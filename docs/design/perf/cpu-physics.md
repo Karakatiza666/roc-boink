@@ -379,6 +379,21 @@ A static body or a kinematic body that touches two chunks is sent in both; it is
 | Parallel broad phase | the grid build is O(n) with counting sorts; it is a small part next to the narrow phase | chunks by bucket range |
 | Parallel characters, bullets, asks | few of them | |
 
+### 8.7 Next extension when needed: graph colouring inside a large island
+
+User decision (2026-12-26): stage 2 uses islands only. Graph colouring is the next extension, done only when a measurement shows that one large island limits the step. It is not planned now.
+
+| Item | Rule |
+| --- | --- |
+| When to start | A measured scene where the largest island holds most of the step time on a pool of 4 or more threads (for example a large pile), after S14 |
+| What it does | Give each contact constraint of a large island a colour, so that no two constraints of one colour share a dynamic body. The constraints of one colour solve in parallel; the colours solve one after another, in each pass |
+| Determinism | Colours are given in a fixed order (constraint key order, a<<32\|b), with a fixed colour count and one overflow set that solves on one thread. The result must not depend on the thread count |
+| Threshold | Only islands above a size bound get colours; smaller islands keep the fork per island of 8.2 |
+| Cost on the fork API | One barrier per colour per pass. With message-based jobs that is too many forks (8.6). It fits a host with shared memory for Roc jobs (docs/design/perf/web-shared-memory.md on the web; native lanes), or the large island split of Jolt as a coarser form |
+| Golden file | The solve order changes, so the golden changes once more, with the reason recorded as in section 7 |
+| Prior art | Box2D v3 (constraint graph colours with an overflow set), Bepu (constraint batches), Jolt (large island splitter) |
+| Not chosen | Spatial domain decomposition (regions with ghost borders): the method of simulation across processes or machines. On one machine it adds border copies and makes results harder to keep deterministic. Record only, for a server that splits a world across processes |
+
 ## 9. Implementation plan
 
 Each step is one commit or a few. Stage 1 steps S2 to S8 change no golden word until S9 is ready: they are on one branch, and each commit that changes bits updates `Golden.roc` and `golden.txt` with an x64 run so that each commit is green; the branch goes to main as one unit, so main sees one golden change. If the machine cannot run the three targets, the branch does not merge.
