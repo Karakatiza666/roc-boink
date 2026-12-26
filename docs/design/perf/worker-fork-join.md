@@ -1,6 +1,6 @@
 # Worker fork and join: split, work, join on the host pool
 
-Status: design, not built. Date: 2026-12-26. Work package W11 of the perf-010 review (findings P4, P13, P17), and the plan of W13 (P3 (e)). The CPU physics design (`docs/design/perf/cpu-physics.md` on branch perf-010, section 8.1) lists what it needs from this API (N1 to N5). Section 11 maps each need to this design.
+Status: steps 1 to 3 built on branch perf-w11 (see section 16 for what differs from this text); steps 4 to 7 not built. Date: 2026-12-26. Work package W11 of the perf-010 review (findings P4, P13, P17), and the plan of W13 (P3 (e)). The CPU physics design (`docs/design/perf/cpu-physics.md` on branch perf-010, section 8.1) lists what it needs from this API (N1 to N5). Section 11 maps each need to this design.
 
 Trees and marks:
 
@@ -504,3 +504,21 @@ Rows for `.tmp/perf/measure-later.md`:
 5. Web shared memory: plan an opt-in `boink build` flag for cross-origin isolated sites later, or drop it?
 6. May the read-only solver rule (10.3) change the golden hashes in W12?
 7. One FIFO for jobs and forks (proposed), or chunks first?
+
+## 16. As built (steps 1 to 3)
+
+| Topic | Design text | As built | Why |
+| --- | --- | --- | --- |
+| Entry name | `roc_join` | `roc_fork_join` (`fork_join_for_host`) | `roc_join` is already the hosted `Host.join!` on DVUI and Blitz. |
+| `Turn` | an alias | a transparent nominal type (`:=`) | Roc aliases cannot be recursive; `::` would hide the tags outside `Worker`. |
+| `Worker.service` | wraps its step in `forking` | its own `plain_of` path | Wrapped steps mixed up services at `--opt=speed` on the pinned Roc. |
+| Locks | `M` splits into `Q` and `R` | one lock `M`, with the new condition `WORK` | Fewer changes; lanes take `M` once a ticket and once a fork, not once a chunk. Measure later. |
+| Spawn | any thread under `Q` | the main thread only: a service thread sets `spawn_wanted` and calls `wake`; `waitReply` sees it | Threads are started and ended in one place. Until new lanes start, the service thread runs the chunks itself (help). |
+| Shared bytes | one list for all lanes, with the static mark | the service thread uses the list; each lane makes its own copy once a fork (hook `copy`) | Roc refcounts are not atomic. The static mark (F9) is not tried yet. Measure later. |
+| Consts | a static list | each lane context gets a copy at `setup` | As for shared bytes. |
+| Lane contexts | per lane, keyed by port and kernel | per lane, keyed by port and kernel, with the stamp; dropped at the next fork a lane takes after its port closed | |
+| Shuffle mode | `BOINK_FORK_SHUFFLE=seed` | as designed; the service thread runs each fork itself, in a seeded order, on a fresh or a used context at random | One thread makes the order the only free variable. |
+| Chunk and result checks | moves, `fork_copies` in check builds | `RocHooks` copies a chunk or result that is not unique or is a seamless slice, and counts it in `fork_copies` (all builds) | A shared refcount between threads is never safe. |
+| Close in a fork | queued chunks dropped, running ones stopped after `CLOSE_NS` | as designed; lanes on chunks of the fork are stopped with the service thread; what the fork held leaks | |
+| Alloc counters | per-thread DVUI counters | not changed | Not needed for correctness. Measure later. |
+

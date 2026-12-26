@@ -361,14 +361,6 @@ Worker :: [].{
 				}
 		}
 
-	## For platforms that have no `roc_kernel` yet: one step; a fork crashes the service.
-	step : Worker.Run, List(U8) -> (Worker.Run, List(U8))
-	step = |r, msg|
-		match (r.next)(msg) {
-			Answer(r2, out) => (r2, out)
-			Split(_) => crash "this host runs no forks"
-		}
-
 	## For platforms with no services in `main`: the turn that keeps `run` and `join` as they are.
 	idle_turn : Try(Box(Worker.Run), {}), Try(Box(Worker.Join), {}) -> Worker.HostTurn
 	idle_turn = |run, join| no_turn(run, join, [])
