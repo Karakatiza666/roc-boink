@@ -513,6 +513,10 @@ export fn run_job(ptr: usize, len: usize) *const [3]u32 {
 /// len, service index].
 export fn service(run: usize, ptr: usize, len: usize) *const [14]u32 {
     enter();
+    // The check host counts the Roc allocations of the call (`stat_allocs`, perf-010 T4); the
+    // input list was made before it.
+    if (DEBUG) updateStart();
+    defer if (DEBUG) updateEnd();
     const f = FORK;
     const t = if (run == 1) join: {
         drop(f.consts);
@@ -686,6 +690,29 @@ var GAME_EPOCH: u32 = 0;
 /// The frame counters (check host, hostlib/framestats.zig): `stat_all(18 + k)`, `(100)` zeroes them.
 var STATS: lib.framestats.Stats = .{};
 
+/// The heap parts of the model after each turn (check host, perf-010 T5): `stat_list(k)`.
+var WATCH: lib.framestats.Watch = .{};
+
+/// The model's box and each allocation that a word of it points to, but the command list
+/// `cmds` (the host holds it too).
+fn watchModel(cmds: usize) void {
+    var parts: [lib.framestats.max_parts]lib.framestats.Part = undefined;
+    var n: usize = 0;
+    const box = heapSpan(E.MODEL);
+    if (box != 0) {
+        parts[0] = .{ .ptr = E.MODEL, .cap = mem.rdUsize(box + 12), .refs = refcount(E.MODEL) };
+        n = 1;
+        for (wordsOf(E.MODEL)) |w| {
+            const c = pointerOf(w);
+            const span = heapSpan(c);
+            if (span == 0 or c == cmds or n == parts.len) continue;
+            parts[n] = .{ .ptr = c, .cap = mem.rdUsize(span + 12), .refs = refcount(c) };
+            n += 1;
+        }
+    }
+    WATCH.turn(parts[0..n]);
+}
+
 /// The list `old` (a js_alloc block, consumed; empty: no block) with `more` at its end; an empty
 /// list has no contract word, so it gets one. Check host.
 fn appended(old: abi.RocListWith(u8, false), more: []const u8) abi.RocListWith(u8, false) {
@@ -746,6 +773,7 @@ fn gameCall(p: usize) callconv(.c) usize {
     if (counted) {
         const holders = if (c.len > 0) refcount(lib.framestats.allocation(@intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr)) else 0;
         STATS.done(lib.alloc.ROC_ALLOCS - allocs, lib.alloc.ROC_BYTES - bytes, c.len, @intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr, holders);
+        watchModel(if (c.len > 0) lib.framestats.allocation(@intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr) else 0);
         // After each frame, as after an action (design 4.7); `GAME_CMDS` is a holder of the host's.
         dbgCapture();
     }
@@ -2304,6 +2332,7 @@ comptime {
         @export(&statAllocs, .{ .name = "stat_allocs" });
         @export(&statAllocBytes, .{ .name = "stat_alloc_bytes" });
         @export(&statAll, .{ .name = "stat_all" });
+        @export(&statList, .{ .name = "stat_list" });
         @export(&keepSave, .{ .name = "keep_save" });
         @export(&keepPut, .{ .name = "keep_put" });
         @export(&keepStatus, .{ .name = "keep_status" });
@@ -2325,6 +2354,16 @@ fn statAll(k: u32) callconv(.c) u32 {
     if (E.COUNTERS and k >= 16) return statHoles();
     if (E.COUNTERS and k >= 8) return statCount(k - 8);
     return if (k >= 4) statAwaits(k - 4) else E.allReport()[k & 3];
+}
+
+/// The state list counters of the frame loop (check host, perf-010 T5; `framestats.Watch`):
+/// `k` 0 to 3 `watched`, `moved`, `shared`, `turns`; `k` 16 + 3 i + f field `f` (0 data
+/// pointer, 1 allocation bytes, 2 holders) of part `i` of the last turn (part 0: the model's
+/// box); 100 zeroes the counters. A test hook: the release platform does not export it.
+fn statList(k: u32) callconv(.c) u32 {
+    if (k >= 100) WATCH.reset();
+    if (k >= 16) return @truncate(WATCH.part((k - 16) / 3, (k - 16) % 3));
+    return WATCH.get(k);
 }
 
 /// Reactivity counter `k` (RT1a, `E.Counts` in field order), each since the start: 0 hole

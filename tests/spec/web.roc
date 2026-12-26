@@ -1046,12 +1046,27 @@ step! = |page, st, s|
 		# The Web Locks the origin holds (`io.exclusive!`, ST10): their names, each without the app's prefix
 		# (up to its last colon), comma-joined; a name with no prefix shows as `unprefixed NAME`.
 		# The frame counters of the check host (hostlib/framestats.zig): `stat_all(18 + k)`.
+		# The reset zeroes the state list counters (`stat_list(100)`) and the boundary copies too.
 		Host({ words: ["frame-stats", "reset"], .. }) => {
-			_ = page.evaluate!("(() => { app.exports.stat_all(100); return '' })()").map_err(Str.inspect)?
+			_ = page.evaluate!("(async () => { app.exports.stat_all(100); app.exports.stat_list(100); (await import(new URL('game.js', performance.getEntriesByType('navigation')[0].name).href)).copies.fill(0); return '' })()").map_err(Str.inspect)?
 			Ok(st)
 		}
 		Host({ words: ["expect", "frame-stats", name, n], .. }) => frames!(page, st, name, n, Bool.False)
 		Host({ words: ["expect", "frame-stats", name, "max", n], .. }) => frames!(page, st, name, n, Bool.True)
+		# perf-010 T5: the heap parts of the model after each turn (`stat_list`, framestats.Watch).
+		Host({ words: ["expect", "state-lists", name, n], .. }) => counted!(page, st, "state-lists", ["watched", "moved", "shared", "turns"], name, |k| "app.exports.stat_list(${k.to_str()})", n, Bool.False)
+		Host({ words: ["expect", "state-lists", name, "max", n], .. }) => counted!(page, st, "state-lists", ["watched", "moved", "shared", "turns"], name, |k| "app.exports.stat_list(${k.to_str()})", n, Bool.True)
+		# perf-010 T7: the bytes at the frame boundary (game.js `copies`).
+		Host({ words: ["expect", "copies", name, n], .. }) => counted!(page, st, "copies", copy_names, name, |k| "(await import(new URL('game.js', performance.getEntriesByType('navigation')[0].name).href)).copies[${k.to_str()}]", n, Bool.False)
+		Host({ words: ["expect", "copies", name, "max", n], .. }) => counted!(page, st, "copies", copy_names, name, |k| "(await import(new URL('game.js', performance.getEntriesByType('navigation')[0].name).href)).copies[${k.to_str()}]", n, Bool.True)
+		# perf-010 T4: the steps of the services and the most Roc allocations and bytes of one
+		# step, since the reset (jobs.js `jobStats`, from the service workers' `stat_allocs`).
+		Host({ words: ["service-stats", "reset"], .. }) => {
+			_ = page.evaluate!("(async () => { (await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats(true); return '' })()").map_err(Str.inspect)?
+			Ok(st)
+		}
+		Host({ words: ["expect", "service-stats", name, n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.False)
+		Host({ words: ["expect", "service-stats", name, "max", n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.True)
 		Host({ words: ["expect", "locks", want], .. }) => {
 			got = page.evaluate!("navigator.locks.query().then((q) => q.held.map((l) => (l.name.includes(':') ? l.name.slice(l.name.lastIndexOf(':') + 1) : 'unprefixed ' + l.name)).join(','))").map_err(Str.inspect)?
 			if (got == want) Ok(st) else Err("held locks: ${Emit.quote(got)}")
@@ -1219,18 +1234,32 @@ step! = |page, st, s|
 
 ## `expect frame-stats NAME [max] N`: counter NAME, in the order of `framestats.Name`, is N (or at most N).
 frames! = |page, st, name, n, at_most| {
-	names = ["turns", "vsync", "arrival", "lists", "reads", "dropped", "allocs", "bytes", "moved", "shared", "refreshes"]
+	names = ["turns", "vsync", "arrival", "lists", "reads", "dropped", "allocs", "bytes", "moved", "shared", "refreshes", "largest"]
+	counted!(page, st, "frames", names, name, |k| "app.exports.stat_all(${(18 + k).to_str()})", n, at_most)
+}
+
+## The names of `(host expect copies NAME ...)`, in the order of `framestats.CopyName` and game.js `copies`.
+copy_names : List(Str)
+copy_names = ["list_bytes", "list_copied", "raw_bytes", "raw_copied"]
+
+## The fields of jobs.js `jobStats` for the names of `service-stats`.
+service_fields : List(Str)
+service_fields = ["counted", "allocs", "abytes"]
+
+## Counter NAME of `names` (its index `k` gives the JavaScript expression `js(k)`, which may
+## await) is N, or at most N.
+counted! = |page, st, what, names, name, js, n, at_most| {
 	k = names.fold_with_index(names.len(), |found, x, i| if (x == name) i else found)
 	if (k == names.len()) {
-		Err("no frame counter ${name}")
+		Err("no ${what} counter ${name}")
 	} else {
-		got = page.evaluate!("String(app.exports.stat_all(${(18 + k).to_str()}))").map_err(Str.inspect)?
+		got = page.evaluate!("(async () => String(${js(k)}))()").map_err(Str.inspect)?
 		want = U64.from_str(n) ?? 0
 		have = U64.from_str(got) ?? 0
 		if (if (at_most) have <= want else have == want) {
 			Ok(st)
 		} else {
-			Err("frames ${name}: ${got}, expected ${if (at_most) "at most " else ""}${n}")
+			Err("${what} ${name}: ${got}, expected ${if (at_most) "at most " else ""}${n}")
 		}
 	}
 }

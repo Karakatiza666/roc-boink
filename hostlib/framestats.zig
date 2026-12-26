@@ -116,6 +116,91 @@ pub const Stats = struct {
     }
 };
 
+/// The heap parts of the model at the end of a turn (perf-010 T5): the model's box, then each
+/// allocation that a word of the box points to (a list, a string or a box of the model), in
+/// word order. `cap` is the bytes of its allocation, `refs` its reference count. The command
+/// list of the turn is left out (the host holds it too).
+pub const Part = struct { ptr: usize, cap: usize, refs: isize };
+pub const max_parts = 16;
+
+/// The names of the state list counters, in the order of the web `stat_list(k)`.
+pub const WatchName = enum(u32) { watched, moved, shared, turns };
+
+/// State list identity (perf-010 T5): a check host gives the parts of the model after each
+/// turn. Since the last reset: `moved` (turns where a part has another data pointer or
+/// allocation size than at the turn before, or the parts are not the same number), `shared`
+/// (turns where a part is held more than once), `turns`. `watched`: the parts of the last turn.
+/// A state list that a step updates in place keeps its pointer and has one holder; a copy of
+/// it shows in both.
+pub const Watch = struct {
+    parts: [max_parts]Part = undefined,
+    n: usize = 0,
+    seen: bool = false,
+    c: [4]u32 = @splat(0),
+
+    pub fn get(w: *const Watch, k: u32) u32 {
+        return if (k < 4) w.c[k] else 0;
+    }
+
+    /// Part `i` of the last turn, field `f` (0 pointer, 1 bytes, 2 holders); 0 past the end.
+    pub fn part(w: *const Watch, i: usize, f: u32) usize {
+        if (i >= w.n) return 0;
+        const p = w.parts[i];
+        return switch (f) {
+            0 => p.ptr,
+            1 => p.cap,
+            else => @bitCast(p.refs),
+        };
+    }
+
+    /// Zero the counts; the parts of the last turn are kept, so a move after a reset counts.
+    pub fn reset(w: *Watch) void {
+        w.c = @splat(0);
+    }
+
+    /// The parts after a turn (at most `max_parts` are kept).
+    pub fn turn(w: *Watch, now: []const Part) void {
+        const k = @min(now.len, max_parts);
+        var moved = w.seen and k != w.n;
+        var shared = false;
+        for (now[0..k], 0..) |p, i| {
+            if (w.seen and i < w.n and (w.parts[i].ptr != p.ptr or w.parts[i].cap != p.cap)) moved = true;
+            if (p.refs != 1) shared = true;
+            w.parts[i] = p;
+        }
+        w.n = k;
+        w.seen = true;
+        w.c[@backingInt(WatchName.watched)] = @intCast(k);
+        w.c[@backingInt(WatchName.moved)] +%= @intFromBool(moved);
+        w.c[@backingInt(WatchName.shared)] +%= @intFromBool(shared);
+        w.c[@backingInt(WatchName.turns)] +%= 1;
+    }
+};
+
+/// The bytes that a host copies at the frame boundary (perf-010 T7), totals since the last
+/// reset: `list_bytes` (command lists given to the replay), `list_copied` (bytes of them that
+/// host code or the GPU library's entry copied on the CPU before the replay read them; the
+/// queue's own copy of a write is not counted), `raw_bytes` (the `events`, `readbacks` and
+/// `mail` lists given to the turns; `fixed` is written in place), `raw_copied` (bytes that host
+/// code copied to make them). Specs: `(host expect copies NAME [max] N)`.
+pub const CopyName = enum(u32) { list_bytes, list_copied, raw_bytes, raw_copied };
+
+pub const Copies = struct {
+    n: [4]u64 = @splat(0),
+
+    pub fn add(c: *Copies, k: CopyName, by: usize) void {
+        c.n[@backingInt(k)] +%= by;
+    }
+
+    pub fn get(c: *const Copies, k: CopyName) u64 {
+        return c.n[@backingInt(k)];
+    }
+
+    pub fn reset(c: *Copies) void {
+        c.n = @splat(0);
+    }
+};
+
 /// The allocation of a Roc list: its data, or for a slice the data that `cap` names.
 pub fn allocation(ptr: usize, cap: usize) usize {
     return if (cap & 1 != 0) cap - 1 else ptr;
@@ -157,4 +242,38 @@ test "the counts of two turns, a report and a reset" {
     try std.testing.expectEqual(0, s.get(99));
     try std.testing.expectEqual(64, allocation(64, 8));
     try std.testing.expectEqual(32, allocation(64, 33));
+}
+
+test "state list identity: in place, a copy, a second holder, a reset" {
+    var w: Watch = .{};
+    const a = [_]Part{ .{ .ptr = 100, .cap = 64, .refs = 1 }, .{ .ptr = 200, .cap = 8000, .refs = 1 } };
+    w.turn(&a);
+    w.turn(&a);
+    try std.testing.expectEqual(2, w.get(@backingInt(WatchName.watched)));
+    try std.testing.expectEqual(0, w.get(@backingInt(WatchName.moved)));
+    try std.testing.expectEqual(0, w.get(@backingInt(WatchName.shared)));
+    try std.testing.expectEqual(2, w.get(@backingInt(WatchName.turns)));
+    try std.testing.expectEqual(200, w.part(1, 0));
+    try std.testing.expectEqual(8000, w.part(1, 1));
+    try std.testing.expectEqual(1, w.part(1, 2));
+    try std.testing.expectEqual(0, w.part(2, 0));
+    // A copy: the list has another pointer; a second holder: two references.
+    const b = [_]Part{ .{ .ptr = 100, .cap = 64, .refs = 1 }, .{ .ptr = 300, .cap = 8000, .refs = 2 } };
+    w.turn(&b);
+    try std.testing.expectEqual(1, w.get(@backingInt(WatchName.moved)));
+    try std.testing.expectEqual(1, w.get(@backingInt(WatchName.shared)));
+    // A reset keeps the parts: the move back counts after it; a part less counts as a move.
+    w.reset();
+    w.turn(a[0..1]);
+    try std.testing.expectEqual(1, w.get(@backingInt(WatchName.moved)));
+    try std.testing.expectEqual(0, w.get(@backingInt(WatchName.shared)));
+    try std.testing.expectEqual(1, w.get(@backingInt(WatchName.watched)));
+    try std.testing.expectEqual(0, w.get(9));
+    var c: Copies = .{};
+    c.add(.list_bytes, 40);
+    c.add(.list_copied, 40);
+    c.add(.raw_bytes, 8);
+    try std.testing.expectEqual(40, c.get(.list_copied));
+    c.reset();
+    try std.testing.expectEqual(0, c.get(.list_bytes));
 }

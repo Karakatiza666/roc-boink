@@ -20,6 +20,7 @@ muts = [
     ("a post to a closed port gets no answer", 'orelse return mail(id, stamp, frame, 12, "");', "orelse return;"),
     ("a job answer is copied", "    job.body = r.out;\n    job.hold = r.hold;", "    job.body = gpa().dupe(u8, r.out) catch oom();\n    job.hold = r.hold;"),
     ("a held answer never goes", "    if (hold) |h| return cfg.drop.?(h);", "    if (hold) |_| return;"),
+    ("the Roc allocations of a service step are not counted", "service_stats.add(step_roc[0], step_roc[1]);", "service_stats.add(0, step_roc[1]);"),
 ]
 
 

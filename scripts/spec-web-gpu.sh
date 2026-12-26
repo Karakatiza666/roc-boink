@@ -191,6 +191,7 @@ mutants=(
 	'wait never gives the GPU time' gpu_send_results game.js 'gpuNs > 0 ?' '0 ?'
 	'the GPU time has no start' gpu_send_results game.js 'mark?.(e, 0);' ''
 	'the clock is told as exact' gpu_send_clock game.js '`${ns}\t0`' '`${ns}\t1`'
+	'each list is copied before its replay (perf-010 T7)' gpu_readback game.js 'if (L.d && !L.chain) return replay(L.d, b, frame, arrival);' 'if (false) return replay(L.d, b, frame, arrival);'
 )
 # game_here K: whether this part runs mutant K of the list above.
 game_here() {

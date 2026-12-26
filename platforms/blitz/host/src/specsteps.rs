@@ -1128,6 +1128,25 @@ impl Spec {
                     }
                     return Ok(());
                 }
+                // The frame counters (framestats.rs, perf-010 T6, T7): `host frame-stats reset`,
+                // `host expect frame-stats NAME [max] N`, `host expect copies NAME [max] N`.
+                if w.len() == 3 && w[1] == "frame-stats" && w[2] == "reset" {
+                    crate::framestats::reset();
+                    return Ok(());
+                }
+                if (w.len() == 5 || w.len() == 6) && w[1] == "expect" && (w[2] == "frame-stats" || w[2] == "copies") {
+                    let usage = "usage: host expect frame-stats|copies NAME [max] N";
+                    let at_most = w.len() == 6;
+                    if at_most && w[4] != "max" {
+                        return Err(usage.into());
+                    }
+                    let got = crate::framestats::get(w[2] == "copies", &w[3]).ok_or_else(|| usage.to_string())?;
+                    let want = num(&w[w.len() - 1])?;
+                    if if at_most { got > want } else { got != want } {
+                        return Err(format!("{} {}: expected {}{want}, got {got}", w[2], w[3], if at_most { "at most " } else { "" }));
+                    }
+                    return Ok(());
+                }
                 // `host gpu-task N`: the GPU handles that running tasks own.
                 if w[1] == "gpu-task" {
                     let [_, _, n] = w.as_slice() else { return Err("usage: host gpu-task N".into()) };

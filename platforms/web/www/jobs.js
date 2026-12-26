@@ -190,8 +190,10 @@ function work() {
   let here;
   let t0 = 0;
   // Counts of the step for jobStats: chunks run here and on lanes, `missing` answers, bytes
-  // copied out of and into this instance for lanes.
+  // copied out of and into this instance for lanes, and the Roc allocations and their bytes of
+  // its `service` calls (a check host's `stat_allocs`; perf-010 T4).
   let st;
+  const counted = (out) => (x.stat_allocs && ((st.allocs += x.stat_allocs()), (st.abytes += x.stat_alloc_bytes())), out);
   const self = new MessageChannel();
   let kicked = false;
   const kick = () => {
@@ -222,10 +224,10 @@ function work() {
     if (stepping || !steps.length) return;
     stepping = true;
     t0 = performance.now();
-    st = { local: 0, remote: 0, missing: 0, copied: 0 };
+    st = { local: 0, remote: 0, missing: 0, copied: 0, allocs: 0, abytes: 0 };
     try {
       if (!kept) throw new Error('the service is lost');
-      turn(x.service(run, ...put(steps.shift())));
+      turn(counted(x.service(run, ...put(steps.shift()))));
     } catch (e) {
       lose(crashed(e));
     }
@@ -269,7 +271,7 @@ function work() {
   const join = () => {
     fork = null;
     try {
-      turn(x.service(1, 0, 0));
+      turn(counted(x.service(1, 0, 0)));
     } catch (e) {
       lose(crashed(e));
     }
@@ -425,8 +427,10 @@ const BEHIND = 8;
 // For tests: lanes made, ended (terminated) and made again in place (memory bound or crash),
 // jobs running and queued; services open, their steps, the time of the steps in their workers
 // (ms) and the largest service memory; fork chunks run in service workers (`local`) and on lanes
-// (`remote`), `missing` answers of lanes, and the bytes service workers copied for lanes.
-const stats = { started: 0, terminated: 0, resets: 0, running: 0, queued: 0, services: 0, steps: 0, stepMs: 0, heap: 0, local: 0, remote: 0, missing: 0, copied: 0 };
+// (`remote`), `missing` answers of lanes, and the bytes service workers copied for lanes. Since
+// the last `jobStats(true)` (a check host's page, perf-010 T4): the steps (`counted`), and the
+// most Roc allocations and requested bytes of one step (`allocs`, `abytes`).
+const stats = { started: 0, terminated: 0, resets: 0, running: 0, queued: 0, services: 0, steps: 0, stepMs: 0, heap: 0, local: 0, remote: 0, missing: 0, copied: 0, counted: 0, allocs: 0, abytes: 0 };
 
 export function jobs(_files, _prefix, root, module, signal) {
   // The frame loop of game.js posts through this object and hears of the ports (`lost`, `behind`).
@@ -600,6 +604,9 @@ export function jobs(_files, _prefix, root, module, signal) {
           stats.stepMs += data.ms;
           stats.heap = Math.max(stats.heap, data.heap);
           for (const k of ['local', 'remote', 'missing', 'copied']) stats[k] += data[k];
+          stats.counted++;
+          stats.allocs = Math.max(stats.allocs, data.allocs);
+          stats.abytes = Math.max(stats.abytes, data.abytes);
           next?.([200, '', data.bytes]);
         };
         done([200, '', new Uint8Array(), port]);
@@ -676,6 +683,8 @@ export function jobs(_files, _prefix, root, module, signal) {
   };
 }
 
-export function jobStats() {
-  return { ...stats };
+export function jobStats(reset) {
+  const s = { ...stats };
+  if (reset) stats.counted = stats.allocs = stats.abytes = 0;
+  return s;
 }

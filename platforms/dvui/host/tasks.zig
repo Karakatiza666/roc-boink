@@ -406,8 +406,32 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         return true;
     }
     // The frame counters: `frame-stats reset`, `expect frame-stats NAME N` or `NAME max N`.
+    // The reset zeroes the state list counters and the boundary copies too (perf-010 T5, T7).
     if (spec_host and eq(u8, cmd, "frame-stats") and w.len == 2 and eq(u8, w[1], "reset")) {
         if (!gpuMutant("dvui-frame-stats-kept")) frame_stats.reset();
+        state_watch.reset();
+        copies.reset();
+        return true;
+    }
+    // perf-010: `expect state-lists NAME [max] N` (T5, `framestats.Watch`), `expect copies NAME
+    // [max] N` (T7, `framestats.Copies`), `service-stats reset` and `expect service-stats NAME
+    // [max] N` (T4, hostlib/jobs `service_stats`).
+    if (spec_host and eq(u8, cmd, "service-stats") and w.len == 2 and eq(u8, w[1], "reset")) {
+        jobs.service_stats.reset();
+        return true;
+    }
+    if (spec_host and eq(u8, cmd, "expect") and w.len >= 4 and w.len <= 5 and (eq(u8, w[1], "state-lists") or eq(u8, w[1], "copies") or eq(u8, w[1], "service-stats"))) {
+        const usage = "expect state-lists|copies|service-stats NAME [max] N";
+        const atMost = w.len == 5;
+        if (atMost and !eq(u8, w[3], "max")) return badUsage(usage);
+        const want = std.fmt.parseInt(u64, w[w.len - 1], 10) catch return badUsage(usage);
+        const got: u64 = if (eq(u8, w[1], "state-lists"))
+            state_watch.get(@backingInt(std.meta.stringToEnum(framestats.WatchName, w[2]) orelse return badUsage(usage)))
+        else if (eq(u8, w[1], "copies"))
+            copies.get(std.meta.stringToEnum(framestats.CopyName, w[2]) orelse return badUsage(usage))
+        else
+            jobs.service_stats.get(w[2]) orelse return badUsage(usage);
+        if (if (atMost) got > want else got != want) fail("{s} {s}: expected {s}{d}, got {d}", .{ w[1], w[2], if (atMost) "at most " else "", want, got });
         return true;
     }
     if (spec_host and eq(u8, cmd, "expect") and w.len >= 4 and w.len <= 5 and eq(u8, w[1], "frame-stats")) {
@@ -2201,6 +2225,8 @@ fn workerRun(msg: []const u8) jobs.Ran {
 /// app with none links without them (hostlib/jobs `RocHooks`: `roc_service`, `roc_fork_join`,
 /// `roc_kernel`).
 pub fn servicesOn() void {
+    // The spec hosts count the Roc allocations of each service step (perf-010 T4).
+    if (spec_host) jobs.roc_counts = &rocCounts;
     jobs.enableServices(JobGlue.hooks(&serviceEvent));
 }
 
@@ -2209,7 +2235,10 @@ pub fn servicesOn() void {
 fn serviceEvent(e: jobs.Event) void {
     if (game_spec == null or !game_spec.?.present) return;
     switch (e) {
-        .mail => |m| if (!gpuMutant("dvui-service-mail-dropped")) commands.putReadback(&game.mail, roc_block, m.port, m.stamp, m.frame, m.status, m.data) catch oom(),
+        .mail => |m| if (!gpuMutant("dvui-service-mail-dropped")) {
+            if (spec_host) copies.add(.raw_copied, m.data.len);
+            commands.putReadback(&game.mail, roc_block, m.port, m.stamp, m.frame, m.status, m.data) catch oom();
+        },
         .lost => |l| if (!gpuMutant("dvui-service-no-report")) commands.putReport(&game.events, roc_block, commands.service_lost, l.port, l.text) catch oom(),
         .behind => |b| commands.putBehind(&game.events, roc_block, b.port, b.depth) catch oom(),
     }
@@ -2790,6 +2819,40 @@ var game: game_mod.State = .{};
 const framestats = @import("framestats");
 /// The frame counters (the spec hosts): `frame-stats reset`, `expect frame-stats NAME [max] N`.
 var frame_stats: framestats.Stats = .{};
+/// The heap parts of the model after each turn (the spec hosts, perf-010 T5).
+var state_watch: framestats.Watch = .{};
+/// The bytes at the frame boundary (the spec hosts, perf-010 T7).
+var copies: framestats.Copies = .{};
+
+/// The model's box and each Roc allocation that a word of it points to, but the command list
+/// `cmds` (the turn's `out` holds it too): the spec host's table of live allocations
+/// (`roc.allocOf`) gives their starts and lengths.
+fn watchModel(m: usize, cmds: usize) void {
+    var parts: [framestats.max_parts]framestats.Part = undefined;
+    var n: usize = 0;
+    if (roc.allocOf(m)) |box| {
+        parts[0] = .{ .ptr = m, .cap = box.len, .refs = holdersOf(m) };
+        n = 1;
+        const words: [*]const usize = @ptrFromInt(m);
+        for (words[0 .. (box.start + box.len - m) / @sizeOf(usize)]) |p| {
+            if (p == cmds or n == parts.len) continue;
+            const a = roc.allocOf(p) orelse continue;
+            parts[n] = .{ .ptr = p, .cap = a.len, .refs = holdersOf(p) };
+            n += 1;
+        }
+    }
+    state_watch.turn(parts[0..n]);
+}
+
+/// The reference count of the Roc allocation of data `p`: in the word before the data.
+fn holdersOf(p: usize) isize {
+    return @as(*const isize, @ptrFromInt(p - @sizeOf(isize))).*;
+}
+
+/// The Roc allocations and bytes of this thread (`jobs.roc_counts` of the spec hosts).
+fn rocCounts() [2]usize {
+    return .{ roc.frame_allocs, roc.frame_bytes };
+}
 /// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
 const GameSpec = struct { present: bool, surface: []u8, every_ns: u64 };
 var game_spec: ?GameSpec = null;
@@ -2898,6 +2961,8 @@ fn gameTake(t: *const gpu_api.Api, g: *anyopaque) void {
     var x: gpu_api.Answer = .{};
     if (t.take_frame(g, &x) == 0) return;
     defer t.drop(g, &x);
+    // The answers and reports are copied into the lists of the next turn.
+    if (spec_host) copies.add(.raw_copied, x.body_len + x.text_len);
     game.take(roc_block, if (x.body) |p| p[0..x.body_len] else "", if (x.text) |p| p[0..x.text_len] else "") catch oom();
 }
 
@@ -2929,6 +2994,7 @@ fn gameTurn(now: u64, arrival: bool) void {
     std.mem.writeInt(u32, words[4..8], n_fixed / 4, .little);
     controls.put(words[56..], !arrival, size.w, size.h, game.scale);
     if (spec_host) {
+        copies.add(.raw_bytes, game.events.items.len + game.readbacks.items.len + game.mail.items.len);
         frame_stats.given(arrival, game.readbacks.items, game.events.items);
         if (frame_stats.report()) |rec| if (!gpuMutant("dvui-frame-no-stats")) {
             if (game.events.items.len == 0) game.events.appendSlice(roc_block, &.{ 1, 0, 0, 0 }) catch oom();
@@ -2960,6 +3026,7 @@ fn gameTurn(now: u64, arrival: bool) void {
         // The count of an allocation is in the word before its data.
         const holders: isize = if (c.len() > 0) @as(*const isize, @ptrFromInt(framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) - @sizeOf(isize))).* else 0;
         frame_stats.done(roc.frame_allocs - allocs, roc.frame_bytes - bytes, c.len(), @intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr, holders);
+        watchModel(@intFromPtr(E.Core.MODEL), if (c.len() > 0) framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) else 0);
     }
     // The labeled refresh of what the turn wrote (design 4.5): before `end` takes the epoch.
     const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
@@ -3077,6 +3144,7 @@ var held_lists: HeldLists = .{};
 /// The posts of the list go to their services, then the rest to the GPU thread.
 fn gameSend(commands_list: Bytes, frame: u64, arrival: bool) void {
     const list = commands_list.items();
+    if (spec_host) copies.add(.list_bytes, list.len);
     var posts: PostSink = .{ .frame = frame };
     if (!game_mod.route(list, arrival and !gpuMutant("dvui-service-pass-posts"), &posts)) return;
     const why: []const u8 = blk: {
@@ -3093,11 +3161,20 @@ fn gameSend(commands_list: Bytes, frame: u64, arrival: bool) void {
                     held_lists.drop(i);
                     break :blk "out of memory";
                 };
-            } else gh.frameList(list, frame, flag != 0) catch break :blk "out of memory";
+            } else {
+                gh.frameList(list, frame, flag != 0) catch break :blk "out of memory";
+                if (spec_host) copies.add(.list_copied, list.len);
+            }
             gpu_redraw = true;
             return game.sent(list);
         }
-        if (t.frame_list(g, list.ptr, list.len, frame, flag) == 0) break :blk "out of memory";
+        // The library's entry copies the list (hostlib/gpu/export.zig `frameList`). The host
+        // mutant `dvui-list-copied` copies it once more first, as a host that kept a copy would.
+        const sent = if (spec_host and gpuMutant("dvui-list-copied")) gpa.dupe(u8, list) catch oom() else list;
+        defer if (sent.ptr != list.ptr) gpa.free(sent);
+        if (sent.ptr != list.ptr) copies.add(.list_copied, sent.len);
+        if (t.frame_list(g, sent.ptr, sent.len, frame, flag) == 0) break :blk "out of memory";
+        if (spec_host) copies.add(.list_copied, list.len);
         gpu_unflushed = true;
         return game.sent(list);
     };
@@ -3108,6 +3185,8 @@ const PostSink = struct {
     frame: u64,
     pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
         if (gpuMutant("dvui-service-no-post")) return;
+        // The bytes of a post are copied for its service.
+        if (spec_host) copies.add(.list_copied, data.len);
         // With no services no port is open: status 12, as Blitz.
         if (jobs.servicesOn()) return jobs.post(port, stamp, s.frame, data);
         if (!gpuMutant("dvui-post-closed-dropped")) serviceEvent(.{ .mail = .{ .port = port, .stamp = stamp, .frame = s.frame, .status = 12, .data = "" } });

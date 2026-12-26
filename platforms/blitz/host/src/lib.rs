@@ -69,6 +69,9 @@ pub mod fragment;
 pub mod goldens;
 // The frame loop and the GPU command list of core `Frame` and `Encoder`.
 pub mod game;
+/// The frame counters of the spec host (perf-010 T6, T7).
+#[cfg(feature = "spec")]
+pub mod framestats;
 /// No usable GPU (GP1): the line the app ends with.
 pub mod gpu;
 /// The GPU kinds 120 to 137 (`GpuDevice`, `Gpu`, `Render`).

@@ -364,6 +364,55 @@ pub var fork_copies = std.atomic.Value(u32).init(0);
 /// Job answers that the platform glue copied because they were not unique (`RocHooks.ran`); 0
 /// when every answer moves (perf-010 P13).
 pub var job_copies = std.atomic.Value(u32).init(0);
+/// Check hosts (perf-010 T4): the Roc allocations and requested bytes of this thread so far
+/// (DVUI's spec host: `roc.frame_allocs`, `frame_bytes`). Null: service steps are not counted.
+pub var roc_counts: ?*const fn () [2]usize = null;
+
+/// The service steps since the last `reset` (perf-010 T4; with `roc_counts`): their number, and
+/// the most Roc allocations and requested bytes of one step. A step counts its Roc calls only
+/// (`roc_service` and the joins of its forks), not the lists the host makes for them, nor the
+/// lanes' kernels. Specs: `(host expect service-stats NAME [max] N)`.
+pub const ServiceStats = struct {
+    steps: std.atomic.Value(u32) = .init(0),
+    allocs: std.atomic.Value(u32) = .init(0),
+    bytes: std.atomic.Value(u32) = .init(0),
+
+    pub fn add(s: *ServiceStats, allocs: usize, bytes_: usize) void {
+        _ = s.steps.fetchAdd(1, .monotonic);
+        _ = s.allocs.fetchMax(@truncate(allocs), .monotonic);
+        _ = s.bytes.fetchMax(@truncate(bytes_), .monotonic);
+    }
+
+    /// `steps`, `allocs` or `bytes`; null for another name.
+    pub fn get(s: *const ServiceStats, name: []const u8) ?u32 {
+        if (std.mem.eql(u8, name, "steps")) return s.steps.load(.monotonic);
+        if (std.mem.eql(u8, name, "allocs")) return s.allocs.load(.monotonic);
+        if (std.mem.eql(u8, name, "bytes")) return s.bytes.load(.monotonic);
+        return null;
+    }
+
+    pub fn reset(s: *ServiceStats) void {
+        s.steps.store(0, .monotonic);
+        s.allocs.store(0, .monotonic);
+        s.bytes.store(0, .monotonic);
+    }
+};
+pub var service_stats: ServiceStats = .{};
+/// The Roc allocations and bytes of the step that runs on this thread (`counted`).
+threadlocal var step_roc: [2]usize = .{ 0, 0 };
+
+/// Around a Roc call of a service step: `before` is `roc_counts` before it.
+fn counted(before: ?[2]usize) void {
+    const b = before orelse return;
+    const now = roc_counts.?();
+    step_roc[0] += now[0] - b[0];
+    step_roc[1] += now[1] - b[1];
+}
+
+fn countsNow() ?[2]usize {
+    return if (roc_counts) |f| f() else null;
+}
+
 var replies: std.ArrayList(Reply) = .empty;
 var closed = false;
 var wake_asked = false;
@@ -1333,6 +1382,7 @@ fn serviceBody(t: *Thread) void {
     // The step consumes the box: a step that is left leaks it.
     const state = t.state;
     t.state = null;
+    step_roc = .{ 0, 0 };
     var r = hooks.serve(state, t.run_msg);
     if (state == null) t.sindex = r.service;
     while (r.fork) |f| {
@@ -1341,6 +1391,8 @@ fn serviceBody(t: *Thread) void {
     }
     t.state = r.run;
     t.out = r.out;
+    // A step of a started service (not its start) counts.
+    if (roc_counts != null and state != null) service_stats.add(step_roc[0], step_roc[1]);
 }
 
 /// One fork on the service thread (docs/design/perf/worker-fork-join.md 5.1): with 2 chunks or
@@ -1823,7 +1875,9 @@ pub fn RocHooks(comptime abi: type, comptime host: *abi.RocHost) type {
             const arg = some(RunTry, run);
             const b = Bytes.fromSlice(msg, host);
             roc(true);
+            const before = countsNow();
             const t = abi.roc_service(arg, b);
+            counted(before);
             roc(false);
             return served(t);
         }
@@ -1831,7 +1885,9 @@ pub fn RocHooks(comptime abi: type, comptime host: *abi.RocHost) type {
         fn join(j: *anyopaque, results: []const List, shared: List) Served {
             const outer = Outer.fromSlice(@as([*]const @typeInfo(@TypeOf(Outer.empty().items())).pointer.child, @ptrCast(results.ptr))[0..results.len], host);
             roc(true);
+            const before = countsNow();
             const t = abi.roc_fork_join(@as(JoinBox, @ptrCast(@alignCast(j))), outer, bytes(shared));
+            counted(before);
             roc(false);
             return served(t);
         }
@@ -2156,6 +2212,14 @@ fn testServe(run: ?*anyopaque, msg: []const u8) Served {
         }
     }
     if (std.mem.startsWith(u8, msg, "fork ")) return testForkOf(n, msg);
+    // `alloc N`: the Roc part of the step makes N allocations of 8 bytes (perf-010 T4).
+    if (std.mem.startsWith(u8, msg, "alloc ")) {
+        const before = countsNow();
+        const k = std.fmt.parseInt(usize, msg[6..], 10) catch 0;
+        test_roc[0] += k;
+        test_roc[1] += 8 * k;
+        counted(before);
+    }
     n.* += msg.len;
     var buf: [20]u8 = undefined;
     return .{ .run = n, .out = gpa().dupe(u8, std.fmt.bufPrint(&buf, "{d}", .{n.*}) catch unreachable) catch @panic("oom") };
@@ -2368,6 +2432,41 @@ test "services: a kept state, answers in order, behind once, refused after close
     deinit();
     down = true;
     try testing.expectEqual(@as(u32, 2), test_drops.load(.seq_cst));
+}
+
+threadlocal var test_roc: [2]usize = .{ 0, 0 };
+fn testRocCounts() [2]usize {
+    return test_roc;
+}
+
+test "services: the Roc allocations of a step are counted (perf-010 T4)" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testServices();
+    roc_counts = &testRocCounts;
+    service_stats.reset();
+    defer {
+        roc_counts = null;
+        service_stats.reset();
+        deinit();
+        test_events.clearAndFree(testing.allocator);
+    }
+    const a = try opened("add", "");
+    for ([_][]const u8{ "xx", "alloc 5", "xx", "alloc 2" }) |m| {
+        const q = askPort(1, a, m).?;
+        _ = try settleAll(q);
+        release(q);
+    }
+    // The start does not count; the most allocations and bytes of one step.
+    try testing.expectEqual(@as(?u32, 4), service_stats.get("steps"));
+    try testing.expectEqual(@as(?u32, 5), service_stats.get("allocs"));
+    try testing.expectEqual(@as(?u32, 40), service_stats.get("bytes"));
+    try testing.expectEqual(@as(?u32, null), service_stats.get("largest"));
+    service_stats.reset();
+    const q = askPort(1, a, "xx").?;
+    _ = try settleAll(q);
+    release(q);
+    try testing.expectEqual(@as(?u32, 1), service_stats.get("steps"));
+    try testing.expectEqual(@as(?u32, 0), service_stats.get("allocs"));
 }
 
 test "services: a failed start, a crash, a canceled open, a closed spinning service" {

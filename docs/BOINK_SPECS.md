@@ -1157,3 +1157,35 @@ The web check host and the DVUI spec hosts count each turn of a frame loop (`mai
 
 The next turn gets the counts of the last one as the report `FrameStats({ allocs, bytes, commands_moved })`. The web check host also runs the capture check (`expect-law`) after each turn. The bytes and counts differ between `--opt=speed` and `--opt=dev`, so a limit is better as `max N`.
 
+The Blitz spec host counts the same turns (platforms/blitz/host/src/framestats.rs) since perf-010 T6. It has no `state-lists`.
+
+#### The state lists, the boundary copies and the service steps (perf-010 T4, T5, T7)
+
+| Line | Hosts | What it does |
+| --- | --- | --- |
+| `(host expect state-lists NAME [max] N)` | web, DVUI | the state lists of the model since the last `frame-stats reset` |
+| `(host expect copies NAME [max] N)` | web, DVUI, Blitz | the bytes at the frame boundary since the last `frame-stats reset` (since the start if none) |
+| `(host service-stats reset)` | web, DVUI | zeroes the service step counts |
+| `(host expect service-stats NAME [max] N)` | web, DVUI | a service step count since the last `service-stats reset` |
+
+| `state-lists` name | Value |
+| --- | --- |
+| `watched` | the heap blocks of the model after the first counted turn: the model box and each list or box that a word of the model points to, less the command list |
+| `turns` | the turns that compared them |
+| `moved` | turns where a watched block has another pointer or capacity than at the turn before |
+| `shared` | turns where a watched block has more than one holder |
+
+| `copies` name | Value |
+| --- | --- |
+| `list_bytes` | the bytes of the command lists that the game gave (lists with more than the contract word) |
+| `list_copied` | the bytes of those lists that the host copied: web game.js (the bind group cache records, the posts, a list kept until the device is there), DVUI (the posts, the list given to the GPU library by its C table: the window host holds the list by reference), Blitz (the posts, a mutant copy) |
+| `raw_bytes` | the bytes of the turn input: events, readbacks, mail |
+| `raw_copied` | the bytes of that input that the host copied: web (written into wasm memory, readbacks copied out of the mapped buffer), DVUI and Blitz (answers and mail copied into the input) |
+
+| `service-stats` name | Value |
+| --- | --- |
+| `steps` | the service steps since the reset |
+| `allocs`, `bytes` | the most Roc allocations and requested bytes of one step, counted around the Roc call (web: in the service's worker, jobs.js `jobStats`; DVUI: on the service's thread, hostlib/jobs `service_stats`) |
+
+A steady service step makes one allocation today: core `Worker` gives the next step a new `Run` closure (12 bytes on wasm32, 24 on x64). The web check host has the test export `stat_list` for the state lists (a `debug_exports` name: the release flavor has none).
+

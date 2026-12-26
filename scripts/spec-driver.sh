@@ -430,8 +430,9 @@ build_mutant() {
 	m=$work/mutant-$name
 	rm -rf "$m"
 	mkdir -p "$m/$(dirname "$app")"
-	# The app's own files beside it (an imported stylesheet, its modules).
-	for f in "$(dirname "$app")"/*; do [ "$f" = "$file" ] || ln -s "$root/$f" "$m/$f"; done
+	# The app's own files beside it (an imported stylesheet, its modules): a .roc file as a copy, as
+	# roc refuses an import that a link takes out of the copy's tree (a mutant of a module beside it).
+	for f in "$(dirname "$app")"/*; do [ "$f" = "$file" ] || case $f in *.roc) cp "$f" "$m/$f" ;; *) ln -s "$root/$f" "$m/$f" ;; esac; done
 	ln -s "$root/platforms" "$m/platforms"
 	ln -s "$root/packages" "$m/packages"
 	python3 -I - "$file" "$m/$file" "$old" "$new" <<-'PY' || return 1
@@ -586,6 +587,8 @@ if [ $mutant = 1 ] && [ $dvui_gpu = 1 ]; then
 	kill_host_mutant tests/blitz/gpu_target/surface.scm dvui-gpu-target-unread "no picture of a Target surface after a list" '^fail [0-9]* host "expect" "picture"' "at the first picture" || exit 1
 	kill_host_mutant tests/spec/specs/gpu_send_dvui.scm dvui-gpu-no-wait "kind 138 (Gpu.wait!) not on DVUI" '^fail [0-9]* until ' "at the first waits" || exit 1
 	kill_host_mutant tests/spec/specs/gpu_readback.scm dvui-post-closed-dropped "a post with no services gives no mail" '^fail [0-9]* until ' "at the facts of the run" || exit 1
+	# The copied bytes of the frame boundary (perf-010 T7): a host that copies each list once more.
+	kill_host_mutant tests/spec/specs/gpu_readback.scm dvui-list-copied "each command list copied once more" '^fail [0-9]* host "expect" "copies" "list_copied"' "at the copied list bytes" || exit 1
 	mutant=0
 fi
 if [ $mutant = 1 ]; then
@@ -605,6 +608,14 @@ if [ $mutant = 1 ]; then
 	# The labeled refresh of the frame loop (R4).
 	if [ "$host" = dvui ]; then
 		kill_host_mutant tests/spec/specs/frame_write.scm dvui-frame-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
+	fi
+	# The state lists and the counters of a turn and of a service step (perf-010 T4 to T6): a step
+	# that keeps a second holder of its list copies the list at each turn or message.
+	if [ "$host" = dvui ] || [ "$host" = blitz ]; then
+		kill_template_mutant tests/spec/specs/frame_state.scm tests/spec/frame_state/State.roc 'hold: Bool.False, list: Encoder.new({})' 'hold: Bool.True, list: Encoder.new({})' "a step that holds its list twice from the start" || exit 1
+	fi
+	if [ "$host" = dvui ]; then
+		kill_template_mutant tests/spec/specs/service_steady.scm tests/spec/service_steady/Steady.roc 'Worker.service("steady", start, step_of(Bool.False))' 'Worker.service("steady", start, step_of(Bool.True))' "a steady service that holds its list twice" || exit 1
 	fi
 	# `Post` and mail (W3, hostlib/jobs and tasks.zig).
 	if [ "$host" = dvui ]; then
@@ -696,6 +707,9 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-arrival-render-unsupported "a render op in an arrival turn is Unsupported" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-unrun-dropped "the reads of a list that did not run are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_readback.scm game-post-silent "a Post gets no answer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		# The copied bytes of the frame boundary and the counters of a turn (perf-010 T6, T7).
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-list-copied "each command list copied before its replay" '^fail [0-9]* host "expect" "copies" "list_copied"' "at the copied list bytes" || exit 1
+		kill_host_mutant tests/spec/specs/frame_state.scm game-stats-kept "frame counters that a reset keeps" '^fail [0-9]* host "expect" "frame-stats"' "at the first counts" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-usage "the Indirect usage is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-align "the indirect offset is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-end "the end of the indirect arguments is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1

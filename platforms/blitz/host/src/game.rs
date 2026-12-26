@@ -663,6 +663,9 @@ fn contract(list: &mut Vec<u8>) {
 
 /// One answer record (CMDS 4.3): length, tag, stamp, frame, status, byte count, the bytes.
 fn answer(list: &mut Vec<u8>, tag: u32, stamp: u64, frame: u64, status: u32, bytes: &[u8]) {
+    // The bytes of an answer (from its mapped slab, or a service's mail) are copied in.
+    #[cfg(feature = "spec")]
+    crate::framestats::copied(3, bytes.len());
     contract(list);
     let (s, f) = if mutant("game-stamp-frame-swapped") { (frame, stamp) } else { (stamp, frame) };
     put(list, &[8 + bytes.len().div_ceil(4) as u32, tag, s as u32, (s >> 32) as u32, f as u32, (f >> 32) as u32, status, bytes.len() as u32]);
@@ -1111,6 +1114,15 @@ fn turn(n: u32) {
         }
         put(&mut fixed, &[w, h, scale.to_bits(), n]);
         crate::controls::put(&mut fixed, n == 0, &surface, w, h, scale);
+        // The spec host's counters: what the turn is given, then the last turn's report.
+        // The lists are counted before the report, which only the spec host adds.
+        #[cfg(feature = "spec")]
+        {
+            let given = l.reports.len() + l.arrived.len() + l.mail.len();
+            crate::framestats::copied(2, given);
+            crate::framestats::copied(3, given);
+            crate::framestats::given(n > 0, &l.arrived, &mut l.reports);
+        }
         // Each list is copied once, into its Roc block. The buffers keep their capacity.
         let [events, readbacks, mail] = raw_lists(l);
         let raw = Raw { fixed: list(&fixed), events: list(events), readbacks: list(readbacks), mail: list(mail) };
@@ -1122,10 +1134,21 @@ fn turn(n: u32) {
         l.mail.clear();
         raw
     });
+    #[cfg(feature = "spec")]
+    let counts = [crate::roc::ALLOC_CALLS.load(Ordering::Relaxed), crate::roc::ALLOC_BYTES.load(Ordering::Relaxed)];
     // The step changes the model in place: the engine gives its only reference.
     let r = unsafe { roc_frame(crate::engine::frame_model_take(), raw) };
     crate::engine::frame_model_put(r.model);
     let out = r.out;
+    #[cfg(feature = "spec")]
+    {
+        let c = &out.commands;
+        // The reference count of an allocation is in the word before its data.
+        let holders = if c.length == 0 || c.is_seamless_slice() { 0 } else { unsafe { *(c.elements as *const isize).sub(1) } };
+        let calls = crate::roc::ALLOC_CALLS.load(Ordering::Relaxed) - counts[0];
+        let bytes = crate::roc::ALLOC_BYTES.load(Ordering::Relaxed) - counts[1];
+        crate::framestats::done(calls, bytes, c.length, c.elements as usize, c.capacity_or_alloc_ptr, holders);
+    }
     let arrival = n > 0;
     let idle = out.run == ContinueOrIdle::Idle;
     let frame = with(|l| {
@@ -1136,6 +1159,18 @@ fn turn(n: u32) {
     // The list is borrowed for the replay (nothing there calls Roc), then released.
     let commands = out.commands.as_slice();
     if commands.len() > 4 {
+        #[cfg(feature = "spec")]
+        crate::framestats::copied(0, commands.len());
+        // The spec host's mutant `game-list-copied` replays a copy, as a host that kept one would.
+        let kept: Vec<u8>;
+        let commands = if mutant("game-list-copied") {
+            kept = commands.to_vec();
+            #[cfg(feature = "spec")]
+            crate::framestats::copied(1, kept.len());
+            &kept[..]
+        } else {
+            commands
+        };
         replay(commands, frame, arrival);
     }
     unsafe { out.commands.decref(host) };
@@ -1157,6 +1192,8 @@ fn refresh(changed: u64, ns: u64, idle: bool) {
     if mutant("game-no-refresh") || !crate::engine::frame_write(changed, ns, every, idle) {
         return;
     }
+    #[cfg(feature = "spec")]
+    crate::framestats::refreshed();
     crate::view::flush();
     crate::tasks::after_dispatch();
     crate::view::flush();
@@ -1226,6 +1263,9 @@ pub fn service_event(e: crate::jobs::Event) {
 fn replay(list: &[u8], frame: u64, arrival: bool) {
     let (posts, gpu_work) = route(list, arrival);
     for (port, stamp, bytes) in posts {
+        // The bytes of a post are copied for its service.
+        #[cfg(feature = "spec")]
+        crate::framestats::copied(1, bytes.len());
         if !mutant("service-no-post") && !crate::jobs::post(port, stamp, frame, bytes) {
             service_event(crate::jobs::Event::Mail { port, stamp, frame, status: 12, data: &[] });
         }

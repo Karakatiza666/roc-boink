@@ -51,6 +51,13 @@ let renderer = null;
 // The facts of core Controls, of the add-on `controls` (controls.js); null as `renderer` is.
 let reader = null;
 const states = new WeakMap();
+// The bytes at the frame boundary since the page started (perf-010 T7; a test reads them with
+// `(await import('/game.js')).copies`): the frame lists given to the replay, bytes of them
+// copied (a list kept for a device that is not open yet, the bytes of a post, the rows of a
+// texture write repacked, the words of a kept dispatch record), the bytes of `Frame.Raw`
+// lists, and bytes copied for them (each answer record from its mapped slab, each list into
+// its wasm block). A write from the list's own memory is not counted: the queue copies it.
+export const copies = [0, 0, 0, 0];
 const stateOf = (env) => {
   let s = states.get(env.h);
   // `n`: the last ticket. `end`: when the last task list ended. `open`: the ends of the task lists
@@ -79,6 +86,7 @@ function report(s, op, words, msg) {
 // One answer record (CMDS 4.3): length, tag, stamp, frame, status, byte count, the bytes.
 function answer(tag, stamp, frame, status, bytes) {
   const n = bytes ? bytes.length : 0;
+  copies[3] += n;
   const r = new Uint32Array(8 + pad4(n) / 4);
   r.set([r.length, tag, ...wide(stamp), ...wide(frame), status, n]);
   if (n) new Uint8Array(r.buffer).set(bytes, 32);
@@ -250,7 +258,7 @@ function check(b, d, env, arrival, memo) {
         uses.push(t);
       }
       Object.assign(r, { p, groups, entries, uses, key });
-      if (memo) memo[slot] = { epoch: env.cache.epoch, w: new Uint32Array(b.slice(start, end).buffer), r };
+      if (memo) memo[slot] = { epoch: env.cache.epoch, w: new Uint32Array(b.slice(start, end).buffer), r }, copies[1] += end - start;
     } else if (op === 0x0206) {
       const e = want(8);
       if (e) return e;
@@ -335,6 +343,7 @@ function route(b, arrival) {
     if (op === 0x0601) {
       if (words < 4 || words !== 4 + pad4(w(3)) / 4) return false;
       posts.push([w(0), w(1) + w(2) * 2 ** 32, b.slice(a + 16, a + 16 + w(3))]);
+      copies[1] += w(3);
     } else if (op !== 0x0401) {
       if (op < 0x0101 || op > 0x0209 || (op > 0x010c && op < 0x0201)) return false;
       gpu = true;
@@ -455,6 +464,7 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
           // Rows of 256-byte steps in the upload buffer, as the copy to a texture needs.
           const rows = new Uint8Array(r.pitch * r.h);
           for (let y = 0; y < r.h; y++) rows.set(b.subarray(r.data + y * r.bpr, r.data + y * r.bpr + r.row), y * r.pitch);
+          copies[1] += r.row * r.h;
           d.queue.writeBuffer(upload(), r.up, rows);
           e.copyBufferToTexture({ buffer: s.up, offset: r.up, bytesPerRow: r.pitch }, { texture: r.t, origin: [r.x, r.y] }, [r.w, r.h]);
         }
@@ -630,6 +640,8 @@ function loop(x, guarded, apply, env, s) {
       const p = x.js_alloc(n);
       return new Uint8Array(mem(), p, n);
     });
+    copies[2] += out.length;
+    copies[3] += out.length;
     return [out.byteOffset, out.length];
   };
   // One turn at `ns`: arrival `n` (0 a vsync turn). False once the instance ended.
@@ -666,9 +678,11 @@ function loop(x, guarded, apply, env, s) {
   const submit = (b, arrival) => {
     const frame = L.frame;
     const { posts, gpu } = route(b, arrival);
+    copies[0] += b.length;
     for (const [port, stamp, bytes] of posts) send(port, stamp, frame, bytes);
     if (!gpu) return;
     if (L.d && !L.chain) return replay(L.d, b, frame, arrival);
+    copies[1] += b.length;
     const copy = b.slice();
     const p = (L.chain ?? env.device().then((d) => (L.d = d))).then((d) => (replay(d, copy, frame, arrival), d));
     L.chain = p;

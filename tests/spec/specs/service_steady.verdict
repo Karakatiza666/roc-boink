@@ -1,0 +1,16 @@
+test "service counters: a steady service, then one that copies its list"
+ok 1 click css "#warm"
+ok 2 until 20000 expect-text css "#log" "warm: 4 4 4 4 4 4"
+ok 3 host "service-stats" "reset"
+ok 4 click css "#steady"
+ok 5 until 20000 expect-text css "#log" "warm: 4 4 4 4 4 4, steady: 4 4 4 4 4 4 4 4 4 4"
+ok 6 host "expect" "service-stats" "steps" "10"
+ok 7 host "expect" "service-stats" "allocs" "max" "1"
+ok 8 host "expect" "service-stats" "bytes" "max" "12"
+ok 9 host "service-stats" "reset"
+ok 10 click css "#held"
+ok 11 until 20000 expect-text css "#log" "warm: 4 4 4 4 4 4, steady: 4 4 4 4 4 4 4 4 4 4, held: 4 4 4 4 4 4 4 4 4 4"
+ok 12 host "expect" "service-stats" "steps" "10"
+ok 13 host "expect" "service-stats" "bytes" "8020"
+ok 14 expect-law
+passed 14 of 14
