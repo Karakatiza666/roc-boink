@@ -130,14 +130,14 @@ Encoder :: { bytes : List(U8) }.{
 			Depth(t, v) => (t.id, v)
 		}
 		header(e, 0x0101, 8)
-		.u32(id.to_u32_wrap())
-		.u32(keep)
-		.f32(r)
-		.f32(g)
-		.f32(b)
-		.f32(a)
-		.u32(texture.to_u32_wrap())
-		.f32(clear)
+			.u32(id.to_u32_wrap())
+			.u32(keep)
+			.f32(r)
+			.f32(g)
+			.f32(b)
+			.f32(a)
+			.u32(texture.to_u32_wrap())
+			.f32(clear)
 	}
 
 	## `EndPass` (0x0102).
@@ -153,9 +153,9 @@ Encoder :: { bytes : List(U8) }.{
 	bind_group = |e, index, group, offsets|
 		offsets.fold(
 			header(e, 0x0104, 3 + offsets.len())
-			.u32(index)
-			.u32(group.id.to_u32_wrap())
-			.u32(offsets.len().to_u32_wrap()),
+				.u32(index)
+				.u32(group.id.to_u32_wrap())
+				.u32(offsets.len().to_u32_wrap()),
 			|list, offset| list.u32(offset),
 		)
 
@@ -163,62 +163,62 @@ Encoder :: { bytes : List(U8) }.{
 	vertex_buffer : Encoder, U32, GpuDevice.Buffer, U64 -> Encoder
 	vertex_buffer = |e, slot, buffer, offset|
 		header(e, 0x0105, 4)
-		.u32(slot)
-		.u32(buffer.id.to_u32_wrap())
-		.wide(offset)
+			.u32(slot)
+			.u32(buffer.id.to_u32_wrap())
+			.wide(offset)
 
 	## `SetIndexBuffer` (0x0106): buffer, format, offset.
 	index_buffer : Encoder, GpuDevice.Buffer, [Index16, Index32], U64 -> Encoder
 	index_buffer = |e, buffer, format, offset|
 		header(e, 0x0106, 4)
-		.u32(buffer.id.to_u32_wrap())
-		.u32(
-			match format {
-				Index16 => 16
-				Index32 => 32
-			},
-		)
-		.wide(offset)
+			.u32(buffer.id.to_u32_wrap())
+			.u32(
+				match format {
+					Index16 => 16
+					Index32 => 32
+				},
+			)
+			.wide(offset)
 
 	## `Draw` (0x0107). Defaults: `instances` 1, `first_vertex` 0, `first_instance` 0.
 	draw : Encoder, { vertices : U32, instances ?: U32, first_vertex ?: U32, first_instance ?: U32 } -> Encoder
 	draw = |e, d|
 		header(e, 0x0107, 4)
-		.u32(d.vertices)
-		.u32(d.?instances ?? 1)
-		.u32(d.?first_vertex ?? 0)
-		.u32(d.?first_instance ?? 0)
+			.u32(d.vertices)
+			.u32(d.?instances ?? 1)
+			.u32(d.?first_vertex ?? 0)
+			.u32(d.?first_instance ?? 0)
 
 	## `DrawIndexed` (0x0108). Defaults: `instances` 1, `first_index` 0, `base_vertex` 0,
 	## `first_instance` 0.
 	draw_indexed : Encoder, { indices : U32, instances ?: U32, first_index ?: U32, base_vertex ?: I32, first_instance ?: U32 } -> Encoder
 	draw_indexed = |e, d|
 		header(e, 0x0108, 5)
-		.u32(d.indices)
-		.u32(d.?instances ?? 1)
-		.u32(d.?first_index ?? 0)
-		.u32((d.?base_vertex ?? 0).to_u32_wrap())
-		.u32(d.?first_instance ?? 0)
+			.u32(d.indices)
+			.u32(d.?instances ?? 1)
+			.u32(d.?first_index ?? 0)
+			.u32((d.?base_vertex ?? 0).to_u32_wrap())
+			.u32(d.?first_instance ?? 0)
 
 	## `SetViewport` (0x0109): x, y, width, height and the depth range.
 	viewport : Encoder, { x : F32, y : F32, width : F32, height : F32, min_depth ?: F32, max_depth ?: F32 } -> Encoder
 	viewport = |e, v|
 		header(e, 0x0109, 6)
-		.f32(v.x)
-		.f32(v.y)
-		.f32(v.width)
-		.f32(v.height)
-		.f32(v.?min_depth ?? 0)
-		.f32(v.?max_depth ?? 1)
+			.f32(v.x)
+			.f32(v.y)
+			.f32(v.width)
+			.f32(v.height)
+			.f32(v.?min_depth ?? 0)
+			.f32(v.?max_depth ?? 1)
 
 	## `SetScissor` (0x010A): x, y, width and height in pixels.
 	scissor : Encoder, { x : U32, y : U32, width : U32, height : U32 } -> Encoder
 	scissor = |e, r|
 		header(e, 0x010A, 4)
-		.u32(r.x)
-		.u32(r.y)
-		.u32(r.width)
-		.u32(r.height)
+			.u32(r.x)
+			.u32(r.y)
+			.u32(r.width)
+			.u32(r.height)
 
 	## `DrawIndirect` (0x010B): the `draw` whose four numbers (vertices, instances, first vertex,
 	## first instance) are the words of `args` at `offset`. It goes inside a pass. `args` needs the
@@ -227,8 +227,8 @@ Encoder :: { bytes : List(U8) }.{
 	draw_indirect : Encoder, GpuDevice.Buffer, U64 -> Encoder
 	draw_indirect = |e, args, offset|
 		header(e, 0x010B, 3)
-		.u32(args.id.to_u32_wrap())
-		.wide(offset)
+			.u32(args.id.to_u32_wrap())
+			.wide(offset)
 
 	## `DrawIndexedIndirect` (0x010C): the `draw_indexed` whose five words (indices, instances,
 	## first index, base vertex as `I32`, first instance) are at `offset` of `args`. The rules of
@@ -236,8 +236,8 @@ Encoder :: { bytes : List(U8) }.{
 	draw_indexed_indirect : Encoder, GpuDevice.Buffer, U64 -> Encoder
 	draw_indexed_indirect = |e, args, offset|
 		header(e, 0x010C, 3)
-		.u32(args.id.to_u32_wrap())
-		.wide(offset)
+			.u32(args.id.to_u32_wrap())
+			.wide(offset)
 
 	## `WriteTexture` (0x0202): the rows of a part of level 0, `bytes_per_row` bytes apart.
 	## The texture needs the `CopyDst` usage.
@@ -245,14 +245,14 @@ Encoder :: { bytes : List(U8) }.{
 	write_texture = |e, texture, at, data| {
 		count = data.len().to_u32_wrap()
 		header(e, 0x0202, 7 + words_of(count))
-		.u32(texture.id.to_u32_wrap())
-		.u32(at.x)
-		.u32(at.y)
-		.u32(at.width)
-		.u32(at.height)
-		.u32(at.bytes_per_row)
-		.u32(count)
-		.padded(data)
+			.u32(texture.id.to_u32_wrap())
+			.u32(at.x)
+			.u32(at.y)
+			.u32(at.width)
+			.u32(at.height)
+			.u32(at.bytes_per_row)
+			.u32(count)
+			.padded(data)
 	}
 
 	## One word for each number, in order: a matrix or the fields of a uniform block.
@@ -263,9 +263,9 @@ Encoder :: { bytes : List(U8) }.{
 	write_header : Encoder, GpuDevice.Buffer, U64, U32 -> Encoder
 	write_header = |e, buffer, offset, count|
 		header(e, 0x0201, 4 + words_of(count))
-		.u32(buffer.id.to_u32_wrap())
-		.wide(offset)
-		.u32(count)
+			.u32(buffer.id.to_u32_wrap())
+			.wide(offset)
+			.u32(count)
 
 	## `WriteBuffer` (0x0201) with its data.
 	write_buffer : Encoder, GpuDevice.Buffer, U64, List(U8) -> Encoder
@@ -276,29 +276,29 @@ Encoder :: { bytes : List(U8) }.{
 	dispatch : Encoder, Encoder.Pipeline, U32, U32 -> Encoder
 	dispatch = |e, p, items, n|
 		header(e, 0x0203, 3 + n.to_u64())
-		.u32(p.id.to_u32_wrap())
-		.u32(items)
-		.u32(n)
+			.u32(p.id.to_u32_wrap())
+			.u32(items)
+			.u32(n)
 
 	## `DispatchGrid` (0x0204): pipeline, invocations in x, y and z, `n` entries of `bind`.
 	dispatch_grid : Encoder, Encoder.Pipeline, { x : U32, y : U32, z : U32 }, U32 -> Encoder
 	dispatch_grid = |e, p, grid, n|
 		header(e, 0x0204, 5 + n.to_u64())
-		.u32(p.id.to_u32_wrap())
-		.u32(grid.x)
-		.u32(grid.y)
-		.u32(grid.z)
-		.u32(n)
+			.u32(p.id.to_u32_wrap())
+			.u32(grid.x)
+			.u32(grid.y)
+			.u32(grid.z)
+			.u32(n)
 
 	## `DispatchGroups` (0x0205): pipeline, workgroups in x, y and z, `n` entries of `bind_at`.
 	dispatch_groups : Encoder, Encoder.Pipeline, { x : U32, y : U32, z : U32 }, U32 -> Encoder
 	dispatch_groups = |e, p, groups, n|
 		header(e, 0x0205, 5 + 5 * n.to_u64())
-		.u32(p.id.to_u32_wrap())
-		.u32(groups.x)
-		.u32(groups.y)
-		.u32(groups.z)
-		.u32(n)
+			.u32(p.id.to_u32_wrap())
+			.u32(groups.x)
+			.u32(groups.y)
+			.u32(groups.z)
+			.u32(n)
 
 	## `DispatchIndirect` (0x0209): pipeline, a buffer whose three words at `offset` are the
 	## workgroups in x, y and z, `n` entries of `bind_at`. The buffer needs the `Indirect` usage,
@@ -307,10 +307,10 @@ Encoder :: { bytes : List(U8) }.{
 	dispatch_indirect : Encoder, Encoder.Pipeline, GpuDevice.Buffer, U64, U32 -> Encoder
 	dispatch_indirect = |e, p, args, offset, n|
 		header(e, 0x0209, 5 + 5 * n.to_u64())
-		.u32(p.id.to_u32_wrap())
-		.u32(args.id.to_u32_wrap())
-		.wide(offset)
-		.u32(n)
+			.u32(p.id.to_u32_wrap())
+			.u32(args.id.to_u32_wrap())
+			.wide(offset)
+			.u32(n)
 
 	## An entry of `dispatch` and `dispatch_grid`: the handle of a buffer, texture or surface.
 	bind : Encoder, U64 -> Encoder
@@ -326,30 +326,30 @@ Encoder :: { bytes : List(U8) }.{
 	copy_buffer : Encoder, GpuDevice.Buffer, U64, GpuDevice.Buffer, U64, U64 -> Encoder
 	copy_buffer = |e, source, source_offset, target, target_offset, count|
 		header(e, 0x0206, 8)
-		.u32(source.id.to_u32_wrap())
-		.wide(source_offset)
-		.u32(target.id.to_u32_wrap())
-		.wide(target_offset)
-		.wide(count)
+			.u32(source.id.to_u32_wrap())
+			.wide(source_offset)
+			.u32(target.id.to_u32_wrap())
+			.wide(target_offset)
+			.wide(count)
 
 	## `ClearBuffer` (0x0207): zero bytes from the offset; a byte count of 0 means to the end.
 	clear_buffer : Encoder, GpuDevice.Buffer, U64, U64 -> Encoder
 	clear_buffer = |e, buffer, offset, count|
 		header(e, 0x0207, 5)
-		.u32(buffer.id.to_u32_wrap())
-		.wide(offset)
-		.wide(count)
+			.u32(buffer.id.to_u32_wrap())
+			.wide(offset)
+			.wide(count)
 
 	## `ReadBuffer` (0x0208): buffer, offset, byte count, `tag`, `stamp`. The bytes come back in
 	## a later frame (`Frame.Input.readbacks`) or in the answer of `Gpu.submit!`.
 	read_buffer : Encoder, GpuDevice.Buffer, U64, U32, { tag : U32, stamp : U64 } -> Encoder
 	read_buffer = |e, buffer, offset, count, read|
 		header(e, 0x0208, 7)
-		.u32(buffer.id.to_u32_wrap())
-		.wide(offset)
-		.u32(count)
-		.u32(read.tag)
-		.wide(read.stamp)
+			.u32(buffer.id.to_u32_wrap())
+			.wide(offset)
+			.u32(count)
+			.u32(read.tag)
+			.wide(read.stamp)
 
 	## `Mark` (0x0401): a label for the debug tools of the host: byte count, the UTF-8 bytes.
 	mark : Encoder, Str -> Encoder
@@ -357,17 +357,17 @@ Encoder :: { bytes : List(U8) }.{
 		data = label.to_utf8()
 		count = data.len().to_u32_wrap()
 		header(e, 0x0401, 1 + words_of(count))
-		.u32(count)
-		.padded(data)
+			.u32(count)
+			.padded(data)
 	}
 
 	## `Post` (0x0601) without its data: port, stamp, byte count. `count` bytes follow.
 	post_header : Encoder, U32, U64, U32 -> Encoder
 	post_header = |e, port, stamp, count|
 		header(e, 0x0601, 4 + words_of(count))
-		.u32(port)
-		.wide(stamp)
-		.u32(count)
+			.u32(port)
+			.wide(stamp)
+			.u32(count)
 
 	## `Post` (0x0601): the bytes for the service of a port.
 	post : Encoder, U32, U64, List(U8) -> Encoder
