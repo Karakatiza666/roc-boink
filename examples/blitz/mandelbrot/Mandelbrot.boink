@@ -27,6 +27,7 @@ Model : {
 	octave_ms : F64,
 	orbits : U64,
 	piece : U32,
+	partial : [None, Some({ level : Levels.Level, picture : Explorer.Picture })],
 	piecing : Bool,
 	plain : Bool,
 	planned : U64,

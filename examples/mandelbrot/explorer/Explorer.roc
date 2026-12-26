@@ -146,6 +146,9 @@ Explorer :: [].{
 		## The picture without the light, glow and damping of the full look (`Render.Look`).
 		plain : Bool,
 
+		## The tile that is being drawn, and its place in its level: a frame shows its finished pixels.
+		partial : [None, Some({ level : Levels.Level, picture : Explorer.Picture })],
+
 		## A piece of `fill!` is on its way to the GPU and back.
 		piecing : Bool,
 
@@ -209,6 +212,7 @@ Explorer :: [].{
 		octave_ms: 100,
 		orbits: 0,
 		piece: 20_000_000,
+		partial: None,
 		piecing: Bool.False,
 		plain: Bool.False,
 		planned: 0,
@@ -438,6 +442,17 @@ Explorer :: [].{
 	layers : Explorer.Model -> List(Render.Layer(GpuDevice.Buffer))
 	layers = |m| Levels.order(Explorer.shown(m), Explorer.screen(m)).fold([], |out, level| out.concat(layer_of(m, level)))
 
+	## What a frame shows: those layers, and over them the finished pixels of the tile that is being drawn. Not where a
+	## finer level is, as the tile would hide that.
+	scene : Explorer.Model -> Render.Scene(GpuDevice.Buffer)
+	scene = |m| {
+		layers: Explorer.layers(m),
+		main: match m.partial {
+			Some(t) if Levels.finest_there(Explorer.shown(m), Explorer.screen(m), t.level) => Some(t.picture)
+			_ => None
+		},
+	}
+
 	## The next `piece` of `ms` after the one `last`, which came after `before`: at most 4 times
 	## the work, as the clock is too coarse for a short one.
 	next_piece : U64, { chunk : U32, took : U64 }, { chunk : U32, took : U64 } -> U32
@@ -636,11 +651,10 @@ draw! = |io| {
 	# The new view at once, also before a long orbit job: what there is of it.
 	show! = || {
 		m = io.read!(|now| now)
-		layers = Explorer.layers(m)
-		if layers.is_empty() {
+		scene = Explorer.scene(m)
+		if scene.layers.is_empty() {
 			return Ok({})
 		}
-		scene = { layers, main: None }
 		params = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m)))?
 		Render.paint!(gpu, target, scene, params)?
 		# The rest does not wait for the frame.
@@ -684,7 +698,7 @@ draw! = |io| {
 		width,
 	}
 	known = io.read!(|now| now)
-	seen = { layers: Explorer.layers(known), main: None }
+	seen = Explorer.scene(known)
 	# The level with the pixels of this view, else the one a step out, which has a quarter of them.
 	level = level_for(known, area)
 	spare = match known.slots {
@@ -702,7 +716,7 @@ draw! = |io| {
 	next = { ..blank, room: own }
 	moved = Render.move!(gpu, from, seen, level, next, spare).map_err(gpu_error)?
 	gone = if (from.room.capacity == room.capacity) [] else room_ids(from.room)
-	io.write!(|n| { ..n, flat: Bool.False, picture: Some(moved.picture), slots: with_spare(n.slots, moved.spare), trash: n.trash.concat(gone) })
+	io.write!(|n| { ..n, flat: Bool.False, partial: None, picture: Some(moved.picture), slots: with_spare(n.slots, moved.spare), trash: n.trash.concat(gone) })
 	picture = moved.picture
 	part = |grid| {
 		place = Render.locate(grid, area, width, height)
@@ -1171,7 +1185,7 @@ levels! = |io, gpu, painter, last, next, time!| {
 								Some(p) => {
 									use = sources_of!(gpu, p, m.orbits, $sources)?
 									$sources = Some(use)
-									match tile!(io, gpu, painter, p.picture, use.sources, time!)? {
+									match tile!(io, gpu, painter, p.picture, { ..into, parts: [rect] }, use.sources, time!)? {
 										None => None
 										Some(picture) => Some({ into, scene: { layers: kept(keep), main: Some(picture) } })
 									}
@@ -1198,7 +1212,7 @@ levels! = |io, gpu, painter, last, next, time!| {
 						start = io.now!()
 						_ = Render.lay!(gpu, scene, into.at, { height: m.size.height, width: m.size.width }, slots.spare).map_err(gpu_error)?
 						passed = (io.now!() - start).to_u64_wrap()
-						io.write!(|n| { ..n, filled: n.filled + 1, lag: Explorer.next_lag(n.lag, passed), levels: Levels.put(n.levels, into), slots: Some(Render.swapped(slots, into.slot)) })
+						io.write!(|n| { ..n, filled: n.filled + 1, lag: Explorer.next_lag(n.lag, passed), levels: Levels.put(n.levels, into), partial: None, slots: Some(Render.swapped(slots, into.slot)) })
 					}
 				}
 		}
@@ -1207,9 +1221,12 @@ levels! = |io, gpu, painter, last, next, time!| {
 }
 
 # All turns of a tile, each piece of the ms that `time!` gives. `None` when the view is far away
-# before the end.
-tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), (() => Try(U64, [Canceled])) => Try([None, Some(Explorer.Picture)], [Canceled, Gpu(GpuDevice.Error), ..e])
-tile! = |io, gpu, painter, picture, sources, time!| {
+# before the end. A frame shows what is finished of it after each piece (`Model.partial`): a piece reads the states that
+# a frame may read too, and writes the others.
+tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Levels.Level, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), (() => Try(U64, [Canceled])) => Try([None, Some(Explorer.Picture)], [Canceled, Gpu(GpuDevice.Error), ..e])
+tile! = |io, gpu, painter, picture, level, sources, time!| {
+	# The first piece writes over the states of the tile before.
+	io.write!(|m| { ..m, partial: None })
 	pixels = picture.width * picture.height
 	cost = pixels * (if (sources.deep) 3 else 1)
 	var $picture = picture
@@ -1223,6 +1240,7 @@ tile! = |io, gpu, painter, picture, sources, time!| {
 	while $left > 0 {
 		ms = time!()?
 		if !io.read!(|m| useful(m, picture.view.scale) and !late(m, picture.view.scale)) {
+			io.write!(|m| { ..m, partial: None })
 			return Ok(None)
 		}
 		turns = ($turns.to_u64() * ms // Explorer.slice).to_u32_wrap().max(8).min($left)
@@ -1230,7 +1248,8 @@ tile! = |io, gpu, painter, picture, sources, time!| {
 		start = io.now!()
 		io.write!(|m| { ..m, piecing: Bool.True })
 		$picture = Render.piece!(gpu, $picture, sources, painter.params).map_err(gpu_error)?
-		io.write!(|m| { ..m, piecing: Bool.False })
+		done_now = $picture
+		io.write!(|m| { ..m, partial: Some({ level, picture: done_now }), piecing: Bool.False })
 		passed = (io.now!() - start).to_u64_wrap()
 		took = io.read!(|m| Explorer.worked(passed, m.lag, m.wait))
 		$best = Explorer.fastest($best, { chunk: turns, took: io.read!(|m| passed.minus_wrap(m.lag.min(passed))) })
@@ -1365,7 +1384,7 @@ follow! = |io| {
 	params = gpu.buffer!({ size: Render.scene_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)?
 	say!(io, "moving")
 	# (The task that a canceled piece belonged to is gone.)
-	io.write!(|m| { ..m, drawing: Bool.False, piecing: Bool.False })
+	io.write!(|m| { ..m, drawing: Bool.False, partial: None, piecing: Bool.False })
 	flatten!(io, gpu)?
 	io.first!("fill", Explorer.fill!)
 	var $seen = 0
@@ -1404,11 +1423,10 @@ follow! = |io| {
 			if lacks(m) {
 				io.first!("orbit", extend!)
 			}
-			layers = Explorer.layers(m)
-			io.write!(|n| { ..n, drawing: !layers.is_empty() })
+			scene = Explorer.scene(m)
+			io.write!(|n| { ..n, drawing: !scene.layers.is_empty() })
 			# With no layer there is nothing of this view yet.
-			if !layers.is_empty() {
-				scene = { layers, main: None }
+			if !scene.layers.is_empty() {
 				gpu.write!(params, 0, Render.scene_bytes(scene, Explorer.lit(m, area), width, height, Explorer.look(m))).map_err(gpu_error)?
 				alone = !io.read!(|n| n.piecing)
 				start = io.now!()
@@ -1455,13 +1473,13 @@ watch_size! = |io| {
 			(tiles, sums) = strips!(device, surface)?
 			io.cancel!("live")
 			io.cancel!("fill")
-			io.write!(|m| { ..m, room: Some(room), slots: Some(slots), sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)) })
+			io.write!(|m| { ..m, partial: None, room: Some(room), slots: Some(slots), sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(unused(m)).concat(slot_ids(m)) })
 		} else if io.read!(|m| !strips_fit(m, surface)) {
 			# Fewer pixels, but longer rows.
 			(tiles, sums) = strips!(device, surface)?
 			io.cancel!("live")
 			io.cancel!("fill")
-			io.write!(|m| { ..m, sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(sample_ids(m)) })
+			io.write!(|m| { ..m, partial: None, sums: Some(sums), tiles: Some(tiles), trash: m.trash.concat(sample_ids(m)) })
 		}
 		# A level is a grid of the size of the surface.
 		size = { height: surface.height, width: surface.width }

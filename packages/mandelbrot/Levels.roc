@@ -138,6 +138,14 @@ Levels :: [].{
 		}
 	}
 
+	## Whether nothing of the part `tile` of a level in the view is on a finer level of `levels`.
+	finest_there : List(Levels.Level), Levels.Screen, Levels.Level -> Bool
+	finest_there = |levels, screen, tile| {
+		boxes = shown(tile, screen)
+		own = grain(tile, screen.view)
+		levels.all(|l| grain(l, screen.view) > own * 0.999 or minus(boxes, shown(l, screen)) == boxes)
+	}
+
 	## Whether every pixel of the view has a level that fills it with pixels of at most `most`
 	## pixels of the view (and not finer than a sixteenth).
 	covers : List(Levels.Level), Levels.Screen, F64 -> Bool
@@ -1345,4 +1353,14 @@ expect {
 		}
 	}
 	$good
+}
+
+# A tile that is being drawn shows over coarser levels and beside finer ones, not over a finer one.
+expect {
+	screen = test_screen(test_view(1.0e-6))
+	lat = Levels.lattice(screen.view)
+	part = |j, slot, rect| { at: Levels.centre(lat, screen, j, { octaves: 0, x: 0, y: 0 }), parts: [rect], slot }
+	left = { height: test_height, width: test_width // 2, x: 0, y: 0 }
+	right = { ..left, x: test_width // 2 }
+	Levels.finest_there([part(2, 0, left), part(1, 1, left)], screen, part(1, 2, left)) and !Levels.finest_there([part(0, 0, left)], screen, part(1, 2, left)) and Levels.finest_there([part(0, 0, right)], screen, part(0, 2, left)) and !Levels.finest_there([part(0, 0, right)], screen, part(1, 2, right))
 }

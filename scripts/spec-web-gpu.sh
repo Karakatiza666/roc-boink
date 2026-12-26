@@ -196,6 +196,7 @@ mutants=(
 			ctx.first!("live"'
 	'the samples stop at the limit of the depth' explorer/Explorer.roc 'Sampler.run!(gpu, target, picture, use.sources' 'Sampler.run!(gpu, target, { ..picture, view: { ..picture.view, limit: Camera.limit(picture.view.scale) } }, use.sources'
 	'the picture is a 64th of a pixel off' explorer/Explorer.roc '		offset: Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '		offset: (|at| { x: at.x + 0.015625, y: at.y })(Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height))'
+	'a tile shows only when it is whole' explorer/Explorer.roc 'Some(t) if Levels.finest_there(' 'Some(t) if Bool.False and Levels.finest_there('
 	'the picture at rest is not checked' explorer/Explorer.roc 'if Check.skips(picture, bytes) => {' 'if Check.skips(picture, bytes) and io.read!(|now| now.moves) > 1000000 => {'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do

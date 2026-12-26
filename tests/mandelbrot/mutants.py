@@ -77,6 +77,7 @@ muts = [
     ("levels: a finer step of a zoom in takes the slot of a coarser one", L, ".keep_if(|j| j >= goal.j)", ".keep_if(|j| j < goal.j)"),
     ("levels: a zoom in draws strips for a pointer that moves", L, "close and fine(screen, 0) and r.width", "Bool.False and r.width"),
     ("levels: a zoom in has the time for every pixel", L, "if (fits(1)) 0 else", "if (fits(0)) 0 else"),
+    ("levels: a tile that is being drawn hides a finer level", L, "levels.all(|l| grain(l, screen.view) > own * 0.999 or", "levels.all(|l| grain(l, screen.view) > 0 or"),
     ("orbit: a low tile needs more digits than its picture", C, "Camera.precision(pixel.times_pow2(12))", "Camera.precision(view.span)"),
     ("levels: the nearest level gives up its slot", L, "if (far > a.far and !wanted.contains(j))", "if ((a.far < 0 or far < a.far) and !wanted.contains(j))"),
     ("levels: coarser levels come before the slightly finer one", L, "\t\t1 - g\n", "\t\t15 - g\n"),
