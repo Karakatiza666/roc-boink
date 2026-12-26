@@ -88,8 +88,12 @@ Explorer :: [].{
 	## The size of the surface in device pixels.
 	Size : { height : U32, width : U32 }
 
+	## A kernel that solves pixels: the F32 one, perturbation in F32, and that in floatexp, with the table or without.
+	Solver : [F32, Plain, Table, Unaided]
+
 	Model : {
-		## The most turns that a band of pixels has: about `share` ms on this GPU if every pixel runs on.
+		## The most turns that a band of pixels has: about `share` ms on this GPU if every pixel runs on. As the last bands of
+		## `solver` say.
 		band : U64,
 
 		## The last pointer position, in heights right of and above the middle of the canvas.
@@ -151,6 +155,9 @@ Explorer :: [].{
 		## The ms of a band of pixels. Two of them are on their way at a time, and the colours of a frame wait for both.
 		share : U64,
 		slots : [None, Some(Explorer.Slots)],
+
+		## The kernel that `band` is of.
+		solver : Explorer.Solver,
 		sums : [None, Some(Explorer.Sums)],
 
 		## The last `ticket` that `fill!` has used.
@@ -205,6 +212,7 @@ Explorer :: [].{
 		size: { height: 1, width: 1 },
 		share: 4,
 		slots: None,
+		solver: F32,
 		sums: None,
 		taken: 0,
 		ticket: 0,
@@ -387,6 +395,31 @@ Explorer :: [].{
 	## one late answer takes at most half.
 	next_band : U64, { ms : U64, turns : U64, us : U64 } -> U64
 	next_band = |was, { ms, turns, us }| (turns * 1000 * ms // us.max(1)).min(was * 4).max(was // 2).max(100_000).min(Explorer.most_band)
+
+	## The kernel of `sources`.
+	solver_of : Render.Sources(b, p) -> Explorer.Solver
+	solver_of = |sources|
+		match sources.orbit {
+			None => F32
+			Shallow(_) => Plain
+			Deep(_) => if (sources.bla > 0) Table else Unaided
+		}
+
+	## `m` for bands of `solver`. A turn of one kernel takes up to 20 times as long as one of another, so what the bands of
+	## another one said does not hold: its first band is at most `first_band`, and the next ones go by the time of that.
+	paced : Explorer.Model, Explorer.Solver -> Explorer.Model
+	paced = |m, solver| if (m.solver == solver) m else { ..m, band: m.band.min(Explorer.first_band), solver }
+
+	## `m` after a band of `solver` that took `us`. One that was sent before the kernel changed says nothing of the bands of now.
+	timed : Explorer.Model, { pixels : U64, solver : Explorer.Solver, turns : U64, us : U64 } -> Explorer.Model
+	timed = |m, { pixels, solver, turns, us }| {
+		octave = us.to_f64() * 0.00075 * (m.size.width.to_u64() * m.size.height.to_u64()).to_f64() / pixels.max(1).to_f64()
+		{ ..m, band: if (m.solver == solver) Explorer.next_band(m.band, { ms: m.share, turns, us }) else m.band, octave_ms: m.octave_ms * 0.8 + octave * 0.2 }
+	}
+
+	## The most turns of the first band of a kernel: 1 to 3 ms with the table, the slowest a turn, on the GPU of a laptop.
+	first_band : U64
+	first_band = 25_000_000
 
 	## The tiles of a level. A zoom in without the approximation table solves a level in the time of a frame or two, so it is one, and
 	## costs one `lay`. Else a fast zoom may leave a tile before its end, and what it has done then is lost: quarters.
@@ -1137,18 +1170,13 @@ painter! : Gpu(s) => Try(Painter, [Canceled, Gpu(GpuDevice.Error), ..e])
 painter! = |gpu| Ok({ params: gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)? })
 
 # A band of pixels that was sent and not waited for.
-Band : { pixels : U64, sent : Gpu.Sent, turns : U64 }
+Band : { pixels : U64, sent : Gpu.Sent, solver : Explorer.Solver, turns : U64 }
 
 # Wait for a band, for the size of the next ones and the time of an octave.
 ended! : Io(Explorer.Model), Gpu(s), Band => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 ended! = |io, gpu, band| {
 	us = Render.took_us(gpu.wait!(band.sent).map_err(gpu_error)?)
-	io.write!(
-		|m| {
-			octave = us.to_f64() * 0.00075 * (m.size.width.to_u64() * m.size.height.to_u64()).to_f64() / band.pixels.max(1).to_f64()
-			{ ..m, band: Explorer.next_band(m.band, { ms: m.share, turns: band.turns, us }), octave_ms: m.octave_ms * 0.8 + octave * 0.2 }
-		},
-	)
+	io.write!(|m| Explorer.timed(m, { pixels: band.pixels, solver: band.solver, turns: band.turns, us }))
 	Ok({})
 }
 
@@ -1221,8 +1249,9 @@ levels! = |io, gpu, painter, last, next, show!| {
 # that are on their way, before and after.
 tile! : Io(Explorer.Model), Gpu(s), Painter, Explorer.Picture, Levels.Level, Render.Sources(GpuDevice.Buffer, Gpu.Pipeline), List(Band), (() => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])) => Try({ bands : List(Band), whole : Bool }, [Canceled, Gpu(GpuDevice.Error), ..e])
 tile! = |io, gpu, painter, picture, level, sources, before, show!| {
+	solver = Explorer.solver_of(sources)
 	# The tile before is in its level. A frame that has read the model may still show it from here.
-	io.write!(|m| { ..m, partial: None })
+	io.write!(|m| { ..Explorer.paced(m, solver), partial: None })
 	io.when!(|m| if (m.drawing) Err({}) else Ok({}))?
 	(width, height) = (picture.width, picture.height)
 	words = Render.beneath(picture)
@@ -1252,7 +1281,7 @@ tile! = |io, gpu, painter, picture, level, sources, before, show!| {
 			$low = band.from
 		}
 		pixels = width.to_u64() * band.rows.to_u64()
-		$bands = $bands.append({ pixels, sent, turns: pixels * most })
+		$bands = $bands.append({ pixels, sent, solver, turns: pixels * most })
 		while Explorer.enough($bands.map(|b| b.turns), io.read!(|m| m.band)) {
 			match $bands.first() {
 				Ok(first) => ended!(io, gpu, first)?
@@ -1544,6 +1573,24 @@ expect Explorer.band_ms(17, 3) == 5 and Explorer.band_ms(17, 8) == 3 and Explore
 expect {
 	next = |was, turns, us| Explorer.next_band(was, { ms: 4, turns, us })
 	next(100_000_000, 100_000_000, 2000) == 200_000_000 and next(100_000_000, 100_000_000, 90_000) == 50_000_000 and next(100_000_000, 100_000_000, 10) == 400_000_000 and next(7_000_000_000, 7_000_000_000, 10) == Explorer.most_band
+}
+
+# The first band of another kernel is small, whatever the bands before took, also when one of those ends after it. Those of the same
+# kernel go on as they were.
+expect {
+	quick = { ..Explorer.start, band: 4_000_000_000, solver: Plain }
+	other = Explorer.paced(quick, Table)
+	then = |solver| Explorer.timed(other, { pixels: 1_000_000, solver, turns: 4_000_000_000, us: 4000 }).band
+	other.band == Explorer.first_band and other.solver == Table and Explorer.paced({ ..quick, band: 200_000 }, Table).band == 200_000
+		and Explorer.paced(quick, Plain).band == quick.band and then(Plain) == Explorer.first_band and then(Table) == 4 * Explorer.first_band
+}
+
+# The table kernel gets a few rows first, where the F32 orbit before it had a tile in one band.
+expect {
+	(turns, width) = (500, 3728)
+	rows = |m| Explorer.rows_of(m.band, width, turns)
+	quick = { ..Explorer.start, band: 4_000_000_000, solver: Plain }
+	rows(quick) > 1500 and rows(Explorer.paced(quick, Table)) <= 16
 }
 expect {
 	tiles = |octaves, e| Explorer.tiles_of(octaves, { m: 1, e })

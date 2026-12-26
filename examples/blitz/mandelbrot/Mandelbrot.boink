@@ -35,6 +35,7 @@ Model : {
 	share : U64,
 	size : Explorer.Size,
 	slots : [None, Some(Explorer.Slots)],
+	solver : Explorer.Solver,
 	sums : [None, Some(Explorer.Sums)],
 	taken : U64,
 	ticket : U64,

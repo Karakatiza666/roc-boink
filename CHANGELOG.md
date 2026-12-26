@@ -15,6 +15,7 @@
 - `mandelbrot`: `Render.band_list` solves rows of a picture with no states (kernels `whole_direct`, `whole_shallow`, `whole_perturb`), `Render.Slots` has a buffer `tile` for them, `Render.lay!` does not wait for the GPU, `Levels.exact_work` is the level with the pixels of a view, and `Levels.Budget` has `tiles`. `Camera.notch` is the zoom of a wheel notch.
 - `mandelbrot`: a level that took pixels from one with a lower iteration limit kept its own limit, so a picture could take a pixel as inside that was not solved that far.
 - `examples/mandelbrot` and `examples/blitz/mandelbrot`: after a short drag, the task that draws the levels could begin beside the render and use the same buffers, and the part that the drag uncovered kept wrong pixels.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: a zoom in no longer has a frame of 90 to 170 ms where the kernel changes: the first bands of another kernel are small.
 - `mandelbrot`: `Paint` has the smooth count and the colours, `Series` the series of an orbit, and `Rest` the limit at rest. The word of a pixel that left the disk is its smooth count in 1/65536, `Math.colour` takes a `Render.Look`, and `Camera.Reference` and `Render.Bytes` have the series too.
 - `mandelbrot`: `Check`, the self-check.
 - `mandelbrot`: `Sampler` draws the samples, `Samples` has their kernels `flat`, `gather` and `resolve`, and `Paint.lit` is `Paint.screen` of `Paint.light`.
