@@ -289,6 +289,8 @@ function build(html, ns = HTML_NS, inert) {
 }
 
 // JSPI: a wasm call can wait for a promise (direct-style tasks, docs 5.3).
+// The function on a root that starts its idle frame loop again (game.js).
+const WAKE = Symbol.for('boink.wake');
 const JSPI = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
 // Imports of an app: the wait of a direct-style task (`js_wait`; without JSPI a wait does
 // not wait, status 0), and the `Io` calls that do not wait (`js_io`, a plain import).
@@ -2416,6 +2418,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   function flush() {
     if (x.cmd_len() > 0 || x.effects_len() > 0 || queued.length > 0) apply();
     else if (check) checkPromises();
+    root[WAKE]?.();
   }
 
   // Cancel task `id` and its descendants (R6). Its wait gives status 2 at once.
@@ -2855,7 +2858,10 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   function guarded(f) {
     if (life.dead) return false;
     try {
-      return f();
+      const r = f();
+      // An idle frame loop (game.js) starts again after an update.
+      root[WAKE]?.();
+      return r;
     } catch (e) {
       try {
         drainLog();
