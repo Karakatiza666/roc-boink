@@ -3,24 +3,24 @@
 //! docs/DEV-MODEL-KEEP.md 7; docs/MOBILE_DEV_DESIGN.md).
 //!
 //!   boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N]
-//!             [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]
+//!             [--max-builds=N] [--no-host-build] [boink build options] app.roc [-- app arguments]
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (not subdirectories, no inotify), and on a change build
 //! again, or (level 2) send new markup with no build. What goes to the host is one message
 //! type (`Msg`), written two ways:
 //!
-//! | Msg      | Web (`dev.mjs`, one JSON line on its stdin) | Desktop (files next to `BOINK_DEV_STATE`)        |
+//! | Msg      | Web (devserve.zig, an event to every page)  | Desktop (files next to `BOINK_DEV_STATE`)        |
 //! |----------|---------------------------------------------|----------------------------------------------------|
-//! | `reload` | `{"type":"reload","build","nokeep"}`         | empty `dev-error`; SIGTERM (Windows: the quit file) |
+//! | `reload` | `reload` `{"build","nokeep"}`               | empty `dev-error`; SIGTERM (Windows: the quit file) |
 //! |          | (the page loads the new wasm)               | to the app; delete `dev-specs`; start the new exe  |
-//! | `fail`   | `{"type":"fail","text"}`                    | the report in `dev-error` (the overlay)            |
-//! | `specs`  | `{"type":"specs","build","seq","data"}`     | `dev-specs`: `specs <build> <seq>\n` + the data     |
+//! | `fail`   | `fail` `{"text"}`                           | the report in `dev-error` (the overlay)            |
+//! | `specs`  | `specs` `{"build","seq","data"}`            | `dev-specs`: `specs <build> <seq>\n` + the data     |
 //! |          |                                              | after a failed build: empty `dev-error`           |
 //!
 //! When roc crashes in a build (a signal, or exit 128 + N: boink build's `crash_prefix` line),
 //! `fail` holds the report of `boink check` on the app, then the crash line (`Dev.checkReport`).
-//! Web: dev.mjs (Node) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
+//! Web: boink's own server (devserve.zig) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
 //! `<app dir>/www/` reloads the page with no build; the page keeps the model (D4d).
 //! Blitz (`--host=blitz`, also the default for an app on `platforms/blitz/`): the exe
 //! is `<app dir>/.boink/<app>/blitz/<app>`. Each start gets
@@ -42,7 +42,7 @@
 //! same with or without dev mode.
 //! Web: the page is the site that `boink build` writes (site.zig), with unhashed names: after
 //! each good build, and after a change of `www/`, `boink site --dev=<out>` writes the shell, the
-//! boot and the base into `<out>/site/`, which dev.mjs serves under `Web.base`. A shell that
+//! boot and the base into `<out>/site/`, which the server serves under `Web.base`. A shell that
 //! boink refuses (WEB SHELL) fails the build like a compile error.
 //! macOS (`--host=macos`, also the default for an app on `platforms/macos/`): the same files
 //! and restarts as Blitz (the engine adapter's `engine/dev.zig` reads them); the exe is
@@ -70,6 +70,7 @@ const runnerm = @import("runner.zig");
 const mainm = @import("main.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
+const devserve = @import("devserve.zig");
 
 const Opts = struct {
     port: []const u8 = "8788",
@@ -79,7 +80,6 @@ const Opts = struct {
     max_seconds: i64 = 0,
     /// End at the first change that needs a build after this many builds (0: no limit; tests).
     max_builds: u32 = 0,
-    server: ?[]const u8 = null,
     host: ?Host = null,
     /// Blitz: do not run `scripts/blitz.sh host` first. Android, iOS: no host libraries, no host APK.
     no_host_build: bool = false,
@@ -124,7 +124,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         } else if (std.mem.startsWith(u8, x, "--max-seconds=")) {
             o.max_seconds = std.fmt.parseInt(i64, x[14..], 10) catch return usage(io);
         } else if (std.mem.startsWith(u8, x, "--server=")) {
-            o.server = x[9..];
+            try say(io, "boink dev: --server= is gone: boink serves the page itself\n", .{});
+            return 2;
         } else if (std.mem.startsWith(u8, x, "--max-builds=")) {
             o.max_builds = std.fmt.parseInt(u32, x[13..], 10) catch return usage(io);
         } else if (std.mem.startsWith(u8, x, "--host=")) {
@@ -201,6 +202,29 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const next = try std.fs.path.join(a, &.{ out_abs, if (host == .web) "next.wasm" else if (host.remote()) "next.a" else "next" });
     const self = try std.process.executablePathAlloc(io, a);
 
+    // The web server listens first: its URL comes at once, before a platform download.
+    var server: ?*devserve.Server = null;
+    defer if (server) |s| s.stop();
+    if (host == .web) {
+        const port = std.fmt.parseInt(u16, o.port, 10) catch return usage(io);
+        const s = devserve.Server.start(std.heap.smp_allocator, io, .{ .port = port, .www = www_abs, .out = out_abs }) catch |e| switch (e) {
+            error.AddressInUse => {
+                try say(io, "boink dev: port {s} is already in use\n", .{o.port});
+                return 1;
+            },
+            error.ConcurrencyUnavailable => {
+                try say(io, "boink dev: this build of boink cannot serve (no concurrency)\n", .{});
+                return 2;
+            },
+            else => {
+                try say(io, "boink dev: the dev server did not start: {s}\n", .{@errorName(e)});
+                return 1;
+            },
+        };
+        server = s;
+        try say(io, "boink dev: http://127.0.0.1:{d}/ (watching {s})\n", .{ s.port(), app_dir });
+    }
+
     // Level 2 needs the app's op list: a template app. On the web it builds on the platform's
     // dev stage (stage.zig: dev.roc beside a path platform, `dev/` of a URL bundle); on Blitz
     // the dev build (`dev: {}` in the copy's `App.{ ... }`) has it. Another platform, or the
@@ -209,7 +233,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir) or hasRoutes(io, app_dir);
     if (host.desk() and template and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
     // Each build (`boink build --dev-keep`, main.zig) picks the same stage; this pick decides
-    // level 2 and downloads a URL platform before the dev server starts (its dev.mjs).
+    // level 2 and downloads a URL platform, whose `dev/www/` the server serves (`findWww`).
     if (host == .web and !has_dep) {
         switch (try stage.pick(a, io, env, rocOf(env, pass.items), app_path, app_src, if (template) .dev else .check)) {
             .dep, .own => level2 = template,
@@ -218,32 +242,13 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
     }
 
-    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src) };
-    var server: std.process.Child = undefined;
-    if (host == .web) {
-        const script = o.server orelse try findServer(a, io, env, self, app_src) orelse {
-            try say(io, "boink dev: cannot find platforms/web/www/dev.mjs (give --server=PATH)\n", .{});
+    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src), .server = server };
+    if (server) |s| {
+        const www_dir = try findWww(a, io, env, self, app_src) orelse {
+            try say(io, "boink dev: cannot find platforms/web/www/dev-client.js (in the platform bundle or this checkout)\n", .{});
             return 2;
         };
-        const node = env.get("NODE") orelse "node";
-        server = std.process.spawn(io, .{
-            .argv = &.{ node, script, o.port, www_abs, out_abs },
-            .stdin = .pipe,
-            .stdout = .pipe,
-        }) catch |e| {
-            try say(io, "boink dev: cannot run {s}: {s}\n", .{ node, @errorName(e) });
-            return 2;
-        };
-        // The server prints its URL when it listens; nothing (EOF) when it could not start.
-        var line_buf: [256]u8 = undefined;
-        var out = server.stdout.?.readerStreaming(io, &line_buf);
-        const url = out.interface.takeDelimiterExclusive('\n') catch {
-            server.kill(io);
-            try say(io, "boink dev: the dev server did not start\n", .{});
-            return 1;
-        };
-        try say(io, "boink dev: {s} (watching {s})\n", .{ url, app_dir });
-        dev.server = &server;
+        s.setDir(www_dir);
     } else if (host.remote()) {
         rem.out = out_abs;
         rem.made = try std.fs.path.join(a, &.{ out_abs, if (host == .android) "next.so" else "next.app" });
@@ -387,16 +392,8 @@ const interrupt = struct {
 };
 
 /// What boink tells the host (docs/TEMPLATES_DESIGN.md 12.1, "Dev channel"). `Dev.post`
-/// writes it: a JSON line to dev.mjs (web), files and a restart (blitz).
-const Msg = union(enum) {
-    /// Build `build` is good: the page loads it; the desktop app restarts on it.
-    /// `nokeep`: why the build has no `keep` ("" when it has).
-    reload: struct { build: u32, nokeep: []const u8 },
-    /// A failed build's report: over the page or the windows; the last good build runs on.
-    fail: []const u8,
-    /// Level 2: the new root spec (`markup.encode` against build `build`'s own spec), number `seq`.
-    specs: struct { build: u32, seq: u32, data: []const u8 },
-};
+/// writes it: an event to the pages (web, devserve.zig), files and a restart (desktop).
+const Msg = devserve.Msg;
 
 /// The desktop side of a session (Blitz, macOS): the running app and the files next to its state.
 const Desk = struct {
@@ -415,8 +412,8 @@ const Desk = struct {
 const Dev = struct {
     io: Io,
     host: Host,
-    /// Web: the dev server (dev.mjs).
-    server: ?*std.process.Child = null,
+    /// Web: the dev server.
+    server: ?*devserve.Server = null,
     /// Blitz, macOS: the app and its files.
     desk: Desk = .{},
     /// Android, iOS: the device.
@@ -683,7 +680,7 @@ const Dev = struct {
         return d.nokeep_buf[0..d.nokeep_len];
     }
 
-    /// Empty `dev-error` (web: dev.mjs drops its report at `specs` and `reload`).
+    /// Empty `dev-error` (web: the server drops its report at `specs` and `reload`).
     fn clearError(d: *Dev) !void {
         d.failed = false;
         switch (d.host) {
@@ -698,11 +695,7 @@ const Dev = struct {
         // `reload` empties `dev-error` itself (`restart`, `Remote.reload`).
         if (m != .specs) d.failed = m == .fail;
         switch (d.host) {
-            .web => switch (m) {
-                .reload => |r| try d.send("{{\"type\":\"reload\",\"build\":{d},\"nokeep\":{f}}}\n", .{ r.build, std.json.fmt(r.nokeep, .{}) }),
-                .fail => |t| try d.send("{{\"type\":\"fail\",\"text\":{f}}}\n", .{std.json.fmt(t, .{})}),
-                .specs => |x| try d.send("{{\"type\":\"specs\",\"build\":{d},\"seq\":{d},\"data\":{f}}}\n", .{ x.build, x.seq, std.json.fmt(x.data, .{}) }),
-            },
+            .web => try d.server.?.post(m),
             .blitz, .macos, .dvui => switch (m) {
                 .reload => |r| try d.restart(r.build),
                 .fail => |t| try writeFileAtomic(d.io, d.desk.err, &.{noColours(t)}),
@@ -782,17 +775,9 @@ const Dev = struct {
         c.kill(io);
     }
 
-    /// The end of the session: the app ends; the server's stdin ends (so it ends too).
+    /// The end of the session: the app ends (`main` stops the web server).
     fn end(d: *Dev) void {
         if (d.rem) |r| r.end() else if (d.host.desk()) d.stopApp();
-        if (d.server) |s| s.kill(d.io);
-    }
-
-    fn send(d: *Dev, comptime fmt: []const u8, args: anytype) !void {
-        var buf: [64 << 10]u8 = undefined;
-        var w = d.server.?.stdin.?.writerStreaming(d.io, &buf);
-        w.interface.print(fmt, args) catch return error.DevServerGone;
-        w.interface.flush() catch return error.DevServerGone;
     }
 };
 
@@ -1136,17 +1121,19 @@ test "isDvui reads the platform line" {
     try std.testing.expect(!isDvui("app [main] { pf: platform \"https://x/roc-boink-blitz-H.tar.zst\" }"));
 }
 
-/// dev.mjs: in `dev/www/` of the app's URL platform bundle (roc's package cache, stage.zig),
-/// else next to boink's own tree (zig-out/bin/boink), else under the current directory.
-fn findServer(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, self: []const u8, app_src: []const u8) !?[]const u8 {
+/// The web server's directory (runtime.js, dev-client.js, add-ons): `dev/www/` of the app's
+/// URL platform bundle (roc's package cache, stage.zig), else `platforms/web/www/` next to
+/// boink's own tree (zig-out/bin/boink), else under the current directory.
+fn findWww(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, self: []const u8, app_src: []const u8) !?[]const u8 {
+    const probe = "dev-client.js";
     if (stage.platformString(app_src)) |spec| if (stage.isUrl(spec)) if (stage.urlHash(spec)) |hash| if (try stage.cacheDir(a, env, hash)) |dir| {
-        const p = try std.fs.path.join(a, &.{ dir, "dev", "www", "dev.mjs" });
-        if (Io.Dir.cwd().statFile(io, p, .{})) |_| return p else |_| {}
+        const d = try std.fs.path.join(a, &.{ dir, "dev", "www" });
+        if (Io.Dir.cwd().statFile(io, try std.fs.path.join(a, &.{ d, probe }), .{})) |_| return d else |_| {}
     };
-    const rel = "platforms/web/www/dev.mjs";
+    const rel = "platforms/web/www";
     const bin = std.fs.path.dirname(self) orelse ".";
-    for ([_][]const u8{ try std.fs.path.resolveAlloc(a, &.{ bin, "..", "..", rel }), rel }) |p| {
-        if (Io.Dir.cwd().statFile(io, p, .{})) |_| return p else |_| {}
+    for ([_][]const u8{ try std.fs.path.resolveAlloc(a, &.{ bin, "..", "..", rel }), rel }) |d| {
+        if (Io.Dir.cwd().statFile(io, try std.fs.path.join(a, &.{ d, probe }), .{})) |_| return d else |_| {}
     }
     return null;
 }
@@ -1163,7 +1150,7 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
     return 2;
 }
 

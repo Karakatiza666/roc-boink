@@ -27,6 +27,7 @@
 #                      (docs/RELEASING.md "package.toml"), a second of time
 #                      and scripts/check-mutants.py: the search text of every mutant is in its file,
 #                      as its harness needs it, so a stale mutant fails here (0.1 s)
+#                      and scripts/no-node-check.sh: no literal of boink's sources names a Node program
 #   tutorial           scripts/tutorial-check.sh: boink check and boink build of every lesson app of
 #                      tutorial/basics and tutorial/web (the wasm files go to .tmp/tutorial/)
 #   tutorial-desktop   scripts/tutorial-check.sh desktop: the same for tutorial/desktop (Blitz)
@@ -49,7 +50,7 @@
 #                      e2e-web-2 runs apps-1 to -3, then e2e-web-2), so the build is jobs of its
 #                      own; after a failed build spec-web-apps fails without a run (SPW2); only
 #                      --skip apps (or of one of its parts) leaves the build to each part
-#   test-roc           zig build test-roc, test-native, test-node: three parts of zig build; test-roc also runs tests/unit/valid_mutants.py (the mutants of packages/valid, 8 s)
+#   test-roc           zig build test-roc, test-native, test-node: three parts of zig build; test-roc also runs tests/unit/valid_mutants.py (the mutants of packages/valid, 8 s) and frame_mutants.py (core Encoder, Frame, Gpu, 5 s)
 #   test-roc-host      zig build test-roc-host: roc test of tests/unit/TestHostTests.roc alone, in a
 #                      heavy slot of its own (with the rest of tests/unit it went past 16G cold, WN1)
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
@@ -81,6 +82,10 @@
 #                      (CGFloat, NSPoint, NSRect, ...) in a Swift collection of the host (handover 1.6)
 #                      and scripts/macos.sh info-plist-check: the goldens of the bundle's Info.plist, plain and
 #                      with a URL scheme (RT13, tests/macos/info)
+#                      and scripts/macos.sh src-check: each app that the Mac jobs build by name is an app of
+#                      platforms/macos, with a built-in mutant
+#                      and scripts/macos.sh gpu-check: the gpu job's script with stubs runs each case with or
+#                      without libboink_gpu as named, with a built-in mutant
 #   macos-engine       zig build macos-engine-test (the macOS engine adapter, TEMPLATE_TARGETS T13:
 #                      the T4 replay on the adapter, C2, C5, timers; the aarch64-macos
 #                      libboink_engine.a and its undefined symbols)
@@ -90,11 +95,11 @@
 #                      edit with the model kept, on the Linux test host), scripts/macos-swift-names.py
 #                      (each boink_engine_* call of host/*.swift is declared and imported; swiftc is Mac-only) and
 #                      scripts/macos-misplaced-mutant.sh (the adapter without the misplaced hook must
-#                      fail misplaced.out), and scripts/release-macos.sh self-test (the macOS platform
+#                      fail misplaced.out), tests/macos/frame_write_mutants.py (the frame loop's labeled refresh), and scripts/release-macos.sh self-test (the macOS platform
 #                      bundle on a fake host: stubs, layout, roc bundle, and its mutants), and its
 #                      boink-archive-self-test (the archived macOS boink: sha256, files, ad-hoc
 #                      signature of each page, and their mutants), and scripts/macos-repro.py
-#                      --self-test (RB1's compare on fixtures and mutants); five jobs,
+#                      --self-test (RB1's compare on fixtures and mutants); six jobs,
 #                      each a medium job (peaks 2.2, 1.6 and 0.4 GiB, measured; boink-archive-self-test not measured, small)
 #   macos-linux-spec   zig build macos-linux-spec (scripts/spec-macos.sh: every spec of examples/macos/*/specs
 #                      and the hidden-item specs of tests/spec/specs on the Linux test host, each verdict
@@ -159,6 +164,10 @@
 #                      shell, with DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY
 #                      and SSH_AUTH_SOCK set to fake values: none of them reaches the browser;
 #                      skipped without Playwright)
+#   wgsl-gpu-test      zig build wgsl-gpu-test  (tests/wgsl/gpu/run.sh: the committed .wgsl kernels of packages/mandelbrot
+#                      and tests/wgsl on WebGPU in headless Chromium (SwiftShader; no window): each output buffer
+#                      equals its CPU twin's bytes (tests/wgsl/gpu/expected); its mutants; naga on each .wgsl when
+#                      present; skipped without Playwright)
 #   dev-web            scripts/dev-web.sh       (`boink dev` on the web host, docs/TEMPLATES_DESIGN.md
 #                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
 #                      shows over it, markup edits of the template need no build and keep the
@@ -189,7 +198,7 @@
 #                      self-test (the arm64mac app's ad-hoc signature, a changed and an unsigned
 #                      mutant, a wrong sha256 of tln). Skipped without tln.
 #   release-dvui       the DVUI bundles of REL3 R2: the host builds (zig build dvui-release,
-#                      dvui-release -Ddvui, and -Ddvui-target=aarch64-linux-gnu), zig build release into .tmp/ci/release-dvui/dist,
+#                      dvui-release -Ddvui -Dgpu, and the arm64 and Windows targets), zig build release into .tmp/ci/release-dvui/dist,
 #                      scripts/release-dvui.sh on it, then its check (a fresh home: window
 #                      and headless apps on the bundles' URLs, boink build --headless), and the
 #                      mutants of tests/release/dvui_mutants/run.sh (none, then each mutant, in
@@ -215,8 +224,19 @@
 #                      shell: skip
 #   mobile-check       zig build mobile-check  (roc check/test/fmt of packages/mobile)
 #   anim-test          zig build anim-test  (the animation specs of the mobile hosts, hostlib/anim: the vectors of tests/mobile/anim, limits, random texts, no memory; compiled for iOS, its simulator and both Android ABIs)
-#   gpu-zig-test       zig build -Dgpu gpu-zig-test  (the GPU kinds of the native hosts, hostlib/gpu: the handle table, owners and pipeline cache; a doubling kernel and the other kinds on wgpu-native over a Vulkan ICD, the SwiftShader one of tools/ms-playwright; gpu.zig compiled for Linux arm64, both Android ABIs, macOS and Windows; fetches wgpu-native for Linux x64, about 16 MB)
+#   gpu-zig-test       zig build -Dgpu gpu-zig-test  (the GPU kinds of the native hosts, hostlib/gpu: the handle table, owners and pipeline cache; a doubling kernel, the other kinds and the command list replay with its mutants (tests/gpu/mutants.py) on wgpu-native over a Vulkan ICD, the SwiftShader one of tools/ms-playwright; gpu.zig compiled for Linux arm64, both Android ABIs, macOS and Windows; fetches wgpu-native for Linux x64, about 16 MB)
+#   gpu-present-x11    zig build -Dgpu gpu-present-x11  (the present thread of the DVUI GPU host on an X11 window of an Xvfb over the SwiftShader ICD: a real swapchain, Fifo, a resize; Linux x64; skipped without Xvfb)
+#   spec-dvui-gpu      zig build -Dgpu spec-dvui-gpu  (the shared GPU specs, the frame loop spec of tests/spec/gpu_frame and their host mutants on the DVUI spec host, libboink_gpu.so and wgpu-native over the SwiftShader ICD; fetches wgpu-native for Linux x64)
+#   dvui-gpu-window    zig build dvui-gpu-window -Ddvui -Dgpu  (the DVUI GPU host, window-gpu: goldens of the offscreen target, the frame loop, failed starts, a swapchain under an Xvfb; about 3 min; Linux x64; skipped without Xvfb)
+#   dvui-gpu-window-mutants  tests/dvui/gpu/mutant.sh: each mutant of the GPU host must fail dvui-gpu-window; one job a mutant (about 2 min each, 30 min in all); run dvui-gpu-window too, which shows that the unedited host passes
 #   gpu-packages-test  zig build gpu-packages-test  (roc test of packages/mandelbrot, its mutants, render! and the `where` fixture on CPU fakes of a GPU handle)
+#   rocco              scripts/fetch-rocconstein.sh (network at a new pin), roc check and roc test of
+#                      packages/rocco, and tests/rocco/mutants.py (its mutants); roc test of
+#                      tests/rocco/encoder (the draw words against core's Encoder) and roc check
+#                      and roc test of tests/rocco/types (the Boink values fit the `where`
+#                      clauses); zig build host and tests/rocco/web.sh (the particle cases and
+#                      the game tests/rocco/rocks in headless Chromium; no Playwright: web.sh
+#                      is skipped, and the step fails with RELEASE_GATE=1)
 #   mandelbrot-kernels zig build mandelbrot-kernels  (the committed .wgsl of packages/mandelbrot equals the generator output; optional: only with ROC_REIFY, the reify compiler, else skipped)
 #   ios-core-test      zig build ios-core-test  (the Swift core of the iOS host, no SwiftUI, with swiftc on Linux: the ios recordings through the Swift mirror, the animation vectors, the plan and registry cases, against the shared Zig parser; no swiftc: skipped, IOS_CORE_REQUIRED=1 fails it)
 #   mobile-mutants     zig build mobile-mutants  (each mutant of packages/mobile must make a test or typing case fail)
@@ -437,7 +457,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop glue roc-repros plugin-e2e apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-packages-test mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop glue roc-repros plugin-e2e apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -500,6 +520,9 @@ esac
 JOBS=${CI_JOBS:-}
 mkdir -p "$OUT" "$ROOT/.tmp/tmp"
 export TMPDIR=$ROOT/.tmp/tmp
+# The steps that run `zig build release` make no rocco bundle unless the caller names a
+# rocconstein release (scripts/release.sh).
+export ROCCONSTEIN_URLS=${ROCCONSTEIN_URLS:-none}
 RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
@@ -839,7 +862,7 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh'
-capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py"
+capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "bash scripts/no-node-check.sh"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh desktop
 capped glue env ROC="$ROC" ZIG="$ZIG" scripts/glue.sh --check
@@ -889,9 +912,9 @@ capped boink-lsp-1 "${Z[@]}" boink-lsp-test-1
 capped boink-lsp-2 "${Z[@]}" boink-lsp-test-2
 capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
-capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source && scripts/macos.sh info-plist-check'
+capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source && scripts/macos.sh info-plist-check && scripts/macos.sh src-check && scripts/macos.sh gpu-check'
 capped macos-engine "${Z[@]}" macos-engine-test
-capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
+capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
 capped macos-linux-spec "${Z[@]}" macos-linux-spec
 # run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
 if wanted grammar; then
@@ -1007,6 +1030,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	done
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
 	capped browser-env tests/browser-env/run.sh "$REAL_ROC"
+	capped wgsl-gpu-test "${Z[@]}" wgsl-gpu-test
 	wanted dev-web && capped dev-web "${ported[@]}" 3 auto "$FP" sh -c '"$1" build host boink plugin-host && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
 else
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
@@ -1027,6 +1051,7 @@ else
 	skip e2e-templates-4 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip browser-env "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip wgsl-gpu-test "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
 capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "bash tests/release/release_dirty_test.sh" "bash tests/release/release_guard_entry_test.sh" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/url_scheme_test.sh" "bash tests/release/platform_check_test.sh" "bash tests/release/talon_lib_test.sh"
@@ -1047,7 +1072,7 @@ if wanted release-dvui; then
 	mkdir -p "$d"
 	echo "[ci] release-dvui: host builds, release, release-dvui.sh, check, mutants" > "$OUT/release-dvui.log"
 	code=0
-	for j in "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui" "${Z[*]} dvui-release -Ddvui -Ddvui-target=aarch64-linux-gnu" "${Z[*]} dvui-release -Ddvui -Ddvui-target=x86_64-windows-gnu" "${Z[*]} release -Dversion=$("$ROOT"/scripts/zon-version.sh) -Drelease-out=$d/dist" \
+	for j in "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui -Dgpu" "${Z[*]} dvui-release -Ddvui -Dgpu -Ddvui-target=aarch64-linux-gnu" "${Z[*]} dvui-release -Ddvui -Dgpu -Ddvui-target=x86_64-windows-gnu" "${Z[*]} release -Dversion=$("$ROOT"/scripts/zon-version.sh) -Drelease-out=$d/dist" \
 		"env ROC=$ROC scripts/release-dvui.sh $("$ROOT"/scripts/zon-version.sh) $d/dist --no-mac" "env ROC=$ROC BOINK=$ROOT/zig-out/bin/boink scripts/release-dvui.sh check $d/dist"; do
 		echo "[ci] job: $j" >> "$OUT/release-dvui.log"
 		j0=$(now)
@@ -1105,7 +1130,15 @@ fi
 capped mobile-check "${Z[@]}" mobile-check
 capped anim-test "${Z[@]}" anim-test
 capped gpu-zig-test "${Z[@]}" -Dgpu gpu-zig-test
+# The DVUI GPU host's presents: Linux x64 with Xvfb.
+x11_gpu() { [ "$(uname -m)" = x86_64 ] && command -v Xvfb > /dev/null; }
+if x11_gpu; then
+	capped gpu-present-x11 "${Z[@]}" -Dgpu gpu-present-x11
+else
+	skip gpu-present-x11 "no Xvfb on Linux x64"
+fi
 capped gpu-packages-test "${Z[@]}" gpu-packages-test
+capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "$ROC check packages/rocco/main.roc" "$ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "$ROC test tests/rocco/encoder/main.roc" "$ROC check tests/rocco/types/main.roc" "$ROC test tests/rocco/types/main.roc" "${Z[*]} host" "bash tests/rocco/web.sh $ROC"
 if [ -n "${ROC_REIFY:-}" ]; then
 	capped mandelbrot-kernels "${Z[@]}" -Dreify-roc="$ROC_REIFY" mandelbrot-kernels
 else
@@ -1133,7 +1166,17 @@ capped dvui-test-engine "${Z[@]}" dvui-test-engine
 capped spec-dvui-1 "${Z[@]}" spec-dvui-1
 capped spec-dvui-2 "${Z[@]}" spec-dvui-2
 capped spec-dvui-3 "${Z[@]}" spec-dvui-3
+capped spec-dvui-gpu "${Z[@]}" -Dgpu spec-dvui-gpu
 capped spec-dvui-mutants "${Z[@]}" spec-dvui-mutants
+if x11_gpu; then
+	capped dvui-gpu-window "${Z[@]}" -Ddvui -Dgpu dvui-gpu-window
+	gpu_mutants=()
+	for m in $(tests/dvui/gpu/mutant.sh --list); do gpu_mutants+=("tests/dvui/gpu/mutant.sh $ZIG $ROC $m"); done
+	capped_jobs dvui-gpu-window-mutants "${gpu_mutants[@]}"
+else
+	skip dvui-gpu-window "no Xvfb on Linux x64"
+	skip dvui-gpu-window-mutants "no Xvfb on Linux x64"
+fi
 capped dvui-test-sched "${Z[@]}" dvui-test-sched
 capped dvui-test-real "${Z[@]}" dvui-test-real
 capped dvui-hello "${Z[@]}" dvui-hello -Ddvui

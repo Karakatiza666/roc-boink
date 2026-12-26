@@ -1,0 +1,9 @@
+# examples/dvui/counter_l3/counter.roc on the GPU host: DVUI draws through wgpu-native into
+# the target of P; the screenshots are reads of that target.
+expect text label "0"
+screenshot "@SCREENS@/counter.png"
+click button#inc
+click button#inc
+click button#dec
+expect text label "1"
+screenshot "@SCREENS@/counter-2.png"

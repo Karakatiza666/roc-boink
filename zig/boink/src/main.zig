@@ -5,6 +5,7 @@
 //!       the app's other modules, run roc on that copy, and report its errors at
 //!       the .boink and .roc files they come from (6, 5.9). `run` checks first, then
 //!       runs `roc run` with the terminal. No templates in the directory: plain roc.
+//!       `build` of a DVUI app that uses core GpuDevice takes its GPU platform (dvuigpu.zig).
 //!       `--headless`: a DVUI app on the headless platform of its bundle (stage.zig
 //!       `headless`: `--replace-dep <URL> <roc cache>/<hash>/headless/main.roc`).
 //!   boink emit <file.boink>                    print the generated Roc to stdout
@@ -21,6 +22,7 @@
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
+//!   boink strip-js IN OUT                    IN without its comments to OUT (jsstrip.zig)
 //!   boink dev [dev options] [build options] app.roc   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
@@ -49,6 +51,8 @@ const sitem = @import("site.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
+const dvuigpum = @import("dvuigpu.zig");
+const jsstripm = @import("jsstrip.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -72,9 +76,10 @@ const usage =
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
+    \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
-    \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
+    \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
     ;
 
@@ -256,8 +261,28 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "migrate")) return @import("migrate.zig").main(ctx.a, ctx.io, args[2..]);
     // The Mach-O objects of an app archive marked for iOS (docs/MOBILE_DEV_DESIGN.md 3.1).
     if (std.mem.eql(u8, cmd, "ios-retag")) return @import("retag.zig").main(ctx.a, ctx.io, &ctx.err, args[2..]);
+    if (std.mem.eql(u8, cmd, "strip-js")) return stripJsCmd(ctx, args[2..]);
     try ctx.err.appendSlice(ctx.a, usage);
     return 2;
+}
+
+/// `boink strip-js IN OUT`: exit 1 with the reason when the file cannot be stripped.
+fn stripJsCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
+    if (args.len != 2) {
+        try ctx.err.appendSlice(ctx.a, "usage: boink strip-js IN OUT\n");
+        return 2;
+    }
+    const text = try Io.Dir.cwd().readFileAlloc(ctx.io, args[0], ctx.a, .limited(16 << 20));
+    var why: []const u8 = "";
+    const out = jsstripm.strip(ctx.a, text, &why) catch |e| switch (e) {
+        error.Strip => {
+            try ctx.err.print(ctx.a, "{s}\n", .{why});
+            return 1;
+        },
+        error.OutOfMemory => return e,
+    };
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = args[1], .data = out });
+    return 0;
 }
 
 /// `--route=page|layout`, `--route-params=<type>` or `--route-layouts=<name>:<Module>,...`
@@ -1000,12 +1025,52 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
-    const plan = try sitePlan(ctx, args) orelse return macosGpu(ctx, args, try rocCmdRun(ctx, sub, args));
+    const plan = try sitePlan(ctx, args) orelse {
+        if (try dvuiGpu(ctx, args)) |code| return code;
+        return macosGpu(ctx, args, try rocCmdRun(ctx, sub, args));
+    };
     const code = try rocCmdRun(ctx, sub, plan.args);
     // roc exits 2 when it only warns; it exits 1 on an error but may leave a file.
     if (code != 0 and code != 2) return code;
     return try writeSite(ctx, plan, code);
 }
+
+/// `boink build` of a DVUI window app: on the GPU platform when the program uses core
+/// GpuDevice (dvuigpu.zig). Null: not such a build. `--headless` and the user's own
+/// `--replace-dep` decide alone.
+fn dvuiGpu(ctx: *Ctx, args: []const [:0]const u8) !?u8 {
+    for (args) |x| if (std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--replace-dep")) return null;
+    const app = appArg(args) orelse "main.roc";
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return null;
+    if (schemam.forApp(src) != &schemam.dvui) return null;
+    const spec = stagem.platformString(src) orelse return null;
+    var exe = outputArg(args) orelse std.fs.path.stem(app);
+    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    var builds: DvuiBuilds = .{ .ctx = ctx, .args = args };
+    const r = try dvuigpum.build(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = dvuigpum.target(args) }, &builds);
+    if (r.missing) |m| {
+        try ctx.err.print(ctx.a, "boink: {s} uses core GpuDevice, but there is no {s} in the platform bundle\n", .{ app, m });
+        flushErr(ctx);
+    }
+    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native and {s} are beside it; ship them with it\n", .{ p, dvuigpum.notices }));
+    return r.code;
+}
+
+/// One build of `dvuiGpu`: the plain one in this process (once), the GPU one as `boink build`
+/// with the replacement.
+const DvuiBuilds = struct {
+    ctx: *Ctx,
+    args: []const [:0]const u8,
+
+    pub fn run(b: *DvuiBuilds, dep: ?stagem.Dep) !u8 {
+        const ctx = b.ctx;
+        const d = dep orelse return rocCmdRun(ctx, "build", b.args);
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
+        for (b.args) |x| try argv.append(ctx.a, x);
+        return spawnInherit(ctx, argv.items);
+    }
+};
 
 /// After `boink build` (`code`: roc's exit): a macOS program that uses core GpuDevice gets the
 /// GPU libraries beside it (macosgpu.zig).
@@ -1204,8 +1269,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     };
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, plan.app, ctx.a, .limited(64 << 20)) catch "";
     const name = std.fs.path.stem(plan.app);
-    const stage_dir = std.fs.path.dirname(plan.wasm).?;
-    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src, stage_dir)) {
+    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src)) {
         .ok => |p| p,
         .fail => |why| {
             try ctx.err.print(ctx.a, "boink: the site of {s}: {s}\n", .{ plan.app, why });
@@ -1302,8 +1366,7 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
         return 1;
     };
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, plan.app, ctx.a, .limited(64 << 20)) catch "";
-    const stage_dir = try std.fs.path.join(ctx.a, &.{ dir, "site-js" });
-    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src, stage_dir)) {
+    const platform = switch (try sitem.loadPlatform(ctx.a, ctx.io, ctx.env, plan.app_dir, app_src)) {
         .ok => |p| p,
         .fail => |why| {
             try ctx.err.print(ctx.a, "boink: the site of {s}: {s}\n", .{ plan.app, why });
@@ -3314,6 +3377,7 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 
 test {
     _ = lex;
+    _ = @import("devserve.zig");
     _ = @import("near.zig");
     _ = @import("new.zig");
     _ = parse;
@@ -3332,9 +3396,11 @@ test {
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("macosgpu.zig");
+    _ = @import("dvuigpu.zig");
     _ = @import("known.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
+    _ = jsstripm;
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

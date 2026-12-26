@@ -66,6 +66,9 @@
 //!   cancellation point), 142 cancels; the asker's cancel or end cancels its jobs. A job's
 //!   timeout is a deadline on the host's clock. A thread's answer comes in through the
 //!   completion queue (real mode) or at the script step `await-work` (the simulation).
+//!   Services (150 opens and waits, 151 closes, 152 sends one message and waits) run the app's
+//!   `roc_service` on a thread of their own; `Post` records of a frame list send to them, and
+//!   their answers are `Frame.Raw.mail` (`serviceEvent`).
 //!
 //! - **`every` subscriptions** (DL1) tick at the multiples of their period on the
 //!   host's clock, which starts at 0 (BOINK_SPECS 5, as the native runner): in the
@@ -88,7 +91,9 @@
 //!     expect now MS                      the virtual clock
 //!     max_tasks N                        lower the live-task limit (R15)
 //!     worker-pool N                      at most N job threads (before the first job)
-//!     await-work                         deliver job answers until no job is in flight
+//!     await-work                         deliver job and GPU answers until none is in flight
+//!     gpu-surface NAME W H|size W H|gone  a GPU surface with no walk (its size in device pixels)
+//!     expect picture NAME W H            the last picture read back for the surface NAME
 //!     expect abandoned N                 tasks abandoned so far (crash, overflow, watchdog)
 //!     expect call KIND STATUS            the answer's status to kind KIND asked off a task (99 unknown: 3)
 //!     real                               start the real host (wall clock, HTTP, stdio)
@@ -107,6 +112,7 @@
 //! open|closed`, `await tM: done|canceled|crashed`, `first of N: tM|canceled`, `spawn
 //! dropped|refused`, `busy: ...`, `frame (turn N)` when a step needs more than one turn.
 const std = @import("std");
+const builtin = @import("builtin");
 const os = @import("os.zig");
 const sys = os.sys;
 const roc = @import("roc.zig");
@@ -115,6 +121,7 @@ const guard = roc.guard;
 const applog = @import("applog.zig");
 const tree_mod = @import("tree.zig");
 const nav = @import("nav.zig");
+const controls = @import("controls.zig");
 const engine_mod = @import("engine/engine.zig");
 
 const completion = @import("completion.zig");
@@ -374,6 +381,60 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     }
     if (eq(u8, cmd, "await-work") and w.len == 1) {
         if (mode != .record) awaitWork();
+        return true;
+    }
+    // GPU surfaces with no walk: `gpu-surface NAME W H`, `NAME size W H`, `NAME gone`.
+    if (eq(u8, cmd, "gpu-surface")) {
+        const usage = "gpu-surface NAME W H | NAME size W H | NAME gone";
+        if (w.len == 3 and eq(u8, w[2], "gone")) {
+            gpuSurface(w[1], 0, 0, 2);
+            return true;
+        }
+        const resize = w.len == 5 and eq(u8, w[2], "size");
+        if (w.len != 4 and !resize) return badUsage(usage);
+        const sw = std.fmt.parseInt(u32, w[w.len - 2], 10) catch return badUsage(usage);
+        const sh = std.fmt.parseInt(u32, w[w.len - 1], 10) catch return badUsage(usage);
+        gpuSurface(w[1], sw, sh, if (resize) 1 else 0);
+        return true;
+    }
+    // The frame counters: `frame-stats reset`, `expect frame-stats NAME N` or `NAME max N`.
+    if (spec_host and eq(u8, cmd, "frame-stats") and w.len == 2 and eq(u8, w[1], "reset")) {
+        if (!gpuMutant("dvui-frame-stats-kept")) frame_stats.reset();
+        return true;
+    }
+    if (spec_host and eq(u8, cmd, "expect") and w.len >= 4 and w.len <= 5 and eq(u8, w[1], "frame-stats")) {
+        const usage = "expect frame-stats NAME [max] N";
+        const k = std.meta.stringToEnum(framestats.Name, w[2]) orelse return badUsage(usage);
+        const atMost = w.len == 5;
+        if (atMost and !eq(u8, w[3], "max")) return badUsage(usage);
+        const want = std.fmt.parseInt(u32, w[w.len - 1], 10) catch return badUsage(usage);
+        const got = frame_stats.get(@backingInt(k));
+        if (if (atMost) got > want else got != want) fail("frame-stats {s}: expected {s}{d}, got {d}", .{ w[2], if (atMost) "at most " else "", want, got });
+        return true;
+    }
+    // The window of the frame loop: `frame-window shown|hidden|throttled`.
+    if (eq(u8, cmd, "frame-window") and w.len == 2) {
+        game.vsync.throttled = eq(u8, w[1], "throttled") and !gpuMutant("dvui-frame-throttled");
+        gameWindow(!eq(u8, w[1], "hidden"), 1, game.vsync.period_ns);
+        return true;
+    }
+    // `expect picture NAME W H`: the last picture that the host read back for NAME.
+    // `expect picture NAME W H [RRGGBBAA]`: the size, and the color of the center pixel.
+    if (eq(u8, cmd, "expect") and (w.len == 5 or w.len == 6) and eq(u8, w[1], "picture")) {
+        const usage = "expect picture NAME W H [RRGGBBAA]";
+        const pw = std.fmt.parseInt(u32, w[3], 10) catch return badUsage(usage);
+        const ph = std.fmt.parseInt(u32, w[4], 10) catch return badUsage(usage);
+        const p = gpuPicture(w[2]) orelse {
+            fail("no picture of {s}", .{w[2]});
+            return true;
+        };
+        if (p.w != pw or p.h != ph) {
+            fail("the picture of {s} is {d}x{d}", .{ w[2], p.w, p.h });
+        } else if (w.len == 6) {
+            const want = std.fmt.parseInt(u32, w[5], 16) catch return badUsage(usage);
+            const got = std.mem.readInt(u32, p.rgba[(@as(usize, ph / 2) * pw + pw / 2) * 4 ..][0..4], .big);
+            if (got != want) fail("the picture of {s} is {x:0>8} at its center", .{ w[2], got });
+        }
         return true;
     }
     // WebSockets (phase 13): `ws ...`, `expect sent ...`, `expect conns N`.
@@ -640,7 +701,7 @@ pub fn realStats() RealStats {
 pub fn idle() bool {
     if (sched.runnable() > 0 or sched.yielded() > 0) return false;
     if (sched.nextDeadline() != null) return false;
-    if (pending.count() > 0 or jobs.inFlight()) return false;
+    if (pending.count() > 0 or jobs.inFlight() or gpuInFlight()) return false;
     if (real.queue.head.load(.acquire) != null) return false;
     if (tree) |t| if (events_seen < t.task_events.items.len) return false;
     return true;
@@ -750,6 +811,12 @@ fn drain() void {
         if (c.waiter.task == JOB_TASK) {
             real.queue.destroy(c);
             jobs.deliver();
+            gameArrival();
+            continue;
+        }
+        if (c.waiter.task == GPU_TASK) {
+            real.queue.destroy(c);
+            gpuDeliver();
             continue;
         }
         if (c.waiter.task == WATCH_TASK) {
@@ -1090,6 +1157,7 @@ pub fn deinit() void {
     E.delay_timer = null;
     delays.clearAndFree(gpa);
     stopJobs();
+    gpuStop();
     sched.deinit();
     for (snaps.items) |sn| {
         abi.roc_drop_model(sn.model);
@@ -1146,13 +1214,15 @@ fn advance(by: u64) void {
         const d_every = nextEvery(vnow);
         const d_delay = nextDelay();
         const d_job = jobs.nextDeadline();
-        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64));
+        const d_frame: ?u64 = if (gameRunning()) game.vsync.following(vnow) else null;
+        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64), d_frame orelse std.math.maxInt(u64));
         if (d > target) break;
         const before = vnow;
         vnow = @max(vnow, d);
         if (d_every == d) tickEvery(before, vnow, vnow / ms);
         if (d_delay == d) fireDelays(vnow);
         if (d_job == d) jobs.expire(vnow);
+        if (d_frame == d) gameTurn(vnow, false);
         settle();
     }
     vnow = target;
@@ -1274,6 +1344,7 @@ fn law() void {
     var dump: std.ArrayList(u8) = .empty;
     defer dump.deinit(gpa);
     t.dump(&dump);
+    if (E.Core.framePending()) return;
     const want = E.render();
     defer gpa.free(want);
     if (!std.mem.eql(u8, dump.items, want)) fail("render law broken after a task turn\n  tree:   {s}\n  render: {s}", .{ dump.items, want });
@@ -1589,6 +1660,7 @@ fn onEnd(t: *S.Task) void {
     if (json_trace != null) jsonEvent("E", i.serial, "task", 0, if (t.state == .crashed) "crashed" else if (i.canceled) "canceled" else "end");
     counts.ended += 1;
     jobs.askerGone(t.id);
+    gpuEndScope(t.id);
     // A task abandoned in an IO wait (a crash of a child, R14): its wait goes.
     if (pending.fetchRemove(t.id)) |kv| {
         if (kv.value.done) |c| real.queue.destroy(c);
@@ -1840,7 +1912,7 @@ fn taskKind(kind: u32) bool {
 
 fn waitingKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141 => true,
+        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141, 150, 152 => true,
         else => false,
     };
 }
@@ -1893,6 +1965,11 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     // yet (0.0.5), so each answers a network error that says so (any mode, on or off a task).
     if (kind >= 105 and kind <= 109) return answer(3, 0, transfers_unsupported, "");
     if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
+    // Kind 127, a GPU free: no wait, on or off a task.
+    if (kind == 127) {
+        gpuFree(num);
+        return answer(200, 0, "", "");
+    }
     if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
     if (kind == 16) return digest(a.text(), a.body());
     // Batch 3C: the monotonic clock, the network probe, environment variables.
@@ -2027,8 +2104,38 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             jobs.cancel(num);
             return answer(200, 0, "", "");
         },
-        // GPU kinds (GPU2): DVUI has no GPU path yet (status 3, `not on dvui`).
-        120...139, 143...149 => return answer(3, 0, "not on dvui", ""),
+        // `core.Worker` services (hostlib/jobs).
+        150 => {
+            if (i.canceled) {
+                a.release();
+                return answer(2, 0, "", "");
+            }
+            if (!jobs.servicesOn()) {
+                a.release();
+                return answer(11, 0, "no services in main", "");
+            }
+            const id = jobs.open(i.id, a.text(), a.body());
+            a.release();
+            return workerWait(i, id);
+        },
+        151 => {
+            a.release();
+            if (!gpuMutant("dvui-service-close-kept")) jobs.close(num);
+            return answer(200, 0, "", "");
+        },
+        152 => {
+            const id = if (i.canceled) null else jobs.askPort(i.id, num, a.body());
+            a.release();
+            if (id) |x| return workerWait(i, x);
+            return answer(if (i.canceled) 2 else 12, 0, "", "");
+        },
+        // The GPU kinds of stage 1, render (132 to 135), a command list (136) and the limits
+        // (137) (hostlib/gpu, `gpuCall`); the others are not on DVUI (status 3).
+        120...126, 128...135 => return gpuCall(i, kind, num, a),
+        136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
+        // 138 `Gpu.wait!` of a list that `Gpu.send!` (136 with `num` 1 to 4) sent.
+        138 => return if (gpuMutant("dvui-gpu-no-wait")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
+        139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");
@@ -2081,11 +2188,52 @@ fn workerRun(msg: []const u8) []u8 {
     return out;
 }
 
+/// The hosted `roc_services`: the app lists services. Nothing else refers to the hooks, so an
+/// app with none links without them.
+pub fn servicesOn() void {
+    jobs.enableServices(.{ .serve = &workerServe, .unserve = &workerUnserve, .event = &serviceEvent });
+}
+
+/// `serve` of the job pool: the app's `roc_service` on a service thread. With no `run` it
+/// starts (name, 0, start bytes); else it steps, which consumes the box. The answer list is
+/// copied into `gpa` and dropped.
+fn workerServe(run: ?*anyopaque, msg: []const u8) jobs.Served {
+    var arg: abi.Service_for_hostArg0Result = undefined;
+    arg.tag = if (run == null) .Err else .Ok;
+    if (run) |r| @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(r);
+    const bytes = Bytes.fromSlice(msg, &roc.host);
+    jobs.roc(true);
+    const r = abi.roc_service(arg, bytes);
+    jobs.roc(false);
+    const out = gpa.dupe(u8, r._1.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
+    r._1.decref(&roc.host);
+    return .{ .run = if (r._0.tag == .Ok) @ptrCast(r._0.payload_ok()) else null, .out = out };
+}
+
+fn workerUnserve(run: *anyopaque) void {
+    var arg: abi.Service_for_hostArg0Result = undefined;
+    arg.tag = .Ok;
+    @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(run);
+    jobs.roc(true);
+    arg.decref(&roc.host);
+}
+
+/// The answers of posts and the reports of ports, for the next turn of the frame loop (dropped
+/// with no `game`: nothing reads them).
+fn serviceEvent(e: jobs.Event) void {
+    if (game_spec == null or !game_spec.?.present) return;
+    switch (e) {
+        .mail => |m| if (!gpuMutant("dvui-service-mail-dropped")) commands.putReadback(&game.mail, gpa, m.port, m.stamp, m.frame, m.status, m.data) catch oom(),
+        .lost => |l| if (!gpuMutant("dvui-service-no-report")) commands.putReport(&game.events, gpa, commands.service_lost, l.port, l.text) catch oom(),
+        .behind => |b| commands.putBehind(&game.events, gpa, b.port, b.depth) catch oom(),
+    }
+}
+
 /// Kind 141: park until job `id` has an answer; a canceled wait cancels the job.
 fn workerWait(i: *Info, id: u64) Answer {
     while (true) {
         if (jobs.answerOf(id)) |x| {
-            const r = answer(x.status, 0, x.text, x.body);
+            const r = answer(x.status, x.num, x.text, x.body);
             jobs.release(id);
             return r;
         }
@@ -2101,21 +2249,757 @@ fn workerWait(i: *Info, id: u64) Answer {
     }
 }
 
-/// `await-work`: deliver job answers and run the tasks until no job is in flight.
-fn awaitWork() void {
+/// `await-work`: deliver job and GPU answers and run the tasks until no job and no GPU
+/// request is in flight.
+pub fn awaitWork() void {
+    // Mail of the host's own (a post with no services) has no job in flight.
+    gameArrival();
+    if (mode == .sim) gpuFlush();
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
-        switch (jobs.waitReply(20_000)) {
-            0 => return,
+        if (gpuInFlight()) {
+            // GPU answers first; a job in flight is polled between them.
+            const r = gpuWaitReply(if (jobs.inFlight()) 10 else 20_000);
+            if (r == 1) {
+                gpuDeliver();
+                if (mode == .real) realSettle() else settle();
+                continue;
+            }
+            if (!jobs.inFlight()) return fail("await-work: no GPU answer in 20 s", .{});
+        }
+        switch (jobs.waitReply(if (gpuInFlight()) 10 else 20_000)) {
+            0 => if (!gpuInFlight()) return,
             1 => {
                 jobs.deliver();
+                gameArrival();
                 if (mode == .real) realSettle() else settle();
             },
-            else => return fail("await-work: no job answered in 20 s", .{}),
+            else => if (!gpuInFlight()) return fail("await-work: no job answered in 20 s", .{}),
         }
     }
     fail("await-work: more than {d} answers", .{MAX_TURNS});
 }
+
+// ---------------------------------------------------------------- GPU kinds (120 to 131)
+//
+// The shared GPU service of hostlib/gpu (docs/design/gpu-worker-design.md 6.8), as on macOS:
+// `libboink_gpu` (gpu.zig behind the table of hostlib/gpu/api.zig) is loaded at the first GPU
+// kind from beside the program (`$BOINK_GPU_LIB` first), and it loads wgpu-native. An app
+// without the library answers status 3. A waiting kind submits the request with the task as
+// its scope and waits as 141 does; the GPU thread wakes the host (`gpuWake`: the completion
+// queue in real mode, `await-work` in the simulation) and `gpuDeliver` wakes the tasks.
+//
+// Display (6.11): a `canvas` with a `gpu` name is a surface with no native window; its widget
+// gives the size in device pixels (`gpuSurface`). Which host shows it:
+//
+// | Host | Display |
+// | --- | --- |
+// | `window-gpu` (DVUI through wgpu) | the canvas draws the surface's texture in DVUI's pass; `frame!` answers after P presented it (`gpuHanded`, `gpuPresented`) |
+// | `window` (SDL_Renderer) | no GPU: every kind answers status 3 |
+// | headless and spec hosts | `libboink_gpu`; after each `frame!` the picture is read back (`screen`) for `expect picture` |
+
+const gpu_api = @import("gpu_api");
+
+/// The completion that the GPU thread posts in real mode: `drain` delivers the GPU answers.
+const GPU_TASK: u64 = std.math.maxInt(u64) - 17;
+
+/// `held`: a `frame!` that G answered and that waits for P; `barrier`: the records that P must be
+/// done with (null: no frame since).
+const GpuWait = struct { ticket: u64, task: TaskId, seq: u32 = 0, kind: u32, num: u64 = 0, name: []u8 = &.{}, answer: ?gpu_api.Answer = null, dropped: bool = false, held: bool = false, barrier: ?u64 = null };
+/// A frame list went to G in the GPU host: the canvases changed, the window draws.
+var gpu_redraw = false;
+var gpu_waits: std.ArrayList(GpuWait) = .empty;
+/// The service (null: not started) and its table (null: not loaded yet).
+var gpu_svc: ?*anyopaque = null;
+var gpu_table: ?*const gpu_api.Api = null;
+/// Set when a load failed: the text of status 3.
+var gpu_missing: bool = false;
+/// Answers that the GPU thread posted since the last delivery (the futex of `gpuWaitReply`).
+var gpu_ready = std.atomic.Value(u32).init(0);
+
+/// A surface's name for its handle (from the answers of 128 and 129).
+const GpuName = struct { id: u64, name: []u8, target: bool = false };
+var gpu_names: std.ArrayList(GpuName) = .empty;
+/// A read-back in flight: its ticket and the surface's name.
+const GpuShot = struct { ticket: u64, name: []u8 };
+var gpu_shots: std.ArrayList(GpuShot) = .empty;
+
+/// The picture of a surface for its canvas: RGBA rows, `serial` new at each read-back.
+pub const GpuPicture = struct { w: u32, h: u32, rgba: []u8, serial: u64 };
+var gpu_pictures: std.StringHashMapUnmanaged(GpuPicture) = .empty;
+var gpu_picture_serial: u64 = 0;
+
+/// The surfaces that the walk gave a size: the name and the size in device pixels.
+const GpuKnown = struct { name: []u8, w: u32, h: u32, seen: bool = true };
+var gpu_known: std.ArrayList(GpuKnown) = .empty;
+
+const gpu_lib_name = switch (builtin.os.tag) {
+    .windows => "boink_gpu.dll",
+    .macos => "libboink_gpu.dylib",
+    else => "libboink_gpu.so",
+};
+
+/// The text of status 3: the library is not beside the program, or the window host has no GPU.
+const gpu_not_in_app = if (gpu_none) "core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)" else "core GpuDevice: " ++ gpu_lib_name ++ " is not in this app";
+
+const dl = if (builtin.os.tag == .windows) struct {
+    extern "kernel32" fn LoadLibraryA(path: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+    extern "kernel32" fn GetProcAddress(lib: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+    fn open(path: [*:0]const u8) ?*anyopaque {
+        return LoadLibraryA(path);
+    }
+    fn sym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque {
+        return GetProcAddress(lib, name);
+    }
+} else struct {
+    extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
+    extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
+    fn open(path: [*:0]const u8) ?*anyopaque {
+        return dlopen(path, 2); // RTLD_NOW
+    }
+    fn sym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque {
+        return dlsym(lib, name);
+    }
+};
+
+/// `libboink_gpu` from `$BOINK_GPU_LIB`, else beside the program (on macOS also in the bundle's
+/// Frameworks).
+fn gpuOpen() ?*anyopaque {
+    if (std.c.getenv("BOINK_GPU_LIB")) |p| return dl.open(p);
+    var exe: [4096]u8 = undefined;
+    const self = os.selfExe(&exe) orelse return null;
+    const dir = std.fs.path.dirname(self) orelse return null;
+    var buf: [4200]u8 = undefined;
+    const sep = if (builtin.os.tag == .windows) "\\" else "/";
+    for ([_][]const u8{ "", "../Frameworks/" }) |sub| {
+        if (sub.len > 0 and builtin.os.tag != .macos) continue;
+        const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}{s}", .{ dir, sep, sub, gpu_lib_name }, 0) catch return null;
+        if (dl.open(p.ptr)) |h| return h;
+    }
+    return null;
+}
+
+/// The DVUI GPU host (`main_dvui_gpu.zig`): gpu.zig is in the program, P draws the windows.
+const gpu_inproc = @hasDecl(@import("root"), "gpu_host");
+
+/// The plain window host (`window`): no GPU code, no `libboink_gpu`.
+const gpu_none = !gpu_inproc and @hasDecl(@import("root"), "has_window") and @import("root").has_window;
+/// The hosts that read pictures back for display (headless, spec): never the window hosts.
+const gpu_screen = !gpu_inproc and !gpu_none;
+
+fn gpuTable() ?*const gpu_api.Api {
+    if (comptime gpu_none) return null;
+    if (comptime gpu_inproc) {
+        gpu_table = @import("root").gpu_host.table();
+        return gpu_table;
+    }
+    if (gpu_table) |t| return t;
+    if (gpu_missing) return null;
+    const t: ?*const gpu_api.Api = blk: {
+        const h = gpuOpen() orelse break :blk null;
+        const p = dl.sym(h, "boink_gpu_api") orelse break :blk null;
+        const t: *const gpu_api.Api = @ptrCast(@alignCast(p));
+        break :blk if (t.version == gpu_api.version) t else null;
+    };
+    if (t == null) gpu_missing = true;
+    gpu_table = t;
+    return t;
+}
+
+/// The GPU host starts the GPU thread before its window (gpu_backend.zig `startGpu`).
+pub fn gpuBoot() ?*anyopaque {
+    return gpuService();
+}
+
+fn gpuService() ?*anyopaque {
+    if (comptime gpu_none) return null;
+    if (gpu_svc) |g| return g;
+    const t = gpuTable() orelse return null;
+    gpu_svc = t.start(&gpuWake, null, "dvui", 4);
+    // The surfaces laid out before the service started.
+    if (gpu_svc) |g| for (gpu_known.items) |k| t.surface(g, k.name.ptr, k.name.len, null, k.w, k.h, 0);
+    return gpu_svc;
+}
+
+/// The GPU thread: an answer is ready.
+fn gpuWake(_: ?*anyopaque, _: u64) callconv(.c) void {
+    _ = gpu_ready.fetchAdd(1, .release);
+    os.futexWake(&gpu_ready.raw, true);
+    job_wake.lock.lock();
+    defer job_wake.lock.unlock();
+    if (job_wake.queue) |q| q.postOrStatus(.{ .task = GPU_TASK, .seq = 0 }, completion.status.ready, 0, "", "");
+}
+
+fn gpuFind(ticket: u64) ?usize {
+    for (gpu_waits.items, 0..) |w, n| if (w.ticket == ticket) return n;
+    return null;
+}
+
+/// A waiting GPU kind of task `i`.
+fn gpuCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
+    if (i.canceled) {
+        a.release();
+        return answer(2, 0, "", "");
+    }
+    if (comptime gpu_none) {
+        a.release();
+        return answer(3, 0, gpu_not_in_app, "");
+    }
+    const t = gpuTable() orelse {
+        a.release();
+        return answer(3, 0, gpu_not_in_app, "");
+    };
+    const g = gpuService() orelse {
+        a.release();
+        return answer(8, 0, "the GPU thread did not start", "");
+    };
+    const text = a.text();
+    const body = a.body();
+    const ticket = t.submit(g, kind, num, text.ptr, text.len, body.ptr, body.len, i.id);
+    // Kind 133: "NAME\tMARK".
+    const name: []u8 = if ((kind == 128 or kind == 133) and ticket != 0) gpa.dupe(u8, text[0 .. std.mem.indexOfScalar(u8, text, '\t') orelse text.len]) catch oom() else &.{};
+    a.release();
+    if (ticket == 0) return answer(8, 0, "out of memory", "");
+    gpu_waits.append(gpa, .{ .ticket = ticket, .task = i.id, .kind = kind, .num = num, .name = name }) catch oom();
+    note("t{d} gpu {d}: asked", .{ i.serial, kind });
+    while (true) {
+        const n = gpuFind(ticket).?;
+        if (!gpu_waits.items[n].held) if (gpu_waits.items[n].answer) |ans| {
+            var x = ans;
+            defer t.drop(g, &x);
+            const w = gpu_waits.swapRemove(n);
+            defer gpa.free(w.name);
+            note("t{d} gpu {d}: {d}", .{ i.serial, kind, x.status });
+            const xt = if (x.text) |p| p[0..x.text_len] else "";
+            const xb = if (x.body) |p| p[0..x.body_len] else "";
+            if (x.status == 200) gpuAnswered(kind, num, w.name, x.num);
+            return answer(x.status, x.num, xt, xb);
+        };
+        const seq = sched.beginWait() orelse return gpuDrop(t, g, n);
+        gpu_waits.items[n].seq = seq;
+        if (!sched.endWait()) return gpuDrop(t, g, gpuFind(ticket).?);
+    }
+}
+
+/// After a 200: 128 and 133 name their surface, 130 asks for the picture of its surface, and 136
+/// and 138 (the wait of a sent list) for those of the `Target` surfaces (the passes draw with no
+/// `frame!`).
+fn gpuAnswered(kind: u32, num: u64, name: []const u8, id: u64) void {
+    if (kind == 128 or kind == 133) {
+        for (gpu_names.items) |nm| if (nm.id == id) return;
+        gpu_names.append(gpa, .{ .id = id, .name = gpa.dupe(u8, name) catch oom(), .target = kind == 133 }) catch oom();
+        return;
+    }
+    // The GPU host: the canvas shows the surface at its next frame.
+    if (comptime gpu_inproc) if (kind == 136 or kind == 138) {
+        gpu_redraw = true;
+    };
+    if (!gpu_screen) return;
+    if (kind == 130 and !gpuMutant("dvui-gpu-unread")) {
+        for (gpu_names.items) |nm| if (nm.id == num) return gpuShoot(nm.name);
+    } else if ((kind == 136 or kind == 138) and !gpuMutant("dvui-gpu-target-unread")) {
+        for (gpu_names.items) |nm| if (nm.target) gpuShoot(nm.name);
+    }
+}
+
+fn gpuShoot(name: []const u8) void {
+    const ticket = gpu_table.?.screen(gpu_svc.?, name.ptr, name.len);
+    if (ticket != 0) gpu_shots.append(gpa, .{ .ticket = ticket, .name = gpa.dupe(u8, name) catch oom() }) catch oom();
+}
+
+/// A canceled wait: the request is canceled, its answer dropped when it comes.
+fn gpuDrop(t: *const gpu_api.Api, g: *anyopaque, n: usize) Answer {
+    const w = &gpu_waits.items[n];
+    if (w.answer) |*x| {
+        // The answer came before the cancel: it goes now.
+        t.drop(g, x);
+        gpa.free(w.name);
+        _ = gpu_waits.swapRemove(n);
+        return answer(2, 0, "", "");
+    }
+    w.dropped = true;
+    t.cancel(g, w.ticket);
+    return answer(2, 0, "", "");
+}
+
+/// A test-only host mutant of the spec host (`BOINK_SPEC_MUTANT`, scripts/spec-driver.sh):
+/// `dvui-gpu-unread` reads no picture after `frame!`, `dvui-gpu-scope-kept` keeps the `Task`
+/// resources of an ended task, `dvui-gpu-free-ignored` frees nothing at kind 127,
+/// `dvui-gpu-no-wait` refuses kind 138 (`Gpu.wait!`), and
+/// `dvui-frame-*` break one rule of the frame loop.
+fn gpuMutant(name: []const u8) bool {
+    if (!spec_host) return false;
+    return std.mem.eql(u8, std.mem.span(std.c.getenv("BOINK_SPEC_MUTANT") orelse ""), name);
+}
+
+/// Take the answers that are ready: wake their tasks, keep the pictures.
+fn gpuDeliver() void {
+    if (comptime gpu_none) return;
+    const g = gpu_svc orelse return;
+    const t = gpu_table.?;
+    gpu_ready.store(0, .release);
+    var n: usize = 0;
+    while (n < gpu_waits.items.len) {
+        const w = &gpu_waits.items[n];
+        var x: gpu_api.Answer = .{};
+        if (w.answer == null and t.take(g, w.ticket, &x) != 0) {
+            if (w.dropped) {
+                t.drop(g, &x);
+                gpa.free(w.name);
+                _ = gpu_waits.swapRemove(n);
+                continue;
+            }
+            w.answer = x;
+            // The GPU host: a `frame!` waits for the present that shows it.
+            if (gpu_inproc and w.kind == 130 and x.status == 200) w.held = true else sched.wakeIf(w.task, w.seq);
+        }
+        n += 1;
+    }
+    gameTake(t, g);
+    n = 0;
+    while (gpu_screen and n < gpu_shots.items.len) {
+        const s = gpu_shots.items[n];
+        var x: gpu_api.Answer = .{};
+        if (t.take(g, s.ticket, &x) == 0) {
+            n += 1;
+            continue;
+        }
+        _ = gpu_shots.swapRemove(n);
+        defer gpa.free(s.name);
+        defer t.drop(g, &x);
+        if (x.status != 200) continue;
+        const bgra = if (x.body) |p| p[0..x.body_len] else continue;
+        gpuKeepPicture(s.name, @intCast(x.num >> 32), @truncate(x.num), bgra);
+    }
+    gameArrival();
+}
+
+// The GPU host only (the window loop calls these): a `frame!` answers after P presented a record
+// handed after G's answer. P samples the surface as it encodes, so that record shows the frame.
+
+/// A `frame!` or a frame list waits for a frame of the window.
+pub fn gpuFrameWanted() bool {
+    if (gpu_redraw) return true;
+    for (gpu_waits.items) |w| if (w.held and w.barrier == null) return true;
+    return false;
+}
+
+/// A frame was drawn: `barrier` records were handed to P so far.
+pub fn gpuHanded(barrier: u64) void {
+    gpu_redraw = false;
+    for (gpu_waits.items) |*w| if (w.held and w.barrier == null) {
+        w.barrier = barrier;
+    };
+}
+
+/// A `frame!` is held until P is done with a record.
+pub fn gpuHeld() bool {
+    for (gpu_waits.items) |w| if (w.held) return true;
+    return false;
+}
+
+/// A held `frame!` whose record P is done with.
+pub fn gpuPresentable(done: u64) bool {
+    for (gpu_waits.items) |w| if (w.held) if (w.barrier) |b| if (done >= b) return true;
+    return false;
+}
+
+/// P is done with `done` records: the `frame!` calls shown by them answer. `log`: a check line.
+pub fn gpuPresented(done: u64, log: bool) void {
+    for (gpu_waits.items) |*w| if (w.held) if (w.barrier) |b| if (done >= b) {
+        if (log) std.debug.print("[host] gpu: frame! {d} answered after record {d} (presented {d})\n", .{ w.num, b, done });
+        w.held = false;
+        sched.wakeIf(w.task, w.seq);
+    };
+}
+
+/// The window does not show: nothing is presented, a `frame!` answers at once.
+pub fn gpuUnshown() void {
+    for (gpu_waits.items) |*w| if (w.held) {
+        w.held = false;
+        sched.wakeIf(w.task, w.seq);
+    };
+}
+
+/// The handle of the surface `name`, once a `surface!` has answered it.
+pub fn gpuHandle(name: []const u8) ?u64 {
+    var i = gpu_names.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (std.mem.eql(u8, gpu_names.items[i].name, name)) return gpu_names.items[i].id;
+    }
+    return null;
+}
+
+/// The picture of `name` as RGBA (the screen is BGRA).
+fn gpuKeepPicture(name: []const u8, w: u32, h: u32, bgra: []const u8) void {
+    if (bgra.len != @as(usize, w) * h * 4) return;
+    const rgba = gpa.alloc(u8, bgra.len) catch oom();
+    var k: usize = 0;
+    while (k < bgra.len) : (k += 4) {
+        rgba[k] = bgra[k + 2];
+        rgba[k + 1] = bgra[k + 1];
+        rgba[k + 2] = bgra[k];
+        rgba[k + 3] = bgra[k + 3];
+    }
+    gpu_picture_serial += 1;
+    const gop = gpu_pictures.getOrPut(gpa, name) catch oom();
+    if (gop.found_existing) gpa.free(gop.value_ptr.rgba) else gop.key_ptr.* = gpa.dupe(u8, name) catch oom();
+    gop.value_ptr.* = .{ .w = w, .h = h, .rgba = rgba, .serial = gpu_picture_serial };
+}
+
+/// The last picture of the surface `name` (its canvas draws it), or null.
+pub fn gpuPicture(name: []const u8) ?GpuPicture {
+    return gpu_pictures.get(name);
+}
+
+/// A task ended: its `Task` resources go (design 6.3).
+fn gpuEndScope(id: TaskId) void {
+    if (comptime gpu_none) return;
+    const g = gpu_svc orelse return;
+    if (gpuMutant("dvui-gpu-scope-kept")) return;
+    gpu_table.?.end_scope(g, id);
+}
+
+fn gpuFree(handle: u64) void {
+    if (comptime gpu_none) return;
+    const g = gpu_svc orelse return;
+    if (gpuMutant("dvui-gpu-free-ignored")) return;
+    gpu_table.?.free(g, handle);
+}
+
+fn gpuStop() void {
+    gameStop();
+    if (!gpu_none) if (gpu_svc) |g| {
+        const t = gpu_table.?;
+        for (gpu_waits.items) |*w| if (w.answer) |*x| t.drop(g, x);
+        // P draws with G's device: it stops first.
+        if (comptime gpu_inproc) @import("root").gpu_host.stopPresent();
+        t.stop(g);
+    };
+    gpu_svc = null;
+    for (gpu_waits.items) |w| gpa.free(w.name);
+    gpu_waits.clearAndFree(gpa);
+    for (gpu_names.items) |nm| gpa.free(nm.name);
+    gpu_names.clearAndFree(gpa);
+    for (gpu_shots.items) |s| gpa.free(s.name);
+    gpu_shots.clearAndFree(gpa);
+    var it = gpu_pictures.iterator();
+    while (it.next()) |e| {
+        gpa.free(e.key_ptr.*);
+        gpa.free(e.value_ptr.rgba);
+    }
+    gpu_pictures.clearAndFree(gpa);
+    for (gpu_known.items) |k| gpa.free(k.name);
+    gpu_known.clearAndFree(gpa);
+}
+
+/// A GPU request or a read-back has no answer yet.
+fn gpuInFlight() bool {
+    return gpu_waits.items.len > 0 or gpu_shots.items.len > 0 or game.reads_out > 0;
+}
+
+/// A frame list went to the GPU thread since the last `gpuFlush`.
+var gpu_unflushed = false;
+
+/// A list with no read gives no answer, and its reports come when the thread ran it: a request
+/// after it (137) answers then (the thread takes them in order).
+fn gpuFlush() void {
+    if (!gpu_unflushed) return;
+    gpu_unflushed = false;
+    const t = gpu_table orelse return;
+    const g = gpu_svc orelse return;
+    const ticket = t.submit(g, 137, 0, "", 0, "", 0, 0);
+    if (ticket == 0) return;
+    var x: gpu_api.Answer = .{};
+    const end = os.monoNs() + 20 * std.time.ns_per_s;
+    while (t.take(g, ticket, &x) == 0) {
+        if (os.monoNs() >= end) return fail("await-work: no GPU answer in 20 s", .{});
+        _ = gpuWaitReply(10);
+    }
+    t.drop(g, &x);
+    gpuDeliver();
+    settle();
+}
+
+/// `await-work`: 1 a GPU answer is ready, 2 none came in `ms`.
+fn gpuWaitReply(wait_ms: u64) u32 {
+    const end = os.monoNs() + wait_ms * std.time.ns_per_ms;
+    while (true) {
+        const v = gpu_ready.load(.acquire);
+        if (v > 0) return 1;
+        const now = os.monoNs();
+        if (now >= end) return 2;
+        os.futexWait(&gpu_ready.raw, 0, end - now);
+    }
+}
+
+/// The surface `name` is laid out at `w` x `h` device pixels (`what` 0, or 1 a new size), or it
+/// went (2). The walk calls it for a canvas with a `gpu` name; the spec host by `gpu-surface`.
+pub fn gpuSurface(name: []const u8, w: u32, h: u32, what: u32) void {
+    if (what == 2) {
+        for (gpu_known.items, 0..) |k, n| if (std.mem.eql(u8, k.name, name)) {
+            gpa.free(k.name);
+            _ = gpu_known.swapRemove(n);
+            break;
+        };
+        if (gpu_pictures.fetchRemove(name)) |kv| {
+            gpa.free(kv.key);
+            gpa.free(kv.value.rgba);
+        }
+    } else {
+        var found = false;
+        for (gpu_known.items) |*k| if (std.mem.eql(u8, k.name, name)) {
+            k.* = .{ .name = k.name, .w = w, .h = h };
+            found = true;
+        };
+        if (!found) gpu_known.append(gpa, .{ .name = gpa.dupe(u8, name) catch oom(), .w = w, .h = h }) catch oom();
+    }
+    // No service yet: `gpuService` sends the known surfaces when it starts.
+    if (comptime gpu_none) return;
+    const g = gpu_svc orelse return;
+    gpu_table.?.surface(g, name.ptr, name.len, null, w, h, what);
+}
+
+/// After a walk: a known surface with no live canvas of its name in `t` goes.
+pub fn gpuFrameEnd(t: *tree_mod.Tree) void {
+    var n: usize = gpu_known.items.len;
+    while (n > 0) {
+        n -= 1;
+        const name = gpu_known.items[n].name;
+        const here = for (t.nodes.items) |*nd| {
+            if (nd.live and nd.kind == .canvas and std.mem.eql(u8, nd.style.gpu, name)) break true;
+        } else false;
+        if (!here) gpuSurface(name, 0, 0, 2);
+    }
+}
+
+/// The size that the walk last gave the surface `name`, or null.
+pub fn gpuKnownSize(name: []const u8) ?[2]u32 {
+    for (gpu_known.items) |k| if (std.mem.eql(u8, k.name, name)) return .{ k.w, k.h };
+    return null;
+}
+
+// ---------------------------------------------------------------- the frame loop (`main.game`)
+
+// The decisions are in game.zig; here are the calls: `roc_frame`, and the command list to the
+// GPU thread (`frame_list`, `take_frame`). Vsync turns come from the window loop (`gameTick`)
+// or the test clock (`advance`); arrival turns from `gpuDeliver`. Nothing here waits.
+
+const game_mod = @import("game.zig");
+// The GPU host has commands.zig inside gpu.zig (one file, one module), as in game.zig.
+const commands = blk: {
+    const m = @import("gpu_commands");
+    break :blk if (@hasDecl(m, "commands")) m.commands else m;
+};
+var game: game_mod.State = .{};
+const framestats = @import("framestats");
+/// The frame counters (the spec hosts): `frame-stats reset`, `expect frame-stats NAME [max] N`.
+var frame_stats: framestats.Stats = .{};
+/// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
+const GameSpec = struct { present: bool, surface: []u8, every_ns: u64 };
+var game_spec: ?GameSpec = null;
+
+fn gameStop() void {
+    game.deinit(gpa);
+    if (game_spec) |s| gpa.free(s.surface);
+    game_spec = null;
+    controls.surface = null;
+}
+
+/// The size of the loop's surface in device pixels: null with no `game` or while the surface
+/// is not laid out.
+fn gameSize() ?game_mod.Size {
+    const s = gameSpec();
+    if (!s.present) return null;
+    if (s.surface.len == 0) return .{ .w = 0, .h = 0 };
+    const k = gpuKnownSize(s.surface) orelse return null;
+    return .{ .w = k[0], .h = k[1] };
+}
+
+/// The name of the loop's surface; null with no `game`.
+pub fn gameSurface() ?[]const u8 {
+    const s = gameSpec();
+    return if (s.present) s.surface else null;
+}
+
+fn gameSpec() GameSpec {
+    if (game_spec == null) {
+        const r = abi.roc_frame_spec();
+        defer r.decref(&roc.host);
+        game_spec = .{ .present = r.present, .surface = gpa.dupe(u8, r.spec.surface.asSlice()) catch oom(), .every_ns = r.spec.ui_every_ns };
+        E.Core.frameInit(r.spec.at.asSlice());
+        for (r.spec.labels.items()) |*l| E.Core.frameLabel(l.asSlice());
+    }
+    return game_spec.?;
+}
+
+fn gameRunning() bool {
+    return game.running(gameSize() != null, E.epoch());
+}
+
+/// The window of the loop: whether it shows (not occluded, minimized or hidden), the device
+/// pixels of a CSS pixel, and the period of the vsync source.
+pub fn gameWindow(visible: bool, scale: f32, period_ns: u64) void {
+    game.vsync.visible = visible or gpuMutant("dvui-frame-hidden");
+    game.scale = scale;
+    game.vsync.period_ns = @max(period_ns, 1);
+}
+
+/// The window loop: run the vsync turn when it is due.
+pub fn gameTick() void {
+    const now: u64 = @intCast(clockNs());
+    if (game.vsync.retry(now) and check_wanted) std.debug.print("[host] gpu: frame loop: retry after throttled\n", .{});
+    if (gameRunning() and game.vsync.due(now)) return gameTurn(now, false);
+    gameArrival();
+}
+
+/// The window loop's bound on its wait, in ns: null while nothing but an event moves the loop.
+pub fn gameWait() ?u64 {
+    const now: u64 = @intCast(clockNs());
+    if (game.vsync.retry_ns) |at| if (game.vsync.visible) return at -| now;
+    if (game.mail.items.len > 0 and game.arrivalDue(gameSize() != null)) return 0;
+    if (!gameRunning()) return null;
+    return game.vsync.wait(now);
+}
+
+// The GPU host only: the vsync source is the record slots of the present thread.
+
+/// The frame loop of `main.game` runs now.
+pub fn gameLoops() bool {
+    return gameRunning();
+}
+
+/// `free`: the main window has a free record slot (read once per loop iteration).
+pub fn gameSlot(free: bool) void {
+    game.vsync.slot = free;
+}
+
+/// The window drew and handed its frame.
+pub fn gameDrawn() void {
+    game.vsync.pending = false;
+}
+
+/// The present thread held a frame back.
+pub fn gameThrottled() void {
+    if (gameSize() == null) return;
+    if (check_wanted) std.debug.print("[host] gpu: frame loop: throttled, stopped\n", .{});
+    game.vsync.throttle(@intCast(clockNs()));
+}
+
+/// The window shows again.
+pub fn gameExposed() void {
+    game.vsync.resumed();
+}
+
+/// The check line of the run: vsync turns and arrival turns (null with no turn).
+pub fn gameCounts() ?[2]u64 {
+    return if (game.frame == 0) null else .{ game.frame, game.arrival_turns };
+}
+
+/// The frames of the GPU thread since the last take, for the next turn.
+fn gameTake(t: *const gpu_api.Api, g: *anyopaque) void {
+    var x: gpu_api.Answer = .{};
+    if (t.take_frame(g, &x) == 0) return;
+    defer t.drop(g, &x);
+    game.take(gpa, if (x.body) |p| p[0..x.body_len] else "", if (x.text) |p| p[0..x.text_len] else "") catch oom();
+}
+
+/// An arrival turn when one is due; not while a vsync turn is due (it takes the reads).
+fn gameArrival() void {
+    if (game.readbacks.items.len + game.mail.items.len == 0 or !game.arrivalDue(gameSize() != null)) return;
+    if (gpuMutant("dvui-frame-no-arrival")) return;
+    if (gpuMutant("dvui-service-mail-no-arrival") and game.readbacks.items.len == 0) return;
+    const now: u64 = @intCast(clockNs());
+    if (mode == .real and gameRunning() and game.vsync.due(now)) return;
+    gameTurn(now, true);
+}
+
+/// One call of `roc_frame`: the model goes in with no extra reference and comes back.
+fn gameTurn(now: u64, arrival: bool) void {
+    const size = gameSize() orelse return;
+    const t = game.begin(now, arrival);
+    // The slot source: each vsync turn takes a record slot, also with an empty list.
+    if (comptime gpu_inproc) if (!arrival and game.vsync.slot != null and !gpuMutant("dvui-slot-no-frame")) {
+        gpu_redraw = true;
+    };
+    var words: [56 + controls.WORDS * 4]u8 = undefined;
+    words[0..56].* = game_mod.fixed(t, size, game.scale);
+    std.mem.writeInt(u32, words[4..8], words.len / 4, .little);
+    controls.put(words[56..], !arrival, size.w, size.h, game.scale);
+    if (spec_host) {
+        frame_stats.given(arrival, game.readbacks.items, game.events.items);
+        if (frame_stats.report()) |rec| if (!gpuMutant("dvui-frame-no-stats")) {
+            if (game.events.items.len == 0) game.events.appendSlice(gpa, &.{ 1, 0, 0, 0 }) catch oom();
+            game.events.appendSlice(gpa, &rec) catch oom();
+        };
+    }
+    // Before the arguments of the call: they are Roc lists of the host's, not of the frame.
+    var args: @typeInfo(@TypeOf(abi.roc_frame)).@"fn".param_types[1].? = undefined;
+    args = .{
+        .events = bytesOf(game.events.items),
+        .fixed = bytesOf(&words),
+        .mail = bytesOf(game.mail.items),
+        .readbacks = bytesOf(game.readbacks.items),
+    };
+    const allocs = roc.frame_allocs;
+    const bytes = roc.frame_bytes;
+    const r = abi.roc_frame(E.Core.MODEL, args);
+    E.Core.MODEL = r.model;
+    const out = r.out;
+    defer out.decref(&roc.host);
+    if (spec_host) {
+        const c = out.commands;
+        // The count of an allocation is in the word before its data.
+        const holders: isize = if (c.len() > 0) @as(*const isize, @ptrFromInt(framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) - @sizeOf(isize))).* else 0;
+        frame_stats.done(roc.frame_allocs - allocs, roc.frame_bytes - bytes, c.len(), @intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr, holders);
+    }
+    // The labeled refresh of what the turn wrote (design 4.5): before `end` takes the epoch.
+    const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
+    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, t.now_ns, game_spec.?.every_ns, goes_idle)) {
+        if (spec_host) frame_stats.refreshed();
+        afterWrite();
+    }
+    game.end(out.on_arrival, goes_idle, E.epoch());
+    const list = out.commands.items();
+    // A list of the contract word alone has nothing to run.
+    if (list.len > 4) gameSend(list, t.frame, arrival);
+}
+
+fn bytesOf(b: []const u8) Bytes {
+    return if (b.len == 0) Bytes.empty() else Bytes.fromSlice(b, &roc.host);
+}
+
+/// The posts of the list go to their services, then the rest to the GPU thread.
+fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
+    var posts: PostSink = .{ .frame = frame };
+    if (!game_mod.route(list, arrival and !gpuMutant("dvui-service-pass-posts"), &posts)) return;
+    const why: []const u8 = blk: {
+        const t = gpuTable() orelse break :blk gpu_not_in_app;
+        const g = gpuService() orelse break :blk "the GPU thread did not start";
+        const flag: u32 = @intFromBool(arrival and !gpuMutant("dvui-frame-arrival-flag"));
+        // The GPU host: through P's gate, so the UI pass of a turn stays before the next turn's work.
+        if (comptime gpu_inproc) {
+            @import("root").gpu_host.frameList(list, frame, flag != 0) catch break :blk "out of memory";
+            gpu_redraw = true;
+            return game.sent(list);
+        }
+        if (t.frame_list(g, list.ptr, list.len, frame, flag) == 0) break :blk "out of memory";
+        gpu_unflushed = true;
+        return game.sent(list);
+    };
+    game.refused(gpa, why) catch oom();
+}
+
+const PostSink = struct {
+    frame: u64,
+    pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
+        if (gpuMutant("dvui-service-no-post")) return;
+        // With no services no port is open: status 12, as Blitz.
+        if (jobs.servicesOn()) return jobs.post(port, stamp, s.frame, data);
+        if (!gpuMutant("dvui-post-closed-dropped")) serviceEvent(.{ .mail = .{ .port = port, .stamp = stamp, .frame = s.frame, .status = 12, .data = "" } });
+    }
+};
 
 /// Some task or job was abandoned, so Roc memory it held is leaked on purpose.
 pub fn leaking() bool {

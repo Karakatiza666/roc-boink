@@ -109,8 +109,7 @@ keep-in-release)
         try s.append(a, .{ .axis = "release", .edit = .{ .cut = .{ .first = t.keep_first, .last = t.keep_last } } });' ''
 	run() { keep; }; wit=build/keep/todomvc-keep-release.wasm ;;
 keep-read-release)
-	edit platforms/web/main.roc 'init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))' 'init_for_host! = |flags| {
-	m = app_init!(flags, ctx_for(0))
+	edit platforms/web/main.roc '	model = Box.box(app_init!(flags, ctx_for(0)))' '	m = app_init!(flags, ctx_for(0))
 	match main.?keep {
 		Ok(k) =>
 			match (k.save)(m) {
@@ -119,8 +118,7 @@ keep-read-release)
 			}
 		Err(MissingField) => {}
 	}
-	Box.box(m)
-}'
+	model = Box.box(m)'
 	run() { keep; }; wit=build/keep/todomvc-keep-release.wasm ;;
 none-devkeep) run() { devkeep; }; wit=.tmp/boink-test/dev_keep_mutant/todomvc/.boink/app/web/app.wasm ;;
 web-no-keep)

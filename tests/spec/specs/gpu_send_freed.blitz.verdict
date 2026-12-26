@@ -1,0 +1,10 @@
+test "GPU send: a list is checked after the wait for its place"
+ok 1 host "gpu-hold"
+ok 2 click css "#freed"
+ok 3 until 10000 expect-text css "#log" "first sent"
+ok 4 click css "#free"
+ok 5 until 10000 expect-text css "#log" "first sent | freed"
+ok 6 host "gpu-release"
+ok 7 until 10000 expect-text css "#log" "first sent | freed | second invalid command 0"
+ok 8 expect-law
+passed 8 of 8

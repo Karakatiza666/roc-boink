@@ -25,7 +25,7 @@ Task :: [].{
 				# Kind 160: wait for the child (3 done, 2 canceled: the child or this task).
 				Running(id) =>
 					if Host.wait!(160, id, "", "", []).status == 3 {
-						thunk = Box.unbox(Host.take!(id))
+						thunk = Box.unbox(Host.take!(Host.Child.Child(id)))
 						thunk({})
 					} else {
 						Err(Canceled)

@@ -17,7 +17,7 @@ const LIB = @embedFile("lib");
 const HEADER = @embedFile("header");
 
 /// The entry points of the Roc app (platforms/android/main.roc `provides`).
-const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
+const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str", "roc_frame", "roc_frame_spec" };
 /// bionic (libc.so of API 28) and `__emutls_get_address` (thread-locals; NDK clang links its compiler runtime).
 const BIONIC = [_][]const u8{
     "malloc",               "free",              "realloc",              "memcpy",                 "memmove",                "memset",
@@ -138,6 +138,11 @@ test "android libboink_engine.a: the header's entries and the Roc symbols are de
         std.debug.print("not defined (boink_engine.h): {s}{s}\n", .{ n, if (s.hidden.contains(n)) " (hidden)" else "" });
         bad = true;
     };
+    // The frame loop is in the library (root.zig `boink_frames`).
+    if (!s.undef.contains("roc_frame_spec")) {
+        std.debug.print("the engine calls no roc_frame_spec: the frame loop is not in the archive\n", .{});
+        bad = true;
+    }
     for (ROC_DEFINED) |n| if (!s.def.contains(n)) {
         std.debug.print("not defined (Roc runtime or Host.roc): {s}\n", .{n});
         bad = true;

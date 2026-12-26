@@ -93,6 +93,9 @@ class Host(
     /** Called after each applied turn with its index and the engine's return value. */
     var onTurn: (turn: Int, result: Int) -> Unit = { _, _ -> }
 
+    /** Called after each applied turn: the frame loop asks again (a write can wake an `Idle` loop). */
+    var afterTurn: () -> Unit = {}
+
     /** Called when the next timer due time changes (null: none); the platform wakes pump() then. */
     var onWake: (Long?) -> Unit = {}
 
@@ -268,6 +271,7 @@ class Host(
             // D2, in a check build: each screen of a routed app is an entry of its history.
             if (checking && mirror.subs.values.any { it.second == "boink.nav" }) screens.disagreement(maxOf(entries.size, 1))?.let { onLog(1, "check: $it") }
             onTurn(turns - 1, r)
+            afterTurn()
         } catch (e: WireError) {
             halted = e
             queue.clear()

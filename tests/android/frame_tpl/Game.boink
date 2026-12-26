@@ -1,0 +1,91 @@
+<script lang="roc">
+import core.Ctx
+import core.Encoder
+import core.Gpu
+import core.GpuDevice
+import core.Io
+
+# The world of the frame loop (app.roc; a copy of tests/macos/frame with a surface element). A frame
+# refreshes no part of the view, so `show` copies the counters into a label.
+Model : { game : World, shown : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	game: { buffers: [], pipes: [], mark: Bool.False, paused: Bool.False, send: Bool.False, waiting: Bool.False, vsyncs: 0, arrivals: 0, reads: 0, last: "none", report: "none", size: "none" },
+	shown: "",
+}
+</script>
+
+<script public lang="roc">
+World : {
+	buffers : List(GpuDevice.Buffer),
+	pipes : List(Gpu.Pipeline),
+	mark : Bool,
+	paused : Bool,
+	send : Bool,
+	waiting : Bool,
+	vsyncs : U64,
+	arrivals : U64,
+	reads : U64,
+	last : Str,
+	report : Str,
+	size : Str,
+}
+
+doubler : Gpu.Kernel
+doubler = {
+	contract: 1,
+	source: Str.join_with(
+		[
+			"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
+			"@compute @workgroup_size(64)",
+			"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
+			"  if (id.x < arrayLength(&v)) { v[id.x] = v[id.x] * 2u; }",
+			"}",
+		],
+		"\n",
+	),
+	entry: "main",
+	workgroup: 64,
+	bindings: [{ slot: 0, access: ReadWrite, stride: 4 }],
+}
+
+make! : Io(Model) => Try(U32, GpuDevice.Error)
+make! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	b = gpu.upload!({ usage: [Storage], owner: App }, [1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0])?
+	p = gpu.pipeline!(doubler)?
+	# Kinds 136 and 137 from a task: an empty list, and the limits of the device.
+	_ = gpu.submit!(Encoder.new({}))?
+	limits = gpu.limits!()?
+	io.write!(|m| { ..m, game: { ..m.game, buffers: [b], pipes: [p] } })
+	Ok(limits.storage_buffers)
+}
+
+setup! : Io(Model) => Try({}, [Canceled])
+setup! = |io| {
+	line =
+		match make!(io) {
+			Ok(n) => if (n > 0) "ready" else "no limits"
+			Err(e) => GpuDevice.message(e)
+		}
+	io.write!(|m| { ..m, shown: line })
+	Ok({})
+}
+
+counters : World -> Str
+counters = |w| "vsyncs ${w.vsyncs.to_str()}; arrivals ${w.arrivals.to_str()}; reads ${w.reads.to_str()}; last ${w.last}; report ${w.report}; size ${w.size}"
+</script>
+
+<column spacing={4} padding={All(8)} width={Fill}>
+	<row spacing={4}>
+		<button onclick={|_, ctx| ctx.run!(setup!)}>setup</button>
+		<button onclick={|_| game = { ..game, mark: Bool.True }}>mark</button>
+		<button onclick={|_| game = { ..game, paused: Bool.True }}>pause</button>
+		<button onclick={|_| game = { ..game, paused: Bool.False }}>resume</button>
+		<button onclick={|_| shown = counters(game)}>show</button>
+	</row>
+	<text id="shown">{shown}</text>
+	<gpu-surface id="pic" name="pic" height={Fixed(120)} />
+</column>

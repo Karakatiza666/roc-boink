@@ -926,6 +926,25 @@ const Spec = struct {
             return s.line(ws[0 .. w.len - 1], nth);
         }
         const ms = s.num(w[1]) orelse return;
+        // The simulation: the answers of the job and GPU threads come in (`await-work`), then
+        // the check once; its clock does not move.
+        if (tasks.mode == .sim) {
+            tasks.awaitWork();
+            if (tasks.takeFailure()) |m| return s.fail("tasks: {s}", .{m});
+            const mark = script.out.items.len;
+            s.step(w[2..], nth);
+            s.takeRunFailure(mark);
+            if (s.why) |why| {
+                s.why = null;
+                s.r.failed = false;
+                s.fail("after the thread answers: {s}", .{why});
+                gpa.free(why);
+                return;
+            }
+            const mark2 = script.out.items.len;
+            s.r.afterStep();
+            return s.takeRunFailure(mark2);
+        }
         if (tasks.mode != .real) return s.fail("until needs the real task layer: (host real) first", .{});
         const deadline = roc.sched.now() + ms * std.time.ns_per_ms;
         while (true) {

@@ -9,11 +9,11 @@ import sys
 
 # Every harness with a list: each must give at least one search text.
 HARNESSES = """scripts/spec-web.sh scripts/spec-driver.sh scripts/spec-parity-mutants.txt scripts/spec-web-gpu.sh
-scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-web-mutants.sh scripts/dev-blitz.sh scripts/spec-macos.sh
+scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-blitz.sh scripts/spec-macos.sh
 scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native/run.sh tests/web/fl1_mutants/mutant.sh
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
-tests/mandelbrot/mutants.py tests/unit/valid_mutants.py""".split()
+tests/mandelbrot/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py tests/jobs/mutants.py tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py tests/boink/dev_start_mutants.py tests/boink/no_node_mutants.py tests/macos/frame_write_mutants.py tests/rocco/mutants.py""".split()
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), ".."))
 bad = []
 counts = {}
@@ -236,7 +236,15 @@ def arrays():
     s = "scripts/spec-web-gpu.sh"
     for name, _, old, _ in array_after(s, 0, 4):
         check(s, name, "platforms/web/www/gpu.js", old, once=False)
-    for name, f, old, _, aim in array_after(s, 1, 5):
+    for name, _, f, old, _ in array_after(s, 1, 5):
+        check(s, name, "platforms/web/www/" + f, old)
+    for name, _, f, old, _ in array_after(s, 2, 5):
+        check(s, name, "platforms/web/www/" + f, old)
+    for name, f, old, _ in array_after(s, 3, 4):
+        check(s, name, "platforms/web/www/" + f, old)
+    for name, f, old, _ in array_after(s, 4, 4):
+        check(s, name, "platforms/web/www/" + f, old)
+    for name, f, old, _, aim in array_after(s, 5, 5):
         check(s, name, "examples/mandelbrot/" + f, old, once=False)
         # Each literal part of the texts of the checks that the mutant is aimed at.
         for part in re.split(r"\.\*|\|", aim):
@@ -245,12 +253,9 @@ def arrays():
     for name, f, old, _ in array_after(s, 0, 4):
         check(s, name, "platforms/web/www/" + f, old, once=False)
     s = "scripts/worker-web.sh"
-    for name, old, _ in array_after(s, 0, 3):
-        check(s, name, "platforms/web/www/jobs.js", old, once=False)
-    s = "scripts/dev-web-mutants.sh"
-    for _, _, w in calls(s, ["mutant"], {}):
-        if w[0] != "()":
-            check(s, w[0], "platforms/web/www/dev.mjs", w[1])
+    for k in (0, 1):
+        for name, old, _ in array_after(s, k, 3):
+            check(s, name, "platforms/web/www/jobs.js", old, once=False)
 
 
 # The harnesses whose text is a literal in the script: (script, pattern of the literal, file).
@@ -299,7 +304,7 @@ def edits():
     """The edits of one `case` arm apply in order to one copy, as in the harness."""
     presets = {"out": "@", "rd": "scripts/release-dvui.sh", "-keep": ("out", "rd")}
     for s in ["tests/web/fl1_mutants/mutant.sh", "tests/blitz/fl1_mutants/mutant.sh", "tests/dvui/fl1_mutants/mutant.sh",
-              "tests/release/stages_mutants/mutant.sh", "tests/release/dvui_mutants/mutant.sh"]:
+              "tests/release/stages_mutants/mutant.sh", "tests/release/dvui_mutants/mutant.sh", "tests/dvui/gpu/mutant.sh"]:
         src, arms = read(s), {}
         for at, _, w in calls(s, ["edit"], presets):
             if w[0].startswith("()"):
@@ -346,9 +351,34 @@ def python_lists():
     for name, f, old, new in module(s)["MUTANTS"]:
         parts = [(f, *e) if len(e) == 2 else tuple(e) for e in old] if isinstance(old, list) else [(f, old, new)]
         apply(s, name, "platforms/ios/host/Core/", parts, once=False)
-    s = "tests/mandelbrot/mutants.py"
-    for name, f, old, _ in module(s)["muts"]:
-        check(s, name, f, old)
+    for s, base in [("tests/mandelbrot/mutants.py", ""), ("tests/wgsl/mutants.py", "packages/"), ("tests/wgsl/gpu/mutants.py", ""),
+                    ("tests/unit/frame_mutants.py", "packages/core/"), ("tests/rocco/mutants.py", "packages/rocco/")]:
+        for name, f, old, _ in module(s)["muts"]:
+            check(s, name, base + f, old)
+    s = "tests/gpu/mutants.py"
+    for name, f, old, _, _ in module(s)["muts"]:
+        check(s, name, "hostlib/gpu/" + f, old)
+    s = "tests/boink/devserve_mutants.py"
+    for name, old, _ in module(s)["muts"]:
+        check(s, name, "zig/boink/src/devserve.zig", old)
+    s = "tests/boink/dev_start_mutants.py"
+    for name, old, _ in module(s)["muts"]:
+        check(s, name, "zig/boink/src/dev.zig", old)
+    s = "tests/macos/loop_mutants.py"
+    for name, old, _ in module(s)["muts"]:
+        check(s, name, "platforms/macos/engine/frame.zig", old)
+    s = "tests/macos/frame_write_mutants.py"
+    for name, old, _ in module(s)["muts"]:
+        check(s, name, "platforms/macos/engine/frame_loop.zig", old)
+    s = "tests/jobs/mutants.py"
+    for name, old, _ in module(s)["muts"]:
+        check(s, name, "hostlib/jobs/jobs.zig", old)
+    s = "tests/boink/no_node_mutants.py"
+    for name, f, old, _, _ in module(s)["muts"]:
+        check(s, name, "zig/boink/src/" + f, old)
+    s = "tests/boink/jsstrip_mutants.py"
+    for name, old, _ in module(s)["muts"]:
+        check(s, name, "zig/boink/src/jsstrip.zig", old)
     s = "tests/unit/valid_mutants.py"
     for name, f, old, _ in module(s)["muts"]:
         check(s, name, f, old, once=False)

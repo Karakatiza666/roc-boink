@@ -1,13 +1,13 @@
-struct S0 {
+struct Id {
 	index : u32,
 }
-struct S1 {
+struct S_e85c6cc2 {
 	kind : u32,
 	sum : i32,
 }
 
 @group(0) @binding(0) var<storage, read> in_xs : array<i32>;
-@group(0) @binding(1) var<storage, read_write> result : array<S1>;
+@group(0) @binding(1) var<storage, read_write> result : array<S_e85c6cc2>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {
@@ -15,7 +15,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 	if (item >= arrayLength(&result)) {
 		return;
 	}
-	let p0 = S0(item);
+	let p0 = Id(item);
 	let n1 = p0;
 	let n2 = n1.index;
 	let n3 = in_xs[n2];
@@ -55,7 +55,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 		a14_0 = a14_0 + 1;
 		continue;
 	}
-	let n15 = S1(n8_0, n14_0);
+	let n15 = S_e85c6cc2(n8_0, n14_0);
 	result[item] = n15;
 	return;
 }

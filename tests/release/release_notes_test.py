@@ -102,7 +102,7 @@ def suite(script):
         "- `header.roc`: platform `fake-web`, packages `fake-core`.",
         "- `header-blitz.roc`: platform `fake-blitz`, packages `fake-core`.",
         "- `header-dvui.roc`: platform `fake-dvui-platform`, packages `fake-core` and `fake-dvui`.",
-        "- Install boink: `tln tool install example/repo/boink@9.9.9` (tln 0.0.5 or later)",
+        "- Install boink: `tln tool install example/repo/boink@9.9.9 --roc pinned` (tln 0.0.5 or later)",
         "- New app: `boink new my-app --platform web|blitz|dvui|macos|android|ios`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept; `boink dev --host=android app.roc` and `--host=ios` do the same for a phone app on an emulator, a phone or the iOS simulator.",
         "- Android: an app needs the Android SDK, the NDK 27.2.12479018 and a JDK 21 to become an APK ([the steps](https://github.com/example/repo/blob/9.9.9/docs/DEVELOPING.md#an-android-app)).",
         "`fake-core`, `fake-web`",

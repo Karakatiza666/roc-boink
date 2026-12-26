@@ -101,6 +101,8 @@ pub const boink_test_entries = true;
 /// scripts/android-runtime.sh builds this root for Android, which has no GPU path here.
 pub const boink_gpu = !builtin.abi.isAndroid();
 pub const boink_gpu_load = boink_gpu;
+/// The frame loop as on macOS: the steps `frame`, `frame-visible`, `frame-state`, `await-frame`.
+pub const boink_frames = boink_gpu;
 /// Zig panics go to `boink_host_fatal`, as in the Swift library.
 pub const panic = engine.panic;
 
@@ -199,6 +201,11 @@ extern fn boink_engine_test_worker_pool(n: u32) void;
 extern fn boink_engine_test_workers(out: *[10]u64) void;
 extern fn boink_engine_test_work_wait(ms: u64) u32;
 extern fn boink_engine_work_done() void;
+extern fn boink_engine_frame_state() u32;
+extern fn boink_engine_frame_vsync(now_ns: u64, present_ns: u64, scale: f32) void;
+extern fn boink_engine_frame_visible(visible: u32) void;
+extern fn boink_engine_test_frame_wait(ms: u64) u32;
+extern fn boink_engine_test_frame_arrivals() u64;
 extern fn boink_engine_storage_put(area: u32, k: [*]const u8, kn: usize, v: [*]const u8, vn: usize) void;
 extern fn boink_engine_test_files_sim(on: u32) void;
 extern fn boink_engine_test_file_add(n: [*]const u8, nn: usize, m: [*]const u8, mn: usize, b: [*]const u8, bn: usize) u32;
@@ -233,6 +240,12 @@ var NOW: ?*const i64 = null;
 
 export fn boink_host_now() i64 {
     return if (NOW) |n| n.* else 1_700_000_000_000;
+}
+
+/// The frame clock: the time of the last `frame` step, and 1 ms for an arrival turn.
+var FRAME_NOW: u64 = 0;
+export fn boink_host_frame_now() u64 {
+    return FRAME_NOW + std.time.ns_per_ms;
 }
 
 // ---------------------------------------------------------------------------
@@ -2938,6 +2951,31 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         // Worker answers (pf.Worker and core.Worker), as the spec step.
         if (w.len != 1) return error.BadStep;
         try awaitWork(s);
+    } else if (eq(u8, verb, "frame")) {
+        // F6: `frame MS`, a display refresh at MS; the step draws for MS + 16.
+        if (w.len != 2) return error.BadStep;
+        const ms = std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep;
+        FRAME_NOW = @as(u64, ms) * std.time.ns_per_ms;
+        s.resetCounts();
+        boink_engine_frame_vsync(FRAME_NOW, FRAME_NOW + 16 * std.time.ns_per_ms, 1);
+        s.sync();
+    } else if (eq(u8, verb, "await-frame")) {
+        // Wakes of the GPU thread and their delivery, until an arrival turn ran.
+        if (w.len != 1) return error.BadStep;
+        const before = boink_engine_test_frame_arrivals();
+        s.resetCounts();
+        while (boink_engine_test_frame_arrivals() == before) {
+            if (boink_engine_test_frame_wait(30_000) != 1) return failf("no arrival turn in 30 s", .{});
+            boink_engine_work_done();
+            s.sync();
+        }
+    } else if (eq(u8, verb, "frame-visible")) {
+        if (w.len != 2 or !(eq(u8, w[1], "0") or eq(u8, w[1], "1"))) return error.BadStep;
+        boink_engine_frame_visible(@intFromBool(eq(u8, w[1], "1")));
+    } else if (eq(u8, verb, "frame-state")) {
+        if (w.len != 1) return error.BadStep;
+        const st = boink_engine_frame_state();
+        print("frame-state: game {d} running {d}\n", .{ st & 1, st >> 1 & 1 });
     } else if (eq(u8, verb, "gpu-surface")) {
         // GPU14: `gpu-surface NAME W H` lays out the surface NAME with no window (an offscreen
         // screen), `gpu-surface NAME size W H` gives it a new size, `gpu-surface NAME gone` lets it

@@ -29,6 +29,9 @@ muts = [
     ("kernel: F32 turns ignore the table", M, " or (big < Math.wide and $k.minus_wrap(1).bitwise_and(mask) == 0)", " or (big < Math.wide and $k.minus_wrap(1).bitwise_and(mask) == 99)"),
     ("kernel: F32 turns drop the pixel", M, "\n\t\t\t\t\tnx = r * $x - i * $y + dcr", "\n\t\t\t\t\tnx = r * $x - i * $y + dcr * 0"),
     ("render: a pass does not follow the clock", R, "(chunk.to_u64() * ms // took).to_u32_wrap()", "chunk"),
+    ("render: a short time from the clock counts as it is", R, "done.busy_ns.max(1_000_000)", "done.busy_ns"),
+    ("render: two passes do not count together", R, "took.max((before.took + took) // 2) else took", "took else took"),
+    ("render: the count is not waited for", R, "waited = if (counting or ran == 0 or", "waited = if (ran == 0 or"),
     ("render: the end is not presented", R, "last = $left == 0 and block == 1", "last = Bool.False"),
     ("bla: the kernel reads a wrong table level", M, "$offset = $offset.plus_wrap($count)", "$offset = $offset"),
     ("bla: the kernel skips the iterations of the level above", M, "$skip = $len\n", "$skip = $len.times_wrap(2)\n"),
@@ -38,13 +41,13 @@ muts = [
     ("bla: the radius of a merged step ignores the second step", B, "room = y.r.minus(", "room = x.r.minus("),
     ("bla: the radius keeps 2^-20 of the step", B, "epsilon = { m: 1, e: -24 }", "epsilon = { m: 1, e: -20 }"),
     ("render: the last row of the grid is dropped", R, "y: (items + 4095).div_trunc_by(4096)", "y: items.div_trunc_by(4096).max(1)"),
-    ("fake: a perturbation dispatch is ignored", K, "		out = Cpu.dispatch(kernel,", "		if kernel.source == Kernels.perturb.source {\n			put!(state)\n			return Ok({})\n		}\n		out = Cpu.dispatch(kernel,"),
+    ("fake: a perturbation dispatch is ignored", K, "	out = Cpu.dispatch(kernel,", "	if kernel.source == Kernels.perturb.source {\n		return Ok(state)\n	}\n	out = Cpu.dispatch(kernel,"),
     ("reuse: a pixel between two old points takes the state of one", M, "hit: if (same) 2 else 1", "hit: 2"),
     ("reuse: a pixel that reached a lower limit does not go on", M, "params.reuse == 2 and done != 3 {\n\t\t\t0", "params.reuse == 2 and done != 3 {\n\t\t\tdone"),
     ("reuse: the states of another reference go over", R, "old.anchor.re == next.anchor.re and old.anchor.im == next.anchor.im and ", ""),
     ("reuse: grids that do not meet share states", R, "aligned = view.scale.m == old.scale.m and finer.abs() <= 4 and whole(shift_x * 128) and whole(shift_y * 128)", "aligned = Bool.True"),
     ("reuse: the preview goes up where the drag goes down", R, "shift_y = half(picture.height) - Camera", "shift_y = half(picture.height) + Camera"),
-    ("reuse: the new picture starts without the old one under it", R, "below = Render.lay!(gpu, seen, next.view", "below = Render.lay!(gpu, { ..seen, layers: [], main: None }, next.view"),
+    ("reuse: the new picture starts without the old one under it", R, "below = Render.lay_list!(gpu, Encoder.new({}), seen, next.view", "below = Render.lay_list!(gpu, Encoder.new({}), { ..seen, layers: [], main: None }, next.view"),
     ("render: passes get ever shorter on a busy GPU", R, "took > ms and before.chunk > chunk and took * 4 > before.took * 3", "Bool.False"),
     ("tile: it goes on from the last one", R, "fresh = if (part == First) 1 else 0", "fresh = if (part == First) 0 else 0"),
     ("tile: each piece starts again", R, "fresh = if (part == First) 1 else 0", "fresh = if (part == First) 1 else 1"),
@@ -191,6 +194,8 @@ muts = [
     ("levels: the level that a glide rests on is not drawn", L, "if left <= 0 or left > 0.1 {", "if left <= 0 or left > 0 {"),
 ]
 work = os.path.join(".tmp", "mandelbrot-mutants")
+# The core of this tree in place of the released one that the package names.
+deps = subprocess.run(["scripts/source-deps.sh", "tests/mandelbrot/app.roc"], capture_output=True, text=True, check=True).stdout.split()
 killed = 0
 for name, f, old, new in muts:
     shutil.rmtree(work, ignore_errors=True)
@@ -210,7 +215,7 @@ for name, f, old, new in muts:
         if not failed:
             lib = os.path.join(work, "app.a")
             exe = os.path.join(work, "app")
-            build = subprocess.run([roc, "build", *env_lower, "--opt=speed", "--target=x64glibc", "--output=" + lib, os.path.join(work, "tests/mandelbrot/app.roc")], capture_output=True, text=True, timeout=200)
+            build = subprocess.run([roc, "build", *env_lower, "--opt=speed", "--target=x64glibc", *deps, "--output=" + lib, os.path.join(work, "tests/mandelbrot/app.roc")], capture_output=True, text=True, timeout=200)
             if build.returncode != 0:
                 print("BROKEN  ", name, build.stdout + build.stderr)
                 continue

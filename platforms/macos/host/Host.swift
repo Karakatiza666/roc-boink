@@ -340,6 +340,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var titleGone: Int?
     var titleBase = ""
     var appearanceObserver: NSKeyValueObservation?
+    /// The display link of the frame loop (`main.game`; FrameLoop.swift).
+    lazy var frames = FrameDriver(self)
     /// The animation player (Anim.swift).
     lazy var anim = AnimPlayer(self)
     /// The drawing surfaces whose shader attributes the batch wrote (Drawing.swift).
@@ -513,6 +515,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         if storageObserved { storageDefaults.removeObserver(self, forKeyPath: storageKey, context: nil) }
         storageObserved = false
         endLock()
+        frames.stop()
         http.cancelAll()
         for timer in timers.values { timer.invalidate() }
         for source in sources.values { source.invalidate() }
@@ -613,6 +616,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         probe?.engine += engine
         #endif
         apply(layout: layout)
+        // A write may start the loop of `main.game` again, a turn of it may stop it.
+        frames.sync()
         if let limit = turnTiming { reportTurn(kind, engine: engine, limit: limit) }
         return ran
     }

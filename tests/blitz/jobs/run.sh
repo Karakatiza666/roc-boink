@@ -6,7 +6,7 @@
 #
 # Each test below runs in a process of its own and prints `[blitz-jobs] ok NAME` or
 # `[blitz-jobs] FAIL NAME`; a name that runs no test fails. Then every test of boink-sched
-# (`ok sched-unit`). The last line is `[blitz-jobs] 9 runs, N failed`; exit 1 when one failed.
+# (`ok sched-unit`). The last line is `[blitz-jobs] 12 runs, N failed`; exit 1 when one failed.
 set -uo pipefail
 dir=${1:?usage: run.sh DIR}
 ext=
@@ -37,6 +37,9 @@ one "$host" jobs::tests::a_cancel_stops_a_pure_loop
 one "$host" jobs::tests::a_stack_overflow_loses_only_that_job
 one "$host" jobs::tests::a_stop_at_an_allocation
 one "$host" jobs::tests::a_crash_and_a_missing_name_lose_their_job
+one "$host" jobs::tests::a_service_keeps_its_state_and_answers_in_order
+one "$host" jobs::tests::a_crash_loses_a_service_and_a_failed_start_opens_none
+one "$host" jobs::tests::a_port_is_behind_once_and_a_close_stops_a_step
 one "$sched" sched::tests::guard_is_per_thread
 one "$sched" sched::tests::interrupt_stops_a_pure_loop
 

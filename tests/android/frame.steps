@@ -1,0 +1,32 @@
+# The frame loop of the Android engine with no libboink_gpu (android-linux-test): as
+# tests/macos/frame-nolib.steps.
+start
+frame-state
+frame 1000
+gpu-surface pic 64 32
+frame-state
+click button "mark"
+frame 1016
+click button "show"
+dump
+frame-visible 0
+frame-state
+frame 1032
+frame-visible 1
+frame 1048
+click button "show"
+dump
+click button "pause"
+frame 1064
+frame-state
+frame 1080
+click button "show"
+dump
+frame-state
+click button "resume"
+frame 1096
+click button "show"
+dump
+gpu-surface pic gone
+frame-state
+frame 1112

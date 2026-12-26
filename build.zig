@@ -19,7 +19,7 @@
 //!   zig build e2e-templates  the template browser tests (scripts/boink-e2e.sh)
 //!   zig build e2e-templates-1 to -4  its four parts, one CI step each
 //!   zig build spec-web-gpu  the shared GPU specs and examples/mandelbrot on the web with WebGPU, and mutants (scripts/spec-web-gpu.sh)
-//!   zig build spec-web-gpu-1 to -8  its eight parts: the specs and examples/mandelbrot, the gpu.js mutants 1 to 5, 6 to 10, 11 to 14, and four with the mutants of examples/mandelbrot
+//!   zig build spec-web-gpu-1 to -14  its parts: the specs and examples/mandelbrot, the gpu.js mutants 1 to 5, 6 to 10, 11 to 14, the frame loop mutants 1 to 8, 9 to 16, 17 to 23, the cube spike and the render mutants, the render mutants, the cube mutants, and four with the mutants of examples/mandelbrot
 //!   zig build gpu-packages-test, mandelbrot-kernels  the numeric and Mandelbrot packages; the generated kernels
 //!   zig build gpu-web  core GpuDevice and Gpu on the web: www, a built site, a single file, mutants (scripts/gpu-web.sh)
 //!   zig build worker-web  core Worker on the web (scripts/worker-web.sh)
@@ -35,7 +35,7 @@
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build blocks-test the 64-bit block handles of the web host (tests/web/blocks/, H5 and H6); part of test
-//!   zig build strip-js-test  the comment stripper of the release runtime.js (scripts/strip-js-comments.mjs); part of test
+//!   zig build strip-js-test  the comment stripper of the release runtime.js (scripts/strip-js-comments.mjs) and its port in boink (jsstrip.zig); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
@@ -46,7 +46,8 @@
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build dev-ios             `boink dev` on an iOS app with a fake simctl (scripts/dev-ios.sh linux)
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
-//!   zig build -Dgpu gpu-zig-test  the GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD, compiled for the GPU targets
+//!   zig build -Dgpu gpu-zig-test  the GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip and the DVUI present thread on a Vulkan ICD, compiled for the GPU targets
+//!   zig build -Dgpu gpu-present-x11  the DVUI present thread on an X11 window of an Xvfb (a real swapchain)
 //!   zig build -Dgpu wgpu-licenses  the license list of wgpu-native (scripts/wgpu-licenses.py, needs cargo) into zig-out/wgpu/THIRD_PARTY_LICENSES.md
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
@@ -265,8 +266,17 @@ pub fn build(b: *std.Build) void {
         golden.step.dependOn(host_step);
         // examples/docs_md has a Build.roc (PL1): its plugin runner links the plugin host.
         golden.step.dependOn(plugin_host_step);
-        golden.step.dependOn(&b.addRunArtifact(boink_unit).step);
-        b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&golden.step);
+        const unit_run = b.addRunArtifact(boink_unit);
+        golden.step.dependOn(&unit_run.step);
+        const devserve_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/devserve_mutants.py", b.graph.zig_exe });
+        devserve_mutants.has_side_effects = true;
+        devserve_mutants.step.dependOn(&unit_run.step);
+        golden.step.dependOn(&devserve_mutants.step);
+        // tests/boink/no_node runs with the goldens; its mutants build boink, after them.
+        const no_node_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/no_node_mutants.py", b.graph.zig_exe, roc });
+        no_node_mutants.has_side_effects = true;
+        no_node_mutants.step.dependOn(&golden.step);
+        b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&no_node_mutants.step);
     }
     {
         // `boink lsp` (docs/TEMPLATES_DESIGN.md 12.2): its unit tests, then tests/lsp/run.sh, a
@@ -385,6 +395,12 @@ pub fn build(b: *std.Build) void {
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
+    // The mutants of the command list, the frame loop and the GPU limits (core Encoder, Frame,
+    // Gpu): each edit must fail `roc test`.
+    const frame_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/unit/frame_mutants.py", roc });
+    frame_mutants.has_side_effects = true;
+    frame_mutants.step.dependOn(&roc_test_core.step);
+    test_roc.dependOn(&frame_mutants.step);
     // The plugin platform (PL1): its reply lines; the example plugin and the test plugins;
     // the markdown plugin (PL2) and its tests, CommonMark spec examples among them.
     // The data of the CommonMark tests: spec.sh downloads the pinned spec once (into
@@ -448,6 +464,14 @@ pub fn build(b: *std.Build) void {
         const wgsl_skip = b.addSystemCommand(&.{ "echo", "wgsl-test: SKIPPED, no reify compiler (-Dreify-roc=<path> or ROC_REIFY); the wgsl package is optional" });
         wgsl_skip.has_side_effects = true;
         wgsl_test.dependOn(&wgsl_skip.step);
+    }
+    // The committed .wgsl kernels of tests/wgsl/gpu on WebGPU in headless Chromium (SwiftShader when
+    // there is no GPU): each output buffer equals the CPU twin's bytes; the harness mutants; naga on
+    // each .wgsl when naga is there. No reify compiler (tests/wgsl/gpu/gen.sh writes the expected files).
+    {
+        const gpu_run = b.addSystemCommand(&.{"tests/wgsl/gpu/run.sh"});
+        gpu_run.has_side_effects = true;
+        b.step("wgsl-gpu-test", "The committed WGSL kernels (tests/wgsl/gpu) on WebGPU in headless Chromium (SwiftShader): each output buffer equals its CPU twin's bytes, the harness mutants, and naga on each .wgsl when present (needs Playwright; skipped without it)").dependOn(&gpu_run.step);
     }
     if (reify_roc) |reify| {
         const gen_run = b.addSystemCommand(&.{ "scripts/mandelbrot-kernels.sh", reify, "build/mandelbrot" });
@@ -579,8 +603,17 @@ pub fn build(b: *std.Build) void {
         // cases, its comment ranges against Babel's parser, and its mutants.
         const run = b.addSystemCommand(&.{ "node", "--test", "scripts/strip-js-comments.test.mjs" });
         run.has_side_effects = true;
-        b.step("strip-js-test", "The comment stripper of the release runtime.js (scripts/strip-js-comments.test.mjs)").dependOn(&run.step);
-        test_node.dependOn(&run.step);
+        // Its port in boink (zig/boink/src/jsstrip.zig): the same bytes, then its mutants.
+        const port = b.addSystemCommand(&.{ "node", "--test", "scripts/jsstrip.test.mjs" });
+        port.has_side_effects = true;
+        port.step.dependOn(&run.step);
+        if (boink_step) |s| port.step.dependOn(s);
+        port.setEnvironmentVariable("BOINK", boink_path);
+        const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/jsstrip_mutants.py", b.graph.zig_exe });
+        mutants.has_side_effects = true;
+        mutants.step.dependOn(&port.step);
+        b.step("strip-js-test", "The comment stripper (scripts/strip-js-comments.test.mjs), its port in boink (scripts/jsstrip.test.mjs) and the port's mutants").dependOn(&mutants.step);
+        test_node.dependOn(&mutants.step);
     }
 
     {
@@ -614,29 +647,33 @@ pub fn build(b: *std.Build) void {
     }
     {
         // The shared GPU specs (docs/design/gpu-worker-design.md 9.1: tests/spec/specs/gpu_*.scm) on
-        // the web runner with WebGPU, and its gpu.js mutants (scripts/spec-web-gpu.sh). In eight
-        // parts, each under 300 s: -1 the specs and examples/mandelbrot,
-        // -2 to -4 the gpu.js mutants 1 to 5, 6 to 10, 11 to 14, -5 to -8 the mutants of examples/mandelbrot. The parts hold
-        // one lock, so they never run at once. spec-web-gpu runs all eight.
+        // the web runner with WebGPU, and its mutants (scripts/spec-web-gpu.sh). In fourteen
+        // parts, one CI step each, well under 300 s each: -1 the specs and examples/mandelbrot,
+        // -2 to -4 the gpu.js mutants 1 to 5, 6 to 10, 11 to 14, -5 to -7 the frame loop mutants,
+        // -8 the cube spike (tests/e2e/cube_web.mjs) and render mutants 1 to 9, -9 the other render
+        // mutants, -10 the mutants of the cube spike, -11 to -14 the mutants of examples/mandelbrot.
+        // One step took 573 s under load. The parts hold one lock, so they never run at once.
+        // spec-web-gpu runs all of them.
         const all = b.step("spec-web-gpu", "The shared GPU specs (tests/spec/specs/gpu_*.scm) and examples/mandelbrot on the web runner with WebGPU, and their mutants (scripts/spec-web-gpu.sh)");
-        for ([_][]const u8{ "1", "2", "3", "4", "5", "6", "7", "8" }) |part| {
+        for ([_][]const u8{ "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14" }) |part| {
             const run = b.addSystemCommand(&.{ "scripts/spec-web-gpu.sh", roc, opt, e2e_web_port, part });
             run.has_side_effects = true;
             run.step.dependOn(host_step);
             if (boink_step) |boink| run.step.dependOn(boink);
-            b.step(b.fmt("spec-web-gpu-{s}", .{part}), b.fmt("Run part {s} of the GPU web specs (scripts/spec-web-gpu.sh {s}): 1 the specs and examples/mandelbrot, 2 to 4 the gpu.js mutants, 5 to 8 the mutants of examples/mandelbrot", .{ part, part })).dependOn(&run.step);
+            b.step(b.fmt("spec-web-gpu-{s}", .{part}), b.fmt("Run part {s} of the GPU web specs (scripts/spec-web-gpu.sh {s}): 1 the specs and examples/mandelbrot, 2 to 4 the gpu.js mutants, 5 to 7 the mutants of the frame loop and the command list, 8 the cube spike and render mutants, 9 the render mutants, 10 the cube mutants, 11 to 14 the mutants of examples/mandelbrot", .{ part, part })).dependOn(&run.step);
             all.dependOn(&run.step);
         }
     }
     {
         // `core.Worker` on the web (jobs.js, design 7.4): tests/spec/worker in headless Chromium, on
-        // the built site too, and four jobs.js mutants (scripts/worker-web.sh).
+        // the built site too, and four jobs.js mutants; then the services of tests/spec/service
+        // (probe PH0 too), on the built site, and four more mutants (scripts/worker-web.sh).
         const run = b.addSystemCommand(&.{ "scripts/worker-web.sh", roc, opt });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         if (boink_step) |s| run.step.dependOn(s);
         run.setEnvironmentVariable("BOINK", boink_path);
-        b.step("worker-web", "core Worker on the web (jobs.js), its browser test and mutants (scripts/worker-web.sh)").dependOn(&run.step);
+        b.step("worker-web", "core Worker jobs and services on the web (jobs.js), their browser tests and mutants (scripts/worker-web.sh)").dependOn(&run.step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
     // check host. e2e-templates runs all 33 tests as one job; it can go past the 600 s cap, so
@@ -838,7 +875,7 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -862,6 +899,17 @@ fn addMacosEngine(b: *std.Build) void {
         t.has_side_effects = true;
         t.step.dependOn(last.?);
         last = &t.step;
+    }
+    // The mutants of the frame loop state (each a `zig test` of a patched copy).
+    {
+        const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/macos/loop_mutants.py", b.graph.zig_exe });
+        mutants.has_side_effects = true;
+        mutants.step.dependOn(last.?);
+        last = &mutants.step;
+        const service = b.addSystemCommand(&.{ "python3", "-I", "tests/jobs/mutants.py", b.graph.zig_exe });
+        service.has_side_effects = true;
+        service.step.dependOn(last.?);
+        last = &service.step;
     }
     // The real adapter compiles for the build machine too (the glue's 64-bit layouts).
     const native = macosEngineLib(b, b.graph.host, .safe, false);
@@ -933,6 +981,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "loads_box", .module = "Boxed" },
         // GPU15: the GPU kinds with no libboink_gpu (status 3); with it: macos-gpu-test.
         .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
+        // F6: the frame loop with no libboink_gpu; with it: macos-gpu-test.
+        .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
+        // R4b: the labeled refresh of the frame loop.
+        .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
@@ -948,6 +1000,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     groups.has_side_effects = true;
     step.dependOn(&groups.step);
     var last: *std.Build.Step = &host.step;
+    var gpu_exe: ?std.Build.LazyPath = null;
+    var frame_exe: ?std.Build.LazyPath = null;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
         const dir = if (app.dir.len > 0) app.dir else b.fmt("examples/macos/{s}", .{app.name});
@@ -988,8 +1042,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;
-        if (std.mem.eql(u8, app.name, "gpu-nolib")) addMacosGpuTest(b, exe, update);
+        if (std.mem.eql(u8, app.name, "gpu-nolib")) gpu_exe = exe;
+        if (std.mem.eql(u8, app.name, "frame-nolib")) frame_exe = exe;
     }
+    if (gpu_exe != null and frame_exe != null) addMacosGpuTest(b, gpu_exe.?, frame_exe.?, update);
     // Dev mode with no signal (the quit file, `dev-error`): the counter's dev build.
     if (only.len == 0 or std.mem.eql(u8, only, "counter")) {
         const build_dev = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed", "--dev-keep" });
@@ -1037,9 +1093,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
 //   zig build -Dgpu macos-gpu-test  the app of tests/macos/gpu (the macos-linux-test link) loads
 //                                   the Linux x64 libboink_gpu.so ($BOINK_GPU_LIB) and
 //                                   libwgpu_native.so ($BOINK_WGPU_LIB) on a Vulkan ICD (the
-//                                   SwiftShader ICD here): tests/macos/gpu{,-sink}.steps
-fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, update: bool) void {
-    const step = b.step("macos-gpu-test", "The GPU kinds of the macOS engine on the recording sink, with libboink_gpu and wgpu-native loaded on a Vulkan ICD: tests/macos/gpu.steps and gpu-sink.steps (needs -Dgpu)");
+//                                   SwiftShader ICD here): tests/macos/gpu{,-sink}.steps, and
+//                                   the app of tests/macos/frame: frame.steps
+fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, frame_exe: std.Build.LazyPath, update: bool) void {
+    const step = b.step("macos-gpu-test", "The GPU kinds of the macOS engine on the recording sink, with libboink_gpu and wgpu-native loaded on a Vulkan ICD: tests/macos/gpu.steps, gpu-sink.steps and frame.steps (needs -Dgpu)");
     if (!gpuFlag(b)) {
         step.dependOn(&b.addFail("macos-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
         return;
@@ -1047,7 +1104,7 @@ fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, update: bool) void {
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
     const gpu = gpuLib(b, b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu }), .dynamic) orelse return;
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "gpu", "gpu-sink" }) |name| {
+    for ([_][]const u8{ "gpu", "gpu-sink", "frame" }) |name| {
         const run = b.addSystemCommand(&.{
             "sh", "-c",
             \\echo "[macos-gpu] $5"
@@ -1057,7 +1114,7 @@ fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, update: bool) void {
             ,
             "sh",
         });
-        run.addFileArg(exe);
+        run.addFileArg(if (std.mem.eql(u8, name, "frame")) frame_exe else exe);
         run.addFileArg(b.path(b.fmt("tests/macos/{s}.steps", .{name})));
         run.addFileArg(b.path(b.fmt("tests/macos/{s}.out", .{name})));
         _ = run.addOutputFileArg(b.fmt("{s}.out", .{name}));
@@ -1169,19 +1226,31 @@ fn addAnim(b: *std.Build) void {
 //                            libwgpu_native.a: a doubling kernel and the other kinds on a Vulkan ICD.
 //                            ICD: VK_ICD_FILENAMES or VK_DRIVER_FILES when set, else the SwiftShader
 //                            ICD of tools/ms-playwright, else the system's (lavapipe on CI). No adapter:
-//                            the GPU tests say so and skip; BOINK_GPU_REQUIRED=1 fails them.
+//                            the GPU tests say so and skip; BOINK_GPU_REQUIRED=1 fails them. With
+//                            them present_test.zig: the present thread of the DVUI GPU host on an
+//                            offscreen window. Then tests/gpu/mutants.py: mutants of the command
+//                            list replay and the present thread.
+//   zig build -Dgpu gpu-present-x11 the present thread on an X11 window of an Xvfb (real swapchain)
 //   zig build -Dgpu wgpu-licenses  scripts/wgpu-licenses.py on the wgpu-native source at the tag (cargo)
 fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
     const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS and Windows");
     const unit = b.addRunArtifact(b.addTest(.{ .name = "gpu-table", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/table.zig"), .target = b.graph.host, .optimize = .debug }) }));
     unit.has_side_effects = true;
     step.dependOn(&unit.step);
+    const unit_commands = b.addRunArtifact(b.addTest(.{ .name = "gpu-commands", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig"), .target = b.graph.host, .optimize = .debug }) }));
+    unit_commands.has_side_effects = true;
+    step.dependOn(&unit_commands.step);
+    const unit_frame = b.addRunArtifact(b.addTest(.{ .name = "gpu-uiframe", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/uiframe.zig"), .target = b.graph.host, .optimize = .debug }) }));
+    unit_frame.has_side_effects = true;
+    step.dependOn(&unit_frame.step);
 
     const lic = b.step("wgpu-licenses", "The license list of wgpu-native v29.0.1.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
     // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
     const with_gpu = gpuFlag(b);
     addGpuSurface(b, with_gpu, dvui);
+    const x11 = b.step("gpu-present-x11", "The present thread of the DVUI GPU host on an X11 window of an Xvfb (tests/gpu/x11.sh) and a Vulkan ICD: Fifo, a read of the window, a resize (Linux x64; needs -Dgpu)");
     if (!with_gpu) {
+        x11.dependOn(&b.addFail("gpu-present-x11: give -Dgpu").step);
         step.dependOn(&b.addFail("gpu-zig-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
         lic.dependOn(&b.addFail("wgpu-licenses: give -Dgpu (it fetches the wgpu-native source)").step);
         return;
@@ -1206,6 +1275,7 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
         // The round trip and the checks need the Linux x64 headers and library.
         const note = b.addSystemCommand(&.{ "echo", "[gpu-zig-test] SKIP: the GPU round trip runs on a Linux x64 build host" });
         step.dependOn(&note.step);
+        x11.dependOn(&b.addFail("gpu-present-x11: Linux x64 only").step);
         return;
     }
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
@@ -1231,6 +1301,23 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
         }
     }
     step.dependOn(&run.step);
+    // DVP1: the present thread on a real X11 swapchain, under an Xvfb of tests/gpu/x11.sh (not in the gate).
+    const x11_test = b.addTest(.{ .name = "gpu-present-x11", .root_module = test_mod, .filters = &.{"present: a window surface on X11"} });
+    const x11_run = b.addSystemCommand(&.{"bash"});
+    x11_run.addFileArg(b.path("tests/gpu/x11.sh"));
+    x11_run.addArtifactArg(x11_test);
+    x11_run.setEnvironmentVariable("BOINK_PRESENT_X11", "1");
+    if (run.environ_map) |env| if (env.get("VK_ICD_FILENAMES")) |icd| x11_run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    x11_run.has_side_effects = true;
+    x11.dependOn(&x11_run.step);
+    // The mutants of the command list replay (each a `zig test` of a patched copy).
+    const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/gpu/mutants.py", b.graph.zig_exe });
+    mutants.addFileArg(tc.getOutput());
+    mutants.addFileArg(dep.path("lib/libwgpu_native.a"));
+    mutants.has_side_effects = true;
+    if (run.environ_map) |env| if (env.get("VK_ICD_FILENAMES")) |icd| mutants.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    mutants.step.dependOn(&run.step);
+    step.dependOn(&mutants.step);
 
     // The other targets of the native hosts: gpu.zig compiles (compile_check.zig reaches all of it;
     // no link). Android translates the
@@ -1268,7 +1355,9 @@ const DvuiOptions = struct { with_dvui: bool, target: std.Build.ResolvedTarget }
 /// runs too (on Linux under an Xvfb that it starts itself; the session's display is not used).
 fn addGpuSurface(b: *std.Build, with_gpu: bool, dvui: DvuiOptions) void {
     const step = b.step("dvui-gpu-surface", "Spike S3: a wgpu-native surface on an SDL window, cleared and read back (tests/dvui/gpu-surface; needs -Ddvui -Dgpu)");
+    const spike = b.step("dvp-spike", "Spike DVP0: a GPU thread and a present thread on one wgpu-native device, built into zig-out/dvp-spike (tests/dvui/gpu-present; needs -Ddvui -Dgpu)");
     if (!with_gpu or !dvui.with_dvui) {
+        spike.dependOn(&b.addFail("dvp-spike: give -Ddvui -Dgpu").step);
         step.dependOn(&b.addFail("dvui-gpu-surface: give -Ddvui -Dgpu (it fetches DVUI's SDL3 and wgpu-native)").step);
         return;
     }
@@ -1325,6 +1414,7 @@ fn addGpuSurface(b: *std.Build, with_gpu: bool, dvui: DvuiOptions) void {
             mod.linkSystemLibrary("objc", .{});
         },
     }
+    addDvpSpike(b, spike, t, mod, gpu_mod.import_table.get("wgpu_c").?);
     const exe = b.addExecutable(.{ .name = "gpu-surface-probe", .root_module = mod });
     const out: std.Build.InstallDir = .{ .custom = b.fmt("gpu-surface/{t}-{t}", .{ t.cpu.arch, t.os.tag }) };
     const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = out }, .pdb_dir = .disabled });
@@ -1340,6 +1430,25 @@ fn addGpuSurface(b: *std.Build, with_gpu: bool, dvui: DvuiOptions) void {
     run.has_side_effects = true;
     run.stdio = .inherit;
     step.dependOn(&run.step);
+}
+
+/// Spike DVP0 of 0.0.9 (tests/dvui/gpu-present/), no product code: a GPU thread and a present thread
+/// on one `wgpu-native` device, one or two SDL windows.
+///   zig build -Ddvui -Dgpu dvp-spike [-Ddvui-target=...]
+/// The spike and run.sh go to zig-out/dvp-spike/ARCH-OS/; on Linux run run.sh with them.
+fn addDvpSpike(b: *std.Build, step: *std.Build.Step, t: std.Target, probe: *std.Build.Module, wgpu_c: *std.Build.Module) void {
+    const mod = b.createModule(.{ .root_source_file = b.path("tests/dvui/gpu-present/spike.zig"), .target = probe.resolved_target, .optimize = .ReleaseSafe, .link_libc = true });
+    mod.addImport("wgpu_c", wgpu_c);
+    // The libraries of the S3 probe: SDL, wgpu-native and the system ones.
+    for (probe.link_objects.items) |lo| mod.link_objects.append(b.allocator, lo) catch @panic("OOM");
+    for (probe.include_dirs.items) |d| mod.include_dirs.append(b.allocator, d) catch @panic("OOM");
+    for (probe.lib_paths.items) |d| mod.lib_paths.append(b.allocator, d) catch @panic("OOM");
+    var it = probe.frameworks.iterator();
+    while (it.next()) |f| mod.linkFramework(f.key_ptr.*, f.value_ptr.*);
+    const exe = b.addExecutable(.{ .name = "dvp-spike", .root_module = mod });
+    const out: std.Build.InstallDir = .{ .custom = b.fmt("dvp-spike/{t}-{t}", .{ t.cpu.arch, t.os.tag }) };
+    step.dependOn(&b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = out }, .pdb_dir = .disabled }).step);
+    step.dependOn(&b.addInstallFileWithDir(b.path("tests/dvui/gpu-present/run.sh"), out, "run.sh").step);
 }
 
 /// The SwiftShader Vulkan ICD of the Playwright headless shell (tools/ms-playwright), if any.
@@ -1866,7 +1975,13 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "k3", .module = "K3", .in = "tests" },
         // GPU14: the GPU kinds with no wgpu-native (status 3, the library is not in the app); with it: android-gpu-test.
         .{ .name = "gpu", .module = "Groups", .in = "tests" },
+        // The frame loop of `main.game` with no libboink_gpu; with it: android-gpu-test.
+        .{ .name = "frame", .module = "Game", .in = "tests" },
+        // R4b: the labeled refresh of the frame loop.
+        .{ .name = "frame_write", .module = "Game", .in = "tests" },
     };
+    const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
+    if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
@@ -1917,7 +2032,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;
-        if (std.mem.eql(u8, app.name, "gpu")) addAndroidGpuTest(b, host.getEmittedBin(), app_a, update);
+        if (std.mem.eql(u8, app.name, "gpu")) addAndroidGpuTest(b, gpu_test, host.getEmittedBin(), app_a, update, "gpu-lib");
+        if (std.mem.eql(u8, app.name, "frame")) addAndroidGpuTest(b, gpu_test, host.getEmittedBin(), app_a, update, "frame-gpu");
     }
     step.dependOn(last);
 
@@ -1935,26 +2051,22 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
 }
 
 // GPU14: the GPU kinds of the Android engine on wgpu-native, on the recording sink.
-//   zig build -Dgpu android-gpu-test  tests/android/gpu_tpl with the Linux x64 libwgpu_native.so
-//                                     ($BOINK_WGPU_LIB) on a Vulkan ICD (the SwiftShader ICD here):
-//                                     tests/android/gpu-lib.steps against gpu-lib.out
-fn addAndroidGpuTest(b: *std.Build, host: std.Build.LazyPath, app_a: std.Build.LazyPath, update: bool) void {
-    const step = b.step("android-gpu-test", "The GPU kinds of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps (needs -Dgpu)");
-    if (!gpuFlag(b)) {
-        step.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
-        return;
-    }
+//   zig build -Dgpu android-gpu-test  tests/android/gpu_tpl and frame_tpl with the Linux x64
+//                                     libwgpu_native.so ($BOINK_WGPU_LIB) on a Vulkan ICD (the
+//                                     SwiftShader ICD here): tests/android/{gpu-lib,frame-gpu}
+fn addAndroidGpuTest(b: *std.Build, step: *std.Build.Step, host: std.Build.LazyPath, app_a: std.Build.LazyPath, update: bool, name: []const u8) void {
+    if (!gpuFlag(b)) return;
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
     const gpu = androidGpuLib(b, b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu })) orelse return;
     // The sink with libboink_gpu.a, as apk.sh links a GPU app (the table is a weak reference: -u).
     const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-target", "x86_64-linux-gnu", "-Wl,-u,boink_gpu_api", "-ldl", "-o" });
-    const exe = link.addOutputFileArg("android-gpu-lib");
+    const exe = link.addOutputFileArg(b.fmt("android-{s}", .{name}));
     link.addFileArg(host);
     link.addFileArg(app_a);
     link.addFileArg(gpu.getEmittedBin());
     const run = b.addSystemCommand(&.{
         "sh", "-c",
-        \\echo "[android-gpu] gpu-lib"
+        \\echo "[android-gpu] $7"
         \\BOINK_WGPU_LIB="$6" timeout 300 "$1" "$2" > "$4"; c=$?
         \\if [ "$5" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
         \\[ "$c" = 0 ] || { echo "[android-gpu] exit $c"; exit 1; }
@@ -1962,11 +2074,12 @@ fn addAndroidGpuTest(b: *std.Build, host: std.Build.LazyPath, app_a: std.Build.L
         "sh",
     });
     run.addFileArg(exe);
-    run.addFileArg(b.path("tests/android/gpu-lib.steps"));
-    run.addFileArg(b.path("tests/android/gpu-lib.out"));
-    _ = run.addOutputFileArg("gpu-lib.out");
+    run.addFileArg(b.path(b.fmt("tests/android/{s}.steps", .{name})));
+    run.addFileArg(b.path(b.fmt("tests/android/{s}.out", .{name})));
+    _ = run.addOutputFileArg(b.fmt("{s}.out", .{name}));
     run.addArg(if (update) "1" else "0");
     run.addFileArg(dep.path("lib/libwgpu_native.so"));
+    run.addArg(name);
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
     }
@@ -2282,7 +2395,8 @@ fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.
     const t = target.result;
     const twin = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = .linux, .abi = .gnu });
     // macOS has its own libc headers in Zig; Android takes the glibc twin (Zig has no bionic headers).
-    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = if (t.os.tag.isDarwin()) target else twin, .optimize = .ReleaseSafe });
+    // Windows: its own C layout (`long` is 32 bits).
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = if (t.os.tag.isDarwin() or t.os.tag == .windows) target else twin, .optimize = .ReleaseSafe });
     tc.addIncludePath(dep.path("include"));
     const api = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = target, .optimize = .ReleaseSafe });
     const gpu = b.createModule(.{
@@ -2705,6 +2819,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
 
     // SP3 (docs/BOINK_SPECS.md 6.2): the DVUI spec driver on the engine-only host.
     addSpecDvui(b, roc, target, dvui_optimize);
+    addDvuiGpu(b, target);
     addSpecDvuiWalk(b, roc, with_dvui, target, dvui_optimize);
 
     // Phase 14: the real window loop (DVUI's SDL3 backend; loop.zig). `dvui-run`
@@ -2716,6 +2831,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     // Phase 17 / batch 3C: release path B (a prebuilt host, so `roc build` alone makes
     // the executable). Used by scripts/package-dvui.sh.
     addDvuiRelease(b, with_dvui, target);
+    addDvuiGpuWindow(b, roc, with_dvui, target);
     return .{ .with_dvui = with_dvui, .target = target };
 }
 
@@ -2824,10 +2940,199 @@ fn dvuiRocTarget(target: std.Build.ResolvedTarget) []const u8 {
     };
 }
 
+/// The DVUI GPU host (`window-gpu`, platforms/dvui/host/main_dvui_gpu.zig): DVUI's sdl3 module
+/// set with the DVUI backend platforms/dvui/host/gpu_backend.zig in place of sdl.zig's renderer, and
+/// gpu.zig with the table of export.zig in the library. wgpu-native is loaded at run time, so only
+/// its headers are needed (the lazy entry wgpu_android_aarch64, as gpuLib). DVUI is its own
+/// instance (u32 vertex indices: one draw per DVUI call), so the `window` host keeps sdl.zig. Null
+/// until the lazy entries are fetched.
+/// `-Ddvui-gpu-host=DIR`: a copy of platforms/dvui/host for the GPU host (tests/dvui/gpu/mutant.sh).
+var gpu_host_dir: ?[]const u8 = null;
+var gpu_host_dir_read = false;
+fn gpuHostPath(b: *std.Build, file: []const u8) std.Build.LazyPath {
+    if (!gpu_host_dir_read) {
+        gpu_host_dir = b.option([]const u8, "dvui-gpu-host", "dvui-gpu-window: the directory of the GPU host's sources (default platforms/dvui/host; the mutants' copies)");
+        gpu_host_dir_read = true;
+    }
+    const d = gpu_host_dir orelse return b.path(b.fmt("platforms/dvui/host/{s}", .{file}));
+    return .{ .cwd_relative = b.pathJoin(&.{ d, file }) };
+}
+
+const DvuiGpuHost = struct { lib: *std.Build.Step.Compile, sdl: *std.Build.Step.Compile, ak: ?std.Build.LazyPath };
+/// One instance for the build: a second one would replace the `backend` import of the cached DVUI module.
+var gpu_host_memo: ?DvuiGpuHost = null;
+fn dvuiGpuHost(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, strip: bool) ?DvuiGpuHost {
+    if (gpu_host_memo) |g| return g;
+    const headers = b.lazyDependency("wgpu_android_aarch64", .{}) orelse return null;
+    const t = target.result;
+    const twin = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = .linux, .abi = .gnu });
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = if (t.os.tag.isDarwin() or t.os.tag == .windows) target else twin, .optimize = .ReleaseSafe });
+    tc.addIncludePath(headers.path("include"));
+    const accesskit = accessKitOn(b, target);
+    const dvui_dep = b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = optimize,
+        .backend = .sdl3,
+        .freetype = false,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = @as(enum { static, off }, if (accesskit) .static else .off),
+        .@"vertex-index" = .u32,
+    }) orelse return null;
+    const gpu_mod = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/gpu.zig"), .target = target, .optimize = optimize, .link_libc = true, .strip = if (strip) true else null, .imports = &.{.{ .name = "wgpu_c", .module = tc.createModule() }} });
+    const dvui_mod = dvui_dep.module("dvui_sdl3");
+    const host = b.createModule(.{
+        .root_source_file = gpuHostPath(b, "main_dvui_gpu.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .strip = if (strip) true else null,
+        .imports = &.{.{ .name = "dvui", .module = dvui_mod }},
+    });
+    addTls(b, host);
+    // commands.zig is a file of gpu.zig here (a file belongs to one module).
+    host.addImport("gpu_commands", gpu_mod);
+    const export_mod = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/export.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "gpu", .module = gpu_mod }, .{ .name = "api", .module = host.import_table.get("gpu_api").? } } });
+    host.addImport("gpu_export", export_mod);
+    const backend_mod = b.createModule(.{
+        .root_source_file = gpuHostPath(b, "gpu_backend.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{ .{ .name = "dvui", .module = dvui_mod }, .{ .name = "sdl_backend", .module = dvui_dep.module("sdl3") }, .{ .name = "gpu", .module = gpu_mod }, .{ .name = "gpu_export", .module = export_mod } },
+    });
+    // The DVUI backend of this instance is gpu_backend.zig; sdl.zig is its platform part.
+    dvui_mod.addImport("backend", backend_mod);
+    const lib = b.addLibrary(.{ .linkage = .static, .name = "host-window-gpu", .root_module = host });
+    lib.bundle_compiler_rt = strip;
+    var sdl_lib: ?*std.Build.Step.Compile = null;
+    for (dvui_dep.module("sdl3").link_objects.items) |lo| switch (lo) {
+        .other_step => |cs| sdl_lib = cs,
+        else => {},
+    };
+    gpu_host_memo = .{ .lib = lib, .sdl = sdl_lib orelse return null, .ak = accessKitLib(dvui_dep, accesskit, target) };
+    return gpu_host_memo;
+}
+
+/// The `window` host as dvui-release builds it, from the checkout (no mutant edits it, so it is built once).
+fn dvuiPlainWindowHost(b: *std.Build, target: std.Build.ResolvedTarget) ?DvuiGpuHost {
+    const accesskit = accessKitOn(b, target);
+    const dvui_dep = b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = std.builtin.OptimizeMode.ReleaseSafe,
+        .backend = .sdl3,
+        .freetype = false,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = @as(enum { static, off }, if (accesskit) .static else .off),
+    }) orelse return null;
+    const lib = b.addLibrary(.{ .linkage = .static, .name = "host-window-plain", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .strip = true,
+        .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") }},
+    }) });
+    lib.bundle_compiler_rt = true;
+    addTls(b, lib.root_module);
+    for (dvui_dep.module("sdl3").link_objects.items) |lo| switch (lo) {
+        .other_step => |cs| return .{ .lib = lib, .sdl = cs, .ak = accessKitLib(dvui_dep, accesskit, target) },
+        else => {},
+    };
+    return null;
+}
+
+/// `dvui-gpu-window -Ddvui -Dgpu`: tests/dvui/gpu/run.sh with apps on the GPU host (window-gpu,
+/// as dvui-release builds it) and the Linux x64 libwgpu_native.so on a Vulkan ICD (SwiftShader
+/// when no ICD is set): screenshots of P's offscreen target (SDL offscreen) against goldens, each
+/// failed start step (its stderr line, exit 1, no window), and a real swapchain under an Xvfb.
+fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Build.ResolvedTarget) void {
+    const step = b.step("dvui-gpu-window", "The DVUI GPU host (window-gpu) with no display: screenshots of the offscreen target against goldens, each failed start step, a real swapchain under an Xvfb (Linux x64; needs -Ddvui -Dgpu)");
+    const mut_step = b.step("dvui-gpu-window-mutants", "dvui-gpu-window, then the mutants of the GPU host's DVUI backend (tests/dvui/gpu/mutant.sh): each must fail it (needs -Ddvui -Dgpu)");
+    if (!with_dvui or !gpuFlag(b)) {
+        step.dependOn(&b.addFail("dvui-gpu-window: give -Ddvui -Dgpu").step);
+        mut_step.dependOn(&b.addFail("dvui-gpu-window-mutants: give -Ddvui -Dgpu").step);
+        return;
+    }
+    const t = target.result;
+    if (t.os.tag != .linux or t.cpu.arch != .x86_64 or !dvuiRunsHere(b, target)) {
+        step.dependOn(&b.addFail("dvui-gpu-window: a Linux x64 build host and target").step);
+        mut_step.dependOn(&b.addFail("dvui-gpu-window-mutants: a Linux x64 build host and target").step);
+        return;
+    }
+    const wgpu = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
+    const g = dvuiGpuHost(b, target, .ReleaseSafe, true) orelse return;
+    const run = b.addSystemCommand(&.{ "sh", "tests/dvui/gpu/run.sh" });
+    run.addFileArg(wgpu.path("lib/libwgpu_native.so"));
+    // The plain window host (no GPU), from the same sources.
+    const plain = dvuiPlainWindowHost(b, target) orelse return;
+    var after: *std.Build.Step = &g.lib.step;
+    for ([_]struct { []const u8, []const u8, bool }{
+        .{ "counter", "examples/dvui/counter_l3/counter.roc", false },
+        .{ "windows", "tests/dvui/apps/windows.roc", false },
+        .{ "canvas", "tests/dvui/apps/gpu_canvas.roc", false },
+        .{ "plain-canvas", "tests/dvui/apps/gpu_canvas.roc", true },
+        .{ "loop", "tests/dvui/apps/gpu_loop.roc", false },
+    }) |a| {
+        const host_lib = if (a[2]) plain.lib else g.lib;
+        const host_sdl = if (a[2]) plain.sdl else g.sdl;
+        const host_ak = if (a[2]) plain.ak else g.ak;
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("gpu-{s}.a", .{a[0]}));
+        build_app.addFileArg(b.path(a[1]));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
+        build_app.has_side_effects = true;
+        // One Roc build at a time (memory), after the host library.
+        build_app.step.dependOn(after);
+        after = &build_app.step;
+        const cc = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        run.addFileArg(cc.addOutputFileArg(a[0]));
+        cc.addFileArg(host_lib.getEmittedBin());
+        cc.addFileArg(app_a);
+        cc.addFileArg(host_sdl.getEmittedBin());
+        if (host_ak) |k| {
+            cc.addFileArg(k);
+            cc.addArg("-lunwind");
+        }
+        cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
+    }
+    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    run.addFileInput(b.path("tests/gpu/x11.sh"));
+    if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
+        if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    }
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    step.dependOn(&run.step);
+    // The mutants of the GPU host's DVUI backend: each a dvui-gpu-window of a patched copy, after this one passed.
+    const mutants = b.addSystemCommand(&.{ "bash", "tests/dvui/gpu/mutant.sh", b.graph.zig_exe, roc });
+    mutants.addFileInput(b.path("tests/dvui/gpu/mutant.sh"));
+    mutants.step.dependOn(&run.step);
+    mutants.has_side_effects = true;
+    mutants.stdio = .inherit;
+    mut_step.dependOn(&mutants.step);
+}
+
+/// wgpu-native of the DVUI GPU host's target beside window-gpu/libhost.a (the release bundle's
+/// gpu/T/) and its license list wgpu-native.md (needs cargo). Every target gets the list: the
+/// Mac job packages arm64mac alone (scripts/release-dvui.sh mac-check).
+fn addDvuiWgpu(b: *std.Build, step: *std.Build.Step, t: std.Target, out: []const u8) void {
+    const name: []const u8, const lib: []const u8 = switch (t.os.tag) {
+        .windows => .{ "wgpu_windows_x86_64_gnu", "wgpu_native.dll" },
+        .macos => .{ "wgpu_macos_aarch64", "libwgpu_native.dylib" },
+        else => .{ if (t.cpu.arch == .aarch64) "wgpu_linux_aarch64" else "wgpu_linux_x86_64", "libwgpu_native.so" },
+    };
+    const dir: std.Build.InstallDir = .{ .custom = b.fmt("{s}/window-gpu", .{out}) };
+    if (b.lazyDependency(name, .{})) |dep| step.dependOn(&b.addInstallFileWithDir(dep.path(b.fmt("lib/{s}", .{lib})), dir, lib).step);
+    if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallFileWithDir(n.path(b, "THIRD_PARTY_LICENSES.md"), dir, "wgpu-native.md").step);
+}
+
 /// `dvui-release`: the prebuilt hosts of release path B (DESIGN.md "Batch 3C"), stripped,
 /// ReleaseSafe, compiler_rt bundled: zig-out/dvui-release/headless/libhost.a (no DVUI:
 /// tool mode, tests) and, with -Ddvui, zig-out/dvui-release/window/{libhost.a,libSDL3.a}
-/// (the window host and the SDL3 it links). scripts/package-dvui.sh puts them with the
+/// (the window host and the SDL3 it links); with -Dgpu also zig-out/dvui-release/window-gpu/
+/// libhost.a (the GPU host, dvuiGpuHost) and wgpu-native (addDvuiWgpu). scripts/package-dvui.sh puts them with the
 /// C runtime files into the platform's targets/x64glibc/. Another `-Ddvui-target` installs
 /// into zig-out/dvui-release/<arch>-<os>/ (targets/arm64glibc/ for aarch64-linux).
 fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarget) void {
@@ -2845,6 +3150,9 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .strip = true,
     }) });
     headless.bundle_compiler_rt = true;
+    // The app's link drops what it does not reach (the services of an app with none).
+    headless.link_function_sections = true;
+    headless.link_data_sections = true;
     addTls(b, headless.root_module);
     step.dependOn(&b.addInstallFileWithDir(headless.getEmittedBin(), .{ .custom = b.fmt("{s}/headless", .{out}) }, "libhost.a").step);
     if (!with_dvui) return;
@@ -2866,6 +3174,8 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_sdl3") }},
     }) });
     window.bundle_compiler_rt = true;
+    window.link_function_sections = true;
+    window.link_data_sections = true;
     addTls(b, window.root_module);
     var sdl_lib: ?*std.Build.Step.Compile = null;
     for (dvui_dep.module("sdl3").link_objects.items) |lo| switch (lo) {
@@ -2877,6 +3187,12 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
     step.dependOn(&b.addInstallFileWithDir(sdl.getEmittedBin(), .{ .custom = b.fmt("{s}/window", .{out}) }, "libSDL3.a").step);
     // AccessKit's static library (package-dvui.sh strips it and adds Zig's libunwind).
     if (accessKitLib(dvui_dep, accessKitOn(b, target), target)) |ak| step.dependOn(&b.addInstallFileWithDir(ak, .{ .custom = b.fmt("{s}/window", .{out}) }, "libaccesskit.a").step);
+    // With -Dgpu: the GPU host of an app that uses core GpuDevice (window-gpu/libhost.a; it links
+    // the same libSDL3.a and libaccesskit.a as the window host).
+    if (gpuFlag(b)) if (dvuiGpuHost(b, target, .ReleaseSafe, true)) |g| {
+        step.dependOn(&b.addInstallFileWithDir(g.lib.getEmittedBin(), .{ .custom = b.fmt("{s}/window-gpu", .{out}) }, "libhost.a").step);
+        addDvuiWgpu(b, step, target.result, out);
+    };
     // The phase 17 exit test: the SDK archive, unpacked elsewhere, builds and runs its
     // examples with `roc build` alone (scripts/package-dvui.sh smoke).
     const smoke = b.addSystemCommand(&.{ "scripts/package-dvui.sh", "smoke" });
@@ -2932,6 +3248,71 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     mutants.has_side_effects = true;
     useBoink(mutants);
     b.step("spec-dvui-mutants", "Run the DVUI spec driver's mutants (scripts/spec-driver.sh dvui --mutants): each must fail its spec").dependOn(&mutants.step);
+    addSpecDvuiGpu(b, roc, target, host_obj.getEmittedBin());
+}
+
+/// `spec-dvui-gpu -Dgpu`: the shared GPU specs (`gpu_specs` of scripts/spec-driver.sh) and their
+/// host mutants on the DVUI spec host, with libboink_gpu.so and
+/// libwgpu_native.so loaded on a Vulkan ICD (the SwiftShader ICD of tools/ms-playwright when no
+/// ICD is set). spec-dvui runs the other specs (SPEC_DVUI_GPU in scripts/spec-driver.sh).
+fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, host_obj: std.Build.LazyPath) void {
+    const step = b.step("spec-dvui-gpu", "Run the shared GPU specs and their mutants on the DVUI spec driver with libboink_gpu and wgpu-native on a Vulkan ICD (needs -Dgpu; Linux x64)");
+    if (!gpuFlag(b)) {
+        step.dependOn(&b.addFail("spec-dvui-gpu: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
+        return;
+    }
+    const t = target.result;
+    if (t.os.tag != .linux or t.cpu.arch != .x86_64 or b.graph.host.result.os.tag != .linux or b.graph.host.result.cpu.arch != .x86_64) {
+        step.dependOn(&b.addFail("spec-dvui-gpu: a Linux x64 build host and target").step);
+        return;
+    }
+    const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
+    const lib = gpuLib(b, target, .dynamic) orelse return;
+    const r = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
+    r.addFileArg(host_obj);
+    r.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
+    r.setEnvironmentVariable("SPEC_DVUI_GPU", "1");
+    r.addPrefixedFileArg("--gpu-lib=", lib.getEmittedBin());
+    r.addPrefixedFileArg("--wgpu-lib=", dep.path("lib/libwgpu_native.so"));
+    if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
+        if (swiftshaderIcd(b)) |icd| r.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    }
+    r.has_side_effects = true;
+    useBoink(r);
+    step.dependOn(&r.step);
+}
+
+/// `dvui-gpu -Dgpu [-Ddvui-target=...]`: what a DVUI app that uses core GpuDevice needs beside its
+/// program, into zig-out/dvui-gpu/ARCH-OS/: libboink_gpu (.so, .dll or .dylib), wgpu-native and
+/// wgpu-native.md (its license texts).
+fn addDvuiGpu(b: *std.Build, target: std.Build.ResolvedTarget) void {
+    const step = b.step("dvui-gpu", "Build libboink_gpu for the DVUI target and install it with wgpu-native into zig-out/dvui-gpu/ARCH-OS/ (needs -Dgpu)");
+    if (!gpuFlag(b)) {
+        step.dependOn(&b.addFail("dvui-gpu: give -Dgpu (it fetches wgpu-native)").step);
+        return;
+    }
+    const t = target.result;
+    const entry: []const u8, const libs: []const [2][]const u8 = switch (t.os.tag) {
+        .linux => .{ if (t.cpu.arch == .aarch64) "wgpu_linux_aarch64" else "wgpu_linux_x86_64", &.{.{ "lib/libwgpu_native.so", "libwgpu_native.so" }} },
+        .windows => .{ "wgpu_windows_x86_64_gnu", &.{.{ "lib/wgpu_native.dll", "wgpu_native.dll" }} },
+        .macos => .{ "wgpu_macos_aarch64", &.{.{ "lib/libwgpu_native.dylib", "libwgpu_native.dylib" }} },
+        else => {
+            step.dependOn(&b.addFail("dvui-gpu: Linux, Windows or macOS").step);
+            return;
+        },
+    };
+    const dep = b.lazyDependency(entry, .{}) orelse return;
+    const lib = gpuLib(b, target, .dynamic) orelse return;
+    const dir: std.Build.InstallDir = .{ .custom = b.fmt("dvui-gpu/{t}-{t}", .{ t.cpu.arch, t.os.tag }) };
+    const name = switch (t.os.tag) {
+        .windows => "boink_gpu.dll",
+        .macos => "libboink_gpu.dylib",
+        else => "libboink_gpu.so",
+    };
+    step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, name).step);
+    for (libs) |l| step.dependOn(&b.addInstallFileWithDir(dep.path(l[0]), dir, l[1]).step);
+    // The license texts of wgpu-native's crates in one file, as the macOS app has it.
+    if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallFileWithDir(n.path(b, "THIRD_PARTY_LICENSES.md"), dir, "wgpu-native.md").step);
 }
 
 /// `spec-dvui-walk` (docs/BOINK_SPECS.md 6.4, SP3c): the walk spec host (`main_walk_spec.zig`:
@@ -3022,6 +3403,12 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
     // DV3: the router's history (the macOS host's nav.zig, used as it is; docs/DVUI_PARITY_DESIGN.md 4.1).
     m.addImport("boink_nav", b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }));
+    // The GPU kinds: the C table of libboink_gpu (hostlib/gpu/api.zig), loaded at run time.
+    m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig") }));
+    // The command list of a frame loop (game.zig counts its reads).
+    m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
+    // The frame counters of the spec hosts.
+    m.addImport("framestats", b.createModule(.{ .root_source_file = b.path("hostlib/framestats.zig") }));
 }
 
 /// `dvui-tpl`: examples/dvui/<app>/ (counter, todos, fade, lazy, search, rows, swap and cards as `.boink`

@@ -109,6 +109,20 @@ class JniBridgeTest {
         jni.navTab(2)
         assertEquals(listOf("nav-go -1", "nav-push /held", "nav-push /x", "nav-replace /y", "nav-link /z", "nav-tab 2"), logs.drop(navLogs).map { it.substringBefore(" now=") })
 
+        // The frame loop: no game before a surface in the fake; the surface event reaches the engine; each native passes
+        // its arguments.
+        val frameLogs = logs.size
+        assertEquals(0, jni.frameState())
+        BoinkEngine.gpuSurface("board".encodeToByteArray(), 0, 640, 480, 0)
+        assertEquals(3, jni.frameState())
+        jni.frameVsync(1234567890123L, 1234567890140L, 2.5f)
+        jni.frameVisible(false)
+        jni.frameVisible(true)
+        assertEquals(
+            listOf("gpu-surface board 640 480 0", "frame-vsync 1234567890123 1234567890140 2.5", "frame-visible 0", "frame-visible 1"),
+            logs.drop(frameLogs).map { it.substringBefore(" now=") },
+        )
+
         // The dev natives: a name or a signature that is not jni.zig's fails here, not only in `boink dev` (UnsatisfiedLinkError).
         val devLogs = logs.size
         assertEquals(1, BoinkEngine.devOn())

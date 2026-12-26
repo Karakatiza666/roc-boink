@@ -5,9 +5,12 @@
 (test "GPU owners: a canceled task frees its buffers; a cancel during a dispatch"
   (setup
     (app "tests/spec/gpu.roc")
-    (hosts web blitz))
+    (app "tests/spec/gpu_dvui/app.roc" dvui)
+    (hosts web blitz dvui))
   (steps
+    (only dvui (host sim))
     (click (css "#hold"))
+    (only dvui (await-work))
     (expect-text (css "#log") "holding")
     (click (css "#stop"))
     (click (css "#probe"))

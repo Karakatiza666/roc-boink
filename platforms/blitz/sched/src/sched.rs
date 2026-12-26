@@ -577,6 +577,11 @@ fn release_conns(t: *mut Task, sc: &mut Scope) {
     }
 }
 
+/// From a task: the id of its innermost scope.
+pub fn scope_id() -> u64 {
+    innermost(current_or("a scope")).id
+}
+
 /// From a task: the host opened connection `conn` in its innermost scope.
 pub fn add_conn(conn: u64) {
     let me = current_or("a connection");

@@ -52,12 +52,16 @@ A click rewrites the number in the `<b>`, and the `<p>` is mounted when `count` 
 On Linux (x64, arm64), macOS on Apple silicon and Windows (x64), install `boink` with Talon 0.0.5 or later:
 
 ```sh
-tln tool install Karakatiza666/roc-boink/boink@0.0.8
+tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 ```
+
+The flag makes Talon build boink with the Roc nightly that the release pins; without it, Talon can use another installed compiler.
 
 Always write `/boink` after the repository name. The bare repository name installs the tool as `roc-boink`. Talon takes the boink app bundle of the release, builds it with `roc build --opt` on the platform `roc-boink-tool`, and installs the executable as `boink`.
 
 You also need a [Roc nightly](https://github.com/roc-lang/roc/releases) (the pinned one is in [`.roc-version`](.roc-version)) on your `PATH`, or pass `--roc=<path>` to boink.
+
+That is all you need for the web: `boink new`, `boink dev`, `boink build` and the other commands run with `boink` and `roc` alone, and with no Node.js. Node.js is needed only to run the repository's Playwright tests.
 
 Browsers: An app that sends HTTP, stores data with a task, or runs any task needs JSPI (JavaScript Promise Integration) in the browser. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27 (macOS and iOS). In an older browser such an app does not start (`mount` rejects), and a server-rendered page stays readable. An app with no tasks needs no JSPI. Blitz, DVUI and macOS have no browser, so the floor does not apply to them.
 
@@ -135,6 +139,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 | `boink lsp` | The language server, on stdio |
 | `boink plugin pin [app.roc]` | Write the `sha256` of each Exe plugin into `Build.roc` |
 | `boink flavor ...` | Pick or make a build flavor of a platform ([docs/BUILD_FLAVORS.md](docs/BUILD_FLAVORS.md)) |
+| `boink strip-js IN OUT` | Write the JavaScript file IN to OUT without its comments (no Node.js; the release runtime is stripped this way) |
 | `boink --version` | The version |
 
 `check`, `build`, `test`, `run` and `dev` also take `--roc=PATH` (else `$ROC`, else `roc` on `PATH`), `--no-plugins` and `--verify-plugins` (plugins are in the [guide](docs/GUIDE.md#plugins)); every other option goes to roc.

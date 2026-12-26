@@ -11,6 +11,14 @@ import core.Template exposing [Block]
 ## part's env and model the `Io` reads.
 Host :: [].{
 
+	## A block, typed by its model: `model!` gives the model of the type the caller names
+	## (Roc nightly-2026-12-24 and later need a typed handle for a type variable in a hosted result).
+	Model(m) := [Model(Block)]
+
+	## A child or job id, typed by its result: `take!` gives the thunk of the type the caller
+	## names (Roc nightly-2026-12-24 and later need a typed handle for a type variable in a hosted result).
+	Child(a) := [Child(U64)]
+
 	## Every core `Io` operation, by kind (`docs/gpu/DESIGN.md` 5.3). Status 2 is
 	## "canceled" for every kind that waits.
 	call! : U32, U64, Str, List(U8) => { status : U16, num : U64, text : Str, body : List(U8) }
@@ -21,7 +29,7 @@ Host :: [].{
 	write! : Block, U32, Box(({ model : Box(m), env : List(U64) } -> Box(m))) => {}
 
 	## The model now (the host adds a reference) and the env of `block`.
-	model! : Block => Box(m)
+	model! : Host.Model(m) => Box(m)
 	env! : Block => List(U64)
 
 	## Start a task. From a handler (or a task node's starter): owned by
@@ -38,6 +46,10 @@ Host :: [].{
 	## calls it, so only such an app links the host's level-2 code.
 	dev! : {} => {}
 
+	## The app has services (`main.services`): only such an app calls it, so only it links the
+	## host's service code.
+	services! : {} => {}
+
 	## An edit report of the running handler (`Ctx.edit!`, `say!` kind 10, W5): its name
 	## (`append`, `remove`, ...) and its numbers split by a space. The host passes it to
 	## the engine during the handler (outside one, the engine ignores it).
@@ -51,7 +63,7 @@ Host :: [].{
 	join! : U64 => U16
 
 	## The result of a done child. The host adds a reference: take it again.
-	take! : U64 => Box(({} -> a))
+	take! : Host.Child(a) => Box(({} -> a))
 
 	## Wait until one of these children has ended; its index.
 	first! : List(U64) => U64

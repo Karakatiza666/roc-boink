@@ -18,7 +18,7 @@
 # of Foo.boink (with --json for the second) gives exactly that (docs/BOINK_WRITES.md W3).
 # `boink explain` of every .boink of those cases and of examples/ also checks that the
 # scope rules of the language server (zig/boink/src/scope.zig) agree with the generator.
-#   run.sh: a script that runs boink itself (`boink dev` with dev_keep/), given boink,
+#   run.sh: a script that runs boink itself (`boink dev` with dev_keep/; its start time, dev_start/), given boink,
 #   roc and a work directory; exit 0 passes.
 # Then `boink check` of each examples/<app>/, examples/macos/<app>/ and examples/android/<app>/ and examples/ios/<app>/ that has .boink
 # files, and `roc check` and `roc test` of each examples/macos/<app>/ without them: the
@@ -197,6 +197,12 @@ for dir in examples/*/ examples/macos/*/ examples/android/*/ examples/ios/*/; do
   fi
   if ! compgen -G "$dir*.boink" >/dev/null; then
     case $dir in examples/macos/*/) roc_check "${dir}app.roc"; roc_test "${dir}app.roc" ;; esac
+    continue
+  fi
+  # An app whose header names released roc-boink bundles (examples/mandelbrot) builds against that
+  # release, not this tree; spec-web-gpu checks it on this tree through scripts/source-deps.sh.
+  if sed -n '1,/^}/p' "${dir}app.roc" | grep -q 'github\.com/Karakatiza666/roc-boink/releases/download/'; then
+    echo "SKIP boink check ${dir}app.roc (names released bundles; spec-web-gpu checks it on this tree)"
     continue
   fi
   for f in "$dir"*.boink; do

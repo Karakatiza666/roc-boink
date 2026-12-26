@@ -3051,6 +3051,125 @@ pub fn Engine(comptime H: type) type {
             return blk(at).parent;
         }
 
+        // -------------------------------------------------------------------
+        // The frame loop of `main.game` (docs/design/gpu-game-design.md 4.5). The step reports
+        // what it wrote in `Out.changed`; a labeled refresh shows it, with no handler and no gate.
+        // -------------------------------------------------------------------
+
+        /// The ids of the paths `at.label` (bit i), and of `at` (bit 63).
+        var FRAME_IDS: [64]u32 = undefined;
+        var FRAME_LABELS: u32 = 0;
+        /// `at`, cut at its size. No allocation, so a host's exit heap check needs no deinit.
+        var FRAME_AT: [128]u8 = undefined;
+        var FRAME_AT_LEN: usize = 0;
+        /// The bits of `changed` that no refresh showed yet.
+        var FRAME_PENDING: u64 = 0;
+        /// The time of the last refresh that frames caused; null before the first.
+        var FRAME_SHOWN: ?u64 = null;
+        var FRAME_TURNS: u32 = 0;
+        /// The refresh or check that runs is of the frame loop (the stale-hole report).
+        var FRAME_REFRESH: bool = false;
+        /// A check host looks for a stale hole at least every this many turns with nothing pending.
+        const FRAME_CHECK_TURNS = 60;
+
+        /// The loop starts: its part is at path `at` (`Frame.Spec.at`).
+        pub fn frameInit(at: []const u8) void {
+            FRAME_LABELS = 0;
+            FRAME_PENDING = 0;
+            FRAME_SHOWN = null;
+            FRAME_TURNS = 0;
+            FRAME_AT_LEN = @min(at.len, FRAME_AT.len);
+            @memcpy(FRAME_AT[0..FRAME_AT_LEN], at[0..FRAME_AT_LEN]);
+            if (SETS and at.len > 0) FRAME_IDS[63] = Compiler.framePath(gpa, at);
+        }
+
+        /// The next label of `Frame.Spec.labels`, a path under `at`.
+        pub fn frameLabel(label: []const u8) void {
+            if (!SETS or FRAME_LABELS >= 63) return;
+            var path: [256]u8 = undefined;
+            var n = FRAME_AT_LEN;
+            @memcpy(path[0..n], FRAME_AT[0..n]);
+            if (n > 0) {
+                path[n] = '.';
+                n += 1;
+            }
+            const len = @min(label.len, path.len - n);
+            @memcpy(path[n..][0..len], label[0..len]);
+            FRAME_IDS[FRAME_LABELS] = Compiler.framePath(gpa, path[0 .. n + len]);
+            FRAME_LABELS += 1;
+        }
+
+        /// Writes of the frames that no refresh showed yet: the view is behind the model until the
+        /// next one, so a check host skips its render law.
+        pub fn framePending() bool {
+            return FRAME_PENDING != 0;
+        }
+
+        /// The write set of the bits of `changed`. Bit 63, or a bit with no label, is all under `at`.
+        fn frameWrites(bits: u64) u64 {
+            if (bits >> @intCast(FRAME_LABELS) != 0) {
+                return if (FRAME_AT_LEN == 0) compile.ALL else Compiler.frameSet(gpa, FRAME_IDS[63..]);
+            }
+            var ids: [63]u32 = undefined;
+            var n: usize = 0;
+            var x = bits;
+            while (x != 0) : (x &= x - 1) {
+                ids[n] = FRAME_IDS[@ctz(x)];
+                n += 1;
+            }
+            return Compiler.frameSet(gpa, ids[0..n]);
+        }
+
+        /// After a turn of the loop at `now_ns`: show what `changed` and the turns before it wrote,
+        /// when `every_ns` passed since the last such refresh, or the loop goes idle. True when
+        /// the host has work: the ops of a refresh, or (check host) a report.
+        pub fn frameTurn(changed: u64, now_ns: u64, every_ns: u64, idle: bool) bool {
+            FRAME_PENDING |= changed;
+            FRAME_TURNS +%= 1;
+            if (FRAME_PENDING == 0) return frameCheck();
+            if (FRAME_SHOWN) |at| if (!idle and now_ns -| at < every_ns) return false;
+            FRAME_SHOWN = now_ns;
+            const bits = FRAME_PENDING;
+            FRAME_PENDING = 0;
+            if (SETS) {
+                const w = frameWrites(bits);
+                DEPS = Compiler.writeMask(w);
+                WPATHS = w;
+                EDITS = 0;
+            }
+            if (DEBUG) DBG_EVENT = "frame";
+            FRAME_REFRESH = true;
+            defer FRAME_REFRESH = false;
+            refreshAll(.full);
+            return true;
+        }
+
+        /// A check host, in a turn that changed nothing: a hole whose text differs from its cell
+        /// was written with no bit of `changed` (all bits left out, so no refresh looks).
+        fn frameCheck() bool {
+            if (!DEBUG or !CHECK or FRAME_TURNS % FRAME_CHECK_TURNS != 0) return false;
+            DBG_EVENT = "frame";
+            FRAME_REFRESH = true;
+            defer FRAME_REFRESH = false;
+            DEPS = 0;
+            verify();
+            DEPS = compile.ALL;
+            H.checked();
+            return REPORT.items.len > 0;
+        }
+
+        /// A check host: a refresh of another write shows the pending writes of the frames too,
+        /// so the render law and the debug check hold between two refreshes of the loop.
+        fn frameMerge() void {
+            if (SETS) {
+                const w = frameWrites(FRAME_PENDING);
+                DEPS |= Compiler.writeMask(w);
+                if (WPATHS != 0) WPATHS = Compiler.joinSets(gpa, WPATHS, w);
+                EDITS = 0;
+            }
+            FRAME_PENDING = 0;
+        }
+
         /// Refresh from the root after a write (rule 4.6).
         pub fn refreshAll(write: Write) void {
             ENV.clearRetainingCapacity();
@@ -3068,7 +3187,13 @@ pub fn Engine(comptime H: type) type {
             PRE_CALLS = 0;
             PRE_KEYS = 0;
             if (DEBUG) STAT_IX = 0;
-            WRITE = write;
+            var merged = false;
+            if (DEBUG and CHECK and FRAME_PENDING != 0) {
+                merged = true;
+                frameMerge();
+            }
+            // A merged write is full: the frames may have changed any list under `at`.
+            WRITE = if (merged) .full else write;
             defer WRITE = .full;
             // Each refresh sets it, so it needs no reset.
             if (SETS) KDEPS = if (WPATHS != 0) Compiler.keysMask(WPATHS) else DEPS;
@@ -3077,7 +3202,8 @@ pub fn Engine(comptime H: type) type {
                 WPATHS = 0;
             };
             if (DEBUG) DBG_SKIP = false;
-            if (GATES) GATE_OFF = 0;
+            // No gate after a merge: the model before the write has the frames' writes already.
+            if (GATES) GATE_OFF = @intFromBool(merged);
             refreshBlock(0, 0);
             H.refreshed();
             if (DEBUG and CHECK and (write == .select or DBG_SKIP)) verify();
@@ -3188,7 +3314,9 @@ pub fn Engine(comptime H: type) type {
                     sayQ(DBG_EVENT);
                     say(" write an each item or a focus part was == to its old value, so it was not refreshed, but ");
                 },
-                .deps => {
+                .deps => if (FRAME_REFRESH) {
+                    say("frame loop: `Frame.Out.changed` left out a label: ");
+                } else {
                     say("read set: after the ");
                     sayQ(DBG_EVENT);
                     say(" handler, whose write set the template states, ");

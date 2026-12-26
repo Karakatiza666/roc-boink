@@ -1,0 +1,56 @@
+test "controls: keys, pointer, motion and buttons of a frame loop"
+ok 1 advance 16
+ok 2 press css "#keys" "a"
+ok 3 advance 16
+ok 4 advance 16
+ok 5 press css "#keys" "Space"
+ok 6 advance 16
+ok 7 press css "#show" "Enter"
+ok 8 expect-text css "#shown" "a 1 space 1 down [] delta 0,0 at 0,0 held [] presses 0 lock no arrivals 0 0"
+ok 9 press css "#field" "a"
+ok 10 advance 16
+ok 11 press css "#keys" "a" :composing
+ok 12 advance 16
+ok 13 press css "#show" "Enter"
+ok 14 expect-text css "#shown" "a 1 space 1 down [] delta 0,0 at 0,0 held [] presses 0 lock no arrivals 0 0"
+ok 15 pointer-move css "canvas"
+ok 16 advance 16
+ok 17 pointer-move css "#spot"
+ok 18 advance 16
+ok 19 press css "#show" "Enter"
+ok 20 expect-text css "#shown" "a 1 space 1 down [] delta 210,160 at 310,210 held [] presses 0 lock no arrivals 0 0"
+ok 21 pointer-down css "canvas"
+ok 22 advance 16
+ok 23 press css "#show" "Enter"
+ok 24 expect-text css "#shown" "a 1 space 1 down [] delta 0,0 at 100,50 held [1] presses 1 lock no arrivals 0 0"
+ok 25 pointer-up css "canvas"
+ok 26 advance 16
+ok 27 press css "#show" "Enter"
+ok 28 expect-text css "#shown" "a 1 space 1 down [] delta 0,0 at 100,50 held [] presses 1 lock no arrivals 0 0"
+ok 29 pointer-down css "#spot"
+ok 30 advance 16
+ok 31 press css "#show" "Enter"
+ok 32 expect-text css "#shown" "a 1 space 1 down [] delta 210,160 at 310,210 held [] presses 1 lock no arrivals 0 0"
+ok 33 pointer-up css "#spot"
+ok 34 press css "#keys" "p"
+ok 35 advance 16
+ok 36 await-work
+ok 37 advance 16
+ok 38 press css "#show" "Enter"
+ok 39 expect-text css "#shown" "a 1 space 1 down [] delta 210,160 at 310,210 held [] presses 1 lock no arrivals 1 0"
+ok 40 host "keydown" "a"
+ok 41 host "keydown" "ArrowUp"
+ok 42 advance 16
+ok 43 press css "#show" "Enter"
+ok 44 expect-text css "#shown" "a 2 space 1 down [UpA] delta 210,160 at 310,210 held [] presses 1 lock no arrivals 1 0"
+ok 45 host "window-blur"
+ok 46 advance 16
+ok 47 press css "#show" "Enter"
+ok 48 expect-text css "#shown" "a 2 space 1 down [] delta 210,160 at 310,210 held [] presses 1 lock no arrivals 1 0"
+ok 49 pointer-down css "#lock"
+ok 50 host "raw-motion" "7" "-3"
+ok 51 advance 16
+ok 52 press css "#show" "Enter"
+ok 53 expect-text css "#shown" "a 2 space 1 down [] delta -73,77 at 20,130 held [] presses 1 lock yes arrivals 1 0"
+ok 54 expect-law
+passed 54 of 54

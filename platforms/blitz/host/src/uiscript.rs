@@ -501,6 +501,8 @@ impl Run {
         ui::frame_drawn();
         let ms = crate::anim::virtual_ms().unwrap_or(0.0);
         ui::run_frames(&format!("{ms}"), &mut self.log);
+        // The frame loop of `main.game`: one vsync turn a frame.
+        crate::game::vsync();
     }
 
     /// Blitz's own animations run on real time, not on the animation clock (Q8c): a smooth
@@ -953,6 +955,12 @@ impl Run {
                 }
                 crate::pointer::set_movement(dx, dy);
                 self.send(vec![UiEvent::PointerMove(pointer(b(), 1.0, 1.0, MouseEventButtons::empty()))]);
+            }
+            // The window lost the focus (winit's `Focused(false)`).
+            ("window-blur", 1) => {
+                let pending = ui::pointer_blur(cur());
+                ui::run(cur(), pending, &mut self.log);
+                self.settle();
             }
             // A pen (winit's tablet tool) pressed and lifted at the centre of SEL with its
             // pressure, tilt (degrees) and twist (degrees).

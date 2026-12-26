@@ -102,6 +102,9 @@ jobs:
       # zig build release builds the web hosts and boink, then runs scripts/release.sh VERSION
       # into dist/VERSION (docs/RELEASING.md step 2); a fresh checkout has no hosts.
       - name: The web release (core, html)
+        env:
+          # No rocco bundle: rocconstein has no release yet (scripts/release.sh, docs/RELEASING.md).
+          ROCCONSTEIN_URLS: none
         run: mkdir -p .tmp/ci-logs; set -o pipefail; tools/zig/zig build release -Dversion="$VERSION" 2>&1 | tee .tmp/ci-logs/release.log
       # The steps of every platform and of its EXTRAS (the plugin host, boink of each tools target).
       - name: The host builds and boink (release-platforms.sh steps)

@@ -30,6 +30,16 @@ extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
 pub var live: std.atomic.Value(isize) = .init(0);
 /// Roc allocations made (atomic).
 pub var total: std.atomic.Value(usize) = .init(0);
+/// The allocations and bytes of this thread, for the frame counters: the spec hosts only.
+pub threadlocal var frame_allocs: usize = 0;
+pub threadlocal var frame_bytes: usize = 0;
+const counting = @hasDecl(@import("root"), "spec_steps");
+
+inline fn count(len: usize) void {
+    if (!counting) return;
+    frame_allocs += 1;
+    frame_bytes += len;
+}
 
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) ?*anyopaque {
     guard.enterHost();
@@ -47,6 +57,7 @@ export fn roc_alloc(len: usize, alignment: usize) callconv(.c) ?*anyopaque {
     };
     _ = live.fetchAdd(1, .monotonic);
     _ = total.fetchAdd(1, .monotonic);
+    count(len);
     return p;
 }
 
@@ -64,6 +75,7 @@ export fn roc_realloc(p: ?*anyopaque, n: usize, alignment: usize) callconv(.c) ?
     defer guard.leaveHost();
     const job = jobs.onJob();
     if (job) |t| jobs.check(t);
+    count(n);
     return realloc(p, n) orelse {
         if (job) |t| jobs.lost(t, "out of memory");
         guard.fatal("out of memory");

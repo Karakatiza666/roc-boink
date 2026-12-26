@@ -1,0 +1,44 @@
+test "frame write: rate, merge and idle flush"
+ok 1 advance 16
+ok 2 advance 16
+ok 3 until 20 expect-text css "#turns" "turns 1"
+ok 4 advance 200
+ok 5 click css "#start"
+ok 6 advance 16
+ok 7 expect-text css "#turns" "turns 1"
+ok 8 advance 16
+ok 9 advance 16
+ok 10 advance 16
+ok 11 expect-text css "#turns" "turns 1"
+ok 12 expect-law
+ok 13 advance 16
+ok 14 advance 16
+ok 15 advance 16
+ok 16 advance 16
+ok 17 expect-text css "#turns" "turns 8"
+ok 18 expect-text css "#slow" "slow 2"
+ok 19 advance 16
+ok 20 expect-text css "#turns" "turns 8"
+ok 21 click css "#menu"
+ok 22 expect-text css "#count" "menu 1"
+ok 23 expect-text css "#turns" "turns 9"
+ok 24 expect-law
+ok 25 advance 16
+ok 26 expect-text css "#turns" "turns 10"
+ok 27 expect-text css ".item" "10"
+ok 28 advance 200
+ok 29 expect-law
+ok 30 click css "#go"
+ok 31 advance 16
+ok 32 advance 16
+ok 33 advance 16
+ok 34 advance 16
+ok 35 advance 16
+ok 36 advance 16
+ok 37 advance 16
+ok 38 advance 16
+ok 39 advance 16
+ok 40 advance 16
+ok 41 expect-text css "#turns" "turns 18"
+ok 42 expect-law
+passed 42 of 42

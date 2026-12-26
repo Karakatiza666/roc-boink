@@ -1,0 +1,21 @@
+{
+ "wgsl": "tests/wgsl/expected/searched.wgsl",
+ "dispatch": 4,
+ "bindings": [
+  {
+   "binding": 0,
+   "size": 16,
+   "init": "00000000020000000300000009000000"
+  },
+  {
+   "binding": 1,
+   "size": 16,
+   "expect": "expected/wgsl_searched.1.hex"
+  },
+  {
+   "binding": 2,
+   "size": 16,
+   "expect": "expected/wgsl_searched.2.hex"
+  }
+ ]
+}

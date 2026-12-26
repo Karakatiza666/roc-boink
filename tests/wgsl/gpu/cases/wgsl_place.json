@@ -1,0 +1,22 @@
+{
+ "wgsl": "tests/wgsl/expected/place.wgsl",
+ "dispatch": 6,
+ "bindings": [
+  {
+   "binding": 0,
+   "size": 4,
+   "init": "05000000"
+  },
+  {
+   "binding": 1,
+   "size": 48,
+   "init": "0a000000030000000b000000000000000c000000050000000d000000010000000e000000020000006300000004000000"
+  },
+  {
+   "binding": 2,
+   "size": 24,
+   "init": "070000000700000007000000070000000700000007000000",
+   "expect": "expected/wgsl_place.2.hex"
+  }
+ ]
+}

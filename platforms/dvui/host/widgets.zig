@@ -47,6 +47,7 @@ const assets = @import("assets.zig");
 /// Widgets 3: enter animations (`transition` on dialog and expander), table columns.
 const widgets3 = @import("widgets3.zig");
 const tasks = @import("tasks.zig");
+const controls = @import("controls.zig");
 const navhost = @import("nav.zig");
 
 const Walker = walk_mod.Walker;
@@ -827,6 +828,7 @@ const KeySub = struct { node: u32, block: u64, index: u32, spec: ?Spec, text: []
 
 /// After the walk: key presses that no widget took go to the shortcuts.
 pub fn afterWalk(w: *Walker) void {
+    tasks.gpuFrameEnd(w.tree);
     keySubs(w, .after, NONE);
     navGestures();
     schemeSubs(w);
@@ -1301,6 +1303,7 @@ fn canvas(w: *Walker, h: u32, ctx: Ctx) void {
     b.drawBackground();
     const rs = b.data().contentRectScale();
     const prev = dvui.clip(rs.r);
+    if (n.style.gpu.len > 0) gpuCanvas(n.style.gpu, rs);
     const cc = Walker.childCtx(n, ctx, .vertical, null);
     const lifo = dvui.currentWindow().lifo();
     var bad: ?[]const u8 = null;
@@ -1312,6 +1315,28 @@ fn canvas(w: *Walker, h: u32, ctx: Ctx) void {
     if (bad) |l| if (w.last_dirty.paint) w.tree.check("<canvas> shapes: bad shape \"{s}\"", .{l});
     dvui.clipSet(prev);
     b.deinit();
+}
+
+/// The DVUI GPU host (`window-gpu`, gpu_backend.zig) draws the surface textures itself.
+const gpu_host = @hasDecl(dvui.backend, "gpu_host");
+
+/// A canvas with a `gpu` name: its size in device pixels goes to the surface (`tasks.gpuSurface`),
+/// and the GPU host draws the surface's texture over the box, in DVUI's pass, as the queue left it
+/// (docs/design/gpu-worker-design.md 6.11).
+fn gpuCanvas(name: []const u8, rs: dvui.RectScale) void {
+    const pw: u32 = @intFromFloat(@max(@round(rs.r.w), 1));
+    const ph: u32 = @intFromFloat(@max(@round(rs.r.h), 1));
+    if (tasks.gameSurface()) |s| if (std.mem.eql(u8, s, name)) {
+        controls.surface = .{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = rs.r.h };
+    };
+    if (tasks.gpuKnownSize(name)) |k| {
+        if (k[0] != pw or k[1] != ph) tasks.gpuSurface(name, pw, ph, 1);
+    } else tasks.gpuSurface(name, pw, ph, 0);
+    if (comptime gpu_host) {
+        // A texture of an old size stays, scaled, until the app writes one of the new size (6.6).
+        const handle = tasks.gpuHandle(name) orelse return;
+        dvui.renderTexture(dvui.backend.canvasTexture(handle, pw, ph), rs, .{}) catch {};
+    }
 }
 
 fn pt(rs: dvui.RectScale, x: f32, y: f32) dvui.Point.Physical {

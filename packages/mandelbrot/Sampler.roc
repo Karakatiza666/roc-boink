@@ -1,3 +1,5 @@
+import core.Encoder
+import core.GpuDevice
 import Cpu
 import Kernels
 import Render
@@ -14,8 +16,8 @@ Sampler :: [].{
 
 	## Sums for strips of up to `pixels` pixels (`Samples.strip_pixels`): 40 bytes a pixel, so 10 for a
 	## pixel of the surface.
-	sums! : g, [Task, App, Surface(sf)], U32 => Try(Sampler.Sums(b), [Canceled, Invalid(Str), ..e])
-		where [g.Render.Compute(p, b, sf, t, e)]
+	sums! : g, [Task, App, Surface(GpuDevice.Surface)], U32 => Try(Sampler.Sums(GpuDevice.Buffer), [Canceled, Invalid(Str), ..e])
+		where [g.Render.Compute(e)]
 	sums! = |gpu, owner, pixels| {
 		options = { size: pixels.to_u64() * 8, usage: [Storage, CopySrc], owner }
 		var $all = []
@@ -37,8 +39,8 @@ Sampler :: [].{
 	## gets the progress after each present. Nothing is done when the tiles or the sums are too small
 	## for the surface. A picture that runs every iteration in floatexp stays the only sample, 1 of 1,
 	## when the next one would take too long (`Samples.hopeless`).
-	run! : g, Render.Target(sf), Render.Picture(b), Render.Sources(b, p), { sums : Sampler.Sums(b), tiles : Render.Tiles(b) }, Sampler.Pace, (List(U8) => Try(b, [Canceled, Invalid(Str), ..e])), (Sampler.Progress => {}) => Try({}, [Canceled, Invalid(Str), ..e])
-		where [g.Render.Compute(p, b, sf, t, e)]
+	run! : g, Render.Target(GpuDevice.Surface), Render.Picture(GpuDevice.Buffer), Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), { sums : Sampler.Sums(GpuDevice.Buffer), tiles : Render.Tiles(GpuDevice.Buffer) }, Sampler.Pace, (List(U8) => Try(GpuDevice.Buffer, [Canceled, Invalid(Str), ..e])), (Sampler.Progress => {}) => Try({}, [Canceled, Invalid(Str), ..e])
+		where [g.Render.Compute(e)]
 	run! = |gpu, target, picture, sources, { sums, tiles }, pace, place!, told!| {
 		if !Sampler.fits(picture, tiles, sums) {
 			return Ok({})
@@ -60,7 +62,7 @@ Sampler :: [].{
 		for strip in strips {
 			old = sums.all.get($i) ?? sums.spare
 			own = upload!({ ..all, rows: strip.rows, top: strip.from })?
-			gpu.dispatch_grid!(gather, [Buf(own), Buf(old), Buf(picture.room.now), Buf($spare)], Render.grid(strip.rows * picture.width))?
+			Render.run!(gpu, gather, [own.id, old.id, picture.room.now.id, $spare.id], Render.grid(strip.rows * picture.width))?
 			$sums = $sums.append($spare)
 			$spare = old
 			$parts = $parts.append({
@@ -81,12 +83,12 @@ Sampler :: [].{
 			for part in $parts {
 				piece = Sampler.tile(picture, part.strip, Samples.shift($count), $tiles)
 				words = piece.width * piece.height * all.stride
-				gpu.dispatch_grid!(flat, [Buf(part.first), Buf(picture.room.now), Buf(piece.room.next)], Render.grid(words))?
+				Render.run!(gpu, flat, [part.first.id, picture.room.now.id, piece.room.next.id], Render.grid(words))?
 				begun = { ..piece, room: { ..piece.room, next: piece.room.now, now: piece.room.next } }
 				done = pieces!(gpu, begun, sources, { ..pace, turns: part.turns }, place!)?
 				$tiles = { ..$tiles, next: done.picture.room.next, now: done.picture.room.now }
 				old = $sums.get($i) ?? $spare
-				gpu.dispatch_grid!(gather, [Buf(part.more), Buf(old), Buf(done.picture.room.now), Buf($spare)], Render.grid(part.strip.rows * picture.width))?
+				Render.run!(gpu, gather, [part.more.id, old.id, done.picture.room.now.id, $spare.id], Render.grid(part.strip.rows * picture.width))?
 				$sums = $sums.set($i, $spare) ?? $sums
 				$spare = old
 				$parts = $parts.set($i, { ..part, turns: done.turns }) ?? $parts
@@ -102,8 +104,8 @@ Sampler :: [].{
 			}
 			if Samples.shows($count) {
 				shown = upload!({ ..all, count: $count, rows: Samples.strip_rows(picture.height) })?
-				strip = |i| Buf($sums.get(i) ?? $spare)
-				gpu.dispatch_grid!(resolve, [Buf(shown), strip(0), strip(1), strip(2), strip(3), Surf(target.surface)], Render.grid(target.width * target.height))?
+				strip = |i| ($sums.get(i) ?? $spare).id
+				Render.run!(gpu, resolve, [shown.id, strip(0), strip(1), strip(2), strip(3), target.surface.id], Render.grid(target.width * target.height))?
 				gpu.frame!(target.surface)?
 				told!({ shown: $count, wanted: $wanted })
 			}
@@ -147,8 +149,8 @@ Sampler :: [].{
 }
 
 # All turns of a tile from its first states, in pieces. `turns`: for the first piece of the next sample.
-pieces! : g, Render.Picture(b), Render.Sources(b, p), Sampler.Pace, (List(U8) => Try(b, [Canceled, Invalid(Str), ..e])) => Try({ picture : Render.Picture(b), turns : U32 }, [Canceled, Invalid(Str), ..e])
-	where [g.Render.Compute(p, b, sf, t, e)]
+pieces! : g, Render.Picture(GpuDevice.Buffer), Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), Sampler.Pace, (List(U8) => Try(GpuDevice.Buffer, [Canceled, Invalid(Str), ..e])) => Try({ picture : Render.Picture(GpuDevice.Buffer), turns : U32 }, [Canceled, Invalid(Str), ..e])
+	where [g.Render.Compute(e)]
 pieces! = |gpu, begun, sources, pace, place!| {
 	now! = pace.now!
 	var $picture = begun

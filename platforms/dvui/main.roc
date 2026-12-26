@@ -29,12 +29,15 @@ platform ""
 		"roc_drop_keys": drop_keys_for_host,
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
+		"roc_frame": frame_for_host,
+		"roc_frame_spec": frame_spec_for_host,
 		"roc_init": init_for_host!,
 		"roc_inspect": inspect_for_host,
 		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
+		"roc_service": service_for_host,
 		"roc_view": view_for_host,
 	}
 	hosted {
@@ -48,6 +51,7 @@ platform ""
 		"roc_model": Host.model!,
 		"roc_scope_close": Host.scope_close!,
 		"roc_scope_open": Host.scope_open!,
+		"roc_services": Host.services!,
 		"roc_settle": Host.settle!,
 		"roc_spawn": Host.spawn!,
 		"roc_start": Host.start!,
@@ -83,6 +87,7 @@ import core.Out
 import core.Await
 import core.Template exposing [Block]
 import core.Worker as CoreWorker
+import core.Frame
 import Host
 import Args
 import Clipboard
@@ -107,6 +112,11 @@ init_for_host! : Str => Box(Model)
 init_for_host! = |flags| {
 	match main.?dev {
 		Ok(_) => Host.dev!({})
+		Err(MissingField) => {}
+	}
+	# Only an app with services refers to `roc_services`, so only it links the host's service code.
+	match main.?services {
+		Ok(_) => Host.services!({})
 		Err(MissingField) => {}
 	}
 	Box.box(app_init!(flags, ctx_for(0)))
@@ -175,6 +185,30 @@ job_for_host = |msg|
 		Err(MissingField) => []
 	}
 
+# A service of `main.services` (core `Worker`), on a thread of the host that keeps its `Run`. One entry: with no `Run` (`Err({})`) the message is the
+# name, a 0 byte and the start bytes, and the answer is the first `Run`, or none and the error
+# text; with a `Run` it is one step, which consumes the box (the state is updated in place).
+# With no `services` in `main` the entry is one line.
+service_for_host : Try(Box(CoreWorker.Run), {}), List(U8) -> (Try(Box(CoreWorker.Run), {}), List(U8))
+service_for_host = |run, msg|
+	match main.?services {
+		Ok(services) =>
+			match run {
+				Ok(b) => {
+					(r, out) = CoreWorker.step(Box.unbox(b), msg)
+					(Ok(Box.box(r)), out)
+				}
+				# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes`
+				# (lambda_solve) of the apps with no services.
+				Err({}) =>
+					match CoreWorker.start_message(services, msg) {
+						Ok(r) => (Ok(Box.box(r)), [])
+						Err(why) => (Err({}), why.to_utf8())
+					}
+			}
+		Err(MissingField) => (run, [])
+	}
+
 # The model as text (`Str.inspect`), for `expect model` in test scripts
 # (`--boink-test`, docs/dvui/TESTING.md).
 inspect_for_host : Box(Model) -> Str
@@ -187,7 +221,7 @@ io_for = |block|
 	Io.new({
 		call!: |k, n, t, b| Host.call!(k, n, t, b),
 		write!: |mode, f| Host.write!(block, mode, Box.box(|{ model, env }| Box.box(f(Box.unbox(model), env)))),
-		model!: |{}| (Box.unbox(Host.model!(block)), Host.env!(block)),
+		model!: |{}| (Box.unbox(Host.model!(Host.Model.Model(block))), Host.env!(block)),
 		start!: |key, task!| Host.start!(
 			block,
 			key,
@@ -288,7 +322,7 @@ ctx_for = |block| {
 		if U32.bitwise_and(mode, 255) < 2 {
 			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
 		}
-		(Box.unbox(Host.model!(block)), Host.env!(block))
+		(Box.unbox(Host.model!(Host.Model.Model(block))), Host.env!(block))
 	},
 }
 
@@ -398,3 +432,24 @@ drop_hole_for_host = |_| {}
 # The host does not call it. Its type makes the glue emit the layout of `Template.Pair` (a gate call).
 drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}
 drop_diff_for_host = |_| {}
+
+# The frame loop of `main.game` (core `Frame`): the step changes the model in place (the box goes
+# in with no other reference), and the host replays `out.commands`. With no `game` the model
+# goes back and the loop is idle.
+frame_for_host : Box(Model), Frame.Raw -> { model : Box(Model), out : Frame.Out }
+frame_for_host = |boxed, raw|
+	match main.?game {
+		Ok(game) => {
+			r = Frame.run(game, Box.unbox(boxed), raw)
+			{ model: Box.box(r.model), out: r.out }
+		}
+		Err(MissingField) => { model: boxed, out: Frame.idle }
+	}
+
+# What the host reads once, to start the loop: whether `main` has a `game`, and its spec.
+frame_spec_for_host : {} -> { present : Bool, spec : Frame.Spec }
+frame_spec_for_host = |{}|
+	match main.?game {
+		Ok(game) => { present: Bool.True, spec: Frame.spec_of(game) }
+		Err(MissingField) => { present: Bool.False, spec: Frame.no_spec }
+	}

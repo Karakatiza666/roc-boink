@@ -1,3 +1,5 @@
+import core.Encoder
+import core.GpuDevice
 import Camera
 import Cpu
 import Math
@@ -65,8 +67,8 @@ Check :: [].{
 	## The tally of a finished `picture` of `Perturb`. `bytes` is its orbit. Each dispatch is a
 	## short piece (`Sampler.Pace`), and only `tiles` are written, so a task that is canceled leaves
 	## the picture whole.
-	run! : g, Render.Picture(b), Render.Bytes, Render.Tiles(b), Sampler.Pace, (List(U8) => Try(b, [Canceled, Invalid(Str), ..e])) => Try(Check.Tally, [Canceled, Invalid(Str), ..e])
-		where [g.Render.Compute(p, b, sf, t, e)]
+	run! : g, Render.Picture(GpuDevice.Buffer), Render.Bytes, Render.Tiles(GpuDevice.Buffer), Sampler.Pace, (List(U8) => Try(GpuDevice.Buffer, [Canceled, Invalid(Str), ..e])) => Try(Check.Tally, [Canceled, Invalid(Str), ..e])
+		where [g.Render.Compute(e)]
 	run! = |gpu, picture, bytes, tiles, pace, place!| {
 		width = picture.width.to_u64()
 		sources = Render.sources!(gpu, picture, { ..bytes, series: [], table: [] })?
@@ -91,8 +93,8 @@ apart : U32, U32, U32 -> Bool
 apart = |a, b, by| (a == Math.inside) != (b == Math.inside) or (if (a > b) a - b else b - a) >= by
 
 # All turns of `tile` from nothing, in pieces: its states, and the turns of its last piece.
-solve! : g, Render.Picture(b), Render.Sources(b, p), Sampler.Pace, (List(U8) => Try(b, [Canceled, Invalid(Str), ..e])) => Try({ states : b, turns : U32 }, [Canceled, Invalid(Str), ..e])
-	where [g.Render.Compute(p, b, sf, t, e)]
+solve! : g, Render.Picture(GpuDevice.Buffer), Render.Sources(GpuDevice.Buffer, Encoder.Pipeline), Sampler.Pace, (List(U8) => Try(GpuDevice.Buffer, [Canceled, Invalid(Str), ..e])) => Try({ states : GpuDevice.Buffer, turns : U32 }, [Canceled, Invalid(Str), ..e])
+	where [g.Render.Compute(e)]
 solve! = |gpu, tile, sources, pace, place!| {
 	now! = pace.now!
 	var $tile = tile

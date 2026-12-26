@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
+import android.view.Display
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsetsController
@@ -36,12 +39,17 @@ object Session {
     private var scaleListener: Any? = null
     private val pump = Runnable { host?.pump() }
 
+    /** The frame loop of `main.game`; null before the session starts. */
+    var frames: FrameLoop? = null
+        private set
+
     /** [restore]: the URLs of a stack that the last process saved; the new process pushes them before its first frame. */
     fun get(context: Context, restore: List<String> = emptyList()): Host = host ?: run {
         Dev.load(context)
         // The local storage area: one file in the app's files directory (ad.md 1).
         val store = FileStore(File(context.applicationContext.filesDir, "boink"), log = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) })
-        val h = Host(JniEngine(), clock = System::currentTimeMillis, uptime = SystemClock::uptimeMillis, player = ComposePlayer(), playLog = Probe.playLog(context), isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store,
+        val engine = JniEngine()
+        val h = Host(engine, clock = System::currentTimeMillis, uptime = SystemClock::uptimeMillis, player = ComposePlayer(), playLog = Probe.playLog(context), isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store,
             net = HttpNet({ main.post(it) }, JniCookieJar(), { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }))
         // Native callbacks arrive after the entry returned; effects become turns of their own.
         BoinkEngine.callbacks = object : NativeCallbacks {
@@ -72,6 +80,12 @@ object Session {
             main.removeCallbacks(pump)
             if (due != null) main.postAtTime(pump, SystemClock.uptimeMillis() + maxOf(0L, due - System.currentTimeMillis()))
         }
+        val density = context.applicationContext.resources.displayMetrics.density
+        val display = context.applicationContext.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+        val loop = FrameLoop(engine, { run -> Choreographer.getInstance().postFrameCallback { run(it) } }, { !h.terminated && h.halted == null && !h.stopped },
+            { (1_000_000_000f / (display?.refreshRate?.takeIf { it > 0f } ?: 60f)).toLong() }, { density }, { run -> h.call("frame", run) })
+        frames = loop
+        h.afterTurn = loop::poke
         host = h
         this.context = context.applicationContext
         readMotion()
@@ -203,6 +217,17 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         Session.readMotion()
         if (host.stopped) host.resume()
+    }
+
+    // A paused app runs no frames; a rotation makes a new screen that resumes them.
+    override fun onResume() {
+        super.onResume()
+        if (host.owns(this)) Session.frames?.visible(true)
+    }
+
+    override fun onPause() {
+        if (host.owns(this)) Session.frames?.visible(false)
+        super.onPause()
     }
 
     override fun onStop() {

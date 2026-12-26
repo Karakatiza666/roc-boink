@@ -19,6 +19,7 @@ SOURCES = {
     "roc-boink-plugin-api": "packages/plugin",
     "roc-boink-dvui": "packages/dvui",
     "roc-boink-mobile": "packages/mobile",
+    "rocco": "packages/rocco",
     "roc-boink-web": "platforms/web",
     "roc-boink-blitz": "platforms/blitz",
     "roc-boink-macos": "platforms/macos",

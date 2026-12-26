@@ -1,0 +1,16 @@
+description = "Connect rocconstein game packages to Boink frame loops, GPU scenes and Worker services"
+tags = ["boink", "game", "gpu", "rocconstein", "adapter"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/tree/master/packages/rocco"
+examples = '''
+A load task that makes a 3D scene, then follows the resizes. The full header and the module docs are in the README.
+
+```roc
+scene! = |io| {
+	screen = RoccoGpu.open!(io, "board")?
+	made = RoccoGpu.solid!(screen, { limits: [16, 256], clear: { r: 0, g: 0, b: 0, a: 1 } })?
+	io.write!(|m| { ..m, solid: m.solid.ready(made.scene) })
+	RoccoGpu.follow_solid!(io, screen, made.scene, |m, t| { ..m, solid: m.solid.retarget(t.target, t.depth) })
+}
+```
+'''

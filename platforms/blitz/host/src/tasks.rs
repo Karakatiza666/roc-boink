@@ -720,6 +720,11 @@ pub fn misuse() -> u64 {
     ts().misuse
 }
 
+/// The completion queue of the real task layer.
+pub fn queue() -> Option<completion::Queue> {
+    ts().queue.clone()
+}
+
 /// The code of `io.exit!`, if it was called.
 pub fn exit_code() -> Option<u8> {
     ts().exit_code
@@ -779,6 +784,7 @@ pub fn real_turn(max_ns: u64) {
     sched::turn();
     ts().turn_no += 1;
     crate::gpu_compute::end_turn();
+    crate::game::pump();
     law();
     store::end_turn();
 }
@@ -849,6 +855,10 @@ fn drain() {
         }
         if c.task == store::WATCH_TASK {
             store::external_changed();
+            continue;
+        }
+        // A mapped slab of the frame loop: `game::pump` takes it.
+        if c.task == crate::game::TASK {
             continue;
         }
         if c.task == crate::jobs::JOB_TASK {
@@ -1175,6 +1185,7 @@ pub fn deinit() {
         sched::deinit();
     }
     crate::jobs::deinit();
+    crate::game::shutdown();
     crate::gpu_compute::shutdown();
     let s = ts();
     for sn in std::mem::take(&mut s.snaps) {
@@ -2356,9 +2367,10 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         80..=82 => picked_call(i, kind, num, a),
         105..=109 => xfer_call(i, kind, num, a),
         140..=142 => job_call(i, kind, num, a),
-        120..=131 => gpu_call(i, kind, num, a),
-        // The other GPU kinds (GPU2): not on this host yet (status 3).
-        132..=139 | 143..=149 => answer(3, 0, b"not on blitz", b""),
+        120..=138 => gpu_call(i, kind, num, a),
+        150..=152 => service_call(i, kind, num, a),
+        // The other GPU kinds (GPU2) and the other Worker kinds: not on this host yet (status 3).
+        139 | 143..=149 | 153..=159 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")
@@ -2389,12 +2401,47 @@ fn job_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     }
 }
 
+/// `Host.services!`: the app has services. Nothing else refers to the hooks, so an app with none
+/// links without the service code.
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_services() {
+    crate::jobs::enable(crate::jobs::Hooks { serve: crate::jobs::roc_serve, unserve: crate::jobs::roc_unserve, event: crate::game::service_event });
+}
+
+/// `core.Worker` services (kinds 150 to 152, `jobs/services.rs`).
+fn service_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let (text, body) = (a.text(), a.body());
+    a.release();
+    if !crate::jobs::is_on() {
+        jobs_start();
+    }
+    match kind {
+        150 if inf(i).canceled => answer(2, 0, b"", b""),
+        150 if !crate::jobs::enabled() => answer(11, 0, b"no services in main", b""),
+        150 => {
+            let id = crate::jobs::open(inf(i).id, &text, &body);
+            job_wait(i, id)
+        }
+        151 => {
+            if !store::mutant("service-close-kept") {
+                crate::jobs::close(num);
+            }
+            answer(200, 0, b"", b"")
+        }
+        _ if inf(i).canceled => answer(2, 0, b"", b""),
+        _ => match crate::jobs::ask(inf(i).id, num, &body) {
+            Some(id) => job_wait(i, id),
+            None => answer(12, 0, b"", b""),
+        },
+    }
+}
+
 /// Kind 141: wait for the answer of job `id` (a cancellation point: the job is canceled too).
 fn job_wait(i: *mut Info, id: u64) -> Answer {
     inf(i).busy_turns = 0;
     loop {
         if let Some(a) = crate::jobs::answer_of(id) {
-            let r = answer(a.status, 0, a.text, a.body);
+            let r = answer(a.status, a.num, a.text, a.body);
             crate::jobs::release(id);
             return r;
         }
@@ -2436,7 +2483,14 @@ pub fn await_work() -> Result<(), String> {
     }
     for _ in 0..10_000 {
         match crate::jobs::wait_reply(30_000) {
-            0 => return Ok(()),
+            // Mail that came in while the loop settled runs its arrival turn now.
+            0 => {
+                if mode() == Mode::Real {
+                    crate::game::pump();
+                    real_settle();
+                }
+                return Ok(());
+            }
             1 => {}
             _ => return Err("a worker job is still in flight after 30 s".into()),
         }
@@ -2446,7 +2500,7 @@ pub fn await_work() -> Result<(), String> {
     Err("more than 10000 worker answers in one await-work".into())
 }
 
-/// The GPU kinds 120 to 131 (`gpu_compute.rs`) in the real task layer; the simulation has no
+/// The GPU kinds (`gpu_compute.rs`) in the real task layer; the simulation has no
 /// GPU.
 fn gpu_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     let (text, body) = (a.text(), a.body());
@@ -2475,6 +2529,12 @@ impl crate::gpu_compute::TaskIo for GpuIo {
     }
     fn own(&mut self, id: u64) {
         sched::add_conn(TAG_GPU | id);
+    }
+    fn scope(&mut self) -> (u64, u64) {
+        (inf(self.0).id, sched::scope_id())
+    }
+    fn canceled(&self) -> bool {
+        inf(self.0).canceled
     }
 }
 
@@ -2757,8 +2817,14 @@ fn expect_sent(url: &str, w: &[String]) {
 fn release_conn(t: *mut Task, id: u64) {
     let label = unsafe { (*t).label };
     if id & TAG_GPU != 0 {
-        note(format!("t{label} gpu g{} released (scope end)", id & !TAG_MASK));
-        crate::gpu_compute::release(id & !TAG_MASK);
+        let n = id & !TAG_MASK;
+        if n & crate::gpu_compute::SENT != 0 {
+            note(format!("t{label} gpu sent lists dropped (scope end)"));
+            crate::game::end_scope(n & !crate::gpu_compute::SENT);
+        } else {
+            note(format!("t{label} gpu g{n} released (scope end)"));
+            crate::gpu_compute::release(n);
+        }
         return;
     }
     if mode() == Mode::Real {

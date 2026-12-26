@@ -30,7 +30,7 @@ import mandelbrot.Samples
 ## picture gets sharper from the first frames on and not only when the view rests. A drag that is let go while it moves goes on for a while (inertia); a new
 ## input stops both. When the view rests, `render!` goes on from the kept picture and the level
 ## there: the pixels on the same points keep what is known of them, and the reference orbit stays
-## while it serves the view. Its passes are short, as a new gesture waits for the one that runs.
+## while it serves the view. Its passes are short, as a new gesture waits for those that are on their way.
 ## Then it goes on past the limit of the depth while that frees pixels (`Rest`), and draws the next
 ## level out, so that a zoom out starts with one. Last, `rest!` smooths the picture at the limit
 ## that it reached: more samples of each pixel that is not flat (`Sampler`), in pieces too. At the
@@ -245,8 +245,8 @@ Explorer :: [].{
 		},
 	}
 
-	## Where the time of the picture went, for the status lines: the orbit job, then the passes by
-	## kind of work, each with its wait for the GPU, and the rest.
+	## Where the time of the picture went, for the status lines: the orbit job, then the GPU time
+	## of the passes by kind of work, the presents, and the rest.
 	timing : Explorer.Frame -> Str
 	timing = |frame| {
 		p = frame.passes
@@ -757,6 +757,8 @@ draw! = |io| {
 		ms = since!()
 		io.write!(|m| { ..m, frame: { ..m.frame, ms, passes: times }, picture: Some(p) })
 	}
+	# Two passes can be on their way, so a drag may wait for both. Not shorter: at 3784 by 1512
+	# the states alone take more than 10 ms to read and write.
 	done = Render.refine!(gpu, target, picture, { look, orbit, pace: Paced({ ms: 30, now!: || io.now!().to_u64_wrap(), show: 80, turns }), plain, series, table }, keep!).map_err(gpu_error)?
 	io.write!(|n| { ..n, picture: Some(done.picture) })
 	# Past the limit of the depth, while that frees pixels. A round takes a longer orbit where the

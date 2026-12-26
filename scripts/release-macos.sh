@@ -53,7 +53,8 @@
 #       Mach-O whose ad-hoc signature covers every page (scripts/macho-adhoc-check.py). On the
 #       Mac also `codesign -v bin/boink`, and its mutant: a copy with `codesign --remove-signature`
 #       must fail codesign -v and macho-adhoc-check.py. With OUT_DIR (the bundles of `bundle`):
-#       `check OUT_DIR` with that boink, on counter only.
+#       `check OUT_DIR` with that boink, on counter only, and on the Mac
+#       scripts/boink-dev-smoke.sh (`boink dev` with no node on PATH).
 #   scripts/release-macos.sh boink-archive-self-test
 #       (Linux or Mac) boink-archive on an archive of a small Mach-O that zig links for
 #       aarch64-macos.15.0 (signed ad hoc as boink is): it must pass, and must fail for a wrong
@@ -646,6 +647,9 @@ boink_archive() {
 	fi
 	if [ -n "$out" ]; then
 		BOINK=$x/bin/boink check "$out" counter
+		# `boink dev` with no node on PATH, with the boink that users download (on the Mac only).
+		[ "$(uname -s)" != Darwin ] || bash scripts/boink-dev-smoke.sh "$x/bin/boink" "$roc" "$w/dev" >&2 ||
+			die "boink-archive: boink dev of the archived boink failed"
 	fi
 	rm -rf "$w"
 	echo "release-macos: boink-archive: $f passed" >&2

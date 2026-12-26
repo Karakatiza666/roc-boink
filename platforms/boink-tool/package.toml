@@ -15,5 +15,5 @@ main! : {} => {}
 main! = |{}| {}
 ```
 
-Install it with `tln tool install Karakatiza666/roc-boink/boink@VERSION`.
+Install it with `tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned`. The flag makes Talon build boink with the Roc nightly that the release pins; without it, Talon can use another installed compiler.
 '''

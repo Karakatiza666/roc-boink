@@ -15,8 +15,8 @@
 # | other-hash     | stage.zig: OLD is the URL with another hash         | roc: "unused dependency replacement" |
 # | dev-on-check   | main.zig: `boink dev` builds a template app on the  | no `dev_specs` in its dev build;    |
 # |                | check platform (the marker mutant)                  | not the reference build (dev/)      |
-# | server-repo    | dev.zig: `boink dev` runs the repository's          | the server is not dev/www/dev.mjs   |
-# |                | platforms/web/www/dev.mjs, not the bundle's         | of the bundle                       |
+# | www-repo       | dev.zig: `boink dev` serves the repository's        | not the bundle's runtime.js and     |
+# |                | platforms/web/www/, not the bundle's dev/www/       | dev client                          |
 set -u
 cd "$(dirname "$0")/../../.."
 export TMPDIR=$PWD/.tmp/tmp
@@ -43,13 +43,13 @@ none) ;;
 no-replacement) edit "$out/src/stage.zig" "$dep" $'    if (!exists(io, new)) return .none;\n    return .none;' ;;
 dev-on-check) edit "$out/src/main.zig" '        const which: stagem.Stage = if (dev_keep and template) .dev else .check;' '        _ = template;
         const which: stagem.Stage = .check;' ;;
-server-repo) edit "$out/src/dev.zig" '    if (stage.platformString(app_src)) |spec| if (stage.isUrl(spec)) if' '    if (stage.platformString(app_src)) |spec| if (stage.isUrl(spec) and self.len == 0) if' ;;
+www-repo) edit "$out/src/dev.zig" '    if (stage.platformString(app_src)) |spec| if (stage.isUrl(spec)) if' '    if (stage.platformString(app_src)) |spec| if (stage.isUrl(spec) and self.len == 0) if' ;;
 other-hash) edit "$out/src/stage.zig" "$dep" $'    if (!exists(io, new)) return .none;\n    return .{ .dep = .{ .old = try std.mem.replaceOwned(u8, a, spec, urlHash(spec).?, "4GbpJeYC2vspa3CbDXkcEQM3rGbzxqJVDKkAH2VYKRAn"), .new = new } };' ;;
 *) echo "mutant: no mutant $name"; exit 2 ;;
 esac
-# boink finds the repository's dev.mjs at <its bin>/../../platforms/web/www/: for server-repo
-# the mutant's tree has it there, as zig-out/bin/boink has, so the mutant runs that file.
-[ "$name" != server-repo ] || ln -s "$PWD/platforms" "$out/platforms"
+# boink finds the repository's platforms/web/www/ at <its bin>/../../: for www-repo the mutant's
+# tree has it there, as zig-out/bin/boink has, so the mutant serves those files.
+[ "$name" != www-repo ] || ln -s "$PWD/platforms" "$out/platforms"
 timeout 300 tools/zig/zig build --build-file zig/boink/build.zig -Dsrc="$out/src" --prefix "$out/boink" >"$out/zig.log" 2>&1 || { cat "$out/zig.log"; echo "MUTANT $name: boink did not build"; exit 9; }
 BOINK=$out/boink/bin/boink ROC=$PWD/tools/roc/roc timeout 500 scripts/release-stages.sh "$dist" "$out/work" >"$out/stages.log" 2>&1
 rc=$?

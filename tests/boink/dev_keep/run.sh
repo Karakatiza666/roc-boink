@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# `boink dev` and the kept model (docs/DEV-MODEL-KEEP.md 7.1, step D4b), with a stand-in
-# for the dev server (server.mjs) and one build per run (--max-seconds=1).
+# `boink dev` and the kept model (docs/DEV-MODEL-KEEP.md 7.1, step D4b), one build per run
+# (--max-seconds=1); ../dev_sse.py reads the dev server's event stream.
 # Usage: run.sh <boink> <roc> <work dir> (scripts/boink-test.sh runs it from the repo
 # root; the work dir is .tmp/boink-test/dev_keep, so each app copy is four levels deep).
 #
@@ -17,7 +17,7 @@
 # |      | `App.{ ... }` literal                |                                                 |
 # Both platforms take `main : App(Model)` (FL1): there is no keep flavor; the web check
 # platform reads `main.?keep`.
-# Cases 1 and 2 also read the `reload` message (server.mjs logs it): `nokeep` is "" for
+# Cases 1 and 2 also read the `reload` message (dev_sse.py logs it): `nokeep` is "" for
 # todomvc and names `Random.Seed` for jsbench (dev.zig `sendReload`, the D4d page reads it).
 # Cases 4 to 6 (the one Blitz platform, FL1) run `boink check --dev-keep`, which stages the
 # app with `dev` and `keep` in its `App.{ ... }` literal and checks it (no host needed).
@@ -27,8 +27,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 fail=0
 ok() { echo "PASS dev_keep: $1"; }
 bad() { echo "FAIL dev_keep: $1"; fail=1; }
-dev() { # app.roc log: boink dev for one build, with a time limit
-	timeout 300 "$boink" dev --roc="$roc" --server="$here/server.mjs" --max-seconds=1 "$1" >"$2" 2>&1
+dev() { # app.roc log: boink dev for one build, with a time limit; the messages to <log>.messages
+	python3 -I "$here/../dev_sse.py" "${2%.log}.messages" timeout 300 "$boink" dev --roc="$roc" --port=0 --max-seconds=1 "$1" >"$2" 2>&1
 	grep -q 'build 1 ok' "$2" || { bad "$1: no good build"; head -40 "$2"; return 1; }
 }
 save() { timeout 60 node "$here/save.mjs" "$1"; }
@@ -51,7 +51,7 @@ if dev "$work/todomvc/app.roc" "$work/todomvc.log"; then
 	grep -qx 'on main' "$work/todomvc/.boink/app.keep" && ok "1 todomvc: keep state on main" || bad "1 todomvc: keep state $(cat "$work/todomvc/.boink/app.keep" 2>&1)"
 	s=$(save "$work/todomvc/.boink/app/web/app.wasm")
 	case $s in '1 {'*'"todos":'*) ok "1 todomvc: the build saves the model as JSON" ;; *) bad "1 todomvc: keep_save gave: $s" ;; esac
-	m=$(cat "$work/todomvc/.boink/app/web/messages.txt" 2>/dev/null)
+	m=$(cat "$work/todomvc.messages" 2>/dev/null)
 	[ "$m" = '{"type":"reload","build":1,"nokeep":""}' ] && ok "1 todomvc: the reload message has an empty nokeep" || bad "1 todomvc: the reload message: $m"
 fi
 
@@ -65,7 +65,7 @@ if dev "$work/jsbench/jsbench.roc" "$work/jsbench.log"; then
 	grep -q '^off [0-9a-f]* no JSON codec for `Random.Seed`$' "$work/jsbench/.boink/jsbench.keep" && ok "2 jsbench: keep state off" || bad "2 jsbench: keep state $(cat "$work/jsbench/.boink/jsbench.keep" 2>&1)"
 	s=$(save "$work/jsbench/.boink/jsbench/web/app.wasm")
 	[ "$s" = "0 no keep" ] && ok "2 jsbench: no keep" || bad "2 jsbench: keep_save gave: $s"
-	m=$(head -1 "$work/jsbench/.boink/jsbench/web/messages.txt" 2>/dev/null)
+	m=$(head -1 "$work/jsbench.messages" 2>/dev/null)
 	[ "$m" = '{"type":"reload","build":1,"nokeep":"no JSON codec for `Random.Seed`"}' ] && ok "2 jsbench: the reload message has nokeep naming Random.Seed" || bad "2 jsbench: the reload message: $m"
 	if dev "$work/jsbench/jsbench.roc" "$work/jsbench2.log"; then
 		! grep -q 'Random\.Seed' "$work/jsbench2.log" && ok "2 jsbench: no line for the same types" || bad "2 jsbench: the line again for the same types"

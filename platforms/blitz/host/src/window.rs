@@ -473,9 +473,11 @@ impl App {
             v.doc.viewport_mut().color_scheme = color_scheme(dark);
         }
         let tr = Instant::now();
+        // The GPU kinds run on the window's device too: it asks for their features.
+        let options = VelloRendererOptions::default().features(crate::gpu_compute::features());
         let mut renderer = match &self.gpu {
-            Some(g) => VelloWindowRenderer::with_shared_context(VelloRendererOptions::default(), g),
-            None => VelloWindowRenderer::new(),
+            Some(g) => VelloWindowRenderer::with_shared_context(options, g),
+            None => VelloWindowRenderer::with_options(options),
         };
         renderer.resume(Arc::new(window.clone()), surface.width, surface.height, || {});
         if !renderer.complete_resume() && let Some(e) = renderer.take_resume_error() {
@@ -620,6 +622,10 @@ impl App {
             return;
         }
         crate::gpu_compute::note_window(k, w.renderer.current_device_handle());
+        // The frame loop of `main.game`: one vsync turn before the main window paints.
+        if k == 0 {
+            crate::game::vsync();
+        }
         let Some(b) = ui::win(k) else { return };
         // This frame shows the ops and Blitz's changes up to now: the turn must not ask
         // for one more frame for them (Q16: the second frame at the start was such a one).
@@ -819,6 +825,7 @@ impl App {
         ui::run_frames(&ui::frame_time(), &mut self.log);
         self.a11y_events();
         tasks::after_dispatch();
+        crate::game::set_queued(self.wins.get(&0).is_some_and(|w| w.asked));
         tasks::real_turn(0);
         // ST9: the keys another process wrote to the storage file reach every window.
         for key in crate::store::take_external() {
@@ -864,9 +871,11 @@ impl App {
             self.print_log();
         }
         let framed = ui::frame_windows();
+        // The next vsync turn of the frame loop, after this turn's arrival turn (T4).
+        let game = crate::game::wants_frame();
         for (&k, w) in self.wins.iter_mut() {
             // A `frame` subscription mounted: its window draws the next frame (A9).
-            if framed.contains(&k) {
+            if framed.contains(&k) || (game && k == 0) {
                 w.ask();
             }
             if let Some(v) = ui::win(k) {

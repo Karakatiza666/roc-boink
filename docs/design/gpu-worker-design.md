@@ -239,7 +239,7 @@ Options:
 - **(b) Generic over a GPU handle.** The package requires methods with a `where` alias. Any value with those methods works: a `core.Gpu(s)` handle, a CPU fake for tests, or a future roc-ray handle.
 - (c) The package imports `core.Gpu` directly. This ties the package's release to a `core` release, like the `ws` coupling (`blitz/main.roc:23` to `:25`).
 
-Recommendation: **(b)**, with (a) inside it. Kernels stay plain data. The algorithm that drives them (the Mandelbrot render loop) is generic over the handle. The package imports neither `core` nor a platform.
+Recommendation: **(b)**, with (a) inside it. Kernels stay plain data. The algorithm that drives them (the Mandelbrot render loop) is generic over the handle. The package imports no platform. From 0.0.9 it imports `core`, for the command list (`core.Encoder`) and the GPU types.
 
 A method resolves in the module of its receiver's type. So the compute handle is the type of the `Gpu` module itself, `Gpu(s)`, made from a device with `Gpu.on(device)` (section 6.4). It has the compute methods and forwards the buffer methods of `GpuDevice`. Checked as one type module with the roc-syntax server's `roc_check` (it passed; compiler version not recorded):
 
@@ -454,8 +454,14 @@ The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. A
 | 131 | `GpuDevice` | texture | `num` packed size; `text` `FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE`; `body` bytes | 200 `num` texture; 3; 8; 9 | yes | 1 |
 | 132 | `GpuDevice` | sampler | `text` `FILTER\tWRAP_U\tWRAP_V\tWRAP_W\tCOMPARE\tANISOTROPY\tLOD_MIN\tLOD_MAX` | 200 `num` sampler; 3; 9 | yes | 2 |
 | 133 | `GpuDevice` | surface (`Target`) | `text` name | as 128, `text` `W\tH\tFORMAT` | yes | 2 |
-| 134 to 136 | `Render` | render pipeline; bind group; submit a command list | `gpu-game-design.md` 11.3 | | yes | 2 |
-| 137 to 139 | | kept free for GPU work | | | | |
+| 134, 135 | `Render` | render pipeline; bind group | `gpu-game-design.md` 11.3 | | yes | 2 |
+| 136 | `Gpu`, `Render` | submit a command list (`submit!`) | `num` 0; `body` the list | 200 `body` the readbacks, after the GPU; 3; 8; 9; 11 | yes | 2 |
+| 136 | `Gpu` | send a command list (`send!`) | `num` `ahead`, 1 to 4; `body` the list | 200 `num` the ticket, from 1, once the list is submitted; 3, 9 or 11 when the list did not run | yes | 3 |
+| 137 | `Gpu` | limits | | 200 `text` a line `NAME VALUE` per limit; 3 | yes | 2 |
+| 138 | `Gpu` | wait for a sent list (`wait!`) | `num` the ticket | 200 `body` the readbacks, `text` `BUSY_NS\tEXACT` (`EXACT` 1 or 0); 8; 9 (also: unknown ticket); 11 | yes | 3 |
+| 139 | | kept free for GPU work | | | | |
+
+Kind 138 and a `num` of 136 above 0 are in the web host, the Blitz host and the GPU service of the Zig hosts (`hostlib/gpu/gpu.zig`: Android, macOS and DVUI), with `EXACT` 1 where the device has GPU timestamps (the time between a timestamp at the start and one at the end of the list), else 0 (the clock). A host without them answers status 3 to kind 138 and runs kind 136 as `submit!` with `num` 0 in the answer; `send!` gives `Unsupported` for that answer.
 | 140 to 142 | `Worker` | submit; wait; cancel | section 7.1 | | 140 no, 141 yes, 142 no | 1 |
 | 143 to 145 | `Asset` | texture; sound; bytes | `gpu-game-design.md` 8.1 | | yes | 2 |
 | 146, 147 | `Audio` | commands; resume | `gpu-game-design.md` 9.1 | | 146 no, 147 yes | 2 |
@@ -525,7 +531,7 @@ M1 (GPU7, `blitz/host/src/gpu_compute.rs`, implemented and run): the rules of th
 | blitz | Rust, a new `host/src/gpu_compute.rs` | `wgpu` 30.0.2 (already linked) | Vello's shared device (`window.rs:213`) |
 | android | Zig, a new `gpu.zig` in the shared engine adapter, linked by the Android root; one GPU thread | `wgpu-native` through `webgpu.h` | its own; Kotlin passes the `ANativeWindow` |
 | macos | the same `gpu.zig` | `wgpu-native` through `webgpu.h` | its own; Swift passes the `CAMetalLayer` |
-| dvui | the same `gpu.zig`; DVUI's render module (section 6.11) uses its device | `wgpu-native` through `webgpu.h` (backends per OS, section 6.13) | its own, shared by DVUI's drawing and the GPU kinds |
+| dvui | `gpu.zig` in `window-gpu` (in process, 6.11), and `gpu.zig` in `libboink_gpu` for `--headless` (`dlopen` at the first kind, 6.11) | `wgpu-native` through `webgpu.h` (backends per OS, section 6.13) | its own; `window-gpu` shares it between DVUI's drawing (P) and the GPU kinds (G) |
 
 Why not one Rust crate for all native hosts: Blitz must use Vello's device, so its code is inside the Rust host anyway. macOS, Android and DVUI have no Rust in their build. A prebuilt `wgpu-native` with its C header fits their Zig engine, which they already share. `webgpu.h` follows the same object model as the JavaScript API, so the web and the Zig code read alike. Three implementations of one small kind table is the cost. One shared test list (section 9.1) holds them together.
 
@@ -589,15 +595,71 @@ DVUI gets these rows with D3 (section 1.6). Before D3, it answers every stage 2 
 
 **Recommendation: (c) for stage 1 and stage 2.** The deciding reason: it is the only option with no copy that keeps one shader language (WGSL) and one GPU service (`gpu.zig`). DVUI becomes one more `wgpu-native` host, and its display works like Blitz's: the UI renderer and the GPU kinds share one device. One path serves both stages, so no read-back code is written and then thrown away.
 
-**How (c) works**
+How (c) is built (0.0.9, `window-gpu`):
 
-- Device. `gpu.zig` makes the device at host start. DVUI's first window needs it. Kind 120 returns the same device.
-- Render module (Boink-owned, `dvui/host/wgpu_render.zig`; written so that it can go upstream as `render/wgpu.zig`): one pipeline for DVUI's vertex (position, colour, UV), three blend states for `textureBlend` (over, add, copy), the clip rect as a scissor, `Rgba8Unorm` textures, render targets with `RENDER_ATTACHMENT`, `readPixels` and `textureReadTarget` through a copy to a mapped buffer. One added function wraps a `gpu.zig` texture as a `dvui.Texture`.
-- Platform. DVUI's SDL backend sends its render calls to the module and makes no `SDL_Renderer`, as the `glfw`, `wio` and `pugl` backends already do. It makes one `WGPUSurface` per SDL window, child windows included: on Linux from SDL's X11 or Wayland handles (`sdllib/include/SDL3/SDL_video.h:1653` to `:1664`), on Windows from the window's HWND, on macOS from the `CAMetalLayer` of `SDL_Metal_CreateView` (with `SDL_Metal_GetLayer`). Prefer an upstream patch to `sdl.zig`; until upstream takes it, carry it as Boink's `.custom` backend.
-- Threads. DVUI draws and presents on the UI thread's main stack. The GPU kinds run on the `gpu.zig` thread. Both use one queue, so submission order orders the work: `frame!` (kind 130) answers only after the dispatches before it are submitted, and the UI thread draws the texture after that answer. Unverified: that every `wgpu-native` object that both threads touch is safe to share.
-- Present. With no game loop, the surface uses `Mailbox` where the adapter has it, else `Immediate`. A present then never blocks the one thread that runs the tasks, which is the reason vsync is off today (`loop.zig:719` to `:722`). Stage 2 uses Fifo with frame latency 1 while a frame loop runs and the window is visible (`gpu-game-design.md` 2.5).
-- Stage 1 display. A `Storage` surface is a texture with the usages of section 6.6. The canvas draws it with `dvui.image`, as `dvui/host/widgets.zig:1526` draws images, and its shapes draw over it. Kind 130 marks the canvas dirty, wakes the window and answers after the next present. Kinds 128 and 129 take the size from the walk's tag rect in device pixels.
-- No GPU. With no adapter, DVUI cannot draw a window, so the host reports the error of section 6.13. Boink's headless suites use DVUI's `testing` backend, which draws nothing, so they do not change.
+| Part | As built |
+| --- | --- |
+| Device | `gpu.zig` makes the device when the GPU host starts (start order in 6.13). Kind 120 returns the same device. wgpu-native is loaded by `dlopen` beside the program (`$BOINK_WGPU_LIB` first) |
+| Backend | `platforms/dvui/host/gpu_backend.zig`: a DVUI `.custom` backend over DVUI's `sdl.zig`. The platform part is `sdl.zig` (events, clipboard, cursor, text input, AccessKit, title, child windows). The render part records DVUI's calls into a frame record (`hostlib/gpu/uiframe.zig`, `uirec.zig`). The UI thread never calls wgpu. DVUI's own renderer is a 1x1 software renderer that nothing draws with |
+| Frame record | Per window and per frame: the texture creates, updates and destroys; the passes (a DVUI target or the window); the draws (texture or canvas, blend, scissor, vertex and index ranges). Vertices are DVUI's 20-byte `Vertex`. About 0.1 to 0.4 MB at 1080p, in place of the 8.3 MB picture of the read-back path |
+| Present thread P | `hostlib/gpu/present.zig`: one thread for all windows. It owns the surfaces (one `WGPUSurface` per SDL window), the DVUI pipeline, the texture and target tables. It draws each record in one pass and presents with Fifo and frame latency 1 |
+| Canvas | `<canvas gpu="NAME">` draws the canvas texture of G as a draw of P's pass, under the canvas's shapes. No copy, no swizzle, no upload, no `screen` call |
+| Order | A frame list of turn f goes to G. P draws record f only after G has run that list, so the queue order is the app's order. Two record slots per window keep the UI thread from waiting |
+| `frame!` (kind 130) | Marks the canvas dirty and answers after P has presented the record that draws it. With no window shown (hidden or occluded), it answers at once |
+| Resize | P configures the surface again on a size change, and on `Outdated` or `Lost`. `SuccessSuboptimal` is presented as it is |
+| Device lost | G answers the app with status 11. P stops, and the host exits 1 with `[host] GPU device lost: <why>` |
+
+Device lock (wgpu-native v29.0.1.1): wgpu-core 29 holds the device's fence lock across a surface acquire (up to a fixed 1000 ms timeout) and across a present. A submit or poll of G then waits for P: spike DVP0 measured G stalls of up to 2.5 s. P holds `DeviceLock` (`gpu.zig`) around acquire, present, configure, and its create and encode calls. G tries the lock at the start of each round and defers the round when P holds it, so G does not wait for P. Error scopes are one stack per device, so P pushes none, and its calls never overlap G's scopes. The note for wgpu-core 30: wgpu-core 30 has no fence lock across acquire and present. With a wgpu-native release on wgpu-core 30, P keeps the lock only around its creates and encodes. `Present.surfaceHold` in `present.zig` is the one place to change. Not verified here: a real GPU and display (the vsync wait), presents from P on macOS and Windows, and ASan or TSan runs.
+
+Pacing:
+
+| Case | Present | Turns and DVUI frames |
+| --- | --- | --- |
+| No frame loop | Fifo, latency 1 | On demand (an event, a dirty tree, DVUI's deadline). The cap of 60 frames a second stays |
+| Frame loop runs, window shown | Fifo, latency 1 | Each free record slot of the main window is the vsync signal: the next turn and the frame's DVUI draw. The 60 fps cap is off |
+| Window hidden, minimized or occluded (SDL events) | No acquire | No turns and no DVUI frames. A show or expose event resumes the loop |
+| Record throttled (no texture: the acquire timed out after 1000 ms, or the present failed) | P reports `throttled` | The loop stops and tries again after 250 ms, or at the next show or expose event |
+
+Stage 1 as built (0.0.9): The first build of this stage read the canvas back into an SDL texture (option (a)). Option (c) replaced it in the window host. The read-back stays only in the headless host and the spec hosts:
+
+| Host | Program | GPU kinds 120 to 131 | Display |
+| --- | --- | --- | --- |
+| `window` | A DVUI window app without the mark `boink:core.GpuDevice.open!` | Status 3, text `core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)`. No wgpu-native and no `libboink_gpu` in the program | SDL_Renderer, as before. The frame loop paces on a 60 Hz timer |
+| `window-gpu` | A window app with the mark (`boink build` and `boink dev` pick it) | In process, on wgpu-native (the design above) | No read-back |
+| `headless` | A `--headless` tool | `libboink_gpu` loaded by `dlopen` at the first kind (`$BOINK_GPU_LIB` first, else beside the program), with wgpu-native beside it. `Native.none` surfaces | No window. `screen` copies the storage texture to an offscreen texture, read back for `expect picture` and for tools only |
+
+| Part | As built |
+| --- | --- |
+| Kinds | 120 to 131 on `window-gpu` and `headless`, as on macOS and Android (one GPU thread, the task as the scope, a wait as 141's). 132 to 135 (render), 136 to 138 (command list and sent list, limits, wait) too. 139 and 143 to 149: status 3, `not on dvui` |
+| Element | `<canvas gpu="NAME">` (`Dvui.gpu`, prop `gpu`). The canvas gives the surface its content size in device pixels (128, 129). A surface whose canvas is not in the tree after a walk goes |
+| Specs | `spec-dvui-gpu -Dgpu`: the shared GPU specs (`gpu_specs` of scripts/spec-driver.sh) on the DVUI spec host (`libboink_gpu`, SwiftShader), with host mutants. `dvui-gpu-window` and `dvui-gpu-window-mutants -Ddvui -Dgpu`: `window-gpu` on SDL's offscreen driver and on an Xvfb swapchain, goldens of the offscreen target, the frame loop (input lines `window hide`, `show`, `turns`, `click SEL`), the failed starts of 6.13, and the test hooks `BOINK_GPU_TEST_SLOW_PRESENT` and `BOINK_GPU_TEST_THROTTLE` (check runs only). `gpu-present-x11` runs P on an X11 window. The CI job `gpu-x64glibc` runs the three steps on Linux x86_64 |
+
+#### Bundle size
+
+The DVUI bundle `roc-boink-dvui-platform` holds the GPU parts of each of its four targets (`scripts/package-dvui.sh`, `gpu_platform`):
+
+| Part | File names in the bundle | Where it is |
+| --- | --- | --- |
+| Window platform with the GPU host | `gpu.roc` | the root of the bundle |
+| GPU host library | `targets/T/libhost-gpu.a` | each target T |
+| wgpu-native library | `gpu/T/libwgpu_native.so` (x64glibc, arm64glibc), `gpu/T/wgpu_native.dll` (x64mingw), `gpu/T/libwgpu_native.dylib` (arm64mac) | `gpu/T/` |
+| License list | `gpu/wgpu-native.md` | the root of `gpu/` |
+
+| Item | Size |
+| --- | --- |
+| DVUI bundle before the GPU parts | 19.7 MB |
+| DVUI bundle with the GPU parts | 35.9 MB |
+| Increase | about 16 MB |
+
+Decision: the user accepted the increase of about 16 MB on the DVUI host artifact on 2026-12-24. The bundle keeps wgpu-native of each target.
+
+Option for later: `boink build` and `boink dev` download wgpu-native on first use, for the target of the app, from the wgpu-native release. They check its sha256 against a value pinned in boink, and they keep the file in the boink cache. The bundle then keeps only the GPU host libraries (about 21 MB).
+
+| Cost of the option | Effect |
+| --- | --- |
+| Network fetch | The first GPU build or dev run of an app needs the network |
+| Pinned hash | Each target has one pinned sha256 in boink, and each wgpu-native release changes them |
+| Offline build | A build without the network needs the file in the boink cache already |
 
 ### 6.12 Shader language with DVUI
 
@@ -617,8 +679,22 @@ This applies to every `wgpu-native` host (Android, macOS, DVUI) and, where it us
 
 - Do not force Vulkan. Each host allows the backends of its OS and lets `wgpu` choose: Vulkan, then OpenGL ES on Linux (compute needs GLES 3.1); D3D12 on Windows, with WARP (the software adapter) as the fallback adapter; Metal on macOS. Android uses Vulkan. The host sets the allowed set per OS, because `wgpu` may else take Vulkan on Windows (unverified).
 - Where Vulkan is missing on Linux: VMs (VirtualBox, VMware; QEMU has it only with virtio-gpu Venus), remote sessions (X forwarding, some VNC and RDP, WSL2), containers and CI runners with no GPU, minimal installs without the Vulkan loader or the Mesa Vulkan drivers, and old hardware (NVIDIA before Turing on nouveau, AMD before GCN, Intel before Haswell). On a real desktop with drivers from the last decade, Vulkan is almost always present.
-- CI: Mesa's lavapipe (software Vulkan) on Linux, under Xvfb for window tests; WARP on Windows. Unverified in Boink's CI.
-- No adapter: a clear user-facing error, never a window that just does not open. The status is 6, `NoGpu` (section 6.3); no new status is needed. Blitz, Android and macOS still draw their UI, so the app gets `Err(NoGpu)` and shows a message. DVUI draws its UI with the GPU, so its host writes the error to stderr, shows `SDL_ShowSimpleMessageBox` (which needs no renderer) and exits with a failure. The same applies when a surface cannot be made.
+- CI: Mesa's lavapipe or the SwiftShader ICD of the Playwright headless shell (software Vulkan) on Linux, under Xvfb, with `BOINK_GPU_FALLBACK=1`: the steps `gpu-present-x11`, `dvui-gpu-window` and `dvui-gpu-window-mutants` (job `gpu-x64glibc`). No Windows run of the DVUI GPU host yet. Unverified: a real GPU on Linux, Windows and macOS (the HW row).
+- No adapter, DVUI (`window-gpu`, as built): a clear user-facing error, never a window that just does not open. The GPU host runs these checks in order. The first failure writes one line to stderr and exits with code 1. No window shows before step 4.
+
+| Step | Check | Stderr line (with `[host]`) |
+| --- | --- | --- |
+| 1 | `wgpu-native` loads (`$BOINK_WGPU_LIB`, else beside the program) | `this app draws with the GPU: wgpu-native is missing (<path>: <why>)` |
+| 2 | Adapter, on the backends of the OS (Vulkan on Linux; D3D12 then Vulkan on Windows; Metal on macOS) | `this app draws with the GPU and needs Vulkan (Linux), Direct3D 12 (Windows) or Metal (macOS): no adapter (<backends>; <why>)` |
+| 2 | Device | `... no device (<adapter>; <why>)` |
+| 2 | GPU or present thread started | `this app draws with the GPU: ... did not start` |
+| 3 | SDL window (hidden) and its surface | `this app draws with the GPU: no surface on the window (<video driver>: <why>)` |
+| 4 | First frame handed to P | The window shows |
+
+- A failed start shows an error dialog (`SDL_ShowSimpleMessageBox`, title "<app> cannot start") after the line. No dialog in a check run (`BOINK_CHECK`, `--input`), with `BOINK_NO_DIALOG=1`, or when SDL has no video driver. Checks and specs never see a dialog.
+- Software adapters (lavapipe, SwiftShader, WARP) count as no adapter, unless `BOINK_GPU_FALLBACK=1` (CI and tests only). Linux uses Vulkan only; the GPU host has no OpenGL backend.
+- A device lost later: the host exits 1 with `[host] GPU device lost: <why>`, because nothing can draw the UI.
+- Plain `window` host (no GPU mark): no start checks and no GPU library. Its GPU kinds answer status 3 (6.11).
 - A GLES adapter below 3.1 draws the DVUI UI but has no compute: kind 121 answers 3, `Unsupported`.
 - Unverified: that `wgpu-native`'s OpenGL backend can make a surface on an SDL window under both X11 and Wayland (open question 9, spike S3).
 
@@ -730,19 +806,24 @@ DVUI can reuse the macOS pool's design and most of its code, because both run on
 
 The kernels reach the pinned compiler as text, in two stages (user decision, 2026-12-22). The generator app, built with the reify compiler, translates each kernel and writes `step.wgsl` and the others into the `mandelbrot` package, where they are committed. The package imports the text (`import "step.wgsl" as step_source : Str`) into a `Kernel` record, and the pinned compiler builds it and every app. Only a developer who changes a kernel runs the generator. `zig build wgsl-test` is optional and run by hand with `-Dreify-roc`; it is in no gate.
 
-No package imports `core` or a platform. The same `mandelbrot` release runs on web, Blitz and Android.
+No package imports a platform, and only `mandelbrot` imports `core` (from 0.0.9, for the command list and the GPU types). The same `mandelbrot` release runs on web, Blitz and Android.
 
 `floatexp` needs no WGSL primitive. It uses `F32.to_bits` and `F32.from_bits`, which the translator maps to `bitcast`.
 
 ### 8.2 The WGSL translator
 
-- Input: `Code(f)` where `f : Wgsl.Id, Inputs -> Out`. Use the `graph` view, so helpers become WGSL functions. Recursion is refused.
-- `Inputs` is a record. Each field is a `Wgsl.Buffer(T)` and becomes one read-only binding, in field order. `T` is a record of `F32`, `I32` and `U32` fields, or one of those scalars. With 4-byte fields only, std430 has no padding.
-- `Out` is a record of the same kind (one `read_write` buffer, written at `id`) or `Wgsl.Rgba` (the surface).
-- Grid form: the `Wgsl.Id` of an invocation is `gid.x + gid.y * (num_workgroups.x * 64)`, so a kernel runs under `dispatch!` and, for more than 65535 * 64 items, under `dispatch_grid!` with `x` of 4096 and `y` rows.
-- The cut: `Wgsl.Buffer.at`, the `Rgba` constructor. Builtins arrive as `Prim`s and map by a table.
-- Structure: a front end (description to kernel IR and layout) and a WGSL emitter (section 4.4). Stage 2 adds a render front end (`Wgsl.render`) on the same IR.
-- `Interp` extends the GLSL example with loops and gives the differential test.
+The user guide is [docs/gpu/WGSL.md](../gpu/WGSL.md). This section gives the design that the code follows.
+
+- Input: `Code(f)` where `f : Wgsl.Id, Inputs -> Out`. `compile` and `compile_with` use the `graph` view, so helpers become WGSL functions. A helper that takes a `Wgsl.Buffer` becomes one WGSL function for each set of input buffers it is called with. Recursion is refused.
+- `Inputs` is a record. Each field is a `Wgsl.Buffer(T)` and becomes one read-only binding, in field order. `T` is `F32`, `I32`, `U32` or `Bool`, or a record or tuple of them at any depth. A `Bool` is a `u32` in the buffer (1 or 0). Every leaf is 4 bytes, so std430 has no padding.
+- `Out` is one output or a record of outputs. One plain item or `Wgsl.Own(T)` is the buffer `result`. A record gives one buffer `out_<name>` for each field, in name order, after the inputs. The kinds are `Own`, `Scatter`, `Append` (a counter binding, then the items) and the bins `Sum`, `SumWrap`, `Min`, `Max` and `Or` of `U32` or `I32`. `Wgsl.Rgba` is the surface (a storage texture).
+- Grid form: the `Wgsl.Id` of an invocation is `gid.x + gid.y * (num_workgroups.x * W)`, where `W` is the workgroup size: 64 by default, and 32 to 256 in steps of 32 with `compile_with`. A row of the grid is `x` rounded up to whole workgroups. A kernel runs under `dispatch!` and, for more than 65535 * W items, under `dispatch_grid!` with `x` of 4096 and `y` rows.
+- The cut: `Wgsl.Buffer.at` (a read of an input) and `Wgsl.own` (an output, the value itself in WGSL). Builtins arrive as `Prim`s and map by a table (`Builtins.roc`).
+- Modules of `packages/wgsl`: `Wgsl.roc` (the API), `Walk.roc` (rows and regions to statements), `Interface.roc` (parameters and result to binding slots), `Layout.roc` (the kernel, the slots and the struct names), `Emit.roc` (the source, the helper functions and the entry), `Output.roc` (the writes of each output kind), `Builtins.roc`, `Ident.roc` (WGSL names), `Ty.roc`, `Refusal.roc` (the error type) and `Interp.roc` (the CPU run of the same description).
+- Struct names: the short name of a nominal type; `Module_Name` when two types share a short name; `S_` and a hash of the fields for a record with no nominal, and for a tuple. A struct with a `Bool` has a buffer form `Name_s`, and `Name_load` and `Name_store` convert between the two.
+- A refusal names the construct. An error at a node carries the row and the node, so `Wgsl.kernel` reports it at its Roc line.
+- The CPU twin is `Interp.run_outputs`. `tests/wgsl` compares each kernel with a direct call, checks its golden WGSL, and validates it with naga. `zig build wgsl-test` runs these with `-Dreify-roc`; no default gate needs the reify compiler.
+- `Wgsl.render` (vertex and fragment stages) is not in the package yet. Its sketch is in `gpu-game-design.md`.
 
 ### 8.3 The kernel
 
@@ -786,7 +867,7 @@ As built (M5, `packages/mandelbrot`):
 | Item | Built |
 | --- | --- |
 | Kernels | `direct` (F32), `shallow` (perturbation with Zhuoran rebasing in F32 alone, no table, for a pixel of `2^-60` and more), `perturb` (the same for every depth: floatexp and the bilinear approximation while `dz` is small, F32 turns while it is `2^-50` or more), `colour`, `reduce` (blocks of 16, chained until the CPU can add the rest, 4096 words), for a kept picture and the levels (8.6) `lay`, `carry_direct` and `carry_perturb`, and for the samples at rest (8.5) `flat`, `gather` and `resolve`. Functions in `Math`, WGSL in `*.wgsl`, records in `Kernels`, CPU twins in `Cpu` |
-| Generator | `tests/mandelbrot/gen.roc` and `zig build mandelbrot-kernels`. `perturb` uses the graph view (`Wgsl.compile`): the inline view of floatexp code crashes the reify compiler; the single call of `Math.perturb` is inlined, so its buffer reads are in `main` |
+| Generator | `tests/mandelbrot/gen.roc` and `zig build mandelbrot-kernels`. Each kernel uses `Wgsl.compile` (the graph view); the single call of `Math.perturb` is inlined, so its buffer reads are in `main` |
 | Orbit | `Orbit.reference(view)` in `BigFloat`, stored as `floatexp.Complex` (12 bytes: `e`, `im`, `re`) |
 | `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method, offset, table })`; every dispatch is a grid with rows of 4096 (8.2), so a surface holds up to 4096 * 65535 pixels; `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer. The coarse grid is the first pixel of each block of the full grid, so its work counts for the full grid |
 | Smooth count | a pixel has left the disk when `|z|^2 > 256`. Its word is the smooth count `n + 4 - log2(log2 |z|^2)` in 1/65536 (`Paint`, which has its own `log2`), `0` for nothing yet and `0xFFFF_FFFF` for inside. It does not depend on the limit, so a view has the same colours at two limits |
@@ -828,7 +909,7 @@ The differences with F64 are pixels at the boundary of the set, where the count 
 | View | center in `BigFloat`, height of the picture in `floatexp`. Drag pans, the wheel zooms about the pointer (a notch is a factor of `2^0.5`, as a glide of about a tenth of a second; notches add up), buttons zoom, go home, and go to two deep places |
 | Render | each new view is `ctx.latest!("render", render!)`: the older render stops at its next wait, its job is canceled and its `Task` buffers are freed. What it has drawn stays (8.6). A resize (`resized!`) draws again |
 | Motion | `live!`: every frame shows the view as it is now from the levels and the picture there are; `fill!` draws the levels ahead beside it (8.6). A view with no picture yet (a jump) starts with a coarse level |
-| Passes | `Render.refine!`: passes of about 30 ms by the clock (`Paced`: the first one is 240 million turns over all pixels, 80 million in `perturb`; the next ones follow the time of the last, but do not shrink when a shorter pass took as long as the one before: then the time is the wait for another program on the GPU), a count of the unfinished pixels and a present every 80 ms and at the end. A pass is short because a new gesture waits for the one that runs, and not shorter because at 3728 by 1512 the states alone take 13 ms to read and write. The status lines give the passes and the time by kind of work (`Render.Times`) |
+| Passes | `Render.refine!`: passes of about 30 ms of GPU time (`Paced`, the time from `Gpu.wait!`; the iterations of a pass are one command list, its count and colours a second one, and two passes are on their way: the first one is 240 million turns over all pixels, 80 million in `perturb`; the next ones follow the time of the last, but do not shrink when a shorter pass took as long as the one before: then the time is the wait for another program on the GPU), a count of the unfinished pixels and a present every 80 ms and at the end. A pass is short because a new gesture waits for the two that were sent, and not shorter because at 3728 by 1512 the states alone take 13 ms to read and write. The status lines give the passes and the time by kind of work (`Render.Times`) |
 | Samples | `rest!`, the last part of the render, in the full look only: `Sampler.run!` draws up to 15 more samples of each pixel at Halton (2, 3) places inside it and shows the mean of their linear light after 2, 4, 8 and 16. The surface is cut into up to 4 strips, drawn in the tile buffers. A pixel is flat when its 8 neighbours are within a quarter of an iteration, or all in the set: it takes no turns (`flat`), and its samples are its own count. The sum is 3 times 21 bits in 8 bytes, one buffer a strip and one spare, 10 bytes a pixel of the surface in all. `Samples.wanted` takes fewer samples when the first one is slow. The picture stays as it is, so a cancel loses only the samples |
 | Check | `checked!`, after the samples, for a `Perturb` picture that skipped iterations (`Check.skips`: a table, or a start of the series): `Check.run!` solves the rows at a quarter, half and three quarters of the height with nothing skipped, in pieces. Boundary pixels differ between any two right computations (6 to 10 % of a spiral view), so it solves them twice more, moved by about 1/256 of a pixel, and counts only the pixels on which the three agree within 1/16 of an iteration. More than 4 of those off by an iteration or more, and more than 1 in 200, is wrong (`Check.wrong`): then `Model.unsound` holds the center of the orbit, the table and the series are not used with it, the picture and the levels are dropped and the view is drawn anew. Measured by `tests/mandelbrot/check.roc` (CPU twins, 1920 by 1080): sound tables and series have at most 1 of 4893, ones that damage the picture 32 to 660. It takes 50 to 100 ms at 1864 by 756 (the GPU of 8.5's table). After such a failure a sample costs as much as the picture; when the picture took over 3 seconds, or the first strips say that the sample will, there is none (`Samples.hopeless`), and the page says "1 of 1" |
 | Rounding | near a cycle the rounding errors of an orbit are the same ones over and over, so they add up with the iterations and do not cancel. At a spiral at `2^-342` (13000 iterations) an orbit of nearest F32 points moved the picture by up to 0.26 pixel at its edge, and a table that rounded each merge to F32 by up to 0.29 more: 46 of 4870 steady pixels differed from the same rows with no table, and 134 of 4785 of those rows from F64 (1904 by 756). So the merges are in F64 (`Bla.Wide`) and only the entries are F32, and `Orbit.points` rounds each point so that it takes back the sum of the errors before it. Then none differ, in both comparisons, with no hi and lo pairs and the same kernels |
@@ -984,7 +1065,7 @@ What this means:
 
 ### 9.1 Shared test list
 
-One spec per kind group, run on each platform (GPU part: `tests/spec/specs/gpu_kinds.scm`, `gpu_owners.scm`, `gpu_surface.scm` on `tests/spec/gpu.roc`; on the web `zig build spec-web-gpu`; a host adds its name to their `hosts`): open, pipeline with a bad source (expect `Invalid`), upload and read round trip, dispatch of a doubling kernel, a stride mismatch, a stale handle (expect `Invalid`), a `Task`-owned buffer freed after a cancel, cancel during a dispatch, surface resize, a second mode for one surface name (expect `Invalid`), every kind of 120 to 149 that the host does not implement (expect status 3, `Unsupported`; for example 132 and 133 in stage 1, and the stage 2 kinds 134 to 136 and 143 to 149), a `Depth32` texture with the usages `Target` and `Sampled` together (expect success), a job that runs, a job that times out, a canceled job, an unknown job name. On DVUI after D0 and before D1: every kind from 120 to 149 answers `Unsupported`. After DP, the list runs on Linux, Windows and macOS. With no adapter, kind 120 answers `NoGpu` (on the DVUI testing backend). Headless Blitz screenshots use `vello_cpu`, which paints a GPU canvas blank. A headless Blitz run makes a wgpu device of its own (GPU7, `blitz/host/src/gpu_compute.rs`), so the GPU specs read back bytes on Blitz, not pixels from a screenshot.
+One spec per kind group, run on each platform (GPU part: `tests/spec/specs/gpu_kinds.scm`, `gpu_owners.scm`, `gpu_surface.scm`, `gpu_commands.scm`, `gpu_atomics.scm`, `gpu_send*.scm` on `tests/spec/gpu.roc`, `gpu_readback.scm` on `tests/spec/gpu_frame.roc`; on the web `zig build spec-web-gpu`; a host adds its name to their `hosts`): open, pipeline with a bad source (expect `Invalid`), upload and read round trip, dispatch of a doubling kernel, a stride mismatch, a stale handle (expect `Invalid`), a `Task`-owned buffer freed after a cancel, cancel during a dispatch, surface resize, a second mode for one surface name (expect `Invalid`), every kind of 120 to 149 that the host does not implement (expect status 3, `Unsupported`; for example 132 and 133 in stage 1, and the stage 2 kinds 134 to 136 and 143 to 149; the web answers 136 to 138, so the shared list leaves them out), a `Depth32` texture with the usages `Target` and `Sampled` together (expect success), a job that runs, a job that times out, a canceled job, an unknown job name. On DVUI after D0 and before D1: every kind from 120 to 149 answers `Unsupported`. After DP, the list runs on Linux, Windows and macOS. With no adapter, kind 120 answers `NoGpu` (on the DVUI testing backend). Headless Blitz screenshots use `vello_cpu`, which paints a GPU canvas blank. A headless Blitz run makes a wgpu device of its own (GPU7, `blitz/host/src/gpu_compute.rs`), so the GPU specs read back bytes on Blitz, not pixels from a screenshot.
 
 ## 10. Spikes and milestones
 

@@ -1,4 +1,5 @@
 import bigfloat.BigFloat
+import core.GpuDevice
 import floatexp.FloatExp
 import Orbit
 import Render
@@ -37,8 +38,8 @@ Rest :: [].{
 	## (`move!`). `bytes`: the orbit for a limit, with at least as many points as the picture's
 	## unless it left the disk (empty for `Direct`). `keep!` gets the picture, the spare buffer
 	## and the times after `times`, after each step that changes them.
-	deepen! : g, Render.Target(sf), Render.Picture(b), b, { base : U32, look : Render.Look, pace : Render.Pace, times : Render.Times }, (U32 => Try(Render.Bytes, [Canceled, Invalid(Str), ..e])), (Render.Picture(b), b, Render.Times => {}) => Try({ picture : Render.Picture(b), spare : b, times : Render.Times }, [Canceled, Invalid(Str), ..e])
-		where [g.Render.Compute(p, b, sf, t, e)]
+	deepen! : g, Render.Target(GpuDevice.Surface), Render.Picture(GpuDevice.Buffer), GpuDevice.Buffer, { base : U32, look : Render.Look, pace : Render.Pace, times : Render.Times }, (U32 => Try(Render.Bytes, [Canceled, Invalid(Str), ..e])), (Render.Picture(GpuDevice.Buffer), GpuDevice.Buffer, Render.Times => {}) => Try({ picture : Render.Picture(GpuDevice.Buffer), spare : GpuDevice.Buffer, times : Render.Times }, [Canceled, Invalid(Str), ..e])
+		where [g.Render.Compute(e)]
 	deepen! = |gpu, target, picture, spare, { base, look, pace, times }, bytes!, keep!| {
 		var $picture = picture
 		var $spare = spare

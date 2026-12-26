@@ -42,7 +42,9 @@
 //! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on the job threads of
 //!   `jobs.zig`, the same way: 141 waits, the asker's cancel or end cancels its jobs, the
 //!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
-//! - **GPU kinds** (120 to 131, GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
+//!   Services (150 opens and waits, 151 closes, 152 one message and its answer) run the app's
+//!   `roc_service` on threads of their own; no frame list sends to them yet.
+//! - **GPU kinds** (120 to 131, 136 to 138; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
 //!   and macOS (and their recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
 //!   GPU thread, wgpu-native loaded at the first kind), reached through the table
 //!   `boink_gpu_api`: Android links `libboink_gpu.a` (a weak reference), macOS loads
@@ -734,10 +736,27 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             jobs.cancel(num);
             return answer(200, 0, "");
         },
+        // `core.Worker` services (hostlib/jobs), task side only: a frame list's `Post` is not
+        // sent on this host.
+        150 => {
+            if (i.canceled) return answer(2, 0, "");
+            if (!jobs.servicesOn()) return answer(11, 0, "no services in main");
+            return jobWait(i, jobs.open(i.id, text, body));
+        },
+        151 => {
+            jobs.close(num);
+            return answer(200, 0, "");
+        },
+        152 => {
+            if (i.canceled) return answer(2, 0, "");
+            const id = jobs.askPort(i.id, num, body) orelse return answer(12, 0, "");
+            return jobWait(i, id);
+        },
         // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
-        120...131 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
+        // 136 `Gpu.submit!` and `Gpu.send!`, 137 `Gpu.limits!` and 138 `Gpu.wait!` go with them.
+        120...131, 136...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
         // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
-        132...139, 143...149 => return answer(3, 0, not_here),
+        132...135, 139, 143...149, 153...159 => return answer(3, 0, not_here),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
@@ -988,7 +1007,11 @@ fn doWorkDone(_: *anyopaque) void {
     workers.deliver();
     jobs.deliver();
     if (gpu_on) gpuDeliver();
+    if (after_work) |f| f();
 }
+
+/// Called at the end of `boink_engine_work_done` (the arrival turn of `frame_loop.zig`).
+pub var after_work: ?*const fn () void = null;
 
 // ---------------------------------------------------------------- core.Worker (kinds 140 to 142)
 //
@@ -1005,7 +1028,7 @@ fn jobSubmit(i: *Info, text: []const u8, body: []const u8) Answer {
 fn jobWait(i: *Info, id: u64) Answer {
     while (true) {
         if (jobs.answerOf(id)) |a| {
-            const r = answerBytes(a.status, 0, a.text, a.body);
+            const r = answerBytes(a.status, a.num, a.text, a.body);
             jobs.release(id);
             return r;
         }
@@ -1092,7 +1115,9 @@ fn gpuTable() ?*const gpu_api.Api {
         return t;
     }
     // Hidden: the link resolves it (to null without the archive), so the .so has no dynamic name for it.
-    const t = @extern(?*const gpu_api.Api, .{ .name = "boink_gpu_api", .linkage = .weak, .visibility = .hidden }) orelse return null;
+    var weak = @extern(?*const gpu_api.Api, .{ .name = "boink_gpu_api", .linkage = .weak, .visibility = .hidden });
+    // Volatile: else the optimizer takes the extern for readable and reads it before the null check.
+    const t = @as(*volatile ?*const gpu_api.Api, &weak).* orelse return null;
     return if (t.version == gpu_api.version) t else null;
 }
 
@@ -1185,6 +1210,24 @@ fn gpuDeliver() void {
     }
 }
 
+/// The command list of one turn of the frame loop, to the GPU thread in order with the
+/// kinds; false: the app has no GPU library, or no memory.
+pub fn gpuFrame(list: []const u8, frame: u64, arrival: bool) bool {
+    const g = gpuService() orelse return false;
+    return gpuTable().?.frame_list(g, list.ptr, list.len, frame, @intFromBool(arrival)) != 0;
+}
+
+/// The readbacks and reports of the frame lists since the last take; false: none. Drop with
+/// `gpuDropFrame`.
+pub fn gpuTakeFrame(out: *gpu_api.Answer) bool {
+    const g = gpu_svc orelse return false;
+    return gpuTable().?.take_frame(g, out) != 0;
+}
+
+pub fn gpuDropFrame(a: *gpu_api.Answer) void {
+    gpuTable().?.drop(gpu_svc.?, a);
+}
+
 /// A task ended: its `Task` resources go (design 6.3).
 fn gpuEndScope(id: TaskId) void {
     const g = gpu_svc orelse return;
@@ -1211,6 +1254,13 @@ fn gpuStop() void {
 /// 2 none came in `ms`.
 pub fn gpuWaitReply(ms: u64) u32 {
     if (!gpu_on or gpu_waits.items.len == 0) return 0;
+    return gpuWaitWake(ms);
+}
+
+/// A test run's wait for the next wake of the GPU thread (`await-frame`): 1 it came (or one
+/// is not delivered yet), 2 none in `ms`.
+pub fn gpuWaitWake(ms: u64) u32 {
+    if (!gpu_on) return 2;
     var ts: GpuTimespec = undefined;
     _ = clock_gettime(0, &ts);
     const end_ns = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec)) + ms * std.time.ns_per_ms;

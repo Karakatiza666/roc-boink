@@ -4,12 +4,14 @@ The features of Boink beyond the first app, one section each: shared state, task
 
 ## Contents
 
+- [Install](#install)
 - [Editors](#editors)
 - [Script blocks: what is public](#script-blocks-what-is-public)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
 - [GPU compute and workers](#gpu-compute-and-workers)
+- [Games with rocconstein](#games-with-rocconstein)
 - [HTTP](#http)
 - [Loads and the cache](#loads-and-the-cache)
 - [Storage](#storage)
@@ -31,6 +33,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
+- [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
 - [An iOS app](#an-ios-app)
@@ -40,11 +43,15 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Plugins](#plugins)
   - [The markdown plugin](#the-markdown-plugin)
 
+## Install
+
+Install boink with Talon 0.0.5 or later: `tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned`. The flag makes Talon build boink with the Roc nightly that the release pins; without it, Talon can use another installed compiler.
+
 ## Editors
 
 `boink lsp` is the language server of `.boink` files: diagnostics as you type, a `roc check` on save mapped to the `.boink` lines, completion, hover and go to definition ([docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.2). On a target with native elements (macOS, DVUI, Android, iOS), completion in a start tag offers the attributes of that element (`<column ` offers `spacing`, `padding` and `pose`), then the attributes of every element. Each release has editor plugins of its own version:
 
-- **VS Code**: `boink-vscode-VERSION.vsix` from the release (`code --install-extension boink-vscode-0.0.8.vsix`). Highlighting of HTML, Roc holes and scripts, blocks, directives and CSS; the language server; outline and folding. It runs `boink.path` when set, else the boink of its own release, downloaded once from the release and checked against its SHA-256 (`boink.version`: `"latest"` or a tag picks another), else `boink` on `PATH`. Source and settings: [editors/vscode](../editors/vscode/README.md).
+- **VS Code**: `boink-vscode-VERSION.vsix` from the release (`code --install-extension boink-vscode-0.0.9.vsix`). Highlighting of HTML, Roc holes and scripts, blocks, directives and CSS; the language server; outline and folding. It runs `boink.path` when set, else the boink of its own release, downloaded once from the release and checked against its SHA-256 (`boink.version`: `"latest"` or a tag picks another), else `boink` on `PATH`. Source and settings: [editors/vscode](../editors/vscode/README.md).
 - **Zed**: `editors/zed` (`zed: install dev extension`), with the tree-sitter grammar `editors/tree-sitter-boink`. It runs `lsp.boink.binary` when set, else `boink` on `PATH`, else the boink of its own release, downloaded once.
 
 ## Script blocks: what is public
@@ -417,21 +424,24 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 
 | Part | What it runs | Where it runs |
 |---|---|---|
-| `GpuDevice` and `Gpu` | Compute kernels, written as WGSL text, with buffers, textures and a surface | The GPU of the host. The surface is `<canvas data-gpu="NAME">` on the web and Blitz, and `<gpu-surface name="NAME">` on macOS and Android |
+| `GpuDevice` and `Gpu` | Compute kernels, written as WGSL text, with buffers, textures and a surface | The GPU of the host. The surface is `<canvas data-gpu="NAME">` on the web and Blitz, `<gpu-surface name="NAME">` on macOS and Android, and `<canvas gpu="NAME">` or `<canvas data-gpu="NAME">` on DVUI |
 | `Worker` | A pure Roc function with a name, called a job | A thread of a pool, or a dedicated web worker |
+| `Worker` services | A pure state machine with a name, called a service: it keeps its state between messages | A thread for each service, or a dedicated web worker with one wasm instance for each service |
 
 Both are called from a task, because each call can wait. A handler starts the task with `ctx.latest!` or `ctx.run!` (see [Tasks](#tasks)).
 
+The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the `wgsl` package translates to WGSL at build time: see [WGSL: Roc kernels for the GPU](gpu/WGSL.md).
+
 ### Which hosts answer
 
-| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | Other GPU kinds (132 to 139, 143 to 149) |
-|---|---|---|---|
-| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | `Unsupported` |
-| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | `Unsupported` |
-| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` |
-| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | `Unsupported` |
-| iOS | `Unsupported` | Yes | `Unsupported` |
-| DVUI (Linux, macOS, Windows) | `Unsupported` | Yes | `Unsupported` |
+| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150, 151) | Other GPU kinds (132 to 139, 143 to 149) |
+|---|---|---|---|---|
+| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
+| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
+| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
+| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
+| iOS | `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
+| DVUI (Linux, macOS, Windows) | Yes, in a window app that `boink build` or `boink dev` builds (the app calls `GpuDevice.open!`, so it gets the GPU host). wgpu-native must be beside the program. A `--headless` tool: yes, with `libboink_gpu` and wgpu-native beside it. A window app built by plain `roc build` has no GPU host: `Unsupported`. No adapter: the app does not open (see "GPU in a DVUI window") | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game`, in a window app with the GPU host and in a `--headless` tool. The others: `Unsupported` |
 
 `Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
 
@@ -476,7 +486,7 @@ The bytes, with no header and no padding: the mip levels in order (level 0 first
 | `Rgba32Float` | 16 |
 | `Depth32`, `Depth24Stencil8` | No bytes |
 
-`GpuDevice.sampler!` takes `filter` (`Nearest` or `Linear`) and `wrap` (`Clamp`, `Repeat` or `Mirror`). Optional fields: `wrap_u`, `wrap_v` and `wrap_w` (default `wrap`), `compare` (default `None`, else a comparison sampler), `anisotropy` (default 1; above 1 needs `Linear`), `lod_min` and `lod_max` (default 0 and 32). No host makes samplers yet: each answers `Unsupported`.
+`GpuDevice.sampler!` takes `filter` (`Nearest` or `Linear`) and `wrap` (`Clamp`, `Repeat` or `Mirror`). Optional fields: `wrap_u`, `wrap_v` and `wrap_w` (default `wrap`), `compare` (default `None`, else a comparison sampler), `anisotropy` (default 1; above 1 needs `Linear`), `lod_min` and `lod_max` (default 0 and 32). The web and Blitz make samplers; the other hosts answer `Unsupported`.
 
 | Answer | When |
 |---|---|
@@ -517,6 +527,42 @@ sum! = |io| {
 
 A name that is not in `jobs` answers `Lost`. The web app needs `worker-src blob:` in its Content-Security-Policy when it has its own policy (see [Deploy a site](RECIPES.md#deploy-a-site)).
 
+### A service
+
+A service is a job that lives: a pure start and a pure step, with a state that stays between messages. The app lists its services in `main`, and a task opens one with start bytes and closes it:
+
+```roc
+# The state is the sum of the bytes so far. Each message gives the next state and an answer.
+counter : Worker.Service
+counter = Worker.service("counter", |_start| Ok(0.U64), |n, msg| {
+	next = msg.fold(n, |a, b| a + b.to_u64())
+	(next, next.to_str().to_utf8())
+})
+
+main = App.{ init!, view, services: [counter] }
+
+open_counter! : Io(Model) => Try({}, [Canceled])
+open_counter! = |io| {
+	match Worker.open!(io, counter, []) {
+		Ok(port) => io.write!(|m| { ..m, counter: Ok(port) })
+		Err(e) => io.write!(|m| { ..m, counter: Err(Worker.message(e)) })
+	}
+	Ok({})
+}
+```
+
+| Call | What it does |
+|---|---|
+| `Worker.service(name, start, step)` | A service for `main.services`. `start` makes the first state from the start bytes; `step` gives the next state and the answer of one message |
+| `Worker.open!(io, service, bytes)` | Starts the service on its own thread and gives its `Worker.Port`. `Lost(text)` when `start` gives an error or crashes, or the name is not in `services` |
+| `Worker.close!(io, port)` | Stops the service. Its later messages are refused |
+
+A service does not belong to the task that opened it: it lives until `close!` or the end of the app. It steps its messages one at a time, in order, and gives one answer for each. The state is held in the step's closure, so the state type stays hidden and a step changes the state in place, with no copy. A service that crashes is lost, and its port refuses messages.
+
+On the web, Blitz and DVUI a frame loop (`main.game`) sends a message with the `post` record of its command list, `Encoder.post(port, stamp, bytes)`, and does not wait. Each post gets one answer in a later turn, in `Frame.Input.mail`: the tag is the port, `stamp` is the one of the post, and the status is 200, 11 (the service was lost) or 12 (the port is closed or lost). A crash also gives the report `ServiceLost(port, text)`, and a port with more than 8 messages waiting gives `ServiceBehind(port, count)` once. An answer also starts an `Arrival` turn when the last turn set `on_arrival`.
+
+On the web, Blitz and DVUI a frame loop reads the keyboard and the mouse in `Frame.Input.controls` (`core.Controls`), with no handler: `key_down` and `button_down` are the state at the turn, `key_pressed` and `button_pressed` are what went down since the last frame, `pointer` is the place on the surface in device pixels and `mouse_delta` the motion in CSS pixels (the raw motion under the pointer lock of `onpointerdown|lock`). Keys are those of the whole page or window, except while a text field has the focus. A button counts when it is pressed on the surface, or under the lock. On the web, give the `<canvas>` a `tabindex`: while it has the focus, or the pointer is locked, the arrows, Space, PageUp, PageDown, Home and End do not scroll the page (a chord with Control, Alt or Meta stays the browser's). The web code of the facts is the add-on `controls.js`, which `boink build` puts in a site only for an app that reads a fact. A lost focus releases every key and button. Input does not wake an `Idle` loop. For a simulation with a fixed step, keep a `Frame.Clock` in the model and call `Frame.advance` with `now_ns`.
+
 ### Stopped jobs
 
 | Host | How a timeout or a cancel stops the job | Roc memory of the stopped job |
@@ -534,9 +580,42 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `scripts/macos.sh bundle` does it for a bundle |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
 | Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
-| iOS, DVUI | Nothing. Neither has a GPU path | Not needed |
+| DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
+| iOS | Nothing. It has no GPU path | Not needed |
 
 `wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file.
+
+### GPU in a DVUI window
+
+A window app that calls `GpuDevice.open!` draws its widgets through wgpu-native, on the same device as its kernels. A GPU canvas (`<canvas gpu="NAME">`) is one of the textures of that drawing, so a frame does not copy the picture to the CPU. The window opens with its first frame. The frame loop of `main` runs at the pace of the window's presents, with no cap of 60 frames a second.
+
+`boink build` and `boink dev` choose this host by themselves. An app that calls `GpuDevice.open!` is built again on the GPU platform of the release bundle, and `boink` puts these files beside the program:
+
+| File | Platform |
+|---|---|
+| `libwgpu_native.so` | Linux x86_64 and arm64 |
+| `wgpu_native.dll` | Windows x64 |
+| `libwgpu_native.dylib` | macOS (Apple silicon) |
+| `wgpu-native.md` | all targets: the license texts of wgpu-native and its Rust crates |
+
+Ship the library and `wgpu-native.md` with the program. Plain `roc build` does not add them, and it does not choose the GPU host: the window app then answers each GPU call with `Unsupported` and the text `core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)`. The window still opens.
+
+When the machine has no adapter, the app does not open. It writes one line to standard error and exits with code 1. Linux needs a Vulkan driver, Windows a Direct3D 12 or Vulkan driver, and macOS Metal:
+
+```
+[host] this app draws with the GPU and needs Vulkan (Linux), Direct3D 12 (Windows) or Metal (macOS): no adapter (Vulkan; ...)
+```
+
+The same happens when the library is missing (`wgpu-native is missing`, with the path it tried). The error dialog shows the same text, unless the run is a check run or `BOINK_NO_DIALOG=1` is set.
+
+| Variable | Effect |
+|---|---|
+| `BOINK_NO_DIALOG=1` | No error dialog. The line on standard error stays |
+| `BOINK_WGPU_LIB` | The path of wgpu-native to load, in place of the file beside the program |
+| `BOINK_CHECK=1` | A check run: no error dialog |
+
+Software adapters (lavapipe, SwiftShader, WARP) are not used for an app that a person runs. They count as no adapter, and the project's tests and CI set `BOINK_GPU_FALLBACK=1` to allow them.
+
 
 ### Examples
 
@@ -546,7 +625,40 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | `examples/mandelbrot` | A deep-zoom Mandelbrot on the web. The reference orbit is a `Worker` job, and the GPU draws the view |
 | `examples/blitz/mandelbrot` | The same app in a native window on Blitz, with the same tasks (`examples/mandelbrot/explorer`) |
 
-Both name released bundles in their headers. The package `mandelbrot` (the orbit, the kernels and the render) works by path from a checkout. It imports neither `core` nor a platform. Its numbers beyond `F64` are the released packages [bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [floatexp](https://github.com/Karakatiza666/roc-floatexp).
+Both name released bundles in their headers. The package `mandelbrot` (the orbit, the kernels and the render) works by path from a checkout. It imports `core` (a released bundle too) and no platform. Its numbers beyond `F64` are the released packages [bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [floatexp](https://github.com/Karakatiza666/roc-floatexp).
+
+## Games with rocconstein
+
+[rocconstein](https://github.com/Karakatiza666/rocconstein) is a game engine as pure Roc packages: entity stores, a fixed-step game spec, deterministic physics, GPU compute, drawing and input. Its packages import no platform. The package `rocco` of this repository connects them to Boink (`roc-boink/rocco` in a Talon registry). Apps import it as `rocco`.
+
+| Module | What it gives |
+| --- | --- |
+| `RoccoFrame` | the `Frame.Spec` of a game loop, the labels of a game, the `Frame.Out` of a turn, and the copy of draw commands into the command list of the frame |
+| `RoccoGpu` | the device and surface, the GPU objects of `Solid` (3D) and `Sprites` (2D) scenes, the resize loops, and the error line of a load task |
+| `RoccoWorker` | the physics service of the rocconstein package `phys-worker`, and how a load task opens it |
+| `RoccoInput` | the actions of the rocconstein package `input` from the controls of a frame |
+
+The header of an app names `rocco` and each rocconstein package that the app imports by URL. `core` is the core package of Boink, and `rb` is the core package of rocconstein:
+
+```roc
+app [Model, main] {
+	pf: platform "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-web-<hash>.tar.zst",
+	core: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-core-<hash>.tar.zst",
+	html: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-html-<hash>.tar.zst",
+	rocco: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/rocco-<hash>.tar.zst",
+	rb: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/core-<hash>.tar.zst",
+	draw: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/draw-<hash>.tar.zst",
+	input: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/input-<hash>.tar.zst",
+	phys_worker: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/phys-worker-<hash>.tar.zst",
+	roc: "<the Roc nightly of the release>",
+}
+```
+
+The `urls.txt` of each release gives the URLs, and its `header.roc` the Roc nightly.
+
+All rocconstein URLs of an app must be of one rocconstein release, the one that `rocco` names. Roc takes two URLs of one package as two packages with two sets of types, and the compiler refuses the mix. Roc-boink 0.0.9 names rocconstein 0.1.0.
+
+The [rocconstein README](https://github.com/Karakatiza666/rocconstein#readme) describes the packages and their examples.
 
 ## HTTP
 
@@ -2580,7 +2692,7 @@ A page uses it at the root with `<ul><TreeNode bind:node={tree} depth={0} /></ul
 | Writes | A handler writes through its node (`n.open = !n.open`, `n.kids = ...`, `bind:value={n.name}`) or `drop(k)` of an item of the each. A write refreshes the holes of that node only |
 | Reads | A node reads its own fields and the places under it. A field of the page that a node reads (`selected == n.id`) makes every level refresh when that field changes |
 | Inside a level | A level can use `Ctx` handlers, `{#if}`, `{#each}`, `{#match}`, `{#key}`, `{#await}`, `<boink:*>` elements, other snippets and other components. A component used in a level has the node of that level |
-| Not in 0.0.8 | The error REC PLACE for: `select=` or `lazy` on the edge each; slot content or a `{#snippet}` on a component that uses itself; a level in slot content; `drop(n)` of the node itself; `{@render Mod.view at p}` in the part. A module with a recursive part and a plain view, a slot or slot content gets REC PLACE too |
+| Not in 0.0.9 | The error REC PLACE for: `select=` or `lazy` on the edge each; slot content or a `{#snippet}` on a component that uses itself; a level in slot content; `drop(n)` of the node itself; `{@render Mod.view at p}` in the part. A module with a recursive part and a plain view, a slot or slot content gets REC PLACE too |
 | Two components | Components that use each other are the error COMPONENT CYCLE. It names the files and the uses. Put the components in one file as snippets |
 
 ### The cap and the cost
@@ -2609,7 +2721,7 @@ In an editor, a hover on the place where the next level renders says that it ren
 |---|---|
 | REC EDGE | A snippet of the part has two places where it renders the next level, or a place that is not in an `{#each}` over a list of the node. The message gives the fix |
 | REC ARG | A constant argument of the next level reads a node of the tree, or an argument is not passed on unchanged |
-| REC PLACE | A form of the table above that is not in 0.0.8. The message names the form |
+| REC PLACE | A form of the table above that is not in 0.0.9. The message names the form |
 | COMPONENT CYCLE | Two or more components use each other. The message lists the files and the uses |
 
 ## Component children: slots
@@ -2758,6 +2870,40 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later; a window background on Android 10 and 11). To use your own, put a resource of the same name in the host project (`drawable/splash_icon`, `color/boink_splash_background`, `mipmap/ic_launcher_foreground`, `color/ic_launcher_background`). On iOS replace `LaunchLogo`, `LaunchBackground` and `AppIcon` in `Assets.xcassets` of the host.
+
+## Run a web app in dev mode
+
+`boink dev` builds a web app, serves it and sends each change to the open page. boink serves the page itself, in its own process. The app needs only `boink` and `roc`: no Node.js runs.
+
+```sh
+boink new my-app
+cd my-app
+boink dev app.roc              # or: boink dev app.roc -- /about
+```
+
+boink prints the address on stderr at once, before the first build finishes:
+
+```
+boink dev: http://127.0.0.1:8788/ (watching /home/you/my-app)
+```
+
+The port is 8788 unless you give `--port=N`. A port that is in use gives `boink dev: port N is already in use` and exit code 1.
+
+| What you do | What happens |
+|---|---|
+| Change the markup | The page gets the new markup. No build runs, and the model stays |
+| Change the code | boink builds the app, and the page loads again. The model is kept when the new build can read the saved model |
+| Change a file in `www/` | The page loads again. No build runs |
+| Make a compile error | A panel shows the report over the page, under the line "boink dev: the build failed. The page runs the last good build." The page runs on |
+| Fix the error | The panel goes away |
+
+The server listens on `127.0.0.1` only, so no other computer reaches it. It answers a request only when the `Host` header names `127.0.0.1`, `localhost` or `[::1]`. The port in the header is not checked, so a forwarded port (a devcontainer, `ssh -L`) works. A request of the page that keeps the model also checks `Origin`: the same names, with the `http` scheme. A request with another name gets 403. This stops a web page on another site from reading the dev server through DNS rebinding.
+
+Files in `www/` and `app.wasm` answer one byte range (`Range: bytes=...`, status 206), so a `<video>` in `www/` seeks in `boink dev`. A path with no file extension gets the app's shell, so the routes of the app work after a reload.
+
+boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` header. No file of the web platform uses `SharedArrayBuffer`, so the page does not need cross-origin isolation. The `Cross-Origin-Embedder-Policy` header would also block cross-origin images and fonts that the page loads. An app that needs `SharedArrayBuffer` needs these headers, and the dev server does not add them.
+
+`--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles.
 
 ## Run a DVUI app in dev mode
 

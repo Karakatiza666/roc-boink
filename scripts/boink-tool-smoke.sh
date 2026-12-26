@@ -17,7 +17,9 @@
 # | 3    | `boink --version` prints `boink <.version of build.zig.zon>`                  |
 # | 4    | `boink check` of a copy of examples/todomvc exits 0; with ARCHIVED_BOINK, |
 # |      | its `check` and `emit` too, and the generated files are byte-identical |
-# | 5    | with TLN: `tln tool install <repo>/boink@VERSION --yes`, then the installed    |
+# | 5    | `boink dev` with no node on PATH (scripts/boink-dev-smoke.sh), the tool and, when  |
+# |      | given, ARCHIVED_BOINK; on Windows the tool imports only kernel32 and ntdll        |
+# | 6    | with TLN: `tln tool install <repo>/boink@VERSION --yes`, then the installed    |
 # |      | boink's `--version` is the same text                                           |
 #
 # Every wait has a deadline. The fake API binds 127.0.0.1 only and stops at the end.
@@ -84,8 +86,18 @@ if [ "$archived" != - ]; then
   cmp "$work/cmp/tool.emit" "$work/cmp/archived.emit" && echo "emit IDENTICAL ($(wc -c <"$work/cmp/tool.emit") B)" || bad "emit differs"
 fi
 
+echo "== 5. boink dev with no node on PATH"
+if [ -n "$win" ]; then
+  python3 -I "$root/scripts/pe-imports.py" "$(nat "$tool")" kernel32.dll ntdll.dll || bad "the imports of the tool boink.exe"
+fi
+for k in $kinds; do
+  b=$tool; [ $k = tool ] || b=$archived
+  echo "-- $k"
+  bash "$root/scripts/boink-dev-smoke.sh" "$b" "$roc" "$work/dev-$k" || bad "$k boink dev"
+done
+
 if [ -n "$tln" ]; then
-  echo "== 5. tln tool install $repo/boink@$version"
+  echo "== 6. tln tool install $repo/boink@$version"
   t=$work/talon; mkdir -p "$t/home" "$t/cache" "$t/appdata" "$t/tmp"
   # The compiler of the pin, as Talon installs it (toolchains/<id>/roc and .talon.json).
   n=$(cat "$root/.roc-version"); mkdir -p "$t/cache/roc/toolchains/$n"

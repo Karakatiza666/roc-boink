@@ -1,0 +1,16 @@
+{
+ "wgsl": "tests/wgsl/expected/double.wgsl",
+ "dispatch": 5,
+ "bindings": [
+  {
+   "binding": 0,
+   "size": 20,
+   "init": "000000000000c03f000010c06042a20d9ec97f7f"
+  },
+  {
+   "binding": 1,
+   "size": 20,
+   "expect": "expected/wgsl_double.1.hex"
+  }
+ ]
+}

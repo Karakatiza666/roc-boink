@@ -1,0 +1,95 @@
+> start
+= TEMPLATE 1 PROTO 18 ATTRDEF 5 HANDLER 2 SLOT 1 CLONE 1 TEXT 4 ATTR 1 | views 7 calls 6 blocks 1
+> frame 1000
+check: broken promise: frame loop: `Frame.Out.changed` left out a label: a hole changed from "0" to "1"
+= TEXT 1 | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4"
+    (button "menu")
+    (button "go")
+    (text :id "turns" "turns " "1")
+    (text :id "slow" "slow " "0")
+    (text :id "quiet" "quiet " "0")
+    (text :id "menu" "menu " "0")))
+> frame 1016
+= | views 0 calls 0 blocks 1
+> frame 1032
+= | views 0 calls 0 blocks 1
+> frame 1048
+= | views 0 calls 0 blocks 1
+> frame 1064
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4"
+    (button "menu")
+    (button "go")
+    (text :id "turns" "turns " "1")
+    (text :id "slow" "slow " "0")
+    (text :id "quiet" "quiet " "0")
+    (text :id "menu" "menu " "0")))
+> frame 1100
+check: broken promise: frame loop: `Frame.Out.changed` left out a label: a hole changed from "0" to "6"
+= TEXT 2 | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4"
+    (button "menu")
+    (button "go")
+    (text :id "turns" "turns " "6")
+    (text :id "slow" "slow " "1")
+    (text :id "quiet" "quiet " "0")
+    (text :id "menu" "menu " "0")))
+> frame 1116
+= | views 0 calls 0 blocks 1
+> click button "menu"
+check: broken promise: read set: after the "click" handler, whose write set the template states, a hole changed from "0" to "7"
+= TEXT 2 | views 0 calls 2 blocks 1
+> dump
+(window
+  (vstack :spacing "4"
+    (button "menu")
+    (button "go")
+    (text :id "turns" "turns " "7")
+    (text :id "slow" "slow " "1")
+    (text :id "quiet" "quiet " "0")
+    (text :id "menu" "menu " "1")))
+> frame 1132
+= | views 0 calls 0 blocks 1
+> frame 1148
+= | views 0 calls 0 blocks 1
+> frame 1164
+check: broken promise: frame loop: `Frame.Out.changed` left out a label: a hole changed from "0" to "10"
+= TEMPLATE 1 PROTO 3 CLONE 1 TEXT 3 | views 1 calls 0 blocks 2
+> frame 1180
+= | views 0 calls 0 blocks 2
+> dump
+(window
+  (vstack :spacing "4"
+    (button "menu")
+    (button "go")
+    (text :id "turns" "turns " "10")
+    (text :id "slow" "slow " "2")
+    (text :id "quiet" "quiet " "0")
+    (text :id "menu" "menu " "1")
+    (text "item " "10")))
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 2
+> click button "go"
+check: broken promise: read set: after the "click" handler, whose write set the template states, a hole changed from "0" to "10"
+= | views 0 calls 0 blocks 2
+> frame 1300
+check: broken promise: frame loop: `Frame.Out.changed` left out a label: a hole changed from "0" to "11"
+= TEXT 1 | views 0 calls 0 blocks 2
+> dump
+(window
+  (vstack :spacing "4"
+    (button "menu")
+    (button "go")
+    (text :id "turns" "turns " "11")
+    (text :id "slow" "slow " "2")
+    (text :id "quiet" "quiet " "0")
+    (text :id "menu" "menu " "1")
+    (text "item " "10")))

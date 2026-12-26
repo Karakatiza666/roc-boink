@@ -1,0 +1,21 @@
+test "frame write: a label left out is reported"
+ok 1 advance 16
+ok 2 wait 10
+ok 3 advance 16
+ok 4 wait 10
+ok 5 click css "#go"
+ok 6 click css "#omit"
+ok 7 advance 16
+ok 8 advance 16
+ok 9 advance 16
+ok 10 advance 16
+ok 11 advance 16
+ok 12 advance 16
+ok 13 advance 16
+ok 14 advance 16
+ok 15 advance 16
+ok 16 advance 16
+ok 17 wait 10
+ok 18 expect-promise "broken promise: frame loop: `Frame.Out.changed` left out a label: a hole changed from \"slow 0\" to \"slow 2\""
+ok 19 expect-law-fail "render slow 2, live DOM slow 0"
+passed 19 of 19

@@ -168,7 +168,7 @@ Inline :: [].{
 }
 
 ## No match yet (a search goes on).
-missing : [Ok(a), Err(e)] -> Bool
+missing : Try(a, e) -> Bool
 missing = |t|
 	match t {
 		Ok(_) => Bool.False

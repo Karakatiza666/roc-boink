@@ -51,6 +51,11 @@
 # and other host work (NV10, EF3b, LD3B, BLUAF; +12288, +16384). libhost.a stripped 51864086 -> 52216006
 # (+351920). counter 20320872 -> 20349800 (+28928), todos 22057880 -> 22172824 (+114944),
 # todomvc 22021016 -> 22131864 (+110848).
-counter 20349800
-todos 22172824
-todomvc 22131864
+# F2 (the frame loop and the GPU command list on Blitz; the user: "I approve raising Blitz limits", 2026-12-24),
+# base 7140977b and with F2, one build session, the steps of blitz-release-smoke run by hand: counter
+# 20349792 -> 20411232 (+61440), todos 22168720 -> 22205584 (+36864), todomvc 22131856 -> 22172816 (+40960);
+# libhost.a stripped 52227238 -> 52312164 (+84926). The base was already over the BL1 limits. The limits are
+# the measured sizes with F2 + 1 %, rounded up to a multiple of 8.
+counter 20615352
+todos 22427640
+todomvc 22394552

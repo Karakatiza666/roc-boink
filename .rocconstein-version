@@ -1,0 +1,5 @@
+# The rocconstein commit that packages/rocco and its checks build against
+# (scripts/fetch-rocconstein.sh). At the rocconstein 0.1.0 release it
+# moves to the tag commit (docs/RELEASING.md "rocconstein and roc-boink").
+repo=https://github.com/Karakatiza666/rocconstein
+commit=b1b5af9c66a20f15b1165330dce53cba1e12be2d

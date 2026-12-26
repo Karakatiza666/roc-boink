@@ -90,6 +90,11 @@
 //!     checks "line\nline"          tree check lines the run expects (a negative test): each
 //!                                  must come before the next `expect` line; others still fail
 //!     args "..."                   (first line) the init flags; `--boink-test` passes them to init!
+//!     window hide|show|turns       (the GPU host) the main window goes or comes back, as a
+//!                                  compositor does it; `turns` prints the frame loop's counts
+//!                                  and the records handed to P
+//!     window click SEL [@n]        (the GPU host) a click as SDL events (motion, down, up) to the
+//!                                  SDL window of the node, so the backend routes them
 //!
 //! As in the headless driver (`checks.zig`, `--boink-test`): `text "..."` in place of SEL, the
 //! exactly-one rule for interaction selectors (else `@n`), the nearest-match hint on a miss,
@@ -125,6 +130,8 @@ const decor = @import("decor.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
+/// The GPU host (`window-gpu`, gpu_backend.zig): DVUI draws through wgpu-native on the present thread.
+const gpu_host = @hasDecl(Sdl, "gpu_host");
 const Tree = tree_mod.Tree;
 const E = engine_mod.Engine(Tree);
 const NONE = tree_mod.NONE;
@@ -429,7 +436,7 @@ fn pump() void {
 
 fn law() bool {
     // After a dev swap the static render is the build's (dev.zig).
-    if (devmod.swapped) return true;
+    if (devmod.swapped or E.Core.framePending()) return true;
     var dump: std.ArrayList(u8) = .empty;
     defer dump.deinit(gpa);
     st.tree.dump(&dump);
@@ -559,6 +566,22 @@ fn frame() u32 {
         } else quitSubs("window");
     }
     return st.win.waitTime(end_micros);
+}
+
+/// The window facts of the frame loop, read from the main window: an occluded, minimized or
+/// hidden window stops it (an SDL event wakes the loop when that changes). Its vsync source is
+/// a 60 Hz timer.
+fn syncGameWindow() void {
+    const w = st.back.window;
+    const hidden = c.SDL_WINDOW_OCCLUDED | c.SDL_WINDOW_MINIMIZED | c.SDL_WINDOW_HIDDEN;
+    var ww: c_int = 0;
+    var wh: c_int = 0;
+    var pw: c_int = 0;
+    var ph: c_int = 0;
+    _ = c.SDL_GetWindowSize(w, &ww, &wh);
+    _ = c.SDL_GetWindowSizeInPixels(w, &pw, &ph);
+    const scale: f32 = if (ww > 0) @as(f32, @floatFromInt(pw)) / @as(f32, @floatFromInt(ww)) else 1;
+    tasks.gameWindow(c.SDL_GetWindowFlags(w) & hidden == 0, scale, std.time.ns_per_s / 60);
 }
 
 /// Widgets 3: the OS input focus of every OS window (`on_window_focus`; SDL's window
@@ -713,6 +736,11 @@ pub fn run(args_in: []const []const u8) u8 {
     // A close request of the last window is not a quit: the main window's `on_close`
     // decides; SDL_EVENT_QUIT then only comes from a signal.
     _ = c.SDL_SetHint(c.SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    // The GPU host: wgpu-native, the GPU thread and its device before the window (hostlib/gpu/start.zig).
+    if (comptime gpu_host) {
+        Sdl.check = st.check;
+        if (Sdl.startGpu(title, &tasks.gpuBoot)) |code| return code;
+    }
     st.back = Sdl.initWindow(.{
         .io = st.threaded.io(),
         .size = size,
@@ -725,6 +753,8 @@ pub fn run(args_in: []const []const u8) u8 {
         .org = "boink",
         .persist_window_geometry = false,
     }) catch |err| {
+        // The GPU host printed the line of its failed step.
+        if (comptime gpu_host) if (err == error.GpuStart) return 1;
         std.debug.print("[host] cannot open a window ({s}): {s}\n", .{ video, @errorName(err) });
         return 1;
     };
@@ -771,7 +801,18 @@ pub fn run(args_in: []const []const u8) u8 {
     // When DVUI wants its next frame (absolute ns; null: only on an event). 0: now.
     var dvui_at: ?u64 = 0;
     var dvui_us: u32 = 0;
+    var gpu_lost = false;
     while (st.open and tasks.exitCode() == null) {
+        // Nothing can draw the UI without the device.
+        if (comptime gpu_host) if (Sdl.gpuLost()) |why| {
+            std.debug.print("[host] GPU device lost: {s}\n", .{why});
+            gpu_lost = true;
+            break;
+        };
+        // The GPU host: the `frame!` calls that P has shown answer; with no window shown, at once.
+        if (comptime gpu_host) {
+            if (st.back.windowShown()) tasks.gpuPresented(Sdl.presentedCount(), st.check) else tasks.gpuUnshown();
+        }
         // Dev mode (`boink dev`, dev.zig): new markup is a frame now; SIGTERM saves the state
         // and ends the app through the shutdown below.
         // The dev warning of an each that is not lazy: the spec hosts only (`COUNTERS`), so the release host has no scan.
@@ -785,19 +826,43 @@ pub fn run(args_in: []const []const u8) u8 {
             },
             else => {},
         };
+        // The GPU host: a free record slot of the window is the vsync of `main.game`. Read before the
+        // pump (its arrival turns) and the turn; P only frees slots, so a free one stays free.
+        const slot_free = if (comptime gpu_host) st.back.slotFree() else true;
+        if (comptime gpu_host) tasks.gameSlot(slot_free);
         const p0 = roc.sched.now();
         pump();
         if (st.trace_loop) std.debug.print("[loop] pump {d} us\n", .{(roc.sched.now() - p0) / 1000});
         if (tasks.exitCode() != null) break;
+        // The frame loop of `main.game`: its vsync turn, when due.
+        syncGameWindow();
+        if (comptime gpu_host) {
+            if (Sdl.takeExposed()) tasks.gameExposed();
+            if (Sdl.takeThrottled()) tasks.gameThrottled();
+        }
+        tasks.gameTick();
+        // While the frame loop runs the display paces the frames, not DVUI's cap.
+        const looping = gpu_host and tasks.gameLoops();
+        if (comptime gpu_host) st.win.max_fps = if (looping) null else 60;
         // Frames only on demand: an event (input, a completion's waker, a refresh), a
         // write that dirtied the tree, DVUI's own deadline, or the input driver. A timer
         // that only wakes a task that writes nothing draws nothing.
         const now = roc.sched.now();
         const want_input = if (st.input) |in| in.needsFrame() else false;
         const due = if (dvui_at) |t| now >= t else false;
-        const framed = st.interrupted or st.tree.dirty or due or want_input;
+        const framed = st.interrupted or st.tree.dirty or due or want_input or (gpu_host and tasks.gpuFrameWanted());
+        // The GPU host: a frame only with a free record slot, so the UI never waits for P in a frame.
+        if (comptime gpu_host) if (framed and !slot_free) {
+            // Short while the frame loop runs: an arrival turn does not wait for the slot.
+            st.back.waitSlot(if (looping) 1 else 2);
+            continue;
+        };
         if (framed) {
             dvui_us = frame();
+            if (comptime gpu_host) {
+                tasks.gpuHanded(Sdl.handedCount());
+                tasks.gameDrawn();
+            }
             dvui_at = if (dvui_us == std.math.maxInt(u32)) null else roc.sched.now() + @as(u64, dvui_us) * 1000;
             // The model unmounted every window (an `on_close` that closes): the app ends.
             if (windows.mainWindow(&st.tree) == NONE) break;
@@ -808,15 +873,33 @@ pub fn run(args_in: []const []const u8) u8 {
         if (devmod.on()) wait_us = @min(wait_us, 50_000);
         if (st.input) |in| wait_us = @min(wait_us, in.afterFrame(settled(framed)));
         if (st.trace_loop) std.debug.print("[loop] frame {d}: wait {d} us (dvui {d}, tasks {?d} ns)\n", .{ st.frames, wait_us, dvui_us, tasks.waitBound() });
+        if (comptime gpu_host) {
+            // P wakes the loop for a held `frame!` and for the next vsync of the frame loop. The
+            // counts and the slot are read after this call, so no wake is lost.
+            Sdl.wantPresentWake(tasks.gpuHeld() or tasks.gameLoops());
+            if (tasks.gpuPresentable(Sdl.presentedCount())) wait_us = 0;
+            tasks.gameSlot(st.back.slotFree());
+        }
+        if (tasks.gameWait()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
         const got = st.back.waitEventTimeout(wait_us) catch false;
         // The backend answers false after an unbounded wait although only an event ends
         // it (`SDL_WaitEvent(null)` leaves the event queued). (`SDL_HasEvents` here
         // stalled for 1 s at times while IO threads pushed wake events.)
         st.interrupted = got or wait_us == std.math.maxInt(u32);
+        // P's wake alone answers a `frame!` and draws nothing.
+        if (comptime gpu_host) if (Sdl.takePresentWake()) {
+            st.interrupted = false;
+        };
         if (st.interrupted) st.woke_by_event += 1;
         if (st.trace_loop) std.debug.print("[loop]   woke ({s})\n", .{if (st.interrupted) "event" else "timeout"});
         st.wakeups += 1;
     }
+
+    if (comptime gpu_host) if (st.check) {
+        const readbacks, const waits = Sdl.counters();
+        std.debug.print("[host] gpu: display readbacks {d}, slot waits {d}\n", .{ readbacks, waits });
+        if (tasks.gameCounts()) |n| std.debug.print("[host] gpu: frame loop: {d} vsync turns, {d} arrival turns\n", .{ n[0], n[1] });
+    };
 
     // R17: cancel every task, their defers, flush stdio, stop the IO threads (the
     // window is still there: their wakers push SDL events until they stop).
@@ -845,7 +928,7 @@ pub fn run(args_in: []const []const u8) u8 {
     const tree_live = st.tree.liveCount();
     st.tree.deinit();
     if (st.input) |in| in.deinit();
-    const code: u8 = exit_code orelse 0;
+    const code: u8 = if (gpu_lost) 1 else exit_code orelse 0;
     if (!st.check) return code;
     const live_ok = roc.live.load(.monotonic) == 0 or stats.abandoned > 0 or roc.jobs.leaks() > 0;
     std.debug.print("[host] exit check: code {d} ({s}), live {d}{s}, tasks {s}, tree nodes {d}; {d} frames, {d} wakeups, {d} tasks started, {d} completions applied, {d} stale dropped, {d} misused, {d} check failure(s)\n", .{
@@ -953,6 +1036,8 @@ const Action = union(enum) {
     click_tag: struct { h: u32, k: u32 },
     /// SDL drop events at the node's center.
     drop: struct { h: u32, paths: []const u8 },
+    /// SDL pointer events of a left click at the node's center, to its SDL window.
+    sdl_click: u32,
     /// A click on a decoration button of window node `h`'s OS window (`decor.zig`).
     decor: struct { h: u32, b: decor.Button },
 };
@@ -1218,6 +1303,39 @@ const Input = struct {
                 if (td == null or !td.?.visible) return in.notYet(d.h, "has no decoration button (decorations not drawn by the app)");
                 _ = tw.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
                 in.click();
+            },
+            .sdl_click => |h| {
+                var buf: [16]u8 = undefined;
+                const tw = windows.windowOf(&st.walker, h, &st.win);
+                const td = tw.tags.get(tagOf(h, &buf));
+                if (td == null or !td.?.visible) return in.notYet(h, "has no visible DVUI widget");
+                // Physical pixels back to window coordinates, as SDL gives them.
+                const be: *Sdl = tw.backend.impl;
+                var ww: c_int = 0;
+                var pw: c_int = 0;
+                _ = c.SDL_GetWindowSize(be.window, &ww, null);
+                _ = c.SDL_GetWindowSizeInPixels(be.window, &pw, null);
+                const s: f32 = if (ww > 0) @as(f32, @floatFromInt(pw)) / @as(f32, @floatFromInt(ww)) else 1;
+                const at = td.?.rect.center();
+                const id = c.SDL_GetWindowID(be.window);
+                var ev = std.mem.zeroes(c.SDL_Event);
+                ev.type = c.SDL_EVENT_MOUSE_MOTION;
+                ev.motion.windowID = id;
+                ev.motion.x = at.x / s;
+                ev.motion.y = at.y / s;
+                _ = c.SDL_PushEvent(&ev);
+                for ([_]bool{ true, false }) |down| {
+                    ev = std.mem.zeroes(c.SDL_Event);
+                    ev.type = if (down) c.SDL_EVENT_MOUSE_BUTTON_DOWN else c.SDL_EVENT_MOUSE_BUTTON_UP;
+                    ev.button.windowID = id;
+                    ev.button.button = c.SDL_BUTTON_LEFT;
+                    ev.button.down = down;
+                    ev.button.x = at.x / s;
+                    ev.button.y = at.y / s;
+                    _ = c.SDL_PushEvent(&ev);
+                }
+                // One more frame: the pushed events go in.
+                dvui.refresh(null, @src(), null);
             },
             .drop => |d| {
                 var buf: [16]u8 = undefined;
@@ -1589,6 +1707,23 @@ const Input = struct {
         if (eq(u8, cmd, "checks") and w.len == 2) {
             var it = std.mem.splitScalar(u8, w[1], '\n');
             while (it.next()) |l| if (l.len > 0) in.want_checks.append(gpa, gpa.dupe(u8, l) catch oom()) catch oom();
+            return in.ok();
+        }
+        // The GPU host: `window hide|show` as a compositor does it, and `window turns` prints
+        // the frame loop's counts (tests/dvui/gpu).
+        if (gpu_host and eq(u8, cmd, "window") and w.len == 3 and eq(u8, w[1], "click")) {
+            const h = in.target(w[2], nth, "click") orelse return;
+            return in.event(h, "click", &.{.{ .sdl_click = h }});
+        }
+        if (gpu_host and eq(u8, cmd, "window") and w.len == 2) {
+            if (eq(u8, w[1], "hide")) {
+                _ = c.SDL_HideWindow(st.back.window);
+            } else if (eq(u8, w[1], "show")) {
+                _ = c.SDL_ShowWindow(st.back.window);
+            } else if (eq(u8, w[1], "turns")) {
+                const n = tasks.gameCounts() orelse [2]u64{ 0, 0 };
+                std.debug.print("[host] gpu: turns {d} {d} records {d}\n", .{ n[0], n[1], if (comptime gpu_host) Sdl.handedCount() else 0 });
+            } else return in.fail("window hide, show, turns or click SEL", .{});
             return in.ok();
         }
         if (eq(u8, cmd, "quit") and w.len == 1) {

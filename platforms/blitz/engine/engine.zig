@@ -717,6 +717,41 @@ export fn boink_engine_before_model() abi.RocBox {
     return m;
 }
 
+/// The frame loop (`roc_frame`): the engine's only reference to the model, so the step changes
+/// it in place. The host gives the new one back with `boink_engine_frame_put` before any other
+/// entry; no refresh runs.
+export fn boink_engine_frame_take() abi.RocBox {
+    enter("boink_engine_frame_take");
+    return E.MODEL;
+}
+
+export fn boink_engine_frame_put(model: abi.RocBox) void {
+    E.MODEL = model;
+    leave();
+}
+
+/// The labeled refresh of the frame loop (design 4.5): its part is at path `at`, then one call
+/// of `boink_engine_frame_label` for each label.
+export fn boink_engine_frame_init(at: [*]const u8, len: usize) void {
+    E.frameInit(at[0..len]);
+}
+
+export fn boink_engine_frame_label(label: [*]const u8, len: usize) void {
+    E.frameLabel(label[0..len]);
+}
+
+/// After a turn: 1 when the view refreshed (ops in the buffer) or a check found a stale hole.
+export fn boink_engine_frame_write(changed: u64, now_ns: u64, every_ns: u64, idle: bool) bool {
+    enter("boink_engine_frame_write");
+    defer leave();
+    return E.frameTurn(changed, now_ns, every_ns, idle);
+}
+
+/// The view is behind the writes of the frames (no render law until the next refresh).
+export fn boink_engine_frame_pending() bool {
+    return E.framePending();
+}
+
 /// The model now, with one more reference for the caller (`Host.model!`). A read
 /// entry: allowed from `boink_host_on_free`.
 export fn boink_engine_model(bh: u64) abi.RocBox {

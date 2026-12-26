@@ -609,14 +609,22 @@ pub fn Adapter(comptime R: type) type {
         pub fn dispatch(bh: Handle, hi: u32, ev: []const u8) bool {
             enter("boink_engine_dispatch");
             defer finish();
-            return runAct(bh, hi, ev, false);
+            return wrote(runAct(bh, hi, ev, false));
         }
 
         /// Run subscription `si` of block handle `bh` (a SUB record's block and index).
         pub fn fire(bh: Handle, si: u32, ev: []const u8) bool {
             enter("boink_engine_fire");
             defer finish();
-            return runAct(bh, si, ev, true);
+            return wrote(runAct(bh, si, ev, true));
+        }
+
+        /// Called after a handler, a reply or a task wrote the model (`frame_loop.zig`).
+        pub var on_write: ?*const fn () void = null;
+
+        fn wrote(ran: bool) bool {
+            if (ran) if (on_write) |f| f();
+            return ran;
         }
 
         fn runAct(bh: Handle, n: u32, ev: []const u8, sub: bool) bool {
@@ -813,7 +821,7 @@ pub fn Adapter(comptime R: type) type {
             R.dropCallable(r.f);
             E.DEPS = E.Compiler.writeMask(r.deps);
             E.refreshAll(.full);
-            return true;
+            return wrote(true);
         }
 
         // -------------------------------------------------------------------
@@ -923,6 +931,7 @@ pub fn Adapter(comptime R: type) type {
             E.DEPS = E.Compiler.writeMask(writes);
             E.refreshAll(.full);
             TASK_CALLS += E.STAT_CALLS;
+            _ = wrote(true);
         }
 
         /// The end of an await's task (`Host.settle!`, on the main stack): table `t` (owned)

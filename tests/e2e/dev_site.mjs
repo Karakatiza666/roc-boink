@@ -50,9 +50,6 @@ check(r.status === 200 && r.headers.get('content-type') === 'text/css', 'a top-l
 r = await get(`${base}/_boink/nope.js`);
 check(r.status === 404, '_boink/ serves only boink\'s files');
 
-// scripts/dev-web-mutants.sh: the fetch checks only (a mutant's browser checks fail slowly).
-if (process.argv[3] === '--no-browser') process.exit(fails ? 1 : 0);
-
 const browser = await chromium.launch({ env: browserEnv() });
 const page = await browser.newPage();
 const errors = [];

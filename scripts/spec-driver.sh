@@ -76,6 +76,14 @@ if [ "$host" != blitz ]; then
 	host_obj=$(abs "$1")
 	shift
 fi
+# spec-dvui-gpu (SPEC_DVUI_GPU=1): --gpu-lib=SO --wgpu-lib=SO, the GPU libraries of the spec host.
+while [[ ${1:-} == --gpu-lib=* || ${1:-} == --wgpu-lib=* ]]; do
+	case $1 in
+		--gpu-lib=*) export BOINK_GPU_LIB=$(abs "${1#--gpu-lib=}") ;;
+		*) export BOINK_WGPU_LIB=$(abs "${1#--wgpu-lib=}") ;;
+	esac
+	shift
+done
 mutant=1 only_mutants=0 part=
 case ${1:-} in
 	--no-mutant) mutant=0 part=${2:-} ;;
@@ -101,6 +109,20 @@ work=$work${part:+-${part%/*}of${part#*/}}
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm examples/dvui/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
+# The shared GPU specs on DVUI need libboink_gpu and wgpu-native (spec-dvui-gpu -Dgpu,
+# SPEC_DVUI_GPU=1): that run takes them alone, with the GPU mutants; spec-dvui leaves them out.
+gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_readback.scm tests/blitz/gpu_target/surface.scm tests/spec/specs/gpu_indirect.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_send_dvui.scm"
+dvui_gpu=0
+if [ "$host" = dvui ] && [ "${SPEC_DVUI_GPU:-}" = 1 ]; then
+	[ -n "${BOINK_GPU_LIB:-}" ] && [ -n "${BOINK_WGPU_LIB:-}" ] || { echo "spec-dvui: SPEC_DVUI_GPU=1 needs --gpu-lib and --wgpu-lib" >&2; exit 2; }
+	read -r -a specs <<<"$gpu_specs"
+	dvui_gpu=1
+elif [ "$host" = dvui ]; then
+	kept=()
+	for s in "${specs[@]}"; do case " $gpu_specs " in *" $s "*) ;; *) kept+=("$s") ;; esac; done
+	specs=("${kept[@]}")
+	unset BOINK_GPU_LIB BOINK_WGPU_LIB
+fi
 # SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
@@ -211,9 +233,15 @@ build_app() {
 		fi
 		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc" --opt="$opt")
 		# An app on released bundles (examples/blitz/mandelbrot): on this tree's packages too.
-		local deps=(--replace-dep "$dep" "$with") source_deps
-		source_deps=$("$root/scripts/source-deps.sh" "$dir/$src" "$(cd "$dir" && abs "$with")") || return 1
-		[ -z "$source_deps" ] || mapfile -t deps <<<"$source_deps"
+		local deps=(--replace-dep "$dep" "$with") source_deps source_pf words
+		source_pf=$(cd "$dir" && abs "$with")
+		source_deps=$("$root/scripts/source-deps.sh" "$dir/$src" "$source_pf") || return 1
+		if [ -n "$source_deps" ]; then
+			mapfile -t words <<<"$source_deps"
+			# An app that names a released platform has no path of one to replace.
+			case $source_deps in *"$source_pf"*) deps=() ;; esac
+			deps+=("${words[@]}")
+		fi
 		(cd "$dir" && "${cmd[@]}" "${deps[@]}" --output="$exe" "$src") >"$log" 2>&1
 	else
 		local cmd=("$roc" build $ROC_LOWER)
@@ -547,6 +575,25 @@ kill_seed_mutant() {
 	return 1
 }
 
+# spec-dvui-gpu: the GPU and frame loop host mutants of the DVUI spec host (tasks.zig `gpuMutant`), and no other.
+if [ $mutant = 1 ] && [ $dvui_gpu = 1 ]; then
+	kill_host_mutant tests/spec/specs/gpu_surface.scm dvui-gpu-unread "no picture read back after frame!" '^fail [0-9]* host "expect" "picture"' "at the first picture" || exit 1
+	kill_host_mutant tests/spec/specs/gpu_owners.scm dvui-gpu-scope-kept "the Task resources of an ended task kept" '^fail [0-9]* until ' "at the probe of the freed buffer" || exit 1
+	kill_host_mutant tests/spec/specs/gpu_kinds.scm dvui-gpu-free-ignored "a free (127) that frees nothing" '^fail [0-9]* until ' "at the stale handle" || exit 1
+	f=tests/spec/specs/gpu_frame.scm
+	kill_host_mutant $f dvui-frame-no-arrival "no arrival turn" '^fail [0-9]* expect-text' "at the first arrival turns" || exit 1
+	kill_host_mutant $f dvui-frame-arrival-flag "an arrival turn list sent as a vsync list" '^fail [0-9]* expect-text' "at the render pass of an arrival list" || exit 1
+	kill_host_mutant $f dvui-frame-hidden "turns while the window is hidden" '^fail [0-9]* expect-text' "at the hidden window" || exit 1
+	kill_host_mutant $f dvui-frame-throttled "turns while the vsync source is throttled" '^fail [0-9]* expect-text' "at the throttled source" || exit 1
+	kill_host_mutant $f dvui-frame-idle "Idle does not stop the loop" '^fail [0-9]* expect-text' "at the idle loop" || exit 1
+	kill_host_mutant $f dvui-frame-stats-kept "frame counters that a reset keeps" '^fail [0-9]* host "expect" "frame-stats"' "at the first counts" || exit 1
+	kill_host_mutant $f dvui-frame-no-stats "no FrameStats report" '^fail [0-9]* expect-text' "at the counted turn" || exit 1
+	kill_host_mutant $f dvui-frame-no-submit "kinds 136 and 137 not on DVUI" '^fail [0-9]* until ' "at the list of a task" || exit 1
+	kill_host_mutant tests/blitz/gpu_target/surface.scm dvui-gpu-target-unread "no picture of a Target surface after a list" '^fail [0-9]* host "expect" "picture"' "at the first picture" || exit 1
+	kill_host_mutant tests/spec/specs/gpu_send_dvui.scm dvui-gpu-no-wait "kind 138 (Gpu.wait!) not on DVUI" '^fail [0-9]* until ' "at the first waits" || exit 1
+	kill_host_mutant tests/spec/specs/gpu_readback.scm dvui-post-closed-dropped "a post with no services gives no mail" '^fail [0-9]* until ' "at the facts of the run" || exit 1
+	mutant=0
+fi
 if [ $mutant = 1 ]; then
 	# The counter without its +1 (SP3), and the timers app with a timer of 5 s, not 500 ms
 	# (SP3b: `advance` moves the simulation's clock, the seed starts it).
@@ -560,6 +607,20 @@ if [ $mutant = 1 ]; then
 	if [ "$host" != blitz ]; then
 		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-navigate-ignored "a push that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "push /link"' "at the held push of navigate" || exit 1
 		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-back-ignored "a Back that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "pop /"' "at the held Back" || exit 1
+	fi
+	# The labeled refresh of the frame loop (R4).
+	if [ "$host" = dvui ]; then
+		kill_host_mutant tests/spec/specs/frame_write.scm dvui-frame-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
+	fi
+	# `Post` and mail (W3, hostlib/jobs and tasks.zig).
+	if [ "$host" = dvui ]; then
+		f=tests/spec/specs/service_frame.scm
+		kill_host_mutant $f dvui-service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1
+		kill_host_mutant $f dvui-service-mail-dropped "the mail not given to the frame" '^fail [0-9]* expect-text' "at the first answer" || exit 1
+		kill_host_mutant $f dvui-service-mail-no-arrival "no arrival turn for mail" '^fail [0-9]* expect-text' "at the arrival turn" || exit 1
+		kill_host_mutant $f dvui-service-pass-posts "posts of a render pass in an arrival list sent" '^fail [0-9]* expect-text' "at the list with a pass" || exit 1
+		kill_host_mutant $f dvui-service-no-report "no ServiceLost report" '^fail [0-9]* expect-text' "at the crash" || exit 1
+		kill_host_mutant $f dvui-service-close-kept "a close that closes nothing" '^fail [0-9]* expect-text' "at the close" || exit 1
 	fi
 	# The form wiring on DVUI (BOINK_SPEC_MUTANT on both spec hosts): no `blur` when a text input
 	# loses the focus, focus requests dropped, `maxlength` ignored; on the walk also no error border.
@@ -587,6 +648,14 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/pointer.scm dvui-capture-ignored "|capture ignored" '^fail 39 expect-text css "#dragout" ' "at the move of the captured drag" || exit 1
 		kill_host_mutant tests/dvui/specs/pointer_dvui.scm dvui-samples-last-only "a frame's moves with the last sample only" '^fail 2 expect-text css "#inkout" ' "at the stroke's samples" || exit 1
 		kill_host_mutant tests/dvui/specs/pointer_dvui.scm dvui-local-of-window "local in window coordinates" '^fail 2 expect-text css "#inkout" ' "at the press's local point" || exit 1
+		# R3: the facts of core Controls (controls.zig).
+		f=tests/spec/specs/controls.scm
+		kill_host_mutant $f dvui-controls-typed-counted "a key in a text field is the game's" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-edges-kept "the presses kept past their turn" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-delta-kept "the motion kept past its turn" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-button-anywhere "a press off the surface counts" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-blur-kept "a lost focus releases no key" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
+		kill_host_mutant $f dvui-controls-no-raw-motion "no motion under the lock" '^fail [0-9]* expect-text css "#shown" ' "at the facts" || exit 1
 	fi
 	# SP3e: the typed parity checks, one app mutant per family, each killed at its typed check
 	# (scripts/spec-web.sh kills the same mutants on the web runner).
@@ -613,6 +682,96 @@ if [ $mutant = 1 ]; then
 		# is never sent.
 		kill_host_mutant tests/blitz/ignored/ignored.scm ignored-every-time "an ignored call that is a line every time" '^fail 7 host "expect" "log" #' "at the second port_send!" || exit 1
 		kill_mutant tests/blitz/ignored/ignored.scm 'ctx.port_send!("level", "1")' '{}' "an app that sends no port" '^fail [0-9]* host "expect" "log" "ignored port_send!' "at the port's line" || exit 1
+		# The frame loop and the command list (game.rs, BOINK_SPEC_MUTANT): the Blitz twins of the
+		# web's game.js mutants (scripts/spec-web-gpu.sh).
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-no-windows "a window binds the whole buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-window-size-0 "a window of size 0 is 0 bytes" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-no-stride-check "no stride check of a window" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-no-usage-rule "the usage rule is left to the GPU library" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-write-direct "every write goes straight to its buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-copy-swapped "the offsets of a copy are swapped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-clear-all "a clear clears the whole buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-read-at-0 "a read copies from offset 0" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-stamp-frame-swapped "an answer has the frame for the stamp" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-grid-yz-swapped "the y and z of a grid are swapped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_commands.scm game-limits-align "the limits give another window alignment" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_atomics.scm game-floor-groups "the workgroups of a dispatch are rounded down" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-answers-twice "an answer is given twice" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-frame-after "an answer has the frame after its list" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-no-arrival "no arrival turn" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-arrival-render-unsupported "a render op in an arrival turn is Unsupported" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-unrun-dropped "the reads of a list that did not run are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-post-silent "a Post gets no answer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-usage "the Indirect usage is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-align "the indirect offset is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-end "the end of the indirect arguments is not checked" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-draw-words "an indirect draw takes 3 argument words" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-indexed-words "an indexed indirect draw takes 4 argument words" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-dispatch-offset "an indirect dispatch ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-draw-offset "an indirect draw ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-indexed-offset "an indexed indirect draw ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-own "a dispatch writes its own argument buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-limits-no-indirect "the limits report no indirect ops" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		# Sent lists (game.rs, `Gpu.send!` and `Gpu.wait!`).
+		f=tests/spec/specs/gpu_send_results.scm
+		kill_host_mutant $f game-wait-oldest "wait! gives the oldest ticket, not the one asked for" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant $f game-send-error-dropped "the error of a sent list is dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant $f game-no-timestamps "no timestamps are asked for" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		f=tests/spec/specs/gpu_send.scm
+		kill_host_mutant $f game-submit-no-wait "a submit with no read does not wait" '^fail [0-9]* (until [0-9]* )?expect-text ' "while the GPU is held" || exit 1
+		f=tests/spec/specs/gpu_send_place.scm
+		kill_host_mutant $f game-ahead-ignored "ahead is ignored" '^fail [0-9]* (until [0-9]* )?expect-text ' "while the GPU is held" || exit 1
+		kill_host_mutant $f game-ahead-per-app "the lists in flight count for the app" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the other task's send" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_send_cancel.scm game-cancel-sends "a canceled send submits" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the counter" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_send_freed.scm game-send-before-place "a list is checked before the wait for its place" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the freed handle" || exit 1
+		f=tests/spec/specs/gpu_send_limit.scm
+		kill_host_mutant $f game-sent-all-kept "every ended list is kept" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant $f game-sent-drops-read "a list with a read is dropped too" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		f=tests/spec/specs/gpu_send_scope.scm
+		kill_host_mutant $f game-ticket-kept "a ticket outlives its scope" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the wait after the scope" || exit 1
+		kill_host_mutant $f game-send-silent "a failed list nobody waited for is silent" '^fail [0-9]* host "expect" "log" ' "at the log line" || exit 1
+		kill_host_mutant $f game-send-silent "a failed list that nobody waits for is silent" '^fail [0-9]* host "expect" "log" ' "at the log line" || exit 1
+		# The facts of core Controls (controls.rs).
+		f=tests/spec/specs/controls.scm
+		kill_host_mutant $f controls-typed-counted "the keys of a text field count" '^fail [0-9]* expect-text ' "at the facts after the field" || exit 1
+		kill_host_mutant $f controls-composing-counted "the keys of a composition count" '^fail [0-9]* expect-text ' "at the facts after the composition" || exit 1
+		kill_host_mutant $f controls-edges-kept "the press edges are kept" '^fail [0-9]* expect-text ' "at the second frame after the tap" || exit 1
+		kill_host_mutant $f controls-delta-kept "the motion is kept" '^fail [0-9]* expect-text ' "at the summed motion" || exit 1
+		kill_host_mutant $f controls-button-anywhere "a press off the surface counts" '^fail [0-9]* expect-text ' "at the press off the surface" || exit 1
+		kill_host_mutant $f controls-blur-kept "a lost focus releases nothing" '^fail [0-9]* expect-text ' "at the keys after the lost focus" || exit 1
+		kill_host_mutant $f controls-no-raw-motion "no raw motion under the lock" '^fail [0-9]* expect-text ' "at the motion under the lock" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_readback.scm game-no-loop "no frame loop" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		# Render (render.rs, game.rs): the Blitz twins of the web's render mutants.
+		f=tests/spec/specs/gpu_render.scm
+		kill_host_mutant $f render-no-cache "a second equal pipeline is made again" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-depth-test "a pipeline with no depth test" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-depth "no depth attachment" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-keep-clears "Keep clears the target" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-offsets-zero "the dynamic offsets are dropped" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-one-instance "an indexed draw of one instance" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-scissor "no scissor" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-viewport "no viewport" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-no-blend "no blending" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-write-rows "the rows of WriteTexture are read without their padding" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-write-origin "WriteTexture writes at the origin" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-write-bounds "a write past the edge is left to the GPU library" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-depth-size "a depth texture of another size is used" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-outside-pass "a draw outside a pass is taken" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-pass-in-pass "a pass inside a pass is taken" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-compute-in-pass "a dispatch inside a pass is taken" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-open-pass "an open pass is taken" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-sampled-target "a texture with no Target usage is a target" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant $f render-two-modes "a surface name in two modes" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
+		kill_host_mutant tests/blitz/gpu_target/surface.scm render-target-size-kept "a Target surface that keeps its size" '^fail [0-9]* host "surface-center" ' "at the wider canvas" || exit 1
+		kill_host_mutant tests/spec/specs/frame_write.scm game-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
+		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
+		f=tests/spec/specs/service_frame.scm
+		kill_host_mutant $f service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1
+		kill_host_mutant $f service-mail-dropped "the mail not given to the frame" '^fail [0-9]* expect-text' "at the first answer" || exit 1
+		kill_host_mutant $f service-mail-no-arrival "no arrival turn for mail" '^fail [0-9]* expect-text' "at the arrival turn" || exit 1
+		kill_host_mutant $f service-pass-posts "posts of a render pass in an arrival list sent" '^fail [0-9]* expect-text' "at the list with a pass" || exit 1
+		kill_host_mutant $f service-no-report "no ServiceLost report" '^fail [0-9]* expect-text' "at the crash" || exit 1
+		kill_host_mutant $f service-close-kept "a close that closes nothing" '^fail [0-9]* expect-text' "at the close" || exit 1
 		# RT5: the router's port on Blitz (nav.rs): a link inside the app that is no navigation, and a
 		# Back that moves nothing. FM5: `ctx.focus!` that takes the last match for the first, and an
 		# AccessKit tree with no invalid state.

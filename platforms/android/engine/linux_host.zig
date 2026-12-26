@@ -12,6 +12,8 @@ pub const boink_nav_mobile = true;
 /// The GPU kinds as on Android (tasks.zig); android-gpu-test links `libboink_gpu.a` and gives
 /// the wgpu-native of `$BOINK_WGPU_LIB`.
 pub const boink_gpu = true;
+/// The frame loop as on Android: the steps `frame`, `frame-visible`, `frame-state`, `await-frame`.
+pub const boink_frames = true;
 /// The shared root exports the test entries.
 pub const boink_test_entries = true;
 /// Zig panics go to `boink_host_fatal`, as in the library.

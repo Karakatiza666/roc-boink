@@ -53,14 +53,14 @@ Sent : TestHost.Sent(Model)
 record! : Sent => {}
 record! = |x| {
 	sent : List(Sent)
-	sent = Box.unbox(Host.cell_take!(0))
+	sent = Box.unbox(Host.cell_take!(Host.Slot.Slot(0)))
 	Host.cell_put!(0, Box.box(sent.append(x)))
 }
 
 drain! : {} => List(Sent)
 drain! = |{}| {
 	sent : List(Sent)
-	sent = Box.unbox(Host.cell_take!(0))
+	sent = Box.unbox(Host.cell_take!(Host.Slot.Slot(0)))
 	empty : List(Sent)
 	empty = []
 	Host.cell_put!(0, Box.box(empty))
@@ -71,7 +71,7 @@ hold! : Native.Held(Model) => {}
 hold! = |held| Host.cell_put!(1, Box.box(held))
 
 release! : {} => Native.Held(Model)
-release! = |{}| Box.unbox(Host.cell_take!(1))
+release! = |{}| Box.unbox(Host.cell_take!(Host.Slot.Slot(1)))
 
 cell : Native.Cell(Model)
 cell = { record!, drain!, hold!, release! }

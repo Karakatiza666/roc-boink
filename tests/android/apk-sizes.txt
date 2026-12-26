@@ -41,7 +41,10 @@
 #   so-arm64-v8a 1181128, 64 B over the GPU4 limit, from hostlib/jobs): so-arm64-v8a 1181128 to 1183864 (+2736 B), so-x86_64
 #   1319840 to 1322384 (+2544 B), apk 29916587 B and release-apk 5117614 B (inside their limits). New limits of so: the measured sizes.
 #   A GPU app (tests/android/gpu_tpl) also has libwgpu_native.so (7158184 B arm64, 8028136 B x86_64, stored) and about 75 KB of libboink_gpu.a.
-so-arm64-v8a 1183864
-so-x86_64 1322384
+# F5: the frame loop of `main.game` (Choreographer, the shared frame.zig and frame_loop.zig of macOS, kinds 136 and 137), measured on
+#   counter against ac07a54e: so-arm64-v8a 1183256 to 1189560 (+6304 B), so-x86_64 1321904 to 1328720 (+6816 B); apk and release-apk
+#   inside their limits. New limits of so: measured + 1 %, rounded up to 64 B (accepted by the user, 2026-12-24).
+so-arm64-v8a 1201472
+so-x86_64 1342016
 apk 29961216
 release-apk 5133248

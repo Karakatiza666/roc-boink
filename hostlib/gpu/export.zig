@@ -37,6 +37,15 @@ const heap: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
 
 const Host = struct { svc: *gpu.Service, wake: api.Wake, ctx: ?*anyopaque };
 
+/// The service options of the next `start` (the DVUI GPU host sets them; the defaults are those of
+/// Android and macOS).
+pub var options: struct { backends: gpu.Backends = .os, software: bool = true, fail_device: bool = false, no_screen: bool = false } = .{};
+
+/// The service of a handle of `start` (the DVUI GPU host, which links this file).
+pub fn serviceOf(s: *anyopaque) *gpu.Service {
+    return hostOf(s).svc;
+}
+
 fn wakeOf(ctx: ?*anyopaque, ticket: u64) void {
     const h: *Host = @ptrCast(@alignCast(ctx.?));
     h.wake(h.ctx, ticket);
@@ -53,7 +62,7 @@ fn start(wake: api.Wake, ctx: ?*anyopaque, host: [*]const u8, host_len: usize) c
         return null;
     };
     h.* = .{ .svc = undefined, .wake = wake, .ctx = ctx };
-    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name }) catch {
+    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name, .backends = options.backends, .software = options.software, .fail_device = options.fail_device, .no_screen = options.no_screen }) catch {
         heap.free(name);
         heap.destroy(h);
         return null;
@@ -76,6 +85,17 @@ fn submit(s: *anyopaque, kind: u32, num: u64, text: [*]const u8, text_len: usize
 fn take(s: *anyopaque, ticket: u64, out: *api.Answer) callconv(.c) u32 {
     const a = hostOf(s).svc.take(ticket) orelse return 0;
     out.* = .{ .status = a.status, .num = a.num, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
+    return 1;
+}
+
+fn frameList(s: *anyopaque, list: [*]const u8, list_len: usize, frame: u64, arrival: u32) callconv(.c) u32 {
+    hostOf(s).svc.frameList(list[0..list_len], frame, arrival != 0) catch return 0;
+    return 1;
+}
+
+fn takeFrame(s: *anyopaque, out: *api.Answer) callconv(.c) u32 {
+    const a = hostOf(s).svc.takeFrame() orelse return 0;
+    out.* = .{ .status = a.status, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
     return 1;
 }
 
@@ -110,7 +130,11 @@ fn surface(s: *anyopaque, name: [*]const u8, name_len: usize, native: ?*anyopaqu
     }
 }
 
-export const boink_gpu_api: api.Api = .{
+fn screen(s: *anyopaque, name: [*]const u8, name_len: usize) callconv(.c) u64 {
+    return hostOf(s).svc.screenSubmit(name[0..name_len]) catch 0;
+}
+
+pub export const boink_gpu_api: api.Api = .{
     .version = api.version,
     .start = &start,
     .stop = &stop,
@@ -121,4 +145,7 @@ export const boink_gpu_api: api.Api = .{
     .free = &freeHandle,
     .end_scope = &endScope,
     .surface = &surface,
+    .screen = &screen,
+    .frame_list = &frameList,
+    .take_frame = &takeFrame,
 };

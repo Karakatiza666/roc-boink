@@ -1,0 +1,87 @@
+test "GPU readback: frame lists, readbacks in order, all or nothing, arrival turns"
+ok 1 host "sim"
+ok 2 click css "#start"
+ok 3 await-work
+ok 4 advance 16
+ok 5 await-work
+ok 6 advance 16
+ok 7 await-work
+ok 8 advance 16
+ok 9 await-work
+ok 10 advance 16
+ok 11 await-work
+ok 12 advance 16
+ok 13 await-work
+ok 14 advance 16
+ok 15 await-work
+ok 16 advance 16
+ok 17 await-work
+ok 18 advance 16
+ok 19 await-work
+ok 20 advance 16
+ok 21 await-work
+ok 22 advance 16
+ok 23 await-work
+ok 24 advance 16
+ok 25 await-work
+ok 26 advance 16
+ok 27 await-work
+ok 28 advance 16
+ok 29 await-work
+ok 30 advance 16
+ok 31 await-work
+ok 32 advance 16
+ok 33 await-work
+ok 34 advance 16
+ok 35 await-work
+ok 36 advance 16
+ok 37 await-work
+ok 38 advance 16
+ok 39 await-work
+ok 40 advance 16
+ok 41 await-work
+ok 42 advance 16
+ok 43 await-work
+ok 44 advance 16
+ok 45 await-work
+ok 46 advance 16
+ok 47 await-work
+ok 48 advance 16
+ok 49 await-work
+ok 50 advance 16
+ok 51 await-work
+ok 52 advance 16
+ok 53 await-work
+ok 54 advance 16
+ok 55 await-work
+ok 56 advance 16
+ok 57 await-work
+ok 58 advance 16
+ok 59 await-work
+ok 60 advance 16
+ok 61 await-work
+ok 62 advance 16
+ok 63 await-work
+ok 64 advance 16
+ok 65 await-work
+ok 66 advance 16
+ok 67 await-work
+ok 68 advance 16
+ok 69 await-work
+ok 70 advance 16
+ok 71 await-work
+ok 72 advance 16
+ok 73 await-work
+ok 74 advance 16
+ok 75 await-work
+ok 76 advance 16
+ok 77 await-work
+ok 78 advance 16
+ok 79 await-work
+ok 80 advance 16
+ok 81 await-work
+ok 82 advance 16
+ok 83 await-work
+ok 84 until 48 expect-text css "#log" "reads 20 in order; values ok; frames ok; invalid 0 and 2; read of a list that did not run 9; kept 40; mail 12; render unsupported command 0; pass invalid 1; arrival turns yes"
+ok 85 expect-law
+passed 85 of 85

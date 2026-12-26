@@ -245,7 +245,7 @@ pub fn task_starts_pending() -> bool {
 /// Both DOMs are checked: the text DOM and, when there is one, the Blitz document.
 pub fn law() -> Option<(String, String)> {
     flush();
-    if !v().law_on {
+    if !v().law_on || engine::frame_pending() {
         return None;
     }
     let want_html = engine::render();

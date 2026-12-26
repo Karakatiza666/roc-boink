@@ -9,6 +9,7 @@
 #               the result prints `boink <version>` for --version and runs `boink check` of a
 #               copy of examples/todomvc, byte-identical to the archived boink; then Talon's
 #               own tln of that runner (Talon 0.0.5 or later) installs boink through the fake API.
+#               Both run `boink dev` with no node on PATH (scripts/boink-dev-smoke.sh).
 #               Both also run tests/release/boink_new_smoke.sh: `boink new` of the archived boink
 #               through the runner's curl (curl.exe on Windows) against a local server (BN1).
 # A separate workflow, not jobs of blitz-targets.yml: it does not need the web and Blitz

@@ -570,6 +570,20 @@ impl Spec {
         out
     }
 
+    /// `host surface-center CANVAS WIDTH HEIGHT RRGGBBAA`: the size of the GPU surface of the
+    /// canvas and the color of its center pixel.
+    fn surface_center(&mut self, canvas: &str, size: (u64, u64), color: &str) -> Result<(), String> {
+        let n = self.resolve(&Loc { by: By::Css(canvas.into()), nth: None })?;
+        let name = ui::blitz().attr(n, "data-gpu").ok_or("the element has no data-gpu")?;
+        let (w, h, pixels) = crate::gpu_compute::read_surface(&name)?;
+        let at = ((h / 2 * w + w / 2) * 4) as usize;
+        let got: String = pixels[at..at + 4].iter().map(|b| format!("{b:02x}")).collect();
+        if (u64::from(w), u64::from(h), got.as_str()) != (size.0, size.1, color) {
+            return Err(format!("the surface is {w}x{h} with {got} at its center, not {}x{} with {color}", size.0, size.1));
+        }
+        Ok(())
+    }
+
     /// The one element a locator names (the native runner's `Dom.resolve`); its window
     /// becomes the current one.
     /// `host surface CANVAS SHOT PERCENT` (CSS selectors): the pixels of the GPU surface of the
@@ -1089,11 +1103,20 @@ impl Spec {
                     let [_, _, canvas, shot, share] = w.as_slice() else { return Err("usage: host surface CANVAS SHOT PERCENT".into()) };
                     return self.surface(canvas, shot, share);
                 }
+                if w[1] == "surface-center" {
+                    let [_, _, canvas, width, height, color] = w.as_slice() else { return Err("usage: host surface-center CANVAS WIDTH HEIGHT RRGGBBAA".into()) };
+                    return self.surface_center(canvas, (num(width)?, num(height)?), color);
+                }
                 // `host wheel-at CANVAS FX FY DY`: `wheel` over a fraction of the box, not its middle.
                 if w[1] == "wheel-at" {
                     let [_, _, canvas, fx, fy, dy] = w.as_slice() else { return Err("usage: host wheel-at CANVAS FX FY DY".into()) };
                     let part = |v: &str| v.parse::<f32>().map_err(|_| format!("not a number: {v}"));
                     return self.wheel_in_box(canvas, part(fx)?, part(fy)?, f64::from(part(dy)?));
+                }
+                // `host gpu-hold`, `host gpu-release`: sent and submitted lists stay unfinished.
+                if w[1] == "gpu-hold" || w[1] == "gpu-release" {
+                    crate::game::hold(w[1] == "gpu-hold");
+                    return Ok(());
                 }
                 // `host gpu-task N`: the GPU handles that running tasks own.
                 if w[1] == "gpu-task" {

@@ -1,0 +1,15 @@
+test "GPU surface: one surface per name, its size, a frame"
+ok 1 host "sim"
+ok 2 host "gpu-surface" "pic" "40" "20"
+ok 3 click css "#surface"
+ok 4 await-work
+ok 5 advance 16
+ok 6 expect-text css "#log" "one surface; 40x20; framed"
+ok 7 host "expect" "picture" "pic" "40" "20"
+ok 8 host "gpu-surface" "pic" "size" "64" "32"
+ok 9 click css "#surface"
+ok 10 await-work
+ok 11 expect-text css "#log" "one surface; 40x20; framed | one surface; 64x32; framed"
+ok 12 host "expect" "picture" "pic" "64" "32"
+ok 13 expect-law
+passed 13 of 13

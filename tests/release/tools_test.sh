@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # scripts/release-tools.sh on the built binaries (scripts/release-tools.sh build, or build-one
-# for each target): the four boink archives and their checks pass, then three mutants, each on
+# for each target): the four boink archives and their checks pass, then five mutants, each on
 # a copy, must fail the check:
 #   1. the aarch64-macos binary without its LC_CODE_SIGNATURE load command (unsigned);
 #   2. manifest.json without the tool row of aarch64-linux;
 #   3. the x86_64-linux binary with the build machine's path (the repository root) in it;
-#   4. the x86_64-linux binary built without -Dversion (`boink --version` prints `boink dev`).
+#   4. the x86_64-linux binary built without -Dversion (`boink --version` prints `boink dev`);
+#   5. the x86_64-windows binary with an import of another DLL.
 # Each run has a time limit. Run from the repo root: bash tests/release/tools_test.sh
 . scripts/roc-env.sh
 set -euo pipefail
@@ -92,5 +93,17 @@ env ZIG_GLOBAL_CACHE_DIR="$root/.tmp/release-tools/zig-global-cache" timeout 300
 if run mut4 RELEASE_TOOLS_BIN="$stage/bin4"; then die "mutant 4: a boink built without -Dversion passed"; fi
 grep -q "printed 'boink dev', not 'boink $version'" "$stage/mut4.log" || { tail "$stage/mut4.log" >&2; die "mutant 4: no version message"; }
 echo "[tools-test] ok: mutant 4 (a boink built without -Dversion) fails"
+# 5. Another DLL in the Windows binary: the name of its ntdll import changed in place.
+cp -r "$build" "$stage/bin5"
+python3 -I - "$stage/bin5/x86_64-windows/bin/boink.exe" << 'PY'
+import sys
+p = sys.argv[1]
+d = open(p, "rb").read()
+assert d.count(b"ntdll.dll\0") == 1, d.count(b"ntdll.dll\0")
+open(p, "wb").write(d.replace(b"ntdll.dll\0", b"ntdl2.dll\0"))
+PY
+if run mut5 RELEASE_TOOLS_BIN="$stage/bin5"; then die "mutant 5: a boink.exe that imports another DLL passed"; fi
+grep -q 'imports ntdl2.dll' "$stage/mut5.log" || { tail "$stage/mut5.log" >&2; die "mutant 5: no import message"; }
+echo "[tools-test] ok: mutant 5 (boink.exe imports another DLL) fails"
 if [ -n "${TOOLS_TEST_LOGS:-}" ]; then cp "$stage"/*.log "$TOOLS_TEST_LOGS/"; fi
 echo "[tools-test] passed"

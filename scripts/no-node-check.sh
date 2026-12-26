@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# No source of boink names a Node program or script: a string literal of zig/boink/src that is
+# "node", "nodejs", "npm", "npx" or "NODE" (also a command line that starts with one) or that ends
+# in ".mjs" fails. Comments do not count. Usage: no-node-check.sh [SRC_DIR] (default zig/boink/src).
+# The runtime check is tests/boink/no_node/run.sh.
+set -eu
+src=${1:-$(dirname "$0")/../zig/boink/src}
+exec python3 -I - "$src" <<'PY'
+import os, re, sys
+
+# (file, line) that name "node" as something other than a program.
+ALLOW = {("gen.zig", 'return if (g.fields.len > 0) g.fields[0].name else "node";')}
+TOKEN = re.compile(r'//.*|\'(?:\\.|[^\'\\])+\'|"((?:\\.|[^"\\])*)"')
+BAD = re.compile(r'^(?:NODE|(?:\S*/)?(?:node|nodejs|npm|npx)(?:\.exe|\.cmd)?(?: .*)?)$|\.mjs\b')
+src = sys.argv[1]
+found, files = [], 0
+for top, _, names in os.walk(src):
+    for name in sorted(names):
+        if not name.endswith(".zig"):
+            continue
+        files += 1
+        path = os.path.join(top, name)
+        with open(path, encoding="utf-8") as h:
+            for n, line in enumerate(h, 1):
+                text = line.strip()
+                # A line of a multiline literal is all text.
+                values = [text[2:]] if text.startswith("\\\\") else [m[1] for m in TOKEN.finditer(text) if m[1] is not None]
+                if any(BAD.search(v) for v in values) and (os.path.relpath(path, src), text) not in ALLOW:
+                    found.append(f"{path}:{n}: {text}")
+for f in found:
+    print("no-node-check: " + f)
+if not files:
+    print(f"no-node-check: no .zig file in {src}")
+print(f"no-node-check: {files} files, {len(found)} literals that name Node")
+sys.exit(1 if found or not files else 0)
+PY

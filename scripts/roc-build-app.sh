@@ -17,7 +17,7 @@
 # (platforms/web/nosets-release.roc), with the view lowered at run time also for a template
 # app: the baseline of scripts/boink-ops-diff.sh and scripts/l3-sets.sh.
 # zig build makes every platform flavor (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md).
-# An app whose header names released roc-boink bundles is built on this tree (source-deps.sh).
+# An app that names released roc-boink bundles, itself or in a local package, is built on this tree (source-deps.sh).
 # Run from the repo root.
 #
 # roc exits 1 on an error but still writes the output, and 2 when it only warns. So the
@@ -56,7 +56,12 @@ if [ -n "$axes" ]; then
   platform=$PWD/platforms/web/$file
 fi
 source_deps=$("$(dirname "$0")/source-deps.sh" "$src" "$platform") || exit 1
-[ -z "$source_deps" ] || mapfile -t extra <<<"$source_deps"
+if [ -n "$source_deps" ]; then
+  mapfile -t words <<<"$source_deps"
+  # An app that names a released platform has no path of one to replace.
+  case $source_deps in *"$platform"*) extra=() ;; esac
+  extra+=("${words[@]}")
+fi
 # Templates (layer 4, docs/TEMPLATES_DESIGN.md): an app directory with .boink files is
 # built by boink, which compiles the templates into a copy of the app
 # (<app dir>/.boink/<app>/), runs roc build there and maps roc's errors back to the

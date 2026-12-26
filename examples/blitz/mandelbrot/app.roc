@@ -1,11 +1,11 @@
 app [Model, main] {
 	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
-	core: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.8/roc-boink-core-BpVmrXbNiWv7TCahuTy7BSavgE25KWvrPcnTxL47rvx5.tar.zst",
+	core: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-core-9hqsWxPftiNhrMC8VG1Sbwwc3pF58W48726KHk7h1jtR.tar.zst",
 	explorer: "../../mandelbrot/explorer/main.roc",
 	floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst",
-	html: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.8/roc-boink-html-gY2pCS3b9nx63qRGRdXSrRPx8tAbp1cjisp53M4Tv1Z.tar.zst",
+	html: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-html-8sfhjHvUthUeEJP5YSrSJTmRo2YY6WeEHp693E1RwpkU.tar.zst",
 	mandelbrot: "../../../packages/mandelbrot/main.roc",
-	pf: platform "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.8/roc-boink-blitz-6EktpxE7cSKJj5urX3TiCWAmUY5JnDFhFwS7B8F9PMiz.tar.zst",
+	pf: platform "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-blitz-83qpGBWV3s4u7vC96oExydFqbaRTTDsyTmaDrdMxwBNG.tar.zst",
 }
 
 import core.App

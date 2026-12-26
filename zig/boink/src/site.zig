@@ -47,7 +47,7 @@ const default_icons = @import("default_icons");
 pub const boink_dir = "_boink";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
@@ -57,12 +57,26 @@ const gpu_mark = "boink:core.GpuDevice.open!";
 /// The same for `jobs` (jobs.js): the text of kind 140 (`submit_mark` in packages/core/Worker.roc).
 const jobs_mark = "boink:core.Worker.submit!";
 
-/// `in` with the add-ons that its wasm can ask for: `gpu` and `jobs` only with their mark in the wasm.
+/// The text of an app with a `game` (`game_mark` in platforms/web/main.roc). gpu.js runs its
+/// frame loop with game.js, which also answers `Gpu.submit!`. So a wasm with either mark gets
+/// both add-ons, and a page loads game.js only for a game or a `submit!`.
+const game_mark = "boink:core.Frame.loop";
+
+/// The same for `render` (render.js): the text that core Render, `GpuDevice.sampler!` and
+/// `GpuDevice.target!` send with their kinds (`render_mark` in packages/core/GpuDevice.roc).
+const render_mark = "boink:core.Render";
+
+/// The same for `controls` (controls.js): the text that each fact of core Controls holds (`read`
+/// in packages/core/Controls.roc), so only an app that reads one has it.
+const controls_mark = "boink:core.Controls";
+
+/// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs` and `controls` only with their mark in the wasm.
 fn usedAddons(a: Allocator, in: Input) !Input {
     var keep: std.ArrayList(Addon) = .empty;
+    const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const mark: []const u8 = if (std.mem.eql(u8, ad.name, "gpu")) gpu_mark else if (std.mem.eql(u8, ad.name, "jobs")) jobs_mark else "";
-        if (std.mem.indexOf(u8, in.wasm, mark) != null) try keep.append(a, ad);
+        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else true;
+        if (used) try keep.append(a, ad);
     }
     var out = in;
     out.platform.addons = keep.items;
@@ -861,8 +875,8 @@ pub fn hostsPath(a: Allocator, app_dir: []const u8, name: []const u8) ![]const u
 
 /// The runtime and the add-ons of the app's web platform: the `www/` of the release bundle
 /// (stripped of comments), or the `www/` beside a platform file of this repository, whose
-/// files `node scripts/strip-js-comments.mjs` strips when it can. Null with the reason.
-pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, app_src: []const u8, stage_dir: []const u8) !union(enum) { ok: Platform, fail: []const u8 } {
+/// files jsstrip.zig strips. Null with the reason.
+pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, app_src: []const u8) !union(enum) { ok: Platform, fail: []const u8 } {
     const spec = stagem.platformString(app_src) orelse return .{ .fail = "the app names no platform" };
     var www: []const u8 = undefined;
     var repo = false;
@@ -877,29 +891,31 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
         repo = true;
     }
     const runtime_path = try std.fs.path.join(a, &.{ www, "runtime.js" });
-    const runtime = try readJs(a, io, env, www, "runtime.js", repo, stage_dir) orelse
+    const runtime = try readJs(a, io, www, "runtime.js", repo) orelse
         return .{ .fail = try std.fmt.allocPrint(a, "the platform has no {s}", .{runtime_path}) };
     var ads: std.ArrayList(Addon) = .empty;
     for (addon_names) |name| {
         const file = try std.fmt.allocPrint(a, "{s}.js", .{name});
-        if (try readJs(a, io, env, www, file, repo, stage_dir)) |text| try ads.append(a, .{ .name = name, .text = text });
+        if (try readJs(a, io, www, file, repo)) |text| try ads.append(a, .{ .name = name, .text = text });
     }
     return .{ .ok = .{ .runtime = runtime, .addons = ads.items } };
 }
 
-/// `www/<file>`; in this repository (`repo`) without its comments when node and the script
-/// are there (the release bundle's file has none).
-fn readJs(a: Allocator, io: Io, env: *const std.process.Environ.Map, www: []const u8, file: []const u8, repo: bool, stage_dir: []const u8) !?[]const u8 {
+/// `www/<file>`; in this repository (`repo`) without its comments (jsstrip.zig; the release
+/// bundle's file has none). A file that cannot be stripped stays as it is, with a warning.
+fn readJs(a: Allocator, io: Io, www: []const u8, file: []const u8, repo: bool) !?[]const u8 {
     const path = try std.fs.path.join(a, &.{ www, file });
     const text = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch return null;
     if (!repo) return text;
-    const script = try std.fs.path.join(a, &.{ www, "..", "..", "..", "scripts", "strip-js-comments.mjs" });
-    Io.Dir.cwd().access(io, script, .{}) catch return text;
-    try Io.Dir.cwd().createDirPath(io, stage_dir);
-    const out = try std.fs.path.join(a, &.{ stage_dir, file });
-    const res = std.process.run(a, io, .{ .argv = &.{ env.get("NODE") orelse "node", script, path, out } }) catch return text;
-    if (res.term != .exited or res.term.exited != 0) return text;
-    return Io.Dir.cwd().readFileAlloc(io, out, a, .limited(16 << 20)) catch text;
+    var why: []const u8 = "";
+    return @import("jsstrip.zig").strip(a, text, &why) catch |e| switch (e) {
+        error.Strip => {
+            const note = try std.fmt.allocPrint(a, "boink: {s}: the comments stay: {s}\n", .{ path, why });
+            Io.File.stderr().writeStreamingAll(io, note) catch {};
+            return text;
+        },
+        error.OutOfMemory => return e,
+    };
 }
 
 /// Whether the app is a web app: its platform line is the web platform (a path or the release URL).
@@ -1119,6 +1135,46 @@ test "site and single: the add-on gpu only when the wasm holds the mark of GpuDe
     single.wasm = in.wasm;
     const used1 = try makeSingle(a, std.testing.io, single);
     try std.testing.expect(std.mem.indexOf(u8, used1.files[0].data, "gpu: lazy(") != null);
+}
+
+test "site: the add-on render only when the wasm holds the mark of core Render" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{ .{ .name = "game", .text = "export function game() {}\n" }, .{ .name = "render", .text = "export function game() {}\n" } },
+    };
+    // A compute game: game.js and no render.js.
+    in.wasm = "wasm boink:core.Frame.loop boink:core.GpuDevice.open! bytes";
+    const compute = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, compute.files), "_boink/game.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, compute.files), "_boink/render.") == null);
+    in.wasm = "wasm boink:core.GpuDevice.open! boink:core.Render bytes";
+    const drawn = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, drawn.files), "_boink/render.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(drawn.files, "_boink/boot.js"), "render: () => import('./render.") != null);
+}
+
+test "site: the add-on controls only when the wasm holds the mark of core Controls" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{ .{ .name = "game", .text = "export function game() {}\n" }, .{ .name = "controls", .text = "export function controls() {}\n" } },
+    };
+    // A game that reads no fact: game.js and no controls.js.
+    in.wasm = "wasm boink:core.Frame.loop bytes";
+    const plain = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/game.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/controls.") == null);
+    in.wasm = "wasm boink:core.Frame.loop boink:core.Controls";
+    const read = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, read.files), "_boink/controls.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(read.files, "_boink/boot.js"), "controls: () => import('./controls.") != null);
 }
 
 test "single: an import or an export of another shape is WEB SINGLE; a </script in the text is escaped" {

@@ -1,0 +1,5 @@
+test "GPU commands: the records of a command list, its checks and its order"
+ok 1 click css "#commands"
+ok 2 until 10000 expect-text css "#log" "order 100; grid ok; windows 10,20,30,40; offset invalid command 0; stride invalid command 0; past end invalid command 0; to the end 40; r and rw invalid command 0; two rw 5,6; write order 6,3,3,3; copy 1,2,3,4; one buffer invalid command 0; clear 9,9,0,0,0,0,9,9; clear to end 9,9,9,9,0,0,0,0; reads 5:4294967298:1,2 6:7:2,4; all or nothing invalid command 1, kept 1; long form 3,3; limits ok; render unsupported command 0"
+ok 3 expect-law
+passed 3 of 3

@@ -23,12 +23,15 @@ platform ""
 		"roc_drop_keys": drop_keys_for_host,
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
+		"roc_frame": frame_for_host,
+		"roc_frame_spec": frame_spec_for_host,
 		"roc_init": init_for_host!,
 		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
 		"roc_render_page": page_for_host,
+		"roc_service": service_for_host,
 		"roc_view": view_for_host,
 	}
 	hosted {
@@ -37,6 +40,7 @@ platform ""
 		"roc_cancel": Host.cancel!,
 		"roc_close_modal": Host.close_modal!,
 		"roc_edit": Host.edit!,
+		"roc_game": Host.game!,
 		"roc_log": Host.log!,
 		"roc_port": Host.port!,
 		"roc_settle": Host.settle!,
@@ -52,7 +56,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "frame", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
 		},
 	}
 
@@ -64,6 +68,7 @@ import core.Await
 import core.Template exposing [Block]
 import core.App
 import core.Worker
+import core.Frame
 import Host
 import Task
 import WebSocket
@@ -75,7 +80,20 @@ import WebSocket
 
 # The root block has handle 0, so replies of `init!` go to the root.
 init_for_host! : Str => Box(Model)
-init_for_host! = |flags| Box.box(app_init!(flags, ctx_for(0)))
+init_for_host! = |flags| {
+	model = Box.box(app_init!(flags, ctx_for(0)))
+	# An app with a `game`: the host starts its frame loop (`frame` in host.zig). The compiler
+	# drops this call for an app with no `game`, so the host's loop code is not in its wasm.
+	match main.?game {
+		Ok(_) => Host.game!(game_mark)
+		Err(MissingField) => {}
+	}
+	model
+}
+
+# The text by which `boink build` knows that a wasm has a game (zig/boink/src/site.zig).
+game_mark : Str
+game_mark = "boink:core.Frame.loop"
 
 app_init! : Str, Ctx(Model) => Model
 app_init! = main.init!
@@ -136,7 +154,7 @@ ctx_for = |block| {
 # new closure body (DESIGN.md, implementation notes).
 io_access! : U32, Out.Reply(Model) => (Model, List(U64))
 io_access! = |mode, r| {
-	got = Host.access!(mode, Box.box(after_task(r)))
+	got = Host.access!(Host.Mode.Mode(mode), Box.box(after_task(r)))
 	(Box.unbox(got.model), got.env)
 }
 
@@ -201,6 +219,31 @@ job_for_host = |msg|
 		Err(MissingField) => []
 	}
 
+# A service of `main.services` (core `Worker`), in a worker's own instance that never ran
+# `roc_init` and that the host keeps. One entry: with no `Run` (`Err({})`) the message is the
+# name, a 0 byte and the start bytes, and the answer is the first `Run`, or none and the error
+# text; with a `Run` it is one step, which consumes the box (the state is updated in place).
+# With no `services` in `main` the entry is one line.
+service_for_host : Try(Box(Worker.Run), {}), List(U8) -> (Try(Box(Worker.Run), {}), List(U8))
+service_for_host = |run, msg|
+	match main.?services {
+		Ok(services) =>
+			match run {
+				Ok(b) => {
+					(r, out) = Worker.step(Box.unbox(b), msg)
+					(Ok(Box.box(r)), out)
+				}
+				# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes`
+				# (lambda_solve) of the apps with no services.
+				Err({}) =>
+					match Worker.start_message(services, msg) {
+						Ok(r) => (Ok(Box.box(r)), [])
+						Err(why) => (Err({}), why.to_utf8())
+					}
+			}
+		Err(MissingField) => (run, [])
+	}
+
 # Apply a reply. The model box is consumed, so the write is in place.
 apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)
 apply = |b, f, env| Box.box(f(Box.unbox(b), env, 0))
@@ -217,3 +260,24 @@ drop_model_for_host = |_| {}
 # The host does not call it. Its type makes the glue emit the layout of `Template.Call`.
 drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
 drop_hole_for_host = |_| {}
+
+# The frame loop of `main.game` (core `Frame`): the step changes the model in place (the box goes
+# in with no other reference), and the host replays `out.commands`. With no `game` the model
+# goes back and the loop is idle.
+frame_for_host : Box(Model), Frame.Raw -> { model : Box(Model), out : Frame.Out }
+frame_for_host = |boxed, raw|
+	match main.?game {
+		Ok(game) => {
+			r = Frame.run(game, Box.unbox(boxed), raw)
+			{ model: Box.box(r.model), out: r.out }
+		}
+		Err(MissingField) => { model: boxed, out: Frame.idle }
+	}
+
+# What the host reads once, to start the loop: whether `main` has a `game`, and its spec.
+frame_spec_for_host : {} -> { present : Bool, spec : Frame.Spec }
+frame_spec_for_host = |{}|
+	match main.?game {
+		Ok(game) => { present: Bool.True, spec: Frame.spec_of(game) }
+		Err(MissingField) => { present: Bool.False, spec: Frame.no_spec }
+	}

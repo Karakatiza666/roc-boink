@@ -48,24 +48,21 @@ resolve = |id, inputs| {
 	Wgsl.Rgba.({ r: c.r, g: c.g, b: c.b, a: c.a })
 }
 
-# `compile_inline` for the kernels that are one function; `compile` (the graph view) for
-# `perturb`, which calls floatexp: the reify compiler crashes on its inline view
-# (github.com/Karakatiza666/roc/issues/20), and the graph view inlines the one call of
-# `Math.perturb` into `main`, where its buffer reads belong.
+# `compile` inlines the one call of `Math.perturb` into `main`, where its buffer reads belong.
 # With each name, the module of the function.
 kernels : List((Str, Str, Try(Wgsl.Compiled, Wgsl.Error)))
 kernels = [
-	("direct", "Math", Wgsl.compile_inline(direct)),
+	("direct", "Math", Wgsl.compile(direct)),
 	("perturb", "Math", Wgsl.compile(perturb)),
-	("shallow", "Math", Wgsl.compile_inline(shallow)),
-	("colour", "Math", Wgsl.compile_inline(colour)),
-	("lay", "Math", Wgsl.compile_inline(lay)),
-	("carry_direct", "Math", Wgsl.compile_inline(carry_direct)),
-	("carry_perturb", "Math", Wgsl.compile_inline(carry_perturb)),
-	("reduce", "Math", Wgsl.compile_inline(reduce)),
-	("flat", "Samples", Wgsl.compile_inline(flat)),
-	("gather", "Samples", Wgsl.compile_inline(gather)),
-	("resolve", "Samples", Wgsl.compile_inline(resolve)),
+	("shallow", "Math", Wgsl.compile(shallow)),
+	("colour", "Math", Wgsl.compile(colour)),
+	("lay", "Math", Wgsl.compile(lay)),
+	("carry_direct", "Math", Wgsl.compile(carry_direct)),
+	("carry_perturb", "Math", Wgsl.compile(carry_perturb)),
+	("reduce", "Math", Wgsl.compile(reduce)),
+	("flat", "Samples", Wgsl.compile(flat)),
+	("gather", "Samples", Wgsl.compile(gather)),
+	("resolve", "Samples", Wgsl.compile(resolve)),
 ]
 
 ## The `// layout:` line of a kernel: slot, access and stride of each binding.

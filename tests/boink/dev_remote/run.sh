@@ -49,7 +49,7 @@ check offline "boink dev: emulator-5554 is offline (adb devices)" ADB="$work/adb
 check unauthorized "boink dev: 38301FDJG007NB is unauthorized: accept the USB debugging prompt on the phone" ADB="$work/adb" ANDROID_SERIAL=38301FDJG007NB 'FAKE_DEVICES=emulator-5554\tdevice\n38301FDJG007NB\tunauthorized' -- droid.roc
 check missing "boink dev: no Android device R5 (emulator-5554)" ADB="$work/adb" 'FAKE_DEVICES=emulator-5554\tdevice' -- --device=R5 droid.roc
 check abi "boink dev: emulator-5554 is x86; boink dev runs arm64-v8a and x86_64 devices" -u ANDROID_SERIAL ADB="$work/adb" 'FAKE_DEVICES=emulator-5554\tdevice' FAKE_ABI=x86 -- droid.roc
-check device_web "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]" -- --device=R5 page.roc
+check device_web "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [boink build options] app.roc [-- app arguments]" -- --device=R5 page.roc
 check no_sim 'boink dev: no booted iOS simulator: xcrun simctl boot "iPhone 16"' XCRUN="$work/xcrun" -- phone.roc
 if [ "$(uname)" != Darwin ]; then
 	check ios_off_mac "boink dev: --host=ios needs macOS with Xcode (xcrun simctl)" -u XCRUN -- --host=ios phone.roc

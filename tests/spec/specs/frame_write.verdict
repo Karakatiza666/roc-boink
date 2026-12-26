@@ -1,0 +1,73 @@
+test "frame write: rate, merge and idle flush"
+ok 1 advance 16
+ok 2 wait 10
+ok 3 advance 16
+ok 4 wait 10
+ok 5 until 20 expect-text css "#turns" "turns 1"
+ok 6 advance 200
+ok 7 wait 10
+ok 8 click css "#start"
+ok 9 host "frame-stats" "reset"
+ok 10 advance 16
+ok 11 wait 10
+ok 12 expect-text css "#turns" "turns 1"
+ok 13 advance 16
+ok 14 wait 10
+ok 15 advance 16
+ok 16 wait 10
+ok 17 advance 16
+ok 18 wait 10
+ok 19 expect-text css "#turns" "turns 1"
+ok 20 host "expect" "frame-stats" "refreshes" "1"
+ok 21 expect-law
+ok 22 advance 16
+ok 23 wait 10
+ok 24 advance 16
+ok 25 wait 10
+ok 26 advance 16
+ok 27 wait 10
+ok 28 advance 16
+ok 29 wait 10
+ok 30 expect-text css "#turns" "turns 8"
+ok 31 expect-text css "#slow" "slow 2"
+ok 32 host "expect" "frame-stats" "refreshes" "2"
+ok 33 advance 16
+ok 34 wait 10
+ok 35 expect-text css "#turns" "turns 8"
+ok 36 click css "#menu"
+ok 37 expect-text css "#count" "menu 1"
+ok 38 expect-text css "#turns" "turns 9"
+ok 39 expect-law
+ok 40 advance 16
+ok 41 wait 10
+ok 42 expect-text css "#turns" "turns 10"
+ok 43 expect-text css ".item" "10"
+ok 44 host "expect" "frame-stats" "refreshes" "3"
+ok 45 advance 200
+ok 46 wait 10
+ok 47 host "expect" "frame-stats" "turns" "10"
+ok 48 expect-law
+ok 49 click css "#go"
+ok 50 advance 16
+ok 51 wait 10
+ok 52 advance 16
+ok 53 wait 10
+ok 54 advance 16
+ok 55 wait 10
+ok 56 advance 16
+ok 57 wait 10
+ok 58 advance 16
+ok 59 wait 10
+ok 60 advance 16
+ok 61 wait 10
+ok 62 advance 16
+ok 63 wait 10
+ok 64 advance 16
+ok 65 wait 10
+ok 66 advance 16
+ok 67 wait 10
+ok 68 advance 16
+ok 69 wait 10
+ok 70 expect-text css "#turns" "turns 18"
+ok 71 expect-law
+passed 71 of 71

@@ -77,6 +77,12 @@ pub fn dropStarted() void {
     started = .empty;
 }
 
+export fn roc_services() callconv(.c) void {
+    enter();
+    defer guard.leaveHost();
+    tasks.servicesOn();
+}
+
 export fn roc_cancel_key(block: u64, key: abi.RocStr) callconv(.c) void {
     enter();
     defer guard.leaveHost();

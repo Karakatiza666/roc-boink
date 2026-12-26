@@ -168,7 +168,30 @@ export fn boink_engine_ask(_: [*c]u32, _: [*c]u32, _: [*c][*c]const u8, len: [*c
     return 0;
 }
 
-export fn boink_engine_gpu_surface(_: [*c]const u8, _: usize, _: ?*anyopaque, _: u32, _: u32, _: u32) void {}
+// The frame loop: a surface gives a game that runs two vsyncs; the log shows each call.
+var frames_left: u32 = 0;
+
+fn frameLog(comptime f: []const u8, args: anytype) void {
+    var buf: [128]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, f, args) catch unreachable;
+    c.boink_host_log(0, line.ptr, line.len);
+}
+
+export fn boink_engine_frame_state() u32 {
+    return if (frames_left > 0) 3 else 0;
+}
+export fn boink_engine_frame_vsync(now_ns: u64, present_ns: u64, scale: f32) void {
+    frameLog("frame-vsync {d} {d} {d}", .{ now_ns, present_ns, scale });
+    frames_left -|= 1;
+}
+export fn boink_engine_frame_visible(on: u32) void {
+    frameLog("frame-visible {d}", .{on});
+}
+
+export fn boink_engine_gpu_surface(name: [*c]const u8, len: usize, _: ?*anyopaque, w: u32, h: u32, what: u32) void {
+    frameLog("gpu-surface {s} {d} {d} {d}", .{ name[0..len], w, h, what });
+    if (what == 0) frames_left = 2;
+}
 
 export fn boink_engine_work_done() void {
     _ = entry("work-done");

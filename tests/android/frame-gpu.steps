@@ -1,0 +1,15 @@
+# The frame loop of the Android engine with libboink_gpu and wgpu-native (android-gpu-test): as
+# tests/macos/frame.steps.
+start
+gpu-surface pic 64 32
+click button "setup"
+await-work
+dump
+frame 1000
+await-frame
+click button "show"
+dump
+frame 1016
+await-frame
+click button "show"
+dump

@@ -451,12 +451,12 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   const files = new Map();
   let nextFile = 1;
   // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
-  // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 133) and of core
-  // Worker (jobs.js: 140 to 142): `m[name](files, storagePrefix, root, module, signal)` gives the handler, `(k, num, text,
+  // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 137) and of core
+  // Worker (jobs.js: 140 to 142, 150 to 152): `m[name](files, storagePrefix, root, module, signal, addon)` gives the handler, `(k, num, text,
   // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
   // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
   // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
   // The id of the last job of `core.Worker` this instance asked for.
   let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
@@ -960,7 +960,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
 
   // `t0`: when the update started, for `stats.ms` (host and DOM work, without the law check).
   function apply(t0 = performance.now()) {
-    const ops = () => new Uint32Array(x.memory.buffer, x.cmd_ptr(), x.cmd_len());
+    // The pointer and length are read before the view: a call can grow the memory and detach the buffer.
+    const ops = () => { const p = x.cmd_ptr(), n = x.cmd_len(); return new Uint32Array(x.memory.buffer, p, n); };
     let w = ops();
     let mode = APPLY;
     if (hydrating) {
@@ -2083,7 +2084,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   function readEffects() {
     const n = x.effects_len();
     if (n === 0) return [];
-    const w = new Uint32Array(x.memory.buffer, x.effects_ptr(), n);
+    const p = x.effects_ptr();
+    const w = new Uint32Array(x.memory.buffer, p, n);
     const out = [];
     let i = 0;
     const text = () => {
@@ -2474,9 +2476,9 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     const live = x.task_ctl(task, 0) === 1;
     const k = kind - 100;
     const text = str(ap, al);
-    // Worker submit (140) and cancel (142) answer at once, so the id of a job is made here;
-    // jobs.js gets them in order. Its wait (141) is one of the waits below.
-    if (k === 140 || k === 142) {
+    // Worker submit (140), cancel (142) and service close (151) answer at once, so the id of a
+    // job is made here; jobs.js gets them in order. Its waits (141, 150) are below.
+    if (k === 140 || k === 142 || k === 151) {
       if (!live) return 2;
       const id = k === 140 ? ++jobsMade : num;
       streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));
@@ -2833,7 +2835,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   function drainLog() {
     const n = x.log_len();
     if (n === 0) return '';
-    const w = new Uint32Array(x.memory.buffer, x.log_ptr(), n);
+    const p = x.log_ptr();
+    const w = new Uint32Array(x.memory.buffer, p, n);
     let last = '';
     for (let i = 0; i + 2 < n; i += 3) console.log((last = str(w[i], w[i + 1])));
     x.log_clear();
@@ -3276,6 +3279,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
 
   function checkLaw() {
     const p = x.render_static();
+    if (!p) return;
     const len = new Uint32Array(x.memory.buffer, p, 1)[0];
     const html = str(p + 4, len);
     inert ??= document.implementation.createHTMLDocument('');
@@ -3310,6 +3314,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   guarded(() => x.start(fp, fl, hydrating));
   if (!life.dead) apply(t0);
   if (held && !life.dead) deliverHeld();
+  // An app with a `game` (core Frame): gpu.js loads game.js, which runs the frame loop.
+  if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded, apply);
   // The pointer add-on that the first update asked for is there before the mount ends: a
   // press right after it is captured (EV2).
   await withPointer.p;

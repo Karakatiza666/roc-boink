@@ -20,6 +20,8 @@ const [www, wasm] = site ? [] : process.argv.slice(2).map((f) => path.resolve(f)
 let fails = 0;
 function check(ok, what) {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
+  // A mutant run (worker-web.sh) stops at the first failure.
+  if (!ok && process.env.FIRST_FAIL) process.exit(1);
   if (!ok) fails++;
   return ok;
 }
