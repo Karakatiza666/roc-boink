@@ -12,6 +12,7 @@
 # changes its colour when all are moved by about 1/256 of a pixel (`nudges`). All others must be the same,
 # on any GPU. `steady`: the same with an anchor.
 #
+# `unskipped`: no start from the series, as the app draws once its self-check found a picture wrong.
 # `job`: not the picture but the dispatches that draw it (`job_of`).
 app [main!] {
 	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
@@ -37,7 +38,7 @@ main! = |raw_args| {
 	full = words_of_line.contains("full")
 	samples = words_of_line.fold(1.U32, |n, a| if (a.starts_with("x")) U32.from_str(a.drop_prefix("x")) ?? n else n)
 	job = words_of_line.contains("job")
-	args = words_of_line.keep_if(|a| !["full", "job", "steady"].contains(a) and !a.starts_with("x"))
+	args = words_of_line.keep_if(|a| !["full", "job", "steady", "unskipped"].contains(a) and !a.starts_with("x"))
 	arg = |i| args.get(i) ?? ""
 	number = |i| U64.from_str(arg(i)) ?? 0
 	width = number(0).to_u32_wrap()
@@ -54,7 +55,7 @@ main! = |raw_args| {
 	points = if (perturb) Orbit.points({ ..view, center_im: anchor.im, center_re: anchor.re, limit: limit + 500 }) else []
 	orbit = Orbit.bytes(points)
 	shallow = perturb and anchored and Camera.method(pixel) == Perturb
-	entries = if (shallow) Series.bytes(Series.entries(points)) else []
+	entries = if (shallow and !words_of_line.contains("unskipped")) Series.bytes(Series.entries(points)) else []
 	# The parameters of the step kernel for all turns of the picture or of a tile (`Sampler.tile`).
 	params_of = |grid|
 		if perturb {

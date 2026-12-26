@@ -428,6 +428,7 @@ mutants=(
 	'the picture is a 64th of a pixel off' explorer/Explorer.roc '		offset: Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '		offset: (|at| { x: at.x + 0.015625, y: at.y })(Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height))' ' equal the CPU twin| equal the same view drawn from nothing'
 	'a tile shows only when it is whole' explorer/Explorer.roc 'Some(t) if Levels.finest_there(' 'Some(t) if Bool.False and Levels.finest_there(' 'a frame shows what is finished of a tile that is being drawn'
 	'the picture at rest is not checked' explorer/Explorer.roc 'if Check.skips(picture, bytes) => {' 'if Check.skips(picture, bytes) and io.read!(|now| now.moves) > 1000000 => {' 'the check of the deep view finds the table sound'
+	'a picture that is not finished feeds the levels' explorer/Explorer.roc '(m.whole and Levels.aligned(lattice, l.at))' 'Levels.aligned(lattice, l.at)' '^stopped at the start.* equal the same view drawn from nothing|the app finds no wrong pixel in its pictures'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 5)); do
 	app_mutant_here $((i / 5 + 1)) || continue
