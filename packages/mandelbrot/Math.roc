@@ -445,6 +445,41 @@ Math :: [].{
 	rise : U32, U32 -> F32
 	rise = |a, b| b.to_i32_wrap().minus_wrap(a.to_i32_wrap()).to_f32() * (1.0 / 65536.0)
 
+	## `rise`, or 0 when `b` is inside the set, not finished or not there.
+	climb : U32, U32, U32 -> F32
+	climb = |a, b, limit| if (Math.escaped(b, limit)) Math.rise(a, b) else 0
+
+	## The word of pixel (`x`, `y`) of a grid: a layer, or the picture (0), with the first pixel
+	## of the block where its own has no outcome. 0 outside it.
+	cell : a, b, c, d, e, w, U32, U32, U32, U32, U32, U32, I32, I32 -> U32
+		where [a.at : a, U32 -> U32, b.at : b, U32 -> U32, c.at : c, U32 -> U32, d.at : d, U32 -> U32, e.at : e, U32 -> U32, w.at : w, U32 -> U32]
+	cell = |layer1, layer2, layer3, layer4, layer5, words, grid, width, height, stride, n_word, block, x, y|
+		if x < 0 or y < 0 or x >= width.to_i32_wrap() or y >= height.to_i32_wrap() {
+			0
+		} else {
+			(across, down) = (x.to_u32_wrap(), y.to_u32_wrap())
+			at = down * width + across
+			if grid == 1 {
+				layer1.at(at)
+			} else if grid == 2 {
+				layer2.at(at)
+			} else if grid == 3 {
+				layer3.at(at)
+			} else if grid == 4 {
+				layer4.at(at)
+			} else if grid == 5 {
+				layer5.at(at)
+			} else {
+				own = Math.outcome(words.at(at * stride), words.at(at * stride + n_word))
+				if own == 0 and block > 1 {
+					first = ((down - down.rem_by(block)) * width + across - across.rem_by(block)) * stride
+					Math.outcome(words.at(first), words.at(first + n_word))
+				} else {
+					own
+				}
+			}
+		}
+
 	## What pixel `index` shows of the kept grids, `word`, and with `slope` how the count changes
 	## about it (`Paint.Around`).
 	##
@@ -460,157 +495,99 @@ Math :: [].{
 	## grid, so that it looks as the picture of this view does), over one pixel of the surface. A
 	## neighbour that is inside the set, not finished or not there counts as the pixel itself.
 	##
-	## All the reads are here, in one loop over the grid pixels that are needed: the reify
-	## compiler cannot follow a buffer read three calls below the kernel.
+	## The corners and the neighbours are read one after the other. One loop over all the grid
+	## pixels, with tests of which one it is at, took about twice as long on a GPU. `cell` takes
+	## the numbers of the grid one by one: the reify compiler cannot follow a buffer read in a
+	## function that also reads two fields of a record, nor one three calls below the kernel.
 	look : U32, { layer1 : a, layer2 : b, layer3 : c, layer4 : d, layer5 : e, params : q, words : w }, Bool -> Math.Shown
 		where [a.at : a, U32 -> U32, b.at : b, U32 -> U32, c.at : c, U32 -> U32, d.at : d, U32 -> U32, e.at : e, U32 -> U32, q.at : q, U32 -> Math.GridParams, w.at : w, U32 -> U32]
 	look = |index, inputs, slope| {
 		head = inputs.params.at(0)
-		var $params = head
+		# The nearest grid pixel, and how many grid pixels apart its neighbours are.
+		own = Math.source(index, head)
+		var $word = 0.U32
+		var $column = 0.U32
+		var $row = 0.U32
+		var $step = 1.U32
+		if own.hit != 0 {
+			$column = own.at.rem_by(head.grid_width)
+			$row = own.at.div_trunc_by(head.grid_width)
+			$word = Math.outcome(inputs.words.at(own.at * head.stride), inputs.words.at(own.at * head.stride + head.n_word))
+			if $word == 0 and head.block > 1 {
+				# The neighbours of the block are counted from that first pixel.
+				$column = $column - $column.rem_by(head.block)
+				$row = $row - $row.rem_by(head.block)
+				first = ($row * head.grid_width + $column) * head.stride
+				$word = Math.outcome(inputs.words.at(first), inputs.words.at(first + head.n_word))
+				$step = if ($word == 0) 1 else head.block
+			}
+		}
 		# The grid that the pixel is from: 0 the picture, else a layer.
 		var $grid = 0.U32
-		var $word = 0
-		# The nearest grid pixel, and how many grid pixels apart its neighbours are.
-		var $column = 0.I32
-		var $row = 0.I32
-		var $step = 1
-		# Between grid pixels: the corner above left, and the parts of the way to the others.
-		var $stretched = Bool.False
-		var $left = 0.I32
-		var $top = 0.I32
-		var $fx = 0.F32
-		var $fy = 0.F32
-		var $sum = 0.F32
-		var $low = 0.F32
-		var $high = 0.F32
-		var $all = Bool.True
-		var $cx = 0.F32
-		var $cy = 0.F32
-		var $sx = 0.F32
-		var $sy = 0.F32
-		# 0 to 5 the pixel in each grid, until one has it; 6 to 9 the corners, 10 to 13 the neighbours.
-		# The plain look needs the pixel only, `lay` no neighbours.
-		end = if (head.look == 0) 6.U32 else if (slope) 14 else 10
-		var $k = 0.U32
-		while $k < end {
-			var $wanted = Bool.False
-			var $x = 0.I32
-			var $y = 0.I32
-			if $k < 6 {
-				if $k > 0 {
-					$params = inputs.params.at($k)
-					$grid = $k
-				}
-				place = Math.source(index, $params)
-				if place.hit != 0 {
-					$x = place.at.rem_by($params.grid_width).to_i32_wrap()
-					$y = place.at.div_trunc_by($params.grid_width).to_i32_wrap()
-					$column = $x
-					$row = $y
-					$wanted = Bool.True
-				}
+		var $k = 1.U32
+		while $word == 0 and $k < 6 {
+			params = inputs.params.at($k)
+			place = Math.source(index, params)
+			if place.hit != 0 {
+				$column = place.at.rem_by(params.grid_width)
+				$row = place.at.div_trunc_by(params.grid_width)
+				$word = Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, $k, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, $column.to_i32_wrap(), $row.to_i32_wrap())
+				$grid = $k
 			}
-			if $k >= 6 and $k < 10 and $stretched {
-				$x = if ($k == 7 or $k == 9) $left.plus_wrap($step.to_i32_wrap()) else $left
-				$y = if ($k >= 8) $top.plus_wrap($step.to_i32_wrap()) else $top
-				$wanted = Bool.True
-			}
-			if $k >= 10 and slope and Math.escaped($word, head.limit) {
-				away = $step.to_i32_wrap()
-				move = if ($k == 10 or $k == 12) (0.I32).minus_wrap(away) else away
-				$x = if ($k < 12) $column.plus_wrap(move) else $column
-				$y = if ($k < 12) $row else $row.plus_wrap(move)
-				$wanted = Bool.True
-			}
-			var $n = 0
-			if $wanted and $x >= 0 and $y >= 0 and $x < $params.grid_width.to_i32_wrap() and $y < $params.grid_height.to_i32_wrap() {
-				across = $x.to_u32_wrap()
-				down = $y.to_u32_wrap()
-				at = down * $params.grid_width + across
-				if $grid == 0 {
-					base = at * $params.stride
-					$n = Math.outcome(inputs.words.at(base), inputs.words.at(base + $params.n_word))
-					if $n == 0 and $params.block > 1 {
-						first = ((down - down.rem_by($params.block)) * $params.grid_width + across - across.rem_by($params.block)) * $params.stride
-						$n = Math.outcome(inputs.words.at(first), inputs.words.at(first + $params.n_word))
-						if $k == 0 {
-							$step = $params.block
-							# The neighbours of the block are counted from that first pixel.
-							$column = $x.minus_wrap($x.rem_by($params.block.to_i32_wrap()))
-							$row = $y.minus_wrap($y.rem_by($params.block.to_i32_wrap()))
-						}
-					}
-				}
-				if $grid == 1 {
-					$n = inputs.layer1.at(at)
-				}
-				if $grid == 2 {
-					$n = inputs.layer2.at(at)
-				}
-				if $grid == 3 {
-					$n = inputs.layer3.at(at)
-				}
-				if $grid == 4 {
-					$n = inputs.layer4.at(at)
-				}
-				if $grid == 5 {
-					$n = inputs.layer5.at(at)
-				}
-			}
-			if $k < 6 and $wanted {
-				$word = $n
-			}
-			if $k == 0 and $word == 0 {
-				$step = 1
-			}
-			# The pixel is known: whether the word is between four of them.
-			if $k < 6 and $params.ratio < 0.999 and Math.escaped($word, head.limit) {
-				scale = 1 / $step.to_f32()
-				# The place in grid pixels of `step`, which is above -1.
-				gx = (index.rem_by(head.width).to_f32() * $params.ratio + $params.shift_x) * scale + 2
-				gy = (index.div_trunc_by(head.width).to_f32() * $params.ratio + $params.shift_y) * scale + 2
-				gc = gx.to_u32_wrap()
-				gr = gy.to_u32_wrap()
-				$fx = gx - gc.to_f32()
-				$fy = gy - gr.to_f32()
-				$left = gc.to_i32_wrap().minus_wrap(2).times_wrap($step.to_i32_wrap())
-				$top = gr.to_i32_wrap().minus_wrap(2).times_wrap($step.to_i32_wrap())
-				$stretched = Bool.True
-			}
-			if $k >= 6 and $k < 10 and $wanted {
-				if Math.escaped($n, head.limit) {
-					d = Math.rise($word, $n)
-					$sum = $sum + d * (if ($k == 7 or $k == 9) $fx else 1 - $fx) * (if ($k >= 8) $fy else 1 - $fy)
-					$low = $low.min(d)
-					$high = $high.max(d)
-				} else {
-					$all = Bool.False
-				}
-			}
-			if $k >= 10 and Math.escaped($n, head.limit) and $wanted {
-				d = Math.rise($word, $n)
-				signed = if ($k == 10 or $k == 12) 0 - d else d
-				if $k < 12 {
-					$cx = $cx + signed
-					$sx = $sx.max(d.abs())
-				} else {
-					$cy = $cy + signed
-					$sy = $sy.max(d.abs())
-				}
-			}
-			if $k < 6 and $word != 0 and $step == 1 and $params.ratio >= 1.5 {
-				$step = ($params.ratio + 0.5).to_u32_wrap()
-			}
-			# Once a grid has the pixel: its corners when it is stretched, else its neighbours.
-			$k = if ($k < 6 and $word != 0) (if ($stretched) 6 else 10) else if ($k == 5) end else $k.plus_wrap(1)
+			$k = $k.plus_wrap(1)
 		}
-		if $stretched and $all and $high - $low < 16 {
-			# Rounded to 1/65536, by way of a number that is not negative.
-			$word = $word.plus_wrap(($sum * 65536 + 2097152.5).to_u32_wrap()).minus_wrap(2097152)
+		# The plain look needs the pixel only.
+		if head.look == 0 or !Math.escaped($word, head.limit) {
+			return { around: { cx: 0, cy: 0, steep: 0 }, word: $word }
 		}
+		word = $word
+		grid = $grid
+		params = inputs.params.at(grid)
+		if params.ratio < 0.999 {
+			# The place in grid pixels of `step`, which is above -1: the corner above left, and the parts of the way to the others.
+			scale = 1 / $step.to_f32()
+			gx = (index.rem_by(head.width).to_f32() * params.ratio + params.shift_x) * scale + 2
+			gy = (index.div_trunc_by(head.width).to_f32() * params.ratio + params.shift_y) * scale + 2
+			gc = gx.to_u32_wrap()
+			gr = gy.to_u32_wrap()
+			fx = gx - gc.to_f32()
+			fy = gy - gr.to_f32()
+			apart = $step.to_i32_wrap()
+			left = gc.to_i32_wrap().minus_wrap(2).times_wrap(apart)
+			top = gr.to_i32_wrap().minus_wrap(2).times_wrap(apart)
+			n0 = Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, grid, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, left, top)
+			n1 = Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, grid, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, left.plus_wrap(apart), top)
+			n2 = Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, grid, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, left, top.plus_wrap(apart))
+			n3 = Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, grid, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, left.plus_wrap(apart), top.plus_wrap(apart))
+			if Math.escaped(n0, head.limit) and Math.escaped(n1, head.limit) and Math.escaped(n2, head.limit) and Math.escaped(n3, head.limit) {
+				d0 = Math.rise(word, n0)
+				d1 = Math.rise(word, n1)
+				d2 = Math.rise(word, n2)
+				d3 = Math.rise(word, n3)
+				if d0.max(d1).max(d2.max(d3)).max(0) - d0.min(d1).min(d2.min(d3)).min(0) < 16 {
+					sum = d0 * (1 - fx) * (1 - fy) + d1 * fx * (1 - fy) + d2 * (1 - fx) * fy + d3 * fx * fy
+					# Rounded to 1/65536, by way of a number that is not negative.
+					$word = word.plus_wrap((sum * 65536 + 2097152.5).to_u32_wrap()).minus_wrap(2097152)
+				}
+			}
+		} else if $step == 1 and params.ratio >= 1.5 {
+			$step = (params.ratio + 0.5).to_u32_wrap()
+		}
+		if !slope {
+			return { around: { cx: 0, cy: 0, steep: 0 }, word: $word }
+		}
+		away = $step.to_i32_wrap()
+		column = $column.to_i32_wrap()
+		row = $row.to_i32_wrap()
+		west = Math.climb(word, Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, grid, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, column.minus_wrap(away), row), head.limit)
+		east = Math.climb(word, Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, grid, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, column.plus_wrap(away), row), head.limit)
+		north = Math.climb(word, Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, grid, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, column, row.minus_wrap(away)), head.limit)
+		south = Math.climb(word, Math.cell(inputs.layer1, inputs.layer2, inputs.layer3, inputs.layer4, inputs.layer5, inputs.words, grid, params.grid_width, params.grid_height, params.stride, params.n_word, params.block, column, row.plus_wrap(away)), head.limit)
+		sx = west.abs().max(east.abs())
+		sy = north.abs().max(south.abs())
 		# Per grid pixel, then per pixel of the surface.
-		grain = $params.ratio / $step.to_f32()
-		{ around: { cx: $cx * 0.5 * grain, cy: $cy * 0.5 * grain, steep: ($sx * $sx + $sy * $sy).sqrt() * grain }, word: $word }
+		grain = params.ratio / $step.to_f32()
+		{ around: { cx: (east - west) * 0.5 * grain, cy: (south - north) * 0.5 * grain, steep: (sx * sx + sy * sy).sqrt() * grain }, word: $word }
 	}
 
 	## What pixel `index` shows of the kept grids (`look`): a layer of field words on another grid.
@@ -702,7 +679,12 @@ Math :: [].{
 		where [a.at : a, U32 -> U32, b.at : b, U32 -> U32, c.at : c, U32 -> U32, d.at : d, U32 -> U32, e.at : e, U32 -> U32, q.at : q, U32 -> Math.GridParams, w.at : w, U32 -> U32]
 	colour = |index, inputs| {
 		head = inputs.params.at(0)
-		shown = Math.look(index, inputs, head.look == 1)
+		Math.tint(index, head, Math.look(index, inputs, head.look == 1))
+	}
+
+	## The colour of pixel `index` that shows `shown`.
+	tint : U32, Math.GridParams, Math.Shown -> Math.Colour
+	tint = |index, head, shown| {
 		if !Math.escaped(shown.word, head.limit) {
 			return { a: 1, b: 0, g: 0, r: 0 }
 		}
