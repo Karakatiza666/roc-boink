@@ -13,8 +13,9 @@
 # .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts (zig build spec-web-gpu-1 to -10):
 # 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5, 3 the mutants 6 to 10,
 # 4 the mutants 11 to 14, 5 to 7 the frame loop and command list mutants 1 to 8, 9 to 16, 17 on,
-# 8 the cube spike and the controls in the browser (tests/e2e/cube_web.mjs, controls_web.mjs) and the render mutants 1 to 9,
-# 9 the render mutants 10 on, 10 the mutants of the cube spike and of the controls. Parts share build/$opt, so they
+# 8 the cube spike, the bind group cache and the controls in the browser (tests/e2e/cube_web.mjs,
+# binds_web.mjs, controls_web.mjs) and the render mutants 1 to 9,
+# 9 the render mutants 10 on, 10 the mutants of the cube spike, the bind group cache and the controls. Parts share build/$opt, so they
 # hold .tmp/spec-web-gpu.lock: one runs at a time.
 # No part (zig build spec-web-gpu runs the ten parts) runs all of them in one process.
 # BLESS=1 writes the goldens from the lines (no mutant).
@@ -171,8 +172,8 @@ mutants=(
 	'a submit with no read does not wait' gpu_send game.js 'd.queue.onSubmittedWorkDone(), stamped]' '0, stamped]'
 	'kinds 132 to 138 answer 3' gpu_commands gpu.js 'if (!k || k > 131 && k < 139) return' 'if (!k) return'
 	'the workgroups of a dispatch are rounded down' gpu_atomics game.js '[Math.ceil(arg(1) / p.wg), 1, 1]' '[Math.floor(arg(1) / p.wg), 1, 1]'
-	'an answer is given twice' gpu_readback game.js 'listOf(s.arrived.splice(0))' 'listOf(s.arrived.slice(0))'
-	'an answer has the frame after its list' gpu_readback game.js 'for (const job of encode(s, d, b, c, frame,' 'for (const job of encode(s, d, b, c, frame + 1,'
+	'an answer is given twice' gpu_readback game.js 'put(s.arrived.splice(0))' 'put(s.arrived.slice(0))'
+	'an answer has the frame after its list' gpu_readback game.js 'for (const job of encode(s, d, env, b, c, frame,' 'for (const job of encode(s, d, env, b, c, frame + 1,'
 	'no arrival turn' gpu_readback game.js 'if (got) arrive();' ''
 	'a render pass in an arrival turn runs' gpu_readback game.js "if (arrival && op === 0x0101) return bad('a render pass in the list of an arrival turn');" ''
 	'the reads of a list that did not run are dropped' gpu_readback game.js 'return push({ ready: unrun(b, frame, 9) });' 'return push({ ready: [] });'
@@ -231,7 +232,7 @@ mutants=(
 	'no viewport' gpu_render render.js 'draw.setViewport(...r.n)' 'void 0'
 	'no blending' gpu_render render.js 'blend: BLEND[mode]' 'blend: undefined'
 	'the rows of WriteTexture are read without their padding' gpu_render game.js 'b.subarray(r.data + y * r.bpr, r.data + y * r.bpr + r.row)' 'b.subarray(r.data + y * r.row, r.data + y * r.row + r.row)'
-	'WriteTexture writes at the origin' gpu_render game.js 'origin: [r.x, r.y]' 'origin: [0, 0]'
+	'WriteTexture writes at the origin' gpu_render game.js 'bytesPerRow: r.pitch }, { texture: r.t, origin: [r.x, r.y] }' 'bytesPerRow: r.pitch }, { texture: r.t, origin: [0, 0] }'
 	'a depth texture of another size is used' gpu_render render.js 'if (depth.width !== w || depth.height !== h) {' 'if (false) {'
 	'a draw outside a pass is taken' gpu_render render.js 'if (op === 0x0101 ? pass : !pass) return bad(' 'if (op === 0x0101 && pass) return bad('
 	'a dispatch inside a pass is taken' gpu_render game.js 'if (pass && op >> 8 === 2) return bad(' 'if (false) return bad('
@@ -296,6 +297,44 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		m=$work/cube-mutant-$((i / 4 + 1))
 		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
 		if GPU_FAST=1 cube "$m/platforms/web/www" > "$m/log" 2>&1; then
+			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
+			bad=1
+		else
+			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
+		fi
+	done
+fi
+
+# The bind group cache, the direct writes and the idle loop (part 8), and their mutants (part 10).
+binds() { timeout 250 node tests/e2e/binds_web.mjs "$1" "build/$opt/gpu_frame.wasm" "build/$opt/gpu_frame_release.wasm"; }
+if [ -z "$part" ] || [ "$part" = 8 ] || [ "$part" = 10 ]; then
+	scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu_frame.roc "build/$opt/gpu_frame_release.wasm" release > "$work/frame-release.log" 2>&1 ||
+		{ cat "$work/frame-release.log" >&2; echo "spec-web-gpu: the release build of tests/spec/gpu_frame.roc failed" >&2; exit 1; }
+fi
+if [ -z "$part" ] || [ "$part" = 8 ]; then
+	binds platforms/web/www > "$work/binds.log" 2>&1 || bad=1
+	cat "$work/binds.log"
+fi
+mutants=(
+	'no bind group is cached' gpu.js 'get: (key) => map.get(key),' 'get: () => undefined,'
+	'a kept dispatch record survives a free' game.js 'm.epoch === env.cache.epoch &&' 'true &&'
+	'the cache has no bound' gpu.js 'if (map.size >= MAX_GROUPS) {' 'if (false) {'
+	'a remade surface keeps its view' gpu.js 's.view = null;' ''
+	'a free keeps its bind groups' gpu.js 'bcache.drop(id);' ''
+	'every write goes by the upload buffer' game.js 'if (r.t.sub !== sub) d.queue.writeBuffer' 'if (false) d.queue.writeBuffer'
+	'a release build keeps the error scopes' game.js 'const scoped = !!x.debug_on;' 'const scoped = true;'
+	'an error of the device is not told' game.js 'if (!scoped) env.errors.listeners.push' 'if (false) env.errors.listeners.push'
+	'a game asks for any adapter' gpu.js "{ powerPreference: 'high-performance' }" '{}'
+	'a direct texture write reads rows without their padding' game.js 'bytesPerRow: r.bpr, rowsPerImage' 'bytesPerRow: r.row, rowsPerImage'
+	'a direct texture write goes to the origin' game.js 'd.queue.writeTexture({ texture: r.t, origin: [r.x, r.y] }' 'd.queue.writeTexture({ texture: r.t, origin: [0, 0] }'
+	'an idle loop keeps its animation frames' game.js 'if (!woke) return (L.stopped = true);' 'if (!woke) return requestAnimationFrame(tick);'
+)
+if [ -z "$part" ] || [ "$part" = 10 ]; then
+	for ((i = 0; i < ${#mutants[@]}; i += 4)); do
+		name=${mutants[i]} file=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
+		m=$work/binds-mutant-$((i / 4 + 1))
+		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
+		if GPU_FAST=1 binds "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
 			bad=1
 		else

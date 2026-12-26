@@ -225,6 +225,12 @@ const GPU = ['--enable-unsafe-webgpu'];
   const log = await page.evaluate(() => window.probe.log.join(' '));
   const split = log.split('turn').filter((s) => s.includes('submit'));
   check(split.length > 3 && split.every((s) => s.trim().startsWith('submit map submit')), `a turn submits its read, maps it, then submits its pass (${split.slice(1, 3).join('|')})`);
+  // Each turn dispatches the reader: after the first one, a frame makes no bind group.
+  const binds = () => page.evaluate(async () => (await import('./gpu.js')).gpuStats().binds);
+  const from = await binds();
+  await sleep(500);
+  const to = await binds();
+  check(to.dispatches > from.dispatches + 3 && to.bind_groups_made === from.bind_groups_made && to.last_bind_groups === 0, `a steady frame makes no bind group (${to.bind_groups_made - from.bind_groups_made} made in ${to.dispatches - from.dispatches} dispatches)`);
   check(errors.length === 0, `no page error (${errors.join('; ')})`);
   await browser.close();
 }
