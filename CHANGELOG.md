@@ -7,6 +7,7 @@
 - The same hosts: in a release build a frame list pushes no error scope and does not wait for the GPU library to pop it. An error that only the GPU library finds still gives `CommandInvalid(0xFFFFFFFF, ...)` and status 9 for the reads of the list. Debug builds and task lists keep their error scopes.
 - The same hosts: the GPU thread walks a command list 2 times (check, encode) in place of 4, and the DVUI UI thread walks it 1 time in `route` in place of 2. The bytes of the writes go to a staging buffer that the GPU thread keeps.
 
+- Blitz: the replay of command lists keeps bind groups and texture views, so a list like the one before makes none. A turn's command list is no longer copied before its replay, and each write is copied once. Release builds catch the errors of a frame list with the uncaptured-error callback in place of error scopes. The canvas of a GPU surface is found once, not each turn. The empty lists of `Frame.Raw` have length 0.
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)
