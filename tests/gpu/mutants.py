@@ -129,7 +129,14 @@ muts = [
     ("canvas: P keeps its references", P, "        defer p.giveCanvases(&canvases);\n", "", "present: a canvas that G resizes"),
     ("lock: a scoped round of G ignores P's scope lock", G, "if (d.surface != .none or (need_scope and d.scope != .none)) {", "if (d.surface != .none) {", "present: the scope lock: a scoped kind"),
     ("lock: every round of G takes the scope lock", G, "if (!s.dev.tryG(!scopeless)) {", "if (!s.dev.tryG(!scopeless or true)) {", "present: the scope lock: a frame list"),
-    ("lock: the acquire holds only the scope lock", P, "        p.s.dev.lockP(.both);\n", "        p.s.dev.lockP(.scope);\n", "present: the surface lock on wgpu-core 29"),
+    # Full overlap of G and P on wgpu-core 30 (step 7): acquire and present take no device lock,
+    # a configure takes both.
+    ("overlap: the acquire holds both locks (wgpu-core 29)", P, "            frame_tex = if (w.fake != null) p.fakeAcquire(", "            p.surfaceHold();\n            defer p.surfaceRelease();\n            frame_tex = if (w.fake != null) p.fakeAcquire(", "present: full overlap: G runs"),
+    ("overlap: the acquire holds the scope lock", P, "            frame_tex = if (w.fake != null) p.fakeAcquire(", "            p.hold();\n            defer p.release();\n            frame_tex = if (w.fake != null) p.fakeAcquire(", "present: full overlap: G runs"),
+    ("overlap: the present holds both locks", P, "            if (w.fake != null) p.fakePresent(w) else _ = lib.wgpuSurfacePresent(w.surface);", "            p.surfaceHold();\n            if (w.fake != null) p.fakePresent(w) else _ = lib.wgpuSurfacePresent(w.surface);\n            p.surfaceRelease();", "present: full overlap: G submits"),
+    ("overlap: the present holds the scope lock", P, "            if (w.fake != null) p.fakePresent(w) else _ = lib.wgpuSurfacePresent(w.surface);", "            p.hold();\n            if (w.fake != null) p.fakePresent(w) else _ = lib.wgpuSurfacePresent(w.surface);\n            p.release();", "present: full overlap: G submits"),
+    ("overlap: a configure holds only the scope lock", P, "        p.surfaceHold();\n        defer p.surfaceRelease();\n        p.m.lock();\n        p.fakeWait(w, .configure);", "        p.hold();\n        defer p.release();\n        p.m.lock();\n        p.fakeWait(w, .configure);", "present: a configure keeps"),
+    ("latency: no limit of 2", P, "p.opts.latency = @min(@max(opts.latency, 1), 2);", "", "present: Options.latency"),
     ("stop: detachPresent not called", P, "        p.s.detachPresent();\n        for (p.wins.items) |w| {", "        for (p.wins.items) |w| {", "present: stop with a gated list"),
     # The recording side of a window of the DVUI GPU host (uirec.zig; uirec_test.zig).
     ("uirec: no mouse motion scale", R, "else pixel_width / window_width;", "else pixel_width / window_width * 0 + 1.0;", "uirec: the mouse"),

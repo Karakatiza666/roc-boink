@@ -6,8 +6,8 @@
 //! symbol. The host gives the allocator (thread-safe), a wake function and the native surfaces.
 //!
 //! Threads (6.2): every `wgpu-native` call runs on the one GPU thread of a `Service` (G), never on
-//! a fiber stack, or on the present thread P of the DVUI GPU host (`present.zig`) under the device
-//! lock (`DeviceLock`). The host thread calls `submit` (the request is copied), then waits for `wake(ctx,
+//! a fiber stack, or on the present thread P of the DVUI GPU host (`present.zig`), which takes the
+//! device locks (`DeviceLock`) where it needs them. The host thread calls `submit` (the request is copied), then waits for `wake(ctx,
 //! ticket)` (called on the GPU thread) and takes the answer with `take`. `free`, `endScope` and the
 //! surface events are queued in order with the requests, so the handle table, the owners and the
 //! pipeline cache (`table.zig`) belong to the GPU thread alone.
@@ -1036,14 +1036,18 @@ pub const Cond = if (windows) struct {
 ///
 /// | Lock | Why | P holds it around | G holds it |
 /// | --- | --- | --- | --- |
-/// | `scope` (ScopeLock) | the error scopes of a device are one stack for all threads (wgpu-native v29.0.1.1, `ErrorSinkRaw.scopes`) | its create, write and encode calls and its submit | in a round that may push a scope: every round but a frame list with no scope (P7) |
-/// | `surface` (SurfaceLock) | wgpu-core 29 holds the device fence lock across `wgpuSurfaceGetCurrentTexture` (up to its fixed 1000 ms timeout) and `wgpuSurfacePresent`: a submit or poll of G at that time waits as long (spike DVP0) | acquire, present, configure and its map polls (with `scope`) | in every round |
+/// | `scope` (ScopeLock) | the error scopes of a device are one stack for all threads (wgpu-native v29.0.1.1 and v30.0.0-rb.1, `ErrorSinkRaw.scopes`) | its create, write and encode calls and its submit | in a round that may push a scope: every round but a frame list with no scope (P7) |
+/// | `surface` (SurfaceLock) | `wgpuSurfaceConfigure` waits for the device to be idle, and wgpu-native aborts when another thread submits during that wait | configure (resize, Outdated, Lost), window add and remove, its teardown (with `scope`) | in every round |
+///
+/// On wgpu-core 30 (the pin v30.0.0-rb.1) acquire and present hold no device lock of wgpu-core
+/// across the platform call, so P takes neither lock there: G encodes and submits frame f + 1
+/// while P waits for an image or presents frame f (frame-pipelining.md step 7). G's waits for the
+/// GPU go in slices (`waitPoll`), so a present does not wait for a whole fence wait of G. A host
+/// with P gives G no native surface (DVUI: `no_screen`), so G never configures while P presents.
 ///
 /// G only tries the locks at the start of a round (a job, a poll and the parked jobs) and defers
 /// the round when P has one that it needs: G never blocks here, and a round that G wants goes
-/// before P's next hold. So on wgpu-core 29 a frame list with no scope runs while P encodes.
-/// No wgpu-native release is built on wgpu-core 30 yet (it has no fence lock across acquire and
-/// present). With one, `surface` is not needed: see `Present.surfaceHold` in present.zig.
+/// before P's next hold.
 pub const DeviceLock = struct {
     m: Lock = .{},
     cv: Cond = .{},
@@ -1128,6 +1132,21 @@ pub const DeviceLock = struct {
         if (wants) s.kick();
     }
 };
+
+/// A wait for the GPU in slices of `poll_slice_ns` (wgpu-native 30 `timeout_ns`). The fence wait of
+/// a blocking `wgpuDevicePoll` holds the snatch lock of the device (read), and a present of P takes
+/// it (write) for a short time: between two slices the lock is free, so a present never waits for
+/// a whole GPU wait of another thread. `idx`: wait for that submission (null: all work). Gives up
+/// after `max_poll_slices` slices; the caller checks its callbacks.
+pub fn waitPoll(device: c.WGPUDevice, idx: ?*const c.WGPUSubmissionIndex) void {
+    var n: u32 = 0;
+    while (n < max_poll_slices) : (n += 1) {
+        if (lib.wgpuDevicePoll(device, 1, idx, poll_slice_ns) != c.WGPUNativePollStatus_Timeout) return;
+    }
+}
+
+pub const poll_slice_ns = std.time.ns_per_ms;
+const max_poll_slices = 10_000;
 
 // ------------------------------------------------------------------ the GPU thread
 
@@ -2217,11 +2236,11 @@ const Gpu = struct {
         info.callback = onMap;
         info.userdata1 = &r;
         _ = lib.wgpuBufferMapAsync(tmp, c.WGPUMapMode_Read, 0, @intCast(size), info);
-        _ = lib.wgpuDevicePoll(g.device, 1, &idx, 0);
+        waitPoll(g.device, &idx);
         var n: usize = 0;
         while (!r.done.load(.acquire) and n < 1000) : (n += 1) {
             lib.wgpuInstanceProcessEvents(g.instance);
-            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
+            waitPoll(g.device, null);
         }
         if (!r.ok.load(.acquire)) return null;
         defer lib.wgpuBufferUnmap(tmp);
@@ -4284,7 +4303,7 @@ const Gpu = struct {
         if (sf.wsurf == null) {
             if (g.s.opts.no_screen) return .{ .status = 200 };
             if (g.blitTo(sf, sf.screen)) |err| return err;
-            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
+            waitPoll(g.device, null);
             return .{ .status = 200 };
         }
         // GetCurrentTexture of an unconfigured surface aborts.

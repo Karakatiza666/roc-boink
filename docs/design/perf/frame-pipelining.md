@@ -1,7 +1,7 @@
 # Frame pipelining of G and P on the DVUI GPU host
 
-Status: steps 0 to 6 are done (branch perf-w10). Step 7 waits for a wgpu-native release on
-wgpu-core 30 or later. Step 8 is optional. W10 of the perf-010 review. Findings: P2, P15, P16
+Status: steps 0 to 7 are done (steps 0 to 6 on branch perf-w10, step 7 on branch perf-w10s7, on
+the wgpu-native pin v30.0.0-rb.1). Step 8 is optional. W10 of the perf-010 review. Findings: P2, P15, P16
 (native part). The implementation starts after W1 (bind group cache, error scopes off frame
 lists, one decode pass, dense handle table), because W1 and this work change the same parts of
 `hostlib/gpu/gpu.zig`.
@@ -14,14 +14,14 @@ functions by name.
 | Item | Decision |
 | --- | --- |
 | Gate of frame lists | Per surface, not global. A list waits only for the records that sample a surface that the list writes. A list that writes no sampled canvas runs at once. The order of the job queue stays. |
-| Device lock | Split in two. `ScopeLock`: P's create and encode calls against G's work inside an error scope. `SurfaceLock`: acquire, present and configure against all G rounds, only while wgpu-native is built on wgpu-core 29. |
+| Device lock | Split in two. `ScopeLock`: P's create and encode calls against G's work inside an error scope. `SurfaceLock`: on wgpu-core 29 acquire, present and configure against all G rounds; on wgpu-core 30 (step 7) only configure, window add and remove. |
 | Canvas lookup by P | G publishes the canvas textures in a small table with its own mutex and a reference on each texture. P no longer reads G's handle table. |
-| Frames in flight | Keep 2 records per window and surface latency 1 as the default. Add surface latency 2 as an option after the measurements. Do not add 3. |
+| Frames in flight | Keep 2 records per window and surface latency 1 as the default. Surface latency 2 is an option (`Present.Options.latency`, step 7). Do not add 3. |
 | Waits | One condition variable per wait reason. No 10 ms quantum in `waitFrameRun`, no 1 ms quantum in `lockP`. |
 | Kind 126 (task read) | Through the slab ring and parked, as kind 136. No blocking poll on G. |
 | Shutdown | `Present.stop` detaches the gate from the service. This also fixes a latent use after free (section 9). |
 | Tests | No timing. An event log with ordering assertions, counters, and a scripted fake surface with a latch in place of a blocking acquire. |
-| Full overlap | Needs a wgpu-native release on wgpu-core 30 or later. Until then, steps 1 to 6 give the gains that do not need it. |
+| Full overlap | Done in step 7 on the pin v30.0.0-rb.1 (wgpu-core 30): G encodes and submits frame f + 1 while P acquires or presents frame f. |
 
 ## 2. What the code does now
 
@@ -158,10 +158,11 @@ is simpler and needs no new state on G.
 | --- | --- | --- |
 | P: ops, buffer writes, encode, submit | `ScopeLock` | `ScopeLock` (none if scopes are per thread) |
 | P: acquire, present | `SurfaceLock` (G rounds wait) | none |
-| P: configure (resize, Outdated, Lost) | `SurfaceLock` and `ScopeLock` | `ScopeLock` |
-| P: screenshot read map polls (`finishReads`) | `SurfaceLock` (a poll takes the fence lock) | none |
-| G: a round with a frame list (no scope after W1) | `SurfaceLock` try, defer when taken | none |
-| G: a round with a scoped kind (create, pipeline, task list, surface size) | both | `ScopeLock` |
+| P: configure (resize, Outdated, Lost) | `SurfaceLock` and `ScopeLock` | `SurfaceLock` and `ScopeLock` (configure waits for idle; a submit of G in that wait is fatal, step 0 (c)) |
+| P: screenshot read map polls (`waitReads`) | `SurfaceLock` (a poll takes the fence lock) | none; polls wait in slices of 1 ms (`gpu.waitPoll`) |
+| G: a round with a frame list (no scope after W1) | `SurfaceLock` try, defer when taken | `SurfaceLock` try (taken only during a configure of P) |
+| G: a round with a scoped kind (create, pipeline, task list, surface size) | both | both |
+| G: a blocking poll (kind 130 with a screen texture, the `screen` read-back) | in the round | in slices of 1 ms (`gpu.waitPoll`), so a present of P never waits for a whole fence wait |
 | P: window add or remove, `nativeSurface` | both | both |
 
 `tryG` stays a try: G never blocks on P. `lockP` waits on the lock's condition variable, signaled by
@@ -254,7 +255,7 @@ Step 7 needs a wgpu-native release on wgpu-core 30 or later (pin bump with user 
 | 4 | Kind 126 through the slab ring (P16). | `gpu.zig`, `hostlib/gpu/gpu_test.zig` | S | Sonnet |
 | 5 | Canvas table and the no-destroy rule (5.2). | `gpu.zig`, `present.zig`, `present_test.zig` | M | Opus |
 | 6 | Lock split: `ScopeLock` and `SurfaceLock` (5.3). `surfaceHold` keeps the v29 behavior. | `gpu.zig`, `present.zig`, `present_test.zig`, `tests/gpu/mutants.py` | M | Opus |
-| 7 | With wgpu-native on wgpu-core 30 or later: `surfaceHold` and `surfaceRelease` become empty; `finishReads` polls without a lock; `Options.latency`. | `present.zig`, `build.zig.zon` (pin, with approval), `docs/gpu` notes | S | Sonnet |
+| 7 | Done. With wgpu-native on wgpu-core 30: acquire and present take no lock; configure keeps both; read polls without a lock; `Options.latency`. | `present.zig`, `gpu.zig`, `present_test.zig`, `tests/gpu/mutants.py` | S | Opus |
 | 8 | Optional: early record release after the submit (section 6). | `present.zig`, `uirec.zig`, `platforms/dvui/host/loop.zig` | S | Sonnet, after measurement |
 
 Step 0 answers (checked 2026-12-26 on the upstream release lists and sources):
@@ -285,6 +286,23 @@ Notes of the implementation:
 | 3 | The samples of a record are kept per record slot in `present.zig` (`Win.samples`), not in `uiframe.Record`. G works out the write set when the list is at the head and the global gate is still closed (`gateNeed`, one extra walk of the list). |
 | 5 | P takes its canvas references before the acquire (a record that took the old texture draws it). G never destroys a storage texture; it releases it. |
 | 6 | P takes both locks around the acquire on wgpu-core 29 (configure runs inside it), so P never waits for one lock while it holds the other. A round of G with no job or a frame list with no scope, and no parked job, takes only the surface lock. |
+| 7 | See the table below. |
+
+Step 7 as built (branch perf-w10s7, pin v30.0.0-rb.1):
+
+| Part | As built |
+| --- | --- |
+| Acquire | No device lock (`wgpuSurfaceGetCurrentTexture` and the fake latch). A configure inside the acquire (new size, Outdated, Lost) takes both locks (`configureLocked`, `fakeConfigure`). The resize of an offscreen window takes the scope lock. |
+| Present | No device lock (`wgpuSurfacePresent`, `fakePresent`). The gate opens at the submit, before the present, so G can run a list that writes a canvas of the record while P presents it. |
+| Configure, window add and remove, teardown | Both locks (`surfaceHold`), as before. `tryG` still takes the surface lock in every round, so no G submit lands in the idle wait of a configure. |
+| Reads (`Read` steps) | Map under the scope lock (`mapReads`), wait with no lock (`waitReads`), copy and unmap under the scope lock (`finishReads`). |
+| Waits for the GPU | `gpu.waitPoll`: `wgpuDevicePoll` with `timeout_ns` 1 ms in a loop, up to 10000 slices. Used by P's reads and by G's blocking polls in kind 130 (screen texture) and the `screen` read-back (`readBack`). The fence wait holds the snatch lock (read) and a present takes it (write): between slices the present gets it. The polls at the end of G (`deinit`) stay unbounded (P is gone). |
+| G's own surfaces | A host with P gives G no native surface (DVUI has `no_screen`). So G never configures or presents while P presents. A host that does must keep G's configure out of P's present. |
+| Error scopes | Unchanged: one stack per device (step 0 (b)). Acquire and present report no error to the error sink (wgpu-native makes their errors fatal or a status), so they need no scope lock. |
+| Latency | `Present.Options.latency`: 1 (default) or 2, limited to 1..2 at start, read by `configure` (`desiredMaximumFrameLatency`). The DVUI host does not set it (Q2). |
+| Tests | T-lock-1 (G runs a list and a kind while P waits in the acquire; log: `list_submit` before `acquire`), T-lock-4 (G submits the list of frame f + 1, which writes the sampled canvas, while P is held in the present of frame f; log: `rec_submit(f)` before `list_submit(f+1)` before `present(f)`), T-lock-5 (no round of G while P is held in a configure). New fake surface holds: `fakeHold(.present)`, `fakeHold(.configure)`. No timing. |
+| Mutants | The acquire with both locks or the scope lock (T-lock-1); the present with both locks or the scope lock (T-lock-4); the configure with only the scope lock (T-lock-5); no limit of the latency. |
+| ThreadSanitizer | `gpu_test.zig` with `-fsanitize-thread` passes. TSan reports races inside wgpu-core (malloc, free, memcpy of G's command buffers freed by P's poll): wgpu-native is not instrumented, so its own locks are not seen. A suppression file (`race:wgpu_core`, `race:wgpu_hal`, `race:wgpu_native`) hides them; no race has a Zig frame on top. |
 
 Order: 0, 1, 2, then 3 and 4 in parallel, then 5, then 6, then 7. Step 2 goes before 3 so that each
 later step lands with its ordering test.
@@ -316,7 +334,9 @@ an order, a count, or pixels.
 | T-gate-3: a list that writes the sampled canvas waits | Record f samples A; list f + 1 writes A. | Event log: `rec_submit(f)` before `list_submit(f+1)`. Pixels of f show the old color. |
 | T-gate-4: the order of the queue stays | Gated list, then a kind 137 behind it. | The kind answers only after the list ran (log order). |
 | T-gate-5: overflow | A record that samples 9 canvases. | Falls back to the global gate (`all`); log as T-gate-3. |
-| T-lock-1: G runs while P waits in acquire (step 7 only) | Fake surface, latch closed, P blocked in acquire of record f. | A frame list that writes no sampled canvas runs and its arrival comes; a kind 137 answers. `g_deferred == 0`. On v29 (`surfaceHold` not empty) the test checks the opposite: no G round while the latch is closed. |
+| T-lock-1: G runs while P waits in acquire (step 7) | Fake surface, latch closed, P blocked in acquire of record f. Frame lists with an error scope. | The frame list runs; a kind 137 answers; `g_deferred` unchanged; log: `list_submit` before `acquire`. |
+| T-lock-4: G submits frame f + 1 while P presents frame f (step 7) | Fake surface, P held in the present of record f, which samples canvas A. List f + 1 writes A. | The list runs while P is held; `g_deferred` unchanged; log: `rec_submit(f)`, `list_submit(f+1)`, `present(f)` in this order; pixels of f show the old color. |
+| T-lock-5: configure keeps the surface lock (step 7) | Fake script `outdated`, P held in the configure. Frame lists with no scope. | No list runs while P is held; `g_deferred` grows; the list runs after. |
 | T-lock-2: scope isolation | G runs a scoped kind that fails validation while P encodes a record. | The error is the kind's answer; P's record is presented; `uncapturedErrors` unchanged. |
 | T-canvas-1: resize during a record | P keeps a record that sampled canvas A; G resizes A. | P presents with no validation error; `canvas_refs` goes back to the count before. |
 | T-stop-1: stop with a gated list queued | P keeps a record, a gated list is queued, then `p.stop()` and `s.stop()`. | No crash under the debug allocator; the list ran or was dropped; run it also with `-fsanitize=thread` where the toolchain has it. |
@@ -335,6 +355,9 @@ an order, a count, or pixels.
 | `detachPresent` not called | T-stop-1 |
 | G destroys a published canvas | T-canvas-1 |
 | `lockP` does not wait for a scoped G round | T-lock-2 |
+| The acquire holds a lock (both, or the scope lock) | T-lock-1 |
+| The present holds a lock (both, or the scope lock) | T-lock-4 |
+| The configure holds only the scope lock | T-lock-5 |
 
 ### 12.4 Commands
 
@@ -367,7 +390,7 @@ with `nice -n 10` and `env -u DISPLAY -u WAYLAND_DISPLAY` on the loaded machine.
 
 | Id | Question |
 | --- | --- |
-| Q1 | May the wgpu-native pin move to a release on wgpu-core 30 or later when one exists (step 7)? The full overlap depends on it. |
-| Q2 | Should `latency 2` be an app option, an environment variable, or a host default for games only? |
+| Q1 | Answered: yes. The pin is the fork release v30.0.0-rb.1 until upstream releases. |
+| Q2 | Open. `Present.Options.latency` exists (default 1). Should latency 2 be an app option, an environment variable, or a host default for games only? |
 | Q3 | Is step 8 (early slot release) wanted, given that it changes the pacing of `main.game`? |
 | Q4 | Is a separate `-fsanitize=thread` CI job for `gpu-zig-test` acceptable (CI time)? |
