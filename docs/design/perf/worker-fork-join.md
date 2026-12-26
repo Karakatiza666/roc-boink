@@ -1,6 +1,6 @@
 # Worker fork and join: split, work, join on the host pool
 
-Status: steps 1 to 3 built on branch perf-w11 (see section 16 for what differs from this text); steps 4 to 7 not built. Date: 2026-12-26. Work package W11 of the perf-010 review (findings P4, P13, P17), and the plan of W13 (P3 (e)). The CPU physics design (`docs/design/perf/cpu-physics.md` on branch perf-010, section 8.1) lists what it needs from this API (N1 to N5). Section 11 maps each need to this design.
+Status: steps 1 to 3 built on branch perf-w11 (see section 16 for what differs from this text); step 5 built on branch perf-w11w (section 17); steps 4, 6 and 7 not built. Date: 2026-12-26. Work package W11 of the perf-010 review (findings P4, P13, P17), and the plan of W13 (P3 (e)). The CPU physics design (`docs/design/perf/cpu-physics.md` on branch perf-010, section 8.1) lists what it needs from this API (N1 to N5). Section 11 maps each need to this design.
 
 Trees and marks:
 
@@ -522,3 +522,18 @@ Rows for `.tmp/perf/measure-later.md`:
 | Close in a fork | queued chunks dropped, running ones stopped after `CLOSE_NS` | as designed; lanes on chunks of the fork are stopped with the service thread; what the fork held leaks | |
 | Alloc counters | per-thread DVUI counters | not changed | Not needed for correctness. Measure later. |
 
+
+## 17. As built (step 5, web)
+
+| Topic | Design text | As built | Why |
+| --- | --- | --- | --- |
+| Host exports | `kernel_local(i)`, `join(box, ...)`, a lane export | `fork_run(i, mode, ptr, len)`: mode 0 runs chunk `i` in the service instance, mode 1 makes the lane context again first, mode 2 puts a lane result in slot `i`; `service(1, 0, 0)` runs the join; `lane_run(svc, kernel, box, ...)` runs a setup or a chunk in a lane instance (`svc` maxInt drops a box and shared bytes) | Fewer exports and one shared answer buffer keep the wasm small (counter_l3 +179 B against the step 2 code). |
+| Lane context check | the host compares kernel and stamp | JS keeps the "kernel:stamp" key and asks for a new context (mode 1) | Less host code. |
+| Lane start | lanes start lazily | as designed; a fork with n chunks posts `want` (n - 1) to the page, which starts lanes up to the limit and gives each a port to each service | |
+| In flight | at most 2 chunks per lane | as designed. With nothing left to send, the service worker runs a chunk that waits behind another on a lane; the first result stands (D5) | No wait for a lane that runs another service's chunk. |
+| Lane busy with a job | not in the design | a lane posts `busy` 1 and 0 to its service ports around a job; the service sends it no chunk while busy and runs its chunks in flight elsewhere | No fork waits behind a long job. |
+| Reset bound | 4 times the size after the first job, or 256 MiB | the larger of 4 times the size after the first message and 64 MiB; `globalThis.BOINK_LANE_BYTES` sets it | A small first job must not reset a lane after each message. |
+| Test knobs | env variables | `globalThis.BOINK_WORKERS`, `BOINK_FORK_SHUFFLE`, `BOINK_LANE_BYTES`, read when jobs.js starts | The page has no environment. |
+| Counters | `relayed` | `jobStats()` has `local`, `remote`, `missing`, `copied` (bytes the service workers copied for lanes) and `resets`; the page thread relays no chunk by construction | |
+| Tests | the F4 and F5 specs | `tests/e2e/fork_web.mjs` on `tests/spec/service/app_wide.roc`, an app of its own | With `Wide` and `Forks` in one `main`, the pinned Roc mixes up the kernels of the services (Forks answers go wrong, on the step 2 host too). |
+| Shared memory | later | the transport is in `work()` of jobs.js (ports, transferred buffers); docs/design/perf/web-shared-memory.md replaces it, the service and lane model stays | |

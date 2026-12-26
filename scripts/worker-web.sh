@@ -5,6 +5,9 @@
 # then the mutants below, each on a copy of www/ with one change to jobs.js: each must fail the
 # test. Then the services: tests/spec/service into build/<opt>/service.wasm, tests/e2e/service_web.mjs
 # (with probe PH0, its times also in .tmp/worker-web/probe.tsv) and its own mutants of jobs.js.
+# Then the fork pool: tests/spec/service/app_wide.roc into build/<opt>/service_wide.wasm,
+# tests/e2e/fork_web.mjs (pool sizes 1 and 4, shuffle mode, a lane memory bound, a close in a
+# fork) and three mutants of jobs.js.
 # zig build worker-web (after zig build host and boink).
 # Usage: worker-web.sh <roc> <opt>. Work files: .tmp/worker-web/.
 . "$(dirname "$0")/roc-env.sh"
@@ -26,6 +29,8 @@ wasm=build/$opt/worker.wasm
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/worker/app.roc "$wasm" || { echo "worker-web: tests/spec/worker did not build" >&2; exit 1; }
 swasm=build/$opt/service.wasm
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/service/app.roc "$swasm" || { echo "worker-web: tests/spec/service did not build" >&2; exit 1; }
+fwasm=build/$opt/service_wide.wasm
+scripts/roc-build-app.sh "$roc" "$opt" tests/spec/service/app_wide.roc "$fwasm" || { echo "worker-web: tests/spec/service/app_wide.roc did not build" >&2; exit 1; }
 test=tests/e2e/worker_web.mjs
 run() {
 	PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" timeout 200 node "$test" "$@"
@@ -82,10 +87,19 @@ else
 fi
 mutants=(
 	'close does not end the service' 'if (k === 151) return shut(id, [12]), [200];' 'if (k === 151) return [200];'
-	'the start bytes are not sent' 'w.postMessage({ service: name, input }, [input.buffer]);' 'w.postMessage({ service: name, input: new Uint8Array() });'
+	'the start bytes are not sent' 'w.postMessage({ service: name, input, shuffle }, [input.buffer]);' 'w.postMessage({ service: name, input: new Uint8Array(), shuffle });'
 	'a lost service takes messages' 'shut(port, [12]);
     hub.lost?.(port, why);' 'hub.lost?.(port, why);'
 	'the answer is not given' "next?.([200, '', data.bytes]);" "next?.([200, '', new Uint8Array()]);"
 )
 mutate service-mutant "$swasm"
+# The fork pool: tests/spec/service/app_wide.roc, then its mutants.
+test=tests/e2e/fork_web.mjs
+run platforms/web/www "$fwasm" || bad=1
+mutants=(
+	'lanes take no chunk' 'while (!l.busy && l.fly.length < 2 && fork.todo.length > 1) {' 'while (false) {'
+	'a missing answer is dropped' 'return again([i]);' 'return;'
+	'lane results go to the wrong slot' 'x.fork_run(i, 2, ...put(r));' 'x.fork_run(fork.n - 1 - i, 2, ...put(r));'
+)
+mutate fork-mutant "$fwasm"
 exit $bad

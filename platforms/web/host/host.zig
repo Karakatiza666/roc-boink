@@ -460,107 +460,186 @@ export fn start(flags_ptr: usize, flags_len: usize, hydrate: u32) void {
     if (DEBUG and E.CHECK) dbgCapture();
 }
 
-/// The answer of `run_job`: [ptr, len] of the list of `job_for_host` (main.roc).
-var JOB_OUT: [2]u32 = undefined;
+/// The answer of `run_job`, `service` and `lane_run`: [box, bytes ptr, bytes len, more words
+/// of `service`]. `run_job` gives the address of word 1.
+var OUT: [14]u32 = undefined;
+/// The bytes of the last answer of those entries: JS copies them before the next call, which
+/// frees them.
+var LAST: Bytes = Bytes.empty();
 
-/// A `core.Worker` job (design 7.4), in a worker's own instance that never ran `start` (the
-/// allocator starts itself). The instance runs one job and is dropped, so nothing is freed
-/// here. The canary comes first: the allocator checks the stack against it.
-export fn run_job(ptr: usize, len: usize) *const [2]u32 {
+/// The start of each of those entries: the canary (the allocator checks the stack against it),
+/// crashes to the log, and the bytes of the answer before are freed.
+noinline fn enter() void {
     lib.canary.writeStackCanary();
     lib.roc.LOG_CRASH = true;
-    const out = abi.roc_job(bytesFrom(ptr, len)).items();
-    JOB_OUT = .{ @intCast(@intFromPtr(out.ptr)), @intCast(out.len) };
-    return &JOB_OUT;
+    drop(LAST);
+    LAST = Bytes.empty();
 }
 
-/// The answer of `service`: [run box (0: none), bytes ptr, bytes len].
-var SERVICE_OUT: [3]u32 = undefined;
-/// The bytes of the last answer: JS copies them before the next call, which frees them.
-var SERVICE_LAST: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
+/// `l` is the answer: words 1 and 2 of `OUT`.
+noinline fn give(l: Bytes) void {
+    LAST = l;
+    const out = l.items();
+    OUT[1] = word(out.ptr);
+    OUT[2] = @intCast(out.len);
+}
+
+/// A `core.Worker` job (design 7.4), in a lane's own instance that never ran `start` (the
+/// allocator starts itself) and that the lane keeps (www/jobs.js): Roc takes the input, and the
+/// answer of the job before is freed here. The canary comes first: the allocator checks the stack
+/// against it. The answer: [ptr, len] of the list of `job_for_host` (main.roc).
+export fn run_job(ptr: usize, len: usize) *const [2]u32 {
+    enter();
+    give(abi.roc_job(bytesFrom(ptr, len)));
+    return OUT[1..3];
+}
 
 /// A `core.Worker` service (jobs.js), in a worker's own instance that the host keeps and that
 /// never ran `start`. `run` 0: start, the bytes are the name, a 0 byte and the start bytes, and
-/// a box of 0 back means the start failed (the bytes are why). Else one step: `run` is consumed
-/// and the next one comes back with the answer. A step that forks runs each chunk here in
-/// order (`forkHere`), then its join, until the turn gives an answer.
-export fn service(run: usize, ptr: usize, len: usize) *const [3]u32 {
-    lib.canary.writeStackCanary();
-    lib.roc.LOG_CRASH = true;
-    SERVICE_LAST.decref(ROC_HOST);
-    var arg: abi.Service_for_hostArg0Result = undefined;
-    arg.tag = if (run == 0) .Err else .Ok;
-    if (run != 0) @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = run;
-    var t = abi.roc_service(arg, bytesFrom(ptr, len));
+/// a box of 0 back means the start failed (the bytes are why). `run` 1 (never a box): the join
+/// of the fork in progress, with its results in chunk order. Else one step: `run` is consumed
+/// and the next one comes back with the answer. A turn can give a fork in place of an answer:
+/// JS runs its chunks here or on lanes (`fork_run`), then calls the join. The answer: [run box
+/// (0: none), bytes ptr, bytes len, 0]; for a fork [0, 0, 0, 1, chunks n, the chunk table (n
+/// lists of 3 words), kernel, stamp low, stamp high, consts ptr, consts len, shared ptr, shared
+/// len, service index].
+export fn service(run: usize, ptr: usize, len: usize) *const [14]u32 {
+    enter();
+    const f = FORK;
+    const t = if (run == 1) join: {
+        drop(f.consts);
+        break :join abi.roc_fork_join(@ptrFromInt(f.join), f.results, f.shared);
+    } else step: {
+        var arg: abi.Service_for_hostArg0Result = undefined;
+        arg.tag = if (run == 0) .Err else .Ok;
+        if (run != 0) @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = run;
+        break :step abi.roc_service(arg, bytesFrom(ptr, len));
+    };
     if (run == 0) SERVICE_INDEX = t.service;
-    while (t.join.tag == .Ok) t = forkHere(t);
-    t.consts.decref(ROC_HOST);
-    t.shared.decref(ROC_HOST);
+    // A fork: the chunks are moved out of their list into `results` (a reference for each item,
+    // then the outer list goes with its reference to each). 0 copies.
+    const n = t.chunks.len();
+    var results = Outer.empty();
+    if (t.join.tag == .Ok) {
+        results = Outer.allocate(n, ROC_HOST);
+        for (t.chunks.items(), 0..) |c, i| {
+            keep(c);
+            results.elements_ptr.?[i] = c;
+        }
+    }
     t.chunks.deinit(ROC_HOST);
-    SERVICE_LAST = t.answer;
-    const out = SERVICE_LAST.items();
-    SERVICE_OUT = .{ if (t.run.tag == .Ok) @intCast(@intFromPtr(t.run.payload_ok())) else 0, @intCast(@intFromPtr(out.ptr)), @intCast(out.len) };
-    return &SERVICE_OUT;
+    if (t.join.tag != .Ok) {
+        drop(t.consts);
+        drop(t.shared);
+        give(t.answer);
+        OUT[0] = if (t.run.tag == .Ok) word(t.run.payload_ok()) else 0;
+        OUT[3] = 0;
+        return &OUT;
+    }
+    drop(t.answer);
+    FORK = .{ .join = @intFromPtr(t.join.payload_ok()), .results = results, .consts = t.consts, .shared = t.shared, .kernel = t.kernel };
+    const c = t.consts.items();
+    const s = t.shared.items();
+    OUT = .{ 0, 0, 0, 1, @intCast(n), if (results.elements_ptr) |e| word(e) else 0, t.kernel, @truncate(t.stamp), @truncate(t.stamp >> 32), word(c.ptr), @intCast(c.len), word(s.ptr), @intCast(s.len), SERVICE_INDEX };
+    return &OUT;
 }
 
 /// The index of the service of this instance in `main.services` (from its start).
 var SERVICE_INDEX: u32 = 0;
-/// The lane of the forks of this instance: its `Lane` box (0: none), its kernel and stamp.
+/// The lane of the forks of this instance: its `Lane` box (0: none). JS asks for a new one
+/// (`fork_run` mode 1) when the kernel or the stamp changes.
 var LANE: usize = 0;
-var LANE_KERNEL: u32 = 0;
-var LANE_STAMP: u64 = 0;
+/// The fork in progress (docs/design/perf/worker-fork-join.md 8.2): the chunks were moved into
+/// `results`, and slot `i` holds chunk `i` until its result takes its place.
+var FORK: struct { join: usize = 0, results: Outer = undefined, consts: Bytes = undefined, shared: Bytes = undefined, kernel: u32 = 0 } = .{};
 
-const Turn = @typeInfo(@TypeOf(abi.roc_service)).@"fn".return_type.?;
 const LaneTry = @typeInfo(@TypeOf(abi.roc_kernel)).@"fn".param_types[2].?;
 const Outer = @typeInfo(@TypeOf(abi.roc_fork_join)).@"fn".param_types[1].?;
 const Bytes = abi.RocListWith(u8, false);
 
-fn laneArg(lane: usize) LaneTry {
+fn laneArg(box: usize) LaneTry {
     var a: LaneTry = undefined;
-    a.tag = if (lane == 0) .Err else .Ok;
-    if (lane != 0) @as(*usize, @ptrCast(@alignCast(&a.payload))).* = lane;
+    a.tag = if (box == 0) .Err else .Ok;
+    if (box != 0) @as(*usize, @ptrCast(@alignCast(&a.payload))).* = box;
     return a;
 }
 
-fn laneOf(r: anytype) usize {
+/// Out of line: a drop or a keep of a byte list is one call.
+noinline fn drop(l: Bytes) void {
+    l.decref(ROC_HOST);
+}
+
+noinline fn keep(l: Bytes) void {
+    l.incref(1);
+}
+
+/// Drop a `Lane` box (0: none).
+noinline fn dropLane(box: usize) void {
+    if (box != 0) laneArg(box).decref(ROC_HOST);
+}
+
+fn word(p: anytype) u32 {
+    return @intCast(@intFromPtr(p));
+}
+
+/// One `roc_kernel` call: `box` 0 runs the setup on `bytes` (the constant bytes) and gives the
+/// new `Lane` box; else one chunk on `box` (consumed) with `bytes` (the shared bytes) gives the
+/// next box, and the result in place of the chunk. Both lists are taken.
+noinline fn kernelCall(svc: u32, kernel: u32, box: usize, bytes: *const Bytes, chunk: *Bytes) usize {
+    const r = abi.roc_kernel(svc, kernel, laneArg(box), bytes.*, chunk.*);
     if (r._0.tag != .Ok) {
         const m = "no lane";
         ROC_HOST.roc_crashed(ROC_HOST, m.ptr, m.len);
         unreachable;
     }
+    chunk.* = r._1;
     return @intFromPtr(r._0.payload_ok());
 }
 
-/// One fork, in this instance (docs/design/perf/worker-fork-join.md): the chunks are moved out
-/// of their list, each runs on the lane in order (a new kernel or stamp makes the lane again
-/// from the constant bytes), and the results go to the join in chunk order. 0 copies.
-fn forkHere(t: Turn) Turn {
-    const n = t.chunks.len();
-    // Each chunk is moved out into `results` (which the kernel calls then fill in place): a
-    // reference for here, then the outer list goes with its reference to each.
-    const results = Outer.allocate(n, ROC_HOST);
-    for (t.chunks.items(), 0..) |c, i| {
-        c.incref(1);
-        results.elements_ptr.?[i] = c;
+/// Chunk `i` of the fork in progress. `mode` 0: run it on this instance's lane, in place of the
+/// chunk (0 copies); `mode` 1 (a new kernel or stamp, or shuffle mode) makes the lane again from
+/// the constant bytes first. `mode` 2: its result from a lane (a js_alloc block, which the slot
+/// takes) in place of the chunk.
+export fn fork_run(i: usize, mode: u32, ptr: usize, len: usize) void {
+    const f = &FORK;
+    const slot = &f.results.elements_ptr.?[i];
+    if (mode == 2) {
+        drop(slot.*);
+        slot.* = bytesFrom(ptr, len);
+        return;
     }
-    t.chunks.deinit(ROC_HOST);
-    if (n > 0 and (LANE == 0 or LANE_KERNEL != t.kernel or LANE_STAMP != t.stamp)) {
-        if (LANE != 0) laneArg(LANE).decref(ROC_HOST);
+    if (mode == 1 or LANE == 0) {
+        dropLane(LANE);
         LANE = 0;
-        // One thread: the lane takes the constant bytes as they are.
-        LANE = laneOf(abi.roc_kernel(SERVICE_INDEX, t.kernel, laneArg(0), t.consts, Bytes.empty()));
-        LANE_KERNEL = t.kernel;
-        LANE_STAMP = t.stamp;
-    } else t.consts.decref(ROC_HOST);
-    for (0..n) |i| {
-        t.shared.incref(1);
-        const lane = LANE;
-        LANE = 0;
-        const r = abi.roc_kernel(SERVICE_INDEX, t.kernel, laneArg(lane), t.shared, results.elements_ptr.?[i]);
-        LANE = laneOf(r);
-        results.elements_ptr.?[i] = r._1;
+        keep(f.consts);
+        var none = Bytes.empty();
+        LANE = kernelCall(SERVICE_INDEX, f.kernel, 0, &f.consts, &none);
     }
-    return abi.roc_fork_join(@ptrCast(t.join.payload_ok()), results, t.shared);
+    keep(f.shared);
+    const box = LANE;
+    LANE = 0;
+    LANE = kernelCall(SERVICE_INDEX, f.kernel, box, &f.shared, slot);
+}
+
+/// A fork chunk in a lane's kept instance (www/jobs.js). `box` 0: the setup of kernel `kernel`
+/// of service `svc` on the constant bytes `sp`, `sl` (a js_alloc block, taken), and the new
+/// `Lane` box back. Else one chunk `cp`, `cl` (taken) on `box` (consumed; the next comes back)
+/// with the shared bytes, which the lane keeps for the chunks of its fork. `svc` maxInt: drop
+/// `box` (not 0) and kept shared bytes (`sl` not 0). The answer: [lane box, result ptr, result
+/// len].
+export fn lane_run(svc: u32, kernel: u32, box: usize, sp: usize, sl: usize, cp: usize, cl: usize) *const [3]u32 {
+    enter();
+    const bytes = bytesFrom(sp, sl);
+    if (svc == std.math.maxInt(u32)) {
+        dropLane(box);
+        drop(bytes);
+        return OUT[0..3];
+    }
+    if (box != 0) keep(bytes);
+    var chunk = bytesFrom(cp, cl);
+    OUT[0] = @intCast(kernelCall(svc, kernel, box, &bytes, &chunk));
+    give(chunk);
+    return OUT[0..3];
 }
 
 // ---------------------------------------------------------------------------
