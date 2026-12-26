@@ -1406,7 +1406,7 @@ const Gpu = struct {
     fn deinit(g: *Gpu) void {
         // A map that is pending calls back into `slabs`: wait for it.
         for (&g.slabs) |*sl| if (sl.used and !sl.done.load(.acquire) and g.device != null) {
-            _ = lib.wgpuDevicePoll(g.device, 1, null);
+            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
             lib.wgpuInstanceProcessEvents(g.instance);
         };
         g.dropSlabs();
@@ -2217,11 +2217,11 @@ const Gpu = struct {
         info.callback = onMap;
         info.userdata1 = &r;
         _ = lib.wgpuBufferMapAsync(tmp, c.WGPUMapMode_Read, 0, @intCast(size), info);
-        _ = lib.wgpuDevicePoll(g.device, 1, &idx);
+        _ = lib.wgpuDevicePoll(g.device, 1, &idx, 0);
         var n: usize = 0;
         while (!r.done.load(.acquire) and n < 1000) : (n += 1) {
             lib.wgpuInstanceProcessEvents(g.instance);
-            _ = lib.wgpuDevicePoll(g.device, 1, null);
+            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
         }
         if (!r.ok.load(.acquire)) return null;
         defer lib.wgpuBufferUnmap(tmp);
@@ -2694,7 +2694,7 @@ const Gpu = struct {
         var pending = false;
         for (&g.chunks) |*ch| pending = pending or ch.pending;
         if (wait and pending and g.device != null) {
-            _ = lib.wgpuDevicePoll(g.device, 1, null);
+            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
             lib.wgpuInstanceProcessEvents(g.instance);
         }
         for (&g.chunks) |*ch| dropChunk(ch);
@@ -2721,7 +2721,7 @@ const Gpu = struct {
         for (&g.chunks) |*ch| pending = pending or ch.pending;
         if (pending) {
             // Maps of finished submissions come back with no wait.
-            _ = lib.wgpuDevicePoll(g.device, 0, null);
+            _ = lib.wgpuDevicePoll(g.device, 0, null, 0);
             lib.wgpuInstanceProcessEvents(g.instance);
             g.settleChunks();
             if (g.freeChunk(len)) |ch| return ch;
@@ -3095,7 +3095,7 @@ const Gpu = struct {
     /// oldest first.
     fn poll(g: *Gpu) void {
         if (g.inflight.items.len > 0 and g.device != null) {
-            _ = lib.wgpuDevicePoll(g.device, 0, null);
+            _ = lib.wgpuDevicePoll(g.device, 0, null, 0);
             lib.wgpuInstanceProcessEvents(g.instance);
         }
         g.settleChunks();
@@ -4284,7 +4284,7 @@ const Gpu = struct {
         if (sf.wsurf == null) {
             if (g.s.opts.no_screen) return .{ .status = 200 };
             if (g.blitTo(sf, sf.screen)) |err| return err;
-            _ = lib.wgpuDevicePoll(g.device, 1, null);
+            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
             return .{ .status = 200 };
         }
         // GetCurrentTexture of an unconfigured surface aborts.
