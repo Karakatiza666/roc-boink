@@ -176,7 +176,9 @@ mutants=(
 	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }'
 	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)'
 	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, from, seen, level, next, spare)' 'Render.move!(gpu, { ..from, anchor: { im: from.anchor.re, re: from.anchor.im } }, seen, level, next, spare)'
-	'a drag draws no level' explorer/Explorer.roc 'if busy and $held >= 3 {' 'if busy and $held >= 3 and m.drag == Idle {'
+	'a drag draws no level' explorer/Explorer.roc 'if busy {' 'if busy and m.drag == Idle {'
+	'a busy machine gets no level' explorer/Explorer.roc 'if busy {' 'if busy and Explorer.quiet($paint) {'
+	'a zoom in draws nothing until it ends' explorer/Explorer.roc 'if busy {' 'if busy and m.glide >= 0 {'
 	'a frame waits for the levels' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'if busy { io.when!(|n| if (n.filled != m.filled) Ok({}) else Err({}))? }
 			gpu.frame!(surface).map_err(gpu_error)?'
 	'a click ends the render' Mandelbrot.boink 'drawn = moves + 1' 'drawn = moves'

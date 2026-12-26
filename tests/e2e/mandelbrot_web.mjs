@@ -78,8 +78,11 @@ async function open(args, init) {
 
 // `boinkHold = true`: the GPU does not end a dispatch of a step kernel (`boinkHeld` of them so
 // far) until it is false again. The other dispatches go on. `boinkDeep`: the dispatches so far of the
-// step kernels that need an orbit.
+// step kernels that need an orbit. `boinkLate`: each answer of the GPU comes so many ms late, as on a
+// busy machine. `boinkRuns`: the dispatches so far of the step kernels, and of the others.
 function hold() {
+  window.boinkLate = 0;
+  window.boinkRuns = [0, 0];
   window.boinkHeld = 0;
   window.boinkDeep = 0;
   const step = new WeakSet();
@@ -101,6 +104,7 @@ function hold() {
   };
   pass.setPipeline = function (p) {
     last = p;
+    window.boinkRuns[step.has(p) ? 0 : 1]++;
     if (orbit.has(p)) window.boinkDeep++;
     return set.call(this, p);
   };
@@ -109,6 +113,7 @@ function hold() {
     await done.call(this);
     if (held) window.boinkHeld++;
     while (held && window.boinkHold) await new Promise((r) => setTimeout(r, 5));
+    if (window.boinkLate) await new Promise((r) => setTimeout(r, window.boinkLate));
   };
 }
 
@@ -452,7 +457,26 @@ if (mode === 'www') {
         await page.waitForTimeout(60);
       }
     };
+    // Finer pixels come while the view still moves, also where each answer of the GPU is late: a piece of a level in at
+    // least every second frame, or the final pixels are there already when the render begins, right after the glide.
+    await page.evaluate(() => {
+      window.early = null;
+      window.boinkRuns = [0, 0];
+      window.boinkLate = 15;
+      const message = document.getElementById('message');
+      const seen = new MutationObserver(() => {
+        if (message.textContent !== 'drawing') return;
+        seen.disconnect();
+        window.boinkLate = 0;
+        window.early = { runs: [...window.boinkRuns], canvas: window.boinkPixels() };
+      });
+      seen.observe(message, { subtree: true, characterData: true, childList: true });
+    });
     await step('wheel in by 2 octaves', () => notches(-100));
+    const early = await page.evaluate(async () => window.early && { runs: window.early.runs, canvas: await window.early.canvas });
+    const share = early ? moved(early.canvas, await canvas(), (x, y) => [x, y]) : 0;
+    const [pieces, others] = early?.runs ?? [0, 0];
+    check(share >= 0.8 || (pieces > 0 && pieces * 2 >= others), `finer pixels come during a zoom in on a busy machine (${pieces} pieces beside ${others} other dispatches, ${percent(share)} of the pixels are final when it ends)`);
     await page.waitForTimeout(500);
     await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkHold = true)));
     await step('wheel back', async () => {
