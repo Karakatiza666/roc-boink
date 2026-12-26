@@ -1,7 +1,8 @@
 # Frame pipelining of G and P on the DVUI GPU host
 
-Status: design (W10 of the perf-010 review). Findings: P2, P15, P16 (native part). No code changes
-in this document. The implementation starts after W1 (bind group cache, error scopes off frame
+Status: steps 0 to 6 are done (branch perf-w10). Step 7 waits for a wgpu-native release on
+wgpu-core 30 or later. Step 8 is optional. W10 of the perf-010 review. Findings: P2, P15, P16
+(native part). The implementation starts after W1 (bind group cache, error scopes off frame
 lists, one decode pass, dense handle table), because W1 and this work change the same parts of
 `hostlib/gpu/gpu.zig`.
 
@@ -263,6 +264,15 @@ Step 0 answers (checked 2026-12-26 on the upstream release lists and sources):
 | (a) A wgpu-native release on wgpu-core 30 or later | No. The newest wgpu-native release is v29.0.1.1 (2026-06-23). wgpu has v30.0.1, v30.0.2, v31.0.0 and v31.0.1, but no wgpu-native release is built on them yet. Step 7 waits. |
 | (b) Error scopes per thread | No, in wgpu-native v29.0.1.1. `src/lib.rs` keeps one `ErrorSink = Arc<Mutex<ErrorSinkRaw>>` per device, and `ErrorSinkRaw.scopes` is one `Vec` for all threads. So `ScopeLock` is necessary. There is no wgpu-native release on wgpu-core 30 to check. |
 | (c) `wgpuSurfaceConfigure` waits for the device to be idle | Yes, in wgpu-core 29 (`Device::configure_surface`: "Wait for all work to finish before configuring the surface", `maintain` with `PollType::wait_indefinitely`). So configure keeps both locks (5.3). |
+
+Notes of the implementation:
+
+| Step | Note |
+| --- | --- |
+| 1 | G waits for a kick counter (`Service.kicks`) when it defers a round, not for a timed quantum. A test latch job (`testCloseLatch`) holds G in the order of the queue. |
+| 3 | The samples of a record are kept per record slot in `present.zig` (`Win.samples`), not in `uiframe.Record`. G works out the write set when the list is at the head and the global gate is still closed (`gateNeed`, one extra walk of the list). |
+| 5 | P takes its canvas references before the acquire (a record that took the old texture draws it). G never destroys a storage texture; it releases it. |
+| 6 | P takes both locks around the acquire on wgpu-core 29 (configure runs inside it), so P never waits for one lock while it holds the other. A round of G with no job or a frame list with no scope, and no parked job, takes only the surface lock. |
 
 Order: 0, 1, 2, then 3 and 4 in parallel, then 5, then 6, then 7. Step 2 goes before 3 so that each
 later step lands with its ordering test.

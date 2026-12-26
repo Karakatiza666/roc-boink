@@ -21,15 +21,10 @@
 - Blitz: the replay of command lists keeps bind groups and texture views, so a list like the one before makes none. A turn's command list is no longer copied before its replay, and each write is copied once. Release builds catch the errors of a frame list with the uncaptured-error callback in place of error scopes. The canvas of a GPU surface is found once, not each turn.
 - Check hosts: the frame counters have `largest`, the largest single Roc request of one turn (`(host expect frame-stats largest max N)`, web `stat_all(29)`). The web allocator and the DVUI spec hosts feed it (`framestats.note`). rocconstein's browser checks read it to see a store copy that stays inside the allowance of 2 allocations.
 - DVUI GPU host: `Present.stop` detaches P's count of records from the GPU service, so a gated frame list that is still queued runs and does not read freed memory. P's wait for a frame list and its wait for the device lock use condition variables, with no 10 ms or 1 ms steps; G, the host and P wait on separate condition variables.
-
 - DVUI GPU host tests: an event log of G and P (`gpu.EventLog`), the counts of `Service.pipeStats` (gate waits, deferred rounds, wakes of P), and a fake surface (`Present.addFake`) with a script of acquire results and a latch in place of a Fifo wait. The test of the gate waits for a count, not for 150 ms.
-
 - DVUI GPU host: the gate of a frame list is per surface. A list waits only for the records handed before it that sample a canvas that the list writes (a render pass target or a storage texture of a dispatch). A list that writes no such canvas, such as most arrival lists, runs at once. A record that samples more than 8 canvases makes the lists wait for all records, as before. The order of the queue does not change.
-
 - DVUI, Android and macOS GPU hosts: a task's buffer read (kind 126) goes through the ring of mapped buffers, as a task list does. The GPU thread no longer waits for the GPU during a read, so frame lists and the present thread do not stop for it. The read makes no new staging buffer; a read that needs a buffer over 16 MiB gives it back after its answer.
-
 - DVUI GPU host: the GPU thread publishes the canvas textures in a small table with its own lock and a reference on each texture. The present thread takes its canvases from that table, with a reference, before its acquire, and no longer reads the handle table of the GPU thread. A resized or freed canvas is released, not destroyed, so a record that took the old texture draws it with no validation error.
-
 - DVUI GPU host: the device lock of the GPU thread and the present thread is split in two. The scope lock covers the create and encode calls of the present thread against the rounds of the GPU thread that push an error scope. The surface lock covers acquire, present and configure against every round of the GPU thread, as wgpu-core 29 needs. So a frame list with no error scope (release builds) runs while the present thread encodes.
 
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
