@@ -815,9 +815,12 @@ pub const Service = struct {
                 s.lock.unlock();
                 continue;
             }
-            // Each round (a job and a poll) holds the device lock; G never waits for it.
+            // Each round (a job, a poll, the parked jobs) holds the device locks that it needs; G
+            // never waits for them. Only a frame list with no error scope needs no `scope`.
             seen_kicks = s.kicks;
-            if (!s.dev.tryG()) {
+            // (A round with no job only polls the maps: no scope either.)
+            const scopeless = s.parked.items.len == 0 and (s.jobs.items.len == 0 or (s.jobs.items[0].op == .frame_list and !s.gpu.frameScopes()));
+            if (!s.dev.tryG(!scopeless)) {
                 s.pipe.g_deferred += 1;
                 s.lock.unlock();
                 s.note(.g, .g_deferred, 0, 0);
@@ -992,40 +995,50 @@ pub const Cond = if (windows) struct {
 
 // ------------------------------------------------------------------ the device lock
 
-/// The device lock of G and the present thread P, a fix for wgpu-native v29.0.1.1.
+/// The device locks of G and the present thread P (frame-pipelining.md 5): two locks under one
+/// mutex.
 ///
-/// wgpu-core 29 holds the device fence lock across `wgpuSurfaceGetCurrentTexture` (up to its fixed
-/// 1000 ms timeout) and `wgpuSurfacePresent`: a submit or poll of G at that time waits as long
-/// (spike DVP0). So P holds this lock around acquire, present and configure. P also holds it around
-/// its create and encode calls, as the error scopes of a device are one stack for all threads and
-/// G's rounds push scopes. G only tries it at the start of a round (a job and a poll) and defers the
-/// round when P has it: G never blocks here, and a round that G wants goes before P's next hold.
+/// | Lock | Why | P holds it around | G holds it |
+/// | --- | --- | --- | --- |
+/// | `scope` (ScopeLock) | the error scopes of a device are one stack for all threads (wgpu-native v29.0.1.1, `ErrorSinkRaw.scopes`) | its create, write and encode calls and its submit | in a round that may push a scope: every round but a frame list with no scope (P7) |
+/// | `surface` (SurfaceLock) | wgpu-core 29 holds the device fence lock across `wgpuSurfaceGetCurrentTexture` (up to its fixed 1000 ms timeout) and `wgpuSurfacePresent`: a submit or poll of G at that time waits as long (spike DVP0) | acquire, present, configure and its map polls (with `scope`) | in every round |
+///
+/// G only tries the locks at the start of a round (a job, a poll and the parked jobs) and defers
+/// the round when P has one that it needs: G never blocks here, and a round that G wants goes
+/// before P's next hold. So on wgpu-core 29 a frame list with no scope runs while P encodes.
 /// No wgpu-native release is built on wgpu-core 30 yet (it has no fence lock across acquire and
-/// present). With one, P keeps this lock only around its create and encode calls: see
-/// `Present.surfaceHold` in present.zig, the one place to change.
+/// present). With one, `surface` is not needed: see `Present.surfaceHold` in present.zig.
 pub const DeviceLock = struct {
     m: Lock = .{},
     cv: Cond = .{},
-    owner: enum { none, g, p } = .none,
+    scope: Owner = .none,
+    surface: Owner = .none,
     g_wants: bool = false,
     g_rounds: u64 = 0,
     g_ended: bool = false,
 
-    fn tryG(d: *DeviceLock) bool {
+    pub const Owner = enum { none, g, p };
+    pub const Which = enum { scope, surface, both };
+
+    /// G: take `surface`, and `scope` when the round may push an error scope; false when P has one
+    /// of them (G wants a round then).
+    fn tryG(d: *DeviceLock, need_scope: bool) bool {
         d.m.lock();
         defer d.m.unlock();
-        if (d.owner != .none) {
+        if (d.surface != .none or (need_scope and d.scope != .none)) {
             d.g_wants = true;
             return false;
         }
-        d.owner = .g;
+        d.surface = .g;
+        if (need_scope) d.scope = .g;
         d.g_wants = false;
         return true;
     }
 
     fn unlockG(d: *DeviceLock) void {
         d.m.lock();
-        d.owner = .none;
+        if (d.scope == .g) d.scope = .none;
+        if (d.surface == .g) d.surface = .none;
         d.g_rounds += 1;
         d.cv.broadcast();
         d.m.unlock();
@@ -1048,20 +1061,31 @@ pub const DeviceLock = struct {
         d.m.unlock();
     }
 
-    /// P: wait for the lock. When G waits for it (a round was deferred), G first gets one round:
-    /// P waits on `cv` until `unlockG` counts that round. No timed steps.
-    pub fn lockP(d: *DeviceLock) void {
+    fn busy(d: *const DeviceLock, which: Which) bool {
+        return switch (which) {
+            .scope => d.scope != .none,
+            .surface => d.surface != .none,
+            .both => d.scope != .none or d.surface != .none,
+        };
+    }
+
+    /// P: wait for `which`. When G waits for a lock (a round was deferred), G first gets one
+    /// round: P waits on `cv` until `unlockG` counts that round. No timed steps. P never holds one
+    /// lock while it waits for the other (it takes `both` at once).
+    pub fn lockP(d: *DeviceLock, which: Which) void {
         d.m.lock();
         defer d.m.unlock();
         const round = d.g_rounds;
-        while (d.owner != .none or (d.g_wants and !d.g_ended and d.g_rounds == round)) d.cv.wait(&d.m);
-        d.owner = .p;
+        while (d.busy(which) or (d.g_wants and !d.g_ended and d.g_rounds == round)) d.cv.wait(&d.m);
+        if (which != .surface) d.scope = .p;
+        if (which != .scope) d.surface = .p;
     }
 
-    /// P: give the lock back; wake G when it waits for it.
-    pub fn unlockP(d: *DeviceLock, s: *Service) void {
+    /// P: give `which` back; wake G when it waits for a lock.
+    pub fn unlockP(d: *DeviceLock, which: Which, s: *Service) void {
         d.m.lock();
-        d.owner = .none;
+        if (which != .surface) d.scope = .none;
+        if (which != .scope) d.surface = .none;
         const wants = d.g_wants;
         d.cv.broadcast();
         d.m.unlock();

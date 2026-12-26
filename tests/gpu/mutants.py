@@ -102,7 +102,7 @@ muts = [
     ("P: reads of a BGRA window keep BGRA", P, "while (i < line) : (i += 4) std.mem.swap(u8, &out[i], &out[i + 2]);", "while (i < line) : (i += 4) {}", "present: a record"),
     ("P: a skipped record draws no target", P, "if (buffers_ok) p.encode(", "if (buffers_ok and frame_tex != null) p.encode(", "present: a hidden"),
     ("P: a skipped record runs no ops", P, "        p.runOps(r);\n", "        if (visible) p.runOps(r);\n", "present: a hidden"),
-    ("G: rounds ignore the device lock", G, "        if (d.owner != .none) {", "        if (false) {", "present: the device lock"),
+    ("G: rounds ignore the device lock", G, "        if (d.surface != .none or (need_scope and d.scope != .none)) {", "        if (false) {", "present: the device lock"),
     # Frame pipelining (docs/design/perf/frame-pipelining.md; perf-010 W10).
     ("wait: P wakes every 10 ms", G, "s.frame_cv.timedWait(&s.lock, @intCast(@max((end - now) / std.time.ns_per_ms, 1)));", "s.frame_cv.timedWait(&s.lock, 10);", "present: P waits for a frame list"),
     ("gate: the write set is always empty", G, "if (g.isSurface(id)) ws.add(id);", "_ = id;", "present: two records"),
@@ -114,6 +114,9 @@ muts = [
     ("126: the read does not wait for a free slab", G, "if ((j.kind == 125 or j.kind == 126 or j.kind == 136) and", "if ((j.kind == 125 or j.kind == 136) and", "a full ring of slabs"),
     ("canvas: G destroys a published canvas", G, "if (sf.storage != null) lib.wgpuTextureRelease(sf.storage);\n        sf.storage = t;", "if (sf.storage != null) {\n            lib.wgpuTextureDestroy(sf.storage);\n            lib.wgpuTextureRelease(sf.storage);\n        }\n        sf.storage = t;", "present: a canvas that G resizes"),
     ("canvas: P keeps its references", P, "        defer p.giveCanvases(&canvases);\n", "", "present: a canvas that G resizes"),
+    ("lock: a scoped round of G ignores P's scope lock", G, "if (d.surface != .none or (need_scope and d.scope != .none)) {", "if (d.surface != .none) {", "present: the scope lock: a scoped kind"),
+    ("lock: every round of G takes the scope lock", G, "if (!s.dev.tryG(!scopeless)) {", "if (!s.dev.tryG(!scopeless or true)) {", "present: the scope lock: a frame list"),
+    ("lock: the acquire holds only the scope lock", P, "        p.s.dev.lockP(.both);\n", "        p.s.dev.lockP(.scope);\n", "present: the surface lock on wgpu-core 29"),
     ("stop: detachPresent not called", P, "        p.s.detachPresent();\n        for (p.wins.items) |w| {", "        for (p.wins.items) |w| {", "present: stop with a gated list"),
     # The recording side of a window of the DVUI GPU host (uirec.zig; uirec_test.zig).
     ("uirec: no mouse motion scale", R, "else pixel_width / window_width;", "else pixel_width / window_width * 0 + 1.0;", "uirec: the mouse"),

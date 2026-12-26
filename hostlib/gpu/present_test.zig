@@ -55,7 +55,12 @@ const Fix = struct {
     }
 
     fn initWith(popts: gpu.present.Options, log: ?*gpu.EventLog) !?Fix {
-        const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend(), .log = log });
+        return initScopes(popts, log, null);
+    }
+
+    /// `frame_scopes`: `gpu.Options.frame_scopes` (null: on in Debug builds).
+    fn initScopes(popts: gpu.present.Options, log: ?*gpu.EventLog, frame_scopes: ?bool) !?Fix {
+        const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend(), .log = log, .frame_scopes = frame_scopes });
         var a = s.call(120, 0, "", "", 0);
         defer a.deinit(gpa);
         if (a.status == 6) {
@@ -435,11 +440,11 @@ test "present: a new window size configures the window again" {
 test "present: the device lock defers the rounds of G while P holds it" {
     var f = try Fix.init(2) orelse return error.SkipZigTest;
     defer f.deinit();
-    f.s.dev.lockP();
+    f.s.dev.lockP(.both);
     const t = try f.s.submit(137, 0, "", "", 0);
     sleepMs(40);
     const early = f.s.take(t);
-    f.s.dev.unlockP(f.s);
+    f.s.dev.unlockP(.both, f.s);
     if (early) |a| {
         var x = a;
         x.deinit(gpa);
@@ -645,6 +650,77 @@ test "present: stop with a gated list queued: the list runs after P is gone (T-s
     const ran = s.waitFrameRun(5, 5000);
     if (!ran) return error.TestUnexpectedResult; // G is stuck at the gate: no `s.stop` (it would wait)
     s.stop();
+}
+
+fn deferred1(s: *gpu.Service) bool {
+    return s.pipeStats().g_deferred >= 1;
+}
+
+test "present: the scope lock: a scoped kind of G waits while P encodes; its error is its own (T-lock-2)" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const before = f.s.uncapturedErrors();
+    // The test takes the scope lock as P does around its encode.
+    f.s.dev.lockP(.scope);
+    const t = try f.s.submit(121, 1, "this is not WGSL", "main\n64\n0 rw 4\n", 0);
+    try until(f.s, deferred1);
+    const early = f.s.take(t);
+    f.s.dev.unlockP(.scope, f.s);
+    if (early) |a| {
+        var x = a;
+        x.deinit(gpa);
+        return error.TestUnexpectedResult;
+    }
+    var a = f.s.wait(t);
+    defer a.deinit(gpa);
+    try std.testing.expectEqual(@as(u32, 9), a.status);
+    try std.testing.expectEqual(before, f.s.uncapturedErrors());
+    // P draws a record after it, with no error.
+    var out: [W * H * 4]u8 = undefined;
+    const r = try f.record(0);
+    try quad(r, .none, .over, 0, 0, W, H, .{ 1, 2, 3, 255 }, null);
+    try f.show(r, &out);
+    try expectPx(&out, 8, 8, .{ 1, 2, 3, 255 });
+}
+
+test "present: the scope lock: a frame list with no error scope runs while P encodes (T-lock-3)" {
+    var f = try Fix.initScopes(.{ .slots = 2 }, null, false) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    f.s.dev.lockP(.scope);
+    var l = try cv.list(.{ 5, 6, 7, 255 });
+    defer l.deinit();
+    try f.s.frameList(l.b.items, 1, false);
+    const ran = f.s.waitFrameRun(1, 20000);
+    f.s.dev.unlockP(.scope, f.s);
+    try std.testing.expect(ran);
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+}
+
+test "present: the surface lock on wgpu-core 29: no round of G while P waits in an acquire (T-lock-1)" {
+    // Frame lists with no error scope: a round of G needs only the surface lock.
+    var f = try Fix.initScopes(.{ .slots = 2 }, null, false) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    const fw = try f.p.addFake(W, H, &.{});
+    const r = f.p.record(fw, W, H, 0) orelse return error.NoFreeRecord;
+    try quad(r, .none, .over, 0, 0, W, H, white, null);
+    const sq = try f.p.hand(r);
+    try until(.{ f.p, fw }, struct {
+        fn c(x: struct { *Present, u32 }) bool {
+            return x[0].fakeState(x[1]).waiting == 1;
+        }
+    }.c);
+    var l = try cv.list(.{ 5, 6, 7, 255 });
+    defer l.deinit();
+    try f.s.frameList(l.b.items, 1, false);
+    try until(f.s, deferred1);
+    const early = f.s.waitFrameRun(1, 0);
+    f.p.fakeRelease(fw, 1);
+    try std.testing.expect(!early);
+    f.p.wait(sq);
+    try std.testing.expect(f.s.waitFrameRun(1, 20000));
+    try std.testing.expectEqual(@as(u64, 1), f.p.fakeState(fw).presents);
 }
 
 // ------------------------------------------------------------------ a real swapchain (X11)

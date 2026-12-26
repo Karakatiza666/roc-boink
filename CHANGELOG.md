@@ -30,6 +30,8 @@
 
 - DVUI GPU host: the GPU thread publishes the canvas textures in a small table with its own lock and a reference on each texture. The present thread takes its canvases from that table, with a reference, before its acquire, and no longer reads the handle table of the GPU thread. A resized or freed canvas is released, not destroyed, so a record that took the old texture draws it with no validation error.
 
+- DVUI GPU host: the device lock of the GPU thread and the present thread is split in two. The scope lock covers the create and encode calls of the present thread against the rounds of the GPU thread that push an error scope. The surface lock covers acquire, present and configure against every round of the GPU thread, as wgpu-core 29 needs. So a frame list with no error scope (release builds) runs while the present thread encodes.
+
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)

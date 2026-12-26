@@ -16,7 +16,8 @@
 //! checks with 2 records, none with 1). It is per surface (docs/design/perf/frame-pipelining.md 4):
 //! a list that writes no canvas of an earlier record runs at once.
 //!
-//! P holds the device lock (`gpu.DeviceLock`) around its wgpu calls, and pushes no error scope.
+//! P holds the scope lock (`gpu.DeviceLock`) around its create and encode calls, and the surface
+//! lock too around acquire, present and configure; it pushes no error scope.
 //! Stop P (`stop`) before the service.
 const std = @import("std");
 const gpu = @import("gpu.zig");
@@ -494,23 +495,26 @@ pub const Present = struct {
 
     // ---------------------------------------------------------------- the device lock
 
-    /// The device lock around P's create, write and encode calls (error scopes are per device).
+    /// The scope lock around P's create, write and encode calls and its submit (error scopes are
+    /// one stack per device in wgpu-native v29).
     fn hold(p: *Present) void {
-        p.s.dev.lockP();
+        p.s.dev.lockP(.scope);
     }
 
     fn release(p: *Present) void {
-        p.s.dev.unlockP(p.s);
+        p.s.dev.unlockP(.scope, p.s);
     }
 
-    /// The device lock around acquire, present and configure: wgpu-core 29 holds its fence lock
-    /// across them. With wgpu-native on wgpu-core 30 these two need no lock: make them empty.
+    /// The locks around acquire, present, configure (which waits for the device to be idle and
+    /// runs inside acquire) and the map polls of reads: wgpu-core 29 holds its fence lock across
+    /// them, so G runs no round meanwhile (`surface`); configure creates objects (`scope`). With
+    /// wgpu-native on wgpu-core 30 or later: `.scope` here (configure), and the polls need none.
     fn surfaceHold(p: *Present) void {
-        p.hold();
+        p.s.dev.lockP(.both);
     }
 
     fn surfaceRelease(p: *Present) void {
-        p.release();
+        p.s.dev.unlockP(.both, p.s);
     }
 
     // ---------------------------------------------------------------- the thread
@@ -555,9 +559,9 @@ pub const Present = struct {
             p.m.unlock();
             p.opts.wake(p.opts.ctx, ev);
         }
-        p.hold();
+        p.surfaceHold();
         p.teardown();
-        p.release();
+        p.surfaceRelease();
     }
 
     fn napMs(p: *Present, ms: u32) void {
@@ -1027,10 +1031,11 @@ pub const Present = struct {
             p.s.note(.p, .present, r.seq, 0);
         }
         if (frame_tex != null) p.count("presented");
-        p.hold();
+        // The map polls of reads take the fence lock of wgpu-core 29: `surface` too.
+        if (n_pending > 0) p.surfaceHold() else p.hold();
         p.runDestroys(r);
         if (n_pending > 0) p.finishReads(r, pending[0..n_pending]);
-        p.release();
+        if (n_pending > 0) p.surfaceRelease() else p.release();
         return kind;
     }
 
