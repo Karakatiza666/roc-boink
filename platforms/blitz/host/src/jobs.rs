@@ -2,9 +2,9 @@
 //! GPU8): call kinds 140 (submit), 141 (wait) and 142 (cancel) over a pool of threads. The Rust
 //! port of `hostlib/jobs/jobs.zig` (macOS, iOS, Android): the same rules, statuses and texts.
 //! A job is a message: its name, a 0 byte, its input. A thread runs it through the host's `run`
-//! (the app's `roc_job`) on a fiber of its own and gives back the list of `Worker.run_message`:
-//! 1 and the output, 0 and the error text, or nothing when `main` has no jobs. No Roc value
-//! crosses threads: the message and the answer are host copies.
+//! (the app's `roc_job`) on a fiber of its own and gives back a `Ran`: the output or why, with the
+//! status out of band (perf-010 P13). The message is a host copy; the output is the job's own Roc
+//! list, moved to the main thread with no copy (`Held`) and dropped there.
 //!
 //! | Part | Rule |
 //! | --- | --- |
@@ -55,10 +55,64 @@ pub struct Waiter {
     pub seq: u32,
 }
 
+/// A job's output that the pool holds with no copy: the job's own Roc list (`roc_run`), dropped
+/// with `drop` when the job goes (on the main thread, or on the job thread at its end).
+pub struct Held {
+    list: RList,
+    drop: fn(RList),
+}
+
+impl Held {
+    pub fn new(list: RList, drop: fn(RList)) -> Held {
+        Held { list, drop }
+    }
+
+    /// The bytes: a Roc list's data pointer and length.
+    pub fn bytes(&self) -> &[u8] {
+        if self.list.b == 0 {
+            return &[];
+        }
+        // SAFETY: a Roc list of bytes that this holder keeps alive.
+        unsafe { std::slice::from_raw_parts(self.list.a as *const u8, self.list.b) }
+    }
+
+    /// The list, still owned by this holder.
+    pub fn list(&self) -> RList {
+        self.list
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        (self.drop)(self.list);
+    }
+}
+
+// SAFETY: a unique Roc list (or static data) whose holder moves it from the job thread to the main
+// thread; only the holder touches its refcount.
+unsafe impl Send for Held {}
+
+/// What a job gives back (`Config::run`): its output, or why it failed (`ok` false). With `hold`
+/// the output is the job's own list, moved with no copy (perf-010 P13); else it is `body`.
+pub struct Ran {
+    pub ok: bool,
+    pub body: Vec<u8>,
+    pub hold: Option<Held>,
+}
+
+impl Ran {
+    pub fn ok(body: Vec<u8>) -> Ran {
+        Ran { ok: true, body, hold: None }
+    }
+    pub fn err(why: Vec<u8>) -> Ran {
+        Ran { ok: false, body: why, hold: None }
+    }
+}
+
 pub struct Config {
-    /// On a job thread, on its fiber: the list of the app's `roc_job` for the message. It
+    /// On a job thread, on its fiber: the answer of the app's `roc_job` for the message. It
     /// marks its Roc call with `roc(true)` and `roc(false)`.
-    pub run: fn(&[u8]) -> Vec<u8>,
+    pub run: fn(&[u8]) -> Ran,
     /// On a job thread: a reply waits; the host calls `deliver` soon on the main thread. None
     /// in the simulation (`wait_reply`).
     pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -187,6 +241,9 @@ struct Reply {
     why: String,
     service: bool,
     failed: bool,
+    /// A job's answer: its output with no copy, and its status (`Ran`).
+    hold: Option<Held>,
+    ok: bool,
 }
 
 struct Shared {
@@ -216,6 +273,8 @@ enum Ticket {
 
 /// Chunks and results that the platform glue copied because they were not unique (all builds).
 pub static FORK_COPIES: AtomicU32 = AtomicU32::new(0);
+/// Job answers that `roc_run` copied because they were not unique; 0 when every answer moves.
+pub static JOB_COPIES: AtomicU32 = AtomicU32::new(0);
 
 static M: Mutex<Shared> = Mutex::new(Shared { slots: Vec::new(), replies: Vec::new(), services: Vec::new(), closed: false, wake_asked: false, wake: None, tickets: VecDeque::new(), idle_lanes: 0, spawn_wanted: false, shuffle: None });
 /// Signaled when a reply is queued (`wait_reply`).
@@ -254,8 +313,9 @@ struct Job {
     waiter: Option<Waiter>,
     /// 0 while pending; then 200, 7 timed out, 11 lost.
     status: u16,
-    /// 200: the output; 11: why.
+    /// 200: the output; 11: why. `hold` holds the output with no copy when set (`Ran`).
     body: Vec<u8>,
+    hold: Option<Held>,
     /// Kinds 150 and 152: the port (else 0); `opens`: the job of the start (answered with `num`
     /// the port).
     port: u32,
@@ -268,7 +328,7 @@ struct PoolThread {
 
 struct Main {
     on: bool,
-    run: fn(&[u8]) -> Vec<u8>,
+    run: fn(&[u8]) -> Ran,
     clock: fn() -> u64,
     notify: fn(Waiter),
     pool: Vec<PoolThread>,
@@ -286,8 +346,8 @@ struct Main {
     port_serial: u32,
 }
 
-fn no_run(_: &[u8]) -> Vec<u8> {
-    Vec::new()
+fn no_run(_: &[u8]) -> Ran {
+    Ran::ok(Vec::new())
 }
 fn no_clock() -> u64 {
     0
@@ -351,6 +411,8 @@ pub fn deinit() {
     let mut g = lock();
     g.closed = true;
     g.wake = None;
+    // A job's output list goes here, on the main thread.
+    g.replies.iter().filter(|r| r.hold.is_some()).for_each(|_| crate::roc::adopt());
     g.replies.clear();
     // The jobs that wait go; a fork's ticket goes with its service (what it held leaks).
     g.tickets.clear();
@@ -408,7 +470,7 @@ pub fn submit(asker: u64, spec: &str, input: &[u8]) -> u64 {
     m.job_serial += 1;
     let id = m.job_serial;
     let deadline = if timeout == 0 { 0 } else { (m.clock)().saturating_add(timeout.saturating_mul(MS)).max(1) };
-    m.jobs.push(Job { id, asker, finish, deadline, state: State::Pending, waiter: None, status: 0, body: Vec::new(), port: 0, opens: false });
+    m.jobs.push(Job { id, asker, finish, deadline, state: State::Pending, waiter: None, status: 0, body: Vec::new(), hold: None, port: 0, opens: false });
     let mut g = lock();
     g.tickets.push_back(Ticket::Job { id, msg });
     if g.idle_lanes > 0 {
@@ -423,23 +485,26 @@ fn find(id: u64) -> Option<&'static mut Job> {
     st().jobs.iter_mut().find(|j| j.id == id)
 }
 
-/// An answer of kind 141, borrowed until `release`.
+/// An answer of kind 141, borrowed until `release`. `hold`: the Roc list of `body` (a `Ran`),
+/// which the host may take a reference of to give the output on with no copy.
 pub struct Answer {
     pub status: u16,
     /// The port of an open.
     pub num: u64,
     pub body: &'static [u8],
     pub text: &'static [u8],
+    pub hold: Option<RList>,
 }
 
 /// Kind 141: the answer of job `id`, if it has one (a job that went: canceled).
 pub fn answer_of(id: u64) -> Option<Answer> {
-    let Some(j) = find(id) else { return Some(Answer { status: 2, num: 0, body: &[], text: &[] }) };
-    let b: &'static [u8] = unsafe { std::slice::from_raw_parts(j.body.as_ptr(), j.body.len()) };
+    let Some(j) = find(id) else { return Some(Answer { status: 2, num: 0, body: &[], text: &[], hold: None }) };
+    let held = j.hold.as_ref().map(Held::bytes).unwrap_or(&j.body);
+    let b: &'static [u8] = unsafe { std::slice::from_raw_parts(held.as_ptr(), held.len()) };
     match j.status {
         0 => None,
-        200 => Some(Answer { status: 200, num: if j.opens { j.port.into() } else { 0 }, body: b, text: &[] }),
-        s => Some(Answer { status: s, num: 0, body: &[], text: b }),
+        200 => Some(Answer { status: 200, num: if j.opens { j.port.into() } else { 0 }, body: b, text: &[], hold: j.hold.as_ref().map(Held::list) }),
+        s => Some(Answer { status: s, num: 0, body: &[], text: b, hold: None }),
     }
 }
 
@@ -699,6 +764,10 @@ pub fn deliver() {
         std::mem::take(&mut g.replies)
     };
     for r in rs {
+        // A job's output list is the main thread's from here on.
+        if r.hold.is_some() {
+            crate::roc::adopt();
+        }
         if r.service {
             if let Some(s) = m.services {
                 (s.reply)(r);
@@ -716,7 +785,7 @@ pub fn deliver() {
         match job.state {
             State::Pending => {
                 if r.outcome == Outcome::Done {
-                    answered(r.job, r.out);
+                    answered(r.job, r.out, r.hold, r.ok);
                 } else {
                     job.body = r.why.into_bytes();
                     settle(r.job, 11);
@@ -729,15 +798,12 @@ pub fn deliver() {
     pump();
 }
 
-/// The list of `Worker.run_message`: 1 and the output, 0 and why, empty with no `jobs` in main.
-fn answered(id: u64, out: Vec<u8>) {
+/// The `Ran` of a job: the job keeps its output as its body, with no copy (perf-010 P13).
+fn answered(id: u64, out: Vec<u8>, hold: Option<Held>, ok: bool) {
     let Some(job) = find(id) else { return };
-    if out.first() == Some(&1) {
-        job.body = out[1..].to_vec();
-        return settle(id, 200);
-    }
-    job.body = if out.is_empty() { b"no jobs in main".to_vec() } else { out[1..].to_vec() };
-    settle(id, 11);
+    job.body = out;
+    job.hold = hold;
+    settle(id, if ok { 200 } else { 11 });
 }
 
 /// Jobs or forks in flight, stopped threads that have not ended, or messages of services with no
@@ -794,7 +860,7 @@ thread_local! {
     static LEFT: RefCell<Option<(Outcome, String)>> = const { RefCell::new(None) };
 }
 
-fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) {
+fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Ran, mut stack: FiberStack) {
     let serial = ctl.serial;
     CTL.with(|c| c.set(Arc::as_ptr(&ctl)));
     let mut alt = vec![0u8; ALT_STACK];
@@ -846,7 +912,7 @@ fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) 
                 let Some(Ticket::Job { id, msg }) = g.tickets.pop_front() else { unreachable!() };
                 g.slot(serial).expect("jobs: a slot went").job = id;
                 drop(g);
-                let (back, outcome, out, why) = run_job(stack, run, &msg);
+                let (back, outcome, ran, why) = run_job(stack, run, &msg);
                 stack = back;
                 drop(msg);
                 g = lock();
@@ -855,7 +921,7 @@ fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) 
                     break;
                 }
                 g.slot(serial).expect("jobs: a slot went").job = 0;
-                g.replies.push(Reply { thread: serial, job: id, outcome, out, why, service: false, failed: false });
+                g.replies.push(Reply { thread: serial, job: id, outcome, out: ran.body, why, service: false, failed: false, hold: ran.hold, ok: ran.ok });
                 DONE.notify_all();
                 let ask = if g.wake_asked { None } else { g.wake.clone() };
                 g.wake_asked = true;
@@ -874,7 +940,7 @@ fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) 
     let detached = g.slot(serial).is_some_and(|s| s.detached);
     let mut ask = None;
     if detached && !g.closed {
-        g.replies.push(Reply { thread: serial, job: 0, outcome: Outcome::Ended, out: Vec::new(), why: String::new(), service: false, failed: false });
+        g.replies.push(Reply { thread: serial, job: 0, outcome: Outcome::Ended, out: Vec::new(), why: String::new(), service: false, failed: false, hold: None, ok: true });
         DONE.notify_all();
         ask = if g.wake_asked { None } else { g.wake.clone() };
         g.wake_asked = true;
@@ -891,12 +957,12 @@ fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) 
 }
 
 /// Run the message on the thread's fiber; back here when it returns or is left.
-fn run_job(stack: FiberStack, run: fn(&[u8]) -> Vec<u8>, msg: &[u8]) -> (FiberStack, Outcome, Vec<u8>, String) {
-    let mut out: Option<Vec<u8>> = None;
+fn run_job(stack: FiberStack, run: fn(&[u8]) -> Ran, msg: &[u8]) -> (FiberStack, Outcome, Ran, String) {
+    let mut out: Option<Ran> = None;
     let (stack, left) = run_fiber(stack, &mut || out = Some(run(msg)));
     match left {
-        Ok(()) => (stack, Outcome::Done, out.unwrap_or_default(), String::new()),
-        Err((outcome, why)) => (stack, outcome, Vec::new(), why),
+        Ok(()) => (stack, Outcome::Done, out.unwrap_or_else(|| Ran::ok(Vec::new())), String::new()),
+        Err((outcome, why)) => (stack, outcome, Ran::ok(Vec::new()), why),
     }
 }
 
@@ -975,17 +1041,54 @@ pub fn lost(why: &str) -> ! {
 
 // ---------------------------------------------------------------- the host's `run`
 
-/// The host's `run`: `roc_job` of the app on a copy of the message, its list copied out.
-pub fn roc_run(msg: &[u8]) -> Vec<u8> {
-    use crate::roc_platform_abi::{RocListWith, roc_job};
+/// The host's `run`: `roc_job` of the app on a copy of the message. The output list moves to the
+/// main thread (`Held`), copied only when it is not unique (counted in `JOB_COPIES`); an error
+/// text is copied out (perf-010 P13).
+pub fn roc_run(msg: &[u8]) -> Ran {
+    use crate::roc_platform_abi::{JobForHostResultTag as Tag, RocListWith, roc_job};
+    type Bytes = RocListWith<u8, false>;
     let host = crate::roc::host();
-    let input = unsafe { RocListWith::<u8, false>::from_slice(msg, host) };
+    let input = unsafe { Bytes::from_slice(msg, host) };
     roc(true);
     let out = unsafe { roc_job(input) };
     roc(false);
-    let v = out.as_slice().to_vec();
-    unsafe { out.decref(host) };
-    v
+    if out.tag != Tag::Ok {
+        let e = unsafe { *out.borrow_payload_err_unchecked() };
+        let why = e.as_slice().to_vec();
+        unsafe { e.decref(host) };
+        return Ran::err(why);
+    }
+    let mut b: Bytes = unsafe { *out.borrow_payload_ok_unchecked() };
+    if b.is_empty() {
+        unsafe { b.decref(host) };
+        return Ran::ok(Vec::new());
+    }
+    if !b.is_unique() {
+        JOB_COPIES.fetch_add(1, Ordering::Relaxed);
+        let copy = unsafe { Bytes::from_slice(b.as_slice(), host) };
+        unsafe { b.decref(host) };
+        b = copy;
+    }
+    // SAFETY: a list of bytes is three words, as `RList`.
+    let list = unsafe { std::mem::transmute::<Bytes, RList>(b) };
+    Ran { ok: true, body: Vec::new(), hold: Some(Held::new(list, drop_list)) }
+}
+
+/// Drop a job's output list (`Held`).
+fn drop_list(l: RList) {
+    use crate::roc_platform_abi::RocListWith;
+    // SAFETY: made by `roc_run` from a list of bytes.
+    let b = unsafe { std::mem::transmute::<RList, RocListWith<u8, false>>(l) };
+    unsafe { b.decref(crate::roc::host()) };
+}
+
+/// A reference of the caller's own to a list that the pool holds (an answer's `hold`): the
+/// asking task gets the job's output with no copy.
+pub fn take(l: RList) -> crate::roc_platform_abi::RocListWith<u8, false> {
+    // SAFETY: made by `roc_run` from a list of bytes.
+    let b = unsafe { std::mem::transmute::<RList, crate::roc_platform_abi::RocListWith<u8, false>>(l) };
+    unsafe { b.incref(1) };
+    b
 }
 
 // ---------------------------------------------------------------- tests
@@ -994,11 +1097,25 @@ pub fn roc_run(msg: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
 
     /// The test's `run`: `sum N` the sum of 0 to N-1; `spin` a pure loop; `deep` a recursion
     /// with no allocation; `boom` a crash; `alloc` allocations until stopped.
-    fn test_run(msg: &[u8]) -> Vec<u8> {
+    fn test_run(msg: &[u8]) -> Ran {
+        // `held`: the input back in a buffer that the answer holds (`Held`), as a Roc list is.
+        if let Some(input) = msg.strip_prefix(b"held\0") {
+            let mut v = input.to_vec();
+            let list = RList { a: v.as_mut_ptr() as usize, b: v.len(), c: v.capacity() };
+            std::mem::forget(v);
+            HELD_AT.store(list.a, Ordering::SeqCst);
+            return Ran { ok: true, body: Vec::new(), hold: Some(Held::new(list, drop_held)) };
+        }
+        let out = test_out(msg);
+        if out.first() == Some(&1) { Ran::ok(out[1..].to_vec()) } else { Ran::err(out[1..].to_vec()) }
+    }
+
+    /// The answer of a test job: 1 and the output, 0 and why.
+    fn test_out(msg: &[u8]) -> Vec<u8> {
         let z = msg.iter().position(|&b| b == 0).unwrap_or(msg.len());
         let name = &msg[..z];
         let input = std::str::from_utf8(if z < msg.len() { &msg[z + 1..] } else { b"" }).unwrap_or("");
@@ -1045,6 +1162,14 @@ mod tests {
     }
 
     static SPINS: AtomicU64 = AtomicU64::new(0);
+    static HELD_AT: AtomicUsize = AtomicUsize::new(0);
+    static HELD_DROPS: AtomicU64 = AtomicU64::new(0);
+
+    fn drop_held(l: RList) {
+        HELD_DROPS.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: made by `test_run` from a `Vec` it forgot.
+        drop(unsafe { Vec::from_raw_parts(l.a as *mut u8, l.b, l.c) });
+    }
     static NOW: AtomicU64 = AtomicU64::new(0);
     fn clock() -> u64 {
         NOW.load(Ordering::SeqCst)
@@ -1132,6 +1257,26 @@ mod tests {
         release(a);
         pool_works();
         assert_eq!(counts().0, 1);
+    }
+
+    /// The answer is the job's own buffer (perf-010 P13): no copy on the way; it goes at the
+    /// release, and one that nobody reads goes at the teardown.
+    #[test]
+    fn a_job_answer_moves_with_no_copy() {
+        let p = Pool::new(1);
+        let drops = HELD_DROPS.load(Ordering::SeqCst);
+        let h = submit(1, "held\t0\t0", b"abc");
+        assert_eq!(settle_all(h), (200, b"abc".to_vec()));
+        let a = answer_of(h).expect("an answer");
+        assert_eq!(a.body.as_ptr() as usize, HELD_AT.load(Ordering::SeqCst));
+        assert!(a.hold.is_some());
+        assert_eq!(HELD_DROPS.load(Ordering::SeqCst), drops);
+        release(h);
+        assert_eq!(HELD_DROPS.load(Ordering::SeqCst), drops + 1);
+        let k = submit(1, "held\t0\t0", b"de");
+        settle_all(k);
+        drop(p);
+        assert_eq!(HELD_DROPS.load(Ordering::SeqCst), drops + 2);
     }
 
     #[test]

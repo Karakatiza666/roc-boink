@@ -1,9 +1,9 @@
 //! Byte jobs of `core.Worker` on the native hosts (docs/design/gpu-worker-design.md 7.2 and 7.5,
 //! row GPU4): Io kinds 140 (submit), 141 (wait) and 142 (cancel) over a pool of threads. A job is
 //! a message: its name, a 0 byte, its input. A thread runs it through the host's `run` (the app's
-//! `roc_job`) on a fiber of its own and gives back the list of `Worker.run_message`: 1 and the
-//! output, 0 and the error text, or nothing when `main` has no jobs. No Roc value crosses threads:
-//! the message and the answer are copies in `gpa`.
+//! `roc_job`) on a fiber of its own and gives back a `Ran`: the output or why, with the status out
+//! of band (perf-010 P13). The message is a copy in `gpa`; the output is the job's own Roc list,
+//! moved to the main thread with no copy (`Ran.hold`) and freed there (`Config.drop`).
 //!
 //! The module imports the host's `sched` (the host root on DVUI, a module on the engine hosts),
 //! so its threads share the stack guard with the tasks. The host gives the heap, `run`, the wake and its clock
@@ -71,6 +71,11 @@ pub const Fork = struct {
 /// start failed, or a fork) and the answer (in `Config.gpa`), or a fork. `service` is the index
 /// of the service in `main.services` (from a start).
 pub const Served = struct { run: ?*anyopaque, out: []u8, fork: ?Fork = null, service: u32 = 0 };
+
+/// What a job gives back (`Config.run`): its output, or why it failed (`ok` false). With no `hold`
+/// the bytes are a block of `gpa`; with `hold` they are the bytes of a host buffer (the job's Roc
+/// list), which moves to the main thread with no copy and goes with `Config.drop` (perf-010 P13).
+pub const Ran = struct { ok: bool, body: []u8, hold: ?List = null };
 
 /// What one kernel call gives back: the lane's next context and the result.
 pub const Kerneled = struct { lane: *anyopaque, out: List };
@@ -144,9 +149,12 @@ pub const Waiter = struct { task: u64, seq: u32 };
 pub const Config = struct {
     /// Thread-safe: the threads allocate their answers in it.
     gpa: std.mem.Allocator,
-    /// On a job thread, on its fiber: the list of the app's `roc_job` for `msg`, copied into
-    /// `gpa`. It marks its Roc call with `roc(true)` and `roc(false)`.
-    run: *const fn (msg: []const u8) []u8,
+    /// On a job thread, on its fiber: the answer of the app's `roc_job` for `msg`. It marks its
+    /// Roc call with `roc(true)` and `roc(false)`.
+    run: *const fn (msg: []const u8) Ran,
+    /// Free the `hold` of a `Ran` (the main thread, or a job thread at its end). Null: `run`
+    /// gives no `hold`.
+    drop: ?*const fn (l: List) void = null,
     /// On a job thread: a reply waits; the host calls `deliver` soon on the main thread. Null in
     /// test builds (`waitReply`).
     wake: ?*const fn () void = null,
@@ -254,12 +262,16 @@ pub const Thread = struct {
     stop_at: u64 = 0,
     outcome: Outcome = .none,
     out: []u8 = &.{},
+    /// A job's answer: the buffer that holds `out`, and its status (`Ran`).
+    out_hold: ?List = null,
+    out_ok: bool = true,
     why: [MSG_MAX]u8 = undefined,
     why_len: usize = 0,
 };
 
 /// `service`: `job` is the port; `failed`: the start gave no `Run`.
-const Reply = struct { thread: u32, job: u64, outcome: Outcome, out: []u8, why: []u8, service: bool = false, failed: bool = false };
+/// A job's `out` is held by `hold` when it is set (`Ran`), and `ok` is its status.
+const Reply = struct { thread: u32, job: u64, outcome: Outcome, out: []u8, why: []u8, service: bool = false, failed: bool = false, hold: ?List = null, ok: bool = true };
 
 /// Where the answer of a message goes.
 const Origin = union(enum) {
@@ -320,15 +332,17 @@ const Job = struct {
     waiter: ?Waiter = null,
     /// 0 while pending; then 200, 7 timed out, 11 lost.
     status: u16 = 0,
-    /// 200: the output; 11: why.
+    /// 200: the output; 11: why. `hold` holds the output when set (`Ran`).
     body: []u8 = &.{},
+    hold: ?List = null,
     /// Kinds 150 and 152: the port; `opens`: the job of the start (answered with `num` the port).
     port: u32 = 0,
     opens: bool = false,
 };
 
-/// An answer of kind 141, borrowed until `release`.
-pub const Answer = struct { status: u16, num: u64 = 0, body: []const u8 = &.{}, text: []const u8 = &.{} };
+/// An answer of kind 141, borrowed until `release`. `hold`: the host buffer of `body` (a `Ran`),
+/// which the host may take a reference of to give the output on with no copy.
+pub const Answer = struct { status: u16, num: u64 = 0, body: []const u8 = &.{}, text: []const u8 = &.{}, hold: ?List = null };
 
 var M: Mutex = .{};
 /// Signaled when a reply is queued (`waitReply`).
@@ -347,6 +361,9 @@ pub var shuffle_seed: ?u64 = null;
 /// Chunks and results that the platform glue copied because they were not unique (check builds
 /// count them; `RocHooks`).
 pub var fork_copies = std.atomic.Value(u32).init(0);
+/// Job answers that the platform glue copied because they were not unique (`RocHooks.ran`); 0
+/// when every answer moves (perf-010 P13).
+pub var job_copies = std.atomic.Value(u32).init(0);
 var replies: std.ArrayList(Reply) = .empty;
 var closed = false;
 var wake_asked = false;
@@ -462,8 +479,14 @@ pub fn deinit() void {
 }
 
 fn freeReply(r: Reply) void {
-    gpa().free(r.out);
+    freeOut(r.out, r.hold);
     gpa().free(r.why);
+}
+
+/// Free a job's answer: its host buffer, or its block of `gpa`.
+fn freeOut(out: []u8, hold: ?List) void {
+    if (hold) |h| return cfg.drop.?(h);
+    gpa().free(out);
 }
 
 // ---------------------------------------------------------------- the pool size
@@ -533,7 +556,7 @@ pub fn answerOf(id: u64) ?Answer {
     const j = find(id) orelse return .{ .status = 2 };
     return switch (j.status) {
         0 => null,
-        200 => .{ .status = 200, .num = if (j.opens) j.port else 0, .body = j.body },
+        200 => .{ .status = 200, .num = if (j.opens) j.port else 0, .body = j.body, .hold = j.hold },
         else => .{ .status = j.status, .text = j.body },
     };
 }
@@ -634,7 +657,7 @@ fn freeJob(j: *Job) void {
     };
     gpa().free(j.name);
     gpa().free(j.msg);
-    gpa().free(j.body);
+    freeOut(j.body, j.hold);
     gpa().destroy(j);
 }
 
@@ -1100,42 +1123,40 @@ pub fn deliver() void {
             continue;
         }
         const job = find(r.job) orelse {
-            gpa().free(r.out);
+            freeOut(r.out, r.hold);
             continue;
         };
         if (job.status != 0) {
-            gpa().free(r.out);
+            freeOut(r.out, r.hold);
             continue;
         }
         if (r.outcome != .done) leaked += 1;
         switch (job.state) {
-            .queued, .running => if (r.outcome == .done) answered(job, r.out) else {
-                gpa().free(r.out);
+            .queued, .running => if (r.outcome == .done) answered(job, r) else {
+                freeOut(r.out, r.hold);
                 job.body = gpa().dupe(u8, r.why) catch oom();
                 trace("job {d} {s}: lost ({s})", .{ job.id, job.name, r.why });
                 settle(job, 11);
             },
             .finishing => {
                 trace("job {d} {s}: {s} after its cancel; dropped", .{ job.id, job.name, if (r.outcome == .done) "answered" else "lost" });
-                gpa().free(r.out);
+                freeOut(r.out, r.hold);
                 freeJob(job);
             },
-            else => gpa().free(r.out),
+            else => freeOut(r.out, r.hold),
         }
     }
     pump();
 }
 
-/// The list of `Worker.run_message`: 1 and the output, 0 and why, empty with no `jobs` in main.
-fn answered(job: *Job, out: []u8) void {
-    if (out.len > 0 and out[0] == 1) {
-        job.body = gpa().dupe(u8, out[1..]) catch oom();
-        gpa().free(out);
+/// The `Ran` of a job: the job keeps its buffer as its body, with no copy (perf-010 P13).
+fn answered(job: *Job, r: Reply) void {
+    job.body = r.out;
+    job.hold = r.hold;
+    if (r.ok) {
         trace("job {d} {s}: answered", .{ job.id, job.name });
         return settle(job, 200);
     }
-    job.body = if (out.len == 0) gpa().dupe(u8, "no jobs in main") catch oom() else gpa().dupe(u8, out[1..]) catch oom();
-    gpa().free(out);
     trace("job {d} {s}: lost ({s})", .{ job.id, job.name, job.body });
     settle(job, 11);
 }
@@ -1242,8 +1263,9 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
                 lock();
                 if (closed or t.detached) break;
                 const why = gpa().dupe(u8, t.why[0..t.why_len]) catch oom();
-                replies.append(gpa(), .{ .thread = t.serial, .job = x.id, .outcome = t.outcome, .out = t.out, .why = why }) catch oom();
+                replies.append(gpa(), .{ .thread = t.serial, .job = x.id, .outcome = t.outcome, .out = t.out, .why = why, .hold = t.out_hold, .ok = t.out_ok }) catch oom();
                 t.out = &.{};
+                t.out_hold = null;
                 t.job = 0;
                 condSignal(&DONE);
                 const ask = cfg.wake != null and !wake_asked;
@@ -1276,7 +1298,8 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
         }
     }
     t.job = 0;
-    gpa().free(t.out);
+    freeOut(t.out, t.out_hold);
+    t.out_hold = null;
     var ask = false;
     if (t.detached and !closed) {
         replies.append(gpa(), .{ .thread = t.serial, .job = 0, .outcome = .ended, .out = &.{}, .why = &.{} }) catch oom();
@@ -1611,6 +1634,8 @@ fn serviceLoop(t: *Thread) ?*anyopaque {
 fn runJob(t: *Thread, msg: []const u8) void {
     t.outcome = .none;
     t.out = &.{};
+    t.out_hold = null;
+    t.out_ok = true;
     t.why_len = 0;
     t.run_msg = msg;
     t.fib.prepare(t.stack, &fiberMain);
@@ -1628,7 +1653,12 @@ fn runJob(t: *Thread, msg: []const u8) void {
 fn fiberMain(f: *fiber.Fiber) noreturn {
     const t: *Thread = @fieldParentPtr("fib", f);
     switch (t.what) {
-        .job => t.out = cfg.run(t.run_msg),
+        .job => {
+            const r = cfg.run(t.run_msg);
+            t.out = r.body;
+            t.out_hold = r.hold;
+            t.out_ok = r.ok;
+        },
         .serve, .drop => services_().?.body(t),
         .chunk => {
             const r = t.fork.?;
@@ -1862,8 +1892,40 @@ pub fn RocHooks(comptime abi: type, comptime host: *abi.RocHost) type {
             roc(false);
         }
 
-        fn drop(l: List) void {
+        pub fn drop(l: List) void {
             bytes(l).decref(host);
+        }
+
+        /// `Config.run` over `roc_job`'s answer `r` (a `Try(List(U8), Str)`), on the job thread:
+        /// the output list moves (`hold`), copied only when it is not unique (counted in
+        /// `job_copies`); an error text is copied into the heap.
+        pub fn ran(r: anytype) Ran {
+            if (r.tag != .Ok) {
+                const e = r.payload_err();
+                const why = cfg.gpa.dupe(u8, e.asSlice()) catch lost(onJob().?, "out of memory");
+                e.decref(host);
+                return .{ .ok = false, .body = why };
+            }
+            var b = r.payload_ok();
+            if (b.len() == 0) {
+                b.decref(host);
+                return .{ .ok = true, .body = &.{} };
+            }
+            if (!b.isUnique()) {
+                _ = job_copies.fetchAdd(1, .monotonic);
+                const dup = Bytes.fromSlice(b.items(), host);
+                b.decref(host);
+                b = dup;
+            }
+            return .{ .ok = true, .body = @constCast(b.items()), .hold = list(b) };
+        }
+
+        /// A reference of the caller's own to the list `l` that the pool holds (an answer's
+        /// `hold`): the asking task gets the job's output with no copy.
+        pub fn take(l: List) Bytes {
+            const b = bytes(l);
+            b.incref(1);
+            return b;
         }
     };
 }
@@ -1873,8 +1935,9 @@ pub fn RocHooks(comptime abi: type, comptime host: *abi.RocHost) type {
 const testing = std.testing;
 
 /// The test's `run`: `sum N` the sum of 0 to N-1; `spin` a pure loop; `deep N` a recursion of
-/// depth N with no allocation; `boom` a crash; `alloc` allocations until stopped.
-fn testRun(msg: []const u8) []u8 {
+/// depth N with no allocation; `boom` a crash; `alloc` allocations until stopped; `held` the
+/// input back in a held buffer (its address in `test_held_at`).
+fn testRun(msg: []const u8) Ran {
     const z = std.mem.indexOfScalar(u8, msg, 0) orelse msg.len;
     const name = msg[0..z];
     const input = if (z < msg.len) msg[z + 1 ..] else "";
@@ -1886,7 +1949,7 @@ fn testRun(msg: []const u8) []u8 {
         var s: u64 = 0;
         var i: u64 = 0;
         while (i < n) : (i += 1) s +%= i;
-        out = std.fmt.bufPrint(&buf, "\x01{d}", .{s}) catch unreachable;
+        out = std.fmt.bufPrint(&buf, "{d}", .{s}) catch unreachable;
     } else if (std.mem.eql(u8, name, "spin")) {
         var i: u64 = 0;
         while (true) {
@@ -1895,7 +1958,7 @@ fn testRun(msg: []const u8) []u8 {
         }
     } else if (std.mem.eql(u8, name, "deep")) {
         const n = std.fmt.parseInt(u64, input, 10) catch 0;
-        out = std.fmt.bufPrint(&buf, "\x01{d}", .{deep(n)}) catch unreachable;
+        out = std.fmt.bufPrint(&buf, "{d}", .{deep(n)}) catch unreachable;
     } else if (std.mem.eql(u8, name, "boom")) {
         crashed(T.?, "boom in a job");
     } else if (std.mem.eql(u8, name, "alloc")) {
@@ -1904,11 +1967,18 @@ fn testRun(msg: []const u8) []u8 {
             check(T.?);
             guard.leaveHost();
         }
+    } else if (std.mem.eql(u8, name, "held")) {
+        // The input back in a buffer that the answer holds (`Ran.hold`), as a Roc list is.
+        const l = testList(input);
+        test_held_at.store(l.a, .seq_cst);
+        roc(false);
+        return .{ .ok = true, .body = testBytes(l), .hold = l };
     } else {
-        out = "\x00no job";
+        roc(false);
+        return .{ .ok = false, .body = gpa().dupe(u8, "no job") catch @panic("oom") };
     }
     roc(false);
-    return gpa().dupe(u8, out) catch @panic("oom");
+    return .{ .ok = true, .body = gpa().dupe(u8, out) catch @panic("oom") };
 }
 
 noinline fn deep(n: u64) u64 {
@@ -1919,6 +1989,13 @@ noinline fn deep(n: u64) u64 {
 }
 
 var test_now: u64 = 0;
+var test_held_at = std.atomic.Value(usize).init(0);
+var test_held_drops = std.atomic.Value(u32).init(0);
+/// `Config.drop` of the tests: a held answer (`testList`) goes.
+fn testDropHeld(l: List) void {
+    _ = test_held_drops.fetchAdd(1, .seq_cst);
+    gpa().free(testBytes(l));
+}
 var test_woken: u32 = 0;
 fn testClock() u64 {
     return test_now;
@@ -1932,7 +2009,7 @@ fn testFatal(msg: []const u8) noreturn {
 
 fn testInit(n: u32) void {
     guard.install();
-    init(.{ .gpa = std.heap.c_allocator, .run = &testRun, .clock = &testClock, .notify = &testNotify, .fatal = &testFatal });
+    init(.{ .gpa = std.heap.c_allocator, .run = &testRun, .drop = &testDropHeld, .clock = &testClock, .notify = &testNotify, .fatal = &testFatal });
     setLimit(n);
 }
 
@@ -2034,6 +2111,29 @@ test "jobs: a stack overflow hits the job thread's guard; the job is lost, the t
     try testing.expectEqual(@as(usize, 1), counts().live);
 }
 
+test "jobs: an answer moves with no copy; its buffer goes at the release, and one that nobody reads at the teardown" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testInit(1);
+    var down = false;
+    defer if (!down) deinit();
+    const drops = test_held_drops.load(.seq_cst);
+    const h = submit(1, "held\t0\t0", "abc");
+    const a = try settleAll(h);
+    try testing.expectEqual(@as(u16, 200), a.status);
+    try testing.expectEqualStrings("abc", a.body);
+    // The body is the job's own buffer (perf-010 P13): no copy on the way.
+    try testing.expectEqual(test_held_at.load(.seq_cst), @intFromPtr(a.body.ptr));
+    try testing.expect(a.hold != null);
+    try testing.expectEqual(drops, test_held_drops.load(.seq_cst));
+    release(h);
+    try testing.expectEqual(drops + 1, test_held_drops.load(.seq_cst));
+    // An answer that is not read goes with the job at the teardown.
+    _ = try settleAll(submit(1, "held\t0\t0", "de"));
+    deinit();
+    down = true;
+    try testing.expectEqual(drops + 2, test_held_drops.load(.seq_cst));
+}
+
 /// The test's `serve`: a state of one `u64`. The start bytes "no" refuse; else a message adds its
 /// length, `boom` crashes and `spin` never ends.
 fn testServe(run: ?*anyopaque, msg: []const u8) Served {
@@ -2067,7 +2167,8 @@ fn testServe(run: ?*anyopaque, msg: []const u8) Served {
 // a phase are the chunks of the next. The last join answers the results as text and adds their
 // count to the state. At stamp 0 a chunk of the byte 7 crashes; at stamp 3 a chunk of the byte
 // 5 never ends; at stamp 4 the chunk of byte b spins (64 - b) rounds of 20000 first, so later
-// chunks end first; at stamp 6 the chunk of byte 0 waits (at most 5 s) until a lane ran a chunk.
+// chunks end first; at stamp 6 the chunk of byte 0 waits on the service thread (at most 5 s)
+// until a lane ran a chunk.
 // A `List` here is a heap slice: `a` the pointer, `b` the length.
 
 fn testList(b: []const u8) List {
@@ -2147,11 +2248,12 @@ fn testKernel(_: u32, _: u32, lane: *anyopaque, shared: List, chunk: List) Kerne
     if (b[0] == 7 and l.consts == 0) crashed(T.?, "boom in a chunk");
     var spin: u64 = if (b[0] == 5 and l.consts == 3) std.math.maxInt(u64) else if (l.consts == 4) (64 -| @as(u64, b[0])) * 20000 else 0;
     while (spin > 0) : (spin -= 1) std.mem.doNotOptimizeAway(&spin);
-    if (l.consts == 6 and b[0] == 0) {
+    // A lane counts itself before the wait: a lane that takes chunk 0 does not wait for itself.
+    if (!T.?.service) _ = test_lane_chunks.fetchAdd(1, .seq_cst);
+    if (l.consts == 6 and b[0] == 0 and T.?.service) {
         var n: u32 = 0;
         while (test_lane_chunks.load(.seq_cst) == 0 and n < 5000) : (n += 1) os.sleepNs(std.time.ns_per_ms);
     }
-    if (!T.?.service) _ = test_lane_chunks.fetchAdd(1, .seq_cst);
     l.ran += 1;
     b[0] = b[0] *% 2 +% @as(u8, @intCast(l.consts)) +% @as(u8, @intCast(shared.b));
     return .{ .lane = l, .out = chunk };
@@ -2206,7 +2308,7 @@ fn testServices() void {
     test_lane_chunks.store(0, .seq_cst);
     shuffle_seed = null;
     port_serial = 0;
-    init(.{ .gpa = std.heap.c_allocator, .run = &testRun, .clock = &testClock, .notify = &testNotify, .fatal = &testFatal });
+    init(.{ .gpa = std.heap.c_allocator, .run = &testRun, .drop = &testDropHeld, .clock = &testClock, .notify = &testNotify, .fatal = &testFatal });
     enableServices(.{ .serve = &testServe, .unserve = &testUnserve, .join = &testJoin, .setup = &testSetup, .kernel = &testKernel, .copy = &testCopy, .unlane = &testUnlane, .unjoin = &testUnjoin, .drop = &testDrop, .event = &testEvent });
 }
 

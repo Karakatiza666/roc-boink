@@ -18,6 +18,8 @@ muts = [
     ("a new stamp keeps the old lane", "t.lane_kernel == f.kernel and t.lane_stamp == f.stamp", "t.lane_kernel == f.kernel"),
     ("a closed service is never stopped", "if (t.stop_at != 0 and t.stop_at <= now) {", "if (t.stop_at != 0 and t.stop_at > now) {"),
     ("a post to a closed port gets no answer", 'orelse return mail(id, stamp, frame, 12, "");', "orelse return;"),
+    ("a job answer is copied", "    job.body = r.out;\n    job.hold = r.hold;", "    job.body = gpa().dupe(u8, r.out) catch oom();\n    job.hold = r.hold;"),
+    ("a held answer never goes", "    if (hold) |h| return cfg.drop.?(h);", "    if (hold) |_| return;"),
 ]
 
 

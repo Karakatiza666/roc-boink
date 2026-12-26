@@ -2018,61 +2018,68 @@ comptime {
 }
 
 /// Tag discriminant for Try.
-pub const Kernel_for_hostArg2ResultTag = enum(u8) {
+pub const Job_for_hostResultTag = enum(u8) {
     Err = 0,
     Ok = 1,
 };
 
 /// Payload union for Try.
-pub const Kernel_for_hostArg2ResultPayload = extern union {
-    err: [0]u8,
-    ok: *WorkerLane,
+pub const Job_for_hostResultPayload = extern union {
+    err: RocStr,
+    ok: RocListWith(u8, false),
 };
 
 /// Tag union: Try
-pub const Kernel_for_hostArg2Result = if (@sizeOf(usize) == 4) extern struct {
-    payload: [4]u8 align(4),
-    tag: Kernel_for_hostArg2ResultTag,
-    pub fn payload_ok(self: *const @This()) *WorkerLane {
-        const ptr: *const *WorkerLane = @ptrCast(@alignCast(&self.payload));
+pub const Job_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(4),
+    tag: Job_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_ok(self: *const @This()) RocListWith(u8, false) {
+        const ptr: *const RocListWith(u8, false) = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefKernel_for_hostArg2Result(self, roc_host);
+        decrefJob_for_hostResult(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfKernel_for_hostArg2Result(self, amount);
+        increfJob_for_hostResult(self, amount);
     }
 } else extern struct {
-    payload: Kernel_for_hostArg2ResultPayload,
-    tag: Kernel_for_hostArg2ResultTag,
-    pub fn payload_ok(self: *const @This()) *WorkerLane {
+    payload: Job_for_hostResultPayload,
+    tag: Job_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        return self.payload.err;
+    }
+    pub fn payload_ok(self: *const @This()) RocListWith(u8, false) {
         return self.payload.ok;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefKernel_for_hostArg2Result(self, roc_host);
+        decrefJob_for_hostResult(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfKernel_for_hostArg2Result(self, amount);
+        increfJob_for_hostResult(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(Kernel_for_hostArg2Result) != 16) @compileError("Kernel_for_hostArg2Result size mismatch");
-        if (@alignOf(Kernel_for_hostArg2Result) != 8) @compileError("Kernel_for_hostArg2Result alignment mismatch");
-        if (@offsetOf(Kernel_for_hostArg2Result, "tag") != 8) @compileError("Kernel_for_hostArg2Result tag offset mismatch");
+        if (@sizeOf(Job_for_hostResult) != 32) @compileError("Job_for_hostResult size mismatch");
+        if (@alignOf(Job_for_hostResult) != 8) @compileError("Job_for_hostResult alignment mismatch");
+        if (@offsetOf(Job_for_hostResult, "tag") != 24) @compileError("Job_for_hostResult tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(Kernel_for_hostArg2Result) != 8) @compileError("Kernel_for_hostArg2Result size mismatch");
-        if (@alignOf(Kernel_for_hostArg2Result) != 4) @compileError("Kernel_for_hostArg2Result alignment mismatch");
-        if (@offsetOf(Kernel_for_hostArg2Result, "tag") != 4) @compileError("Kernel_for_hostArg2Result tag offset mismatch");
+        if (@sizeOf(Job_for_hostResult) != 16) @compileError("Job_for_hostResult size mismatch");
+        if (@alignOf(Job_for_hostResult) != 4) @compileError("Job_for_hostResult alignment mismatch");
+        if (@offsetOf(Job_for_hostResult, "tag") != 12) @compileError("Job_for_hostResult tag offset mismatch");
     }
 }
 
@@ -2203,6 +2210,65 @@ comptime {
         if (@sizeOf(Keep_save_for_hostResult) != 16) @compileError("Keep_save_for_hostResult size mismatch");
         if (@alignOf(Keep_save_for_hostResult) != 4) @compileError("Keep_save_for_hostResult alignment mismatch");
         if (@offsetOf(Keep_save_for_hostResult, "tag") != 12) @compileError("Keep_save_for_hostResult tag offset mismatch");
+    }
+}
+
+/// Tag discriminant for Try.
+pub const Kernel_for_hostArg2ResultTag = enum(u8) {
+    Err = 0,
+    Ok = 1,
+};
+
+/// Payload union for Try.
+pub const Kernel_for_hostArg2ResultPayload = extern union {
+    err: [0]u8,
+    ok: *WorkerLane,
+};
+
+/// Tag union: Try
+pub const Kernel_for_hostArg2Result = if (@sizeOf(usize) == 4) extern struct {
+    payload: [4]u8 align(4),
+    tag: Kernel_for_hostArg2ResultTag,
+    pub fn payload_ok(self: *const @This()) *WorkerLane {
+        const ptr: *const *WorkerLane = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefKernel_for_hostArg2Result(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKernel_for_hostArg2Result(self, amount);
+    }
+} else extern struct {
+    payload: Kernel_for_hostArg2ResultPayload,
+    tag: Kernel_for_hostArg2ResultTag,
+    pub fn payload_ok(self: *const @This()) *WorkerLane {
+        return self.payload.ok;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefKernel_for_hostArg2Result(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKernel_for_hostArg2Result(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(Kernel_for_hostArg2Result) != 16) @compileError("Kernel_for_hostArg2Result size mismatch");
+        if (@alignOf(Kernel_for_hostArg2Result) != 8) @compileError("Kernel_for_hostArg2Result alignment mismatch");
+        if (@offsetOf(Kernel_for_hostArg2Result, "tag") != 8) @compileError("Kernel_for_hostArg2Result tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(Kernel_for_hostArg2Result) != 8) @compileError("Kernel_for_hostArg2Result size mismatch");
+        if (@alignOf(Kernel_for_hostArg2Result) != 4) @compileError("Kernel_for_hostArg2Result alignment mismatch");
+        if (@offsetOf(Kernel_for_hostArg2Result, "tag") != 4) @compileError("Kernel_for_hostArg2Result tag offset mismatch");
     }
 }
 
@@ -2535,44 +2601,30 @@ pub const __AnonStruct_ee22235666e4744dRelease = struct {
     }
 };
 
-pub const __AnonStruct_4988f2abacb09b0dRelease = struct {
-    pub fn release(value: __AnonStruct_4988f2abacb09b0d, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-fn decrefKernel_for_hostArg2Result(value: Kernel_for_hostArg2Result, roc_host: *RocHost) void {
+fn decrefJob_for_hostResult(value: Job_for_hostResult, roc_host: *RocHost) void {
     switch (value.tag) {
-        .Err => {},
+        .Err => {
+            value.payload_err().decref(roc_host);
+        },
         .Ok => {
-            decrefBoxWith(@ptrCast(value.payload_ok()), @alignOf(WorkerLane), true, &decrefBoxPayloadType132, roc_host);
+            value.payload_ok().decref(roc_host);
         },
     }
 }
 
-fn increfKernel_for_hostArg2Result(value: Kernel_for_hostArg2Result, amount: isize) void {
+fn increfJob_for_hostResult(value: Job_for_hostResult, amount: isize) void {
     switch (value.tag) {
-        .Err => {},
+        .Err => {
+            value.payload_err().incref(amount);
+        },
         .Ok => {
-            increfBox(@ptrCast(value.payload_ok()), amount);
+            value.payload_ok().incref(amount);
         },
     }
 }
 
-pub const Kernel_for_hostArg2ResultRelease = struct {
-    pub fn release(value: Kernel_for_hostArg2Result, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-pub const WorkerLaneRelease = struct {
-    pub fn release(value: WorkerLane, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-pub const __AnonStruct_35f13644b64f8234Release = struct {
-    pub fn release(value: __AnonStruct_35f13644b64f8234, roc_host: *RocHost) void {
+pub const Job_for_hostResultRelease = struct {
+    pub fn release(value: Job_for_hostResult, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -2612,6 +2664,48 @@ fn increfKeep_save_for_hostResult(value: Keep_save_for_hostResult, amount: isize
 
 pub const Keep_save_for_hostResultRelease = struct {
     pub fn release(value: Keep_save_for_hostResult, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_4988f2abacb09b0dRelease = struct {
+    pub fn release(value: __AnonStruct_4988f2abacb09b0d, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefKernel_for_hostArg2Result(value: Kernel_for_hostArg2Result, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Err => {},
+        .Ok => {
+            decrefBoxWith(@ptrCast(value.payload_ok()), @alignOf(WorkerLane), true, &decrefBoxPayloadType146, roc_host);
+        },
+    }
+}
+
+fn increfKernel_for_hostArg2Result(value: Kernel_for_hostArg2Result, amount: isize) void {
+    switch (value.tag) {
+        .Err => {},
+        .Ok => {
+            increfBox(@ptrCast(value.payload_ok()), amount);
+        },
+    }
+}
+
+pub const Kernel_for_hostArg2ResultRelease = struct {
+    pub fn release(value: Kernel_for_hostArg2Result, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const WorkerLaneRelease = struct {
+    pub fn release(value: WorkerLane, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_35f13644b64f8234Release = struct {
+    pub fn release(value: __AnonStruct_35f13644b64f8234, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -2692,7 +2786,7 @@ fn decrefBoxPayloadType115(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.
     payload.*.decref(roc_host);
 }
 
-fn decrefBoxPayloadType132(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
+fn decrefBoxPayloadType146(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
     const payload: *WorkerLane = @ptrCast(@alignCast(data_ptr orelse return));
     payload.*.decref(roc_host);
 }
@@ -2726,12 +2820,13 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_7b4b272252381730) return __AnonStruct_7b4b272252381730Release;
     if (T == __AnonStruct_7671c1f55cb118a9) return __AnonStruct_7671c1f55cb118a9Release;
     if (T == __AnonStruct_ee22235666e4744d) return __AnonStruct_ee22235666e4744dRelease;
+    if (T == Job_for_hostResult) return Job_for_hostResultRelease;
+    if (T == Keep_save_for_hostResult) return Keep_save_for_hostResultRelease;
     if (T == __AnonStruct_4988f2abacb09b0d) return __AnonStruct_4988f2abacb09b0dRelease;
     if (T == Kernel_for_hostArg2Result) return Kernel_for_hostArg2ResultRelease;
     if (T == *WorkerLane) return RocBoxRelease(*WorkerLane, WorkerLane, WorkerLaneRelease);
     if (T == WorkerLane) return WorkerLaneRelease;
     if (T == __AnonStruct_35f13644b64f8234) return __AnonStruct_35f13644b64f8234Release;
-    if (T == Keep_save_for_hostResult) return Keep_save_for_hostResultRelease;
     @compileError("generated glue has no recursive release policy for " ++ @typeName(T));
 }
 
@@ -3033,16 +3128,16 @@ pub extern fn roc_init(arg0: RocStr) callconv(.c) RocBox;
 pub extern fn roc_inspect(arg0: RocBox) callconv(.c) RocStr;
 
 /// Entrypoint: job_for_host
-pub extern fn roc_job(arg0: RocListWith(u8, false)) callconv(.c) RocListWith(u8, false);
-
-/// Entrypoint: kernel_for_host
-pub extern fn roc_kernel(arg0: u32, arg1: u32, arg2: Kernel_for_hostArg2Result, arg3: RocListWith(u8, false), arg4: RocListWith(u8, false)) callconv(.c) __AnonStruct_4988f2abacb09b0d;
+pub extern fn roc_job(arg0: RocListWith(u8, false)) callconv(.c) Job_for_hostResult;
 
 /// Entrypoint: keep_load_for_host
 pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) Keep_load_for_hostResult;
 
 /// Entrypoint: keep_save_for_host
 pub extern fn roc_keep_save(arg0: RocBox) callconv(.c) Keep_save_for_hostResult;
+
+/// Entrypoint: kernel_for_host
+pub extern fn roc_kernel(arg0: u32, arg1: u32, arg2: Kernel_for_hostArg2Result, arg3: RocListWith(u8, false), arg4: RocListWith(u8, false)) callconv(.c) __AnonStruct_4988f2abacb09b0d;
 
 /// Entrypoint: render_for_host
 pub extern fn roc_render(arg0: RocBox) callconv(.c) RocStr;

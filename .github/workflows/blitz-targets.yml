@@ -27,6 +27,7 @@
 #                     [blitz-jobs] ok a_cancel_stops_a_pure_loop
 #                     [blitz-jobs] ok a_stack_overflow_loses_only_that_job
 #                     [blitz-jobs] ok a_stop_at_an_allocation
+#                     [blitz-jobs] ok a_job_answer_moves_with_no_copy
 #                     [blitz-jobs] ok a_crash_and_a_missing_name_lose_their_job
 #                     [blitz-jobs] ok a_service_keeps_its_state_and_answers_in_order
 #                     [blitz-jobs] ok a_crash_loses_a_service_and_a_failed_start_opens_none
@@ -39,7 +40,7 @@
 #                     [blitz-jobs] ok guard_is_per_thread
 #                     [blitz-jobs] ok interrupt_stops_a_pure_loop
 #                     [blitz-jobs] ok sched-unit (N tests)
-#                     [blitz-jobs] 17 runs, 0 failed
+#                     [blitz-jobs] 18 runs, 0 failed
 name: blitz-targets
 on:
   workflow_dispatch:
@@ -348,7 +349,7 @@ jobs:
           set -o pipefail
           mkdir -p .tmp/ci-logs
           bash .tmp/blitz-test/run.sh .tmp/blitz-test 2>&1 | tee .tmp/ci-logs/jobs.log
-          grep -qxF '[blitz-jobs] 17 runs, 0 failed' .tmp/ci-logs/jobs.log
+          grep -qxF '[blitz-jobs] 18 runs, 0 failed' .tmp/ci-logs/jobs.log
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

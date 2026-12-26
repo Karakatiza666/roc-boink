@@ -383,6 +383,14 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         if (mode != .record) awaitWork();
         return true;
     }
+    // `expect fork-copies N`, `expect job-copies N`: lists that the job glue copied because they
+    // were not unique (hostlib/jobs; perf-010 P13, F8).
+    if (eq(u8, cmd, "expect") and w.len == 3 and (eq(u8, w[1], "fork-copies") or eq(u8, w[1], "job-copies"))) {
+        const want = std.fmt.parseInt(u32, w[2], 10) catch return badUsage("expect fork-copies N");
+        const got = if (eq(u8, w[1], "fork-copies")) jobs.fork_copies.load(.monotonic) else jobs.job_copies.load(.monotonic);
+        if (got != want) fail("{s}: expected {d}, got {d}", .{ w[1], want, got });
+        return true;
+    }
     // GPU surfaces with no walk: `gpu-surface NAME W H`, `NAME size W H`, `NAME gone`.
     if (eq(u8, cmd, "gpu-surface")) {
         const usage = "gpu-surface NAME W H | NAME size W H | NAME gone";
@@ -2166,7 +2174,7 @@ fn jobNotify(w: jobs.Waiter) void {
 }
 
 fn initJobs(wake: ?*const fn () void) void {
-    jobs.init(.{ .gpa = gpa, .run = &workerRun, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
+    jobs.init(.{ .gpa = gpa, .run = &workerRun, .drop = &JobGlue.drop, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
 }
 
 fn stopJobs() void {
@@ -2176,23 +2184,24 @@ fn stopJobs() void {
     job_wake.queue = null;
 }
 
+/// The job and service glue of hostlib/jobs over this platform's `abi`.
+const JobGlue = jobs.RocHooks(abi, &roc.host);
+
 /// `run` of the job pool: the app's `roc_job` on a job thread, on its fiber. The message is
-/// consumed by Roc; the answer list is copied into `gpa` and dropped.
-fn workerRun(msg: []const u8) []u8 {
+/// consumed by Roc; the answer list moves to the main thread with no copy (perf-010 P13).
+fn workerRun(msg: []const u8) jobs.Ran {
     const arg = Bytes.fromSlice(msg, &roc.host);
     jobs.roc(true);
     const r = abi.roc_job(arg);
     jobs.roc(false);
-    const out = gpa.dupe(u8, r.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
-    r.decref(&roc.host);
-    return out;
+    return JobGlue.ran(r);
 }
 
 /// The hosted `roc_services`: the app lists services. Nothing else refers to the hooks, so an
 /// app with none links without them (hostlib/jobs `RocHooks`: `roc_service`, `roc_fork_join`,
 /// `roc_kernel`).
 pub fn servicesOn() void {
-    jobs.enableServices(jobs.RocHooks(abi, &roc.host).hooks(&serviceEvent));
+    jobs.enableServices(JobGlue.hooks(&serviceEvent));
 }
 
 /// The answers of posts and the reports of ports, for the next turn of the frame loop (dropped
@@ -2210,7 +2219,9 @@ fn serviceEvent(e: jobs.Event) void {
 fn workerWait(i: *Info, id: u64) Answer {
     while (true) {
         if (jobs.answerOf(id)) |x| {
-            const r = answer(x.status, x.num, x.text, x.body);
+            var r = answer(x.status, x.num, x.text, if (x.hold == null) x.body else "");
+            // The job's own list, with a reference of the task's: no copy (perf-010 P13).
+            if (x.hold) |h| r.body = JobGlue.take(h);
             jobs.release(id);
             return r;
         }

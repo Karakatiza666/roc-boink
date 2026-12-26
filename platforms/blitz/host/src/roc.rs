@@ -47,6 +47,12 @@ pub fn live() -> isize {
     LIVE.load(Ordering::Relaxed)
 }
 
+/// A job's allocation moves to the main thread (a job's output list, `jobs::Held`): it is not
+/// in the counters yet, and the main thread frees it, so it counts from now on.
+pub fn adopt() {
+    LIVE.fetch_add(1, Ordering::Relaxed);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> NonNull<c_void> {
     guard::enter_host();

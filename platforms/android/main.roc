@@ -166,13 +166,24 @@ render_for_host : Box(Model) -> Str
 render_for_host = |b| View.render_in(main.view, Box.unbox(b), [], Bool.True)
 
 # A job of `main.jobs` by name (`core.Worker`, kinds 140 to 142). The host runs it on a job thread
-# (hostlib/jobs) with a copy of the message: the name, a 0 byte, the input. The answer is 1 and the
-# output, 0 and the error text, or nothing when `main` has no jobs.
-job_for_host : List(U8) -> List(U8)
+# (hostlib/jobs) with a copy of the message: the name, a 0 byte, the input. The answer is the job's own
+# list, which the host moves to the asking task with no copy, or why it failed: the status is the
+# tag, not a byte in front (perf-010 P13). The lookup is `Worker.run_message` with no status byte.
+job_for_host : List(U8) -> Try(List(U8), Str)
 job_for_host = |msg|
 	match main.?jobs {
-		Ok(jobs) => CoreWorker.run_message(jobs, msg)
-		Err(MissingField) => []
+		Ok(jobs) => {
+			var $at = 0
+			while $at < msg.len() and msg.get($at) != Ok(0) {
+				$at = $at + 1
+			}
+			name = Str.from_utf8(msg.take_first($at)) ?? ""
+			match jobs.find_first(|e| e.name == name) {
+				Ok(e) => (e.run)(msg.drop_first($at + 1))
+				Err(_) => Err("no job ${name}")
+			}
+		}
+		Err(MissingField) => Err("no jobs in main")
 	}
 
 # A service of `main.services` (core `Worker`), on a thread of the host that keeps its `Run`

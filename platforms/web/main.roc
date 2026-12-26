@@ -208,17 +208,25 @@ keep_load_for_host = |text, b|
 		Err(MissingField) => Err("no keep")
 	}
 
-# A job of `main.jobs` by name (core `Worker`). The web host calls it in a worker's own
-# instance, which never ran `roc_init`. One list, so the host stays small: 1 and the output,
-# 0 and the error text, or nothing when `main` has no jobs.
-# A job of `main.jobs` (core `Worker`). The web host calls it in a worker's own instance, which
-# never ran `roc_init`. Bytes both ways (`Worker.run_message`), so the host entry stays small;
-# nothing when `main` has no jobs.
-job_for_host : List(U8) -> List(U8)
+# A job of `main.jobs` by name (`core.Worker`, kinds 140 to 142), in a lane's kept instance
+# (www/jobs.js), which never ran `roc_init`. The message is the name, a 0 byte and the input; the
+# answer is the job's own list, or why it failed: the status is the tag, not a byte in front, so
+# the host copies the output once, out of the instance (perf-010 P13).
+job_for_host : List(U8) -> Try(List(U8), Str)
 job_for_host = |msg|
 	match main.?jobs {
-		Ok(jobs) => Worker.run_message(jobs, msg)
-		Err(MissingField) => []
+		Ok(jobs) => {
+			var $at = 0
+			while $at < msg.len() and msg.get($at) != Ok(0) {
+				$at = $at + 1
+			}
+			name = Str.from_utf8(msg.take_first($at)) ?? ""
+			match jobs.find_first(|e| e.name == name) {
+				Ok(e) => (e.run)(msg.drop_first($at + 1))
+				Err(_) => Err("no job ${name}")
+			}
+		}
+		Err(MissingField) => Err("no jobs in main")
 	}
 
 # A service of `main.services` (core `Worker`), in an instance of a web worker that keeps its `Run`

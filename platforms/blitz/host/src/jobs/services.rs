@@ -120,7 +120,7 @@ fn job_of(asker: u64, port: u32, opens: bool) -> u64 {
     let m = st();
     m.job_serial += 1;
     let id = m.job_serial;
-    m.jobs.push(Job { id, asker, finish: false, deadline: 0, state: State::Pending, waiter: None, status: 0, body: Vec::new(), port, opens });
+    m.jobs.push(Job { id, asker, finish: false, deadline: 0, state: State::Pending, waiter: None, status: 0, body: Vec::new(), hold: None, port, opens });
     id
 }
 
@@ -387,7 +387,7 @@ fn thread_main(ctl: Arc<Ctl>, port: u32, hooks: Hooks, mut stack: FiberStack) {
         }
         let failed = starts && run.is_none() && outcome == Outcome::Done;
         let over = failed || outcome != Outcome::Done;
-        g.replies.push(Reply { thread: serial, job: port.into(), outcome, out, why, service: true, failed });
+        g.replies.push(Reply { thread: serial, job: port.into(), outcome, out, why, service: true, failed, hold: None, ok: true });
         DONE.notify_all();
         let ask = if g.wake_asked { None } else { g.wake.clone() };
         g.wake_asked = true;

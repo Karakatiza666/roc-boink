@@ -2121,93 +2121,129 @@ const _: () = assert!(core::mem::align_of::<ContinueOrIdle>() == 1, "ContinueOrI
 /// Tag discriminant for Try.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KernelForHostArg2ResultTag {
+pub enum JobForHostResultTag {
     Err = 0,
     Ok = 1,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub union KernelForHostArg2ResultPayload {
-    pub err: [u8; 0],
-    pub ok: core::mem::ManuallyDrop<*mut WorkerLane>,
+pub union JobForHostResultPayload {
+    pub err: core::mem::ManuallyDrop<RocStr>,
+    pub ok: core::mem::ManuallyDrop<RocListWith<u8, false>>,
 }
 
 #[cfg(target_pointer_width = "32")]
 #[repr(align(4))]
 #[derive(Clone, Copy)]
-pub struct KernelForHostArg2ResultPayloadAlignment;
+pub struct JobForHostResultPayloadAlignment;
 
 /// Tag union: Try
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct KernelForHostArg2Result {
-    pub _payload_alignment: [KernelForHostArg2ResultPayloadAlignment; 0],
-    pub payload: [u8; 4],
-    pub tag: KernelForHostArg2ResultTag,
+pub struct JobForHostResult {
+    pub _payload_alignment: [JobForHostResultPayloadAlignment; 0],
+    pub payload: [u8; 12],
+    pub tag: JobForHostResultTag,
 }
 
 /// Tag union: Try
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct KernelForHostArg2Result {
-    pub payload: KernelForHostArg2ResultPayload,
-    pub tag: KernelForHostArg2ResultTag,
+pub struct JobForHostResult {
+    pub payload: JobForHostResultPayload,
+    pub tag: JobForHostResultTag,
 }
 
-impl KernelForHostArg2Result {
-    /// Borrow the `Ok` payload without creating another owner.
+impl JobForHostResult {
+    /// Borrow the `Err` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `KernelForHostArg2ResultTag::Ok` and the payload must still be initialized.
+    /// `self.tag` must be `JobForHostResultTag::Err` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerLane {
-        unsafe { &*(&raw const self.payload).cast::<*mut WorkerLane>() }
+    pub unsafe fn borrow_payload_err_unchecked(&self) -> &RocStr {
+        unsafe { &*(&raw const self.payload).cast::<RocStr>() }
+    }
+
+    /// Borrow the `Err` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `JobForHostResultTag::Err` and the payload must still be initialized.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn borrow_payload_err_unchecked(&self) -> &RocStr {
+        unsafe { &*(&self.payload.err as *const core::mem::ManuallyDrop<RocStr> as *const RocStr) }
+    }
+
+    /// Move the `Err` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `JobForHostResultTag::Err`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn take_payload_err_unchecked(&mut self) -> RocStr {
+        unsafe { core::ptr::read((&raw const self.payload).cast::<RocStr>()) }
+    }
+
+    /// Move the `Err` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `JobForHostResultTag::Err`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn take_payload_err_unchecked(&mut self) -> RocStr {
+        unsafe { core::mem::ManuallyDrop::take(&mut self.payload.err) }
     }
 
     /// Borrow the `Ok` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `KernelForHostArg2ResultTag::Ok` and the payload must still be initialized.
+    /// `self.tag` must be `JobForHostResultTag::Ok` and the payload must still be initialized.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocListWith<u8, false> {
+        unsafe { &*(&raw const self.payload).cast::<RocListWith<u8, false>>() }
+    }
+
+    /// Borrow the `Ok` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `JobForHostResultTag::Ok` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerLane {
-        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<*mut WorkerLane> as *const *mut WorkerLane) }
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocListWith<u8, false> {
+        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<RocListWith<u8, false>> as *const RocListWith<u8, false>) }
     }
 
     /// Move the `Ok` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `KernelForHostArg2ResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `JobForHostResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerLane {
-        unsafe { core::ptr::read((&raw const self.payload).cast::<*mut WorkerLane>()) }
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocListWith<u8, false> {
+        unsafe { core::ptr::read((&raw const self.payload).cast::<RocListWith<u8, false>>()) }
     }
 
     /// Move the `Ok` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `KernelForHostArg2ResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `JobForHostResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerLane {
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocListWith<u8, false> {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.ok) }
     }
 
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<KernelForHostArg2Result>() == 16, "KernelForHostArg2Result size mismatch");
+const _: () = assert!(core::mem::size_of::<JobForHostResult>() == 32, "JobForHostResult size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<KernelForHostArg2Result>() == 8, "KernelForHostArg2Result alignment mismatch");
+const _: () = assert!(core::mem::align_of::<JobForHostResult>() == 8, "JobForHostResult alignment mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::offset_of!(KernelForHostArg2Result, tag) == 8, "KernelForHostArg2Result tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(JobForHostResult, tag) == 24, "JobForHostResult tag offset mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<KernelForHostArg2Result>() == 8, "KernelForHostArg2Result size mismatch");
+const _: () = assert!(core::mem::size_of::<JobForHostResult>() == 16, "JobForHostResult size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<KernelForHostArg2Result>() == 4, "KernelForHostArg2Result alignment mismatch");
+const _: () = assert!(core::mem::align_of::<JobForHostResult>() == 4, "JobForHostResult alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::offset_of!(KernelForHostArg2Result, tag) == 4, "KernelForHostArg2Result tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(JobForHostResult, tag) == 12, "JobForHostResult tag offset mismatch");
 
 /// Tag discriminant for Try.
 #[repr(u8)]
@@ -2462,6 +2498,97 @@ const _: () = assert!(core::mem::size_of::<KeepSaveForHostResult>() == 16, "Keep
 const _: () = assert!(core::mem::align_of::<KeepSaveForHostResult>() == 4, "KeepSaveForHostResult alignment mismatch");
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::offset_of!(KeepSaveForHostResult, tag) == 12, "KeepSaveForHostResult tag offset mismatch");
+
+/// Tag discriminant for Try.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KernelForHostArg2ResultTag {
+    Err = 0,
+    Ok = 1,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union KernelForHostArg2ResultPayload {
+    pub err: [u8; 0],
+    pub ok: core::mem::ManuallyDrop<*mut WorkerLane>,
+}
+
+#[cfg(target_pointer_width = "32")]
+#[repr(align(4))]
+#[derive(Clone, Copy)]
+pub struct KernelForHostArg2ResultPayloadAlignment;
+
+/// Tag union: Try
+#[cfg(target_pointer_width = "32")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KernelForHostArg2Result {
+    pub _payload_alignment: [KernelForHostArg2ResultPayloadAlignment; 0],
+    pub payload: [u8; 4],
+    pub tag: KernelForHostArg2ResultTag,
+}
+
+/// Tag union: Try
+#[cfg(not(target_pointer_width = "32"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KernelForHostArg2Result {
+    pub payload: KernelForHostArg2ResultPayload,
+    pub tag: KernelForHostArg2ResultTag,
+}
+
+impl KernelForHostArg2Result {
+    /// Borrow the `Ok` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `KernelForHostArg2ResultTag::Ok` and the payload must still be initialized.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerLane {
+        unsafe { &*(&raw const self.payload).cast::<*mut WorkerLane>() }
+    }
+
+    /// Borrow the `Ok` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `KernelForHostArg2ResultTag::Ok` and the payload must still be initialized.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerLane {
+        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<*mut WorkerLane> as *const *mut WorkerLane) }
+    }
+
+    /// Move the `Ok` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `KernelForHostArg2ResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerLane {
+        unsafe { core::ptr::read((&raw const self.payload).cast::<*mut WorkerLane>()) }
+    }
+
+    /// Move the `Ok` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `KernelForHostArg2ResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerLane {
+        unsafe { core::mem::ManuallyDrop::take(&mut self.payload.ok) }
+    }
+
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<KernelForHostArg2Result>() == 16, "KernelForHostArg2Result size mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::align_of::<KernelForHostArg2Result>() == 8, "KernelForHostArg2Result alignment mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::offset_of!(KernelForHostArg2Result, tag) == 8, "KernelForHostArg2Result tag offset mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<KernelForHostArg2Result>() == 8, "KernelForHostArg2Result size mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::align_of::<KernelForHostArg2Result>() == 4, "KernelForHostArg2Result alignment mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::offset_of!(KernelForHostArg2Result, tag) == 4, "KernelForHostArg2Result tag offset mismatch");
 
 /// Return type record for Host.call!
 /// Fields ordered by compiler-emitted ABI offsets.
@@ -3306,6 +3433,130 @@ unsafe impl RocRelease<AnonStructEe22235666e4744d> for AnonStructEe22235666e4744
     }
 }
 
+impl JobForHostResult {
+    /// Recursively decrement Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must own one live Roc reference for each refcounted payload.
+    pub unsafe fn decref(self, roc_host: &RocHost) {
+        let mut value = self;
+        let _ = roc_host;
+        match value.tag {
+            JobForHostResultTag::Err => {
+                let payload = unsafe { value.take_payload_err_unchecked() };
+                unsafe { payload.decref(roc_host); }
+            },
+            JobForHostResultTag::Ok => {
+                let payload = unsafe { value.take_payload_ok_unchecked() };
+                unsafe { payload.decref(roc_host); }
+            },
+        }
+    }
+
+    /// Increment Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must point at live Roc allocations. The retained references must
+    /// be balanced by later decrefs.
+    pub unsafe fn incref(self, amount: isize) {
+        let value = self;
+        let _ = amount;
+        match value.tag {
+            JobForHostResultTag::Err => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_err_unchecked()) };
+                unsafe { payload.incref(amount); }
+            },
+            JobForHostResultTag::Ok => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
+                unsafe { payload.incref(amount); }
+            },
+        }
+    }
+}
+
+pub struct JobForHostResultRelease;
+
+unsafe impl RocRelease<JobForHostResult> for JobForHostResultRelease {
+    unsafe fn release(value: JobForHostResult, roc_host: &RocHost) {
+        unsafe { value.decref(roc_host); }
+    }
+}
+
+impl KeepLoadForHostResult {
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must point at live Roc allocations. The retained references must
+    /// be balanced by later decrefs.
+    pub unsafe fn incref(self, amount: isize) {
+        let value = self;
+        let _ = amount;
+        match value.tag {
+            KeepLoadForHostResultTag::Err => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_err_unchecked()) };
+                unsafe { payload.incref(amount); }
+            },
+            KeepLoadForHostResultTag::Ok => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
+                unsafe { incref_box(payload as RocBox, amount); }
+            },
+        }
+    }
+}
+
+impl KeepSaveForHostResult {
+    /// Recursively decrement Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must own one live Roc reference for each refcounted payload.
+    pub unsafe fn decref(self, roc_host: &RocHost) {
+        let mut value = self;
+        let _ = roc_host;
+        match value.tag {
+            KeepSaveForHostResultTag::Err => {
+                let payload = unsafe { value.take_payload_err_unchecked() };
+                unsafe { payload.decref(roc_host); }
+            },
+            KeepSaveForHostResultTag::Ok => {
+                let payload = unsafe { value.take_payload_ok_unchecked() };
+                unsafe { payload.decref(roc_host); }
+            },
+        }
+    }
+
+    /// Increment Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must point at live Roc allocations. The retained references must
+    /// be balanced by later decrefs.
+    pub unsafe fn incref(self, amount: isize) {
+        let value = self;
+        let _ = amount;
+        match value.tag {
+            KeepSaveForHostResultTag::Err => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_err_unchecked()) };
+                unsafe { payload.incref(amount); }
+            },
+            KeepSaveForHostResultTag::Ok => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
+                unsafe { payload.incref(amount); }
+            },
+        }
+    }
+}
+
+pub struct KeepSaveForHostResultRelease;
+
+unsafe impl RocRelease<KeepSaveForHostResult> for KeepSaveForHostResultRelease {
+    unsafe fn release(value: KeepSaveForHostResult, roc_host: &RocHost) {
+        unsafe { value.decref(roc_host); }
+    }
+}
+
 impl AnonStruct4988f2abacb09b0d {
     /// Recursively decrement Roc-owned fields.
     ///
@@ -3349,7 +3600,7 @@ impl KernelForHostArg2Result {
             KernelForHostArg2ResultTag::Err => {},
             KernelForHostArg2ResultTag::Ok => {
                 let payload = unsafe { value.take_payload_ok_unchecked() };
-                unsafe { decref_box_with(payload as RocBox, core::mem::align_of::<WorkerLane>(), true, Some(decref_box_payload_type117), roc_host); }
+                unsafe { decref_box_with(payload as RocBox, core::mem::align_of::<WorkerLane>(), true, Some(decref_box_payload_type131), roc_host); }
             },
         }
     }
@@ -3436,81 +3687,6 @@ pub struct AnonStruct35f13644b64f8234Release;
 
 unsafe impl RocRelease<AnonStruct35f13644b64f8234> for AnonStruct35f13644b64f8234Release {
     unsafe fn release(value: AnonStruct35f13644b64f8234, roc_host: &RocHost) {
-        unsafe { value.decref(roc_host); }
-    }
-}
-
-impl KeepLoadForHostResult {
-    // No `decref`: this value holds an opaque Roc value, which only Roc can
-    // release. Release its other parts one at a time and pass the opaque value
-    // to a Roc function that takes ownership of it.
-
-    /// Increment Roc-owned payloads.
-    ///
-    /// # Safety
-    /// `self` must point at live Roc allocations. The retained references must
-    /// be balanced by later decrefs.
-    pub unsafe fn incref(self, amount: isize) {
-        let value = self;
-        let _ = amount;
-        match value.tag {
-            KeepLoadForHostResultTag::Err => {
-                let payload = unsafe { core::ptr::read(value.borrow_payload_err_unchecked()) };
-                unsafe { payload.incref(amount); }
-            },
-            KeepLoadForHostResultTag::Ok => {
-                let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
-                unsafe { incref_box(payload as RocBox, amount); }
-            },
-        }
-    }
-}
-
-impl KeepSaveForHostResult {
-    /// Recursively decrement Roc-owned payloads.
-    ///
-    /// # Safety
-    /// `self` must own one live Roc reference for each refcounted payload.
-    pub unsafe fn decref(self, roc_host: &RocHost) {
-        let mut value = self;
-        let _ = roc_host;
-        match value.tag {
-            KeepSaveForHostResultTag::Err => {
-                let payload = unsafe { value.take_payload_err_unchecked() };
-                unsafe { payload.decref(roc_host); }
-            },
-            KeepSaveForHostResultTag::Ok => {
-                let payload = unsafe { value.take_payload_ok_unchecked() };
-                unsafe { payload.decref(roc_host); }
-            },
-        }
-    }
-
-    /// Increment Roc-owned payloads.
-    ///
-    /// # Safety
-    /// `self` must point at live Roc allocations. The retained references must
-    /// be balanced by later decrefs.
-    pub unsafe fn incref(self, amount: isize) {
-        let value = self;
-        let _ = amount;
-        match value.tag {
-            KeepSaveForHostResultTag::Err => {
-                let payload = unsafe { core::ptr::read(value.borrow_payload_err_unchecked()) };
-                unsafe { payload.incref(amount); }
-            },
-            KeepSaveForHostResultTag::Ok => {
-                let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
-                unsafe { payload.incref(amount); }
-            },
-        }
-    }
-}
-
-pub struct KeepSaveForHostResultRelease;
-
-unsafe impl RocRelease<KeepSaveForHostResult> for KeepSaveForHostResultRelease {
-    unsafe fn release(value: KeepSaveForHostResult, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -3617,7 +3793,7 @@ unsafe extern "C" fn decref_box_payload_type100(data_ptr: *mut c_void, roc_host:
     unsafe { payload.decref(roc_host); }
 }
 
-unsafe extern "C" fn decref_box_payload_type117(data_ptr: *mut c_void, roc_host: *mut RocHost) {
+unsafe extern "C" fn decref_box_payload_type131(data_ptr: *mut c_void, roc_host: *mut RocHost) {
     if data_ptr.is_null() || roc_host.is_null() {
         return;
     }
@@ -3980,16 +4156,16 @@ unsafe extern "C" {
     pub fn roc_inspect(arg0: RocBox) -> RocStr;
 
     /// Entrypoint: job_for_host
-    pub fn roc_job(arg0: RocListWith<u8, false>) -> RocListWith<u8, false>;
-
-    /// Entrypoint: kernel_for_host
-    pub fn roc_kernel(arg0: u32, arg1: u32, arg2: KernelForHostArg2Result, arg3: RocListWith<u8, false>, arg4: RocListWith<u8, false>) -> AnonStruct4988f2abacb09b0d;
+    pub fn roc_job(arg0: RocListWith<u8, false>) -> JobForHostResult;
 
     /// Entrypoint: keep_load_for_host
     pub fn roc_keep_load(arg0: RocStr, arg1: RocBox) -> KeepLoadForHostResult;
 
     /// Entrypoint: keep_save_for_host
     pub fn roc_keep_save(arg0: RocBox) -> KeepSaveForHostResult;
+
+    /// Entrypoint: kernel_for_host
+    pub fn roc_kernel(arg0: u32, arg1: u32, arg2: KernelForHostArg2Result, arg3: RocListWith<u8, false>, arg4: RocListWith<u8, false>) -> AnonStruct4988f2abacb09b0d;
 
     /// Entrypoint: render_for_host
     pub fn roc_render(arg0: RocBox) -> RocStr;
@@ -4041,29 +4217,16 @@ pub unsafe fn roc_inspect_owned(arg0: RocBox) -> RocOwned<RocStr, RocStrRelease>
     unsafe { RocOwned::from_raw(value) }
 }
 
-const _: () = assert!(core::mem::size_of::<RocOwned<RocListWith<u8, false>, RocListSpineRelease>>() == core::mem::size_of::<RocListWith<u8, false>>(), "roc_job owned result size mismatch");
-const _: () = assert!(core::mem::align_of::<RocOwned<RocListWith<u8, false>, RocListSpineRelease>>() == core::mem::align_of::<RocListWith<u8, false>>(), "roc_job owned result alignment mismatch");
+const _: () = assert!(core::mem::size_of::<RocOwned<JobForHostResult, JobForHostResultRelease>>() == core::mem::size_of::<JobForHostResult>(), "roc_job owned result size mismatch");
+const _: () = assert!(core::mem::align_of::<RocOwned<JobForHostResult, JobForHostResultRelease>>() == core::mem::align_of::<JobForHostResult>(), "roc_job owned result alignment mismatch");
 
 /// Owning wrapper for `roc_job`. The returned value is recursively
 /// released on Drop with no runtime descriptor or extra storage.
 ///
 /// # Safety
 /// The raw entrypoint and its arguments must satisfy the generated host ABI.
-pub unsafe fn roc_job_owned(arg0: RocListWith<u8, false>) -> RocOwned<RocListWith<u8, false>, RocListSpineRelease> {
+pub unsafe fn roc_job_owned(arg0: RocListWith<u8, false>) -> RocOwned<JobForHostResult, JobForHostResultRelease> {
     let value = unsafe { roc_job(arg0) };
-    unsafe { RocOwned::from_raw(value) }
-}
-
-const _: () = assert!(core::mem::size_of::<RocOwned<AnonStruct4988f2abacb09b0d, AnonStruct4988f2abacb09b0dRelease>>() == core::mem::size_of::<AnonStruct4988f2abacb09b0d>(), "roc_kernel owned result size mismatch");
-const _: () = assert!(core::mem::align_of::<RocOwned<AnonStruct4988f2abacb09b0d, AnonStruct4988f2abacb09b0dRelease>>() == core::mem::align_of::<AnonStruct4988f2abacb09b0d>(), "roc_kernel owned result alignment mismatch");
-
-/// Owning wrapper for `roc_kernel`. The returned value is recursively
-/// released on Drop with no runtime descriptor or extra storage.
-///
-/// # Safety
-/// The raw entrypoint and its arguments must satisfy the generated host ABI.
-pub unsafe fn roc_kernel_owned(arg0: u32, arg1: u32, arg2: KernelForHostArg2Result, arg3: RocListWith<u8, false>, arg4: RocListWith<u8, false>) -> RocOwned<AnonStruct4988f2abacb09b0d, AnonStruct4988f2abacb09b0dRelease> {
-    let value = unsafe { roc_kernel(arg0, arg1, arg2, arg3, arg4) };
     unsafe { RocOwned::from_raw(value) }
 }
 
@@ -4077,6 +4240,19 @@ const _: () = assert!(core::mem::align_of::<RocOwned<KeepSaveForHostResult, Keep
 /// The raw entrypoint and its arguments must satisfy the generated host ABI.
 pub unsafe fn roc_keep_save_owned(arg0: RocBox) -> RocOwned<KeepSaveForHostResult, KeepSaveForHostResultRelease> {
     let value = unsafe { roc_keep_save(arg0) };
+    unsafe { RocOwned::from_raw(value) }
+}
+
+const _: () = assert!(core::mem::size_of::<RocOwned<AnonStruct4988f2abacb09b0d, AnonStruct4988f2abacb09b0dRelease>>() == core::mem::size_of::<AnonStruct4988f2abacb09b0d>(), "roc_kernel owned result size mismatch");
+const _: () = assert!(core::mem::align_of::<RocOwned<AnonStruct4988f2abacb09b0d, AnonStruct4988f2abacb09b0dRelease>>() == core::mem::align_of::<AnonStruct4988f2abacb09b0d>(), "roc_kernel owned result alignment mismatch");
+
+/// Owning wrapper for `roc_kernel`. The returned value is recursively
+/// released on Drop with no runtime descriptor or extra storage.
+///
+/// # Safety
+/// The raw entrypoint and its arguments must satisfy the generated host ABI.
+pub unsafe fn roc_kernel_owned(arg0: u32, arg1: u32, arg2: KernelForHostArg2Result, arg3: RocListWith<u8, false>, arg4: RocListWith<u8, false>) -> RocOwned<AnonStruct4988f2abacb09b0d, AnonStruct4988f2abacb09b0dRelease> {
+    let value = unsafe { roc_kernel(arg0, arg1, arg2, arg3, arg4) };
     unsafe { RocOwned::from_raw(value) }
 }
 

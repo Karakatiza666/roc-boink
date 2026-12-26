@@ -222,7 +222,7 @@ pub fn init() void {
     workers.clock = &clockNs;
     workers.wake = &workWake;
     workers.note = &workNote;
-    jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
+    jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .drop = &engine.JobGlue.drop, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
 }
 
 /// Cancel every task, run them until they end (their defers apply), drop the rest.
@@ -1028,7 +1028,9 @@ fn jobSubmit(i: *Info, text: []const u8, body: []const u8) Answer {
 fn jobWait(i: *Info, id: u64) Answer {
     while (true) {
         if (jobs.answerOf(id)) |a| {
-            const r = answerBytes(a.status, a.num, a.text, a.body);
+            var r = answerBytes(a.status, a.num, a.text, if (a.hold == null) a.body else "");
+            // The job's own list, with a reference of the task's: no copy (perf-010 P13).
+            if (a.hold) |h| r.body = engine.JobGlue.take(h);
             jobs.release(id);
             return r;
         }

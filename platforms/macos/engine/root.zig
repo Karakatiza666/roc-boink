@@ -193,22 +193,25 @@ pub var HOST = abi.RocHost{
     .roc_crashed = &hCrashed,
 };
 
+/// The job and service glue of hostlib/jobs over this platform's `abi` (`drop` and `take` free and
+/// lend a job's answer list).
+pub const JobGlue = jobs.RocHooks(abi, &HOST);
+
 /// `run` of the job pool (hostlib/jobs, `core.Worker`): the app's `roc_job` on a job thread, on
-/// its fiber. The message is consumed by Roc; the answer list is copied into `heap` and dropped.
-pub fn runJob(msg: []const u8) []u8 {
+/// its fiber. The message is consumed by Roc; the answer list moves to the main thread with no
+/// copy (perf-010 P13).
+pub fn runJob(msg: []const u8) jobs.Ran {
     const arg = abi.RocListWith(u8, false).fromSlice(msg, &HOST);
     jobs.roc(true);
     const r = abi.roc_job(arg);
     jobs.roc(false);
-    const out = heap.dupe(u8, r.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
-    r.decref(&HOST);
-    return out;
+    return JobGlue.ran(r);
 }
 
 /// The app lists services. Nothing else refers to the hooks, so an app with none links without
 /// them (hostlib/jobs `RocHooks`: `roc_service`, `roc_fork_join`, `roc_kernel`).
 export fn roc_services() callconv(.c) void {
-    jobs.enableServices(jobs.RocHooks(abi, &HOST).hooks(null));
+    jobs.enableServices(JobGlue.hooks(null));
 }
 
 /// The bytes of a Roc string ("" for an empty heap string, whose pointer may be null).
@@ -731,6 +734,11 @@ fn testWorkerPool(n: u32) callconv(.c) void {
     workers.setLimit(n);
     jobs.setLimit(n);
 }
+/// `host expect fork-copies N`, `host expect job-copies N`: the fork chunks and results (0) or
+/// the job answers (1) that the glue copied because they were not unique (perf-010 P13, F8).
+fn testCopies(which: u32) callconv(.c) u64 {
+    return if (which == 0) jobs.fork_copies.load(.monotonic) else jobs.job_copies.load(.monotonic);
+}
 /// `expect-workers`: limit, live, running, queued, started, answered, lost, stopped,
 /// timed out, dropped.
 fn testWorkers(out: [*]u64) callconv(.c) void {
@@ -790,6 +798,7 @@ comptime {
         @export(&testStorageGet, .{ .name = "boink_engine_test_storage_get" });
         @export(&testSaved, .{ .name = "boink_engine_test_saved" });
         @export(&testWorkerPool, .{ .name = "boink_engine_test_worker_pool" });
+        @export(&testCopies, .{ .name = "boink_engine_test_copies" });
         @export(&testWorkers, .{ .name = "boink_engine_test_workers" });
         @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });
         @export(&testFrameWait, .{ .name = "boink_engine_test_frame_wait" });

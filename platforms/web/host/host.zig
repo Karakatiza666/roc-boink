@@ -487,11 +487,19 @@ noinline fn give(l: Bytes) void {
 /// A `core.Worker` job (design 7.4), in a lane's own instance that never ran `start` (the
 /// allocator starts itself) and that the lane keeps (www/jobs.js): Roc takes the input, and the
 /// answer of the job before is freed here. The canary comes first: the allocator checks the stack
-/// against it. The answer: [ptr, len] of the list of `job_for_host` (main.roc).
-export fn run_job(ptr: usize, len: usize) *const [2]u32 {
+/// against it. The answer: [1, ptr, len] of the job's own output list, or [0, ptr, len] of why it
+/// failed; the status is out of band, so JS copies the output once (perf-010 P13).
+export fn run_job(ptr: usize, len: usize) *const [3]u32 {
     enter();
-    give(abi.roc_job(bytesFrom(ptr, len)));
-    return OUT[1..3];
+    const r = abi.roc_job(bytesFrom(ptr, len));
+    const ok = r.tag == .Ok;
+    if (ok) give(r.payload_ok()) else {
+        const why = r.payload_err();
+        give(Bytes.fromSlice(why.asSlice(), ROC_HOST));
+        why.decref(ROC_HOST);
+    }
+    OUT[0] = @intFromBool(ok);
+    return OUT[0..3];
 }
 
 /// A `core.Worker` service (jobs.js), in a worker's own instance that the host keeps and that

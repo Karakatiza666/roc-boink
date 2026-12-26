@@ -63,7 +63,7 @@ function work() {
   const canary = () => {
     if (!x.stack_canary_ok()) throw new Error('stack overflow');
   };
-  // The name, a 0 byte, the bytes: the message of `Worker.run_message` and `Worker.start_message`.
+  // The name, a 0 byte, the bytes: the message of `Worker.start_message`.
   const named = (name, bytes) => {
     const n = new TextEncoder().encode(name);
     const msg = new Uint8Array(n.length + 1 + bytes.length);
@@ -149,13 +149,20 @@ function work() {
     for (const p of ports.values()) p.postMessage({ busy: 1 });
     try {
       if (!x) make();
-      const out = x.run_job(...put(named(data.name, data.input)));
-      // A list: 1 and the output, 0 and the error text; empty when `main` has no jobs.
-      const [p, n] = words(out, 2);
+      // The name, a 0 byte and the input, written into the instance with no copy before.
+      const name = new TextEncoder().encode(data.name);
+      const n = name.length + 1 + data.input.length;
+      const at = x.js_alloc(n);
+      const m = mem();
+      m.set(name, at);
+      m[at + name.length] = 0;
+      m.set(data.input, at + name.length + 1);
+      // [1, output] or [0, why]: the status is out of band, so the output is copied once.
+      const [ok, p, len] = words(x.run_job(at, n), 3);
       canary();
-      const bytes = mem().slice(p + 1, p + n);
-      if (n && mem()[p] === 1) postMessage({ bytes }, [bytes.buffer]);
-      else postMessage({ error: n ? decoder.decode(bytes) : 'no jobs in main' });
+      const bytes = take(p, len);
+      if (ok) postMessage({ bytes }, [bytes.buffer]);
+      else postMessage({ error: decoder.decode(bytes) });
     } catch (e) {
       postMessage({ error: crashed(e) });
       reset();
