@@ -294,7 +294,7 @@ test "route: the posts in order, in one walk or two; none from a broken list" {
     }
     for ([_]u32{ 3, max_held + 2 }) |n| {
         // A record of an unknown op after the posts: the GPU thread reports it, no post goes.
-        var l = try postList(n, &.{ 0x0777 | 1 << 16 });
+        var l = try postList(n, &.{0x0777 | 1 << 16});
         defer l.deinit(std.testing.allocator);
         var sink: TestSink = .{};
         defer sink.ports.deinit(std.testing.allocator);

@@ -2547,4 +2547,3 @@ test "forks on lanes: with one lane busy on a job, the service thread runs the f
     cancel(k);
     try drain();
 }
-
