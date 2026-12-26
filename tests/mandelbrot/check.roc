@@ -46,6 +46,7 @@ views = [
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -40 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -46 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -52 },
+	{ name: "spiral", re: spiral_re, im: spiral_im, e: -58 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -60 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -90 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -142 },

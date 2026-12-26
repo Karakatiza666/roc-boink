@@ -142,7 +142,7 @@ Math :: [].{
 
 	## Perturbation against the reference orbit `Z`: `dz' = (2 Z + dz) dz + dc`, with
 	## Zhuoran rebasing (restart at `Z_0` when `|Z + dz| < |dz|` or the orbit ends), all in F32:
-	## for a pixel of `2^-60` and more (`Camera.method` takes it down to `2^-52`), where no value
+	## for a pixel of `2^-60` and more (`Camera.method` takes it down to `2^-58`), where no value
 	## leaves the range of F32. `plain` is the orbit in F32 (`Orbit.plain`). No table: a new pixel
 	## starts after the iterations of the series (`params.skip`). The states are those of `perturb`.
 	shallow : U32, { params : q, plain : r, state : p } -> Math.PerturbState
