@@ -477,10 +477,10 @@ fn served(t: crate::roc_platform_abi::AnonStruct22ff8545eaaefe89) -> Served {
 /// The host's `serve`: `roc_service` of the app. With no `run` it starts (name, 0, start bytes);
 /// else it steps, which consumes the box. The answer list is copied out.
 fn roc_serve(run: Option<usize>, msg: &[u8]) -> Served {
-    use crate::roc_platform_abi::{RocListWith, ServiceForHostArg0Result as Arg, ServiceForHostArg0ResultPayload as Payload, ServiceForHostArg0ResultTag as Tag, WorkerRun, roc_service};
+    use crate::roc_platform_abi::{RocListWith, ServiceForHostArg0Result as Arg, ServiceForHostArg0ResultPayload as Payload, ServiceForHostArg0ResultTag as Tag, RocErasedCallable, roc_service};
     let host = crate::roc::host();
     let arg = match run {
-        Some(r) => Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(r as *mut WorkerRun) }, tag: Tag::Ok },
+        Some(r) => Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(r as RocErasedCallable) }, tag: Tag::Ok },
         None => Arg { payload: Payload { err: [] }, tag: Tag::Err },
     };
     let input = unsafe { RocListWith::<u8, false>::from_slice(msg, host) };
@@ -492,20 +492,20 @@ fn roc_serve(run: Option<usize>, msg: &[u8]) -> Served {
 
 /// The host's `join`: `roc_fork_join` of the app with the results in chunk order.
 fn roc_join(join: usize, results: &[RList], shared: RList) -> Served {
-    use crate::roc_platform_abi::{RocList, WorkerJoin, roc_fork_join};
+    use crate::roc_platform_abi::{RocErasedCallable, RocList, roc_fork_join};
     let host = crate::roc::host();
     let items: Vec<Bytes> = results.iter().map(|&l| bytes(l)).collect();
     let outer = unsafe { RocList::<Bytes>::from_slice(&items, host) };
     roc(true);
-    let r = unsafe { roc_fork_join(join as *mut WorkerJoin, outer, bytes(shared)) };
+    let r = unsafe { roc_fork_join(join as RocErasedCallable, outer, bytes(shared)) };
     roc(false);
     served(r)
 }
 
 fn lane_arg(lane: Option<usize>) -> crate::roc_platform_abi::KernelForHostArg2Result {
-    use crate::roc_platform_abi::{KernelForHostArg2Result as Arg, KernelForHostArg2ResultPayload as Payload, KernelForHostArg2ResultTag as Tag, WorkerLane};
+    use crate::roc_platform_abi::{KernelForHostArg2Result as Arg, KernelForHostArg2ResultPayload as Payload, KernelForHostArg2ResultTag as Tag, RocErasedCallable};
     match lane {
-        Some(l) => Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(l as *mut WorkerLane) }, tag: Tag::Ok },
+        Some(l) => Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(l as RocErasedCallable) }, tag: Tag::Ok },
         None => Arg { payload: Payload { err: [] }, tag: Tag::Err },
     }
 }
@@ -572,8 +572,8 @@ fn roc_unlane(lane: usize) {
 }
 
 fn roc_unjoin(join: usize) {
-    use crate::roc_platform_abi::{TryType73 as Arg, TryType73Payload as Payload, TryType73Tag as Tag, WorkerJoin};
-    let arg = Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(join as *mut WorkerJoin) }, tag: Tag::Ok };
+    use crate::roc_platform_abi::{TryType73 as Arg, TryType73Payload as Payload, TryType73Tag as Tag, RocErasedCallable};
+    let arg = Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(join as RocErasedCallable) }, tag: Tag::Ok };
     roc(true);
     unsafe { arg.decref(crate::roc::host()) };
     roc(false);
@@ -585,8 +585,8 @@ fn roc_drop(l: RList) {
 
 /// The host's `unserve`: drop the `Run` of a closed service.
 fn roc_unserve(run: usize) {
-    use crate::roc_platform_abi::{ServiceForHostArg0Result as Arg, ServiceForHostArg0ResultPayload as Payload, ServiceForHostArg0ResultTag as Tag, WorkerRun};
-    let arg = Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(run as *mut WorkerRun) }, tag: Tag::Ok };
+    use crate::roc_platform_abi::{ServiceForHostArg0Result as Arg, ServiceForHostArg0ResultPayload as Payload, ServiceForHostArg0ResultTag as Tag, RocErasedCallable};
+    let arg = Arg { payload: Payload { ok: std::mem::ManuallyDrop::new(run as RocErasedCallable) }, tag: Tag::Ok };
     roc(true);
     unsafe { arg.decref(crate::roc::host()) };
     roc(false);

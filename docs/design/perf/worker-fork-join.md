@@ -216,6 +216,8 @@ Pending :: { service : U32, kernel : U32, stamp : U64, consts : List(U8), shared
 
 `HostTurn : { run : Try(Box(Run), {}), join : Try(Box(Join), {}), answer : List(U8), service : U32, kernel : U32, stamp : U64, consts : List(U8), shared : List(U8), chunks : List(List(U8)) }`. Exactly one of `run` and `join` is `Ok`, except a failed start (both `Err`, `answer` is why).
 
+Since perf-010 the boxes hold the functions, not the records: `run` is a `Box(Worker.Next)`, `join` a `Box(Worker.Resume)`, a lane a `Box(Worker.ChunkRun)`. The box of an erased function is the function's own block, so a steady step makes no allocation at --opt=speed and size.
+
 The six platform files (`platforms/{android,blitz,dvui,ios,macos,web}/main.roc`) get the new entries, and each generated `roc_platform_abi.zig` or `.rs` is made again. The ABI changes in place: the lock is refreshed, the version is not bumped (project rule for the mobile wire ABI).
 
 ## 5. The host model (all hosts)

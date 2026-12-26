@@ -1187,5 +1187,5 @@ The Blitz spec host counts the same turns (platforms/blitz/host/src/framestats.r
 | `steps` | the service steps since the reset |
 | `allocs`, `bytes` | the most Roc allocations and requested bytes of one step, counted around the Roc call (web: in the service's worker, jobs.js `jobStats`; DVUI: on the service's thread, hostlib/jobs `service_stats`) |
 
-A steady service step makes one allocation today: core `Worker` gives the next step a new `Run` closure (12 bytes on wasm32, 24 on x64). The web check host has the test export `stat_list` for the state lists (a `debug_exports` name: the release flavor has none).
+A steady service step makes no allocation at --opt=speed and size: the host holds the step function boxed (core `Worker.Next`), and the next function takes its block. A dev build makes one block per step, so the DVUI drivers run `service_steady` at speed only. The web check host has the test export `stat_list` for the state lists (a `debug_exports` name: the release flavor has none).
 

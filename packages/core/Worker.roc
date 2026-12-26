@@ -37,8 +37,10 @@ import Codec
 ## ```
 ##
 ## The state is held in the `Run` closure, so the state type stays hidden and a step updates
-## a unique state in place. A service is not part of the task that opened it: it lives until
-## `close!` or the end of the app. A service that crashes is lost; its port then refuses messages.
+## a unique state in place. A step makes no allocation of its own at --opt=speed and size: the
+## next closure takes the block of the last one (a dev build makes one block per step).
+## A service is not part of the task that opened it: it lives until `close!` or the end of the
+## app. A service that crashes is lost; its port then refuses messages.
 ##
 ## A service step can use all cores of the host pool (docs/design/perf/worker-fork-join.md): it
 ## gives a `Fork` in place of `Done`. A fork is a list of chunks, the name of a kernel and a join.
@@ -75,7 +77,12 @@ Worker :: [].{
 	Spec : { timeout_ms ?: U64, on_cancel ?: [Stop, Finish] }
 
 	## A service as the host holds it: one step gives an answer and the next `Run`, or a fork.
-	Run :: { next : List(U8) -> Worker.Step }
+	Run :: { next : Box(Worker.Next) }
+
+	## The function of a `Run`: one step. It is boxed (an erased function) and the host holds that
+	## box (`HostTurn.run`): the box is the function's own allocation, which the next step reuses.
+	## A box of the record `Run` was one more allocation for each step.
+	Next : List(U8) -> Worker.Step
 
 	## A service as `main.services` lists it, by name. `start` and the steps are pure. `kernels`
 	## are the kernels its steps may fork to (`Worker.service` gives none).
@@ -91,7 +98,10 @@ Worker :: [].{
 	## The context of a lane, its type hidden in the closure (as `Run` hides a service state).
 	## `run` gets the shared bytes of the fork and one chunk, and gives the next context (so its
 	## scratch lists are reused) and the result of the chunk.
-	Lane :: { run : List(U8), List(U8) -> (Worker.Lane, List(U8)) }
+	Lane :: { run : Box(Worker.ChunkRun) }
+
+	## The function of a `Lane`: one chunk. The host holds it boxed, as `Next`.
+	ChunkRun : List(U8), List(U8) -> (Worker.Lane, List(U8))
 
 	## What one service step gives: the next state and an answer, or a fork. A fork: the host
 	## runs the kernel `kernel` on each chunk, then calls `join` with the state and the results
@@ -126,15 +136,18 @@ Worker :: [].{
 	Split : { kernel : U32, stamp : U64, consts : List(U8), shared : List(U8), chunks : List(List(U8)), join : Worker.Join }
 
 	## The rest of a turn after a fork: the results in chunk order and the shared bytes in.
-	Join :: { go : List(List(U8)), List(U8) -> Worker.Step }
+	Join :: { go : Box(Worker.Resume) }
+
+	## The function of a `Join`. The host holds it boxed, as `Next`.
+	Resume : List(List(U8)), List(U8) -> Worker.Step
 
 	## For platforms (`roc_service`, `roc_fork_join`): one turn of a service. With `run` the service
 	## steps on (an answer, `answer`); with `join` it waits for the fork in `kernel`, `stamp`,
 	## `consts`, `shared` and `chunks`; with neither its start failed and `answer` is why.
 	## `service` is the index of the service in `main.services` (set by a start).
 	HostTurn : {
-		run : Try(Box(Worker.Run), {}),
-		join : Try(Box(Worker.Join), {}),
+		run : Try(Box(Worker.Next), {}),
+		join : Try(Box(Worker.Resume), {}),
 		answer : List(U8),
 		service : U32,
 		kernel : U32,
@@ -319,45 +332,48 @@ Worker :: [].{
 
 	## For platforms (`roc_service`): with no `Run` a start (see `start_message`), with a `Run` one
 	## step, which consumes the box (the state is updated in place).
-	serve : List(Worker.Service), Try(Box(Worker.Run), {}), List(U8) -> Worker.HostTurn
+	serve : List(Worker.Service), Try(Box(Worker.Next), {}), List(U8) -> Worker.HostTurn
 	serve = |services, run, msg|
 		match run {
 			Ok(b) => {
-				r = Box.unbox(b)
-				host_turn((r.next)(msg), 0)
+				next = Box.unbox(b)
+				host_turn(next(msg), 0)
 			}
 			Err({}) =>
 				match start_at(services, msg) {
-					Ok((i, r)) => { ..no_turn(Ok(Box.box(r)), Err({}), []), service: i }
+					Ok((i, r)) => { ..no_turn(Ok(r.next), Err({}), []), service: i }
 					Err(why) => no_turn(Err({}), Err({}), why.to_utf8())
 				}
 		}
 
 	## For platforms (`roc_fork_join`): the results of a fork in chunk order and its shared bytes
 	## back; the next turn. Consumes the box.
-	fork_join : Box(Worker.Join), List(List(U8)), List(U8) -> Worker.HostTurn
+	fork_join : Box(Worker.Resume), List(List(U8)), List(U8) -> Worker.HostTurn
 	fork_join = |b, results, shared| {
-		j = Box.unbox(b)
-		host_turn((j.go)(results, shared), 0)
+		go = Box.unbox(b)
+		host_turn(go(results, shared), 0)
 	}
 
 	## For platforms (`roc_kernel`): kernel `kernel` of service `service` (indexes in
 	## `main.services` and its `kernels`). With no `Lane` it runs `setup` on `bytes` (the constant
 	## bytes) and gives the lane and no result; with a `Lane` it runs the chunk `chunk` with the
 	## shared bytes `bytes`, which consumes the box. A crash when the kernel does not exist.
-	kernel_step : List(Worker.Service), U32, U32, Try(Box(Worker.Lane), {}), List(U8), List(U8) -> (Try(Box(Worker.Lane), {}), List(U8))
+	kernel_step : List(Worker.Service), U32, U32, Try(Box(Worker.ChunkRun), {}), List(U8), List(U8) -> (Try(Box(Worker.ChunkRun), {}), List(U8))
 	kernel_step = |services, si, ki, lane, bytes, chunk|
 		match lane {
 			Ok(b) => {
-				l = Box.unbox(b)
-				(l2, out) = (l.run)(bytes, chunk)
-				(Ok(Box.box(l2)), out)
+				run = Box.unbox(b)
+				(l2, out) = run(bytes, chunk)
+				(Ok(l2.run), out)
 			}
 			Err({}) =>
 				match services.get(si.to_u64()) {
 					Ok(s) =>
 						match s.kernels.get(ki.to_u64()) {
-							Ok(k) => (Ok(Box.box((Box.unbox(k.setup))(bytes))), [])
+							Ok(k) => {
+								l = (Box.unbox(k.setup))(bytes)
+								(Ok(l.run), [])
+							}
 							Err(_) => crash "no kernel ${ki.to_str()} in service ${s.name}"
 						}
 					Err(_) => crash "no service ${si.to_str()}"
@@ -365,7 +381,7 @@ Worker :: [].{
 		}
 
 	## For platforms with no services in `main`: the turn that keeps `run` and `join` as they are.
-	idle_turn : Try(Box(Worker.Run), {}), Try(Box(Worker.Join), {}) -> Worker.HostTurn
+	idle_turn : Try(Box(Worker.Next), {}), Try(Box(Worker.Resume), {}) -> Worker.HostTurn
 	idle_turn = |run, join| no_turn(run, join, [])
 }
 
@@ -404,17 +420,17 @@ first_named = |names, name| {
 }
 
 # A turn with no fork.
-no_turn : Try(Box(Worker.Run), {}), Try(Box(Worker.Join), {}), List(U8) -> Worker.HostTurn
+no_turn : Try(Box(Worker.Next), {}), Try(Box(Worker.Resume), {}), List(U8) -> Worker.HostTurn
 no_turn = |run, join, answer| { run, join, answer, service: 0, kernel: 0, stamp: 0, consts: [], shared: [], chunks: [] }
 
 # A step as the host takes it.
 host_turn : Worker.Step, U32 -> Worker.HostTurn
 host_turn = |step, service|
 	match step {
-		Answer(r, out) => { ..no_turn(Ok(Box.box(r)), Err({}), out), service }
+		Answer(r, out) => { ..no_turn(Ok(r.next), Err({}), out), service }
 		Split(f) => {
 			run: Err({}),
-			join: Ok(Box.box(f.join)),
+			join: Ok(f.join.go),
 			answer: [],
 			service,
 			kernel: f.kernel,
@@ -435,7 +451,8 @@ run_chunks = |setup, consts, shared, chunks|
 		var $lane = setup(consts)
 		var $out = List.with_capacity(chunks.len())
 		for chunk in chunks {
-			(l2, r) = ($lane.run)(shared, chunk)
+			run = Box.unbox($lane.run)
+			(l2, r) = run(shared, chunk)
 			$lane = l2
 			$out = $out.append(r)
 		}
@@ -445,10 +462,12 @@ run_chunks = |setup, consts, shared, chunks|
 # The `Lane` of a context: each chunk captures the next context, so it stays unique.
 lane_of : c, (c, List(U8), List(U8) -> (c, List(U8))) -> Worker.Lane
 lane_of = |c, run| {
-	run: |shared, chunk| {
-		(c2, out) = run(c, shared, chunk)
-		(lane_of(c2, run), out)
-	},
+	run: Box.box(
+		|shared, chunk| {
+			(c2, out) = run(c, shared, chunk)
+			(lane_of(c2, run), out)
+		},
+	),
 }
 
 # A turn as a host step: a fork names its kernel by its index in `kernels`; a kernel that
@@ -467,7 +486,7 @@ step_of = |turn, on, kernels|
 				consts: f.consts,
 				shared: f.shared,
 				chunks: f.chunks,
-				join: { go: |results, shared| step_of(join(state, { results, shared }), on, kernels) },
+				join: { go: Box.box(|results, shared| step_of(join(state, { results, shared }), on, kernels)) },
 			})
 		}
 	}
@@ -483,15 +502,17 @@ index_of = |kernels, name| {
 # many services ran the step of another one at --opt=speed (nightly 12-16).
 plain_of : st, (st, List(U8) -> (st, List(U8))) -> Worker.Run
 plain_of = |st, on| {
-	next: |msg| {
-		(st2, out) = on(st, msg)
-		Answer(plain_of(st2, on), out)
-	},
+	next: Box.box(
+		|msg| {
+			(st2, out) = on(st, msg)
+			Answer(plain_of(st2, on), out)
+		},
+	),
 }
 
 # The `Run` of a state: each step captures the next state, so the state stays unique.
 run_of : st, (st, List(U8) -> Worker.Turn(st)), List(Worker.Kernel) -> Worker.Run
-run_of = |st, on, kernels| { next: |msg| step_of(on(st, msg), on, kernels) }
+run_of = |st, on, kernels| { next: Box.box(|msg| step_of(on(st, msg), on, kernels)) }
 
 # In the text of kind 140: `boink build` (zig/boink/src/site.zig `jobs_mark`) puts jobs.js in a
 # web site only when the wasm holds it. Longer than 11 bytes, so that it is not a small string.

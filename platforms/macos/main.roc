@@ -209,7 +209,7 @@ job_for_host = |msg|
 # bytes; with a `Run` it is one step, which consumes the box (the state is updated in place). A
 # step gives an answer, or a fork: its chunks for `roc_kernel`, then `roc_fork_join`. With no
 # `services` in `main` each entry is one line.
-service_for_host : Try(Box(CoreWorker.Run), {}), List(U8) -> CoreWorker.HostTurn
+service_for_host : Try(Box(CoreWorker.Next), {}), List(U8) -> CoreWorker.HostTurn
 service_for_host = |run, msg|
 	match main.?services {
 		Ok(services) => CoreWorker.serve(services, run, msg)
@@ -217,7 +217,7 @@ service_for_host = |run, msg|
 	}
 
 # The results of a fork in chunk order and its shared bytes: the next turn (`Worker.fork_join`).
-fork_join_for_host : Box(CoreWorker.Join), List(List(U8)), List(U8) -> CoreWorker.HostTurn
+fork_join_for_host : Box(CoreWorker.Resume), List(List(U8)), List(U8) -> CoreWorker.HostTurn
 fork_join_for_host = |join, results, shared|
 	match main.?services {
 		Ok(_) => CoreWorker.fork_join(join, results, shared)
@@ -226,7 +226,7 @@ fork_join_for_host = |join, results, shared|
 
 # One kernel call of a fork on a lane (`Worker.kernel_step`): with no `Lane` its setup on the
 # constant bytes, with a `Lane` one chunk with the shared bytes.
-kernel_for_host : U32, U32, Try(Box(CoreWorker.Lane), {}), List(U8), List(U8) -> (Try(Box(CoreWorker.Lane), {}), List(U8))
+kernel_for_host : U32, U32, Try(Box(CoreWorker.ChunkRun), {}), List(U8), List(U8) -> (Try(Box(CoreWorker.ChunkRun), {}), List(U8))
 kernel_for_host = |service, kernel, lane, bytes, chunk|
 	match main.?services {
 		Ok(services) => CoreWorker.kernel_step(services, service, kernel, lane, bytes, chunk)

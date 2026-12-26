@@ -24,13 +24,14 @@
     (only dvui
       (await-work)
       (expect-text (css "#log") "warm: 4 4 4 4 4 4, steady: 4 4 4 4 4 4 4 4 4 4"))
-    ; one allocation a step: the `Run` of the next step (core Worker `plain_of` captures the new
-    ; state in a closure: 12 bytes on wasm32, 24 on x64); the list is set in place
+    ; no allocation in a step: the next step's function takes the block of the last one (core
+    ; Worker `plain_of`, the box of that function is what the host holds) and the list is set in
+    ; place. At --opt=speed and size only: a dev build of Roc makes a new block for the function at
+    ; each step, so the DVUI drivers run this spec at speed (scripts/spec-driver.sh `opts_of`)
     (only web dvui
       (host expect service-stats steps 10)
-      (host expect service-stats allocs max 1))
-    (only web (host expect service-stats bytes max 12))
-    (only dvui (host expect service-stats bytes max 24))
+      (host expect service-stats allocs 0)
+      (host expect service-stats bytes 0))
     (only web dvui (host service-stats reset))
     (click (css "#held"))
     (only web (until 20000 (expect-text (css "#log") "warm: 4 4 4 4 4 4, steady: 4 4 4 4 4 4 4 4 4 4, held: 4 4 4 4 4 4 4 4 4 4")))
@@ -39,6 +40,6 @@
       (expect-text (css "#log") "warm: 4 4 4 4 4 4, steady: 4 4 4 4 4 4 4 4 4 4, held: 4 4 4 4 4 4 4 4 4 4"))
     ; the copy of the 1000 numbers at each step: 8008 bytes more
     (only web dvui (host expect service-stats steps 10))
-    (only web (host expect service-stats bytes 8020))
-    (only dvui (host expect service-stats bytes 8032))
+    (only web (host expect service-stats bytes 8008))
+    (only dvui (host expect service-stats bytes 8008))
     (expect-law)))

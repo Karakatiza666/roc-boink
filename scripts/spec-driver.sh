@@ -269,10 +269,11 @@ run_lines() {
 # ran the tests/dvui scripts (SP4b); the Blitz host at dev, but the specs of tests/blitz/ at
 # speed, as scripts/blitz.sh built their apps for the harness suites (`roc build`'s
 # default; SP4c): their `allocs` lines check limits measured on that build
-# (tests/blitz/alloc_limits.txt), which a dev build exceeds.
+# (tests/blitz/alloc_limits.txt), which a dev build exceeds. service_steady at speed only: its
+# step allocates nothing there, and once (the step's function) in a dev build.
 opts="speed dev"
 opts_of() { # SPEC: its --opt levels on this runner
-	if [ "$host" != blitz ]; then echo "speed dev"; else case $1 in tests/blitz/* | tests/dvui/sched/*) echo speed ;; *) echo dev ;; esac; fi
+	if [ "$host" != blitz ]; then case $1 in tests/spec/specs/service_steady.scm) echo speed ;; *) echo "speed dev" ;; esac; else case $1 in tests/blitz/* | tests/dvui/sched/*) echo speed ;; *) echo dev ;; esac; fi
 }
 # VARIANTS: `RUNNER|SPEC|OPTS|ENV|APP`, a run of SPEC (`*`: every spec the runner builds an
 # app for) again at each of OPTS with ENV (`NAME=VALUE ...`) and, when APP is given, on APP in

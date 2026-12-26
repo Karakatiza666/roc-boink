@@ -1454,31 +1454,6 @@ const _: () = assert!(core::mem::size_of::<AnonStruct22ff8545eaaefe89>() == 80, 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::align_of::<AnonStruct22ff8545eaaefe89>() == 8, "AnonStruct22ff8545eaaefe89 alignment mismatch");
 
-/// Element type for Worker.Join
-#[cfg(target_pointer_width = "32")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct WorkerJoin {
-    pub go: RocErasedCallable,
-}
-
-/// Element type for Worker.Join
-#[cfg(not(target_pointer_width = "32"))]
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct WorkerJoin {
-    pub go: RocErasedCallable,
-}
-
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<WorkerJoin>() == 8, "WorkerJoin size mismatch");
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<WorkerJoin>() == 8, "WorkerJoin alignment mismatch");
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<WorkerJoin>() == 4, "WorkerJoin size mismatch");
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<WorkerJoin>() == 4, "WorkerJoin alignment mismatch");
-
 /// Element type for Worker.Run
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
@@ -1538,6 +1513,31 @@ const _: () = assert!(core::mem::align_of::<AnonStructB0d13497a2a21969>() == 8, 
 const _: () = assert!(core::mem::size_of::<AnonStructB0d13497a2a21969>() == 56, "AnonStructB0d13497a2a21969 size mismatch");
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::align_of::<AnonStructB0d13497a2a21969>() == 8, "AnonStructB0d13497a2a21969 alignment mismatch");
+
+/// Element type for Worker.Join
+#[cfg(target_pointer_width = "32")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WorkerJoin {
+    pub go: RocErasedCallable,
+}
+
+/// Element type for Worker.Join
+#[cfg(not(target_pointer_width = "32"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WorkerJoin {
+    pub go: RocErasedCallable,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<WorkerJoin>() == 8, "WorkerJoin size mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::align_of::<WorkerJoin>() == 8, "WorkerJoin alignment mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<WorkerJoin>() == 4, "WorkerJoin size mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::align_of::<WorkerJoin>() == 4, "WorkerJoin alignment mismatch");
 
 /// Element type for __AnonStruct_6fe04a0a03434e97
 #[cfg(target_pointer_width = "32")]
@@ -1713,31 +1713,6 @@ const _: () = assert!(core::mem::size_of::<AnonStruct4988f2abacb09b0d>() == 20, 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::align_of::<AnonStruct4988f2abacb09b0d>() == 4, "AnonStruct4988f2abacb09b0d alignment mismatch");
 
-/// Element type for Worker.Lane
-#[cfg(target_pointer_width = "32")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct WorkerLane {
-    pub run: RocErasedCallable,
-}
-
-/// Element type for Worker.Lane
-#[cfg(not(target_pointer_width = "32"))]
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct WorkerLane {
-    pub run: RocErasedCallable,
-}
-
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<WorkerLane>() == 8, "WorkerLane size mismatch");
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<WorkerLane>() == 8, "WorkerLane alignment mismatch");
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<WorkerLane>() == 4, "WorkerLane size mismatch");
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<WorkerLane>() == 4, "WorkerLane alignment mismatch");
-
 /// Element type for __AnonStruct_35f13644b64f8234
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
@@ -1765,6 +1740,31 @@ const _: () = assert!(core::mem::size_of::<AnonStruct35f13644b64f8234>() == 16, 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::align_of::<AnonStruct35f13644b64f8234>() == 4, "AnonStruct35f13644b64f8234 alignment mismatch");
 
+/// Element type for Worker.Lane
+#[cfg(target_pointer_width = "32")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WorkerLane {
+    pub run: RocErasedCallable,
+}
+
+/// Element type for Worker.Lane
+#[cfg(not(target_pointer_width = "32"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WorkerLane {
+    pub run: RocErasedCallable,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<WorkerLane>() == 8, "WorkerLane size mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::align_of::<WorkerLane>() == 8, "WorkerLane alignment mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<WorkerLane>() == 4, "WorkerLane size mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::align_of::<WorkerLane>() == 4, "WorkerLane alignment mismatch");
+
 /// Tag discriminant for Try.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1777,7 +1777,7 @@ pub enum TryType73Tag {
 #[derive(Clone, Copy)]
 pub union TryType73Payload {
     pub err: [u8; 0],
-    pub ok: core::mem::ManuallyDrop<*mut WorkerJoin>,
+    pub ok: core::mem::ManuallyDrop<RocErasedCallable>,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -1810,8 +1810,8 @@ impl TryType73 {
     /// # Safety
     /// `self.tag` must be `TryType73Tag::Ok` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerJoin {
-        unsafe { &*(&raw const self.payload).cast::<*mut WorkerJoin>() }
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocErasedCallable {
+        unsafe { &*(&raw const self.payload).cast::<RocErasedCallable>() }
     }
 
     /// Borrow the `Ok` payload without creating another owner.
@@ -1819,8 +1819,8 @@ impl TryType73 {
     /// # Safety
     /// `self.tag` must be `TryType73Tag::Ok` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerJoin {
-        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<*mut WorkerJoin> as *const *mut WorkerJoin) }
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocErasedCallable {
+        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<RocErasedCallable> as *const RocErasedCallable) }
     }
 
     /// Move the `Ok` payload out of one owned tag-union shell.
@@ -1828,8 +1828,8 @@ impl TryType73 {
     /// # Safety
     /// `self.tag` must be `TryType73Tag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerJoin {
-        unsafe { core::ptr::read((&raw const self.payload).cast::<*mut WorkerJoin>()) }
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocErasedCallable {
+        unsafe { core::ptr::read((&raw const self.payload).cast::<RocErasedCallable>()) }
     }
 
     /// Move the `Ok` payload out of one owned tag-union shell.
@@ -1837,7 +1837,7 @@ impl TryType73 {
     /// # Safety
     /// `self.tag` must be `TryType73Tag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerJoin {
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocErasedCallable {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.ok) }
     }
 
@@ -2022,7 +2022,7 @@ pub enum ServiceForHostArg0ResultTag {
 #[derive(Clone, Copy)]
 pub union ServiceForHostArg0ResultPayload {
     pub err: [u8; 0],
-    pub ok: core::mem::ManuallyDrop<*mut WorkerRun>,
+    pub ok: core::mem::ManuallyDrop<RocErasedCallable>,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -2055,8 +2055,8 @@ impl ServiceForHostArg0Result {
     /// # Safety
     /// `self.tag` must be `ServiceForHostArg0ResultTag::Ok` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerRun {
-        unsafe { &*(&raw const self.payload).cast::<*mut WorkerRun>() }
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocErasedCallable {
+        unsafe { &*(&raw const self.payload).cast::<RocErasedCallable>() }
     }
 
     /// Borrow the `Ok` payload without creating another owner.
@@ -2064,8 +2064,8 @@ impl ServiceForHostArg0Result {
     /// # Safety
     /// `self.tag` must be `ServiceForHostArg0ResultTag::Ok` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerRun {
-        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<*mut WorkerRun> as *const *mut WorkerRun) }
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocErasedCallable {
+        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<RocErasedCallable> as *const RocErasedCallable) }
     }
 
     /// Move the `Ok` payload out of one owned tag-union shell.
@@ -2073,8 +2073,8 @@ impl ServiceForHostArg0Result {
     /// # Safety
     /// `self.tag` must be `ServiceForHostArg0ResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerRun {
-        unsafe { core::ptr::read((&raw const self.payload).cast::<*mut WorkerRun>()) }
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocErasedCallable {
+        unsafe { core::ptr::read((&raw const self.payload).cast::<RocErasedCallable>()) }
     }
 
     /// Move the `Ok` payload out of one owned tag-union shell.
@@ -2082,7 +2082,7 @@ impl ServiceForHostArg0Result {
     /// # Safety
     /// `self.tag` must be `ServiceForHostArg0ResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerRun {
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocErasedCallable {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.ok) }
     }
 
@@ -2511,7 +2511,7 @@ pub enum KernelForHostArg2ResultTag {
 #[derive(Clone, Copy)]
 pub union KernelForHostArg2ResultPayload {
     pub err: [u8; 0],
-    pub ok: core::mem::ManuallyDrop<*mut WorkerLane>,
+    pub ok: core::mem::ManuallyDrop<RocErasedCallable>,
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -2544,8 +2544,8 @@ impl KernelForHostArg2Result {
     /// # Safety
     /// `self.tag` must be `KernelForHostArg2ResultTag::Ok` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerLane {
-        unsafe { &*(&raw const self.payload).cast::<*mut WorkerLane>() }
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocErasedCallable {
+        unsafe { &*(&raw const self.payload).cast::<RocErasedCallable>() }
     }
 
     /// Borrow the `Ok` payload without creating another owner.
@@ -2553,8 +2553,8 @@ impl KernelForHostArg2Result {
     /// # Safety
     /// `self.tag` must be `KernelForHostArg2ResultTag::Ok` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &*mut WorkerLane {
-        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<*mut WorkerLane> as *const *mut WorkerLane) }
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocErasedCallable {
+        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<RocErasedCallable> as *const RocErasedCallable) }
     }
 
     /// Move the `Ok` payload out of one owned tag-union shell.
@@ -2562,8 +2562,8 @@ impl KernelForHostArg2Result {
     /// # Safety
     /// `self.tag` must be `KernelForHostArg2ResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerLane {
-        unsafe { core::ptr::read((&raw const self.payload).cast::<*mut WorkerLane>()) }
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocErasedCallable {
+        unsafe { core::ptr::read((&raw const self.payload).cast::<RocErasedCallable>()) }
     }
 
     /// Move the `Ok` payload out of one owned tag-union shell.
@@ -2571,7 +2571,7 @@ impl KernelForHostArg2Result {
     /// # Safety
     /// `self.tag` must be `KernelForHostArg2ResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn take_payload_ok_unchecked(&mut self) -> *mut WorkerLane {
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocErasedCallable {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.ok) }
     }
 
@@ -2801,37 +2801,29 @@ pub type HostCall = AnonStruct9106d6e78a7e5106;
 pub type HostSettleArg1 = Template;
 pub type TemplateOps = AnonStructAbc85d7b07eebe63;
 pub type HostWs = AnonStruct9106d6e78a7e5106;
-pub type ForkJoinForHostArg0 = WorkerJoin;
 pub type ForkJoinForHost = AnonStruct22ff8545eaaefe89;
 pub type ForkJoinForHostJoinResult = TryType73;
 pub type ForkJoinForHostJoinResultPayload = TryType73Payload;
 pub type ForkJoinForHostJoinResultTag = TryType73Tag;
-pub type ForkJoinForHostJoinOk = WorkerJoin;
 pub type ForkJoinForHostRunResult = ServiceForHostArg0Result;
 pub type ForkJoinForHostRunResultPayload = ServiceForHostArg0ResultPayload;
 pub type ForkJoinForHostRunResultTag = ServiceForHostArg0ResultTag;
-pub type ForkJoinForHostRunOk = WorkerRun;
 pub type FrameForHostArg1 = AnonStruct7b4b272252381730;
 pub type FrameForHost = AnonStruct6fe04a0a03434e97;
 pub type FrameForHostOut = AnonStructF29cdf8870298174;
 pub type FrameSpecForHost = AnonStruct7671c1f55cb118a9;
 pub type FrameSpecForHostSpec = AnonStructEe22235666e4744d;
-pub type KernelForHostArg2Ok = WorkerLane;
 pub type KernelForHost = AnonStruct4988f2abacb09b0d;
 pub type KernelForHost0Result = KernelForHostArg2Result;
 pub type KernelForHost0ResultPayload = KernelForHostArg2ResultPayload;
 pub type KernelForHost0ResultTag = KernelForHostArg2ResultTag;
-pub type KernelForHost0Ok = WorkerLane;
-pub type ServiceForHostArg0Ok = WorkerRun;
 pub type ServiceForHost = AnonStruct22ff8545eaaefe89;
 pub type ServiceForHostJoinResult = TryType73;
 pub type ServiceForHostJoinResultPayload = TryType73Payload;
 pub type ServiceForHostJoinResultTag = TryType73Tag;
-pub type ServiceForHostJoinOk = WorkerJoin;
 pub type ServiceForHostRunResult = ServiceForHostArg0Result;
 pub type ServiceForHostRunResultPayload = ServiceForHostArg0ResultPayload;
 pub type ServiceForHostRunResultTag = ServiceForHostArg0ResultTag;
-pub type ServiceForHostRunOk = WorkerRun;
 
 // Generated Refcount Helpers
 
@@ -3041,7 +3033,7 @@ impl TryType73 {
             TryType73Tag::Err => {},
             TryType73Tag::Ok => {
                 let payload = unsafe { value.take_payload_ok_unchecked() };
-                unsafe { decref_box_with(payload as RocBox, core::mem::align_of::<WorkerJoin>(), true, Some(decref_box_payload_type76), roc_host); }
+                unsafe { decref_erased_callable(payload, roc_host); }
             },
         }
     }
@@ -3058,7 +3050,7 @@ impl TryType73 {
             TryType73Tag::Err => {},
             TryType73Tag::Ok => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
-                unsafe { incref_box(payload as RocBox, amount); }
+                unsafe { incref_erased_callable(payload, amount); }
             },
         }
     }
@@ -3068,35 +3060,6 @@ pub struct TryType73Release;
 
 unsafe impl RocRelease<TryType73> for TryType73Release {
     unsafe fn release(value: TryType73, roc_host: &RocHost) {
-        unsafe { value.decref(roc_host); }
-    }
-}
-
-impl WorkerJoin {
-    /// Recursively decrement Roc-owned fields.
-    ///
-    /// # Safety
-    /// `self` must own one live Roc reference for each refcounted field.
-    pub unsafe fn decref(self, roc_host: &RocHost) {
-        let value = self;
-        unsafe { decref_erased_callable(value.go, roc_host); }
-    }
-
-    /// Increment Roc-owned fields.
-    ///
-    /// # Safety
-    /// `self` must point at live Roc allocations. The retained references must
-    /// be balanced by later decrefs.
-    pub unsafe fn incref(self, amount: isize) {
-        let value = self;
-        unsafe { incref_erased_callable(value.go, amount); }
-    }
-}
-
-pub struct WorkerJoinRelease;
-
-unsafe impl RocRelease<WorkerJoin> for WorkerJoinRelease {
-    unsafe fn release(value: WorkerJoin, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -3216,6 +3179,35 @@ unsafe impl RocRelease<AnonStructB0d13497a2a21969> for AnonStructB0d13497a2a2196
     }
 }
 
+impl WorkerJoin {
+    /// Recursively decrement Roc-owned fields.
+    ///
+    /// # Safety
+    /// `self` must own one live Roc reference for each refcounted field.
+    pub unsafe fn decref(self, roc_host: &RocHost) {
+        let value = self;
+        unsafe { decref_erased_callable(value.go, roc_host); }
+    }
+
+    /// Increment Roc-owned fields.
+    ///
+    /// # Safety
+    /// `self` must point at live Roc allocations. The retained references must
+    /// be balanced by later decrefs.
+    pub unsafe fn incref(self, amount: isize) {
+        let value = self;
+        unsafe { incref_erased_callable(value.go, amount); }
+    }
+}
+
+pub struct WorkerJoinRelease;
+
+unsafe impl RocRelease<WorkerJoin> for WorkerJoinRelease {
+    unsafe fn release(value: WorkerJoin, roc_host: &RocHost) {
+        unsafe { value.decref(roc_host); }
+    }
+}
+
 impl ServiceForHostArg0Result {
     /// Recursively decrement Roc-owned payloads.
     ///
@@ -3228,7 +3220,7 @@ impl ServiceForHostArg0Result {
             ServiceForHostArg0ResultTag::Err => {},
             ServiceForHostArg0ResultTag::Ok => {
                 let payload = unsafe { value.take_payload_ok_unchecked() };
-                unsafe { decref_box_with(payload as RocBox, core::mem::align_of::<WorkerRun>(), true, Some(decref_box_payload_type98), roc_host); }
+                unsafe { decref_erased_callable(payload, roc_host); }
             },
         }
     }
@@ -3245,7 +3237,7 @@ impl ServiceForHostArg0Result {
             ServiceForHostArg0ResultTag::Err => {},
             ServiceForHostArg0ResultTag::Ok => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
-                unsafe { incref_box(payload as RocBox, amount); }
+                unsafe { incref_erased_callable(payload, amount); }
             },
         }
     }
@@ -3600,7 +3592,7 @@ impl KernelForHostArg2Result {
             KernelForHostArg2ResultTag::Err => {},
             KernelForHostArg2ResultTag::Ok => {
                 let payload = unsafe { value.take_payload_ok_unchecked() };
-                unsafe { decref_box_with(payload as RocBox, core::mem::align_of::<WorkerLane>(), true, Some(decref_box_payload_type131), roc_host); }
+                unsafe { decref_erased_callable(payload, roc_host); }
             },
         }
     }
@@ -3617,7 +3609,7 @@ impl KernelForHostArg2Result {
             KernelForHostArg2ResultTag::Err => {},
             KernelForHostArg2ResultTag::Ok => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
-                unsafe { incref_box(payload as RocBox, amount); }
+                unsafe { incref_erased_callable(payload, amount); }
             },
         }
     }
@@ -3627,35 +3619,6 @@ pub struct KernelForHostArg2ResultRelease;
 
 unsafe impl RocRelease<KernelForHostArg2Result> for KernelForHostArg2ResultRelease {
     unsafe fn release(value: KernelForHostArg2Result, roc_host: &RocHost) {
-        unsafe { value.decref(roc_host); }
-    }
-}
-
-impl WorkerLane {
-    /// Recursively decrement Roc-owned fields.
-    ///
-    /// # Safety
-    /// `self` must own one live Roc reference for each refcounted field.
-    pub unsafe fn decref(self, roc_host: &RocHost) {
-        let value = self;
-        unsafe { decref_erased_callable(value.run, roc_host); }
-    }
-
-    /// Increment Roc-owned fields.
-    ///
-    /// # Safety
-    /// `self` must point at live Roc allocations. The retained references must
-    /// be balanced by later decrefs.
-    pub unsafe fn incref(self, amount: isize) {
-        let value = self;
-        unsafe { incref_erased_callable(value.run, amount); }
-    }
-}
-
-pub struct WorkerLaneRelease;
-
-unsafe impl RocRelease<WorkerLane> for WorkerLaneRelease {
-    unsafe fn release(value: WorkerLane, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -3687,6 +3650,35 @@ pub struct AnonStruct35f13644b64f8234Release;
 
 unsafe impl RocRelease<AnonStruct35f13644b64f8234> for AnonStruct35f13644b64f8234Release {
     unsafe fn release(value: AnonStruct35f13644b64f8234, roc_host: &RocHost) {
+        unsafe { value.decref(roc_host); }
+    }
+}
+
+impl WorkerLane {
+    /// Recursively decrement Roc-owned fields.
+    ///
+    /// # Safety
+    /// `self` must own one live Roc reference for each refcounted field.
+    pub unsafe fn decref(self, roc_host: &RocHost) {
+        let value = self;
+        unsafe { decref_erased_callable(value.run, roc_host); }
+    }
+
+    /// Increment Roc-owned fields.
+    ///
+    /// # Safety
+    /// `self` must point at live Roc allocations. The retained references must
+    /// be balanced by later decrefs.
+    pub unsafe fn incref(self, amount: isize) {
+        let value = self;
+        unsafe { incref_erased_callable(value.run, amount); }
+    }
+}
+
+pub struct WorkerLaneRelease;
+
+unsafe impl RocRelease<WorkerLane> for WorkerLaneRelease {
+    unsafe fn release(value: WorkerLane, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -3753,7 +3745,29 @@ pub unsafe fn decref_list_of_list_of_type83(value: RocList<RocListWith<u8, false
 ///
 /// # Safety
 /// `value` must own one live Roc list reference.
-pub unsafe fn decref_list_of_list_of_type89(value: RocList<RocListWith<u8, false>>, roc_host: &RocHost) {
+pub unsafe fn decref_list_of_list_of_type91(value: RocList<RocListWith<u8, false>>, roc_host: &RocHost) {
+    unsafe { value.release_with::<RocListSpineRelease>(roc_host); }
+}
+
+/// Release one owned reference to a `RocList<RocListWith<u8, false>>`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+///
+/// # Safety
+/// `value` must own one live Roc list reference.
+pub unsafe fn decref_list_of_list_of_type99(value: RocList<RocListWith<u8, false>>, roc_host: &RocHost) {
+    unsafe { value.release_with::<RocListSpineRelease>(roc_host); }
+}
+
+/// Release one owned reference to a `RocList<RocListWith<u8, false>>`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+///
+/// # Safety
+/// `value` must own one live Roc list reference.
+pub unsafe fn decref_list_of_list_of_type113(value: RocList<RocListWith<u8, false>>, roc_host: &RocHost) {
     unsafe { value.release_with::<RocListSpineRelease>(roc_host); }
 }
 
@@ -3762,42 +3776,6 @@ unsafe extern "C" fn decref_box_payload_type31(data_ptr: *mut c_void, roc_host: 
         return;
     }
     let payload = unsafe { *(data_ptr as *const Template) };
-    let roc_host = unsafe { &*roc_host };
-    unsafe { payload.decref(roc_host); }
-}
-
-unsafe extern "C" fn decref_box_payload_type76(data_ptr: *mut c_void, roc_host: *mut RocHost) {
-    if data_ptr.is_null() || roc_host.is_null() {
-        return;
-    }
-    let payload = unsafe { *(data_ptr as *const WorkerJoin) };
-    let roc_host = unsafe { &*roc_host };
-    unsafe { payload.decref(roc_host); }
-}
-
-unsafe extern "C" fn decref_box_payload_type98(data_ptr: *mut c_void, roc_host: *mut RocHost) {
-    if data_ptr.is_null() || roc_host.is_null() {
-        return;
-    }
-    let payload = unsafe { *(data_ptr as *const WorkerRun) };
-    let roc_host = unsafe { &*roc_host };
-    unsafe { payload.decref(roc_host); }
-}
-
-unsafe extern "C" fn decref_box_payload_type100(data_ptr: *mut c_void, roc_host: *mut RocHost) {
-    if data_ptr.is_null() || roc_host.is_null() {
-        return;
-    }
-    let payload = unsafe { *(data_ptr as *const WorkerJoin) };
-    let roc_host = unsafe { &*roc_host };
-    unsafe { payload.decref(roc_host); }
-}
-
-unsafe extern "C" fn decref_box_payload_type131(data_ptr: *mut c_void, roc_host: *mut RocHost) {
-    if data_ptr.is_null() || roc_host.is_null() {
-        return;
-    }
-    let payload = unsafe { *(data_ptr as *const WorkerLane) };
     let roc_host = unsafe { &*roc_host };
     unsafe { payload.decref(roc_host); }
 }
@@ -4141,7 +4119,7 @@ unsafe extern "C" {
     pub fn roc_drop_str(arg0: RocStr);
 
     /// Entrypoint: fork_join_for_host
-    pub fn roc_fork_join(arg0: *mut WorkerJoin, arg1: RocList<RocListWith<u8, false>>, arg2: RocListWith<u8, false>) -> AnonStruct22ff8545eaaefe89;
+    pub fn roc_fork_join(arg0: RocErasedCallable, arg1: RocList<RocListWith<u8, false>>, arg2: RocListWith<u8, false>) -> AnonStruct22ff8545eaaefe89;
 
     /// Entrypoint: frame_for_host
     pub fn roc_frame(arg0: RocBox, arg1: AnonStruct7b4b272252381730) -> AnonStruct6fe04a0a03434e97;
@@ -4186,7 +4164,7 @@ const _: () = assert!(core::mem::align_of::<RocOwned<AnonStruct22ff8545eaaefe89,
 ///
 /// # Safety
 /// The raw entrypoint and its arguments must satisfy the generated host ABI.
-pub unsafe fn roc_fork_join_owned(arg0: *mut WorkerJoin, arg1: RocList<RocListWith<u8, false>>, arg2: RocListWith<u8, false>) -> RocOwned<AnonStruct22ff8545eaaefe89, AnonStruct22ff8545eaaefe89Release> {
+pub unsafe fn roc_fork_join_owned(arg0: RocErasedCallable, arg1: RocList<RocListWith<u8, false>>, arg2: RocListWith<u8, false>) -> RocOwned<AnonStruct22ff8545eaaefe89, AnonStruct22ff8545eaaefe89Release> {
     let value = unsafe { roc_fork_join(arg0, arg1, arg2) };
     unsafe { RocOwned::from_raw(value) }
 }
