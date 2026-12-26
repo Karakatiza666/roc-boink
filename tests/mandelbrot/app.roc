@@ -209,7 +209,8 @@ too_large! = || {
 
 # Passes by the clock (here one that goes on 100 ms a dispatch, so the passes get shorter): fewer
 # presents than passes, and the same picture. And a render whose first pass ends every pixel, before
-# the limit and before a present is due: that end is counted and presented.
+# the limit and before a present is due: that end is counted and presented. And one that a count ends after
+# a later pass, before the limit: the time of that pass counts too.
 paced! : () => Str
 paced! = || {
 	c = { name: "", width: 240, height: 160, re: -0.743643887037151, im: 0.13182590420533, step: 1.0e-11, limit: 3000, method: Perturb, coarse: 1, chunk: 5, allowed: 0, reference: Double, bla: NoTable }
@@ -238,7 +239,25 @@ paced! = || {
 		}
 		_ => "paced: FAIL not drawn\n"
 	}
-	"${paced}${at_once}"
+	# Large enough for a first pass of 1562 turns (`Render.first_chunk`).
+	wide = { ..c, width: 480, height: 320, limit: 20000 }
+	far = view_of(wide)
+	long = Orbit.reference(far)
+	ended! = |pace| {
+		(gpu, surface) = Fake.start!(wide.width, wide.height)
+		room = Render.room!(gpu, App, wide.width * wide.height)?
+		start = { anchor: { im: far.center_im, re: far.center_re }, block: 1, height: wide.height, kind: Perturb, offset: { x: 0, y: 0 }, points: Orbit.count(long), room, view: far, width: wide.width }
+		done = Render.refine!(gpu, { surface, width: wide.width, height: wide.height }, start, { look: Full, orbit: long, pace, plain: Orbit.plain(long), series: [], table: [] }, |_, _| {})?
+		Ok((done.times, Fake.state!({})))
+	}
+	counted = match (ended!(Fixed(20001)), ended!(Paced({ ms: 100, now!, show: 100, turns: 0 }))) {
+		(Ok((_, fixed)), Ok((times, state))) => {
+			fine = Fake.surfaces(state) == Fake.surfaces(fixed) and times.passes > 1 and times.passes * times.chunk.to_u64() <= far.limit.to_u64() and times.left == 0 and times.step == times.passes * 100
+			"counted: ${if (fine) "ok" else "FAIL"} (${times.passes.to_str()} passes of ${times.chunk.to_str()} turns in ${times.step.to_str()} ms, ${times.left.to_str()} pixels left)\n"
+		}
+		_ => "counted: FAIL not drawn\n"
+	}
+	"${paced}${at_once}${counted}"
 }
 
 # One state for every index: `Math.perturb` on a single pixel.
