@@ -53,7 +53,7 @@ export async function game(k, num, text, body, ac, env) {
   if (env.lost()) return [11, env.lost()];
   if (k === 133) return target(d, env, s, text.split('\t')[0], ac);
   const add = (x) => {
-    env.h.set(++s.next, ((x.owner = 'app'), (x.id = s.next), x));
+    env.h.set(++s.next, ((x.owner = 'app'), x));
     return [200, '', undefined, s.next];
   };
   if (k === 134) return pipeline(d, env, s, add, num, text, body);
@@ -98,7 +98,6 @@ async function target(d, env, s, name, ac) {
     x.ro.observe(canvas);
   }
   const id = ++s.next;
-  x.id = id;
   env.h.set(id, x);
   env.names.set(name, id);
   // A surface whose element goes is freed, with what it owns.
@@ -158,7 +157,6 @@ function group(d, env, add, id, index, body) {
   const lines = text8.decode(body).split('\n').filter(Boolean);
   if (lines.length !== slots.length) return [9, `${lines.length} entries for ${slots.length} slots`];
   const entries = [];
-  const uses = [];
   let dynamic = 0;
   for (const [i, [binding, , kind, , dyn]] of slots.entries()) {
     const [tag, handle, offset, size] = lines[i].split('\t');
@@ -173,10 +171,10 @@ function group(d, env, add, id, index, body) {
       resource = { buffer: x.obj, offset: +offset, size: n };
     }
     if (dyn === '1') dynamic++;
-    entries.push({ binding: +binding, resource });
-    uses.push(x);
+    // `x`: the handle, for the direct writes; WebGPU reads no such member.
+    entries.push({ binding: +binding, resource, x });
   }
-  return scoped(d, () => add({ kind: 'group', obj: d.createBindGroup({ layout: p.layouts[index], entries }), dynamic, uses }));
+  return scoped(d, () => add({ kind: 'group', obj: d.createBindGroup({ layout: p.layouts[index], entries }), dynamic, uses: entries.map((e) => e.x) }));
 }
 
 // The records of a render pass, for the check and the encode of game.js.
@@ -197,11 +195,10 @@ export const records = {
       if (!screen && !(x?.kind === 'texture' && x.obj.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return bad(`target ${arg(0)}: not a Target surface or texture`);
       const [w, h] = screen ? [x.w, x.h] : [x.obj.width, x.obj.height];
       let depth = null;
-      let deep = null;
+      let deep;
       pass = { skip: false };
       if (arg(6)) {
-        deep = env.get(arg(6), 'texture');
-        depth = deep?.obj;
+        depth = (deep = env.get(arg(6), 'texture'))?.obj;
         if (!depth?.format.startsWith('depth')) return bad(`depth texture ${arg(6)}: not a live depth texture`);
         if (depth.width !== w || depth.height !== h) {
           pass.skip = true;
@@ -209,7 +206,7 @@ export const records = {
         }
       }
       // A texture's view is kept; the one of a surface's current texture is new in each frame.
-      Object.assign(r, { x, view: screen ? null : env.view(x), keep: arg(1) === 1, clear: [float(2), float(3), float(4), float(5)], depth, deep, depthView: depth ? env.view(deep) : null, depthClear: float(7) });
+      Object.assign(r, { x, view: !screen && env.view(x), keep: arg(1) === 1, clear: [float(2), float(3), float(4), float(5)], depth, depthView: deep && env.view(deep), depthClear: float(7), uses: [x, deep || x] });
     } else if (op === 0x0102) {
       if ((e = want(0))) return e;
     } else if (op === 0x0103) {
@@ -220,7 +217,7 @@ export const records = {
       const g = env.get(arg(1), 'group');
       if (!g) return bad(`stale or wrong bind group ${arg(1)}`);
       if (arg(2) !== g.dynamic) return bad(`${arg(2)} dynamic offsets for ${g.dynamic}`);
-      Object.assign(r, { index: arg(0), g, offsets: Array.from({ length: arg(2) }, (_, j) => arg(3 + j)) });
+      Object.assign(r, { index: arg(0), g, offsets: Array.from({ length: arg(2) }, (_, j) => arg(3 + j)), uses: g.uses });
     } else if (op === 0x0105 || op === 0x0106) {
       if ((e = want(4))) return e;
       const index = op === 0x0106;
@@ -245,49 +242,36 @@ export const records = {
       if ((e = want(6))) return e;
       r.n = [0, 1, 2, 3, 4, 5].map(float);
     }
+    // The buffer of a vertex, index or indirect record.
+    if (r.t) r.uses = [r.t];
     c.pass = pass;
   },
 
   // Encode `r` into the command encoder `e`, with the open render pass `draw`: the pass after it.
-  // Each handle that it uses gets the submission `sub` (game.js, the direct writes).
-  encode(e, draw, r, sub) {
+  encode(e, draw, r) {
     if (r.op === 0x0101) {
       // The canvas takes the surface's size here, so the old picture stays until a frame draws.
       const x = r.x;
       if (x.t && (x.canvas.width !== x.w || x.canvas.height !== x.h)) [x.canvas.width, x.canvas.height] = [x.w, x.h];
       const loadOp = r.keep ? 'load' : 'clear';
       const stencil = r.depth?.format === 'depth24plus-stencil8';
-      x.sub = sub;
-      if (r.deep) r.deep.sub = sub;
       draw = e.beginRenderPass({
-        colorAttachments: [{ view: x.t ? x.ctx.getCurrentTexture().createView() : r.view, loadOp, storeOp: 'store', clearValue: r.clear }],
+        colorAttachments: [{ view: r.view || x.ctx.getCurrentTexture().createView(), loadOp, storeOp: 'store', clearValue: r.clear }],
         depthStencilAttachment: r.depth ? { view: r.depthView, depthLoadOp: loadOp, depthStoreOp: 'store', depthClearValue: r.depthClear, ...(stencil && { stencilLoadOp: 'clear', stencilStoreOp: 'discard' }) } : undefined,
       });
     } else if (r.op === 0x0102) {
       draw.end();
       return null;
     } else if (r.op === 0x0103) draw.setPipeline(r.p.obj);
-    else if (r.op === 0x0104) {
-      for (const u of r.g.uses) u.sub = sub;
-      draw.setBindGroup(r.index, r.g.obj, r.offsets);
-    } else if (r.op === 0x0105) {
-      r.t.sub = sub;
-      draw.setVertexBuffer(r.slot, r.t.obj, r.off);
-    } else if (r.op === 0x0106) {
-      r.t.sub = sub;
-      draw.setIndexBuffer(r.t.obj, r.bits === 16 ? 'uint16' : 'uint32', r.off);
-    }
+    else if (r.op === 0x0104) draw.setBindGroup(r.index, r.g.obj, r.offsets);
+    else if (r.op === 0x0105) draw.setVertexBuffer(r.slot, r.t.obj, r.off);
+    else if (r.op === 0x0106) draw.setIndexBuffer(r.t.obj, r.bits === 16 ? 'uint16' : 'uint32', r.off);
     else if (r.op === 0x0107) draw.draw(...r.n);
     else if (r.op === 0x0108) draw.drawIndexed(...r.n);
     else if (r.op === 0x0109) draw.setViewport(...r.n);
     else if (r.op === 0x010a) draw.setScissorRect(...r.n);
-    else if (r.op === 0x010b) {
-      r.t.sub = sub;
-      draw.drawIndirect(r.t.obj, r.off);
-    } else if (r.op === 0x010c) {
-      r.t.sub = sub;
-      draw.drawIndexedIndirect(r.t.obj, r.off);
-    }
+    else if (r.op === 0x010b) draw.drawIndirect(r.t.obj, r.off);
+    else if (r.op === 0x010c) draw.drawIndexedIndirect(r.t.obj, r.off);
     return draw;
   },
 };

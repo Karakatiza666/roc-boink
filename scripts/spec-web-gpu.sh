@@ -155,12 +155,12 @@ done
 # The mutants of the frame loop and the command list: name, spec, file of platforms/web/www/,
 # its text, its replacement (parts 5 to 7: mutants 1 to 8, 9 to 16, 17 on).
 mutants=(
-	'windows bind the whole buffer' gpu_commands game.js 'resource: each > 1 ? { buffer: x.obj, offset: off, size } : { buffer: x.obj }' 'resource: { buffer: x.obj }'
+	'windows bind the whole buffer' gpu_commands game.js 'each > 1 ? { buffer: x.obj, offset: off, size } : { buffer: x.obj }' '{ buffer: x.obj }'
 	'a window of size 0 is 0 bytes' gpu_commands game.js 'const size = size0 || x.len - off;' 'const size = size0;'
 	'no stride check of a window' gpu_commands game.js 'if (bnd.stride > 0 && size % bnd.stride) return bad(' 'if (false) return bad('
 	'the usage rule is left to the GPU library' gpu_commands game.js 'if (was && was !== bnd.access) return bad(' 'if (false) return bad('
 	'every write goes straight to its buffer' gpu_commands game.js 'e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));' 'd.queue.writeBuffer(r.t.obj, r.off, b.buffer, b.byteOffset + r.data, pad4(r.count));'
-	'the upload offsets are off by 4' gpu_commands game.js 'd.queue.writeBuffer(s.up, r.up, b.buffer' 'd.queue.writeBuffer(s.up, r.up + 4, b.buffer'
+	'the upload offsets are off by 4' gpu_commands game.js 'used ? r.up : r.off' 'used ? r.up + 4 : r.off'
 	'the offsets of a copy are swapped' gpu_commands game.js 'e.copyBufferToBuffer(r.src.obj, r.so, r.dst.obj, r.to, r.count)' 'e.copyBufferToBuffer(r.src.obj, r.to, r.dst.obj, r.so, r.count)'
 	'a clear clears the whole buffer' gpu_commands game.js 'e.clearBuffer(r.t.obj, r.off, r.count)' 'e.clearBuffer(r.t.obj)'
 	'a read copies from offset 0' gpu_commands game.js 'e.copyBufferToBuffer(r.t.obj, r.off, slab.buf, at, size)' 'e.copyBufferToBuffer(r.t.obj, 0, slab.buf, at, size)'
@@ -321,7 +321,7 @@ mutants=(
 	'the cache has no bound' gpu.js 'if (map.size >= MAX_GROUPS) {' 'if (false) {'
 	'a remade surface keeps its view' gpu.js 's.view = null;' ''
 	'a free keeps its bind groups' gpu.js 'bcache.drop(id);' ''
-	'every write goes by the upload buffer' game.js 'if (r.t.sub !== sub) d.queue.writeBuffer' 'if (false) d.queue.writeBuffer'
+	'every write goes by the upload buffer' game.js 'const used = r.t.sub === sub;' 'const used = true;'
 	'a release build keeps the error scopes' game.js 'const scoped = !!x.debug_on;' 'const scoped = true;'
 	'an error of the device is not told' game.js 'if (!scoped) env.errors.listeners.push' 'if (false) env.errors.listeners.push'
 	'a game asks for any adapter' gpu.js "{ powerPreference: 'high-performance' }" '{}'

@@ -34,7 +34,6 @@
 
 // The live handle tables of the page, and their caches, for gpuStats.
 const tables = new Set();
-const caches = new Set();
 
 // The most cached bind groups, and the most free staging buffers and their largest size.
 const MAX_GROUPS = 1024;
@@ -48,48 +47,39 @@ const STAGE_BYTES = 4194304;
 // the submissions, `epoch` the frees and remade surface textures (a kept plan needs the same).
 function bindCache() {
   const map = new Map();
+  // `dead`: game.js keeps the entry on the record.
+  const purge = (f) => map.forEach((e) => f(e) && ((e.dead = true), map.delete(e.key)));
   const c = {
     serial: 0,
     sub: 0,
     epoch: 0,
     made: 0,
     dispatches: 0,
-    // Of the last frame or task list: the two counts, and the groups cached at its end.
-    last: { made: 0, dispatches: 0, cached: 0 },
+    // Of the last list: the two counts, and the groups cached at its end.
+    last: [0, 0, 0],
     get: (key) => map.get(key),
-    // Keep the group of `key`; `ids`: the pipeline and resources it names.
-    add(key, ids, group) {
+    // Keep the group of `key`.
+    add(key, group) {
       if (map.size >= MAX_GROUPS) {
         let old;
         for (const e of map.values()) if (!old || e.used < old.used) old = e;
-        remove(old);
+        purge((e) => e === old);
       }
-      const e = { key, ids, group, used: c.serial, made: c.serial, dead: false };
+      const e = { key, group, used: c.serial, made: c.serial };
       map.set(key, e);
       c.made++;
       return e;
     },
-    // Handle `id` is freed, or its surface texture is made again.
+    // Handle `id` is freed, or its surface texture is made again. A key is the pipeline id, then
+    // four numbers for each binding, the first the resource id.
     drop(id) {
       c.epoch++;
-      for (const e of map.values()) if (e.ids.includes(id)) remove(e);
+      purge((e) => e.key.split(',').some((v, i) => (!i || i % 4 === 1) && +v === id));
     },
     // List `serial` failed: the groups it made may be error objects.
-    failed(serial) {
-      for (const e of map.values()) if (e.made === serial) remove(e);
-    },
-    clear() {
-      for (const e of map.values()) remove(e);
-    },
-    end(made, dispatches) {
-      c.last.made = c.made - made;
-      c.last.dispatches = c.dispatches - dispatches;
-      c.last.cached = map.size;
-    },
-  };
-  const remove = (e) => {
-    e.dead = true;
-    map.delete(e.key);
+    failed: (serial) => purge((e) => e.made === serial),
+    clear: () => purge(() => true),
+    end: (made, dispatches) => (c.last = [c.made - made, c.dispatches - dispatches, map.size]),
   };
   return c;
 }
@@ -111,11 +101,10 @@ export function gpu(files, prefix, root, module, signal, addon) {
   const names = new Map();
   let watch = null;
   tables.add(h);
-  const bcache = bindCache();
-  caches.add(bcache);
+  const bcache = (h.binds = bindCache());
   // Errors of the device outside every error scope (a frame list of a release build): their
-  // count and the last one, and who is told.
-  const errors = { n: 0, last: null, listeners: [] };
+  // count, and who is told.
+  const errors = { n: 0, listeners: [] };
   // A frame loop opens the device with the fast adapter.
   let game = false;
   // Free MAP_READ buffers for reads, by size.
@@ -153,7 +142,6 @@ export function gpu(files, prefix, root, module, signal, addon) {
     });
     d.addEventListener('uncapturederror', (e) => {
       errors.n++;
-      errors.last = e.error;
       bcache.clear();
       for (const f of errors.listeners) f(e.error);
     });
@@ -349,20 +337,19 @@ export function gpu(files, prefix, root, module, signal, addon) {
     if (off % 4 || off + len > b.len) return [9, `read ${off}+${len} of ${b.len} bytes (offset: a multiple of 4)`];
     const size = pad4(Math.max(len, 4));
     const tmp = staging.take(d, size);
-    let mapped = false;
+    let out;
     try {
       const e = d.createCommandEncoder();
       e.copyBufferToBuffer(b.obj, off, tmp, 0, Math.min(size, b.obj.size - off));
       d.queue.submit([e.finish()]);
       await Promise.race([tmp.mapAsync(GPUMapMode.READ, 0, size), aborted(ac)]);
       if (ac.signal.aborted) return [2];
-      const out = new Uint8Array(tmp.getMappedRange(0, size)).slice(0, len);
+      out = new Uint8Array(tmp.getMappedRange(0, size)).slice(0, len);
       tmp.unmap();
-      mapped = true;
       return [200, '', out];
     } finally {
       // A canceled or failed map may still run: that buffer is not used again.
-      if (mapped) staging.give(tmp);
+      if (out) staging.give(tmp);
       else tmp.destroy();
     }
   }
@@ -466,14 +453,8 @@ export function gpuStats() {
   // The bind groups of the replay of the lists, with the counter names of the native hosts
   // (`Service.listStats`): made and dispatched since the page started, both of the last list, and
   // the groups cached at its end.
-  out.binds = { bind_groups_made: 0, dispatches: 0, last_bind_groups: 0, last_dispatches: 0, cached_groups: 0 };
-  for (const c of caches) {
-    out.binds.bind_groups_made += c.made;
-    out.binds.dispatches += c.dispatches;
-    out.binds.last_bind_groups += c.last.made;
-    out.binds.last_dispatches += c.last.dispatches;
-    out.binds.cached_groups += c.last.cached;
-  }
+  const sum = (f) => [...tables].reduce((n, t) => n + f(t.binds), 0);
+  out.binds = { bind_groups_made: sum((c) => c.made), dispatches: sum((c) => c.dispatches), last_bind_groups: sum((c) => c.last[0]), last_dispatches: sum((c) => c.last[1]), cached_groups: sum((c) => c.last[2]) };
   return out;
 }
 

@@ -7,6 +7,8 @@
 // render records of a list are checked and encoded by render.js, which only an app that draws has.
 //
 // A list runs whole or not at all (R12): every record is checked before the first is encoded.
+// But the direct writes are not part of the submit: when the GPU library rejects a list that the
+// check passed, their bytes still land.
 // One list is one command encoder and one submit; with a render pass after a `ReadBuffer` it is
 // two (R13): the first ends after the last read before the first pass, and its map starts at
 // once, so a read does not wait for the render work. A later record sees the bytes of a
@@ -84,11 +86,11 @@ function answer(tag, stamp, frame, status, bytes) {
 }
 
 // A list of records with the contract word first.
-function listOf(records) {
+function listOf(records, make = (n) => new Uint8Array(n)) {
   let n = 4;
   for (const r of records) n += r.byteLength;
-  const out = new Uint8Array(n);
-  out[0] = 1;
+  const out = make(n);
+  out.set([1, 0, 0, 0]);
   let at = 4;
   for (const r of records) {
     out.set(new Uint8Array(r.buffer, r.byteOffset, r.byteLength), at);
@@ -142,7 +144,6 @@ function check(b, d, env, arrival, memo) {
         continue;
       }
     }
-    const start = at;
     const args = (end - a) / 4;
     const arg = (j) => w(a + 4 * j);
     const big2 = (j) => big(a + 4 * j);
@@ -210,8 +211,12 @@ function check(b, d, env, arrival, memo) {
       const access = new Map();
       // The resources, and the key of the bind group (gpu.js).
       const uses = [];
-      const ids = [p.id];
       let key = `${p.id}`;
+      const bind = (x, resource, off, size) => {
+        entries.push({ binding: p.binds[uses.length].slot, resource });
+        uses.push(x);
+        key += `,${x.id},${x.gen ?? 0},${off},${size}`;
+      };
       for (let j = 0; j < ents; j++) {
         const q = fixed + each * j;
         const bnd = p.binds[j];
@@ -223,10 +228,7 @@ function check(b, d, env, arrival, memo) {
         const size0 = each > 1 ? big2(q + 3) : 0;
         if (x.kind !== 'buffer') {
           if (off || size0) return bad(`entry ${j}: a ${x.kind} has offset 0 and size 0`);
-          entries.push({ binding: bnd.slot, resource: env.view(x) });
-          uses.push(x);
-          ids.push(x.id);
-          key += `,${x.id},${x.gen ?? 0},0,0`;
+          bind(x, env.view(x), 0, 0);
           continue;
         }
         const size = size0 || x.len - off;
@@ -237,10 +239,7 @@ function check(b, d, env, arrival, memo) {
         const was = access.get(x);
         if (was && was !== bnd.access) return bad(`entry ${j}: buffer ${arg(q)} is bound r and rw in one dispatch`);
         access.set(x, bnd.access);
-        entries.push({ binding: bnd.slot, resource: each > 1 ? { buffer: x.obj, offset: off, size } : { buffer: x.obj } });
-        uses.push(x);
-        ids.push(x.id);
-        key += `,${x.id},0,${off},${each > 1 ? size : x.obj.size}`;
+        bind(x, each > 1 ? { buffer: x.obj, offset: off, size } : { buffer: x.obj }, off, each > 1 ? size : x.obj.size);
       }
       if (op === 0x0209) {
         const t = indirect(arg(1), big2(2), 12);
@@ -249,8 +248,8 @@ function check(b, d, env, arrival, memo) {
         Object.assign(r, { t, off: big2(2) });
         uses.push(t);
       }
-      Object.assign(r, { p, groups, entries, uses, ids, key, bound: null });
-      if (memo) memo[slot] = { epoch: env.cache.epoch, w: Uint32Array.from({ length: (end - start) / 4 }, (_, j) => w(start + 4 * j)), r };
+      Object.assign(r, { p, groups, entries, uses, key });
+      if (memo) memo[slot] = { epoch: env.cache.epoch, w: new Uint32Array(b.slice(at, end).buffer), r };
     } else if (op === 0x0206) {
       const e = want(8);
       if (e) return e;
@@ -259,7 +258,7 @@ function check(b, d, env, arrival, memo) {
       const [so, to, count] = [big2(1), big2(4), big2(6)];
       if (so % 4 || to % 4 || count % 4 || so + count > src.len || to + count > dst.len) return bad(`copy ${so}+${count} of ${src.len} bytes to ${to} of ${dst.len} (multiples of 4)`);
       if (src === dst) return bad('a copy from a buffer into itself (WebGPU and wgpu refuse it)');
-      Object.assign(r, { src, dst, so, to, count });
+      Object.assign(r, { src, dst, so, to, count, uses: [src, dst] });
     } else if (op === 0x0207) {
       const e = want(5);
       if (e) return e;
@@ -268,7 +267,7 @@ function check(b, d, env, arrival, memo) {
       const off = big2(1);
       const count = big2(3) || t.obj.size - off;
       if (off % 4 || count % 4 || off + count > t.obj.size) return bad(`clear ${off}+${count} of ${t.len} bytes (multiples of 4)`);
-      Object.assign(r, { t, off, count });
+      Object.assign(r, { t, off, count, uses: [t] });
     } else if (op === 0x0208) {
       const e = want(7);
       if (e) return e;
@@ -277,7 +276,7 @@ function check(b, d, env, arrival, memo) {
       const [off, count] = [big2(1), arg(3)];
       if (off % 4 || off + count > t.len) return bad(`read ${off}+${count} of ${t.len} bytes (offset: a multiple of 4)`);
       if (++reads > READ_RECORDS || (readBytes += count) > READ_BYTES) return bad(`a list reads at most ${READ_RECORDS} times and ${READ_BYTES} bytes`);
-      Object.assign(r, { t, off, count, tag: arg(4), stamp: big2(5) });
+      Object.assign(r, { t, off, count, tag: arg(4), stamp: big2(5), uses: [t] });
     } else if (op === 0x0401) {
       const count = arg(0);
       const e = want(1 + pad4(count) / 4);
@@ -412,35 +411,28 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
     const done = (async () => {
       const err = scope && (await scope);
       if (err) cache.failed(serial);
-      let bytes = null;
-      let status = 0;
-      let map = false;
-      if (x) {
-        if (!(await mapped)) status = 11;
-        else if (used) map = true;
-      }
+      const status = x && !(await mapped) ? 11 : 0;
+      const map = x && used && !status;
       const failed = err || env.errors.n !== told;
-      if (map && !failed) bytes = new Uint8Array(x.buf.getMappedRange(0, used));
+      const bytes = map && !failed ? new Uint8Array(x.buf.getMappedRange(0, used)) : null;
       // The bytes of the mapped slab go straight into the answer records.
       const records = list.map((r) => answer(r.tag, r.stamp, frame, status || (failed ? 9 : r.status), r.status === 200 && bytes && !status ? bytes.subarray(r.at, r.at + r.count) : null));
-      if (x) {
-        if (map) x.buf.unmap();
-        x.busy = false;
-      }
+      if (map) x.buf.unmap();
+      if (x) x.busy = false;
       return { err, records };
     })();
     jobs.push({ done });
   };
   begin();
   for (const [index, r] of c.plan.entries()) {
+    r.uses?.forEach((u) => (u.sub = sub));
     if ((r.op >= 0x0203 && r.op <= 0x0205) || r.op === 0x0209) {
       pass ??= e.beginComputePass();
       pass.setPipeline(r.p.obj);
       let g = r.bound;
-      if (!g || g.dead) g = r.bound = cache.get(r.key) ?? cache.add(r.key, r.ids, d.createBindGroup({ layout: r.p.obj.getBindGroupLayout(0), entries: r.entries }));
+      if (!g || g.dead) g = r.bound = cache.get(r.key) ?? cache.add(r.key, d.createBindGroup({ layout: r.p.obj.getBindGroupLayout(0), entries: r.entries }));
       g.used = serial;
       cache.dispatches++;
-      for (const u of r.uses) u.sub = sub;
       pass.setBindGroup(0, g.group);
       if (r.op === 0x0209) pass.dispatchWorkgroupsIndirect(r.t.obj, r.off);
       else if (r.groups.every((g) => g > 0)) pass.dispatchWorkgroups(...r.groups);
@@ -448,17 +440,14 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
       (draw ?? pass ?? e).insertDebugMarker(r.label);
     } else if (r.op >> 8 === 1) {
       out();
-      draw = renderer.encode(e, draw, r, sub);
+      draw = renderer.encode(e, draw, r);
     } else if (r.op !== 0x0601) {
       out();
       if (r.op === 0x0201) {
         if (!r.count) continue;
-        if (r.t.sub !== sub) d.queue.writeBuffer(r.t.obj, r.off, b.buffer, b.byteOffset + r.data, pad4(r.count));
-        else {
-          upload();
-          d.queue.writeBuffer(s.up, r.up, b.buffer, b.byteOffset + r.data, pad4(r.count));
-          e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));
-        }
+        const used = r.t.sub === sub;
+        d.queue.writeBuffer(used ? upload() : r.t.obj, used ? r.up : r.off, b.buffer, b.byteOffset + r.data, pad4(r.count));
+        if (used) e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));
       } else if (r.op === 0x0202) {
         if (r.tex.sub !== sub) d.queue.writeTexture({ texture: r.t, origin: [r.x, r.y] }, b, { offset: r.data, bytesPerRow: r.bpr, rowsPerImage: r.h }, [r.w, r.h]);
         else {
@@ -469,13 +458,10 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
           e.copyBufferToTexture({ buffer: s.up, offset: r.up, bytesPerRow: r.pitch }, { texture: r.t, origin: [r.x, r.y] }, [r.w, r.h]);
         }
       } else if (r.op === 0x0206) {
-        r.src.sub = r.dst.sub = sub;
         if (r.count) e.copyBufferToBuffer(r.src.obj, r.so, r.dst.obj, r.to, r.count);
       } else if (r.op === 0x0207) {
-        r.t.sub = sub;
         if (r.count) e.clearBuffer(r.t.obj, r.off, r.count);
       } else if (r.op === 0x0208) {
-        r.t.sub = sub;
         const size = Math.min(pad4(Math.max(r.count, 4)), r.t.obj.size - r.off);
         slab ??= take();
         reads.push({ tag: r.tag, stamp: r.stamp, at, count: r.count, status: slab ? 200 : 12 });
@@ -639,17 +625,11 @@ function loop(x, guarded, apply, env, s) {
   // there is none.
   const put = (records) => {
     if (!records.length) return [0, 0];
-    let n = 4;
-    for (const r of records) n += r.byteLength;
-    const p = x.js_alloc(n);
-    const out = new Uint8Array(mem(), p, n);
-    out.set([1, 0, 0, 0]);
-    let at = 4;
-    for (const r of records) {
-      out.set(new Uint8Array(r.buffer, r.byteOffset, r.byteLength), at);
-      at += r.byteLength;
-    }
-    return [p, n];
+    const out = listOf(records, (n) => {
+      const p = x.js_alloc(n);
+      return new Uint8Array(mem(), p, n);
+    });
+    return [out.byteOffset, out.length];
   };
   // One turn at `ns`: arrival `n` (0 a vsync turn). False once the instance ended.
   const turn = (ns, n) => {
@@ -666,16 +646,9 @@ function loop(x, guarded, apply, env, s) {
     new Float32Array(fixed.buffer, 48, 1)[0] = devicePixelRatio;
     facts?.(fixed, !n, c || null, width, height);
     new Uint32Array(mem(), fixedAt, 37).set(fixed);
-    const events = put(s.reports.splice(0));
-    const readbacks = put(s.arrived.splice(0));
-    const mail = put(s.mail.splice(0));
-    // put can grow the memory, which detaches the buffer: the view is made after it.
-    const at = new Uint32Array(mem(), desc, 8);
-    at[0] = fixedAt;
-    at[1] = 148;
-    [at[2], at[3]] = events;
-    [at[4], at[5]] = readbacks;
-    [at[6], at[7]] = mail;
+    const lists = [[fixedAt, 148], put(s.reports.splice(0)), put(s.arrived.splice(0)), put(s.mail.splice(0))];
+    // The view is made after the last js_alloc, which may grow the memory.
+    new Uint32Array(mem(), desc, 8).set(lists.flat());
     const r = guarded(() => x.frame(desc));
     if (r === false) return false;
     const [cp, cl, run, onArrival, drew] = new Uint32Array(mem(), r, 5);
@@ -687,11 +660,7 @@ function loop(x, guarded, apply, env, s) {
     if (!L.idle) resume();
     return true;
   };
-  const resume = () => {
-    if (!L.stopped || L.dead) return;
-    L.stopped = false;
-    requestAnimationFrame(tick);
-  };
+  const resume = () => L.stopped && !L.dead && ((L.stopped = false), requestAnimationFrame(tick));
   // Replay the list of this turn: now when the device is there, else a copy once it is.
   const submit = (b, arrival) => {
     const frame = L.frame;
@@ -753,14 +722,10 @@ function loop(x, guarded, apply, env, s) {
   // runtime.js calls this after each call into the instance and after task work: a stopped
   // loop starts again when an update ran since its last turn.
   env.root[Symbol.for('boink.wake')] = () => {
-    if (!L.stopped || L.dead) return;
-    let woke;
+    // A trapped instance throws.
     try {
-      woke = x.frame(1);
-    } catch {
-      return;
-    }
-    if (woke) resume();
+      if (L.stopped && !L.dead && x.frame(1)) resume();
+    } catch {}
   };
   // Errors outside every scope are those of the frame lists of a release build.
   if (!scoped) env.errors.listeners.push((e) => report(s, 0x8001, [0xffffffff], e.message));
