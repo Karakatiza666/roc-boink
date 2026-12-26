@@ -913,3 +913,4 @@ setup with the type `List(U8) -> {}` fixed it (all 419 core expects pass). Not r
 Repro: `tests/dvui/compiler-repros/21-fork-kernel-other-service/` (`run.sh ROC ZIG [ZigGlue.roc]`;
 `pf/W.roc` is a reduced copy of core `Worker`, `host.zig` drives the service "forker" as the hosts
 do; the glue is made with `roc glue` at each run).
+Minimal repro (the body of #15076): `minimal/` there, 3 files and 36 lines with the C host, no glue or Zig (`run.sh ROC` prints `1`, or `105` when wrong).
