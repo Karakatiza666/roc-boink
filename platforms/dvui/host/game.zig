@@ -174,9 +174,15 @@ pub const State = struct {
 /// (it has a record for the GPU, or it is broken and the thread reports it). Posts go only from
 /// a list that the replay can run: none from a broken one or from a render pass in an arrival
 /// list (R12, T5).
+///
+/// One walk of the list (perf-010 P11): the first `max_held` posts are held and given after it;
+/// only a list with more posts is walked a second time.
 pub fn route(list: []const u8, arrival: bool, sink: anytype) bool {
     var it = commands.Iterator.init(list) catch return true;
     var gpu = false;
+    var held: [max_held]Post = undefined;
+    var n: usize = 0;
+    var more = false;
     while (it.next() catch return true) |r| {
         // A render record is the GPU thread's to check, as on web and Blitz: by its op here.
         if (commands.isRender(r.op)) {
@@ -185,10 +191,19 @@ pub fn route(list: []const u8, arrival: bool, sink: anytype) bool {
             continue;
         }
         switch (commands.decode(r) catch return true) {
-            .post => {},
+            .post => |p| {
+                if (n < max_held) {
+                    held[n] = p;
+                    n += 1;
+                } else more = true;
+            },
             .nothing => {},
             else => gpu = true,
         }
+    }
+    if (!more) {
+        for (held[0..n]) |p| sink.post(p.port, p.stamp, p.data);
+        return gpu;
     }
     it = commands.Iterator.init(list) catch return true;
     while (it.next() catch return true) |r| {
@@ -199,6 +214,10 @@ pub fn route(list: []const u8, arrival: bool, sink: anytype) bool {
     }
     return gpu;
 }
+
+const Post = @FieldType(commands.Cmd, "post");
+/// The posts that `route` holds in its one walk.
+const max_held = 32;
 
 /// Records onto records: the contract word once.
 fn append(to: *std.ArrayList(u8), gpa: std.mem.Allocator, from: []const u8) !void {
@@ -232,4 +251,52 @@ pub fn fixed(t: Turn, size: Size, scale: f32) [56]u8 {
     var out: [56]u8 = undefined;
     for (words, 0..) |w, i| std.mem.writeInt(u32, out[i * 4 ..][0..4], w, .little);
     return out;
+}
+
+// ------------------------------------------------------------------ tests
+
+const TestSink = struct {
+    ports: std.ArrayList(u32) = .empty,
+    fn post(t: *TestSink, port: u32, _: u64, _: []const u8) void {
+        t.ports.append(std.testing.allocator, port) catch unreachable;
+    }
+};
+
+fn putWord(l: *std.ArrayList(u8), w: u32) !void {
+    var b: [4]u8 = undefined;
+    std.mem.writeInt(u32, &b, w, .little);
+    try l.appendSlice(std.testing.allocator, &b);
+}
+
+/// A list with `n` posts (port i, no data), then `tail` (a raw record) if any.
+fn postList(n: u32, tail: []const u32) !std.ArrayList(u8) {
+    var l: std.ArrayList(u8) = .empty;
+    try putWord(&l, 1);
+    for (0..n) |i| {
+        try putWord(&l, 0x0601 | 5 << 16);
+        for ([_]u32{ @intCast(i), 0, 0, 0 }) |w| try putWord(&l, w);
+    }
+    for (tail) |w| try putWord(&l, w);
+    return l;
+}
+
+test "route: the posts in order, in one walk or two; none from a broken list" {
+    for ([_]u32{ 0, 2, max_held, max_held + 9 }) |n| {
+        var l = try postList(n, &.{});
+        defer l.deinit(std.testing.allocator);
+        var sink: TestSink = .{};
+        defer sink.ports.deinit(std.testing.allocator);
+        try std.testing.expect(!route(l.items, false, &sink));
+        try std.testing.expectEqual(@as(usize, n), sink.ports.items.len);
+        for (sink.ports.items, 0..) |p, i| try std.testing.expectEqual(@as(u32, @intCast(i)), p);
+    }
+    for ([_]u32{ 3, max_held + 2 }) |n| {
+        // A record of an unknown op after the posts: the GPU thread reports it, no post goes.
+        var l = try postList(n, &.{ 0x0777 | 1 << 16 });
+        defer l.deinit(std.testing.allocator);
+        var sink: TestSink = .{};
+        defer sink.ports.deinit(std.testing.allocator);
+        try std.testing.expect(route(l.items, false, &sink));
+        try std.testing.expectEqual(@as(usize, 0), sink.ports.items.len);
+    }
 }
