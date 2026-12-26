@@ -1,0 +1,69 @@
+<script lang="roc">
+import core.Ctx
+import core.Form
+import core.Http
+import core.Io
+import valid.Checked
+import valid.Schema
+import valid.Text
+
+User : { name : Str, email : Str }
+
+Code : Checked.Code([])
+
+Draft := { name : Str, email : Str }.{
+	check : Draft -> Checked.Report(User, [])
+	check = |d| rules.report(d)
+	is_eq : _
+}
+
+rules : Schema(Draft, User, [])
+rules = Schema.object(
+	|d| {
+		name: Text.new({}).trim().min_len(2).at("name", d.name),
+		email: Text.new({}).trim().email().at("email", d.email),
+	}.Checked,
+)
+
+Model : { signup : Form(Draft, Code) }
+
+## A stand-in for a server: it waits, and then says yes.
+send_user! : User, Io({}) => Try({}, Http.Error)
+send_user! = |_user, io| {
+	io.sleep!(800)?
+	Ok({})
+}
+
+spec : Form.Spec(Draft, User, Code)
+spec = { send!: send_user!, later: [] }
+
+problem : Form(Draft, Code), Str -> Str
+problem = |form, path|
+	match form.issues(path).first() {
+		Ok(issue) => Checked.en(issue.code, |_| "")
+		Err(_) => ""
+	}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { signup: Form.new({ name: "", email: "" }) }
+</script>
+
+<main>
+	<form onsubmit={|_, ctx| ctx.at(signup).run!(|io, w| Form.submit!(w, io, spec))}>
+		<p>
+			<label>Name <input bind:value={signup.draft.name} /></label>
+			<small>{problem(signup, "name")}</small>
+		</p>
+		<p>
+			<label>Email <input type="email" bind:value={signup.draft.email} /></label>
+			<small>{problem(signup, "email")}</small>
+		</p>
+		<button type="submit">Sign up</button>
+	</form>
+	{#match signup.state}
+	{:case Editing}<p>Fill in the form.</p>
+	{:case Sending}<p>Sending...</p>
+	{:case Sent}<p>Welcome!</p>
+	{:case Failed(p)}<p>{Http.message(HttpErr(p))}</p>
+	{/match}
+</main>

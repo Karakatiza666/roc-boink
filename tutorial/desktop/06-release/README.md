@@ -13,9 +13,11 @@ The page is the counter from lesson 1: nothing in your code changes between deve
 
 The machine that runs the file needs a graphics driver: Vulkan on Linux, Metal on macOS, Direct3D 12 or Vulkan on Windows. With none, the app stops and says so in one line on standard error, with the command that tells you what is missing.
 
-The file runs on the system it was built on. For another system, build there.
+The file is made for the system you build on. A project made by `boink new`, which uses the released platform, can also make one for another: add `--target=x64mingw` for Windows or `--target=arm64glibc` for Linux on ARM. For macOS, build on a Mac.
 
 ## Try it
 
 - Build once with `--opt=speed` and once with `--opt=size`, and compare the file sizes with `ls -l`.
 - Run `./hello` twice. Is the count the same? (It starts from `init!` each time.)
+
+Next: [Phone, 1. First app](../../phone/01-first-app)

@@ -1,0 +1,15 @@
+<script lang="roc">
+Model : { user : Str }
+
+init : Str -> Model
+init = |_| { user: "nobody" }
+</script>
+
+<div>
+	<nav>
+		<a href={Route.href(Posts)}>Posts</a>
+		<a href={Route.href(Login)}>Log in</a>
+		<span>You are {user}.</span>
+	</nav>
+	<main>{@render children()}</main>
+</div>

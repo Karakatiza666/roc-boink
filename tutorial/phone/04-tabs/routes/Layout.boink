@@ -1,0 +1,14 @@
+<script lang="roc">
+import mobile.Mobile
+import Route
+
+tabs : List(Mobile.Tab(Route))
+tabs = [
+	{ route: Index, title: "Home", icon: "house" },
+	{ route: Search, title: "Search", icon: "magnifyingglass" },
+]
+</script>
+
+<column>
+	{@render children()}
+</column>

@@ -30,6 +30,8 @@ A handler is really a function from the old model to the new one: `Model -> Mode
 
 Handlers like these are **pure**: they only compute. The next lessons add handlers that talk to the outside world.
 
+A handler can also call a function of your script that does the writing. The templates track shows how: [Templates, 3. Reducers](../../templates/03-reducers).
+
 ## Try it
 
 - Make a button that doubles `count`.

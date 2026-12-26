@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : U64, label : Str, votes : U64 }
+
+Model : { rows : List(Row), next : U64 }
+
+reset : List(Row) -> List(Row)
+reset = |rows| rows.map(|r| { ..r, votes: 0 })
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: [{ id: 1, label: "Soup", votes: 0 }, { id: 2, label: "Salad", votes: 0 }], next: 3 }
+</script>
+
+<main>
+	<button onclick={|_| rows = rows.append({ id: next, label: "Dish ${next.to_str()}", votes: 0 }); next = next + 1}>Add</button>
+	<button onclick={|_| rows = rows.drop_at(0)}>Remove first</button>
+	<button onclick={|_| rows = rows.map(|r| { ..r, votes: 0 })}>Reset votes</button>
+	<button onclick={|_| rows = reset(rows)}>Reset, the slow way</button>
+	<ul>
+		{#each rows as row (row.id)}
+			<li>
+				{row.label}: {row.votes}
+				<button onclick={|_| row.votes = row.votes + 1}>Vote</button>
+				<button onclick={|_| drop(row)}>Remove</button>
+			</li>
+		{/each}
+	</ul>
+</main>

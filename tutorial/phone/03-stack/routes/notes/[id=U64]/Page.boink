@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Router
+import Route
+
+Model : { likes : U64 }
+
+init : { id : U64 } -> Model
+init = |_| { likes: 0 }
+</script>
+
+<column spacing={8} padding={All(16)}>
+	<boink:title>Note {params.id}</boink:title>
+	<button onclick={|_| likes = likes + 1}>Likes: {likes}</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(NotesId({ id: params.id + 1 })))}>Next note</button>
+</column>

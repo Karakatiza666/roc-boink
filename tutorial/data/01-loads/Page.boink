@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+User : { name : Str, job : Str }
+
+Model : { user_id : U64, users : Loaded(U64, User, Http.Error) }
+
+get_user! : U64, Io({}) => Try(User, Http.Error)
+get_user! = |id, io| {
+	io.sleep!(800)?
+	Http.get("/users/${id.to_str()}.json").send!(io, Http.as_json({}))
+}
+
+user = users.at(user_id).from(get_user!)
+
+ids : List(U64)
+ids = [1, 2, 3, 4]
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { user_id: 1, users: Loaded.empty({ keep: 50, max_age: 60_000 }) }
+</script>
+
+<main>
+	{#each ids as id (id.to_str())}
+		<button onclick={|_| user_id = id}>User {id}</button>
+	{/each}
+	{#await user}
+		<p>Loading...</p>
+	{:then u}
+		<p>{u.name} is a {u.job}.</p>
+	{:catch e}
+		<p>{Http.message(e)}</p>
+	{/await}
+</main>

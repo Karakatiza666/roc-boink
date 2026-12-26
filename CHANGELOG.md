@@ -22,6 +22,10 @@
 - `mandelbrot`: `Render.move!` and `Render.escaped!` are one command list each. A GPU handle for the package needs `read!` too (for `Check`).
 - `zig build spec-web-gpu` has 14 parts: 11 to 14 are the mutants of `examples/mandelbrot`.
 
+### Docs
+
+- The tutorial has six new tracks, 34 lessons: routes (the file router, params, layouts, search, guards), assets (`www/`, your own `index.html`, images and SVG, bundled files, `Build.roc`, markdown pages), data (loads, effects, forms, persist, workers), templates, motion and phone. The lessons for the web and the desktop are corrected where they were out of date, and `desktop/05-pages` is a routed app. `scripts/tutorial-check.sh` checks the new tracks, and `scripts/ci.sh` has the step `tutorial-phone`.
+
 ## 0.0.9 (2026-12-26)
 
 ### Breaking

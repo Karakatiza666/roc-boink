@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+import core.Lazy
+
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row), shown : Lazy.Shown }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	rows: (0.U64..<10000).iter().map(|i| { id: i, label: "Row ${i.to_str()}" }).collect(),
+	shown: { start: 0, end: 0, len: 0, pinned: Err(None) },
+}
+</script>
+
+<main>
+	<p>Rows {shown.start} to {shown.end} of {shown.len}</p>
+	<button onclick={|_, ctx| ctx.scroll_to!("#list", Index(5000), Start)}>Go to row 5000</button>
+	<div id="list" style="height: 240px; overflow-y: auto">
+		{#each rows as row (row.id) lazy onrange={|r| shown = r}}
+			<p>{row.label}</p>
+		{/each}
+	</div>
+</main>

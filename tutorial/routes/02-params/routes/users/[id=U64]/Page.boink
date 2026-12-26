@@ -1,0 +1,4 @@
+<p>
+	User number {params.id}.
+	<a href={Route.href(UsersId({ id: params.id + 1 }))}>Next</a>
+</p>

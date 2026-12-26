@@ -1,0 +1,7 @@
+<div>
+	<style>
+		div { border: 2px solid gray; padding: 1em; }
+	</style>
+	<h2>Your account</h2>
+	{@render children()}
+</div>

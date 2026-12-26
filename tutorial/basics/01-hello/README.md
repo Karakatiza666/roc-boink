@@ -24,7 +24,7 @@ In the markup, `{name}` shows the field `name`. Between the braces you can write
 
 A page has exactly one root element, so we wrap the content in `<main>`.
 
-The file `app.roc` next to it connects the page to the web platform. It is the same in every lesson, and you can leave it alone.
+The file `app.roc` next to it connects the page to the web platform. It is the same in all the basics, and you can leave it alone.
 
 ## Try it
 

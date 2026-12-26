@@ -1,0 +1,10 @@
+<script lang="roc">
+import core.Router
+import Route
+</script>
+
+<column spacing={8} padding={All(16)}>
+	<boink:title>Notes</boink:title>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(NotesId({ id: 1 })))}>Open note 1</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(Compose))}>New note</button>
+</column>

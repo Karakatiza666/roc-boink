@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Codec
+import core.Ctx
+import core.Stored
+
+Settings : { name : Str, size : U64 }
+
+Model : { settings : Settings, clicks : U64, problem : Str }
+
+settings_key : Stored(Settings)
+settings_key = Stored.local("settings", Codec.json({}))
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { settings: { name: "you", size: 20 }, clicks: 0, problem: "" }
+</script>
+
+<main>
+	<boink:persist stored={settings_key} bind:value={settings} onproblem={|p| problem = Stored.describe(p)} />
+	<input bind:value={settings.name} />
+	<button onclick={|_| settings.size = settings.size + 4}>Bigger</button>
+	<button onclick={|_| clicks = clicks + 1}>Clicked {clicks}</button>
+	<p style:font-size={"${settings.size.to_str()}px"}>Hello, {settings.name}!</p>
+	<p>{problem}</p>
+</main>

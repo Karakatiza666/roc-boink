@@ -25,6 +25,8 @@ Inside an item you may read and write its fields: `todo.text = "..."` works in a
 
 The Add button builds a new item and appends it with `todos.append(...)`. It writes `next` too, so the next item gets a new id.
 
+There are more ways to change a list in place: [Templates, 2. List edits](../../templates/02-list-edits).
+
 ## Try it
 
 - Add a button to each row that writes `todo.text = "${todo.text}!"`.

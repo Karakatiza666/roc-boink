@@ -1,0 +1,10 @@
+<div>
+	<nav>
+		<a href={Route.href(UsersId({ id: 42 }))}>User 42</a>
+		<a href={Route.href(UsersName({ name: "ann" }))}>Ann</a>
+		<a href={Route.href(UsersNew)}>New user</a>
+		<a href="/posts/hello-1">A post</a>
+		<a href="/posts/Hello">Not a slug</a>
+	</nav>
+	<main>{@render children()}</main>
+</div>

@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+import Files
+
+Model : { picked : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { picked: "nothing" }
+</script>
+
+<main>
+	<img src={Files.badge_url} alt="A badge">
+	<p>The badge is {Files.badge_size} bytes. You picked {picked}.</p>
+	<ul>
+		{#each Files.fruits as fruit (fruit)}
+			<li><button onclick={|_| picked = fruit}>{fruit}</button></li>
+		{/each}
+	</ul>
+</main>

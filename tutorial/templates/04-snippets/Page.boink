@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { red : I64, blue : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { red: 0, blue: 0 }
+</script>
+
+{#snippet team(name : Str, score : I64)}
+	<p>
+		{name}: <b>{score}</b>
+		<button onclick={|_| score = score + 1}>+1</button>
+		<button onclick={|_| score = 0}>reset</button>
+	</p>
+{/snippet}
+
+<main>
+	{@render team("Red", red)}
+	{@render team("Blue", blue)}
+	<p>Together: {red + blue}</p>
+</main>

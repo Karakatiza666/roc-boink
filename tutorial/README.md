@@ -20,15 +20,17 @@ cd tutorial/basics/01-hello
 boink dev app.roc
 ```
 
-`boink dev` prints a local address. Open it in a browser. When you save a `.boink` file, the page updates, and the model stays as it was.
+`boink dev` prints a local address. Open it in a browser. When you save a `.boink` file, the page updates. A change of the markup keeps the model. A change of the code builds the app again, and the model is kept only when the new build can read the saved one. In some lessons, such as those with routes, it starts again from `init`, and `boink dev` says so.
 
 `boink check app.roc` only checks the lesson and prints errors with the file and line. `boink build app.roc` makes the finished program.
 
-Each lesson folder holds a `README.md` (the lesson), an `app.roc` (the entry file, the same in every lesson) and the `.boink` files that you read and change. Open `Page.boink` first.
+Each lesson folder holds a `README.md` (the lesson), an `app.roc` (the entry file, which connects the pages to a platform) and the files that you read and change. Open `Page.boink` first. A lesson with several pages has a `routes/` folder instead: start with its `Page.boink` and `Layout.boink`.
+
+The desktop and phone lessons need more tools than the web ones. Their first lesson says which.
 
 ## In your own project
 
-`boink new my-app` makes a new project with the same layout. Copy a lesson's `.boink` files into it, and keep the project's own `app.roc` (change `import Counter` and `Counter.` to the name of the page you copied).
+`boink new my-app` makes a new project with the same layout. Copy a lesson's `.boink` files into it, and keep the project's own `app.roc` (change `import Counter` and `Counter.` to the name of the page you copied). For a lesson with a `routes/` folder, start from `boink new my-app --routes`.
 
 ## The lessons
 
@@ -63,13 +65,75 @@ Things only a browser does: requests, addresses, storage, keys, servers.
 5. [Server rendering](web/05-ssr): render on the server, hydrate in the browser
 6. [Deploy](web/06-deploy): a release build on a static host
 
+### Routes
+
+An app with several pages: the folders under `routes/` are the addresses.
+
+1. [Pages](routes/01-pages): folders as pages, links and a not-found page
+2. [Params](routes/02-params): parts of the address as values
+3. [Layouts](routes/03-layouts): a frame around pages, with its own state
+4. [Search](routes/04-search): the query of the address as a record
+5. [Guards](routes/05-guards): send a visitor elsewhere
+
+### Assets
+
+Files of your app and the way it is built.
+
+1. [Static files](assets/01-static-files): the `www/` folder and `.css` files
+2. [Your own shell](assets/02-shell): your own `index.html`
+3. [Images](assets/03-images): `<img>` and SVG in markup
+4. [Bundled files](assets/04-bundled): file imports that are part of the program
+5. [Build.roc](assets/05-build-roc): choose what a build writes
+6. [Markdown](assets/06-markdown): a plugin that turns `.md` files into components
+
+### Data
+
+Loading, saving and working with data.
+
+1. [Loads](data/01-loads): data declared in the script and kept in a cache
+2. [Dependent loads](data/02-dependent-loads): a load that needs the result of another
+3. [Effects](data/03-effects): a task or a command that follows the model
+4. [Forms](data/04-forms): drafts, rules and submit
+5. [Persist](data/05-persist): keep a part of the model between visits
+6. [Workers](data/06-workers): heavy work off the UI thread
+
+### Templates
+
+More of the `.boink` language.
+
+1. [Public script](templates/01-public-script): share types and functions between files
+2. [List edits](templates/02-list-edits): change a long list in place
+3. [Reducers](templates/03-reducers): writes through a function of the script
+4. [Snippets](templates/04-snippets): named pieces of markup
+5. [Trees](templates/05-trees): a snippet that renders itself
+6. [Lazy lists](templates/06-lazy-lists): draw only the rows in view
+7. [A view from data](templates/07-render-data): `{@render}` a view built in Roc
+
+### Motion
+
+1. [Transitions](motion/01-transitions): fade and slide what appears and disappears
+2. [Lists](motion/02-lists): rows that slide to their new places
+3. [Springs](motion/03-springs): a moving number in the model
+4. [Loops](motion/04-loops): motion that repeats
+5. [Time line](motion/05-timeline): several things on one clock
+
 ### Desktop
 
 The same apps in a native window, with Blitz.
 
-1. [First window](desktop/01-first-window)
-2. [Same view](desktop/02-same-view)
-3. [Dialogs](desktop/03-dialogs)
-4. [Keyboard](desktop/04-keyboard)
-5. [Pages](desktop/05-pages)
-6. [Release](desktop/06-release)
+1. [First window](desktop/01-first-window): a page in a native window
+2. [Same view](desktop/02-same-view): markup and CSS as on the web
+3. [Dialogs](desktop/03-dialogs): a modal `<dialog>`
+4. [Keyboard](desktop/04-keyboard): keys of the whole window
+5. [Pages](desktop/05-pages): the file router in a window
+6. [Release](desktop/06-release): one program to hand out
+
+### Phone
+
+Native apps for Android and iOS, with the same pages.
+
+1. [First app](phone/01-first-app): phone elements in place of HTML
+2. [Controls](phone/02-controls): switches, sliders and text fields
+3. [Stack](phone/03-stack): screens on top of each other
+4. [Tabs](phone/04-tabs): a bar that switches between parts
+5. [Device](phone/05-device): share, clipboard, buzz and alerts

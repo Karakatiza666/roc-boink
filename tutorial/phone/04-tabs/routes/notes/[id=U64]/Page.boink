@@ -1,0 +1,4 @@
+<column spacing={8} padding={All(16)}>
+	<boink:title>Note {params.id}</boink:title>
+	<text>This is note {params.id}.</text>
+</column>
