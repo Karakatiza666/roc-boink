@@ -523,9 +523,18 @@ test "present: a fake surface: a timeout throttles the window and opens the gate
     const st = f.p.statsNow();
     try std.testing.expectEqual(@as(u64, 1), st.throttled);
     try std.testing.expectEqual(@as(u64, 0), f.p.fakeState(fw).presents);
+    // The wake comes after the record is back (`wait` can return first).
+    try until(&wakes, struct {
+        fn c(w: *Wakes) bool {
+            w.m.lock();
+            defer w.m.unlock();
+            return w.throttled >= 1;
+        }
+    }.c);
     wakes.m.lock();
     defer wakes.m.unlock();
     try std.testing.expectEqual(@as(u32, 1), wakes.throttled);
+    try std.testing.expectEqual(gpu.present.Event.Kind.throttled, wakes.last.?.kind);
 }
 
 test "present: P waits for a frame list with no polling quantum (T-wait-1)" {
@@ -550,6 +559,42 @@ test "present: P waits for a frame list with no polling quantum (T-wait-1)" {
     const b = f.s.pipeStats();
     try std.testing.expect(b.frame_wakes - a.frame_wakes <= b.frame_signals - a.frame_signals);
     try std.testing.expectEqual(@as(u64, 0), f.p.statsNow().late);
+}
+
+test "present: a canvas that G resizes while P holds it for a record is drawn as it was (T-canvas-1)" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    var out: [W * H * 4]u8 = undefined;
+    try cv.send(f.p, 1, .{ 200, 0, 0, 255 });
+    f.p.testHoldCanvas(true);
+    const r = try f.record(1);
+    try quad(r, .{ .canvas = .{ .handle = cv.handle, .filter = .nearest } }, .over, 0, 0, W, H, white, null);
+    try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+    const sq = try f.p.hand(r);
+    // P holds a reference to the canvas texture, not yet encoded.
+    try until(f.p, struct {
+        fn c(p: *Present) bool {
+            return p.canvasWaiting() == 1;
+        }
+    }.c);
+    try std.testing.expectEqual(@as(i64, 1), f.s.canvasRefs());
+    // G replaces the storage texture of the canvas (a new size) and releases the old one.
+    f.s.surfaceResized("canvas", 32, 32);
+    f.s.sync();
+    f.p.testHoldCanvas(false);
+    f.p.wait(sq);
+    try std.testing.expect(r.readsOk());
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+    try expectPx(&out, 8, 8, .{ 200, 0, 0, 255 });
+    try std.testing.expectEqual(@as(i64, 0), f.s.canvasRefs());
+    // The next record draws the new texture: the old picture where it fits, zero outside.
+    const r2 = try f.record(0);
+    try quad(r2, .{ .canvas = .{ .handle = cv.handle, .filter = .nearest } }, .over, 0, 0, W, H, white, null);
+    try f.show(r2, &out);
+    try expectPx(&out, 8, 8, .{ 200, 0, 0, 255 });
+    try expectPx(&out, 60, 28, .{ 0, 0, 0, 0 });
+    try std.testing.expectEqual(@as(i64, 0), f.s.canvasRefs());
 }
 
 /// An allocator that never gives memory back and writes zeros over what is freed: a read after

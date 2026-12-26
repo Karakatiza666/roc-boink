@@ -200,6 +200,9 @@ pub const Present = struct {
     finished: u64 = 0,
     /// The record that P draws now (taken from `queue`, not yet back).
     cur: ?*uiframe.Record = null,
+    /// Test hook: P stops after it took the canvas references of a record (`testHoldCanvas`).
+    canvas_hold: bool = false,
+    canvas_waiting: u32 = 0,
     ctl: ?*Ctl = null,
     stopping: bool = false,
     paused: bool = false,
@@ -452,6 +455,21 @@ pub const Present = struct {
         p.m.lock();
         defer p.m.unlock();
         return p.stats;
+    }
+
+    /// Test hook: P stops after it took the canvas references of a record, before its acquire
+    /// and encode, while on. `canvasWaiting`: P waits there now.
+    pub fn testHoldCanvas(p: *Present, on: bool) void {
+        p.m.lock();
+        defer p.m.unlock();
+        p.canvas_hold = on;
+        p.cv.broadcast();
+    }
+
+    pub fn canvasWaiting(p: *Present) u32 {
+        p.m.lock();
+        defer p.m.unlock();
+        return p.canvas_waiting;
     }
 
     /// Test hook: P takes no record while on.
@@ -887,6 +905,37 @@ pub const Present = struct {
         }
     };
 
+    /// The canvas textures of one record, each with a reference from the canvas table of G
+    /// (`gpu.Service.canvasTake`), taken before the acquire and given back after the submit.
+    const Canvases = struct {
+        handles: [8]u64 = undefined,
+        texs: [8]c.WGPUTexture = undefined,
+        n: usize = 0,
+
+        fn get(cs: *const Canvases, handle: u64) c.WGPUTexture {
+            for (cs.handles[0..cs.n], cs.texs[0..cs.n]) |h, x| if (h == handle) return x;
+            return null;
+        }
+    };
+
+    fn takeCanvases(p: *Present, r: *const uiframe.Record) Canvases {
+        var cs: Canvases = .{};
+        const sm = Samples.of(r);
+        for (sm.h[0..sm.n]) |h| {
+            const x = p.s.canvasTake(h);
+            if (x == null) continue;
+            cs.handles[cs.n] = h;
+            cs.texs[cs.n] = x;
+            cs.n += 1;
+        }
+        return cs;
+    }
+
+    fn giveCanvases(p: *Present, cs: *Canvases) void {
+        for (cs.texs[0..cs.n]) |x| p.s.canvasGive(x);
+        cs.n = 0;
+    }
+
     /// A read waiting for its map.
     const Pending = struct { buf: c.WGPUBuffer, step: usize, row: u32, bgra: bool, done: std.atomic.Value(bool) = .init(false), ok: std.atomic.Value(bool) = .init(false) };
 
@@ -918,6 +967,18 @@ pub const Present = struct {
         const buffers_ok = p.writeBuffers(r, &targets);
         p.release();
 
+        // The canvases, with references: a canvas that G replaces from now on is drawn as it was.
+        var canvases = p.takeCanvases(r);
+        defer p.giveCanvases(&canvases);
+        p.m.lock();
+        if (p.canvas_hold) {
+            p.canvas_waiting += 1;
+            p.cv.broadcast();
+            while (p.canvas_hold and !p.stopping) p.cv.wait(&p.m);
+            p.canvas_waiting -= 1;
+        }
+        p.m.unlock();
+
         // 2. The window texture.
         var kind: Event.Kind = .done;
         var st = std.mem.zeroes(c.WGPUSurfaceTexture);
@@ -944,7 +1005,7 @@ pub const Present = struct {
         p.hold();
         var pending: [8]Pending = undefined;
         var n_pending: usize = 0;
-        if (buffers_ok) p.encode(r, w, frame_tex, &targets, &pending, &n_pending);
+        if (buffers_ok) p.encode(r, w, frame_tex, &targets, &canvases, &pending, &n_pending);
         p.release();
         p.s.note(.p, .rec_submit, r.seq, 0);
         p.opened(r.seq);
@@ -1133,6 +1194,8 @@ pub const Present = struct {
         /// The bind groups of canvases, released after the submit.
         canvases: [8]struct { handle: u64, filter: uiframe.Filter, view: c.WGPUTextureView, group: c.WGPUBindGroup } = undefined,
         n_canvas: usize = 0,
+        /// The canvas textures of the record (references taken before the acquire).
+        refs: *const Canvases,
     };
 
     fn endPass(e: *Enc) void {
@@ -1196,7 +1259,7 @@ pub const Present = struct {
             .canvas => |cv| {
                 for (e.canvases[0..e.n_canvas]) |x| if (x.handle == cv.handle and x.filter == cv.filter) return x.group;
                 if (e.n_canvas == e.canvases.len) return null;
-                const t = p.s.canvasTexture(cv.handle);
+                const t = e.refs.get(cv.handle);
                 if (t == null) return null;
                 const v = lib.wgpuTextureCreateView(t, null);
                 const g = p.textureGroup(v, cv.filter, .clamp, .clamp);
@@ -1207,8 +1270,8 @@ pub const Present = struct {
         }
     }
 
-    fn encode(p: *Present, r: *uiframe.Record, w: *Win, frame_tex: c.WGPUTexture, targets: *Targets, pending: *[8]Pending, n_pending: *usize) void {
-        var e: Enc = .{ .enc = lib.wgpuDeviceCreateCommandEncoder(p.dev.device, null), .frame_tex = frame_tex, .frame_format = w.format };
+    fn encode(p: *Present, r: *uiframe.Record, w: *Win, frame_tex: c.WGPUTexture, targets: *Targets, canvases: *const Canvases, pending: *[8]Pending, n_pending: *usize) void {
+        var e: Enc = .{ .enc = lib.wgpuDeviceCreateCommandEncoder(p.dev.device, null), .frame_tex = frame_tex, .frame_format = w.format, .refs = canvases };
         if (frame_tex != null) e.frame_view = lib.wgpuTextureCreateView(frame_tex, null);
         defer if (e.frame_view != null) lib.wgpuTextureViewRelease(e.frame_view);
         var skip_target = false;

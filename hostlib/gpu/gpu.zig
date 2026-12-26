@@ -329,6 +329,12 @@ pub const Service = struct {
     stats: ListStats = .{},
     /// Under the lock.
     pipe: PipeStats = .{},
+    /// The canvas table (frame-pipelining.md 5.2): the storage texture of each surface handle,
+    /// with a reference of its own. G writes it; P reads it (`canvasTake`). Under `canvas_m`.
+    canvas_m: Lock = .{},
+    canvas_tab: std.AutoHashMapUnmanaged(u64, c.WGPUTexture) = .empty,
+    /// The canvas references that P holds now (`canvasTake` less `canvasGive`).
+    canvas_refs: std.atomic.Value(i64) = .init(0),
     /// GPU thread state.
     gpu: Gpu = undefined,
 
@@ -550,11 +556,26 @@ pub const Service = struct {
     pub const SurfaceError = Gpu.SurfaceError;
     pub const surfaceWhy = Gpu.surfaceWhy;
 
-    /// The texture that the kernels of the surface handle `id` write (a canvas), else null. P
-    /// only, with the device lock (G changes the table only in its rounds).
-    pub fn canvasTexture(s: *Service, id: u64) c.WGPUTexture {
-        const e = s.gpu.handles.get(id, .surface) orelse return null;
-        return e.obj.surface.storage;
+    /// The texture that the kernels of the surface handle `id` write (a canvas), with a reference
+    /// for the caller (P), else null. From the canvas table: P does not read G's handle table and
+    /// needs no device lock. Give it back with `canvasGive` after the submit that uses it.
+    pub fn canvasTake(s: *Service, id: u64) c.WGPUTexture {
+        s.canvas_m.lock();
+        defer s.canvas_m.unlock();
+        const t = s.canvas_tab.get(id) orelse return null;
+        lib.wgpuTextureAddRef(t);
+        _ = s.canvas_refs.fetchAdd(1, .monotonic);
+        return t;
+    }
+
+    pub fn canvasGive(s: *Service, t: c.WGPUTexture) void {
+        lib.wgpuTextureRelease(t);
+        _ = s.canvas_refs.fetchSub(1, .monotonic);
+    }
+
+    /// The canvas references that P holds now (tests).
+    pub fn canvasRefs(s: *Service) i64 {
+        return s.canvas_refs.load(.monotonic);
     }
 
     /// The arrivals since the last take (owned by the caller), else null: `body` is
@@ -1302,6 +1323,13 @@ const Gpu = struct {
         }
         g.handles.ctx = g;
         g.handles.deinit();
+        // The table's references (the surfaces went with the handles).
+        g.s.canvas_m.lock();
+        var ct = g.s.canvas_tab.valueIterator();
+        while (ct.next()) |x| lib.wgpuTextureRelease(x.*);
+        g.s.canvas_tab.deinit(g.s.gpa);
+        g.s.canvas_tab = .empty;
+        g.s.canvas_m.unlock();
         g.cache.deinit();
         g.stage.deinit(g.s.gpa);
         var it = g.known.iterator();
@@ -3603,6 +3631,7 @@ const Gpu = struct {
         };
         sf.id_hint = id;
         k.id = id;
+        g.publishCanvas(sf);
         return g.sizeText(id, sf);
     }
 
@@ -3688,10 +3717,12 @@ const Gpu = struct {
         return lib.wgpuInstanceCreateSurface(g.instance, &d) orelse error.NoSurface;
     }
 
+    /// The storage texture goes: out of the canvas table, and released, not destroyed (P may
+    /// still hold a reference to it for a record that it has not submitted, 5.2).
     fn dropSurfaceTextures(g: *Gpu, sf: *Surface) void {
         if (sf.storage != null) {
             g.renewed(sf);
-            lib.wgpuTextureDestroy(sf.storage);
+            g.unpublishCanvas(sf.id_hint);
             lib.wgpuTextureRelease(sf.storage);
             sf.storage = null;
         }
@@ -3700,6 +3731,27 @@ const Gpu = struct {
             lib.wgpuTextureRelease(sf.screen);
             sf.screen = null;
         }
+    }
+
+    /// Put the storage texture of `sf` in the canvas table under its handle id, with a reference
+    /// of the table; the reference of the texture before goes.
+    fn publishCanvas(g: *Gpu, sf: *Surface) void {
+        if (sf.id_hint == 0) return;
+        const s = g.s;
+        s.canvas_m.lock();
+        defer s.canvas_m.unlock();
+        if (s.canvas_tab.fetchRemove(sf.id_hint)) |old| lib.wgpuTextureRelease(old.value);
+        if (sf.storage == null) return;
+        s.canvas_tab.put(s.gpa, sf.id_hint, sf.storage) catch return;
+        lib.wgpuTextureAddRef(sf.storage);
+    }
+
+    fn unpublishCanvas(g: *Gpu, id: u64) void {
+        if (id == 0) return;
+        const s = g.s;
+        s.canvas_m.lock();
+        defer s.canvas_m.unlock();
+        if (s.canvas_tab.fetchRemove(id)) |old| lib.wgpuTextureRelease(old.value);
     }
 
     fn newTexture(g: *Gpu, w: u32, h: u32, format: c.WGPUTextureFormat, usage: c.WGPUTextureUsage) c.WGPUTexture {
@@ -3733,11 +3785,11 @@ const Gpu = struct {
             lib.wgpuCommandBufferRelease(cmd);
             lib.wgpuCommandEncoderRelease(enc);
         }
-        if (sf.storage != null) {
-            lib.wgpuTextureDestroy(sf.storage);
-            lib.wgpuTextureRelease(sf.storage);
-        }
+        // Released, not destroyed: P may hold a reference for a record (5.2). Its memory goes with
+        // the last reference.
+        if (sf.storage != null) lib.wgpuTextureRelease(sf.storage);
         sf.storage = t;
+        g.publishCanvas(sf);
         g.renewed(sf);
         var presents = true;
         if (sf.wsurf == null and !g.s.opts.no_screen) {
@@ -4114,6 +4166,7 @@ const Dyn = struct {
     pub var wgpuSurfacePresent: *const @TypeOf(c.wgpuSurfacePresent) = undefined;
     pub var wgpuSurfaceRelease: *const @TypeOf(c.wgpuSurfaceRelease) = undefined;
     pub var wgpuSurfaceUnconfigure: *const @TypeOf(c.wgpuSurfaceUnconfigure) = undefined;
+    pub var wgpuTextureAddRef: *const @TypeOf(c.wgpuTextureAddRef) = undefined;
     pub var wgpuTextureCreateView: *const @TypeOf(c.wgpuTextureCreateView) = undefined;
     pub var wgpuTextureDestroy: *const @TypeOf(c.wgpuTextureDestroy) = undefined;
     pub var wgpuTextureGetDimension: *const @TypeOf(c.wgpuTextureGetDimension) = undefined;
@@ -4212,6 +4265,7 @@ const Dyn = struct {
         "wgpuSurfacePresent",
         "wgpuSurfaceRelease",
         "wgpuSurfaceUnconfigure",
+        "wgpuTextureAddRef",
         "wgpuTextureCreateView",
         "wgpuTextureDestroy",
         "wgpuTextureGetDimension",

@@ -90,7 +90,7 @@ muts = [
     ("P7: the sink does not take the error of a frame list", G, "            if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;\n            return;", "            if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;", "no error scope on frame lists"),
     # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
     ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),
-    ("P: the canvas texture is not bound", P, "const t = p.s.canvasTexture(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),
+    ("P: the canvas texture is not bound", P, "const t = e.refs.get(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),
     ("P: frame lists have no gate", P, "snap.all_seq = p.handed;", "snap.all_seq = 0;", "present: two records"),
     ("G: the gate is always open", G, "return done >= need;", "return done >= need * 0;", "present: two records"),
     ("P: the scissor is ignored", P, "lib.wgpuRenderPassEncoderSetScissorRect(e.pass, sx, sy, sw, sh);", "lib.wgpuRenderPassEncoderSetScissorRect(e.pass, 0, 0, e.tw, e.th);", "present: a record"),
@@ -112,6 +112,8 @@ muts = [
     ("gate: a kind behind a gated list runs first", G, "                } else {\n                    deferred = true;\n                    if (!head.gate_waited) {", "                } else if (s.jobs.items.len > 1 and s.jobs.items[1].op == .kind) {\n                    job = s.jobs.orderedRemove(1);\n                } else {\n                    deferred = true;\n                    if (!head.gate_waited) {", "present: the gate keeps the order"),
     ("126: the read waits for the GPU on G", G, "        g.mapSlab(slab, size);\n", "        g.mapSlab(slab, size);\n        if (g.readBack(lib.wgpuDeviceCreateCommandEncoder(g.device, null), g.upload, 0)) |x| g.s.gpa.free(x);\n", "kind 126 goes through"),
     ("126: the read does not wait for a free slab", G, "if ((j.kind == 125 or j.kind == 126 or j.kind == 136) and", "if ((j.kind == 125 or j.kind == 136) and", "a full ring of slabs"),
+    ("canvas: G destroys a published canvas", G, "if (sf.storage != null) lib.wgpuTextureRelease(sf.storage);\n        sf.storage = t;", "if (sf.storage != null) {\n            lib.wgpuTextureDestroy(sf.storage);\n            lib.wgpuTextureRelease(sf.storage);\n        }\n        sf.storage = t;", "present: a canvas that G resizes"),
+    ("canvas: P keeps its references", P, "        defer p.giveCanvases(&canvases);\n", "", "present: a canvas that G resizes"),
     ("stop: detachPresent not called", P, "        p.s.detachPresent();\n        for (p.wins.items) |w| {", "        for (p.wins.items) |w| {", "present: stop with a gated list"),
     # The recording side of a window of the DVUI GPU host (uirec.zig; uirec_test.zig).
     ("uirec: no mouse motion scale", R, "else pixel_width / window_width;", "else pixel_width / window_width * 0 + 1.0;", "uirec: the mouse"),

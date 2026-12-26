@@ -28,6 +28,8 @@
 
 - DVUI, Android and macOS GPU hosts: a task's buffer read (kind 126) goes through the ring of mapped buffers, as a task list does. The GPU thread no longer waits for the GPU during a read, so frame lists and the present thread do not stop for it. The read makes no new staging buffer; a read that needs a buffer over 16 MiB gives it back after its answer.
 
+- DVUI GPU host: the GPU thread publishes the canvas textures in a small table with its own lock and a reference on each texture. The present thread takes its canvases from that table, with a reference, before its acquire, and no longer reads the handle table of the GPU thread. A resized or freed canvas is released, not destroyed, so a record that took the old texture draws it with no validation error.
+
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)
