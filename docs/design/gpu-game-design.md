@@ -345,6 +345,7 @@ Every surface that a pass targets presents after the replay. A frame with no pas
 Per-platform replay:
 
 - Web: `www/game.js` reads the list through a `DataView` on the wasm memory. `WriteBuffer` calls `queue.writeBuffer(buffer, offset, memory.buffer, ptr, len)`: WebGPU copies straight from wasm memory, with no JavaScript copy. Every other op is one WebGPU call on the stage 1 handle table of `www/gpu.js`. Estimate: decoding is small next to the cost of the WebGPU calls themselves. Render bundles (`GPURenderBundle`) are a later op for static scenes.
+- Web, direct writes: `queue.writeBuffer` and `queue.writeTexture` run at once, not with the submit of the list. The host check still comes first, so a list that the host rejects writes nothing. But if the GPU library rejects a list after that check, the bytes of its direct writes still land. A list is not all-or-nothing there. A write to a resource that an earlier command of the same submit uses goes through the upload buffer, so the order of the commands stays.
 - Blitz: Rust, a new `host/src/game.rs`, next to `gpu_compute.rs`, on Vello's shared device.
 - Android, macOS and DVUI: Zig over `webgpu.h`, in `gpu.zig`. The UI thread copies the list into a ring of host buffers; the GPU thread replays it.
 

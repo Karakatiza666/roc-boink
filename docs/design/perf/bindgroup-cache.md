@@ -91,6 +91,8 @@ Errors in the sink do not count in `Service.uncapturedErrors`.
 
 On the web the same rule is: no `pushErrorScope` for a frame list; an `uncapturederror` event while the list is encoded (a flag set around the encode) gives the report.
 
+Web only: the replay writes buffer and texture data with `queue.writeBuffer` and `queue.writeTexture` straight from wasm memory, before the submit. If the GPU library rejects a list that the host check passed, these bytes still land. The list is not all-or-nothing there.
+
 ## 9. What to measure later
 
 See `.tmp/perf/measure-later.md` of the perf-010 work: CPU time of the G thread per frame on phys-gpu 3D, before and after.
