@@ -66,12 +66,12 @@ web/pointer.js.raw	3436	3500
 web/pointer.js.br	1186	1210
 web/locks.js.raw	901	960
 web/locks.js.br	414	448
-web/gpu.js.raw	16045	16256
-web/gpu.js.br	4950	5056
-web/game.js.raw	24734	25024
-web/game.js.br	7331	7424
+web/gpu.js.raw	18418	18624
+web/gpu.js.br	5743	5824
+web/game.js.raw	27080	27392
+web/game.js.br	8060	8192
 web/render.js.raw	13012	13184
-web/render.js.br	4245	4288
+web/render.js.br	4321	4416
 web/controls.js.raw	3211	3264
 web/controls.js.br	1292	1344
 tool/boink.x86_64-linux	5705064	5762176
