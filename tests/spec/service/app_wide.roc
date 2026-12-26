@@ -14,9 +14,10 @@ import html.Html exposing [attr, el, on_click_run, text, text_of]
 
 # The web fork pool (www/jobs.js, docs/design/perf/worker-fork-join.md 8): tests/e2e/fork_web.mjs
 # drives it. `wide` runs the messages of Wide.roc and compares the answers with the sequential
-# path; `slow` starts a long fork and `shut` closes its port while it runs. An app of its own:
-# with the services of app.roc in one `main`, the pinned Roc mixes up the kernels of the
-# services (the answers of Forks.roc go wrong).
+# path; `slow` starts a long fork and `shut` closes its port while it runs. An app of its own, so
+# that the pool tests need no other service. (Before the Box in `Worker.Kernel`, Wide and Forks
+# in one `main` mixed up their kernels on the pinned Roc: roc-compiler-bugs.md bug 21. app.roc
+# now lists both.)
 Model : { log : List(Str), port : U64 }
 
 main = App.{ init!, view, services: [Wide.service] }

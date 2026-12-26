@@ -10,6 +10,7 @@ import core.Io
 import core.View
 import core.Worker
 import Forks
+import Wide
 import html.Html exposing [attr, el, on_click_run, text, text_of]
 
 # `core.Worker` services: a state kept between messages on a worker of its own. Until command
@@ -72,7 +73,10 @@ probe = Worker.service("probe", probe_start, probe_step(Bool.False))
 probe_copy : Worker.Service
 probe_copy = Worker.service("probe_copy", probe_start, probe_step(Bool.True))
 
-main = App.{ init!, view, services: [counter, boom, picky, probe, probe_copy, Forks.other, Forks.forker] }
+# `Wide.service` (not opened here) has kernels of other context types than those of `Forks`. Listed
+# after `Forks.forker`, it made the pinned Roc run a Wide kernel for a Forks fork before the Box in
+# `Worker.Kernel` (docs/gpu/roc-compiler-bugs.md, bug 21): the "fork" answers then go wrong.
+main = App.{ init!, view, services: [counter, boom, picky, probe, probe_copy, Forks.other, Forks.forker, Wide.service] }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { log: [] }

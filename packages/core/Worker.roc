@@ -82,8 +82,11 @@ Worker :: [].{
 	Service : { name : Str, start : List(U8) -> Try(Worker.Run, Str), kernels : List(Worker.Kernel) }
 
 	## Pure work for forks. A lane calls `setup` once for each new stamp of the constant bytes,
-	## then the `run` of the `Lane` for each chunk it takes.
-	Kernel : { name : Str, setup : List(U8) -> Worker.Lane }
+	## then the `run` of the `Lane` for each chunk it takes. `setup` is boxed (an erased
+	## function): with it unboxed, the pinned Roc (nightly-2026-12-16, `--specialize=yes`) ran
+	## the setup of a kernel of another service when `main.services` had two forking services
+	## (docs/gpu/roc-compiler-bugs.md, bug 21).
+	Kernel : { name : Str, setup : Box(List(U8) -> Worker.Lane) }
 
 	## The context of a lane, its type hidden in the closure (as `Run` hides a service state).
 	## `run` gets the shared bytes of the fork and one chunk, and gives the next context (so its
@@ -231,7 +234,7 @@ Worker :: [].{
 	## the context, the shared bytes and the chunk. Both are pure. A result must not depend on
 	## the chunks a lane ran before: a context holds only constants and scratch.
 	kernel : Str, (List(U8) -> c), (c, List(U8), List(U8) -> (c, List(U8))) -> Worker.Kernel
-	kernel = |name, setup, run| { name, setup: |consts| lane_of(setup(consts), run) }
+	kernel = |name, setup, run| { name, setup: Box.box(|consts| lane_of(setup(consts), run)) }
 
 	## Run a turn to its end in Roc, with no host: each fork in order, each chunk on one lane
 	## made by `setup`, the join with the results in chunk order. `Err` names a kernel that
@@ -245,7 +248,7 @@ Worker :: [].{
 					Ok(k) => {
 						join = f.join
 						shared = f.shared
-						results = run_chunks(k.setup, f.consts, shared, f.chunks)
+						results = run_chunks(Box.unbox(k.setup), f.consts, shared, f.chunks)
 						Worker.run_turn(kernels, join(f.state, { results, shared }))
 					}
 					Err(_) => Err("no kernel ${f.kernel}")
@@ -354,7 +357,7 @@ Worker :: [].{
 				match services.get(si.to_u64()) {
 					Ok(s) =>
 						match s.kernels.get(ki.to_u64()) {
-							Ok(k) => (Ok(Box.box((k.setup)(bytes))), [])
+							Ok(k) => (Ok(Box.box((Box.unbox(k.setup))(bytes))), [])
 							Err(_) => crash "no kernel ${ki.to_str()} in service ${s.name}"
 						}
 					Err(_) => crash "no service ${si.to_str()}"
@@ -534,9 +537,14 @@ expect {
 doubles : Worker.Kernel
 doubles = Worker.kernel("doubles", |consts| consts.len(), |n, shared, chunk| (n, chunk.map(|b| b * 2 + n.to_u8_wrap() + shared.len().to_u8_wrap())))
 
-# Its setup crashes: no fork with no chunks may make a lane.
+# Its setup crashes: no fork with no chunks may make a lane. The context type is named
+# (`no_lane_setup`): with a free type there, `roc test --specialize=yes` crashed in monotype
+# (nightly-2026-12-16).
 no_lane : Worker.Kernel
-no_lane = Worker.kernel("no_lane", |_| crash "a lane for no chunks", |c, _, chunk| (c, chunk))
+no_lane = Worker.kernel("no_lane", no_lane_setup, |c, _, chunk| (c, chunk))
+
+no_lane_setup : List(U8) -> {}
+no_lane_setup = |_| crash "a lane for no chunks"
 
 # One phase: the message in chunks of 2 bytes, the results joined in chunk order. The state
 # counts the steps.

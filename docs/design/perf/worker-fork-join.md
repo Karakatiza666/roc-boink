@@ -535,5 +535,17 @@ Rows for `.tmp/perf/measure-later.md`:
 | Reset bound | 4 times the size after the first job, or 256 MiB | the larger of 4 times the size after the first message and 64 MiB; `globalThis.BOINK_LANE_BYTES` sets it | A small first job must not reset a lane after each message. |
 | Test knobs | env variables | `globalThis.BOINK_WORKERS`, `BOINK_FORK_SHUFFLE`, `BOINK_LANE_BYTES`, read when jobs.js starts | The page has no environment. |
 | Counters | `relayed` | `jobStats()` has `local`, `remote`, `missing`, `copied` (bytes the service workers copied for lanes) and `resets`; the page thread relays no chunk by construction | |
-| Tests | the F4 and F5 specs | `tests/e2e/fork_web.mjs` on `tests/spec/service/app_wide.roc`, an app of its own | With `Wide` and `Forks` in one `main`, the pinned Roc mixes up the kernels of the services (Forks answers go wrong, on the step 2 host too). |
+| Tests | the F4 and F5 specs | `tests/e2e/fork_web.mjs` on `tests/spec/service/app_wide.roc`, an app of its own | With `Wide` and `Forks` in one `main`, the pinned Roc mixed up the kernels of the services (Forks answers went wrong, on the step 2 host too). Worked around since perf-forkbug (section 18). |
 | Shared memory | later | the transport is in `work()` of jobs.js (ports, transferred buffers); docs/design/perf/web-shared-memory.md replaces it, the service and lane model stays | |
+
+## 18. Note: kernels of two forking services (perf-forkbug)
+
+| Topic | Note |
+| --- | --- |
+| Fault | The pinned Roc (nightly-2026-12-16, `--specialize=yes`) can run the `setup` of a kernel of another service when `main.services` has two forking services with kernels of different context types. The kernel record is right; its closure is not. The failing `--opt` mode moves with the rest of the program (docs/gpu/roc-compiler-bugs.md, bug 21). |
+| Trigger | The platform entries in the order `roc_fork_join`, `roc_kernel`, `roc_service`, with `roc_fork_join` matching `main.?services`. The repro gives the right answers with `roc_kernel` first. nightly-2026-12-25 gives the right answers. |
+| Workaround | `Worker.Kernel.setup` is `Box(List(U8) -> Worker.Lane)`: `Worker.kernel` boxes the closure, `kernel_step` and `run_turn` unbox it. The call is then an erased call. The public functions do not change. |
+| Tests | `tests/spec/service/app.roc` and `Services.roc` list `Wide.service` after `Forks.forker` (not opened). Without the workaround `service.scm` fails on the web (dev and speed) and on DVUI (dev). |
+| Platform option (not done) | Listing `roc_kernel` before `roc_fork_join`, or no `main.?services` match in `fork_join_for_host`, also avoided it in the repro. Platform files belong to other packages. |
+| `roc test` of core | Since step 1, `roc test --specialize=yes packages/core/main.roc` died in post-check `monotype`: the test kernel `no_lane` had a free context type. Its setup now has the type `List(U8) -> {}`; the 419 core expects pass. |
+| Section 16 | The `plain_of` path of `Worker.service` ("wrapped steps mixed up services") is probably the same fault. It stays. |

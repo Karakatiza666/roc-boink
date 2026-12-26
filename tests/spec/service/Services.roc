@@ -2,6 +2,7 @@ import core.Io
 import core.View
 import core.Worker
 import Forks
+import Wide
 
 ## The services of app.roc in the core vocabulary only, for the native apps beside it:
 ## app_dvui.roc (tests/spec/specs/service.scm on DVUI) and app_macos.roc (the macOS Linux test
@@ -13,8 +14,10 @@ Services := [].{
 	init : {} -> Services.Model
 	init = |{}| { log: [] }
 
+	## `Wide.service` is not opened: it is the second forking service of roc-compiler-bugs.md bug 21
+	## (as in app.roc), after `Forks.forker`.
 	entries : List(Worker.Service)
-	entries = [counter, boom, picky, Forks.other, Forks.forker]
+	entries = [counter, boom, picky, Forks.other, Forks.forker, Wide.service]
 
 	## The buttons and the log in a `column` element with the log in a `line` element.
 	view_of : Str, Str -> View(Services.Model)

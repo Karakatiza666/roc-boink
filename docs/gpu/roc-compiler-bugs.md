@@ -858,3 +858,58 @@ of them) and reads entry fields through helper methods; it has no `Dict`.
 
 **Repro:** `tests/dvui/compiler-repros/19-dict-insert-after-get-in-place/` (`run.sh ROC
 [seconds]`; core's `Query.roc` before the fix, `Remote.roc` and `main.roc`).
+
+## 21. Miscompile: a kernel of one forking service runs the `setup` closure of another service's kernel
+
+Upstream: not filed. A draft is in the perf-forkbug report (2026-12-26).
+
+Compilers: `nightly-2026-12-16-0107675` (the pin) has it. `nightly-2026-12-25-a513fe5` gives the right
+answers for the repro and for the same app on the DVUI platform's three entries.
+
+Shape: core `Worker.kernel(name, setup, run)` stores `setup: |consts| lane_of(setup(consts), run)`
+in a record. That lambda has one specialization for each lane context type `c`. `main.services` (an
+optional field of a nominal record) lists two forking services; their kernels have different
+context types. The platform provides `roc_fork_join`, `roc_kernel` and `roc_service`, in that order,
+and `roc_fork_join` matches `main.?services` with `Ok(_)`. Then `roc_kernel` finds the right kernel
+record (a `dbg` of its name is right), but its `setup` runs the setup of a kernel of the other
+service.
+
+| Build of the repro (`--specialize`, `--opt`) | Answers of "forker" (right: `6 8 10`, empty, `12`) |
+|---|---|
+| `yes`, `dev` | `0 0 0`, empty, `0` (wrong) |
+| `no`, `dev` | right |
+| `yes`, `speed` | right |
+| `no`, `speed` | right |
+| `yes`, `dev`, with `roc_kernel` listed before `roc_fork_join` | right |
+
+In the apps the failing mode moves with the rest of the program:
+
+| App (pinned Roc, `--specialize=yes`) | `--opt=dev` | `--opt=speed` |
+|---|---|---|
+| web, tests/spec/service/app.roc with `Wide.service` after `Forks.forker` | wrong (`0 0 0 zero 0 0 0`) | wrong (`0 0 0 zero 0 lost: ...`) |
+| web, the same with `Wide.service` before `Forks.other` | right | wrong (`1 1 1 zero 1 1 1`) |
+| DVUI, app_dvui.roc with `Wide.service` after `Forks.forker` | wrong | right |
+| DVUI, the same with `Wide.service` before `Forks.other` | right | right |
+
+A small change elsewhere can hide it: a pure copy of the host loop in a task of the same web app
+made the answers right. Without a platform (one `main!` that calls the same three functions) and
+with simpler types (one entry that returns a `U8`) it did not reproduce.
+
+In this repo: found in W11 step 5 (perf-010). The kernels of `tests/spec/service/Wide.roc` and
+`Forks.roc` in one `main` made the Forks answers wrong on the web, also on the step 2 host. Section 16
+of docs/design/perf/worker-fork-join.md also saw services mixed up when `Worker.service` wrapped its
+step in `forking`. Workaround (perf-forkbug): `Worker.Kernel.setup` is a `Box` of the function
+(`Box.box` in `Worker.kernel`, `Box.unbox` in `kernel_step` and `run_turn`), so the call is an erased
+call and not a lambda-set dispatch. With it the repro, the web app and the DVUI app give the right
+answers in both modes. tests/spec/service/app.roc and Services.roc list `Wide.service` after
+`Forks.forker`, so `tests/spec/specs/service.scm` fails without the workaround (web dev and speed,
+DVUI dev).
+
+Also found here: `roc test --specialize=yes packages/core/main.roc` (and `Worker.roc` alone) died
+with SIGSEGV in post-check `monotype` since W11 step 1 (79e1b00a). The cause was the test kernel
+`no_lane` of `Worker.roc`, whose setup is only a `crash`, so its context type was free. A named
+setup with the type `List(U8) -> {}` fixed it (all 419 core expects pass). Not reduced further.
+
+Repro: `tests/dvui/compiler-repros/21-fork-kernel-other-service/` (`run.sh ROC ZIG [ZigGlue.roc]`;
+`pf/W.roc` is a reduced copy of core `Worker`, `host.zig` drives the service "forker" as the hosts
+do; the glue is made with `roc glue` at each run).
