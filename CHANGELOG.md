@@ -2,6 +2,7 @@
 
 ### Changed
 
+- `core`: `Encoder.u32`, its 64-bit values and `Frame.Arrivals.answer` write each word with one bulk append, and `Frame.Arrivals.copy_into` copies blocks of 16 bytes. The bytes do not change.
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
 
 ## 0.0.9 (2026-12-26)

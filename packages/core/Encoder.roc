@@ -92,11 +92,9 @@ Encoder :: { bytes : List(U8) }.{
 	## One word.
 	u32 : Encoder, U32 -> Encoder
 	u32 = |e, w| {
-		bytes: e.bytes
-			.append(w.to_u8_wrap())
-			.append(w.shr_zf_wrap(8).to_u8_wrap())
-			.append(w.shr_zf_wrap(16).to_u8_wrap())
-			.append(w.shr_zf_wrap(24).to_u8_wrap()),
+		# One bulk append. The fallback must not name `e.bytes`: that keeps a second reference
+		# to the list, and each append copies it. `Err` is only for a count over 8.
+		bytes: w.to_u64().append_le_bytes_to(e.bytes, 4) ?? [],
 	}
 
 	## One word with the bits of the number.
@@ -376,8 +374,9 @@ Encoder :: { bytes : List(U8) }.{
 
 	# A 64-bit value: the low word first.
 	wide : Encoder, U64 -> Encoder
-	wide = |e, x|
-		e.u32(x.to_u32_wrap()).u32(x.shr_zf_wrap(32).to_u32_wrap())
+	wide = |e, x| {
+		bytes: x.append_le_bytes_to(e.bytes, 8) ?? [],
+	}
 }
 
 # The word at byte `at`; 0 past the end.
@@ -463,6 +462,32 @@ big = 0x1_0000_0002
 expect Encoder.new({}).bytes() == [1, 0, 0, 0]
 
 expect Encoder.new({}).u32(0x04030201).bytes() == [1, 0, 0, 0, 1, 2, 3, 4]
+
+expect Encoder.new({}).u32(0).u32(0xFFFFFFFF).bytes() == [1, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255]
+
+expect Encoder.new({}).wide(0).wide(0xFFFFFFFFFFFFFFFF).wide(0x0807060504030201).bytes() == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 1, 2, 3, 4, 5, 6, 7, 8]
+
+# Negative numbers, negative zero, infinity and the smallest subnormal keep their bits.
+expect words(Encoder.new({}).f32s([-1.0, -0.0, F32.from_bits(0xFF800000), F32.from_bits(0x00000001)])) == [0xBF800000, 0x80000000, 0xFF800000, 0x00000001]
+
+# A NaN is written with the bits that `to_bits` gives for it.
+expect {
+	nan = F32.from_bits(0x7FC00001)
+	words(Encoder.new({}).f32(nan)) == [nan.to_bits()]
+}
+
+# Many words. An append that copies the list makes this test very slow.
+expect {
+	n = 100_000.U32
+	var $e = Encoder.new({})
+	var $i = 0.U32
+	while $i < n {
+		$e = $e.u32($i)
+		$i = $i + 1
+	}
+	b = $e.bytes()
+	b.len() == 400_004 and U32.from_le_bytes(b, 4) == Ok(0) and U32.from_le_bytes(b, 400_000) == Ok(n - 1)
+}
 
 expect words(Encoder.new({}).f32(1.0)) == [0x3F800000]
 
