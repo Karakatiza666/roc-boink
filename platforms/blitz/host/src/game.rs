@@ -982,7 +982,8 @@ struct Loop {
     want: bool,
     /// A redraw of the loop's window is queued (T4).
     queued: bool,
-    /// The lists of the next turn's `Frame.Raw`: empty, or the contract word and records.
+    /// The lists of the next turn's `Frame.Raw`: empty, or the contract word and records
+    /// (`raw_lists`).
     reports: Vec<u8>,
     arrived: Vec<u8>,
     mail: Vec<u8>,
@@ -1110,9 +1111,9 @@ fn turn(n: u32) {
         }
         put(&mut fixed, &[w, h, scale.to_bits(), n]);
         crate::controls::put(&mut fixed, n == 0, &surface, w, h, scale);
-        // Each list is copied once, into its Roc block; an empty one is a list of length 0.
-        // The buffers keep their capacity.
-        let raw = Raw { fixed: list(&fixed), events: list(&l.reports), readbacks: list(&l.arrived), mail: list(&l.mail) };
+        // Each list is copied once, into its Roc block. The buffers keep their capacity.
+        let [events, readbacks, mail] = raw_lists(l);
+        let raw = Raw { fixed: list(&fixed), events: list(events), readbacks: list(readbacks), mail: list(mail) };
         l.fixed = fixed;
         l.reports.clear();
         if !mutant("game-answers-twice") {
@@ -1141,6 +1142,13 @@ fn turn(n: u32) {
     refresh(out.changed, ns, idle);
     // After the refresh: its epoch is not a write that wakes an idle loop.
     with(|l| l.epoch = crate::engine::epoch());
+}
+
+/// The `events`, `readbacks` and `mail` of `Frame.Raw`, each with the contract word, also
+/// with no record, as on the other hosts: core's `Arrivals.answer` appends to it.
+fn raw_lists(l: &Loop) -> [&[u8]; 3] {
+    const NO_RECORDS: [u8; 4] = 1u32.to_le_bytes();
+    [&l.reports, &l.arrived, &l.mail].map(|b| if b.is_empty() { &NO_RECORDS[..] } else { &b[..] })
 }
 
 /// Show what the turn wrote (design 4.5): the engine calls the holes of the labels that are set.
@@ -1806,6 +1814,16 @@ mod tests {
         report(&mut r, 0x8001, &[3], "read!");
         report(&mut r, 0x8004, &[], "a");
         assert_eq!(r, bytes(&[1, 0x0005_8001, 3, 5, 0x64616572, 0x21, 0x0003_8004, 1, 0x61]));
+    }
+
+    #[test]
+    fn empty_raw_lists_keep_the_contract_word() {
+        let mut l = Loop::default();
+        assert_eq!(raw_lists(&l), [&bytes(&[1])[..]; 3]);
+        answer(&mut l.mail, 5, 9, 0, 200, &[]);
+        let [events, readbacks, mail] = raw_lists(&l);
+        assert_eq!((events, readbacks), (&bytes(&[1])[..], &bytes(&[1])[..]));
+        assert_eq!(mail, bytes(&[1, 8, 5, 9, 0, 0, 0, 200, 0]));
     }
 
     #[test]
