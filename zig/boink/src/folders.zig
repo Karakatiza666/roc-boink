@@ -12,6 +12,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const plugin_pathm = @import("plugin_path.zig");
 
 /// The directories of an app that are not for plugins: boink and the app use them.
 const reserved = [_][]const u8{ "www", "routes" };
@@ -117,8 +118,7 @@ pub fn inside(a: std.mem.Allocator, io: Io, app_dir: []const u8, path: []const u
         error.OutOfMemory => return e,
         else => return false,
     };
-    const base = std.mem.trimEnd(u8, top, "/\\");
-    return std.mem.startsWith(u8, real, base) and real.len > base.len and std.fs.path.isSep(real[base.len]);
+    return plugin_pathm.allowed(real, try plugin_pathm.roots(a, top));
 }
 
 const Walk = struct {

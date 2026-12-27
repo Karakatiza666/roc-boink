@@ -106,6 +106,7 @@
 
 ### Fixed
 
+- Security: a plugin could make boink read a file outside the app directory, and put its bytes into the app. A Roc plugin, which only computes, could do this with a path in `deps` (`../../.ssh/id_ed25519`) or with an `import "file"` in the text that it gave. Such a path must now be inside the app directory, also after links are followed (PLUGIN PATH). A file that a plugin claims beside the app file must not be a link that leaves the app directory, as in a plugin folder. A plugin name must be one directory name. [GUIDE](docs/GUIDE.md#plugins).
 - `boink dev`: the page loads again when a file in `www/` changes, also in a subdirectory. It keeps the model and the markup edits since the last build.
 - `boink dev` serves the Boink logo as `favicon.svg` and `favicon.ico` for an app with no icon of its own. They were 404.
 - `import "file"` works in the script of a `.boink` file. The path starts at the directory of that file. It was `file not found`.
