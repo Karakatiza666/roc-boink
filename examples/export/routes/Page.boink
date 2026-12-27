@@ -1,0 +1,7 @@
+<div id="home">
+	<boink:title>Static export example</boink:title>
+	<boink:head><meta name="description" content="A small documentation site that boink writes as HTML files." /></boink:head>
+	<h1>Static export example</h1>
+	<p>This site is a Boink app. <code>boink build</code> writes an HTML file for each page, and the app starts in the browser on top of it.</p>
+	<p><a id="start" href={Route.href(DocsSlug({ slug: "start" }))}>Get started</a></p>
+</div>

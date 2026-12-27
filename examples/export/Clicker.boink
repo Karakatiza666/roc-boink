@@ -1,0 +1,7 @@
+<script lang="roc" component>
+# A live component: its state is a field of the page that uses it.
+Props : { label : Str }
+Binds : { n : U64 }
+</script>
+
+<button class="clicker" onclick={|_| n = n + 1}>{label}: {n}</button>

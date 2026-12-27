@@ -8,6 +8,7 @@
 #   more   with more/: a page behind a guard, one with no `pages`, and a live title. The layout and the
 #          titles are live
 #   one    tests/static_dom/one: an app with no routes, whose static parts are filled after a repair
+#   example  examples/export, the app that a reader copies
 #
 # Usage: static-dom.sh <roc> [case ...]. Linux on x86_64 only, as the export. Work files:
 # .tmp/static-dom-* (two levels below the repo root, as the app, so its platform paths hold).
@@ -41,10 +42,14 @@ build() {
 # words FILE WORD: how often WORD is in the file.
 words() { grep -ao "$2" "$1" | wc -l; }
 
-for case in "${@:-all more one}"; do for case in $case; do
+for case in "${@:-all more one example}"; do for case in $case; do
 	app=.tmp/static-dom-$case
 	rm -rf "$app" "$app-live"
-	if [ "$case" = one ]; then cp -r tests/static_dom/one "$app"; else
+	if [ "$case" = one ]; then cp -r tests/static_dom/one "$app"
+	elif [ "$case" = example ]; then
+		cp -r examples/export "$app"
+		rm -rf "$app/dist" "$app/.boink"
+	else
 		cp -r tests/static_dom "$app"
 		[ "$case" != more ] || cp -r tests/static_dom/more/. "$app/routes/"
 		rm -r "$app/more" "$app/one"
@@ -59,14 +64,18 @@ for case in "${@:-all more one}"; do for case in $case; do
 	build "$app-live" --live
 	base=/site
 	[ "$case" != one ] || base=
+	[ "$case" != example ] || base=/export
 	timeout 300 node tests/e2e/static_dom.mjs "$app/dist" "$app-live/dist" $base || fail=1
 	wasm=$(ls "$app"/dist/_boink/app.*.wasm)
 	full=$(ls "$app-live"/dist/_boink/app.*.wasm)
 	grep '^wasm:' "$app.log" || bad "$case: no line of the wasm in the summary"
-	[ "$(words "$full" ONLYHTML)" -gt 0 ] || bad "$case: the live wasm has no text"
-	[ "$(words "$wasm" INWASM)" -gt 0 ] || bad "$case: a live text is not in the wasm"
+	# A text of a static part, and one of a live part.
+	only=ONLYHTML in=INWASM
+	if [ "$case" = example ]; then only='does not change' in='and read on'; fi
+	[ "$(words "$full" "$only")" -gt 0 ] || bad "$case: the live wasm has no text"
+	[ "$(words "$wasm" "$in")" -gt 0 ] || bad "$case: a live text is not in the wasm"
 	if [ "$case" != more ]; then
-		[ "$(words "$wasm" ONLYHTML)" = 0 ] || { bad "$case: static text is in the wasm"; grep -ao '[ -~]\{0,60\}ONLYHTML' "$wasm" | head; }
+		[ "$(words "$wasm" "$only")" = 0 ] || { bad "$case: static text is in the wasm"; grep -ao "[ -~]\{0,60\}$only" "$wasm" | head; }
 	fi
 	! grep -q 'STATIC SCRIPT' "$app.log" || bad "$case: a warning of a script"
 done; done
