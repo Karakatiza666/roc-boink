@@ -62,20 +62,18 @@ phys_next = |s, k, parts|
 	} else {
 		consts = Service.consts(s)
 		# The constant bytes (the meshes) never change in the life of a service: stamp 1.
-		Fork(
-			{
-				kernel: Service.kernel,
-				stamp: 1,
-				consts,
-				shared: [],
-				chunks: parts,
-				state: s,
-				join: |s2, joined| {
-					(s3, k3, p3) = Service.resume(s2, k, joined.results)
-					phys_next(s3, k3, p3)
-				},
+		Fork({
+			kernel: Service.kernel,
+			stamp: 1,
+			consts,
+			shared: [],
+			chunks: parts,
+			state: s,
+			join: |s2, joined| {
+				(s3, k3, p3) = Service.resume(s2, k, joined.results)
+				phys_next(s3, k3, p3)
 			},
-		)
+		})
 	}
 
 expect RoccoWorker.phys.name == "phys"
