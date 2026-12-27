@@ -1,0 +1,7 @@
+── ● NAME TAKEN ── Parent.boink:11:2
+
+11 | 	<Io />
+     	^
+
+The name `Io` is taken: this template needs `core.Io`, so no template beside it, and not itself, can be `Io`. Rename your file, for example to `IoView.boink`.
+

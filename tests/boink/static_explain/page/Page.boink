@@ -1,6 +1,6 @@
 <script lang="roc">
 import core.Ctx
-import Box
+import Pad
 
 Model : { n : U64, open : Bool }
 
@@ -24,8 +24,8 @@ rows = ["The first row of the list", "The second row of the list"]
 	<ul>{#each rows as row, i (row)}<li>{i}: {row}, from a constant list</li>{/each}</ul>
 	<p>{"Short"}</p>
 	{#if open}<p>A text in a block on the state, which the exported page does not have.</p>{/if}
-	<Box label="Static">The content of the first box</Box>
-	<Box label={"Clicks: ${n.to_str()}"}><p>The content of the second box, which is the same for every reader of the page.</p></Box>
+	<Pad label="Static">The content of the first box</Pad>
+	<Pad label={"Clicks: ${n.to_str()}"}><p>The content of the second box, which is the same for every reader of the page.</p></Pad>
 	<style>
 		main { font-family: sans-serif; margin: 16px; color: teal; }
 	</style>

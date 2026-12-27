@@ -1,0 +1,7 @@
+── ● BIND ── Bad.boink:6:9
+
+6 | 	<input bind:this={s} />
+    	       ^
+
+`bind:this`: version 1 has `bind:value` and `bind:checked`. `bind:group` is on `<input type="radio">` and `<input type="checkbox">`.
+

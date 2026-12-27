@@ -1,0 +1,14 @@
+── ○ STYLE ── Page.boink:6:11
+
+6 | 	<p style:widht={x} style:fontSize={x}>a</p>
+    	         ^
+
+`style:widht`: `widht` is no CSS property that boink knows, and the browser ignores a misspelled one. Did you mean `style:width`?
+
+── ○ STYLE ── Page.boink:6:27
+
+6 | 	<p style:widht={x} style:fontSize={x}>a</p>
+    	                         ^
+
+`style:fontSize`: `fontSize` is no CSS property that boink knows, and the browser ignores a misspelled one. Did you mean `style:font-size`?
+

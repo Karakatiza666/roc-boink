@@ -1,0 +1,7 @@
+<script lang="roc">
+import dvui.Dvui
+
+Model : { l : Dvui.Latency }
+</script>
+
+<window title="a" latency="smooth"><label>a</label><window title="b" latency={l}><label>b</label></window></window>
