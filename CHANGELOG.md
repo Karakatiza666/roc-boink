@@ -14,6 +14,8 @@
 
 ### New
 
+- A phone app sets its own icon and launch image: `APP_ICON` and `LAUNCH_IMAGE` (PNG files) for `apk.sh`, `--icon` and `--launch-image` for `ios.sh link`. The iOS options have not been run on a Mac.
+- `apk.sh` uses the NDK toolchain of the machine, not only the Linux one. Only Linux has been tried.
 - `boink dev` without `--port` takes the next free port when 8788 is in use, up to 8807, and prints the port it took. A busy port of `--port=N` is still an error.
 - DVUI: `Dvui.latency(Low)` or `Dvui.latency(Smooth)` on the main window sets the frame latency of a GPU window app. `Low` (the default) queues 1 frame. `Smooth` queues 2: fewer dropped frames under a high GPU load, about one refresh more input lag. Builds with no GPU host ignore it.
 - `core.Worker`: a service step can fork (docs/design/perf/worker-fork-join.md, W11). `Worker.forking` makes a service whose step gives a `Worker.Turn`: `Done(state, answer)`, or `Fork` with chunks of bytes, the name of a kernel and a join. `Worker.kernel` makes a kernel (`setup` from constant bytes, `run` for one chunk). The join gets the results in chunk order and can fork again. `Worker.run_turn` runs a turn in Roc with no host (the sequential path).

@@ -6,13 +6,15 @@
 #   scripts/ios.sh test oldest|newest OUT boots an iPhone on that runtime, plays every case, checks them with tests/ios/check.py
 #   scripts/ios.sh mutants OUT            on the booted simulator: each mutant of tests/ios/app_mutants.py must fail
 #   scripts/ios.sh live-host sim|device   swiftc builds Core, Render and Live into .tmp/ios/live/<slice>/libboink_host.a
-#   scripts/ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME]
+#   scripts/ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME] [--icon PNG] [--launch-image PNG]
 #                                         marks the app archive APP_A for iOS (boink ios-retag, on a copy), links it with the host, the
 #                                         engine (zig build ios-engine) and the parser into OUT.app; sim: signed ad hoc; device: signed
 #                                         with IDENTITY, else unsigned (a device needs a provisioning profile of the developer);
 #                                         SCHEME: the app opens `SCHEME://...` links (CFBundleURLTypes; a-z, then a-z 0-9 + - .);
 #                                         --name: the name under the icon and of the executable (default: OUT without .app); --version: the version that
-#                                         people see (default 1.0); --build: the build number, which a store wants to grow (default 1)
+#                                         people see (default 1.0); --build: the build number, which a store wants to grow (default 1);
+#                                         --icon: the app icon, a 1024 x 1024 PNG with no transparency; --launch-image: the image of the
+#                                         launch screen, a square PNG whose pixel size is 3 times its size in points (both default to the Boink logo)
 # Paths are from the repository root. Build files: .tmp/ios. Environment: IOS_MIN (default 17.0), DEVELOPER_DIR, BOINK (default zig-out/bin/boink), IOS_HOST_LIB, IOS_ENGINE_LIB,
 # IOS_ANIM_LIB (the libraries of link; defaults: the outputs of live-host, zig build ios-engine and zig build anim-test).
 #
@@ -24,7 +26,7 @@ SELF=$(cd "$(dirname "$0")" && pwd)
 KIT=""
 if [ -f "$SELF/app/Info.plist" ]; then
 	KIT=$SELF
-	[ "${1:-}" = link ] || { echo "ios: usage: sh ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME]" >&2; exit 2; }
+	[ "${1:-}" = link ] || { echo "ios: usage: sh ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME] [--icon PNG] [--launch-image PNG]" >&2; exit 2; }
 	WORK=$(mktemp -d "${TMPDIR:-/tmp}/boink-ios.XXXXXX")
 	trap 'rm -rf "$WORK"' EXIT
 	BOINK=${BOINK:-boink}
@@ -188,10 +190,23 @@ swift_check() {
 	fi
 }
 
+# The catalog $ASSETS in DIR, with the app's icon and launch image in place of the Boink logo ("" keeps the logo).
+app_assets() { # DIR ICON LAUNCH_IMAGE
+	cp -R "$ASSETS" "$1"
+	if [ -n "$2" ]; then cp "$2" "$1/AppIcon.appiconset/AppIcon-1024.png"; fi
+	if [ -n "$3" ]; then
+		rm "$1/LaunchLogo.imageset/"*.png
+		cp "$3" "$1/LaunchLogo.imageset/LaunchLogo.png"
+		cat >"$1/LaunchLogo.imageset/Contents.json" <<'JSON'
+{ "images" : [ { "filename" : "LaunchLogo.png", "idiom" : "universal", "scale" : "3x" } ], "info" : { "author" : "xcode", "version" : 1 } }
+JSON
+	fi
+}
+
 # link SLICE APP_A OUT.app [options]: the app bundle of a Roc app.
 link() {
-	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" a host engine anim tmp
-	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { echo "ios link: usage: link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME] (APP_A: boink build --target=arm64mac)" >&2; exit 2; }
+	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" icon="" launch_image="" png assets a host engine anim tmp
+	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { echo "ios link: usage: link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME] [--icon PNG] [--launch-image PNG] (APP_A: boink build --target=arm64mac)" >&2; exit 2; }
 	shift 3
 	while [ $# -gt 0 ]; do
 		case $1 in
@@ -201,6 +216,8 @@ link() {
 		--build) build=$2; shift 2 ;;
 		--sign) sign=$2; shift 2 ;;
 		--scheme) scheme=$2; shift 2 ;;
+		--icon) icon=$2; shift 2 ;;
+		--launch-image) launch_image=$2; shift 2 ;;
 		*) echo "ios link: unknown option $1" >&2; exit 2 ;;
 		esac
 	done
@@ -208,6 +225,9 @@ link() {
 	"") ;;
 	http | https | [!a-z]* | *[!a-z0-9+.-]*) echo "ios link: --scheme $scheme: a lower-case letter, then a-z, 0-9, + - . (not http or https)" >&2; exit 2 ;;
 	esac
+	for png in "$icon" "$launch_image"; do
+		[ -z "$png" ] || { [ -f "$png" ] && [ "$(head -c 4 "$png" | tail -c 3)" = PNG ]; } || { echo "ios link: $png: not a PNG file" >&2; exit 2; }
+	done
 	slice "$which"
 	name=${name:-$(basename "$out" .app)}
 	case $name in */*) echo "ios link: --name $name: the name cannot have a /" >&2; exit 2 ;; esac
@@ -235,7 +255,9 @@ link() {
 	"$BOINK" ios-retag "$which" "$tmp/app.a"
 	# The host has `main` (@main): force_load takes all of it; the engine and the parser give what the app and the host use.
 	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/app.a" "$engine" "$anim" -Xlinker -dead_strip -o "$out/$name"
-	xcrun actool "$ASSETS" --compile "$out" --platform "$SDK" --minimum-deployment-target "${IOS_MIN:-17.0}" \
+	assets=$tmp/Assets.xcassets
+	app_assets "$assets" "$icon" "$launch_image"
+	xcrun actool "$assets" --compile "$out" --platform "$SDK" --minimum-deployment-target "${IOS_MIN:-17.0}" \
 		--app-icon AppIcon --target-device iphone --output-partial-info-plist "$tmp/assets-partial.plist" >/dev/null
 	# Info.plist: the template, the icon keys of actool and the app's identity. The URL type of the scheme: onOpenURL of the
 	# live app gives its links to the router (boink_engine_nav_link).

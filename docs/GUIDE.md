@@ -2916,7 +2916,21 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 
 ## Launch screen and icon of a phone app
 
-An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later; a window background on Android 10 and 11). To use your own, put a resource of the same name in the host project (`drawable/splash_icon`, `color/boink_splash_background`, `mipmap/ic_launcher_foreground`, `color/ic_launcher_background`). On iOS replace `LaunchLogo`, `LaunchBackground` and `AppIcon` in `Assets.xcassets` of the host.
+An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. To use your own, give the packaging step a PNG file for each:
+
+| Image | Android (`apk.sh`, environment) | iOS (`ios.sh link`, option) |
+|---|---|---|
+| The icon | `APP_ICON=icon.png`: square, at least 432 x 432 px. The system cuts its corners, to a circle on many phones | `--icon icon.png`: 1024 x 1024 px, no transparency |
+| The image of the launch screen | `LAUNCH_IMAGE=launch.png`: square. Keep the art in its middle two thirds (576 x 576 px), because Android 12 and later cuts it to a circle | `--launch-image launch.png`: square. Its size in points is a third of its size in pixels, so 384 x 384 px shows at 128 pt |
+
+```sh
+APP_ICON=icon.png LAUNCH_IMAGE=launch.png sh <platform>/android/apk.sh apk out arm64-v8a=app-arm64.a
+sh <platform>/ios/ios.sh link sim app.a Notes.app --icon icon.png --launch-image launch.png
+```
+
+`boink dev` has no option of its own for these. Its Android build reads the two variables from the environment, and its iOS link shows the Boink logo.
+
+The background colors have no option. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later, a window background on Android 10 and 11), and the colors are the resources `color/boink_splash_background` and `color/ic_launcher_background` of the host project. On iOS the color is `LaunchBackground` in `Assets.xcassets` of the host.
 
 ## Run a web app in dev mode
 
