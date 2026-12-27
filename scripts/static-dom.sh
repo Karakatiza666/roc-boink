@@ -51,6 +51,11 @@ for case in "${@:-all more one}"; do for case in $case; do
 	fi
 	cp -r "$app" "$app-live"
 	build "$app"
+	# With the static text in the export program too, the files are the same (statichtml.zig).
+	rm -rf "$app-whole"
+	mv "$app/dist" "$app-whole"
+	build "$app" --whole
+	diff -r "$app-whole" "$app/dist" >/dev/null || bad "$case: not the files of --whole"
 	build "$app-live" --live
 	base=/site
 	[ "$case" != one ] || base=

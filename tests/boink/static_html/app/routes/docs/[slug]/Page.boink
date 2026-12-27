@@ -1,0 +1,16 @@
+<script lang="roc">
+import Guide
+
+Params : { slug : Str }
+
+pages : List(Params)
+pages = [{ slug: "guide" }, { slug: "x" }]
+</script>
+
+<article>
+	<boink:title>{params.slug}</boink:title>
+	{#match params.slug}
+		{:case "guide"}<Guide />
+		{:case _}<p>Another <b>document</b><br></p>
+	{/match}
+</article>

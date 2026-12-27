@@ -1,0 +1,5 @@
+<script component lang="roc">
+Binds : {}
+</script>
+
+<b class="both">In HTML and in SVG <br> &amp; <i>&lt;i&gt;</i></b>

@@ -1,0 +1,8 @@
+<script lang="roc" component>
+import Tree
+
+# It uses itself: its text stays in the program, which knows how deep each one is.
+Binds : { node : Tree }
+</script>
+
+<li><p>A node <b>of the tree</b> {node.name}</p>{#if node.open}<ul>{#each node.kids as k (k.id)}<Branch bind:node={k} />{/each}</ul>{/if}</li>

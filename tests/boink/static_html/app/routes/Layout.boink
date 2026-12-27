@@ -1,0 +1,14 @@
+<script lang="roc">
+Model : { n : U64 }
+
+init : Str -> Model
+init = |_| { n: 1 }
+</script>
+
+<div id="page">
+	<boink:title>The &lt;site&gt;</boink:title>
+	<boink:head><meta name="description" content="A static &quot;tag&quot;" /><link rel="icon" href="/i.png" /></boink:head>
+	<header><b>The site</b> <button onclick={|_| n = n + 1}>{n}</button> after <i>it</i></header>
+	<main>{@render children()}</main>
+	<footer><p>The foot</p></footer>
+</div>
