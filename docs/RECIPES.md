@@ -300,7 +300,7 @@ boink build --opt=speed --output=build/ssr/server examples/ssr/server.roc
 BOINK_WWW=build/ssr/release/dist PORT=8080 build/ssr/server
 ```
 
-One server binary serves either flavor: `BOINK_WWW` (default `dist`) names the site it serves. The server reads `dist/index.html` at start (it must have a `<title>` and an empty `<div id="app"></div>`: `Shell.fits`) and serves `dist/_boink/` at `/_boink/*`: the hashed files for a year, `boot.js` with revalidation. The server never knows the hashed names; they are in the shell. The router add-on (`_boink/router.<hash>.js`) is in the site, and the boot loads it, so the page needs no `addons` of its own. The check flavor adds `client/check-hook.js` and `check-repairs.js` to `_boink/` and a script tag for the hook before the boot. `.boink/` in `.gitignore` keeps the copies out of git.
+One server binary serves either flavor: `BOINK_WWW` (default `dist`) names the site it serves. The server reads `dist/index.html` at start (it must have a `<title>`, a `</head>` and an empty `<div id="app"></div>`: `Shell.fits`) and serves `dist/_boink/` at `/_boink/*`: the hashed files for a year, `boot.js` with revalidation. The server never knows the hashed names; they are in the shell. The router add-on (`_boink/router.<hash>.js`) is in the site, and the boot loads it, so the page needs no `addons` of its own. The check flavor adds `client/check-hook.js` and `check-repairs.js` to `_boink/` and a script tag for the hook before the boot. `.boink/` in `.gitignore` keeps the copies out of git.
 
 ### Per request
 
@@ -317,7 +317,7 @@ reply_for = |shell, raw_path, raw_query| {
 		Redirect(r) => Ok(Moved(302, Route.href(r)))
 		Show => {
 			status = match Route.parse(url) { Path(_) => 404, _ => 200 }
-			Ok(Page(status, Shell.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), flags)))
+			Ok(Page(status, Shell.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), Html.head_of(Routes.view, model), flags)))
 		}
 	}
 }
@@ -326,13 +326,15 @@ reply_for = |shell, raw_path, raw_query| {
 1. The flags are one string of three lines: the URL (the raw path and the raw query, percent-encoded as in the request line), the history index (0 for a new page) and the note, which is the data the server adds for this request. `Routes.start(flags)` makes the model of that exact string, as the browser makes it from the same string.
 2. A guard may refuse the page: `Routes.verdict(model)` is `Redirect(route)` and the answer is a 302 to `Route.href(route)`. The body of a refused page is never rendered.
 3. `Html.render(Routes.view, model)` is the body, with the hydration markers. `Html.title_of(Routes.view, model)` is the title that the browser would show (the last `<boink:title>` that the render shows).
-4. `Shell.page(shell, body, title, flags)` makes the page from `dist/index.html`:
+4. `Html.head_of(Routes.view, model)` is the `<meta>` and `<link>` elements of the page's `<boink:head>`s, escaped, `""` with none ([GUIDE](GUIDE.md)).
+5. `Shell.page(shell, body, title, head, flags)` makes the page from `dist/index.html`, with `head` at the end of its `<head>`:
 
 ```html
 <!DOCTYPE html>
 <html lang="en"><head>...<title>TITLE, escaped</title>
 <link rel="modulepreload" href="/_boink/runtime.3f9a1c07.js">
 <script type="module" src="/_boink/boot.js"></script>
+<meta name="description" content="..." data-boink-head>
 </head><body><script type="application/json" id="boink-flags">"FLAGS as a JSON string literal"</script>
 <div id="app">BODY</div></body></html>
 ```
