@@ -1,5 +1,5 @@
 ---
-description: "HTML and CSS in a Blitz window: what works as in a browser, links, images and fonts, several windows and the elements that are missing."
+description: "See what HTML and CSS do in a Blitz window: links, images, fonts, several windows and the elements that are missing."
 ---
 
 A Blitz window shows HTML elements and lays them out with CSS. Flexbox, margins, fonts, colors, `<style>` blocks and [`class:`](/docs/boink/class) work as you use them on the web.
@@ -76,7 +76,7 @@ init! = |_args, _ctx| {
 <img src="asset:logo" alt="Logo" />
 ```
 
-For a file, compile it in with `import "assets/logo.png" as logo_png : List(U8)` and pass `logo_png` as the bytes. A task can add more assets while the app runs, for example bytes that it got over HTTP.
+For a file, compile it into the program with `import "assets/logo.png" as logo_png : List(U8)` and pass `logo_png` as the bytes. A task can add more assets while the app runs, for example bytes that it received over HTTP.
 
 ## Several windows
 
@@ -101,11 +101,11 @@ Each window is a document of its own, so put the styles that a window needs insi
 
 | Feature | In a Blitz window |
 |---|---|
-| `<input>` of type `date`, `time`, `datetime-local`, `color` | No editor and no picker: typing changes nothing |
+| `<input>` of type `date`, `time`, `datetime-local`, `color` | No editor and no picker, so typing changes nothing |
 | `contenteditable` | Cannot be edited |
 | `popover`, `popovertarget` | Show nothing |
 | An unknown `type` of `<input>` | Is not a text field |
 
-Use text fields or controls of your own. A table keeps the nesting that you write; boink warns with `TABLE CONTENT` about text or elements directly in a table.
+Use text fields or controls of your own. A table keeps the nesting that you write, and boink warns with `TABLE CONTENT` about text or elements directly in a table.
 
 See also [Keyboard](/docs/blitz/keyboard) and [Form fields](/docs/blitz/form-fields).

@@ -1,5 +1,5 @@
 ---
-description: "Modal dialogs in a Blitz window: ctx.show_modal!, closing with Escape or a button, focus, and what differs from a browser."
+description: "Open modal dialogs in a Blitz window with ctx.show_modal!, close them with Escape or a button, and see their focus behavior and differences from a browser."
 ---
 
 A `<dialog>` opens as a modal with `ctx.show_modal!` and closes with `ctx.close_modal!`. Both take a CSS selector, and act after the update. The same calls work on the web.
@@ -37,16 +37,16 @@ The dialog is drawn in your window. It is not a window of the operating system.
 
 | Point | What happens |
 |---|---|
-| Focus | Goes into the dialog: its first element with `autofocus`, else the first that can take it |
+| Focus | Moves into the dialog, to its first element with `autofocus`, else to the first element that can take it |
 | The page behind | Clicks reach no handler, and Tab stays in the dialog |
 | Escape | Sends `cancel` to the dialog, then closes it |
 | A second `show_modal!` of another dialog | Opens over the first. Escape closes the top one |
 
-When the dialog closes, the focus returns to where it was, and the dialog gets `close`.
+When the dialog closes, the focus returns to where it was, and the dialog gets the `close` event.
 
-## Keep the model in step
+## Keep the model synchronized
 
-A dialog can close without your code: by Escape or by a button in `<form method="dialog">`. If the model has a field that says whether it is open, set it in the dialog's `onclose` handler.
+A dialog can close without your code, by Escape or by a button in `<form method="dialog">`. If a field of the model records whether the dialog is open, set that field in the dialog's `onclose` handler.
 
 ## Limits of Blitz
 
@@ -56,4 +56,4 @@ A dialog can close without your code: by Escape or by a button in `<form method=
 
 ## Closing the window
 
-While a [`<boink:leave>`](/docs/boink/boink-leave) guard holds, closing the window or quitting asks "Discard unsaved changes?" with Discard and Cancel.
+A [`<boink:leave>`](/docs/boink/boink-leave) element is active while it is mounted and its condition is true. Closing the window or quitting then opens a dialog that asks "Discard unsaved changes?" with Discard and Cancel.

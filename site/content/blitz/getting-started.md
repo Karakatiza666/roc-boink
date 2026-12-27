@@ -1,5 +1,5 @@
 ---
-description: "Make a desktop app with Boink on Blitz: HTML and CSS drawn in a native window. What to install, the first window and what differs from the web."
+description: "Make a desktop app with Boink on Blitz, which draws HTML and CSS in a native window: what to install, your first window and the differences from the web."
 ---
 
 On Blitz your app is a native program with its own window. You write the same `.boink` templates, HTML elements and CSS as for the web. [Blitz](https://github.com/DioxusLabs/blitz) draws them. There is no browser and no WebAssembly.
@@ -22,9 +22,9 @@ cd my-window
 boink dev app.roc
 ```
 
-A window opens with a counter. Edit `Counter.boink` and save: the window follows. See [Dev mode](/docs/blitz/dev-mode).
+A window opens with a counter. Edit `Counter.boink` and save, and the window shows the change. See [Dev mode](/docs/blitz/dev-mode).
 
-The view is a page as you know it from the web:
+You write the view as you write a web page:
 
 ```boink Counter.boink
 <script lang="roc">
@@ -47,23 +47,23 @@ init! = |_args, _ctx| { count: 0 }
 </main>
 ```
 
-`<boink:title>` sets the title of the window. The first argument of `init!` holds the arguments of the command line, one on each line.
+`<boink:title>` sets the title of the window. The first argument of `init!` contains the arguments of the command line, one on each line.
 
 ## What differs from the web
 
-`app.roc` names the Blitz platform. The template does not change. What changes is what is around the page:
+`app.roc` names the Blitz platform. The template stays the same, but the environment around the page differs:
 
 | On the web | On Blitz |
 |---|---|
 | An address bar and history | None. A [routed app](/docs/boink/routing) works, and draws its own Back button |
-| A link inside the app, `href="/about"`, opens a page | In a routed app it opens the page. With no routes it opens nothing: keep the place in the model |
+| A link inside the app, `href="/about"`, opens a page | In a routed app it opens the page. With no routes it opens nothing, so keep the current place in the model |
 | A link to another site | `http`, `https` and `mailto` open in the user's browser or mail program. Other schemes open nothing |
-| [`<boink:port>`](/docs/boink/boink-port) talks to JavaScript | The compile error `SUBSCRIPTION` |
-| Files and programs are closed to a page | The app can [use them](/docs/blitz/system) |
+| [`<boink:port>`](/docs/boink/boink-port) connects to JavaScript | The compile error `SUBSCRIPTION` |
+| A page has no access to files and programs | The app can [use them](/docs/blitz/system) |
 | Images load from a URL | Images are [compiled into the app](/docs/blitz/html-css#images-and-fonts) |
 
-## Go on
+## Next steps
 
 - [HTML and CSS in a window](/docs/blitz/html-css)
 - [Form fields](/docs/blitz/form-fields), [Modal dialogs](/docs/blitz/dialogs) and [Keyboard](/docs/blitz/keyboard)
-- [Release bundle](/docs/blitz/release): give the app to other people.
+- [Release bundle](/docs/blitz/release), to give the app to other people

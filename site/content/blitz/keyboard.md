@@ -1,5 +1,5 @@
 ---
-description: "Keyboard in a Blitz window: keys for the whole window, keys on one element, and the key behaviors of a browser that are missing."
+description: "Handle keys in a Blitz window, for the whole window or for one element, and see which key behaviors of a browser are missing."
 ---
 
 To react to keys wherever the focus is, use [`<boink:window>`](/docs/boink/boink-window). For the keys of one element, put `onkeydown` on it.
@@ -25,9 +25,9 @@ init! = |_args, _ctx| { x: 0, y: 0 }
 </main>
 ```
 
-The handler of `<boink:window>` gets the name of the key as text, such as `"Enter"`, `"a"` or `"ArrowLeft"`. It listens while the part of the page that holds it is shown, so an `{#if}` around it turns it on and off.
+The handler of `<boink:window>` gets the name of the key as text, such as `"Enter"`, `"a"` or `"ArrowLeft"`. The element listens while the part of the page that contains it is mounted, so an `{#if}` around it turns it on and off.
 
-`onkeydown` on an element gets a record with `key`, `code`, `mods` and `repeat`. A shortcut is then `if e.key == "s" and e.mods.primary { ... }`. `primary` is the shortcut key of the system. See [on events](/docs/boink/events).
+An `onkeydown` handler on an element gets a record with `key`, `code`, `mods` and `repeat`. To test for a shortcut, write `if e.key == "s" and e.mods.primary { ... }`. `primary` is the shortcut key of the system. See [on events](/docs/boink/events).
 
 ## What a browser does and Blitz does not
 
