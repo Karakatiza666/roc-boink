@@ -32,15 +32,15 @@ boink build --output=my-app app.roc
 
 The program prints one line for each step and ends with exit code 0, or 1 at the first step that fails. A script with no window steps opens no window, so it runs on a server too.
 
-A selector is like CSS: `button`, `#inc`, `button#inc`, `.todo label`. A step that acts must match exactly one element; add `@1` to pick the second match.
+A selector is like CSS: `button`, `#inc`, `button#inc`, `.todo label`. A step that acts must match exactly one element. Add `@1` to pick the second match.
 
 | Step | What it does |
 |---|---|
 | `click SEL`, `type SEL "text"`, `submit SEL`, `toggle SEL` | Act as the user |
 | `expect text SEL "text"`, `expect count SEL N`, `expect attr SEL NAME "value"` | Check the window |
 | `expect model "text"` | The printed model contains the text |
-| `expect calls N` | How many holes the last step ran |
-| `expect law` | The window shows what the model says |
+| `expect calls N` | The number of holes that the last step ran |
+| `expect law` | The window matches the model |
 
 ## Tests with time and HTTP
 
@@ -54,13 +54,13 @@ advance 400
 expect requests "GET http://a.test/hints?q=milk"
 ```
 
-With `real`, the clock and the network are real; `until 3000 expect ...` waits for a result.
+With `real`, the clock and the network are real, and `until 3000 expect ...` waits for a result.
 
 ## More checks
 
 | Flag of the program | What it does |
 |---|---|
-| `--boink-seeds 0..20` | Runs a `sim` script once per seed, which changes the order of events due at the same time |
+| `--boink-seeds 0..20` | Runs a `sim` script once per seed. The seed changes the order of events that are due at the same time |
 | `--boink-check` | Checks a running app after every turn, and for leaks at exit |
 | `--boink-run` | Runs the app with no window |
 | `--boink-help` | Lists all flags |
