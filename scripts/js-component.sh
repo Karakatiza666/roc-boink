@@ -72,7 +72,7 @@ mutant() {
 	if ! node -e 'const fs = require("fs"), [f, a, b] = process.argv.slice(1), t = fs.readFileSync(f, "utf8"); if (t.split(a).length !== 2) process.exit(1); fs.writeFileSync(f, t.replace(a, () => b));' "$js" "$2" "$3"; then
 		echo "FAIL mutant ($1): its text is not one time in js.js"
 		fail=1
-	elif timeout 200 node tests/e2e/js_component.mjs "$test" "$dist" > "$log" 2>&1; then
+	elif FIRST=1 timeout 200 node tests/e2e/js_component.mjs "$test" "$dist" > "$log" 2>&1; then
 		echo "FAIL mutant ($1) lives"
 		fail=1
 	elif ! grep -q "^FAIL $test:" "$log"; then

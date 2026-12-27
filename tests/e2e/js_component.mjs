@@ -1,6 +1,7 @@
 // The components of `.js` files (docs/TEMPLATES_DESIGN.md "JavaScript components") in headless Chromium:
 // node js_component.mjs <example|cases> <a site directory, or the file of Web.single> [<base>]. `example` is
-// examples/js, `cases` is tests/boink/js_component/app. Run by scripts/js-component.sh. Exit 1 on a failed check.
+// examples/js, `cases` is tests/boink/js_component/app. Run by scripts/js-component.sh. Exit 1 on a failed check;
+// with FIRST=1 it ends there (the mutants).
 import http from 'node:http';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -42,6 +43,10 @@ async function is(what, probe, want) {
   }
   fails++;
   console.log(`FAIL ${app}: ${what}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
+  if (process.env.FIRST) {
+    await browser.close();
+    process.exit(1);
+  }
 }
 const text = (sel) => () => page.locator(sel).textContent();
 const says = async (what, ...words) => {
