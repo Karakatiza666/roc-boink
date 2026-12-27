@@ -73,7 +73,7 @@ boink, or the code that it writes, reads some names from outside a template. Wri
 |---|---|---|
 | App template | `init!` | `Model` (or the name in `model="Name"`) |
 | Component (`<script component>`) | none | `Props`, `Binds` |
-| Page (`routes/.../Page.boink`) | `init`, `guard`, `screen` | `Model` |
+| Page (`routes/.../Page.boink`) | `init`, `guard`, `screen`, `pages` ([Static export](#static-export)) | `Model` |
 | Root layout (`routes/Layout.boink`) | `init`, `guard`, `tabs` | `Model` |
 | Other layout | `init`, `guard` | `Model` |
 
@@ -1580,7 +1580,7 @@ search_href = |s| Router.with_search(Route.href(Posts), Codec.form({}), s) ?? Ro
 <boink:head><meta name="description" content={summary} /></boink:head>
 ```
 
-`Html.head_of(view, model)` gives them, escaped, one on each line and marked `data-boink-head`; a server puts that text before `</head>` ([RECIPES](RECIPES.md), recipe 3). The last one wins for the same `name`, `property` or `rel="canonical"`, so a layout can give a default and a page its own. It goes where an element goes, inside the root of the template, and a `{#if}` goes around it, not inside it. It is in the HTML only: the app in the browser (`boink build`, `boink dev`) has nothing of it, so it costs no bytes there and a change of the model changes no tag. A desktop or phone app takes it and does nothing with it. Any other content is the error HEAD ELEMENT: a script goes in `www/index.html`.
+`Html.head_of(view, model)` gives them, escaped, one on each line and marked `data-boink-head`; a server puts that text before `</head>` ([RECIPES](RECIPES.md), recipe 3), and [static export](#static-export) does it for each file. The last one wins for the same `name`, `property` or `rel="canonical"`, so a layout can give a default and a page its own. It goes where an element goes, inside the root of the template, and a `{#if}` goes around it, not inside it. It is in the HTML only: the app in the browser (`boink build`, `boink dev`) has nothing of it, so it costs no bytes there and a change of the model changes no tag. A desktop or phone app takes it and does nothing with it. Any other content is the error HEAD ELEMENT: a script goes in `www/index.html`.
 
 A link to a `#fragment` of the page that is open scrolls to the element with that `id`, as in any page: the browser does the move, and the router gives the new entry an index and tells the app (`push`). Back goes to the entry before it with its scroll, Forward comes back to the fragment. A fragment with no element changes the URL only. Under a `<boink:leave holds={Fragment}>` guard the router takes the link itself, so that it can be held. In Hash mode, `#/route` links are routes and any other `#name` keeps the route and adds the fragment. A Back restores the scroll of its entry, and once more one frame later for content that lays out late; a scroll that the visitor makes in between stays.
 
@@ -1592,7 +1592,7 @@ An app can write `Route` (`parse`, `href`) itself and keep `nav : Router.Nav` in
 
 ### Deploying routes
 
-`Web.site(dir).base("/app")` in `Build.roc` sets the base path that `Route.href` adds and `parse` strips. `boink build` writes a site: `index.html`, `404.html`, and `x.html` and `x/index.html` for each static route (none for a route with a parameter: the host's fallback answers those). `404.html` is the same shell: a static host that answers an unknown path with it starts the router, which shows the matching page or the not-found page (the host's status is 404). `Web.site(dir).urls(Hash)` puts the route after `#`, so a host needs no fallback at all. A routed page needs absolute `_boink/` URLs, so a site with routes is not the relative-URL site of an app with none. [docs/RECIPES.md](RECIPES.md) has the deploy recipes.
+`Web.site(dir).base("/app")` in `Build.roc` sets the base path that `Route.href` adds and `parse` strips. `boink build` writes a site: `index.html`, `404.html`, and `x.html` and `x/index.html` for each static route (none for a route with a parameter: the host's fallback answers those). `404.html` is the same shell: a static host that answers an unknown path with it starts the router, which shows the matching page or the not-found page (the host's status is 404). `Web.site(dir).urls(Hash)` puts the route after `#`, so a host needs no fallback at all. A routed page needs absolute `_boink/` URLs, so a site with routes is not the relative-URL site of an app with none. [docs/RECIPES.md](RECIPES.md) has the deploy recipes. A site whose pages must have their text in the HTML: [Static export](#static-export).
 
 ## Events
 
@@ -2906,6 +2906,8 @@ The port is 8788 unless you give `--port=N`. A port that is in use gives `boink 
 | Make a compile error | A panel shows the report over the page, under the line "boink dev: the build failed. The page runs the last good build." The page runs on |
 | Fix the error | The panel goes away |
 
+An app with `.export` in `Build.roc` differs: [Static export](#boink-dev).
+
 The server listens on `127.0.0.1` only, so no other computer reaches it. It answers a request only when the `Host` header names `127.0.0.1`, `localhost` or `[::1]`. The port in the header is not checked, so a forwarded port (a devcontainer, `ssh -L`) works. A request of the page that keeps the model also checks `Origin`: the same names, with the `http` scheme. A request with another name gets 403. This stops a web page on another site from reading the dev server through DNS rebinding.
 
 Files in `www/` and `app.wasm` answer one byte range (`Range: bytes=...`, status 206), so a `<video>` in `www/` seeks in `boink dev`. A path with no file extension gets the app's shell, so the routes of the app work after a reload.
@@ -3238,12 +3240,13 @@ build = Build.{ web: Web.site("dist").base("/docs") }
 | `Web.single(file)` | One HTML file, relative to the app directory |
 | `.base("/docs")` | The URL path the app is served under, `/` by default. It starts with `/` and does not end with `/` (`/` itself is fine); no `?`, `#` or `..` (`WEB BASE`) |
 | `.urls(Hash)` | Hash URLs (`#/posts/3`) instead of history URLs (`Path`, the default). A base is not used with `Hash` (`WEB BASE HASH`, a warning: the base is ignored) |
+| `.export({})`, `.export({ origin: "https://me.github.io" })` | An HTML file with the text for each URL: [Static export](#static-export) |
 
 An output path outside the app directory, the app directory itself, or inside `.boink`, `www` or `routes` is `WEB PATH`. An app with no `Build.roc` gets `Web.site("dist")` at base `/`. boink asks the runner of `Build.roc` for the value (the request `web`, after `configure`); the other platforms (Blitz, DVUI, macOS) build bundles and ignore `web`.
 
 ### The site of a web build
 
-`boink build app.roc` of a web app (without `--output`) builds the wasm (`--target=wasm32`, `--wasm-stack-size=1048576` and `--opt=size` unless you give them) and writes a site into the directory of `Web.site`, with one summary line (`site: dist/ (index.html, 3 static pages, 404.html)`). Any static host serves it:
+`boink build app.roc` of a web app (without `--output`) builds the wasm (`--target=wasm32`, `--wasm-stack-size=1048576` and `--opt=size` unless you give them) and writes a site into the directory of `Web.site`, with one summary line (`site: dist/ (index.html, 3 static pages, 404.html)`). Any static host serves it. The table is a build without export; what `.export` changes: [Static export](#static-export).
 
 | File | What it is |
 |---|---|
@@ -3282,6 +3285,131 @@ merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RE
 With a base other than `/`, every pattern carries it and the summary adds `note: base /docs: move _redirects and _headers to the published root` (Netlify, Cloudflare and Vercel publish a directory at the domain root). The type of a parameter is not checked by a host: `/posts/abc` gets 200 and the router's not-found page.
 
 A file of `www/` with the name of a host config (`www/_redirects`, `www/.htaccess`, ...) is WEB CLASH: one of the two rule sets would silently win. Put your own rules in `www/hosts/<name>` (`_redirects`, `_headers`, `.htaccess` or `staticwebapp.config.json`): boink writes them before its own rules (the JSON is merged, your `routes` first, your `responseOverrides` winning). Any other file in `www/hosts/`, or a JSON that does not parse, is WEB HOSTS.
+
+### Static export
+
+Without export, `boink build` writes the same empty page for each URL, and the text shows only when the app has started. A search engine, a link preview and a reader without JavaScript see nothing. With static export `boink build` writes a complete HTML file for each URL. The app then starts in the browser on top of that HTML. Use it for a site whose pages have text to be read, such as documentation or a blog.
+
+Turn it on in `Build.roc`:
+
+```roc
+build : Build
+build = Build.{ web: Web.site("dist").base("/docs").export({ origin: "https://me.github.io" }) }
+```
+
+`origin` is optional: it is where the site is, with no path and no `/` at its end. The app's code does not change, and you mark nothing as static. The example is `examples/export`. A deploy to GitHub Pages: [RECIPES](RECIPES.md#a-site-on-github-pages).
+
+| Limit | Detail |
+|---|---|
+| The system | `boink build` exports on x86_64 Linux only in this version (EXPORT HOST). Build the site there, for example in CI |
+| The shape | `Web.site` with path URLs. Not `Web.single` and not `.urls(Hash)` (EXPORT SITE) |
+| Hosts | The files are tested with a local server and Chromium. No export was run on a real GitHub Pages host yet |
+
+#### Which pages get a file
+
+Each route with no parameter gets a file. A page with a parameter gets a file for each value of `pages`, in its `<script>`:
+
+```roc
+pages : List({ slug : Str })
+pages = Nav.docs.map(|d| { slug: d.slug })
+```
+
+The record has the parameters of the page. `pages` is a [name that boink knows](#the-names-that-boink-knows) in a page, also without export: do not use it there for a value of your own. An app with no `routes/` has one page, `index.html`.
+
+A file is `docs/intro.html` and also `docs/intro/index.html`, so both kinds of hosts find it.
+
+| URL or page | What is written |
+|---|---|
+| A value of `pages`, a static route | The page, rendered |
+| A value that is not in `pages` | No file. The host answers with `404.html`, and the app shows the not-found page for that URL, also when the router has a route for it. A link to such a URL ends in a page load of `404.html` |
+| A page with a parameter and no `pages` | No file. The summary says `not rendered: docs/[slug] (no `pages`; 404.html answers it)`. The hosts that can rewrite answer its URLs with `_boink_shell/index.html`, the empty page of the app, with status 200. `404.html` is then the empty page too, and the not-found page and the root layout stay live |
+| A page whose `guard` gives `Redirect` at export | The empty page, so nothing of the guarded page is in the file. The router redirects in the browser. The summary has a note |
+| `404.html` | The rendered not-found page, when each page with a parameter has `pages` |
+
+At export a page is rendered as a server renders it: the first model, then one render. `init!` runs but its effects do nothing. An `{#await}` and a load show the pending part; the task starts in the browser. `<boink:effect>`, `<boink:every>` and ports do not run. Stored values, the time and the window size are not known, so the file has the first state; the app repairs what differs when it starts, and the reader may see it change. A crash stops the build (EXPORT CRASH).
+
+#### Head tags, canonical links, sitemap
+
+`<boink:head>` ([Search, title, deep links](#search-title-deep-links)) is written into the file of each page, with the page's `<boink:title>`. A tag of a page takes the place of the tag of `www/index.html` with the same `name` or `property`. It is not in the wasm; after a link the router copies the tags and the title from the file of the new page.
+
+With `origin` each rendered page has `<link rel="canonical">`, and the site has `sitemap.xml` with one line for each rendered page (not the not-found page). The addresses have the origin, the base and the URL, with no `/` at the end; only the home page under a base ends with `/` (`https://me.github.io/docs/`), because hosts answer it there. A canonical link of your own in `<boink:head>` wins. A `www/sitemap.xml` of your own wins too: boink writes none and says so.
+
+#### What is left out of the wasm
+
+The HTML file has the text, so the wasm does not need the text that can never change. An element is left empty in the wasm when its content is the same in the file and in every browser at that URL, whatever the user does:
+
+| The content stays in the wasm when | Example |
+|---|---|
+| It reads state, a load, or a name that boink does not know | `{count}` |
+| It has a handler, `bind:`, a transition, `animate:`, an effect, `{#await}`, a lazy list or a `{@render}` of a value | `<button onclick={..}>` |
+| A block on state is around it | An article in `{#if open}` |
+| The URL has no HTML file of its own, or the page or a layout of it has a `guard` | A page with no `pages` |
+| It is on the not-found page, or in a layout above it, and it reads `params` or `route` | `route == Index` in a menu is fine |
+| The element is a form control, a `<button>` or a `<script>` (the element around it may go) | |
+| It is a `<select>`, a `<textarea>` or a custom element, or is in one, or is in an element with a transition or `bind:` | |
+| It is shorter than 64 bytes of text and tags and has no hole or block | A short heading |
+| `app.roc` does not show `Routes.view` as its whole view (a routed app) | |
+
+The largest elements that can go, go. A component is compiled once, so its own content goes only when it can go at every place that uses it. When boink is not sure, the content stays: that costs bytes, and a wrong guess would show old text.
+
+So a live component may stand anywhere, also in the middle of a Markdown article: only its own paragraph stays, not the article. Markdown pages with components: [RECIPES](RECIPES.md#markdown-pages).
+
+The build summary says how much of the text is in the wasm, and names each file with more than 4 kB of it, with the first reason and its place:
+
+```
+site: dist/ (168 pages rendered, 404.html, sitemap.xml)
+wasm: 114 kB gzip; 8 kB of 602 kB of text is in it
+    6 kB  routes/Page.boink  the <article> at 16:2: it is in `{#if open}`: `open` is state (15:2)
+```
+
+`boink explain --app=app.roc routes/Page.boink` (in the directory of the app) has a row for each element: `html` with its size, or `live` with the reason. There is no option that fails a build for this.
+
+#### Links
+
+A link to another page gets the file of that page first. The page on screen stays, with `aria-busy` on the element `id="app"`, which CSS can show. Then in one step the URL changes, the app gets the new route, the static text comes from the file, and the title and head tags change. The app is the same one, so:
+
+| What | After a link |
+|---|---|
+| The state of the root layout and of a layout that stays | Kept |
+| The state of the page | Starts again, as in every routed app |
+| The scroll of the window | Top, or the `#fragment`. Back gives the old place |
+| A scrolled box in or around static text, such as a sidebar | Keeps its place when its text is the same |
+
+The router keeps the last 20 pages, so Back and Forward need no network. When the file cannot be used (no answer, not status 200, the site was deployed again in between), the browser loads the page. A change of the query or the fragment only gets no file.
+
+A `<script>` element in static text does not run when the reader comes by a link (STATIC SCRIPT). Use a custom element, or put the script in `www/index.html`. A script may change static text freely.
+
+#### `boink dev`
+
+`boink dev` serves the pages as a host does: each URL gets its file, and a URL with no page gets `404.html` with status 404.
+
+| Change | What happens |
+|---|---|
+| Static text with no hole, in a template or a Markdown file | No build. The open page takes the new text and keeps all of its state |
+| A value that only static text uses, such as a title from a list in a `.roc` module | The export program is built again. The open page takes the new text and keeps its state |
+| Anything that is in the wasm: code, live markup, short text | A build, and the page loads again. There is no markup swap without a build here |
+| A page that crashes at export | The build fails. The last good pages stay |
+
+On a system with no export, `boink dev` says so once and shows the app as without `.export`.
+
+#### `boink build` may leave roc out
+
+The text is in no program. When the code of the app is the same as at the last build, `boink build` writes the site again without roc and says `The code is that of the last build: roc did not run.` `boink build --no-cache app.roc` runs roc.
+
+A file that prints a view itself (`Html.render`, `view.render`) needs all of the text in the program that renders the pages. boink then says `note: ... prints views itself (`.render`)`, and the build takes longer.
+
+#### Messages
+
+| Message | Cause | Cure |
+|---|---|---|
+| EXPORT HOST | `.export` on a system other than x86_64 Linux | Build there, for example in CI, or remove `.export` |
+| EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | Use `Web.site` with path URLs |
+| WEB ORIGIN | `origin` is not a scheme and a host, for example it has a path or ends with `/` | Write `https://host`. The path is `.base(...)` |
+| EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, or a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes) | Change the values of `pages`, or rename a route |
+| EXPORT CRASH | The list of pages or the render of a page crashes, or gives no answer in 60 seconds. The message has the URL. No file of the site changes | Fix the code of that page |
+| EXPORT TEXT | boink did not find the text of a static part. This is a fault of boink | Report it |
+| STATIC SCRIPT (warning) | A `<script>` element in static text | Use a custom element, or put it in `www/index.html` |
+| HEAD ELEMENT | `<boink:head>` has something other than `<meta>` and `<link>` with text and holes. Also without export | Put a script in `www/index.html` |
 
 ### The markdown plugin
 
