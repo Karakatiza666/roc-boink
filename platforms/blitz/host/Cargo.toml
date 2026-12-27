@@ -36,7 +36,8 @@ boink-sched = { path = "../sched" }
 # viewport's from our patch 0051; docs/gpu/blitz-design.md 12).
 # KB10: `autofocus` (off in Blitz's defaults): the first element with an `autofocus`
 # attribute takes the focus when it is inserted, as HTML's autofocus candidates (patch 0062).
-blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", default-features = false, features = ["accessibility", "system-fonts", "svg", "woff", "resolve-stats", "autofocus", "custom-widget"] }
+# `floats` (off in Blitz's defaults, on in its own apps): text wraps around a `float`.
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", default-features = false, features = ["accessibility", "system-fonts", "svg", "woff", "resolve-stats", "autofocus", "custom-widget", "floats"] }
 blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }
 blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", features = ["scrollbars", "custom-widget"] }
 blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }

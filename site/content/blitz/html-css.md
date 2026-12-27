@@ -107,7 +107,6 @@ Each window is a document of its own, so put the styles that a window needs insi
 | `<input type="password">` | Shows the characters that the user types |
 | `filter`, `backdrop-filter`, `column-count`, `writing-mode` | No effect |
 | `text-overflow: ellipsis`, `-webkit-line-clamp` | The text is cut with no dots, or not cut |
-| `float` | The text runs under the floating box |
 
 Use text fields or controls of your own. A table keeps the nesting that you write, and boink warns with `TABLE CONTENT` about text or elements directly in a table.
 

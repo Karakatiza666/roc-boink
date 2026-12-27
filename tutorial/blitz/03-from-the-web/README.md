@@ -42,7 +42,6 @@ These CSS properties showed no effect in a Blitz window:
 |---|---|
 | `filter`, `backdrop-filter` | No blur and no gray |
 | `column-count`, `writing-mode` | One column of horizontal text |
-| `float` | The text runs under the floating box |
 | `text-overflow: ellipsis` | The text is cut with no dots |
 | `-webkit-line-clamp` | All lines show |
 

@@ -134,6 +134,7 @@
 - Blitz: content written directly in a second `<boink-window>` is shown in that window. Only the content of `Window.window` was; the rest was not painted, and the render law failed.
 - Blitz: an SVG `background-image` or `mask-image` repeats as `background-repeat` or `mask-repeat` says. It was drawn once.
 - Blitz on Windows: the app is a GUI program, so no console window opens beside its window. Output goes to the console that started it, or where it is redirected. A shell does not wait for a GUI program unless it is told to. Built from Linux and never run on Windows.
+- Blitz: text wraps around a `float`. It ran under the floating box.
 
 ### Docs
 
