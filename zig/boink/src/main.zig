@@ -2523,15 +2523,16 @@ fn refusedDeps(ctx: *Ctx, app_dir: []const u8, file: []const u8, src: []const u8
 /// the stage `dir` (`<app>/.boink/<name>/`), where boink wrote `ctx.file_prefix` (`../../`)
 /// before each path that the plugin's text gives from the app directory.
 fn refusedImports(ctx: *Ctx, dir: []const u8, app_dir: []const u8, file: []const u8, src: []const u8, plugin: []const u8, roc: []const u8) !bool {
-    var paths: std.ArrayList([]const u8) = .empty;
-    try plugin_pathm.fileImports(ctx.a, roc, &paths);
+    var found: std.ArrayList(plugin_pathm.FileImport) = .empty;
+    try plugin_pathm.fileImports(ctx.a, roc, &found);
     const prefix = ctx.file_prefix;
-    for (paths.items) |p| {
+    for (found.items) |i| {
+        const p = i.path;
         const prefixed = prefix.len > 0 and std.mem.startsWith(u8, p, prefix);
         const written = if (prefixed) p[prefix.len..] else p;
         // A path that boink did not prefix is from the stage.
         const from_app = if (prefixed or prefix.len == 0 or std.mem.startsWith(u8, p, "/")) written else try std.fmt.allocPrint(ctx.a, ".boink/{s}/{s}", .{ std.fs.path.basename(dir), p });
-        switch (try plugin_pathm.resolveAs(ctx.a, ctx.io, app_dir, from_app, written)) {
+        switch (try plugin_pathm.resolveAs(ctx.a, ctx.io, .{ .dir = app_dir }, from_app, written)) {
             .ok => {},
             .refused => |why| {
                 try refusePath(ctx, file, src, plugin, "makes a module that imports the file", .{ .path = written, .why = why });

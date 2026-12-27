@@ -12,6 +12,10 @@
 //! `.git/config`), and a link cannot lead it to one: the real path, from its root, passes the
 //! same rule. The one exception is `.boink/node_modules/` directly in the app directory; a
 //! hidden name below it is refused again.
+//!
+//! There are two kinds of root (`Root`): the app directory, for a path that a plugin names at
+//! run time, and the directory of a package, for the `import "file"` paths of a package of the
+//! plugin runner (`moduleImport`, runner.zig; docs/design/plugin-imports-design.md).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -50,15 +54,31 @@ fn isSep(windows: bool, c: u8) bool {
     return c == '/' or (windows and c == '\\');
 }
 
-const leaves = "is not inside the app directory";
-const link_leaves = "is a link, or goes through a link, that leaves the app directory";
+/// The directory that a path must stay in: the app directory, or the directory of a plugin
+/// package (with no `.boink/node_modules/` exception).
+pub const Root = struct {
+    dir: []const u8,
+    kind: enum { app, package } = .app,
+
+    fn leaves(r: Root) []const u8 {
+        return if (r.kind == .app) app_leaves else package_leaves;
+    }
+    fn linkLeaves(r: Root) []const u8 {
+        return if (r.kind == .app) app_link_leaves else package_link_leaves;
+    }
+};
+
+const app_leaves = "is not inside the app directory";
+const app_link_leaves = "is a link, or goes through a link, that leaves the app directory";
+const package_leaves = "is not inside the package directory";
+const package_link_leaves = "is a link, or goes through a link, that leaves the package directory";
 const hidden = "names a hidden file or directory (a name that starts with a dot)";
 const link_hidden = "is a link, or goes through a link, to a hidden file or directory (a name that starts with a dot)";
 
 /// Whether a part of the path `path` (from the app directory) is hidden: its name starts with
 /// a dot. `.` and `..` are not names, and `.boink` before `node_modules` at the top is the one
 /// exception. On Windows a real path has `\` between its names.
-fn hasHidden(windows: bool, path: []const u8) bool {
+fn hasHidden(windows: bool, exception: bool, path: []const u8) bool {
     var parts = std.mem.tokenizeAny(u8, path, if (windows) "/\\" else "/");
     var depth: usize = 0;
     while (parts.next()) |p| {
@@ -68,7 +88,7 @@ fn hasHidden(windows: bool, path: []const u8) bool {
             continue;
         }
         if (p[0] == '.') {
-            if (depth != 0 or !std.mem.eql(u8, p, ".boink")) return true;
+            if (!exception or depth != 0 or !std.mem.eql(u8, p, ".boink")) return true;
             var rest = parts;
             const next = while (rest.next()) |n| {
                 if (!std.mem.eql(u8, n, ".")) break n;
@@ -83,7 +103,7 @@ fn hasHidden(windows: bool, path: []const u8) bool {
 /// Why the text `path` cannot be a path that a plugin names (from the app directory, with `/`);
 /// null when its text is good. It reads no file, so it does not see links (`resolve` does).
 pub fn textProblem(path: []const u8) ?[]const u8 {
-    return formProblem(path) orelse depthProblem(path) orelse if (hasHidden(false, path)) hidden else null;
+    return formProblem(path) orelse depthProblem(.{ .dir = "" }, path) orelse if (hasHidden(false, true, path)) hidden else null;
 }
 
 /// The part of `textProblem` about how the path is written.
@@ -97,18 +117,18 @@ fn formProblem(path: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The part of `textProblem` about `..` above the app directory.
-fn depthProblem(path: []const u8) ?[]const u8 {
+/// The part of `textProblem` about `..` above the root.
+fn depthProblem(root: Root, path: []const u8) ?[]const u8 {
     var depth: usize = 0;
     var parts = std.mem.tokenizeScalar(u8, path, '/');
     while (parts.next()) |p| {
         if (std.mem.eql(u8, p, ".")) continue;
         if (std.mem.eql(u8, p, "..")) {
-            if (depth == 0) return leaves;
+            if (depth == 0) return root.leaves();
             depth -= 1;
         } else depth += 1;
     }
-    return if (depth == 0) leaves else null;
+    return if (depth == 0) root.leaves() else null;
 }
 
 pub const Resolved = union(enum) {
@@ -121,16 +141,31 @@ pub const Resolved = union(enum) {
 /// The file that the plugin path `path` names in `app_dir`. Read `ok`, not `path`: it is the
 /// file that was checked.
 pub fn resolve(a: std.mem.Allocator, io: Io, app_dir: []const u8, path: []const u8) !Resolved {
-    return resolveAs(a, io, app_dir, path, path);
+    return resolveIn(a, io, .{ .dir = app_dir }, path);
 }
 
-/// `resolve` of a path that boink joined: `path` is from the app directory, and `named` is the
+/// `resolve` in any root.
+pub fn resolveIn(a: std.mem.Allocator, io: Io, root: Root, path: []const u8) !Resolved {
+    return resolveAs(a, io, root, path, path);
+}
+
+/// The file that the `import "path"` of the module `module` (its name in the package of
+/// `root`, `sub/X.roc`) names: roc takes the path from the directory of the module.
+pub fn moduleImport(a: std.mem.Allocator, io: Io, root: Root, module: []const u8, path: []const u8) !Resolved {
+    const slash = std.mem.lastIndexOfAny(u8, module, if (builtin.os.tag == .windows) "/\\" else "/");
+    const full = if (slash) |at| try std.mem.concat(a, u8, &.{ module[0..at], "/", path }) else path;
+    if (builtin.os.tag == .windows and slash != null) std.mem.replaceScalar(u8, @constCast(full[0..slash.?]), '\\', '/');
+    return resolveAs(a, io, root, full, path);
+}
+
+/// `resolveIn` of a path that boink joined: `path` is from the root, and `named` is the
 /// part that the plugin wrote. The hidden names that boink added (the stage `.boink/<app>/`)
 /// are not the plugin's; its real target is checked in each case.
-pub fn resolveAs(a: std.mem.Allocator, io: Io, app_dir: []const u8, path: []const u8, named: []const u8) !Resolved {
-    if (formProblem(named) orelse formProblem(path) orelse depthProblem(path)) |why| return .{ .refused = why };
-    if (hasHidden(false, named)) return .{ .refused = hidden };
-    const top = try realOf(a, io, if (app_dir.len == 0) "." else app_dir) orelse return .{ .refused = "cannot be checked: the app directory cannot be read" };
+pub fn resolveAs(a: std.mem.Allocator, io: Io, root: Root, path: []const u8, named: []const u8) !Resolved {
+    const app = root.kind == .app;
+    if (formProblem(named) orelse formProblem(path) orelse depthProblem(root, path)) |why| return .{ .refused = why };
+    if (hasHidden(false, app, named)) return .{ .refused = hidden };
+    const top = try realOf(a, io, if (root.dir.len == 0) "." else root.dir) orelse return .{ .refused = if (app) "cannot be checked: the app directory cannot be read" else "cannot be checked: the package directory cannot be read" };
     // Name by name, as the system does it: `..` after a link is the parent of its target.
     var at: []const u8 = top;
     var missing = false;
@@ -157,14 +192,14 @@ pub fn resolveAs(a: std.mem.Allocator, io: Io, app_dir: []const u8, path: []cons
         }
         at = next;
     }
-    if (!allowed(at, try roots(a, top))) return .{ .refused = if (linked) link_leaves else leaves };
-    if (hiddenBelow(at, top)) return .{ .refused = if (linked) link_hidden else hidden };
+    if (!allowed(at, try roots(a, top))) return .{ .refused = if (linked) root.linkLeaves() else root.leaves() };
+    if (hiddenBelow(at, top, app)) return .{ .refused = if (linked) link_hidden else hidden };
     return .{ .ok = at };
 }
 
 /// Whether the real path `real`, from the real app directory `top`, has a hidden name.
-fn hiddenBelow(real: []const u8, top: []const u8) bool {
-    return under(real, top) and hasHidden(builtin.os.tag == .windows, real[top.len..]);
+fn hiddenBelow(real: []const u8, top: []const u8, app: bool) bool {
+    return under(real, top) and hasHidden(builtin.os.tag == .windows, app, real[top.len..]);
 }
 
 /// Why boink gives a plugin no file at `path`, a file that exists or not: its real path leaves
@@ -174,7 +209,7 @@ pub fn fileProblem(a: std.mem.Allocator, io: Io, app_dir: []const u8, path: []co
     const real = try realOf(a, io, path) orelse return null;
     const top = try realOf(a, io, if (app_dir.len == 0) "." else app_dir) orelse return .leaves;
     if (!allowed(real, try roots(a, top))) return .leaves;
-    return if (hiddenBelow(real, top)) .hidden else null;
+    return if (hiddenBelow(real, top, true)) .hidden else null;
 }
 
 /// The real path of `path`; null when it cannot be had.
@@ -194,10 +229,13 @@ pub fn nameProblem(name: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The paths of the file imports (`import "file"`) of the Roc module `src`, into `out`. It
+/// A file import: the path as written, and the place of its `import` word in the module.
+pub const FileImport = struct { path: []const u8, at: usize };
+
+/// The file imports (`import "file"`) of the Roc module `src`, into `out`. It
 /// takes each `import` word with a string after it, also across lines and comments: more than
 /// roc reads is safe. A line of a multiline string (`\\`) is text, not code.
-pub fn fileImports(a: std.mem.Allocator, src: []const u8, out: *std.ArrayList([]const u8)) !void {
+pub fn fileImports(a: std.mem.Allocator, src: []const u8, out: *std.ArrayList(FileImport)) !void {
     var p: usize = 0;
     while (std.mem.indexOfPos(u8, src, p, "import")) |at| {
         p = at + "import".len;
@@ -216,7 +254,7 @@ pub fn fileImports(a: std.mem.Allocator, src: []const u8, out: *std.ArrayList([]
         if (q >= src.len or src[q] != '"') continue;
         var end = q + 1;
         while (end < src.len and src[end] != '"' and src[end] != '\n') end += if (src[end] == '\\') 2 else 1;
-        try out.append(a, src[q + 1 .. @min(end, src.len)]);
+        try out.append(a, .{ .path = src[q + 1 .. @min(end, src.len)], .at = at });
     }
 }
 
@@ -248,9 +286,9 @@ test "hidden names: refused, but .boink/node_modules directly in the app" {
     for ([_][]const u8{ "a.txt", "./a", "sub/./a", "sub/../a", "a..b", "a.", ".boink/node_modules/pkg/x.css", "./.boink/./node_modules/p/x", ".boink/node_modules" }) |good|
         try std.testing.expect(textProblem(good) == null);
     // A real path of Windows.
-    try std.testing.expect(hasHidden(true, "\\a\\.env"));
-    try std.testing.expect(!hasHidden(true, "\\.boink\\node_modules\\p"));
-    try std.testing.expect(!hasHidden(false, "a\\.env"));
+    try std.testing.expect(hasHidden(true, true, "\\a\\.env"));
+    try std.testing.expect(!hasHidden(true, true, "\\.boink\\node_modules\\p"));
+    try std.testing.expect(!hasHidden(false, true, "a\\.env"));
 }
 
 test "underOn: the separators of Windows and of the other systems" {
@@ -322,7 +360,44 @@ test "resolve: files of the app, links that stay and links that leave" {
             return error.TestUnexpectedResult;
         }
     }
-    try std.testing.expectEqualStrings(link_leaves, (try resolve(a, io, app, "out")).refused);
+    try std.testing.expectEqualStrings(app_link_leaves, (try resolve(a, io, app, "out")).refused);
+}
+
+test "a package root: resolveIn and moduleImport" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root: Root = .{ .dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/pkg", .{tmp.sub_path}), .kind = .package };
+    for ([_][]const u8{ "pkg/sub", "pkg/.boink/node_modules" }) |d| try tmp.dir.createDirPath(io, d);
+    for ([_][]const u8{ "secret", "pkg/in.txt", "pkg/sub/in.txt", "pkg/.boink/node_modules/x", "pkg/.env" }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = f });
+    try tmp.dir.symLink(io, "../secret", "pkg/out", .{});
+    try tmp.dir.symLink(io, "in.txt", "pkg/stays", .{});
+    try tmp.dir.symLink(io, ".env", "pkg/env", .{});
+    try tmp.dir.symLink(io, "../..", "pkg/sub/up", .{});
+    try std.testing.expect(try resolveIn(a, io, root, "in.txt") == .ok);
+    try std.testing.expect(try resolveIn(a, io, root, "stays") == .ok);
+    try std.testing.expectEqualStrings(package_leaves, reason(try resolveIn(a, io, root, "../secret")));
+    try std.testing.expectEqualStrings(package_link_leaves, reason(try resolveIn(a, io, root, "out")));
+    try std.testing.expectEqualStrings(package_link_leaves, reason(try resolveIn(a, io, root, "sub/up/secret")));
+    try std.testing.expectEqualStrings(package_link_leaves, reason(try resolveIn(a, io, root, "sub/up/../in.txt")));
+    // No `node_modules` exception in a package.
+    for ([_][]const u8{ ".env", ".boink/node_modules/x", "env" }) |bad| try std.testing.expect(reason(try resolveIn(a, io, root, bad)).len > 0);
+    const T = struct {
+        fn read(al: std.mem.Allocator, r: Root, module: []const u8, path: []const u8) ![]const u8 {
+            const got = try moduleImport(al, std.testing.io, r, module, path);
+            return if (got == .ok) try Io.Dir.cwd().readFileAlloc(std.testing.io, got.ok, al, .limited(100)) else got.refused;
+        }
+    };
+    try std.testing.expectEqualStrings("pkg/in.txt", try T.read(a, root, "sub/X.roc", "../in.txt"));
+    try std.testing.expectEqualStrings("pkg/sub/in.txt", try T.read(a, root, "sub/X.roc", "in.txt"));
+    try std.testing.expectEqualStrings("pkg/in.txt", try T.read(a, root, "X.roc", "in.txt"));
+    try std.testing.expectEqualStrings(package_leaves, try T.read(a, root, "sub/X.roc", "../../secret"));
+    try std.testing.expectEqualStrings(package_leaves, try T.read(a, root, "X.roc", "../secret"));
+    try std.testing.expectEqualStrings("is an absolute path", try T.read(a, root, "sub/X.roc", "/etc/passwd"));
+    try std.testing.expectEqualStrings("starts with a drive letter", try T.read(a, root, "sub/X.roc", "C:/x"));
 }
 
 /// The reason of a refusal, for the tests; empty for a path that is read.
@@ -353,10 +428,10 @@ test "resolve: hidden files, and links to them" {
     for ([_][]const u8{ ".env", ".git/config", ".boink/other/x", ".boink/node_modules/pkg/.npmrc", ".env.local", ".boink/../a.txt" }) |bad|
         try std.testing.expectEqualStrings(hidden, reason(try resolve(a, io, app, bad)));
     // A path from the stage: the `.boink/<app>/` that boink added is not the plugin's name.
-    try std.testing.expect(try resolveAs(a, io, app, ".boink/app/../../a.txt", "../../a.txt") == .ok);
-    try std.testing.expectEqualStrings(hidden, reason(try resolveAs(a, io, app, ".boink/app/none", "none")));
-    try std.testing.expectEqualStrings(hidden, reason(try resolveAs(a, io, app, ".env", ".env")));
-    try std.testing.expect((try resolveAs(a, io, app, ".boink/app//etc/passwd", "/etc/passwd")) == .refused);
+    try std.testing.expect(try resolveAs(a, io, .{ .dir = app }, ".boink/app/../../a.txt", "../../a.txt") == .ok);
+    try std.testing.expectEqualStrings(hidden, reason(try resolveAs(a, io, .{ .dir = app }, ".boink/app/none", "none")));
+    try std.testing.expectEqualStrings(hidden, reason(try resolveAs(a, io, .{ .dir = app }, ".env", ".env")));
+    try std.testing.expect((try resolveAs(a, io, .{ .dir = app }, ".boink/app//etc/passwd", "/etc/passwd")) == .refused);
     for ([_][2][]const u8{ .{ "notes.txt", "hidden" }, .{ ".env", "hidden" }, .{ "a.txt", "" }, .{ "none", "" }, .{ "style.css", "" }, .{ "../../x", "leaves" } }) |c| {
         try tmp.dir.writeFile(io, .{ .sub_path = "x", .data = "x" });
         const got = try fileProblem(a, io, app, try std.fs.path.join(a, &.{ app, c[0] }));
@@ -368,7 +443,7 @@ test "the file imports of a module" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var out: std.ArrayList([]const u8) = .empty;
+    var out: std.ArrayList(FileImport) = .empty;
     try fileImports(a,
         \\import "a" as a : Str
         \\  import   "../b" as b : Str
@@ -384,5 +459,6 @@ test "the file imports of a module" {
     , &out);
     const want = [_][]const u8{ "a", "../b", "c", "d", "i" };
     try std.testing.expectEqual(want.len, out.items.len);
-    for (want, out.items) |w, g| try std.testing.expectEqualStrings(w, g);
+    for (want, out.items) |w, g| try std.testing.expectEqualStrings(w, g.path);
+    try std.testing.expectEqual(@as(usize, 0), out.items[0].at);
 }
