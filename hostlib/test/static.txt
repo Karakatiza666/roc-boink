@@ -1,0 +1,51 @@
+# Static content as a page has it (docs/design/static-export-design.md 7.3): TREE, a tab, PAGE, each
+# percent-encoded (uppercase hex). TREE is words with one space between them: `<tag`, `name=value` for each attribute,
+# then its children, and `/`; a text is `'text`. PAGE is what `View.render_page` prints, and what
+# boink prints when it keeps static text out of the export program. The place is HTML.
+# Read by zig/boink/src/statichtml.zig (the printer) and tests/unit/StaticHtmlTests.roc (View).
+# Escapes, in a text and in a value.
+<p 'x%20<%20y%20&%20"z"%20'q'%20>%20&amp;%20%C3%A9 /	<p>x%20&lt;%20y%20&amp;%20"z"%20'q'%20&gt;%20&amp;amp;%20%C3%A9</p>
+<p title=a"b<c>&'d'%0A%09e /	<p%20title="a&quot;b&lt;c&gt;&amp;'d'%0A%09e"></p>
+'a%C2%A0b	a%C2%A0b
+# White space, as gen gives it; the first line end of a `<pre>`, which the HTML parser drops.
+<pre '%0Aa%0A%20%20b%09%0D%0A /	<pre>%0Aa%0A%20%20b%09%0D%0A</pre>
+<pre '%0A%0Aa /	<pre>%0A%0Aa</pre>
+<pre <code '%0Ax%0A / /	<pre><code>%0Ax%0A</code></pre>
+<p '%20a%20 <b '%20 / '%20c%20 /	<p>%20a%20<b>%20</b>%20c%20</p>
+# Texts side by side, an empty text, neighbours with no element around them.
+<p 'a ' 'b /	<p>ab</p>
+<i '1 / '%20 <i '2 / '3	<i>1</i>%20<i>2</i>3
+# Void elements: no children, no end tag.
+<p 'a <br / 'b <img src=/x.png alt= / /	<p>a<br>b<img%20src="/x.png"%20alt=""></p>
+<p <BR 'x / <input value=a"b checked= / /	<p><BR><input%20value="a&quot;b"%20checked=""></p>
+<wbr id=k /	<wbr%20id="k">
+# Raw text: no escapes; a text that would end it is left out, the one after it stays.
+<style 'a%20>%20b%20{%20content:%20"<&>"%20} /	<style>a%20>%20b%20{%20content:%20"<&>"%20}</style>
+<div <STYLE 'a{} '</Style 'b{} / <p 'a%20>%20b / /	<div><STYLE>a{}b{}</STYLE><p>a%20&gt;%20b</p></div>
+<style 'a< '/style> 'b /	<style>a<b</style>
+<style '<!--%20a%20--> /	<style><!--%20a%20--></style>
+# The other elements whose text the parser reads as text: escaped all the same.
+<div <xmp 'a<b / <noscript <p 'a<b / / <iframe 'a&b / /	<div><xmp>a&lt;b</xmp><noscript><p>a&lt;b</p></noscript><iframe>a&amp;b</iframe></div>
+# SVG and MathML: no void element, no raw text; HTML again in some of their elements.
+<svg viewBox=0%200%201%201 <path d=M0%200 / <style 'a>b / <br / <link / /	<svg%20viewBox="0%200%201%201"><path%20d="M0%200"></path><style>a&gt;b</style><br></br><link></link></svg>
+<svg <foreignObject <p 'a <br / / <style 'a>b / <svg <br / / / /	<svg><foreignObject><p>a<br></p><style>a>b</style><svg><br></br></svg></foreignObject></svg>
+<svg <title <br / / <desc <br / / <mi <br / / /	<svg><title><br></title><desc><br></desc><mi><br></br></mi></svg>
+<math <mi <br / / <mtext <br / / <title <br / / <mrow <br / / /	<math><mi><br></mi><mtext><br></mtext><title><br></br></title><mrow><br></br></mrow></math>
+<p <SVG <br / / /	<p><SVG><br></SVG></p>
+# Attributes: their order, two of one name, empty ones, a style, the mark of static content.
+<p id=b class=a%20b hidden= style=color:%20red data-boink-static= 'x /	<p%20id="b"%20class="a%20b"%20hidden=""%20style="color:%20red"%20data-boink-static="">x</p>
+<p class=a class=b /	<p%20class="a"%20class="b"></p>
+<p aria-label=%C3%A9%20%C3%B1 xml:lang=en @x=1 :y=2 /	<p%20aria-label="%C3%A9%20%C3%B1"%20xml:lang="en"%20@x="1"%20:y="2"></p>
+# What a page refuses: a handler, a `javascript:` URL, a name that is none, a tag that is none.
+<a href=%20Java%09Script:x onClick=a on-click=a title=javascript:a 'x /	<a%20on-click="a"%20title="javascript:a">x</a>
+<a href=/x?a=1&b=2#c 'x /	<a%20href="/x?a=1&amp;b=2#c">x</a>
+<p a%20b=1 a%3Db=2 c>=3 d=4 /	<p%20d="4"></p>
+<svg <set to=javascript:a begin=1s / <animate values=a;javascript:b / /	<svg><set%20begin="1s"></set><animate></animate></svg>
+<a%3Eb 'x /	<boink-refused>x</boink-refused>
+# Tables, with the `tbody` that `View.el` puts around the rows; a custom element; a control.
+<table <thead <tr <th 'a / / / <tbody <tr <td '1 / / <tr <td '2 / / / /	<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr><tr><td>2</td></tr></tbody></table>
+<code-pane lang=roc <pre 'x / /	<code-pane%20lang="roc"><pre>x</pre></code-pane>
+<p <button type=button disabled= 'a / <textArea 'b<c / /	<p><button%20type="button"%20disabled="">a</button><textArea>b&lt;c</textArea></p>
+# What looks like a mark of a region or of a part.
+<p '<!--boink:each-->%20<wbr%20boink-part="A.0"> /	<p>&lt;!--boink:each--&gt;%20&lt;wbr%20boink-part="A.0"&gt;</p>
+<style '/*%20<wbr%20boink-part="A.0">%20*/ /	<style>/*%20<wbr%20boink-part="A.0">%20*/</style>
