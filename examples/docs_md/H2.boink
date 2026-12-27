@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# The `##` headings of the pages: Build.roc gives this file to the markdown plugin, which
+# copies the markup into each page. The `#` is a link to the heading.
+Props : { id : Str, text : Str }
+</script>
+
+<h2 id={id}>
+	<a href="#{id}" aria-label="Link to {text}">#</a> {@render children()}
+</h2>

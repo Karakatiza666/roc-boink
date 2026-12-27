@@ -4,7 +4,9 @@
 # - Intro: a heading with its slug id, emphasis, a code span, a literal brace.
 # - Guide: a table with alignment and an escaped pipe, a code block with its language, and
 #   two headings with the same text (`code`, `code-1`); `{#guide}` sets an id; two
-#   `mermaid` blocks are diagrams, and the render law holds on the page.
+#   `mermaid` blocks are diagrams, and the render law holds on the page. The `##` headings
+#   have the markup of H2.boink; the rail of DocPage.boink lists them (`Guide.headings`), and
+#   a click in it goes to the heading.
 # - Counter: a hole in prose reads the bound count; the button writes it, and the parent
 #   sees the write; the `{#if}` block line shows its markdown after the third click.
 # - The render law holds.
@@ -30,6 +32,12 @@ main! = |_args| {
 	expect_eq!(page, "[...document.querySelectorAll('article th')].map(c => c.textContent + ':' + c.style.textAlign).join(',')", "Form:left,Gives:center,Note:right", Head)?
 	expect_eq!(page, "[...document.querySelectorAll('article tbody tr')].map(r => [...r.children].map(c => c.textContent).join('/')).join(',')", "*a*/emphasis/inline,{e}/a hole/prose,a | b/a pipe/escaped", Rows)?
 	expect_eq!(page, "document.querySelector('article pre code').className + '|' + document.querySelector('article pre code').textContent", "language-roc|main = |_| { x: 1 }\n", Code)?
+
+	# The headings: the static element `h2`, and the rail with a click that goes to one.
+	expect_eq!(page, "document.querySelector('#code-1').outerHTML", "<h2 id=\"code-1\"><a href=\"#code-1\" aria-label=\"Link to Code\">#</a> Code</h2>", Element)?
+	expect_eq!(page, "[...document.querySelectorAll('#rail a')].map(a => a.getAttribute('href') + ':' + a.textContent).join(',')", "#forms:Forms,#code:Code,#code-1:Code,#diagrams:Diagrams", Rail)?
+	page.find("#rail a[href='#diagrams']").click!()?
+	expect_eq!(page, "location.hash + '|' + (document.querySelector(':target') || {}).id + '|' + (document.querySelector('#diagrams').getBoundingClientRect().top < innerHeight)", "#diagrams|diagrams|true", Target)?
 
 	# Two diagrams: SVG elements with a role and a name, their labels as text, no ids.
 	expect_eq!(page, "[...document.querySelectorAll('article figure.mermaid > svg')].map(s => s.namespaceURI.slice(-3) + ':' + s.getAttribute('role') + ':' + s.getAttribute('aria-label')).join(',')", "svg:img:From a page to HTML,svg:img:Sequence diagram", Diagrams)?

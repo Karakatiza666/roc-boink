@@ -19,6 +19,21 @@ Src :: [].{
 		Inline.decode(p, 0, n, Bool.False)
 	}
 
+	## The info string of a code block after its first word, decoded and trimmed.
+	info_rest : List(U8), Seg -> Piece
+	info_rest = |src, info| {
+		p = Src.seg_piece(src, info)
+		var $s = p.bytes.find_first_index(is_ws) ?? p.bytes.len()
+		var $e = p.bytes.len()
+		while $s < $e and is_ws(p.bytes.get($s) ?? 0) {
+			$s = $s + 1
+		}
+		while $s < $e and is_ws(p.bytes.get($e - 1) ?? 0) {
+			$e = $e - 1
+		}
+		Inline.decode(p, $s, $e, Bool.False)
+	}
+
 	## A piece of one line: its pad as written spaces, then its bytes.
 	seg_piece : List(U8), Seg -> Piece
 	seg_piece = |src, s| {

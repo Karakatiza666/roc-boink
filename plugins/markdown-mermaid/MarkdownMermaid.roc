@@ -6,7 +6,7 @@ import plugin.BoinkPlugin exposing [Plugin]
 
 MarkdownMermaid :: [].{
 
-	plugin : Plugin(Markdown.Options, Markdown.Options)
+	plugin : Plugin(Markdown.Options, Markdown.State)
 	plugin = Markdown.plugin_with([{ lang: "mermaid", draw }])
 
 	## The markup of one diagram, or its errors.

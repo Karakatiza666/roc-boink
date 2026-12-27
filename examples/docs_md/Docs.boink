@@ -3,12 +3,9 @@ import core.Ctx
 import Intro
 import Guide
 import Counter
+import DocPage
 
 Model : { page : U64, count : U64 }
-
-# The title of each page, from its front matter.
-titles : List(Str)
-titles = [Intro.meta.title, Guide.meta.title, Counter.meta.title]
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { page: 0, count: 0 }
@@ -20,13 +17,12 @@ init! = |_flags, _ctx| { page: 0, count: 0 }
 		<button id="to-guide" onclick={|_| page = 1}>{Guide.meta.title}</button>
 		<button id="to-counter" onclick={|_| page = 2}>{Counter.meta.title}</button>
 	</nav>
-	<p id="title">{titles.get(page) ?? ""}</p>
 	{#if page == 0}
-		<Intro />
+		<DocPage title={Intro.meta.title} headings={Intro.headings}><Intro /></DocPage>
 	{:else if page == 1}
-		<Guide />
+		<DocPage title={Guide.meta.title} headings={Guide.headings.keep_if(|h| h.level == 2)}><Guide /></DocPage>
 	{:else}
-		<Counter bind:count={count} />
+		<DocPage title={Counter.meta.title} headings={Counter.headings}><Counter bind:count={count} /></DocPage>
 	{/if}
 	<p id="total">Clicks: {count}</p>
 </main>

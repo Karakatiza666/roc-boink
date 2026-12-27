@@ -59,6 +59,10 @@ Front :: [].{
 	## A field in the value of `meta`: `key: value`.
 	value : Field -> Str
 	value = |f| "${f.key}: ${f.value}"
+
+	## A Roc string literal of the bytes.
+	str : List(U8) -> Str
+	str = |bytes| roc_str(bytes)
 }
 
 Line : { s : U64, e : U64 }

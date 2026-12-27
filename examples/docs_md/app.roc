@@ -12,8 +12,9 @@ import Docs
 
 # Pages in markdown (PL2): Intro.md, Guide.md and Counter.md are not `.boink` files. The
 # markdown plugin of Build.roc (plugins/markdown) claims `.md` files and gives boink their
-# template text, so each page is a component of Docs.boink, and its front matter is the
-# record `meta` of its module. Run with tests/e2e/docs_md_test.roc.
+# template text, so each page is a component of Docs.boink. Its front matter is the record
+# `meta` of its module and its headings are the list `headings`, which DocPage.boink shows
+# as links. Run with tests/e2e/docs_md_test.roc.
 Model : Docs.Model
 
 main = App.{ init!, view, ops }
