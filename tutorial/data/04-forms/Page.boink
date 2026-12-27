@@ -27,7 +27,7 @@ rules = Schema.object(
 
 Model : { signup : Form(Draft, Code) }
 
-## A stand-in for a server: it waits, and then says yes.
+## Stands in for a server: it waits 800 ms and then returns `Ok`.
 send_user! : User, Io({}) => Try({}, Http.Error)
 send_user! = |_user, io| {
 	io.sleep!(800)?
