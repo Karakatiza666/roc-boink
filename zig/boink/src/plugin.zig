@@ -241,6 +241,34 @@ pub fn webBaseProblem(a: std.mem.Allocator, base: []const u8) !?[]const u8 {
     return try std.fmt.allocPrint(a, "The base `{s}` of `Web` {s}. A base is the URL path the app is served under, as `/docs` (or `/` for the root of the host), with no `/` at its end.", .{ base, why });
 }
 
+/// A message (title `WEB ORIGIN`) when the `origin` of `.export` is not the scheme and the host
+/// of a site alone, such as `https://me.github.io`; null when it is fine, or "" for none.
+pub fn webOriginProblem(a: std.mem.Allocator, origin: []const u8) !?[]const u8 {
+    if (origin.len == 0) return null;
+    const why: []const u8 = blk: {
+        const host = for ([_][]const u8{ "https://", "http://" }) |scheme| {
+            if (std.mem.startsWith(u8, origin, scheme)) break origin[scheme.len..];
+        } else break :blk "does not start with `https://` or `http://`";
+        if (std.mem.indexOfAny(u8, host, "?#") != null) break :blk "has a `?` or a `#`";
+        if (std.mem.indexOfScalar(u8, host, '/')) |k| break :blk if (k + 1 == host.len) "ends with `/`" else "has a path (the path of the site is its `.base(...)`)";
+        if (host.len == 0 or host[0] == ':') break :blk "has no host";
+        for (host) |c| if (c <= ' ' or c == 0x7f or std.mem.indexOfScalar(u8, "\"<>\\@", c) != null) break :blk "has a character that a host cannot have";
+        break :blk "";
+    };
+    if (why.len == 0) return null;
+    return try std.fmt.allocPrint(a, "The origin `{s}` of `.export` {s}. An origin is where the site is, as `https://me.github.io`, with no path and no `/` at its end.", .{ origin, why });
+}
+
+test "web: the origin" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "", "https://me.github.io", "http://localhost:8080", "https://bücher.de", "http://[::1]:80" }) |good|
+        try std.testing.expect(try webOriginProblem(a, good) == null);
+    for ([_][]const u8{ "me.github.io", "//me.github.io", "ftp://a.b", "https://", "https://:80", "https://a.b/", "https://a.b/docs", "https://a.b?q", "https://a.b#x", "https://a b", "https://u@a.b" }) |bad|
+        try std.testing.expect(try webOriginProblem(a, bad) != null);
+}
+
 test "web: the reply, the path and the base" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

@@ -3817,6 +3817,7 @@ test {
     _ = @import("stage.zig");
     _ = @import("static.zig");
     _ = @import("export.zig");
+    _ = @import("sitemap.zig");
     _ = @import("site.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");

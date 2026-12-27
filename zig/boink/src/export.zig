@@ -343,6 +343,12 @@ pub const Shell = struct {
     }
 };
 
+/// Whether a head has a canonical `<link>`.
+pub fn hasCanonical(a: Allocator, head: []const u8) !bool {
+    for (try headTags(a, head)) |t| if (std.mem.eql(u8, t.key, "canonical")) return true;
+    return false;
+}
+
 const HeadTag = struct { from: usize, to: usize, link: bool, key: []const u8 };
 
 /// The `<meta>` with a `name` or a `property`, and the canonical `<link>`, of a head. The key is
