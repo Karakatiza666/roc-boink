@@ -37,15 +37,15 @@ init! = |_args, _ctx| { names: ["Ada", "Grace", "Linus"] }
 </main>
 ```
 
-The word `component` on the script marks the file as a component. It declares its inputs, the **props**, in a record called `Props`. A prop is read only: you pass it a value, and the component shows it. `who="everyone"` passes a string. `who={n}` passes any Roc expression.
+The word `component` on the script marks the file as a component. A component declares its inputs, which are called props, in a record called `Props`. A prop is read-only: you pass it a value, and the component shows it. `who="everyone"` passes a string. With braces, as in `who={n}`, you can pass any Roc expression.
 
-`Binds` is for the data a component may change. This one changes nothing, so it is empty. The next lesson uses it.
+`Binds` is for the data that a component may change. `Greeting` changes nothing, so its `Binds` is empty. The next lesson uses `Binds`.
 
-The tag name is the file name, so it starts with a capital letter, and you `import` it in the script of the page that uses it.
+The tag name is the file name, so it starts with a capital letter. You `import` the component in the script of the page that uses it.
 
 ## Try it
 
 - Add a prop `shout : Bool` and show `who` in capitals when it is set.
-- Use `<Greeting>` in a list of three names that you hold in the model.
+- Use `<Greeting>` in a list of three names that you keep in the model.
 
 Next: [11. Bindable props](../11-bindable)

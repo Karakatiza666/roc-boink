@@ -1,6 +1,6 @@
 # 6. If
 
-Parts of a page can come and go. `{#if}` shows its content only while a condition holds.
+With `{#if}`, a part of the page is shown only while a condition is true.
 
 ```html
 {#if temp < 10}
@@ -14,9 +14,9 @@ Parts of a page can come and go. `{#if}` shows its content only while a conditio
 
 The condition is any Roc `Bool`. The `{:else if}` and `{:else}` parts are optional.
 
-Only one branch exists in the page at a time. When the temperature crosses 10, Boink removes the coat paragraph and puts the next one in its place. The branches you do not see cost nothing.
+Only one branch exists in the page at a time. When the temperature crosses 10, Boink removes the coat paragraph and puts the next one in its place. A branch that is not shown costs nothing.
 
-Blocks like this start with `{#`, continue with `{:` and end with `{/`. You will meet a few more of them.
+Blocks like this start with `{#`, continue with `{:` and end with `{/`. Later lessons show more of them.
 
 ## Try it
 
