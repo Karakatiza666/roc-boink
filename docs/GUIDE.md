@@ -2626,6 +2626,7 @@ Two or more snippets can render each other. Each of them follows the same rules.
 | Types | Each parameter of each snippet in the cycle has a type. Without it the error is SNIPPET TYPE, with a hint that shows the type to write |
 | No state | A snippet in the cycle has no handler, no `bind:`, no write, no `select=`, no `Ctx` parameter, no `<boink:*>` element, no `{#await}` and no component use. A cycle with one of them is a tree with state, see [A tree that changes](#a-tree-that-changes) |
 | `key=` | `key=` on a render of a snippet in the cycle is the error RENDER |
+| `{#each}` | No key is needed, as in `{#each kids as k}` above: the items have no state, so nothing tells one from another after a change. A key that you write is not read. Everywhere else, also in a recursive part with state, each `{#each}` needs a key |
 | Outside the cycle | The first render from outside the cycle is a view value, as in "A view built from data" below. Its key is its arguments and the names that the cycle reads |
 | Depth | The data sets the depth, up to 512 nested elements. A deeper element is left out, and the check build prints a `refused` line for it. The data must end |
 
