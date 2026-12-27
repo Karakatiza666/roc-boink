@@ -1,0 +1,6 @@
+# The button switches the picture.
+expect attr image src "day"
+click #switch
+expect attr image src "night"
+click #switch
+expect attr image src "day"

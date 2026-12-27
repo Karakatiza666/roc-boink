@@ -55,3 +55,5 @@ A job that fails gives `Timeout`, `Lost(message)`, `Refused` or `Canceled`. When
 - In speed and size builds the Roc compiler can count the references of values that go to a worker without atomic operations. No crash from this has been seen.
 
 The number of threads is the number of cores minus one, from 1 to 16. The variable `BOINK_WORKERS` sets it.
+
+To practice this in a small app, do the lesson [Work in the background](/tutorial/macos/workers).

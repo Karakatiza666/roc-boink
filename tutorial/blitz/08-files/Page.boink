@@ -1,0 +1,56 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import pf.File
+
+Model : { text : Str, status : Str }
+
+filters : List(File.Filter)
+filters = [{ label: "Text", extensions: ["txt", "md"] }]
+
+open! : Io({}), { text : Writer(Str), status : Writer(Str) } => Try({}, [Canceled])
+open! = |io, w| {
+	match File.pick_open!(io, "Open a file", filters) {
+		Ok(Picked(path)) =>
+			match File.read_text!(io, path) {
+				Ok(content) => {
+					w.text.write!(|_| content)
+					w.status.write!(|_| "Opened ${path}")
+				}
+				Err(_) => w.status.write!(|_| "Cannot read ${path}")
+			}
+		Ok(Dismissed) => {}
+		Err(_) => w.status.write!(|_| "Cannot show the file dialog")
+	}
+	Ok({})
+}
+
+save! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+save! = |text, io, status| {
+	match File.pick_save!(io, "Save the file", "note.txt", filters) {
+		Ok(Picked(path)) =>
+			match File.write_text!(io, path, text) {
+				Ok({}) => status.write!(|_| "Saved ${path}")
+				Err(_) => status.write!(|_| "Cannot write ${path}")
+			}
+		Ok(Dismissed) => {}
+		Err(_) => status.write!(|_| "Cannot show the file dialog")
+	}
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { text: "", status: "A new file" }
+</script>
+
+<main>
+	<button onclick={|_, ctx| ctx.at(text, status).run!(open!)}>Open</button>
+	<button onclick={|_, ctx| ctx.at(status).run!(|io, w| save!(text, io, w))}>Save</button>
+	<textarea bind:value={text}></textarea>
+	<p>{status}</p>
+	<style>
+		main { font-family: sans-serif; margin: 12px; }
+		textarea { display: block; width: 360px; height: 200px; margin-top: 8px; }
+	</style>
+</main>

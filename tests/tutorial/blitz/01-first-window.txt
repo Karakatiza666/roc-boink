@@ -1,0 +1,5 @@
+expect title "Counter: 0"
+click button
+expect title "Counter: 1"
+expect text p "You clicked 1 times."
+expect law

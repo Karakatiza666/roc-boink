@@ -1,0 +1,10 @@
+# Open Preferences, type a name (the main window shows it), then Done unmounts the window.
+click #open
+expect count window 2
+type #name "Bo"
+expect text #hello "Hello, Bo"
+click #done
+expect count window 1
+click #open
+fire #prefs close ""
+expect count window 1

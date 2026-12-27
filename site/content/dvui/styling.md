@@ -66,3 +66,5 @@ Then import the result in the script (`import "tw.css" as tw : Str`), write `<wi
 The host writes a line on standard error for CSS that it cannot draw, such as gradients, transforms, dashed borders, borders on one side only, or font weights other than 400 and 700. A checkbox, a slider and a toggle keep their own look, but `accent-color` changes them.
 
 Images and fonts are compiled into the program, not read from disk. The view names an asset that `init!` passes to `Desktop.add_assets!`. A missing asset draws nothing and writes a line.
+
+To practice this in a small app, do the lesson [Style with CSS](/tutorial/dvui/style).

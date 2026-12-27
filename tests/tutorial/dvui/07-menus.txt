@@ -1,0 +1,10 @@
+# Lesson 7: the menu items write the model.
+expect text label "Notes: 1" @0
+click text "New note"
+expect text label "Notes: 2" @0
+click text "Duplicate all"
+expect text label "Notes: 4" @0
+click text "Delete all"
+expect text label "Notes: 0" @0
+click text "Hide details"
+expect count label 1

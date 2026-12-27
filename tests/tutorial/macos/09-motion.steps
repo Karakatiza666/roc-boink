@@ -1,0 +1,11 @@
+# Lesson 9: Reverse moves the rows, and the panel opens and closes.
+test "09 motion"
+expect-text css "text" @0 "Apple"
+click role button "Reverse"
+expect-text css "text" @0 "Cherry"
+click role button "Details"
+expect-visible text "Three kinds of fruit"
+click role button "Details"
+# The panel stays until its animation ends.
+expect-leaving 1
+expect-law

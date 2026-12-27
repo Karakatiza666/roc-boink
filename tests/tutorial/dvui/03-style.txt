@@ -1,0 +1,5 @@
+# Lesson 3: the checkbox adds the class `done`.
+expect attr label.task class "task"
+toggle checkbox
+expect attr label.task class "task done"
+expect text label "Done" @1

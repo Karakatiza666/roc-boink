@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { notes : List(U64), next : U64 }
+
+add : Model -> Model
+add = |m| { notes: m.notes.append(m.next), next: m.next + 1 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { notes: [], next: 1 }
+</script>
+
+<vstack spacing={8} padding={All(20)} align={Fill} width={AtLeast(320)}>
+	<shortcut keys={[Cmd(N)]} onkey={|_| model = add(model)} />
+	<shortcut keys={[Cmd(Delete)]} onkey={|_| notes = notes.drop_last(1)} />
+	<text color={SecondaryLabel}>Command-N adds a note. Command-Delete removes the last one.</text>
+	<button onclick={|_| model = add(model)}>Add a note</button>
+	{#each notes as n (n)}
+		<text>Note {n}</text>
+	{/each}
+</vstack>

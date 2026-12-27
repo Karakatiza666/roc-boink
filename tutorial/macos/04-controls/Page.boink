@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str, drink : Str, size : Str, sugar : U8, to_go : Bool, order : Str }
+
+place : Model -> Model
+place = |m| {
+	cup = if m.to_go "to go" else "for here"
+	{ ..m, order: "${m.name}: ${m.size} ${m.drink}, sugar ${m.sugar.to_str()}, ${cup}" }
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "", drink: "Coffee", size: "Small", sugar: 1, to_go: Bool.False, order: "" }
+</script>
+
+<vstack padding={All(20)} width={AtLeast(360)} align={Fill}>
+	<form spacing={12} align={Fill} onsubmit={|_| model = place(model)}>
+		<text-field bind:value={name} placeholder="Your name" />
+		<dropdown choices={["Coffee", "Tea", "Cocoa"]} bind:value={drink} aria-label="Drink" />
+		<segmented choices={["Small", "Large"]} bind:value={size} aria-label="Size" />
+		<hstack spacing={8}>
+			<text>Sugar</text>
+			<slider min={0} max={5} bind:value={sugar} width={Fill} aria-label="Sugar" />
+			<text design={MonospacedDigits}>{sugar}</text>
+		</hstack>
+		<checkbox title="To go" bind:checked={to_go} />
+		<button submit role={Default}>Order</button>
+	</form>
+	<text>{order}</text>
+</vstack>

@@ -115,7 +115,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 
 ## Learn more
 
-- [tutorial/](tutorial/README.md): one step at a time: the basics, the web, routes, assets, data, templates, motion, the desktop and the phone.
+- [tutorial/](tutorial/README.md): one step at a time: the basics, the web, routes, assets, data, templates, motion, Blitz, DVUI, macOS and the phone.
 - [docs/GUIDE.md](docs/GUIDE.md): shared state, tasks, HTTP, storage, forms, routing, events, lazy lists, `{#await}`, `{#match}`, components and slots, plugins, editors.
 - [docs/RECIPES.md](docs/RECIPES.md): how to deploy and test an app, platform by platform.
 - [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md): the `.boink` language and its rules.

@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import pf.Desktop
+import Picture
+import "assets/sun.svg" as sun_svg : List(U8)
+import "assets/dots.png" as dots_png : List(U8)
+
+Model : {}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	Desktop.add_assets!([Picture.new("sun", sun_svg), Picture.new("dots", dots_png)])
+	{}
+}
+</script>
+
+<main>
+	<img src="asset:sun" alt="The sun" />
+	<p>Both pictures are inside the program.</p>
+	<style>
+		main { font-family: sans-serif; margin: 16px; padding: 24px; background-image: url("asset:dots"); }
+	</style>
+</main>

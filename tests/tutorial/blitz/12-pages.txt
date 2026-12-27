@@ -1,0 +1,6 @@
+expect text h1 "Welcome"
+click "section button"
+expect text h1 "About this app"
+click "nav button"
+expect text h1 "Welcome"
+expect law

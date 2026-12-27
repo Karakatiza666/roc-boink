@@ -1,0 +1,6 @@
+# Lesson 12: the counter that goes into the bundle.
+test "12 app bundle"
+expect-document-title "Counter"
+click role button "+"
+expect-visible text "1"
+expect-law

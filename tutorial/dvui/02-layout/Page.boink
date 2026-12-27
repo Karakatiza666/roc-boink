@@ -1,0 +1,36 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { folder : Str }
+
+numbers : List(U64)
+numbers = (1.U64..=20).iter().collect()
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { folder: "Inbox" }
+</script>
+
+<window title="Mail" size="480 300">
+	<row width="fill" height="fill" min_height="0">
+		<column width="120" pad="8" gap="4">
+			<button width="fill" onclick={|_| folder = "Inbox"}>Inbox</button>
+			<button width="fill" onclick={|_| folder = "Sent"}>Sent</button>
+			<button width="fill" onclick={|_| folder = "Trash"}>Trash</button>
+		</column>
+		<separator />
+		<column width="fill" height="fill" min_height="0" pad="16" gap="8">
+			<label>{folder}</label>
+			<scroll width="fill" height="fill" min_height="0">
+				<column gap="8">
+					{#each numbers as n (n)}
+						<label>{folder} message {n}</label>
+					{/each}
+				</column>
+			</scroll>
+			<row width="fill" gap="8" justify="end">
+				<button>Reply</button>
+				<button>Archive</button>
+			</row>
+		</column>
+	</row>
+</window>

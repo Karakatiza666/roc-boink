@@ -1,0 +1,10 @@
+# Lesson 6: the shortcuts add and remove, and the button does the same as Command-N.
+test "06 shortcuts"
+press focused "Meta+n"
+press focused "Meta+n"
+expect-visible text "Note 2"
+press focused "Meta+Backspace"
+expect-absent text "Note 2"
+click role button "Add a note"
+expect-visible text "Note 3"
+expect-law

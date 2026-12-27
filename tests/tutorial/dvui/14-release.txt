@@ -1,0 +1,2 @@
+click #inc
+expect text #count "1"

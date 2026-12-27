@@ -391,8 +391,117 @@ Nav :: {}.{
 				},
 			],
 		},
-		{ slug: "dvui", name: "DVUI", covers: "Lessons not written yet.", sections: [] },
-		{ slug: "macos", name: "MacOS", covers: "Lessons not written yet.", sections: [] },
+		{
+			slug: "blitz",
+			name: "Blitz",
+			covers: "A native window that shows HTML and CSS.",
+			sections: [
+				{
+					name: "The window",
+					lessons: [
+						("first-window", "Your first window", "blitz/01-first-window"),
+						("same-view", "The same view", "blitz/02-same-view"),
+						("from-the-web", "From the web", "blitz/03-from-the-web"),
+						("dialogs", "Dialogs", "blitz/04-dialogs"),
+						("keyboard", "Keyboard", "blitz/05-keyboard"),
+						("menus", "Menus", "blitz/06-menus"),
+						("windows", "More windows", "blitz/07-windows"),
+					],
+				},
+				{
+					name: "The computer",
+					lessons: [
+						("files", "Files", "blitz/08-files"),
+						("clipboard", "Clipboard and programs", "blitz/09-clipboard"),
+						("settings", "Keep settings", "blitz/10-settings"),
+						("images", "Images", "blitz/11-images"),
+					],
+				},
+				{
+					name: "The app",
+					lessons: [
+						("pages", "Pages", "blitz/12-pages"),
+						("testing", "Testing", "blitz/13-testing"),
+						("release", "A release build", "blitz/14-release"),
+					],
+				},
+			],
+		},
+		{
+			slug: "dvui",
+			name: "DVUI",
+			covers: "Windows, long lists, menus, files and drawing.",
+			sections: [
+				{
+					name: "The window",
+					lessons: [
+						("first-window", "Your first window", "dvui/01-first-window"),
+						("layout", "Rows and columns", "dvui/02-layout"),
+						("style", "Style with CSS", "dvui/03-style"),
+						("fields", "Fields", "dvui/04-fields"),
+						("long-lists", "Long lists", "dvui/05-long-lists"),
+					],
+				},
+				{
+					name: "The desktop",
+					lessons: [
+						("keys", "Keyboard shortcuts", "dvui/06-keys"),
+						("menus", "Menus", "dvui/07-menus"),
+						("dialogs", "Dialogs and toasts", "dvui/08-dialogs"),
+						("windows", "A second window", "dvui/09-windows"),
+						("files", "Files", "dvui/10-files"),
+					],
+				},
+				{
+					name: "Pictures",
+					lessons: [
+						("images", "Images", "dvui/11-images"),
+						("drawing", "Draw on a canvas", "dvui/12-drawing"),
+					],
+				},
+				{
+					name: "The app",
+					lessons: [
+						("testing", "Testing", "dvui/13-testing"),
+						("release", "A release build", "dvui/14-release"),
+					],
+				},
+			],
+		},
+		{
+			slug: "macos",
+			name: "MacOS",
+			covers: "AppKit controls, lists, files and motion.",
+			sections: [
+				{
+					name: "The window",
+					lessons: [
+						("first-window", "Your first window", "macos/01-first-window"),
+						("layout", "Stacks", "macos/02-layout"),
+						("look", "The look of the system", "macos/03-look"),
+						("controls", "Controls", "macos/04-controls"),
+						("lists", "Lists", "macos/05-lists"),
+						("shortcuts", "Keyboard shortcuts", "macos/06-shortcuts"),
+					],
+				},
+				{
+					name: "The computer",
+					lessons: [
+						("files", "Files", "macos/07-files"),
+						("settings", "Keep settings", "macos/08-settings"),
+						("motion", "Motion", "macos/09-motion"),
+						("workers", "Work in the background", "macos/10-workers"),
+					],
+				},
+				{
+					name: "The app",
+					lessons: [
+						("testing", "Testing", "macos/11-testing"),
+						("app-bundle", "A release build", "macos/12-app-bundle"),
+					],
+				},
+			],
+		},
 		{
 			slug: "mobile",
 			name: "Mobile",

@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str, prefs : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "Ada", prefs: Bool.False }
+</script>
+
+<window title="Notes" size="360 180">
+	<column width="fill" pad="16" gap="8">
+		<label id="hello">Hello, {name}</label>
+		<button id="open" onclick={|_| prefs = Bool.True}>Preferences</button>
+		{#if prefs}
+			<window id="prefs" title="Preferences" size="320 140" onclose={|_| prefs = Bool.False}>
+				<column width="fill" pad="16" gap="8">
+					<label>Your name</label>
+					<text_input id="name" width="fill" bind:value={name} a11y="Your name" />
+					<button id="done" onclick={|_| prefs = Bool.False}>Done</button>
+				</column>
+			</window>
+		{/if}
+	</column>
+</window>

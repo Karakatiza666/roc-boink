@@ -1,0 +1,7 @@
+# Lesson 5: select a row.
+test "05 lists"
+expect-visible text "Pick a city"
+expect-rows css "list" 18
+click css "row" @5
+expect-visible text "You picked Lisbon"
+expect-law

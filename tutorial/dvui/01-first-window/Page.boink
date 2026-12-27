@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { count : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+</script>
+
+<window title="Hello, DVUI" size="320 160">
+	<column pad="16" gap="8">
+		<label>You clicked {count} times.</label>
+		<button onclick={|_| count = count + 1}>Click me</button>
+	</column>
+</window>

@@ -1,0 +1,54 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+Model : { notes : List(Str), doomed : Str, message : Str }
+
+hide! : Io({}), Writer(Str) => Try({}, [Canceled])
+hide! = |io, message| {
+	io.sleep!(3_000)?
+	message.write!(|_| "")
+	Ok({})
+}
+
+sheet : Str
+sheet = ".toast { padding: 12px; border-radius: 8px; border: 1px solid var(--boink-primary); background: var(--boink-surface) }"
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { notes: ["Buy milk", "Call Ada", "Water the plants"], doomed: "", message: "" }
+</script>
+
+<window title="Notes" size="420 320" stylesheet={sheet}>
+	<column width="fill" pad="16" gap="8">
+		{#each notes as note (note)}
+			<row width="fill" gap="8" align="center">
+				<label width="fill">{note}</label>
+				<button onclick={|_| doomed = note}>Delete</button>
+			</row>
+		{/each}
+		{#if doomed != ""}
+			<dialog ondismiss={|_| doomed = ""}>
+				<column pad="12" gap="12">
+					<label>Delete "{doomed}"?</label>
+					<row gap="8">
+						<button id="cancel" onclick={|_| doomed = ""}>Cancel</button>
+						<button id="confirm" onclick={|_| {
+							notes = notes.keep_if(|n| n != doomed)
+							message = "Deleted ${doomed}"
+							doomed = ""
+						}}>Delete</button>
+					</row>
+				</column>
+			</dialog>
+		{/if}
+		<toasts>
+			{#if message != ""}
+				<boink:effect at={message} key={message} run={hide!} />
+				<row class="toast">
+					<label>{message}</label>
+				</row>
+			{/if}
+		</toasts>
+	</column>
+</window>

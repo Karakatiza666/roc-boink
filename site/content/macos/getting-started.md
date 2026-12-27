@@ -65,5 +65,6 @@ The macOS platform is tested by scripts on build machines. Nobody has checked th
 
 ## Next steps
 
+- [The macOS lessons](/tutorial/macos/first-window) teach one idea at a time, from the first window to a release.
 - [Templates and AppKit elements](/docs/macos/templates)
 - [Events and shortcuts](/docs/macos/events)

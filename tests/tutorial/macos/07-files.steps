@@ -1,0 +1,9 @@
+# Lesson 7: pick a file, then drop one.
+test "07 files"
+file "todo.txt" "text/plain" "milk\nbread\neggs\n"
+file "notes.md" "text/markdown" "# Notes\n"
+files role button "Choose a file…" "todo.txt"
+expect-visible text "todo.txt, lines: 3"
+drop css "drop-zone" "notes.md"
+expect-visible text "notes.md, lines: 1"
+expect-law

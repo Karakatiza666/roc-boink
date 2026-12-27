@@ -1,0 +1,9 @@
+# Lesson 2: the follow button and the two buttons of equal width.
+test "02 layout"
+click role button "Follow"
+expect-visible role button "Following"
+click role button "Message"
+expect-visible text "Message sent"
+click role button "Share"
+expect-visible text "Profile shared"
+expect-law

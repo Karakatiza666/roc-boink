@@ -79,3 +79,5 @@ A task that ends with an error other than `Canceled` prints `task failed [name]`
 All Roc code of the window runs on one thread. A task that computes for a long time blocks the window. Call `io.yield!()` in its loop, or give the work to a [worker](/docs/boink/gpu).
 
 A crash in a task ends that task, and the app continues to run. A crash in a handler or in the view ends the app.
+
+To practice this in a small app, do the lesson [Files](/tutorial/dvui/files).

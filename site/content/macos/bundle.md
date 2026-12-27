@@ -63,3 +63,5 @@ For the examples of the repository, `scripts/macos.sh bundle APP` makes the bund
 ## GPU apps
 
 For an app that calls [`GpuDevice.open!`](/docs/boink/gpu), `boink build` puts `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md` beside the program. Copy the two libraries to `Contents/Frameworks` and sign each one, and ship the license file.
+
+To practice this in a small app, do the lesson [A release build](/tutorial/macos/app-bundle).

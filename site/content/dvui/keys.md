@@ -44,3 +44,5 @@ A shortcut takes its key, so `keydown` does not get it. A text field with the fo
 ## Keys that belong to a widget
 
 A text field sends `onsubmit` for Enter. A `<form>` sends `onsubmit` for Enter in a text field that has no `onsubmit` of its own. Use these, not a shortcut, to confirm input. See [forms](/docs/boink/forms).
+
+To practice this in a small app, do the lesson [Keyboard shortcuts](/tutorial/dvui/keys).

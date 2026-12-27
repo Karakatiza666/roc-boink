@@ -1,0 +1,11 @@
+# Lesson 4: fill the order form and submit it.
+test "04 controls"
+fill role textbox "" "Ada"
+select-option role combobox "Drink" "Tea"
+select-option role radiogroup "Size" "Large"
+slide role slider "Sugar" 3
+check role checkbox "To go"
+click role button "Order"
+submit css "form"
+expect-visible text "Ada: Large Tea, sugar 3, to go"
+expect-law
