@@ -13,11 +13,15 @@ Markdown :: [].{
 
 	## `holes`: boink's holes are on: `{e}` in text, in a link destination and in a tag, and
 	## block lines (`Bool.False`: a plain document, every brace is text).
+	## `folder`: a directory of the app whose `.md` files are pages too, with its
+	## subdirectories: with `"content"`, `content/web/getting-started.md` is the module
+	## `WebGettingStarted`. The files beside the app file are pages with it and without it.
 	## `elements`: components of the app for the elements of a page. `link`: the destination
 	## to write for one of a page (a link or an image), or the text of the error LINK.
 	## `highlight`: the tokens of a code block, or the text of the error HIGHLIGHT.
 	Options : {
 		holes : Bool,
+		folder ?: Str,
 		elements ?: Elements,
 		link ?: Str -> Try(Str, Str),
 		highlight ?: Code -> Try(List(Token), Str),
@@ -160,7 +164,12 @@ configure = |opts, _env| {
 		link: opts.?link ?? Render.keep,
 		highlight: opts.?highlight ?? Render.plain,
 	}
-	Ok(({ claims: [".md"], virtual: [] }, st))
+	folders =
+		match opts.?folder {
+			Ok(path) => [path]
+			Err(_) => []
+		}
+	Ok(({ claims: [".md"], virtual: [], folders }, st))
 }
 
 transform : List(Markdown.Fence), Markdown.State, Input -> Try(Output, List(Diag))

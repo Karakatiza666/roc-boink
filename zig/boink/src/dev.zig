@@ -75,6 +75,7 @@ const stage = @import("stage.zig");
 const keepm = @import("keep.zig");
 const builtin = @import("builtin");
 const runnerm = @import("runner.zig");
+const foldersm = @import("folders.zig");
 const mainm = @import("main.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
@@ -497,12 +498,12 @@ const Dev = struct {
         const app_src = Io.Dir.cwd().readFileAlloc(io, d.app, a, .limited(1 << 20)) catch return false;
         const root = rootModule(app_src) orelse mainm.viewModule(app_src) orelse return false;
         var data: ?[]const u8 = null;
-        var names = try templateNames(a, io, d.app_dir, d.watch.claims);
+        var names = try templateNames(a, io, d.app_dir, &d.watch);
         // A plugin's virtual module (PL1b) is compared as a template: its name, no extension.
         try names.appendSlice(a, d.watch.virtual);
         if (names.items.len != d.base.count()) return false;
         for (names.items) |f| {
-            const mod = std.fs.path.stem(f);
+            const mod = try moduleOf(a, &d.watch, f) orelse return false;
             const old = d.base.get(mod) orelse return false;
             const file = if (std.fs.path.extension(f).len == 0) f else try std.fs.path.join(a, &.{ d.app_dir, f });
             // A file a plugin claims: `boink emit --app=` runs its plugin (the stored runner and
@@ -548,11 +549,11 @@ const Dev = struct {
         _ = d.base_arena.reset(.free_all);
         if (!d.level2) return;
         const a = d.base_arena.allocator();
-        var names = try templateNames(a, d.io, d.app_dir, d.watch.claims);
+        var names = try templateNames(a, d.io, d.app_dir, &d.watch);
         // The base outlives the watch (`build` makes the watch again): copies of the names.
         for (d.watch.virtual) |v| try names.append(a, try a.dupe(u8, v));
         for (names.items) |f| {
-            const mod = std.fs.path.stem(f);
+            const mod = try moduleOf(a, &d.watch, f) orelse continue;
             const text = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ d.stage, try std.fmt.allocPrint(a, "{s}.roc", .{mod}) }), a, .limited(16 << 20)) catch continue;
             // `boink emit` names the files of `import "file"` from the app's directory.
             const s = try markup.split(a, try std.mem.replaceOwned(u8, a, text, "\nimport \"" ++ mainm.up_two, "\nimport \"")) orelse continue;
@@ -953,18 +954,19 @@ pub fn errorsIn(report: []const u8) u64 {
 }
 
 /// One number for the names, sizes and times of the template files in `dir` (`.boink`, and
-/// the extensions in `w.claims`) with the files in `w.deps`; one for the other files (not
-/// subdirectories, not dot files) with the files in `w.code`. 0 when it is not there. The
-/// order of the entries does not count.
+/// the extensions in `w.claims`) with the files of `w.folders` and in `w.deps`; one for the other
+/// files (not subdirectories, not dot files) with the files in `w.code`. 0 when it is not there.
+/// The order of the entries does not count.
 const Stamp = struct { boink: u64 = 0, other: u64 = 0 };
 
 /// What the plugins of an app (PL1) add to the dev loop's watch, from the records of the
-/// last build in `<stage>`: the extensions they claim and their virtual modules
+/// last build in `<stage>`: the extensions they claim, their folders and their virtual modules
 /// (`plugins/claims`), the files their transforms and loads named as deps
 /// (`plugins/<name>/*.deps`), and their code (the files that the build of `Build.roc` reads,
 /// runner.zig `sources`, and each `Exe` file).
 pub const Watch = struct {
     claims: []const []const u8 = &.{},
+    folders: []const foldersm.Folder = &.{},
     virtual: []const []const u8 = &.{},
     deps: []const []const u8 = &.{},
     code: []const []const u8 = &.{},
@@ -1015,11 +1017,13 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     w.code = code.items;
     const pdir = try std.fs.path.join(a, &.{ stage_dir, "plugins" });
     var claims: std.ArrayList([]const u8) = .empty;
+    var folders: std.ArrayList(foldersm.Folder) = .empty;
     var virtual: std.ArrayList([]const u8) = .empty;
     var lines = std.mem.splitScalar(u8, cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ pdir, "claims" }), a, .limited(1 << 20)) catch "", '\n');
     while (lines.next()) |l| {
         const sp = std.mem.indexOfScalar(u8, l, ' ') orelse continue;
         if (l[0] == '.') try claims.append(a, l[0..sp]);
+        if (foldersm.recorded(l)) |f| try folders.append(a, f);
         // `virtual Hello vpage`: the module, then the plugin.
         if (std.mem.startsWith(u8, l, "virtual ")) {
             var parts = std.mem.splitScalar(u8, l["virtual ".len..], ' ');
@@ -1028,6 +1032,7 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
         }
     }
     w.claims = claims.items;
+    w.folders = folders.items;
     w.virtual = virtual.items;
     var deps: std.ArrayList([]const u8) = .empty;
     var top = cwd.openDir(io, pdir, .{ .iterate = true }) catch return w;
@@ -1082,7 +1087,28 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
     stampTree(io, dir, "routes", &sum.other, 0);
+    stampFolders(io, dir, dir_path, w, &sum.boink) catch {};
     return sum;
+}
+
+/// The files of the plugins' folders, each with its path, so a file that moves counts too.
+fn stampFolders(io: Io, dir: Io.Dir, dir_path: []const u8, w: *const Watch, sum: *u64) !void {
+    if (w.folders.len == 0) return;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    var names: std.ArrayList([]const u8) = .empty;
+    try folderNames(arena.allocator(), io, dir_path, w, &names);
+    for (names.items) |n| sum.* +%= stampFile(io, dir, n);
+}
+
+fn folderNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Watch, out: *std.ArrayList([]const u8)) !void {
+    for (w.folders) |f| _ = try foldersm.list(a, io, null, dir_path, f.path, &.{f.ext}, out);
+}
+
+/// The module of a name of `templateNames`; null: the path of a file of a folder gives none.
+fn moduleOf(a: std.mem.Allocator, w: *const Watch, name: []const u8) !?[]const u8 {
+    for (w.folders) |f| if (foldersm.within(name, f.path)) |in| return foldersm.moduleName(a, in);
+    return std.fs.path.stem(name);
 }
 
 /// The files of `www/`, with its subdirectories.
@@ -1120,15 +1146,17 @@ fn isDep(dir_path: []const u8, name: []const u8, deps: []const []const u8) bool 
     return false;
 }
 
-/// The template files of `dir`: `.boink` files and files a plugin claims (not subdirectories).
-fn templateNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, claims: []const []const u8) !std.ArrayList([]const u8) {
+/// The template files of `dir`: `.boink` files and files a plugin claims (not subdirectories), and
+/// the files of the plugins' folders, as paths from `dir`.
+fn templateNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Watch) !std.ArrayList([]const u8) {
     var out: std.ArrayList([]const u8) = .empty;
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return out;
     defer dir.close(io);
     var it = dir.iterate();
     while (it.next(io) catch null) |e| {
-        if ((e.kind == .file or e.kind == .sym_link) and e.name[0] != '.' and claimedBy(e.name, claims)) try out.append(a, try a.dupe(u8, e.name));
+        if ((e.kind == .file or e.kind == .sym_link) and e.name[0] != '.' and claimedBy(e.name, w.claims)) try out.append(a, try a.dupe(u8, e.name));
     }
+    try folderNames(a, io, dir_path, w, &out);
     return out;
 }
 
@@ -1287,6 +1315,46 @@ test "errorsIn reads roc's summary line" {
     try std.testing.expectEqual(@as(u64, 3), errorsIn("x\nFound 3 errors and 0 warnings\n"));
     try std.testing.expectEqual(@as(u64, 1), errorsIn("1 error and 1 warning found"));
     try std.testing.expectEqual(@as(u64, 0), errorsIn("no summary"));
+}
+
+test "stamp: a folder of a plugin: an edit, a new file in a new directory, a move, a removed file, a folder that comes later" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(io, .{ .sub_path = "Build.roc", .data = "app [build] {}\n" });
+    try tmp.dir.createDirPath(io, ".boink/app/plugins");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/plugins/claims", .data = ".md markdown\nfolder .md content\n" });
+    const w = try watchOf(a, io, app_dir, try std.fs.path.join(a, &.{ app_dir, ".boink/app" }));
+    try std.testing.expectEqual(@as(usize, 1), w.folders.len);
+    const s0 = stamp(io, app_dir, &w);
+    try tmp.dir.createDirPath(io, "content/a/deep");
+    try tmp.dir.createDirPath(io, "content/b/deep");
+    try std.testing.expectEqual(s0, stamp(io, app_dir, &w));
+    try tmp.dir.writeFile(io, .{ .sub_path = "content/a/deep/x.md", .data = "x" });
+    const s1 = stamp(io, app_dir, &w);
+    try std.testing.expect(s1.boink != s0.boink);
+    try std.testing.expectEqual(s0.other, s1.other);
+    const names = try templateNames(a, io, app_dir, &w);
+    try std.testing.expectEqual(@as(usize, 1), names.items.len);
+    try std.testing.expectEqualStrings("content/a/deep/x.md", names.items[0]);
+    try std.testing.expectEqualStrings("ADeepX", (try moduleOf(a, &w, names.items[0])).?);
+    try std.testing.expectEqualStrings("Page", (try moduleOf(a, &w, "Page.md")).?);
+    // A move keeps the name, the size and the time of the file.
+    try tmp.dir.rename("content/a/deep/x.md", tmp.dir, "content/b/deep/x.md", io);
+    const s2 = stamp(io, app_dir, &w);
+    try std.testing.expect(s2.boink != s1.boink);
+    try tmp.dir.writeFile(io, .{ .sub_path = "content/b/deep/x.md", .data = "xy" });
+    try std.testing.expect(stamp(io, app_dir, &w).boink != s2.boink);
+    // A file that no plugin claims there is not watched.
+    const s3 = stamp(io, app_dir, &w);
+    try tmp.dir.writeFile(io, .{ .sub_path = "content/b/x.png", .data = "x" });
+    try std.testing.expectEqual(s3, stamp(io, app_dir, &w));
+    try tmp.dir.deleteFile(io, "content/b/deep/x.md");
+    try std.testing.expectEqual(s0, stamp(io, app_dir, &w));
 }
 
 test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app directory counts once" {

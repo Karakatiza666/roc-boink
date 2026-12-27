@@ -10,7 +10,7 @@
 //! it over pipes; a plugin in boink gives the same replies in process (`Transformer`).
 //!
 //!   boink to plugin  {"op":"configure","boink":"0.x","schema":"html","options":"..."}
-//!   plugin to boink  {"ok":true,"plugins":[{"name":"upper","version":"0.1.0","claims":[".up"],"virtual":[]}]}
+//!   plugin to boink  {"ok":true,"plugins":[{"name":"upper","version":"0.1.0","claims":[".up"],"virtual":[],"folders":[]}]}
 //!                    {"ok":false,"plugin":"upper","error":"..."}
 //!   boink to plugin  {"op":"transform","plugin":"upper","file":"Post.up","text":"...","deps":[...]}
 //!   plugin to boink  {"ok":true,"kind":"boink","text":"...","runs":"<map lines>","deps":["a.txt"]}
@@ -22,6 +22,7 @@
 //!   boink to plugin  {"op":"finish"}
 
 const std = @import("std");
+const foldersm = @import("folders.zig");
 
 pub const Kind = enum { roc, exe, builtin };
 
@@ -34,6 +35,8 @@ pub const Entry = struct {
     claims: []const []const u8 = &.{},
     /// Modules with no file (`Routes`); `load` gives their text (a later step).
     virtual: []const []const u8 = &.{},
+    /// Directories of the app where the claims hold too, with their subdirectories (folders.zig).
+    folders: []const []const u8 = &.{},
     /// What the plugin's code is, for the transform cache (design 6): the runner key of a
     /// Roc plugin, the `sha256` and the options of an Exe plugin.
     ident: []const u8 = "",
@@ -61,6 +64,12 @@ pub const Table = struct {
                 return try std.fmt.allocPrint(a, "The plugin `{s}` claims `{s}` two times.", .{ e.name, x });
             for (t.entries.items) |o| for (o.claims) |y| if (std.mem.eql(u8, x, y))
                 return try std.fmt.allocPrint(a, "The plugins `{s}` and `{s}` both claim `{s}`. One plugin owns an extension: remove the claim from one of them.", .{ o.name, e.name, x });
+        }
+        for (e.folders, 0..) |f, k| {
+            if (foldersm.problem(f)) |why|
+                return try std.fmt.allocPrint(a, "The plugin `{s}` names the folder `{s}`, which {s}. Give a directory of the app, as `content`.", .{ e.name, f, why });
+            for (e.folders[0..k]) |o| if (std.mem.eql(u8, o, f) or foldersm.within(o, f) != null or foldersm.within(f, o) != null)
+                return try std.fmt.allocPrint(a, "The plugin `{s}` names the folders `{s}` and `{s}`, and one is in the other. A file would have two module names.", .{ e.name, o, f });
         }
         try t.entries.append(a, e);
         return null;
@@ -92,6 +101,7 @@ pub const Info = struct {
     kind: []const u8 = "roc",
     claims: []const []const u8 = &.{},
     virtual: []const []const u8 = &.{},
+    folders: []const []const u8 = &.{},
     /// An `Exe` entry: its file (from the app directory), its pinned `sha256` (hex), and its
     /// options as a JSON object (text) for its own `configure`.
     path: []const u8 = "",
@@ -338,8 +348,11 @@ test "table: claims, one plugin per extension, boink's own extensions" {
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "c", .claims = &.{"md"} })).?, "A claim is an extension") != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "d", .claims = &.{".a.b"} })).?, "A claim is an extension") != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "e", .claims = &.{ ".x", ".x" } })).?, "two times") != null);
+    for ([_][]const []const u8{ &.{"../x"}, &.{"/x"}, &.{""}, &.{"www"}, &.{ "content", "content" }, &.{ "content/a", "content" } }) |bad|
+        try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "f", .folders = bad })).?, "The plugin `f` names the folder") != null);
     // A refused plugin is not in the table.
     try std.testing.expectEqual(@as(usize, 2), t.entries.items.len);
+    try std.testing.expect(try t.add(a, .{ .name = "f", .folders = &.{ "content", "contents" } }) == null);
 }
 
 test "protocol: requests as lines, replies from lines" {

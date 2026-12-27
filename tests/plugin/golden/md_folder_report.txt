@@ -1,0 +1,16 @@
+── ✗ type mismatch ──── build/plugin-e2e/md-folder-report/content/boink/page.md:25:45
+
+This string literal is being used where a non-string type is needed.
+
+The count is <b>{n}</b>, twice that is {n * "x"}; a brace: \{.
+                                            ^^^
+
+Other code expects this to have the type:
+
+    I64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
+
+── 1 error and 0 warnings ──────────── build/plugin-e2e/md-folder-report/app.roc
+

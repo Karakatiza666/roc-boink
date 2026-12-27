@@ -27,7 +27,7 @@
 # | spin    | tests/plugin/bad, `spin` in X.bad      | PLUGIN LIMIT (time, BOINK_PLUGIN_TIMEOUT_MS=1500) |
 # | memory  | tests/plugin/bad, `memory` in X.bad    | PLUGIN LIMIT (memory)                         |
 # | virt    | tests/plugin/virt: the virtual module Hello in place of Page.up | the wasm; .boink/app/Hello.boink from `load` |
-# | golden  | the ok, exe, roc, exe-roc, md, md-roc, md-cell and md-boink cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
+# | golden  | the ok, exe, roc, exe-roc, md, md-roc, md-cell, md-boink and md-folder-report cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
 # | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:13, through the Exe plugin's map |
 # | exe-pin | as exe, a wrong `sha256`               | PLUGIN PIN at Build.roc; the plugin does not run |
@@ -42,6 +42,11 @@
 # | md-elements-link | as md-elements, a link that `link` refuses | LINK at Page.md:46:3 |
 # | md-elements-config | as md-elements, `{id.concat(text)}` in H2.boink | PLUGIN CONFIG at Build.roc, which names H2.boink |
 # | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
+# | md-folder | as md, `folder: "content"`; Page.md is content/boink/page.md; content/boink/getting-started.md, content/web/getting-started.md, Intro.md beside the app | the wasm; the modules BoinkPage, BoinkGettingStarted, WebGettingStarted, Intro; maps and records of their own; a second check runs no transform |
+# | md-folder-report | as md-folder, `{n * "x"}` | roc's error at content/boink/page.md:25:45 (golden md_folder_report.txt) |
+# | md-folder-cmd | `explain`, `emit --parts` and `check --no-plugins` of md-folder | rows at content/boink/page.md:25:18; the module; each claimed file is told |
+# | md-folder-clash | two files of the folder, a component, a Roc module and a file beside the app with one module name | an error that names both files |
+# | md-folder-bad | `folder: "../x"`, a folder that is not there, a file with no module name, a link out of the app | an error of each |
 # | mmd     | plugins/markdown-mermaid; Diagrams.md after Page.md | 5 SVG diagrams with names, labels as text, no `id`; other code blocks as before |
 # | mmd-off | as mmd with the markdown plugin     | the `mermaid` block stays a code block        |
 # | mmd-edges | a flowchart with parallel edges    | it draws (the runner is built with --opt=dev) |
@@ -402,6 +407,85 @@ sed -i 's/<h2 id={id}>/<h2 id={id.concat(text)}>/' "$out/md-elements-config/H2.b
 check md-elements-config
 expect md-elements-config $? "── ● PLUGIN CONFIG ── $out/md-elements-config/Build.roc:18:" 'H2.boink: `{id.concat(text)}` is not a value that is known at build time.'
 
+# md-folder: `.md` files in a folder of the app. The page of the app is one of them.
+folder_copy() { # CASE
+	md_copy "$1"
+	mkdir -p "$out/$1/content/boink" "$out/$1/content/web"
+	mv "$out/$1/Page.md" "$out/$1/content/boink/page.md"
+	printf '# Boink\n' > "$out/$1/content/boink/getting-started.md"
+	printf '# Web\n' > "$out/$1/content/web/getting-started.md"
+	printf '# Intro\n' > "$out/$1/Intro.md"
+	sed -i 's|{ holes: Bool.True }|{ holes: Bool.True, folder: "content" }|' "$out/$1/Build.roc"
+	sed -i 's/^import Page$/import BoinkPage\nimport BoinkGettingStarted\nimport WebGettingStarted\nimport Intro/; s/Page\.\([A-Za-z]\)/BoinkPage.\1/g' "$out/$1/app.roc"
+	printf '\nexpect BoinkGettingStarted.headings.map(|h| h.text) == ["Boink"] and WebGettingStarted.headings.map(|h| h.text) == ["Web"] and Intro.headings.len() == 1\n' >> "$out/$1/app.roc"
+}
+folder_copy md-folder
+copy_dir=$out/md-folder/.boink/app
+if ! build md-folder || [ ! -s "$out/md-folder.wasm" ]; then
+	bad "md-folder: boink build failed" md-folder
+elif ! timeout 300 "$boink" test --roc="$roc" "$out/md-folder/app.roc" > "$out/md-folder.log" 2>&1; then
+	bad "md-folder: boink test failed" md-folder
+elif ! head -1 "$copy_dir/BoinkPage.roc.map" | grep -qx '# source content/boink/page.md' || ! grep -qF 'edit content/boink/page.md' "$copy_dir/BoinkPage.roc"; then
+	bad "md-folder: BoinkPage does not name content/boink/page.md" md-folder
+elif [ "$(cd "$copy_dir/plugins/markdown" && echo *.key)" != "Intro.md.key content%2Fboink%2Fgetting-started.md.key content%2Fboink%2Fpage.md.key content%2Fweb%2Fgetting-started.md.key" ]; then
+	bad "md-folder: the records are not one for each file" md-folder
+else
+	stored_md() { find "$copy_dir/plugins/markdown" -type f -name '[0-9a-f]*[0-9a-f]' ! -name '*.*' | wc -l; }
+	n=$(stored_md)
+	printf '# Web 2\n' > "$out/md-folder/content/web/getting-started.md"
+	if ! check md-folder || [ "$n" != 4 ] || [ "$(stored_md)" != 5 ]; then
+		bad "md-folder: a change of one file did not make one output again ($n, then $(stored_md))" md-folder
+	elif ! grep -q 'Web 2' "$copy_dir/WebGettingStarted.boink" || ! grep -q '>Boink<' "$copy_dir/BoinkGettingStarted.boink"; then
+		bad "md-folder: the two getting-started.md are mixed" md-folder
+	else
+		say "md-folder ok"
+	fi
+fi
+page=$out/md-folder/content/boink/page.md
+timeout 60 "$boink" explain --app="$out/md-folder/app.roc" --roc="$roc" "$page" > "$out/md-folder-cmd.log" 2>&1
+grep -qx 'content/boink/page.md:25:18  hole  text  reads n' "$out/md-folder-cmd.log" || bad "md-folder-cmd: no row at content/boink/page.md:25:18" md-folder-cmd
+# The same file, named from the app directory.
+timeout 60 "$boink" explain --app="$out/md-folder/app.roc" --roc="$roc" content/boink/page.md 2>&1 | cmp -s - "$out/md-folder-cmd.log" || bad "md-folder-cmd: another report for the path from the app directory" md-folder-cmd
+# A new file, not saved yet; a file of a directory that is no folder of the plugin (exit 4).
+printf '# New\n' | timeout 60 "$boink" emit --app="$out/md-folder/app.roc" --roc="$roc" --stdin --no-build --parts "$out/md-folder/content/new-page.md" > "$out/md-folder-cmd.log" 2>&1
+grep -qF '"module":"NewPage"' "$out/md-folder-cmd.log" || bad "md-folder-cmd: --parts has not the module NewPage" md-folder-cmd
+printf 'x\n' | timeout 60 "$boink" emit --app="$out/md-folder/app.roc" --roc="$roc" --stdin --no-build "$out/md-folder/other/Intro.md" > "$out/md-folder-cmd.log" 2>&1
+[ $? = 4 ] || bad "md-folder-cmd: other/Intro.md is claimed" md-folder-cmd
+timeout 60 "$boink" check --roc="$roc" --no-plugins "$out/md-folder/app.roc" > "$out/md-folder-cmd.log" 2>&1
+expect md-folder-cmd $? "Intro.md: the plugin" "content/boink/page.md: the plugin \`markdown\` claims this file" "content/web/getting-started.md: the plugin"
+
+folder_copy md-folder-report
+sed -i 's/{n \* 2}/{n * "x"}/' "$out/md-folder-report/content/boink/page.md"
+check md-folder-report
+expect md-folder-report $? "$out/md-folder-report/content/boink/page.md:25:45"
+
+# One module name for two files: the message names both.
+folder_copy md-folder-clash
+d=$out/md-folder-clash
+for c in "content/web/getting_started.md" "WebGettingStarted.boink" "WebGettingStarted.roc" "WebGettingStarted.md"; do
+	printf '<p>x</p>\n' > "$d/$c"
+	check md-folder-clash
+	rc=$?
+	rm "$d/$c"
+	if [ $rc = 0 ] || ! grep -F 'both make the module `WebGettingStarted`: rename one of them' "$out/md-folder-clash.log" | grep -F "$d/$c" | grep -qF "$d/content/web/getting-started.md"; then
+		bad "md-folder-clash: $c is not an error that names both files" md-folder-clash
+	fi
+done
+if check md-folder-clash; then say "md-folder-clash ok"; else bad "md-folder-clash: the check fails with no clash" md-folder-clash; fi
+
+folder_copy md-folder-bad
+d=$out/md-folder-bad
+printf 'x\n' > "$d/content/2024.md"
+ln -s /etc/hostname "$d/content/web/out.md"
+check md-folder-bad
+expect md-folder-bad $? "$d/content/2024.md: the module name is made from the path in \`content\`" "$d/content/web/out.md is a link that leaves the app directory"
+sed -i 's|folder: "content"|folder: "../x"|' "$d/Build.roc"
+check md-folder-bad
+expect md-folder-bad $? 'The plugin `markdown` names the folder `../x`'
+sed -i 's|folder: "../x"|folder: "none"|' "$d/Build.roc"
+check md-folder-bad
+expect md-folder-bad $? "$d/none is not a directory"
+
 # mmd: plugins/markdown-mermaid draws the `mermaid` blocks of Diagrams.md, one of each
 # kind, as inline SVG; labels with `{`, `<`, `"` and `&` are text; other blocks stay code.
 mmd_copy() { # CASE: the md case with plugins/markdown-mermaid, Diagrams.md after Page.md
@@ -503,6 +587,7 @@ golden md_cell_report.txt "$out/md-cell.log"
 golden md_boink_report.txt "$out/md-boink.log"
 golden md_meta_report.txt "$out/md-meta.log"
 golden md_block_report.txt "$out/md-block.log"
+golden md_folder_report.txt "$out/md-folder-report.log"
 
 if [ $fail = 0 ]; then say "all cases passed"; else say "FAILED"; fi
 exit $fail

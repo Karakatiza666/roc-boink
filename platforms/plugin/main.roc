@@ -50,7 +50,7 @@ UpdateRequest : { plugin : Str, paths : List(Str) }
 
 ## A plugin as the reply to `configure` lists it. An `Exe` entry also has its file, its
 ## pinned `sha256` and its options as a JSON object (text); boink runs it itself.
-Info : { name : Str, version : Str, kind : Str, claims : List(Str), virtual : List(Str), path : Str, sha256 : Str, options : Str }
+Info : { name : Str, version : Str, kind : Str, claims : List(Str), virtual : List(Str), folders : List(Str), path : Str, sha256 : Str, options : Str }
 
 main_for_host! : U32 => I32
 main_for_host! = |_version| {
@@ -124,17 +124,17 @@ configure = |line| {
 							match start(env) {
 								Ok(s) => {
 									$started = $started.append(s)
-									$infos = $infos.append({ name: s.name, version: s.version, kind: "roc", claims: s.config.claims, virtual: s.config.virtual, path: "", sha256: "", options: "" })
+									$infos = $infos.append({ name: s.name, version: s.version, kind: "roc", claims: s.config.claims, virtual: s.config.virtual, folders: s.config.?folders ?? [], path: "", sha256: "", options: "" })
 								}
 								Err(text) => {
 									$error = Encoding.Json.to_str({ ok: Bool.False, plugin: name, error: text })
 								}
 							}
 						Builtin({ name, options }) => {
-							$infos = $infos.append({ name, version: "", kind: "builtin", claims: [], virtual: [], path: "", sha256: "", options: options_text(options) })
+							$infos = $infos.append({ name, version: "", kind: "builtin", claims: [], virtual: [], folders: [], path: "", sha256: "", options: options_text(options) })
 						}
 						Exe({ name, path, sha256, options }) => {
-							$infos = $infos.append({ name, version: "", kind: "exe", claims: [], virtual: [], path, sha256, options: options_text(options) })
+							$infos = $infos.append({ name, version: "", kind: "exe", claims: [], virtual: [], folders: [], path, sha256, options: options_text(options) })
 						}
 					}
 				}
