@@ -29,8 +29,8 @@ The model keeps the text of the date, and `is_date` decides whether it is a date
 | `<img>`, `<link>` or `url()` from the network | Nothing is downloaded | Put the file into the program ([lesson 11](../11-images)) |
 | `localStorage` | `Stored.local` writes a file | [Lesson 10](../10-settings) |
 | JavaScript and `<boink:port>` | A port other than `boink.nav` is the error SUBSCRIPTION | Call the platform ([lesson 9](../09-clipboard)) |
-| `type="date"`, `time`, `color` | An empty box with no picker | Use a text field and check it |
-| `type="number"` | The box has no size of its own, so it shows no text | Give it a `width` and a `height` in CSS |
+| `type="date"`, `time`, `color` | A text field with no picker | Check the typed value |
+| `type="password"` | The characters show as typed | |
 | `<select multiple>` | The error REFUSED ATTRIBUTE | Use checkboxes |
 | `contenteditable` | The element takes no focus | Use a `<textarea>` |
 | `popover` | The button opens nothing | Use `{#if}` or a [dialog](../04-dialogs) |

@@ -615,7 +615,9 @@ A Blitz window does not do everything a browser does with keys. These do not wor
 
 Escape closes the top modal dialog, as in a browser ("Modal dialogs", above): the dialog gets `cancel`, then `close`, and the focus goes back. A `keyboard` subscription that prevents Escape keeps the dialog open. Escape does nothing on a dialog that the view opened with `open` only.
 
-Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` has no editor or picker (typing changes nothing), `contenteditable` cannot be edited, `popover` and `popovertarget` show nothing, and an unknown `type` is not a text field. Use text fields or controls of the app's own.
+An `<input>` of type `date`, `time`, `datetime-local`, `month`, `week` or `color` is a text field with no picker: the value is what the user types, and it is not checked. An unknown `type` is a text field too. A `password` field shows its characters.
+
+Not available: `contenteditable` cannot be edited, and `popover` and `popovertarget` show nothing. Use controls of the app's own.
 
 ## 6. Desktop on DVUI
 

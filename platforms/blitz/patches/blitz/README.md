@@ -350,6 +350,7 @@ context, edits 0056's tests and the caps test of `text_history.rs` and adds one 
 | 0067 | a table, row group or row child that is not a table part (text, an inline or block box) gets an anonymous cell (and row), CSS 2.1 17.2.1 rule 2 | DF8 | blitz-tests `anonymous_table_cell` (measured); `parity/misplaced`, `parity/misplaced_tpl` step 10 (measured) | medium |
 | 0068 | a text input's history by differences (no copy of the text at each key); an edit through `with_text_input` is an undo step | KT7b | blitz-dom `text_history` (`a_set_value_is_a_step`), blitz-tests `text_undo` `a_set_value_through_with_text_input_is_a_step` (measured); `m3/undo`, `edits/` | medium |
 | 0069 | `NavigationProvider::unparsable_link(href)`, called when a clicked link's `href` does not parse as a URL | LK2 | host `links::tests::every_other_scheme_is_refused`; `links/links` | low |
+| 0070 | number, date, month, week, time, datetime-local, color and unknown `input` types are text fields | Blitz bugs | `queue/fields` | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2793,6 +2794,21 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   text field goes through `with_text_input` (`platforms/blitz/host/src/a11y.rs`), so an
   assistive technology's set-value is one undo step too (covered by `tests/blitz/a11y/check.py`
   `check_keys`: SetTextContents, then Ctrl+Z restores the text).
+
+### 0070 Edit number, date, time and color inputs, and unknown types, as text fields
+
+- **File:** `0070-Edit-number-date-time-and-color-inputs-and-unknown-t.patch`.
+- **Patch rule:** actual bug and missing feature (HTML, the `input` element: an unknown `type`
+  is the Text state; a number input is a text field).
+- **What / why:** `is_text_field_state` lists the states that are one line of text, for box
+  construction and for layout, and both match the `type` without case. A number input had an
+  editor but no intrinsic size. The date, month, week, time, datetime-local, color and unknown
+  types had neither. There is no picker: the value is the typed text, and nothing checks it.
+- **Without it:** a number input with no CSS size is a box of a few pixels that shows no text.
+- **Touches:** `form.rs`, `layout/construct.rs`, `layout/mod.rs`, `events/keyboard.rs`
+  (Enter in a color field does not implicitly submit).
+- **Covered by:** `tests/blitz/queue/fields.scm` (fails without it), blitz-tests
+  `implicit_submission` (the color rule).
 
 ## Not patched
 
