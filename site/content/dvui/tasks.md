@@ -70,7 +70,7 @@ init! = |_args, _ctx| { text: "", status: "" }
 </window>
 ```
 
-`first!` means that a second click does not open a second chooser. On Linux the chooser needs a desktop portal or `zenity`. `Desktop.open!` needs `xdg-open`, and `notify!` needs `notify-send`. Desktop notifications give an error on Windows.
+`first!` means that a second click does not open a second chooser. On Linux the chooser needs a desktop portal or `zenity`. On Linux, `Desktop.open!` needs `xdg-open`, and `notify!` needs `notify-send`. On macOS they use `open` and `osascript`. On Windows `open!` works, and `notify!` gives `Err(OpenFailed("desktop notifications are not supported on Windows"))`.
 
 ## Errors and long work
 
