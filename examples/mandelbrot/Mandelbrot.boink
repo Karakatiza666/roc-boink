@@ -16,6 +16,7 @@ Model : {
 	drawing : Bool,
 	filled : U64,
 	flat : Bool,
+	flow : { at : I64, ms : F64, pixels : F64 },
 	fling : Camera.Fling,
 	frame : Explorer.Frame,
 	glide : F64,

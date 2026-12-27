@@ -415,7 +415,7 @@ mutants=(
 	'a release has no inertia' Mandelbrot.boink 'fling = next' 'fling = Camera.still' 'the view goes on after the release'
 	'a press does not stop the inertia' Mandelbrot.boink 'fling = Camera.still
 			trail = [' 'trail = [' 'a press stops the inertia'
-	'the frames show the last level only' explorer/Explorer.roc 'Levels.order(Explorer.shown(m), Explorer.screen(m)).fold' 'Levels.order(Explorer.shown(m).take_last(1), Explorer.screen(m)).fold' 'the canvas shows the old picture moved|the strip it uncovers shows a level'
+	'the frames show the last level only' explorer/Explorer.roc 'Levels.order_in(Explorer.shown(m), Explorer.screen(m), most).fold' 'Levels.order_in(Explorer.shown(m).take_last(1), Explorer.screen(m), most).fold' 'the canvas shows the old picture moved|the strip it uncovers shows a level'
 	'a glide ends between the pixels of the levels' explorer/Explorer.roc 'if (step.left == 0) Explorer.landed(m, view) else view' 'view' 'the glide ends on the pixels of the old view'
 	'the plain switch changes nothing' explorer/Explorer.roc 'if (m.plain) Plain else Full' 'if (m.plain) Full else Full' 'the plain picture is another one'
 	'the plain picture gets more samples' explorer/Explorer.roc 'if look == Full {' 'if look != Full or look != Plain {' 'the plain picture has one sample'

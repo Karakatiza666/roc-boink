@@ -102,6 +102,9 @@ Explorer :: [].{
 		## A frame has read which layers there are, and is not on its way to the GPU yet.
 		drawing : Bool,
 
+		## What the bands gave by the clock (`Explorer.flowed`): the ms and the pixels of the last ones, and when the last one ended.
+		flow : { at : I64, ms : F64, pixels : F64 },
+
 		## The layers that `fill!` has finished so far.
 		filled : U64,
 
@@ -185,6 +188,7 @@ Explorer :: [].{
 		drawn: 0,
 		drawing: Bool.False,
 		filled: 0,
+		flow: { at: 0, ms: 0, pixels: 0 },
 		flat: Bool.False,
 		fling: Camera.still,
 		frame: { anchor: "", checked: "", kept: "", limit: 0, method: "", ms: 0, orbit: "", orbit_ms: 0, passes: Render.no_times, samples: { shown: 1, wanted: 1 }, shot: "" },
@@ -368,7 +372,16 @@ Explorer :: [].{
 	work = |m| {
 		speed = Explorer.motion(m)
 		match (m.lattice, m.slots) {
-			(Some({ lattice, .. }), Some(slots)) => Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), speed, { ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 120, octave_ms: m.octave_ms, slots: slots.all.len().to_u32_wrap(), tiles: Explorer.tiles_of(speed.octaves, Camera.step(m.view, m.size.height)) })
+			(Some({ lattice, .. }), Some(slots)) => {
+				all = slots.all.len().to_u32_wrap()
+				budget =
+					if speed.octaves > 0 {
+						Levels.pressed({ clock: Explorer.octave_of(m), gpu: m.octave_ms }, all)
+					} else {
+						{ ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 120, octave_ms: m.octave_ms, slots: all, tiles: Explorer.tiles_of(speed.octaves, Camera.step(m.view, m.size.height)) }
+					}
+				Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), speed, budget)
+			}
 			_ => Nothing
 		}
 	}
@@ -392,6 +405,15 @@ Explorer :: [].{
 	## costs one `lay`. Else a fast zoom may leave a tile before its end, and what it has done then is lost: quarters.
 	tiles_of : F64, FloatExp -> U32
 	tiles_of = |octaves, pixel| if (octaves < 0 and Camera.method(pixel) != Bla) 1 else 4
+
+	## `Model.flow` after a band of `pixels` pixels that was sent at `sent` and ended at `now`: about the last 10 bands count. The
+	## time is that of the clock since the band before, so it has the colours, the layers, and the waits for the GPU and the CPU.
+	flowed : { at : I64, ms : F64, pixels : F64 }, { now : I64, pixels : U64, sent : I64 } -> { at : I64, ms : F64, pixels : F64 }
+	flowed = |was, { now, pixels, sent }| { at: now, ms: was.ms * 0.9 + (now - was.at.max(sent)).max(0).to_f64(), pixels: was.pixels * 0.9 + pixels.to_f64() }
+
+	## The ms by the clock in which the levels of one octave are drawn at stride 1 (`Levels.Budget`).
+	octave_of : Explorer.Model -> F64
+	octave_of = |m| if (m.flow.pixels < 1) m.octave_ms else m.flow.ms / m.flow.pixels * 0.75 * (m.size.width.to_u64() * m.size.height.to_u64()).to_f64()
 
 	## The most turns of a band: a stop for pixels that left the disk at once, as the ones after them may not. The step from
 	## one band to the next (`next_band`) holds back a long one before that.
@@ -436,9 +458,9 @@ Explorer :: [].{
 	kept_slot : U32
 	kept_slot = 0xFFFF
 
-	## The layers that a frame of the view of now colours from (`Levels.order`).
-	layers : Explorer.Model -> List(Render.Layer(GpuDevice.Buffer))
-	layers = |m| Levels.order(Explorer.shown(m), Explorer.screen(m)).fold([], |out, level| out.concat(layer_of(m, level)))
+	## The layers that a frame of the view of now colours from (`Levels.order_in`), at most `most`.
+	layers : Explorer.Model, U64 -> List(Render.Layer(GpuDevice.Buffer))
+	layers = |m, most| Levels.order_in(Explorer.shown(m), Explorer.screen(m), most).fold([], |out, level| out.concat(layer_of(m, level)))
 
 	## What a frame shows: those layers, and over them the finished pixels of the tile that is being drawn. Not where a
 	## finer level is, as the tile would hide that.
@@ -448,7 +470,7 @@ Explorer :: [].{
 			Some(t) if Levels.finest_there(Explorer.shown(m), Explorer.screen(m), t.level) => [t.words]
 			_ => []
 		}
-		{ layers: over.concat(Explorer.layers(m)).take_first(Levels.layers), main: None }
+		{ layers: over.concat(Explorer.layers(m, Levels.layers - over.len())), main: None }
 	}
 
 	## The ms of a band when no frame waits behind it. A new gesture may wait for two.
@@ -1137,16 +1159,17 @@ painter! : Gpu(s) => Try(Painter, [Canceled, Gpu(GpuDevice.Error), ..e])
 painter! = |gpu| Ok({ params: gpu.buffer!({ size: Render.step_params, usage: [Storage, CopyDst], owner: Task }).map_err(gpu_error)? })
 
 # A band of pixels that was sent and not waited for.
-Band : { pixels : U64, sent : Gpu.Sent, turns : U64 }
+Band : { at : I64, pixels : U64, sent : Gpu.Sent, turns : U64 }
 
 # Wait for a band, for the size of the next ones and the time of an octave.
 ended! : Io(Explorer.Model), Gpu(s), Band => Try({}, [Canceled, Gpu(GpuDevice.Error), ..e])
 ended! = |io, gpu, band| {
 	us = Render.took_us(gpu.wait!(band.sent).map_err(gpu_error)?)
+	now = io.now!()
 	io.write!(
 		|m| {
 			octave = us.to_f64() * 0.00075 * (m.size.width.to_u64() * m.size.height.to_u64()).to_f64() / band.pixels.max(1).to_f64()
-			{ ..m, band: Explorer.next_band(m.band, { ms: m.share, turns: band.turns, us }), octave_ms: m.octave_ms * 0.8 + octave * 0.2 }
+			{ ..m, flow: Explorer.flowed(m.flow, { now, pixels: band.pixels, sent: band.at }), band: Explorer.next_band(m.band, { ms: m.share, turns: band.turns, us }), octave_ms: m.octave_ms * 0.8 + octave * 0.2 }
 		},
 	)
 	Ok({})
@@ -1172,8 +1195,8 @@ levels! = |io, gpu, painter, last, next, show!| {
 		laid =
 			match work {
 				Nothing => None
-				Copy({ from, into, keep }) => Some({ into, scene: { layers: kept(keep).concat(layer_of(m, from)), main: None } })
-				Tile({ into, keep, rect }) =>
+				Copy({ from, into, keep }) => Some({ into, keep, scene: { layers: kept(keep).concat(layer_of(m, from)), main: None } })
+				Tile({ from, into, keep, rect }) =>
 					match m.slots {
 						None => None
 						Some(slots) =>
@@ -1184,7 +1207,7 @@ levels! = |io, gpu, painter, last, next, show!| {
 									$sources = Some(use)
 									tile = tile!(io, gpu, painter, p.picture, { ..into, parts: [rect] }, use.sources, $bands, show!)?
 									$bands = tile.bands
-									if (tile.whole) Some({ into, scene: { layers: [Render.beneath(p.picture)].concat(kept(keep)), main: None } }) else None
+									if (tile.whole) Some({ into, keep, scene: { layers: [Render.beneath(p.picture)].concat(kept(keep)).concat(kept(from)), main: None } }) else None
 								}
 							}
 					}
@@ -1197,15 +1220,26 @@ levels! = |io, gpu, painter, last, next, show!| {
 					io.write!(|n| { ..n, planned: m.moves })
 				}
 			}
-			Some({ into, scene }) =>
+			Some({ into, keep, scene }) =>
 				match m.slots {
 					None => {
 						$going = Bool.False
 					}
 					Some(slots) => {
 						io.when!(|n| if (n.drawing) Err({}) else Ok({}))?
-						_ = Render.lay!(gpu, scene, into.at, { height: m.size.height, width: m.size.width }, slots.spare).map_err(gpu_error)?
-						io.write!(|n| { ..n, filled: n.filled + 1, levels: Levels.put(n.levels, into), partial: None, slots: Some(Render.swapped(slots, into.slot)) })
+						size = { height: m.size.height, width: m.size.width }
+						# A level that only gets more in it stays in its buffer: its new rows are laid alone, where they are less than the whole.
+						after = match (Levels.changed(keep, into), slots.all.get(into.slot.to_u64())) {
+							(Some(band), Ok(buffer)) if band.rows * 8 < size.height * 7 => {
+								Render.lay_rows!(gpu, scene, into.at, size, band, { into: buffer, out: slots.spare }).map_err(gpu_error)?
+								slots
+							}
+							_ => {
+								_ = Render.lay!(gpu, scene, into.at, size, slots.spare).map_err(gpu_error)?
+								Render.swapped(slots, into.slot)
+							}
+						}
+						io.write!(|n| { ..n, filled: n.filled + 1, levels: Levels.put(n.levels, into), partial: None, slots: Some(after) })
 					}
 				}
 		}
@@ -1252,7 +1286,7 @@ tile! = |io, gpu, painter, picture, level, sources, before, show!| {
 			$low = band.from
 		}
 		pixels = width.to_u64() * band.rows.to_u64()
-		$bands = $bands.append({ pixels, sent, turns: pixels * most })
+		$bands = $bands.append({ at: io.now!(), pixels, sent, turns: pixels * most })
 		while Explorer.enough($bands.map(|b| b.turns), io.read!(|m| m.band)) {
 			match $bands.first() {
 				Ok(first) => ended!(io, gpu, first)?
@@ -1548,6 +1582,13 @@ expect {
 expect {
 	tiles = |octaves, e| Explorer.tiles_of(octaves, { m: 1, e })
 	tiles(-3, -20) == 1 and tiles(-3, -100) == 4 and tiles(3, -20) == 4 and tiles(0, -20) == 4
+}
+# The speed by the clock: a wait counts from the later of the end of the band before and the sending of this one. With no band yet it is that of the GPU.
+expect {
+	first = Explorer.flowed({ at: 0, ms: 0, pixels: 0 }, { now: 1000, pixels: 7500, sent: 990 })
+	second = Explorer.flowed(first, { now: 1030, pixels: 7500, sent: 995 })
+	model = { ..Explorer.start, size: { height: 100, width: 100 } }
+	first.ms == 10 and second.ms == 39 and second.at == 1030 and Explorer.octave_of(model) == model.octave_ms and (Explorer.octave_of({ ..model, flow: first }) - 10).abs() < 0.001
 }
 expect Explorer.enough([90, 90], 100) and !Explorer.enough([200], 100) and !Explorer.enough([20, 20, 20], 100) and Explorer.enough([20, 20, 20, 20], 100)
 expect Explorer.rows_of(1_000_000, 1864, 10) == 48 and Explorer.rows_of(1, 1864, 2000) == 8

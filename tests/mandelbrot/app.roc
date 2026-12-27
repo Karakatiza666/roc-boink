@@ -507,6 +507,14 @@ levelled! = || {
 		done = (Render.refine!(gpu, target, carried.picture, opts, |_, _| {})?).picture
 		final = Fake.surface(Fake.state!({}), 0)
 		kept = Render.lay!(gpu, Render.alone(done), next.view, { height, width }, carried.spare)?
+		# Some rows of it laid alone: they are those of the whole, and the other rows of the buffer stay.
+		row = width.to_u64() * 4
+		(from, rows) = (5.U32, 9.U32)
+		some = gpu.buffer!({ size: count.to_u64() * 4, usage: [Storage, CopySrc, CopyDst], owner: Task })?
+		Render.lay_rows!(gpu, Render.alone(done), next.view, { height, width }, { from, rows }, { into: some, out: slots.all.get(0) ?? flat.spare })?
+		top = from.to_u64() * row
+		middle = rows.to_u64() * row
+		banded = gpu.read!(some, 0, count.to_u64() * 4)? == List.repeat(0, top).concat(gpu.read!(kept.words, top, middle)?).concat(List.repeat(0, count.to_u64() * 4 - top - middle))
 		nothing = new!(first, 1)?
 		again = Render.move!(gpu, nothing, { layers: [], main: None }, Some(kept), new!(second, 1)?, slots.all.get(1) ?? flat.spare)?
 		given = Cpu.perturb_states(gpu.read!(again.picture.room.now, 0, count.to_u64() * 24)?).keep_if(|state| state.done == 0).len()
@@ -523,6 +531,7 @@ levelled! = || {
 			if ($wrong == 0) "" else "${$wrong.to_str()} pixels of the frame are wrong",
 			if (differing(start, frame) == 0) "" else "the new picture starts with ${differing(start, frame).to_str()} other pixels",
 			if (distinct(coarse) > 2) "" else "the level has no detail",
+			if (banded) "" else "rows that are laid alone are not those of the layer",
 			if (given == 0) "" else "${given.to_str()} pixels go on that the level has",
 			if (insides > 0 and open.keep_if(|state| state.done == 0).len() == insides) "" else "a level of a lower limit gives inside pixels",
 			if (differing(from_level, final) == 0) "" else "the picture from the level differs in ${differing(from_level, final).to_str()} pixels",

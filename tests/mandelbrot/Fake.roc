@@ -197,6 +197,9 @@ run! = |encoder| {
 			WriteBuffer(w) => {
 				$state = put_at($state, w.buffer, w.offset, w.data)
 			}
+			CopyBuffer(c) => {
+				$state = put_at($state, c.target, c.target_offset, ($state.objects.get(c.source) ?? []).sublist({ start: c.source_offset, len: c.count }))
+			}
 			ClearBuffer(c) => {
 				$state = put_at($state, c.buffer, c.offset, List.repeat(0, c.count))
 			}

@@ -33,33 +33,20 @@ Levels :: [].{
 	## pointer, in pixels right of and above the middle of the surface.
 	Motion : { octaves : F64, x : F64, y : F64 }
 
-	## `octave_ms`: the GPU ms that the levels of one octave take at stride 1 (0.75 of a surface),
-	## `ms`: the GPU ms a second for them. `slots`: how many levels may be held at once, in the
+	## `octave_ms`: the ms that the levels of one octave take in full (0.75 of a surface): of the GPU,
+	## `ms`: the ms a second for them. `slots`: how many levels may be held at once, in the
 	## slots below it. A level with a higher slot is one that the caller has elsewhere, on points of
 	## the lattice (its finished picture): it is read, and never written or given up. `tiles`: how many tiles the grid of a level is, at least.
 	Budget : { ms : F64, octave_ms : F64, slots : U32, tiles : U32 }
 
-	## A zoom out of this many octaves a second or more is `coarse` 1 when the GPU has not the time for
-	## all of its pixels.
-	fast : F64
-	fast = 3
-
-	## How many octaves coarser than the view the new parts of a zoom out are drawn: 0 when it is
-	## slow, or `budget` has the time for every octave in full, with as much again for the strips and the layers,
-	## which `octave_ms` leaves out. Else it is 1: a new part has a grain of 2 to 4 when it comes into the
-	## view, and 1 to 2 an octave later. That is a quarter of the pixels (0.19 of a surface an
-	## octave, not 0.75), and at that speed a pixel is at the edge for some frames only.
-	coarse : Levels.Motion, Levels.Budget -> I64
-	coarse = |motion, budget| if (motion.octaves >= Levels.fast and Levels.stride(motion.octaves, budget.octave_ms * 2, budget.ms) > 1) 1 else 0
-
 	## One piece of work. `into`: the level as it is after the work (`put` it then). `keep`: the
 	## level that had this slot, when its content stays, at its own center: lay it in along.
 	## `Copy`: lay the level `from`, which is finer, into it; no solving. `Tile`: solve the
-	## pixels of `rect` of `into` and lay them in.
+	## pixels of `rect` of `into` and lay them in, with those of `from` when there is one.
 	Work : [
 		Nothing,
 		Copy({ from : Levels.Level, into : Levels.Level, keep : [None, Some(Levels.Level)] }),
-		Tile({ into : Levels.Level, keep : [None, Some(Levels.Level)], rect : Levels.Rect }),
+		Tile({ from : [None, Some(Levels.Level)], into : Levels.Level, keep : [None, Some(Levels.Level)], rect : Levels.Rect }),
 	]
 
 	## The layers that one `colour` dispatch reads.
@@ -112,10 +99,14 @@ Levels :: [].{
 	## The levels that a frame colours from, the first one with an outcome at a pixel wins: those
 	## that are finer than the view, the nearest first (the nearest point of a finer grid is as good as a
 	## sample of the view itself), then the coarser ones. At most
-	## `layers` of those that have something in the view; when those leave a part of the view
-	## bare, the last one gives way to the finest that has something there.
+	## `layers` of those that have something in the view (`order_in`).
 	order : List(Levels.Level), Levels.Screen -> List(Levels.Level)
-	order = |levels, screen| {
+	order = |levels, screen| Levels.order_in(levels, screen, Levels.layers)
+
+	## `order` with at most `most` layers. When there are more, those go first that lie behind the ones before them, as nothing is seen of
+	## them, and then the one without which the least of the view is bare, of those the last.
+	order_in : List(Levels.Level), Levels.Screen, U64 -> List(Levels.Level)
+	order_in = |levels, screen, most| {
 		ranked = levels
 			.map(|level| { level, rank: rank(grain(level, screen.view)) })
 			.keep_if(|r| !shown(r.level, screen).is_empty())
@@ -126,16 +117,21 @@ Levels :: [].{
 			$out = $out.append(best.level)
 			$rest = $rest.keep_if(|r| r.level.slot != best.level.slot)
 		}
-		if $out.len() <= Levels.layers {
-			return $out
+		left_by = |some| some.fold([screen_box(screen)], |left, level| minus(left, shown(level, screen)))
+		while $out.len() > most {
+			$out = {
+				all = $out
+				found = all.map_with_index(
+					|level, i| {
+						before = left_by(all.take_first(i))
+						hidden = total(minus(before, shown(level, screen))) == total(before)
+						{ cost: if (hidden) -1 else total(left_by(all.drop_at(i))), i }
+					},
+				).fold({ cost: 9223372036854775807.I64, i: 0 }, |a, r| if (r.cost <= a.cost) r else a)
+				all.drop_at(found.i)
+			}
 		}
-		taken = $out.take_first(Levels.layers)
-		bare = taken.fold([screen_box(screen)], |left, level| minus(left, shown(level, screen)))
-		spare = $out.drop_first(Levels.layers).keep_if(|level| minus(bare, shown(level, screen)) != bare)
-		match spare.first() {
-			Ok(level) => taken.take_first(Levels.layers - 1).append(level)
-			Err(_) => taken
-		}
+		$out
 	}
 
 	## Whether nothing of the part `tile` of a level in the view is on a finer level of `levels`.
@@ -165,23 +161,6 @@ Levels :: [].{
 	missing = |level, levels, screen| {
 		size = { height: screen.height, width: screen.width }
 		rects(minus_all(full(size), level, levels, size))
-	}
-
-	## The stride: the levels that are drawn are every `k`-th one, the smallest `k` from 1 to 4
-	## that fits `ms` of GPU a second at `octaves` a second. The pixels solved for an octave are
-	## `(1 - 4^-k) / k` of a surface.
-	stride : F64, F64, F64 -> I64
-	stride = |octaves, octave_ms, ms| {
-		fits = |part| octaves.abs() * octave_ms * part / 0.75 <= ms
-		if fits(0.75) {
-			1
-		} else if fits(0.46875) {
-			2
-		} else if fits(0.328125) {
-			3
-		} else {
-			4
-		}
 	}
 
 	## The slot to give up: that of the level farthest from the step of the view, of those whose
@@ -249,10 +228,21 @@ Levels :: [].{
 		j = Levels.covering(lat, screen.view)
 		match work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots, tiles: 1 }, { j, part: Seen }, [j, j + 1, j + 2]) {
 			# A new level goes to the limit of `screen` at once; one with pixels in it has their limit.
-			Tile({ into, keep: None, rect }) => Tile({ into: { ..into, at: { ..into.at, limit: into.at.limit.max(screen.view.limit) } }, keep: None, rect })
+			Tile({ from, into, keep: None, rect }) => Tile({ from, into: { ..into, at: { ..into.at, limit: into.at.limit.max(screen.view.limit) } }, keep: None, rect })
 			found => found
 		}
 	}
+
+	## The rows of the grid that `into` has filled and `old` has not, when `old` is the same grid, with less in it, in the same slot.
+	changed : [None, Some(Levels.Level)], Levels.Level -> [None, Some({ from : U32, rows : U32 })]
+	changed = |old, into|
+		match old {
+			Some(was) if was.slot == into.slot and was.at.scale == into.at.scale and was.at.center_re == into.at.center_re and was.at.center_im == into.at.center_im => {
+				fresh = hull(minus(boxes_of(into.parts), boxes_of(was.parts)))
+				Some({ from: fresh.y0.to_u32_wrap(), rows: (fresh.y1 - fresh.y0).to_u32_wrap() })
+			}
+			_ => None
+		}
 
 	## Whether a level within 4 octaves of the step of the view has a part of it. When none has, the
 	## view is a jump, and a new lattice (of its own pixels) serves it better than the old one.
@@ -269,14 +259,10 @@ Levels :: [].{
 	put : List(Levels.Level), Levels.Level -> List(Levels.Level)
 	put = |levels, level| levels.keep_if(|l| l.slot != level.slot).append(level)
 
-	## How far ahead a zoom out draws, in octaves: when the view `from` octaves on has a part with no
-	## level, what the view sees `to` octaves on is drawn. Further ahead when it is fast, and in larger
-	## steps when they are `coarse`, as each tile has a cost of its own.
-	reach : Levels.Motion, I64 -> { from : F64, to : F64 }
-	reach = |motion, c| {
-		from = (0.1 + 0.1 * motion.octaves).min(1)
-		{ from, to: from + (if (c > 0) 1 else 0.5) }
-	}
+	## How far ahead a zoom out draws, in octaves: a piece must be there when the view comes to it, and until then the view goes on for the
+	## time of a tile and its way to the GPU.
+	lead : Levels.Motion -> F64
+	lead = |motion| (0.1 + 0.2 * motion.octaves).min(1.5)
 
 	## Where a zoom out that is about to end comes to rest, when that has the step of a level: its
 	## pixels are the finished picture. A glide of `octaves` a second has 0.17 of them left (`Camera.glided`).
@@ -335,12 +321,72 @@ Levels :: [].{
 		Nothing
 	}
 
-	## The next piece of work, in this order: a coarse cover of the view when a part has nothing
-	## at all; the level that brings the view to grain `2^(k + c)` or less (`k`: `stride`, `c`: `coarse`), the part of
-	## it that the view sees, which a view that does not zoom gets even when it has that grain; and what comes next.
-	## On a zoom out that is the same for the view as it will soon be (`reach`), so that nothing is drawn
-	## that the view does not come to, and at its end the level that it comes to rest on (`landing`); on a zoom in it is what `inward`
-	## says; else all of the next level. A tile has at most
+	## What `next` takes for a zoom out on a GPU that draws the levels of one octave in `gpu` ms of its own, and in `clock` ms by the clock: all
+	## of what comes in between is in that, so they may take 0.7 of the time, and a tile takes about 100 ms at most, as the view goes on
+	## meanwhile. The wait for a tile does not get shorter with the tile, so on a machine that is busy a tile is not cut for it.
+	pressed : { clock : F64, gpu : F64 }, U32 -> Levels.Budget
+	pressed = |{ clock, gpu }, slots| { ms: 700 * gpu / clock.max(0.001), octave_ms: gpu, slots, tiles: (clock.min(gpu * 3) / 75).max(4).min(32).floor_to_i64_try().map_ok(|n| n.to_u32_wrap()) ?? 4 }
+
+	## How many octaves coarser than the view the new parts of a zoom out are drawn, from 0 to 3: the fewest for which `budget` has
+	## the time at this speed. Each one leaves a quarter of the pixels.
+	dulled : Levels.Motion, Levels.Budget -> I64
+	dulled = |motion, budget| {
+		fits = |part| motion.octaves * budget.octave_ms * part <= budget.ms
+		if (fits(1)) 0 else if (fits(0.25)) 1 else if (fits(0.0625)) 2 else 3
+	}
+
+	## The next piece of work of a zoom out. All of it is for the view as it will be (`lead`), not as it is: a piece for the view of
+	## now comes when that is over, with a bare edge around it, and so does the next one. In this order: a coarse cover
+	## of the view to come, a 64th of its pixels or less; what comes into the view, with the pixels that there is the time for (`dulled`);
+	## the views on the way there; the level that the glide rests on (`landing`); and in the time that is left, the end of the glide with finer pixels, step by step.
+	outward : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget -> Levels.Work
+	outward = |lat, levels, screen, motion, budget| {
+		c = Levels.dulled(motion, budget)
+		ahead = Levels.lead(motion)
+		after = |octaves| later(lat, screen, motion, (2.0.F64).pow(octaves))
+		soon = after(ahead)
+		at = Levels.covering(lat, soon.view)
+		fine = |seen, g| Levels.covers(levels, seen, (2.0.F64).pow((g + 1).to_f64()))
+		safe = if (Levels.covers(levels, soon, 16)) [] else [{ j: at + 3, part: At(after(ahead + 0.75)) }]
+		main =
+			if fine(soon, c) {
+				[]
+			} else {
+				# As far as the view goes that needs this level, an octave at most: not a strip for each frame.
+				room = Levels.step(lat, at).div_by(screen.view.scale).to_f64().max(1)
+				[{ j: at + c, part: At(later(lat, screen, motion, (2.0.F64).pow(ahead + (if (c > 0) 1 else 0.5)).min(room))) }]
+			}
+		end = Levels.bound(lat, screen, motion)
+		lands = match Levels.landing(lat, screen, motion) {
+			Some(there) => [{ j: Levels.covering(lat, there.view), part: At(there) }]
+			None => []
+		}
+		finer = [2.I64, 1, 0].keep_if(|g| g < c and !fine(end, g)).map(|g| { j: Levels.covering(lat, end.view) + g, part: At(end) })
+		now = Levels.covering(lat, screen.view)
+		# When the zoom begins, the levels lie as the view at rest had them, not about the pointer, so one can end short of an edge just
+		# before the next one is fine enough.
+		between =
+			if c > 0 {
+				[]
+			} else {
+				[now, now + 1].keep_if(|j| j < at).map(|j| (j, later(lat, screen, motion, Levels.step(lat, j).div_by(screen.view.scale).to_f64() * 0.99))).keep_if(|(_, seen)| !fine(seen, 0)).map(|(j, seen)| { j, part: At(seen) })
+			}
+		goals = safe.concat(main).concat(between).concat(lands).concat(finer)
+		wanted = [now, now + 1, at + 3].concat(goals.map(|goal| goal.j))
+		# A tile costs a layer whatever its size, so a sliver waits until it is worth one, or the view is half the way to it.
+		waits = safe.is_empty() and lands.is_empty() and fine(after(ahead * 0.5), c)
+		for goal in goals {
+			match work(lat, levels, screen, motion, budget, goal, wanted) {
+				Nothing => {}
+				Tile({ rect: r, .. }) if waits and r.width.to_u64() * r.height.to_u64() * 64 < screen.width.to_u64() * screen.height.to_u64() => {}
+				found => return found
+			}
+		}
+		Nothing
+	}
+
+	## The next piece of work. A zoom has its own order (`inward`, `outward`). Else: a coarse cover of the view when a part has nothing
+	## at all; the level that brings the view to a grain of 2 or less, the part of it that the view sees; and all of the next level out. A tile has at most
 	## one part in `Budget.tiles` of the pixels of the surface: the one nearest the view first, of those the one
 	## nearest the pointer.
 	next : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget -> Levels.Work
@@ -351,56 +397,15 @@ Levels :: [].{
 		if motion.octaves < 0 {
 			return Levels.inward(lat, levels, screen, motion, budget)
 		}
-		c = Levels.coarse(motion, budget)
-		# A coarse octave has a quarter of the pixels.
-		k = Levels.stride(motion.octaves, if (c > 0) budget.octave_ms * 0.25 else budget.octave_ms, budget.ms)
-		grain_of = |j| j + (k - j % k) % k + c
-		most = (2.0.F64).pow((k + c).to_f64())
-		need = grain_of(Levels.covering(lat, screen.view))
-		bare = !Levels.covers(levels, screen, 16)
-		# On a zoom out a part is drawn as far as the view goes that needs its level, up to `to` octaves on:
-		# not a strip for each frame.
-		onward = |j, to| {
-			room = Levels.step(lat, j - c).div_by(screen.view.scale).to_f64().max(1)
-			{ j, part: At(later(lat, screen, motion, (2.0.F64).pow(to).min(room))) }
+		if motion.octaves > 0 {
+			return Levels.outward(lat, levels, screen, motion, budget)
 		}
-		soon =
-			if motion.octaves > 0 {
-				{ from, to } = Levels.reach(motion, c)
-				early = later(lat, screen, motion, (2.0.F64).pow(from))
-				if (Levels.covers(levels, early, most)) [] else [onward(grain_of(Levels.covering(lat, early.view)), to)]
-			} else {
-				[{ j: need + k, part: Whole }]
-			}
-		now =
-			if motion.octaves != 0 and Levels.covers(levels, screen, most) {
-				[]
-			} else if motion.octaves > 0 {
-				[onward(need, Levels.reach(motion, c).to)]
-			} else {
-				[{ j: need, part: Seen }]
-			}
-		ahead = match soon.first() {
-			Ok(goal) => goal.j
-			Err(_) => need + k
-		}
-		goals =
-			(if (bare) [{ j: Levels.covering(lat, screen.view) + 2, part: Seen }] else [])
-				.concat(now)
-				.concat(
-					match Levels.landing(lat, screen, motion) {
-						Some(end) => [{ j: Levels.covering(lat, end.view), part: At(end) }]
-						None => soon
-					},
-				)
-		wanted = (if (bare) [Levels.covering(lat, screen.view) + 2] else []).concat([need, ahead])
-		# A tile costs a layer whatever its size, so a sliver of what comes next on a zoom out waits until it
-		# is worth one.
-		early = motion.octaves > 0 and !bare and now.is_empty() and Levels.landing(lat, screen, motion) == None
-		for goal in goals {
+		need = Levels.covering(lat, screen.view)
+		bare = if (Levels.covers(levels, screen, 16)) [] else [{ j: need + 2, part: Seen }]
+		wanted = bare.map(|goal| goal.j).concat([need, need + 1])
+		for goal in bare.concat([{ j: need, part: Seen }, { j: need + 1, part: Whole }]) {
 			match work(lat, levels, screen, motion, budget, goal, wanted) {
 				Nothing => {}
-				Tile({ rect: r, .. }) if early and r.width.to_u64() * r.height.to_u64() * 64 < screen.width.to_u64() * screen.height.to_u64() => {}
 				found => return found
 			}
 		}
@@ -674,6 +679,14 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 	if needed.is_empty() {
 		return Nothing
 	}
+	# A pixel that is inside up to the lower limit says nothing of the higher one, so a level has the lowest limit of what is in it.
+	with_limit = |finer|
+		at.limit.min(finer.at.limit).min(
+			match keep {
+				Some(old) if !held.is_empty() => old.at.limit
+				_ => at.limit
+			},
+		)
 	# The finer level that gives the most of it, or one as fine that the caller has elsewhere.
 	best = levels.fold(
 		{ from: no_level, gain: 0.I64 },
@@ -685,16 +698,12 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 				a
 			},
 	)
-	if best.gain > 0 {
-		parts = rects(union(held, projected(best.from, at, size)))
-		# A pixel that is inside up to the lower limit says nothing of the higher one, so a level has the lowest limit of what is in it.
-		limit = at.limit.min(best.from.at.limit).min(
-			match keep {
-				Some(old) if !held.is_empty() => old.at.limit
-				_ => at.limit
-			},
-		)
-		return Copy({ from: best.from, into: { ..into, at: { ..at, limit }, parts }, keep })
+	given = if (best.gain > 0) union(held, projected(best.from, at, size)) else held
+	missed = minus(region, given)
+	# On a zoom out what a finer level has goes in with the tile: one layer, not two.
+	if best.gain > 0 and (motion.octaves <= 0 or missed.is_empty()) {
+		parts = rects(given)
+		return Copy({ from: best.from, into: { ..into, at: { ..at, limit: with_limit(best.from) }, parts }, keep })
 	}
 	most = (size.width.to_i64() * size.height.to_i64() // budget.tiles.max(1).to_i64()).max(1)
 	view = footprint(at, screen)
@@ -719,9 +728,12 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 		# On a zoom in the view covers all of a finer level, so the pointer alone decides there.
 		(to_view, to_point)
 	}
-	# Strips around what is there are one tile when that is small: a tile has a cost of its own.
-	around = hull(needed)
-	tiles = if (area(around) <= (size.width.to_i64() * size.height.to_i64() // 16).max(total(needed) * 5 // 4).min(most)) [around] else needed.fold([], |out, b| out.concat(split(b, most)))
+	# Strips around what is there are one tile when that is small, as a tile has a cost of its own.
+	around = hull(missed)
+	pixels = size.width.to_i64() * size.height.to_i64()
+	# On a zoom out the strips are one tile when the pixels between them take less time than their layers, about 1 ns a pixel of the surface each.
+	worth = if (motion.octaves > 0) ((missed.len().to_i64_wrap() - 1).to_f64() * pixels.to_f64() * pixels.to_f64() * 0.00000075 / budget.octave_ms.max(1)).min(pixels.to_f64()).floor_to_i64_try() ?? 0 else pixels // 16 - total(missed)
+	tiles = if (area(around) <= (total(missed) + worth).max(total(missed) * 5 // 4).min(most)) [around] else missed.fold([], |out, b| out.concat(split(b, most)))
 	tile = tiles.fold(
 		{ box: { x0: 0, x1: 0, y0: 0, y1: 0 }, first: 0.I64, second: 0.I64 },
 		|a, b| {
@@ -729,7 +741,9 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 			if (area(a.box) == 0 or first < a.first or (first == a.first and second < a.second)) { box: b, first, second } else a
 		},
 	)
-	Tile({ into: { ..into, parts: rects(union(held, [tile.box])) }, keep, rect: to_rect(tile.box) })
+	from = if (best.gain > 0) Some(best.from) else None
+	limit = if (best.gain > 0) with_limit(best.from) else at.limit
+	Tile({ from, into: { ..into, at: { ..at, limit }, parts: rects(union(given, [tile.box])) }, keep, rect: to_rect(tile.box) })
 }
 
 # The box around all of `boxes`.
@@ -980,39 +994,48 @@ hurried = |budget, octaves, most| {
 	{ good: $good and on_lattice($levels), octave: $solved * 1000 // (6 * 3072) }
 }
 
-# A fast zoom out draws its new parts coarser: a quarter of the pixels, and no pixel with a grain
-# above 4. Where the GPU is slow for that too, every second level.
+# On a GPU with little time a zoom out about a point near a corner waits with slivers until they are worth a layer, or the view is half the
+# way to them: a layer or a tile about 15 times an octave, where drawing each at once takes 30 to 45.
 expect {
-	(fast, slow_gpu) = (hurried(test_budget, 8, 4), hurried({ ..test_budget, octave_ms: 400 }, 8, 8))
-	fast.good and fast.octave <= 250 and fast.octave >= 150 and slow_gpu.good and slow_gpu.octave <= 160
-}
-
-# A zoom out by small steps, about a point near a corner, draws no sliver under 1/64 of the surface: each tile costs a layer.
-expect {
-	base = rest(test_view(1.0e-6))
-	factor = (2.0.F64).pow(0.05)
-	var $view = test_view(1.0e-6)
-	var $levels = base.levels
-	var $drawn = []
-	for _ in 0.U32..<60 {
-		$view = Camera.zoom($view, test_height, factor, { x: -30, y: 20 })
-		motion = { octaves: 2, x: -30, y: 20 }
-		match Levels.next(base.lat, $levels, test_screen($view), motion, test_budget) {
-			Tile({ rect: r, .. }) => {
-				$drawn = $drawn.append(r.width.to_i64() * r.height.to_i64())
+	layers = |per_step, octaves, octave_ms| {
+		base = rest(test_view(1.0e-6))
+		at = { x: -30, y: 20 }
+		budget = Levels.pressed({ clock: octave_ms, gpu: octave_ms }, 5)
+		var $view = test_view(1.0e-6)
+		var $levels = base.levels.keep_if(|l| l.slot < 5)
+		var $gone = 0.F64
+		var $count = 0.I64
+		while $gone < 4 {
+			$gone = $gone + per_step
+			$view = Camera.zoom($view, test_height, (2.0.F64).pow(per_step), at)
+			var $more = Bool.True
+			# A planner that never ends gives too many.
+			while $more and $count <= 1000 {
+				match Levels.next(base.lat, $levels, test_screen($view), { octaves, x: at.x, y: at.y }, budget) {
+					Nothing => {
+						$more = Bool.False
+					}
+					Copy({ into, .. }) => {
+						$levels = Levels.put($levels, into)
+						$count = $count + 1
+					}
+					Tile({ into, .. }) => {
+						$levels = Levels.put($levels, into)
+						$count = $count + 1
+					}
+				}
 			}
-			_ => {}
 		}
-		$levels = settle(base.lat, $levels, test_screen($view), motion, test_budget).levels
+		$count
 	}
-	!$drawn.is_empty() and $drawn.all(|n| n * 64 >= 3072)
+	layers(0.0625, 3.75, 300) <= 70 and layers(0.1333, 8, 100) <= 70
 }
 
-# At a speed for which only every second level is drawn on the way in: no more than 0.6 of the
+# At a speed for which a zoom in leaves pixels out: no more than 0.6 of the
 # surface an octave.
 expect {
 	into = hurried(test_budget, -8, 4)
-	Levels.stride(8, test_budget.octave_ms, test_budget.ms) == 2 and into.good and into.octave <= 600
+	into.good and into.octave <= 600
 }
 
 # A zoom out that ends has drawn no more than the view came to and half an octave: from a view at
@@ -1038,14 +1061,14 @@ expect {
 	done.solved > 0 and whole.len() == 1 and at_end(2, 0.05) != None and at_end(1.5, 0.05) == None and at_end(2, 0.3) == None
 }
 
-# One notch of the wheel, half an octave to go at first, is no fast zoom; two are.
-expect [0.5.F64, 1, -1].map(|left| Levels.coarse({ octaves: left / 0.17, x: 0, y: 0 }, test_budget)) == [0, 1, 0]
+# The new parts are the coarser the less time there is: 1 octave for a quarter of the pixels, and so on, at most 3.
+expect [1.0.F64, 5, 5.1, 20, 21, 80, 81, 1000].map(|octaves| Levels.dulled({ octaves, x: 0, y: 0 }, test_budget)) == [0, 0, 1, 1, 2, 2, 3, 3]
 
 # A GPU that has the time for a fast zoom draws all of its pixels: none with a grain above 2.
 expect {
 	quick = { ..test_budget, octave_ms: 30 }
 	run = hurried(quick, 8, 2)
-	Levels.coarse({ octaves: 8, x: 0, y: 0 }, quick) == 0 and run.good and run.octave <= 800
+	Levels.dulled({ octaves: 8, x: 0, y: 0 }, quick) == 0 and run.good and run.octave <= 800
 }
 
 # The way back solves nothing: about the middle, from rest.
@@ -1094,7 +1117,7 @@ expect {
 	# With the level 2 octaves out, which covers the new view.
 	levels = settle(base.lat, base.levels, test_screen(Camera.zoom(view, test_height, 2, { x: 0, y: 0 })), { octaves: 1, x: 0, y: 0 }, test_budget).levels
 	match Levels.next(base.lat, levels, screen, { octaves: 0, x: 0, y: 0 }, test_budget) {
-		Tile({ into, keep: Some(old), rect: r }) =>
+		Tile({ into, keep: Some(old), rect: r, .. }) =>
 			Levels.number(base.lat, into) == 0
 				and old.slot == into.slot
 				and Levels.missing({ ..into, parts: rects(projected(old, into.at, { height: test_height, width: test_width })) }, [], screen).len() == 2
@@ -1174,11 +1197,6 @@ expect {
 	left.len() == 4 and total(boxes_of(left)) == 2304
 }
 
-# The stride for the zoom speeds and times of the heaviest band.
-expect {
-	[(1.5.F64, 147.0.F64, 500.0.F64), (1.5, 147, 180), (8.3, 147, 500), (8.3, 147, 600), (-8.3, 12, 180), (8.3, 147, 100)].map(|(o, c, ms)| Levels.stride(o, c, ms)) == [1, 2, 4, 3, 1, 4]
-}
-
 # The farthest level that nothing wants gives up its slot.
 expect {
 	base = rest(test_view(1.0e-6))
@@ -1186,6 +1204,22 @@ expect {
 	level = |j, slot| { at: Levels.centre(base.lat, screen, j, { octaves: 0, x: 0, y: 0 }), parts: [], slot }
 	held = [level(3, 0), level(-5, 1), level(1, 2)]
 	Levels.evict(held, base.lat, screen.view, []) == Some(1) and Levels.evict(held, base.lat, screen.view, [-5]) == Some(0) and Levels.evict(held, base.lat, screen.view, [-5, 1, 3]) == None
+}
+
+# With more levels than a frame reads, those give way that nothing is seen of, not one that alone has a part of the view.
+expect {
+	base = rest(test_view(1.0e-6))
+	screen = test_screen(Camera.zoom(test_view(1.0e-6), test_height, 6, { x: 0, y: 0 }))
+	level = |j, slot, rect| { at: Levels.centre(base.lat, screen, j, { octaves: 0, x: 0, y: 0 }), parts: [rect], slot }
+	whole = { height: test_height, width: test_width, x: 0, y: 0 }
+	left = { ..whole, width: test_width // 2 }
+	right = { ..left, x: test_width // 2 }
+	held = [level(2, 0, whole), level(1, 1, whole), level(0, 2, whole), level(3, 3, { ..left, height: 30 }), level(4, 4, left), level(5, 5, right)]
+	numbers = |list| list.map(|l| Levels.number(base.lat, l))
+	bare = |list| total(list.fold([screen_box(screen)], |rest_of, l| minus(rest_of, shown(l, screen))))
+	five = Levels.order(held, screen)
+	four = Levels.order_in(held, screen, 4)
+	bare(held) == 0 and bare(five) == 0 and five.len() == 5 and bare(four) == 0 and numbers(four) == [2, 3, 4, 5]
 }
 
 # The finer ones first, the nearest of them before the others, then the coarser ones.
@@ -1402,4 +1436,87 @@ expect {
 	left = { height: test_height, width: test_width // 2, x: 0, y: 0 }
 	right = { ..left, x: test_width // 2 }
 	Levels.finest_there([part(2, 0, left), part(1, 1, left)], screen, part(1, 2, left)) and !Levels.finest_there([part(0, 0, left)], screen, part(1, 2, left)) and Levels.finest_there([part(0, 0, right)], screen, part(0, 2, left)) and !Levels.finest_there([part(0, 0, right)], screen, part(1, 2, right))
+}
+
+# A zoom out of 2 seconds at `octaves` a second, on a GPU that solves `rate` pixels in each of 60 frames a second and takes a quarter
+# of a frame for a layer: a level shows only when its tile is done, as the view moves on. After the first half second, `bare`: the frames with
+# a pixel that no level has, and `sharp`: the pixels with a grain of 2 or less, in percent.
+raced : I64, F64 -> { bare : I64, honest : Bool, sharp : I64 }
+raced = |rate, octaves| {
+	base = rest(test_view(1.0e-6))
+	at = { x: 10, y: -7 }
+	octave_ms = 2304 * 1000 / 60 / rate.to_f64()
+	budget = Levels.pressed({ clock: octave_ms, gpu: octave_ms }, 5)
+	factor = (2.0.F64).pow(octaves / 60)
+	var $view = test_view(1.0e-6)
+	var $levels = base.levels.keep_if(|l| l.slot < 5)
+	var $going = []
+	var $time = 0
+	var $bare = 0
+	var $sharp = 0
+	var $honest = Bool.True
+	for frame in 0.U32..<120 {
+		$view = Camera.zoom($view, test_height, factor, at)
+		screen = test_screen($view)
+		$time = ($time + rate).min(rate)
+		while $time > 0 {
+			match $going.first() {
+				Ok({ cost, into }) => {
+					if cost <= $time {
+						$time = $time - cost
+						$levels = Levels.put($levels, into)
+						$going = []
+					} else {
+						$going = [{ cost: cost - $time, into }]
+						$time = 0
+					}
+				}
+				Err(_) =>
+					match Levels.next(base.lat, $levels, screen, { octaves, x: at.x, y: at.y }, budget) {
+						Nothing => {
+							$time = 0
+						}
+						Copy({ into, .. }) => {
+							$going = [{ cost: rate // 4, into }]
+						}
+						Tile({ from, into, keep, rect: r }) => {
+							size = { height: test_height, width: test_width }
+							given = [keep, from].fold(
+								[],
+								|have, one| match one {
+									Some(l) => have.concat(projected(l, into.at, size))
+									None => have
+								},
+							)
+							$honest = $honest and minus(boxes_of(into.parts), given.concat(boxes_of([r]))).is_empty()
+							$going = [{ cost: rate // 4 + r.width.to_i64() * r.height.to_i64(), into }]
+						}
+					}
+			}
+		}
+		if frame >= 30 {
+			$bare = $bare + (if (Levels.covers($levels, screen, 1.0e9)) 0 else 1)
+			$sharp = $sharp + 3072 - total($levels.fold([screen_box(screen)], |left, l| if (grain(l, screen.view) <= 2) minus(left, shown(l, screen)) else left))
+		}
+	}
+	{ bare: $bare, honest: $honest, sharp: $sharp * 100 // (90 * 3072) }
+}
+# At each speed, on a quick GPU, on one that solves 2 % of the surface in a frame, and on one that solves less than 1 %: no frame
+# has a bare edge, so much of the view has a grain of 2 or less, and no level says that it has pixels that nothing has put into it.
+expect {
+	at_least = |rate, octaves, sharp| {
+		run = raced(rate, octaves)
+		run.honest and run.bare == 0 and run.sharp >= sharp
+	}
+	at_least(600, 1.25, 99) and at_least(600, 3.75, 94) and at_least(600, 8, 86) and at_least(64, 1.25, 83) and at_least(64, 3.75, 58) and at_least(64, 8, 14) and at_least(20, 1.25, 69) and at_least(20, 3.75, 11) and at_least(20, 8, 6)
+}
+
+# The rows of a tile, when the level was there before; all of the grid when it was not, or has moved.
+expect {
+	screen = test_screen(test_view(1.0e-6))
+	lat = Levels.lattice(screen.view)
+	was = { at: screen.view, parts: [{ height: 20, width: test_width, x: 0, y: 0 }], slot: 1 }
+	into = { ..was, parts: was.parts.append({ height: 9, width: 30, x: 8, y: 20 }) }
+	moved = { ..was, at: Levels.centre(lat, test_screen(Camera.pan(test_view(1.0e-6), test_height, 5, 0)), 0, { octaves: 0, x: 0, y: 0 }) }
+	Levels.changed(Some(was), into) == Some({ from: 20, rows: 9 }) and [None, Some({ ..was, slot: 2 }), Some(moved)].all(|old| Levels.changed(old, into) == None)
 }
