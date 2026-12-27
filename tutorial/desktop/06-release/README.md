@@ -1,19 +1,19 @@
 # 6. A release build
 
-`boink dev` is for working. To hand your app to someone, build it once:
+This lesson shows how to build your app into one executable file that you can give to someone. `boink dev` is for development, so use `boink build` for this:
 
 ```sh
 cd tutorial/desktop/06-release
 boink build --opt=size --output=hello app.roc
 ```
 
-The result is one executable file, `hello`. It has the page, the Blitz renderer and your code in it. Copy it anywhere on the same kind of machine and run it with `./hello`.
+The result is one executable file, `hello`. It contains the page, the Blitz renderer and your code. Copy it to any computer of the same kind and run it with `./hello`.
 
-The page is the counter from lesson 1: nothing in your code changes between development and release. The difference is the build: `--opt=size` makes the smallest program, `--opt=speed` (the default) the fastest, and `--opt=dev` builds quickly while you work.
+The page is the counter from lesson 1. Nothing in your code changes between development and release. The difference is the build: `--opt=size` makes the smallest program, `--opt=speed` (the default) makes the fastest one, and `--opt=dev` builds quickly while you work.
 
-The machine that runs the file needs a graphics driver: Vulkan on Linux, Metal on macOS, Direct3D 12 or Vulkan on Windows. With none, the app stops and says so in one line on standard error, with the command that tells you what is missing.
+The computer that runs the file needs a graphics driver: Vulkan on Linux, Metal on macOS, Direct3D 12 or Vulkan on Windows. Without one, the app stops and writes one line to standard error. The line contains the command that tells you what is missing.
 
-The file is made for the system you build on. A project made by `boink new`, which uses the released platform, can also make one for another: add `--target=x64mingw` for Windows or `--target=arm64glibc` for Linux on ARM. For macOS, build on a Mac.
+boink builds the file for the system that you build on. A project made by `boink new`, which uses the released platform, can also build a file for another system: add `--target=x64mingw` for Windows or `--target=arm64glibc` for Linux on ARM. For macOS, build on a Mac.
 
 ## Try it
 

@@ -1,6 +1,6 @@
 # 3. Stack
 
-A phone app shows one screen at a time and stacks a new one on top. With a `routes/` folder, boink builds that stack for you. Each folder is a URL and its `Page.boink` is the page, as in a routed web app.
+A phone app shows one screen at a time and stacks a new one on top. With a `routes/` directory, boink builds that stack for you. Each directory is a URL and its `Page.boink` is the page, as in a routed web app.
 
 `routes/Page.boink`, the first screen:
 
@@ -18,7 +18,7 @@ A phone app shows one screen at a time and stacks a new one on top. With a `rout
 <button onclick={|_, ctx| Router.push!(ctx, Route.href(NotesId({ id: params.id + 1 })))}>Next note</button>
 ```
 
-`Router.push!` puts a new screen on the stack. `<boink:title>` is the title in the bar at the top of the screen, and every screen but the first has a Back arrow there. The system's Back goes one screen back too.
+`Router.push!` puts a new screen on the stack. `<boink:title>` is the title in the bar at the top of the screen, and every screen but the first has a Back arrow there. The system's Back also goes one screen back.
 
 The screens below stay as they were. Give note 1 a like, open the next note, then go back: note 1 still has its like.
 
@@ -39,7 +39,7 @@ screen = { present: Sheet }
 </script>
 ```
 
-A `screen` value in the script of a page changes how it opens. A sheet is still a screen with its own URL, so `Router.push!` opens it and `Router.go!(ctx, -1)` closes it. The user can also drag it down.
+A `screen` value in the script of a page changes how the page opens. A sheet is still a screen with its own URL, so `Router.push!` opens it and `Router.go!(ctx, -1)` closes it. The user can also drag it down.
 
 The page in `routes/[...path]` shows when no other page matches. See [The native stack on a phone](../../../docs/GUIDE.md#the-native-stack-on-a-phone) and [Sheets and covers](../../../docs/GUIDE.md#sheets-and-covers).
 
