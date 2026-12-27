@@ -1217,11 +1217,11 @@ nav_reset = |st, urls, free, hold| {
 	while $same < old.len() and $same < urls.len() and old.get($same) == urls.get($same) {
 		$same = $same + 1
 	}
-	if (last == "") {
+	if last == "" {
 		st
-	} else if ($same == old.len() and $same == urls.len()) {
+	} else if $same == old.len() and $same == urls.len() {
 		{ ..st, forward: [] }
-	} else if (!free and nav_holds(st, last)) {
+	} else if !free and nav_holds(st, last) {
 		hold(if ($same == urls.len()) "pop" else "replace", urls.len() - 1, last)
 	} else {
 		at = old.len() - 1

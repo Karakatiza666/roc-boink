@@ -1,0 +1,4 @@
+main { font-family: sans-serif; padding: 1em; }
+main.dark { background: #222; color: #eee; }
+.chart rect { fill: teal; cursor: pointer; }
+.chart rect.picked { fill: orangered; }

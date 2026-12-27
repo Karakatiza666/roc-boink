@@ -30,6 +30,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Snippets: typed parameters and recursive snippets](#snippets-typed-parameters-and-recursive-snippets)
 - [A tree that changes](#a-tree-that-changes)
 - [Component children: slots](#component-children-slots)
+- [JavaScript components](#javascript-components)
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
@@ -2824,6 +2825,98 @@ A slot can take arguments. The component gives them in the render, and the snipp
 
 The targets: html (web and Blitz), DVUI and macOS. In an editor, the language server gives the type and the source of a slot argument on hover (the component's argument, when it is a path), and goes from the name of a `{#snippet}` at a use to the render of the slot in the component. Examples: `examples/slots`, `examples/slots_nested` (forwarding and nested uses), `examples/slots_args` (arguments). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 4.6.
 
+## JavaScript components
+
+A `.js` file beside the templates is a component of a web app, and its name is the tag. `import Chart` finds `Chart.js`, as `import Card` finds `Card.boink`. The default export says what the file wraps: a function starts a library, and a text names a web component. The example is `examples/js`.
+
+```js
+// Chart.js
+export default (node, props, send) => {
+  const chart = drawChart(node, props.points);
+  chart.onpick = (i) => send({ picked: { Point: i } });
+  return { update: (props) => chart.draw(props.points), destroy: () => chart.remove() };
+};
+```
+
+```js
+// Switch.js
+customElements.define('my-switch', class extends HTMLElement { /* ... */ });
+export default 'my-switch';
+```
+
+```
+<script lang="roc">
+import Chart
+import Switch
+Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)], dark : Bool }
+</script>
+
+<main>
+	<Chart points={points} bind:picked={picked}><p>A chart of {points.len().to_str()} points</p></Chart>
+	<Switch bind:checked={dark}>Dark</Switch>
+</main>
+```
+
+| In the template | `Chart.js`, a function | `Switch.js`, a web component |
+|---|---|---|
+| `name={expr}` | A field of `props` | A property of the element |
+| `name="text"` | A field of `props` | An attribute of the element |
+| `bind:name={path}` | A field of `props`, and `send({ name: value })` writes it | The property, in and out |
+| `id`, `class`, `style`, `data-*`, `aria-*` | On the element around `node` | On the element |
+| `on<event>={...}` | An error: use `send` and `bind:` | The events of the element |
+| Content between the tags | The page shows it until the function has started, and after an error | The content of the element |
+
+### A function
+
+| Part | Rule |
+|---|---|
+| `node` | An empty `<div>` that only your code changes |
+| `props` | An object with the props and the binds. Each `update` gets a new one, and a change that you make to it does not change the model |
+| `send({ picked: v, zoom: 2 })` | Writes the binds that it names, in one change of the model. A name that the use does not bind does nothing |
+| `update(props)` | Runs one time after a handler that changes a value in the props, and after `send` has returned. It also gets the values that you sent, so compare before you draw again if that costs much |
+| `destroy()` | Runs when the element goes. A move in a keyed `{#each}` keeps the instance |
+| An error | The console names the file. Boink calls `destroy` and shows the content between the tags |
+
+`update` and `destroy` are optional. Do not make the function `async`: give the object at once.
+
+### A web component
+
+Boink reads the line `export default 'my-switch';` when it compiles, so write the name as a text, not as a variable. `<Switch>` is then `<my-switch>` in the page. A script in `www/index.html` can define the element too. `Switch.js` then has only this line.
+
+`on<event>|name={|v| ...}` gives a handler the property `name`, and `on<event>|detail.value={|v| ...}` a value in the event's `detail`. The type comes from the use of `v`. The rules are in [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md), "Values of custom elements".
+
+### Values
+
+Values cross as JSON.
+
+| Roc | JavaScript |
+|---|---|
+| `Str`, `Bool`, numbers | A string, a boolean, a number. JavaScript rounds integers above 2^53, so send large ids as `Str` |
+| A record, a `List` or a tuple | An object, an array |
+| `None` | `"None"` |
+| `Point(3)`, `Rgb(1, 2, 3)` | `{ Point: 3 }`, `{ Rgb: [1, 2, 3] }` |
+| `NaN`, infinity | None: the component keeps the last props, and the console says so |
+
+The type of the bind decides what `send` can write. A value of another type changes nothing, and the console has the line of the template, the file, the name and the reason.
+
+### Files
+
+- The file has all of its code. An `import` in it is the error JS IMPORT: Boink does not bundle packages yet.
+- The page loads a file when the first element of it is in the page. `boink build` writes it as `_boink/Chart.<hash>.js`. `Web.single` puts it into the one file. There, `export` can only be before a declaration or `default`.
+- `boink dev` builds again and reloads the page when you save the file.
+- In a static export the page has the content between the tags of a function component. The function starts in the browser.
+- Only the web runs JavaScript. Blitz, DVUI, macOS and the phones show the content between the tags, with the warning JS PLATFORM. Without content it is an error.
+- A component file of a package does not work yet (JS PACKAGE). Put the file into the app.
+
+| Message | Cause |
+|---|---|
+| JS NAME | `Chart.js` and `Chart.boink` are both there |
+| JS IMPORT | A tag without its `import`, an `import` with another name, or an `import` in the file |
+| JS DEFAULT | No default export, or one that is no function and no name of a web component |
+| JS TAG (console) | Nothing defines the element that the file names |
+| JS EVENT, JS PROP | An `on<event>` on a function component. A prop that is no field name, or a name that is there two times |
+| JS UNUSED (warning) | An `import` whose tag the file does not use |
+
 ## A view built from data (`{@render e}`)
 
 A template can show a plain Roc view that the app builds from template values: props, items, match payloads and model fields. The view has no state. Use it when the shape of the view comes from data at run time, such as a tree of any depth or a Markdown document. A recursive Roc function gives the view, so no component is needed for each level.
@@ -3293,8 +3386,14 @@ A path that a plugin names must be inside the app directory, also after boink fo
 | A dependency (`deps`) of `transform` or `load` | PLUGIN PATH: it names the plugin, the file and the path |
 | An `import "file"` in the text that the plugin gives | PLUGIN PATH |
 | A file that the plugin claims | An error that names the file |
+| An `import "file"` in a module of a plugin package. The root is the package directory, not the app directory | PLUGIN PATH, before boink builds the plugin runner |
+| A package that a URL package names: a URL, or a path inside the URL package | PLUGIN PATH, before boink builds the plugin runner |
 
-An absolute path, a `\`, a drive letter, a `..` that leaves the app directory, a link that leaves it and a link with no target are all refused. A plugin name is one directory name: no `/`, no `\` and no `:`.
+A package of the plugin runner, local or from a URL, imports files of its own directory only, as `roc bundle` requires. `Build.roc` and the app's own modules have no such limit. So an app gives one of its files to a plugin with an `import` in `Build.roc` and an option of the plugin. A link to a directory in a package, with a name that starts with a capital letter, is refused: a module path can go through it.
+
+An absolute path, a `\`, a drive letter, a `..` that leaves the app directory, a link that leaves it and a link with no target are all refused.
+
+A plugin cannot name a hidden file or directory: a name that starts with a dot, as `.env` or `.git/config`. A link to a hidden file is refused too. A plugin claims no hidden file. The one exception is `.boink/node_modules/` directly in the app directory; a hidden name below it is refused again. A plugin name is one directory name: no `/`, no `\` and no `:`.
 
 | Command | Effect |
 |---|---|

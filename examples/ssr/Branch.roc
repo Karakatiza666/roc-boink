@@ -7,5 +7,5 @@ Branch := { id : U64, open : Bool, kids : List(Branch) }.{
 
 	## `n` levels, one kid each, ids from `id`.
 	chain : U64, U64 -> Branch
-	chain = |id, n| if n <= 1 leaf(id) else { ..leaf(id), kids: [chain(id + 1, n - 1)] }
+	chain = |id, n| if (n <= 1) leaf(id) else { ..leaf(id), kids: [chain(id + 1, n - 1)] }
 }

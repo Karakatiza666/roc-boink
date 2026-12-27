@@ -1,0 +1,561 @@
+//! A `.js` file beside the templates as a component (docs/TEMPLATES_DESIGN.md "JavaScript components").
+//! `import Chart` and `<Chart>` find `Chart.js`. Its default export says what it wraps: a function starts a
+//! library, and a text names a web component.
+//!
+//! | In the template                               | After `lower`                                            |
+//! |-----------------------------------------------|----------------------------------------------------------|
+//! | `<Switch bind:checked={dark}>`                | `<sl-switch data-js="..." bind:checked={dark}>`          |
+//! | `<Chart points={points} bind:picked={picked}>` | `<boink-js data-js="..." props={{ points, picked }} onjs>` |
+//!
+//! `lower` works after the load pass and writes into the same tail (`loads.zig`), so the generator reads one text.
+//! The value of `data-js` (`mark`) is also in the wasm: by it site.zig finds the files that an app uses.
+const std = @import("std");
+const lex = @import("lex.zig");
+const parse = @import("parse.zig");
+const diagm = @import("diag.zig");
+const jsstrip = @import("jsstrip.zig");
+const schemam = @import("schema.zig");
+const scopem = @import("scope.zig");
+const gen = @import("gen.zig");
+const nearm = @import("near.zig");
+const Allocator = std.mem.Allocator;
+const Span = parse.Span;
+const E = error{ Reported, OutOfMemory };
+const eql = std.mem.eql;
+
+/// The element that a function component gets (js.js defines it).
+pub const host_tag = "boink-js";
+
+/// The value of `data-js` for the file `Chart.js`.
+pub fn mark(a: Allocator, name: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "boink:js/{s}.js", .{name});
+}
+
+/// `file` is the name of a component file: `Chart.js`. Gives `Chart`.
+pub fn componentName(file: []const u8) ?[]const u8 {
+    if (!std.mem.endsWith(u8, file, ".js")) return null;
+    const name = file[0 .. file.len - ".js".len];
+    if (name.len == 0 or !std.ascii.isUpper(name[0])) return null;
+    for (name) |c| if (!std.ascii.isAlphanumeric(c)) return null;
+    return name;
+}
+
+/// The files beside a template.
+pub const Files = struct {
+    a: Allocator,
+    io: std.Io,
+    dir: []const u8,
+
+    fn read(f: Files, name: []const u8, ext: []const u8) ?[]const u8 {
+        const path = std.fmt.allocPrint(f.a, "{s}/{s}{s}", .{ f.dir, name, ext }) catch return null;
+        return std.Io.Dir.cwd().readFileAlloc(f.io, path, f.a, .limited(16 << 20)) catch null;
+    }
+
+    fn has(f: Files, name: []const u8, ext: []const u8) bool {
+        const path = std.fmt.allocPrint(f.a, "{s}/{s}{s}", .{ f.dir, name, ext }) catch return false;
+        std.Io.Dir.cwd().access(f.io, path, .{}) catch return false;
+        return true;
+    }
+};
+
+// ---- the file ----
+
+pub const Kind = union(enum) {
+    /// `export default (node, props, send) => ...`, or a value that only the browser can tell.
+    function,
+    /// `export default 'sl-switch';`
+    element: []const u8,
+    /// The file is no component: the title and the message.
+    bad: struct { title: []const u8, why: []const u8 },
+};
+
+const no_default = "A component file has `export default` with a function `(node, props, send) => ({{ update, destroy }})`, or with the name of a web component as a text: `export default 'my-switch';`.";
+
+/// What the text of the component file `file` (`Chart.js`) is. boink does not run it.
+pub fn kindOf(a: Allocator, file: []const u8, text: []const u8) error{OutOfMemory}!Kind {
+    var why: []const u8 = "";
+    const toks = code(a, text, &why) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Strip => return lineKind(text),
+    };
+    if (try importIn(a, file, toks)) |bad| return bad;
+    const at = defaultAt(toks) orelse {
+        if (exportsDefault(toks)) return .function;
+        return .{ .bad = .{ .title = "JS DEFAULT", .why = try std.fmt.allocPrint(a, "`{s}` has no default export. " ++ no_default, .{file}) } };
+    };
+    if (at >= toks.len) return .function;
+    const v = toks[at];
+    const is_value = v.type == .num or (v.type == .punct and (eql(u8, v.value, "{") or eql(u8, v.value, "["))) or
+        (v.type == .name and (eql(u8, v.value, "class") or eql(u8, v.value, "null") or eql(u8, v.value, "true") or eql(u8, v.value, "false")));
+    if (is_value) return .{ .bad = .{ .title = "JS DEFAULT", .why = try std.fmt.allocPrint(a, "The default export of `{s}` is no function and no text. {s}" ++ no_default, .{ file, if (eql(u8, v.value, "class")) "Define the class with `customElements.define('my-switch', MySwitch)` and export its name. " else "" }) } };
+    if (v.type != .str) return .function;
+    // More code after the text: only the browser knows the value.
+    if (at + 1 < toks.len and !eql(u8, toks[at + 1].value, ";") and std.mem.indexOfScalar(u8, text[v.start + v.value.len .. toks[at + 1].start], '\n') == null) return .function;
+    const tag = v.value[1 .. v.value.len - 1];
+    if (!isTag(tag)) return .{ .bad = .{ .title = "JS DEFAULT", .why = try std.fmt.allocPrint(a, "`{s}` exports the text `{s}`, which is no name of a web component: a name has small letters and a hyphen, as `sl-switch`.", .{ file, tag }) } };
+    return .{ .element = tag };
+}
+
+fn isTag(tag: []const u8) bool {
+    for (tag) |c| if (!(std.ascii.isLower(c) or std.ascii.isDigit(c) or c == '-' or c == '_' or c == '.')) return false;
+    return schemam.isCustomTag(tag);
+}
+
+/// The tokens of `text` without its comments.
+fn code(a: Allocator, text: []const u8, why: *[]const u8) jsstrip.Error![]const jsstrip.Token {
+    if (!std.unicode.utf8ValidateSlice(text)) {
+        why.* = "the file is not UTF-8";
+        return error.Strip;
+    }
+    var out: std.ArrayList(jsstrip.Token) = .empty;
+    for (try jsstrip.tokenize(a, text, why)) |t| if (t.type != .comment) try out.append(a, t);
+    return out.items;
+}
+
+/// `kindOf` of a file whose text the tokenizer cannot tell: by its lines.
+fn lineKind(text: []const u8) Kind {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |l| {
+        const t = std.mem.trimEnd(u8, l, " \t\r;");
+        const head = "export default ";
+        if (!std.mem.startsWith(u8, t, head) or t.len < head.len + 2) continue;
+        const v = t[head.len..];
+        if ((v[0] == '\'' or v[0] == '"') and v[v.len - 1] == v[0] and isTag(v[1 .. v.len - 1])) return .{ .element = v[1 .. v.len - 1] };
+    }
+    return .function;
+}
+
+/// How many brackets token `t` opens (1), closes (-1), or both or none (0).
+fn step(t: jsstrip.Token) i8 {
+    if (t.type == .template) {
+        const closes: i8 = if (t.value[0] == '}') -1 else 0;
+        return closes + @as(i8, if (std.mem.endsWith(u8, t.value, "${")) 1 else 0);
+    }
+    if (t.type != .punct or t.value.len != 1) return 0;
+    return switch (t.value[0]) {
+        '(', '[', '{' => 1,
+        ')', ']', '}' => -1,
+        else => 0,
+    };
+}
+
+fn is(toks: []const jsstrip.Token, k: usize, text: []const u8) bool {
+    return k < toks.len and toks[k].type != .str and eql(u8, toks[k].value, text);
+}
+
+/// The token after `export default`; `toks.len` when the file ends there.
+fn defaultAt(toks: []const jsstrip.Token) ?usize {
+    var depth: i32 = 0;
+    for (toks, 0..) |t, k| {
+        if (depth == 0 and is(toks, k, "export") and is(toks, k + 1, "default")) return k + 2;
+        depth += step(t);
+    }
+    return null;
+}
+
+/// `export { chart as default }`.
+fn exportsDefault(toks: []const jsstrip.Token) bool {
+    var depth: i32 = 0;
+    for (toks, 0..) |t, k| {
+        if (depth == 0 and is(toks, k, "export") and is(toks, k + 1, "{")) {
+            var j = k + 2;
+            while (j < toks.len and !is(toks, j, "}")) : (j += 1) if (is(toks, j, "as") and is(toks, j + 1, "default")) return true;
+        }
+        depth += step(t);
+    }
+    return false;
+}
+
+/// The error of the first other file that the component file imports: the site has only this one.
+fn importIn(a: Allocator, file: []const u8, toks: []const jsstrip.Token) error{OutOfMemory}!?Kind {
+    for (0..toks.len) |k| {
+        const loads = is(toks, k, "import") and !(k > 0 and is(toks, k - 1, "."));
+        if (!loads and !is(toks, k, "export")) continue;
+        const from = if (loads and k + 1 < toks.len and toks[k + 1].type == .str)
+            toks[k + 1]
+        else if (loads and is(toks, k + 1, "(") and k + 2 < toks.len and toks[k + 2].type == .str)
+            toks[k + 2]
+        else blk: {
+            // `import a, { b } from 'x'`, `export * from 'x'`.
+            var j = k + 1;
+            while (j + 1 < toks.len and toks[j].type != .str and !is(toks, j, ";") and !is(toks, j, "(") and !is(toks, j, "=")) : (j += 1)
+                if (is(toks, j, "from") and toks[j + 1].type == .str) break :blk toks[j + 1];
+            continue;
+        };
+        const name = from.value[1 .. from.value.len - 1];
+        const near = name.len == 0 or name[0] == '.' or name[0] == '/' or std.mem.indexOf(u8, name, "://") != null;
+        return .{ .bad = .{ .title = "JS IMPORT", .why = if (near)
+            try std.fmt.allocPrint(a, "`{s}` imports `{s}`. boink puts a component file into the site as it is, so it cannot import another file yet: a later version bundles the files. Write the code in `{s}`.", .{ file, name, file })
+        else
+            try std.fmt.allocPrint(a, "`{s}` imports the package `{s}`. boink does not bundle packages yet: a later version does. Until then `{s}` has all of its code, or `www/index.html` loads a script that gives the library a global name.", .{ file, name, file }) } };
+    }
+    return null;
+}
+
+/// The component file as the body of a function that returns `{ default }`, for the one script of
+/// `Web.single`. Null: `why` tells what the file has that a function body cannot hold.
+pub fn asBody(a: Allocator, text: []const u8, why: *[]const u8) !?[]const u8 {
+    const toks = code(a, text, why) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Strip => return null,
+    };
+    var out: std.ArrayList(u8) = .empty;
+    var from: usize = 0;
+    var depth: i32 = 0;
+    var result: []const u8 = "boink_default";
+    for (toks, 0..) |t, k| {
+        defer depth += step(t);
+        if (depth != 0 or !is(toks, k, "export")) continue;
+        if (k + 1 >= toks.len or is(toks, k + 1, "{") or is(toks, k + 1, "*")) {
+            why.* = "it has an export list, and only `export` before a declaration and `export default` can be in one file";
+            return null;
+        }
+        try out.appendSlice(a, text[from..t.start]);
+        from = toks[k + 1].start;
+        if (!is(toks, k + 1, "default")) continue;
+        // A declaration keeps its place (it is hoisted), and gets a name when it has none.
+        var j = k + 2;
+        if (is(toks, j, "async") and is(toks, j + 1, "function")) j += 1;
+        if (!is(toks, j, "function") and !is(toks, j, "class")) {
+            try out.appendSlice(a, "const boink_default =");
+            from += "default".len;
+            continue;
+        }
+        from = toks[k + 2].start;
+        if (is(toks, j + 1, "*")) j += 1;
+        if (j + 1 < toks.len and toks[j + 1].type == .name and !is(toks, j + 1, "extends")) {
+            result = toks[j + 1].value;
+        } else {
+            const end = toks[j].start + toks[j].value.len;
+            try out.print(a, "{s} boink_default", .{text[from..end]});
+            from = end;
+        }
+    }
+    try out.appendSlice(a, text[from..]);
+    try out.print(a, "\nreturn {{ default: {s} }};\n", .{result});
+    return out.items;
+}
+
+// ---- the template ----
+
+pub const In = struct {
+    a: Allocator,
+    diag: *diagm.Diag,
+    src: []const u8,
+    file: *parse.File,
+    files: Files,
+    schema: *const schemam.Schema,
+};
+
+/// `src` with the tail, and the imports that name no Roc module.
+pub const Out = struct {
+    src: []const u8,
+    imports: []const []const u8 = &.{},
+
+    /// The import lines `lines` without those of `.js` files.
+    pub fn rocImports(o: Out, a: Allocator, lines: []const []const u8) ![][]const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (lines) |l| for (o.imports) |x| {
+            if (eql(u8, std.mem.trim(u8, l["import ".len..], " \t"), x)) break;
+        } else try out.append(a, l);
+        return out.items;
+    }
+};
+
+const Import = struct { name: []const u8, at: u32, text: []const u8, used: bool = false, kind: ?Kind = null };
+
+const P = struct {
+    in: In,
+    a: Allocator,
+    out: std.ArrayList(u8),
+    imports: []Import,
+
+    fn fail(p: *P, at: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
+        return p.in.diag.report(at, title, fmt, args);
+    }
+
+    fn text(p: *P, s: Span) []const u8 {
+        return p.out.items[s.start..s.end];
+    }
+
+    /// `t` at the end of the tail, told at the place `src` of the user.
+    fn wrote(p: *P, src: u32, t: []const u8) E!Span {
+        const at: u32 = @intCast(p.out.items.len);
+        try p.in.diag.tail.append(p.a, .{ .at = at, .src = p.in.diag.origin(src), .len = 1 });
+        try p.out.appendSlice(p.a, t);
+        return .{ .start = at, .end = @intCast(p.out.items.len) };
+    }
+
+    /// The user's text at `s`, at the end of the tail.
+    fn copy(p: *P, s: Span) E!void {
+        try p.in.diag.tail.append(p.a, .{ .at = @intCast(p.out.items.len), .src = p.in.diag.origin(s.start), .len = s.end - s.start });
+        try p.out.ensureUnusedCapacity(p.a, s.end - s.start);
+        p.out.appendSliceAssumeCapacity(p.out.items[s.start..s.end]);
+    }
+
+    /// The attribute `name="value"`.
+    fn static(p: *P, at: u32, name: []const u8, value: []const u8) E!parse.Attr {
+        const n = try p.wrote(at, name);
+        try p.out.appendSlice(p.a, "=");
+        const v = try p.wrote(at, value);
+        try p.out.append(p.a, '\n');
+        return .{ .name = n, .form = .plain, .prefix = "", .arg = n, .mods = &.{}, .value = .{ .text = v } };
+    }
+
+    fn nodes(p: *P, ns: []parse.Node) E![]parse.Node {
+        var out: std.ArrayList(parse.Node) = .empty;
+        for (ns) |*n| {
+            switch (n.*) {
+                .element => |*el| {
+                    el.kids = try p.nodes(el.kids);
+                    if (scopem.isComponentTag(p.text(el.tag))) if (try p.component(el)) |kids| {
+                        try out.appendSlice(p.a, kids);
+                        continue;
+                    };
+                },
+                .if_ => |*x| {
+                    for (x.arms) |*arm| arm.body = try p.nodes(arm.body);
+                    if (x.else_) |b| x.else_ = try p.nodes(b);
+                },
+                .each => |*x| {
+                    x.body = try p.nodes(x.body);
+                    if (x.else_) |b| x.else_ = try p.nodes(b);
+                },
+                .key => |*x| x.body = try p.nodes(x.body),
+                .snippet => |*x| x.body = try p.nodes(x.body),
+                .render => |*x| if (x.fallback) |b| {
+                    x.fallback = try p.nodes(b);
+                },
+                .match_ => |*x| for (x.cases) |*c| {
+                    c.body = try p.nodes(c.body);
+                },
+                .await_ => |*x| {
+                    x.pending = try p.nodes(x.pending);
+                    if (x.then_) |*c| c.body = try p.nodes(c.body);
+                    if (x.catch_) |*c| c.body = try p.nodes(c.body);
+                },
+                .text, .expr, .const_ => {},
+            }
+            try out.append(p.a, n.*);
+        }
+        return out.items;
+    }
+
+    /// Lower the use `el` when it is a component of a `.js` file. Gives the content between the tags on
+    /// a platform that runs no JavaScript: it is there in place of the element.
+    fn component(p: *P, el: *parse.Element) E!?[]parse.Node {
+        const name = p.text(el.tag);
+        const im = for (p.imports) |*x| {
+            if (eql(u8, x.name, name)) break x;
+        } else {
+            const f = p.in.files;
+            if (f.has(name, ".js") and !f.has(name, ".boink") and !f.has(name, ".roc"))
+                return p.fail(el.tag.start, "JS IMPORT", "`<{s}>` is the file `{s}.js`. Add `import {s}` to the `<script>`.", .{ name, name, name });
+            return null;
+        };
+        im.used = true;
+        // A site has only the files of the app.
+        if (p.in.files.read("main", ".roc")) |main| if (nearm.isPackage(main)) return p.fail(el.tag.start, "JS PACKAGE", "`<{s}>` is the file `{s}.js` of a package. boink puts only the component files of the app into a site: move the file and this use to the app.", .{ name, name });
+        if (im.kind == null) im.kind = try kindOf(p.a, try std.fmt.allocPrint(p.a, "{s}.js", .{name}), im.text);
+        if (im.kind.? == .bad) return p.fail(el.tag.start, im.kind.?.bad.title, "{s}", .{im.kind.?.bad.why});
+        if (p.in.schema.custom_elements == null) {
+            for (el.kids) |k| {
+                if (k != .text or std.mem.trim(u8, p.text(k.text), " \t\r\n").len > 0) break;
+            } else return p.fail(el.tag.start, "JS PLATFORM", "`<{s}>` is a JavaScript component, and only the web runs JavaScript. Write content between its tags for this platform.", .{name});
+            try p.in.diag.warn(el.tag.start, "JS PLATFORM", "`<{s}>` is a JavaScript component, and only the web runs JavaScript: this platform shows the content between its tags.", .{name});
+            return el.kids;
+        }
+        switch (im.kind.?) {
+            .element => |tag| {
+                const attr = try p.static(el.tag.start, "data-js", try mark(p.a, name));
+                el.tag = try p.wrote(el.tag.start, tag);
+                try p.out.append(p.a, '\n');
+                el.attrs = try std.mem.concat(p.a, parse.Attr, &.{ el.attrs, &.{attr} });
+            },
+            .function => try p.function(el, name),
+            .bad => unreachable,
+        }
+        return null;
+    }
+
+    fn function(p: *P, el: *parse.Element, name: []const u8) E!void {
+        const at = el.tag.start;
+        var host: std.ArrayList(parse.Attr) = .empty;
+        var binds: std.ArrayList(parse.Attr) = .empty;
+        var props: std.ArrayList(parse.Attr) = .empty;
+        for (el.attrs) |x| {
+            const n = p.text(x.name);
+            if (x.form == .on) return p.fail(x.name.start, "JS EVENT", "`{s}`: `{s}.js` is a function, and a function component has no events. It calls `send({{ picked: value }})`, and `bind:picked={{...}}` takes the value.", .{ n, name });
+            if (gen.kindOf(p.in.schema, x) == .bind) {
+                if (x.value != .expr) return p.fail(x.name.start, "JS PROP", "`{s}` needs a path in braces: `{s}={{picked}}`.", .{ n, n });
+                try binds.append(p.a, x);
+            } else if (x.form == .directive or isHostAttr(n)) {
+                try host.append(p.a, x);
+                continue;
+            }
+            const field = p.text(x.arg);
+            if (!isField(field)) return p.fail(x.name.start, "JS PROP", "`{s}`: `{s}.js` gets its props as one object, and `{s}` is no name of a field. Write small letters, digits and `_`, as `help_text`.", .{ n, name, field });
+            for (props.items) |y| if (eql(u8, p.text(y.arg), field)) return p.fail(x.name.start, "JS PROP", "`{s}` is on this `<{s}>` two times. A `bind:{s}` gives the value to `{s}.js` too.", .{ field, name, field, name });
+            try props.append(p.a, x);
+        }
+        try host.append(p.a, try p.static(at, "data-js", try mark(p.a, name)));
+        const props_name = try p.wrote(at, "props");
+        try p.out.appendSlice(p.a, "=");
+        const start = (try p.wrote(at, "{")).start;
+        for (props.items, 0..) |x, k| {
+            if (k > 0) try p.out.appendSlice(p.a, ",");
+            try p.out.append(p.a, ' ');
+            try p.copy(x.arg);
+            try p.out.appendSlice(p.a, ": ");
+            switch (x.value) {
+                .none => _ = try p.wrote(x.name.start, "Bool.True"),
+                .text => |t| _ = try p.wrote(t.start, try gen.rocStr(p.a, try gen.decode(p.a, p.text(t)))),
+                .expr => |e| {
+                    try p.copy(e.span);
+                    // It can end with a comment.
+                    if (std.mem.indexOfScalar(u8, p.text(e.span), '#') != null) try p.out.append(p.a, '\n');
+                },
+                .mixed => return p.fail(x.name.start, "JS PROP", "A prop is `name=\"text\"` or `name={{expr}}`.", .{}),
+            }
+        }
+        try p.out.appendSlice(p.a, " }");
+        var why_at: u32 = 0;
+        const end: u32 = @intCast(p.out.items.len);
+        const toks = lex.lexAll(p.a, p.out.items, start, end, &why_at) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return p.fail(at, "JS PROP", "boink: the props of `<{s}>` do not lex. This is a boink bug: please report it.", .{name}),
+        };
+        try p.out.append(p.a, '\n');
+        try host.append(p.a, .{ .name = props_name, .form = .plain, .prefix = "", .arg = props_name, .mods = &.{}, .value = .{ .expr = .{ .span = .{ .start = start, .end = end }, .toks = toks } } });
+        if (binds.items.len > 0) {
+            const on = try p.wrote(binds.items[0].name.start, "onjs");
+            try p.out.append(p.a, '=');
+            const param = try p.wrote(binds.items[0].name.start, "_");
+            try p.out.append(p.a, '\n');
+            try host.append(p.a, .{ .name = on, .form = .on, .prefix = "on", .arg = .{ .start = on.start + 2, .end = on.end }, .mods = &.{}, .value = binds.items[0].value, .param = param });
+        }
+        el.sends = .{ .file = try std.fmt.allocPrint(p.a, "{s}.js", .{name}), .binds = binds.items };
+        el.tag = try p.wrote(at, host_tag);
+        try p.out.append(p.a, '\n');
+        el.attrs = host.items;
+    }
+};
+
+/// The attributes of a function component that are on its element, not in its props.
+fn isHostAttr(name: []const u8) bool {
+    for ([_][]const u8{ "id", "class", "style" }) |x| if (eql(u8, name, x)) return true;
+    return std.mem.startsWith(u8, name, "data-") or std.mem.startsWith(u8, name, "aria-");
+}
+
+fn isField(name: []const u8) bool {
+    if (name.len == 0 or !std.ascii.isLower(name[0]) or lex.isKeyword(name)) return false;
+    for (name) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
+    return true;
+}
+
+/// The imports of `file` that a `.js` file answers.
+fn importsOf(in: In) E![]Import {
+    var out: std.ArrayList(Import) = .empty;
+    for (in.file.scripts) |s| for ((try parse.scanScript(in.a, in.src, s.body)).imports) |line| {
+        const rest = std.mem.trim(u8, line["import ".len..], " \t");
+        const name = rest[0 .. std.mem.indexOfAny(u8, rest, " \t") orelse rest.len];
+        if (name.len == 0 or !std.ascii.isUpper(name[0]) or std.mem.indexOfScalar(u8, name, '.') != null) continue;
+        const text = in.files.read(name, ".js") orelse continue;
+        const at: u32 = @intCast(@intFromPtr(line.ptr) - @intFromPtr(in.src.ptr));
+        if (in.files.has(name, ".boink")) return in.diag.report(at, "JS NAME", "`{s}.js` and `{s}.boink` are both here, and `<{s}>` can be one of them only. Rename one.", .{ name, name, name });
+        // A Roc module: `<Chart>` is no component then.
+        if (in.files.has(name, ".roc")) continue;
+        if (name.len != rest.len) return in.diag.report(at, "JS IMPORT", "`{s}.js` is a component, and its import is only `import {s}`: the name is the tag.", .{ name, name });
+        try out.append(in.a, .{ .name = name, .at = at, .text = text });
+    };
+    return out.items;
+}
+
+/// The uses of the components of `.js` files as elements (the table above).
+pub fn lower(in: In) E!Out {
+    var p: P = .{ .in = in, .a = in.a, .out = .empty, .imports = try importsOf(in) };
+    try p.out.appendSlice(in.a, in.src);
+    if (in.diag.tail.items.len == 0) in.diag.tail_at = @intCast(in.src.len);
+    in.file.nodes = try p.nodes(in.file.nodes);
+    var names: std.ArrayList([]const u8) = .empty;
+    for (p.imports) |x| {
+        if (!x.used) try in.diag.warn(x.at, "JS UNUSED", "Nothing in this file uses `<{s}>`, so the page does not load `{s}.js`. Remove the import.", .{ x.name, x.name });
+        try names.append(in.a, x.name);
+    }
+    if (in.diag.tail.items.len == 0) {
+        in.diag.tail_at = std.math.maxInt(u32);
+        return .{ .src = in.src, .imports = names.items };
+    }
+    return .{ .src = p.out.items, .imports = names.items };
+}
+
+test "kindOf: a function, the name of a web component, and what is no component" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { text: []const u8, want: []const u8 };
+    for ([_]Case{
+        .{ .text = "export default (node) => {};", .want = "function" },
+        .{ .text = "export default function draw() {}", .want = "function" },
+        .{ .text = "const f = () => {};\nexport default f;", .want = "function" },
+        .{ .text = "const f = () => {};\nexport { f as g, f as default };", .want = "function" },
+        .{ .text = "export default 'a' + '-b';", .want = "function" },
+        .{ .text = "export default 'sl-switch';", .want = "sl-switch" },
+        .{ .text = "export default \"sl-switch\"\nlet x = 1", .want = "sl-switch" },
+        .{ .text = "export default 'x-a' // the name", .want = "x-a" },
+        // A regular expression with a quote and a template string with the line.
+        .{ .text = "const r = /[`'\"]/;\nconst t = `\nexport default 'no-no';\n${[1].map((x) => `${x}`)}`;\n/*\nexport default 'no-no';\n*/\nexport default 'yes-1';\n", .want = "yes-1" },
+        // boink cannot tell a division from a regular expression here: it reads the lines.
+        .{ .text = "if (a) {} /b/g;\nlet y = f() /2/ 1; `", .want = "function" },
+        .{ .text = "let `;\nexport default 'x-b';", .want = "x-b" },
+        .{ .text = "", .want = "JS DEFAULT" },
+        .{ .text = "module.exports = 1; function f() { return { export: 1 }; }", .want = "JS DEFAULT" },
+        .{ .text = "export { a };", .want = "JS DEFAULT" },
+        .{ .text = "export default 3;", .want = "JS DEFAULT" },
+        .{ .text = "export default ['a-b'];", .want = "JS DEFAULT" },
+        .{ .text = "export default 'switch';", .want = "JS DEFAULT" },
+        .{ .text = "import 'a';\nexport default 'a-b';", .want = "JS IMPORT" },
+        .{ .text = "import a, { b as c } from 'a';\nexport default a;", .want = "JS IMPORT" },
+        .{ .text = "export * from 'a';\nexport default 'a-b';", .want = "JS IMPORT" },
+        .{ .text = "export default async () => { await import('./b.js'); };", .want = "JS IMPORT" },
+        .{ .text = "const u = import.meta.url; const o = { import: 'a' }; o.import('b');\nexport default 'a-b';", .want = "a-b" },
+        .{ .text = "export const from = 'a';\nexport default 'a-b';", .want = "a-b" },
+        // The name is known only when it runs.
+        .{ .text = "export default (n) => import(n);", .want = "function" },
+    }) |c| {
+        const got = switch (try kindOf(a, "Chart.js", c.text)) {
+            .function => "function",
+            .element => |tag| tag,
+            .bad => |b| b.title,
+        };
+        std.testing.expectEqualStrings(c.want, got) catch |e| {
+            std.debug.print("the file:\n{s}\n", .{c.text});
+            return e;
+        };
+    }
+}
+
+test "asBody: the default export of a file as the result of a function" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][2][]const u8{
+        .{ "export default 'a-b';", "const boink_default = 'a-b';\nreturn { default: boink_default };\n" },
+        .{ "f();\nexport default function f() {}", "f();\nfunction f() {}\nreturn { default: f };\n" },
+        .{ "export default async function* g() {}", "async function* g() {}\nreturn { default: g };\n" },
+        .{ "export default function (n) {}\n(1)", "function boink_default (n) {}\n(1)\nreturn { default: boink_default };\n" },
+        .{ "export default class extends A {}", "class boink_default extends A {}\nreturn { default: boink_default };\n" },
+        .{ "export const x = { export: 1 };\nexport default async (n) => n;", "const x = { export: 1 };\nconst boink_default = async (n) => n;\nreturn { default: boink_default };\n" },
+    }) |c| {
+        var why: []const u8 = "";
+        try std.testing.expectEqualStrings(c[1], (try asBody(a, c[0], &why)).?);
+    }
+    var why: []const u8 = "";
+    try std.testing.expect(try asBody(a, "const f = 1;\nexport { f as default };", &why) == null);
+    try std.testing.expect(why.len > 0);
+}
+
+test "componentName: a file with a capital letter and one extension" {
+    try std.testing.expectEqualStrings("Chart2", componentName("Chart2.js").?);
+    for ([_][]const u8{ "chart.js", "Chart.ts", ".js", "Chart.min.js", "../Chart.js", "Chart" }) |f| try std.testing.expect(componentName(f) == null);
+}

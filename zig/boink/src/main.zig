@@ -30,6 +30,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
+const roc_targetm = @import("roc_target.zig");
 const Io = std.Io;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
@@ -907,7 +908,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer for (d.items.items) |m| {
         if (std.mem.eql(u8, m.title, near.title)) ctx.near_name = true;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1871,11 +1872,11 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     if (made.errors > 0) return 1;
     const site = try std.fs.path.join(ctx.a, &.{ dir, "site" });
     const cwd = Io.Dir.cwd();
-    try cwd.createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ site, sitem.boink_dir }));
+    try cwd.createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ site, sitem.dev_js_dir }));
     // The app may have its own icon now.
     for (sitem.icon_names) |icon| cwd.deleteFile(ctx.io, try std.fs.path.join(ctx.a, &.{ site, icon })) catch {};
     for (made.files) |f| {
-        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path))
+        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/"))
             try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, f.path }), .data = f.data });
     }
     const pages_dir = try std.fs.path.join(ctx.a, &.{ site, "pages" });
@@ -2063,7 +2064,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             } else false;
             try pass.insertSlice(ctx.a, app_at.?, deps);
             app_at = app_at.? + deps.len;
-            if (!target) try pass.append(ctx.a, "--target=x64musl");
+            if (!target) try pass.append(ctx.a, "--target=" ++ roc_targetm.export_target);
         } else return 1;
     } else if (!user_dep and (check_stage or dev_keep)) {
         const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
@@ -2297,22 +2298,22 @@ fn claimedAt(ctx: *Ctx, table: *pluginm.Table, app_dir: []const u8, file: []cons
         // As given, a path may have `..`: it is then not in the folder.
         if (std.mem.startsWith(u8, in, "../") or std.mem.indexOf(u8, in, "/../") != null) continue;
         const c = try inFolder(ctx, t, app_dir, f, r) orelse return .failed;
-        if (try foldersm.inside(a, ctx.io, app_dir, c.path)) return .{ .file = c };
-        try linkLeaves(ctx, c.path);
-        return .failed;
+        if (try refusedClaim(ctx, app_dir, c.path)) return .failed;
+        return .{ .file = c };
     };
     // A file of a subdirectory that is no folder of the plugin.
     if (std.mem.indexOfScalar(u8, rel, '/') != null and !std.mem.startsWith(u8, rel, "../")) return .none;
     const path = try foldersm.shown(a, app_dir, base);
-    if (!try foldersm.inside(a, ctx.io, app_dir, path)) {
-        try linkLeaves(ctx, path);
-        return .failed;
-    }
+    if (try refusedClaim(ctx, app_dir, path)) return .failed;
     return .{ .file = .{ .path = path, .rel = base, .module = std.fs.path.stem(base), .plugin = t } };
 }
 
-fn linkLeaves(ctx: *Ctx, path: []const u8) !void {
-    try ctx.err.print(ctx.a, "boink: {s} is a link that leaves the app directory. A plugin gets files of the app only\n", .{path});
+/// True after a message: the claimed file `path` is a link that no plugin may follow
+/// (plugin_path.zig `fileProblem`).
+fn refusedClaim(ctx: *Ctx, app_dir: []const u8, path: []const u8) !bool {
+    const why = try plugin_pathm.fileProblem(ctx.a, ctx.io, app_dir, path) orelse return false;
+    try ctx.err.print(ctx.a, "boink: {s} {s}\n", .{ path, foldersm.linkProblem(why == .hidden) });
+    return true;
 }
 
 /// `claimedAt` with the plugins of `ctx`; null when it is no such file.
@@ -2351,8 +2352,7 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
         };
         const name = try ctx.a.dupe(u8, e.name);
         const path = try foldersm.shown(ctx.a, dir_path, name);
-        if (e.kind == .sym_link and !try foldersm.inside(ctx.a, ctx.io, dir_path, path)) {
-            try linkLeaves(ctx, path);
+        if (e.kind == .sym_link and try refusedClaim(ctx, dir_path, path)) {
             failed = true;
             continue;
         }
@@ -2523,15 +2523,16 @@ fn refusedDeps(ctx: *Ctx, app_dir: []const u8, file: []const u8, src: []const u8
 /// the stage `dir` (`<app>/.boink/<name>/`), where boink wrote `ctx.file_prefix` (`../../`)
 /// before each path that the plugin's text gives from the app directory.
 fn refusedImports(ctx: *Ctx, dir: []const u8, app_dir: []const u8, file: []const u8, src: []const u8, plugin: []const u8, roc: []const u8) !bool {
-    var paths: std.ArrayList([]const u8) = .empty;
-    try plugin_pathm.fileImports(ctx.a, roc, &paths);
+    var found: std.ArrayList(plugin_pathm.FileImport) = .empty;
+    try plugin_pathm.fileImports(ctx.a, roc, &found);
     const prefix = ctx.file_prefix;
-    for (paths.items) |p| {
+    for (found.items) |i| {
+        const p = i.path;
         const prefixed = prefix.len > 0 and std.mem.startsWith(u8, p, prefix);
         const written = if (prefixed) p[prefix.len..] else p;
         // A path that boink did not prefix is from the stage.
         const from_app = if (prefixed or prefix.len == 0 or std.mem.startsWith(u8, p, "/")) written else try std.fmt.allocPrint(ctx.a, ".boink/{s}/{s}", .{ std.fs.path.basename(dir), p });
-        switch (try plugin_pathm.resolve(ctx.a, ctx.io, app_dir, from_app)) {
+        switch (try plugin_pathm.resolveAs(ctx.a, ctx.io, .{ .dir = app_dir }, from_app, written)) {
             .ok => {},
             .refused => |why| {
                 try refusePath(ctx, file, src, plugin, "makes a module that imports the file", .{ .path = written, .why = why });
@@ -4253,6 +4254,7 @@ test {
     _ = lex;
     _ = app_pathm;
     _ = plugin_pathm;
+    _ = roc_targetm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");
     _ = @import("new.zig");

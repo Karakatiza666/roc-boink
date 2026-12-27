@@ -176,7 +176,7 @@ ahead_num = |n| if (n < 1) 1 else if (n > 4) 4 else n.to_u64()
 # list as `submit!` and answers 0.
 sent_of : U64 -> Try(Gpu.Sent, GpuDevice.Error)
 sent_of = |num|
-	if (num == 0) {
+	if num == 0 {
 		Err(Unsupported("Gpu.send!: this host ran the list as submit! and gave no ticket"))
 	} else {
 		Ok({ id: num })

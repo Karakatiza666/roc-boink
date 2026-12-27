@@ -1,11 +1,13 @@
 # Mutants of zig/boink/src/devserve.zig: each edit must make its unit tests fail. Run by the
 # boink-test step (zig build boink-test); alone:
 #   python3 -I tests/boink/devserve_mutants.py tools/zig/zig
-# Each runs `zig test` on a copy, beside a site.zig that holds only the names it reads (seconds).
+# Each runs `zig test` on a copy, beside a site.zig and a jsfile.zig that hold only what it reads (seconds).
 # Exits 1 when a mutant survives or does not apply.
 import os, shutil, subprocess, sys
 
 muts = [
+    ("component: a file of a component is not served", 'std.mem.startsWith(u8, name, "js/")', "false"),
+    ("component-name: any file of the boot's directory is served", 'jsfilem.componentName(name["js/".len..]) != null', "true"),
     ("base: the base is always /", 'const base = try x.siteBase();', 'const base: []const u8 = "/";'),
     ("fallback: a route of the page is 404", "if (!hasExtension(rest)) return x.page();", "if (false) return x.page();"),
     ("lost: a wrong URL of an exported site has status 200", 'x.exportedPage("404.html", .not_found)', 'x.exportedPage("404.html", .ok)'),
@@ -43,12 +45,18 @@ def main():
     with open("zig/boink/src/devserve.zig", encoding="utf-8") as h:
         src = h.read()
     with open("zig/boink/src/site.zig", encoding="utf-8") as h:
-        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names "))]
+        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir "))]
+    with open("zig/boink/src/jsfile.zig", encoding="utf-8") as h:
+        text = h.read()
+    at = text.index("pub fn componentName(")
+    component_name = 'const std = @import("std");\n' + text[at:text.index("\n}\n", at) + 3]
     d = os.path.abspath(".tmp/mut/devserve")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     with open(os.path.join(d, "site.zig"), "w", encoding="utf-8") as h:
         h.writelines(names)
+    with open(os.path.join(d, "jsfile.zig"), "w", encoding="utf-8") as h:
+        h.write(component_name)
     ok, out = run(zig, d, src)
     if not ok:
         print("the unit tests fail with no mutant:\n" + out[-3000:])

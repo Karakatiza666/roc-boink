@@ -35,5 +35,5 @@ Api :: {}.{
 	rows = |n| Api.rows_to(n, List.with_capacity(n))
 
 	rows_to : U64, List(U64) -> List(U64)
-	rows_to = |n, acc| if n == 0 acc else Api.rows_to(n - 1, acc.append(n))
+	rows_to = |n, acc| if (n == 0) acc else Api.rows_to(n - 1, acc.append(n))
 }

@@ -1,0 +1,32 @@
+<script lang="roc">
+import core.Ctx
+import Chart
+import Switch
+
+Model : { points : List({ name : Str, value : U32 }), picked : [None, Bar(U64)], dark : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	points: [{ name: "Mon", value: 3 }, { name: "Tue", value: 7 }, { name: "Wed", value: 5 }],
+	picked: None,
+	dark: Bool.False,
+}
+
+picked_name : Model -> Str
+picked_name = |m|
+	match m.picked {
+		Bar(i) => m.points.get(i).map_ok(|p| p.name) ?? "none"
+		None => "none"
+	}
+</script>
+
+<main class:dark={dark}>
+	<h1>JavaScript components</h1>
+	<Chart class="chart" label="Visits" points={points} bind:picked={picked}>
+		<p>A chart of {points.len().to_str()} days</p>
+	</Chart>
+	<p>Picked: <b id="picked">{picked_name(model)}</b></p>
+	<button id="add" onclick={|_| points = points.append({ name: "Day ${(points.len() + 1).to_str()}", value: 4 })}>Add a day</button>
+	<button id="clear" onclick={|_| picked = None}>Clear</button>
+	<p><Switch id="dark" bind:checked={dark}>Dark</Switch></p>
+</main>

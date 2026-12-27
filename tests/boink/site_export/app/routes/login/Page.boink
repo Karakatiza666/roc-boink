@@ -1,1 +1,12 @@
-<h1><boink:title>Log in</boink:title><boink:head><link rel="canonical" href="https://example.com/site/in" /></boink:head>Log in</h1>
+<script lang="roc">
+Model : { name : Str }
+
+init : {} -> Model
+init = |_| { name: "ada" }
+</script>
+
+<section>
+	<h1><boink:title>Log in</boink:title><boink:head><link rel="canonical" href="https://example.com/site/in" /></boink:head>Log in</h1>
+	<x-name id="name" size={2} names={["ada", "bob"]} bind:value={name}></x-name>
+	<p id="named">{name}</p>
+</section>

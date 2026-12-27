@@ -46,6 +46,10 @@
 #                      lazy-fault.scm (--opt=speed, native spec host): faults of Roc nightlies 12-17 to 12-19
 #   plugin-e2e         zig build plugin-e2e (PL1): examples/plugin through boink build with
 #                      its Roc plugin, and the plugin errors in copies of it (tests/plugin/run.sh)
+#   plugin-cross       zig build plugin-cross: the plugin hosts of every target, then `roc build
+#                      --target=` of the Build.roc of examples/plugin and examples/docs_md for each
+#                      target and the file format of each runner (scripts/plugin-cross.sh). No
+#                      runner is run
 #   apps-1             zig build web-apps-1 to -3: every app to wasm, in three parts (CI6: all
 #   apps-2             apps in one job took 544 s of the 600 s cap; app i of the sorted list is in
 #   apps-3             part i mod 3 + 1); `apps` names the three in --only and --skip. The last
@@ -179,6 +183,8 @@
 #                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
 #                      shows over it, markup edits of the template need no build and keep the
 #                      todos; skipped without Playwright)
+#   js-component       scripts/js-component.sh  (components of `.js` files as a site, one file, a static export
+#                      and in `boink dev`; the mutants of js.js; skipped without Playwright)
 #   release            zig build release into .tmp/ci/release (a staged dist/<version>/ is not
 #                      touched), with its check of the bundles from an empty Roc cache and
 #                      the stages of the one web URL (scripts/release-stages.sh), then
@@ -466,7 +472,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web js-component release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -852,7 +858,8 @@ if wanted fmt; then
 	zig_gated=$?
 	scope 300 "$ROC" fmt --check "${FMT_GATED[@]}" > "$OUT/fmt-gated.log" 2>&1
 	gated=$?
-	mapfile -t fmt_files < <(roc_files packages platforms examples plugins)
+	# The header of packages/wgsl/main.roc names the reify compiler, and the pinned roc cannot read that version.
+	mapfile -t fmt_files < <(roc_files packages platforms examples plugins | grep -vxF packages/wgsl/main.roc)
 	scope 300 "$ROC" fmt --check "${fmt_files[@]}" > "$OUT/fmt.log" 2>&1
 	code=$?
 	if [ $zig_gated -ne 0 ]; then
@@ -880,6 +887,7 @@ capped tutorial-phone env ROC="$ROC" scripts/tutorial-check.sh phone
 capped glue env ROC="$ROC" ZIG="$ZIG" scripts/glue.sh --check
 capped roc-repros env ROC="$ROC" ZIG="$ZIG" scripts/roc-repro-check.sh
 capped plugin-e2e "${Z[@]}" plugin-e2e
+capped plugin-cross "${Z[@]}" plugin-cross
 # The apps once, in three parts apps-1 to -3 (a rebuild of up-to-date apps takes about 190 s);
 # when this run built all three, the e2e-web parts skip that build (-Dprebuilt-apps). A wanted
 # part needs them, so a run of parts without the step apps (`--only e2e-web-2`) runs all three
@@ -1044,6 +1052,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	capped browser-env tests/browser-env/run.sh "$REAL_ROC"
 	capped wgsl-gpu-test "${Z[@]}" wgsl-gpu-test
 	wanted dev-web && capped dev-web "${ported[@]}" 3 auto "$FP" sh -c '"$1" build host boink plugin-host && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
+	wanted js-component && capped js-component "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/js-component.sh "$2" "$3"' js-component "$ZIG" "$REAL_ROC" @PORT@
 else
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
 	skip spec-web-build "no Playwright (scripts/fetch-tools.sh installs it)"
@@ -1065,6 +1074,7 @@ else
 	skip browser-env "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip wgsl-gpu-test "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip js-component "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
 capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "bash tests/release/release_dirty_test.sh" "bash tests/release/release_guard_entry_test.sh" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/url_scheme_test.sh" "bash tests/release/platform_check_test.sh" "bash tests/release/talon_lib_test.sh"
 capped_jobs release-tools "bash scripts/release-tools.sh build-one x86_64-linux" "bash scripts/release-tools.sh build-one aarch64-linux" \

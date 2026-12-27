@@ -1,0 +1,64 @@
+<script lang="roc">
+import core.Ctx
+import Echo
+import Late
+import Later
+import Lost
+import Named
+import Thrower
+import Wrap
+
+Row : { id : U64, text : Str }
+
+Model : {
+	rows : List(Row),
+	text : Str,
+	small : U8,
+	ratio : F64,
+	shown : Bool,
+	late : Bool,
+	n : U64,
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	rows: [{ id: 1, text: "one" }, { id: 2, text: "two" }],
+	text: "a \"b\"\n<c>",
+	small: 1,
+	ratio: 0.5,
+	shown: Bool.True,
+	late: Bool.False,
+	n: 0,
+}
+</script>
+
+<main>
+	<Echo id="echo" class="wide" class:odd={n % 2 == 1} data-x="1" label="it&#39;s &quot;$5&quot;" flag count={3} ratio={ratio} tag={Rgb(1, 2.U8)} bind:text={text} bind:small={small}>
+		<p>before {text}</p>
+	</Echo>
+	<p id="model">{text}|{small.to_str()}|{n.to_str()}</p>
+	<button id="upper" onclick={|_| {
+		text = text.with_ascii_uppercased()
+		small = small + 1
+	}}>upper</button>
+	<button id="other" onclick={|_| n = n + 1}>other</button>
+	<button id="nan" onclick={|_| ratio = F64.from_str("NaN") ?? 0}>nan</button>
+	<button id="toggle" onclick={|_| shown = !shown}>toggle</button>
+	<button id="swap" onclick={|_| rows = rows.rev()}>swap</button>
+	<button id="late-on" onclick={|_| late = !late}>late</button>
+	{#if shown}
+		<div id="if"><Echo label="if" bind:text={text}></Echo></div>
+	{/if}
+	<ul id="rows">
+		{#each rows as row (row.id)}
+			<li><Echo label={row.id.to_str()} bind:text={row.text}></Echo></li>
+		{/each}
+	</ul>
+	<Wrap bind:value={text} />
+	<div id="thrower"><Thrower n={n} bind:text={text}><p>fallback {n.to_str()}</p></Thrower></div>
+	<div id="named"><Named><p>named fallback</p></Named></div>
+	{#if late}
+		<div id="late"><Late n={n}>wait</Late><Lost>lost</Lost></div>
+		<div id="later"><Later>later fallback</Later></div>
+	{/if}
+</main>

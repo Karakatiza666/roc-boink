@@ -300,6 +300,7 @@ The user can still change a decision. Each row is "decided (recommended form, 20
 | `flag_attrs`, `live_value` | text list; `.{ .tag, .attr }` list | attributes with hole `flag` (`boink_flag`) or `live` |
 | `events` | text list | the `on<event>` names: the language server completes them, and an `on<event>` whose event is not in the list is a boink error, on every target (XS1), except a custom element event where `custom_events` is true |
 | `custom_events` | bool (default false) | CE1: a lower-case `on<name>` handler whose event is not in `events` compiles when the tag or the name has a hyphen, and the name is lower-case letters, digits and `-` (`<sl-input onsl-change={...}>`, `<div onsl-change={...}>`, `<my-list onpicked={...}>`). The html schema sets it: its runtime listens to any event type. A frontend's own field (docs/TEMPLATES_DESIGN.md 4.5) |
+| `custom_elements` | record or null (default null) | CE2: how a tag with a hyphen gets values. `import` is the module of the expressions. `attributes` are the names that are always attributes (`data-*` is each name that starts with `data-`). `text`, `flag`, `number` and `json` are the expressions for a `Str`, a `Bool`, a number and any other type. `read` is a `Try` of the event text for `on<event>\|name`. `bind` has one row for each kind of field type, with `{name}` in `prop` and `event`, and the last row takes any type. A value is the hole `.<name>`. A bind has the event `.<name>` (the runtime sends JSON) or `'<name>` (it sends the text) |
 | `bind` | `.{ .name, .hole, .event, .payload = .text or .flag, .doc }` list | the `bind:` table |
 | `directives` | `.{ .prefix, .form = .hole or .bind or .class_join, .hole, .wrap, .attr, .doc }` list | each prefix the schema knows |
 | `pass_prefixes` | text list | prefixes that stay plain attributes |
@@ -996,6 +997,7 @@ Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is
 | `builder` | - | `View.el`, rows `table`, `tr`, `tbody` | `View.node` | 17.2 |
 | `closed` | - | false | true (`elements`, `attributes`) | 17.2, 17.4 |
 | `custom_events` (CE1) | - | true | false | 11.2 |
+| `custom_elements` (CE2) | - | the module `Js` of core (Blitz: null) | null | 11.2 |
 | `lowering` | - (an included schema cannot set it) | `ops` (the default) | `view` | 20.1 |
 | `engine` | - | `html.Anim` | `dvui.Tween` (E8d) | 19.2 |
 | `bind:` table | - | `value`, `checked` | one entry per element | 16 |
@@ -1615,6 +1617,7 @@ The fields of a row:
 
 | Field | Default | Meaning | Comptime check |
 |---|---|---|---|
+| `Bind.read` | `""` | in place of `decode`: a `Try(_, [InvalidJson(Str)])` of `{ev}`. On `Err` the field keeps its value and the console has the reason (CE2) | none |
 | `Bind.types` | `.{}` (any) | the kinds of field type the row is for: `str`, `bool`, `number` (`U8` to `I128`, `F32`, `F64`, `Dec`), `entry` (`Bind.Entry(t)`, `Checked.Entry(t)`, `Try(t, [Empty, Bad(Str)])`), `list`, `value` (any other type) | two rows with the same `name`, `tag` and `when` share no kind |
 | `Bind.refuse` with `types` | | the error BIND TYPE, at the path; `{type}` is the declared type | as 16.9 |
 | `Bind.import` | `""` | the import that `value` and `decode` need (`import core.Bind`) | none |

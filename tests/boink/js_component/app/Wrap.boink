@@ -1,0 +1,7 @@
+<script lang="roc" component>
+import Echo
+
+Binds : { value : Str }
+</script>
+
+<div id="box"><Echo label="box" bind:text={value}></Echo></div>

@@ -47,7 +47,7 @@ These parts of the runtime load when the first handler needs them.
 
 ## Custom elements
 
-A handler also listens to events of a [custom element](/docs/boink/custom-elements), such as `onsl-change` on `<sl-input>`. It gets the element's `value` as a `Str`, not the event's `detail`.
+A handler also listens to events of a [custom element](/docs/boink/custom-elements), such as `onsl-change` on `<sl-input>`. It gets the element's `value` as a `Str`. `onsl-change|checked={|on| ...}` gets another property, and `onpicked|detail.id={|id| ...}` gets a value of the event's `detail`.
 
 ## The browser keeps some keys
 

@@ -1,5 +1,14 @@
 ## Unreleased
 
+### Fixed
+
+- Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
+- Security: an `import "file"` in a plugin package could read a file of the developer, as `../../../../.ssh/id_ed25519` from a package of a URL, and put its bytes into the app. A package of the plugin runner now imports files of its own directory only, and a URL package names only URL packages or packages inside itself (PLUGIN PATH, before the runner is built). [GUIDE](docs/GUIDE.md#plugins).
+
+### Plugins
+
+- An app with a `Build.roc` builds on arm64 Linux too, not only on x86_64 Linux. The runner is cross-linked in CI; it is not yet run on an arm64 machine.
+
 ### Static export
 
 - `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. x86_64 Linux only in this version; not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
@@ -29,8 +38,13 @@
 
 - `rocco`: `RoccoWorker.phys` is a forking service (`Worker.forking`): a large physics step runs in parts on the host pool (the narrow phase, then the solve island by island, kernel `phys.part`), with the bits of `Service.step` for any pool size; a small step makes no part. It needs rocconstein with `Service.begin` (perf-w13). Tests: `tests/rocco/phys` (DVUI specs with pool 1 and 4, `tests/rocco/dvui.sh`; web with pool 1, pool 4 and shuffle mode) (perf-010 W13, docs/design/perf/worker-fork-join.md section 20).
 - Copy regression tests (perf-010 T4 to T7, BOINK_SPECS 6.25): host steps `host expect state-lists`, `host expect copies`, `host service-stats reset` and `host expect service-stats`; the Blitz spec host counts frame turns (`host frame-stats reset`, `host expect frame-stats`); `largest` on the web runner. New specs `frame_state` (web, DVUI, Blitz) and `service_steady` (web, DVUI); `gpu_readback` asserts the boundary copies of each host. The web check host has the test export `stat_list` (not in the release flavor). game.js grows by 253 bytes (stripped; Brotli 55), within its budget.
+- Web: a tag with a hyphen (a custom element) takes values of any type. `<vaadin-grid items={rows}>` sets the property `items`, also when the script of the element loads later. `bind:<name>={path}` binds any property. `on<event>|checked={|v| ...}` and `on<event>|detail.value={|v| ...}` read a property or a value of the event with its type. After a handler the element shows the model. The render law and hydration skip what the element changes on itself. The rules are in docs/TEMPLATES_DESIGN.md, "Values of custom elements".
+- Web: a `.js` file beside the templates is a component, and its name is the tag. `Chart.js` with `export default (node, props, send) => ({ update, destroy })` wraps a library, and `Switch.js` with `export default 'sl-switch';` names a web component. Props and `bind:` work for both, in `boink dev`, `boink build`, a static export and `Web.single`. The files cannot import packages yet. [GUIDE](docs/GUIDE.md#javascript-components), example `examples/js`.
+- `boink build` stops when a template imports `Chart` and both `Chart.js` and `Chart.boink` are there (JS NAME). No plugin can claim `.js` or `.ts`.
+
 ### Breaking
 
+- Web: on a tag with a hyphen, `name={expr}` sets the property of the element if its class has one, and then writes no attribute. CSS that selects on such an attribute needs another selector. A call that gives a type with `to_str` and no JSON form needs `.to_str()`: `color={pick(user).to_str()}`. The handlers of such an element run after its own listeners, and not at all for an event that a listener stops before it comes to the element.
 - `boink check`, `build`, `test`, `run` and `site` without an app file take `app.roc`, not `main.roc`. For an app in `main.roc`, give the file: `boink build main.roc`, or rename it to `app.roc`.
 - `core.Worker`: `Worker.Service` has a third field `kernels`. A service record that an app writes by hand needs `kernels: []`; `Worker.service` gives it.
 

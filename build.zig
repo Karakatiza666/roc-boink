@@ -190,24 +190,49 @@ pub fn build(b: *std.Build) void {
     b.step("boink", "Build the template compiler into zig-out/bin/boink").dependOn(&boink_install.step);
     // The boink plugin platform's host (PL1, platforms/plugin): a static library with no C
     // library, so `roc build` of an app's Build.roc links the plugin runner from it and the
-    // app alone (platforms/plugin/main.roc `targets`). x86_64 Linux in version 1.
-    const plugin_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/plugin/host/main.zig"),
-        .target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .none }),
-        .optimize = .ReleaseSafe,
-        .pic = true,
-        .strip = true,
-    }) });
-    plugin_host.bundle_compiler_rt = true;
-    const place_plugin = b.addUpdateSourceFiles();
-    place_plugin.addCopyFileToSource(plugin_host.getEmittedBin(), "platforms/plugin/targets/x64musl/libhost.a");
-    const plugin_host_step = b.step("plugin-host", "Build the plugin platform's host into platforms/plugin/targets/x64musl/libhost.a");
-    plugin_host_step.dependOn(&place_plugin.step);
+    // app alone (platforms/plugin/main.roc `targets`). One library for each enabled row of
+    // the table of zig/boink/src/roc_target.zig, the one that boink picks its target from.
+    const plugin_host_step = b.step("plugin-host", "Build the plugin platform's host of every target into platforms/plugin/targets/<target>/libhost.a");
     {
+        const place_plugin = b.addUpdateSourceFiles();
+        for (plugin_rows) |row| {
+            if (!row.enabled) continue;
+            const plugin_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
+                .root_source_file = b.path("platforms/plugin/host/main.zig"),
+                .target = b.resolveTargetQuery(pluginQuery(row.os, row.arch)),
+                .optimize = .ReleaseSafe,
+                .pic = true,
+                .strip = true,
+            }) });
+            // A static PIE (the Linux targets): the start code applies its relocations. On
+            // Windows the host has its own `mainCRTStartup` (platforms/plugin/host/main.zig).
+            plugin_host.pie = row.os == .linux;
+            plugin_host.bundle_compiler_rt = true;
+            place_plugin.addCopyFileToSource(plugin_host.getEmittedBin(), b.fmt("platforms/plugin/targets/{s}/libhost.a", .{row.name}));
+            // The import libraries of the row (x64win: kernel32.lib), from Zig's mingw-w64 .def
+            // files, as the boink tool platform makes its own.
+            for (row.inputs) |input| {
+                if (!std.mem.endsWith(u8, input, ".lib")) continue;
+                const libs = b.addSystemCommand(&.{"scripts/boink-tool-win-libs.sh"});
+                libs.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+                const dir = libs.addOutputDirectoryArg("libs");
+                libs.addArg(input[0 .. input.len - ".lib".len]);
+                libs.addFileInput(b.path("scripts/boink-tool-win-libs.sh"));
+                place_plugin.addCopyFileToSource(dir.path(b, input), b.fmt("platforms/plugin/targets/{s}/{s}", .{ row.name, input }));
+            }
+        }
+        plugin_host_step.dependOn(&place_plugin.step);
         const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host }) });
         plugin_host_step.dependOn(&b.addRunArtifact(t).step);
     }
     b.getInstallStep().dependOn(plugin_host_step);
+    {
+        // The plugin runner of each target, linked here, and its file format (design 7.1).
+        const run = b.addSystemCommand(&.{ "scripts/plugin-cross.sh", roc });
+        run.has_side_effects = true;
+        run.step.dependOn(plugin_host_step);
+        b.step("plugin-cross", "Link the plugin runner of each target from examples/plugin and examples/docs_md, and check its file format (scripts/plugin-cross.sh)").dependOn(&run.step);
+    }
     // The host of the web's export platform (platforms/web/export.roc): the plugin platform's
     // host with the names of the web host's functions.
     const export_target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .none });
@@ -225,6 +250,7 @@ pub fn build(b: *std.Build) void {
             .strip = true,
         }) }},
     }) });
+    export_host.pie = true;
     export_host.bundle_compiler_rt = true;
     const place_export = b.addUpdateSourceFiles();
     place_export.addCopyFileToSource(export_host.getEmittedBin(), "platforms/web/targets/export/x64musl/libhost.a");
@@ -305,6 +331,10 @@ pub fn build(b: *std.Build) void {
         plugin_path_mutants.has_side_effects = true;
         plugin_path_mutants.step.dependOn(&unit_run.step);
         golden.step.dependOn(&plugin_path_mutants.step);
+        const roc_target_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/roc_target_mutants.py", b.graph.zig_exe });
+        roc_target_mutants.has_side_effects = true;
+        roc_target_mutants.step.dependOn(&unit_run.step);
+        golden.step.dependOn(&roc_target_mutants.step);
         // tests/boink/no_node runs with the goldens; its mutants build boink, after them.
         const no_node_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/no_node_mutants.py", b.graph.zig_exe, roc });
         no_node_mutants.has_side_effects = true;
@@ -4164,6 +4194,19 @@ const boink_tool_targets = [_]struct { name: []const u8, query: std.Target.Query
     // roc's x64win is the MSVC ABI (lld-link /nodefaultlib); boink links no C library.
     .{ .name = "x64win", .query = .{ .cpu_arch = .x86_64, .os_tag = .windows, .abi = .msvc }, .pie = false },
 };
+
+/// The targets of the plugin runner: the table that boink reads (zig/boink/src/roc_target.zig).
+const plugin_rows = @import("zig/boink/src/roc_target.zig").rows;
+
+/// The Zig target of the plugin host of a row. No C library; macOS 11.0 and the MSVC ABI as
+/// the boink tool hosts (`boink_tool_targets`).
+fn pluginQuery(os: std.Target.Os.Tag, arch: std.Target.Cpu.Arch) std.Target.Query {
+    return switch (os) {
+        .macos => .{ .cpu_arch = arch, .os_tag = os, .os_version_min = .{ .semver = .{ .major = 11, .minor = 0, .patch = 0 } } },
+        .windows => .{ .cpu_arch = arch, .os_tag = os, .abi = .msvc },
+        else => .{ .cpu_arch = arch, .os_tag = os, .abi = .none },
+    };
+}
 
 fn addSchemas(b: *std.Build, m: *std.Build.Module) void {
     @import("zig/boink/build.zig").addModules(b, m, "", zon.version);

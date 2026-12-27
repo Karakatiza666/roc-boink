@@ -41,6 +41,7 @@
 //! exactly those and no file of the user's.
 
 const std = @import("std");
+const jsfilem = @import("jsfile.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const diagm = @import("diag.zig");
@@ -60,7 +61,7 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "pages" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "pages", "js" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
@@ -84,17 +85,65 @@ const render_mark = "boink:core.Render";
 const controls_mark = "boink:core.Controls";
 
 /// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs` and `controls` only with their mark in the wasm.
-/// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`.
-fn usedAddons(a: Allocator, in: Input) !Input {
+/// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`. `js` (js.js) is for an
+/// app that uses a component of a `.js` file, and the boot loads it (`startJs`).
+fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     var keep: std.ArrayList(Addon) = .empty;
+    const components = try usedComponents(a, io, in);
     const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else true;
+        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else true;
         if (used) try keep.append(a, ad);
     }
     var out = in;
+    out.components = components;
     out.platform.addons = keep.items;
     return out;
+}
+
+/// The `.js` files of the app directory that are components of the app: their mark is in the wasm.
+fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
+    var out: std.ArrayList(Component) = .empty;
+    if (std.mem.indexOf(u8, in.wasm, "boink:js/") == null) return out.items;
+    var dir = try Io.Dir.cwd().openDir(io, in.app_dir, .{ .iterate = true });
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (try it.next(io)) |e| {
+        const name = jsfilem.componentName(e.name) orelse continue;
+        const mark = try jsfilem.mark(a, name);
+        if (std.mem.indexOf(u8, in.wasm, mark) == null) continue;
+        try out.append(a, .{ .name = try a.dupe(u8, name), .mark = mark, .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
+    }
+    std.mem.sort(Component, out.items, {}, struct {
+        fn lt(_: void, x: Component, y: Component) bool {
+            return std.mem.lessThan(u8, x.name, y.name);
+        }
+    }.lt);
+    return out.items;
+}
+
+/// The directory of the component files in the site of `boink dev`.
+pub const dev_js_dir = boink_dir ++ "/js";
+
+/// A component of a `.js` file (jsfile.zig): `Chart`, the value of `data-js` on its elements, its text.
+pub const Component = struct { name: []const u8, mark: []const u8, text: []const u8 };
+
+/// The path of a component file below `_boink/`.
+fn componentPath(a: Allocator, in: Input, c: Component) ![]const u8 {
+    return if (in.dev) try std.fmt.allocPrint(a, "js/{s}.js", .{c.name}) else try hashed(a, c.name, c.text, "js");
+}
+
+fn addonOf(platform: Platform, name: []const u8) ?usize {
+    for (platform.addons, 0..) |ad, k| if (std.mem.eql(u8, ad.name, name)) return k;
+    return null;
+}
+
+/// The start of js.js, which loads a component file when an element of it is in the page.
+fn startJs(a: Allocator, o: *std.ArrayList(u8), in: Input, here: []const u8, js_name: []const u8) !void {
+    try o.print(a, "(await import('{s}{s}')).start(document.getElementById('app'), {{\n", .{ here, js_name });
+    // `boink dev`: the text of the boot tells a new version of a file, which has no hash in its name.
+    for (in.components) |c| try o.print(a, "  '{s}': () => import('{s}{s}{s}'),\n", .{ c.mark, here, try componentPath(a, in, c), if (in.dev) try std.fmt.allocPrint(a, "?v={s}", .{try hash8(a, c.text)}) else "" });
+    try o.appendSlice(a, "});\n");
 }
 
 pub const Addon = struct { name: []const u8, text: []const u8 };
@@ -123,6 +172,8 @@ pub const Input = struct {
     dev: bool = false,
     /// The pages of a static export; null: each file is the shell.
     exported: ?*const exportm.Exported = null,
+    /// The components of `.js` files that the wasm uses (`usedAddons`).
+    components: []const Component = &.{},
 };
 
 pub const File = struct { path: []const u8, data: []const u8 };
@@ -211,7 +262,7 @@ fn prefixOf(a: Allocator, in: Input) ![]const u8 {
 
 /// The site of `in`: the files and the messages. `.errors > 0` writes nothing.
 pub fn make(a: Allocator, io: Io, all: Input) !Made {
-    const in = try usedAddons(a, all);
+    const in = try usedAddons(a, io, all);
     var m: Maker = .{ .a = a, .io = io, .in = in };
     const rel = in.statics == null and std.mem.eql(u8, in.web.base, "/");
     const prefix = try prefixOf(a, in);
@@ -221,6 +272,8 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     const wasm_name = if (in.dev) "app.wasm" else try hashed(a, "app", in.wasm, "wasm");
     var addon_files: std.ArrayList(Addon) = .empty;
     for (in.platform.addons) |ad| try addon_files.append(a, .{ .name = ad.name, .text = if (in.dev) try std.fmt.allocPrint(a, "{s}.js", .{ad.name}) else try hashed(a, ad.name, ad.text, "js") });
+
+    if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail(try std.fmt.allocPrint(a, "{s}.js", .{in.components[0].name}), "JS PLATFORM", "The web platform of this app has no js.js, which starts the component. Use a newer release of the platform.", .{});
 
     // `www/`: the files copied as they are, the CSS links, the template.
     var template: ?[]const u8 = null;
@@ -317,6 +370,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, runtime_name }), in.platform.runtime, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, wasm_name }), in.wasm, "");
     for (in.platform.addons, addon_files.items) |ad, name| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name.text }), ad.text, "");
+    for (in.components) |c| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, try componentPath(a, in, c) }), c.text, "");
     var hosts_made: hostsm.Out = .{};
     {
         var hashed_files: std.ArrayList([]const u8) = .empty;
@@ -613,12 +667,16 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     try o.print(a, "  check: {s},\n", .{if (in.check) "true" else "false"});
     // `<base>:`; the same for every build of the app, whatever the hashes of the files.
     try o.print(a, "  storagePrefix: '{s}:',\n", .{if (hash) "/" else in.web.base});
-    if (addons.len > 0) {
+    const js = addonOf(in.platform, "js");
+    // js.js is the last one, and the runtime does not ask for it.
+    const asked = addons[0 .. js orelse addons.len];
+    if (asked.len > 0) {
         try o.appendSlice(a, "  addons: { ");
-        for (addons, 0..) |ad, k| try o.print(a, "{s}{s}: () => import('{s}{s}')", .{ if (k == 0) "" else ", ", ad.name, here, ad.text });
+        for (asked, 0..) |ad, k| try o.print(a, "{s}{s}: () => import('{s}{s}')", .{ if (k == 0) "" else ", ", ad.name, here, ad.text });
         try o.appendSlice(a, " },\n");
     }
     try o.appendSlice(a, "});\n");
+    if (js) |k| try startJs(a, &o, in, here, addons[k].text);
     return o.items;
 }
 
@@ -820,7 +878,7 @@ fn inlineTemplate(a: Allocator, t: []const u8, files: []const File, used: []bool
 /// text. The module decodes it and gives the bytes to `mount`. The add-ons are inlined as
 /// functions that run when runtime.js asks for them (the first time an op needs one).
 pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
-    const in = try usedAddons(a, all);
+    const in = try usedAddons(a, io, all);
     var m: Maker = .{ .a = a, .io = io, .in = in, .single = true };
     var template: ?[]const u8 = null;
     var www: std.ArrayList(File) = .empty;
@@ -835,6 +893,13 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
         const file = try std.fmt.allocPrint(a, "{s}.js", .{ad.name});
         if (try stripExports(&m, file, ad.text)) |s| try adds.append(a, s);
     }
+    var bodies: std.ArrayList([]const u8) = .empty;
+    for (in.components) |c| {
+        const file = try std.fmt.allocPrint(a, "{s}.js", .{c.name});
+        var why: []const u8 = "";
+        if (try jsfilem.asBody(a, c.text, &why)) |body| try bodies.append(a, body) else try m.fail(file, "WEB SINGLE", "`{s}` cannot go into the one file: {s}.", .{ file, why });
+    }
+    if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail("js.js", "WEB SINGLE", "The web platform of this app has no js.js, which starts the components of `.js` files. Use a newer release of the platform.", .{});
     if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors };
 
     // The CSS of `www/`, in name order, and the files that it and the template name.
@@ -866,6 +931,11 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     }
     try js.appendSlice(a, "};\n");
     try js.appendSlice(a, try bootSingle(a, in));
+    if (in.components.len > 0) {
+        try js.appendSlice(a, "(await addons.js()).start(document.getElementById('app'), {\n");
+        for (in.components, bodies.items) |c, body| try js.print(a, "  '{s}': async () => {{\n{s}  }},\n", .{ c.mark, body });
+        try js.appendSlice(a, "});\n");
+    }
     try js.appendSlice(a, "}\n");
     const module = try replaceAll(a, js.items, "</script", "<\\/script");
 
@@ -1428,6 +1498,63 @@ test "site: the add-on controls only when the wasm holds the mark of core Contro
     const read = try make(a, std.testing.io, in);
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, read.files), "_boink/controls.") != null);
     try std.testing.expect(std.mem.indexOf(u8, fileOf(read.files, "_boink/boot.js"), "controls: () => import('./controls.") != null);
+}
+
+test "site: js.js and the component files that the wasm uses, and the messages of a platform and a file that cannot" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const u8{ "Chart.js", "MyChart.js", "Unused.js", "build.js" }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "export default () => {};\n" });
+    var in = testIn(null, .{ .base = "/s" });
+    in.app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{ .{ .name = "router", .text = "export function router() {}\n" }, .{ .name = "js", .text = "export function start() {}\n" } },
+    };
+    const has = struct {
+        fn f(text: []const u8, part: []const u8, want: bool) !void {
+            std.testing.expectEqual(want, std.mem.indexOf(u8, text, part) != null) catch |e| {
+                std.debug.print("`{s}` in:\n{s}\n", .{ part, text });
+                return e;
+            };
+        }
+    }.f;
+    const plain = try make(a, io, in);
+    try has(try listOf(a, plain.files), "_boink/js.", false);
+    try has(fileOf(plain.files, "_boink/boot.js"), "start(", false);
+
+    in.wasm = "wasm boink:js/MyChart.js";
+    const one = try make(a, io, in);
+    try has(try listOf(a, one.files), "_boink/MyChart.", true);
+    for ([_][]const u8{ "_boink/Chart.", "_boink/Unused.", "_boink/build." }) |f| try has(try listOf(a, one.files), f, false);
+    const boot = fileOf(one.files, "_boink/boot.js");
+    try has(boot, "  addons: { router: () => import('/s/_boink/router.", true);
+    try has(boot, "js: ()", false);
+    try has(boot, "\n(await import('/s/_boink/js.", true);
+    try has(boot, ".js')).start(document.getElementById('app'), {\n  'boink:js/MyChart.js': () => import('/s/_boink/MyChart.", true);
+
+    // The dev server: a name with no hash, whose new text is a new boot.
+    in.dev = true;
+    const dev1 = fileOf((try make(a, io, in)).files, "_boink/boot.js");
+    try has(dev1, "import('/s/_boink/js/MyChart.js?v=", true);
+    try tmp.dir.writeFile(io, .{ .sub_path = "MyChart.js", .data = "export default () => 1;\n" });
+    const dev2 = try make(a, io, in);
+    try std.testing.expect(!std.mem.eql(u8, dev1, fileOf(dev2.files, "_boink/boot.js")));
+    try std.testing.expectEqualStrings("export default () => 1;\n", fileOf(dev2.files, "_boink/js/MyChart.js"));
+    in.dev = false;
+
+    in.web = .{ .shape = .single, .path = "a.html" };
+    const single = fileOf((try makeSingle(a, io, in)).files, "a.html");
+    try has(single, "(await addons.js()).start(document.getElementById('app'), {\n  'boink:js/MyChart.js': async () => {\nconst boink_default = () => 1;\n", true);
+    try tmp.dir.writeFile(io, .{ .sub_path = "MyChart.js", .data = "const f = 1;\nexport { f as default };\n" });
+    try has((try makeSingle(a, io, in)).messages, "`MyChart.js` cannot go into the one file: it has an export list", true);
+
+    in.platform.addons = in.platform.addons[0..1];
+    in.web = .{};
+    try has((try make(a, io, in)).messages, "The web platform of this app has no js.js", true);
 }
 
 test "single: an import or an export of another shape is WEB SINGLE; a </script in the text is escaped" {

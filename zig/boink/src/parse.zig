@@ -42,6 +42,10 @@ pub const Element = struct {
     /// LD5: `{@load ...}`, and the mount node of a load (docs/LOAD_DESIGN.md 2.6, 5.2), which the
     /// load pass (`loads.zig`) writes as an element `<boink:load>` with no attributes.
     load: ?*const Load = null,
+    /// The host element of a function component (jsfile.zig): its `onjs` writes these binds.
+    sends: ?Sends = null,
+
+    pub const Sends = struct { file: []const u8, binds: []const Attr };
 };
 
 pub const Arm = struct { cond: Expr, body: []Node };

@@ -198,6 +198,9 @@ const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transiti
 const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = Array.from({ length: 7 }, Symbol);
 // The model's value of each value and boolean hole of a form field, by name (JF1).
 const MODEL = Symbol();
+// The values of a custom element by name (`take`), and the mark of the nodes that the view made
+// under one (check mode: the law skips the others).
+const [GIVEN, OURS] = [Symbol(), Symbol()];
 const own = (type, names) =>
   names.split(' ').map((k) => {
     const d = Object.getOwnPropertyDescriptor(type.prototype, k);
@@ -207,10 +210,31 @@ const [parentOf, childrenOf, firstOf, nextOf, prevOf, kindOf, isIn, insertIn, ap
 const [nameOf, nsOf, attrsOf, getAttr, setAttr, dropAttr, flipAttr, hasAttr, findAll, rectOf, play, playsOf, scrolled, heightOf, closestOf, clientTopOf, scrollToOf] = own(Element, 'localName namespaceURI attributes getAttribute setAttribute removeAttribute toggleAttribute hasAttribute querySelectorAll getBoundingClientRect animate getAnimations scrollTop clientHeight closest clientTop scrollTo');
 const [styleOf, focusHtml] = own(HTMLElement, 'style focus');
 const [fieldsOf] = own(HTMLFormElement, 'elements');
-const [listenOn] = own(EventTarget, 'addEventListener');
+const [listenOn, unlisten] = own(EventTarget, 'addEventListener removeEventListener');
 // Not `remove`: a comment and a text have one of their own.
 const removeNode = (n) => parentOf(n) && removeFrom(parentOf(n), n);
 const focusOn = (el) => (el instanceof HTMLElement ? focusHtml(el) : el.focus());
+// Custom elements (docs/BOINK_SCHEMA.md 11.2): any name with a hyphen.
+const isCustom = (n) => kindOf(n) === 1 && nameOf(n).includes('-');
+const json = (v) => {
+  try {
+    return JSON.stringify(v);
+  } catch {}
+};
+const plain = (name) => name.replaceAll('-', '').toLowerCase();
+// The property of `n` that `name` is, without `-` and case: one that its class adds to HTMLElement
+// (no `innerHTML`), with a setter or a field, and no function.
+function propertyOf(n, name) {
+  for (let o = n; o && o !== HTMLElement.prototype; o = Object.getPrototypeOf(o))
+    for (const k of Object.getOwnPropertyNames(o)) {
+      if (plain(k) !== plain(name) || k in HTMLElement.prototype) continue;
+      const d = Object.getOwnPropertyDescriptor(o, k);
+      return (d.set || d.writable) && typeof n[k] !== 'function' ? k : undefined;
+    }
+}
+// The events after which a bind of `name` reads its property, also with the prefix of the tag
+// (`sl-input`). `after-hide`: `wa-hide` comes before `open` changes.
+const bindEvents = (n, name) => ['input', 'change', 'show', 'after-show', 'hide', 'after-hide', 'open', 'close', 'toggle'].flatMap((e) => [e, `${nameOf(n).split('-')[0]}-${e}`]).concat(name + '-changed');
 // The children of a `template` are in its `.content` (as the HTML parser has them): the node
 // whose child nodes the reader, a ref path and the law read.
 const contentOf = (n) => (n instanceof HTMLTemplateElement ? n.content : n);
@@ -1341,6 +1365,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
             nodes[base + r] = n;
           }
           if (t.anim) stamp(t, base);
+          if (check) ours(frag);
           insert(frag, before);
           break;
         }
@@ -1356,6 +1381,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           if (n.nodeType === 8) {
             const t = document.createTextNode(s);
             t[CLONE_OF] = n[CLONE_OF];
+            t[OURS] = true;
             n.replaceWith(t);
             nodes[h] = t;
           } else n.data = s;
@@ -1367,6 +1393,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           let name;
           [name, i] = sref(w, i);
           [s, i] = inline(w, i);
+          if (name[0] === '.') {
+            take(n, name.slice(1), s);
+            break;
+          }
           if (refuses(name, s, nameOf(n))) {
             // A server page can hold the URL: an animation keeps the value it wrote until it starts anew.
             const restart = hasAttr(n, name) && ANIMATION.test(nameOf(n));
@@ -1420,7 +1450,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           const h = w[i++];
           const f = h >>> 27;
           (n[HANDLERS] ??= {})[ev] = [block, h & 0x7ffffff, f];
-          listen(ev, f);
+          if (/^[.']/.test(ev)) for (const e of bindEvents(n, ev.slice(1))) listen(e, f);
+          else listen(ev.split('|')[0], f);
           if (f & 7 || ev.startsWith('pointer') || ev === 'contextmenu') withPointer((p) => p.mark(n, ev, f));
           break;
         }
@@ -1675,6 +1706,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       hydration.hydrated = true;
       // A1, A2: the view's attributes; the swept ones it does not give (static or a hole) go.
       for (const [el, tn, h] of hy.adopted) {
+        // A custom element that started before the app can have changed its own.
+        if (isCustom(el) && el.matches(':defined')) continue;
         const given = holes[h] ?? new Set();
         for (const a of attrsOf(tn)) {
           given.add(a.name);
@@ -1757,9 +1790,11 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     if (check) globalThis.boinkRepair?.(kind, n, root, hy.at.at(-1));
   }
 
-  // Remove server node `n` (M2); gives the node after it.
-  function drop(hy, n) {
+  // Remove server node `n` (M2), but not one that a custom element can have added to itself
+  // (`row`: it is in a region, so the server made it); gives the node after it.
+  function drop(hy, n, row) {
     const next = nextOf(n);
+    if (!row && parentOf(n) !== root && isCustom(parentOf(n))) return next;
     repair(hy, 0, n);
     removeNode(n);
     return next;
@@ -1801,6 +1836,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     const r = t.byPath.get(path.join(','));
     const kind = kindOf(tn);
     const at = (n) => {
+      if (check) n[OURS] = true;
       if (r !== undefined) nodes[base + r] = n;
       return n;
     };
@@ -1901,7 +1937,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       removeNode(m);
       for (const c of list) cur = adoptBlock(c, parent, cur, close, hy, false);
       // The server's rows after the view's go (M2, M8).
-      while (cur !== close) cur = drop(hy, cur);
+      while (cur !== close) cur = drop(hy, cur, true);
       close.data = '';
       nodes[h] = close;
       hy.stack.pop();
@@ -2895,11 +2931,30 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     // EV2: `hover` is `pointerenter` (true) and `pointerleave` (false) of the mouse and a pen.
     const hover = e.type === 'pointerenter' || e.type === 'pointerleave';
     if (hover && e.pointerType === 'touch') return;
+    const type = hover ? 'hover' : e.type;
     const path = e.composedPath();
-    handle(e, hover ? 'hover' : e.type, t, path.slice(path.indexOf(t)), e.bubbles);
-    // G4 (R-a): a held click runs after the change of its field.
-    if (e.type === 'change' && heldClick?.t === t) runHeld();
+    const from = path.slice(path.indexOf(t));
+    // The handlers of a custom element run after its own listeners, which can change its value: a
+    // listener that is added now is the last one of the element. Also for an event of its child.
+    const near = isCustom(t) ? t : scan(from, type, e.bubbles)?.[0]?.[3];
+    const run = () => {
+      handle(e, type, t, from, e.bubbles);
+      // G4 (R-a): a held click runs after the change of its field.
+      if (e.type === 'change' && heldClick?.t === t) runHeld();
+    };
+    // An event that does not bubble comes to its target only.
+    if (!near || !isCustom(near) || (near !== t && !e.bubbles)) return run();
+    late.set(e, run);
+    unlisten(near, e.type, runLate);
+    listenOn(near, e.type, runLate, { once: true, signal: owned.signal });
   }
+  // The events that wait for the listeners of a custom element. One that does not come to it (the
+  // element stopped it) runs no handler.
+  const late = new WeakMap();
+  const runLate = (e) => {
+    late.get(e)?.();
+    late.delete(e);
+  };
 
   // An event the runtime delivers itself (the `input` of a composition's commit, or of the
   // deletion of a canceled one; a control the user changed before the boot, JF3), on the path
@@ -2919,11 +2974,18 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     let flags = 0;
     for (const n of path) {
       if (n[LEAVING]) return null;
-      const h = flags & 16 ? null : n[HANDLERS]?.[type];
-      if (h) {
-        found.push([...h, n]);
-        flags |= h[2];
+      const hs = flags & 16 ? null : n[HANDLERS];
+      if (hs?.[type]) {
+        found.push([...hs[type], n]);
+        flags |= hs[type][2];
       }
+      // `onsl-change|checked`: the value that the handler reads is the fifth of its entry.
+      if (hs && isCustom(n))
+        for (const k in hs)
+          if (k.startsWith(type + '|')) {
+            found.push([...hs[k], n, k.slice(type.length + 1)]);
+            flags |= hs[k][2];
+          }
       // An event that does not bubble (blur, focus, hover) is only for its target.
       if (n === root || !bubbles) break;
     }
@@ -2947,14 +3009,20 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     if (!h) return;
     answering = h.field;
     try {
-      for (const [block, handler, , , data] of h.found) {
-        const t0 = performance.now();
-        if (guarded(() => x.dispatch(...two(block), handler, ...writeStr(data)))) apply(t0);
-      }
+      for (const f of h.found) dispatch(f);
     } finally {
       answering = null;
     }
     if (h.field) showModel(h.field);
+  }
+
+  // Run a handler of `scan` with its data (undefined: none, `selected` told why). A custom element
+  // then shows the model.
+  function dispatch([block, handler, , n, data]) {
+    const t0 = performance.now();
+    if (data === undefined) return;
+    if (guarded(() => x.dispatch(...two(block), handler, ...writeStr(data)))) apply(t0);
+    if (n[GIVEN]) showGiven(n);
   }
 
   function handle(e, type, t, path, bubbles, given) {
@@ -2962,6 +3030,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     // R-d: a held click runs first, but for its own field's `input` and `change` (R-a).
     if (heldClick && !(heldClick.t === t && (type === 'input' || type === 'change'))) runHeld();
     if (type === 'input') canceled.delete(t);
+    if (t[GIVEN]) readBinds(t, type);
     // The field the event edits: its target, or for a click in the first summary of a details,
     // the details (it toggles `open`).
     let field = t;
@@ -2997,7 +3066,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     const anim = e?.propertyName ?? e?.animationName;
     const ptr = /^(pointer|click|auxclick|contextmenu)/.test(type) && given == null;
     const data = given ?? (anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type === 'hover' ? String(e.type === 'pointerenter') : type === 'wheel' ? wheelData(e, t) : ptr ? '' : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '');
-    for (const h of found) h.push(ptr ? pointerData(e, t, h[3], h[2], type) : data);
+    for (const h of found) h[4] = h[4] ? selected(e, h[3], h[4]) : ptr ? pointerData(e, t, h[3], h[2], type) : data;
     // G4: hold the click of a toggle (not a prevented one, R-b; not one of a bound radio button
     // that was selected already, R-c) while an `input` or `change` handler is on its path.
     if (type === 'click' && !(flags & 8) && /^(checkbox|radio)$/.test(t.type) && nameOf(t) === 'input' && !(t.type === 'radio' && t[MODEL]?.checked) && path.some((n) => n[HANDLERS]?.input || n[HANDLERS]?.change)) {
@@ -3007,14 +3076,85 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     }
     answering = own ? field : null;
     try {
-      for (const [block, handler, , , d] of found) {
-        const t0 = performance.now();
-        if (guarded(() => x.dispatch(...two(block), handler, ...writeStr(d)))) apply(t0);
-      }
+      for (const f of found) dispatch(f);
     } finally {
       answering = null;
     }
     if (own) showModel(field);
+  }
+
+  // ---- custom elements (docs/BOINK_SCHEMA.md 11.2) ----
+
+  const badValue = (n, name, why) => console.error(`boink: <${nameOf(n)}> ${name}: ${why}`);
+
+  // The view gives `name` the value `text` (`Js` of core): JSON, or `'` and a text. `wire` is its JSON
+  // as the browser writes it, to compare with; `text` keeps the digits of a big number; `key` is the property.
+  function take(n, name, text) {
+    let v;
+    try {
+      v = text[0] === "'" ? text.slice(1) : JSON.parse(text);
+    } catch {
+      return badValue(n, name, 'no JSON value');
+    }
+    if (!n[GIVEN]) {
+      n[GIVEN] = {};
+      // An element whose script comes later gets its values again: a property set before would hide
+      // the setter of its class.
+      if (!n.matches(':defined')) customElements.whenDefined(nameOf(n)).then(() => showGiven(n, true));
+    }
+    n[GIVEN][name] = { text, wire: json(v), key: n[GIVEN][name]?.key };
+    give(n, name);
+  }
+
+  function give(n, attr) {
+    const g = n[GIVEN][attr];
+    // A composition ends with `showGiven`.
+    if (composing.has(n)) return;
+    const defined = n.matches(':defined');
+    const key = (g.key ??= defined ? propertyOf(n, attr) : undefined);
+    let v = JSON.parse(g.wire);
+    if ([attr, key ?? ''].some((k) => refuses(k, String(v), nameOf(n)))) v = null;
+    if (key) {
+      try {
+        // A text field holds a number as text.
+        if (json(n[key]) !== json(v) && !(typeof v === 'number' && n[key] === String(v))) n[key] = v;
+      } catch (e) {
+        console.error(e);
+      }
+    } else if (v === null || v === false) dropAttr(n, attr);
+    else if (typeof v !== 'object') setAttr(n, attr, v === true ? '' : typeof v === 'string' ? v : g.text);
+    else if (defined) badValue(n, attr, 'no such property for a list or a record');
+  }
+
+  // After a handler of its own the element shows the model: its value, its checked state and its
+  // binds (`all`: each value). What it does then is an echo of the model.
+  function showGiven(n, all) {
+    const before = painting;
+    painting = true;
+    for (const k in n[GIVEN]) if (all || (n[GIVEN][k].key && (k === 'value' || k === 'checked' || n[HANDLERS]?.['.' + k] || n[HANDLERS]?.["'" + k]))) give(n, k);
+    painting = before;
+  }
+
+  // The binds of `n` that listen to `type` read their property: `.name` as JSON, `'name` as text.
+  // A property that did not get a value yet has the element's own start value.
+  function readBinds(n, type) {
+    for (const ev in n[HANDLERS]) {
+      const name = ev.slice(1);
+      const g = n[GIVEN][name];
+      if (!/^[.']/.test(ev) || !g?.key || !bindEvents(n, name).includes(type)) continue;
+      const v = n[g.key];
+      const wire = json(v) ?? 'null';
+      if (wire !== g.wire) dispatch([...n[HANDLERS][ev], n, ev[0] === '.' ? wire : String(v ?? '')]);
+    }
+  }
+
+  // The data of `onsl-change|checked` (a property of `n`) and of `onx|detail.value`, as JSON.
+  function selected(e, n, name) {
+    const [first, ...path] = name.split('.');
+    const v = first === 'detail' ? path.reduce((o, k) => o?.[k], e?.detail) : n[propertyOf(n, name)];
+    const wire = json(v ?? null);
+    if (!wire) badValue(n, `on${e.type}|${name}`, 'no JSON value');
+    return wire;
   }
 
   // ---- form fields (JF1) ----
@@ -3105,6 +3245,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         setTimeout(() => committed.delete(f));
         deliver(f);
         edits.delete(f);
+        if (f[GIVEN]) showGiven(f);
         return;
       }
       // I3, I5: a cancel. The input methods of Linux clear the preedit and then commit: a commit
@@ -3130,6 +3271,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // A value the model got while the field composed, which no answer showed.
   function showHeld(f) {
     const v = f[MODEL]?.value;
+    if (f[GIVEN]) showGiven(f);
     edits.delete(f);
     if (v !== undefined && isIn(f) && f.value !== v) f.value = v;
   }
@@ -3208,15 +3350,25 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const escAttr = (t) => esc(t).replace(/"/g, '&quot;');
 
+  // Mark the nodes that the view makes, for `canon`.
+  function ours(n) {
+    for (const c of childrenOf(contentOf(n))) {
+      c[OURS] = true;
+      ours(c);
+    }
+  }
+
   // A canonical form: comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:`
 // before SVG and MathML tags; without leaving nodes, an animation's phase attributes, a details' open,
-  // the size that gpu.js gives a `<canvas data-gpu>`, the content of a static part.
-  function canon(node) {
+  // the size that gpu.js gives a `<canvas data-gpu>`, the content of a static part. A custom element
+  // can change its attributes and add children: no attributes, and with `live` only the view's children.
+  function canon(node, live) {
     let out = '';
     let text = '';
     for (const c of childrenOf(contentOf(node))) {
       // A leaving block's nodes are not the view's any more.
       if (c[LEAVING]) continue;
+      if (live && !c[OURS] && node !== root && isCustom(node)) continue;
       const kind = kindOf(c);
       if (kind === 3) {
         text += c.data;
@@ -3225,9 +3377,9 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       if (kind !== 1) continue;
       out += esc(text);
       text = '';
-      const attrs = [...attrsOf(c)].filter((a) => !PHASE.has(a.name) && (a.name !== 'open' || nameOf(c) !== 'details') && !(/^(width|height)$/.test(a.name) && hasAttr(c, 'data-gpu'))).map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
+      const attrs = [...attrsOf(c)].filter((a) => !isCustom(c) && !PHASE.has(a.name) && (a.name !== 'open' || nameOf(c) !== 'details') && !(/^(width|height)$/.test(a.name) && hasAttr(c, 'data-gpu'))).map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
       const tag = (nsOf(c) === SVG_NS ? 'svg:' : nsOf(c) === MATH_NS ? 'math:' : '') + nameOf(c);
-      out += `<${[tag, ...attrs].join(' ')}>${hasAttr(c, STATIC) ? '' : canon(c)}</${tag}>`;
+      out += `<${[tag, ...attrs].join(' ')}>${hasAttr(c, STATIC) ? '' : canon(c, live)}</${tag}>`;
     }
     return out + esc(text);
   }
@@ -3304,7 +3456,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     const view = build(html, childNs(root), inert);
     checkNesting(html, view);
     const want = canon(view);
-    const got = canon(root);
+    const got = canon(root, true);
     law.checks++;
     if (want !== got) {
       law.fails++;

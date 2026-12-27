@@ -286,9 +286,10 @@ strip_runtime "$web_dir/www/jobs.js" platforms/web/www/jobs.js
 strip_runtime "$web_dir/www/game.js" platforms/web/www/game.js
 strip_runtime "$web_dir/www/render.js" platforms/web/www/render.js
 strip_runtime "$web_dir/www/controls.js" platforms/web/www/controls.js
-# Only `boink build` uses it, for an exported site, so it is in the bundle and no asset of its own.
+# Only `boink build` uses these two, for an exported site and for components of `.js` files, so they are in the bundle and no assets of their own.
 strip_runtime "$web_dir/www/pages.js" platforms/web/www/pages.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,render.js,controls.js,pages.js,dev-client.js} "$web_dir/dev/www/"
+strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
+cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,render.js,controls.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
 stage_template web "$web_dir"

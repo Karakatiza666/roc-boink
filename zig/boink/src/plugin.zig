@@ -44,7 +44,7 @@ pub const Entry = struct {
 };
 
 /// The extensions boink owns itself: no plugin claims them.
-const own = [_][]const u8{ ".boink", ".roc", ".map" };
+const own = [_][]const u8{ ".boink", ".roc", ".map", ".js", ".ts" };
 
 /// The plugins of an app, in the order of its list.
 pub const Table = struct {
@@ -78,9 +78,11 @@ pub const Table = struct {
         return null;
     }
 
-    /// The plugin that claims `file` by its extension; none for a README (`isReadme`).
+    /// The plugin that claims `file` by its extension; none for a README (`isReadme`) and none
+    /// for a hidden file.
     pub fn claimant(t: *const Table, file: []const u8) ?*const Entry {
-        if (isReadme(file)) return null;
+        // A hidden file is claimed by no plugin, as in a plugin folder.
+        if (isReadme(file) or std.mem.startsWith(u8, std.fs.path.basename(file), ".")) return null;
         const ext = std.fs.path.extension(file);
         if (ext.len < 2) return null;
         for (t.entries.items) |*e| for (e.claims) |x| if (std.mem.eql(u8, x, ext)) return e;
@@ -350,6 +352,8 @@ test "table: claims, one plugin per extension, boink's own extensions" {
     try std.testing.expectEqualStrings("upper", t.claimant("X.up").?.name);
     try std.testing.expect(t.claimant("Post.boink") == null);
     try std.testing.expect(t.claimant("README") == null);
+    try std.testing.expect(t.claimant(".Post.md") == null);
+    try std.testing.expect(t.claimant("dir/.#Post.md") == null);
     try std.testing.expect(t.claimant("README.md") == null);
     try std.testing.expect(t.claimant("docs/readme.markdown") == null);
     try std.testing.expectEqualStrings("md", t.claimant("ReadmeFirst.md").?.name);
@@ -357,7 +361,7 @@ test "table: claims, one plugin per extension, boink's own extensions" {
     const second = (try t.add(a, .{ .name = "md2", .claims = &.{".md"} })).?;
     try std.testing.expect(std.mem.indexOf(u8, second, "`md` and `md2` both claim `.md`") != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "md" })).?, "Two plugins are named `md`") != null);
-    try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "b", .claims = &.{".boink"} })).?, "boink reads `.boink` files itself") != null);
+    for ([_][]const u8{ ".boink", ".js", ".ts" }) |x| try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "b", .claims = &.{x} })).?, try std.fmt.allocPrint(a, "boink reads `{s}` files itself", .{x})) != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "c", .claims = &.{"md"} })).?, "A claim is an extension") != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "d", .claims = &.{".a.b"} })).?, "A claim is an extension") != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "e", .claims = &.{ ".x", ".x" } })).?, "two times") != null);
