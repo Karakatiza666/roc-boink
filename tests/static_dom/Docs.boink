@@ -1,0 +1,23 @@
+<script lang="roc" component>
+import Alpha
+import Beta
+import Live
+import Guide
+import Gamma
+import Delta
+import Outer
+
+Props : { slug : Str }
+Binds : { n : U64, open : Bool }
+</script>
+
+{#match slug}
+	{:case "alpha"}<Alpha />
+	{:case "beta"}<Beta />
+	{:case "live"}<Live bind:n={n} bind:open={open} />
+	{:case "guide"}<Guide bind:n={n} />
+	{:case "gamma"}<Gamma />
+	{:case "delta"}<Delta />
+	{:case "deep"}<div><Outer /><Counter label="Deep" bind:n={n} /></div>
+	{:case _}<p>No such page</p>
+{/match}

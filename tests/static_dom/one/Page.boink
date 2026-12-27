@@ -1,0 +1,16 @@
+<script lang="roc">
+Model : { n : U64, open : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_, _| { n: 0, open: Bool.False }
+</script>
+
+<main>
+	<boink:title>One page</boink:title>
+	<h1>One page</h1>
+	<p>The text of the page ONLYHTML, which no state changes, in an app that has no routes at all.</p>
+	<button onclick={|_| n = n + 1}>{n}</button>
+	<button onclick={|_| open = !open}>Open</button>
+	{#if open}<p>A text in a block on state, which is in the wasm as in each app. INWASM</p>{/if}
+	<section class:odd={n % 2 == 1}><p>The end of the page ONLYHTML, in an element with a live attribute.</p></section>
+</main>

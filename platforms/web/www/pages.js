@@ -91,9 +91,11 @@ function offsets(site) {
 // The app mounted with empty static parts (a repair of hydration, a restart): fill them from the
 // page's own file. It never loads the page again. After the tasks at hand, so the URL is the app's.
 export function refill(site) {
-  const path = bare(location.pathname);
+  // The one file of an app with no routes: its URL is the app's own matter.
+  const one = typeof site.pages === 'string' && site.pages;
+  const path = one || bare(location.pathname);
   fileOf(path, true)
-    .then((d) => setTimeout(() => bare(location.pathname) !== path || fill(site, d, true) || lacks(path)))
+    .then((d) => setTimeout(() => (!one && bare(location.pathname) !== path) || fill(site, d, true) || lacks(path)))
     .catch((e) => lacks(path, e.message));
 }
 

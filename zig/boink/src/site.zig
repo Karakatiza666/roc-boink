@@ -511,11 +511,25 @@ fn scriptAround(t: []const u8, p: usize) bool {
     return std.ascii.startsWithIgnoreCase(t[open..], "<script") or std.ascii.startsWithIgnoreCase(t[open..], "<link");
 }
 
-/// The mount option `pages` of a static export; null for none: an app with one page, or none rendered.
+/// The mount option `pages` of a static export, in JavaScript; null for none: no page is rendered.
+/// An app with no `routes/` gives the path of its one file, only to fill the static parts from it.
 fn pagesOf(a: Allocator, in: Input) !?[]const u8 {
     const x = in.exported orelse return null;
-    if (in.statics == null) return null;
-    return exportm.pagesRe(a, if (std.mem.eql(u8, in.web.base, "/")) "" else in.web.base, x.pages, in.dynamics);
+    const root = std.mem.eql(u8, in.web.base, "/");
+    if (in.statics == null) return try std.fmt.allocPrint(a, "'{s}/'", .{if (root) "" else in.web.base});
+    const re = try exportm.pagesRe(a, if (root) "" else in.web.base, x.pages, in.dynamics) orelse return null;
+    return try std.fmt.allocPrint(a, "/{s}/", .{re});
+}
+
+/// The size of `data` as a host sends it.
+pub fn gzipSize(a: Allocator, data: []const u8) !usize {
+    const flate = std.compress.flate;
+    const window = try a.alloc(u8, flate.max_window_len);
+    var out: Io.Writer.Allocating = try .initCapacity(a, data.len / 2 + 64);
+    var c: flate.Compress = try .init(&out.writer, window, .gzip, .default);
+    try c.writer.writeAll(data);
+    try c.finish();
+    return out.written().len;
 }
 
 /// `title`: the shell's own, for the pages of a static export that have none.
@@ -545,7 +559,7 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
         const mark = if (x.pinned) "${document.querySelector('meta[name=\"boink-404\"]') ? ' 404' : ''}" else "";
         if (routed) try o.print(a, "  flags: `${{at}}${{location.search}}${{location.hash}}\\n${{history.state?.i ?? 0}}{s}`,\n", .{mark}) else try o.appendSlice(a, "  flags: '',\n");
         try o.appendSlice(a, "  hydrate: root.hasChildNodes(),\n");
-        if (try pagesOf(a, in)) |re| try o.print(a, "  pages: /{s}/,\n", .{re});
+        if (try pagesOf(a, in)) |re| try o.print(a, "  pages: {s},\n", .{re});
         try o.print(a, "  title: {s},\n", .{try std.json.Stringify.valueAlloc(a, title, .{})});
     } else if (!routed) {
         try o.appendSlice(a, "  flags: '',\n");

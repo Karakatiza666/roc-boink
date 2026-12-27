@@ -56,7 +56,7 @@ async function test(name, start, f, { js = true, errors = [] } = {}) {
   if (js)
     await page.addInitScript(() => {
       window.gone = [];
-      new MutationObserver((all) => window.app || all.forEach((m) => m.removedNodes.forEach((n) => n.nodeType === 1 && gone.push(n.outerHTML)))).observe(document, { childList: true, subtree: true });
+      new MutationObserver((all) => window.app?.hydration || all.forEach((m) => m.removedNodes.forEach((n) => n.nodeType === 1 && gone.push(n.outerHTML)))).observe(document, { childList: true, subtree: true });
     });
   const ok = (cond, what) => check(cond, `${name}: ${what}`);
   // What the reader sees.

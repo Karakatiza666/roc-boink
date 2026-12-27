@@ -57,8 +57,9 @@
 // its content in the page's HTML file only; the view has it empty. Hydration keeps that content, and
 // the add-on pages.js fills the elements that the app makes later. The mount options of an exported site:
 // `pages`, a RegExp with no flags that matches the path of each URL that has a file (with the base,
-// percent-encoded as in `location.pathname`, without a trailing slash), and `title`, the title of the
-// site's shell, for a page that has none.
+// percent-encoded as in `location.pathname`, without a trailing slash), or a string, the
+// path of the one file of an app with no routes, which is only for `refill`; and `title`, the title of
+// the site's shell, for a page that has none.
 //
 // Direct-style tasks (experimental, docs 5.3): effect TASK runs a task through
 // `WebAssembly.promising(run_task)`. A wait in the task calls the import
@@ -456,7 +457,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // `site`: what pages.js needs to show the exported pages in place (mount option `pages`). It comes
   // together with router.js, so it adds no wait before the first click.
   const site = pages && { root, pages, inLeave, title: (t = own) => ((titles[0][0] = t), showTitle()) };
-  const nav = (v) => (nav.f ??= Promise.all([addon('router'), site && addon('pages')]).then(([m, p]) => m.router(sendPort, root, p?.pages(site)))).then((f) => f(v));
+  const nav = (v) => (nav.f ??= Promise.all([addon('router'), site && typeof pages !== 'string' && addon('pages')]).then(([m, p]) => m.router(sendPort, root, p?.pages(site)))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
   for (const [name, f] of life.ports) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.

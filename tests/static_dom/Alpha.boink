@@ -1,0 +1,11 @@
+<script lang="roc" component>
+</script>
+
+<article>
+	<h1>Alpha</h1>
+	<p>The text of Alpha ONLYHTML, with <em>marks</em>, an entity &amp; a tag as text &lt;b&gt;, and "quotes".</p>
+	<pre>two lines first
+  Alpha	with a tab</pre>
+	<table><tr><td>Alpha in a cell</td></tr></table>
+	<svg viewBox="0 0 10 10" width="10"><circle cx="5" cy="5" r="4" /><foreignObject width="5" height="5"><p>in svg</p></foreignObject></svg>
+</article>

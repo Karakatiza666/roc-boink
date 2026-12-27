@@ -1626,6 +1626,9 @@ pub const Options = struct {
     /// `boink dev` of a web app), which has no `<boink:head>`. `whole`: all of the template,
     /// for `check`, `test`, `emit`, a server's render and the export.
     output: enum { whole, browser } = .whole,
+    /// The app exports its pages: what static.zig found in this template. `browser`: a static
+    /// element is empty, `whole` (the export): it has its content; both have the mark.
+    static: ?Static = null,
     /// Tests of report notes (D9): a note on the first line of the generated module.
     probe_note: bool = false,
     /// Tests of SR1: the recursive parts of the analysis go here.
@@ -1640,6 +1643,33 @@ pub const Options = struct {
     /// NEAR NAME of a `<script public>` definition: the other files of the app (near.zig).
     app_uses: ?near.AppUses = null,
 };
+
+/// The content of a template that is only in the exported HTML files
+/// (docs/design/static-export-design.md 7.1, 7.2). The offsets are in the source.
+pub const Static = struct {
+    /// The `<` of each static element.
+    parts: []const u32 = &.{},
+    merges: []const Merge = &.{},
+    /// Every title of the app is static, so none is in the wasm.
+    titles: bool = false,
+
+    /// Cases `from..to` (`to` not included) of the `{#match}` at `match`: each body is a component
+    /// that is only a static `<tag>` with no attributes, so they are one case in the browser.
+    pub const Merge = struct { match: u32, from: u32, to: u32, tag: []const u8 };
+
+    fn has(s: Static, open: u32) bool {
+        return std.mem.indexOfScalar(u32, s.parts, open) != null;
+    }
+
+    /// The merged cases that case `ci` of the match at `open` is in.
+    fn merged(s: Static, open: u32, ci: usize) ?Merge {
+        for (s.merges) |m| if (m.match == open and ci >= m.from and ci < m.to) return m;
+        return null;
+    }
+};
+
+/// The mark of a static element, for pages.js and hydration (runtime.js).
+pub const static_mark = "data-boink-static";
 
 /// What the write inference did in a run of `compile` (WI1, design 5.1).
 pub const InferProbe = struct {
@@ -2026,8 +2056,9 @@ pub const Gen = struct {
     e_counter: u32 = 0,
     used_flag: bool = false,
     used_join: bool = false,
-    /// A `<boink:head>` was left out of the module (`lowerHead`).
-    dropped_head: bool = false,
+    /// The head tags and static titles that the last `lower` left out of a browser's module: they
+    /// count as roots of a block, so that ONE ROOT is the same in every build.
+    dropped: usize = 0,
     /// FM14: a form's check note (`boink_orphans`) is in the view.
     used_orphans: bool = false,
     /// `boink_static_spec`: a static directive in the op list.
@@ -7693,7 +7724,17 @@ pub const Gen = struct {
             try b.s(g.a, " {\n");
         }
         const tab = if (ty != null) "\t\t" else "\t";
+        var branch: usize = 0;
         for (m.cases, 0..) |cs, ci| {
+            if (g.mergedCase(m, ci)) |mg| {
+                // `"a" | "b" => "0"`: they have no guard and bind no name.
+                if (ci > mg.from) try b.s(g.a, " | ") else try b.s(g.a, tab);
+                try g.patternWith(&b, cs.pat, &.{});
+                if (ci + 1 < mg.to) continue;
+                try b.f(g.a, " => \"{d}\"\n", .{branch});
+                branch += 1;
+                continue;
+            }
             try b.s(g.a, tab);
             const keep: []const lex.Use = if (cs.guard) |gd| try g.uses(g.exprCode(gd)) else &.{};
             try g.patternWith(&b, cs.pat, keep);
@@ -7701,7 +7742,8 @@ pub const Gen = struct {
                 try b.s(g.a, " if ");
                 try b.copy(g.a, g.src, gd.span.start, gd.span.end, true);
             }
-            try b.f(g.a, " => \"{d}\"\n", .{ci});
+            try b.f(g.a, " => \"{d}\"\n", .{branch});
+            branch += 1;
         }
         try b.s(g.a, if (ty != null) "\t}\n}" else "}");
         var c = try g.synth(b.text.items);
@@ -8797,6 +8839,7 @@ pub const Gen = struct {
     }
 
     const head_tag = "boink:head";
+    const title_tag = "boink:title";
 
     fn isHead(n: VNode) bool {
         return n == .el and std.mem.eql(u8, n.el.tag, head_tag);
@@ -8829,7 +8872,6 @@ pub const Gen = struct {
             },
             else => return g.fail(scopem.nodeStart(k.*), "HEAD ELEMENT", only, .{}),
         };
-        if (!kept) g.dropped_head = true;
         return if (kept) try g.headNode(kids.items, el.open) else null;
     }
 
@@ -14888,6 +14930,7 @@ pub const Gen = struct {
         const top = g.content_top;
         g.content_top = false;
         defer g.content_top = top;
+        var dropped: usize = 0;
         for (nodes) |*n| switch (n.*) {
             .element => |*el| {
                 const tag = el.tag.text(g.src);
@@ -14902,9 +14945,14 @@ pub const Gen = struct {
                     continue;
                 }
                 if (std.mem.eql(u8, tag, head_tag)) {
-                    if (try g.lowerHead(el, pre)) |node| try out.append(g.a, node);
+                    if (try g.lowerHead(el, pre)) |node| try out.append(g.a, node) else dropped += 1;
                     continue;
                 }
+                if (std.mem.eql(u8, tag, title_tag)) if (g.opts.static) |st| if (st.titles) {
+                    // In a head, so that a page has no markers of it (`headNode`).
+                    if (g.opts.output == .browser) dropped += 1 else try out.append(g.a, try g.headNode(&.{try g.lowerSub(el)}, el.open));
+                    continue;
+                };
                 if (std.mem.startsWith(u8, tag, "boink:")) {
                     try out.append(g.a, try g.lowerSub(el));
                     continue;
@@ -14934,6 +14982,9 @@ pub const Gen = struct {
                         kids = r.kids;
                     }
                 }
+                if (g.opts.static) |st| if (st.has(el.open)) {
+                    attrs = try std.mem.concat(g.a, AttrIR, &.{ attrs, &.{.{ .static = .{ .name = static_mark, .lit = "\"\"" } }} });
+                };
                 try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids, .pos = el.open } });
             },
             .text => |t| {
@@ -14967,6 +15018,7 @@ pub const Gen = struct {
                         // markers of it: the browser's view has no node there (`View.head`).
                         try out.append(g.a, if (isHead(kid)) try g.headNode(&.{show}, x.open) else show);
                     }
+                    dropped += g.dropped;
                 } else {
                     // Switch on "0", "1", ...: one key hole.
                     var codes: std.ArrayList(Code) = .empty;
@@ -15019,6 +15071,12 @@ pub const Gen = struct {
                 const h = try g.textHole(m.open, "{#match}", &.{key}, try g.codeBuf(key));
                 var branches: std.ArrayList(VNode) = .empty;
                 for (m.cases, 0..) |*cs, ci| {
+                    if (g.mergedCase(m, ci)) |mg| {
+                        if (ci > mg.from) continue;
+                        const attrs = try g.a.dupe(AttrIR, &.{.{ .static = .{ .name = static_mark, .lit = "\"\"" } }});
+                        try branches.append(g.a, .{ .el = .{ .tag = mg.tag, .attrs = attrs, .kids = &.{}, .pos = cs.at } });
+                        continue;
+                    }
                     const before = g.scope.items.len;
                     try g.pushPayloads(mid, @intCast(ci), cs, m.e, false);
                     try g.case_stack.append(g.a, .{ .match = mid, .case = @intCast(ci), .scope_len = before });
@@ -15050,6 +15108,7 @@ pub const Gen = struct {
                     const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
                     try g.explainSnippet(sn.snip, len0, r.e.span.start);
                     try out.appendSlice(g.a, try g.lower(sn.snip.body, pre));
+                    dropped += g.dropped;
                     g.popSnippet(len0);
                 },
                 .value => try out.append(g.a, try g.lowerValue(r)),
@@ -15089,7 +15148,14 @@ pub const Gen = struct {
                 },
             },
         };
+        g.dropped = dropped;
         return out.toOwnedSlice(g.a);
+    }
+
+    /// The browser's version: the cases that `ci` is one with (`Static.Merge`).
+    fn mergedCase(g: *const Gen, m: *const parse.Match, ci: usize) ?Static.Merge {
+        const st = g.opts.static orelse return null;
+        return if (g.opts.output == .browser) st.merged(m.open, ci) else null;
     }
 
     fn lowerEach(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, pre: bool, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
@@ -15294,7 +15360,9 @@ pub const Gen = struct {
             for (try g.lower(el, pre)) |e2| {
                 const p = try g.a.create(VNode);
                 p.* = e2;
-                try out.append(g.a, .{ .show = .{ .hole = h, .kid = p } });
+                const show: VNode = .{ .show = .{ .hole = h, .kid = p } };
+                // As in an `{#if}`.
+                try out.append(g.a, if (isHead(e2)) try g.headNode(&.{show}, ea.open) else show);
             }
         }
     }
@@ -15487,10 +15555,11 @@ pub const Gen = struct {
     /// The element that `onrange=` stands on for the checks of a handler: none (an `{#each}` header has none).
     const lazy_el: parse.Element = .{ .tag = .{ .start = 0, .end = 0 }, .attrs = &.{}, .kids = &.{}, .open = 0 };
 
+    /// The one root of a block's body, `nodes` from the `lower` before it.
     fn single(g: *Gen, nodes: []VNode, pos: u32, what: []const u8) E!VNode {
-        if (nodes.len == 1) return nodes[0];
-        if (nodes.len == 0) return .{ .text = "\"\"" };
-        return g.fail(pos, "ONE ROOT", "The body of {s} must be one element or block (version 1): it has {d} roots. Wrap them in one element, for example `<div>...</div>`.", .{ what, nodes.len });
+        const n = nodes.len + g.dropped;
+        if (n > 1) return g.fail(pos, "ONE ROOT", "The body of {s} must be one element or block (version 1): it has {d} roots. Wrap them in one element, for example `<div>...</div>`.", .{ what, n });
+        return if (nodes.len == 1) nodes[0] else .{ .text = "\"\"" };
     }
 
     /// The list of each `id` read from `mv`: `m.todos`, `boink_item_0(m, env, d).tags`.
@@ -18731,6 +18800,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     if (opts.rec_out) |o| o.* = g.rec_parts;
     try selfed;
     try planned;
+    if (opts.static) |st| if (opts.output == .browser) emptyStatic(st, file.nodes);
     // One root node (snippet definitions aside).
     var roots: std.ArrayList(*const parse.Node) = .empty;
     for (file.nodes) |*n| {
@@ -18765,9 +18835,10 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
         break :blk try a.dupe(VNode, &.{g.sr_bodies.items[b].tree});
     } else blk: {
         const nodes = try g.lower(root_nodes, false);
-        // A template of head tags only, in a build that leaves them out: an empty text, as an
-        // empty `{:else}`, which a page renders as nothing.
-        if (nodes.len == 0 and g.dropped_head) break :blk try a.dupe(VNode, &.{.{ .text = "\"\"" }});
+        // A template of head tags or a static title only, in a build that leaves them out: an
+        // empty text, as an empty `{:else}`, which a page renders as nothing.
+        if (nodes.len == 0 and g.dropped == 1) break :blk try a.dupe(VNode, &.{.{ .text = "\"\"" }});
+        if (nodes.len + g.dropped > 1) break :blk &.{};
         break :blk nodes;
     };
     if (lowered.len != 1) return diag.report(nodeStart(root_nodes[0]), "ONE ROOT", "The markup must have one root element (version 1).", .{});
@@ -18789,6 +18860,35 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     var out = try g.emit(lowered[0], file.scripts, infos.items);
     out.route = route_fns;
     return out;
+}
+
+/// The browser's version of a template: no content in the static elements and the merged cases.
+/// The checks before it have read all of the template, as in every other build.
+fn emptyStatic(st: Static, ns: []parse.Node) void {
+    for (ns) |*n| switch (n.*) {
+        .element => |*el| if (st.has(el.open)) {
+            el.kids = &.{};
+        } else emptyStatic(st, el.kids),
+        .if_ => |x| {
+            for (x.arms) |arm| emptyStatic(st, arm.body);
+            if (x.else_) |e| emptyStatic(st, e);
+        },
+        .each => |x| {
+            emptyStatic(st, x.body);
+            if (x.else_) |e| emptyStatic(st, e);
+        },
+        .key => |x| emptyStatic(st, x.body),
+        .match_ => |x| for (x.cases, 0..) |*c, ci| {
+            if (st.merged(x.open, ci) != null) c.body = &.{} else emptyStatic(st, c.body);
+        },
+        .snippet => |x| emptyStatic(st, x.body),
+        .render => |x| if (x.fallback) |b| emptyStatic(st, b),
+        .await_ => |x| {
+            emptyStatic(st, x.pending);
+            for ([_]?parse.AwaitPart{ x.then_, x.catch_ }) |part| if (part) |t| emptyStatic(st, t.body);
+        },
+        .text, .expr, .const_ => {},
+    };
 }
 
 /// The slots of a route file (RT2): a layout renders the pages below it with
@@ -24191,4 +24291,51 @@ test "HEAD ELEMENT: what `<boink:head>` does not take, in every build" {
         try std.testing.expect(std.mem.startsWith(u8, m.body, c.text));
         try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
     };
+}
+
+test "static export: a static element is empty in the browser's version and marked in both; merged cases; static titles; ONE ROOT is the same" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport A\nimport B\nModel : { c : Bool, t : Str }\n</script>\n";
+    const src = head ++ "<main>{#if c}<boink:title>TITLE</boink:title>{:else}<boink:title>OTHER</boink:title>{/if}<p class={t}>MARK</p>{#if c}<boink:title>THIRD</boink:title>{/if}" ++
+        "{#match t}{:case \"a\"}<A />{:case \"b\"}<B />{:case x if x == \"c\"}<i>{x}</i>{:case _}<b>LIVE</b>{/match}</main>";
+    const at = struct {
+        fn f(s: []const u8, w: []const u8) u32 {
+            return @intCast(std.mem.indexOf(u8, s, w).?);
+        }
+    }.f;
+    const static: Static = .{ .parts = &.{at(src, "<p class")}, .merges = &.{.{ .match = at(src, "{#match"), .from = 0, .to = 2, .tag = "article" }}, .titles = true };
+    for ([_]@FieldType(Options, "output"){ .browser, .whole }) |output| {
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .output = output, .static = static }, &d);
+        const browser = output == .browser;
+        const hasIs = struct {
+            fn f(o: []const u8, w: []const u8, want: bool) !void {
+                if ((std.mem.indexOf(u8, o, w) != null) == want) return;
+                std.debug.print("`{s}`: not {} in\n{s}\n", .{ w, want, o });
+                return error.TestExpectedEqual;
+            }
+        }.f;
+        for ([_][]const u8{ "MARK", "TITLE", "OTHER", "THIRD", "A.view", "B.view", "boink:head" }) |w| try hasIs(out.roc, w, !browser);
+        for ([_][]const u8{ "LIVE", "Static(\"data-boink-static\", \"\")" }) |w| try hasIs(out.roc, w, true);
+        try hasIs(out.roc, "\"a\" | \"b\" => \"0\"", browser);
+        try hasIs(out.roc, "x if x == \"c\" => \"1\"", browser);
+        try hasIs(out.roc, "\"b\" => \"1\"", !browser);
+        try hasIs(out.roc, "View.el(\"article\", [Static(\"data-boink-static\", \"\")], [])", browser);
+    }
+    // Head tags and static titles that are left out are roots of a block, as in `boink check`.
+    for ([_][]const u8{ "<boink:title>T</boink:title><p>x</p>", "<boink:head><meta name=\"a\" /></boink:head><p>x</p>", "{#if c}<boink:title>T</boink:title>{/if}<p>x</p>" }) |body| {
+        const two = try std.mem.concat(a, u8, &.{ head, "<main>{#key t}", body, "{/key}</main>" });
+        for ([_]@FieldType(Options, "output"){ .browser, .whole }) |output| {
+            var d: Diag = .{ .gpa = a, .file = "M.boink", .src = two };
+            try std.testing.expectError(error.Reported, compile(a, two, .{ .file = "M.boink", .module = "M", .output = output, .static = .{ .titles = true } }, &d));
+            try std.testing.expectEqualStrings("ONE ROOT", d.items.items[0].title);
+        }
+    }
+    // One alone is an empty text.
+    const one = head ++ "<main>{#key t}<boink:title>T</boink:title>{/key}</main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = one };
+    const out = try compile(a, one, .{ .file = "M.boink", .module = "M", .output = .browser, .static = .{ .titles = true } }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "View.text(\"\")") != null);
 }

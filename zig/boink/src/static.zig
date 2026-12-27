@@ -25,7 +25,8 @@ const loadsm = @import("loads.zig");
 const diagm = @import("diag.zig");
 const srcmap = @import("srcmap.zig");
 
-/// R8: less content than this stays in the wasm: a mark costs as much.
+/// R8: less content than this, with no hole or block in it, stays in the wasm: a mark costs as
+/// much. A hole is code, and what it reads can be large (a list of all documents).
 pub const min_bytes = 64;
 
 // ---- what goes in ----
@@ -42,6 +43,9 @@ pub const Source = struct {
     route: ?gen.Route = null,
     /// A plugin made `src`: its map, so a place is told in the plugin's source (`Intro.md`).
     map: ?*const srcmap.Map = null,
+    /// The same map with the plugin's source, for a message, and the name of `src` in it.
+    up: ?diagm.Diag.Upstream = null,
+    path: []const u8 = "",
 };
 
 pub const App = struct {
@@ -76,7 +80,7 @@ pub const Part = struct {
 
 /// Neighbouring cases of a `{#match}` that are one case in the browser's version (7.2): each
 /// body is one component whose root is a static `<tag>` with no attributes.
-pub const Merge = struct { match: u32, from: u32, to: u32, tag: []const u8 };
+pub const Merge = gen.Static.Merge;
 
 pub const FileResult = struct {
     /// False: no live part of the app uses the template, so nothing of it is in the wasm.
@@ -86,8 +90,18 @@ pub const FileResult = struct {
     parts: []const Part,
     /// Cases `from..to` (`to` not included) of the match at `match`.
     merges: []const Merge,
+    /// The bytes of its own text and tags (`Pass.ownText`), and those of them in the wasm.
+    text: usize = 0,
+    in_text: usize = 0,
 
-    /// The browser's version of the element at `open` has no children. For gen (E6).
+    /// What gen leaves out of the browser's version (E6).
+    pub fn forGen(r: FileResult, a: Allocator, titles: bool) E!gen.Static {
+        var parts: std.ArrayList(u32) = .empty;
+        for (r.parts) |p| if (r.isStatic(p.open)) try parts.append(a, p.open);
+        return .{ .parts = parts.items, .merges = r.merges, .titles = titles };
+    }
+
+    /// The browser's version of the element at `open` has no children.
     pub fn isStatic(r: FileResult, open: u32) bool {
         for (r.parts) |p| if (p.open == open and p.tag.len > 0 and p.why == null and !eql(u8, p.tag, title_tag)) return true;
         return false;
@@ -197,9 +211,12 @@ const File = struct {
     /// `useWhy` with static props and content, in this round.
     memo: ?struct { why: ?Reason } = null,
     size: ?usize = null,
+    holes: ?bool = null,
 
     parts: std.ArrayList(Part) = .empty,
     merges: std.ArrayList(Merge) = .empty,
+    /// The components of each of `merges`.
+    merged: std.ArrayList([]const *File) = .empty,
     /// `scriptsIn` read it.
     scripted: bool = false,
 };
@@ -800,7 +817,7 @@ const Pass = struct {
         }
         const no: ?Reason = inner orelse if (inList(&unmarked, tag))
             try p.why(f, el.open, "the content of `<{s}>` cannot be filled later", .{tag})
-        else if (bytes < min_bytes)
+        else if (bytes < min_bytes and !p.hasHole(f, el.kids))
             try p.why(f, el.open, "the same everywhere, but shorter than {d} bytes", .{min_bytes})
         else
             null;
@@ -856,7 +873,12 @@ const Pass = struct {
         for (ns) |n| switch (n) {
             .element => |el| {
                 const tag = el.tag.text(f.in.src);
-                if (eql(u8, tag, "script")) try p.scripts.append(p.a, .{ .file = f.id, .pos = el.open });
+                if (eql(u8, tag, "script")) {
+                    const at: At = .{ .file = f.id, .pos = el.open };
+                    for (p.scripts.items) |x| {
+                        if (std.meta.eql(x, at)) break;
+                    } else try p.scripts.append(p.a, at);
+                }
                 if (scopem.isComponentTag(tag)) if (p.comp(f, tag)) |c| if (!c.scripted) {
                     c.scripted = true;
                     try p.scriptsIn(c, c.nodes);
@@ -906,16 +928,24 @@ const Pass = struct {
     fn mergeCases(p: *Pass, f: *File, x: parse.Match) E!void {
         var i: usize = 0;
         while (i < x.cases.len) {
-            const root = try p.plainRoot(try p.caseOf(f, x.cases[i])) orelse {
+            const first = try p.caseOf(f, x.cases[i]);
+            const root = try p.plainRoot(first) orelse {
                 i += 1;
                 continue;
             };
+            var comps: std.ArrayList(*File) = .empty;
+            try comps.append(p.a, first.?);
             var j = i + 1;
             while (j < x.cases.len) : (j += 1) {
-                const r = try p.plainRoot(try p.caseOf(f, x.cases[j])) orelse break;
+                const c = try p.caseOf(f, x.cases[j]);
+                const r = try p.plainRoot(c) orelse break;
                 if (!eql(u8, r, root)) break;
+                try comps.append(p.a, c.?);
             }
-            if (j - i > 1) try f.merges.append(p.a, .{ .match = x.open, .from = @intCast(i), .to = @intCast(j), .tag = root });
+            if (j - i > 1) {
+                try f.merges.append(p.a, .{ .match = x.open, .from = @intCast(i), .to = @intCast(j), .tag = root });
+                try f.merged.append(p.a, comps.items);
+            }
             i = j;
         }
     }
@@ -928,7 +958,7 @@ const Pass = struct {
         const el = n.element;
         const tag = el.tag.text(c.in.src);
         if (scopem.isComponentTag(tag) or inList(&readers, tag) or inList(&unmarked, tag) or std.mem.indexOfAny(u8, tag, "-:") != null) return null;
-        if (c.place != null or c.moved.len > 0 or p.sizeOf(c, el.kids) < min_bytes) return null;
+        if (c.place != null or c.moved.len > 0 or (p.sizeOf(c, el.kids) < min_bytes and !p.hasHole(c, el.kids))) return null;
         const outer = p.chain;
         defer p.chain = outer;
         p.chain = p.through(tag).of(c.above);
@@ -984,6 +1014,70 @@ const Pass = struct {
                 for (x.cases) |c| s +|= p.sizeOf(f, c.body);
             },
             .const_, .snippet, .render, .await_ => {},
+        };
+        return s;
+    }
+
+    /// A hole or a block is in the nodes, or in a component there: code that the wasm would have.
+    fn hasHole(p: *Pass, f: *const File, ns: []const parse.Node) bool {
+        for (ns) |n| switch (n) {
+            .element => |el| {
+                const tag = el.tag.text(f.in.src);
+                if (eql(u8, tag, head_tag)) continue;
+                for (el.attrs) |at| if (at.value == .expr or at.value == .mixed) return true;
+                if (scopem.isComponentTag(tag)) if (p.comp(f, tag)) |c| {
+                    if (c.holes == null) {
+                        c.holes = false; // a component that uses itself
+                        c.holes = p.hasHole(c, c.nodes);
+                    }
+                    if (c.holes.?) return true;
+                };
+                if (p.hasHole(f, el.kids)) return true;
+            },
+            .text, .render => {},
+            else => return true,
+        };
+        return false;
+    }
+
+    /// The bytes of the text, the tags and the plain attributes that the file itself has in the
+    /// nodes, for the summary. `r`: only what is in the wasm.
+    fn ownText(p: *Pass, f: *const File, ns: []const parse.Node, r: ?FileResult) usize {
+        var s: usize = 0;
+        for (ns) |n| switch (n) {
+            .text => |t| s += std.mem.trim(u8, t.text(f.in.src), " \t\r\n").len,
+            .element => |el| {
+                const tag = el.tag.text(f.in.src);
+                if (r != null and (eql(u8, tag, head_tag) or (eql(u8, tag, title_tag) and p.titles == null))) continue;
+                if (!scopem.isComponentTag(tag)) s += if (inList(p.app.schema.void_elements, tag)) tag.len + 2 else 2 * tag.len + 5;
+                for (el.attrs) |at| if (at.value == .text) {
+                    s += 4 + (at.name.end - at.name.start) + (at.value.text.end - at.value.text.start);
+                };
+                if (r == null or !r.?.isStatic(el.open)) s += p.ownText(f, el.kids, r);
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| s += p.ownText(f, arm.body, r);
+                if (x.else_) |e| s += p.ownText(f, e, r);
+            },
+            .each => |x| {
+                s += p.ownText(f, x.body, r);
+                if (x.else_) |e| s += p.ownText(f, e, r);
+            },
+            .key => |x| s += p.ownText(f, x.body, r),
+            .match_ => |x| for (x.cases) |c| {
+                s += p.ownText(f, c.body, r);
+            },
+            .snippet => |x| s += p.ownText(f, x.body, r),
+            .render => |x| if (x.fallback) |b| {
+                s += p.ownText(f, b, r);
+            },
+            .await_ => |x| {
+                s += p.ownText(f, x.pending, r);
+                for ([_]?parse.AwaitPart{ x.then_, x.catch_ }) |part| if (part) |t| {
+                    s += p.ownText(f, t.body, r);
+                };
+            },
+            .expr, .const_ => {},
         };
         return s;
     }
@@ -1219,6 +1313,7 @@ const Pass = struct {
             if (f.used) if (whole) |w| {
                 f.parts.clearRetainingCapacity();
                 f.merges.clearRetainingCapacity();
+                f.merged.clearRetainingCapacity();
                 try f.parts.append(p.a, .{ .open = 0, .tag = "", .bytes = p.sizeOf(f, f.nodes), .why = w });
             };
             std.sort.insertion(Part, f.parts.items, {}, struct {
@@ -1226,8 +1321,23 @@ const Pass = struct {
                     return x.open < y.open;
                 }
             }.lt);
-            o.* = .{ .in_wasm = f.used, .whole = if (f.used) whole else null, .parts = f.parts.items, .merges = f.merges.items };
+            o.* = .{ .in_wasm = f.used, .whole = if (f.used) whole else null, .parts = f.parts.items, .merges = &.{} };
         }
+        for (p.files, out) |*f, *o| {
+            // A merged case is an empty element, so each of its components has to be one too.
+            var merges: std.ArrayList(Merge) = .empty;
+            next: for (f.merges.items, f.merged.items) |m, comps| {
+                for (comps) |c| if (!out[c.id].isStatic(p.lone(c, c.nodes).?.element.open)) continue :next;
+                try merges.append(p.a, m);
+            }
+            o.merges = merges.items;
+            o.text = p.ownText(f, f.nodes, null);
+            o.in_text = if (f.used) p.ownText(f, f.nodes, o.*) else 0;
+        }
+        // The case has the element of a merged component.
+        for (p.files, out) |*f, o| if (o.merges.len > 0) for (f.merged.items) |comps| for (comps) |c| {
+            out[c.id].in_text = 0;
+        };
         return .{ .files = out, .titles = p.titles, .scripts = p.scripts.items, .rounds = 0 };
     }
 
@@ -1430,6 +1540,74 @@ fn isComponent(a: Allocator, sc: *const schemam.Schema, src: []const u8) E!bool 
     };
     for (file.scripts) |s| if (!s.module) return s.component;
     return false;
+}
+
+// ---- the build summary ----
+
+/// STATIC SCRIPT (8): a `<script>` whose element is made from a fetched page never runs.
+pub fn warnings(a: Allocator, app: App, r: Result) E![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    for (r.scripts) |s| {
+        const f = app.files[s.file];
+        var d: diagm.Diag = .{ .gpa = a, .file = if (f.path.len > 0) f.path else f.file, .src = f.src, .up = f.up };
+        try d.warn(s.pos, "STATIC SCRIPT", "This script does not run when the reader comes by a link. Use a custom element, or put it in `www/index.html`.", .{});
+        try o.appendSlice(a, d.out.items);
+    }
+    return o.items;
+}
+
+/// The lines of the build summary (4.5): the wasm with its gzip size, how much of the text of the
+/// templates is in it, and each file with more than 4 kB there with the reason of its largest part.
+pub fn summary(a: Allocator, app: App, r: Result, gzip: usize) E![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var all: usize = 0;
+    var in: usize = 0;
+    var big: std.ArrayList(u32) = .empty;
+    for (r.files, 0..) |f, i| {
+        all += f.text;
+        in += f.in_text;
+        if (f.in_text > 4096) try big.append(a, @intCast(i));
+    }
+    try o.print(a, "wasm: {d} kB gzip; {d} kB of {d} kB of text is in it\n", .{ kB(gzip), kB(in), kB(all) });
+    std.mem.sort(u32, big.items, r, struct {
+        fn lt(res: Result, x: u32, y: u32) bool {
+            return res.files[x].in_text > res.files[y].in_text;
+        }
+    }.lt);
+    const most = 12;
+    const shown = big.items[0..@min(most, big.items.len)];
+    var wide: usize = 0;
+    for (shown) |i| wide = @max(wide, locate(app.files[i], 0).file.len);
+    for (shown) |i| {
+        var part: ?Part = null;
+        for (r.files[i].parts) |x| if (x.why != null and (part == null or x.bytes > part.?.bytes)) {
+            part = x;
+        };
+        const s = app.files[i];
+        const name = locate(s, 0).file;
+        try o.print(a, "{d: >5} kB  {s}", .{ kB(r.files[i].in_text), name });
+        if (part) |x| {
+            try o.appendNTimes(a, ' ', wide - name.len + 2);
+            const w = x.why.?;
+            if (x.tag.len > 0) {
+                const lc = locate(s, x.open).lc;
+                try o.print(a, "the <{s}> at {d}:{d}: ", .{ x.tag, lc.line, lc.col });
+            }
+            try o.appendSlice(a, w.text);
+            const at = locate(app.files[w.file], w.pos);
+            // The place of a reason about a whole file says nothing.
+            if (w.pos > 0) {
+                if (w.file == i) try o.print(a, " ({d}:{d})", .{ at.lc.line, at.lc.col }) else try o.print(a, " ({f})", .{at});
+            } else if (w.file != i) try o.print(a, " ({s})", .{at.file});
+        }
+        try o.append(a, '\n');
+    }
+    if (big.items.len > most) try o.print(a, "  and {d} more files\n", .{big.items.len - most});
+    return o.items;
+}
+
+fn kB(n: usize) usize {
+    return (n + 500) / 1000;
 }
 
 // ---- boink explain ----
@@ -1925,4 +2103,36 @@ test "a plugin's text: places in its source, and components that use each other 
     try ts.append(a, .{ "Page.boink", state_n ++ "<main>{n}<div><C0 /></div></main>" });
     for (0..24) |i| try ts.append(a, .{ try std.fmt.allocPrint(a, "C{d}.boink", .{i}), if (i == 23) "<script lang=\"roc\" component>\n</script>\n<i>" ++ long ++ "</i>" else try std.fmt.allocPrint(a, "<script lang=\"roc\" component>\n</script>\n<div><C{d} /><C{d} /></div>", .{ i + 1, i + 1 }) });
     try expectRow(try rowsOf(a, ts.items, plain_app), "html  <div>");
+}
+
+test "the build summary: the text in the wasm, and the files with much of it" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text: []const u8 = &@as([5500]u8, @splat('x'));
+    const app = try testApp(a, &.{
+        .{ "Page.boink", try std.mem.concat(a, u8, &.{ "<script lang=\"roc\">\nModel : { n : U64, open : Bool }\n</script>\n<main><b>{n}</b><p>", text, "</p>\n{#if open}\n<article>", text, "</article>{/if}<Big n={n} /></main>" }) },
+        .{ "Big.boink", try std.mem.concat(a, u8, &.{ "<script lang=\"roc\" component>\nProps : { n : U64 }\n</script>\n<div>", text, "{n}</div>" }) },
+        .{ "Unused.boink", try std.mem.concat(a, u8, &.{ "<script lang=\"roc\" component>\n</script>\n<div>", text, "</div>" }) },
+    }, plain_app);
+    try testing.expectEqualStrings(
+        "wasm: 82 kB gzip; 11 kB of 22 kB of text is in it\n" ++
+            "    6 kB  Page.boink  the <article> at 6:1: it is in `{#if open}`: `open` is state (5:1)\n" ++
+            "    6 kB  Big.boink   the <div> at 4:1: `n` is state (Page.boink:6:5533)\n",
+        try summary(a, app, try find(a, app), 82_345),
+    );
+}
+
+test "a merged case needs a static root in each component: one that Roc code shows has none" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const doc = "<script lang=\"roc\" component>\n</script>\n<article>" ++ long ++ "</article>";
+    const page = "<script lang=\"roc\">\nimport A\nimport B\nimport C\nModel : { n : U64 }\nkind : Str\nkind = \"a\"\n</script>\n<main>{#match kind}{:case \"a\"}<A />{:case \"b\"}<B />{:case _}<p>{n}</p>{/match}</main>";
+    const ts = [_]TestFile{ .{ "Page.boink", page }, .{ "A.boink", doc }, .{ "B.boink", doc } };
+    const app = try testApp(a, &ts, plain_app);
+    try testing.expectEqual(@as(usize, 1), (try find(a, app)).files[0].merges.len);
+    var other = app;
+    other.modules = &.{"import B\n\nother = B.view\n"};
+    try testing.expectEqual(@as(usize, 0), (try find(a, other)).files[0].merges.len);
 }
