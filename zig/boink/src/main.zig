@@ -1641,7 +1641,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // `build` of a web app (`boink dev` too) makes the app that the browser runs; `check` and
     // `test` compile the whole template, and a server is an app of another platform.
     if (std.mem.eql(u8, sub, "build")) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
-        ctx.browser = sitem.isWeb(app_src);
+        // The export program renders the pages, so it has the whole template too.
+        ctx.browser = sitem.isWeb(app_src) and !ctx.export_build;
     } else |_| {};
 
     // The labels of hand-written L3 (labels.zig): a label that is not a path of the

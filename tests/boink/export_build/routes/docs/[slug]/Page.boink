@@ -13,6 +13,7 @@ pages = docs.map(|d| { slug: d.slug })
 
 <article>
 	<boink:title>{title(params.slug)}</boink:title>
+	<boink:head><meta name="description" content="About {title(params.slug)}" /></boink:head>
 	<h1 title={title(params.slug)}>{title(params.slug)}</h1>
 	<ul>
 		{#each docs as d (d.slug)}<li>{d.title}</li>{/each}

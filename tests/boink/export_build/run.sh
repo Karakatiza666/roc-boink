@@ -54,7 +54,8 @@ head = src[:src.index("import core.App")].replace('"../../../', '"../../../../..
 print(head + src[src.index("import core.App"):].replace("import Routes", "import html.Html\nimport Routes"))
 print('model = Routes.start("/docs/intro\\n0")\n')
 print(f'expect Html.render(view, model) == {roc(page["body"])}\n')
-print(f'expect Html.title_of(view, model) == {roc(page["title"])}')
+print(f'expect Html.title_of(view, model) == {roc(page["title"])}\n')
+print(f'expect Html.head_of(view, model) == {roc(page["head"])}')
 PY
 out=$(cd "$work/.boink/app-export" && timeout 300 "$roc" test --specialize=yes RenderTest.roc 2>&1)
 printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed' || { bad "render: not equal to Html.render"; printf '%s\n' "$out" | tail -30; }
