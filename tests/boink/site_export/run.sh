@@ -69,7 +69,7 @@ has "$dist/index.html" '<meta data-boink-head name="description" content="The si
 
 # The `origin`: a canonical link on each rendered page, the page's own one first, and the sitemap.
 has "$page" '<link rel="canonical" href="https://example.com/site/docs/intro" data-boink-head>' site
-has "$dist/index.html" '<link rel="canonical" href="https://example.com/site" data-boink-head>' site
+has "$dist/index.html" '<link rel="canonical" href="https://example.com/site/" data-boink-head>' site
 has "$dist/login.html" '<link rel="canonical" href="https://example.com/site/in" data-boink-head>' site
 [ "$(grep -o 'rel="canonical"' "$dist/login.html" | wc -l)" = 1 ] || bad "site: not one canonical link"
 hasnt "$dist/members.html" 'canonical' site

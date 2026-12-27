@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>https://example.com/site</loc></url>
+<url><loc>https://example.com/site/</loc></url>
 <url><loc>https://example.com/site/docs/intro</loc></url>
 <url><loc>https://example.com/site/docs/loads</loc></url>
 <url><loc>https://example.com/site/docs/c%26d%20%C3%BC</loc></url>

@@ -1413,7 +1413,7 @@ test "site: the origin of an export: canonical links, sitemap.xml, and the app's
             try std.testing.expect(std.mem.indexOf(u8, text, part) != null);
         }
     }.f;
-    try has(fileOf(s.files, "index.html"), "<link rel=\"canonical\" href=\"https://a.b/s\" data-boink-head>");
+    try has(fileOf(s.files, "index.html"), "<link rel=\"canonical\" href=\"https://a.b/s/\" data-boink-head>");
     try std.testing.expect(std.mem.indexOf(u8, fileOf(s.files, "index.html"), "/shell") == null);
     try has(fileOf(s.files, "own.html"), "href=\"/mine\"");
     try std.testing.expect(std.mem.indexOf(u8, fileOf(s.files, "own.html"), "https://a.b") == null);
@@ -1421,7 +1421,7 @@ test "site: the origin of an export: canonical links, sitemap.xml, and the app's
         try has(fileOf(s.files, p), "<link data-boink-head rel=\"canonical\" href=\"/shell\">");
         try std.testing.expect(std.mem.indexOf(u8, fileOf(s.files, p), "https://a.b") == null);
     }
-    try has(fileOf(s.files, "sitemap.xml"), "<loc>https://a.b/s</loc></url>\n<url><loc>https://a.b/s/own</loc></url>\n</urlset>");
+    try has(fileOf(s.files, "sitemap.xml"), "<loc>https://a.b/s/</loc></url>\n<url><loc>https://a.b/s/own</loc></url>\n</urlset>");
     try has(try summary(a, "dist", "h", s), "site: dist/ (2 pages rendered, 404.html, sitemap.xml)\n");
 
     try tmp.dir.writeFile(io, .{ .sub_path = "www/sitemap.xml", .data = "mine" });

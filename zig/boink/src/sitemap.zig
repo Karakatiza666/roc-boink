@@ -1,6 +1,7 @@
 //! The `origin` of a static export (E8, docs/design/static-export-design.md 2, 4.1, 4.7): the
 //! canonical link of each rendered page and `sitemap.xml`. Both name a page by its full URL: the
-//! origin, the base and the URL, with no trailing slash (but the root of a host, which is `/`).
+//! origin, the base and the URL. Only the home page ends with `/`, also under a base: hosts
+//! redirect `/base` to `/base/`, and these name the address that answers.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -45,10 +46,8 @@ pub fn sitemap(a: Allocator, origin: []const u8, base: []const u8, pages: []cons
 /// for an attribute in `"`.
 fn address(a: Allocator, o: *std.ArrayList(u8), origin: []const u8, base: []const u8, url: []const u8) !void {
     const pre = if (std.mem.eql(u8, base, "/")) "" else base;
-    // The home page of a site under a base is the base itself.
-    const path = if (pre.len > 0 and std.mem.eql(u8, url, "/")) "" else url;
     try escape(a, o, origin);
-    for ([_][]const u8{ pre, path }) |part| for (part) |c| {
+    for ([_][]const u8{ pre, url }) |part| for (part) |c| {
         // What a path can have as it is; `%` starts an escape that is there already.
         if (std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "-._~!$&'()*+,;=:@/%", c) != null) {
             try escape(a, o, &.{c});
@@ -71,7 +70,7 @@ fn escape(a: Allocator, o: *std.ArrayList(u8), text: []const u8) !void {
 
 const testing = std.testing;
 
-test "sitemap: the full URL of each rendered page, escaped, with no trailing slash" {
+test "sitemap: the full URL of each rendered page, escaped; the home page alone ends with `/`" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -86,7 +85,7 @@ test "sitemap: the full URL of each rendered page, escaped, with no trailing sla
         (try sitemap(a, "https://a.b", "/", &pages)).?,
     );
     const based = (try sitemap(a, "http://a.b:8080", "/my docs/ü", &pages)).?;
-    try testing.expect(std.mem.indexOf(u8, based, "<loc>http://a.b:8080/my%20docs/%C3%BC</loc>") != null);
+    try testing.expect(std.mem.indexOf(u8, based, "<loc>http://a.b:8080/my%20docs/%C3%BC/</loc>") != null);
     try testing.expect(std.mem.indexOf(u8, based, "<loc>http://a.b:8080/my%20docs/%C3%BC/docs/a%20b") != null);
     try testing.expect(try sitemap(a, "https://a.b", "/", pages[2..]) == null);
 }
@@ -103,7 +102,7 @@ test "sitemap: the canonical link of a page, but not over its own one and not of
         .{ .at = .{ .url = "/y" }, .path = "", .html = .{ .head = own } },
         .{ .at = .{ .url = "/z" }, .path = "", .moved = "/x" },
     });
-    try testing.expectEqualStrings("<link rel=\"canonical\" href=\"https://a.b/s\" data-boink-head>\n", got[0].html.head);
+    try testing.expectEqualStrings("<link rel=\"canonical\" href=\"https://a.b/s/\" data-boink-head>\n", got[0].html.head);
     try testing.expectEqualStrings(meta ++ "<link rel=\"canonical\" href=\"https://a.b/s/x\" data-boink-head>\n", got[1].html.head);
     try testing.expectEqualStrings(own, got[2].html.head);
     try testing.expectEqualStrings("", got[3].html.head);

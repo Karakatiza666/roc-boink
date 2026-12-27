@@ -91,7 +91,7 @@ async function test(name, start, f, { js = true, errors = [] } = {}) {
 
 const intro = { url: '/site/docs/intro', title: 'Intro & <start>', h1: ['Intro & <start>'], about: ['About Intro & <start>'], here: ['Intro & <start>'], canonical: ['https://example.com/site/docs/intro'] };
 const loads = { url: '/site/docs/loads', title: 'Loads', h1: ['Loads'], about: ['About Loads'], here: ['Loads'], canonical: ['https://example.com/site/docs/loads'] };
-const home = { url: '/site', title: 'The site & more', h1: ['Home'], about: ['The site'], here: ['Home'], canonical: ['https://example.com/site'] };
+const home = { url: '/site', title: 'The site & more', h1: ['Home'], about: ['The site'], here: ['Home'], canonical: ['https://example.com/site/'] };
 const missing = 'the server responded with a status of 404';
 const adopted = async ({ page, ok }) => {
   const h = await page.evaluate(() => ({ ...app.hydration, gone }));
