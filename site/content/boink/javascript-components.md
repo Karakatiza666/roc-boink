@@ -1,0 +1,287 @@
+---
+description: "Write a .js file beside your templates to use a JavaScript library or a web component as a component, with props and bind."
+---
+
+A `.js` or `.ts` file beside your templates is a **JavaScript component**. Its name is the tag: `import Chart` and `<Chart>` find `Chart.js`. You give it values as you give [props](/docs/boink/props) to a component of your own.
+
+The lesson [JavaScript components](/tutorial/web/js-components) builds an app with two of them.
+
+## Which kind to use
+
+The default export of the file selects the kind.
+
+| You have | Write |
+|---|---|
+| Code or a library that draws into an element | A [function component](#a-function-component): `export default` with a function |
+| A web component that you use as a component | A [web component file](#a-web-component): `export default 'sl-switch';` |
+| A web component that a script of the page defines | No file is necessary. Write its tag, such as `<sl-input>`. See [Custom elements](/docs/boink/custom-elements) |
+
+In the template, the two kinds differ here:
+
+| In the template | Function component | Web component file |
+|---|---|---|
+| `name={expr}`, `name="text"` | A field of `props` | A property or an attribute of the element |
+| `bind:name={path}` | A field of `props`, and `send` writes it | The property `name` of the element |
+| `id`, `class`, `style`, `data-*`, `aria-*` | On the element around `node` | On the element |
+| `on<event>={...}` | An error | A [handler for the element's event](/docs/boink/custom-elements#events) |
+| Content between the tags | Shown until the function has started | The content of the element |
+
+## A function component
+
+```js Chart.js
+export default (node, props, send) => {
+	const draw = ({ points, picked }) => {
+		node.replaceChildren(...points.map((value, i) => {
+			const bar = document.createElement('button');
+			bar.textContent = picked.Bar === i ? `${value} (picked)` : value;
+			bar.onclick = () => send({ picked: { Bar: i } });
+			return bar;
+		}));
+	};
+	draw(props);
+	return { update: draw, destroy: () => node.replaceChildren() };
+};
+```
+
+<!-- with
+import Chart
+Model : { points : List(U32), picked : [None, Bar(U64)] }
+-->
+
+```boink
+<Chart points={points} bind:picked={picked}>
+	<p>A chart of {points.len().to_str()} bars</p>
+</Chart>
+```
+
+Boink calls the function one time for each element, when the file has loaded. It gets three arguments:
+
+| Argument | What it is |
+|---|---|
+| `node` | An empty `<div>` that only your code changes |
+| `props` | One object with the props and the binds |
+| `send` | A function that writes binds |
+
+The function returns an object. Both of its parts are optional.
+
+| Part | When it runs |
+|---|---|
+| `update(props)` | After a handler changes a value in the props, and after `send`. It gets a new object |
+| `destroy()` | When the element is removed. Stop timers and observers here, and remove listeners outside of `node` |
+
+- Do not make the function `async`. Return the object at once, and wait inside.
+- A change to the `props` object does not change the model. Only `send` writes to the model.
+- `update` also gets the values that you sent. Compare them first if a redraw costs much.
+- A move in a keyed [`{#each}`](/docs/boink/each#keys) keeps the element and what your function made.
+
+`send({ picked: value, zoom: 2 })` writes several binds in one change of the model. A name that the tag does not bind does nothing.
+
+The element around `node` is a `<boink-js>` with `display: block`. To style it, write `class` or `style` on the tag. The component has no events, so use `send` and `bind:`.
+
+## Content between the tags
+
+The page shows the content between the tags until the function has started. It shows it again if the file does not load, or if the function or `update` throws. The browser's console then names the file.
+
+A [static export](/docs/web/static-export) has this content in its HTML, so search engines and users without JavaScript get it.
+
+## A web component
+
+A file that exports the name of a web component makes a tag for it:
+
+```js Switch.js
+class MySwitch extends HTMLElement {
+	box = document.createElement('input');
+
+	constructor() {
+		super();
+		this.box.type = 'checkbox';
+		this.box.onchange = () => this.dispatchEvent(new Event('change'));
+		this.attachShadow({ mode: 'open' }).append(this.box);
+	}
+
+	get checked() {
+		return this.box.checked;
+	}
+
+	set checked(on) {
+		this.box.checked = on;
+	}
+}
+customElements.define('my-switch', MySwitch);
+
+export default 'my-switch';
+```
+
+<!-- with
+import Switch
+Model : { dark : Bool }
+-->
+
+```boink
+<Switch bind:checked={dark} />
+```
+
+`<Switch>` is `<my-switch>` in the page. The tag in the template always comes from the file name, so `Switch.js` gives `<Switch>`.
+
+boink does not run the file when it compiles. It reads the line `export default 'my-switch';`, so write the name as a text, not as a variable.
+
+A web component needs no `update` and no `destroy`. Boink sets the properties of the element and listens to its events. [Custom elements](/docs/boink/custom-elements) has the rules for both, and they are the same for `<Switch>`.
+
+## Values and bind
+
+Values cross as JSON.
+
+| Roc | JavaScript |
+|---|---|
+| `Str`, `Bool`, a number | A string, a boolean, a number |
+| A record | An object |
+| A `List`, a tuple | An array |
+| `None` | `"None"` |
+| `Bar(3)`, `Rgb(1, 2, 3)` | `{ Bar: 3 }`, `{ Rgb: [1, 2, 3] }` |
+
+JavaScript rounds integers above 2^53, so send a large id as a `Str`. `NaN` and infinity have no JSON form. The component then keeps its last values, and the console reports the value.
+
+`bind:name={path}` works in both directions. A change in the model reaches the component, and a value from the component changes the model. The type of the model field decides what `send` can write. A value of another type does not change that field, and the console names the line, the file and the bind.
+
+## Use a library
+
+A component file can `import` npm packages, other files of the app, and CSS. boink puts the imported code into the files of the site. This is the **bundle**, and a program named esbuild makes it.
+
+Install the packages and esbuild in the directory of `app.roc`:
+
+```sh
+npm install uplot @shoelace-style/shoelace
+npm install --save-dev esbuild
+```
+
+Then import them in the component file. This function component draws with uPlot:
+
+```js Plot.js
+import uPlot from 'uplot';
+import 'uplot/dist/uPlot.min.css';
+
+export default (node, props) => {
+	const table = ({ points }) => [points.map((_, i) => i), points];
+	const options = { width: 600, height: 200, scales: { x: { time: false } }, series: [{}, { stroke: 'teal' }] };
+	const plot = new uPlot(options, table(props), node);
+	return { update: (next) => plot.setData(table(next)), destroy: () => plot.destroy() };
+};
+```
+
+This web component file takes the switch of Shoelace:
+
+```js Toggle.js
+import '@shoelace-style/shoelace/dist/themes/light.css';
+import '@shoelace-style/shoelace/dist/components/switch/switch.js';
+
+export default 'sl-switch';
+```
+
+<!-- not checked: Plot.js and Toggle.js need npm packages -->
+
+```boink
+<main>
+	<Plot points={points} />
+	<Toggle bind:checked={dark}>Dark</Toggle>
+</main>
+```
+
+A file imports with the usual forms:
+
+| Import | Example |
+|---|---|
+| A package | `import uPlot from 'uplot';` |
+| A file of the app | `import { label } from './lib/label.js';` |
+| CSS | `import 'uplot/dist/uPlot.min.css';` |
+
+It can also import pictures and fonts. A component file can be TypeScript, such as `Chart.ts`. esbuild removes the types and does not check them. A `.jsx` file is not a component file.
+
+## The bundle
+
+boink never installs a package. It does not run Node.js, and it starts only the esbuild in the `node_modules/` beside `app.roc`. A `node_modules/` of a directory above the app has no effect for esbuild.
+
+An app whose component files import nothing needs no esbuild, no npm and no Node.js. Its files go into the site as they are.
+
+| Command | What it does with the imports |
+|---|---|
+| `boink check` | Reports a wrong import, when the app has esbuild |
+| `boink dev` | Builds again when you save an imported file, or install a package |
+| `boink build` | Writes minified files into `_boink/`, with code that two components import in a shared file |
+
+- The stylesheet of a component loads before the component starts.
+- Import a stylesheet at the top of the file. CSS that comes only through `import()` does not load.
+- With [`Web.single`](/docs/web/single-file), the scripts, the CSS and its pictures are in the one file.
+- `boink build` writes the licenses of the bundled packages to `npm-licenses.txt` in the site. In a `Web.single` file they are in the element `#npm-licenses`.
+
+The messages of boink name the command of your package tool, such as `pnpm add` or `yarn add`.
+
+### Without npm
+
+You can also load the script of a library from your own [`www/index.html`](/docs/web/assets#your-own-shell). Copy the script into `www/`:
+
+```html www/index.html
+<head>
+	<meta charset="utf-8">
+	<title>Settings</title>
+	<script src="uPlot.iife.min.js"></script>
+</head>
+<body>
+	<div id="app"></div>
+</body>
+```
+
+The component file then uses the global name of the library, here `uPlot`, and has no `import`. For an element that such a script defines, the file has one line: `export default 'sl-switch';`. The script must define the element when it loads. With a script that defines elements later, the console can report `JS TAG` although the element works.
+
+The page that boink writes runs scripts of your own site only, so a script from a CDN does not load. See [Content Security Policy](/docs/web/release#content-security-policy).
+
+## Files and loading
+
+- Put the component file in the directory of `app.roc`, also when a page in `routes/` uses it.
+- The name starts with a capital letter and has only letters and digits.
+- A page loads the file when the first element of it is in the page.
+- `boink build` writes the file into `_boink/`, with a hash in its name.
+- `Web.single` puts the file into the one HTML file.
+
+## Dev mode, static export and hydration
+
+[`boink dev`](/docs/web/dev-mode) builds again and loads the page again when you save a component file.
+
+A [static export](/docs/web/static-export) runs no JavaScript at build time:
+
+| Kind | What the HTML file has | What starts in the browser |
+|---|---|---|
+| Function component | The content between the tags | The function, after the app has attached to the HTML |
+| Web component | The element, its content, and attributes for text, numbers and `Bool` | The element. It then gets lists and records |
+
+## Other platforms
+
+Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show the content between the tags, and boink prints the warning `JS PLATFORM`. A component with no content is an error there.
+
+## Limits
+
+| Limit | What to do |
+|---|---|
+| A package of templates cannot have a component file | Put the file and its use into the app |
+| A function component has no events | Call `send` and use `bind:` |
+| A template cannot call a function of a component | Put a value in the model and pass it as a prop |
+| With `Web.single`, a `<script type="module">` of `www/` does not load | Import the package in the component file, or build a site |
+| With `Web.single`, a component file that imports nothing can have `export` only before a declaration or `default` | Remove the other `export` forms |
+
+## Errors
+
+| Message | Cause | What to do |
+|---|---|---|
+| `JS NAME` | Two of `Chart.js`, `Chart.ts` and `Chart.boink` are in one directory | Rename one |
+| `JS IMPORT` | A tag has no `import`, or the `import` has `as` | Write `import Chart` |
+| `JS IMPORT` | A component file imports a package or a file that is not there, or a module of Node.js | Install the package, or correct the path |
+| `NPM TOOL` | A component file has an `import` or is TypeScript, and the app has no esbuild | Run the command in the message |
+| `JS BUNDLE` | Another error of esbuild, such as wrong syntax | Correct the file |
+| `NPM LICENSE` (warning) | A bundled package has no license file | Find out what you must publish with the site |
+| `JS DEFAULT` | The file has no default export, or one that is no function and no element name | Export a function, or a name with a hyphen |
+| `JS EVENT` | A handler on a function component | Use `send` and `bind:` |
+| `JS PROP` | A name is not a field name, such as `help-text`, or is there two times | Write `help_text`. Use the prop or the bind, not both |
+| `JS PROP` | A text with a hole, or a `bind:` without `{...}` | Write `name={expr}` or `bind:name={path}` |
+| `JS UNUSED` (warning) | Nothing in the file uses the tag of an `import` | Remove the `import` |
+| `JS PACKAGE` | A package of templates uses a component file | Move the file and its use to the app |
+| `ROUTE FILE` | The component file is in `routes/` | Move it to the directory of `app.roc` |
+| `JS TAG` (console) | Nothing defines the element that the file names | Check the name, and the script or the `import` that defines it |
