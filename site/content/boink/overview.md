@@ -48,7 +48,10 @@ Model : { count : I64 }
 -->
 
 ```boink
-<button onclick={|_, ctx| ctx.log!("count was ${count.to_str()}"); count = count + 1}>+</button>
+<button onclick={|_, ctx| {
+	ctx.log!("count was ${count.to_str()}")
+	count = count + 1
+}}>+</button>
 ```
 
 ## Where it runs

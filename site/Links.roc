@@ -6,7 +6,7 @@ import Site
 Links :: {}.{
 
 	## The destination to write. A page of the list that is not written yet gives `""`, and
-	## app.css then shows the text alone. A page that is not in the list is an error.
+	## MdA.boink then shows the text alone. A page that is not in the list is an error.
 	check : Str -> Try(Str, Str)
 	check = |to|
 		if !to.starts_with("/") {

@@ -36,6 +36,7 @@ build = Build.{
 			Markdown.plugin,
 			{
 				holes: Bool.True,
+				folder: "content",
 				elements: {
 					article: Static("MdArticle", article),
 					h2: Static("MdH2", h2),

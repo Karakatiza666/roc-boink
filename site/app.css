@@ -61,8 +61,6 @@
     :root:not([data-theme="light"]) { @apply theme-dark; }
   }
   html { background: var(--bg); }
-  /* A link to a page that is not written yet (Links.roc, MdA.boink): its text only. */
-  a[href=""] { color: inherit !important; text-decoration: none !important; pointer-events: none; }
   /* The menus without JavaScript: open while their button or one of their links has the focus. In this
      layer, as `[hidden]` of Tailwind is `!important` here. */
   @media (scripting: none) {

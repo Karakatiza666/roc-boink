@@ -11,9 +11,10 @@ let links = 0;
 let later = 0;
 const fail = (text) => (bad++, console.error(`check: ${text}`));
 for (const f of files) {
+  later += html[f].split(' data-later').length - 1;
   for (const [, to] of html[f].matchAll(/ (?:href|src)="([^"]*)"/g)) {
     if (/^[a-z]+:/.test(to)) continue;
-    if (!to) { later++; continue; }
+    if (!to) { fail(`${f}: a link to nowhere`); continue; }
     links++;
     const [url, part] = to.split('#');
     let page = f;

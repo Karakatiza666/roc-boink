@@ -1,4 +1,4 @@
-// The `boink` samples of the pages compile: node samples.mjs [BoinkEach.md ...]. Each block becomes an
+// The `boink` samples of the pages compile: node samples.mjs [content/boink/each.md ...]. Each block becomes an
 // app in .samples/ and `boink check` reads it. A sample with a <script> is a whole file. Another one
 // has its model and its imports in a comment before the block, which the page does not show:
 //
@@ -17,7 +17,7 @@ const root = path.dirname(site);
 process.chdir(site);
 const boink = process.env.BOINK ?? path.join(root, 'zig-out/bin/boink');
 const roc = process.env.ROC ?? path.join(root, 'tools/roc/roc');
-const files = process.argv.length > 2 ? process.argv.slice(2) : readdirSync('.').filter((f) => f.endsWith('.md') && f !== 'README.md');
+const files = process.argv.length > 2 ? process.argv.slice(2) : readdirSync('content', { recursive: true }).filter((f) => f.endsWith('.md')).map((f) => `content/${f}`);
 
 const app = readFileSync('app.roc', 'utf8')
   .replaceAll('"../', '"../../../')
@@ -35,7 +35,7 @@ for (const file of files) {
     const at = `${file}:${line}`;
     if (kind === 'not checked') { left++; continue; }
     if (!code.includes('<script') && !kind) { bad++; console.error(`samples: ${at} needs \`<!-- with ... -->\` with its Model before it`); continue; }
-    const dir = `.samples/${file.slice(0, -3)}-${++n}`;
+    const dir = `.samples/${file.slice(0, -3).replaceAll('/', '-')}-${++n}`;
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${dir}/app.roc`, app);
     writeFileSync(`${dir}/Sample.boink`, code.includes('<script') ? code : `<script lang="roc">\nimport core.Ctx\n${context}\ninit! : Str, Ctx(Model) => Model\ninit! = |_args, _ctx| {\n\tcrash "a sample"\n}\n</script>\n\n<div>\n${code}\n</div>\n`);

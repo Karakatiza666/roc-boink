@@ -3,7 +3,7 @@
 // It makes the files that boink reads (`--prepare` stops there), then runs `boink build` and
 // check.mjs. A file is written only when its text changes, so that roc's cache stays good.
 //
-//   Written.roc, Docs.boink   from the names of the `.md` files: BoinkEach.md is `boink/each`
+//   Written.roc, Docs.boink   from the `.md` files: content/boink/each.md is `boink/each`
 //   tokens.txt                the colours of the code samples, from Shiki (Tokens.roc reads it)
 //   www/index.html            shell.html with the base path of Site.roc
 //   www/app.css, www/fonts/   Tailwind, and the two font families from npm
@@ -31,15 +31,18 @@ const run = (cmd, argv, env = {}) => {
 // ---- the pages ----
 
 const groups = ['boink', 'web', 'blitz', 'dvui', 'macos', 'mobile'];
-const pages = readdirSync('.')
-  .filter((f) => f.endsWith('.md') && f !== 'README.md')
+const pages = readdirSync('content', { recursive: true })
+  .filter((f) => f.endsWith('.md'))
   .sort()
-  .map((file) => {
-    const module = file.slice(0, -3);
-    const [group, ...rest] = module.replace(/(?<=.)([A-Z])/g, '-$1').toLowerCase().split('-');
-    if (!groups.includes(group) || !rest.length) throw new Error(`${file}: the name of a page is its group and its slug, as BoinkEach.md`);
+  .map((name) => {
+    const file = `content/${name}`;
+    const id = name.slice(0, -3);
+    const [group, slug, ...more] = id.split('/');
+    if (!groups.includes(group) || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug ?? '') || more.length) throw new Error(`${file}: the path of a page is its group and its slug, as content/boink/each.md`);
+    // The module that the option `folder` of Build.roc gives the file.
+    const module = id.replace(/(?:^|[/-])(.)/g, (_, c) => c.toUpperCase());
     const text = read(file);
-    return { file, module, text, id: `${group}/${rest.join('-')}`, live: /^Binds :/m.test(text) };
+    return { file, module, text, id, live: /^Binds :/m.test(text) };
   });
 
 write('Written.roc', `## The pages that are written. Made by build.mjs from the \`.md\` files.

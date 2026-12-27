@@ -14,14 +14,14 @@ node build.mjs     # writes dist/
 node serve.mjs     # http://127.0.0.1:8790/roc-boink/
 ```
 
-`build.mjs` makes the generated files (its top comment lists them), runs `boink build`, then `check.mjs`: links, anchors and missing pages. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs. `boink dev` does not read `.export` yet, so build and serve after a change.
+`build.mjs` makes the generated files (its top comment lists them), runs `boink build`, then `check.mjs`: links, anchors and missing pages. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs. While you write, run `node build.mjs --prepare` once and then `boink dev app.roc`: an edit of a page shows in the browser by itself. After a new page, a new code sample or a new Tailwind class, run `--prepare` again.
 
 The base path `/roc-boink`, the origin and the repository are in `Site.roc` only.
 
 ## Add a page
 
-1. Find the page in `Nav.roc`. Its group and slug give the file name: `boink/derived-values` is `BoinkDerivedValues.md`. Only add an entry if the list has none.
-2. Write the file beside `app.roc` (the plugin reads no other folder). It starts with its `description`:
+1. Find the page in `Nav.roc`. Its group and slug give the file: `boink/derived-values` is `content/boink/derived-values.md`. Only add an entry if the list has none.
+2. Write the file. It starts with its `description`:
 
    ```md
    ---
@@ -29,7 +29,7 @@ The base path `/roc-boink`, the origin and the repository are in `Site.roc` only
    ---
    ```
 
-3. Run `node samples.mjs BoinkDerivedValues.md`, then `node build.mjs`. The page now has its URL, and the menus, the sidebar and the links to it work.
+3. Run `node samples.mjs content/boink/derived-values.md`, then `node build.mjs`. The page now has its URL, and the menus, the sidebar and the links to it work.
 
 `Written.roc` and `Docs.boink` are made from the file names. Do not edit them, and do not commit them.
 
@@ -55,7 +55,7 @@ Model : { todos : List({ id : U64, text : Str }) }
 
 ### Live parts
 
-A component can stand anywhere in a page. Give the page a component script with `Binds : { demo : Demo.State }`, import `Demo` and the component, and write `<LiveCounter bind:demo={demo} />`. `BoinkOverview.md` is an example. The state is in `Demo.roc`; the frame with "Try it" is `Live.boink`.
+A component can stand anywhere in a page. Give the page a component script with `Binds : { demo : Demo.State }`, import `Demo` and the component, and write `<LiveCounter bind:demo={demo} />`. `content/boink/overview.md` is an example. The state is in `Demo.roc`; the frame with "Try it" is `Live.boink`.
 
 Text and code stay out of the wasm by themselves. `boink explain` tells what is in it and why.
 
