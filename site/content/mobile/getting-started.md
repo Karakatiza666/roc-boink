@@ -14,7 +14,7 @@ You need `boink` and `roc`, so [install them first](/docs/boink/getting-started#
 | An iOS app | A Mac with Apple silicon | Xcode 26 or newer | iOS 17 or newer |
 
 > [!NOTE]
-> The step that makes an APK uses the Linux toolchain of the NDK, so it does not run on a Mac or on Windows.
+> The step that makes an APK (`apk.sh`) uses the toolchain of the NDK that you install, so it also finds the macOS and Windows ones. On Windows it needs a POSIX shell, such as Git Bash. Only Linux has been tried.
 
 The iOS libraries are for arm64 only.
 

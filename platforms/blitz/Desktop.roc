@@ -13,8 +13,24 @@ Desktop :: [].{
 	## bytes once; nothing is read from the file system
 	## (DESIGN.md "Desktop: embedded assets, accessibility").
 	##
+	## An asset is a value of any type with the methods `name` and `bytes`, so the app
+	## declares one, here in the module `Picture`:
+	##
+	##     Picture :: { label : Str, data : List(U8) }.{
+	##         new : Str, List(U8) -> Picture
+	##         new = |label, data| { label, data }
+	##
+	##         name : Picture -> Str
+	##         name = |p| p.label
+	##
+	##         bytes : Picture -> List(U8)
+	##         bytes = |p| p.data
+	##     }
+	##
+	## Then, in the app:
+	##
 	##     import "assets/logo.png" as logo_png : List(U8)
-	##     logo = Asset.from_bytes("logo", logo_png)
+	##     logo = Picture.new("logo", logo_png)
 	##     init! = |_, _| {
 	##         Desktop.add_assets!([logo])
 	##         { count: 0 }
@@ -26,17 +42,21 @@ Desktop :: [].{
 		}
 	}
 
-	## Open `target` (a URL, or a file path) in its default app (`xdg-open`).
+	## Open `target` (a URL, or a file path) in its default app: `xdg-open` on Linux, `open` on
+	## macOS, `ShellExecuteW` on Windows.
 	## Waits until the opener has handed it over: `Ok` when it ended with exit code 0, or still
 	## runs after 5 s (it became the program that shows the target). What it started is on its
 	## own: a cancel or the app's end drops only the wait. Any scheme: the choice is the app's (a
 	## click on an `<a href>` opens only http, https and mailto). A target with a leading `-` is
-	## `OpenFailed`, as `xdg-open` would read it as an option: write `./-name` for such a file.
+	## `OpenFailed` on every system, as `xdg-open` would read it as an option: write `./-name`
+	## for such a file.
 	open! : Io(s), Str => Try({}, [OpenFailed(Str), Canceled])
 	open! = |io, target| launched(io.op!(45, 0, target, []))
 
-	## Show a desktop notification (`notify-send`). The title and the body are never options.
-	## Waits until `notify-send` ended; a cancel or the app's end drops only the wait.
+	## Show a desktop notification: `notify-send` on Linux, `osascript` on macOS. The title and
+	## the body are never options. Waits until that program ended; a cancel or the app's end
+	## drops only the wait. Windows has no notifications here: the call is
+	## `OpenFailed("desktop notifications are not supported on Windows")`.
 	notify! : Io(s), Str, Str => Try({}, [OpenFailed(Str), Canceled])
 	notify! = |io, title, body| launched(io.op!(46, 0, "${title}\u(0)${body}", []))
 

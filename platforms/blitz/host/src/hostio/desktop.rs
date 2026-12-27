@@ -9,7 +9,9 @@
 //!   `dismiss`), headless or not; else, in a window, rfd's dialog (the xdg desktop portal,
 //!   zenity as rfd's fallback) on a thread of its own, so the main thread never blocks in
 //!   a modal call. Headless without `BOINK_CHOOSER`: status 6.
-//! - **Open and notify** (45, 46): `xdg-open TARGET` and `notify-send -- TITLE BODY`, each a
+//! - **Open and notify** (45, 46): `xdg-open TARGET` and `notify-send -- TITLE BODY` on Linux,
+//!   `open TARGET` and `osascript` on macOS, `ShellExecuteW` for an open on Windows, which has no
+//!   notifications (`on_system`). Each is a
 //!   child on its own (`detached.rs`): no cancel, leave or quit ends it, it holds no pool thread
 //!   and its output is not read. The answer has the exit code. An opener that still runs after
 //!   `OPEN_LIMIT` has handed the target over: 200 with code 0; a notification's answer is its
@@ -20,7 +22,7 @@
 //!   same way, only in a window.
 //!
 //! The unit tests and the spec host start none of these tools: they record the arguments
-//! (`links::testing::STARTED`).
+//! (`links::testing::STARTED`), with the names of the Linux tools on every system.
 
 use super::{Cancel, post, status};
 use crate::completion::Waiter;
@@ -169,6 +171,66 @@ pub fn argv(notify: bool, text: &str) -> Result<Vec<String>, &'static str> {
     Ok(vec!["notify-send".into(), "--".into(), t.into(), b.into()])
 }
 
+/// The first word of the command that `run` hands to `ShellExecuteW` and not to a process.
+const SHELL_EXECUTE: &str = "ShellExecuteW";
+
+const NO_NOTIFY: &str = "desktop notifications are not supported on Windows";
+
+/// The script of a macOS notification: the title and the body are arguments of the script, so
+/// no text of the app is part of its source.
+const MAC_NOTIFY: &str = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run";
+
+/// The command on the system `os` (`std::env::consts::OS`) that does what the Linux command
+/// `argv` (of `argv()`) does. Err: the system cannot do it.
+#[cfg_attr(feature = "spec", allow(dead_code))]
+fn on_system(mut argv: Vec<String>, os: &str) -> Result<Vec<String>, &'static str> {
+    let notify = argv[0] == "notify-send";
+    match os {
+        "macos" if notify => {
+            argv.splice(0..1, ["osascript".into(), "-e".into(), MAC_NOTIFY.into()]);
+        }
+        "macos" => argv[0] = "open".into(),
+        "windows" if notify => return Err(NO_NOTIFY),
+        "windows" => argv[0] = SHELL_EXECUTE.into(),
+        _ => {}
+    }
+    Ok(argv)
+}
+
+/// Run a command of `on_system`; `answer` as for `Detached::start`.
+#[cfg(not(any(test, feature = "spec")))]
+fn run(argv: Vec<String>, limit: Option<std::time::Duration>, answer: impl FnOnce(End) + Send + 'static) {
+    #[cfg(windows)]
+    if argv[0] == SHELL_EXECUTE {
+        return shell_execute(argv[1].clone(), answer);
+    }
+    TOOLS.start(argv, limit, answer);
+}
+
+/// Open `target` in its default app, on a thread of its own: the call can block while the
+/// system starts that app. A success is an exit code 0.
+#[cfg(all(windows, not(any(test, feature = "spec"))))]
+fn shell_execute(target: String, answer: impl FnOnce(End) + Send + 'static) {
+    use std::os::windows::process::ExitStatusExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    // The thread gets `answer` by a channel, so that a thread that cannot start leaves it here.
+    let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce(End) + Send>>();
+    let spawned = std::thread::Builder::new().name("boink-open".into()).spawn(move || {
+        let Ok(answer) = rx.recv() else { return };
+        let wide: Vec<u16> = target.encode_utf16().chain([0]).collect();
+        let null = std::ptr::null();
+        // A null verb is the default verb of the file type. A result over 32 is a success.
+        let r = unsafe { ShellExecuteW(std::ptr::null_mut(), null, wide.as_ptr(), null, null, SW_SHOWNORMAL) };
+        answer(if r as usize > 32 { End::Exit(std::process::ExitStatus::from_raw(0)) } else { End::Failed(std::io::Error::last_os_error()) });
+    });
+    match spawned {
+        Ok(_) => drop(tx.send(Box::new(answer))),
+        Err(e) => answer(End::Failed(e)),
+    }
+}
+
 /// Kinds 45 and 46: 200 with the exit code in `num`; 6 with the reason when the text would
 /// be an option. A cancel only drops the answer (it is stale then): the tool is on its own.
 pub fn launch(w: Waiter, notify: bool, text: &str) -> Arc<Cancel> {
@@ -182,20 +244,23 @@ pub fn launch(w: Waiter, notify: bool, text: &str) -> Arc<Cancel> {
             post(&q, w, status::OK, 0, Vec::new(), Vec::new());
         }
         #[cfg(not(any(test, feature = "spec")))]
-        Ok(argv) => {
-            let tool = argv[0].clone();
-            TOOLS.start(argv, (!notify).then_some(OPEN_LIMIT), move |end| {
-                let (st, code, why) = match end {
-                    End::Exit(st) => (status::OK, super::procs::exit_code(st) as u32, Vec::new()),
-                    End::Running => (status::OK, 0, Vec::new()),
-                    End::Failed(e) => {
-                        let (st, _, why, _) = super::procs::spawn_err(&tool, &e);
-                        (st, 0, why)
-                    }
-                };
-                post(&q, w, st, code as u64, why, Vec::new());
-            });
-        }
+        Ok(argv) => match on_system(argv, std::env::consts::OS) {
+            Err(why) => post(&q, w, status::FAILED, 0, why, Vec::new()),
+            Ok(argv) => {
+                let tool = argv[0].clone();
+                run(argv, (!notify).then_some(OPEN_LIMIT), move |end| {
+                    let (st, code, why) = match end {
+                        End::Exit(st) => (status::OK, super::procs::exit_code(st) as u32, Vec::new()),
+                        End::Running => (status::OK, 0, Vec::new()),
+                        End::Failed(e) => {
+                            let (st, _, why, _) = super::procs::spawn_err(&tool, &e);
+                            (st, 0, why)
+                        }
+                    };
+                    post(&q, w, st, code as u64, why, Vec::new());
+                });
+            }
+        },
     }
     c
 }
@@ -211,9 +276,11 @@ pub fn open_link(url: &str) {
         #[cfg(not(any(test, feature = "spec")))]
         Ok(argv) => {
             if super::in_window() {
-                TOOLS.start(argv.clone(), Some(OPEN_LIMIT), move |end| match end {
-                    End::Exit(st) if !st.success() => crate::links::report(format!("link not opened: {} ({}: {st})", argv[1], argv[0])),
-                    End::Failed(e) => crate::links::report(format!("link not opened: {} ({}: {})", argv[1], argv[0], super::kind_name(&e))),
+                // An open is possible on every system.
+                let Ok(argv) = on_system(argv, std::env::consts::OS) else { return };
+                run(argv.clone(), Some(OPEN_LIMIT), move |end| match end {
+                    End::Exit(st) if !st.success() => crate::links::report(format!("link not opened: {} ({}: {st})", argv[argv.len() - 1], argv[0])),
+                    End::Failed(e) => crate::links::report(format!("link not opened: {} ({}: {})", argv[argv.len() - 1], argv[0], super::kind_name(&e))),
                     End::Exit(_) | End::Running => {}
                 });
             } else {
@@ -254,6 +321,20 @@ mod tests {
             assert_eq!(argv(true, &format!("{t}\0{b}")), words(&["notify-send", "--", t, b]), "{t:?} {b:?}");
         }
         assert_eq!(argv(true, "--help"), words(&["notify-send", "--", "--help", ""]));
+    }
+
+    #[test]
+    fn each_system_gets_its_own_tools() {
+        let open = argv(false, "https://a.example/").unwrap();
+        let note = argv(true, "Saved\0-b").unwrap();
+        for (os, got_open, got_note) in [
+            ("linux", words(&["xdg-open", "https://a.example/"]), words(&["notify-send", "--", "Saved", "-b"])),
+            ("macos", words(&["open", "https://a.example/"]), words(&["osascript", "-e", MAC_NOTIFY, "--", "Saved", "-b"])),
+            ("windows", words(&[SHELL_EXECUTE, "https://a.example/"]), Err(NO_NOTIFY)),
+        ] {
+            assert_eq!(on_system(open.clone(), os), got_open, "{os}");
+            assert_eq!(on_system(note.clone(), os), got_note, "{os}");
+        }
     }
 
     /// `open_link` goes through the same command, so a URL that starts with `-` (no parsed

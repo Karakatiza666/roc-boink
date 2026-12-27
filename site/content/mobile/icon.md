@@ -1,35 +1,42 @@
 ---
-description: "Replace the launch screen and the icon of a Boink Android or iOS app, and add your own images."
+description: "Give a Boink Android or iOS app its own icon and launch screen, and add your own images."
 ---
 
-A new app has the Boink logo on a white launch screen, and the Boink logo as its icon. To use your own, replace resources in the host project of the platform.
-
-The host project is in the unpacked platform bundle in the cache of Roc. The platform URL in `app.roc` contains the hash of the bundle. `boink` and the packaging scripts have no option for these files, so keep your own copies. Another version of the platform is in another directory, which has the Boink files again.
+A new app has the Boink logo on a white launch screen, and the Boink logo as its icon. To use your own, give the packaging step a PNG file for each.
 
 ## Android
 
-The files are under `<platform>/android/host/app/src/main/res/`.
+Set the two variables when you run `apk.sh`:
 
-| Resource | What it is |
+```sh
+APP_ICON=icon.png LAUNCH_IMAGE=launch.png sh <platform>/android/apk.sh apk out arm64-v8a=app-arm64.a
+```
+
+| Variable | The PNG file |
 |---|---|
-| `drawable/splash_icon` | The image of the launch screen |
-| `color/boink_splash_background` | The color behind it |
-| `mipmap/ic_launcher_foreground` | The image of the app icon |
-| `color/ic_launcher_background` | The color behind the icon |
+| `APP_ICON` | Square, at least 432 x 432 px. The system cuts its corners, to a circle on many phones |
+| `LAUNCH_IMAGE` | Square. Keep the art in its middle two thirds (576 x 576 px), because Android 12 and later cuts it to a circle |
 
-Keep the names. Android 12 and later shows the launch screen as the system splash screen. On Android 10 and 11, the launch screen is a window background.
+`<platform>` is the directory of the `roc-boink-android` bundle in the cache of Roc. The platform URL in `app.roc` contains the hash of the bundle. `boink dev` reads the two variables from the environment too.
 
 ## iOS
 
-The files are in `<platform>/ios/app/Assets.xcassets`. Replace the images of these sets:
+Give the two options to `ios.sh link`:
 
-| Set | What it is |
+```sh
+sh <platform>/ios/ios.sh link sim app.a Notes.app --icon icon.png --launch-image launch.png
+```
+
+| Option | The PNG file |
 |---|---|
-| `AppIcon` | The app icon |
-| `LaunchLogo` | The image of the launch screen |
-| `LaunchBackground` | Its background color |
+| `--icon` | 1024 x 1024 px, with no transparency |
+| `--launch-image` | Square. Its size in points is a third of its size in pixels, so 384 x 384 px shows at 128 pt |
 
-`ios.sh link` compiles the catalog into your app.
+`boink dev` has no option for these, so the app that it runs on the simulator shows the Boink logo. The iOS options have not been run on a Mac.
+
+## The background colors
+
+The colors behind the icon and the launch image are white, and no option changes them. They are resources of the host project in the platform bundle: `color/ic_launcher_background` and `color/boink_splash_background` under `android/host/app/src/main/res/`, and `LaunchBackground` in `ios/app/Assets.xcassets`. A change there is lost when you use another version of the platform, so keep your own copy.
 
 ## The name of the app
 

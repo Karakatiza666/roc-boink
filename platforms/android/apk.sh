@@ -26,6 +26,9 @@
 # `release`, `bundle`; `assemble` takes them from JNI_DIR and the wgpu-native.md next to it). Default WGPU_DIR: wgpu/ next to this file.
 # An app without the mark gets neither.
 #
+# The app's icon and the image of its launch screen (`apk`, `release`, `bundle` and `assemble`), each a PNG file:
+#   APP_ICON          a square icon, at least 432 x 432 px; the system cuts its corners    (default the Boink logo)
+#   LAUNCH_IMAGE      a square image; keep the art in its middle two thirds (576 x 576 px) (default the Boink logo)
 # The app's identity, from the environment (`apk`, `release`, `bundle` and `assemble` with release or
 # bundle; a debug `assemble`, the host of `boink dev`, always has dev.boink.host):
 #   APP_ID            the application id, as com.example.notes          (default dev.boink.host)
@@ -35,12 +38,14 @@
 #   KEYSTORE          your key store file; signs the release APK and the AAB
 #   KEY_ALIAS, KEYSTORE_PASSWORD, KEY_PASSWORD (default KEYSTORE_PASSWORD): the key in KEYSTORE
 # `release` and `bundle` need the first four.
-# ABI: arm64-v8a or x86_64. Needs the NDK (ANDROID_NDK_HOME), the SDK (ANDROID_HOME), Java 21, Gradle.
+# ABI: arm64-v8a or x86_64. Needs the NDK (ANDROID_NDK_HOME, of Linux, macOS or Windows with a POSIX shell), the SDK (ANDROID_HOME), Java 21, Gradle.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 export ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
 NDK=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}
-BIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+# An NDK has one prebuilt toolchain, the one of the machine it was downloaded for: linux-x86_64,
+# darwin-x86_64 (also on Apple silicon) or windows-x86_64.
+for BIN in "$NDK"/toolchains/llvm/prebuilt/*/bin; do break; done
 GRADLE=${GRADLE:-gradle}
 # minSdk of host/app/build.gradle.kts.
 API=29
@@ -51,6 +56,7 @@ triple() { case $1 in arm64-v8a) echo aarch64-linux-android ;; x86_64) echo x86_
 # JNI_OnLoad the only export (engine/libboink_app.map), unreached code dropped (A0-REPORT.md).
 # An app that uses core GpuDevice: libboink_gpu.a, pulled in by its table (the engine's reference is weak).
 link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
+	[ -d "$BIN" ] || die "no NDK toolchain in $NDK (set ANDROID_NDK_HOME)"
 	mkdir -p "$5/stripped"
 	set --  "$@" ""
 	gpu=""
@@ -107,6 +113,40 @@ XML
 
 die() { echo "apk.sh: $1" >&2; exit 2; }
 
+png() { # VARIABLE FILE: stops when FILE is no PNG file
+	[ -f "$2" ] && [ "$(head -c 4 "$2" | tail -c 3)" = PNG ] || die "$1=$2: not a PNG file"
+}
+
+# The resources of APP_ICON and LAUNCH_IMAGE in BUILD_DIR, which replace those of the same name in
+# src/main: prints the resource directory.
+app_resources() { # BUILD_DIR
+	r=$1/app-res
+	rm -rf "$r"
+	mkdir -p "$r/drawable-nodpi"
+	if [ -n "${APP_ICON:-}" ]; then
+		png APP_ICON "$APP_ICON"
+		cp "$APP_ICON" "$r/drawable-nodpi/app_icon.png"
+		mkdir -p "$r/drawable" "$r/mipmap-anydpi"
+		# An adaptive icon is 108 dp and shows its middle 72 dp: the inset puts the whole image there.
+		cat > "$r/drawable/app_icon_foreground.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/app_icon" android:inset="16.7%" />
+XML
+		cat > "$r/mipmap-anydpi/ic_launcher.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background android:drawable="@color/ic_launcher_background" />
+  <foreground android:drawable="@drawable/app_icon_foreground" />
+</adaptive-icon>
+XML
+	fi
+	if [ -n "${LAUNCH_IMAGE:-}" ]; then
+		png LAUNCH_IMAGE "$LAUNCH_IMAGE"
+		cp "$LAUNCH_IMAGE" "$r/drawable-nodpi/splash_icon.png"
+	fi
+	(cd "$r" && pwd)
+}
+
 # An app that uses core GpuDevice: wgpu-native and its notices into JNI_DIR (see above).
 gpu_lib() { # ABI APP_A JNI_DIR
 	# An app with no mark: none, also not one of an earlier build into the same JNI_DIR.
@@ -138,12 +178,16 @@ identity() {
 }
 
 assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
-	task=:app:assembleDebug sign="" links="" id=${5:-}
+	task=:app:assembleDebug sign="" links="" res="" id=${5:-}
 	mkdir -p "$3"
 	lic=$(notices "$3" "$1")
 	if [ -n "${URL_SCHEME:-}" ]; then
 		links=$(link_manifest "$3")
 		links=-PlinkManifest=$links
+	fi
+	if [ -n "${APP_ICON:-}${LAUNCH_IMAGE:-}" ]; then
+		res=$(app_resources "$3")
+		res=-PappRes=$res
 	fi
 	case ${4:-} in release) task=:app:assembleRelease id=identity ;; bundle) task=:app:bundleRelease id=identity ;; esac
 	if [ -n "${4:-}" ] && [ "${BOINK_RELEASE_DEBUG_SIGN:-0}" = 1 ]; then sign=-PreleaseDebugSign=1; fi
@@ -153,7 +197,7 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	fi
 	# shellcheck disable=SC2086
 	"$GRADLE" --no-daemon -q -p "$HERE" --project-cache-dir "$3/gradle" \
-		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $id $task
+		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $id $task
 }
 
 case ${1:-} in

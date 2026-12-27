@@ -75,4 +75,4 @@ To add an optional field or to remove a field, you need no extra code. For a ren
 | iOS | UserDefaults | Not seen |
 | Android | A file in the files directory of the app | Not seen |
 
-Android never gives `Quota`. Cookies are not part of this storage.
+macOS, iOS and Android never give `Quota`. Cookies are not part of this storage.

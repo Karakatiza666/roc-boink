@@ -1069,9 +1069,10 @@ The element has no children and takes `stored` (a `Stored` key built once, readi
 | Web | `localStorage` under the prefix `storagePrefix` (the mount option; a site from `boink build` sets `<base>:`), so two apps on one origin do not meet | `sessionStorage` | The `storage` event reaches `persist` |
 | Blitz, DVUI | One file, `boink-storage.json`, in the data directory (`$XDG_DATA_HOME/<app name>`). A store replies when the atomic write is done. The two hosts of one app read the same file | Memory until the app quits | The host looks at the file every 200 ms. When another window or process wrote it, the keys whose value differs reach `persist`; the app's own writes do not |
 | macOS | UserDefaults: the dictionary `boinkStorage` of the app's defaults, or of the suite that `BOINK_STORAGE_SUITE` names | Memory until the app quits | The host observes the key `boinkStorage` (KVO). A key that another process changed, for example with `defaults write`, reaches `persist`; the app's own writes do not |
+| iOS | UserDefaults: the dictionary `boinkStorage` of the app's standard defaults. The host reads it before the app starts and writes each change to the defaults at once | Process memory. iOS can end a suspended app, and the app then starts with an empty session area | None. An app is one process, and the host does not read the defaults again, so a change from outside is not seen |
 | Android | One file, `storage.bin`, in the `boink` directory of the app's files directory (`filesDir/boink/storage.bin`). The host reads it before the app starts, and writes the whole file again, atomically, on a background thread after each change. When the app stops, the host waits for the last write (at most 2 s) | Process memory. Android can end a background process: the app then starts with an empty session area | None. The host has one process for each app and does not look at the file again, so a change of the file from outside is not seen |
 
-Android has no quota: a store never answers `Quota`. A cookie is not in the store (see [HTTP on each platform](RECIPES.md#http-on-each-platform)).
+macOS, iOS and Android have no quota: a store never answers `Quota`. A cookie is not in the store (see [HTTP on each platform](RECIPES.md#http-on-each-platform)).
 
 ## Forms
 
@@ -1573,6 +1574,16 @@ A dialog is also the question of a `<boink:leave>` guard: show it while the guar
 
 `holds(nav)` is a function of the page's `<script>`: `Held(_)` of `nav.held` is true, `None` false. Back on the question closes it, and the next Back asks again. `onclick` on a `dialog` is the error VALUE EVENT: a dialog sends `close`, its buttons send `click`. The example is `examples/android/dialog`.
 
+### Scroll position
+
+On the web, a routed app keeps the scroll position of each history entry. A new page starts at the top or at its `#fragment`, and Back and Forward restore the old position, also after a reload. The router restores the window only, unless a box that scrolls on its own has `data-boink-scroll="name"`:
+
+```html
+<aside data-boink-scroll="sidebar">...</aside>
+```
+
+Each name keeps one position for each history entry, so give two boxes of a page two names. Blitz and the native hosts ignore the attribute.
+
 ### Search, title, deep links
 
 `Router.search(nav, Codec.form({}))` reads the query as a typed record when it is needed, so it is never stale. A repeated key is a `List`, a missing key is `Try(_, [Missing])`, and a value that does not decode is `Err(Invalid(why))`. `Router.with_search(href, codec, record)` writes it back. A navigation that changes only the query keeps the page state and the scroll, and an `{#await}` that reads the search restarts on it.
@@ -1678,6 +1689,22 @@ On a value element, the compile error VALUE EVENT names the handler to use in pl
 | Multi-touch gestures | `Input.Pointers` | yes | yes | yes | yes |
 
 Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input.Pointers` for rotation), phases of a wheel gesture (momentum has no web API), `pointerType` strings other than mouse, pen and touch, and drag and drop. A list of recipes: [docs/RECIPES.md](RECIPES.md).
+
+### Events of the window: `<boink:window>`
+
+`<boink:window event="keydown" on={|e| ...} />` listens to the window while its block is mounted. The element draws nothing. `e` is a `Str`.
+
+| Host | `event` | `e` |
+|---|---|---|
+| Web | Any event that reaches the browser's `window` | For a key event the name of the key, such as `"Enter"` or `"a"`. For every other event `""`. A key press of an input method's composition is not sent |
+| Blitz | The events of the elements, such as keys, clicks and input. There is no `resize`, `focus` or `online` | As on the web |
+| DVUI | `focus` | `"true"` or `"false"`: the OS window has the keyboard focus or not. At the mount and on each change |
+| DVUI | `scheme` | `"dark"` or `"light"`, at the mount and on each change |
+| DVUI | `appearance` | Three parts with a tab between them: `dark` or `light`, `1` or `0` for reduced motion, and the scale in pixels per logical pixel. For example `dark\t0\t1.5`. At the mount and on each change |
+| DVUI | `files` | The paths of files dropped on the window that no element with `on_files` or `on_picked` took, one on each line |
+| DVUI | `quit` | `"system"` (an OS quit, such as SIGTERM or logout) or `"window"` (the main window was closed and has no `on_close`), when the app is about to end |
+
+macOS, Android and iOS have no window events: the element is the error `SUBSCRIPTION`. In L3 on DVUI, `Dvui.on_window_focus`, `Dvui.on_appearance`, `Dvui.on_quit` and `Dvui.on_files_dropped` give typed values, and `Dvui.on_resize` gives the size of the window, which has no template form.
 
 ### Keys on DVUI
 
@@ -2388,8 +2415,8 @@ An await block shows a pending part while a task runs, then the part for its res
 | In a settled part, the attribute holes of one element share one read set (the union). Each text hole has its own set, and a handler its write set (AW5) | - |
 | The parts of an L3 `Html.await` read all, unless the app puts a `Lift.scope` in the part | - |
 | An `{#each}` over a part value (`{:then hits}`, `{#each hits as h (h.id)}`) is read-only: a write to the item, `bind:`, `select=` and a handler with a `Ctx` parameter in the item are the error `AWAIT EACH` (AW6.4) | - |
-| In a component on html (AW6.3, `examples/comps`) and on DVUI (AW6.3d, `examples/dvui/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
-| A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md)) | AW6 |
+| In a component on html (AW6.3, `examples/comps`), on macOS and on DVUI (AW6.3d, `examples/dvui/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
+| A task that reads an `{#each}` item works on every target with templates, also in an `{:then}` or `{:catch}` part (`examples/rows`). The DVUI details are in [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md) | AW6 |
 
 The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`), and with a delay `View.await_delayed(ms, key, task!, pending, then, catch)` (`ms : s -> U64`). Examples: `examples/search` (template), `examples/settles_l3/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
 
@@ -2793,7 +2820,7 @@ A slot can take arguments. The component gives them in the render, and the snipp
 | Forwarding | `{@render children()}` in the content of another use gives the slot of this component to that component |
 | Component uses in content | Content can hold uses of components, with content of their own |
 | What a write calls | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state of the use and what the props of the use read. In the component, an `{#each}` around a slot render refreshes all its items on each write that reaches it |
-| Errors (`SLOT`) | At a use: a `{#snippet}` or content for a slot that the component does not have, a slot given two times, a snippet whose number of parameters is not the number of arguments, and more than one root where the slot is the whole body of a block. In content: a write of a slot argument (also `bind:`), and `select=` on an `{#each}` over a slot argument. In the component: a different number of arguments in two renders of one slot, a slot render that is not a call (`{@render name}`), and a slot in a part of an `{#await}` |
+| Errors (`SLOT`) | At a use: a `{#snippet}` or content for a slot that the component does not have, a slot given two times, a snippet whose number of parameters is not the number of arguments, and more than one root where the slot is the whole body of a block. In content: a write of a slot argument (also `bind:`), and `select=` on an `{#each}` over a slot argument. In the component: a different number of arguments in two renders of one slot, and a slot in a part of an `{#await}`. A slot render without the parentheses (`{@render name}`) is not a slot render: `name` is read as a value, and a slot is not one, so the error is `NOT IN SCOPE` |
 
 The targets: html (web and Blitz), DVUI and macOS. In an editor, the language server gives the type and the source of a slot argument on hover (the component's argument, when it is a path), and goes from the name of a `{#snippet}` at a use to the render of the slot in the component. Examples: `examples/slots`, `examples/slots_nested` (forwarding and nested uses), `examples/slots_args` (arguments). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 4.6.
 
@@ -2892,7 +2919,21 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 
 ## Launch screen and icon of a phone app
 
-An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later; a window background on Android 10 and 11). To use your own, put a resource of the same name in the host project (`drawable/splash_icon`, `color/boink_splash_background`, `mipmap/ic_launcher_foreground`, `color/ic_launcher_background`). On iOS replace `LaunchLogo`, `LaunchBackground` and `AppIcon` in `Assets.xcassets` of the host.
+An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. To use your own, give the packaging step a PNG file for each:
+
+| Image | Android (`apk.sh`, environment) | iOS (`ios.sh link`, option) |
+|---|---|---|
+| The icon | `APP_ICON=icon.png`: square, at least 432 x 432 px. The system cuts its corners, to a circle on many phones | `--icon icon.png`: 1024 x 1024 px, no transparency |
+| The image of the launch screen | `LAUNCH_IMAGE=launch.png`: square. Keep the art in its middle two thirds (576 x 576 px), because Android 12 and later cuts it to a circle | `--launch-image launch.png`: square. Its size in points is a third of its size in pixels, so 384 x 384 px shows at 128 pt |
+
+```sh
+APP_ICON=icon.png LAUNCH_IMAGE=launch.png sh <platform>/android/apk.sh apk out arm64-v8a=app-arm64.a
+sh <platform>/ios/ios.sh link sim app.a Notes.app --icon icon.png --launch-image launch.png
+```
+
+`boink dev` has no option of its own for these. Its Android build reads the two variables from the environment, and its iOS link shows the Boink logo.
+
+The background colors have no option. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later, a window background on Android 10 and 11), and the colors are the resources `color/boink_splash_background` and `color/ic_launcher_background` of the host project. On iOS the color is `LaunchBackground` in `Assets.xcassets` of the host.
 
 ## Run a web app in dev mode
 

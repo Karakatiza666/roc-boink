@@ -37,7 +37,8 @@ A program started from a launcher shows no standard error. On Linux the host als
 | No title bar at all | Start with `BOINK_DECOR=app` |
 | Wayland causes trouble | `BOINK_VIDEO=x11` runs the app through X11 |
 | `no file chooser` | Install `xdg-desktop-portal` with a backend, or `zenity` |
-| `Desktop.open!` or `notify!` fail | Install `xdg-utils` or `libnotify-bin` |
+| `Desktop.open!` or `notify!` fail on Linux | Install `xdg-utils` or `libnotify-bin` |
+| `Desktop.notify!` fails on Windows | Windows has no notifications in this platform |
 
 ## GPU
 
