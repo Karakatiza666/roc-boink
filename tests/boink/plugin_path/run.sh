@@ -18,6 +18,11 @@
 # | dep-dot   | `dep: .env`, `imp: .env`                   | PLUGIN PATH                          |
 # | dot-link  | `dep: notes.txt`, a link to .env           | PLUGIN PATH                          |
 # | claim-dot | Other.up, a link to .env                   | an error                             |
+# | pkg-out   | the package `probe` imports ../../../secret.txt | PLUGIN PATH, no runner           |
+# | pkg-link  | the package imports its link to secret.txt | PLUGIN PATH, no runner               |
+# | pkg-sub   | sub/X.roc of the package imports ../data.txt | passes                             |
+# | url-out   | a URL package in roc's cache imports ../../../../secret.txt | PLUGIN PATH, no runner |
+# | url-path  | the URL package names a path package out of it | PLUGIN PATH, no runner           |
 # | dep-old   | a stored `.deps` that names ../secret.txt  | PLUGIN PATH, then the next run passes |
 # | imp-out   | `imp: ../secret.txt`                       | PLUGIN PATH                          |
 # | imp-link  | `imp: link.txt`                            | PLUGIN PATH                          |
@@ -189,7 +194,44 @@ refused imp-out 'PLUGIN PATH' 'makes a module that imports the file `../secret.t
 echo 'imp: link.txt' > "$app/Page.up"
 refused imp-link 'PLUGIN PATH' 'imports the file `link.txt`' 'leaves the app directory'
 
+# The file imports of the packages of the runner (moduleImport). A refusal stops the build
+# before roc: there is no runner.
 echo 'dep: ok.txt' > "$app/Page.up"
+pkg=$app/plugins/probe
+no_runner() {
+	if [ -n "$(find "$app/.boink/app/runner" -name 'runner*' -type f 2>/dev/null)" ]; then say_bad "$1" "a runner was built"; fi
+}
+rm -rf "$app/.boink/app/runner"
+echo 'import "../../../secret.txt" as s : Str' > "$pkg/Extra.roc"
+refused pkg-out 'PLUGIN PATH' 'imports the file `../../../secret.txt` in Extra.roc' 'is not inside the package directory'
+no_runner pkg-out
+ln -s ../../../secret.txt "$pkg/link.txt"
+echo 'import "link.txt" as s : Str' > "$pkg/Extra.roc"
+refused pkg-link 'PLUGIN PATH' 'imports the file `link.txt` in Extra.roc' 'leaves the package directory'
+no_runner pkg-link
+rm "$pkg/link.txt" "$pkg/Extra.roc"
+mkdir -p "$pkg/sub"
+echo DATA > "$pkg/data.txt"
+printf 'import "../data.txt" as d : Str\n\nX :: [].{}\n' > "$pkg/sub/X.roc"
+if ! check pkg-sub; then say_bad pkg-sub "boink check failed"; else echo "ok pkg-sub"; fi
+rm -rf "$pkg/sub" "$pkg/data.txt"
+
+# A URL package is taken from roc's cache: a fake one there needs no download.
+fake=$work/cache/roc/packages/FakeHash
+mkdir -p "$fake"
+cp "$app/Build.roc" "$work/Build.roc.had"
+sed -i 's|^\tprobe: .*|&\n\tfake: "https://example.invalid/FakeHash.tar.zst",|' "$app/Build.roc"
+rm -rf "$app/.boink/app/runner"
+printf 'package\n\t[Fake]\n\t{}\n' > "$fake/main.roc"
+echo 'import "../../../../secret.txt" as s : Str' > "$fake/Fake.roc"
+XDG_CACHE_HOME=$(realpath "$work/cache") refused url-out 'PLUGIN PATH' 'imports the file `../../../../secret.txt` in Fake.roc' 'is not inside the package directory'
+no_runner url-out
+rm "$fake/Fake.roc"
+printf 'package\n\t[]\n\t{\n\t\tother: "../../../../app/plugins/probe/main.roc",\n\t}\n' > "$fake/main.roc"
+XDG_CACHE_HOME=$(realpath "$work/cache") refused url-path 'PLUGIN PATH' 'names the package `../../../../app/plugins/probe/main.roc`' 'is not inside the package directory'
+no_runner url-path
+cp "$work/Build.roc.had" "$app/Build.roc"
+
 echo 'TOPSECRET-7f3a' > "$work/Other.up"
 ln -s ../Other.up "$app/Other.up"
 refused claim-out 'Other.up is a link that leaves the app directory'
