@@ -10,6 +10,8 @@
 ./_boink/runtime.HASH.js
 ./_boink/stream.HASH.js
 ./_headers
+./docs/c&d ü.html
+./docs/c&d ü/index.html
 ./docs/intro.html
 ./docs/intro/index.html
 ./docs/loads.html
@@ -21,4 +23,5 @@
 ./login/index.html
 ./members.html
 ./members/index.html
+./sitemap.xml
 ./staticwebapp.config.json

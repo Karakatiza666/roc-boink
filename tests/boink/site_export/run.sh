@@ -12,7 +12,9 @@
 # | open      | the route has no `pages`                  | 404.html and `_boink_shell/` are the empty page, the hosts rewrite to it, "not rendered" |
 # | explain   | no flag                                   | the static parts are shown                       |
 # | without   | no `.export`                              | no page is rendered, no trace of export in the boot |
+# | own-sitemap | `www/sitemap.xml`                       | it is the site's, with a note in the summary     |
 # | hash, single | `.urls(Hash)`, `Web.single`            | EXPORT SITE                                      |
+# | origin    | an `origin` with a path                   | WEB ORIGIN                                       |
 #
 # BLESS=1 writes the goldens.
 set -u
@@ -40,7 +42,7 @@ golden() {
 good site
 names > "$work/files.got"; golden files
 sed -E 's/\.[0-9a-f]{8}\./.HASH./g' "$dist/_boink/boot.js" > "$work/boot.got"; golden boot
-has "$work/site.log" 'dist/ (4 pages rendered, 404.html)' site
+has "$work/site.log" 'dist/ (5 pages rendered, 404.html, sitemap.xml)' site
 has "$work/site.log" 'not rendered: /members (its guard redirects to /login)' site
 page=$dist/docs/intro.html
 has "$page" '<title>Intro &amp; &lt;start&gt;</title>' site
@@ -65,6 +67,22 @@ has "$dist/_headers" '/site/docs/:slug' site
 has "$page" '<meta name="description" content="About Intro &amp;' site
 has "$dist/index.html" '<meta data-boink-head name="description" content="The site">' site
 
+# The `origin`: a canonical link on each rendered page, the page's own one first, and the sitemap.
+has "$page" '<link rel="canonical" href="https://example.com/site/docs/intro" data-boink-head>' site
+has "$dist/index.html" '<link rel="canonical" href="https://example.com/site" data-boink-head>' site
+has "$dist/login.html" '<link rel="canonical" href="https://example.com/site/in" data-boink-head>' site
+[ "$(grep -o 'rel="canonical"' "$dist/login.html" | wc -l)" = 1 ] || bad "site: not one canonical link"
+hasnt "$dist/members.html" 'canonical' site
+hasnt "$dist/404.html" 'canonical' site
+cp "$dist/sitemap.xml" "$work/sitemap.got"; golden sitemap
+
+echo mine > "$app/www/sitemap.xml"
+good own-sitemap
+[ "$(cat "$dist/sitemap.xml")" = mine ] || bad "own-sitemap: not the app's"
+has "$work/own-sitemap.log" 'note: the site has your www/sitemap.xml; boink wrote none' own-sitemap
+hasnt "$work/own-sitemap.log" ', sitemap.xml)' own-sitemap
+rm "$app/www/sitemap.xml"
+
 cp "$doc" "$work/doc"
 sed -i 's/d.slug != "a b\/ü"/d.slug == "intro"/' "$doc"
 good gone
@@ -88,7 +106,7 @@ sums | cmp - "$work/before" || bad "page: the site changed"
 
 sed '/^pages/d' "$work/doc" > "$doc"
 good open
-has "$work/open.log" '(2 pages rendered, 404.html is the empty page; 200 rewrites for docs/[slug])' open
+has "$work/open.log" '(2 pages rendered, 404.html is the empty page, sitemap.xml; 200 rewrites for docs/[slug])' open
 has "$work/open.log" 'not rendered: docs/[slug] (no `pages`; 404.html answers it)' open
 has "$dist/_redirects" '/site/docs/:slug  /site/_boink_shell/  200' open
 has "$dist/404.html" 'Wait <main>...</main></main>' open
@@ -106,15 +124,17 @@ sed -i 's/\.export({ origin: "https:\/\/example.com" })//' "$app/Build.roc"
 good without
 has "$work/without.log" 'dist/ (index.html, ' without
 hasnt "$dist/index.html" '<h1>Home</h1>' without
+[ ! -e "$dist/sitemap.xml" ] || bad "without: a sitemap is left"
 for w in pages: title: boink-404; do hasnt "$dist/_boink/boot.js" "$w" without; done
 [ ! -e "$dist/docs" ] || bad "without: a page is left"
 
-for k in 'hash|Web.site("dist").urls(Hash).export({})|A page with a hash URL has no file of its own.' \
-         'single|Web.single("one.html").export({})|`Web.single` is one file.'; do
-  IFS='|' read -r n web text <<< "$k"
+for k in 'hash|EXPORT SITE|Web.site("dist").urls(Hash).export({})|A page with a hash URL has no file of its own.' \
+         'single|EXPORT SITE|Web.single("one.html").export({})|`Web.single` is one file.' \
+         'origin|WEB ORIGIN|Web.site("dist").export({ origin: "https://example.com/docs" })|The origin `https://example.com/docs` of `.export` has a path'; do
+  IFS='|' read -r n title web text <<< "$k"
   sed "s|Web.site(\"dist\").*export(.*) }|$web }|" "$work/Build.roc" > "$app/Build.roc"
   if build "$n"; then bad "$n: exit 0"; fi
-  has "$work/$n.log" 'EXPORT SITE' "$n"
+  has "$work/$n.log" "$title" "$n"
   has "$work/$n.log" "$text" "$n"
 done
 [ $fail = 0 ] && echo "site_export ok"

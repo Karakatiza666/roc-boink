@@ -66,6 +66,7 @@ async function test(name, start, f, { js = true, errors = [] } = {}) {
     h1: await page.locator('h1').allTextContents(),
     about: await page.locator('meta[name=description]').evaluateAll((all) => all.map((m) => m.content)),
     here: await page.locator('.here').allTextContents(),
+    canonical: await page.locator('link[rel=canonical]').evaluateAll((all) => all.map((l) => l.getAttribute('href'))),
   });
   const is = async (what, want) => {
     let got;
@@ -88,9 +89,9 @@ async function test(name, start, f, { js = true, errors = [] } = {}) {
   await context.close();
 }
 
-const intro = { url: '/site/docs/intro', title: 'Intro & <start>', h1: ['Intro & <start>'], about: ['About Intro & <start>'], here: ['Intro & <start>'] };
-const loads = { url: '/site/docs/loads', title: 'Loads', h1: ['Loads'], about: ['About Loads'], here: ['Loads'] };
-const home = { url: '/site', title: 'The site & more', h1: ['Home'], about: ['The site'], here: ['Home'] };
+const intro = { url: '/site/docs/intro', title: 'Intro & <start>', h1: ['Intro & <start>'], about: ['About Intro & <start>'], here: ['Intro & <start>'], canonical: ['https://example.com/site/docs/intro'] };
+const loads = { url: '/site/docs/loads', title: 'Loads', h1: ['Loads'], about: ['About Loads'], here: ['Loads'], canonical: ['https://example.com/site/docs/loads'] };
+const home = { url: '/site', title: 'The site & more', h1: ['Home'], about: ['The site'], here: ['Home'], canonical: ['https://example.com/site'] };
 const missing = 'the server responded with a status of 404';
 const adopted = async ({ page, ok }) => {
   const h = await page.evaluate(() => ({ ...app.hydration, gone }));
@@ -103,7 +104,7 @@ await test('no JavaScript', '/site/docs/intro', async ({ page, is }) => {
   await is('a link', loads);
 }, { js: false });
 
-await test('no JavaScript, an unknown URL', '/site/docs/typo', ({ is }) => is('the not-found page', { title: 'Not found', h1: ['Not found'] }), { js: false, errors: [missing] });
+await test('no JavaScript, an unknown URL', '/site/docs/typo', ({ is }) => is('the not-found page', { title: 'Not found', h1: ['Not found'], canonical: [] }), { js: false, errors: [missing] });
 
 await test('first visit', '/site/docs/intro', async (t) => {
   await adopted(t);
@@ -148,7 +149,8 @@ await test('a link to an unknown URL', '/site', async (t) => {
 }, { errors: [missing] });
 
 await test('a guarded page', '/site/members', async (t) => {
-  await t.is('the app goes on to the log-in page', { url: '/site/login', title: 'Log in', h1: ['Log in'] });
+  // The page's own canonical link, not one of boink's.
+  await t.is('the app goes on to the log-in page', { url: '/site/login', title: 'Log in', h1: ['Log in'], canonical: ['https://example.com/site/in'] });
   t.ok(!(await t.page.content()).includes('Wait'), "the shell's text goes");
 });
 

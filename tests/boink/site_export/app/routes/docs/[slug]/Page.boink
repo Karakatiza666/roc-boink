@@ -7,7 +7,7 @@ init : { slug : Str } -> Model
 init = |_| { n: 0 }
 
 pages : List({ slug : Str })
-pages = Nav.docs.keep_if(|d| d.slug != "a b/ü").map(|d| { slug: d.slug })
+pages = Nav.docs.keep_if(|d| d.slug != "a b/ü").map(|d| { slug: d.slug }).append({ slug: "c&d ü" })
 </script>
 
 <article>
