@@ -2,6 +2,7 @@
 //! and does nothing, and the lines that errors of a near miss get.
 
 const std = @import("std");
+const app_pathm = @import("app_path.zig");
 const Allocator = std.mem.Allocator;
 const parse = @import("parse.zig");
 const lex = @import("lex.zig");
@@ -56,7 +57,7 @@ pub fn belongs(a: Allocator, io: std.Io, dir: []const u8, app_dir: ?[]const u8) 
             if (src != null) return false;
         } else {
             if (src != null) return true;
-            const other = try std.fs.path.join(a, &.{ at, "app.roc" });
+            const other = try std.fs.path.join(a, &.{ at, app_pathm.name });
             if (std.Io.Dir.cwd().access(io, other, .{})) |_| return true else |_| {}
         }
         at = std.fs.path.dirname(at) orelse return false;

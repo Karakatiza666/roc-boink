@@ -2901,13 +2901,29 @@ cd my-app
 boink dev app.roc              # or: boink dev app.roc -- /about
 ```
 
+The app file is optional on every host. `boink check`, `build`, `test`, `run`, `dev` and `site` follow one rule:
+
+| Arguments | `app.roc` in the working directory | What happens |
+|---|---|---|
+| Name an app file | Any | The command takes that file |
+| Name no app file | There | The command takes it. The first line is `boink <command>: using app.roc of the working directory` |
+| Name no app file | Not there | `boink <command>: no app.roc in the working directory: give the app file` and exit code 2 |
+
+`main.roc` is not a default.
+
 boink prints the address on stderr at once, before the first build finishes:
 
 ```
 boink dev: http://127.0.0.1:8788/ (watching /home/you/my-app)
 ```
 
-The port is 8788 unless you give `--port=N`. A port that is in use gives `boink dev: port N is already in use` and exit code 1.
+The port is 8788 unless you give `--port=N`.
+
+| The port that is in use | What happens |
+|---|---|
+| The default, 8788 | boink takes the next free port, 8789 to 8807, and says so. The URL line shows the port |
+| Each port from 8788 to 8807 | `boink dev: ports 8788 to 8807 are all in use: give a free one with --port=N` and exit code 1 |
+| The port of `--port=N` | `boink dev: port N is already in use` and exit code 1. boink does not try another port |
 
 | What you do | What happens |
 |---|---|

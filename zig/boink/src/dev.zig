@@ -3,7 +3,9 @@
 //! docs/DEV-MODEL-KEEP.md 7; docs/MOBILE_DEV_DESIGN.md).
 //!
 //!   boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N]
-//!             [--max-builds=N] [--no-host-build] [boink build options] app.roc [-- app arguments]
+//!             [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]
+//!
+//! Without `app.roc`, `dev` takes `app.roc` of the working directory.
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (not subdirectories, no inotify), and on a change build
@@ -80,9 +82,15 @@ const mainm = @import("main.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
+const app_pathm = @import("app_path.zig");
+
+/// The web server's port without `--port`, and how many ports from it `dev` tries.
+const default_port: u16 = 8788;
+const default_port_tries: u16 = 20;
 
 const Opts = struct {
-    port: []const u8 = "8788",
+    /// `--port=N`; null: `default_port`, or the next free port after it.
+    port: ?[]const u8 = null,
     /// A level-2 edit reaches the page in about two polls, so the poll is short (a stat of
     /// each file of one directory).
     poll_ms: i64 = 25,
@@ -120,6 +128,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var o: Opts = .{};
     var pass: std.ArrayList([]const u8) = .empty;
     var app: ?[]const u8 = null;
+    // A word that is not an option and not the app: then `app.roc` is no default.
+    var has_word = false;
     var has_opt = false;
     var has_dep = false;
     var app_args: std.ArrayList([]const u8) = .empty;
@@ -156,11 +166,15 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             return usage(io);
         } else {
             if (std.mem.startsWith(u8, x, "--opt=")) has_opt = true;
+            if (!std.mem.startsWith(u8, x, "-")) has_word = true;
             try pass.append(a, x);
         }
     }
-    const app_path = app orelse return usage(io);
     const cwd = Io.Dir.cwd();
+    if (app == null and has_word) return usage(io);
+    const found = try app_pathm.resolve(a, io, cwd, "dev", app);
+    if (found.line.len > 0) try say(io, "{s}", .{found.line});
+    const app_path = found.path orelse return usage(io);
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
     const plat = flavor.appPlatform(app_src);
     // The host of the app's platform line (web when it names none of them; DVUI has no flavor row).
@@ -215,10 +229,16 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var server: ?*devserve.Server = null;
     defer if (server) |s| s.stop();
     if (host == .web) {
-        const port = std.fmt.parseInt(u16, o.port, 10) catch return usage(io);
-        const s = devserve.Server.start(std.heap.smp_allocator, io, .{ .port = port, .www = www_abs, .out = out_abs }) catch |e| switch (e) {
+        const port = if (o.port) |p| std.fmt.parseInt(u16, p, 10) catch return usage(io) else default_port;
+        // Only the default port moves to the next one: `--port` gets that port or an error.
+        const tries: u16 = if (o.port == null) default_port_tries else 1;
+        const s = devserve.Server.startRange(std.heap.smp_allocator, io, .{ .port = port, .www = www_abs, .out = out_abs }, tries) catch |e| switch (e) {
             error.AddressInUse => {
-                try say(io, "boink dev: port {s} is already in use\n", .{o.port});
+                if (tries == 1) {
+                    try say(io, "boink dev: port {d} is already in use\n", .{port});
+                } else {
+                    try say(io, "boink dev: ports {d} to {d} are all in use: give a free one with --port=N\n", .{ port, port + tries - 1 });
+                }
                 return 1;
             },
             error.ConcurrencyUnavailable => {
@@ -231,6 +251,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             },
         };
         server = s;
+        if (o.port == null and s.port() != port) try say(io, "boink dev: port {d} is in use: serving on {d}\n", .{ port, s.port() });
         try say(io, "boink dev: http://127.0.0.1:{d}/ (watching {s})\n", .{ s.port(), app_dir });
     }
 
@@ -1262,7 +1283,7 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]\n", .{});
     return 2;
 }
 

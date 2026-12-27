@@ -38,7 +38,7 @@ The page mounts the app from its templates in the browser. Nothing is rendered b
 tools/zig/zig build host boink                     # the web hosts and the boink tool
 tools/zig/zig build web-apps                       # every app in examples/ into build/speed/
 node platforms/web/www/serve.mjs 8788 speed        # http://localhost:8788/counter_l3/, /todomvc/, ...
-zig-out/bin/boink dev examples/todomvc/app.roc     # build, serve on :8788, rebuild and reload on each save
+zig-out/bin/boink dev examples/todomvc/app.roc     # build, serve on :8788 (or the next free port), rebuild and reload on each save
 ```
 
 `serve.mjs` serves each example under its own prefix: `examples/<app>/www/test-page.html`, else `examples/<app>/www/index.html` (or `platforms/web/www/index.html`), `runtime.js` and `build/<opt>/<app>.wasm`. The default page mounts with `check: true` (the render law after each update; add `?nocheck` to the URL to turn it off). It is a development server: `cache-control: no-store`, no compression, and test routes for the examples (`/quote`, `/slow`, `/search`, `/signup`).

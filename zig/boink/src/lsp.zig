@@ -41,6 +41,7 @@
 //! `roux lsp`, whose framing and positions this follows).
 
 const std = @import("std");
+const app_pathm = @import("app_path.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -901,7 +902,7 @@ const Server = struct {
         }
         if (c.status.len > 0 and diags.len == 0) {
             // No report to show (roc missing, time limit): say so on the app file.
-            const app = findApp(a, s.io, c.app_dir) orelse "app.roc";
+            const app = findApp(a, s.io, c.app_dir) orelse app_pathm.name;
             const abs = std.fs.path.resolve(a, &.{ c.app_dir, app }) catch c.app_dir;
             var l: std.ArrayList(FileDiag) = .empty;
             l.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK CHECK", .body = c.status }) catch {};
@@ -1129,7 +1130,7 @@ fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *I
 fn findApp(a: Allocator, io: Io, dir_path: []const u8) ?[]const u8 {
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return null;
     defer dir.close(io);
-    for ([_][]const u8{ "app.roc", "main.roc" }) |n| {
+    for ([_][]const u8{ app_pathm.name, "main.roc" }) |n| {
         dir.access(io, n, .{}) catch continue;
         return n;
     }
