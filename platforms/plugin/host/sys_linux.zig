@@ -35,3 +35,10 @@ pub fn unpages(p: [*]u8, len: usize) void {
 pub fn exit(code: u8) noreturn {
     linux.exit_group(code);
 }
+
+pub fn stackLimit() ?usize {
+    var rl: linux.rlimit = undefined;
+    if (@as(isize, @bitCast(linux.getrlimit(.STACK, &rl))) < 0) return null;
+    if (rl.cur == linux.RLIM.INFINITY) return null;
+    return std.math.cast(usize, rl.cur);
+}

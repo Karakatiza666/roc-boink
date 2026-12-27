@@ -107,11 +107,20 @@ With B the host does not need `relocate` and the naked `entry`. The comptime che
 
 | OS | Main thread stack |
 |---|---|
-| Linux | 8 MiB (the usual `ulimit -s`) |
+| Linux | the soft `ulimit -s`, usually 8 MiB |
 | macOS | 8 MiB |
 | Windows | 1 MiB (lld-link default; roc gives no `/stack:`) |
 
-A plugin with deep recursion (the markdown parser, mermaid) can overflow on Windows where it passes on Linux. Decided (Q3): the host runs `roc_plugin_main` on one thread with a fixed stack on every target (`std.Thread.spawn` with `stack_size`), so all OSes have the same limit. 8 MiB keeps today's Linux limit. Zig's start code sets up TLS, so `std.Thread` works with no C library on Linux. A stack overflow ends the runner with no reply; boink already reports that as PLUGIN CRASH with the exit status.
+A plugin with deep recursion (the markdown parser, mermaid) can overflow on Windows where it passes on Linux. Decided (Q3): the host runs `roc_plugin_main` on one thread with a stack of at least 8 MiB on every target, so all OSes have the same lower limit. 8 MiB keeps today's Linux limit. Zig's start code sets up TLS, so `std.Thread` works with no C library on Linux. A stack overflow ends the runner with no reply; boink already reports that as PLUGIN CRASH with the exit status.
+
+| Point | Rule (P2, and the stack fix after P4) |
+|---|---|
+| Size | `stackSize` in `main.zig`: the larger of 8 MiB and the soft `RLIMIT_STACK`, when that limit is finite (Linux, macOS). `ulimit -s unlimited` gives 8 MiB. Windows has no such limit: 8 MiB |
+| Why the soft limit | The old runner ran Roc on the main thread, so `ulimit -s 65536` gave 64 MiB. A user who sets a large limit for a deep plugin keeps it |
+| Thread | Linux: `std.Thread` (an `mmap` stack, one guard page). macOS: `std.Thread` over `pthread_create` of libSystem. Windows: kernel32 `CreateThread` with the size as a reservation (no ntdll, section 4.4) |
+| Guard | One guard page is enough: Roc 12-16 emits stack probes. Seen in the disassembly of linked runners: `--opt=speed` (LLVM) has inline probes (`sub rsp,0x1000` and a store, on x86_64; `sub sp, sp, #1, lsl #12` and `str xzr` on aarch64), and `--opt=dev` has a probe loop in each frame over 4 KiB. So a large frame never jumps over the guard page. Windows code has `__chkstk` from LLVM in any case |
+| Tested by hand (x64musl, a plugin with recursion that is not a tail call) | depth 400,000 passes at 8 MiB; depth 1,000,000 ends with SIGSEGV (exit 139) at `ulimit -s 8192` and passes at `ulimit -s 65536`; depth 2,000,000 passes at 64 MiB |
+| Zig's start code | `std_options` turns off the segfault handler and the signal stack (`enable_segfault_handler = false`, `signal_stack_size = null`). `platforms/web/host/export.zig` re-exports `std_options` and `main` |
 
 ### 4.4 Windows details
 
@@ -195,7 +204,7 @@ Tests against a local regression:
 | Test | Command (new or changed) | What it proves |
 |---|---|---|
 | Host builds | `zig build plugin-host` builds the five `libhost.a` and `kernel32.lib` | Each target compiles; the host unit test runs on the build machine |
-| Cross links | `scripts/plugin-cross.sh` (new), step `plugin-cross` of `scripts/ci.sh`: `roc build --target=<t> --opt=speed` of the `Build.roc` of `examples/plugin` and of `examples/docs_md` (markdown, with float code) for each target | roc links each runner with the shipped inputs only. Missing symbols (`_fltused`, `__chkstk`) show here |
+| Cross links | `scripts/plugin-cross.sh` (new), step `plugin-cross` of `scripts/ci.sh`: `roc build --target=<t>` of the `Build.roc` of `examples/plugin` and of `examples/docs_md` (markdown, with float code) for each target. The opt level is boink's (`runnerOpt`): `--opt=dev` for `examples/docs_md`, which uses `markdown-mermaid` | roc links each runner with the shipped inputs only. Missing symbols (`_fltused`, `__chkstk`) show here |
 | Formats | the same script: ELF machine and no `PT_INTERP` (Linux), Mach-O cpu type and `macho-adhoc-check.py` (arm64mac), PE machine and `pe-imports.py <exe> kernel32.dll` (x64win) | The runner is the right kind of file and has only the imports we ship |
 | x64musl run | `tests/plugin/run.sh` as today | No change on Linux x64 |
 | CRLF and target unit tests | `zig build boink-test` (unit tests of `runner.zig`, `roc_target.zig`, mutants) | Section 4.4 and section 5 |
@@ -237,7 +246,7 @@ macOS runners are scarce: the `plugin` job runs only when `ci/macos-jobs` names 
 | `roc-boink-plugin` | `targets/{x64musl,arm64musl,x64mac,arm64mac,x64win}/libhost.a`, `targets/x64win/kernel32.lib`. `release-plugin.sh` already reads the targets from `main.roc`; it must also copy the extra inputs of a target (the `.lib` files) |
 | Normalization | `release-normalize.py` handles ELF archives today. Mach-O and COFF members of a static library: as for the boink tool hosts (`release-boink-tool.sh` stages and normalizes all five) |
 | Notices | `kernel32.lib` comes from mingw-w64 `.def` files: the notice that `roc-boink-tool` has for it. The host has no musl: the `musl` notice of `release-plugin.sh` can stay or go (Zig's compiler_rt ports) |
-| Size | x64musl `libhost.a` is 432,548 B (local build of 2026-12-15, before normalization). The other four should be near that. Estimate: the bundle grows about four times in raw size. Not measured. The growth is accepted (Q7). P9 adds a `perf/sizes.tsv` row for the bundle with no budget. The roc per-package default limit is 10 MB decompressed; the estimate is far under it |
+| Size | `libhost.a` with Zig's start code (P3, local build, before normalization): x64musl 449,476 B, arm64musl 458,370 B. Before P2 x64musl was 432,548 B. The other three should be near that. Estimate: the bundle grows about four times in raw size. Not measured. The growth is accepted (Q7). P9 adds a `perf/sizes.tsv` row for the bundle with no budget. The roc per-package default limit is 10 MB decompressed; the estimate is far under it |
 | `package.toml` | tags: drop `linux`; add `macos`, `windows` |
 | URLs and manifest | No change of form: one platform bundle for all targets, as `roc-boink-tool` |
 | Build steps | `release-platforms.sh` `plugin_steps` stays `tools/zig/zig build plugin-host` (it builds all targets) |

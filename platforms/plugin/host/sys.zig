@@ -23,3 +23,6 @@ pub const pages = sys.pages;
 pub const unpages = sys.unpages;
 /// Ends the process, with all its threads.
 pub const exit = sys.exit;
+/// The soft stack limit of the process (`ulimit -s`) in bytes; null when it has none or the
+/// system has no such limit.
+pub const stackLimit = sys.stackLimit;

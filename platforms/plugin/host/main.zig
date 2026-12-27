@@ -6,7 +6,7 @@
 //! No C library: the host has its own allocator over pages, and its system calls are in
 //! sys.zig. Zig's start code is in the library (`main`), so `roc build` links the runner as
 //! one static executable (a static PIE) from `libhost.a` and the app
-//! (platforms/plugin/main.roc `targets`). Roc runs on a thread with a stack of `stack_size`,
+//! (platforms/plugin/main.roc `targets`). Roc runs on a thread with a stack of `stackSize`,
 //! so each system has the same limit of recursion.
 //!
 //! | Event                          | Reply line                                   | Exit |
@@ -37,8 +37,21 @@ pub const std_options: std.Options = .{
     .signal_stack_size = null,
 };
 
-/// The stack of the thread that runs Roc.
+/// The stack of the thread that runs Roc, at least. On Linux and macOS a larger soft stack
+/// limit (`ulimit -s`) gives a larger stack (`stackSize`), as the main thread of the process
+/// has. Windows has no such limit: 8 MiB there.
+///
+/// Roc's code has stack probes (each 4 KiB of a large frame is touched in order), so the
+/// guard page below the stack stops an overflow on each target.
 pub const stack_size: usize = 8 << 20;
+
+/// The stack of the thread that runs Roc: `stack_size`, or the soft stack limit when it is
+/// larger and finite.
+pub fn stackSize(limit: ?usize) usize {
+    const want = @max(stack_size, limit orelse 0);
+    // A whole number of 64 KiB, so each system takes it as it is.
+    return std.mem.alignForward(usize, want, 64 << 10);
+}
 
 /// The live memory of the runner, at most (design 7: the memory cap of the runner).
 pub const mem_max: usize = 1 << 30;
@@ -237,7 +250,7 @@ const protocol = 1;
 
 /// The entry of Zig's start code. (A test binary has the test runner's entry.)
 pub fn main() void {
-    const t = std.Thread.spawn(.{ .stack_size = stack_size }, run, .{}) catch fail("crash", "the runner cannot start its thread", 3);
+    const t = std.Thread.spawn(.{ .stack_size = stackSize(sys.stackLimit()) }, run, .{}) catch fail("crash", "the runner cannot start its thread", 3);
     // `run` ends the process.
     t.join();
 }
@@ -245,6 +258,13 @@ pub fn main() void {
 fn run() void {
     const code = roc_plugin_main(protocol);
     sys.exit(@intCast(code & 0xff));
+}
+
+test "stackSize: 8 MiB at least, or the soft limit" {
+    try std.testing.expectEqual(@as(usize, 8 << 20), stackSize(null));
+    try std.testing.expectEqual(@as(usize, 8 << 20), stackSize(4 << 20));
+    try std.testing.expectEqual(@as(usize, 64 << 20), stackSize(64 << 20));
+    try std.testing.expectEqual(@as(usize, (64 << 20) + (64 << 10)), stackSize((64 << 20) + 1));
 }
 
 test "the allocator: classes, reuse, large blocks, live bytes" {
