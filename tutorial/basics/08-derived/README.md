@@ -1,6 +1,6 @@
 # 8. Derived values
 
-Some values follow from the model: a total, a count, a label. Do not store them. Compute them.
+Do not store a value that follows from the model, such as a total, a count or a label. Compute it.
 
 ```html
 <script lang="roc">
@@ -36,15 +36,15 @@ init! = |_args, _ctx| {
 </main>
 ```
 
-There are two tools.
+There are two tools for this.
 
-A function in the `<script>` is a plain Roc function. `total` takes the model, which you can pass as `model`, and gives a number. Use it in any hole.
+A function in the `<script>` is a plain Roc function. `total` takes the model, which you can pass as `model`, and returns a number. Use it in any hole, `{...}`.
 
-`{@const line = ...}` is a name for a value inside a block, such as the body of an `{#each}`. It keeps a hole from repeating a formula.
+`{@const line = ...}` gives a name to a value inside a block, such as the body of an `{#each}`. With the name, you do not have to repeat a formula in your holes.
 
-Boink reads what `total` looks at, so after a click on "+" only the places that depend on `items` run again. A write to some other field would leave `total` alone.
+boink finds which fields `total` reads, so after a click on "+" only the places that depend on `items` are computed again. A write to another field would not run `total` again.
 
-Because the total is computed and never stored, it cannot drift out of date.
+Because the total is computed and never stored, it cannot become out of date.
 
 ## Try it
 
