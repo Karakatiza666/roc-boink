@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Fixed
+
+- Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
+
 ### Plugins
 
 - An app with a `Build.roc` builds on arm64 Linux too, not only on x86_64 Linux. The runner is cross-linked in CI; it is not yet run on an arm64 machine.

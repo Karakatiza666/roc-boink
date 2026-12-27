@@ -6,7 +6,7 @@ import os, shutil, subprocess, sys
 
 muts = [
     ("resolve: the real path is not checked", "if (!allowed(at, try roots(a, top))) return", "if (false) return"),
-    ("resolve: the text is not checked", "if (textProblem(path)) |why| return", "if (false) if (textProblem(path)) |why| return"),
+    ("resolve: the text is not checked", "orelse formProblem(path) orelse depthProblem(path)) |why| return", "orelse formProblem(path) orelse depthProblem(path)) |why| if (why.len == 0) return"),
     ("resolve: a link is not followed", "at = r;\n", "at = if (r.len > 0) next else r;\n"),
     ("resolve: a link with no target is a new file", "if (is_link) return .{", "if (false) return .{"),
     ("resolve: `..` after a link is read as text", "at = std.fs.path.dirname(at) orelse at;\n", ""),
@@ -20,6 +20,13 @@ muts = [
     ("text: a drive letter", "and std.ascii.isAlphabetic(path[0])) return", "and false) return"),
     ("text: `..` above the app", "if (depth == 0) return leaves;", "if (depth == 0) continue;"),
     ("name: a `/`", "c == '/' or c == '\\\\' or c == ':'", "c == '\\\\' or c == ':'"),
+    ("hidden: the text is not checked", "if (hasHidden(false, named)) return", "if (false) return"),
+    ("hidden: the real path is not checked", "if (hiddenBelow(at, top)) return", "if (false) return"),
+    ("hidden: every dot name is allowed", "if (p[0] == '.') {", "if (p[0] == 0) {"),
+    ("hidden: the exception at any depth", "if (depth != 0 or !std.mem", "if (!std.mem"),
+    ("hidden: all of .boink is allowed", "if (!std.mem.eql(u8, next, \"node_modules\")) return true;", "if (next.len == 0) return true;"),
+    ("hidden: the exception ends the check", "if (!std.mem.eql(u8, next, \"node_modules\")) return true;", "return !std.mem.eql(u8, next, \"node_modules\");"),
+    ("hidden: a claimed file's target", "return if (hiddenBelow(real, top)) .hidden else null;", "return if (real.len == 0) .hidden else null;"),
     ("imports: a comment before the path", "} else if (src[q] == '#') {", "} else if (src[q] == 0) {"),
 ]
 

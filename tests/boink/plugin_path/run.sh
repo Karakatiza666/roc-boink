@@ -15,12 +15,16 @@
 # | dep-out   | `dep: ../secret.txt`                       | PLUGIN PATH                          |
 # | dep-abs   | `dep: <absolute path of secret.txt>`       | PLUGIN PATH                          |
 # | dep-link  | `dep: link.txt`, a link to ../secret.txt   | PLUGIN PATH                          |
+# | dep-dot   | `dep: .env`, `imp: .env`                   | PLUGIN PATH                          |
+# | dot-link  | `dep: notes.txt`, a link to .env           | PLUGIN PATH                          |
+# | claim-dot | Other.up, a link to .env                   | an error                             |
 # | dep-old   | a stored `.deps` that names ../secret.txt  | PLUGIN PATH, then the next run passes |
 # | imp-out   | `imp: ../secret.txt`                       | PLUGIN PATH                          |
 # | imp-link  | `imp: link.txt`                            | PLUGIN PATH                          |
 # | claim-out | Other.up, a link to a file outside the app | an error                             |
 #
-# No case but `inside` leaves the text of secret.txt in a file of the app.
+# .env has the text of secret.txt too.
+# No case but `inside` leaves that text in a file of the app (.env aside).
 set -u
 boink=$1 roc=$2 work=$3
 fail=0
@@ -31,6 +35,8 @@ echo TOPSECRET-7f3a > "$work/secret.txt"
 echo INSIDE-DEP > "$app/ok.txt"
 echo INSIDE-IMPORT > "$app/text.txt"
 ln -s ../secret.txt "$app/link.txt"
+cp "$work/secret.txt" "$app/.env"
+ln -s .env "$app/notes.txt"
 
 cat > "$app/Build.roc" <<EOF_ROC
 app [build] {
@@ -127,7 +133,7 @@ say_bad() {
 }
 # The text of the secret in no file of the app and in no message (grep -r follows no link).
 no_leak() {
-	if grep -rqa TOPSECRET "$app" "$work/$1.log"; then say_bad "$1" "the bytes of secret.txt are in the app or the log"; return 1; fi
+	if grep -rqa --exclude=.env TOPSECRET "$app" "$work/$1.log"; then say_bad "$1" "the bytes of secret.txt are in the app or the log"; return 1; fi
 }
 # refused CASE TEXT...: the check fails, with each TEXT, and nothing leaks.
 refused() {
@@ -160,6 +166,15 @@ refused dep-abs 'PLUGIN PATH' 'is an absolute path'
 echo 'dep: link.txt' > "$app/Page.up"
 refused dep-link 'PLUGIN PATH' '`link.txt`' 'leaves the app directory'
 
+echo 'dep: .env' > "$app/Page.up"
+refused dep-dot 'PLUGIN PATH' '`.env`' 'names a hidden file or directory'
+echo 'imp: .env' > "$app/Page.up"
+refused dep-dot 'PLUGIN PATH' 'imports the file `.env`' 'names a hidden file or directory'
+echo 'dep: notes.txt' > "$app/Page.up"
+refused dot-link 'PLUGIN PATH' '`notes.txt`' 'to a hidden file or directory'
+echo 'imp: notes.txt' > "$app/Page.up"
+refused dot-link 'PLUGIN PATH' 'imports the file `notes.txt`' 'to a hidden file or directory'
+
 echo 'dep: ok.txt' > "$app/Page.up"
 if ! check dep-old; then
 	say_bad dep-old "boink check failed"
@@ -178,5 +193,8 @@ echo 'dep: ok.txt' > "$app/Page.up"
 echo 'TOPSECRET-7f3a' > "$work/Other.up"
 ln -s ../Other.up "$app/Other.up"
 refused claim-out 'Other.up is a link that leaves the app directory'
+rm "$app/Other.up"
+ln -s .env "$app/Other.up"
+refused claim-dot 'Other.up is a link to a hidden file or directory'
 
 exit "$fail"

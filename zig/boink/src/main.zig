@@ -2298,22 +2298,22 @@ fn claimedAt(ctx: *Ctx, table: *pluginm.Table, app_dir: []const u8, file: []cons
         // As given, a path may have `..`: it is then not in the folder.
         if (std.mem.startsWith(u8, in, "../") or std.mem.indexOf(u8, in, "/../") != null) continue;
         const c = try inFolder(ctx, t, app_dir, f, r) orelse return .failed;
-        if (try foldersm.inside(a, ctx.io, app_dir, c.path)) return .{ .file = c };
-        try linkLeaves(ctx, c.path);
-        return .failed;
+        if (try refusedClaim(ctx, app_dir, c.path)) return .failed;
+        return .{ .file = c };
     };
     // A file of a subdirectory that is no folder of the plugin.
     if (std.mem.indexOfScalar(u8, rel, '/') != null and !std.mem.startsWith(u8, rel, "../")) return .none;
     const path = try foldersm.shown(a, app_dir, base);
-    if (!try foldersm.inside(a, ctx.io, app_dir, path)) {
-        try linkLeaves(ctx, path);
-        return .failed;
-    }
+    if (try refusedClaim(ctx, app_dir, path)) return .failed;
     return .{ .file = .{ .path = path, .rel = base, .module = std.fs.path.stem(base), .plugin = t } };
 }
 
-fn linkLeaves(ctx: *Ctx, path: []const u8) !void {
-    try ctx.err.print(ctx.a, "boink: {s} is a link that leaves the app directory. A plugin gets files of the app only\n", .{path});
+/// True after a message: the claimed file `path` is a link that no plugin may follow
+/// (plugin_path.zig `fileProblem`).
+fn refusedClaim(ctx: *Ctx, app_dir: []const u8, path: []const u8) !bool {
+    const why = try plugin_pathm.fileProblem(ctx.a, ctx.io, app_dir, path) orelse return false;
+    try ctx.err.print(ctx.a, "boink: {s} {s}\n", .{ path, foldersm.linkProblem(why == .hidden) });
+    return true;
 }
 
 /// `claimedAt` with the plugins of `ctx`; null when it is no such file.
@@ -2352,8 +2352,7 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
         };
         const name = try ctx.a.dupe(u8, e.name);
         const path = try foldersm.shown(ctx.a, dir_path, name);
-        if (e.kind == .sym_link and !try foldersm.inside(ctx.a, ctx.io, dir_path, path)) {
-            try linkLeaves(ctx, path);
+        if (e.kind == .sym_link and try refusedClaim(ctx, dir_path, path)) {
             failed = true;
             continue;
         }
@@ -2532,7 +2531,7 @@ fn refusedImports(ctx: *Ctx, dir: []const u8, app_dir: []const u8, file: []const
         const written = if (prefixed) p[prefix.len..] else p;
         // A path that boink did not prefix is from the stage.
         const from_app = if (prefixed or prefix.len == 0 or std.mem.startsWith(u8, p, "/")) written else try std.fmt.allocPrint(ctx.a, ".boink/{s}/{s}", .{ std.fs.path.basename(dir), p });
-        switch (try plugin_pathm.resolve(ctx.a, ctx.io, app_dir, from_app)) {
+        switch (try plugin_pathm.resolveAs(ctx.a, ctx.io, app_dir, from_app, written)) {
             .ok => {},
             .refused => |why| {
                 try refusePath(ctx, file, src, plugin, "makes a module that imports the file", .{ .path = written, .why = why });

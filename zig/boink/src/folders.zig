@@ -89,8 +89,8 @@ pub fn list(a: std.mem.Allocator, io: Io, err: ?*std.ArrayList(u8), app_dir: []c
         return err == null;
     };
     defer dir.close(io);
-    if (err) |e| if (!try inside(a, io, app_dir, path)) {
-        try e.print(a, "boink: {s} is a link that leaves the app directory. A plugin gets files of the app only\n", .{path});
+    if (err) |e| if (try plugin_pathm.fileProblem(a, io, app_dir, path)) |why| {
+        try e.print(a, "boink: {s} {s}\n", .{ path, linkProblem(why == .hidden) });
         return false;
     };
     try w.walk(dir, folder);
@@ -107,18 +107,12 @@ pub fn shown(a: std.mem.Allocator, app_dir: []const u8, rel: []const u8) ![]cons
     return if (app_dir.len == 0 or std.mem.eql(u8, app_dir, ".")) rel else std.fs.path.join(a, &.{ app_dir, rel });
 }
 
-/// Whether the file `path` is in `app_dir` when each link is followed. A path that is not there is:
-/// reading it is an error of its own.
-pub fn inside(a: std.mem.Allocator, io: Io, app_dir: []const u8, path: []const u8) !bool {
-    const real = Io.Dir.cwd().realPathFileAlloc(io, path, a) catch |e| switch (e) {
-        error.OutOfMemory => return e,
-        else => return true,
-    };
-    const top = Io.Dir.cwd().realPathFileAlloc(io, if (app_dir.len == 0) "." else app_dir, a) catch |e| switch (e) {
-        error.OutOfMemory => return e,
-        else => return false,
-    };
-    return plugin_pathm.allowed(real, try plugin_pathm.roots(a, top));
+/// The end of the message of a link that no plugin may follow (plugin_path.zig `fileProblem`).
+pub fn linkProblem(hidden: bool) []const u8 {
+    return if (hidden)
+        "is a link to a hidden file or directory. A plugin gets no name that starts with a dot"
+    else
+        "is a link that leaves the app directory. A plugin gets files of the app only";
 }
 
 const Walk = struct {
@@ -166,8 +160,8 @@ const Walk = struct {
                             w.failed = true;
                             continue;
                         }
-                        if (!try inside(w.a, w.io, w.app_dir, full)) {
-                            try err.print(w.a, "boink: {s} is a link that leaves the app directory. A plugin gets files of the app only\n", .{full});
+                        if (try plugin_pathm.fileProblem(w.a, w.io, w.app_dir, full)) |why| {
+                            try err.print(w.a, "boink: {s} {s}\n", .{ full, linkProblem(why == .hidden) });
                             w.failed = true;
                             continue;
                         }
