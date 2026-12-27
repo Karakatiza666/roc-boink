@@ -1,6 +1,6 @@
 # 3. Dialogs
 
-A native app often asks "Are you sure?". HTML has a `<dialog>` element for that, and the context can open it as a modal.
+This lesson shows how to open a dialog with the HTML `<dialog>` element, for example to ask "Are you sure?". The context can open the dialog as a modal.
 
 ```html
 <script lang="roc">
@@ -34,11 +34,11 @@ init! = |_args, _ctx| { deleted: Bool.False }
 
 `ctx.show_modal!` takes a selector and opens that dialog on top of the page. While it is open, the rest of the page ignores clicks and Tab, the focus is inside the dialog, and Escape closes it.
 
-These handlers take `ctx` as a second parameter, so they can do things in the outside world. You met that in lesson 4 of the basics. `ctx.close_modal!` closes the dialog again, and the same handler also writes to the model.
+These handlers take `ctx` as a second parameter, so they can use effects, such as opening a dialog. You met that in lesson 4 of the basics. `ctx.close_modal!` closes the dialog again, and the same handler also writes to the model.
 
 A button inside `<form method="dialog">` closes the dialog with no handler at all.
 
-The same two calls work in a browser, so this page is not desktop-only. What is special on the desktop is that the dialog is drawn by Blitz in your window, not by an operating system popup.
+The same two calls work in a browser, so this page is not desktop-only. On the desktop, Blitz draws the dialog in your window. It is not a popup of the operating system.
 
 ## Try it
 

@@ -1,6 +1,6 @@
 # 2. The same view
 
-A desktop page is written exactly like a web page. This one has an input, a list and some CSS:
+You write a desktop page exactly like a web page. This one has an input, a list and some CSS:
 
 ```html
 <main>
@@ -21,11 +21,11 @@ A desktop page is written exactly like a web page. This one has an input, a list
 </main>
 ```
 
-Nothing here mentions the desktop. `bind:value`, `{#each}` and `<style>` work as they do in a browser, and the same file runs on the web platform if you change the platform line of `app.roc` back.
+Nothing here mentions the desktop. `bind:value`, `{#each}` and `<style>` work as they do in a browser, and the same file runs on the web platform. To do that, change the platform line of `app.roc` back.
 
 Blitz keeps your markup as you write it and lays it out with CSS, so familiar rules apply: flexbox, margins, fonts, colors.
 
-A few browser features are not there. Date and color pickers, `contenteditable` and `popover` show nothing, so use plain inputs or controls of your own.
+A few browser features are not available. Date and color pickers, `contenteditable` and `popover` show nothing, so use plain inputs or controls of your own.
 
 Run it with `boink dev --host=blitz app.roc`.
 
