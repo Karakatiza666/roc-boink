@@ -1599,6 +1599,69 @@ The parent gives the prop: `<Counter bind:count={count} />`.
 | `# Guide {#guide}` | `<h1 id="guide">`; a link `[the guide](#guide)` goes to it |
 | A fenced code block with `roc` after the fence | `<pre><code class="language-roc">`, with no highlight. Braces in code are text, not holes |
 
+### A list of the headings
+
+Each page has its headings as a value, `Intro.headings`. Give it to a component that frames the page (`DocPage.boink`):
+
+```
+<script lang="roc" component>
+Props : {
+	title : Str,
+	headings : List({ level : U64, id : Str, text : Str }),
+}
+</script>
+
+<div>
+	<nav aria-label="On this page">
+		<ul>
+			{#each headings as h (h.id)}
+				<li><a href={"#${h.id}"}>{h.text}</a></li>
+			{/each}
+		</ul>
+	</nav>
+	{@render children()}
+</div>
+```
+
+```
+<DocPage title={Guide.meta.title} headings={Guide.headings.keep_if(|h| h.level == 2)}><Guide /></DocPage>
+```
+
+Filter the list where you pass it, not in the `{#each}`.
+
+### Your own headings and links in a page
+
+Write the element as a component, here `H2.boink`:
+
+```
+<script lang="roc" component>
+Props : { id : Str, text : Str }
+</script>
+
+<h2 id={id}>
+	<a href="#{id}" aria-label="Link to {text}">#</a> {@render children()}
+</h2>
+```
+
+Name it in `Build.roc`. `Static` copies its markup into each page when the app builds:
+
+```roc
+import "H2.boink" as h2 : Str
+
+build : Build
+build = Build.{
+	plugins: [
+		BoinkPlugin.use(Markdown.plugin, {
+			holes: Bool.True,
+			elements: { h2: Static("H2", h2) },
+			link: |to| if (to.starts_with("/") and !["/intro", "/guide"].contains(to)) Err("The site has no page `${to}`.") else Ok(to),
+		}),
+	],
+}
+```
+
+With `link`, a dead link stops the build at its line in the `.md` file. All elements, their props, and the option `highlight`: [GUIDE.md](GUIDE.md#your-own-elements-links-and-highlight).
+
 ### Errors
 
 boink tells each error at the `.md` file: `Intro.md:3:8` for a front matter value that is not in the subset (FRONT MATTER), the place of a `{` with no `}` (UNCLOSED HOLE), and boink's and roc's errors in a hole at its line and column. In `boink dev`, a change of prose is a markup swap with no build; a change of a hole is a build.

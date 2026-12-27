@@ -22,6 +22,14 @@
 - `mandelbrot`: `Render.move!` and `Render.escaped!` are one command list each. A GPU handle for the package needs `read!` too (for `Check`).
 - `zig build spec-web-gpu` has 14 parts: 11 to 14 are the mutants of `examples/mandelbrot`.
 
+### Markdown pages
+
+- The markdown plugin gives the headings of a page as a value: `Intro.headings`, a list of `{ level, id, text }` beside `Intro.meta`, for a list of links to them. A page whose own script defines `headings` must rename it.
+- The markdown plugin has the option `elements`: components of the app draw the headings, paragraphs, links, code blocks and other elements of a page. `Static("H2", h2)` copies the component's markup when the app builds, `Use("H2", h2)` writes a use of the component. A quote that starts with `[!NOTE]` gives its kind to a `blockquote` component.
+- The markdown plugin has the options `link` (checks or changes each destination; an error is LINK at the link) and `highlight` (gives the tokens of a code block, written as `<span class="tok-...">`). With none of the new options, the HTML is as before.
+- `Markdown.plugin` has the type `Plugin(Options, State)`: change code that wrote `Plugin(Options, Options)`.
+- `examples/docs_md` shows a list of the headings of each page, and `##` headings from a component.
+
 ### Fixed
 
 - `boink dev`: the page loads again when a file in `www/` changes, also in a subdirectory. It keeps the model and the markup edits since the last build.

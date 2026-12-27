@@ -1,0 +1,19 @@
+<script lang="roc" component>
+# The frame of a page: the document, and links to its headings.
+Props : {
+	title : Str,
+	headings : List({ level : U64, id : Str, text : Str }),
+}
+</script>
+
+<div>
+	<p id="title">{title}</p>
+	<nav id="rail" aria-label="On this page">
+		<ul>
+			{#each headings as h (h.id)}
+				<li><a href={"#${h.id}"}>{h.text}</a></li>
+			{/each}
+		</ul>
+	</nav>
+	{@render children()}
+</div>

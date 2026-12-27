@@ -38,6 +38,9 @@
 # | md-boink | as md, `{nope}` in a paragraph         | boink's NOT IN SCOPE at Page.md:25:18 (golden md_boink_report.txt) |
 # | md-meta | as md, a control character in a front matter value | roc's error at its line and column in Page.md (4:9; golden md_meta_report.txt) |
 # | md-block | as md, `{#if n}` in a table cell    | BLOCK LINE IN TABLE CELL at Page.md:43:10 (golden md_block_report.txt) |
+# | md-elements | as md, with a static `h2`, a used `a` and `link` | the wasm; the markup of H2.boink and the use of Link in Page.boink |
+# | md-elements-link | as md-elements, a link that `link` refuses | LINK at Page.md:46:3 |
+# | md-elements-config | as md-elements, `{id.concat(text)}` in H2.boink | PLUGIN CONFIG at Build.roc, which names H2.boink |
 # | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
 # | mmd     | plugins/markdown-mermaid; Diagrams.md after Page.md | 5 SVG diagrams with names, labels as text, no `id`; other code blocks as before |
 # | mmd-off | as mmd with the markdown plugin     | the `mermaid` block stays a code block        |
@@ -370,6 +373,34 @@ md_copy md-block
 sed -i 's/{n + 1}/{#if n}/' "$out/md-block/Page.md"
 check md-block
 expect md-block $? "BLOCK LINE IN TABLE CELL" "$out/md-block/Page.md:43:10" "cannot be in a table cell"
+
+# md-elements: components of the app draw elements of the page. `h2` is a copy of the
+# component's markup, `a` is a use of the component, and `link` checks each destination.
+elements_copy() { # CASE: the md case with H2.boink, Link.boink and their options
+	md_copy "$1"
+	printf '<script lang="roc" component>\nProps : { id : Str, text : Str }\n</script>\n\n<h2 id={id}><a href="#{id}">#</a> {@render children()}</h2>\n' > "$out/$1/H2.boink"
+	printf '<script lang="roc" component>\nProps : { href : Str }\n</script>\n\n<a class="link" href={href}>{@render children()}</a>\n' > "$out/$1/Link.boink"
+	sed -i 's|^import md.Markdown|&\nimport "H2.boink" as h2 : Str\nimport "Link.boink" as link : Str|; s|{ holes: Bool.True }|{ holes: Bool.True, elements: { h2: Static("H2", h2), a: Use("Link", link) }, link: \|to\| if (to.starts_with("https:")) Ok("${to}?x") else Err("The site has no page `${to}`.") }|' "$out/$1/Build.roc"
+}
+elements_copy md-elements
+page=$out/md-elements/.boink/app/Page.boink
+if ! build md-elements || [ ! -s "$out/md-elements.wasm" ]; then
+	bad "md-elements: boink build failed" md-elements
+elif ! grep -qxF '<h2 id="the-table"><a href="#the-table">#</a> The table</h2>' "$page"; then
+	bad "md-elements: Page.boink has no copy of the markup of H2.boink" md-elements
+elif ! grep -qF '<Link href={"https://example.com/guide?x"}>the guide</Link>' "$page" || ! grep -qx 'import Link' "$page"; then
+	bad "md-elements: Page.boink has no use of Link" md-elements
+else
+	say "md-elements ok"
+fi
+elements_copy md-elements-link
+printf '\nA [page](/nope).\n' >> "$out/md-elements-link/Page.md"
+check md-elements-link
+expect md-elements-link $? "── ● LINK ── $out/md-elements-link/Page.md:46:3" 'The site has no page `/nope`.'
+elements_copy md-elements-config
+sed -i 's/<h2 id={id}>/<h2 id={id.concat(text)}>/' "$out/md-elements-config/H2.boink"
+check md-elements-config
+expect md-elements-config $? "── ● PLUGIN CONFIG ── $out/md-elements-config/Build.roc:18:" 'H2.boink: `{id.concat(text)}` is not a value that is known at build time.'
 
 # mmd: plugins/markdown-mermaid draws the `mermaid` blocks of Diagrams.md, one of each
 # kind, as inline SVG; labels with `{`, `<`, `"` and `&` are text; other blocks stay code.

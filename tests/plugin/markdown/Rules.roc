@@ -1,6 +1,7 @@
 ## The boink rules of the markdown plugin, with holes on (the default) and a soft line break
 ## as a space: the `<article>` root, the `<script>` blocks before it, the component default,
-## the front matter, block lines, and the map of the copied text.
+## the front matter, `headings`, block lines, and the map of the copied text; and the options
+## `elements`, `link` and `highlight`.
 import md.Markdown
 
 Rules :: [].{
@@ -22,20 +23,38 @@ Rules :: [].{
 	## The line, column and title of each error of the plugin.
 	errors : Str -> List((U32, U32, Str))
 	errors = |text| Markdown.convert(text, { holes: Bool.True, soft: " ", page: Bool.True }).diags.map(|d| (d.line, d.col, d.title))
+
+	## The blocks of a page as the plugin gives them with these options, or its first error.
+	made : Markdown.Options, Str -> Str
+	made = |opts, text|
+		match (Markdown.plugin.configure)(opts, { boink: "", schema: "html" }) {
+			Ok((_, st)) => {
+				got = Markdown.convert(text, st)
+				match got.diags {
+					[d, ..] => "${d.line.to_str()}:${d.col.to_str()} ${d.title}: ${d.text}"
+					[] => (got.text.split_first("<article>\n") |> Try.map_ok(|x| x.after.drop_suffix("\n</article>\n"))) ?? got.text
+				}
+			}
+			Err(msg) => "PLUGIN CONFIG: ${msg}"
+		}
 }
 
+# The type line of `headings`.
+heads : Str
+heads = "headings : List({ level : U64, id : Str, text : Str })\n"
+
 # A page with no instance script is a component with no bindable props.
-expect Rules.boink("Hi\n") == "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
+expect Rules.boink("Hi\n") == "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<script public lang=\"roc\">\n${heads}headings = []\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
 
 # The front matter is `meta`, a typed record in the public script.
 expect
 	Rules.boink("---\ntitle: Notes # a comment\ntags: [a, \"b c\"]\nn: 3\n---\n\nHi\n")
-		== "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<script public lang=\"roc\">\nmeta : {\ntitle : Str,\ntags : List(Str),\nn : I64,\n}\nmeta = {\ntitle: \"Notes\",\ntags: [\"a\", \"b c\"],\nn: 3,\n}\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
+		== "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<script public lang=\"roc\">\nmeta : {\ntitle : Str,\ntags : List(Str),\nn : I64,\n}\nmeta = {\ntitle: \"Notes\",\ntags: [\"a\", \"b c\"],\nn: 3,\n}\n${heads}headings = []\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
 
-# With a public script in the page, `meta` goes first in it; an instance script is kept.
+# With a public script in the page, `meta` and `headings` go first in it; an instance script is kept.
 expect
 	Rules.boink("---\ndraft: true\n---\n<script lang=\"roc\">\nModel : {}\n</script>\n\n<script public lang=\"roc\">\nx = 1\n</script>\n")
-		== "<script lang=\"roc\">\nModel : {}\n</script>\n<script public lang=\"roc\">\nmeta : {\ndraft : Bool,\n}\nmeta = {\ndraft: Bool.True,\n}\nx = 1\n</script>\n<article>\n</article>\n"
+		== "<script lang=\"roc\">\nModel : {}\n</script>\n<script public lang=\"roc\">\nmeta : {\ndraft : Bool,\n}\nmeta = {\ndraft: Bool.True,\n}\n${heads}headings = []\nx = 1\n</script>\n<article>\n</article>\n"
 
 # A form that the front matter does not read is an error at its line and column.
 expect Rules.errors("---\ntitle: Notes\nTags: x\nn: 0x1F\n---\n") == [(3, 1, "FRONT MATTER"), (4, 4, "FRONT MATTER")]
@@ -50,6 +69,13 @@ expect Rules.article("# Hello, World!\n\n## Hello World\n\n## Hello World\n") ==
 # `{#id}` sets an id, which a slug then avoids; a heading with a hole gets no id; the slug
 # is of the text, without markup.
 expect Rules.article("# Top\n\n# Start {#top}\n\n# Count {n}\n\n## The *b* `c` &amp; d\n") == "<article>\n<h1 id=\"top-1\">Top</h1>\n<h1 id=\"top\">Start</h1>\n<h1>Count {n}</h1>\n<h2 id=\"the-b-c--d\">The <em>b</em> <code>c</code> &amp; d</h2>\n</article>\n"
+
+# `headings`: each heading with an id, as in its tag. One with no id is not in it, and the
+# text of one with a hole and a `{#id}` leaves the hole out.
+expect
+	Rules.boink("# A \"q\"\n\n> ## A *q*\n\n## N {n} {#n}\n\n## {n}\n\n## !!!\n").contains(
+		"${heads}headings = [\n{ level: 1, id: \"a-q\", text: \"A \\\"q\\\"\" },\n{ level: 2, id: \"a-q-1\", text: \"A q\" },\n{ level: 2, id: \"n\", text: \"N\" },\n]\n</script>",
+	)
 
 # A pipe table: alignment, inlines and holes in cells, an escaped pipe, a short row.
 expect
@@ -72,7 +98,7 @@ expect Rules.article("    {#if x}\n") == "<article>\n<pre><code>&#123;#if x&#125
 expect Markdown.convert("{#if x}\n", { holes: Bool.False, soft: " ", page: Bool.False }).text == "<article>\n<p>&#123;#if x&#125;</p>\n</article>\n"
 
 # A `<script>` block of the top level goes before the root: boink reads scripts there.
-expect Rules.boink("# T\n\n<script lang=\"roc\">\nM : {}\n</script>\n") == "<script lang=\"roc\">\nM : {}\n</script>\n<article>\n<h1 id=\"t\">T</h1>\n</article>\n"
+expect Rules.boink("# T\n\n<script lang=\"roc\">\nM : {}\n</script>\n") == "<script lang=\"roc\">\nM : {}\n</script>\n<script public lang=\"roc\">\n${heads}headings = [\n{ level: 1, id: \"t\", text: \"T\" },\n]\n</script>\n<article>\n<h1 id=\"t\">T</h1>\n</article>\n"
 
 # A component tag with holes is an HTML block (type 7) and is copied as it is.
 expect Rules.article("<Counter bind:count={count} />\n") == "<article>\n<Counter bind:count={count} />\n</article>\n"
@@ -126,4 +152,91 @@ expect {
 				{ out_line: 2, out_col: 4, src_line: 1, src_col: 1, len: 2 },
 				{ out_line: 2, out_col: 11, src_line: 1, src_col: 4, len: 2 },
 			]
+}
+
+# ---- the options `elements`, `link` and `highlight` ----
+
+# Each element as a static component whose markup shows its props.
+expect {
+	x = |text| Static("X", text)
+	c = |tag, attrs_| x("<${tag}${attrs_}>{@render children()}</${tag}>")
+	h = c("x-h", " l={level} i={id} t={text}")
+	elements = {
+		article: c("x-article", ""),
+		h1: h,
+		h2: h,
+		h3: h,
+		h4: h,
+		h5: h,
+		h6: h,
+		p: c("x-p", ""),
+		blockquote: c("x-q", " k={kind}"),
+		hr: x("<x-hr />"),
+		ul: c("x-ul", ""),
+		ol: c("x-ol", " s={start}"),
+		li: c("x-li", ""),
+		table: c("x-table", " c={columns}"),
+		th: c("x-th", " a={align}"),
+		td: c("x-td", " a={align}"),
+		a: c("x-a", " h={href} t={title}"),
+		img: x("<x-img s={src} a={alt} t={title} />"),
+		code: c("x-code", " t={text}"),
+		code_block: c("x-pre", " l={lang} i={info} t={text}"),
+	}
+	cases = [
+		("# A *b*\n", "<x-h l=\"1\" i=\"a-b\" t=\"A b\">A <em>b</em></x-h>"),
+		("###### {n}\n", "<x-h l=\"6\" i=\"\" t=\"\">{n}</x-h>"),
+		("a\n", "<x-p>a</x-p>"),
+		("> [!Note]\n> a\n", "<x-q k=\"note\">\n<x-p>a</x-p>\n</x-q>"),
+		("> [!NOTE] a\n", "<x-q k=\"\">\n<x-p>[!NOTE] a</x-p>\n</x-q>"),
+		("---\n", "<x-hr />"),
+		("- a\n", "<x-ul>\n<x-li>a</x-li>\n</x-ul>"),
+		("3. a\n", "<x-ol s=\"3\">\n<x-li>a</x-li>\n</x-ol>"),
+		("|a|b|\n|:-|-|\n|1|\n", "<x-table c=\"2\">\n<thead>\n<tr>\n<x-th a=\"left\">a</x-th>\n<x-th a=\"\">b</x-th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<x-td a=\"left\">1</x-td>\n<x-td a=\"\"></x-td>\n</tr>\n</tbody>\n</x-table>"),
+		("[a](/b&c \"d\")\n", "<x-p><x-a h=\"/b&amp;c\" t=\"d\">a</x-a></x-p>"),
+		("[a](/{b}/c)\n", "<x-p><x-a h=\"/{b}/c\" t=\"\">a</x-a></x-p>"),
+		("<a@b.c>\n", "<x-p><x-a h=\"mailto:a@b.c\" t=\"\">a@b.c</x-a></x-p>"),
+		("![a *b*](/c)\n", "<x-p><x-img s=\"/c\" a=\"a b\" t=\"\" /></x-p>"),
+		("`{a}`\n", "<x-p><x-code t=\"&#123;a&#125;\">&#123;a&#125;</x-code></x-p>"),
+		("```roc app.roc x\na\n\n```\n", "<x-pre l=\"roc\" i=\"app.roc x\" t=\"a\n\"><pre><code class=\"language-roc\">a\n\n</code></pre></x-pre>"),
+	]
+	bad = cases.keep_if(|(text, want)| !Rules.made({ holes: Bool.True, elements }, "a\n\n${text}").ends_with("<x-article>\n<x-p>a</x-p>\n${want}\n</x-article>\n"))
+	if !bad.is_empty() {
+		dbg bad
+	}
+	bad.is_empty()
+}
+
+# `Use`: a component use with the props that the component names, as Roc values, and its
+# import in the script of the page.
+expect {
+	use = |name, props| Use(name, "<script lang=\"roc\" component>\nProps : { ${props} }\n</script>\n<p>{@render children()}</p>\n")
+	opts : Markdown.Options
+	opts = { holes: Bool.True, elements: { h2: use("H2", "text : Str, level : U64"), a: use("Link", "href : Str") } }
+	st = (Markdown.plugin.configure)(opts, { boink: "", schema: "html" }) |> Try.map_ok(|(_, x)| x)
+	Rules.made(opts, "## A \"\\{\"\n\n[a]({b}/$c) [d]({e})\n") == "<H2 level={2} text={\"A \\\"{\\\"\"}>A &quot;&#123;&quot;</H2>\n<p><Link href={\"$${"{b}"}/\\$c\"}>a</Link> <Link href={e}>d</Link></p>"
+		and st.map_ok(|x| Markdown.convert("<script lang=\"roc\">\nM : {}\n</script>\n", x).text.starts_with("<script lang=\"roc\">\nimport H2\nimport Link\nM : {}\n")) == Ok(Bool.True)
+}
+
+# With no element, `[!NOTE]` is text.
+expect Rules.article("> [!NOTE]\n> a\n") == "<article>\n<blockquote>\n<p>[!NOTE] a</p>\n</blockquote>\n</article>\n"
+
+# `link`: another destination, an error at the link, and no call for a hole or an autolink.
+expect {
+	link = |to| if (to.starts_with("/")) Ok("/base${to}") else Err("No page `${to}`.")
+	Rules.made({ holes: Bool.True, link }, "[a](/b) ![c](/d) [e]({f}) <http://g>\n") == "<p><a href=\"/base/b\">a</a> <img src=\"/base/d\" alt=\"c\" /> <a href=\"{f}\">e</a> <a href=\"http://g\">http://g</a></p>"
+		and Rules.made({ holes: Bool.True, link }, "a\n\nb [c](d)\n") == "3:3 LINK: No page `d`."
+}
+
+# `highlight`: tokens as spans, neighbours of one kind joined, the rest as text.
+expect {
+	highlight = |c|
+		if c.lang == "roc" {
+			Ok([{ kind: "kw", text: "if" }, { kind: "", text: " {" }, { kind: "s", text: "a\n" }, { kind: "s", text: "b" }])
+		} else {
+			Err("No tokens for `${c.lang}`.")
+		}
+	Rules.made({ holes: Bool.True, highlight }, "```roc\nif {a\nb\n```\n") == "<pre><code class=\"language-roc\"><span class=\"tok-kw\">if</span> &#123;<span class=\"tok-s\">a\nb</span>\n</code></pre>"
+		and Rules.made({ holes: Bool.True, highlight }, "```roc\nif\n```\n") == "1:1 HIGHLIGHT: The tokens do not give the text of this block. Make them again."
+		and Rules.made({ holes: Bool.True, highlight }, "a\n\n    b\n") == "3:5 HIGHLIGHT: No tokens for ``."
 }

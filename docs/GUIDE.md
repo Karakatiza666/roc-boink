@@ -3302,9 +3302,10 @@ build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })
 | HTML and scripts | Inline and block HTML go into the template. `<script lang="roc">` and `<script public lang="roc">` go into the template as they are |
 | A page with no instance script | A component with `Binds : {}`. A parent uses it as `<Intro />` |
 | Front matter | A YAML subset between two `---` lines at the start of the file. It becomes the record `meta` of the module (`Intro.meta.title`); the table is in `plugins/markdown/Front.roc` |
-| Heading ids | The slug of the heading's text (lower case, `-` for a space, no other punctuation); a slug used before gets `-1`, `-2`. `# Title {#name}` sets the id |
-| Code blocks | `<pre><code class="language-roc">`, with no highlight |
-| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE), boink's errors and roc's errors in a hole or in a front matter field are told at the line and column of the `.md` file |
+| Heading ids | The slug of the heading's text (lower case, `-` for a space, no other punctuation); a slug used before gets `-1`, `-2`. `# Title {#name}` sets the id. A heading with a hole and no `{#name}` has no id |
+| Headings as a value | `headings : List({ level : U64, id : Str, text : Str })` of the module (`Intro.headings`): each heading with an id, in order. A page whose own script defines `headings` must rename it |
+| Code blocks | `<pre><code class="language-roc">`, with no highlight unless the option `highlight` gives one |
+| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE, LINK, HIGHLIGHT), boink's errors and roc's errors in a hole or in a front matter field are told at the line and column of the `.md` file |
 
 The front matter subset:
 
@@ -3317,6 +3318,60 @@ The front matter subset:
 | `tags: [a, "b c"]`, or `tags:` and then one `- a` line for each item | `List(Str)` |
 
 A key is a lower-case Roc name. Blank lines and `#` comments are allowed. Any other form (a nested map, `null`, a block scalar, an anchor) is the error FRONT MATTER at its line. Example: `examples/docs_md`. Recipe: [docs/RECIPES.md](RECIPES.md) "Markdown pages".
+
+#### Your own elements, links and highlight
+
+The plugin has three more options. All are optional, and with none of them the HTML is plain tags.
+
+```roc
+import "H2.boink" as h2 : Str
+import "Tabs.boink" as tabs : Str
+
+build = Build.{
+	plugins: [
+		BoinkPlugin.use(Markdown.plugin, {
+			holes: Bool.True,
+			elements: { h2: Static("H2", h2), code_block: Use("Tabs", tabs) },
+			link: |to| if (to.starts_with("/")) Ok("/docs${to}") else Ok(to),
+			highlight: Tokens.highlight,
+		}),
+	],
+}
+```
+
+`elements` names a component of the app for an element of the page. `Static(name, text)` copies the component's markup into each page when the app builds: it costs what plain markup costs. `Use(name, text)` writes a use of the component: each use adds about 1.3 KB of wasm and 0.1 s or more of build time, so keep it for a few parts with behaviour.
+
+| Element | Props that it gives | `{@render children()}` |
+|---|---|---|
+| `article` | none | the document |
+| `h1` to `h6` | `level : U64`, `id : Str` (`""` for none), `text : Str` | the heading with its markup |
+| `p`, `ul`, `li` | none | the content |
+| `ol` | `start : U64` | the items |
+| `blockquote` | `kind : Str`: `note`, `tip`, `important`, `warning`, `caution` for a quote whose first line is `[!NOTE]` and so on, else `""` | the blocks, without that line |
+| `table`; `th`, `td` | `columns : U64`; `align : Str` (`left`, `center`, `right` or `""`) | the rows; the cell |
+| `a` | `href : Str`, `title : Str` | the text of the link |
+| `img`, `hr` | `src : Str`, `alt : Str`, `title : Str`; none | none |
+| `code` (in a line) | `text : Str` | the text |
+| `code_block` | `lang : Str`, `info : Str` (the rest of the line after the language), `text : Str` | the whole `<pre><code>` |
+
+A component gets the props that its `Props` names, so name only what it uses. HTML that you write in the page (`<a href="...">`) stays as it is.
+
+| A `Static` component may have | Rule |
+|---|---|
+| `Props` and `import` lines in its script | No other Roc and no `Binds` |
+| `{prop}` | In text, as an attribute or in a quoted attribute; not in `on...`, `class:...` or another directive |
+| `{#if prop == "x"}`, `!=`, `{:else if}`, `{:else}` | A string or a whole number on the right. The plugin decides them when the app builds |
+| `{@render children()}` | Once on each way through the `{#if}`s. `img` and `hr` have none |
+| Other components (`<Badge label={text} />`) | They stay uses, so behaviour can stand in a static element |
+
+Anything else is PLUGIN CONFIG at the plugin's line in `Build.roc`, and the message names the component. An edit of a component that `Build.roc` imports builds the plugin runner again (17 to 30 seconds measured; about 5 with `plugins/markdown-mermaid`).
+
+| Option | Rule |
+|---|---|
+| `link : Str -> Try(Str, Str)` | Gets the destination of each link and image. `Ok(to)` is written in its place; `Err(text)` is the error LINK at the link. It is not called for `<https://...>` or for a destination with a hole |
+| `highlight : Code -> Try(List(Token), Str)` | Gets `{ lang, info, text }` of each code block and gives `{ kind, text }` tokens. A token is `<span class="tok-kind">`, or plain text when `kind` is `""`. The token texts joined must be `text`. If not, or for `Err(text)`, it is the error HIGHLIGHT at the block. A span costs about 130 bytes of wasm, so leave plain names without a kind. A `mermaid` diagram is not given to it |
+
+Recipe: [docs/RECIPES.md](RECIPES.md) "Your own headings and links in a page".
 
 #### Mermaid diagrams
 

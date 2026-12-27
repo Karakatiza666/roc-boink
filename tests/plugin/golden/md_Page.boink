@@ -18,6 +18,11 @@ meta = {
 title: "Counter",
 tags: ["count", "demo"],
 }
+headings : List({ level : U64, id : Str, text : Str })
+headings = [
+{ level: 1, id: "counter", text: "Counter" },
+{ level: 2, id: "the-table", text: "The table" },
+]
 </script>
 <article>
 <h1 id="counter">Counter</h1>
