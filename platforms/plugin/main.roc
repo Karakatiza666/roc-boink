@@ -94,10 +94,10 @@ failed = |text| Encoding.Json.to_str({ ok: Bool.False, error: text })
 web_reply : Web -> Str
 web_reply = |w| {
 	p = w.parts()
-	Encoding.Json.to_str({ ok: Bool.True, shape: p.shape, path: p.path, base: p.base, urls: p.urls })
+	Encoding.Json.to_str({ ok: Bool.True, shape: p.shape, path: p.path, base: p.base, urls: p.urls, exports: p.exports, origin: p.origin })
 }
 
-expect web_reply(Web.site("dist").base("/docs")) == "{\"base\":\"/docs\",\"ok\":true,\"path\":\"dist\",\"shape\":\"site\",\"urls\":\"path\"}"
+expect web_reply(Web.site("dist").base("/docs")) == "{\"base\":\"/docs\",\"exports\":false,\"ok\":true,\"origin\":\"\",\"path\":\"dist\",\"shape\":\"site\",\"urls\":\"path\"}"
 
 ## `configure` of every plugin of the list, in order: the reply, and the started plugins.
 ## The first plugin whose `configure` fails stops it.
