@@ -1,8 +1,8 @@
 ---
-description: "The elements of a Boink phone app: layout, text, lists, images and dialogs, with their attributes on Android and iOS."
+description: "Use the elements of a Boink phone app: layout, text, lists, images and dialogs, with their attributes on Android and iOS."
 ---
 
-A phone template uses the elements of the phone target. Anything else, such as `<div>`, is a compile error. Blocks like [`{#if}`](/docs/boink/if) and [`{#each}`](/docs/boink/each) work as everywhere.
+A phone template uses the elements of the phone target. Anything else, such as `<div>`, is a compile error. Blocks like [`{#if}`](/docs/boink/if) and [`{#each}`](/docs/boink/each) work as they do in every app.
 
 ## Layout and content
 
@@ -11,15 +11,15 @@ A phone template uses the elements of the phone target. Anything else, such as `
 | `<column>` | Children one below the other | `spacing`, `padding`, `align`, `palette` |
 | `<row>` | Children side by side | `spacing`, `padding`, `align`, `palette` |
 | `<scroll>` | A column that scrolls | as `<column>` |
-| `<list>` | A list of many rows of one kind; each child is one row | `spacing`, `padding`, `palette` |
+| `<list>` | A list of many rows of one kind. Each child is one row | `spacing`, `padding`, `palette` |
 | `<form>` | A column that submits | `spacing`, `padding`, `align`, `palette` |
 | `<text>` | Text | `text-style`, `color` |
 | `<image>` | An image | `asset`, `src`, `placeholder`, `ios-symbol` (iOS) |
-| `<dialog>` | A system alert while it is on the page | `title` |
+| `<dialog>` | A system alert while it is mounted | `title` |
 
 The controls are in [Controls](/docs/mobile/controls) and [Busy and progress](/docs/mobile/progress). Every element also takes `id`, `width`, `height`, `aria-label` and [`pose`](/docs/mobile/animation#a-pose).
 
-A `<column>` does not scroll: what is past the end of the screen is cut off.
+A `<column>` does not scroll, so the part past the end of the screen is cut off.
 
 ```boink Card.boink
 <script lang="roc">
@@ -48,7 +48,7 @@ init! = |_args, _ctx| { liked: Bool.False }
 | `width`, `height` | `Wrap`, `Fill`, `Fixed(n)`, `AtLeast(n)`, `AtMost(n)`, in dp on Android and points on iOS |
 | `spacing` | A whole number |
 | `padding` | `Zero`, `All(n)`, `Axes({ horizontal, vertical })`, `Each({ start, top, end, bottom })` |
-| `align` | `Start`, `Center`, `End`; on a `<row>` `Top`, `Center`, `Bottom` |
+| `align` | `Start`, `Center`, `End`. On a `<row>`: `Top`, `Center`, `Bottom` |
 | `text-style` | `DisplayLarge`, `HeadlineMedium`, `TitleLarge`, `BodyLarge`, `BodyMedium`, `LabelLarge`, `LabelSmall` |
 | `color` | `Primary`, `OnPrimary`, `Surface`, `OnSurface`, `Secondary`, `Error`, `Outline`, `Transparent`, `Hex(0xrrggbb)` |
 | `palette` | A record that replaces theme colors for the elements inside, such as `{ primary: Set(Same(0x006a6a)) }` |
@@ -57,13 +57,13 @@ To follow light and dark mode, use [`<boink:media>`](/docs/boink/boink-media) wi
 
 ## Images
 
-`src` loads a remote image, which must be `https`. The phone keeps it in memory and on disk, keyed by its URL, so give a changed image a new URL. `placeholder` names an image of the app that shows while it loads. A failed load shows a broken-image mark.
+`src` loads a remote image, which must be `https`. The phone keeps it in memory and on disk, keyed by its URL, so give a changed image a new URL. `placeholder` names an image of the app that shows while the remote image loads. A failed load shows a broken-image mark.
 
-`asset` names an image of the app: on Android a drawable, on iOS an image of the asset catalog. They are part of the platform's host project, see [Launch screen and icon](/docs/mobile/icon#images-for-your-pages).
+`asset` names an image of the app. On Android it is a drawable, and on iOS it is an image of the asset catalog. These images are part of the platform's host project. See [Launch screen and icon](/docs/mobile/icon#images-for-your-pages).
 
 ## Dialogs
 
-A `<dialog>` shows while it is on the page. Its `text` children are the message and its `button` children the actions, with `role="cancel"` or `role="destructive"`.
+A `<dialog>` shows while it is mounted. Its `text` children are the message and its `button` children the actions, with `role="cancel"` or `role="destructive"`.
 
 ```boink Delete.boink
 <script lang="roc">
@@ -91,4 +91,4 @@ Back, or on Android a tap outside, sends `close`. So give the dialog an `onclose
 
 ## Lists
 
-On Android, `lazy` after the key of an `{#each}` mounts only the rows in view; the each is then the only child of a `<list>`. iOS does not accept `lazy` yet: it is the error `LAZY TARGET`.
+On Android, `lazy` after the key of an `{#each}` mounts only the rows in view. The `{#each}` is then the only child of a `<list>`. iOS does not accept `lazy` and reports the error `LAZY TARGET`.
