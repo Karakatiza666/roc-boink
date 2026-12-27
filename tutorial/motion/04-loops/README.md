@@ -1,6 +1,6 @@
 # 4. Loops
 
-A "Loading" text that pulses has nothing to do with the model: it just repeats while it is there. In a browser that is a job for CSS.
+This lesson shows how to make an animation that repeats, such as a "Loading" text that pulses. Such a loop does not depend on the model, because it repeats while the element is mounted. In a browser, write it in CSS.
 
 ```html
 	<style>
@@ -23,11 +23,11 @@ A "Loading" text that pulses has nothing to do with the model: it just repeats w
 
 `@keyframes` names the steps of one pass, and `animation: pulse 1s infinite` runs a pass of one second again and again. The loop starts when the element appears and ends when it is removed. Boink runs no code for it.
 
-A loop that you write in CSS is yours to stop for people who ask for less motion: that is the `@media` block. The `in:` and `out:` plays stop by themselves.
+You must stop a CSS loop yourself for people who ask for less motion. The `@media` block does that. The `in:` and `out:` plays stop by themselves.
 
 The loop does not delay the exit. `out:fade` plays once, then the paragraph is removed.
 
-Native apps for phones and desktops have no CSS animations, so there a loop is written on the element with the word `play:`, as in `play:fade|forever|alternate`. In a web app `play:` is a compile error that tells you to use CSS. See the [GUIDE, A loop on the web is CSS](../../../docs/GUIDE.md#a-loop-on-the-web-is-css).
+DVUI, macOS and phone apps have no CSS loops. There you write a loop on the element with the word `play:`, as in `play:fade|forever|alternate`. In a web or Blitz app, `play:` is a compile error that tells you to use CSS. See the [GUIDE, A loop on the web is CSS](../../../docs/GUIDE.md#a-loop-on-the-web-is-css).
 
 ## Try it
 

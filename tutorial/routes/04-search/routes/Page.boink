@@ -20,7 +20,7 @@ page_of = |nav|
 		Err(_) => 1
 	}
 
-## The address of this page with the search `q` and `page`.
+## Returns the URL of this page with the search values `q` and `page`.
 address : Str, U64 -> Str
 address = |q, page| {
 	s : Search
