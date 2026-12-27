@@ -1573,6 +1573,16 @@ A dialog is also the question of a `<boink:leave>` guard: show it while the guar
 
 `holds(nav)` is a function of the page's `<script>`: `Held(_)` of `nav.held` is true, `None` false. Back on the question closes it, and the next Back asks again. `onclick` on a `dialog` is the error VALUE EVENT: a dialog sends `close`, its buttons send `click`. The example is `examples/android/dialog`.
 
+### Scroll position
+
+On the web, a routed app keeps the scroll position of each history entry. A new page starts at the top or at its `#fragment`, and Back and Forward restore the old position, also after a reload. The router restores the window only, unless a box that scrolls on its own has `data-boink-scroll="name"`:
+
+```html
+<aside data-boink-scroll="sidebar">...</aside>
+```
+
+Each name keeps one position for each history entry, so give two boxes of a page two names. Blitz and the native hosts ignore the attribute.
+
 ### Search, title, deep links
 
 `Router.search(nav, Codec.form({}))` reads the query as a typed record when it is needed, so it is never stale. A repeated key is a `List`, a missing key is `Try(_, [Missing])`, and a value that does not decode is `Err(Invalid(why))`. `Router.with_search(href, codec, record)` writes it back. A navigation that changes only the query keeps the page state and the scroll, and an `{#await}` that reads the search restarts on it.
@@ -1678,6 +1688,22 @@ On a value element, the compile error VALUE EVENT names the handler to use in pl
 | Multi-touch gestures | `Input.Pointers` | yes | yes | yes | yes |
 
 Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input.Pointers` for rotation), phases of a wheel gesture (momentum has no web API), `pointerType` strings other than mouse, pen and touch, and drag and drop. A list of recipes: [docs/RECIPES.md](RECIPES.md).
+
+### Events of the window: `<boink:window>`
+
+`<boink:window event="keydown" on={|e| ...} />` listens to the window while its block is mounted. The element draws nothing. `e` is a `Str`.
+
+| Host | `event` | `e` |
+|---|---|---|
+| Web | Any event that reaches the browser's `window` | For a key event the name of the key, such as `"Enter"` or `"a"`. For every other event `""`. A key press of an input method's composition is not sent |
+| Blitz | The events of the elements, such as keys, clicks and input. There is no `resize`, `focus` or `online` | As on the web |
+| DVUI | `focus` | `"true"` or `"false"`: the OS window has the keyboard focus or not. At the mount and on each change |
+| DVUI | `scheme` | `"dark"` or `"light"`, at the mount and on each change |
+| DVUI | `appearance` | Three parts with a tab between them: `dark` or `light`, `1` or `0` for reduced motion, and the scale in pixels per logical pixel. For example `dark\t0\t1.5`. At the mount and on each change |
+| DVUI | `files` | The paths of files dropped on the window that no element with `on_files` or `on_picked` took, one on each line |
+| DVUI | `quit` | `"system"` (an OS quit, such as SIGTERM or logout) or `"window"` (the main window was closed and has no `on_close`), when the app is about to end |
+
+macOS, Android and iOS have no window events: the element is the error `SUBSCRIPTION`. In L3 on DVUI, `Dvui.on_window_focus`, `Dvui.on_appearance`, `Dvui.on_quit` and `Dvui.on_files_dropped` give typed values, and `Dvui.on_resize` gives the size of the window, which has no template form.
 
 ### Keys on DVUI
 
