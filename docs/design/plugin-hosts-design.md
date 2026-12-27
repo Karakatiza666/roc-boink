@@ -1,6 +1,6 @@
 # The plugin runner on macOS, Windows and arm64 Linux
 
-Status: design, not decided. No code is changed by this document.
+Status: design. The owner answered the questions of section 13. The two designs of section 12 are not decided.
 
 Request: "Build.roc should work on Windows and MacOS, too". Today an app with a `Build.roc` builds only on x86_64 Linux. boink itself is released for five targets, so on four of them `boink build` stops at the plugin runner.
 
@@ -8,7 +8,7 @@ Request: "Build.roc should work on Windows and MacOS, too". Today an app with a 
 
 | Point | Proposal |
 |---|---|
-| Targets | x64mac, arm64mac, x64win. Also arm64musl: the same gap, listed apart (section 3) |
+| Targets | x64mac, arm64mac, x64win, and arm64musl in the same work (section 3) |
 | Host | One host source, `platforms/plugin/host/`, built by Zig on Linux for each target. No C library on any target. A small system layer per OS: read stdin, write stdout and stderr, get pages, exit |
 | Start code | Zig's own start code (as the boink tool host does), not the hand-written x86_64 `_start` |
 | Roc link | roc links the runner with its own linkers, as for the boink tool: static PIE on Linux, `libSystem.tbd` on macOS (no SDK), lld-link `/nodefaultlib` and a shipped `kernel32.lib` on Windows |
@@ -16,7 +16,7 @@ Request: "Build.roc should work on Windows and MacOS, too". Today an app with a 
 | Cache | The key gets the Roc target name. The runner file is `runner` (`runner.exe` on Windows) |
 | Release | `roc-boink-plugin` holds `targets/<t>/libhost.a` for the five targets, and `kernel32.lib` for x64win |
 | Tests | Linux CI: host builds, cross links of a real `Build.roc` for each target, file format checks. Native runs: a new manual workflow (arm64 Linux, Windows) and a new job of `macos.yml` |
-| Static export | An option, section 11. The export host is the plugin host with other names, so the cost is small, but every web bundle grows |
+| Static export | In this work, step P11 after P7 (section 11). The export hosts are in the normal `roc-boink-web` bundle |
 
 ## 2. How it works today
 
@@ -70,13 +70,13 @@ The host only moves lines. Every hook is pure Roc. So a port of the host is smal
 | x64mac | x86_64-macos 11.0 | lld, `libSystem.tbd` | `libhost.a`, app | asked |
 | arm64mac | aarch64-macos 11.0 | lld, `libSystem.tbd`, ad-hoc signature by roc | `libhost.a`, app | asked |
 | x64win | x86_64-windows-msvc | lld-link `/nodefaultlib` | `libhost.a`, app, `kernel32.lib` | asked |
-| arm64musl | aarch64-linux-none, pie | static PIE | `libhost.a`, app | same gap, not asked |
+| arm64musl | aarch64-linux-none, pie | static PIE | `libhost.a`, app | same gap, in this work |
 
-arm64musl is the same work as x64musl plus one arch. It costs one row and one CI job. It is marked apart so that the owner can drop it.
+arm64musl is the same work as x64musl plus one arch. It costs one row and one CI job. The request did not name it. The owner put it in this work (Q1).
 
 Not in scope: arm64win, x64mingw, BSD. boink is not released for them. The design leaves a row in the table for each, so a later step adds them with no new structure.
 
-x64win or x64mingw: the boink tool uses x64win, and its host links with no C library there. x64mingw would let roc bring Zig's mingw files, so `kernel32.lib` would not ship, but nothing in the repo links a no-libc host on x64mingw yet. Proposal: x64win (question Q2).
+x64win or x64mingw: the boink tool uses x64win, and its host links with no C library there. x64mingw would let roc bring Zig's mingw files, so `kernel32.lib` would not ship, but nothing in the repo links a no-libc host on x64mingw yet. Decided: x64win (Q2).
 
 ## 4. The host per target
 
@@ -111,7 +111,7 @@ With B the host does not need `relocate` and the naked `entry`. The comptime che
 | macOS | 8 MiB |
 | Windows | 1 MiB (lld-link default; roc gives no `/stack:`) |
 
-A plugin with deep recursion (the markdown parser, mermaid) can overflow on Windows where it passes on Linux. Proposal: the host runs `roc_plugin_main` on one thread with a fixed stack on every target (`std.Thread.spawn` with `stack_size`), so all OSes have the same limit. 8 MiB keeps today's Linux limit (question Q3). Zig's start code sets up TLS, so `std.Thread` works with no C library on Linux. A stack overflow ends the runner with no reply; boink already reports that as PLUGIN CRASH with the exit status.
+A plugin with deep recursion (the markdown parser, mermaid) can overflow on Windows where it passes on Linux. Decided (Q3): the host runs `roc_plugin_main` on one thread with a fixed stack on every target (`std.Thread.spawn` with `stack_size`), so all OSes have the same limit. 8 MiB keeps today's Linux limit. Zig's start code sets up TLS, so `std.Thread` works with no C library on Linux. A stack overflow ends the runner with no reply; boink already reports that as PLUGIN CRASH with the exit status.
 
 ### 4.4 Windows details
 
@@ -130,7 +130,7 @@ A plugin with deep recursion (the markdown parser, mermaid) can overflow on Wind
 | Long paths | The runner path is `<app>\.boink\<app>\runner\<16 hex>\runner.exe`, about 50 characters more than the app directory. Zig uses NT paths, so boink is not limited. roc's lld-link and the roc cache can be. A test with a deep app directory (200 characters) on the Windows runner |
 | Kill | `Child.kill` is `TerminateProcess`. Same messages |
 | Pipes and the deadline | `Io.File.MultiReader` with a deadline uses `Io.Batch`; Zig 0.17 has Windows pipe support in `Io.Threaded`. Not yet used by boink on Windows with a timeout: the unit test "runner errors" skips Windows (it uses `/bin/sh`). The native smoke test (section 7) must cover a time limit |
-| Exe plugins | Out of the host, but on the same path. The clean environment has `PATH` and `BOINK_*` only. Many Windows programs fail without `SystemRoot`. Proposal: on Windows also keep `SystemRoot`, `WINDIR`, `TEMP`, `TMP`, `PATHEXT` (question Q4). An `Exe` entry names one file and one `sha256`, so a `Build.roc` with an `Exe` plugin is not portable across OSes. That stays a limit in this design |
+| Exe plugins | Out of the host, but on the same path. The clean environment has `PATH` and `BOINK_*` only. Many Windows programs fail without `SystemRoot`. Decided (Q4): on Windows also keep `SystemRoot`, `WINDIR`, `TEMP`, `TMP`, `PATHEXT`. An `Exe` entry names one file and one `sha256`, so a `Build.roc` with an `Exe` plugin is not portable across OSes. That stays a limit in this design |
 
 ### 4.5 macOS details
 
@@ -166,7 +166,7 @@ Users:
 | `runner.zig` `buildRunner` (line 785) | `hostPath` in place of `targets/x64musl/libhost.a`. `targetArg` added to the `roc build` arguments. `runnerName` for the file in the store. On a system with no row: one line, "boink: the plugin runner has no host for <os> <arch>", and the build stops |
 | `runner.zig` `key` | The row name in the key, beside `cpu.arch` and `os.tag` (so a host ABI change of the table gives new keys) |
 | `runner.zig` `rocFiles` | Hashes `targets/<own target>/libhost.a` only, not the hosts of other targets, so a new host of x64win does not rebuild the runner on Linux |
-| `main.zig:2060` (export) | `targetArg(host())` in place of `--target=x64musl`, only in the option of section 11. Without it, the literal moves to `roc_target.zig` as `export_target` so the rule "one place" holds |
+| `main.zig:2060` (export) | P1: the literal moves to `roc_target.zig` as `export_target`. P11: `targetArg(host())` in place of it (section 11) |
 | `build.zig` | The plugin host loop reads the same table (`@import("zig/boink/src/roc_target.zig")`, data only, no `builtin` of the build machine). So a target added to the table is built and checked |
 
 Tests against a local regression:
@@ -237,7 +237,7 @@ macOS runners are scarce: the `plugin` job runs only when `ci/macos-jobs` names 
 | `roc-boink-plugin` | `targets/{x64musl,arm64musl,x64mac,arm64mac,x64win}/libhost.a`, `targets/x64win/kernel32.lib`. `release-plugin.sh` already reads the targets from `main.roc`; it must also copy the extra inputs of a target (the `.lib` files) |
 | Normalization | `release-normalize.py` handles ELF archives today. Mach-O and COFF members of a static library: as for the boink tool hosts (`release-boink-tool.sh` stages and normalizes all five) |
 | Notices | `kernel32.lib` comes from mingw-w64 `.def` files: the notice that `roc-boink-tool` has for it. The host has no musl: the `musl` notice of `release-plugin.sh` can stay or go (Zig's compiler_rt ports) |
-| Size | x64musl `libhost.a` is 432,548 B (local build of 2026-12-15, before normalization). The other four should be near that. Estimate: the bundle grows about four times in raw size. Not measured. `perf/sizes.tsv` has no plugin row, so no budget gate. The roc per-package default limit is 10 MB decompressed; the estimate is far under it |
+| Size | x64musl `libhost.a` is 432,548 B (local build of 2026-12-15, before normalization). The other four should be near that. Estimate: the bundle grows about four times in raw size. Not measured. The growth is accepted (Q7). P9 adds a `perf/sizes.tsv` row for the bundle with no budget. The roc per-package default limit is 10 MB decompressed; the estimate is far under it |
 | `package.toml` | tags: drop `linux`; add `macos`, `windows` |
 | URLs and manifest | No change of form: one platform bundle for all targets, as `roc-boink-tool` |
 | Build steps | `release-platforms.sh` `plugin_steps` stays `tools/zig/zig build plugin-host` (it builds all targets) |
@@ -253,8 +253,8 @@ macOS runners are scarce: the `plugin` job runs only when `ci/macos-jobs` names 
 | A codegen bug of the pin on aarch64 or Windows | a runner crash on that target only | The byte compare of `docs_md` pages against Linux x64 in 7.2 |
 | arm64mac signature | the runner is killed at start (SIGKILL, no reply) | `macho-adhoc-check.py` on each cross link; the native job runs it |
 | Virus scanner holds `runner.exe` | rename or first start fails | Retry for 2 s; then the message names the file |
-| Bundle size | a bigger download for each app with a `Build.roc` on a release URL | Measure at step 8; question Q7 |
-| `Exe` plugins on Windows | a program fails with a clean environment | Question Q4 |
+| Bundle size | a bigger download for each app with a `Build.roc` on a release URL | Measure at P9; a `perf/sizes.tsv` row with no budget (Q7) |
+| `Exe` plugins on Windows | a program fails with a clean environment | Keep the five Windows variables (Q4) |
 
 ## 10. Step plan
 
@@ -268,18 +268,21 @@ Each step is one commit on its own branch, sized for one agent. Lines are guesse
 | P4 | `scripts/plugin-cross.sh` and the ci step `plugin-cross` (for the targets that exist at that time) | `scripts/plugin-cross.sh` (new), `scripts/ci.sh`, `build.zig` (step `plugin-cross`) | 150 | P3 | the step passes for x64musl and arm64musl |
 | P5 | macOS: `sys_macos.zig`, rows x64mac and arm64mac, `main.roc` targets | `platforms/plugin/host/sys_macos.zig` (new), `platforms/plugin/host/sys.zig`, `zig/boink/src/roc_target.zig`, `platforms/plugin/main.roc` (`targets`), `scripts/plugin-cross.sh` (Mach-O checks) | 120 | P4 | `plugin-cross` with Mach-O and signature checks |
 | P6 | Windows host: `sys_windows.zig`, `mainCRTStartup`, `_fltused`, `kernel32.lib` from `boink-tool-win-libs.sh`, row x64win, `main.roc` target | `platforms/plugin/host/sys_windows.zig` (new), `platforms/plugin/host/sys.zig`, `platforms/plugin/host/main.zig`, `scripts/boink-tool-win-libs.sh` (only if it needs a lib list argument), `build.zig` (plugin-host makes the lib), `zig/boink/src/roc_target.zig`, `platforms/plugin/main.roc` (`targets`), `scripts/plugin-cross.sh` (PE checks) | 180 | P4 | `plugin-cross` with PE checks |
-| P7 | Windows in boink: `runner.exe`, the rename retry, no `\\?\` to roc, CRLF in the `Build.roc` scanners, the Windows environment of `Exe` plugins (after Q4) | `zig/boink/src/runner.zig` (`buildRunner`, `headerLocations`, `pinSites`, `useAt`, `webAt`, `exeEnv`) | 150 | P1, P6 | unit tests with CRLF text; `boink-test` |
+| P7 | Windows in boink: `runner.exe`, the rename retry, no `\\?\` to roc, CRLF in the `Build.roc` scanners, the Windows environment of `Exe` plugins (Q4) | `zig/boink/src/runner.zig` (`buildRunner`, `headerLocations`, `pinSites`, `useAt`, `webAt`, `exeEnv`) | 150 | P1, P6 | unit tests with CRLF text; `boink-test` |
 | P8 | Native runs: `scripts/plugin-smoke.sh`, `.github/workflows/plugin-targets.yml`, the `plugin` job of `macos.yml` and its name in `ci/macos-jobs` | `scripts/plugin-smoke.sh` (new), `.github/workflows/plugin-targets.yml` (new), `.github/workflows/macos.yml`, `ci/macos-jobs` | 300 | P5, P6, P7 | the workflow and the Mac job pass (manual runs) |
-| P9 | Release: extra inputs per target in `release-plugin.sh`, normalization of Mach-O and COFF members, notices, `package.toml` tags, cross links in the release check | `scripts/release-plugin.sh`, `scripts/release-platforms.sh` (check part), `platforms/plugin/package.toml`, `scripts/release-normalize.py` (only if needed) | 120 | P5, P6 | `ci.sh release`; bundle sizes recorded in the report |
+| P9 | Release: extra inputs per target in `release-plugin.sh`, normalization of Mach-O and COFF members, notices, `package.toml` tags, cross links in the release check, the `perf/sizes.tsv` row (no budget) | `scripts/release-plugin.sh`, `scripts/release-platforms.sh` (check part), `platforms/plugin/package.toml`, `scripts/release-normalize.py` (only if needed), `perf/sizes.tsv` | 120 | P5, P6 | `ci.sh release`; bundle sizes recorded in the report |
+| P11 | Static export on every target (section 11) | section 11 | 270 | P7 | `boink-test`, `plugin-cross` with an export app, export cases of `plugin-smoke.sh` |
 | P10 | Docs: GUIDE (Plugins), RELEASING (plugin section, size), CHANGELOG, doc comments of the host and `main.roc` | `docs/GUIDE.md`, `docs/RELEASING.md`, `CHANGELOG.md`, `platforms/plugin/host/main.zig` (doc comment), `platforms/plugin/main.roc` (comment) | 80 | P9 | none |
 
-Order: P1, P2, P3, P4 in a row. Then P5 and P6 can run in parallel (they touch the same `sys.zig` switch and the `targets` block: a small merge). P7 after P6. P8 needs P5 to P7. P9, P10 last. Without arm64musl, P3 only adds the `build.zig` loop.
+Order: P1, P2, P3, P4 in a row. Then P5 and P6 can run in parallel (they touch the same `sys.zig` switch and the `targets` block: a small merge). P7 after P6. P8 needs P5 to P7. P11 after P7; its native cases go in `plugin-smoke.sh` of P8. P9, P10 last. Without arm64musl, P3 only adds the `build.zig` loop.
 
-Total about 1600 lines, most of it tests and scripts. The host itself grows by about 250 lines.
+Total about 1900 lines, most of it tests and scripts. The host itself grows by about 250 lines.
 
-## 11. Option, not decided: static export on the same plan
+## 11. Static export on the same plan (step P11)
 
-Static export (`.export`) builds the app with `platforms/web/export.roc`, whose host (`platforms/web/host/export.zig`) is the plugin host plus stub names. It is x86_64 Linux only: `EXPORT HOST` at `main.zig:1212`, `canExport` at `main.zig:1203`, `--target=x64musl` at `main.zig:2060`, the line `no_export` in `dev.zig:880`, and the `build.zig` step `export-host`.
+Decided (Q5): static export is in this work, as step P11 after P7. Its hosts are in the normal `roc-boink-web` bundle.
+
+Static export (`.export`) builds the app with `platforms/web/export.roc`, whose host (`platforms/web/host/export.zig`) is the plugin host plus stub names. Today it is x86_64 Linux only: `EXPORT HOST` at `main.zig:1212`, `canExport` at `main.zig:1203`, the export target of `roc_target.zig`, the line `no_export` in `dev.zig:880`, and the `build.zig` step `export-host`.
 
 | Part | Work after P2 to P6 | Files | Lines |
 |---|---|---|---|
@@ -290,39 +293,76 @@ Static export (`.export`) builds the app with `platforms/web/export.roc`, whose 
 | Release | `roc-boink-web` gets `targets/export/<t>/libhost.a` for four more targets | `scripts/release.sh` (web bundle) | 30 |
 | Docs | GUIDE (static export), the `EXPORT HOST` text | `docs/GUIDE.md` | 20 |
 
-Cost: about 270 lines and one more step (P11, after P6 and P7). The main cost is size: every app on the web platform downloads `roc-boink-web`, with or without `.export`. Four more hosts add an estimated 1.5 to 2 MB raw to that bundle (not measured). Options: accept it; or put the export hosts in a bundle of their own that only `.export` needs (more release work, about 150 more lines). Question Q5.
+Cost: about 270 lines.
 
-## 12. Coordination with two open designs
+### An app without `.export` pays nothing in its output
 
-Two designs that are not decided add to the same runner: `docs/design/icon-font-design.md` (branch `icon-font-design`, section 6: a hook `style`, `words` in `Config`, `Need` and `Asked`) and `docs/design/npm-packages-design.md` (branch `npm-packages-design`: a field `npm` of `Build`, a request `npm` of the runner, `npm.zig`).
+The model of the owner: export is like a config option of SvelteKit. It is in the normal web platform artifacts, and a build that does not ask for it removes it at compile time.
 
-Both change what the runner says, not how it is built or started. The host only moves lines, so their new requests work on every target with no host change.
+| Point | How it holds |
+|---|---|
+| Link | Only a build with `.export` gives roc the export platform (`export/main.roc` of the bundle). Only that platform names `targets/export/<t>/libhost.a`. The app build of the wasm does not read these files |
+| Shipped files | An export host is an input of a program that runs at build time on the developer's machine. It is not copied into the site |
+| Output | For an app without `.export`, the output is the same as without these hosts |
+| Cost | One download of the `roc-boink-web` package to the developer's machine. roc keeps it in its cache |
 
-| File | This design | Icon font | npm packages | Conflict |
-|---|---|---|---|---|
-| `platforms/plugin/main.roc` | `targets` block only (P3, P5, P6) | new op `style` in the loop | new op `npm` | none: other parts of the file |
-| `platforms/plugin/host/*.zig` | all (P2, P5, P6) | none | none | none |
-| `packages/plugin/BoinkPlugin.roc`, `Build.roc` | none | `Config.words`, `style`, `Asked` | `Build.npm` | none |
-| `zig/boink/src/runner.zig` | `buildRunner`, `key`, `rocFiles`, the `Build.roc` scanners, `exeEnv` (P1, P7) | `Runner` requests, `load` | `load`, the `npm` request | low: other functions. Land P1 first, as it is small |
-| `zig/boink/src/plugin.zig` | none | new request and reply types | new request types | none |
-| `zig/boink/src/main.zig` | line 2060 (P1); `canExport`, `startExport` (option P11) | a phase after the templates, CSS in the site | `www` entries | none in the same lines |
-| `build.zig` | plugin-host block (P2, P3, P6), boink-test (P1) | none expected | none expected | none |
-| `docs/GUIDE.md` | Plugins paragraph on targets | Plugins, new hook | Plugins, npm | text merge only |
-| `CHANGELOG.md` | one line | lines | lines | text merge only |
+### Download size
 
-Order: P1 and P2 can land before or after either design. The npm design uses `curl` from boink; on Windows that is `curl.exe` (as `boink new` already does, BN1). The test `plugin-smoke.sh` of P8 should get a `style` case and an `npm` case when those land, so the new hooks run on every target.
-
-## 13. Questions for the owner
-
-| # | Question | Proposal |
+| Item | Bytes | Source |
 |---|---|---|
-| Q1 | arm64musl in the same work, or later? | Same work (one row, one CI job) |
+| `roc-boink-web` of 0.0.9 (`.tar.zst`, level 19), with the x64musl export host | 421,861 | the release build |
+| x64musl export `libhost.a`, raw | 433,500 | local build, not normalized |
+| The same, `zstd -19` (the level of `roc bundle` in the release) | 119,033 | measured on that file |
+| Four more hosts, compressed | about 480,000 | estimate: four times the x64musl host |
+
+So the download grows from about 0.4 MB to about 0.9 MB. The other four hosts are not built yet, so this is an estimate.
+
+A later option, if the download becomes important: put the export hosts in a bundle of their own, and fetch it at the first use of `.export`. That is more release work (about 150 lines). It is not in this work.
+
+## 12. Coordination with open designs
+
+The designs in this section are not decided. Their interfaces can change.
+
+| Design | Where | State |
+|---|---|---|
+| Icons | `docs/design/icons-design.md`, branch `icon-font-design`, commit 05042be2a, section 3 | Undecided. It replaces the icon font design. `Need` and `Asked` are gone |
+| npm packages | `docs/design/npm-packages-design.md`, branch `npm-packages-design`, fdb7b7e0a, and `js-components-design.md` (not written yet) | Undecided and open. This design does not plan on `boink npm pin` or `.boink/node_modules` |
+
+The current proposal of the icons design:
+
+| Point | Content |
+|---|---|
+| Hook | One optional hook `styles`, which runs after all templates |
+| Types | `words` in `Config` and `Input`; `kind: Css` |
+| All plugins | A second run of a hook in the same build when `deps` names a new file; `missing`; `warnings`; a rule for the paths that a plugin names |
+
+A separate branch, `plugin-deps-path`, adds the path rule now (`zig/boink/src/plugin_path.zig`, `claimInput` in `main.zig`). This design does not touch these.
+
+These changes are in what the runner says, not in how it is built or started. The host only moves lines, so a new request works on every target with no host change.
+
+| File | This design | Icons | Conflict |
+|---|---|---|---|
+| `platforms/plugin/main.roc` | `targets` block only (P3, P5, P6) | new op in the loop | none: other parts of the file |
+| `platforms/plugin/host/*.zig` | all (P2, P5, P6) | none | none |
+| `packages/plugin/BoinkPlugin.roc` | none | `styles`, `words`, `kind`, `missing`, `warnings` | none |
+| `zig/boink/src/runner.zig` | `buildRunner`, `key`, `rocFiles`, the `Build.roc` scanners, `exeEnv` (P1, P7) | `Runner` requests, `load` | low: other functions. Land P1 first, as it is small |
+| `zig/boink/src/main.zig` | the export target (P1); `canExport`, `startExport` (P11) | a phase after the templates, CSS in the site, `claimInput` (`plugin-deps-path`) | low: other functions |
+| `build.zig` | plugin-host block (P2, P3, P6), boink-test (P1) | none expected | none expected |
+| `docs/GUIDE.md`, `CHANGELOG.md` | targets, one line | a new hook | text merge only |
+
+P1 and P2 can land before or after these designs. When `styles` lands, `plugin-smoke.sh` of P8 gets a case for it, so the new hook runs on every target.
+
+## 13. Decisions of the owner
+
+| # | Question | Decision |
+|---|---|---|
+| Q1 | arm64musl in the same work, or later? | Same work |
 | Q2 | x64win (as the boink tool, ships `kernel32.lib`) or x64mingw? | x64win |
-| Q3 | Run Roc on a thread with a fixed stack on every target? Which size? | Yes, 8 MiB (today's Linux limit) |
+| Q3 | Run Roc on a thread with a fixed stack on every target? Which size? | Yes, 8 MiB |
 | Q4 | On Windows, give `Exe` plugins `SystemRoot`, `WINDIR`, `TEMP`, `TMP`, `PATHEXT` too? | Yes |
-| Q5 | Static export on the same plan (section 11)? If yes, the hosts in `roc-boink-web` or in a bundle of their own? | Later, after P8 passes; then decide with the measured size |
-| Q6 | Native runs in a new manual workflow `plugin-targets.yml`, or as jobs of `boink-tool-targets.yml`? | New workflow, own concurrency group |
-| Q7 | Accept the growth of `roc-boink-plugin` (estimate four times raw)? Add a size row to `perf/sizes.tsv`? | Accept; add a row with no budget ("-") |
+| Q5 | Static export on the same plan (section 11)? Where are its hosts? | Yes, step P11 after P7. In the normal `roc-boink-web` bundle |
+| Q6 | Native runs in a new manual workflow `plugin-targets.yml`, or as jobs of `boink-tool-targets.yml`? | New workflow |
+| Q7 | Accept the growth of `roc-boink-plugin`? Add a size row? | Accept. Add a `perf/sizes.tsv` row with no budget |
 
 ## 14. Not verified
 
