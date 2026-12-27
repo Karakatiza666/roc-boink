@@ -22,6 +22,7 @@
 //! | the time, output or memory limit           | `PLUGIN LIMIT` at the input file; boink stops the runner by its PID |
 //! | a reply that is not a reply                | `PLUGIN RUNNER` at the input file               |
 //! | a `Web` with an unusable path or base      | `WEB PATH`, `WEB BASE` at the `web` of Build.roc |
+//! | `.export` with `Web.single` or `urls(Hash)` | `EXPORT SITE` there                           |
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -552,6 +553,14 @@ fn loadWeb(a: std.mem.Allocator, err: *std.ArrayList(u8), r: *Runner, build_path
         try err.appendSlice(a, d.out.items);
         return null;
     }
+    if (w.exports and (w.shape == .single or w.urls == .hash)) {
+        if (d.report(at, "EXPORT SITE", "{s}", .{if (w.shape == .single)
+            "`.export` writes one file for each page, and `Web.single` is one file. Use `Web.site(...)` with path URLs."
+        else
+            "A page with a hash URL has no file of its own. Use `Web.site(...)` with path URLs."}) == error.OutOfMemory) return error.OutOfMemory;
+        try err.appendSlice(a, d.out.items);
+        return null;
+    }
     if (w.urls == .hash and !std.mem.eql(u8, w.base, "/")) {
         try d.warn(at, "WEB BASE HASH", "The base `{s}` of `Web` is ignored with `urls(Hash)`: hash URLs live in the document's own path, whatever it is. Remove `.base(...)`, or use `urls(Path)`.", .{w.base});
         try err.appendSlice(a, d.out.items);
@@ -572,6 +581,15 @@ fn webAt(src: []const u8) usize {
         if (fallback == 0 and std.mem.startsWith(u8, l, "build =")) fallback = at;
     }
     return fallback;
+}
+
+/// A message at the `web` of the `Build.roc` of `app_dir`.
+pub fn webError(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), app_dir: []const u8, title: []const u8, text: []const u8) !void {
+    const path = try std.fs.path.join(a, &.{ app_dir, build_file });
+    const src = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch "";
+    var d: diagm.Diag = .{ .gpa = a, .file = path, .src = src };
+    if (d.report(webAt(src), title, "{s}", .{text}) == error.OutOfMemory) return error.OutOfMemory;
+    try err.appendSlice(a, d.out.items);
 }
 
 fn configError(a: std.mem.Allocator, err: *std.ArrayList(u8), build_path: []const u8, build_src: []const u8, name: []const u8, text: []const u8) !void {

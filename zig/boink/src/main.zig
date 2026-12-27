@@ -49,6 +49,7 @@ const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const sitem = @import("site.zig");
+const exportm = @import("export.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
@@ -152,8 +153,11 @@ const Ctx = struct {
     /// read: false.
     record: bool = true,
     /// The app exports its pages (docs/design/static-export-design.md): `explain` also has the
-    /// rows of static.zig. From `explain --export`, until `.export` of `Build.roc` sets it.
+    /// rows of static.zig. From `explain --export`, or `.export` of `Build.roc`.
     exports: bool = false,
+    /// The site that this build writes: with `.export` its export program is built beside the wasm.
+    site: ?*const SitePlan = null,
+    exporting: ?Exporting = null,
     /// Modules that a plugin's `update` named in this run: made again with no cache.
     forced: std.StringHashMapUnmanaged(void) = .empty,
 };
@@ -437,8 +441,14 @@ fn loadWeb(ctx: *Ctx) !bool {
         else => return e,
     }) orelse return false;
     defer loaded.finish();
-    ctx.web = loaded.web;
+    setWeb(ctx, loaded.web);
     return true;
+}
+
+/// What a web build writes, from `Build.roc`.
+fn setWeb(ctx: *Ctx, web: pluginm.Web) void {
+    ctx.web = web;
+    if (web.exports) ctx.exports = true;
 }
 
 /// The app being checked, for NEAR NAME (near.zig `belongs`): none when its file is a package.
@@ -515,7 +525,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
-    ctx.web = loaded.web;
+    setWeb(ctx, loaded.web);
     var table = try pluginTable(ctx) orelse return 1;
     const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
@@ -549,10 +559,16 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
 /// its pages (`Ctx.exports`); else `text` as it is. Null after a message.
 fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]const u8 {
     // `Route` and `Routes` are boink's own and have no content.
-    if (!ctx.exports or std.mem.eql(u8, file, "Routes") or std.mem.eql(u8, file, "Route")) return text;
+    if (std.mem.eql(u8, file, "Routes") or std.mem.eql(u8, file, "Route")) return text;
     const at = routesm.appOf(file);
     const app_dir = if (ctx.emit_app) |app| std.fs.path.dirname(app) orelse "." else if (at) |x| x.app_dir else std.fs.path.dirname(file) orelse ".";
     const app = ctx.emit_app orelse try std.fs.path.join(ctx.a, &.{ app_dir, "app.roc" });
+    // Only a `Build.roc` with the word needs its runner to say whether the app exports.
+    if (!ctx.exports) {
+        if (ctx.plugins.len > 0) return text;
+        const build = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, runnerm.build_file }), ctx.a, .limited(16 << 20)) catch return text;
+        if (std.mem.indexOf(u8, build, "export") == null) return text;
+    }
     // The plugins, when `emitClaimed` has not loaded them.
     const loaded = if (ctx.plugins.len > 0) null else (runnerm.load(ctx.a, ctx.io, &ctx.err, .{
         .roc = ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc",
@@ -563,11 +579,15 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
         .env = ctx.env,
         .build = !ctx.no_build,
     }) catch |e| switch (e) {
-        error.RunnerNotBuilt => return null,
+        error.RunnerNotBuilt => return if (ctx.exports) null else text,
         else => return e,
     }) orelse return null;
     defer if (loaded) |l| l.finish();
-    if (loaded) |l| ctx.plugins = l.plugins;
+    if (loaded) |l| {
+        ctx.plugins = l.plugins;
+        setWeb(ctx, l.web);
+        if (!ctx.exports) return text;
+    }
     const all = try staticApp(ctx, app, file) orelse return null;
     // Only the web is exported.
     if (all.schema != &schemam.html) return text;
@@ -653,6 +673,8 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8) !?staticm.App {
         .files = files.items,
         .app_roc = app_roc,
         .modules = modules.items,
+        // The boot says when the host sent `404.html` (`exportm.lost_mark`).
+        .not_found_pinned = true,
     };
 }
 
@@ -1055,8 +1077,8 @@ fn macosNoOps(ctx: *Ctx, app: []const u8, src: []const u8) !bool {
 }
 
 /// `boink build --export`: the `--replace-dep` words that put `app` on the export platform (none
-/// with the user's own `--replace-dep`), or null after a message.
-fn exportStage(ctx: *Ctx, sub: []const u8, roc: []const u8, app: []const u8, user_dep: bool) !?[]const []const u8 {
+/// with the user's own `--replace-dep` of the platform), or null after a message.
+fn exportStage(ctx: *Ctx, sub: []const u8, roc: []const u8, app: []const u8, pass: []const []const u8) !?[]const []const u8 {
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
     if (!std.mem.eql(u8, sub, "build") or !sitem.isWeb(src)) {
         try ctx.err.print(ctx.a, "boink: --export is an option of boink build for an app of the web platform ({s})\n", .{app});
@@ -1067,12 +1089,92 @@ fn exportStage(ctx: *Ctx, sub: []const u8, roc: []const u8, app: []const u8, use
         try ctx.err.print(ctx.a, "boink: `main` of {s} is not an `App.{{ ... }}` literal: boink cannot export its pages\n", .{app});
         return null;
     }
-    if (user_dep) return &.{};
+    for (pass, 0..) |x, k| if (std.mem.eql(u8, x, "--replace-dep") and try isPlatform(ctx, app, src, pass[k + 1])) return &.{};
     switch (try stagem.pick(ctx.a, ctx.io, ctx.env, roc, app, src, .@"export")) {
         .own => return &.{},
         .none => try ctx.err.print(ctx.a, "boink: the web platform of {s} has no export platform\n", .{app}),
         .fail => |why| try ctx.err.print(ctx.a, "boink: the export platform of {s}: {s}\n", .{ app, why }),
         .dep => |d| return try ctx.a.dupe([]const u8, &.{ "--replace-dep", d.old, d.new }),
+    }
+    return null;
+}
+
+/// `--replace-dep DEP ...` replaces the platform of `app` (its text `src`).
+fn isPlatform(ctx: *Ctx, app: []const u8, src: []const u8, dep: []const u8) !bool {
+    const spec = stagem.platformString(src) orelse return false;
+    if (stagem.isUrl(spec) or stagem.isUrl(dep)) return std.mem.eql(u8, spec, dep);
+    const cwd = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    return std.mem.eql(
+        u8,
+        try std.fs.path.resolveAlloc(ctx.a, &.{ cwd, std.fs.path.dirname(app) orelse ".", spec }),
+        try std.fs.path.resolveAlloc(ctx.a, &.{ cwd, dep }),
+    );
+}
+
+/// The export program of a site with `.export`, while a second boink builds it.
+const Exporting = struct {
+    child: std.process.Child,
+    /// The program, and what that boink wrote.
+    exe: []const u8,
+    log: []const u8,
+};
+
+/// Static export: `boink build --export` of the app in a process of its own, beside the wasm (it
+/// has its own copy of the app). False after a message.
+fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
+    if (builtin.os.tag != .linux or builtin.cpu.arch != .x86_64) {
+        try runnerm.webError(ctx.a, ctx.io, &ctx.err, plan.app_dir, "EXPORT HOST", "boink exports on x86_64 Linux only in this version. Build the site there, for example in CI, or remove `.export`.");
+        return false;
+    }
+    const cwd = Io.Dir.cwd();
+    const dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ".boink", std.fs.path.stem(plan.app), "site-build" });
+    try cwd.createDirPath(ctx.io, dir);
+    const exe = try std.fs.path.join(ctx.a, &.{ dir, "export" });
+    const log = try std.fs.path.join(ctx.a, &.{ dir, "export.log" });
+    cwd.deleteFile(ctx.io, exe) catch {};
+    const src = cwd.readFileAlloc(ctx.io, plan.app, ctx.a, .limited(64 << 20)) catch "";
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.a, &.{
+        try std.process.executablePathAlloc(ctx.io, ctx.a),
+        "build",
+        "--export",
+        try std.fmt.allocPrint(ctx.a, "--roc={s}", .{roc}),
+        try std.fmt.allocPrint(ctx.a, "--output={s}", .{exe}),
+    });
+    // The user's options, less those of the wasm.
+    var k: usize = 0;
+    next: while (k < plan.args.len) : (k += 1) {
+        const x: []const u8 = plan.args[k];
+        for ([_][]const u8{ "--roc=", "--output=", "--target=", "--wasm-stack-size", "--opt" }) |o| if (std.mem.startsWith(u8, x, o)) continue :next;
+        if (std.mem.eql(u8, x, "--check")) continue;
+        if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < plan.args.len) {
+            if (!try isPlatform(ctx, plan.app, src, plan.args[k + 1])) try argv.appendSlice(ctx.a, &.{ x, plan.args[k + 1], plan.args[k + 2] });
+            k += 2;
+            continue;
+        }
+        try argv.append(ctx.a, x);
+    }
+    // To a file: nobody reads a pipe while roc makes the wasm.
+    const out = try cwd.createFile(ctx.io, log, .{});
+    defer out.close(ctx.io);
+    const child = std.process.spawn(ctx.io, .{ .argv = argv.items, .stdin = .ignore, .stdout = .{ .file = out }, .stderr = .{ .file = out } }) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv.items[0], @errorName(e) });
+        return false;
+    };
+    ctx.exporting = .{ .child = child, .exe = exe, .log = log };
+    return true;
+}
+
+/// The end of `startExport`'s build: the program, or null after what that boink wrote (`tell`).
+fn endExport(ctx: *Ctx, tell: bool) !?[]const u8 {
+    var x = ctx.exporting orelse return null;
+    ctx.exporting = null;
+    const term = try x.child.wait(ctx.io);
+    // roc exits 2 when it only warns; the build of the wasm has the same warnings.
+    if (term == .exited and (term.exited == 0 or term.exited == 2)) if (Io.Dir.cwd().access(ctx.io, x.exe, .{})) |_| return x.exe else |_| {};
+    if (tell) {
+        try ctx.err.appendSlice(ctx.a, Io.Dir.cwd().readFileAlloc(ctx.io, x.log, ctx.a, .limited(16 << 20)) catch "");
+        try ctx.err.print(ctx.a, "boink: the export program of the app was not built (`.export` in {s}); the site is as it was\n", .{runnerm.build_file});
     }
     return null;
 }
@@ -1188,9 +1290,19 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         if (try dvuiGpu(ctx, args)) |code| return code;
         return macosGpu(ctx, args, try rocCmdRun(ctx, sub, args));
     };
-    const code = try rocCmdRun(ctx, sub, plan.args);
+    ctx.site = &plan;
+    defer ctx.site = null;
+    const code = rocCmdRun(ctx, sub, plan.args) catch |e| {
+        _ = endExport(ctx, false) catch {};
+        return e;
+    };
     // roc exits 2 when it only warns; it exits 1 on an error but may leave a file.
-    if (code != 0 and code != 2) return code;
+    if (code != 0 and code != 2) {
+        // The export program has the same error.
+        flushErr(ctx);
+        _ = try endExport(ctx, false);
+        return code;
+    }
     return try writeSite(ctx, plan, code);
 }
 
@@ -1422,6 +1534,7 @@ fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
 
 /// The site of the wasm that roc made: files, messages, the summary line. `code`: roc's exit.
 fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
+    defer _ = endExport(ctx, false) catch {};
     const wasm = Io.Dir.cwd().readFileAlloc(ctx.io, plan.wasm, ctx.a, .limited(1 << 30)) catch {
         try ctx.err.print(ctx.a, "boink: roc made no wasm file ({s})\n", .{plan.wasm});
         return 1;
@@ -1437,7 +1550,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     };
     const statics: ?[]const []const u8 = if (ctx.routes) |t| t.statics else null;
     const dynamics: []const hostsm.Pattern = if (ctx.routes) |t| t.dynamics else &.{};
-    const input: sitem.Input = .{
+    var input: sitem.Input = .{
         .app_dir = plan.app_dir,
         .name = name,
         .web = ctx.web,
@@ -1447,6 +1560,20 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         .dynamics = dynamics,
         .check = plan.check,
     };
+    if (ctx.web.exports) {
+        const exe = try endExport(ctx, true) orelse return 1;
+        const has_params = for (dynamics) |p| {
+            if (!p.exported) break true;
+        } else false;
+        const pages = try ctx.a.create(exportm.Exported);
+        pages.* = try exportm.run(ctx.a, ctx.io, &ctx.err, .{
+            .exe = exe,
+            .app_dir = plan.app_dir,
+            .lost = statics != null and !has_params,
+            .pinned = if (ctx.routes) |t| t.pinned else false,
+        }) orelse return 1;
+        input.exported = pages;
+    }
     if (ctx.web.shape == .single) {
         // `Web.single` (RT16c): one HTML file at the output path.
         const one = try sitem.makeSingle(ctx.a, ctx.io, input);
@@ -1513,7 +1640,9 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     ctx.target = schemam.forApp(src);
     if (!try loadRoutes(ctx, app_dir)) return 1;
     if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = true });
-    return writeSite(ctx, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = check }, 0);
+    const plan: SitePlan = .{ .args = &.{try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{app}, 0)}, .app = app, .app_dir = app_dir, .wasm = file, .check = check };
+    if (ctx.web.exports and !try startExport(ctx, &plan, ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc")) return 1;
+    return writeSite(ctx, plan, 0);
 }
 
 /// `boink site --dev=DIR`: what `boink dev` serves of the site (RT16d): the shell, the boot
@@ -1667,7 +1796,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
-    ctx.web = loaded.web;
+    setWeb(ctx, loaded.web);
+    if (ctx.site) |plan| if (ctx.web.exports and !try startExport(ctx, plan, roc)) return 1;
     if (!no_plugins) try writeClaims(ctx, claims_path);
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
     const virtuals = for (ctx.plugins) |p| {
@@ -1691,7 +1821,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     } else if (ctx.export_build) {
-        if (try exportStage(ctx, sub, roc, app, user_dep)) |deps| {
+        if (try exportStage(ctx, sub, roc, app, pass.items)) |deps| {
             // roc's default target is this one, but a caller may run on another system.
             const target = for (pass.items) |x| {
                 if (std.mem.startsWith(u8, x, "--target=")) break true;
@@ -3594,6 +3724,7 @@ test {
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
     _ = @import("static.zig");
+    _ = @import("export.zig");
     _ = @import("site.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");

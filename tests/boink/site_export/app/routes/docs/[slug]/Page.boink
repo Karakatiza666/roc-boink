@@ -1,0 +1,18 @@
+<script lang="roc">
+import Nav
+
+Model : { n : U64 }
+
+init : { slug : Str } -> Model
+init = |_| { n: 0 }
+
+pages : List({ slug : Str })
+pages = Nav.docs.keep_if(|d| d.slug != "a b/ü").map(|d| { slug: d.slug })
+</script>
+
+<article>
+	<boink:title>{Nav.title(params.slug)}</boink:title>
+	<h1>{Nav.title(params.slug)}</h1>
+	<p>{Nav.text(params.slug)}</p>
+	<button id="count" onclick={|_| n = n + 1}>{n}</button>
+</article>

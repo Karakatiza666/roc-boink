@@ -1,0 +1,6 @@
+<script lang="roc">
+guard : {}, { root : RoutesLayout.Model } -> [Show, Redirect(Route)]
+guard = |_, layouts| if (layouts.root.open) Show else Redirect(Login)
+</script>
+
+<p>SECRET text</p>

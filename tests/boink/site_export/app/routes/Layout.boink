@@ -1,0 +1,23 @@
+<script lang="roc">
+import Nav
+
+Model : { open : Bool }
+
+init : Str -> Model
+init = |_| { open: Bool.False }
+</script>
+
+<div id="page">
+	<header>
+		<a id="home" href={Route.href(Index)} class:here={route == Index}>Home</a>
+		<button id="menu" onclick={|_| open = !open}>Menu</button>
+		{#if open}<p id="opened">Open</p>{/if}
+	</header>
+	<nav>
+		{#each Nav.docs as d (d.slug)}
+			<a href={Route.href(DocsSlug({ slug: d.slug }))} class:here={route == DocsSlug({ slug: d.slug })}>{d.title}</a>
+		{/each}
+		<a id="typo" href={Route.href(DocsSlug({ slug: "typo" }))}>A wrong link</a>
+	</nav>
+	{@render children()}
+</div>

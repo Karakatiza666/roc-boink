@@ -1,0 +1,14 @@
+import { mount } from '/site/_boink/runtime.HASH.js';
+const mark = (name) => document.querySelector(`meta[name="boink-${name}"]`);
+const at = location.pathname.slice(5) || '/';
+window.app = await mount({
+  wasm: '/site/_boink/app.HASH.wasm',
+  root: document.getElementById('app'),
+  flags: `${at}${location.search}${location.hash}\n${history.state?.i ?? 0}${mark('404') ? ' 404' : ''}`,
+  hydrate: !mark('empty'),
+  pages: /^\/site(|\/docs\/[^/]+|\/login)$/,
+  title: "The site & more",
+  check: false,
+  storagePrefix: '/site:',
+  addons: { router: () => import('/site/_boink/router.HASH.js'), pointer: () => import('/site/_boink/pointer.HASH.js'), stream: () => import('/site/_boink/stream.HASH.js'), locks: () => import('/site/_boink/locks.HASH.js') },
+});
