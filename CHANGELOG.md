@@ -124,6 +124,7 @@
 - `style:widht={x}` is the warning STYLE, which names `width`: a CSS property one typo from a common one. The list has the common properties only, so another name is taken as it is.
 - `animate:fade`, and any other built-in kind of `animate:` but `flip`, is the error DIRECTIVE, which names `flip`. It compiled. An animation of your own function still works.
 - The error for an unknown `bind:` on an `<input>` (`bind:this`) names `bind:group` too, with the `type`s that have it.
+- The templates of `boink new` for DVUI style their headings with `css="..."`. They used `font_size` and `weight`, which are deprecated.
 
 ### Docs
 
