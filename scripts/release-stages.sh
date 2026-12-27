@@ -9,6 +9,7 @@
 #            app, check/ for another
 #   site     `boink build` with no --output (RT16): the site, dist/, of the release build
 # What must hold (each a FAIL row otherwise):
+#   bundle   www/ and dev/www/ of the web bundle have each script of platforms/web/www, but not those of tests
 #   site     the listing of dist/: index.html, 404.html, the host files and _boink/ with the boot
 #            (boot.js) and the release's files under hashed names, which are the first 8 hex of
 #            the SHA-256 of the release assets (roc-boink-runtime.js, roc-boink-router.js,
@@ -206,6 +207,17 @@ PY
   [ -f "$u" ] && [ "$(wc -c <"$u")" = "$rec" ] && ok=1 || ok=0
   row "$app" release "the size is perf/sizes.tsv's record ($rec B)" $ok "$(sha "$u")" - "$( [ -f "$u" ] && wc -c <"$u" || echo -)"
 }
+
+# The bundle has each script of the web platform, for `boink build` and for `boink dev`.
+lost=
+for f in platforms/web/www/*.js; do
+  f=$(basename "$f")
+  case $f in test-*.js | check-repairs.js) continue ;; esac
+  [ "$f" = dev-client.js ] || [ -s "$cache/www/$f" ] || lost="$lost www/$f"
+  [ -s "$cache/dev/www/$f" ] || lost="$lost dev/www/$f"
+done
+[ -z "$lost" ] && ok=1 || ok=0
+row web bundle "www/ and dev/www/ have each script of platforms/web/www (missing:${lost:- none})" $ok - - -
 
 for src in tests/release/apps/spa examples/todomvc; do
   app=$(basename "$src")
