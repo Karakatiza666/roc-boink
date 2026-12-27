@@ -78,7 +78,7 @@ The radius of a disc is about half the height of the poster. The centres of the 
 
 ## Header and menus
 
-The header scrolls away; "On this page" stays. A menu covers the poster and has the page's columns: name, what it covers, number of pages. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
+The header scrolls away; "On this page" stays. A menu covers what lies under it, and nothing else on the page changes. It moves inside a box that stands at the header's lower edge and clips it, so that the edge is still while the menu slides. A menu has the page's columns: name, what it covers, number of pages. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
 
 Escape closes a menu and gives the focus back to its button. A click outside and a link close it too. Without JavaScript a menu is open while it has the focus or the pointer. The theme is the system's until the reader switches it; `site.js` sets it before the first paint.
 

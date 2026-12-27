@@ -66,8 +66,8 @@ broad = |title| {
 
 <div class="relative col-[1/-1] row-start-1 -ml-(--m) w-(--w) overflow-clip bg-field text-on [container-type:inline-size] mid:col-[4/-1] mid:ml-0 mid:w-[calc(var(--w)-var(--edge))] wide:col-[3/-1]">
 	<div class="contents">
-		<p class="absolute top-2 left-6 z-10 bg-field text-small font-bold shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200 mid:top-6 mid:left-(--p)">{crumb}</p>
-		<p class="absolute top-2 right-6 z-10 bg-field text-small shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200 mid:top-6 mid:right-auto mid:left-[calc(2*var(--p))]">{section}</p>
+		<p class="absolute top-2 left-6 z-10 bg-field text-small font-bold shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] mid:top-6 mid:left-(--p)">{crumb}</p>
+		<p class="absolute top-2 right-6 z-10 bg-field text-small shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] mid:top-6 mid:right-auto mid:left-[calc(2*var(--p))]">{section}</p>
 	</div>
 	<div id="poster" class={"stage relative grid h-[130px] touch-auto mid:h-[clamp(312px,31cqw,400px)] wide:h-[clamp(300px,31cqw,400px)] ${if discs.held == None "" else "cursor-grabbing"}"} style={Discs.style(discs)}
 		onpointerdown|capture={|_| {}}
@@ -77,9 +77,9 @@ broad = |title| {
 		onclick={|e| if e.clicks == 2 { discs = Discs.rest }}>
 		<div class="contents">
 			<div class="col-start-1 row-start-1 grid items-end"><h1 class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</h1></div>
-			<div class="discs pointer-events-none col-start-1 row-start-1 grid items-end bg-bg text-ink covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200" aria-hidden="true"><div class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</div></div>
+			<div class="discs pointer-events-none col-start-1 row-start-1 grid items-end bg-bg text-ink" aria-hidden="true"><div class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</div></div>
 		</div>
-		<div aria-hidden="true" class="grip-1 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200" onpointerdown={|e| if e.button == Primary { discs.held = One(Discs.grab(e)) }}></div>
-		<div aria-hidden="true" class="grip-2 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200" onpointerdown={|e| if e.button == Primary { discs.held = Two(Discs.grab(e)) }}></div>
+		<div aria-hidden="true" class="grip-1 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none" onpointerdown={|e| if e.button == Primary { discs.held = One(Discs.grab(e)) }}></div>
+		<div aria-hidden="true" class="grip-2 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none" onpointerdown={|e| if e.button == Primary { discs.held = Two(Discs.grab(e)) }}></div>
 	</div>
 </div>

@@ -27,13 +27,13 @@ track = |r|
 </script>
 
 <div class="page min-h-screen bg-bg font-sans text-body text-ink antialiased">
-	<div class={"frame relative overflow-clip ${if menus.shown == Closed and !Search.shown(search) "" else "menu-open"}"}>
+	<div class="frame relative overflow-clip">
 		<boink:window event="keydown" on={|e, ctx| if e == "Escape" {
 			if menus.shown != Closed { ctx.focus!(if menus.shown == Docs "#docs-button" else "#tutorial-button") }
 			menus = Menus.closed
 		}} />
 		<SiteHeader group={group(route)} track={track(route)} bind:menus={menus} bind:drawer={drawer} bind:search={search} />
-		{#if menus.shown != Closed}<button type="button" class="absolute inset-0 z-10 size-full cursor-default" tabindex="-1" aria-label="Close the menu" onclick={|_| menus = Menus.closed}></button>{/if}
+		{#if menus.shown != Closed}<button type="button" class="absolute inset-0 z-15 size-full cursor-default" tabindex="-1" aria-label="Close the menu" onclick={|_| menus = Menus.closed}></button>{/if}
 		{@render children()}
 	</div>
 </div>
