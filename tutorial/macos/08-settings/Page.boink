@@ -1,0 +1,38 @@
+<script lang="roc">
+import core.Ctx
+import core.Stored
+import core.Codec
+
+Model : { name : Str, saved : Str }
+
+name_key : Stored(Str)
+name_key = Stored.local("name", Codec.text)
+
+restore : Try(Str, Stored.ReadErr) -> (Model -> Model)
+restore = |res| |_m| {
+	name = res ?? ""
+	{ name, saved: name }
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, ctx| {
+	ctx.load!(name_key, restore)
+	{ name: "", saved: "" }
+}
+</script>
+
+<vstack spacing={12} padding={All(20)} align={Fill} width={AtLeast(320)}>
+	<text text-style={Title2}>{if saved == "" "Hello" else "Hello, ${saved}"}</text>
+	<form spacing={8} onsubmit={|_, ctx| {
+		saved = name
+		ctx.store!(name_key, name, |_| |m| m)
+	}}>
+		<text-field bind:value={name} placeholder="Your name" width={Fill} />
+		<button submit role={Default}>Save</button>
+	</form>
+	<button onclick={|_, ctx| {
+		saved = ""
+		name = ""
+		ctx.forget!(name_key, |_| |m| m)
+	}}>Forget</button>
+</vstack>

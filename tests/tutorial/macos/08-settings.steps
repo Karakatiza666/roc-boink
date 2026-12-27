@@ -1,0 +1,15 @@
+# Lesson 8: a saved name survives a new start, and Forget removes it.
+test "08 settings"
+expect-visible text "Hello"
+fill css "text-field" "Ada"
+submit css "form"
+expect-visible text "Hello, Ada"
+expect-storage "name" "Ada"
+reload
+expect-visible text "Hello, Ada"
+expect-value css "text-field" "Ada"
+click role button "Forget"
+expect-no-storage "name"
+reload
+expect-visible text "Hello"
+expect-law

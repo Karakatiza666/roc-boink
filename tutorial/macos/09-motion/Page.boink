@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { open : Bool, fruits : List(Str) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False, fruits: ["Apple", "Banana", "Cherry"] }
+</script>
+
+<vstack spacing={8} padding={All(20)} align={Fill} width={AtLeast(320)}>
+	<button onclick={|_| open = !open}>Details</button>
+	{#if open}
+		<box transition:disclose fill={ControlBackground} radius={8} padding={All(12)}>
+			<text>Three kinds of fruit</text>
+		</box>
+	{/if}
+	<button onclick={|_| fruits = fruits.rev()}>Reverse</button>
+	{#each fruits as fruit (fruit)}
+		<text animate:flip={{ duration: 300 }}>{fruit}</text>
+	{/each}
+</vstack>

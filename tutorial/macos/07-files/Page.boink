@@ -1,0 +1,44 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+Model : { file : U32, name : Str }
+
+count! : U32, Io({}) => Try(U64, [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+count! = |file, io| {
+	bytes = io.read_file!(file)?
+	Ok(bytes.keep_if(|b| b == '\n').len())
+}
+
+pick : Model, Str -> Model
+pick = |m, event|
+	match Ctx.picked(event).files.first() {
+		Ok(f) => { file: f.id, name: f.name }
+		Err(_) => m
+	}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { file: 0, name: "" }
+</script>
+
+<vstack spacing={12} padding={All(20)} align={Fill} width={AtLeast(360)}>
+	<file-button types="txt,md" onfiles={|e, ctx| {
+		ctx.release_file!(file)
+		model = pick(model, e)
+	}}>Choose a file…</file-button>
+	<drop-zone types="txt,md" padding={All(24)} onfiles={|e, ctx| {
+		ctx.release_file!(file)
+		model = pick(model, e)
+	}}>
+		<text text-align={Center} color={SecondaryLabel}>Or drop a text file here</text>
+	</drop-zone>
+	{#if name != ""}
+		{#await |io| count!(file, io)}
+			<text>Reading {name}</text>
+		{:then lines}
+			<text>{name}, lines: {lines}</text>
+		{:catch _}
+			<text color={Red}>Cannot read {name}</text>
+		{/await}
+	{/if}
+</vstack>

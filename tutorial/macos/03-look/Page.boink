@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { online : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { online: Bool.True }
+</script>
+
+<vstack spacing={12} padding={All(20)} align={Fill} width={AtLeast(320)}>
+	<hstack spacing={8}>
+		<image symbol={if online "checkmark.circle.fill" else "xmark.circle.fill"} color={if online Green else Red} text-style={Title1} />
+		<text text-style={Title1} weight={Semibold}>{if online "Online" else "Offline"}</text>
+	</hstack>
+	<box fill={ControlBackground} border={Line({ color: Separator, width: 1 })} radius={8} padding={All(12)}>
+		<vstack spacing={4}>
+			<text text-style={Headline}>Server</text>
+			<text design={Monospaced}>192.168.0.10</text>
+			<text text-style={Caption1} color={SecondaryLabel}>Home network</text>
+		</vstack>
+	</box>
+	<button onclick={|_| online = !online}>Switch</button>
+</vstack>

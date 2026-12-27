@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import pf.Worker
+
+Model : { counting : Bool, result : Str, clicks : U64 }
+
+limit : U64
+limit = 10_000_000
+
+is_prime : U64 -> Bool
+is_prime = |n| {
+	var $d = 2
+	while $d * $d <= n {
+		if n % $d == 0 {
+			return Bool.False
+		}
+		$d = $d + 1
+	}
+	n >= 2
+}
+
+count_primes : U64 -> U64
+count_primes = |below| (0.U64).until(below).fold(0, |found, n| if is_prime(n) found + 1 else found)
+
+expect count_primes(100) == 25
+
+count! : Io(Model) => Try({}, [Canceled])
+count! = |io| {
+	match Worker.ask!(io, { name: "primes" }, count_primes, limit) {
+		Ok(n) => io.write!(|m| { ..m, counting: Bool.False, result: "${n.to_str()} primes below ${limit.to_str()}" })
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => io.write!(|m| { ..m, counting: Bool.False, result: Worker.describe(e) })
+	}
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { counting: Bool.False, result: "", clicks: 0 }
+</script>
+
+<vstack spacing={12} padding={All(20)} align={Fill} width={AtLeast(320)}>
+	<button onclick={|_, ctx| {
+		counting = Bool.True
+		result = "Counting…"
+		ctx.latest!("primes", count!)
+	}}>Count primes</button>
+	<text>{result}</text>
+	<progress indeterminate value={if counting "1" else "0"} />
+	<button onclick={|_| clicks = clicks + 1}>Clicked {clicks} times</button>
+</vstack>

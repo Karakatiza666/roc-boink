@@ -46,4 +46,6 @@ init! = |_args, _ctx| {
 
 `lazy={{ initial: 100, overscan: 8 }}` sets how many rows exist before the layout is known (50 by default) and past each edge (4).
 
-A `list` without `lazy` makes a view for each item. Use `lazy` from about a thousand rows.
+Without `lazy`, the app mounts a block for each item at the start, and the table makes the views of a row when it first shows the row. Use `lazy` from about a thousand rows.
+
+To practice this in a small app, do the lesson [Lists](/tutorial/macos/lists).
