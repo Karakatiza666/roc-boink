@@ -1,0 +1,45 @@
+<script lang="roc">
+import core.Ctx
+
+# The header is live. The sidebar is static, the same on each page but the one with no file.
+Model : { count : I64 }
+
+init : Str -> Model
+init = |_| { count: 0 }
+
+held_text : Router.Nav -> Str
+held_text = |nav|
+	match nav.held {
+		Held(Push(_, u)) => "push ${u}"
+		Held(Replace(_, u)) => "replace ${u}"
+		Held(Pop(_, u)) => "pop ${u}"
+		None => "none"
+	}
+
+doc : Str -> Str
+doc = |slug| Route.href(DocsSlug({ slug: slug }))
+</script>
+
+<div id="shell">
+	<header>
+		<a id="to-home" href={Route.href(Index)}>Home</a>
+		{#each ["a", "b", "mixed", "ping", "other", "lost"] as s (s)}
+			<a id={"to-${s}"} href={doc(s)}>{s}</a>
+		{/each}
+		<a id="to-part" href={"${doc("b")}#part"}>Part of b</a>
+		<a id="to-form" href={Route.href(Form)}>Form</a>
+		<a id="to-fade" href={Route.href(Fade)}>Fade</a>
+		<a id="to-live" href={Route.href(Live)}>Live</a>
+		<button id="inc" onclick={|_| count = count + 1}>{count}</button>
+		<button id="query" onclick={|_, ctx| Router.replace!(ctx, "?n=${count.to_str()}")}>Query</button>
+		<button id="replace" onclick={|_, ctx| Router.replace!(ctx, doc("b"))}>Replace</button>
+		<button id="transitions" onclick={|_, ctx| Router.start!(ctx, { base: "/site", transitions: Bool.True, urls: Path })}>Transitions</button>
+		<button id="trap" onclick={|_| count = if (count > -1) crash "trap" else 0}>Trap</button>
+		<span id="held">{held_text(nav)}</span>
+		<button id="proceed" onclick={|_, ctx| Router.proceed!(ctx, nav)}>Discard</button>
+		<button id="stay" onclick={|_, ctx| Router.stay!(ctx, nav)}>Stay</button>
+		<span id="where">{nav.url} at {nav.at.to_str()}</span>
+	</header>
+	{#if route != Live}<aside id="side" data-boink-static style="height: 100px; overflow: auto"></aside>{/if}
+	<main>{@render children()}</main>
+</div>

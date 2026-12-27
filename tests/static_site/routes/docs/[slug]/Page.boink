@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+
+# A document. `mixed` has live parts between its static parts, `ping` and `pong` go to each other as they
+# open (the test gives them files with other static parts), up to the ninth entry.
+Model : { n : I64, pick : Str }
+
+init : { slug : Str } -> Model
+init = |_| { n: 0, pick: "two" }
+</script>
+
+<div id="doc">
+	<article id="text" data-boink-static></article>
+	{#if params.slug == "mixed"}
+		<p>
+			<button id="count" onclick={|_| n = n + 1}>{n}</button>
+			<select id="pick" bind:value={pick}>
+				<option value="one">One</option>
+				<option value="two">Two</option>
+			</select>
+		</p>
+		<section id="more" data-boink-static></section>
+	{/if}
+	{#if params.slug == "ping" and nav.at < 9}
+		<boink:effect do={|ctx| Router.push!(ctx, Route.href(DocsSlug({ slug: "pong" })))} />
+	{/if}
+	{#if params.slug == "pong" and nav.at < 9}
+		<boink:effect do={|ctx| Router.push!(ctx, Route.href(DocsSlug({ slug: "ping" })))} />
+	{/if}
+</div>

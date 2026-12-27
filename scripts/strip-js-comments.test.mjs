@@ -132,7 +132,7 @@ test('runtime.js has the export shape of Web.single: only `export async function
 });
 
 test('the add-ons (router.js, pointer.js, stream.js, locks.js, gpu.js, jobs.js) have the add-on shape of Web.single: no import, declared exports', () => {
-  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'router.js'), 'utf8')), ['leave', 'router']);
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'router.js'), 'utf8')), ['leave', 'refill', 'router']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'pointer.js'), 'utf8')), ['pointer']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'stream.js'), 'utf8')), ['stream']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'locks.js'), 'utf8')), ['locks']);
