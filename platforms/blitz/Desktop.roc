@@ -13,8 +13,24 @@ Desktop :: [].{
 	## bytes once; nothing is read from the file system
 	## (DESIGN.md "Desktop: embedded assets, accessibility").
 	##
+	## An asset is a value of any type with the methods `name` and `bytes`, so the app
+	## declares one, here in the module `Picture`:
+	##
+	##     Picture :: { label : Str, data : List(U8) }.{
+	##         new : Str, List(U8) -> Picture
+	##         new = |label, data| { label, data }
+	##
+	##         name : Picture -> Str
+	##         name = |p| p.label
+	##
+	##         bytes : Picture -> List(U8)
+	##         bytes = |p| p.data
+	##     }
+	##
+	## Then, in the app:
+	##
 	##     import "assets/logo.png" as logo_png : List(U8)
-	##     logo = Asset.from_bytes("logo", logo_png)
+	##     logo = Picture.new("logo", logo_png)
 	##     init! = |_, _| {
 	##         Desktop.add_assets!([logo])
 	##         { count: 0 }
