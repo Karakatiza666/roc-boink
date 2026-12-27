@@ -29,8 +29,8 @@ for kind in path hash; do
 	mkdir -p "$app"
 	cp -r templates/new/web-routes/. "$app/"
 	sed -i -e 's#{{roc-boink-web}}#../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../packages/html/main.roc#' "$app/app.roc"
-	# The Path file has a shell of its own, with a text that shows until the app starts.
-	[ "$kind" = path ] && mkdir -p "$app/www" && printf '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>app</title></head>\n<body><div id="app">Loading <b>app</b></div></body></html>\n' > "$app/www/index.html"
+	# The Path file has a shell of its own, with a module and a text that shows until the app starts.
+	[ "$kind" = path ] && mkdir -p "$app/www/lib" && echo "window.own = import.meta.url.slice(0, 5);" > "$app/www/lib/own.mjs" && printf '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>app</title><script type="module" src="lib/own.mjs"></script></head>\n<body><div id="app">Loading <b>app</b></div></body></html>\n' > "$app/www/index.html"
 	if [ "$kind" = path ]; then out='Web.single("app.html")'; else out='Web.single("hash.html").urls(Hash)'; fi
 	printf 'app [build] {\n\tpf: platform "../../platforms/plugin/main.roc",\n\tplugin: "../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: %s }\n' "$out" > "$app/Build.roc"
 	# The app first: boink takes the first .roc argument as the app, and --replace-dep names one.

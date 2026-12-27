@@ -757,7 +757,7 @@ const mime_types = [_][2][]const u8{
 };
 
 /// By the extension; a file with none is a text file (data such as `www/answer`).
-fn mimeType(path: []const u8) []const u8 {
+pub fn mimeType(path: []const u8) []const u8 {
     const ext = std.fs.path.extension(path);
     if (ext.len == 0) return "text/plain";
     for (mime_types) |t| if (std.ascii.eqlIgnoreCase(ext[1..], t[0])) return t[1];

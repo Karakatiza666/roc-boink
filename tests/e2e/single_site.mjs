@@ -80,6 +80,7 @@ const where = (page) => {
 {
   const p = await open(pathToFileURL(pathFile).href);
   check(await shows(p, 'Home'), 'Path file from file://: it mounts');
+  check((await p.page.evaluate(() => window.own)) === 'data:', 'Path file from file://: a module of www/ runs from the file');
   check(p.log.info.filter((m) => m.includes('this page is a file')).length === 1, `Path file from file://: one notice that the route is kept after "#" (${p.log.info.join('; ')})`);
   await p.page.click('nav a[href="/about"]');
   check((await shows(p, 'About')) && where(p.page) === `${path.basename(pathFile)}#/about`, `Path file from file://: a link click gives app.html#/about (${where(p.page)})`);

@@ -44,6 +44,7 @@ const std = @import("std");
 const jsfilem = @import("jsfile.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const devserve = @import("devserve.zig");
 const diagm = @import("diag.zig");
 const pluginm = @import("plugin.zig");
 const stagem = @import("stage.zig");
@@ -743,23 +744,11 @@ fn replaceAll(a: Allocator, text: []const u8, needle: []const u8, with: []const 
     return o.items;
 }
 
-fn mimeOf(path: []const u8) []const u8 {
-    const table = [_][2][]const u8{
-        .{ ".svg", "image/svg+xml" },     .{ ".png", "image/png" },   .{ ".jpg", "image/jpeg" },  .{ ".jpeg", "image/jpeg" },
-        .{ ".gif", "image/gif" },         .{ ".webp", "image/webp" }, .{ ".avif", "image/avif" }, .{ ".ico", "image/x-icon" },
-        .{ ".woff2", "font/woff2" },      .{ ".woff", "font/woff" },  .{ ".ttf", "font/ttf" },    .{ ".otf", "font/otf" },
-        .{ ".json", "application/json" }, .{ ".txt", "text/plain" },  .{ ".mp3", "audio/mpeg" },  .{ ".ogg", "audio/ogg" },
-        .{ ".wav", "audio/wav" },         .{ ".mp4", "video/mp4" },   .{ ".webm", "video/webm" },
-    };
-    for (table) |e| if (std.ascii.endsWithIgnoreCase(path, e[0])) return e[1];
-    return "application/octet-stream";
-}
-
 /// `data:` URL of a file of `www/`.
 fn dataUrl(a: Allocator, f: File) ![]const u8 {
     const enc = std.base64.standard.Encoder;
     const buf = try a.alloc(u8, enc.calcSize(f.data.len));
-    return try std.fmt.allocPrint(a, "data:{s};base64,{s}", .{ mimeOf(f.path), enc.encode(buf, f.data) });
+    return try std.fmt.allocPrint(a, "data:{s};base64,{s}", .{ devserve.mimeType(f.path), enc.encode(buf, f.data) });
 }
 
 /// The index of the `www/` file a reference names (a relative path, `./` and `?query` or
