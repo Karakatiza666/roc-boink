@@ -1,6 +1,7 @@
 ## The page around the server's render: the `#app` element, the flags element and the
-## script tags. Request data reaches the page only through `Html.render` (it escapes
-## text and attribute values) and through the flags element, which `script_json` makes safe.
+## script tags. Request data reaches the page only through `Html.render` and `Html.head_of`
+## (they escape text and attribute values), through the title, which `escape_text` makes
+## safe, and through the flags element, which `script_json` makes safe.
 Shell :: [].{
 
 	## The cap on the encoded flags, in bytes. The request head is capped at 32 KiB by the
@@ -30,9 +31,9 @@ Shell :: [].{
 	slot : Str
 	slot = "<div id=\"app\"></div>"
 
-	## Whether `html` has the `<title>` and the `slot` that `page` fills.
+	## Whether `html` has the `<title>`, the `</head>` and the `slot` that `page` fills.
 	fits : Str -> Bool
-	fits = |html| html.contains("<title>") and html.contains("</title>") and html.contains(slot)
+	fits = |html| html.contains("<title>") and html.contains("</title>") and html.contains("</head>") and html.contains(slot)
 
 	## `html` with the text of its first `<title>` element replaced by `title` (escaped).
 	with_title : Str, Str -> Str
@@ -46,7 +47,8 @@ Shell :: [].{
 			Err(_) => html
 		}
 
-	## The page: `html` is `dist/index.html` of `boink build` (read once at start: the head with
+	## The page: `head` is `Html.head_of` of the model, the tags of its `<boink:head>`
+	## elements, which go at the end of the shell's `<head>`; `html` is `dist/index.html` of `boink build` (read once at start: the head with
 	## the CSP meta, the preloads and the boot script, and an empty `#app`), `title` is
 	## `Html.title_of` of the model (the shell's `<title>`), `body` is `Html.render` of the model
 	## of `flags`: the page a server sends, with hydration markers (`View.render` is the plain
@@ -57,9 +59,9 @@ Shell :: [].{
 	## with the same id takes its place. No inline script: the boot of the shell (`_boink/boot.js`)
 	## reads the flags element and mounts with `hydrate: true`, so the page runs under the strict
 	## `csp` below. The server never knows the hashed names of `_boink/`: they are in the shell.
-	page : Str, Str, Str, Str -> Str
-	page = |html, body, title, flags|
-		with_title(html, title).replace_first(slot, "<script type=\"application/json\" id=\"boink-flags\">${script_json(flags)}</script>\n<div id=\"app\">${body}</div>")
+	page : Str, Str, Str, Str, Str -> Str
+	page = |html, body, title, head, flags|
+		with_title(html, title).replace_first("</head>", "${head}</head>").replace_first(slot, "<script type=\"application/json\" id=\"boink-flags\">${script_json(flags)}</script>\n<div id=\"app\">${body}</div>")
 
 	## The Content-Security-Policy of every page: scripts from this origin only, and
 	## `wasm-unsafe-eval` for `WebAssembly.compile` of app.wasm.
@@ -78,7 +80,7 @@ shell : Str
 shell = "<!DOCTYPE html>\n<html lang=\"en\"><head><title>app</title>\n<script type=\"module\" src=\"/_boink/boot.js\"></script>\n</head><body><div id=\"app\"></div></body></html>\n"
 
 page_of : Str, Str, Str -> Str
-page_of = |body, title, flags| Shell.page(shell, body, title, flags)
+page_of = |body, title, flags| Shell.page(shell, body, title, "", flags)
 
 expect {
 	html = page_of("<p>x</p>", "t", attack)
@@ -96,6 +98,8 @@ expect {
 }
 expect !page_of("<p>x</p>", "t", "").contains("<script>")
 expect !page_of("<p>x</p>", "t", "").contains("<script type=\"module\">")
+# The head tags are at the end of the head, and the title cannot move them.
+expect Shell.page(shell, "<p>x</p>", "</head>", "<meta name=\"a\">\n", "").contains("boot.js\"></script>\n<meta name=\"a\">\n</head><body>")
 # The title is escaped, and it is the shell's only title.
 expect Shell.escape_text("a&b<c>\"") == "a&amp;b&lt;c&gt;\""
 expect page_of("<p>x</p>", "a</title><b>", "").contains("<title>a&lt;/title&gt;&lt;b&gt;</title>")

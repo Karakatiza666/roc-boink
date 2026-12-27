@@ -135,8 +135,8 @@ render! = |line, mark| {
 				Encoding.Json.to_str({
 					ok: Bool.True,
 					title: View.title_of(main.view, model),
-					# The tags of `<boink:head>` go here (`View.head_of`, work package E2).
-					head: "",
+					# The tags of `<boink:head>`: HTML, escaped.
+					head: View.head_of(main.view, model),
 					body: View.render_page(main.view, model),
 				})
 			}

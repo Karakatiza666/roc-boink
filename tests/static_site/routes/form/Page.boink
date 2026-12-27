@@ -1,0 +1,13 @@
+<script lang="roc">
+# While the draft has text, `<boink:leave>` holds a navigation away.
+Model : { draft : Str }
+
+init : {} -> Model
+init = |_| { draft: "" }
+</script>
+
+<div id="form">
+	<boink:leave when={draft != ""} />
+	<input id="draft" aria-label="Draft" bind:value={draft} />
+	<section id="help" data-boink-static></section>
+</div>

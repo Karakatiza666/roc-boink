@@ -950,6 +950,8 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
             }
             for (try siblingNames(&an)) |name| try out.append(a, .{ .label = name, .kind = K.class, .detail = "component" });
             for (req.schema.subs) |*x| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "boink:{s}", .{x.word()}), .kind = K.class, .detail = x.doc });
+            // No subscription, so not in `subs`; offered where pages have a head.
+            if (std.mem.eql(u8, req.schema.name, "html")) try out.append(a, .{ .label = "boink:head", .kind = K.class, .detail = "`<meta>` and `<link>` for the `<head>` of a static render (`Html.head_of`)" });
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off], off),
         .attr_value => |v| if (subOf(req.schema, v.tag)) |x| {
@@ -1326,6 +1328,8 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
         for (m.props) |p| try out.append(a, .{ .label = p.name, .kind = K.property, .detail = p.ty });
         return;
     }
+    // `<boink:head>` has no attributes.
+    if (std.mem.eql(u8, tag, "boink:head")) return;
     if (std.mem.startsWith(u8, tag, "boink:")) {
         // The argument attribute, `key` of the task node, then the handler `on`.
         if (subOf(sc, tag)) |x| {
@@ -2770,7 +2774,9 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
         if (k < want_tags.len and std.mem.eql(u8, want_tags[k], it.label)) k += 1;
     };
     try testing.expectEqual(want_tags.len, k);
-    try testing.expectEqual(schemam.html.subs.len, n);
+    // Each subscription, and `boink:head`, which is none.
+    try testing.expectEqual(schemam.html.subs.len + 1, n);
+    try testing.expect(hasLabel(tags, "boink:head"));
     // Another schema gives other lists: nothing is fixed in the language server.
     const other: schemam.Schema = comptime schemam.resolve(.{
         .name = "test",

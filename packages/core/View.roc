@@ -443,7 +443,50 @@ View(s) := [
 	## the text of the last title node in document order, `""` with none. The text is plain:
 	## escape it in HTML. An `{#await}` shows its pending part, as the page a server sends.
 	title_of : View(s), s -> Str
-	title_of = |view, model| titles_at(view, model, []).last() ?? ""
+	title_of = |view, model|
+		found_at(view, model, []).fold(
+			"",
+			|last, found|
+				match found {
+					Title(t) => t
+					Tag(_, _) => last
+				},
+		)
+
+	## Tags for the `<head>` of a static render: `meta` and `link` elements, whose attributes
+	## may be holes. It is `<boink:head>` of a template. A page (`render`, `render_page`) has
+	## nothing of it, not the element and no markers: `head_of` gives the tags. boink leaves it
+	## out of the app that a browser runs, so use it only in a view that a server renders.
+	## The template writes a `Show` around it as `head([Show(f, head(...))])`, so that the
+	## `Show` has no markers in a page either.
+	head : List(View(s)) -> View(s)
+	head = |tags| El("boink:head", [], tags)
+
+	## The tags of the `head` nodes of a view, as a server puts them in the `<head>` of its
+	## shell: each on its own line, attribute values escaped, with `data-boink-head` so that
+	## boink's router can tell them from the shell's own. The last one wins for the same
+	## `name` or `property` of a `meta`, and for `rel="canonical"` of a `link`. Another
+	## element is left out. An `{#await}` shows its pending part, as `title_of` does.
+	head_of : View(s), s -> Str
+	head_of = |view, model| {
+		tags = found_at(view, model, []).join_map(
+			|found|
+				match found {
+					Tag(tag, env) => [head_tag(tag, model, env)]
+					Title(_) => []
+				},
+		)
+		# From the last: a tag whose key is already taken lost.
+		tags.fold_rev(
+			{ keys: [], out: "" },
+			|t, acc|
+				if t.key != "" and acc.keys.contains(t.key) {
+					acc
+				} else {
+					{ keys: acc.keys.append(t.key), out: "${t.html}\n${acc.out}" }
+				},
+		).out
+	}
 
 	## The page a server sends (`Html.render`), with hydration markers: `render` with the
 	## nodes of each region between its markers (`region`, M9). `render` is the plain print.
@@ -747,6 +790,8 @@ stateless_walk = |node, w, depth|
 	match node {
 		Text(t) => Text(t)
 		TextOf(h) => TextOf(|_, env, d| h({}, env, d))
+		# Data adds no tags to the head of a page.
+		El("boink:head", _, _) => Text("")
 		El(tag, attrs, cs) =>
 			if depth >= max_depth {
 				# The cap of the engine: an empty copy of the element stops the walk here; every printer and
@@ -972,6 +1017,8 @@ render_at = |node, model, env, mode, ns, pick| {
 			# Left out, as the engine does (the check host tells it at the mount: a `dbg` here would warn in every optimized server build).
 			""
 		}
+		# `<boink:head>`: no part of a page. The render law prints it: a host has its elements.
+		El("boink:head", _, _) if (!mode.law) => ""
 		El(tag, attrs, cs) => {
 			own = View.ns_of(tag, ns)
 			kids = View.kids_ns(own, tag)
@@ -1029,27 +1076,70 @@ render_at = |node, model, env, mode, ns, pick| {
 	}
 }
 
-# The texts of the title nodes of a view in document order (`View.title_of`): the same walk as
-# `render_at`, so the title of an await is the one of its pending part. Only `title_of` calls it,
-# so an app that does not ask for a title has none of it.
-titles_at : View(s), s, List(U64) -> List(Str)
-titles_at = |node, model, env| {
+# The title nodes and the head tags of a view in document order (`View.title_of`,
+# `View.head_of`): the same walk as `render_at`, so the title of an await is the one of its
+# pending part. Only those two call it, so an app that asks for neither has none of it.
+found_at : View(s), s, List(U64) -> List([Title(Str), Tag(View(s), List(U64))])
+found_at = |node, model, env| {
 	text = holes_of(node).map(|h| h(model, env, 0)).first() ?? ""
 	match node {
-		El(_, _, cs) => cs.join_map(|c| titles_at(c, model, env))
-		EachBy(3, keys, _, El(o, _, parts)) => keys(model, env.concat([0, Lazy.numbers(o).initial, 0]), 0).fold_with_index([], |out, k, i| out.concat(titles_at(parts.last() ?? Text(""), model, env.append(View.item_at(k, i)))))
-		Each(keys, item) | EachBy(_, keys, _, item) => keys(model, env, 0).fold_with_index([], |out, k, i| out.concat(titles_at(item, model, env.append(View.item_at(k, i)))))
-		Show(_, c) => if (text != "") titles_at(c, model, env) else []
-		Switch(_, _, branch) => titles_at(branch(text), model, env)
-		Keyed(_, c) | Gate(_, c) => titles_at(c, model, env)
-		Sub(kind, arg, _) => if (kind == "title") [arg] else []
+		# A tag of the head, or a block around tags (a `Show` there is in a `head` of its own).
+		El("boink:head", _, cs) =>
+			cs.join_map(
+				|c|
+					match c {
+						El("meta", _, _) | El("link", _, _) => [Tag(c, env)]
+						_ => found_at(c, model, env)
+					},
+			)
+		El(_, _, cs) => cs.join_map(|c| found_at(c, model, env))
+		EachBy(3, keys, _, El(o, _, parts)) => keys(model, env.concat([0, Lazy.numbers(o).initial, 0]), 0).fold_with_index([], |out, k, i| out.concat(found_at(parts.last() ?? Text(""), model, env.append(View.item_at(k, i)))))
+		Each(keys, item) | EachBy(_, keys, _, item) => keys(model, env, 0).fold_with_index([], |out, k, i| out.concat(found_at(item, model, env.append(View.item_at(k, i)))))
+		Show(_, c) => if (text != "") found_at(c, model, env) else []
+		Switch(_, _, branch) => found_at(branch(text), model, env)
+		Keyed(_, c) | Gate(_, c) => found_at(c, model, env)
+		Sub(kind, arg, _) => if (kind == "title") [Title(arg)] else []
 		Derive(g) =>
 			match g(model, env, 0) {
-				Ok((c, _)) => titles_at(c, model, env)
+				Ok((c, _)) => found_at(c, model, env)
 				Err(_) => []
 			}
-		Await(_, p, _) => titles_at(p, model, env)
+		Await(_, p, _) => found_at(p, model, env)
 		_ => []
+	}
+}
+
+# One `meta` or `link` of the head, printed as a page prints it, and the key under which a
+# later tag replaces it ("": none does).
+head_tag : View(s), s, List(U64) -> { key : Str, html : Str }
+head_tag = |node, model, env| {
+	match node {
+		El(tag, attrs, _) => {
+			rattrs = resolve(attrs, holes_of(node).map(|h| h(model, env, 0)))
+			value = |name|
+				rattrs.fold(
+					"",
+					|found, r|
+						match r {
+							Pair(n, v) => if (n.with_ascii_lowercased() == name) v else found
+							_ => found
+						},
+				)
+			name = value("name")
+			property = value("property")
+			key =
+				if tag == "link" {
+					if (value("rel").with_ascii_lowercased() == "canonical") "canonical" else ""
+				} else if name != "" {
+					"name ${name.with_ascii_lowercased()}"
+				} else if property != "" {
+					"property ${property}"
+				} else {
+					""
+				}
+			{ key, html: View.open_tag(tag, without_refused(tag, rattrs).append(Bare("data-boink-head"))) }
+		}
+		_ => { key: "", html: "" }
 	}
 }
 

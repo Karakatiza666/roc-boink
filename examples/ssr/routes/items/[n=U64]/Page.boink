@@ -22,6 +22,7 @@ init = |params| { items: items_of(params.n) }
 
 <ul id="items">
 	<boink:title>Items {params.n}</boink:title>
+	<boink:head><meta name="description" content="{params.n} items, rendered on the server" /></boink:head>
 	{#each items as item (item.id)}
 		<li id="item-{item.id}">{item.label}</li>
 	{/each}

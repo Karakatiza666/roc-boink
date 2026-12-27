@@ -1,0 +1,12 @@
+<script lang="roc">
+# A page with no file, and the one live title of the app.
+Model : { n : I64 }
+
+init : {} -> Model
+init = |_| { n: 0 }
+</script>
+
+<div id="live">
+	<boink:title>Live {n}</boink:title>
+	<button id="more-live" onclick={|_| n = n + 1}>{n}</button>
+</div>

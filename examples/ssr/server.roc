@@ -168,7 +168,7 @@ reply_for = |shell, raw_path, raw_query| {
 					Path(_) => 404
 					_ => 200
 				}
-			Ok(Page(status, Shell.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), flags)))
+			Ok(Page(status, Shell.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), Html.head_of(Routes.view, model), flags)))
 		}
 	}
 }
@@ -250,3 +250,9 @@ expect status_of(reply_of("/login", "")) == 200
 # The shell's title is the page's (`Html.title_of`), escaped.
 expect page_of("/items/3", "").contains("<title>Items 3</title>")
 expect page_of("/nope", "").contains("<title>Not found</title>")
+# The head tags of the page (`Html.head_of`): the page's description replaces the layout's.
+expect {
+	page = page_of("/items/3", "")
+	page.contains("<meta name=\"description\" content=\"3 items, rendered on the server\" data-boink-head>\n</head>") and !page.contains("The SSR example of Boink")
+}
+expect page_of("/", "").contains("<meta name=\"description\" content=\"The SSR example of Boink\" data-boink-head>\n</head>")
