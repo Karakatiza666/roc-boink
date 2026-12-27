@@ -54,3 +54,5 @@ The model starts from `init!` at each start. Keep data that must last in [storag
 
 > [!NOTE]
 > If you rename the executable, the app looks for its data in another directory.
+
+To practice this in a small app, do the lesson [A release build](/tutorial/blitz/release).

@@ -75,6 +75,9 @@ function link(to, lesson, all, repo, root, written, pages) {
   const other = all.find((l) => l.dir === target.replace(/\/(README\.md)?$/, ''));
   if (other) return [`/tutorial/${other.id}`, other.title];
   if (!existsSync(path.join(root, target))) throw new Error(`${lesson.dir}/README.md: nothing is at ${to}`);
+  // A page of the docs, by its file: `../../../site/content/dvui/styling.md`.
+  const docs = target.match(/^site\/content\/(.+)\.md$/)?.[1];
+  if (docs) return [`${docs === 'boink/overview' ? '/' : `/docs/${docs}`}${part ? `#${part}` : ''}`, null];
   const page = covered[target]?.[part];
   if (page && written.includes(page)) return [page === 'boink/overview' ? '/' : `/docs/${page}`, pages.get(page)];
   return [`${repo}/${path.extname(target) ? 'blob' : 'tree'}/master/${target}${part ? `#${part}` : ''}`, null];

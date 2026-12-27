@@ -78,3 +78,5 @@ A program that ends with an exit code other than 0 is still an `Ok`. Read `out.c
 ## The clipboard
 
 `Clipboard.set_text!(io, text)` puts text on the clipboard, and `Clipboard.text!(io)` reads it. Text fields handle copy and paste keys on their own.
+
+To practice this in a small app, do the lesson [Files](/tutorial/blitz/files).

@@ -32,4 +32,4 @@ Run the app with `boink dev app.roc` in the lesson directory.
 - Add an `<h2>` with a CSS rule for its color.
 - Add two notes, then give `ul` the rule `display: flex; gap: 8px`.
 
-Next: [3. What does not carry over](../03-from-the-web)
+Next: [3. From the web](../03-from-the-web)

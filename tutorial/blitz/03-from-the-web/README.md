@@ -1,4 +1,4 @@
-# 3. What does not carry over
+# 3. From the web
 
 Blitz is not a browser. Each web feature that it lacks has a replacement in your model and your markup. For example, a date field and a list with several choices become a checked text field and checkboxes.
 

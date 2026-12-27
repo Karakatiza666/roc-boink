@@ -64,6 +64,7 @@ init! = |_args, _ctx| { count: 0 }
 
 ## Next steps
 
+- [The Blitz lessons](/tutorial/blitz/first-window) teach one idea at a time, from the first window to a release.
 - [HTML and CSS in a window](/docs/blitz/html-css)
 - [Form fields](/docs/blitz/form-fields), [Modal dialogs](/docs/blitz/dialogs) and [Keyboard](/docs/blitz/keyboard)
 - [Release bundle](/docs/blitz/release), to give the app to other people

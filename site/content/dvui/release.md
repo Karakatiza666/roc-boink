@@ -53,3 +53,5 @@ Dvui.window([Dvui.title("Scope"), Dvui.latency(Smooth)], [])
 | `Smooth` | 2 | Fewer dropped frames when the GPU is busy, about one refresh more input lag |
 
 The setting has an effect only in an app that draws with the GPU. A `.boink` template has no attribute for it.
+
+To practice this in a small app, do the lesson [A release build](/tutorial/dvui/release).

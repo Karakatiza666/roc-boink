@@ -65,3 +65,5 @@ init! = |_args, _ctx| { count: 0, over: False, last: "" }
 `<boink:title>`, `<boink:every>`, `<boink:media>` (dark mode and reduced motion), `<boink:effect>`, `<boink:persist>` and `<boink:port>` work on macOS. `<boink:window>`, `<boink:frame>` and `<boink:leave>` do not.
 
 The app has a menu with Quit and an Edit menu. A template cannot add menus.
+
+To practice this in a small app, do the lesson [Keyboard shortcuts](/tutorial/macos/shortcuts).

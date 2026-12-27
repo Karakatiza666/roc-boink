@@ -32,7 +32,7 @@ The order: a window, what is shared, what is different, then the parts that a de
 |---|---|---|---|---|---|
 | 1 | `01-first-window`, Your first window | The platform line makes a window of a page | The counter (kept) | `platforms/blitz`, `<boink:title>`, `boink dev` | Several windows |
 | 2 | `02-same-view`, The same view | Markup and CSS are those of the web | Notes with a list (kept) | `bind:value`, `{#each}`, `<style>` | The differences (lesson 3) |
-| 3 | `03-from-the-web`, What does not carry over | Each web feature that Blitz lacks has a replacement | A booking form: a checked text field for the date, checkboxes for a choice of many | `Html` inputs, a script function that reads a date | Bugs of single CSS properties: a short table names those seen in a screenshot |
+| 3 | `03-from-the-web`, From the web | Each web feature that Blitz lacks has a replacement | A booking form: a checked text field for the date, checkboxes for a choice of many | `Html` inputs, a script function that reads a date | Bugs of single CSS properties: a short table names those seen in a screenshot |
 | 4 | `04-dialogs`, Dialogs | A modal `<dialog>` (kept) | Delete, confirmed | `ctx.show_modal!`, `ctx.close_modal!` | System file choosers |
 | 5 | `05-keyboard`, Keyboard | Keys of the whole window (kept) | Arrow keys | `<boink:window event="keydown">` | Shortcuts with modifiers (lesson 6) |
 | 6 | `06-menus`, Menus | Blitz has no menu of the system, so a menu is markup | A menu bar with one menu, closed by Escape and by a choice | `{#if}`, `position: absolute`, `onkeydown` with `e.mods.primary` | A context menu, in "Try it" |
