@@ -30,7 +30,7 @@ build = Build.{
 | The hash | `integrity: ""`, then `boink npm pin` | boink asks npm, checks the archive, and writes the hash into `Build.roc` |
 | A URL (web) | `www: [{ from, to }]` | `/docs/icons/github.svg`, as if the file were `www/icons/github.svg` |
 | A value in Roc (any platform) | `files: [...]` | A file for `import ".boink/app/npm/@swisspost/design-system-icons/public/post-icons/sun.svg" as sun : Str` |
-| Icons as a web font | The options of the icon plugin, such as `["sun", "moon"]` | The plugin asks boink for the SVG files. You list nothing twice ([section 6](#6-what-a-plugin-gets)) |
+| Icons as a web font | `from: "npm:@swisspost/design-system-icons/public/post-icons"` in the options of the icon plugin, and `class="sp sp-sun"` in a template | The plugin asks boink for the SVG files of the icons in use. You list no file ([section 6](#6-what-a-plugin-gets)) |
 
 For our site, the third row is not needed and the last row is the main one: the entry has `name`, `version` and `integrity` only, and the icon plugin does the rest.
 
@@ -65,7 +65,7 @@ What was tried (this machine, this package):
 | Install scripts | Never | Never (its rule today) | npm runs them by default | Never | Never |
 | Lock | The entry | A new kind of lock for Talon | The tool's own | The entry | The header |
 | Finds newer versions | No | Could: it is its trade | Yes | No | Yes, after someone repacks |
-| Work for us | About 1350 lines with tests and docs (section 10) | More, in two repositories | Little, but each user writes the glue | As A, less 50 lines | A release job per npm package, for ever |
+| Work for us | About 1200 lines with tests and docs (section 10) | More, in two repositories | Little, but each user writes the glue | As A, less 50 lines | A release job per npm package, for ever |
 
 ### A against D: the same machine, two ways to name
 
@@ -228,51 +228,50 @@ The import path is long, but it is a real path. roc and its editor tools underst
 
 ## 6. What a plugin gets
 
-This is the seam to the icon font plugin (`docs/design/icon-font-design.md`). That document was not there when this one was written, so the names below are a proposal to it. The needs are not.
-
-Today a Roc plugin cannot do this job. `load`, the hook that makes a module with no source file, gets only the name of the module and no bytes. `transform` gets files that the plugin named in its *last* run, so the first build would have none.
-
-The change in `packages/plugin`:
+**One way for every plugin: a hook answers `Need(paths)`, and boink calls it again, in the same build, with an `Asked` for each path.** The types are those of `docs/design/icon-font-design.md` (branch `icon-font-design`), whose hook `style` is the first to use them:
 
 ```roc
-Config : { claims : List(Str), virtual : List(Str), folders ?: List(Str), files ?: List(Str) }
-
-## A file that boink read for the plugin.
-File : { path : Str, bytes : List(U8) }
-
-## An optional hook, called one time after `configure`, before every other hook.
-files ?: st, List(File) -> Try(st, List(Diag)),
+Asked : { path : Str, file : [Found(List(U8)), Missing(List(Str))] }
 ```
+
+The first draft of this section had a hook `files` and let a plugin name its files in `configure`. That is dropped. The icons in use are known only after boink has compiled the templates, and a wrong name must be told at the template, not in `Build.roc`. Both points of the icon design are right.
+
+| Step | Who | What |
+|---|---|---|
+| 1 | Plugin | Answers `style` with `Need(["npm:@swisspost/design-system-icons/public/post-icons/sun.svg"])`. After `npm:` come the package name and the path in it |
+| 2 | boink | Finds the entry of the package in `npm` of `Build.roc`, gets the archive (store, else download), checks the hash, and takes the file by the rules of section 4 |
+| 3 | boink | Calls `style` again with `{ path, file: Found(bytes) }`, or `Missing(near)` with the near names in that folder |
+| 4 | Plugin | Answers with CSS, or with an error at the line of the template |
 
 | Point | Rule |
 |---|---|
-| Ask | `configure` knows the options, so it can name the files: `npm:@swisspost/design-system-icons/public/post-icons/sun.svg`. The part after `npm:` is the package name and the path in it |
-| The package | Must have an entry in `npm` of `Build.roc`. A plugin cannot add a package or choose a version: the user does |
-| Give | boink takes these files as if they stood in `files`, reads them, and calls the hook `files` one time, in the order asked. The hook puts what it needs into the state `st`. So `transform` and `load` stay as they are |
-| Bytes | `List(U8)`, base64 on the wire between boink and the runner, because a font is not text. The runner's limits stay (10 s, 64 MB for a reply) |
-| A missing file | boink reports NPM FILE at the plugin's line in `Build.roc`, with near names. The plugin is not called |
-| A search in the package | Not offered. A plugin names exact files. `public/report.min.json` (1.5 MB, keywords) can be asked for like any file, but an icon name in the options is enough |
-| The cache | The bytes are in the key of the plugin's stored outputs. No change, no run |
-| A path with no `npm:` | A file of the app, such as `icons/logo.svg`. Same hook, and `boink dev` watches it |
-| Licences | A package that a plugin read counts as used ([section 8](#8-licences)) |
+| Which package | The user declares it, with version and hash. A plugin cannot add a package or choose a version. With no entry: NPM PLUGIN |
+| A missing file | Not an error of boink. The plugin gets `Missing` and tells it where the user wrote the name: `There is no icon "burgr"` |
+| Bytes | `List(U8)`, base64 between boink and the runner, because a file need not be text |
+| `taken` | Holds the paths that plugins asked for too. A new icon reads the stored archive again (0.1 s). If the store was cleared, boink downloads it again |
+| A list of a folder, or a search | Not offered. The plugin knows the names from the class names |
+| Licences | A package that gave a file to a plugin counts as used ([section 8](#8-licences)) |
+| What the plugin makes | Enters the site by the same list of files as `www`, so dev, build and WEB CLASH treat both alike |
+| A path with no `npm:` | A file of the app. Same answer, and `boink dev` watches it |
+| A failure that is not the plugin's | No network, a wrong hash, a bad archive: boink reports it (NPM FETCH and so on) and does not call the plugin again |
 
-What the plugin gives back (a font file, CSS) is not in this design. Plugins can give only template text today, so the icon font needs an output for files. This design asks one thing of it: a file that a plugin makes should enter the site by the same path as a `www` entry, so that dev, build and WEB CLASH treat both alike.
+**Other hooks.** `load` and `transform` run before the templates. A plugin that makes a module from a table in a package needs its file there. Today `load` gets only a module name, and the `deps` of `transform` come one build late. When a plugin needs it, these two hooks get the same `Need` and `Asked`, not a third form. That is not in the steps below, because no plugin asks for it now.
 
 ## 7. dev, check and the language server
 
 | Command | Fetches | With no network, and files missing |
 |---|---|---|
 | `boink check`, `build`, `test`, `run` | When a wanted file is missing | NPM FETCH, exit 1 |
-| `boink dev` | At the start, and after a change of `Build.roc` | At the start: stops, as for any error. Later: shows the error and keeps the last good page |
+| `boink dev` | At the start, after a change of `Build.roc`, and when a plugin asks for a new file and the store is empty | At the start: stops, as for any error. Later: shows the error and keeps the last good page |
 | `boink npm pin` | Always | NPM FETCH |
 | `boink lsp` | Never. Its `boink check` on save gets a flag for that | One note: NPM MISSING |
 | `boink build --no-plugins` | For `files` and `www` only | NPM FETCH |
 
 A fetch is never silent: `npm: @swisspost/design-system-icons 10.12.0 (8.2 MB)` on stderr. A later run prints nothing.
 
-One more icon means a change of `Build.roc`, so about 3 s until the page shows it. That is fine for a thing done a few times a week.
+A new path in `files` or `www` is a change of `Build.roc`, so it costs about 3 s. A new icon in a template does not: `Build.roc` stays the same.
 
-The order in a build: run `Build.roc` (`configure`, `web`, and the new request `npm`), fetch and take, call the hook `files`, then the plugins and the templates. So `Build.roc` cannot itself `import` a file of `.boink/<app>/npm/` in a fresh clone: it is compiled before the fetch.
+The order in a build: run `Build.roc` (`configure`, `web`, and the new request `npm`), fetch and take `files` and `www`, then the plugins and the templates, then `style` and what it asks for. So `Build.roc` cannot itself `import` a file of `.boink/<app>/npm/` in a fresh clone: it is compiled before the fetch.
 
 ## 8. Licences
 
@@ -304,7 +303,7 @@ All stand at the line of the entry in `Build.roc`, in the form of the other boin
 | NPM FETCH | `boink cannot download {name} {version} from {url}: {the message of curl}. Check the network. A build that has the package in {store} needs no network.` |
 | NPM NOT FOUND | `The registry has no {name} {version} (404). Check the name and the version.` |
 | NPM INTEGRITY | `The archive of {name} {version} is not the pinned one. pinned {hash}, got {hash}. boink does not use it. If you changed the version, run "boink npm pin {name}". If you did not, the archive changed after you pinned it: find out why first.` |
-| NPM FILE | `{name} {version} has no file "public/post-icons/burgr.svg". Did you mean "public/post-icons/burger.svg"?` |
+| NPM FILE | For `files` and `www` only: `{name} {version} has no file "public/post-icons/burgr.svg". Did you mean "public/post-icons/burger.svg"?` |
 | NPM ARCHIVE | `boink does not unpack {name} {version}: {reason}.` The reasons: over a limit (with the limit), a wanted path is a link, a path leaves the package, two paths differ only in case, a damaged archive |
 | NPM PLUGIN | `The plugin "{plugin}" asks for files of {package}, and "npm" has no entry for it. Add one with its name and version, then run "boink npm pin".` |
 | NPM LICENSE (warning) | `{name} {version} has no licence file. Its package.json says "{license}". Find out what you must ship.` |
@@ -322,10 +321,10 @@ Lines are a guess from like parts of boink, tests included.
 | 3 | `boink npm pin` | 120 |
 | 4 | `www` entries in the site, in `boink dev` and in `Web.single` | 150 |
 | 5 | `npm-licenses.txt` | 80 |
-| 6 | The seam: `Config.files`, the hook `files`, base64, the cache key | 200 |
+| 6 | The seam: `npm:` paths in `Need`, near names. (The hook itself is counted in the icon design) | 60 |
 | 7 | The note of the language server; GUIDE, RECIPES, CHANGELOG; our site's fonts moved to it | 150 |
 
-Together about 1350 lines. Steps 1, 2, 3 and 6 are what the icon plugin needs. Steps 4 and 5 must be there before the site is published.
+Together about 1200 lines. Steps 1, 2, 3 and 6 are what the icon plugin needs. Steps 4 and 5 must be there before the site is published.
 
 ## 11. Left out on purpose
 
@@ -347,6 +346,7 @@ Together about 1350 lines. Steps 1, 2, 3 and 6 are what the icon plugin needs. S
 | 1 | `Build.roc` runs only on Linux x64 today, so npm files work only there. Is that enough for the first version? | Yes. The site is built on Linux. The right cure is a plugin platform for macOS and Windows, which helps every plugin. A second file only for npm would be a detour |
 | 2 | Should Talon do the fetch? You control both, so this is a real choice | No. boink fetches. Later add `tln outdated` and `tln update` for `npm` entries |
 | 3 | Is the short name (`name`, `version`) right, or do you want the full URL, as in a Roc header? | The short name |
-| 4 | May a plugin ask for files by itself (`npm:...`), with only the package declared by the user? | Yes. Else each icon stands in two lists |
+| 4 | May a plugin ask for files by itself (`npm:...`), with only the package declared by the user? | Yes. Else the user must list each icon that a template already names |
 | 5 | Is a third-party licence file at the root of the site, written without a question, right? | Yes, with no option to turn it off |
-| 6 | Version 10.12.0 is six days old. Talon waits two days by default before it takes a new release. Should `boink npm pin` warn about a young release? | Not in the first version. The date is only in the 539 kB document |
+| 6 | Build this before or after the icon plugin? | After it. The plugin works with a plain folder of SVG files first, and only its `from` changes. Then steps 1, 2, 3, 6 and 5 |
+| 7 | Version 10.12.0 is six days old. Talon waits two days by default before it takes a new release. Should `boink npm pin` warn about a young release? | Not in the first version. The date is only in the 539 kB document |
