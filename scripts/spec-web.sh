@@ -890,7 +890,7 @@ EOF
 	served_mutant 'ServiceBehind told twice' $sf expect-text platforms/web/www/jobs.js 'sv.told = true;' ''
 	served_mutant 'no ServiceLost report' $sf expect-text platforms/web/www/jobs.js 'hub.lost?.(port, why);' ''
 	served_mutant 'a reset replaces with the first URL' tests/spec/specs/router.scm expect-text platforms/web/www/router.js "move('replace', rest.at(-1))" "move('replace', rest[0])"
-	served_mutant 'a command before the add-on is ready is dropped' tests/spec/specs/router.scm expect-current-location platforms/web/www/runtime.js 'const nav = (v) => (nav.f ??= addon('"'"'router'"'"').then((m) => m.router(sendPort, root))).then((f) => f(v));' 'const nav = (v) => ((nav.f ??= addon('"'"'router'"'"').then((m) => ((nav.ready = 1), m.router(sendPort, root)))), nav.ready ? nav.f.then((f) => f(v)) : 0);'
+	served_mutant 'a command before the add-on is ready is dropped' tests/spec/specs/router.scm expect-current-location platforms/web/www/runtime.js "outPorts.set('boink.nav', nav);" "outPorts.set('boink.nav', (v) => { nav.f ??= addon('router').then((m) => ((nav.ready = 1), m.router(sendPort, root))); if (nav.ready) nav(v); });"
 	# F1, router.js. B1 (router_fragment.scm): a fragment move of the browser that is taken for the
 	# Back of the old entry (the app hears `pop` with the old index), a fragment link that saves no
 	# scroll of the page it leaves, and a new entry that gets no index. B2 (router_transitions.scm):
@@ -1133,7 +1133,7 @@ EOF
 	served_mutant 'L2: a refused pick not shown' $e/select_each.scm expect-value $rt $'      picks.add(f);\n      syncSelects();' ''
 	served_mutant 'SSR1: the textarea default value not written' $e/edits_a4_refused_textarea.scm expect-law $rt '              if (n.defaultValue !== s) n.defaultValue = s;' ''
 	# SSR4 since JF3: the server text that goes is a repair, which a matching page has none of.
-	served_mutant 'SSR4: the textarea server text not adopted' examples/hydrate_repair_l3/specs/hydr_clean.scm host $rt "if (nameOf(cur) !== 'textarea') while (c)" 'while (c)'
+	served_mutant 'SSR4: the textarea server text not adopted' examples/hydrate_repair_l3/specs/hydr_clean.scm host $rt "if (nameOf(cur) !== 'textarea' && !hasAttr(cur, STATIC)) while (c)" 'if (!hasAttr(cur, STATIC)) while (c)'
 	# JF3, HY1, RD1b: hydration's rules in runtime.js (docs/BOINK_CONSOLIDATE.md), one mutant each,
 	# on examples/hydrate_repair_l3/specs. M2 a foreign node stays; M1/M3 the static id is no key;
 	# M5 the root is never rebuilt; M7 no repair line; M9 the markers not read, without their

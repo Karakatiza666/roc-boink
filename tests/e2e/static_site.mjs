@@ -278,6 +278,8 @@ await test('scroll boxes, page to page with a view transition', '/guide/one', as
   await boxes(s, { own: 120, inner: 90, story: 300, code: [70, 0, 0] });
   await s.click('to-manual');
   await at(s, '/manual');
+  // In a transition the URL changes first, and the page a moment later.
+  await until(() => s.page.evaluate(() => !!document.querySelector('#manual')));
   const b = await boxes(s);
   ok(b === '{"own":120,"wrap":0,"inner":90,"story":0,"code":[0,0,0]}', `the same (${b})`);
 });
