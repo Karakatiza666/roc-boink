@@ -214,6 +214,13 @@ pub fn build(b: *std.Build) void {
         plugin_host_step.dependOn(&b.addRunArtifact(t).step);
     }
     b.getInstallStep().dependOn(plugin_host_step);
+    {
+        // The plugin runner of each target, linked here, and its file format (design 7.1).
+        const run = b.addSystemCommand(&.{ "scripts/plugin-cross.sh", roc });
+        run.has_side_effects = true;
+        run.step.dependOn(plugin_host_step);
+        b.step("plugin-cross", "Link the plugin runner of each target from examples/plugin and examples/docs_md, and check its file format (scripts/plugin-cross.sh)").dependOn(&run.step);
+    }
     // The host of the web's export platform (platforms/web/export.roc): the plugin platform's
     // host with the names of the web host's functions.
     const export_target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .none });
