@@ -77,7 +77,7 @@ Nav :: {}.{
 					pages: [
 						("css", "<style> and CSS files"),
 						("tailwind", "Tailwind classes"),
-						("custom-elements", "Custom elements"),
+						("custom-elements", "JavaScript components"),
 					],
 				},
 				{

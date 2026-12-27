@@ -7,7 +7,7 @@
 //   -->
 //
 // A sample may import another file of its page: a `boink` or `roc` block with the name `Card.boink` or
-// `Prices.roc`. A component is checked with the sample that imports it.
+// `Prices.roc`, or a `js` block with the name `Chart.js`. A component is checked with the sample that imports it.
 //
 // `<!-- not checked: why -->` leaves a block out. A sample is for the platform of the page's group (the
 // web for `boink`); `<!-- with dvui` or `<!-- with macos` before it names another one. Runs beside each
@@ -67,7 +67,7 @@ for (const file of files) {
   const text = readFileSync(file, 'utf8');
   let n = 0;
   // The blocks with a file name, and which of them a sample uses.
-  const named = [...text.matchAll(/^```(?:boink|roc) ([A-Z]\w*)\.(boink|roc)\n([^]*?)\n```$/gm)].map(([, module, ext, code]) => ({ module, name: `${module}.${ext}`, code }));
+  const named = [...text.matchAll(/^```(?:boink|roc|js) ([A-Z]\w*)\.(boink|roc|js)\n([^]*?)\n```$/gm)].map(([, module, ext, code]) => ({ module, name: `${module}.${ext}`, code }));
   const used = new Set();
   const components = [];
   const place = (dir, code) => {
@@ -93,7 +93,7 @@ for (const file of files) {
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${dir}/app.roc`, appOf(group));
     writeFileSync(`${dir}/Sample.boink`, code.includes('<script') ? code : `<script lang="roc">\nimport core.Ctx\n${context}\ninit! : Str, Ctx(Model) => Model\ninit! = |_args, _ctx| {\n\tcrash "a sample"\n}\n</script>\n\n${wrap(group, code)}\n`);
-    place(dir, code);
+    place(dir, `${context}\n${code}`);
     jobs.push({ at, dir });
   }
   for (const c of components) if (!used.has(c.name)) { bad++; console.error(`samples: ${c.at}: no sample of the page imports this component`); }
