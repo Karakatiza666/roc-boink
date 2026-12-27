@@ -159,6 +159,8 @@ pub const WebReply = struct {
     path: []const u8 = "dist",
     base: []const u8 = "/",
     urls: []const u8 = "path",
+    exports: bool = false,
+    origin: []const u8 = "",
 };
 
 /// What a web build writes (the `web` field of `Build.roc`'s `Build`): the default of an app
@@ -170,6 +172,10 @@ pub const Web = struct {
     /// The URL path the app is served under: `/`, or `/docs` (no trailing `/`).
     base: []const u8 = "/",
     urls: enum { path, hash } = .path,
+    /// `.export`: `boink build` renders the pages into their files (export.zig).
+    exports: bool = false,
+    /// The `origin` of `.export` (`https://me.github.io`), "" when it has none.
+    origin: []const u8 = "",
 };
 
 /// The `Web` of a `web` reply; null when `shape` or `urls` is a word it does not know.
@@ -179,6 +185,8 @@ pub fn webOf(r: WebReply) ?Web {
         .path = r.path,
         .base = r.base,
         .urls = if (std.mem.eql(u8, r.urls, "path")) .path else if (std.mem.eql(u8, r.urls, "hash")) .hash else return null,
+        .exports = r.exports,
+        .origin = r.origin,
     };
 }
 
@@ -240,6 +248,10 @@ test "web: the reply, the path and the base" {
     const w = webOf(try decode(WebReply, a, "{\"base\":\"/docs\",\"ok\":true,\"path\":\"out\",\"shape\":\"single\",\"urls\":\"hash\"}")).?;
     try std.testing.expect(w.shape == .single and w.urls == .hash);
     try std.testing.expectEqualStrings("/docs", w.base);
+    try std.testing.expect(!w.exports);
+    const x = webOf(try decode(WebReply, a, "{\"exports\":true,\"ok\":true,\"origin\":\"https://a.b\"}")).?;
+    try std.testing.expect(x.exports and x.shape == .site);
+    try std.testing.expectEqualStrings("https://a.b", x.origin);
     try std.testing.expect(webOf(.{ .ok = true, .shape = "tree" }) == null);
     try std.testing.expect(try webPathProblem(a, "dist") == null);
     try std.testing.expect(try webPathProblem(a, "out/site") == null);

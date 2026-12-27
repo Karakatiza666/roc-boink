@@ -60,9 +60,10 @@ import WebSocket
 #
 # | Request                            | Reply                                                |
 # |------------------------------------|------------------------------------------------------|
-# | `{"op":"pages"}`                   | `{"ok":true,"urls":["/","/docs/intro"]}`             |
+# | `{"op":"pages"}`                   | `{"ok":true,"pages":[{"url":"/docs/x","page":"routes/docs/[slug]","value":"{ slug: \"x\" }","opens":"routes/docs/[slug]"}]}` (core `App.export`) |
 # | `{"op":"render","url":"/docs/x"}`  | `{"ok":true,"title":"..","head":"..","body":".."}`   |
 # | the same, and a guard redirects    | `{"ok":true,"moved":"/login"}`, and nothing of the page |
+# | `{"op":"not_found","url":"/404"}`  | as `render`: the not-found page, as `404.html` shows it |
 # | anything else                      | `{"ok":false,"error":".."}`                          |
 # | a request that crashes             | `{"ok":false,"crash":".."}`, then the program ends (exit 3) |
 #
@@ -83,8 +84,9 @@ main_for_host! = |_version| {
 			req : Try(Request, _)
 			req = Encoding.Json.parse(line)
 			match req {
-				Ok({ op: "pages" }) => ExportHost.write_line!(Encoding.Json.to_str({ ok: Bool.True, urls: urls({}) }))
-				Ok({ op: "render" }) => ExportHost.write_line!(render!(line))
+				Ok({ op: "pages" }) => ExportHost.write_line!(Encoding.Json.to_str({ ok: Bool.True, pages: pages({}) }))
+				Ok({ op: "render" }) => ExportHost.write_line!(render!(line, ""))
+				Ok({ op: "not_found" }) => ExportHost.write_line!(render!(line, " 404"))
 				Ok({ op }) => ExportHost.write_line!(failed("The export program has no request `${op}`."))
 				Err(_) => ExportHost.write_line!(failed("The export program cannot read the request: it is not a JSON object with an `op`."))
 			}
@@ -96,18 +98,19 @@ main_for_host! = |_version| {
 failed : Str -> Str
 failed = |text| Encoding.Json.to_str({ ok: Bool.False, error: text })
 
-## The URLs of the pages. An app with no `routes/` is one page.
-urls : {} -> List(Str)
-urls = |{}|
+## The pages. An app with no `routes/` is one page.
+pages : {} -> List({ url : Str, page : Str, value : Str, opens : Str })
+pages = |{}|
 	match main.?export {
-		Ok(e) => (e.urls)({})
-		Err(MissingField) => ["/"]
+		Ok(e) => (e.pages)({})
+		Err(MissingField) => [{ url: "/", page: "", value: "", opens: "" }]
 	}
 
 ## The page of a URL, as a server renders it: the first model, whose effects do nothing, then
 ## one render. The verdict of the guards comes first, so a page that they hide is not rendered.
-render! : Str => Str
-render! = |line| {
+## `mark`: " 404" for a page of `404.html`, as the boot writes it after the history index.
+render! : Str, Str => Str
+render! = |line, mark| {
 	parsed : Try(RenderRequest, _)
 	parsed = Encoding.Json.parse(line)
 	match parsed {
@@ -117,7 +120,7 @@ render! = |line| {
 			# index, or nothing for an app with no `routes/`.
 			flags =
 				match main.?export {
-					Ok(_) => "${url}\n0"
+					Ok(_) => "${url}\n0${mark}"
 					Err(MissingField) => ""
 				}
 			model = (main.init!)(flags, Ctx.none({}))

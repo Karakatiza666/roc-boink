@@ -38,7 +38,7 @@ golden() {
 }
 
 build routes "$work"
-ask routes '{"op":"pages"}' "$(url /)" "$(url /docs/intro)" "$(url /docs/a%20b%2F%C3%BC)" "$(url /members)" "$(url /slow)" "$(url /crash/5)" "$(url /no/page)" \
+ask routes '{"op":"pages"}' "$(url /)" "$(url /docs/intro)" "$(url /docs/a%20b%2F%C3%BC)" "$(url /members)" "$(url /slow)" "$(url /crash/5)" "$(url /no/page)" '{"op":"not_found","url":"/404"}' \
   '{"op":"nope"}' 'nope' '{"op":"render"}' > "$work/routes.got" || bad "routes: exit $?"
 golden routes
 ! grep -q SECRET "$work/routes.got" || bad "a hidden page is in a reply"
@@ -97,7 +97,7 @@ wasm() {
     || { bad "wasm: no $1.wasm"; tail -20 "$work/$1.log"; }
 }
 wasm without
-sed -i 's/^main = App.{ init!, view, ops }/main = App.{ init!, view, ops, export: { urls: |{}| ["\/only-in-the-export"], moved: |_| "" } }/' "$work/plain/app.roc"
+sed -i 's/^main = App.{ init!, view, ops }/main = App.{ init!, view, ops, export: { pages: |{}| [{ url: "\/only-in-the-export", page: "", value: "", opens: "" }], moved: |_| "" } }/' "$work/plain/app.roc"
 grep -q only-in "$work/plain/app.roc" || bad "wasm: the app has no export"
 wasm with
 cmp "$work/without.wasm" "$work/with.wasm" || bad "wasm: export changes the wasm"

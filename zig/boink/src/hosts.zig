@@ -16,6 +16,10 @@
 //! `staticwebapp.config.json`): written before boink's rules (JSON: merged, the app's routes
 //! first).
 //!
+//! With a static export (`.export`) `/` is the rendered home page, so a rewrite goes to the empty
+//! shell in a directory of its own (`Input.shell`), and the routes whose `pages` are exported
+//! have none (site.zig leaves them out): another value is a 404.
+//!
 //! `.urls(Hash)` has no rewrite rules: one `index.html` answers every route. The caching rules
 //! (the hashed files of `_boink/` immutable, `boot.js` and the shells revalidated) and the 404
 //! page are still written.
@@ -25,11 +29,17 @@ const Allocator = std.mem.Allocator;
 
 /// One segment of the pattern of a route with a parameter: a static word, a parameter (`name`)
 /// or the rest of the path (last).
-pub const Seg = struct { kind: enum { static, param, rest }, text: []const u8 };
+pub const Seg = struct {
+    kind: enum { static, param, rest },
+    text: []const u8,
+    /// A parameter: what its text can be, for the pages of the router (export.zig `pagesRe`).
+    re: []const u8 = "[^/]+",
+};
 
 /// A route pattern after the base, and its route as the user wrote it (`posts/[...rest]`) for
-/// the summary.
-pub const Pattern = struct { segs: []const Seg, label: []const u8 = "" };
+/// the summary. `exported`: a static export writes a file for each URL of the route, so another
+/// URL is a 404 and has no rewrite.
+pub const Pattern = struct { segs: []const Seg, label: []const u8 = "", exported: bool = false };
 
 pub const File = struct { path: []const u8, data: []const u8 };
 
@@ -54,6 +64,10 @@ pub const Input = struct {
     /// The URL paths of the static routes (`/about`).
     statics: []const []const u8 = &.{},
     patterns: []const Pattern = &.{},
+    /// The routes with a parameter whose pages have files (a static export).
+    rendered: []const Pattern = &.{},
+    /// The directory of the shell that a rewrite answers with, from the site: "" or `x/`.
+    shell: []const u8 = "",
     /// The hashed files of `_boink/`, as paths of the site (`_boink/runtime.3f9a1c07.js`).
     hashed: []const []const u8 = &.{},
     app: AppRules = .{},
@@ -80,8 +94,10 @@ const C = struct {
     in: Input,
     /// `` for base `/`, else the base.
     pre: []const u8,
-    /// `/` or `/docs/`: the directory of the site and the target of a rewrite.
+    /// `/` or `/docs/`: the directory of the site.
     root: []const u8,
+    /// The target of a rewrite: `root`, or the directory of `Input.shell` in it.
+    shell: []const u8 = "",
     pats: []const Pattern,
 };
 
@@ -110,6 +126,7 @@ pub fn make(a: Allocator, in: Input) !Out {
         .in = in,
         .pre = pre,
         .root = if (pre.len == 0) "/" else try std.fmt.allocPrint(a, "{s}/", .{pre}),
+        .shell = try std.fmt.allocPrint(a, "{s}/{s}", .{ pre, in.shell }),
         .pats = if (in.hash) &.{} else try distinct(a, in.patterns),
     };
     var site: std.ArrayList(File) = .empty;
@@ -227,8 +244,9 @@ fn jsonHeader(a: Allocator, o: *std.ArrayList(u8), indent: []const u8, source: [
 }
 
 /// The URL paths of the shells (revalidated): `/docs`, `/docs/`, `/docs/about`, ...
-/// `slash`: also each with its trailing `/`.
-fn shellUrls(c: C, slash: bool) ![]const []const u8 {
+/// The pages of a static export are one pattern for each route. `slash`: also each with its
+/// trailing `/`.
+fn shellUrls(c: C, slash: bool, style: enum { netlify, vercel, glob }) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     const pre = c.pre;
     if (pre.len == 0) {
@@ -241,6 +259,22 @@ fn shellUrls(c: C, slash: bool) ![]const []const u8 {
     for (c.in.statics) |s| {
         try out.append(c.a, try std.fmt.allocPrint(c.a, "{s}{s}", .{ pre, s }));
         if (slash) try out.append(c.a, try std.fmt.allocPrint(c.a, "{s}{s}/", .{ pre, s }));
+    }
+    for (c.in.rendered) |p| {
+        const rest = p.segs[p.segs.len - 1].kind == .rest;
+        // `/*` is also the hashed files.
+        if (rest and p.segs[0].kind != .static) continue;
+        var u: std.ArrayList(u8) = .empty;
+        if (style == .glob) {
+            try u.appendSlice(c.a, pre);
+            for (p.segs) |s| try u.print(c.a, "/{s}", .{switch (s.kind) {
+                .static => s.text,
+                .param => "*",
+                .rest => "**",
+            }});
+        } else try u.appendSlice(c.a, try pathOf(c, p, if (style == .netlify) .netlify else .vercel));
+        try out.append(c.a, u.items);
+        if (slash and !rest) try out.append(c.a, try std.fmt.allocPrint(c.a, "{s}/", .{u.items}));
     }
     return out.items;
 }
@@ -266,8 +300,8 @@ fn redirects(c: C) !?[]const u8 {
         try o.appendSlice(c.a, "# boink: the routes with a parameter answer with the shell (200); the router shows the page.\n# An unknown URL has no rule: it gets 404.html with status 404.\n");
         for (c.pats) |p| {
             const path = try pathOf(c, p, .netlify);
-            try o.print(c.a, "{s}  {s}  200\n", .{ path, c.root });
-            if (p.segs[p.segs.len - 1].kind != .rest) try o.print(c.a, "{s}/  {s}  200\n", .{ path, c.root });
+            try o.print(c.a, "{s}  {s}  200\n", .{ path, c.shell });
+            if (p.segs[p.segs.len - 1].kind != .rest) try o.print(c.a, "{s}/  {s}  200\n", .{ path, c.shell });
         }
     }
     if (c.in.app.redirects == null and o.items.len == 0) return null;
@@ -281,7 +315,7 @@ fn headers(c: C) ![]const u8 {
     try o.appendSlice(c.a, "# boink: the hashed files of _boink/ never change; the boot and the shells are revalidated.\n");
     for (c.in.hashed) |h| try o.print(c.a, "{s}/{s}\n  Cache-Control: {s}\n", .{ c.pre, h, immutable });
     try o.print(c.a, "{s}/_boink/boot.js\n  Cache-Control: {s}\n", .{ c.pre, revalidate });
-    for (try shellUrls(c, true)) |u| try o.print(c.a, "{s}\n  Cache-Control: {s}\n", .{ u, revalidate });
+    for (try shellUrls(c, true, .netlify)) |u| try o.print(c.a, "{s}\n  Cache-Control: {s}\n", .{ u, revalidate });
     return try merged(c.a, c.in.app.headers, o.items);
 }
 
@@ -312,7 +346,7 @@ fn azureConfig(c: C, notes: *std.ArrayList([]const u8), bad: *?[]const u8) ![]co
         } else false;
         if (was) continue;
         try seen.append(a, route);
-        try routes.print(a, "{s}    {{ \"route\": \"{s}\", \"rewrite\": \"{s}/index.html\" }}", .{ sep.at(n), route, c.pre });
+        try routes.print(a, "{s}    {{ \"route\": \"{s}\", \"rewrite\": \"{s}index.html\" }}", .{ sep.at(n), route, c.shell });
         n += 1;
     }
     if (unwritable.items.len > 0) try notes.append(a, try std.fmt.allocPrint(a, "Azure cannot rewrite {s} (a parameter before a static segment, or no static segment before it): 404 there", .{unwritable.items}));
@@ -401,7 +435,7 @@ fn htaccess(c: C) ![]const u8 {
         \\
     , .{c.pre});
     for (c.pats) |p| {
-        try o.print(a, "RewriteCond %{{REQUEST_FILENAME}} !-f\nRewriteCond %{{REQUEST_FILENAME}} !-d\nRewriteRule {s} index.html [L]\n", .{try regexOf(c, p, true)});
+        try o.print(a, "RewriteCond %{{REQUEST_FILENAME}} !-f\nRewriteCond %{{REQUEST_FILENAME}} !-d\nRewriteRule {s} {s}index.html [L]\n", .{ try regexOf(c, p, true), c.in.shell });
     }
     try o.print(a,
         \\</IfModule>
@@ -431,7 +465,8 @@ fn vercel(c: C) ![]const u8 {
         try o.appendSlice(a, if (k == 0) "\n    { \"source\": " else ",\n    { \"source\": ");
         try jq(a, &o, try pathOf(c, p, .vercel));
         try o.appendSlice(a, ", \"destination\": ");
-        try jq(a, &o, c.root);
+        // `cleanUrls`: a directory has no `/` at its end.
+        try jq(a, &o, if (c.in.shell.len == 0) c.shell else c.shell[0 .. c.shell.len - 1]);
         try o.appendSlice(a, " }");
     }
     try o.appendSlice(a, if (c.pats.len > 0) "\n  ],\n  \"headers\": [" else "],\n  \"headers\": [");
@@ -443,7 +478,7 @@ fn vercel(c: C) ![]const u8 {
     }
     try o.appendSlice(a, if (n == 0) "\n" else ",\n");
     try jsonHeader(a, &o, "    ", try std.fmt.allocPrint(a, "{s}/_boink/boot.js", .{c.pre}), revalidate);
-    for (try shellUrls(c, false)) |u| {
+    for (try shellUrls(c, false, .vercel)) |u| {
         try o.appendSlice(a, ",\n");
         try jsonHeader(a, &o, "    ", u, revalidate);
     }
@@ -460,7 +495,7 @@ fn firebase(c: C) ![]const u8 {
     for (c.pats, 0..) |p, k| {
         try o.appendSlice(a, if (k == 0) "\n      { \"regex\": " else ",\n      { \"regex\": ");
         try jq(a, &o, try regexOf(c, p, false));
-        try o.print(a, ", \"destination\": \"{s}/index.html\" }}", .{c.pre});
+        try o.print(a, ", \"destination\": \"{s}index.html\" }}", .{c.shell});
     }
     try o.appendSlice(a, if (c.pats.len > 0) "\n    ],\n    \"headers\": [" else "],\n    \"headers\": [");
     var n: usize = 0;
@@ -471,7 +506,7 @@ fn firebase(c: C) ![]const u8 {
     }
     try o.appendSlice(a, if (n == 0) "\n" else ",\n");
     try jsonHeader(a, &o, "      ", try std.fmt.allocPrint(a, "{s}/_boink/boot.js", .{c.pre}), revalidate);
-    for (try shellUrls(c, false)) |u| {
+    for (try shellUrls(c, false, .glob)) |u| {
         try o.appendSlice(a, ",\n");
         try jsonHeader(a, &o, "      ", u, revalidate);
     }
@@ -492,7 +527,7 @@ fn nginx(c: C) ![]const u8 {
         \\
     , .{ where, c.root });
     for (c.pats) |p| {
-        try o.print(a, "location ~ {s} {{\n    try_files $uri $uri.html {s}index.html;\n}}\n", .{ try regexOf(c, p, false), c.root });
+        try o.print(a, "location ~ {s} {{\n    try_files $uri $uri.html {s}index.html;\n}}\n", .{ try regexOf(c, p, false), c.shell });
     }
     try o.print(a,
         \\location ^~ {s}_boink/ {{
@@ -527,7 +562,7 @@ fn caddy(c: C) ![]const u8 {
             try o.appendSlice(a, "/");
             try o.appendSlice(a, full[1 .. full.len - 1]);
         }
-        try o.print(a, ")$\n    not file\n}}\nrewrite @boink_dynamic {s}index.html\n", .{c.root});
+        try o.print(a, ")$\n    not file\n}}\nrewrite @boink_dynamic {s}index.html\n", .{c.shell});
     }
     try o.print(a,
         \\try_files {{path}} {{path}}.html {{path}}/index.html
@@ -618,6 +653,25 @@ test "hosts: every file of the site and of the project" {
         _ = try std.json.parseFromSliceLeaky(std.json.Value, a, f.data, .{});
     }
     _ = try std.json.parseFromSliceLeaky(std.json.Value, a, out.site[2].data, .{});
+}
+
+test "hosts: a rewrite goes to the shell of a static export" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn();
+    in.shell = "_boink_shell/";
+    const out = try make(a, in);
+    try std.testing.expect(has(out.site[0].data, "/docs/users/:id  /docs/_boink_shell/  200\n"));
+    in.rendered = in.patterns;
+    const own = try make(a, in);
+    try std.testing.expect(has(own.site[1].data, "/docs/users/:id\n  Cache-Control: no-cache\n/docs/users/:id/\n"));
+    try std.testing.expect(has(own.project[0].data, "\"source\": \"/docs/users/:id\", \"headers\""));
+    try std.testing.expect(has(own.project[1].data, "\"source\": \"/docs/users/*\", \"headers\""));
+    try std.testing.expect(has(out.site[2].data, "\"rewrite\": \"/docs/_boink_shell/index.html\""));
+    try std.testing.expect(has(out.site[3].data, "RewriteRule ^users/[^/]+/?$ _boink_shell/index.html [L]"));
+    try std.testing.expect(has(out.project[0].data, "\"destination\": \"/docs/_boink_shell\""));
+    for (out.project[1..]) |f| try std.testing.expect(has(f.data, "/docs/_boink_shell/index.html") and !has(f.data, " /docs/index.html;"));
 }
 
 test "hosts: the app's rules come first; a hash site has no rewrite rules; nothing to write is no _redirects" {

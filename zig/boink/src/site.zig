@@ -14,6 +14,11 @@
 //! digits of the SHA-256 of their content, so a deploy never mixes an old runtime.js with a
 //! new wasm; the boot is the one stable entry and says which names to load.
 //!
+//! With `.export` (static export, export.zig) the file of a URL is the page itself in the shell:
+//! each route with no parameter, and each value of `pages`. `404.html` is then the not-found page,
+//! or the empty shell when a route with a parameter has no `pages`; the host configs rewrite the
+//! URLs of such a route to `_boink_shell/index.html`, the empty shell, because `/` has a page.
+//!
 //! The URLs in a shell are relative (`_boink/boot.js`) for an app with no routes at base `/`:
 //! the site then works under any path. Otherwise they are absolute with the base, because the
 //! same bytes answer `/docs/posts/7` and `/docs/about`.
@@ -41,10 +46,15 @@ const pluginm = @import("plugin.zig");
 const stagem = @import("stage.zig");
 const flavor = @import("flavor.zig");
 const hostsm = @import("hosts.zig");
+const exportm = @import("export.zig");
 const default_icons = @import("default_icons");
 
 /// The directory of boink's files in a site.
 pub const boink_dir = "_boink";
+
+/// The directory of the empty shell of a static export. Not in `_boink/`: a host that sees the URL
+/// after the rewrite would send it with the caching of the hashed files.
+const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
 pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "pages" };
@@ -71,12 +81,12 @@ const render_mark = "boink:core.Render";
 const controls_mark = "boink:core.Controls";
 
 /// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs` and `controls` only with their mark in the wasm.
-/// `pages` (pages.js) is for a site with `.export` only, which boink does not have yet.
+/// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`.
 fn usedAddons(a: Allocator, in: Input) !Input {
     var keep: std.ArrayList(Addon) = .empty;
     const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else !std.mem.eql(u8, ad.name, "pages");
+        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else true;
         if (used) try keep.append(a, ad);
     }
     var out = in;
@@ -108,6 +118,8 @@ pub const Input = struct {
     /// `boink dev`: the names under `_boink/` carry no hash (the dev server serves the files of
     /// the platform and the build under them).
     dev: bool = false,
+    /// The pages of a static export; null: each file is the shell.
+    exported: ?*const exportm.Exported = null,
 };
 
 pub const File = struct { path: []const u8, data: []const u8 };
@@ -125,6 +137,11 @@ pub const Made = struct {
     rewrites: []const []const u8 = &.{},
     notes: []const []const u8 = &.{},
     host_files: []const []const u8 = &.{},
+    /// A static export: `pages` counts the rendered pages (`/` among them), `unrendered` has the
+    /// URLs and routes that have none, with the reason, and `empty_404` says what `404.html` is.
+    exported: bool = false,
+    unrendered: []const []const u8 = &.{},
+    empty_404: bool = false,
 };
 
 const Maker = struct {
@@ -237,18 +254,47 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     };
     if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors };
 
+    // A route whose `pages` a static export writes has no rewrite: another value is a 404.
+    var dynamics: std.ArrayList(hostsm.Pattern) = .empty;
+    var rendered: std.ArrayList(hostsm.Pattern) = .empty;
+    for (in.dynamics) |p| try (if (p.exported) &rendered else &dynamics).append(a, p);
     // The files, shells first so that a clash names the `www/` file.
-    try m.put("index.html", shell, "");
-    try m.put("404.html", shell, "");
     var pages: usize = 0;
+    var unrendered: std.ArrayList([]const u8) = .empty;
+    var own_title: []const u8 = "";
+    if (in.exported) |x| {
+        const plain = exportm.Shell.of(shell) orelse {
+            try m.fail(try std.fs.path.join(a, &.{ www_dir, "index.html" }), "WEB SHELL", "The element with `id=\"app\"` has no end tag: boink writes each page into it.", .{});
+            return .{ .messages = m.out.items, .errors = m.errors };
+        };
+        const heads = try a.alloc([]const u8, x.pages.len + 1);
+        for (x.pages, heads[1..]) |p, *h| h.* = if (p.moved.len > 0) "" else p.html.head;
+        heads[0] = if (x.lost) |r| r.head else "";
+        const sh = try plain.sharing(a, heads);
+        own_title = try sh.ownTitle(a);
+        const lost = if (x.lost) |r| try sh.page(a, r, x.pinned) else try sh.empty(a, x.pinned);
+        try m.put("404.html", lost, "");
+        if (dynamics.items.len > 0) try m.put(shell_dir ++ "index.html", try sh.empty(a, x.pinned), "");
+        for (x.pages) |p| {
+            const data = if (p.moved.len > 0) try sh.empty(a, false) else try sh.page(a, p.html, false);
+            const from = if (p.at.page.len == 0) "" else try std.fs.path.join(a, &.{ in.app_dir, p.at.page, "Page.boink" });
+            for (try exportm.sitePaths(a, p.path)) |f| try m.put(f, data, from);
+            if (p.moved.len > 0) try unrendered.append(a, try std.fmt.allocPrint(a, "{s} (its guard redirects to {s})", .{ p.at.url, p.moved })) else pages += 1;
+        }
+        // No page has the URL `/`.
+        if (!m.names.contains("index.html")) try m.put("index.html", lost, "");
+    } else {
+        try m.put("index.html", shell, "");
+        try m.put("404.html", shell, "");
+    }
     // Hash URLs: one index.html answers every route; there is nothing to find by path.
-    if (in.statics) |sp| if (in.web.urls != .hash) for (sp) |p| {
+    if (in.exported == null) if (in.statics) |sp| if (in.web.urls != .hash) for (sp) |p| {
         const path = p[1..];
         try m.put(try std.fmt.allocPrint(a, "{s}.html", .{path}), shell, "");
         try m.put(try std.fmt.allocPrint(a, "{s}/index.html", .{path}), shell, "");
         pages += 1;
     };
-    const boot = try bootText(a, in, prefix, rel, runtime_name, wasm_name, addon_files.items);
+    const boot = try bootText(a, in, prefix, rel, runtime_name, wasm_name, addon_files.items, own_title);
     try m.put(try std.fmt.allocPrint(a, "{s}/boot.js", .{boink_dir}), boot, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, runtime_name }), in.platform.runtime, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, wasm_name }), in.wasm, "");
@@ -262,7 +308,9 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
             .hash = in.web.urls == .hash,
             .site_path = in.web.path,
             .statics = in.statics orelse &.{},
-            .patterns = in.dynamics,
+            .patterns = dynamics.items,
+            .rendered = rendered.items,
+            .shell = if (in.exported != null and dynamics.items.len > 0) shell_dir else "",
             .hashed = hashed_files.items,
             .app = m.app_hosts,
         });
@@ -280,9 +328,13 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     for (hosts_made.site) |f| try host_files.append(a, f.path);
     const project = try a.alloc(File, hosts_made.project.len);
     for (hosts_made.project, project) |h, *f| f.* = .{ .path = h.path, .data = h.data };
+    if (in.exported != null) for (hosts_made.rewrites) |r| try unrendered.append(a, try std.fmt.allocPrint(a, "{s} (no `pages`; 404.html answers it)", .{r}));
     return .{
         .files = m.files.items,
         .messages = m.out.items,
+        .exported = in.exported != null,
+        .unrendered = unrendered.items,
+        .empty_404 = if (in.exported) |x| x.lost == null else true,
         .pages = pages,
         .hosts = project,
         .rewrites = hosts_made.rewrites,
@@ -459,14 +511,24 @@ fn scriptAround(t: []const u8, p: usize) bool {
     return std.ascii.startsWithIgnoreCase(t[open..], "<script") or std.ascii.startsWithIgnoreCase(t[open..], "<link");
 }
 
-fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name: []const u8, wasm_name: []const u8, addons: []const Addon) ![]const u8 {
+/// The mount option `pages` of a static export; null for none: an app with one page, or none rendered.
+fn pagesOf(a: Allocator, in: Input) !?[]const u8 {
+    const x = in.exported orelse return null;
+    if (in.statics == null) return null;
+    return exportm.pagesRe(a, if (std.mem.eql(u8, in.web.base, "/")) "" else in.web.base, x.pages, in.dynamics);
+}
+
+/// `title`: the shell's own, for the pages of a static export that have none.
+fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name: []const u8, wasm_name: []const u8, addons: []const Addon, title: []const u8) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
     // In the file itself (`_boink/boot.js`) a relative name is a name beside it.
     const here: []const u8 = if (rel) "./" else try std.fmt.allocPrint(a, "{s}{s}/", .{ prefix, boink_dir });
     const routed = in.statics != null;
     const hash = in.web.urls == .hash;
     try o.print(a, "import {{ mount }} from '{s}{s}';\n", .{ here, runtime_name });
-    if (routed) try o.appendSlice(a, "const f = document.getElementById('boink-flags');\n");
+    if (in.exported != null) {
+        try o.appendSlice(a, "const root = document.getElementById('app');\n");
+    } else if (routed) try o.appendSlice(a, "const f = document.getElementById('boink-flags');\n");
     if (routed and !hash) {
         const cut = if (std.mem.eql(u8, in.web.base, "/")) 0 else in.web.base.len;
         try o.print(a, "const at = location.pathname.slice({d}) || '/';\n", .{cut});
@@ -475,8 +537,17 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     if (rel) {
         try o.print(a, "  wasm: new URL('{s}{s}', import.meta.url).href,\n", .{ here, wasm_name });
     } else try o.print(a, "  wasm: '{s}{s}',\n", .{ here, wasm_name });
-    try o.appendSlice(a, "  root: document.getElementById('app'),\n");
-    if (!routed) {
+    try o.appendSlice(a, if (in.exported != null) "  root,\n" else "  root: document.getElementById('app'),\n");
+    if (in.exported) |x| {
+        // The page is in the file. In the empty shell there is nothing, or what the author wrote there:
+        // hydration takes that out. ` 404` after the history index: the
+        // host has no file for this URL (`exportm.lost_mark`, routes.zig `pinned`).
+        const mark = if (x.pinned) "${document.querySelector('meta[name=\"boink-404\"]') ? ' 404' : ''}" else "";
+        if (routed) try o.print(a, "  flags: `${{at}}${{location.search}}${{location.hash}}\\n${{history.state?.i ?? 0}}{s}`,\n", .{mark}) else try o.appendSlice(a, "  flags: '',\n");
+        try o.appendSlice(a, "  hydrate: root.hasChildNodes(),\n");
+        if (try pagesOf(a, in)) |re| try o.print(a, "  pages: /{s}/,\n", .{re});
+        try o.print(a, "  title: {s},\n", .{try std.json.Stringify.valueAlloc(a, title, .{})});
+    } else if (!routed) {
         try o.appendSlice(a, "  flags: '',\n");
     } else if (hash) {
         try o.appendSlice(a, "  flags: f ? JSON.parse(f.textContent) : `${location.hash.slice(1) || '/'}\\n${history.state?.i ?? 0}`,\n  hydrate: !!f,\n");
@@ -868,18 +939,25 @@ pub fn write(a: Allocator, io: Io, out_dir: []const u8, manifest: []const u8, fi
 }
 
 /// The build summary: `site: dist/ (index.html, 3 static pages, 404.html; 200 rewrites for
-/// posts/[id=U64])`, the host configs written, the files to merge and what a host cannot do.
+/// posts/[id=U64])`, with `.export` `site: dist/ (168 pages rendered, 404.html)` and a line for each
+/// page that is not rendered; the host configs written, the files to merge and what a host cannot do.
 pub fn summary(a: Allocator, out_dir: []const u8, hosts_dir: []const u8, made: Made) ![]const u8 {
     const dir = if (std.mem.startsWith(u8, out_dir, "./")) out_dir[2..] else out_dir;
     var o: std.ArrayList(u8) = .empty;
-    try o.print(a, "site: {s}/ (index.html, ", .{dir});
-    if (made.pages > 0) try o.print(a, "{d} static page{s}, ", .{ made.pages, if (made.pages == 1) "" else "s" });
-    try o.appendSlice(a, "404.html");
+    try o.print(a, "site: {s}/ (", .{dir});
+    if (made.exported) {
+        try o.print(a, "{d} page{s} rendered, ", .{ made.pages, if (made.pages == 1) "" else "s" });
+    } else try o.appendSlice(a, "index.html, ");
+    if (!made.exported and made.pages > 0) try o.print(a, "{d} static page{s}, ", .{ made.pages, if (made.pages == 1) "" else "s" });
+    try o.appendSlice(a, if (made.exported and made.empty_404) "404.html is the empty page" else "404.html");
     if (made.rewrites.len > 0) {
         try o.appendSlice(a, "; 200 rewrites for ");
         for (made.rewrites, 0..) |r, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else ", ", r });
     }
     try o.appendSlice(a, ")\n");
+    const most = 12;
+    for (made.unrendered[0..@min(most, made.unrendered.len)]) |u| try o.print(a, "not rendered: {s}\n", .{u});
+    if (made.unrendered.len > most) try o.print(a, "not rendered: {d} more\n", .{made.unrendered.len - most});
     try o.appendSlice(a, "hosts: ");
     for (made.host_files, 0..) |f, k| try o.print(a, "{s}{s}/{s}", .{ if (k == 0) "" else ", ", dir, f });
     try o.appendSlice(a, "\nmerge: ");

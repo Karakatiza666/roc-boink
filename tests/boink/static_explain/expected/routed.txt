@@ -1,7 +1,6 @@
 == routes/Layout.boink
 routes/Layout.boink:2:2  html  <nav>  about 115 bytes
-routes/Layout.boink:6:2  live  <nav>  `route` is live here: 404.html does not know its URL (routes/Layout.boink:7:59)
-routes/Layout.boink:7:3  live  <a>  the same everywhere, but shorter than 64 bytes (routes/Layout.boink:7:3)
+routes/Layout.boink:6:2  html  <nav>  about 71 bytes
 routes/Layout.boink:9:2  live  <main>  the pages below the layout (routes/Layout.boink:9:8)
 routes/Layout.boink:10:10  live  <p>  `route` is live here: 404.html does not know its URL (routes/Layout.boink:10:36)
 == routes/Page.boink
