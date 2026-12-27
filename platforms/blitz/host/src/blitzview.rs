@@ -12,11 +12,12 @@
 //! - **Windows** are `boink-window` elements (`Window.window` in `platforms/blitz`).
 //!   The first one mounted in the main document is the main window: its content stays in
 //!   place. Every other one gets a new document: its element stays where the view put
-//!   it (it is the window's attribute holder, never painted), and its only child, the
-//!   anchor of the `View.show` slot that `Window.window` wraps the content in, moves to
-//!   the new document's `<body>`, so every block the engine clones before that anchor
-//!   lands in the window. Removing the element closes the window (and the windows inside
-//!   it); removing the main window's element ends the app (the window loop's rule).
+//!   it (it is the window's attribute holder, never painted), and its content moves to the
+//!   new document's `<body>`: what a template writes in it, and the anchor of the
+//!   `View.show` slot that `Window.window` wraps its content in, so every block the engine
+//!   clones before that anchor lands in the window. Removing the element closes the window
+//!   (and the windows inside it); removing the main window's element ends the app (the
+//!   window loop's rule).
 //! - TEMPLATE: the HTML is kept and built once per document and namespace that clones it,
 //!   by the host's one reader of the engine's grammar (`fragment::build` into `BlitzSink`:
 //!   `create_element`, `create_text_node`, `create_comment_node`, `append_children`; XS1d).
@@ -641,7 +642,6 @@ pub struct Blitz {
     changed: Vec<usize>,
     /// The main window had an element, and lost it (the app ends in a window).
     pub main_gone: bool,
-    warned_static: bool,
     /// Dev mode's error overlay text, shown in every window (also the ones opened later).
     overlay: Option<String>,
     /// Dev mode's notice text, as the overlay's.
@@ -1005,7 +1005,6 @@ impl Blitz {
             closed: Vec::new(),
             changed: Vec::new(),
             main_gone: false,
-            warned_static: false,
             overlay: None,
             notice: None,
             anim: Anim::default(),
@@ -1405,8 +1404,10 @@ impl Blitz {
             for w in gone {
                 self.close_window(w);
             }
-            for f in found {
-                self.open_window(f);
+            let mut found = found;
+            for j in 0..found.len() {
+                let (first, later) = found.split_at_mut(j + 1);
+                self.open_window(first[j], later);
             }
         }
         for k in touched {
@@ -1776,7 +1777,7 @@ impl Blitz {
 
     /// A `boink-window` element was cloned into window `d`'s document: the main window's
     /// element, or a new window with its own document (5.3).
-    fn open_window(&mut self, (d, el, base, nrefs): Found) {
+    fn open_window(&mut self, (d, el, base, nrefs): Found, later: &mut [Found]) {
         if d == 0 && self.wins[0].as_ref().is_some_and(|w| w.el.is_none()) {
             self.win_of_el.insert((0, el), 0);
             self.main().el = Some((0, el));
@@ -1798,20 +1799,15 @@ impl Blitz {
             view.shell.set_title(t);
         }
         view.attrs = attrs;
+        // The content moves to the window's document: (node here, its copy there).
         let mut moved: Vec<(NodeId, NodeId)> = Vec::new();
         {
             let body = view.body;
+            let parent = &self.wins[d].as_ref().unwrap().doc;
             let mut m = view.doc.mutate();
-            for &c in &kids {
-                if matches!(self.wins[d].as_ref().unwrap().get(c).data, NodeData::Comment { .. }) {
-                    let a = m.create_comment_node("");
-                    m.append_children(body, &[a]);
-                    moved.push((c, a));
-                } else if !self.warned_static {
-                    self.warned_static = true;
-                    eprintln!("[host] a boink-window has content of its own, not in a slot: make it with Window.window (it stays unpainted)");
-                }
-            }
+            let copies: Vec<NodeId> = kids.iter().map(|&c| copy_node(parent, c, &mut m, &mut moved)).collect();
+            m.append_children(body, &copies);
+            crate::gpu_surface::sync_tree(&mut m, &copies);
         }
         for h in base as usize..(base as usize + nrefs).min(self.handles.len()) {
             if let Some((hw, hn)) = self.handles[h] {
@@ -1825,8 +1821,9 @@ impl Blitz {
         {
             let parent = self.wins[d].as_mut().unwrap();
             let mut m = parent.doc.mutate();
-            for (c, _) in &moved {
-                m.remove_and_drop_node_with(*c, &mut |_| {});
+            // The other entries of `moved` are descendants of these.
+            for c in kids {
+                m.remove_and_drop_node_with(c, &mut |_| {});
             }
         }
         if let Some(t) = &self.overlay {
@@ -1838,6 +1835,14 @@ impl Blitz {
         self.wins.push(Some(view));
         self.win_of_el.insert((d, el), k);
         self.opened.push(k);
+        // A window element written inside this content moved with it.
+        for f in later {
+            if f.0 == d {
+                if let Some(&(_, a)) = moved.iter().find(|(c, _)| *c == f.1) {
+                    (f.0, f.1) = (k, a);
+                }
+            }
+        }
     }
 
     /// Window `k`'s element was removed: close it and the windows inside it. The main
@@ -1977,6 +1982,22 @@ fn remove(m: &mut DocumentMutator, n: NodeId, k: usize, listeners: &mut HashMap<
             gone.push(w);
         }
     });
+}
+
+/// A copy of node `n` of `from` and of its subtree in the document of `m`, detached; `copied`
+/// gets each node with its copy. Only for nodes of a fresh clone: it copies names, attributes
+/// and text, not what ops or layout add to a node later.
+fn copy_node(from: &BaseDocument, n: NodeId, m: &mut DocumentMutator, copied: &mut Vec<(NodeId, NodeId)>) -> NodeId {
+    let node = from.get_node(n).unwrap();
+    let copy = match &node.data {
+        NodeData::Element(el) => m.create_element(el.name.clone(), el.attrs().to_vec()),
+        NodeData::Text(t) => m.create_text_node(&t.content),
+        _ => m.create_comment_node(""),
+    };
+    copied.push((n, copy));
+    let kids: Vec<NodeId> = node.children.iter().map(|&c| copy_node(from, c, m, copied)).collect();
+    m.append_children(copy, &kids);
+    copy
 }
 
 /// The `style` attribute of `n` was written, which replaced its inline style: a file input with

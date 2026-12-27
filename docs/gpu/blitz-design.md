@@ -437,6 +437,7 @@ module (7.1). Each OS window has its own `BaseDocument` (Blitz node ids are per 
 `boink-window` element's only child in its template is the slot anchor; the applier creates the
 window and its document when it clones a `boink-window`, and moves the anchor (a comment node) into
 the new document's `<body>`. Every block cloned before that anchor lands in that document. Content
+written directly in a `boink-window` element moves there too, as a copy of its nodes. Content
 outside any `boink-window` goes to the main window (the first `boink-window`, else a default window).
 `close` on a `boink-window` dispatches its `on_close` handler; with none, closing the main window
 exits (R17). On the web, `boink-window` is an unknown element rendered in place.

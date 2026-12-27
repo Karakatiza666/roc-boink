@@ -131,6 +131,7 @@
 - The templates of `boink new` for DVUI style their headings with `css="..."`. They used `font_size` and `weight`, which are deprecated.
 - Blitz: an `<input type="number">` with no CSS size was a box of a few pixels that showed no text. It has the size of a text input. Inputs of type `date`, `month`, `week`, `time`, `datetime-local`, `color` and of an unknown type are text fields (they had no editor). A `password` field still shows its characters.
 - Blitz: `<progress>` and `<meter>` draw a track and a bar, and assistive technology gets their value. They showed their fallback text.
+- Blitz: content written directly in a second `<boink-window>` is shown in that window. Only the content of `Window.window` was; the rest was not painted, and the render law failed.
 
 ### Docs
 
