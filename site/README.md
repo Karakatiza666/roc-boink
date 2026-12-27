@@ -59,6 +59,34 @@ A component can stand anywhere in a page. Give the page a component script with 
 
 Text and code stay out of the wasm by themselves. `boink explain` tells what is in it and why.
 
+## Add a lesson
+
+The lessons are the directories of [`tutorial/`](../tutorial). A page of the site is made from the directory each time the site builds, so there is nothing to copy:
+
+- the text is its `README.md`;
+- the files are all others that git does not ignore. `Page.boink` is open first. A picture has its name in the tree only.
+
+To add one, write the lesson in `tutorial/`, then add one line to its track and section in `tutorial` of `Nav.roc`, and run `node build.mjs`:
+
+```roc
+("bindable-props", "Bindable props", "basics/11-bindable"),
+```
+
+These are the slug, the title and the directory. The URL is `/tutorial/basics/bindable-props`. Its number, previous and next, the menu and the lists follow from the order of the lines. A track with no lesson is in the menu with no link; when it gets its first one, also change what it `covers`.
+
+`lessons.mjs` changes the text for the site:
+
+| In the README | On the site |
+|---|---|
+| The title and the last line `Next: [...]` | Left out: the page has its own |
+| A link to a lesson, `../12-slots` | Its page. "Templates, 2. List edits" becomes its title, as the numbers are others here |
+| A link to a section of `docs/GUIDE.md` or `docs/RECIPES.md` | The docs page in the table `covered` of `lessons.mjs`, when it is written; else the section on GitHub |
+| A link to another file | The file on GitHub. A file that does not exist stops the build |
+| A code block `html` | `boink`, or `roc` when it is a part of a script |
+| The first sentences | Also the description for search engines |
+
+A lesson for the web with an `app.roc` gets "Run it". `##` is a label beside the text, so keep it short. From a page of the docs, link to a lesson with `[Each](/tutorial/basics/each)`.
+
 ## How to write
 
 - Say what the reader can do, then show it, then explain it. One idea in a paragraph.

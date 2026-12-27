@@ -81,13 +81,37 @@ Escape closes a menu and gives the focus back to its button. A click outside and
 
 ## Structure
 
-- One list, `Nav.roc`, has every group, section and page. Pages that are not written stay in it, in the soft colour and with no link, so a reader sees what will come and an author does not touch the menus.
+- One list, `Nav.roc`, has every group, section, page and lesson. Pages that are not written stay in it, in the soft colour and with no link, so a reader sees what will come and an author does not touch the menus.
 - The start page is Boink's Overview. There is no landing page.
 - Pages are Markdown. Each element is a component, `Md*.boink`, copied into the page when it builds.
 - Header, sidebar and poster are one app; a link swaps the page in place. Text, sidebar and code samples are not in the wasm. Keep it so: live markup that reads `Nav.docs` puts every title into the wasm. `Nav.docs_rows` is a constant with only what the menus show.
 
+## Lessons
+
+Previous, next and "All lessons" stand beside the poster, where the docs have the sidebar. Below it the text has columns 1-5, the file tree 6-7 and the source 8-12. All lessons of the track are at the end.
+
+| Part | Facts |
+|---|---|
+| Text | A heading is a label in column 1 with no rule, the text stands in 2-5. Code and tables take 1-5, as 2-5 is too narrow for them |
+| Files | Tree and source are one panel, parted by a 2px line in the page colour. The source is at least 658px high (24 lines), so another file does not move the page. The gutter is 48px, on the phone 38, with numbers aligned right |
+| From 1360 | The files stay in view beside a longer text, when no file has more than 24 lines |
+| Below 1360 | The files stand under the text. Below 800 the tree is over the source, and the panel runs to both edges |
+| A lesson with no files | The text has columns 1-8 |
+| All lessons | A section has as many columns as it needs with 5 to 10 lessons in each, so that a track fits in five |
+
+The lessons of a track are numbered through, not in each section.
+
+### The files of a lesson
+
+The sources are in the page as coloured code, so they can be read without JavaScript: then all files stand under each other, and the tree has links to them. They are static content, so they are not in the wasm.
+
+`<lesson-files>` (`www/site.js`) is the border to the app. The browser starts and stops it as a page comes and goes, also on Back and Forward. It changes the file at once. When the code comes into view it loads `editor.js` (CodeMirror 6, about 70 kB with gzip), which only lessons need, and an editor takes the place of the code with the same type and measures. It does not start earlier: out of view CodeMirror guesses the height of its lines, and the page would jump.
+
+There is one view, and an editor state for each file. Read-only is a setting (`lock` in `editor.mjs`), so files can become editable with no change of the design.
+
+Colours: the build makes them with Shiki, from the TextMate grammars of the editors. The editor reads text and colours from the page and shows them as decorations with the classes of the samples (`.tok-k`), so both themes come from `app.css`. When a file is edited, the decorations move with the text, but new text has no colour. To edit, load Shiki in the browser with its JavaScript regex engine and the grammars `roc` and `boink`, at the first edit, and replace the field `colours` by one that colours again from the changed line to the first line that ends in the same grammar state as before. `highlight.mjs` has the rules from scopes to kinds, so the colours stay the same.
+
 ## Open
 
 - Search: the field is disabled and says "Search (soon)". It needs an index.
-- Lessons: the Tutorial menu lists the groups with no links. Their design: previous, next and all lessons beside the poster; text in columns 1-5, file tree 6-7, source 8-12; tree and source are one panel, parted by a 2px line in the page colour. The source pane is at least 658px high, so that another file does not move the page. The gutter is 48px, with numbers aligned right.
 - The colours of the lines (a colour for each platform) are not used.
