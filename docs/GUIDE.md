@@ -2534,6 +2534,8 @@ Props : { label : Str }
 <b>{label}: {count}</b><button onclick={|_| count = count + step}>+</button>
 ```
 
+The file name is the module name, so some names are taken (NAME TAKEN): a Roc builtin (`List`, `Str`, `Bool`, `Box`, `Dict`, `Set`, `Try`, `Iter`, `Stream`, `Range`, `Dec`, the number types, `Json`, `Encoding`, `Crypto`, `Hasher`), a module that every generated module imports (`View`, `Attr`, `Ctx`, `Template`), and `Model` and `Binds`. A name of another module of a package, such as `Form` or `Io`, is free until a template that uses your component needs that module too.
+
 A use binds each bindable prop to a path of its own state with `bind:name={path}`, and gives each value prop a value:
 
 ```

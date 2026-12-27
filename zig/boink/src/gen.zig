@@ -16621,6 +16621,7 @@ pub const Gen = struct {
         for (g.imports.items) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
         if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
+        try checkImportNames(g.opts.module, imports.items, g.src, g.diag);
         for (imports.items) |im| {
             // `import "file"`: with its place in the map, for roc's report of a missing file.
             const at = @intFromPtr(im.ptr) -% @intFromPtr(g.src.ptr);
@@ -18759,6 +18760,7 @@ fn componentCycle(g: *Gen, uses: []const scopem.CycleUse) E {
 /// or the file does not compile, the file compiles again with it off; the messages of the
 /// first run are dropped.
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
+    try checkModuleName(opts.module, diag);
     if (!opts.infer_writes or opts.infer_probe != null) return compileOnce(a, src, opts, diag);
     var probe: InferProbe = .{};
     var first = opts;
@@ -18779,6 +18781,49 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     again.infer_writes = false;
     again.infer_off_why = if (failed) "the file does not compile with it" else "the 64 path labels of the file are full";
     return compileOnce(a, src, again, diag);
+}
+
+/// The types that Roc declares for every module: a module of one of these names is a second
+/// declaration of it.
+const builtin_types = [_][]const u8{ "Bool", "Box", "Crypto", "Dec", "Dict", "Encoding", "F32", "F64", "Hasher", "I128", "I16", "I32", "I64", "I8", "Iter", "Json", "List", "Range", "Set", "Str", "Stream", "Try", "U128", "U16", "U32", "U64", "U8" };
+
+/// What has the name `module` in every template, so no template can; null: nothing does.
+fn takenBy(module: []const u8) ?[]const u8 {
+    if (inList(&builtin_types, module)) return "a Roc builtin";
+    if (inList(&.{ "Attr", "Ctx", "Template", "View" }, module)) return "a module of `core` that generated modules import";
+    if (std.mem.eql(u8, module, "Model")) return "the type of a template's state";
+    if (std.mem.eql(u8, module, "Binds")) return "a type of every component";
+    return null;
+}
+
+/// A module name that no template can have, whatever it does: a Roc builtin, a module that
+/// every generated module imports, or a type that every template has. The other modules of the
+/// packages are imported only where a template needs them: `checkImportNames`.
+fn checkModuleName(module: []const u8, diag: *Diag) E!void {
+    const what = takenBy(module) orelse return;
+    return diag.report(0, "NAME TAKEN", "The name `{s}` is taken: it is {s}, so no template can be `{s}.boink`. Rename the file, for example to `{s}View.boink`.", .{ module, what, module, module });
+}
+
+/// A generated module cannot import two modules of one name: the template's own or one beside
+/// it (`import Form`), and the one of a package that the module needs (`import core.Form`).
+fn checkImportNames(module: []const u8, imports: []const []const u8, src: []const u8, diag: *Diag) E!void {
+    for (imports) |im| {
+        if (!std.mem.startsWith(u8, im, "import ")) continue;
+        var words = std.mem.tokenizeScalar(u8, im["import ".len..], ' ');
+        const path = words.next() orelse continue;
+        const dot = std.mem.lastIndexOfScalar(u8, path, '.') orelse continue;
+        const name = path[dot + 1 ..];
+        const own = std.mem.eql(u8, name, module);
+        // A template of a name that is always taken says so itself (`checkModuleName`).
+        const beside = takenBy(name) == null and for (imports) |other| {
+            if (std.mem.startsWith(u8, other, "import ") and std.mem.eql(u8, other["import ".len..], name)) break true;
+        } else false;
+        if (!own and !beside) continue;
+        var tag: [256]u8 = undefined;
+        const use = std.fmt.bufPrint(&tag, "<{s}", .{name}) catch "<";
+        const at: u32 = if (own) 0 else @intCast(std.mem.indexOf(u8, src, use) orelse 0);
+        return diag.report(at, "NAME TAKEN", "The name `{s}` is taken: this template needs `{s}`, so no template beside it, and not itself, can be `{s}`. Rename your file, for example to `{s}View.boink`.", .{ name, path, name, name });
+    }
 }
 
 /// LD5: `pos` is in the text that the load pass wrote (5.3 9): a `boink_` name there that the

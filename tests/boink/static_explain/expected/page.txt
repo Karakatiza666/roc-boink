@@ -1,7 +1,7 @@
-== Box.boink
-Box.boink:6:2  live  <h2>  `n` is state (Page.boink:28:25)
-Box.boink:7:2  html  <p>  about 64 bytes
-Box.boink:8:2  live  <div>  the same everywhere, but shorter than 64 bytes (Box.boink:8:2)
+== Pad.boink
+Pad.boink:6:2  live  <h2>  `n` is state (Page.boink:28:25)
+Pad.boink:7:2  html  <p>  about 64 bytes
+Pad.boink:8:2  live  <div>  the same everywhere, but shorter than 64 bytes (Pad.boink:8:2)
 == Page.boink
 Page.boink:17:1  live  <main>  the handler `onclick` (Page.boink:22:10)
 Page.boink:18:2  html  <header>  about 111 bytes
