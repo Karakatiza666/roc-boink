@@ -46,6 +46,7 @@ const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
 const srcmap = @import("srcmap.zig");
 const pluginm = @import("plugin.zig");
+const plugin_pathm = @import("plugin_path.zig");
 const foldersm = @import("folders.zig");
 const runnerm = @import("runner.zig");
 const stagem = @import("stage.zig");
@@ -2292,12 +2293,21 @@ fn claimedAt(ctx: *Ctx, table: *pluginm.Table, app_dir: []const u8, file: []cons
         if (std.mem.startsWith(u8, in, "../") or std.mem.indexOf(u8, in, "/../") != null) continue;
         const c = try inFolder(ctx, t, app_dir, f, r) orelse return .failed;
         if (try foldersm.inside(a, ctx.io, app_dir, c.path)) return .{ .file = c };
-        try ctx.err.print(a, "boink: {s} is a link that leaves the app directory. A plugin gets files of the app only\n", .{c.path});
+        try linkLeaves(ctx, c.path);
         return .failed;
     };
     // A file of a subdirectory that is no folder of the plugin.
     if (std.mem.indexOfScalar(u8, rel, '/') != null and !std.mem.startsWith(u8, rel, "../")) return .none;
-    return .{ .file = .{ .path = try foldersm.shown(a, app_dir, base), .rel = base, .module = std.fs.path.stem(base), .plugin = t } };
+    const path = try foldersm.shown(a, app_dir, base);
+    if (!try foldersm.inside(a, ctx.io, app_dir, path)) {
+        try linkLeaves(ctx, path);
+        return .failed;
+    }
+    return .{ .file = .{ .path = path, .rel = base, .module = std.fs.path.stem(base), .plugin = t } };
+}
+
+fn linkLeaves(ctx: *Ctx, path: []const u8) !void {
+    try ctx.err.print(ctx.a, "boink: {s} is a link that leaves the app directory. A plugin gets files of the app only\n", .{path});
 }
 
 /// `claimedAt` with the plugins of `ctx`; null when it is no such file.
@@ -2324,6 +2334,7 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
         return null;
     };
     defer dir.close(ctx.io);
+    var failed = false;
     var it = dir.iterate();
     while (try it.next(ctx.io)) |e| {
         if (!(e.kind == .file or e.kind == .sym_link)) continue;
@@ -2334,10 +2345,15 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
             continue;
         };
         const name = try ctx.a.dupe(u8, e.name);
-        try out.append(ctx.a, .{ .path = try foldersm.shown(ctx.a, dir_path, name), .rel = name, .module = std.fs.path.stem(name), .plugin = pluginOf(ctx, owner) });
+        const path = try foldersm.shown(ctx.a, dir_path, name);
+        if (e.kind == .sym_link and !try foldersm.inside(ctx.a, ctx.io, dir_path, path)) {
+            try linkLeaves(ctx, path);
+            failed = true;
+            continue;
+        }
+        try out.append(ctx.a, .{ .path = path, .rel = name, .module = std.fs.path.stem(name), .plugin = pluginOf(ctx, owner) });
         try modules.put(ctx.a, std.fs.path.stem(name), out.items[out.items.len - 1].path);
     }
-    var failed = false;
     for (ctx.plugins) |*t| for (t.entry.folders) |folder| {
         var files: std.ArrayList([]const u8) = .empty;
         if (!try foldersm.list(ctx.a, ctx.io, &ctx.err, dir_path, folder, t.entry.claims, &files)) failed = true;
@@ -2408,7 +2424,7 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
         if (std.mem.eql(u8, ext, "virtual")) continue;
         const claims = try ctx.a.alloc([]const u8, 1);
         claims[0] = ext;
-        _ = try table.add(ctx.a, .{ .name = try std.fmt.allocPrint(ctx.a, "{s}\x00{s}", .{ name, ext }), .claims = claims });
+        _ = try table.add(ctx.a, .{ .name = try std.fmt.allocPrint(ctx.a, "{s} {s}", .{ name, ext }), .claims = claims });
     }
     var failed = false;
     var dir = Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true }) catch return false;
@@ -2420,7 +2436,7 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
     }
     for (names.items) |n| {
         const owner = table.claimant(n) orelse continue;
-        const name = owner.name[0..std.mem.indexOfScalar(u8, owner.name, 0).?];
+        const name = owner.name[0..std.mem.lastIndexOfScalar(u8, owner.name, ' ').?];
         try ctx.err.print(ctx.a, "boink: {s}/{s}: the plugin `{s}` claims this file, and --no-plugins runs no plugin\n", .{ app_dir, n, name });
         failed = true;
     }
@@ -2447,7 +2463,10 @@ fn transformKey(e: pluginm.Entry, schema: []const u8, file: []const u8, text: []
 /// The input of a claimed file's transform: the dependencies the last run named
 /// (`<stage>/plugins/<name>/<file>.deps`, `<file>` as folders.zig `recordName`; paths from the
 /// app directory) with their bytes, and the cache key over them and the file.
-const ClaimInput = struct { pdir: []const u8, deps: []const pluginm.Dep, key: u64 };
+/// A dependency that leaves the app (plugin_path.zig) is not read: it is `refused`.
+const ClaimInput = struct { pdir: []const u8, deps: []const pluginm.Dep, key: u64, refused: ?RefusedPath = null };
+
+const RefusedPath = struct { path: []const u8, why: []const u8 };
 
 fn claimInput(ctx: *Ctx, dir: []const u8, app_dir: []const u8, e: pluginm.Entry, base: []const u8, key_name: []const u8, src: []const u8) !ClaimInput {
     const a = ctx.a;
@@ -2455,13 +2474,67 @@ fn claimInput(ctx: *Ctx, dir: []const u8, app_dir: []const u8, e: pluginm.Entry,
     const pdir = try std.fs.path.join(a, &.{ dir, "plugins", e.name });
     try Io.Dir.cwd().createDirPath(io, pdir);
     var deps: std.ArrayList(pluginm.Dep) = .empty;
+    var refused: ?RefusedPath = null;
     var lines = std.mem.splitScalar(u8, Io.Dir.cwd().readFileAlloc(io, try std.fmt.allocPrint(a, "{s}/{s}.deps", .{ pdir, base }), a, .limited(1 << 20)) catch "", '\n');
-    while (lines.next()) |p| if (p.len > 0) try deps.append(a, .{
-        .path = p,
-        .text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, p }), a, .limited(16 << 20)) catch "",
-    });
+    while (lines.next()) |p| if (p.len > 0) switch (try plugin_pathm.resolve(a, io, app_dir, p)) {
+        .ok => |real| try deps.append(a, .{ .path = p, .text = Io.Dir.cwd().readFileAlloc(io, real, a, .limited(16 << 20)) catch "" }),
+        .refused => |why| refused = .{ .path = p, .why = why },
+    };
     const schema = if (ctx.target) |t| t.name else schemam.html.name;
-    return .{ .pdir = pdir, .deps = deps.items, .key = transformKey(e, schema, key_name, src, deps.items) };
+    return .{ .pdir = pdir, .deps = deps.items, .key = transformKey(e, schema, key_name, src, deps.items), .refused = refused };
+}
+
+/// The error of a path that a plugin names and boink does not read (plugin_path.zig), at
+/// `file`: the claimed file, or `virtual <Name>`. `how`: what the plugin does with the path.
+fn refusePath(ctx: *Ctx, file: []const u8, src: []const u8, plugin: []const u8, how: []const u8, r: RefusedPath) !void {
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = file, .src = src };
+    switch (d.report(0, "PLUGIN PATH", "The plugin `{s}` {s} `{s}` for {s}. That path {s}, so boink does not read it. A plugin gets files of the app only.", .{ plugin, how, r.path, file, r.why })) {
+        error.Reported => {},
+        else => |e| return e,
+    }
+    try ctx.err.appendSlice(ctx.a, d.out.items);
+}
+
+const names_dep = "names the dependency";
+
+/// True after a message: a dependency of the reply leaves the app (plugin_path.zig).
+fn refusedDeps(ctx: *Ctx, app_dir: []const u8, file: []const u8, src: []const u8, plugin: []const u8, deps: []const []const u8) !bool {
+    for (deps) |list| {
+        // The record has one path per line.
+        var lines = std.mem.splitScalar(u8, list, '\n');
+        while (lines.next()) |p| if (p.len > 0) switch (try plugin_pathm.resolve(ctx.a, ctx.io, app_dir, p)) {
+            .ok => {},
+            .refused => |why| {
+                try refusePath(ctx, file, src, plugin, names_dep, .{ .path = p, .why = why });
+                return true;
+            },
+        };
+    }
+    return false;
+}
+
+/// True after a message: the module that a plugin's text made imports a file that leaves the
+/// app (plugin_path.zig). roc would read it into the app. roc reads a path of the module from
+/// the stage `dir` (`<app>/.boink/<name>/`), where boink wrote `ctx.file_prefix` (`../../`)
+/// before each path that the plugin's text gives from the app directory.
+fn refusedImports(ctx: *Ctx, dir: []const u8, app_dir: []const u8, file: []const u8, src: []const u8, plugin: []const u8, roc: []const u8) !bool {
+    var paths: std.ArrayList([]const u8) = .empty;
+    try plugin_pathm.fileImports(ctx.a, roc, &paths);
+    const prefix = ctx.file_prefix;
+    for (paths.items) |p| {
+        const prefixed = prefix.len > 0 and std.mem.startsWith(u8, p, prefix);
+        const written = if (prefixed) p[prefix.len..] else p;
+        // A path that boink did not prefix is from the stage.
+        const from_app = if (prefixed or prefix.len == 0 or std.mem.startsWith(u8, p, "/")) written else try std.fmt.allocPrint(ctx.a, ".boink/{s}/{s}", .{ std.fs.path.basename(dir), p });
+        switch (try plugin_pathm.resolve(ctx.a, ctx.io, app_dir, from_app)) {
+            .ok => {},
+            .refused => |why| {
+                try refusePath(ctx, file, src, plugin, "makes a module that imports the file", .{ .path = written, .why = why });
+                return true;
+            },
+        }
+    }
+    return false;
 }
 
 /// The claimed files whose input changed since the last run (by the key it recorded), as
@@ -2508,11 +2581,19 @@ fn transformCached(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed, 
     const e = c.plugin.entry;
     const base = try foldersm.recordName(a, c.rel);
     const in = try claimInput(ctx, dir, app_dir, e, base, c.rel, src);
+    const deps_path = try std.fmt.allocPrint(a, "{s}/{s}.deps", .{ in.pdir, base });
+    if (in.refused) |r| {
+        try refusePath(ctx, c.path, src, e.name, names_dep, r);
+        // The record goes: the next run asks the plugin again.
+        if (ctx.record) Io.Dir.cwd().deleteFile(ctx.io, deps_path) catch {};
+        return error.PluginReported;
+    }
     const key_hex = try std.fmt.allocPrint(a, "{x:0>16}", .{in.key});
     if (ctx.record) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.key", .{ in.pdir, base }), key_hex);
     const input: pluginm.Input = .{ .file = c.rel, .text = src, .deps = in.deps };
     const res = try cached(ctx, e, try std.fs.path.join(a, &.{ in.pdir, key_hex }), isForced(ctx, c.rel, c.module), c.path, Call{ .t = c.plugin, .in = input });
-    if (res.ok and ctx.record) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.deps", .{ in.pdir, base }), try std.mem.join(a, "\n", res.deps));
+    if (res.ok and try refusedDeps(ctx, app_dir, c.path, src, e.name, res.deps)) return error.PluginReported;
+    if (res.ok and ctx.record) try writeIfChanged(ctx, deps_path, try std.mem.join(a, "\n", res.deps));
     return res;
 }
 
@@ -2573,6 +2654,12 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
     }
     const vname = try std.fmt.allocPrint(a, "virtual {s}", .{name});
     const in = try claimInput(ctx, dir, app_dir, e, try std.fmt.allocPrint(a, "{s}.virtual", .{name}), vname, "");
+    const deps_path = try std.fmt.allocPrint(a, "{s}/{s}.virtual.deps", .{ in.pdir, name });
+    if (in.refused) |r| {
+        try refusePath(ctx, vname, "", e.name, names_dep, r);
+        if (ctx.record) Io.Dir.cwd().deleteFile(ctx.io, deps_path) catch {};
+        return null;
+    }
     const entry_path = try std.fmt.allocPrint(a, "{s}/{x:0>16}", .{ in.pdir, in.key });
     const res = cached(ctx, e, entry_path, isForced(ctx, name, name), vname, .{ .t = t, .name = name }) catch |err| {
         if (err == error.PluginReported) return null;
@@ -2588,12 +2675,15 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
         try ctx.err.print(a, "boink: the plugin `{s}` gave `{s}` output for `{s}`; a plugin gives `boink` output only\n", .{ e.name, res.kind, name });
         return null;
     }
-    if (ctx.record) try writeIfChanged(ctx, try std.fmt.allocPrint(a, "{s}/{s}.virtual.deps", .{ in.pdir, name }), try std.mem.join(a, "\n", res.deps));
+    if (try refusedDeps(ctx, app_dir, vname, "", e.name, res.deps)) return null;
+    if (ctx.record) try writeIfChanged(ctx, deps_path, try std.mem.join(a, "\n", res.deps));
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, name });
     if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
     ctx.claimed_boink = res.text;
     if (ctx.text_only) return .{ .roc = "", .map = "" };
-    return compileText(ctx, res.text, out_path, app_dir, explain, null);
+    const made = try compileText(ctx, res.text, out_path, app_dir, explain, null) orelse return null;
+    if (try refusedImports(ctx, dir, app_dir, vname, "", e.name, made.roc)) return null;
+    return made;
 }
 
 /// A claimed file through its plugin (PL1): the plugin's `.boink` text, written to the copy
@@ -2640,7 +2730,9 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     if (ctx.text_only) return .{ .roc = "", .map = "" };
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, c.module });
     if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
-    return compileText(ctx, res.text, out_path, app_dir, explain, .{ .map = &map, .file = c.path, .src = src, .plugin = name });
+    const made = try compileText(ctx, res.text, out_path, app_dir, explain, .{ .map = &map, .file = c.path, .src = src, .plugin = name }) orelse return null;
+    if (try refusedImports(ctx, dir, app_dir, c.path, src, name, made.roc)) return null;
+    return made;
 }
 
 /// The stage locks this process holds, by path (a lock file of the process stays open
@@ -4155,6 +4247,7 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 test {
     _ = lex;
     _ = app_pathm;
+    _ = plugin_pathm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");
     _ = @import("new.zig");

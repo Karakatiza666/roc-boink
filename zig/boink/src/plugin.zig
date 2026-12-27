@@ -23,6 +23,7 @@
 
 const std = @import("std");
 const foldersm = @import("folders.zig");
+const plugin_pathm = @import("plugin_path.zig");
 
 pub const Kind = enum { roc, exe, builtin };
 
@@ -50,9 +51,11 @@ pub const Table = struct {
     entries: std.ArrayList(Entry) = .empty,
 
     /// Add a plugin; a message when it cannot be added (the run fails with it): a second
-    /// plugin of the same name, an extension that is not `.name`, one that boink owns, or one
+    /// plugin of the same name, a name that is no directory name, an extension that is not `.name`, one that boink owns, or one
     /// that an earlier plugin claims (version 1: one plugin per extension).
     pub fn add(t: *Table, a: std.mem.Allocator, e: Entry) !?[]const u8 {
+        if (plugin_pathm.nameProblem(e.name)) |why|
+            return try std.fmt.allocPrint(a, "A plugin is named `{s}`. That name {s}. boink makes a directory with the name of a plugin.", .{ e.name, why });
         for (t.entries.items) |o| if (std.mem.eql(u8, o.name, e.name))
             return try std.fmt.allocPrint(a, "Two plugins are named `{s}`. Give each plugin of the list its own name.", .{e.name});
         for (e.claims, 0..) |x, k| {
@@ -360,6 +363,8 @@ test "table: claims, one plugin per extension, boink's own extensions" {
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "e", .claims = &.{ ".x", ".x" } })).?, "two times") != null);
     for ([_][]const []const u8{ &.{"../x"}, &.{"/x"}, &.{""}, &.{"www"}, &.{ "content", "content" }, &.{ "content/a", "content" } }) |bad|
         try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "f", .folders = bad })).?, "The plugin `f` names the folder") != null);
+    for ([_][]const u8{ "", "..", "../../x", "a/b" }) |bad|
+        try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = bad })).?, "boink makes a directory") != null);
     // A refused plugin is not in the table.
     try std.testing.expectEqual(@as(usize, 2), t.entries.items.len);
     try std.testing.expect(try t.add(a, .{ .name = "f", .folders = &.{ "content", "contents" } }) == null);

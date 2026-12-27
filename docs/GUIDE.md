@@ -3242,6 +3242,16 @@ build = Build.{
 | Roc plugin (`BoinkPlugin.use`) | A Roc package that exports a `Plugin(opts, st)` record: `configure`, and the optional hooks `transform`, `load` and `update` | Only compute. Its hooks are pure, so it cannot read files, use the network or start processes. boink gives it the bytes it needs |
 | Exe plugin (`Exe`) | Any program of the project that reads and writes one JSON object per line | What the user can do. boink runs it only when its file has the pinned `sha256`, in `.boink/<app>/`, with only `PATH` and `BOINK_*` in its environment. An Exe plugin has the trust of a build dependency |
 
+A path that a plugin names must be inside the app directory, also after boink follows each link. boink does not read a file through a path that breaks this rule. The rule holds for Roc plugins and Exe plugins.
+
+| Path that a plugin names | When it breaks the rule |
+|---|---|
+| A dependency (`deps`) of `transform` or `load` | PLUGIN PATH: it names the plugin, the file and the path |
+| An `import "file"` in the text that the plugin gives | PLUGIN PATH |
+| A file that the plugin claims | An error that names the file |
+
+An absolute path, a `\`, a drive letter, a `..` that leaves the app directory, a link that leaves it and a link with no target are all refused. A plugin name is one directory name: no `/`, no `\` and no `:`.
+
 | Command | Effect |
 |---|---|
 | `boink build app.roc` (also `check`, `test`, `run`, `dev`) | Builds the plugin runner from `Build.roc` when it changed, then runs the plugins before the templates. Outputs are cached under `.boink/<app>/plugins/` |
