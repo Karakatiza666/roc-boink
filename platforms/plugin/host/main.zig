@@ -3,11 +3,11 @@
 //! Roc side (platforms/plugin/main.roc), gives Roc its memory, and ends the runner with
 //! one reply line when Roc crashes or when the memory limit is reached.
 //!
-//! No C library: the host has its own start code and its own allocator over mmap, so
-//! `roc build` links the runner as one static executable (a static PIE, target x64musl)
-//! from `libhost.a` and the app (platforms/plugin/main.roc `targets`). A static PIE has no
-//! loader, so the start code applies the runner's own relocations. Linux x86_64 only in
-//! version 1.
+//! No C library: the host has its own allocator over pages, and its system calls are in
+//! sys.zig. Zig's start code is in the library (`main`), so `roc build` links the runner as
+//! one static executable (a static PIE) from `libhost.a` and the app
+//! (platforms/plugin/main.roc `targets`). Roc runs on a thread with a stack of `stack_size`,
+//! so each system has the same limit of recursion.
 //!
 //! | Event                          | Reply line                                   | Exit |
 //! |--------------------------------|----------------------------------------------|------|
@@ -20,13 +20,8 @@
 //! The web's export platform (platforms/web/export.roc) has this host too, through
 //! platforms/web/host/export.zig.
 const std = @import("std");
-const builtin = @import("builtin");
-const linux = std.os.linux;
 const abi = @import("roc_platform_abi.zig");
-
-comptime {
-    if (builtin.os.tag != .linux or builtin.cpu.arch != .x86_64) @compileError("the plugin host is for x86_64 Linux");
-}
+const sys = @import("sys.zig");
 
 /// A panic of the host (a bug here, not in a plugin): the same as a crash, so boink reports it.
 pub const panic = std.debug.FullPanic(struct {
@@ -35,23 +30,20 @@ pub const panic = std.debug.FullPanic(struct {
     }
 }.f);
 
+/// No signal handler and no signal stack of Zig's start code: a stack overflow ends the
+/// runner with no reply, and boink reports the signal.
+pub const std_options: std.Options = .{
+    .enable_segfault_handler = false,
+    .signal_stack_size = null,
+};
+
+/// The stack of the thread that runs Roc.
+pub const stack_size: usize = 8 << 20;
+
 /// The live memory of the runner, at most (design 7: the memory cap of the runner).
 pub const mem_max: usize = 1 << 30;
 
 // ---- output ----
-
-fn out(fd: i32, b: []const u8) void {
-    var rest = b;
-    while (rest.len > 0) {
-        const n: isize = @bitCast(linux.write(fd, rest.ptr, rest.len));
-        if (n < 0 and n != -@as(isize, @backingInt(linux.E.INTR))) return;
-        if (n > 0) rest = rest[@intCast(n)..];
-    }
-}
-
-fn exit(code: u8) noreturn {
-    linux.exit_group(code);
-}
 
 /// `{"ok":false,"<key>":"<text>"}` and a newline on stdout, then the exit.
 pub fn fail(key: []const u8, text: []const u8, code: u8) noreturn {
@@ -61,14 +53,14 @@ pub fn fail(key: []const u8, text: []const u8, code: u8) noreturn {
     // The text is cut to fit the buffer; a reply line is never cut.
     std.json.Stringify.value(text[0..@min(text.len, 3000)], .{}, &w) catch {};
     w.writeAll("}\n") catch {};
-    out(1, w.buffered());
-    exit(code);
+    sys.write(.stdout, w.buffered());
+    sys.exit(code);
 }
 
 // ---- memory ----
 //
 // Blocks of 16 << k bytes (k < classes) come from free lists, refilled from 1 MiB chunks;
-// a larger block is its own mmap. Each block has a 16-byte header with its size, so
+// a larger block is its own pages. Each block has a 16-byte header with its size, so
 // `roc_dealloc` (which gets no size) can free it. Roc asks for alignments of at most 16.
 
 const header = 16;
@@ -82,10 +74,8 @@ var live: usize = 0;
 
 const FreeBlock = struct { next: ?*FreeBlock };
 
-fn mmap(len: usize) [*]u8 {
-    const r = linux.mmap(null, len, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
-    if (@as(isize, @bitCast(r)) < 0) fail("limit", "memory", 4);
-    return @ptrFromInt(r);
+fn pages(len: usize) [*]u8 {
+    return sys.pages(len) orelse fail("limit", "memory", 4);
 }
 
 fn classOf(total: usize) ?usize {
@@ -110,14 +100,14 @@ fn alloc(len: usize) [*]u8 {
             base = @ptrCast(b);
         } else {
             if (chunk_left < size) {
-                chunk_at = mmap(chunk);
+                chunk_at = pages(chunk);
                 chunk_left = chunk;
             }
             base = chunk_at;
             chunk_at += size;
             chunk_left -= size;
         }
-    } else base = mmap(size);
+    } else base = pages(size);
     @as(*usize, @ptrCast(@alignCast(base))).* = size;
     return base + header;
 }
@@ -134,7 +124,7 @@ fn dealloc(p: [*]u8) void {
         const b: *FreeBlock = @ptrCast(@alignCast(base));
         b.next = free_lists[c];
         free_lists[c] = b;
-    } else _ = linux.munmap(base, size);
+    } else sys.unpages(base, size);
 }
 
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
@@ -156,13 +146,13 @@ export fn roc_realloc(p: *anyopaque, len: usize, alignment: usize) callconv(.c) 
     return new;
 }
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
-    out(2, b[0..l]);
-    out(2, "\n");
+    sys.write(.stderr, b[0..l]);
+    sys.write(.stderr, "\n");
 }
 export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
-    out(2, "expect failed: ");
-    out(2, b[0..l]);
-    out(2, "\n");
+    sys.write(.stderr, "expect failed: ");
+    sys.write(.stderr, b[0..l]);
+    sys.write(.stderr, "\n");
 }
 export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
     fail("crash", b[0..l], 3);
@@ -229,15 +219,14 @@ export fn roc_read_line() callconv(.c) abi.RocStr {
             in_buf = grown;
             in_cap = cap;
         }
-        const n: isize = @bitCast(linux.read(0, in_buf + in_len, in_cap - in_len));
-        if (n == -@as(isize, @backingInt(linux.E.INTR))) continue;
+        const n = sys.read(in_buf[in_len..in_cap]);
         if (n <= 0) in_eof = true else in_len += @intCast(n);
     }
 }
 
 export fn roc_write_line(s: abi.RocStr) callconv(.c) void {
-    out(1, s.asSlice());
-    out(1, "\n");
+    sys.write(.stdout, s.asSlice());
+    sys.write(.stdout, "\n");
     s.decref(&host);
 }
 
@@ -246,51 +235,16 @@ extern fn roc_plugin_main(version: u32) callconv(.c) i32;
 /// The protocol version that boink and this host speak (zig/boink/src/plugin.zig).
 const protocol = 1;
 
-fn start(sp: [*]const usize) callconv(.c) noreturn {
-    relocate(sp);
+/// The entry of Zig's start code. (A test binary has the test runner's entry.)
+pub fn main() void {
+    const t = std.Thread.spawn(.{ .stack_size = stack_size }, run, .{}) catch fail("crash", "the runner cannot start its thread", 3);
+    // `run` ends the process.
+    t.join();
+}
+
+fn run() void {
     const code = roc_plugin_main(protocol);
-    exit(@intCast(code & 0xff));
-}
-
-/// The relocations of a static PIE, which no loader applies (std.pie.relocate, as Zig's own
-/// start code does). It touches no global before they are applied. SP is the entry stack:
-/// argc, argv, envp, then the auxiliary vector with the program headers. A runner with an
-/// interpreter (PT_INTERP) was relocated by its loader.
-fn relocate(sp: [*]const usize) void {
-    @setRuntimeSafety(false);
-    var p = sp + 1 + sp[0] + 1;
-    while (p[0] != 0) p += 1;
-    const auxv: [*]const std.elf.Auxv = @ptrCast(@alignCast(p + 1));
-    var at_phdr: usize = 0;
-    var at_phnum: usize = 0;
-    var i: usize = 0;
-    while (auxv[i].a_type != std.elf.AT.NULL) : (i += 1) {
-        switch (auxv[i].a_type) {
-            std.elf.AT.PHDR => at_phdr = auxv[i].a_un.a_val,
-            std.elf.AT.PHNUM => at_phnum = auxv[i].a_un.a_val,
-            else => {},
-        }
-    }
-    const phdrs = @as([*]const std.elf.ElfN.Phdr, @ptrFromInt(at_phdr))[0..at_phnum];
-    for (phdrs) |*ph| if (ph.type == .INTERP) return;
-    std.pie.relocate(phdrs);
-}
-
-// The program's entry: no C library, so no crt1.o. The entry stack goes to `start`, and the
-// stack is aligned for the call. (A test binary has the test runner's entry.)
-comptime {
-    if (!builtin.is_test) @export(&entry, .{ .name = "_start" });
-}
-
-fn entry() callconv(.naked) noreturn {
-    asm volatile (
-        \\ xorl %%ebp, %%ebp
-        \\ movq %%rsp, %%rdi
-        \\ andq $-16, %%rsp
-        \\ callq %[start:P]
-        :
-        : [start] "X" (&start),
-    );
+    sys.exit(@intCast(code & 0xff));
 }
 
 test "the allocator: classes, reuse, large blocks, live bytes" {

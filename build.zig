@@ -198,6 +198,8 @@ pub fn build(b: *std.Build) void {
         .pic = true,
         .strip = true,
     }) });
+    // A static PIE: the start code applies its relocations.
+    plugin_host.pie = true;
     plugin_host.bundle_compiler_rt = true;
     const place_plugin = b.addUpdateSourceFiles();
     place_plugin.addCopyFileToSource(plugin_host.getEmittedBin(), "platforms/plugin/targets/x64musl/libhost.a");
@@ -225,6 +227,7 @@ pub fn build(b: *std.Build) void {
             .strip = true,
         }) }},
     }) });
+    export_host.pie = true;
     export_host.bundle_compiler_rt = true;
     const place_export = b.addUpdateSourceFiles();
     place_export.addCopyFileToSource(export_host.getEmittedBin(), "platforms/web/targets/export/x64musl/libhost.a");

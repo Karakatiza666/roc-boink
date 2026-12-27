@@ -5,6 +5,9 @@
 const plugin_host = @import("plugin_host");
 
 pub const panic = plugin_host.panic;
+pub const std_options = plugin_host.std_options;
+/// Zig's start code of this library calls it.
+pub const main = plugin_host.main;
 
 /// The functions of platforms/web/Host.roc, as export.roc `hosted` names them.
 const web_functions = [_][]const u8{
