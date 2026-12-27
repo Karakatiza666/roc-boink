@@ -3360,7 +3360,7 @@ A component gets the props that its `Props` names, so name only what it uses. HT
 |---|---|
 | `Props` and `import` lines in its script | No other Roc and no `Binds` |
 | `{prop}` | In text, as an attribute or in a quoted attribute; not in `on...`, `class:...` or another directive |
-| `{#if prop == "x"}`, `!=`, `{:else if}`, `{:else}` | A string or a whole number on the right. The plugin decides them when the app builds |
+| `{#if prop == "x"}`, `!=`, `{:else if}`, `{:else}` | A string or a whole number on the right. The plugin decides them when the app builds. `href` and `src` are compared as the attribute gets them: after the option `link`, with `%20` for a space. A destination with a hole is not known yet: it is compared as its source (`{url}`), so it is never `""` |
 | `{@render children()}` | Once on each way through the `{#if}`s. `img` and `hr` have none |
 | Other components (`<Badge label={text} />`) | They stay uses, so behaviour can stand in a static element |
 

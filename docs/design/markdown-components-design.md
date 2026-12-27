@@ -478,5 +478,6 @@ The prototype covered `elements` for h2, p and a, plus `link`. It did not cover 
 | 3.2 | The `import` lines of all elements go into each document, used or not | No warning comes from an import that is not used |
 | 3.1 `H2.boink` | A line end between a tag and text is dropped, as in each component. Write `</a> {@render children()}` on one line for a space | Seen in the browser test |
 | W6 | `DocPage.boink` of `examples/docs_md` takes `title` and `headings`, not `meta` | The three pages have different front matter |
+| 3.4 | An `{#if}` on `href` or `src` compares the text that the attribute gets: after `link`, percent-encoded. A destination with a hole is compared as its source, `{e}` | It saw the text of the page, so `link: \|_\| Ok("")` with `{#if href == ""}` gave `<a href="">` |
 
 Hydration was run in Chromium on the check host: a page with a static `h2` (with a component in it), `blockquote` and `code`, `Use` for `a` and `code_block`, `link` and `highlight`. The runtime kept all 52 server elements, with no repair and no broken promise, also after an update.

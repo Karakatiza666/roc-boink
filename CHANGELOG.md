@@ -28,6 +28,7 @@
 - The markdown plugin has the option `elements`: components of the app draw the headings, paragraphs, links, code blocks and other elements of a page. `Static("H2", h2)` copies the component's markup when the app builds, `Use("H2", h2)` writes a use of the component. A quote that starts with `[!NOTE]` gives its kind to a `blockquote` component.
 - The markdown plugin has the options `link` (checks or changes each destination; an error is LINK at the link) and `highlight` (gives the tokens of a code block, written as `<span class="tok-...">`). With none of the new options, the HTML is as before.
 - `Markdown.plugin` has the type `Plugin(Options, State)`: change code that wrote `Plugin(Options, Options)`.
+- An `{#if href == ""}` (or `src`) in a `Static` element sees the destination that the attribute gets: after the option `link`, percent-encoded. It saw the text of the page.
 - `examples/docs_md` shows a list of the headings of each page, and `##` headings from a component.
 
 ### Fixed

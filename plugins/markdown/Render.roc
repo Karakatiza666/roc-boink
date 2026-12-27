@@ -674,14 +674,26 @@ linked = |w, d, at, ctx| {
 				Err(msg) => (Out.err(w, at, "LINK", msg), own)
 			}
 		}
-	{ w: w1, parts, value: to_value(raw, parts) }
+	{ w: w1, parts, value: to_value(parts) }
 }
 
-## A destination as the value of a prop. With a hole, its Roc is the hole's expression, or a
-## string with the expression in it.
-to_value : Str, List(To) -> Element.Value
-to_value = |raw, parts| {
+## A destination as the value of a prop. An `{#if}` compares the text that the attribute gets.
+## A hole has no value yet, so there it is its source, `{e}`: it equals no destination that is
+## known, and not `""`. With a hole, the Roc is the hole's expression, or a string with the
+## expression in it.
+to_value : List(To) -> Element.Value
+to_value = |parts| {
 	text = |p| Str.from_utf8_lossy(p.bytes)
+	raw = Str.join_with(
+		parts.map(
+			|p|
+				match p {
+					Url(u) => text(u)
+					Hole(h) => text(h)
+				},
+		),
+		"",
+	)
 	html = Str.join_with(
 		parts.map(
 			|p|
