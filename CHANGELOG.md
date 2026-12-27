@@ -123,6 +123,7 @@
 - In the html target `bind:value` on an element with no value, such as `<div bind:value={s}>`, is the error BIND; so is `bind:checked` on an element that is no `<input>`. They compiled and did nothing. Custom elements take both as before.
 - `style:widht={x}` is the warning STYLE, which names `width`: a CSS property one typo from a common one. The list has the common properties only, so another name is taken as it is.
 - `animate:fade`, and any other built-in kind of `animate:` but `flip`, is the error DIRECTIVE, which names `flip`. It compiled. An animation of your own function still works.
+- The error for an unknown `bind:` on an `<input>` (`bind:this`) names `bind:group` too, with the `type`s that have it.
 
 ### Docs
 

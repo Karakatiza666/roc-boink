@@ -4219,6 +4219,26 @@ pub const Gen = struct {
         return false;
     }
 
+    /// The binds that `tag` has only with some static attribute (`bind:group` with
+    /// `type="radio"`), which are not in `names`, the binds of the element as it is: a
+    /// sentence for each. `asked` is the name of the message, told of already.
+    fn otherBinds(g: *Gen, prefix: []const u8, asked: []const u8, tag: []const u8, names: []const []const u8) ![]const u8 {
+        const binds = g.opts.schema.bind;
+        var out: std.ArrayList(u8) = .empty;
+        for (binds, 0..) |b, k| {
+            if (b.refuse.len > 0 or b.when.attr.len == 0 or !std.mem.eql(u8, b.tag, tag) or std.mem.eql(u8, b.name, asked) or inList(names, b.name)) continue;
+            // One sentence for a name, at its first entry.
+            for (binds[0..k]) |c| {
+                if (c.refuse.len == 0 and c.when.attr.len > 0 and std.mem.eql(u8, c.tag, tag) and std.mem.eql(u8, c.name, b.name)) break;
+            } else {
+                var on: std.ArrayList([]const u8) = .empty;
+                for (binds) |c| if (c.refuse.len == 0 and c.when.attr.len > 0 and std.mem.eql(u8, c.tag, tag) and std.mem.eql(u8, c.name, b.name)) try on.append(g.a, try g.whenText(tag, c.when));
+                try out.print(g.a, " `{s}:{s}` is on {s}.", .{ prefix, b.name, try schemam.listText(g.a, on.items, "<", ">") });
+            }
+        }
+        return out.items;
+    }
+
     /// No entry for `bind:name` on `tag`, whose static attributes are `st`.
     fn noBind(g: *Gen, at: *const parse.Attr, tag: []const u8, st: []const schemam.Match) E {
         const sc = g.opts.schema;
@@ -4270,7 +4290,7 @@ pub const Gen = struct {
             return g.fail(at.name.start, title, "`{s}:{s}`: `<{s}>` has no `{s}:` entry in the {s} target. {s}", .{ at.prefix, arg, tag, at.prefix, sc.name, where });
         }
         const elsewhere = if (tags.items.len == 0) "" else try g.print(" `{s}:{s}` is on {s}.", .{ at.prefix, arg, try schemam.listText(g.a, tags.items, "<", ">") });
-        return g.fail(at.name.start, title, "`{s}:{s}`: version 1 has {s}.{s}", .{ at.prefix, arg, try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), ""), elsewhere });
+        return g.fail(at.name.start, title, "`{s}:{s}`: version 1 has {s}.{s}{s}", .{ at.prefix, arg, try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), ""), try g.otherBinds(at.prefix, arg, tag, names.items), elsewhere });
     }
 
     /// A handler with no `|name|` before its statements (4.5): the message, at the attribute,
