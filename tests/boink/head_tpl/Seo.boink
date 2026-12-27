@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Props : { title : Str }
+</script>
+
+<boink:head><meta property="og:title" content={title} /></boink:head>

@@ -66,6 +66,11 @@ expect {
 expect Html.title_of(view, at("/")) == "Boink SSR"
 expect Html.title_of(view, at("/items/3")) == "Items 3"
 expect Html.title_of(view, at("/nope")) == "Not found"
+# The head tags of the page (`Html.head_of`): a page's `<boink:head>` wins over the layout's
+# for the same `name`. The rendered page has nothing of them.
+expect Html.head_of(view, at("/")) == "<meta name=\"description\" content=\"The SSR example of Boink\" data-boink-head>\n"
+expect Html.head_of(view, at("/items/3")) == "<meta name=\"description\" content=\"3 items, rendered on the server\" data-boink-head>\n"
+expect !page_of("/items/3").contains("<meta") and !page_of("/items/3").contains("boink:head")
 # The guard: logged out, the account page is a redirect to the login page, and its body is not rendered.
 expect Routes.verdict(at("/account")) == Redirect(Login) and !page_of("/account").contains("id=\"account\"")
 expect Routes.verdict(at("/items/3")) == Show and Routes.verdict(at("/login")) == Show

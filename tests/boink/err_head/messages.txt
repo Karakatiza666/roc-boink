@@ -1,0 +1,7 @@
+── ● HEAD ELEMENT ── Bad.boink:6:14
+
+6 | 	<boink:head><script src="/a.js"></script></boink:head>
+    	            ^
+
+`<boink:head>` takes `<meta>` and `<link>`. Put a script in `www/index.html`.
+

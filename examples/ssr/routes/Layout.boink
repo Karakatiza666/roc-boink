@@ -36,6 +36,7 @@ init = |motd| { motd, count: 0, user: "" }
 
 <main id="page">
 	<boink:title>Boink SSR</boink:title>
+	<boink:head><meta name="description" content="The SSR example of Boink" /></boink:head>
 	<nav id="nav">
 		<a id="to-home" href={Route.href(Index)}>Home</a>
 		<a id="to-items" href={Route.href(ItemsN({ n: 3 }))}>Items</a>

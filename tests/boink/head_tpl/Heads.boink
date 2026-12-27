@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+import Seo
+
+Model : { extra : Bool, name : Str, tags : List(Str) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { extra: Bool.False, name: "a", tags: ["x", "y"] }
+</script>
+
+<main>
+	<boink:head>
+		<meta name="description" content="The layout's" />
+		<link rel="canonical" href="/{name}" />
+	</boink:head>
+	{#if extra}
+		<boink:head><meta name="description" content={name} /></boink:head>
+	{/if}
+	{#each tags as t (t)}
+		<boink:head><meta property="tag:{t}" content={t} /></boink:head>
+	{/each}
+	<Seo title={name} />
+	<p>{name}</p>
+</main>

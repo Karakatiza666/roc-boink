@@ -327,6 +327,11 @@ Html :: [].{
 	title_of : View(s), s -> Str
 	title_of = |view, model| View.title_of(view, model)
 
+	## The tags of the `<boink:head>` elements of the page (`View.head_of`), `""` with none.
+	## A server puts it in the shell before `</head>`: it is HTML, escaped.
+	head_of : View(s), s -> Str
+	head_of = |view, model| View.head_of(view, model)
+
 	## The leave guard (`View.leave`, `<boink:leave>`).
 	leave : [Path, Query, Fragment], (s -> Bool) -> View(s)
 	leave = |holds, f| View.leave(holds, f)
@@ -821,6 +826,38 @@ expect Html.title_of(Html.el("p", [], []), { n: 0, on: Bool.False }) == ""
 expect TestHost.start(title_view, { n: 2, on: Bool.False }).count("title") == 1 and TestHost.start(title_view, { n: 2, on: Bool.True }).count("title") == 2
 expect Html.render(title_view, { n: 2, on: Bool.False }) == "<main><!--boink:switch--><!--/boink:switch--><!--boink:show--><!--/boink:show--><p>x</p></main>"
 expect TestHost.start(title_view, { n: 2, on: Bool.True }).lawful()
+
+# `<boink:head>` (`View.head`): the page has nothing of it, also not the markers of the `{#if}`
+# around one, and `head_of` gives its tags in document order, escaped, the last one of a key.
+head_view : View({ d : Str, on : Bool, ids : List(Str) })
+head_view = Html.el(
+	"main",
+	[],
+	[
+		View.head([
+			Html.el("meta", [Html.attr("name", "description"), Html.attr("content", "layout")], []),
+			Html.el("meta", [Html.attr("charset", "utf-8")], []),
+			Html.el("link", [Html.attr("rel", "canonical"), Html.attr("href", "/a")], []),
+			Html.el("link", [Html.attr("rel", "icon"), Html.attr("href", "/i.png")], []),
+		]),
+		View.head([Html.show(|m| m.on, View.head([Html.el("meta", [Html.attr("property", "og:title"), Html.attr_of("content", |m| m.d)], [])]))]),
+		Html.el("p", [], [Html.text("x")]),
+		View.head([
+			Html.el("meta", [Html.attr("name", "Description"), Html.attr_of("content", |m| m.d)], []),
+			Html.el("link", [Html.attr("rel", "Canonical"), Html.attr("href", "javascript:x")], []),
+			Html.el("script", [], [Html.text("x")]),
+		]),
+	],
+)
+
+expect Html.head_of(head_view, { d: "a \"<b>&", on: Bool.True, ids: [] }) == "<meta charset=\"utf-8\" data-boink-head>\n<link rel=\"icon\" href=\"/i.png\" data-boink-head>\n<meta property=\"og:title\" content=\"a &quot;&lt;b&gt;&amp;\" data-boink-head>\n<meta name=\"Description\" content=\"a &quot;&lt;b&gt;&amp;\" data-boink-head>\n<link rel=\"Canonical\" data-boink-head>\n"
+expect !Html.head_of(head_view, { d: "d", on: Bool.False, ids: [] }).contains("og:title")
+expect Html.head_of(Html.el("p", [], []), { d: "", on: Bool.False, ids: [] }) == ""
+expect Html.render(head_view, { d: "d", on: Bool.True, ids: [] }) == "<main><p>x</p></main>"
+expect View.render(head_view, { d: "d", on: Bool.True, ids: [] }) == "<main><p>x</p></main>"
+expect TestHost.start(head_view, { d: "d", on: Bool.True, ids: [] }).lawful()
+# The value form of `{@render e}` adds no tags to the head: data cannot write them.
+expect Html.head_of(View.stateless(View.head([Html.el("meta", [Html.attr("name", "a")], [])])), {}) == ""
 
 # A leave guard is a subscription of kind leave whose argument is the level, mounted while its
 # condition holds; the page has no trace of it.

@@ -267,6 +267,7 @@ Use an effect only when nothing else fits:
 | Keep a value stored | `<boink:persist>` ([Storage](#storage)) |
 | A timer, a window event | `<boink:every>`, `<boink:window>` |
 | The window title | `<boink:title>` |
+| `<meta>` and `<link>` of a rendered page | `<boink:head>` |
 | A socket, a stream, a loop, a system outside the model | `<boink:effect run>` |
 | Tell the outside about a change (focus, port, analytics) | `<boink:effect do>` |
 
@@ -1572,6 +1573,14 @@ search_href = |s| Router.with_search(Route.href(Posts), Codec.form({}), s) ?? Ro
 ```
 
 `<boink:title>text with {holes}</boink:title>` is in any template and any block. The last one mounted in document order shows; when it unmounts the one before shows again; with none, the host keeps its own title. Web: `document.title` (and an `aria-live` announcement). Blitz, DVUI and macOS: the window title. A server render writes it into the shell's `<title>`.
+
+`<boink:head>` holds `<meta>` and `<link>` elements for the `<head>` of a page that is rendered to HTML, with text and `{holes}` in their attributes:
+
+```
+<boink:head><meta name="description" content={summary} /></boink:head>
+```
+
+`Html.head_of(view, model)` gives them, escaped, one on each line and marked `data-boink-head`; a server puts that text before `</head>` ([RECIPES](RECIPES.md), recipe 3). The last one wins for the same `name`, `property` or `rel="canonical"`, so a layout can give a default and a page its own. It goes where an element goes, inside the root of the template, and a `{#if}` goes around it, not inside it. It is in the HTML only: the app in the browser (`boink build`, `boink dev`) has nothing of it, so it costs no bytes there and a change of the model changes no tag. A desktop or phone app takes it and does nothing with it. Any other content is the error HEAD ELEMENT: a script goes in `www/index.html`.
 
 A link to a `#fragment` of the page that is open scrolls to the element with that `id`, as in any page: the browser does the move, and the router gives the new entry an index and tells the app (`push`). Back goes to the entry before it with its scroll, Forward comes back to the fragment. A fragment with no element changes the URL only. Under a `<boink:leave holds={Fragment}>` guard the router takes the link itself, so that it can be held. In Hash mode, `#/route` links are routes and any other `#name` keeps the route and adds the fragment. A Back restores the scroll of its entry, and once more one frame later for content that lays out late; a scroll that the visitor makes in between stays.
 
