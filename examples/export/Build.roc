@@ -16,11 +16,14 @@ build : Build
 build = Build.{
 	web: Web.site("dist").base("/export").export({ origin: "https://example.com" }),
 	plugins: [
-		BoinkPlugin.use(Markdown.plugin, {
-			holes: Bool.True,
-			folder: "content",
-			# Links in Markdown do not get the base of the site by themselves.
-			link: |to| if (to.starts_with("/")) Ok("/export${to}") else Ok(to),
-		}),
+		BoinkPlugin.use(
+			Markdown.plugin,
+			{
+				holes: Bool.True,
+				folder: "content",
+				# Links in Markdown do not get the base of the site by themselves.
+				link: |to| if (to.starts_with("/")) Ok("/export${to}") else Ok(to),
+			},
+		),
 	],
 }
