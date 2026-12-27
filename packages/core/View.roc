@@ -4,6 +4,7 @@ import Attr
 import Css
 import Ctx
 import Io
+import Js
 import Lazy
 import Lens
 import Loaded
@@ -1214,6 +1215,14 @@ resolve = |attrs, texts| {
 							if (v != "") st.out.append(Bare(n)) else st.out
 						} else if k == 14 {
 							st.out.append(Style(n, v))
+						} else if n.starts_with(".") {
+							# A value of a custom element (`Js`).
+							name = n.drop_prefix(".")
+							match Js.attribute(v) {
+								Value(text) => st.out.append(Pair(name, text))
+								Present => st.out.append(Bare(name))
+								Absent => st.out
+							}
 						} else {
 							st.out.append(Pair(n, v))
 						}
@@ -1299,6 +1308,13 @@ expect {
 	View.render(sel, "b") == "<select><option value=\"a\">a</option><optgroup><option value=\"b\" selected>b</option></optgroup><option>  c \n d </option></select>"
 		and View.render(sel, "c d") == "<select><option value=\"a\">a</option><optgroup><option value=\"b\">b</option></optgroup><option selected>  c \n d </option></select>"
 		and View.render(sel, "z") == "<select><option value=\"a\">a</option><optgroup><option value=\"b\">b</option></optgroup><option>  c \n d </option></select>"
+}
+
+# A value of a custom element is an attribute of a page when it is a text, a number or `True`.
+expect {
+	view = View.el("x-e", [Hole(11, ".help-text", View.str_fn(|m| Js.text(m))), Hole(11, ".n", View.str_fn(|_| "3")), Hole(11, ".on", View.str_fn(|_| Js.flag(Bool.True))), Hole(11, ".off", View.str_fn(|_| Js.flag(Bool.False))), Hole(11, ".items", View.str_fn(|_| Js.json([1.U8]))), Hole(11, ".href", View.str_fn(|m| Js.json(m)))], [])
+	View.render(view, "a\"b") == "<x-e help-text=\"a&quot;b\" n=\"3\" on href=\"a&quot;b\"></x-e>"
+		and View.render(view, "javascript:x") == "<x-e help-text=\"javascript:x\" n=\"3\" on></x-e>"
 }
 
 # A page has no `javascript:` URL, from a static attribute, a hole or a property;
