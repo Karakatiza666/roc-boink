@@ -1,6 +1,6 @@
 # 3. Springs
 
-A play from `in:` or `out:` belongs to an element that comes or goes. To move something that stays, to a place that the model picks, put the moving number in the model. `core.Motion` has two ways to move it.
+A spring or a tween moves an element that stays in the page to a place that the model picks. For an element that is mounted or removed, use a [transition](../01-transitions). For a spring or a tween, put the moving number in the model. `core.Motion` has both.
 
 ```html
 <script lang="roc">
@@ -33,13 +33,13 @@ init! = |_args, _ctx| {
 	<div style={shift(x.value())}></div>
 ```
 
-`x.to(300.0)` sets a target. It does not move anything yet. `<boink:frame>` runs its handler once per screen frame with the time `t`, and `step(t)` moves the value. The `{#if}` removes the subscription when both have arrived, so an idle page does no work. `value()` is where it is now, and `shift` in the file turns that into CSS.
+`x.to(300.0)` sets a target. It does not move anything by itself. `<boink:frame>` runs its handler once per screen frame with the time `t`, and `step(t)` moves the value. The `{#if}` removes the subscription when both have arrived, so an idle page does no work. `value()` returns the current position, and `shift` in the file turns that into CSS.
 
-A **tween** has a `duration`: it arrives after exactly that time. A **spring** has none. It has a `stiffness` (how hard it pulls) and a `damping` (how fast it calms down), and it arrives when it has come to rest. With little damping it shoots past the target and comes back.
+A tween has a `duration` and arrives after exactly that time. A spring has no duration. It has a `stiffness` (how hard it pulls) and a `damping` (how fast it slows down), and it arrives when it stops. With little damping it passes the target and comes back.
 
-Change your mind half way and both go on from where they are. The tween turns around at once. The spring keeps its speed, so it carries on a little before it swings back.
+If you change the target half way, both continue from where they are. The tween turns around at once. The spring keeps its speed, so it moves on a little before it turns back.
 
-Boink does not slow these down for people who ask for less motion, because they are your numbers. Read the setting with `<boink:media>`, and jump with `set` in place of `to`:
+Boink does not change these movements for people who ask for less motion, because the numbers are yours. Read the setting with `<boink:media>`, and jump with `set` instead of `to`:
 
 ```
 <boink:media feature="prefers-reduced-motion" on={|v| calm = v == "reduce"} />
@@ -50,7 +50,7 @@ Here `calm` is a `Bool` field of the model.
 
 ## Try it
 
-- Press Move again while the boxes are under way.
-- Set `damping: 30.0`. The spring now creeps up to the target without passing it.
+- Press Move again while the boxes are moving.
+- Set `damping: 30.0`. The spring then approaches the target slowly and does not pass it.
 
 Next: [4. Loops](../04-loops)

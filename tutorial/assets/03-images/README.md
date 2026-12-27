@@ -18,9 +18,9 @@ An SVG can also be part of the page. Then its attributes can read the model, lik
 </svg>
 ```
 
-`currentColor` means "the text colour here". The "Colour" button changes the text colour of `<main>`, and the bar and the heart change with it.
+`currentColor` means "the text color here". The "Colour" button changes the text color of `<main>`, and the bar and the heart change with it.
 
-An icon that you use often is a component. `Icon.boink`:
+Put an icon that you use often in a component, such as `Icon.boink`:
 
 ```html
 <script lang="roc" component>
@@ -32,17 +32,17 @@ Props : { path : Str }
 </svg>
 ```
 
-Which one to use:
+Choose between the two ways as follows:
 
-- `<img>`: a logo or a photo that always looks the same. The browser loads and caches it as a file. Its insides cannot use the page's colours.
-- Inline `<svg>`: icons and drawings that take the text colour or follow the model. It is part of your app.
+- Use `<img>` for a logo or a photo that always looks the same. The browser loads and caches it as a file. The content of the file cannot use the page's colors.
+- Use inline `<svg>` for icons and drawings that take the text color or follow the model. The drawing is part of your app.
 
-**Addresses.** `logo.svg` is relative: the browser looks next to the page's address. That is right for this app. In an app with several pages it breaks, because at `/users/42` the browser asks for `/users/logo.svg`. There, write `/logo.svg`. Boink does not rewrite it, so if the app is served under a base such as `/docs` (lesson 5), write `/docs/logo.svg`.
+The address `logo.svg` is relative: the browser looks next to the page's address. That is right for this app. In an app with several pages it fails, because at `/users/42` the browser requests `/users/logo.svg`. In such an app, write `/logo.svg`. boink does not rewrite it, so if the app is served under a base such as `/docs` (lesson 5), write `/docs/logo.svg`.
 
 ## Try it
 
 - Click "More" until the level goes back to 0.
 - Change `fill="currentColor"` in `Icon.boink` to `fill="gold"`: the heart no longer follows the "Colour" button.
-- Open `www/logo.svg` and change its `fill`: the page shows the new colour.
+- Open `www/logo.svg` and change its `fill`: the page shows the new color.
 
 Next: [4. Bundled files](../04-bundled)

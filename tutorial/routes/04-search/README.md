@@ -11,9 +11,9 @@ search_of : Router.Nav -> Try(Search, [Invalid(Str)])
 search_of = |nav| Router.search(nav, Codec.form({}))
 ```
 
-`nav` is the current address, and every page has it. `Codec.form({})` says the text is written like a form. A key that is not there is `Err(Missing)`. A value that does not fit, such as `page=x`, makes the whole read `Err(Invalid(reason))`.
+`nav` is the current address, and every page has it. `Codec.form({})` states that the text has the format of a form. A missing key is `Err(Missing)`. If a value does not fit, such as `page=x`, the result of the whole read is `Err(Invalid(reason))`.
 
-`Router.with_search` goes the other way, from a record to a URL:
+`Router.with_search` does the reverse and makes a URL from a record:
 
 ```roc
 address = |q, page| {
@@ -23,7 +23,7 @@ address = |q, page| {
 }
 ```
 
-The page keeps no copy of the search in its model. The input shows what the URL says, and typing changes the URL:
+The page keeps no copy of the search in its model. The input shows the value from the URL, and typing changes the URL:
 
 ```html
 <boink:title>{q_of(nav)}, page {page_of(nav)}</boink:title>
@@ -35,7 +35,7 @@ Typing uses `replace!`, so it adds no history step. "Next page" uses `push!`, so
 
 `<boink:title>` sets the title of the browser tab. Any page can have one.
 
-More in [GUIDE: Search, title, deep links](../../../docs/GUIDE.md#search-title-deep-links).
+Read more in [GUIDE: Search, title, deep links](../../../docs/GUIDE.md#search-title-deep-links).
 
 ## Try it
 
