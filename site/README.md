@@ -51,7 +51,7 @@ Model : { todos : List({ id : U64, text : Str }) }
 -->
 ```
 
-`<!-- not checked: why -->` leaves a sample out, such as one for another platform or one that shows an error. `roc` samples are not compiled.
+A sample is checked for the platform of its group; one in `boink/` for the web. `<!-- with dvui` as the first line of the comment names another platform (`web`, `blitz`, `dvui`, `macos`, `mobile`). `<!-- not checked: why -->` leaves a sample out, such as one that shows an error. `roc` samples are not compiled.
 
 ### Live parts
 

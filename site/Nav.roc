@@ -83,6 +83,7 @@ Nav :: {}.{
 						("boink-frame", "<boink:frame>"),
 						("boink-media", "<boink:media>"),
 						("boink-title", "<boink:title>"),
+						("boink-head", "<boink:head>"),
 						("boink-leave", "<boink:leave>"),
 						("boink-persist", "<boink:persist>"),
 						("boink-port", "<boink:port>"),
@@ -157,6 +158,7 @@ Nav :: {}.{
 					name: "Ship",
 					pages: [
 						("release", "Release build"),
+						("static-export", "Static export"),
 						("deploy", "Deploying routes"),
 						("single-file", "One HTML file"),
 					],
@@ -335,6 +337,7 @@ Nav :: {}.{
 						("keys", "Keys"),
 						("server-rendering", "Server rendering"),
 						("deploy", "Deploy"),
+						("static-export", "Static export"),
 					],
 				},
 				{
