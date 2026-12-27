@@ -1,0 +1,12 @@
+test "Blitz queue/gauges"
+ok 1 size 220 240 1
+ok 2 host "expect" "pixels" "tests/blitz/queue/goldens/gauges.png" "32" "1"
+ok 3 host "expect" "numeric" "#part" "0.4" "0" "1"
+ok 4 host "expect" "numeric" "#busy" "none" "0" "1"
+ok 5 host "expect" "numeric" "#model" "1" "0" "4"
+ok 6 host "expect" "numeric" "#middle" "5" "0" "10"
+ok 7 click css "#step"
+ok 8 host "expect" "numeric" "#model" "2" "0" "4"
+ok 9 host "expect" "pixels" "tests/blitz/queue/goldens/gauges-stepped.png" "32" "1"
+ok 10 expect-law
+passed 10 of 10

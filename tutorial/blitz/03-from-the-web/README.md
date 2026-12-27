@@ -36,7 +36,7 @@ The model keeps the text of the date, and `is_date` decides whether it is a date
 | `popover` | The button opens nothing | Use `{#if}` or a [dialog](../04-dialogs) |
 | `pattern`, `maxlength`, `type="email"` | Not checked. `required` is | Check the value in your code |
 
-These CSS properties and elements showed no effect in a Blitz window:
+These CSS properties showed no effect in a Blitz window:
 
 | Feature | What you see |
 |---|---|
@@ -45,7 +45,6 @@ These CSS properties and elements showed no effect in a Blitz window:
 | `float` | The text runs under the floating box |
 | `text-overflow: ellipsis` | The text is cut with no dots |
 | `-webkit-line-clamp` | All lines show |
-| `<progress>`, `<meter>` | Nothing. Draw a `<div>` with a `style:width` instead |
 
 See [HTML and CSS in a window](../../../site/content/blitz/html-css.md) and [Form fields](../../../site/content/blitz/form-fields.md).
 

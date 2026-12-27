@@ -105,7 +105,6 @@ Each window is a document of its own, so put the styles that a window needs insi
 | `contenteditable` | Cannot be edited |
 | `popover`, `popovertarget` | Show nothing |
 | `<input type="password">` | Shows the characters that the user types |
-| `<progress>`, `<meter>` | Draw nothing |
 | `filter`, `backdrop-filter`, `column-count`, `writing-mode` | No effect |
 | `text-overflow: ellipsis`, `-webkit-line-clamp` | The text is cut with no dots, or not cut |
 | `float` | The text runs under the floating box |

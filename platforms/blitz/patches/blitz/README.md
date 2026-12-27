@@ -351,6 +351,7 @@ context, edits 0056's tests and the caps test of `text_history.rs` and adds one 
 | 0068 | a text input's history by differences (no copy of the text at each key); an edit through `with_text_input` is an undo step | KT7b | blitz-dom `text_history` (`a_set_value_is_a_step`), blitz-tests `text_undo` `a_set_value_through_with_text_input_is_a_step` (measured); `m3/undo`, `edits/` | medium |
 | 0069 | `NavigationProvider::unparsable_link(href)`, called when a clicked link's `href` does not parse as a URL | LK2 | host `links::tests::every_other_scheme_is_refused`; `links/links` | low |
 | 0070 | number, date, month, week, time, datetime-local, color and unknown `input` types are text fields | Blitz bugs | `queue/fields` | low |
+| 0071 | `progress` and `meter` are drawn, with their accessible values | Blitz bugs | `queue/gauges` | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2809,6 +2810,20 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   (Enter in a color field does not implicitly submit).
 - **Covered by:** `tests/blitz/queue/fields.scm` (fails without it), blitz-tests
   `implicit_submission` (the color rule).
+
+### 0071 Draw progress and meter elements
+
+- **File:** `0071-Draw-progress-and-meter-elements.patch`.
+- **Patch rule:** missing feature (HTML, the `progress` and `meter` elements).
+- **What / why:** `gauge.rs` derives the values from the attributes as HTML says. The UA sheet
+  gives both elements Chromium's size, construction gives their fallback children no box, and
+  blitz-paint draws the track and the bar. The accessibility node gets the value (none for an
+  indeterminate progress), the minimum and the maximum. An indeterminate bar does not move, so
+  an idle window draws no frames for it.
+- **Without it:** both are inline elements that show their fallback text.
+- **Touches:** `gauge.rs`, `lib.rs`, `range.rs`, `accessibility.rs`, `layout/construct.rs`,
+  `assets/default.css`, `blitz-paint/src/render/form_controls.rs`.
+- **Covered by:** `tests/blitz/queue/gauges.scm` (fails without it).
 
 ## Not patched
 

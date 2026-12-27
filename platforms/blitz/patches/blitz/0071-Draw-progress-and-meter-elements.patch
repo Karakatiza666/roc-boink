@@ -1,0 +1,302 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: boink <boink@localhost>
+Date: Sun, 27 Dec 2026 23:12:41 +0000
+Subject: [PATCH] Draw progress and meter elements
+
+Both were inline elements that showed their fallback text. They are now
+inline blocks of 10em and 5em by 1em with no child boxes, paint a track and
+a bar (progress in the accent color, meter in the color of the region of its
+value, an indeterminate progress with a bar that does not move), and give
+assistive technology their value, minimum and maximum.
+---
+ packages/blitz-dom/assets/default.css         | 14 +++
+ packages/blitz-dom/src/accessibility.rs       | 13 +++
+ packages/blitz-dom/src/gauge.rs               | 87 +++++++++++++++++++
+ packages/blitz-dom/src/layout/construct.rs    | 10 +++
+ packages/blitz-dom/src/lib.rs                 |  2 +
+ packages/blitz-dom/src/range.rs               |  2 +-
+ .../blitz-paint/src/render/form_controls.rs   | 57 +++++++++++-
+ 7 files changed, 183 insertions(+), 2 deletions(-)
+ create mode 100644 packages/blitz-dom/src/gauge.rs
+
+diff --git a/packages/blitz-dom/assets/default.css b/packages/blitz-dom/assets/default.css
+index 98ab0b334..7617984b9 100644
+--- a/packages/blitz-dom/assets/default.css
++++ b/packages/blitz-dom/assets/default.css
+@@ -96,6 +96,20 @@ input[type="range" i] {
+     background-color: transparent;
+ }
+ 
++/* A progress and a meter draw their own track and bar (blitz-paint), at Chromium's size */
++progress,
++meter {
++    display: inline-block;
++    box-sizing: border-box;
++    width: 10em;
++    height: 1em;
++    vertical-align: -0.2em;
++}
++
++meter {
++    width: 5em;
++}
++
+ input,
+ select,
+ button {
+diff --git a/packages/blitz-dom/src/accessibility.rs b/packages/blitz-dom/src/accessibility.rs
+index d054d7d1b..b0f62467f 100644
+--- a/packages/blitz-dom/src/accessibility.rs
++++ b/packages/blitz-dom/src/accessibility.rs
+@@ -404,6 +404,19 @@ impl BaseDocument {
+                     builder.set_numeric_value_step(step);
+                 }
+             }
++            // An indeterminate progress has no value
++            if let Some(progress) = crate::Progress::of(element_data) {
++                builder.set_min_numeric_value(0.0);
++                builder.set_max_numeric_value(progress.max);
++                if let Some(value) = progress.value {
++                    builder.set_numeric_value(value);
++                }
++            }
++            if let Some(meter) = crate::Meter::of(element_data) {
++                builder.set_numeric_value(meter.value);
++                builder.set_min_numeric_value(meter.min);
++                builder.set_max_numeric_value(meter.max);
++            }
+             // Actually disabled (a disabled fieldset around a control disables it too)
+             if element_data.is_actually_disabled()
+                 || (name.as_str() == "option" && element_data.has_attr(local_name!("disabled")))
+diff --git a/packages/blitz-dom/src/gauge.rs b/packages/blitz-dom/src/gauge.rs
+new file mode 100644
+index 000000000..c770e230f
+--- /dev/null
++++ b/packages/blitz-dom/src/gauge.rs
+@@ -0,0 +1,87 @@
++//! `<progress>` and `<meter>`: the values that HTML derives from their attributes
++//! (<https://html.spec.whatwg.org/multipage/form-elements.html#the-progress-element> and
++//! `#the-meter-element`). Paint and accessibility read them here. Their children are fallback
++//! content with no boxes.
++
++use markup5ever::{LocalName, local_name};
++
++use crate::{ElementData, range::parse_number};
++
++/// A `<progress>` element's maximum and value.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Progress {
++    /// The `max` attribute when it is a number over 0, else 1.
++    pub max: f64,
++    /// The `value` attribute clamped to 0 and `max`, 0 when it is not a number. None without
++    /// the attribute: the progress is indeterminate.
++    pub value: Option<f64>,
++}
++
++impl Progress {
++    /// The state of `el`, None when it is not a `progress`.
++    pub fn of(el: &ElementData) -> Option<Progress> {
++        if el.name.local != local_name!("progress") {
++            return None;
++        }
++        let number = |name| el.attr(name).and_then(parse_number);
++        let max = number(local_name!("max")).filter(|&m| m > 0.0).unwrap_or(1.0);
++        let value = el
++            .attr(local_name!("value"))
++            .map(|v| parse_number(v).unwrap_or(0.0).clamp(0.0, max));
++        Some(Progress { max, value })
++    }
++}
++
++/// How good a meter's value is, by the part of its range that holds the optimum.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum MeterRegion {
++    Optimum,
++    Suboptimum,
++    EvenLessGood,
++}
++
++/// A `<meter>` element's bounds and value.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Meter {
++    pub min: f64,
++    /// At least `min`.
++    pub max: f64,
++    pub value: f64,
++    pub region: MeterRegion,
++}
++
++impl Meter {
++    /// The state of `el`, None when it is not a `meter`.
++    pub fn of(el: &ElementData) -> Option<Meter> {
++        if el.name.local != local_name!("meter") {
++            return None;
++        }
++        let number = |name: LocalName| el.attr(name).and_then(parse_number);
++        let min = number(local_name!("min")).unwrap_or(0.0);
++        let max = number(local_name!("max")).unwrap_or(1.0).max(min);
++        let value = number(local_name!("value")).unwrap_or(0.0).clamp(min, max);
++        let low = number(LocalName::from("low")).unwrap_or(min).clamp(min, max);
++        let high = number(LocalName::from("high")).unwrap_or(max).clamp(low, max);
++        let optimum = number(LocalName::from("optimum"))
++            .unwrap_or((min + max) / 2.0)
++            .clamp(min, max);
++        let region = if optimum < low {
++            match value {
++                v if v <= low => MeterRegion::Optimum,
++                v if v <= high => MeterRegion::Suboptimum,
++                _ => MeterRegion::EvenLessGood,
++            }
++        } else if optimum > high {
++            match value {
++                v if v >= high => MeterRegion::Optimum,
++                v if v >= low => MeterRegion::Suboptimum,
++                _ => MeterRegion::EvenLessGood,
++            }
++        } else if (low..=high).contains(&value) {
++            MeterRegion::Optimum
++        } else {
++            MeterRegion::Suboptimum
++        };
++        Some(Meter { min, max, value, region })
++    }
++}
+diff --git a/packages/blitz-dom/src/layout/construct.rs b/packages/blitz-dom/src/layout/construct.rs
+index 0031ce7e8..918f9d661 100644
+--- a/packages/blitz-dom/src/layout/construct.rs
++++ b/packages/blitz-dom/src/layout/construct.rs
+@@ -470,6 +470,16 @@ fn collect_layout_children_with_wrap(
+             return;
+         }
+ 
++        // The children of a `progress` and a `meter` are fallback content: no boxes
++        if matches!(tag_name, "progress" | "meter") {
++            doc.iter_subtree_mut(container_node_id, |id: NodeId, doc: &mut BaseDocument| {
++                if id != container_node_id {
++                    doc.nodes[id].remove_damage(CONSTRUCT_BOX | CONSTRUCT_DESCENDENT | CONSTRUCT_FC);
++                }
++            });
++            return;
++        }
++
+         #[cfg(feature = "svg")]
+         if matches!(tag_name, "svg") {
+             let outer_html = doc.get_node(container_node_id).unwrap().svg_source();
+diff --git a/packages/blitz-dom/src/lib.rs b/packages/blitz-dom/src/lib.rs
+index e8b5541a2..7c82e0c90 100644
+--- a/packages/blitz-dom/src/lib.rs
++++ b/packages/blitz-dom/src/lib.rs
+@@ -59,6 +59,7 @@ mod mutator;
+ mod query_selector;
+ /// `<input type=range>`: its value, keys and pointer.
+ mod range;
++mod gauge;
+ mod resolve;
+ /// `<select>`: its selectedness, keys and list.
+ mod select;
+@@ -119,6 +120,7 @@ pub use mutator::DocumentMutator;
+ pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeData};
+ pub use parley::FontContext;
+ pub use range::{RANGE_THUMB_SIZE, RangeInput, format_range_value};
++pub use gauge::{Meter, MeterRegion, Progress};
+ pub use select::{SELECT_ARROW_SPACE, Typeahead, is_list_box_select, select_next_index};
+ pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
+ pub use stylo::UserAgentStylesheet;
+diff --git a/packages/blitz-dom/src/range.rs b/packages/blitz-dom/src/range.rs
+index 6e3066568..0c37f3613 100644
+--- a/packages/blitz-dom/src/range.rs
++++ b/packages/blitz-dom/src/range.rs
+@@ -129,7 +129,7 @@ impl RangeInput {
+ 
+ /// A number in HTML's form (a valid floating-point number: an optional `-`, digits with an
+ /// optional fraction, an optional exponent; no `+`, no space), None for anything else.
+-fn parse_number(text: &str) -> Option<f64> {
++pub(crate) fn parse_number(text: &str) -> Option<f64> {
+     let digits = text.strip_prefix('-').unwrap_or(text);
+     let valid = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+         && digits.ends_with(|c: char| c.is_ascii_digit())
+diff --git a/packages/blitz-paint/src/render/form_controls.rs b/packages/blitz-paint/src/render/form_controls.rs
+index b71d85315..a42dfd527 100644
+--- a/packages/blitz-paint/src/render/form_controls.rs
++++ b/packages/blitz-paint/src/render/form_controls.rs
+@@ -2,7 +2,7 @@ use super::ElementCx;
+ use crate::color::{Color, ToColorColor as _};
+ use anyrender::{AntiAliasing, PaintScene};
+ use blitz_dom::CopyStyleGetters;
+-use blitz_dom::{RANGE_THUMB_SIZE, RangeInput, SELECT_ARROW_SPACE, local_name};
++use blitz_dom::{Meter, MeterRegion, Progress, RANGE_THUMB_SIZE, RangeInput, SELECT_ARROW_SPACE, local_name};
+ use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, Rect, RoundedRect, Stroke, Vec2};
+ use peniko::Fill;
+ use style::values::computed::ColorOrAuto;
+@@ -14,6 +14,14 @@ impl ElementCx<'_, '_> {
+             self.draw_select(scene);
+             return;
+         }
++        if let Some(progress) = Progress::of(self.element) {
++            self.draw_progress(scene, progress);
++            return;
++        }
++        if let Some(meter) = Meter::of(self.element) {
++            self.draw_meter(scene, meter);
++            return;
++        }
+         if self.element.name.local != local_name!("input") {
+             return;
+         }
+@@ -112,6 +120,53 @@ impl ElementCx<'_, '_> {
+         scene.fill(Fill::NonZero, self.transform, accent, None, &thumb, AntiAliasing::Enabled);
+     }
+ 
++    /// A progress: a bar in the accent color from the start of the track, as wide as its
++    /// value's share of the maximum. An indeterminate one has a bar of a quarter of the track
++    /// in the middle, which does not move.
++    fn draw_progress(&self, scene: &mut impl PaintScene, progress: Progress) {
++        let accent = self.accent_color(false, Color::BLACK);
++        let (from, to) = match progress.value {
++            Some(value) => (0.0, value / progress.max),
++            None => (0.375, 0.625),
++        };
++        self.draw_bar(scene, from, to, accent);
++    }
++
++    /// A meter: a bar as wide as its value's place between `min` and `max`, in Chromium's
++    /// green, yellow or red by the region of the value. `accent-color` does not apply.
++    fn draw_meter(&self, scene: &mut impl PaintScene, meter: Meter) {
++        let color = match meter.region {
++            MeterRegion::Optimum => Color::from_rgb8(16, 124, 16),
++            MeterRegion::Suboptimum => Color::from_rgb8(255, 185, 0),
++            MeterRegion::EvenLessGood => Color::from_rgb8(216, 59, 1),
++        };
++        let span = meter.max - meter.min;
++        let share = if span > 0.0 { (meter.value - meter.min) / span } else { 0.0 };
++        self.draw_bar(scene, 0.0, share, color);
++    }
++
++    /// The track of a progress or a meter in the content box, gray as a range's, with the part
++    /// from `from` to `to` (shares of its width, from the right with `direction: rtl`) filled.
++    fn draw_bar(&self, scene: &mut impl PaintScene, from: f64, to: f64, color: Color) {
++        let s = self.scale;
++        let track = self.frame.content_box();
++        if track.width() <= s || track.height() <= s {
++            return;
++        }
++        let radius = (4.0 * s).min(track.height() / 2.0);
++        let shape = track.to_rounded_rect(radius);
++        scene.fill(Fill::NonZero, self.transform, Color::from_rgb8(239, 239, 239), None, &shape, AntiAliasing::Enabled);
++        let inner = track.inset(-0.5 * s).to_rounded_rect(radius - 0.5 * s);
++        scene.stroke(&Stroke::new(s), self.transform, Color::from_rgb8(178, 178, 178), None, &inner, AntiAliasing::Enabled);
++        let rtl = self.style.clone_direction() == style::computed_values::direction::T::Rtl;
++        let (from, to) = if rtl { (1.0 - to, 1.0 - from) } else { (from, to) };
++        let x = |share: f64| track.x0 + share * track.width();
++        let filled = Rect::new(x(from), track.y0, x(to), track.y1);
++        scene.push_clip_layer(Fill::NonZero, self.transform, &filled);
++        scene.fill(Fill::NonZero, self.transform, color, None, &shape, AntiAliasing::Enabled);
++        scene.pop_layer();
++    }
++
+     /// A select's arrow, as Chromium draws it on Linux: a chevron pointing down, 8 px wide
+     /// and 4 px high with a 2 px stroke in the text color, centred in the last
+     /// [`SELECT_ARROW_SPACE`] px of the content box (its start with `direction: rtl`).
+-- 
+2.47.3
+

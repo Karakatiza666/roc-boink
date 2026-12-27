@@ -87,6 +87,7 @@
 //! expect refused URL        the asset provider refused URL (not embedded; never fetched)
 //! expect clipboard "t" | running N | conns N   the task layer's (M4); `clipboard "t"`
 //!                            sets the in-memory clipboard Ctrl+V pastes from
+//! expect numeric SEL VALUE MIN MAX   the accessibility node's numbers (`none` without one)
 //! expect pixels FILE [TOL] [PERMILLE]   the pixel golden FILE (PNG; goldens.rs)
 //! expect ink SEL MIN [MAX]   MIN to MAX pixels (device px, vello_cpu) of the element's
 //!                            content box differ by more than 32 from the box's most common
@@ -1251,6 +1252,19 @@ impl Run {
             // FM5: the element's AccessKit node, as an assistive technology reads it: `expect invalid
             // SEL true|false|grammar|spelling` is its invalid state (a missing state is `false`),
             // `expect described-by SEL ID` that the node of the element `#ID` describes it.
+            // `expect numeric SEL VALUE MIN MAX`: the node's numeric value (`none` without
+            // one), minimum and maximum, as a progress, a meter and a range have them.
+            ("numeric", 5) => {
+                let n = self.find(&w[1], nth)?;
+                view::flush();
+                let Some(v) = ui::win(cur()) else { return Err("no window".into()) };
+                v.resolve();
+                let Some(node) = crate::a11y::node_of(v, n) else { return Err(format!("{} is not in the accessibility tree", w[1])) };
+                let got = [node.numeric_value(), node.min_numeric_value(), node.max_numeric_value()].map(|x| x.map_or_else(|| "none".to_string(), |x| x.to_string()));
+                if got[..] != w[2..5] {
+                    return Err(format!("numeric value, min and max of {}: {got:?}, expected {:?}", w[1], &w[2..5]));
+                }
+            }
             ("invalid", 3) | ("described-by", 3) => {
                 let n = self.find(&w[1], nth)?;
                 view::flush();
