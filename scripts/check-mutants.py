@@ -245,6 +245,8 @@ def arrays():
     for name, f, old, _ in array_after(s, 4, 4):
         check(s, name, "platforms/web/www/" + f, old)
     for name, f, old, _ in array_after(s, 5, 4):
+        check(s, name, "platforms/web/www/" + f, old)
+    for name, f, old, _ in array_after(s, 6, 4):
         check(s, name, "examples/mandelbrot/" + f, old, once=False)
     s = "scripts/gpu-web.sh"
     for name, f, old, _ in array_after(s, 0, 4):
