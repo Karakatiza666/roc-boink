@@ -1,6 +1,6 @@
 # Files of npm packages in a Boink app
 
-Status: a design to build from. The owner decided on 2026-12-27: `Build.roc` names the tool, the packages and their exact versions, and the lock file of the tool stands beside `Build.roc`. One point is open ([section 10](#10-question-for-the-owner)). Nothing is built. Labels: [measured] run in a throwaway directory on this machine (Linux), [source] read in this repository, [inferred] reasoning only.
+Status: accepted by the owner on 2026-12-27, to be built. Nothing is built yet. Labels: [measured] run in a throwaway directory on this machine (Linux), [source] read in this repository or in the source of the tool, [inferred] reasoning only.
 
 ## 1. The decision
 
@@ -63,6 +63,7 @@ boink starts `npm`, `pnpm`, `yarn` or `bun` from PATH. A path or a wrapper is no
 
 | | npm | pnpm | Yarn 4 | bun |
 |---|---|---|---|---|
+| Oldest version that boink accepts, the first with the option for the age [source] | 11.10.0 | 10.16.0 | 4.10.0 | 1.3.0 |
 | Tried [measured] | 11.21.3, 12.2.3 | 12.31.0 | 4.19.0 | 1.3.14 |
 | Lock file | `package-lock.json` | `pnpm-lock.yaml` | `yarn.lock` | `bun.lock` |
 | Install | `npm install` | `pnpm install --no-frozen-lockfile` | `yarn install --no-immutable` | `bun install` |
@@ -80,7 +81,7 @@ boink starts `npm`, `pnpm`, `yarn` or `bun` from PATH. A path or a wrapper is no
 
 - npm and pnpm try a wrong hash again for more than a minute. boink passes `--fetch-retries=0` for npm and `--config.fetch-retries=0` for pnpm when the install is frozen. Then they stop in less than a second [measured for npm, for pnpm only the stop].
 - bun compares hashes only with a download. boink gives bun a cache in `.boink/` and empties it when the lock file changes. The other tools use the cache of the user.
-- Yarn 1 is not supported. It has no minimum age [measured], and it stops when a `package.json` above names another tool. boink runs `yarn --version` and gives NPM TOOL for a version below 4.
+- boink runs the tool with `--version` before an install and gives NPM TOOL for a version that is too old. So Yarn 1 is not supported: it has no minimum age [measured], and it stops when a `package.json` above names another tool.
 - The settings of a directory above count in part. A registry in `.npmrc`, `.yarnrc.yml` or `bunfig.toml` beside `Build.roc` had no effect on npm, pnpm and bun. For Yarn 4 this was not tried with the empty `yarn.lock`. The `.npmrc` in the home directory counts, so a private registry belongs there [inferred].
 - A workspace above that lists `.boink` by name takes over the install of bun [measured]. The usual patterns such as `packages/*` do not match it [inferred].
 
@@ -173,7 +174,7 @@ The icon plugin gets its directory from the option `from` in `Build.roc`, and th
 
 ## 6. The bundle for components
 
-`js-components-design.md` needs a bundler for a component file that has an `import`. boink uses esbuild for all four tools, because one bundler is less work than two and only bun has its own. When a component file has an `import`, boink adds `esbuild` to `.boink/package.json` in the version that belongs to the release of boink.
+`js-components-design.md` needs a bundler for a component file that has an `import`. boink uses esbuild for all four tools, because only bun has a bundler of its own. rolldown 1.6.0 was the other candidate. Its JavaScript was 252 kB against 259 kB after gzip for the same examples, but it refuses `import` of CSS, needs Node or bun, and has 27 MB [measured]. When a component file has an `import`, boink adds `esbuild` to `.boink/package.json` in the version that belongs to the release of boink.
 
 | Point | esbuild 0.28.2 |
 |---|---|
@@ -220,7 +221,7 @@ Not in the first version: provenance (which workflow built a package), signature
 
 | Title | Text |
 |---|---|
-| NPM TOOL | `Build.roc installs npm packages with pnpm, and pnpm is not on PATH. Install it: https://pnpm.io/installation. Or name a tool that you have: Npm, Yarn or Bun.` For an old one: `This is pnpm 9.1.0. boink needs {version} or newer, because older ones cannot refuse a version that is too young.` |
+| NPM TOOL | `Build.roc installs npm packages with pnpm, and pnpm is not on PATH. Install it: https://pnpm.io/installation. Or name a tool that you have: Npm, Yarn or Bun.` For an old one: `This is pnpm 9.1.0. boink needs 10.16.0 or newer, because older ones cannot refuse a version that is too young.` |
 | NPM ENTRY | `"^10.12.0" is not an exact version. Write one version, such as "10.12.0".` Also for a wrong name and a name that stands twice |
 | NPM OWN | `This directory has its own package.json. Install {name} there, and remove "npm" from Build.roc.` |
 | NPM LOCK | `pnpm-lock.yaml does not fit Build.roc. Run "boink check" without --locked, and commit pnpm-lock.yaml.` |
@@ -251,18 +252,28 @@ Steps 1 and 2 are about 1180 lines, and about 200 more for the language server, 
 
 Tests: a small program that acts as the tool checks arguments, files and messages for each row of the table. One CI job on Linux installs one small package with each of the four real tools, with a good and a wrong hash. macOS and Windows run npm only.
 
+### Where the code changes
+
+The names are from the source of this branch. Other sessions work in `main.zig`, `runner.zig` and `gen.zig`, so new code goes into files of its own where possible.
+
+| Part | Files in `zig/boink/src/` | Other files |
+|---|---|---|
+| Step 1: paths in templates and literals | `gen.zig` (the plain attributes and their holes). A new `pkgfile.zig` finds a path with `node_modules`, checks it and gives the URL | `tests/boink/` |
+| Step 1: `www/index.html` and CSS | `site.zig` (`walkWww`, `spliceTemplate`), with the scan of `url()` in `pkgfile.zig` | |
+| Step 1: files in the site | `site.zig` (`make`, `makeSingle`, `inlineCss`, `inlineAttrs`), `main.zig` (`sitePlan`, `siteCmd`) for the list of named files | `tests/static_site/` |
+| Step 1: `boink dev` | `dev.zig` (`watchOf`, `stamp`, `writeSite`), `devserve.zig` (the `_boink/` route) | |
+| Step 1: licences | A new `licenses.zig`, called by `site.zig` | |
+| Step 2: the field `npm` | `runner.zig` (reads `Build`, as it reads `web`), `plugin.zig` (the type) | `packages/plugin/Build.roc`, a new `packages/plugin/Npm.roc`, `platforms/plugin/` |
+| Step 2: tools, lock file, messages | A new `npm.zig`: the table, the runs, the copy of the lock file. `main.zig` calls it where it has the result of `Build.roc` (`setWeb`), `dev.zig` after a change of `Build.roc` | `tests/plugin/`, one CI job |
+| Step 2: the editor | `lsp.zig`, `lsp_analyze.zig` for NPM MISSING | |
+| Bundle, with the JavaScript components | A new `bundle.zig`. `npm.zig` adds esbuild | |
+
 Left out: updates of versions and packages from other places than a registry. `tln outdated` could later read and write the `npm` entries.
 
-## 10. Question for the owner
-
-| # | Question | Recommendation |
-|---|---|---|
-| 1 | esbuild as the one bundler for all four tools, also for bun? | Yes. boink adds it only for an app whose component files have an `import` |
-
-## 11. Not verified
+## 10. Not verified
 
 - All tools on Windows and macOS. On Windows, `npm`, `pnpm` and `yarn` are `.cmd` files, which need another start than a program.
-- The oldest version of each tool that has the option for the age.
+- The oldest accepted version of each tool. Its source has the option for the age, but only the newer versions of section 2 were run.
 - `npm: Pnpm([...])` with roc. It is a normal tag, but no `Build.roc` with it was compiled.
 - How the tools treat hostile archives, and the settings of a home directory.
 - The URL rules with a base path and the export are a plan from the source, not a trial.
