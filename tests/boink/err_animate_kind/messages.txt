@@ -1,0 +1,7 @@
+── ● DIRECTIVE ── Bad.boink:7:15
+
+7 | 		<li animate:fade>{r}</li>
+    		            ^
+
+`animate:fade`: `animate:` has the built-in kind `flip` only. A kind of your own is a function of the `<script>`, such as `glide = |{}| Anim.flip({ duration: 300 })`, used as `animate:glide`.
+

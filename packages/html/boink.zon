@@ -736,6 +736,7 @@
             .arg = "Anim.{arg}",
             .attr = "data-boink-animate",
             .arg_set = "animate",
+            .closed = true,
             .mods = .{
                 .{ .name = "always", .method = "always", .doc = "the items also move under reduced motion" },
             },

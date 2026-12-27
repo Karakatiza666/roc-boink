@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { rows : List(U64) }
+</script>
+
+<ul>
+	{#each rows as r (r)}
+		<li animate:fade>{r}</li>
+	{/each}
+</ul>

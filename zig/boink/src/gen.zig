@@ -8011,6 +8011,7 @@ pub const Gen = struct {
             if (std.mem.eql(u8, from, d.module) or std.mem.eql(u8, from, "schema"))
                 return g.fail(at.arg.start, "REFUSED KIND", "`{s}`: the {s} target refuses `{s}`: {s}", .{ what, g.opts.schema.name, at.arg.text(g.src), r.doc });
         }
+        if (d.closed) try g.checkBuiltinKind(d, at);
         switch (at.value) {
             .none => {},
             .expr => |e| {
@@ -8022,6 +8023,19 @@ pub const Gen = struct {
             },
             else => return g.fail(at.name.start, "DIRECTIVE", "`{s}` takes its options in braces: `{s}={{{{ ... }}}}`.", .{ dn, dn }),
         }
+    }
+
+    /// A directive with a closed set of built-in kinds (`animate:flip`): another built-in,
+    /// such as `fade` of `transition:`, is no kind of it.
+    fn checkBuiltinKind(g: *Gen, d: *const schemam.Directive, at: *const parse.Attr) E!void {
+        const arg = at.arg.text(g.src);
+        const from = resolveArg(d, arg, g.arg_names).from;
+        if (!(std.mem.eql(u8, from, d.module) or std.mem.eql(u8, from, "schema"))) return;
+        if (g.opts.schema.argOf(d, arg) != null) return;
+        var kinds: std.ArrayList([]const u8) = .empty;
+        for (g.opts.schema.argsOf(d)) |x| try kinds.append(g.a, x.name);
+        const module = d.call[0 .. std.mem.indexOfScalar(u8, d.call, '.') orelse d.call.len];
+        return g.fail(at.arg.start, "DIRECTIVE", "`{s}:{s}`: `{s}:` has the built-in {s} {s} only. A kind of your own is a function of the `<script>`, such as `glide = |{{}}| {s}.{s}({{ duration: 300 }})`, used as `{s}:glide`.", .{ at.prefix, arg, at.prefix, if (kinds.items.len == 1) "kind" else "kinds", try schemam.listText(g.a, kinds.items, "", ""), module, kinds.items[0], at.prefix });
     }
 
     /// The Roc call of a static directive, `Anim.intro(Anim.css({}).global())`: the

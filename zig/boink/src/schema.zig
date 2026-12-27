@@ -218,6 +218,9 @@ pub const Directive = struct {
     attr: []const u8 = "",
     /// static form: the name of the `arg_sets` entry the language server completes.
     arg_set: []const u8 = "",
+    /// static form: the kinds of `arg_set` are all the built-in ones; another arg is a
+    /// function of the app.
+    closed: bool = false,
     mods: []const Mod = &.{},
     place: Place = .any,
     doc: []const u8 = "",
