@@ -31,6 +31,31 @@
     // `sl-change` is not in `events`: the tag or the event name has a hyphen. The runtime
     // listens to any event type.
     .custom_events = true,
+    // The values of a custom element (docs/BOINK_SCHEMA.md 11.2): `<sl-input value={name}>` is
+    // the hole `.value`, and `bind:value={name}` has the event `.value`, or `'value` for a text as
+    // it is. runtime.js finds the property and the events. `text` to `number` link no JSON.
+    .custom_elements = .{
+        .import = "import core.Js",
+        // Of every HTML element (HTML 3.2.6): runtime.js sets no property that HTMLElement has.
+        .attributes = .{
+            "accesskey", "aria-*", "autocapitalize", "autocorrect", "autofocus", "class", "contenteditable", "data-*", "dir",
+            "draggable", "enterkeyhint", "exportparts", "hidden", "id", "inert", "inputmode", "is", "itemid", "itemprop",
+            "itemref", "itemscope", "itemtype", "lang", "nonce", "part", "popover", "role", "slot", "spellcheck", "style",
+            "tabindex", "title", "translate", "writingsuggestions",
+        },
+        .text = "Js.text({value})",
+        .flag = "Js.flag({value})",
+        .number = "({value}).to_str()",
+        .json = "Js.json({value})",
+        .read = "Js.read({ev})",
+        .bind = .{
+            .{ .name = "", .types = .{.str}, .hole = 11, .prop = ".{name}", .value = "Js.text({value})", .event = "'{name}" },
+            .{ .name = "", .types = .{.entry}, .hole = 11, .prop = ".{name}", .value = "Js.entry({value})", .event = "'{name}", .decode = "Bind.entry({ev})", .import = "import core.Bind" },
+            .{ .name = "", .types = .{.bool}, .hole = 11, .prop = ".{name}", .value = "Js.flag({value})", .event = ".{name}", .read = "Js.read_flag({ev})" },
+            .{ .name = "", .types = .{.number}, .hole = 11, .prop = ".{name}", .value = "({value}).to_str()", .event = ".{name}", .read = "Js.read_number({ev})" },
+            .{ .name = "", .hole = 11, .prop = ".{name}", .value = "Js.json({value})", .event = ".{name}", .read = "Js.read({ev})" },
+        },
+    },
     .void_elements = .{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" },
     // The text of these elements keeps its white space.
     .raw_text = .{ "pre", "textarea" },

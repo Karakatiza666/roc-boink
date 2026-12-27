@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink custom elements</title>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    // Small elements, each made in another way (docs/BOINK_SCHEMA.md 11.2). They keep a log of the values set.
+    window.sets = [];
+    window.el = (id) => document.getElementById(id);
+    const send = (el, type, detail, bubbles = true) => el.dispatchEvent(new CustomEvent(type, { bubbles, composed: true, detail }));
+
+    // Accessors of the class, an `input` in the shadow whose text its own listener takes, and the event
+    // `x-input` after it. An empty text at the start sends `x-input`, as an element that starts does.
+    class XText extends HTMLElement {
+      #value = '';
+      #items = [];
+      #help = '';
+      static observedAttributes = ['value'];
+      constructor() {
+        super();
+        this.attachShadow({ mode: 'open' }).innerHTML = '<input>';
+        this.shadowRoot.firstChild.addEventListener('input', (e) => {
+          e.stopPropagation();
+          this.#value = e.target.value;
+          this.dispatchEvent(new Event('input', { bubbles: true }));
+          send(this, 'x-input');
+        });
+        this.addEventListener('keyup', () => (this.#value += '!'));
+      }
+      connectedCallback() {
+        send(this, 'x-input');
+      }
+      attributeChangedCallback(_, __, v) {
+        this.fromAttribute = v;
+      }
+      get value() {
+        return this.#value;
+      }
+      set value(v) {
+        sets.push(`${this.id}.value=${v}`);
+        this.#value = v;
+        this.shadowRoot.firstChild.value = v;
+        // An element that tells of each change, also of the app's.
+        send(this, 'x-input');
+      }
+      get items() {
+        return this.#items;
+      }
+      set items(v) {
+        sets.push(`${this.id}.items=${JSON.stringify(v)}`);
+        this.#items = v;
+      }
+      get helpText() {
+        return this.#help;
+      }
+      set helpText(v) {
+        this.#help = v;
+      }
+      get href() {
+        return this.link ?? '';
+      }
+      set href(v) {
+        this.link = v;
+      }
+      get size() {
+        return 7;
+      }
+      // HTMLElement has this property.
+      set innerText(v) {
+        sets.push(`innerText=${v}`);
+      }
+      get innerText() {
+        return '';
+      }
+      describe() {}
+      type(text) {
+        const field = this.shadowRoot.firstChild;
+        field.value = text;
+        field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      }
+    }
+
+    // Fields set in the constructor.
+    class XSwitch extends HTMLElement {
+      constructor() {
+        super();
+        this.checked = false;
+        this.level = 0;
+        this.addEventListener('click', () => {
+          this.checked = !this.checked;
+          send(this, 'x-change', undefined, false);
+        });
+      }
+    }
+
+    // It renders in a later microtask, sends `selected-items-changed`, and an event with an element in it.
+    class XGrid extends HTMLElement {
+      constructor() {
+        super();
+        this.selectedItems = [];
+        this.items = [];
+      }
+      connectedCallback() {
+        send(this, 'selected-items-changed');
+        Promise.resolve().then(() => this.append(document.createElement('x-cell')));
+      }
+      pick(...rows) {
+        this.selectedItems = rows.map((i) => ({ ...this.items[i], extra: true }));
+        send(this, 'selected-items-changed');
+        send(this, 'active-item-changed', { value: this.items[rows[0]] ?? null, node: this });
+      }
+    }
+
+    // It changes its own attributes and children, before and after those of the view.
+    class XPanel extends HTMLElement {
+      connectedCallback() {
+        if (this.open === undefined) this.open = false;
+        this.setAttribute('role', 'group');
+        this.className = 'mine';
+        this.removeAttribute('title');
+        if (this.querySelector('.head')) return;
+        const head = document.createElement('b');
+        head.className = 'head';
+        head.textContent = 'Head';
+        this.prepend(head, 'own text');
+        this.append(document.createElement('hr'));
+      }
+      hide() {
+        this.open = false;
+        send(this, 'x-hide');
+      }
+    }
+
+    const query = new URLSearchParams(location.search);
+    const define = () => {
+      for (const [name, c] of Object.entries({ 'x-text': XText, 'x-switch': XSwitch, 'x-grid': XGrid, 'x-panel': XPanel })) customElements.define(name, c);
+    };
+    const root = document.getElementById('app');
+    // ?hydrate: the page render of the first model, as a server or the static export writes it.
+    if (query.has('hydrate')) {
+      const module = await WebAssembly.compileStreaming(fetch('./app.wasm'));
+      const env = Object.fromEntries(WebAssembly.Module.imports(module).map((i) => [i.name, () => 0]));
+      const { exports: x } = await WebAssembly.instantiate(module, { env });
+      x.start(x.js_alloc(0), 0);
+      const p = x.render_page();
+      root.innerHTML = new TextDecoder().decode(new Uint8Array(x.memory.buffer, p + 4, new Uint32Array(x.memory.buffer, p, 1)[0]));
+      window.server = root.innerHTML;
+    }
+    // ?late: a test defines the elements after the mount.
+    window.define = define;
+    if (!query.has('late')) define();
+    window.logged = [];
+    for (const k of ['log', 'error']) {
+      const print = console[k];
+      console[k] = (...a) => (logged.push(a.join(' ')), print(...a));
+    }
+    window.app = await mount({ wasm: './app.wasm', root, flags: '', addons: { pointer: () => import('./pointer.js') }, check: true, hydrate: query.has('hydrate') });
+  </script>
+</body>
+</html>

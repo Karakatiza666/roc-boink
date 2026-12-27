@@ -75,6 +75,50 @@ fn hasMod(at: parse.Attr, src: []const u8, word: []const u8) bool {
 /// (EV1: `|capture` and `|lock` of a pointer handler).
 const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop", "capture", "lock" };
 
+/// The name of the custom element that `el` makes in the page; null: it makes none. The one place
+/// that says so: the rest takes the element, however the template names it.
+fn elementName(src: []const u8, el: *const parse.Element) ?[]const u8 {
+    const tag = el.tag.text(src);
+    return if (schemam.isCustomTag(tag)) tag else null;
+}
+
+/// How the target gives values to `el` when it is a custom element, else null.
+fn customOf(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*const schemam.CustomElements {
+    const c = if (sc.custom_elements) |*c| c else return null;
+    return if (elementName(src, el) != null) c else null;
+}
+
+/// The value that a handler of a custom element reads in place of the event text: `checked` of
+/// `onsl-change|checked`, `detail.value` of `onx|detail.value`. Null: none.
+fn selectorOf(sc: *const Schema, src: []const u8, el: *const parse.Element, at: parse.Attr) ?parse.Span {
+    if (at.form != .on or customOf(sc, src, el) == null) return null;
+    for (at.mods) |m| if (!has(&handler_words, m.text(src))) return m;
+    return null;
+}
+
+/// `selectorOf` of the handler attribute `attr` (`onsl-change|checked|stop`) on the tag `tag`, for
+/// the language server.
+pub fn selectorIn(sc: *const Schema, tag: []const u8, attr: []const u8) ?[]const u8 {
+    if (sc.custom_elements == null or !schemam.isCustomTag(tag) or !std.mem.startsWith(u8, attr, "on")) return null;
+    var words = std.mem.splitScalar(u8, attr, '|');
+    _ = words.first();
+    while (words.next()) |w| if (w.len > 0 and !has(&handler_words, w)) return w;
+    return null;
+}
+
+/// `name` is a property (`checked`, `help-text`) or a path in the event's `detail`.
+fn isSelector(name: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, name, '.');
+    const first = parts.first();
+    if (parts.rest().len > 0 and !std.mem.eql(u8, first, "detail")) return false;
+    parts.reset();
+    while (parts.next()) |p| {
+        if (p.len == 0) return false;
+        for (p) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '$' or c == '-')) return false;
+    }
+    return true;
+}
+
 /// The modifier checks of every attribute, in source order: on a handler only, at most one
 /// mode word (`|shape` or `|full`), and `|prevent` and `|stop` each once, if the target
 /// honors them (JF4). Runs first, as the parser did before D1. Then the prefix of
@@ -94,7 +138,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
             try checkEvents(sc, a, src, &el, diag);
             try checkVocab(sc, a, src, &el, diag);
             for (el.attrs) |at| {
-                try checkMod(sc, a, src, el.tag.text(src), at, diag);
+                try checkMod(sc, a, src, &el, at, diag);
                 try checkWord(sc, a, src, &el, at, diag);
                 if (at.form == .directive and sc.directive(at.prefix) == null and !sc.isPass(at.prefix)) {
                     if (sc.refusedDirective(at.prefix)) |why| return diag.report(at.name.start, "REFUSED DIRECTIVE", "`{s}`: {s}", .{ at.name.text(src), why });
@@ -669,7 +713,7 @@ fn checkEvents(sc: *const Schema, a: Allocator, src: []const u8, el: *const pars
         }
         // EV1: a retired name says what replaces it.
         if (sc.retired(ev)) |use| return diag.report(at.name.start, "UNKNOWN EVENT", "`{s}`: the {s} target has no event `{s}`: {s}", .{ head, sc.name, ev, use });
-        const custom = !known and sc.custom_events and isCustomEvent(tag, ev);
+        const custom = !known and sc.custom_events and isCustomEvent(elementName(src, el) != null, ev);
         if (!known and !custom) {
             const tail = if (sc.events.len <= 16)
                 try std.fmt.allocPrint(a, " The events are {s}.", .{try schemam.listText(a, sc.events, "on", "")})
@@ -691,9 +735,9 @@ fn checkEvents(sc: *const Schema, a: Allocator, src: []const u8, el: *const pars
 /// Roc string and in `addEventListener`), and the tag or the event name has a hyphen. No
 /// DOM event has a hyphen, so `onsl-change` is never a typo of one; `<div onmychange>`
 /// stays UNKNOWN EVENT.
-fn isCustomEvent(tag: []const u8, ev: []const u8) bool {
+fn isCustomEvent(on_element: bool, ev: []const u8) bool {
     for (ev) |c| if (!(std.ascii.isLower(c) or std.ascii.isDigit(c) or c == '-')) return false;
-    return std.mem.indexOfScalar(u8, tag, '-') != null or std.mem.indexOfScalar(u8, ev, '-') != null;
+    return on_element or std.mem.indexOfScalar(u8, ev, '-') != null;
 }
 
 /// `on` and an ASCII letter, in any case: the name of an event handler in HTML.
@@ -811,7 +855,8 @@ pub fn itemRoot(src: []const u8, nodes: []const parse.Node) ?usize {
     return root;
 }
 
-fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, tag: []const u8, at: parse.Attr, diag: *Diag) E!void {
+fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.Element, at: parse.Attr, diag: *Diag) E!void {
+    const tag = el.tag.text(src);
     if (at.mods.len == 0) return;
     // A `static` directive: each modifier is one of its entry's (`|global`).
     if (kindOf(sc, at) == .static) {
@@ -825,13 +870,19 @@ fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, tag: []const u8, a
     }
     const name = at.name.text(src);
     // The words: each is known, one mode word, each handler modifier once.
+    const selector = selectorOf(sc, src, el, at);
     var mode_seen = false;
     for (at.mods, 0..) |m, k| {
         const w = m.text(src);
         const bar = m.start - 1;
+        if (selector) |sel| if (!has(&handler_words, w)) {
+            if (m.start != sel.start) return diag.report(bar, "MODIFIER", "`{s}`: a handler reads one value, `|{s}` or `|{s}`.", .{ name, sel.text(src), w });
+            if (!isSelector(w)) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` is no value of a custom element: write a property (`|checked`) or a path in the event's detail (`|detail.value`).", .{ name, w });
+            continue;
+        };
         // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
         if (std.mem.eql(u8, w, "quiet")) return diag.report(bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
-        if (!has(&handler_words, w)) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`.{s}", .{ w, try didYouMean(a, &handler_words, w, "|", "") });
+        if (!has(&handler_words, w)) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`.{s}{s}", .{ w, try didYouMean(a, &handler_words, w, "|", ""), if (kindOf(sc, at) == .on and elementName(src, el) != null) " A value of a custom element (`|checked`, `|detail.<path>`) is for the web." else "" });
         if (std.mem.eql(u8, w, "shape") or std.mem.eql(u8, w, "full")) {
             if (mode_seen) return diag.report(bar, "MODIFIER", "`{s}`: a handler takes one mode modifier, `|shape` or `|full`.", .{name});
             mode_seen = true;
@@ -846,7 +897,7 @@ fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, tag: []const u8, a
     // The handler modifiers (JF4): not on a subscription, and only those the target honors.
     for (at.mods) |m| {
         const w = m.text(src);
-        if (std.mem.eql(u8, w, "shape") or std.mem.eql(u8, w, "full")) continue;
+        if (std.mem.eql(u8, w, "shape") or std.mem.eql(u8, w, "full") or !has(&handler_words, w)) continue;
         const bar = m.start - 1;
         if (at.arg.start == at.arg.end) {
             // `on` alone on an element that is not a subscription: its error is the lowering's.
@@ -3774,7 +3825,7 @@ pub const Gen = struct {
         const what = try g.print("{s}:{s}", .{ at.prefix, at.arg.text(g.src) });
         const st = try g.statics(el);
         const ty = try g.bindType(at);
-        const b = g.opts.schema.bindOfType(tag, at.arg.text(g.src), st, if (ty) |t| t.kind else null) orelse return g.noBind(at, tag, st);
+        const b = try g.bindEntry(at, el) orelse return g.noBind(at, el, st);
         if (b.refuse.len > 0) {
             if (b.types.len == 0) return g.fail(at.name.start, title, "{s}", .{b.refuse});
             return g.fail(at.value.expr.span.start, "BIND TYPE", "{s}", .{try std.mem.replaceOwned(u8, g.a, b.refuse, "{type}", ty.?.text)});
@@ -3822,10 +3873,21 @@ pub const Gen = struct {
         return g.fail(at.name.start, title, "`{s}` needs `{s}` on this `<{s}>`: static text (`{s}=\"s\"`) or one hole (`{s}={{x}}`).", .{ what, b.attr, try g.whenText(tag, b.when), b.attr, b.attr });
     }
 
-    /// FM10: the entry of the `bind:` attribute `at` on `el`, by its field's type.
+    /// FM10: the entry of the `bind:` attribute `at` on `el`, by its field's type: of the
+    /// schema's table, or for a custom element the one for the type with the name filled in.
     fn bindEntry(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!?*const schemam.Bind {
-        const ty = try g.bindType(at);
-        return g.opts.schema.bindOfType(el.tag.text(g.src), at.arg.text(g.src), try g.statics(el), if (ty) |t| t.kind else null);
+        const tag = el.tag.text(g.src);
+        const name = at.arg.text(g.src);
+        const kind = if (try g.bindType(at)) |t| t.kind else null;
+        const c = customOf(g.opts.schema, g.src, el) orelse return g.opts.schema.bindOfType(tag, name, try g.statics(el), kind);
+        if (c.isAttribute(name) or !isSelector(name) or std.mem.indexOfScalar(u8, name, '.') != null) return null;
+        try g.addImport(c.import);
+        const b = try g.a.create(schemam.Bind);
+        b.* = c.bindFor(kind).*;
+        b.name = name;
+        b.prop = try std.mem.replaceOwned(u8, g.a, b.prop, "{name}", name);
+        b.event = try std.mem.replaceOwned(u8, g.a, b.event, "{name}", name);
+        return b;
     }
 
     const BindTy = struct { kind: schemam.Bind.Ty, text: []const u8 };
@@ -4186,18 +4248,20 @@ pub const Gen = struct {
     fn bindReads(g: *Gen, el: *const parse.Element, name: []const u8) !bool {
         for (el.attrs) |x| if (g.attrKind(x) == .bind) {
             // The entry that the bind's field type picks (FM11: a typed dropdown reads `values`).
-            const ty = try g.bindType(&x);
-            const b = g.opts.schema.bindOfType(el.tag.text(g.src), x.arg.text(g.src), try g.statics(el), if (ty) |t| t.kind else null) orelse continue;
+            const b = try g.bindEntry(&x, el) orelse continue;
             if (b.refuse.len == 0 and b.attr.len > 0 and std.mem.eql(u8, b.attr, name)) return true;
         };
         return false;
     }
 
-    /// No entry for `bind:name` on `tag`, whose static attributes are `st`.
-    fn noBind(g: *Gen, at: *const parse.Attr, tag: []const u8, st: []const schemam.Match) E {
+    /// No entry for `bind:name` on `el`, whose static attributes are `st`.
+    fn noBind(g: *Gen, at: *const parse.Attr, el: *const parse.Element, st: []const schemam.Match) E {
+        const tag = el.tag.text(g.src);
         const sc = g.opts.schema;
         const arg = at.arg.text(g.src);
         const title = try upper(g.a, at.prefix);
+        if (customOf(sc, g.src, el)) |c| return g.fail(at.name.start, title, "`{s}:{s}`: {s}", .{ at.prefix, arg, if (c.isAttribute(arg)) "every HTML element has this attribute, and it is no property of a custom element that boink can bind." else "name a property of the element in letters, digits and `-` (`bind:value`, `bind:selected-items`)." });
+        const web_only = if (elementName(g.src, el) != null) " The binds of a custom element are for the web." else "";
         // The name is on this tag with some static attribute only (a `when`).
         var whens: std.ArrayList([]const u8) = .empty;
         var when_attr: []const u8 = "";
@@ -4230,10 +4294,10 @@ pub const Gen = struct {
                 try g.print("The {s} target has no `{s}:{s}`.", .{ sc.name, at.prefix, arg })
             else
                 try g.print("`{s}:{s}` is on {s}.", .{ at.prefix, arg, try schemam.listText(g.a, tags.items, "<", ">") });
-            return g.fail(at.name.start, title, "`{s}:{s}`: `<{s}>` has no `{s}:` entry in the {s} target. {s}", .{ at.prefix, arg, tag, at.prefix, sc.name, where });
+            return g.fail(at.name.start, title, "`{s}:{s}`: `<{s}>` has no `{s}:` entry in the {s} target. {s}{s}", .{ at.prefix, arg, tag, at.prefix, sc.name, where, web_only });
         }
         const elsewhere = if (tags.items.len == 0) "" else try g.print(" `{s}:{s}` is on {s}.", .{ at.prefix, arg, try schemam.listText(g.a, tags.items, "<", ">") });
-        return g.fail(at.name.start, title, "`{s}:{s}`: version 1 has {s}.{s}", .{ at.prefix, arg, try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), ""), elsewhere });
+        return g.fail(at.name.start, title, "`{s}:{s}`: version 1 has {s}.{s}{s}", .{ at.prefix, arg, try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), ""), elsewhere, web_only });
     }
 
     /// A handler with no `|name|` before its statements (4.5): the message, at the attribute,
@@ -13133,6 +13197,42 @@ pub const Gen = struct {
         return out;
     }
 
+    /// The decoded value of a custom element in an act (`readAct`).
+    const js_value = "boink_js";
+
+    /// The `Try` of `{ev}` that the handler or bind `at` of a custom element reads its value
+    /// with: the schema's `read`. Empty: the event text as it is, or a value that the body does
+    /// not read (its type is then unknown).
+    fn readExpr(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E![]const u8 {
+        if (g.attrKind(at.*) == .bind) return (try g.bindUse(at, el)).b.read;
+        if (selectorOf(g.opts.schema, g.src, el, at.*) == null) return "";
+        const name = at.param.?.text(g.src);
+        for (at.value.expr.toks) |t| if (isWord(g.src, t, name)) {
+            const c = customOf(g.opts.schema, g.src, el).?;
+            try g.addImport(c.import);
+            return c.read;
+        };
+        return "";
+    }
+
+    /// The act `blk` on the value `boink_js` that `read` gives. A value of another type changes
+    /// nothing, and the console says which.
+    fn readAct(g: *Gen, blk: Block, read: []const u8, at: *const parse.Attr, el: *const parse.Element) E!Block {
+        g.uses_ev[@backingInt(g.table)] = true;
+        var ok: Buf = .{};
+        try ok.f(g.a, "Ok({s}) => ", .{js_value});
+        try ok.buf(g.a, try g.asExpr(blk));
+        const where = try g.strLit(try g.print("{s}: <{s} {s}>: ", .{ try g.lineStr(at.name.start), el.tag.text(g.src), at.name.text(g.src) }));
+        var err: Buf = .{};
+        try err.f(g.a, "Err(InvalidJson(boink_why)) => {{\n\tCtx.log!(boink_ctx, Str.concat({s}, boink_why))\n\tboink_m\n}}", .{where});
+        var out: Block = .{};
+        try out.result.f(g.a, "match {s} {{\n", .{try std.mem.replaceOwned(u8, g.a, read, "{ev}", "boink_ev")});
+        try g.indented(&out.result, ok);
+        try g.indented(&out.result, err);
+        try out.result.s(g.a, "}");
+        return out;
+    }
+
     /// The payload `pid` is of a case around the act being lowered.
     fn inCase(g: *const Gen, pid: u32) bool {
         const pi = g.pays.items[pid];
@@ -13801,8 +13901,10 @@ pub const Gen = struct {
         };
         g.cur_typed = typed;
         defer g.cur_typed = null;
+        // A value of a custom element that may not be of the type: the act runs with `boink_js`.
+        const read: []const u8 = if (at_) |at| try g.readExpr(at, el) else "";
         if (pre) |pa| try g.pushParam(pa, "", false);
-        if (at_) |at| try g.pushParam(at, value orelse if (typed) |t| t.value else "", false);
+        if (at_) |at| try g.pushParam(at, value orelse if (typed) |t| t.value else if (read.len > 0) js_value else "", false);
         // A body boink made with the `Ctx` (the focus effect of a form) names it `boink_c`.
         if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.component or g.at_top) null else g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
@@ -13859,8 +13961,8 @@ pub const Gen = struct {
         // An act with the `Ctx` (an edit report, an effect, a `Ctx` parameter) is in the table
         // with the `Ctx`, and reports its arms itself. Any other act is pure, so `TestHost` runs
         // it: with arms it returns its mask too, and the op's act reports it (V2, 15.1).
-        const with = edits.len > 0 or (if (at_) |at| g.needsCtx(at, &body) else body.effect or syn.ctx);
-        if (edits.len > 0 or (arms != null and with)) g.uses_ctx = true;
+        const with = edits.len > 0 or (if (at_) |at| g.needsCtx(at, &body) else body.effect or syn.ctx) or read.len > 0;
+        if (edits.len > 0 or read.len > 0 or (arms != null and with)) g.uses_ctx = true;
         g.table = if (with) .acts_with else .acts;
         g.r_counter = 0;
         g.e_counter = 0;
@@ -13868,7 +13970,8 @@ pub const Gen = struct {
         g.act_guard = g.case_stack.items.len > 0;
         defer g.act_guard = false;
         const pair = arms != null and !with;
-        const blk = if (g.act_guard) try g.guardAct(try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with), pair) else try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with);
+        const act = if (g.act_guard) try g.guardAct(try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with), pair) else try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with);
+        const blk = if (read.len > 0) try g.readAct(act, read, at_.?, el) else act;
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
         const directive = if (at_) |at| (if (g.attrKind(at.*) == .bind) try g.print("{s}:{s} ({s})", .{ at.prefix, at.arg.text(g.src), event }) else event) else syn.what;
@@ -14644,7 +14747,8 @@ pub const Gen = struct {
                     if (g.boundBy(el, at) != null) continue;
                     // FM3: the field's touch runs first in its own `onblur`.
                     const pre: Syn = if (touch != null and std.mem.eql(u8, at.arg.text(g.src), blur) and g.mergedOn(el, blur) == at) .{ .pre = touch } else .{};
-                    const h = try g.handler(at, el, at.arg.text(g.src), null, null, pre);
+                    const event = if (selectorOf(sc, g.src, el, at.*)) |sel| try g.print("{s}|{s}", .{ at.arg.text(g.src), sel.text(g.src) }) else at.arg.text(g.src);
+                    const h = try g.handler(at, el, event, null, null, pre);
                     try g.oneWriterList(out.items, h, at.name.start);
                     try out.append(g.a, .{ .on = h });
                 },
@@ -14718,6 +14822,10 @@ pub const Gen = struct {
                             // A `bind:` entry reads it as `{attr}` (16.9): not a DOM attribute.
                             if (try g.bindReads(el, name)) continue;
                             try g.checkFunctionHole(e);
+                            if (try g.elementValue(el, name, e)) |h| {
+                                try out.append(g.a, .{ .hole = h });
+                                continue;
+                            }
                             var kind: u8 = sc.holes.attr;
                             var w: []const u8 = "boink_str";
                             if (sc.isLive(tag, name)) {
@@ -14754,14 +14862,109 @@ pub const Gen = struct {
                             const loc = for (parts) |p| {
                                 if (p == .expr) break p.expr.span.start;
                             } else at.name.start;
+                            const custom = if (customOf(sc, g.src, el)) |c| (if (c.isAttribute(name)) null else c) else null;
+                            if (custom) |c| {
+                                try g.addImport(c.import);
+                                r = try g.pattern(c.text, "", try g.synthBuf(r), &.{});
+                            }
                             const h = try g.textHole(loc, name, codes.items, r);
-                            try out.append(g.a, .{ .hole = .{ .kind = sc.holes.attr, .name = name, .idx = h } });
+                            try out.append(g.a, .{ .hole = .{ .kind = sc.holes.attr, .name = if (custom == null) name else try g.print(".{s}", .{name}), .idx = h } });
                         },
                     }
                 },
             }
         }
         return out.toOwnedSlice(g.a);
+    }
+
+    /// The value `name={e}` of the custom element `el`: the hole `.name`, whose text the runtime
+    /// gives to the property or the attribute. Null: an attribute as on any element.
+    fn elementValue(g: *Gen, el: *const parse.Element, name: []const u8, e: parse.Expr) E!?@FieldType(AttrIR, "hole") {
+        const sc = g.opts.schema;
+        const c = g.exprCode(e);
+        const cu = customOf(sc, g.src, el) orelse {
+            const tag = elementName(g.src, el) orelse return null;
+            if (sc.closed) return null;
+            const ty = try g.valueType(c) orelse return null;
+            if (ty.kind == .list or (ty.kind == .value and !isNominal(ty.text)))
+                return g.fail(e.span.start, "CUSTOM ELEMENT", "`{s}`: the {s} target runs no custom elements, so `<{s}>` takes only text, and this is a `{s}`. A list or a record is for the web.", .{ name, sc.name, tag, ty.text });
+            return null;
+        };
+        if (cu.isAttribute(name)) return null;
+        // Roc reads a whole number with no other type as a `Dec`, whose text is "2.0".
+        if (wholeNumber(c)) |digits|
+            return .{ .kind = sc.holes.attr, .name = try g.print(".{s}", .{name}), .idx = try g.textHole(e.span.start, name, &.{c}, try Buf.of(g.a, try g.strLit(digits))) };
+        const value = if (sc.isFlag(name)) cu.flag else if (isText(c)) cu.text else if (try g.valueType(c)) |t| switch (t.kind) {
+            .str => cu.text,
+            .bool => cu.flag,
+            .number => cu.number,
+            .entry, .list => cu.json,
+            // A nominal type of the app says with `to_str` how it is written.
+            .value => if (isNominal(t.text) and !g.hasEncoder(t.text)) "Js.text(boink_str({value}))" else cu.json,
+        } else cu.json;
+        try g.addImport(cu.import);
+        var r = try g.pattern(value, "", c, &.{});
+        // A literal `Bool`: roc warns about `if (Bool.True)`.
+        if (std.mem.eql(u8, value, cu.flag)) if (litBool(c)) |v| {
+            r = try Buf.of(g.a, if (v) "\"true\"" else "\"false\"");
+        };
+        return .{ .kind = sc.holes.attr, .name = try g.print(".{s}", .{name}), .idx = try g.textHole(e.span.start, name, &.{c}, r) };
+    }
+
+    /// The text of `c` when it is a whole number (`2`, `-2`), else null.
+    fn wholeNumber(c: Code) ?[]const u8 {
+        if (c.toks.len == 0) return null;
+        const text = c.buf[c.toks[0].start..c.toks[c.toks.len - 1].end];
+        const digits = if (text[0] == '-') text[1..] else text;
+        for (digits) |x| if (!std.ascii.isDigit(x)) return null;
+        return if (digits.len > 0) text else null;
+    }
+
+    /// The code is a `Str` by its form: a string, a call of `to_str`, or an `else` or `??` with a
+    /// string at the end.
+    fn isText(c: Code) bool {
+        const t = c.toks;
+        if (t.len == 0) return false;
+        const last = t[t.len - 1];
+        if (last.kind == .str) return t.len == 1 or isWord(c.buf, t[t.len - 2], "else") or std.mem.eql(u8, c.buf[t[t.len - 2].start..t[t.len - 2].end], "??");
+        return t.len > 4 and last.kind == .rparen and t[t.len - 2].kind == .lparen and isWord(c.buf, t[t.len - 3], "to_str") and t[t.len - 4].kind == .dot;
+    }
+
+    /// The declared type of the path that `c` is, and its kind; null when boink cannot read it.
+    fn valueType(g: *Gen, c: Code) E!?BindTy {
+        const p = try g.asPath(c.buf, c.toks) orelse return null;
+        const root = g.resolve(p.root) orelse return null;
+        const declared = switch (root) {
+            .prop => |name| for (g.props) |f| {
+                if (std.mem.eql(u8, f.name, name)) break try g.useType(.{ .text = f.ty }, p.path);
+            } else null,
+            else => try g.useType(.{ .bind = root }, p.path),
+        } orelse return null;
+        const text = std.mem.trim(u8, declared, " \t\r\n");
+        return .{ .kind = g.tyKind(text) orelse return null, .text = text };
+    }
+
+    /// The type text `ty` is a name (`Color`, `Time.Date`), and not a record, a tag union, a tuple
+    /// or a type of the builtins with arguments.
+    fn isNominal(ty: []const u8) bool {
+        for (ty) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '.')) return false;
+        return true;
+    }
+
+    /// The script declares the nominal type `name` with `encoder_for`, and without `to_str`.
+    fn hasEncoder(g: *Gen, name: []const u8) bool {
+        var lines = std.mem.splitScalar(u8, g.src, '\n');
+        var in = false;
+        var encoder = false;
+        while (lines.next()) |line| {
+            if (!in) {
+                in = std.mem.startsWith(u8, line, name) and std.mem.startsWith(u8, std.mem.trimStart(u8, line[name.len..], " "), ":=");
+                if (!in) continue;
+            } else if (line.len > 0 and !std.ascii.isWhitespace(line[0]) and line[0] != '}' and line[0] != ']') break;
+            if (std.mem.indexOf(u8, line, "to_str") != null) return false;
+            encoder = encoder or std.mem.indexOf(u8, line, "encoder_for") != null;
+        }
+        return encoder;
     }
 
     /// FM10: the `value` attribute `at` of an option of the typed select `o`: the hole of its
@@ -14791,6 +14994,8 @@ pub const Gen = struct {
     /// The `bind:` of `el` whose act the handler `on` is merged into (FM2), or null.
     fn boundBy(g: *Gen, el: *const parse.Element, on: *const parse.Attr) ?*const parse.Attr {
         for (el.attrs) |*x| if (g.attrKind(x.*) == .bind) {
+            // The bind of a custom element has an event of its own.
+            if (customOf(g.opts.schema, g.src, el) != null) continue;
             const b = g.opts.schema.bindOf(el.tag.text(g.src), x.arg.text(g.src), g.statics(el) catch return null) orelse continue;
             if (g.mergedOn(el, b.event) == on) return x;
         };
@@ -21220,6 +21425,105 @@ test "CE1: custom element events on html; the case of the whole name; ON ATTRIBU
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;
         };
+}
+
+test "CE2: the values, binds and typed events of a custom element" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head =
+        \\<script lang="roc">
+        \\Color := [Red].{
+        \\    to_str : Color -> Str
+        \\    to_str = |_| "red"
+        \\}
+        \\Point := { x : I64 }.{
+        \\    encoder_for : _
+        \\}
+        \\Model : { n : I64, s : Str, on : Bool, xs : List(Str), c : Color, p : Point, r : { x : I64 }, t : [A, B] }
+        \\</script>
+        \\
+    ;
+    // Each line of a value: the name of its hole and its code.
+    const Ok = struct { body: []const u8, has: []const []const u8, js: bool = true };
+    const values = [_]Ok{
+        .{ .body = "<x-a label={s}></x-a>", .has = &.{ "\".label\"", "Js.text(s)" } },
+        .{ .body = "<x-a active={on}></x-a>", .has = &.{ "\".active\"", "Js.flag(on)" } },
+        .{ .body = "<x-a level={n}></x-a>", .has = &.{ "\".level\"", "(n).to_str()" } },
+        .{ .body = "<x-a level={2} low={-2}></x-a>", .has = &.{ "=> \"2\"", "=> \"-2\"" }, .js = false },
+        .{ .body = "<x-a level={2.5}></x-a>", .has = &.{"Js.json(2.5)"} },
+        .{ .body = "<x-a items={xs}></x-a>", .has = &.{ "\".items\"", "Js.json(xs)" } },
+        .{ .body = "<x-a at={r}></x-a>", .has = &.{"Js.json(r)"} },
+        .{ .body = "<x-a kind={t}></x-a>", .has = &.{"Js.json(t)"} },
+        .{ .body = "<x-a x={r.x}></x-a>", .has = &.{"(r.x).to_str()"} },
+        // A nominal type with `to_str` is the text it was before; one with a JSON form only is JSON.
+        .{ .body = "<x-a color={c}></x-a>", .has = &.{"Js.text(boink_str(c))"} },
+        .{ .body = "<x-a at={p}></x-a>", .has = &.{"Js.json(p)"} },
+        // The form of the expression gives the type.
+        .{ .body = "<x-a label=\"a {s}\"></x-a>", .has = &.{ "\".label\"", "Js.text(Str.join_with(" } },
+        .{ .body = "<x-a label={if on \"a\" else \"b\"}></x-a>", .has = &.{"Js.text("} },
+        .{ .body = "<x-a label={n.to_str()}></x-a>", .has = &.{"Js.text(n.to_str())"} },
+        .{ .body = "<x-a open={n > 1}></x-a>", .has = &.{"Js.flag(n > 1)"} },
+        .{ .body = "<x-a open={Bool.True}></x-a>", .has = &.{ "\".open\"", "\"true\"" } },
+        .{ .body = "<x-a rows={xs.map(|x| x)}></x-a>", .has = &.{"Js.json(xs.map(|x| x))"} },
+        // An attribute of every element, a static text, and an element of HTML are as before.
+        .{ .body = "<x-a class={s} id={s} slot={s} data-x={s} aria-label={s} label=\"a\"></x-a>", .has = &.{ "\"class\"", "\"slot\"", "\"data-x\"", "\"aria-label\"" }, .js = false },
+        .{ .body = "<p lang={s}></p>", .has = &.{"\"lang\""}, .js = false },
+        .{ .body = "<svg><font-face horiz={s}></font-face></svg>", .has = &.{"\"horiz\""}, .js = false },
+        // Binds: a text as it is, others as JSON with the type of the field.
+        .{ .body = "<x-a bind:value={s}></x-a>", .has = &.{ "\"'value\"", "\".value\"", "boink_bound = boink_ev" } },
+        .{ .body = "<x-a bind:checked={on}></x-a>", .has = &.{ "\".checked\"", "Js.read_flag(boink_ev)" } },
+        .{ .body = "<x-a bind:level={n}></x-a>", .has = &.{"Js.read_number(boink_ev)"} },
+        .{ .body = "<x-a bind:selected-items={xs}></x-a>", .has = &.{ "\".selected-items\"", "Js.read(boink_ev)", "Js.json(xs)" } },
+        // Typed events. A parameter that the body does not read has no type to decode.
+        .{ .body = "<x-a onx-change|checked={|v| on = v}></x-a>", .has = &.{ "\"x-change|checked\"", "match Js.read(boink_ev)", "<x-a onx-change|checked>: " } },
+        .{ .body = "<x-a onx-pick|detail.row.id|stop={|v| n = v}></x-a>", .has = &.{ "\"x-pick|detail.row.id", "Js.read(boink_ev)" } },
+        .{ .body = "<x-a onx-change|checked={|_| n = 1}></x-a>", .has = &.{"\"x-change|checked\""}, .js = false },
+        .{ .body = "<x-a onx-change={|v| s = v}></x-a>", .has = &.{"\"x-change\""}, .js = false },
+    };
+    for (values) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, "<main>", c.body, "</main>" });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            std.debug.print("{s}\ngot: {s}: {s}\n", .{ c.body, d.items.items[0].title, d.items.items[0].body });
+            return e;
+        };
+        for (c.has) |x| if (std.mem.indexOf(u8, out.roc, x) == null) {
+            std.debug.print("{s}\nmissing {s} in:\n{s}\n", .{ c.body, x, out.roc });
+            return error.TestUnexpectedResult;
+        };
+        // Only a module with such a value imports Js.
+        if (c.js != (std.mem.indexOf(u8, out.roc, "import core.Js") != null)) {
+            std.debug.print("{s}\nimport of Js, want {}\n", .{ c.body, c.js });
+            return error.TestUnexpectedResult;
+        }
+    }
+    const Bad = struct { sc: *const Schema = &schemam.html, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const bad = [_]Bad{
+        .{ .body = "<main><x-a onx|a|b={|v| s = v}></x-a></main>", .title = "MODIFIER", .text = "`onx|a|b`: a handler reads one value, `|a` or `|b`.", .at = "|b=" },
+        .{ .body = "<main><x-a onx|a.b={|v| s = v}></x-a></main>", .title = "MODIFIER", .text = "`onx|a.b`: `|a.b` is no value of a custom element", .at = "|a.b=" },
+        .{ .body = "<main><x-a onx|detail.={|v| s = v}></x-a></main>", .title = "MODIFIER", .text = "`onx|detail.`: `|detail.` is no value", .at = "|detail.=" },
+        .{ .body = "<main><b onclick|checked={|v| on = v}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|checked`", .at = "|checked" },
+        .{ .body = "<main><x-a bind:class={s}></x-a></main>", .title = "BIND", .text = "`bind:class`: every HTML element has this attribute", .at = "bind:class" },
+        .{ .body = "<main><p bind:label={s}></p></main>", .title = "BIND", .text = "`bind:label`: ", .at = "bind:label" },
+        .{ .sc = &schemam.blitz, .body = "<main><x-a items={xs}></x-a></main>", .title = "CUSTOM ELEMENT", .text = "`items`: the ", .at = "xs}" },
+        .{ .sc = &schemam.blitz, .body = "<main><x-a onx-change|checked={|v| on = v}></x-a></main>", .title = "MODIFIER", .text = "Unknown modifier `|checked`", .at = "|checked" },
+        .{ .sc = &schemam.blitz, .body = "<main><x-a bind:selected={on}></x-a></main>", .title = "BIND", .text = "`bind:selected`: ", .at = "bind:selected" },
+    };
+    for (bad) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        if (compile(a, src, .{ .file = "M.boink", .module = "M", .schema = c.sc }, &d)) |_| {
+            std.debug.print("no message: {s}\n", .{c.body});
+            return error.TestUnexpectedResult;
+        } else |_| {}
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text) or m.pos != std.mem.indexOfPos(u8, src, head.len, c.at).?) {
+            std.debug.print("{s}\ngot: {s} at {d}: {s}\n", .{ c.body, m.title, m.pos, m.body });
+            return error.TestUnexpectedResult;
+        }
+        if (c.sc == &schemam.blitz) try std.testing.expect(std.mem.indexOf(u8, m.body, "for the web") != null);
+    }
 }
 
 test "XS1: an attribute name in the HTML grammar; a `style:` name is one CSS property" {

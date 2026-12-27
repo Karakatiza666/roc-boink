@@ -1,7 +1,7 @@
 import Bind
 
 ## The values that cross between a template and a custom element (`<sl-input value={name}>`,
-## docs/RECIPES.md "Custom elements"). boink writes the calls. A value goes to the element as
+## docs/TEMPLATES_DESIGN.md "Values of custom elements"). boink writes the calls. A value goes to the element as
 ## JSON, or as `'` and a text: an app whose values are text, `Bool` and numbers links no JSON.
 Js :: [].{
 

@@ -76,6 +76,8 @@ has "$dist/index.html" '<link rel="canonical" href="https://example.com/site/" d
 has "$dist/login.html" '<link rel="canonical" href="https://example.com/site/in" data-boink-head>' site
 [ "$(grep -o 'rel="canonical"' "$dist/login.html" | wc -l)" = 1 ] || bad "site: not one canonical link"
 hasnt "$dist/members.html" 'canonical' site
+# The values of a custom element: a text and a number are attributes in the file, a list is not.
+has "$dist/login.html" '<x-name id="name" size="2" value="ada"></x-name>' site
 hasnt "$dist/404.html" 'canonical' site
 cp "$dist/sitemap.xml" "$work/sitemap.got"; golden sitemap
 

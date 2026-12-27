@@ -45,13 +45,14 @@ async function until(probe) {
   return false;
 }
 
-async function test(name, start, f, { js = true, errors = [] } = {}) {
+async function test(name, start, f, { js = true, errors = [], init } = {}) {
   log = [];
   const context = await browser.newContext({ javaScriptEnabled: js });
   const page = await context.newPage();
   const seen = [];
   page.on('pageerror', (e) => seen.push(e.message));
   page.on('console', (m) => m.type() === 'error' && seen.push(m.text()));
+  if (init) await page.addInitScript(init);
   // The elements that go from the page while the app starts: a hydration that repairs takes some out.
   if (js)
     await page.addInitScript(() => {
@@ -111,6 +112,29 @@ await test('first visit', '/site/docs/intro', async (t) => {
   await t.is('the page', intro);
   await t.page.click('#count');
   t.ok((await t.page.textContent('#count')) === '1', 'the page is live');
+});
+
+// A custom element that adds a child and an attribute before the app starts keeps them.
+await test('a custom element', '/site/login', async (t) => {
+  const { page, ok } = t;
+  await adopted(t);
+  const seen = await page.evaluate(() => {
+    const el = document.querySelector('#name');
+    const before = [el.value, el.names.join(), el.getAttribute('role'), el.children.length].join('|');
+    el.value = 'bob';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return `${before}|${document.querySelector('#named').textContent}`;
+  });
+  ok(seen === 'ada|ada,bob|group|1|bob', `its values, its own changes and its bind (${seen})`);
+}, {
+  init: () => customElements.define('x-name', class extends HTMLElement {
+    value = '';
+    names = [];
+    connectedCallback() {
+      this.setAttribute('role', 'group');
+      this.append(document.createElement('i'));
+    }
+  }),
 });
 
 await test('links and Back', '/site/docs/intro', async (t) => {

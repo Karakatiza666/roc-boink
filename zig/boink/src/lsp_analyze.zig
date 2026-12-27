@@ -1268,13 +1268,16 @@ const ctx_detail = "the handler's Ctx (effects, tasks, replies); in an {#each} i
 /// KE1: `Html.KeyEvent` of `onkeydown`), else the event data text.
 fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) ![]const u8 {
     if (subOf(sc, tag)) |x| if (x.value.len > 0 or x.persist) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
+    if (gen.selectorIn(sc, tag, attr)) |v| return std.fmt.allocPrint(a, "`{s}` of <{s}>, with the type of its use", .{ v, tag });
     if (typedEvent(sc, tag, ty, attr)) |t| return std.fmt.allocPrint(a, "{s}, {s}", .{ t.value_type, t.doc });
     return "Str, the event data";
 }
 
-/// The type of a handler's parameter on `tag`: a subscription's, a typed event's, else `Str`.
+/// The type of a handler's parameter on `tag`: a subscription's, a typed event's, `_` for a value
+/// of a custom element (Roc finds it), else `Str`.
 fn eventType(sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) []const u8 {
     if (subOf(sc, tag)) |x| return x.value_type;
+    if (gen.selectorIn(sc, tag, attr) != null) return "_";
     if (typedEvent(sc, tag, ty, attr)) |t| return t.value_type;
     return "Str";
 }
@@ -2719,6 +2722,17 @@ test "lsp_analyze: `<boink:frame>` (A9): the tag, its one attribute, the type of
     // An element's handler with `|_|` binds no name.
     const in_el = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "bar.to(0") });
     try testing.expectEqualStrings("none", detail(in_el));
+}
+
+test "lsp_analyze: the parameter of a typed event of a custom element (CE2) has the type of its use" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { on : Bool, s : Str }\n</script>\n<main><x-a onx-change|checked|stop={|v| on = v} onx-key|stop={|w| s = w}></x-a></main>";
+    const typed = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/C.boink", .text = src, .position = pointAfter(src, "on = v") })).?;
+    try testing.expect(std.mem.indexOf(u8, typed.contents.value, "v : _\n```\n`checked` of <x-a>, with the type of its use") != null);
+    const text = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/C.boink", .text = src, .position = pointAfter(src, "s = w") })).?;
+    try testing.expect(std.mem.indexOf(u8, text.contents.value, "w : Str") != null);
 }
 
 test "lsp_analyze: a key handler's parameter is an Html.KeyEvent (KE1); its fields come from the schema" {

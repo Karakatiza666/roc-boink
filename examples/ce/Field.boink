@@ -1,0 +1,11 @@
+<script lang="roc" component>
+# Custom elements in a component: its props and binds are values of the elements.
+Binds : { text : Str, on : Bool, level : U8 }
+
+Props : { label : Str, rows : List({ id : U64, name : Str }) }
+</script>
+
+<div class="field">
+	<x-text label={label} items={rows} help-text="{label}: {text}" bind:value={text}></x-text>
+	<x-switch checked={on} bind:level={level} onx-change|checked={|v| on = v}>{@render children()}</x-switch>
+</div>

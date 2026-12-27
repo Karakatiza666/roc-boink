@@ -38,6 +38,9 @@ pub const Bind = struct {
     /// `Sub.value`): `{ev} == "true"`, `F64.from_str({ev}) ?? 0`. Empty: the text itself.
     /// `{value}` is the path (a read of its old value), `{attr}` as in `value`.
     decode: []const u8 = "",
+    /// In place of `decode`, for a value that may not be of the field's type: a
+    /// `Try(_, [InvalidJson(Str)])` of `{ev}`. An `Err` writes nothing and is reported.
+    read: []const u8 = "",
     /// Not a binding: the error text for this name on this element. With `types` it is the
     /// error BIND TYPE, and `{type}` is the field's declared type.
     refuse: []const u8 = "",
@@ -84,6 +87,49 @@ pub const Bind = struct {
         return false;
     }
 };
+
+/// How a template gives values to a custom element (a tag with a hyphen) and reads them back
+/// (docs/BOINK_SCHEMA.md 11.2). A value is the hole `.<name>` and a bind the event `.<name>`:
+/// the runtime finds the property.
+pub const CustomElements = struct {
+    /// The module of the expressions here.
+    import: []const u8,
+    /// The attributes that are never a value: those that every HTML element has. A name that
+    /// ends in `*` stands for each name that starts so (`data-*`).
+    attributes: []const []const u8,
+    /// The wire of a value `{value}`: of a `Str`, a `Bool`, a number and any other type.
+    text: []const u8,
+    flag: []const u8,
+    number: []const u8,
+    json: []const u8,
+    /// The value of the event text `{ev}`, a `Try(_, [InvalidJson(Str)])`.
+    read: []const u8,
+    /// The entries of `bind:<name>` for any name, by the type of the field: `{name}` in `prop`
+    /// and `event` is the name.
+    bind: []const Bind,
+
+    pub fn isAttribute(c: *const CustomElements, name: []const u8) bool {
+        for (c.attributes) |x| {
+            if (std.mem.endsWith(u8, x, "*") and std.mem.startsWith(u8, name, x[0 .. x.len - 1])) return true;
+            if (eql(x, name)) return true;
+        }
+        return false;
+    }
+
+    /// The entry for a field of kind `ty` (null: unknown), with its `{name}` still to fill in.
+    pub fn bindFor(c: *const CustomElements, ty: ?Bind.Ty) *const Bind {
+        for (c.bind) |*b| if (b.types.len > 0 and b.takes(ty)) return b;
+        return &c.bind[c.bind.len - 1];
+    }
+};
+
+/// Whether `tag` is a custom element: it has a hyphen, and is no name that SVG and MathML have
+/// (HTML 4.13.2, "valid custom element name").
+pub fn isCustomTag(tag: []const u8) bool {
+    if (tag.len == 0 or !std.ascii.isLower(tag[0])) return false;
+    if (std.mem.indexOfScalar(u8, tag, '-') == null or std.mem.indexOfScalar(u8, tag, ':') != null) return false;
+    return !has(&.{ "annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format", "font-face-name", "missing-glyph" }, tag);
+}
 
 /// An attribute with its decoded static text: the `when` of a `Bind`, and the static
 /// attributes of an element that `bindOf` matches it against.
@@ -618,6 +664,9 @@ pub const Schema = struct {
     /// an event that is not in `events` compiles when the tag or the name has a hyphen. For a
     /// DOM runtime that listens to any event type (html), not for an open vocabulary.
     custom_events: bool = false,
+    /// The values and binds of custom elements (docs/BOINK_SCHEMA.md 11.2); null: a target that
+    /// runs no elements of JavaScript.
+    custom_elements: ?CustomElements = null,
     elements: []const Element = &.{},
     /// The attributes of every element (closed vocabulary).
     attributes: []const []const u8 = &.{},
@@ -1043,6 +1092,8 @@ pub const blitz: Schema = blk: {
     var s = html;
     s.name = "blitz";
     s.platforms = &.{"platforms/blitz"};
+    // Blitz runs no JavaScript.
+    s.custom_elements = null;
     if (s.form) |w| {
         var nw = w;
         nw.orphans = false;
