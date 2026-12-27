@@ -106,4 +106,20 @@ grep -h 'boink dev: build' "$l3.log" "$tpl.log"
 kill "${pids[0]}" 2>/dev/null
 wait "${pids[0]}" 2>/dev/null
 tests/plugin/dev.sh "$boink" "$roc" "$port" || bad=1
+# An app with `.export` (x86_64 Linux only, as the export): the pages as they are published, on
+# $port+1 once that session has ended. Its depth is that of tests/boink/site_export/app.
+if [ "$(uname -sm)" = "Linux x86_64" ]; then
+  kill "${pids[1]}" 2>/dev/null
+  wait "${pids[1]}" 2>/dev/null
+  ex=.tmp/dev-web/export/app
+  rm -rf "$ex"
+  mkdir -p "$ex"
+  cp -r tests/boink/site_export/app/. "$ex/"
+  printf '<div>\n\t<h1>Home</h1>\n\t<p id="home-text">This text of the home page is long enough to be a static part: home ONE.</p>\n</div>\n' > "$ex/routes/Page.boink"
+  sed -i 's#^\t<button id="count"#\t<p id="fixed">This text of each document is long enough to be a static part: doc ONE.</p>\n&#' "$ex/routes/docs/[slug]/Page.boink"
+  dev "$ex" "$((port + 1))"
+  PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+    timeout 150 node tests/e2e/dev_export.mjs "http://127.0.0.1:$((port + 1))/site" "$ex" || bad=1
+  grep -h 'boink dev: build' "$ex.log"
+fi
 exit $bad

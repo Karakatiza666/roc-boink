@@ -1713,6 +1713,12 @@ fn rowsOf(a: Allocator, ts: []const TestFile, app_roc: []const u8) ![]const u8 {
     return std.mem.replaceOwned(u8, a, text, try std.fmt.allocPrint(a, "{s}:", .{ts[0][0]}), "");
 }
 
+/// `gone` of the first file of `ts`.
+fn goneOf(a: Allocator, ts: []const TestFile, app_roc: []const u8) !bool {
+    const r = try find(a, try testApp(a, ts, app_roc));
+    return (try r.files[0].forGen(a, r.titles == null)).gone;
+}
+
 fn expectRow(rows: []const u8, want: []const u8) !void {
     var it = std.mem.splitScalar(u8, rows, '\n');
     while (it.next()) |l| if (std.mem.indexOf(u8, l, want) != null) return;
@@ -1935,6 +1941,11 @@ test "R7: the meet over the uses, and the content of a use" {
     try testing.expectEqualStrings("1:1  live  the whole file  it is in `{#if open}`: `open` is state (Page.boink:4:28)\n", try rowsOf(a, &.{ note, page("<Note label=\"a\" />{#if open}<Note label=\"b\" />{/if}") }, plain_app));
     // Only static content uses it.
     try testing.expectEqualStrings("1:1  html  the whole file  not in the wasm: only static content uses it, or nothing does\n", try rowsOf(a, &.{ note, page("<section><Note label=\"a\" /></section>") }, plain_app));
+    // Then the browser's copy has nothing of it, unless Roc code of the app names it.
+    for ([_]bool{ true, false }, [_][]const u8{ plain_app, plain_app ++ "\nnote = Note.ops\n" }) |gone, app| {
+        const files = [_]TestFile{ note, page("<section><Note label=\"a\" /></section>") };
+        try testing.expectEqual(gone, try goneOf(a, &files, app));
+    }
     // The content of a use whose component is live: where the component renders it decides.
     const card = "<script lang=\"roc\" component>\nBinds : { c : U64 }\n</script>\n<div>{c}{@render children()}</div>";
     const shut = "<script lang=\"roc\" component>\nBinds : { c : U64 }\n</script>\n<div>{#if c > 1}{@render children()}{/if}</div>";

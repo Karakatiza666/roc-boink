@@ -162,7 +162,7 @@ pub fn sources(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []c
 
 /// The imports of the file `path`: each `import "file"` into `out`; with `own` (the app's
 /// modules), each module that is a file beside it into `own` and `out`, once.
-fn imports(a: std.mem.Allocator, io: Io, path: []const u8, src: []const u8, out: *std.ArrayList(Source), own: ?*std.ArrayList([]const u8)) !void {
+pub fn imports(a: std.mem.Allocator, io: Io, path: []const u8, src: []const u8, out: *std.ArrayList(Source), own: ?*std.ArrayList([]const u8)) !void {
     const dir = std.fs.path.dirname(path) orelse ".";
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |line| {

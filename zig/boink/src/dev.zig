@@ -599,8 +599,10 @@ const Dev = struct {
         const made = if (Io.Dir.cwd().statFile(io, d.next, .{})) |_| true else |_| false;
         // roc exits 0 even when it reports errors, so its summary line decides (as in
         // scripts/roc-build-app.sh). A build with warnings only is good.
-        const good = res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
-        if (made and errorsIn(report) == 0 and (good or !d.site)) {
+        // With `.export` (its wasm has a key, rebuild.zig) the build is two programs: the exit code is of both.
+        const keyed = if (Io.Dir.cwd().statFile(io, try std.fmt.allocPrint(a, "{s}.key", .{d.next}), .{})) |_| true else |_| false;
+        const good = !keyed or res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
+        if (made and errorsIn(report) == 0 and good) {
             // BOINK_DEV_LINK: the program from the build's output, in its place (a device: in
             // the place of the program it gets).
             if (d.link) |script| {

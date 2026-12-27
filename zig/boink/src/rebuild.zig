@@ -21,6 +21,20 @@ pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []
     number(&h, statichtml.codeHash(src));
     var files: std.ArrayList(runnerm.Source) = .empty;
     try files.appendSlice(a, try runnerm.sources(a, io, dir, src));
+    // All modules of the copy, however they are imported: one too many costs a build, one too few
+    // would be an old program.
+    var own: std.ArrayList([]const u8) = .empty;
+    try runnerm.rocFiles(a, io, dir, "", &own);
+    std.mem.sort([]const u8, own.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.order(u8, x, y) == .lt;
+        }
+    }.lt);
+    for (own.items) |f| {
+        const path = try std.fs.path.join(a, &.{ dir, f });
+        try files.append(a, .{ .name = f, .path = path });
+        try runnerm.imports(a, io, path, cwd.readFileAlloc(io, path, a, .limited(64 << 20)) catch "", &files, null);
+    }
     // `--replace-dep OLD NEW`: the header has OLD.
     for (args, 0..) |x, i| if (std.mem.eql(u8, x, "--replace-dep") and i + 2 < args.len and !runnerm.isUrl(args[i + 2])) {
         const header = try std.fmt.allocPrint(a, "app [] {{ x: \"{s}\" }}", .{std.fs.path.basename(args[i + 2])});
@@ -133,7 +147,8 @@ test "key: the code of the copy, what it imports, a package, the host, the argum
     }.f;
     try put(&tmp, "copy/app.roc", "app [main] { pf: platform \"../pf/main.roc\", p: \"../p/main.roc\" }\nimport A\n");
     try put(&tmp, "copy/A.roc", "## hash 1\nimport \"../data.txt\" as d : Str\n\t# at 1:2\nx = 1\n");
-    try put(&tmp, "copy/Unused.roc", "x = 1\n");
+    try put(&tmp, "copy/sub/B.roc", "import \"b.txt\" as b : Str\n");
+    try put(&tmp, "copy/sub/b.txt", "1");
     try put(&tmp, "data.txt", "1");
     try put(&tmp, "p/main.roc", "package [] {}\n");
     try put(&tmp, "pf/main.roc", "platform \"\" packages { q: \"../q/main.roc\" }\n");
@@ -150,13 +165,14 @@ test "key: the code of the copy, what it imports, a package, the host, the argum
     var k = try now(a, root, dir, args);
     try testing.expectEqual(k, try now(a, root, dir, args));
     try testing.expect(k != try now(a, root, dir, &.{"--opt=size"}));
-    // Comments, and a module that nothing imports.
+    // Comments.
     try put(&tmp, "copy/A.roc", "## hash 2\nimport \"../data.txt\" as d : Str\n\t# at 3:4\nx = 1\n");
-    try put(&tmp, "copy/Unused.roc", "x = 2\n");
     try testing.expectEqual(k, try now(a, root, dir, args));
     for ([_][2][]const u8{
         .{ "copy/A.roc", "import \"../data.txt\" as d : Str\nx = 2\n" },
         .{ "data.txt", "2" },
+        .{ "copy/sub/B.roc", "import \"b.txt\" as b : Str\nx = 1\n" },
+        .{ "copy/sub/b.txt", "2" },
         .{ "p/main.roc", "package [] {} # 2\n" },
         .{ "q/main.roc", "package [] {} # 2\n" },
         .{ "pf/targets/wasm32/host.wasm", "22" },

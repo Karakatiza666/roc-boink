@@ -1024,6 +1024,45 @@ test "files of www/, with their types, and the history fallback" {
     try testing.expectEqualStrings("own", (try f.get("/favicon.svg")).body);
 }
 
+test "exported pages: a file for each URL, else 404.html with 404" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    try f.write("out/site/base", "/site\n");
+    try f.write("out/site/index.html", "shell");
+    try f.write("out/site/pages/index.html", "<p>home</p><xmp></body></xmp></body>");
+    try f.write("out/site/pages/docs/a b.html", "doc</body>");
+    try f.write("out/site/pages/404.html", "lost</body>");
+    try f.write("out/site/pages/sitemap.xml", "<map/>");
+    try f.write("out/site/secret.html", "secret");
+    try f.write("www/style.css", "a{}");
+    try f.s.post(.{ .reload = .{ .build = 3, .nokeep = "" } });
+    const tag = "<script type=\"module\" src=\"/__boink/dev.js?build=3\"></script>\n</body>";
+    for ([_][]const u8{ "/site", "/site/", "/site/index.html" }) |p| {
+        const r = try f.get(p);
+        try testing.expectEqual(200, r.status);
+        // At the end of the shell, not at the raw text of the page.
+        try testing.expectEqualStrings("<p>home</p><xmp></body></xmp>" ++ tag, r.body);
+    }
+    for ([_][]const u8{ "/site/docs/a%20b", "/site/docs/a%20b/", "/site/docs/a%20b.html", "/site/docs/a%20b/index.html" }) |p| {
+        const r = try f.get(p);
+        try testing.expectEqual(200, r.status);
+        try testing.expectEqualStrings("doc" ++ tag, r.body);
+        try testing.expect(r.has("content-type: text/html"));
+    }
+    for ([_][]const u8{ "/site/docs", "/site/nope", "/site/nope.css", "/site/docs/../../secret", "/site/%2e%2e/secret", "/site/docs//a%20b" }) |p| {
+        const r = try f.get(p);
+        try testing.expectEqual(404, r.status);
+        try testing.expectEqualStrings("lost" ++ tag, r.body);
+    }
+    const map = try f.get("/site/sitemap.xml");
+    try testing.expectEqualStrings("<map/>", map.body);
+    try testing.expectEqualStrings("a{}", (try f.get("/site/style.css")).body);
+    // The page says how new it is.
+    try f.s.post(.pages);
+    try testing.expect(contains((try f.get("/site/docs/a%20b")).body, "dev.js?build=3&pages=1\""));
+}
+
 test "no path leaves www/ or names a hidden file" {
     var f: Fixture = undefined;
     try f.init(15_000);
@@ -1177,19 +1216,24 @@ test "hello holds the current state" {
             try testing.expectEqualStrings(want, try e.next());
         }
     }.check;
-    try hello(&f, "event: hello\ndata: {\"build\":0,\"error\":\"\",\"specs\":null,\"nokeep\":\"\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":0,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}");
     try f.s.post(.{ .reload = .{ .build = 5, .nokeep = "why" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":null,\"nokeep\":\"why\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":null,\"nokeep\":\"why\",\"pages\":0}");
     try f.s.post(.{ .fail = "\x1b[1;31mbad\x1b[0m\nline" });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"bad\\nline\",\"specs\":null,\"nokeep\":\"why\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"bad\\nline\",\"specs\":null,\"nokeep\":\"why\",\"pages\":0}");
     try f.s.post(.{ .specs = .{ .build = 5, .seq = 1, .data = "d" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\",\"pages\":0}");
     // A file of www/ changed: the page loads the same build again and keeps its markup.
     try f.s.post(.{ .reload = .{ .build = 5, .nokeep = "why" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\",\"pages\":0}");
     try f.s.post(.{ .fail = "again" });
     try f.s.post(.{ .reload = .{ .build = 6, .nokeep = "" } });
-    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}");
+    // Static export: new pages of the same app end an error and keep the build.
+    try f.s.post(.{ .fail = "again" });
+    try f.s.post(.pages);
+    try f.s.post(.pages);
+    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":2}");
 }
 
 test "events reach every page, in order" {
@@ -1208,10 +1252,12 @@ test "events reach every page, in order" {
     try f.s.post(.{ .fail = "no" });
     const big: [20000]u8 = @splat('s');
     try f.s.post(.{ .specs = .{ .build = 1, .seq = 2, .data = &big } });
+    try f.s.post(.pages);
     for ([_]*Events{ &a, &b }) |e| {
         try testing.expectEqualStrings("event: reload\ndata: {\"build\":1,\"nokeep\":\"\"}", try e.next());
         try testing.expectEqualStrings("event: fail\ndata: {\"text\":\"no\"}", try e.next());
         try testing.expectEqualStrings("event: specs\ndata: {\"build\":1,\"seq\":2,\"data\":\"" ++ big ++ "\"}", try e.next());
+        try testing.expectEqualStrings("event: pages\ndata: {\"pages\":1}", try e.next());
     }
 }
 
@@ -1228,7 +1274,7 @@ test "a page too far behind gets hello again" {
         defer f.s.mutex.unlock(tio);
         for (1..ring_len + 2) |n| try f.s.postLocked(.{ .reload = .{ .build = @intCast(n), .nokeep = "" } });
     }
-    try testing.expectEqualStrings("event: hello\ndata: {\"build\":65,\"error\":\"\",\"specs\":null,\"nokeep\":\"\"}", try e.next());
+    try testing.expectEqualStrings("event: hello\ndata: {\"build\":65,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}", try e.next());
 }
 
 test "the ping, and a page that goes frees its connection" {

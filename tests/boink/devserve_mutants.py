@@ -8,6 +8,10 @@ import os, shutil, subprocess, sys
 muts = [
     ("base: the base is always /", 'const base = try x.siteBase();', 'const base: []const u8 = "/";'),
     ("fallback: a route of the page is 404", "if (!hasExtension(rest)) return x.page();", "if (false) return x.page();"),
+    ("lost: a wrong URL of an exported site has status 200", 'x.exportedPage("404.html", .not_found)', 'x.exportedPage("404.html", .ok)'),
+    ("page-dots: the path of a page can leave pages/", 'or eql(seg, "..")) return null;', ") return null;"),
+    ("page-end: the dev client is in the text of the page", 'std.mem.lastIndexOf(u8, html, "</body>")', 'std.mem.indexOf(u8, html, "</body>")'),
+    ("pages-count: a new page of the same app has no number", "s.state.pages += 1;", ""),
     ("subdir: a file of a www/ subdirectory is not served", "try parts.append(a, seg);\n", "if (parts.items.len > 0) return null;\n        try parts.append(a, seg);\n"),
     ("dotdot: the segment rule accepts ..", "if (seg.len == 0 or seg[0] == '.') return false;", 'if (seg.len == 0 or (seg[0] == \'.\' and !eql(seg, ".."))) return false;'),
     ("backslash: the segment rule accepts \\", 'std.mem.indexOfAny(u8, seg, "\\\\:\\x00")', 'std.mem.indexOfAny(u8, seg, ":\\x00")'),
