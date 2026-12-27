@@ -1,5 +1,17 @@
 ## Unreleased
 
+### Static export
+
+- `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. x86_64 Linux only in this version; not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
+- A page with a parameter gives the values to export as `pages` in its `<script>`. `pages` is now a name that boink knows in a page, also without export: an app that used it there for its own value must rename it.
+- Content that no user action can change is in the HTML files only and not in the wasm. There is nothing to mark, and a live component may stand anywhere. The build summary says how much text is in the wasm, and `boink explain` says why for each element.
+- A link gets the file of the next page and swaps it in; the running app and the state of its layouts stay. A URL with no file gets `404.html`, which shows the not-found page.
+- `boink dev` serves the pages of such an app as a host does, with real 404s. An edit of static text reaches the open page with no build.
+- `boink build` of such an app does not run roc when the code is that of the last build. `--no-cache` runs it.
+- New messages: EXPORT SITE, EXPORT HOST, EXPORT PAGE, EXPORT CRASH, EXPORT TEXT, WEB ORIGIN, STATIC SCRIPT.
+- `<boink:head>` holds `<meta>` and `<link>` elements for the `<head>` of a page that is rendered to HTML; `Html.head_of` gives them to a server. Other content is HEAD ELEMENT.
+- A web app without `.export` loads a little more JavaScript: about 400 bytes (gzip) for a routed app, about 200 for one without routes.
+
 ### Mandelbrot
 
 - `examples/mandelbrot` and `examples/blitz/mandelbrot` name the released bundles of 0.0.9, and so does `packages/mandelbrot` its `core`, so `boink dev app.roc` of the released boink runs them. The tests build them on the source tree: `scripts/source-deps.sh` also reads the headers of the local packages of an app.
