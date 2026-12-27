@@ -118,6 +118,7 @@
 - A plugin does not get the `README.md` of the app directory. The markdown plugin made it a component, so a brace in it stopped the build.
 - `boink build`: when the output path in `Build.roc` changes, the build no longer removes files in the new directory that have the name of a file of the last build. It names the old output in a note. `Web.single` removes the file of the last build in the same directory.
 - `boink explain` and `boink emit` of a file that is not a template, such as `app.roc`, say so and name the template. They told about capital letters, or crashed on a short name.
+- `boink <command> --help` and `-h` print the usage of the command and exit 0, for every command. Before, `check` without roc said "cannot run roc", `emit` and `explain` took `--help` for a module name, and `lsp` started the server. `check`, `build`, `test` and `run` print roc's help after their own; `boink run app.roc --help` still gives `--help` to the app.
 
 ### Docs
 
