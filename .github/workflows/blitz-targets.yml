@@ -31,7 +31,7 @@
 #                     [blitz-jobs] ok guard_is_per_thread
 #                     [blitz-jobs] ok interrupt_stops_a_pure_loop
 #                     [blitz-jobs] ok sched-unit (N tests)
-#                     [blitz-jobs] 9 runs, 0 failed
+#                     [blitz-jobs] 12 runs, 0 failed
 name: blitz-targets
 on:
   workflow_dispatch:
@@ -340,7 +340,7 @@ jobs:
           set -o pipefail
           mkdir -p .tmp/ci-logs
           bash .tmp/blitz-test/run.sh .tmp/blitz-test 2>&1 | tee .tmp/ci-logs/jobs.log
-          grep -qxF '[blitz-jobs] 9 runs, 0 failed' .tmp/ci-logs/jobs.log
+          grep -qxF '[blitz-jobs] 12 runs, 0 failed' .tmp/ci-logs/jobs.log
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

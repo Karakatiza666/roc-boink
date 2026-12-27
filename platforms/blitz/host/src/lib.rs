@@ -219,5 +219,5 @@ mod no_app {
             }
         )*};
     }
-    none!(roc_init roc_view roc_render roc_job roc_keep_load roc_keep_save roc_drop_model roc_frame roc_frame_spec);
+    none!(roc_init roc_view roc_render roc_job roc_service roc_keep_load roc_keep_save roc_drop_model roc_frame roc_frame_spec);
 }

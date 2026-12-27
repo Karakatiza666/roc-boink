@@ -52,6 +52,10 @@
 - [GUIDE](docs/GUIDE.md): the state of a layout lasts as long as the app, not as long as the layout is mounted.
 - The tutorial has six new tracks, 34 lessons: routes (the file router, params, layouts, search, guards), assets (`www/`, your own `index.html`, images and SVG, bundled files, `Build.roc`, markdown pages), data (loads, effects, forms, persist, workers), templates, motion and phone. The lessons for the web and the desktop are corrected where they were out of date, and `desktop/05-pages` is a routed app. `scripts/tutorial-check.sh` checks the new tracks, and `scripts/ci.sh` has the step `tutorial-phone`.
 
+### Changed
+
+- DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
+
 ## 0.0.9 (2026-12-26)
 
 ### Breaking
