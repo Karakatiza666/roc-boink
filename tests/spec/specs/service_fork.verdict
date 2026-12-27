@@ -1,0 +1,7 @@
+test "service fork: phases, no chunks, one chunk, a new stamp, shared bytes, a crash, a close, pool 4"
+ok 1 click css "#fork"
+ok 2 until 30000 expect-text css "#log" "fork: 24:656346208 zero 1:1108 40:737167123 poke:16/16 4:206556838 lost: boom in a chunk refused same echo 123"
+ok 3 click css "#close"
+ok 4 until 30000 expect-text css "#log" "fork: 24:656346208 zero 1:1108 40:737167123 poke:16/16 4:206556838 lost: boom in a chunk refused same echo 123, close: 8:505138935 refused 24:656346208 same"
+ok 5 expect-law
+passed 5 of 5

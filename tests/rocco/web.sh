@@ -5,6 +5,9 @@
 # - rocks (rocks/app.roc on packages/rocco): rocks/web.mjs, the B0 pass criteria of rocconstein,
 #   built with --opt=speed (the pass run) and --opt=dev (counts logged only). The pass run counts
 #   2000 frames, so that the script fits the 600 s of a ci.sh job; give 10000 for the bar of B0.
+# - phys (phys/app.roc on packages/rocco): phys/web.mjs, the forking physics service
+#   (RoccoWorker.phys) with web pools of 1 and 4 lanes and in shuffle mode, against the
+#   sequential path.
 # Needs scripts/fetch-rocconstein.sh and `zig build host` first. No Playwright: nothing runs.
 # Usage: tests/rocco/web.sh [roc] [frames]. Work files: .tmp/rocco-web/.
 set -euo pipefail
@@ -39,4 +42,7 @@ for opt in speed dev; do
 done
 timeout 400 "$node" tests/rocco/rocks/web.mjs "$work/rocks-speed.wasm" "$frames" || bad=1
 timeout 200 "$node" tests/rocco/rocks/web.mjs "$work/rocks-dev.wasm" 600 dev || bad=1
+
+scripts/roc-build-app.sh "$roc" speed tests/rocco/phys/app.roc "$work/phys-speed.wasm" || { echo "rocco-web: phys did not build" >&2; exit 1; }
+timeout 300 "$node" tests/rocco/phys/web.mjs platforms/web/www "$work/phys-speed.wasm" || bad=1
 exit $bad

@@ -114,11 +114,19 @@ if (site) {
   check(now.terminated === s.terminated + 1, `and its worker ends (${JSON.stringify(now)})`);
 
   await job(page, 'missing', 'missing: lost: no job missing', 100);
+  s = await stats();
   await job(page, 'boom', 'boom: lost: boom in a job', 100);
+  now = await stats();
+  check(now.terminated === s.terminated, `a crash in a job ends no lane: it makes its instance again (${JSON.stringify(now)})`);
   await job(page, 'many', 'many: 45, many: 190, many: 435, many: 780, many: 1225, many: 1770', 100);
   now = await stats();
-  const limit = await page.evaluate(() => Math.max(1, Math.min(4, navigator.hardwareConcurrency - 1)));
+  const limit = await page.evaluate(() => Math.max(1, Math.min(16, navigator.hardwareConcurrency - 1)));
   check(now.started - now.terminated <= limit && now.queued === 0, `the pool has at most ${limit} workers (${JSON.stringify(now)})`);
+  // Lanes keep their instance: more jobs start no new lane (kept instances, F5).
+  s = await stats();
+  for (let i = 0; i < 4; i++) await job(page, 'many', 'many: 45, many: 190, many: 435, many: 780, many: 1225, many: 1770', 100);
+  now = await stats();
+  check(now.started === s.started && now.terminated === s.terminated, `24 more jobs start no lane (${JSON.stringify(s)} then ${JSON.stringify(now)})`);
   check(errors.length === 0, `no page errors (${errors.join('; ')})`);
 
   const csp = await open('?csp');

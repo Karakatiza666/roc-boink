@@ -79,14 +79,18 @@ Camera :: [].{
 	step : Camera.View, U32 -> FloatExp
 	step = |view, height| view.span.times(FloatExp.from_f64(1.0 / height.max(1).to_f64()))
 
-	## The kernel for a pixel size: F32 while F32 has the digits, then perturbation, then with
-	## the bilinear approximation, which costs more than it saves above a pixel of `2^-52` (the
-	## kernel without it, `Math.shallow`, is several times faster a turn).
+	## The smallest pixel of `Math.shallow`, perturbation in F32 with no table, as a power of 2. It could draw `2^-60`; the samples and the
+	## places between two levels keep some room to that.
+	plain_to : I32
+	plain_to = -58
+
+	## The kernel for a pixel size: F32 while F32 has the digits, then perturbation in F32, then in floatexp with
+	## the bilinear approximation. Down to `plain_to` the second is 3 to 4 times faster a pixel than the third, and no less exact.
 	method : FloatExp -> [Direct, Perturb, Bla]
 	method = |pixel|
 		if pixel.e >= -16 {
 			Direct
-		} else if pixel.e >= -52 {
+		} else if pixel.e >= Camera.plain_to {
 			Perturb
 		} else {
 			Bla
@@ -218,11 +222,11 @@ Camera :: [].{
 	}
 
 	## How much wider than the view (`reach`) the table of a new reference is, in powers of 2:
-	## room for 20 octaves of zoom out, but never wider than the view at a pixel of `2^-52`, where
+	## room for 20 octaves of zoom out, but never wider than the view at a pixel of `2^plain_to`, where
 	## the table stops being used. A wider radius only makes entries hold less often, and costs
 	## next to nothing while the absolute radius is far below `2^-40`. At least 2 for pans.
 	widening : FloatExp -> I32
-	widening = |pixel| (-52 - pixel.e).max(2).min(20)
+	widening = |pixel| (Camera.plain_to - pixel.e).max(2).min(20)
 
 	## Whether `reference` still serves `view` on a `width` by `height` surface: precise enough,
 	## long enough (or it left the disk), near enough (`far`), and (with `table`) a table whose
@@ -253,7 +257,7 @@ Camera :: [].{
 	wants : Camera.Reference, Camera.View, U32, U32, Bool -> Bool
 	wants = |reference, view, width, height, table| {
 		pixel = Camera.step(view, height)
-		ending = table and pixel.e < -54 and {
+		ending = table and pixel.e < Camera.plain_to - 2 and {
 			need = Camera.reach(pixel, width, height, Camera.offset(reference, view, pixel))
 			FloatExp.order_relative_to(need.times_pow2(2), reference.radius) == After
 		}
@@ -419,7 +423,7 @@ expect {
 # A span of 3 on a 300 pixel surface is shallow; deeper views take the other kernels.
 expect Camera.method(Camera.step(Camera.home, 300)) == Direct and Camera.limit(Camera.step(Camera.home, 300)) == 300
 
-expect Camera.method({ m: 1, e: -20 }) == Perturb and Camera.method({ m: 1, e: -53 }) == Bla and Camera.limit({ m: 1, e: -100 }) == 4900
+expect Camera.method({ m: 1, e: -20 }) == Perturb and Camera.method({ m: 1, e: -58 }) == Perturb and Camera.method({ m: 1.99, e: -59 }) == Bla and Camera.limit({ m: 1, e: -100 }) == 4900
 
 expect Camera.precision({ m: 1, e: 0 }) == 2 and Camera.precision({ m: 1, e: -100 }) == 4
 
@@ -473,7 +477,7 @@ expect {
 		and !Camera.fits(reference, Camera.zoom(view, 200, 1.0e-30, { x: 0, y: 0 }), 300, 200, Bool.False)
 }
 
-# The table of a request is `2^(-52 - e)` wider than the view, from `2^2` to `2^20`.
+# The table of a request is `2^(-58 - e)` wider than the view, from `2^2` to `2^20`.
 expect {
 	widened = |e| {
 		view = { ..Camera.home, span: { m: 1, e: e + 8 } }
@@ -482,8 +486,8 @@ expect {
 		radius = { m: F32.from_bits(request.radius_m), e: request.radius_e }
 		radius.e - need.e == Camera.widening(Camera.step(view, 256)) and radius.m == need.m
 	}
-	widened(-20) and widened(-53) and widened(-60) and widened(-72) and widened(-100)
-		and Camera.widening({ m: 1, e: -20 }) == 2 and Camera.widening({ m: 1, e: -53 }) == 2 and Camera.widening({ m: 1, e: -60 }) == 8 and Camera.widening({ m: 1, e: -100 }) == 20 and Camera.widening({ m: 1, e: -400 }) == 20
+	widened(-20) and widened(-59) and widened(-66) and widened(-78) and widened(-100)
+		and Camera.widening({ m: 1, e: -20 }) == 2 and Camera.widening({ m: 1, e: -59 }) == 2 and Camera.widening({ m: 1, e: -66 }) == 8 and Camera.widening({ m: 1, e: -100 }) == 20 and Camera.widening({ m: 1, e: -400 }) == 20
 }
 
 # With a table, the radius must cover the view and be at most `2^22` above it: a zoom out of 19
@@ -514,13 +518,13 @@ expect {
 		and !Camera.wants(reference, out(19), 64, 48, Bool.False)
 }
 
-# Above a pixel of `2^-54` nothing is asked early: the zoom out soon takes no table.
+# Above a pixel of `2^-60` nothing is asked early: the zoom out soon takes no table.
 expect {
-	view = { ..Camera.home, im: Camera.number(1.0, 4), re: Camera.number(0.0, 4), span: { m: 1, e: -47 } }
+	view = { ..Camera.home, im: Camera.number(1.0, 4), re: Camera.number(0.0, 4), span: { m: 1, e: -53 } }
 	request = Camera.request(view, 64, 64, Bool.True, None)
 	reference = Camera.made(request, Camera.orbit_job(request))
 	panned = Camera.pan(view, 64, 20, 0)
-	Camera.step(view, 64).e == -53 and !Camera.wants(reference, view, 64, 64, Bool.True) and !Camera.wants(reference, panned, 64, 64, Bool.True)
+	Camera.step(view, 64).e == -59 and !Camera.wants(reference, view, 64, 64, Bool.True) and !Camera.wants(reference, panned, 64, 64, Bool.True)
 }
 
 # A new table at the same center needs no new orbit; a longer orbit or a far view does.

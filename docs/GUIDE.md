@@ -435,7 +435,7 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 
 ### Which hosts answer
 
-| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150, 151) | Other GPU kinds (132 to 139, 143 to 149) |
+| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150 to 152) | Other GPU kinds (132 to 139, 143 to 149) |
 |---|---|---|---|---|
 | Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
 | Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
@@ -550,12 +550,23 @@ open_counter! = |io| {
 	}
 	Ok({})
 }
+
+add! : Io(Model), Worker.Port, List(U8) => Try({}, [Canceled])
+add! = |io, port, bytes| {
+	match Worker.call!(io, port, bytes) {
+		Ok(answer) => io.write!(|m| { ..m, sum: Str.from_utf8(answer) ?? "" })
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => io.write!(|m| { ..m, sum: Worker.message(e) })
+	}
+	Ok({})
+}
 ```
 
 | Call | What it does |
 |---|---|
 | `Worker.service(name, start, step)` | A service for `main.services`. `start` makes the first state from the start bytes; `step` gives the next state and the answer of one message |
 | `Worker.open!(io, service, bytes)` | Starts the service on its own thread and gives its `Worker.Port`. `Lost(text)` when `start` gives an error or crashes, or the name is not in `services` |
+| `Worker.call!(io, port, bytes)` | Sends one message and waits for its answer, from any task. `Lost(text)` when the service crashes on it, `Refused` when the port is closed or its service was lost, `Canceled` when the task is canceled (the service steps the message all the same) |
 | `Worker.close!(io, port)` | Stops the service. Its later messages are refused |
 
 A service does not belong to the task that opened it: it lives until `close!` or the end of the app. It steps its messages one at a time, in order, and gives one answer for each. The state is held in the step's closure, so the state type stays hidden and a step changes the state in place, with no copy. A service that crashes is lost, and its port refuses messages.
@@ -3250,7 +3261,7 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 | File | What it is |
 |---|---|
-| `index.html`, `404.html` | The shell: your `www/index.html` (boink adds its tags before `</head>`; it needs one `id="app"` element and no script of its own: WEB SHELL otherwise), or boink's own with `<title>` the app name and a link for each top-level `www/*.css`. `404.html` has the same bytes, for a URL that no file has |
+| `index.html`, `404.html` | The shell: your `www/index.html` (boink adds its tags before `</head>`; it needs one `id="app"` element and no script of its own: WEB SHELL otherwise; what the element holds, such as `Loading`, shows until the app starts), or boink's own with `<title>` the app name and a link for each top-level `www/*.css`. `404.html` has the same bytes, for a URL that no file has |
 | `about.html` and `about/index.html` | The same shell, once for each static route of `routes/` (`about/`, `(auth)/login/`, `[[lang]]/docs/` without its value, `posts/[...rest]/` without a rest), so a host that serves `/about` from `about.html` and one that serves it from `about/index.html` both find it. A route with a parameter has no file: its URLs are answered by the host's fallback (`404.html`), and the router shows the page. With `.urls(Hash)` there is only `index.html` |
 | `_boink/boot.js` | The boot boink writes, the one stable name: it mounts the app and names the hashed files (the flags are the URL less the base, and the history index; an `id="boink-flags"` element of a server-rendered page wins and hydrates) |
 | `_boink/runtime.<hash>.js`, `app.<hash>.wasm`, `router.<hash>.js` | The runtime, the wasm and the add-ons. The name has the first 8 hex digits of the SHA-256 of the content, so a deploy never mixes an old runtime with a new wasm: serve `_boink/*` as immutable and the rest with revalidation |
@@ -3258,7 +3269,7 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 A site with no icon of its own gets the Boink logo as its favicon: boink writes `favicon.svg` and `favicon.ico` at the root and adds two `<link rel="icon">` tags to the shell (a new project from `boink new` has no `www/`, so it gets the logo). An app that has its own keeps it, and boink adds no file and no tag: a `<link rel="icon">` (or `shortcut icon`) in your `www/index.html`, or a `www/favicon.ico` or `www/favicon.svg`. A `Web.single` file gets no default icon. The files are same-origin, so the shell's CSP allows them.
 
-The shells carry `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; ...">` (not when your `www/index.html` has its own; an app with `core.Worker` jobs also gets `worker-src blob:`), and preload the runtime and the wasm. An app with no `routes/` at base `/` has relative URLs (`_boink/boot.js`), so the site works under any path; a routed app, or a base, has absolute URLs with the base, because one shell answers `/docs/posts/7` and `/docs/about`. The storage prefix is `<base>:`, the same for every build. The paths of the last build are in `.boink/<app>/site-manifest`: the next build removes exactly those, and no file of yours in the directory. `boink site --wasm=app.wasm app.roc` writes the site of a wasm that was built already (`boink build --output=x.wasm` writes the wasm only, as before).
+The shells carry `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; ...">` (not when your `www/index.html` has its own; an app with `core.Worker` jobs also gets `worker-src blob:`), and preload the runtime and the wasm. An app with no `routes/` at base `/` has relative URLs (`_boink/boot.js`), so the site works under any path; a routed app, or a base, has absolute URLs with the base, because one shell answers `/docs/posts/7` and `/docs/about`. The storage prefix is `<base>:`, the same for every build. The paths of the last build are in `.boink/<app>/site-manifest`: the next build removes exactly those, and no file of yours in the directory. When the output path changes, the old output stays, and the build names it in a note. `boink site --wasm=app.wasm app.roc` writes the site of a wasm that was built already (`boink build --output=x.wasm` writes the wasm only, as before).
 
 #### Host configs
 
@@ -3413,7 +3424,7 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 
 ### The markdown plugin
 
-The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below). Add it to `Build.roc`:
+The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below), except `README.md`. Add it to `Build.roc`:
 
 ```roc
 md: "../../plugins/markdown/main.roc",

@@ -17,6 +17,8 @@
 //! | Resize | paint (a window) or the end of a turn (no window) sees a new size and wakes `resized!` with a completion; the new texture is made by kind 129, on the main stack of the turn: no Roc and no new texture in paint |
 //! | Frame | a window: a redraw of the canvas's window, the answer after the canvas painted; no window: one frame of 16 ms |
 //! | Gone | a surface whose element left the document is freed at the end of the turn, with what it owns |
+//! | Cache | the bind groups and texture views of command lists are kept (`bindcache.rs`); a free, a new surface texture and a lost device drop them |
+//! | Frame lists | release builds push no error scope around them (P7): the uncaptured-error callback collects their errors (`captured`), and a list with one before its submit is not submitted; task lists and debug builds keep the scopes |
 
 use crate::completion::{Completion, Queue, Waiter};
 use crate::store::mutant;
@@ -25,6 +27,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
 use blitz_dom::NodeId;
 use wgpu_context::DeviceHandle;
+
+#[path = "bindcache.rs"]
+pub(crate) mod bindcache;
+
+/// The cache of the command lists' bind groups and views.
+pub(crate) type BindCache = bindcache::Cache<wgpu::BindGroup, wgpu::TextureView>;
 
 /// An answer of a GPU kind.
 pub struct Reply {
@@ -75,7 +83,7 @@ pub(crate) struct Surf {
     w: u32,
     h: u32,
     /// A new texture (kind 128, a resize) makes a new number; the widget registers it again.
-    version: u64,
+    pub(crate) version: u64,
     /// The size paint saw last, when it differs from the texture's.
     seen: Option<(u32, u32)>,
     owned: Vec<u64>,
@@ -95,6 +103,8 @@ pub(crate) enum Obj {
     Surface(Box<Surf>),
     /// A read's mapping buffer, dropped on the main stack.
     Staging { _buf: wgpu::Buffer },
+    /// Entries that left the cache, dropped on the main stack.
+    Cached { _groups: Vec<wgpu::BindGroup>, _views: Vec<wgpu::TextureView> },
 }
 
 /// A device and its instance: wgpu compares devices by their id in their instance, and with
@@ -131,6 +141,12 @@ pub(crate) struct Gpu {
     dead: Vec<Obj>,
     poll: Option<(mpsc::Sender<Job>, std::thread::JoinHandle<()>)>,
     version: u64,
+    /// The bind groups and views of command lists.
+    pub(crate) binds: BindCache,
+    /// The ids of the surfaces in `h`.
+    surfaces: Vec<u64>,
+    /// The canvas found last for a name: the selector runs again when it left.
+    canvases: HashMap<String, (usize, NodeId)>,
 }
 
 thread_local! {
@@ -180,6 +196,46 @@ pub(crate) fn scoped<T>(d: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, Re
     }
 }
 
+/// Whether frame lists run in error scopes too: in debug builds, as on the native hosts.
+pub(crate) const FRAME_SCOPES: bool = cfg!(debug_assertions);
+
+thread_local! {
+    /// Some while `captured` runs on this thread: the first uncaptured error of it.
+    static CAPTURE: RefCell<Option<Option<wgpu::Error>>> = const { RefCell::new(None) };
+}
+
+/// The uncaptured-error callback of the app's device. Outside `captured` it does what wgpu's own
+/// handler does (the error ends the process).
+pub(crate) fn on_uncaptured(e: wgpu::Error) {
+    let outside = CAPTURE.with(|c| match c.borrow_mut().as_mut() {
+        Some(first) => {
+            first.get_or_insert(e);
+            None
+        }
+        None => Some(e),
+    });
+    if let Some(e) = outside {
+        panic!("wgpu error: {e}");
+    }
+}
+
+/// Whether `captured` runs on this thread and has an error.
+pub(crate) fn capture_hit() -> bool {
+    CAPTURE.with(|c| matches!(*c.borrow(), Some(Some(_))))
+}
+
+/// Run `f` with no error scope: its value, or what the uncaptured-error callback got on this
+/// thread while it ran (wgpu reports an error inside the call that failed).
+pub(crate) fn captured<T>(f: impl FnOnce() -> T) -> Result<T, Reply> {
+    CAPTURE.with(|c| *c.borrow_mut() = Some(None));
+    let v = f();
+    match CAPTURE.with(|c| c.borrow_mut().take()).flatten() {
+        None => Ok(v),
+        Some(e @ wgpu::Error::OutOfMemory { .. }) => Err(fail(8, e.to_string())),
+        Some(e) => Err(fail(9, e.to_string())),
+    }
+}
+
 /// The features a GPU device asks for, where its adapter has them: timestamps, for the GPU time
 /// of a sent list (`game.rs`).
 pub(crate) fn features() -> wgpu::Features {
@@ -211,6 +267,7 @@ fn service() -> Result<Dev, String> {
         ..Default::default()
     }))
     .map_err(|e| format!("no GPU device: {e}"))?;
+    device.on_uncaptured_error(Arc::new(on_uncaptured));
     let lost = Arc::new(Mutex::new(None));
     let l = lost.clone();
     device.set_device_lost_callback(move |_, why| *l.lock().unwrap_or_else(|e| e.into_inner()) = Some(if why.is_empty() { "device lost".into() } else { why }));
@@ -227,6 +284,9 @@ impl Gpu {
                 _ => return self.add(obj, Owner::App),
             }
         }
+        if matches!(obj, Obj::Surface(_)) {
+            self.surfaces.push(id);
+        }
         self.h.insert(id, (obj, owner));
         id
     }
@@ -235,13 +295,16 @@ impl Gpu {
     /// call it); the waiters of a surface are woken (their kinds then answer 9).
     fn free(&mut self, id: u64) {
         let Some((obj, _)) = self.h.remove(&id) else { return };
+        self.evict(id);
         match obj {
             Obj::Pipeline { ref key, .. } | Obj::Render { ref key, .. } => {
                 self.cache.remove(key);
                 self.dead.push(obj);
             }
             Obj::Surface(mut s) => {
+                self.surfaces.retain(|x| *x != id);
                 self.names.remove(&s.name);
+                self.canvases.remove(&s.name);
                 for (w, q) in s.resize.drain(..).chain(s.frames.drain(..)) {
                     q.push(Completion::new(w, 9, 0, Vec::new(), Vec::new()));
                 }
@@ -252,6 +315,23 @@ impl Gpu {
             }
             o => self.dead.push(o),
         }
+    }
+
+    /// The cached bind groups and views of `id` go to `dead` (no wgpu call: a fiber may free).
+    fn evict(&mut self, id: u64) {
+        let Ok(id) = u32::try_from(id) else { return };
+        let (groups, views) = self.binds.evict(id);
+        if !groups.is_empty() || !views.is_empty() {
+            self.dead.push(Obj::Cached { _groups: groups, _views: views });
+        }
+    }
+
+    /// The surfaces in the order of their opening.
+    fn surfaces(&self) -> impl Iterator<Item = (u64, &Surf)> {
+        self.surfaces.iter().filter_map(|id| match self.h.get(id) {
+            Some((Obj::Surface(s), _)) => Some((*id, &**s)),
+            _ => None,
+        })
     }
 
     pub(crate) fn dev(&self) -> Option<&Dev> {
@@ -511,6 +591,19 @@ pub fn paint(name: &str, on: &DeviceHandle, w: u32, h: u32) -> Option<(wgpu::Tex
 
 /// The `<canvas data-gpu=NAME>` of an open window: its window and node.
 pub(crate) fn find(name: &str) -> Option<(usize, NodeId)> {
+    // The node found before, while it is still that canvas: no selector runs.
+    if let Some((k, node)) = with(|g| g.canvases.get(name).copied()) {
+        if node_alive(k, node, name) {
+            return Some((k, node));
+        }
+        with(|g| g.canvases.remove(name));
+    }
+    let found = select(name)?;
+    with(|g| g.canvases.insert(name.to_string(), found));
+    Some(found)
+}
+
+fn select(name: &str) -> Option<(usize, NodeId)> {
     let b = crate::ui::all();
     for k in b.open() {
         let Some(v) = crate::ui::win(k) else { continue };
@@ -548,14 +641,7 @@ fn size_of(k: usize, node: NodeId, name: &str) -> Option<(u32, u32)> {
 pub fn end_turn() {
     let dead = with(|g| std::mem::take(&mut g.dead));
     drop(dead);
-    let surfaces: Vec<(u64, usize, NodeId, String, (u32, u32), bool)> = with(|g| {
-        g.h.iter()
-            .filter_map(|(id, (o, _))| match o {
-                Obj::Surface(s) => Some((*id, s.win, s.node, s.name.clone(), (s.w, s.h), !s.resize.is_empty())),
-                _ => None,
-            })
-            .collect()
-    });
+    let surfaces: Vec<(u64, usize, NodeId, String, (u32, u32), bool)> = with(|g| g.surfaces().map(|(id, s)| (id, s.win, s.node, s.name.clone(), (s.w, s.h), !s.resize.is_empty())).collect());
     for (id, k, node, name, size, waits) in surfaces {
         match size_of(k, node, &name) {
             None if !node_alive(k, node, &name) => with(|g| g.free(id)),
@@ -575,14 +661,7 @@ pub fn end_turn() {
 
 /// Before a command list: a `Target` surface takes the size of its canvas, with the old picture.
 pub(crate) fn sync_targets() {
-    let targets: Vec<(u64, usize, NodeId, String)> = with(|g| {
-        g.h.iter()
-            .filter_map(|(id, (o, _))| match o {
-                Obj::Surface(s) if s.target => Some((*id, s.win, s.node, s.name.clone())),
-                _ => None,
-            })
-            .collect()
-    });
+    let targets: Vec<(u64, usize, NodeId, String)> = with(|g| g.surfaces().filter(|(_, s)| s.target).map(|(id, s)| (id, s.win, s.node, s.name.clone())).collect());
     for (id, k, node, name) in targets {
         let Some((w, h)) = size_of(k, node, &name).filter(|_| !mutant("render-target-size-kept")) else { continue };
         with(|g| {
@@ -598,13 +677,16 @@ pub(crate) fn sync_targets() {
                 queue.push(Completion::new(wt, 200, 0, Vec::new(), Vec::new()));
             }
             g.version = version;
+            g.evict(id);
         });
     }
 }
 
 /// The canvas is still in its window's document with its name.
 fn node_alive(k: usize, node: NodeId, name: &str) -> bool {
-    crate::ui::win(k).and_then(|v| v.base().get_node(node).map(|n| n.flags.is_in_document() && n.attr(blitz_dom::LocalName::from("data-gpu")) == Some(name))).unwrap_or(false)
+    crate::ui::win(k)
+        .and_then(|v| v.base().get_node(node).map(|n| n.flags.is_in_document() && n.element_data().is_some_and(|e| &*e.name.local == "canvas") && n.attr(blitz_dom::LocalName::from("data-gpu")) == Some(name)))
+        .unwrap_or(false)
 }
 
 /// Spec host only (`host gpu-task`): the handles whose owner is a task.
@@ -656,6 +738,9 @@ pub fn shutdown() {
         let _ = thread.join();
     }
     let all = with(|g| {
+        g.binds.clear();
+        g.surfaces.clear();
+        g.canvases.clear();
         g.names.clear();
         g.cache.clear();
         let mut out: Vec<Obj> = g.h.drain().map(|(_, (o, _))| o).collect();
@@ -727,6 +812,22 @@ pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -
     }
 }
 
+/// The kinds that make and free a handle, for tests: a test has no scheduler, so no main stack
+/// to call.
+#[cfg(test)]
+pub(crate) fn test_kind(kind: u32, num: u64, text: &str, body: &[u8]) -> Reply {
+    with(|g| match kind {
+        121 => pipeline(g, num, text, body),
+        123 => buffer(g, kind, num, text, body),
+        127 => {
+            g.free(num);
+            done(0, "")
+        }
+        131 => texture(g, num, text, body),
+        _ => fail(3, "not a test kind"),
+    })
+}
+
 /// A new handle of owner `Task` goes to the running task's scope.
 fn own(r: Reply, text: &str, kind: u32, io: &mut dyn TaskIo) -> Reply {
     let o = if kind == 123 { text.split('\t').nth(1).unwrap_or("") } else { text };
@@ -749,6 +850,7 @@ pub(crate) fn open(g: &mut Gpu) -> Open {
             // The main window's device: Vello's shared one, or the main window's own with BOINK_SHARED_GPU=0.
             let Some((_, h)) = g.windows_seen.iter().find(|(k, _)| *k == 0) else { return Open::Wait };
             let adapter = adapter_text(&h.adapter.get_info());
+            h.device.on_uncaptured_error(Arc::new(on_uncaptured));
             g.dev = Some(Ok(Dev { instance: h.instance.clone(), device: h.device.clone(), queue: h.queue.clone(), adapter, lost: Arc::new(Mutex::new(None)) }));
         } else {
             g.dev = Some(service());
@@ -757,7 +859,10 @@ pub(crate) fn open(g: &mut Gpu) -> Open {
     match &g.dev {
         Some(Err(why)) => Open::Answer(fail(6, why.clone())),
         Some(Ok(d)) => match d.lost.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            Some(why) => Open::Answer(fail(11, why)),
+            Some(why) => {
+                g.binds.clear();
+                Open::Answer(fail(11, why))
+            }
             None => Open::Ready,
         },
         None => Open::Wait,
@@ -1129,6 +1234,9 @@ fn resized(id: u64, known: &str, io: &mut dyn TaskIo) -> Reply {
             let size = size_of(k, node, &name);
             with(|g| {
                 let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+                if size.is_some_and(|now| g.h.get(&id).is_some_and(|(o, _)| matches!(o, Obj::Surface(s) if (s.w, s.h) != now))) {
+                    g.evict(id);
+                }
                 let Some((Obj::Surface(s), _)) = g.h.get_mut(&id) else { return Err(stale(id)) };
                 match size {
                     Some((w, h)) if (w, h) != (s.w, s.h) => {

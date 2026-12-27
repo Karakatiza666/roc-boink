@@ -14,7 +14,7 @@ The **shell** is the HTML page that starts your app. Boink writes a plain one. W
 <div id="app"></div>
 ```
 
-The shell needs `</head>`, and exactly one element with `id="app"`: the app mounts there. Keep that element empty, because boink adds the page after what is already in it. Do not add a script that starts the app. Boink adds its own tags just before `</head>`. A shell that breaks these rules stops the build with the error `WEB SHELL`.
+The shell needs `</head>`, and exactly one element with `id="app"`: the app mounts there. What you put inside that element, such as `Loading...`, shows until the app starts, and then the app takes its place. Do not add a script that starts the app. Boink adds its own tags just before `</head>`. A shell that breaks these rules stops the build with the error `WEB SHELL`.
 
 **Stylesheets are now yours to link.** Boink adds no CSS link to your shell, so a `.css` file that you do not link is not used. Any path works, such as `css/page.css`.
 

@@ -41,7 +41,7 @@ The full rules are in [what a web build writes](../../../docs/GUIDE.md#what-a-we
 ## Try it
 
 - Build and open `app.html` from your file manager. Click the button.
-- Write `Web.site("public")`, build, and look in `public/`.
+- Write `Web.site("public")`, build, and look in `public/`. The old `app.html` stays, and boink tells you so.
 - Write `Web.site("dist").base("/docs")`, build, and open `dist/index.html` in your editor: the addresses start with `/docs/`.
 
 Next: [6. Markdown](../06-markdown)

@@ -27,6 +27,16 @@ fn sleepMs(ms: u64) void {
     _ = std.c.nanosleep(&ts, null);
 }
 
+/// Wait until `check(ctx)` holds: a counter wait (no time is asserted). Gives up after a long
+/// bound so that a broken build fails and does not hang.
+fn until(ctx: anytype, comptime check: fn (@TypeOf(ctx)) bool) !void {
+    var n: u32 = 0;
+    while (!check(ctx)) : (n += 1) {
+        if (n > 20000) return error.Timeout;
+        sleepMs(1);
+    }
+}
+
 fn expect200(a: *gpu.Answer) !void {
     if (a.status != 200) {
         std.debug.print("[present-test] status {d}: {s}\n", .{ a.status, a.text });
@@ -41,7 +51,16 @@ const Fix = struct {
     ids: ui.Ids = .{},
 
     fn init(slots: u8) !?Fix {
-        const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+        return initWith(.{ .slots = slots }, null);
+    }
+
+    fn initWith(popts: gpu.present.Options, log: ?*gpu.EventLog) !?Fix {
+        return initScopes(popts, log, null);
+    }
+
+    /// `frame_scopes`: `gpu.Options.frame_scopes` (null: on in Debug builds).
+    fn initScopes(popts: gpu.present.Options, log: ?*gpu.EventLog, frame_scopes: ?bool) !?Fix {
+        const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend(), .log = log, .frame_scopes = frame_scopes });
         var a = s.call(120, 0, "", "", 0);
         defer a.deinit(gpa);
         if (a.status == 6) {
@@ -51,7 +70,7 @@ const Fix = struct {
             return null;
         }
         try expect200(&a);
-        const p = try Present.start(gpa, s, .{ .slots = slots });
+        const p = try Present.start(gpa, s, popts);
         const win = try p.addOffscreen(W, H);
         return .{ .s = s, .p = p, .win = win };
     }
@@ -189,8 +208,12 @@ const Canvas = struct {
     color: u64,
 
     fn init(s: *gpu.Service) !Canvas {
-        const t = try s.submit(128, 0, "canvas", "", 1);
-        s.surfaceReady("canvas", .none, 16, 16);
+        return initNamed(s, "canvas");
+    }
+
+    fn initNamed(s: *gpu.Service, name: []const u8) !Canvas {
+        const t = try s.submit(128, 0, name, "", 1);
+        s.surfaceReady(name, .none, 16, 16);
         var sf = s.wait(t);
         defer sf.deinit(gpa);
         try expect200(&sf);
@@ -240,8 +263,9 @@ test "present: the canvas texture of the app is drawn after the frame list of it
     try std.testing.expectEqual(@as(u64, 0), f.p.statsNow().late);
 }
 
-test "present: two records per window and the gate: the canvas is never newer than the record" {
-    var f = try Fix.init(2) orelse return error.SkipZigTest;
+test "present: two records per window and the gate: the canvas is never newer than the record (T-gate-1, T-gate-3)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initWith(.{ .slots = 2 }, &log) orelse return error.SkipZigTest;
     defer f.deinit();
     const cv = try Canvas.init(f.s);
     var out1: [W * H * 4]u8 = undefined;
@@ -260,7 +284,12 @@ test "present: two records per window and the gate: the canvas is never newer th
     try quad(r2, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 64, 32, white, null);
     try r2.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out2);
     const s2 = try f.p.hand(r2);
-    sleepMs(150);
+    // G has seen the list of frame 2 and held it at its gate.
+    try until(f.s, struct {
+        fn c(s: *gpu.Service) bool {
+            return s.pipeStats().gate_waits >= 1;
+        }
+    }.c);
     f.p.testKeepRecords(false);
     f.p.wait(s1);
     f.p.wait(s2);
@@ -268,6 +297,93 @@ test "present: two records per window and the gate: the canvas is never newer th
     try expectPx(&out1, 8, 8, .{ 200, 0, 0, 255 });
     try expectPx(&out2, 8, 8, .{ 0, 0, 200, 255 });
     try std.testing.expectEqual(@as(u32, 2), f.p.freeSlots(f.win));
+    // The list of frame 2 writes the canvas of record 1: it ran after P submitted record 1.
+    const sub = log.find(.rec_submit, s1) orelse return error.NoEvent;
+    const run2 = log.find(.list_run, 2) orelse return error.NoEvent;
+    try std.testing.expect(sub < run2);
+    try std.testing.expectEqual(@as(u64, 0), f.s.pipeStats().gate_open_early);
+}
+
+test "present: the gate is per surface: a list that writes another canvas runs at once (T-gate-2)" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const a = try Canvas.initNamed(f.s, "ca");
+    const b = try Canvas.initNamed(f.s, "cb");
+    var out: [W * H * 4]u8 = undefined;
+    f.p.testKeepRecords(true);
+    try a.send(f.p, 1, .{ 200, 0, 0, 255 });
+    const r1 = try f.record(1);
+    try quad(r1, .{ .canvas = .{ .handle = a.handle } }, .over, 0, 0, W, H, white, null);
+    try r1.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+    const s1 = try f.p.hand(r1);
+    // List 2 writes canvas B only: it runs while P still keeps record 1.
+    try b.send(f.p, 2, .{ 0, 0, 200, 255 });
+    try std.testing.expect(f.s.waitFrameRun(2, 20000));
+    try std.testing.expectEqual(@as(u64, 0), f.p.finishedCount());
+    try std.testing.expectEqual(@as(u64, 1), f.s.pipeStats().gate_open_early);
+    f.p.testKeepRecords(false);
+    f.p.wait(s1);
+    try std.testing.expect(r1.readsOk());
+    try expectPx(&out, 8, 8, .{ 200, 0, 0, 255 });
+}
+
+test "present: the gate keeps the order of the queue: a kind behind a gated list waits (T-gate-4)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initWith(.{ .slots = 2 }, &log) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    f.p.testKeepRecords(true);
+    const r1 = try f.record(0);
+    try quad(r1, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, W, H, white, null);
+    const s1 = try f.p.hand(r1);
+    try cv.send(f.p, 2, .{ 0, 0, 200, 255 });
+    const t = try f.s.submit(137, 0, "", "", 0);
+    try until(f.s, struct {
+        fn c(s: *gpu.Service) bool {
+            return s.pipeStats().gate_waits >= 1;
+        }
+    }.c);
+    if (f.s.take(t)) |x| {
+        var y = x;
+        y.deinit(gpa);
+        return error.TestUnexpectedResult;
+    }
+    f.p.testKeepRecords(false);
+    f.p.wait(s1);
+    var ans = f.s.wait(t);
+    defer ans.deinit(gpa);
+    try expect200(&ans);
+    const run2 = log.find(.list_run, 2) orelse return error.NoEvent;
+    const answered = log.find(.answer, t) orelse return error.NoEvent;
+    try std.testing.expect(run2 < answered);
+}
+
+test "present: the gate falls back to all records when a record samples 9 canvases (T-gate-5)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initWith(.{ .slots = 2 }, &log) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const a = try Canvas.initNamed(f.s, "ca");
+    const b = try Canvas.initNamed(f.s, "cb");
+    f.p.testKeepRecords(true);
+    const r1 = try f.record(0);
+    try quad(r1, .{ .canvas = .{ .handle = a.handle } }, .over, 0, 0, 8, 8, white, null);
+    // 8 more canvas handles (no such surface: stale draws) overflow the 8 samples of a record.
+    for (0..8) |i| try quad(r1, .{ .canvas = .{ .handle = 100000 + i } }, .over, 0, 0, 8, 8, white, null);
+    const s1 = try f.p.hand(r1);
+    // List 2 writes canvas B, which record 1 does not name: with the overflow it still waits.
+    try b.send(f.p, 2, .{ 0, 0, 200, 255 });
+    try until(f.s, struct {
+        fn c(s: *gpu.Service) bool {
+            return s.pipeStats().gate_waits >= 1;
+        }
+    }.c);
+    f.p.testKeepRecords(false);
+    f.p.wait(s1);
+    try std.testing.expect(f.s.waitFrameRun(2, 20000));
+    const sub = log.find(.rec_submit, s1) orelse return error.NoEvent;
+    const run2 = log.find(.list_run, 2) orelse return error.NoEvent;
+    try std.testing.expect(sub < run2);
+    try std.testing.expectEqual(@as(u64, 0), f.s.pipeStats().gate_open_early);
 }
 
 test "present: a hidden window keeps the ops and the targets of its records" {
@@ -324,11 +440,11 @@ test "present: a new window size configures the window again" {
 test "present: the device lock defers the rounds of G while P holds it" {
     var f = try Fix.init(2) orelse return error.SkipZigTest;
     defer f.deinit();
-    f.s.dev.lockP();
+    f.s.dev.lockP(.both);
     const t = try f.s.submit(137, 0, "", "", 0);
     sleepMs(40);
     const early = f.s.take(t);
-    f.s.dev.unlockP(f.s);
+    f.s.dev.unlockP(.both, f.s);
     if (early) |a| {
         var x = a;
         x.deinit(gpa);
@@ -337,6 +453,388 @@ test "present: the device lock defers the rounds of G while P holds it" {
     var a = f.s.wait(t);
     defer a.deinit(gpa);
     try expect200(&a);
+}
+
+// ------------------------------------------------------------------ test tools (frame-pipelining.md 12)
+
+const Wakes = struct {
+    m: gpu.Lock = .{},
+    last: ?gpu.present.Event = null,
+    throttled: u32 = 0,
+
+    fn wake(ctx: ?*anyopaque, ev: gpu.present.Event) void {
+        const w: *Wakes = @ptrCast(@alignCast(ctx.?));
+        w.m.lock();
+        defer w.m.unlock();
+        w.last = ev;
+        if (ev.kind == .throttled) w.throttled += 1;
+    }
+};
+
+test "present: a fake surface: outdated and lost configure again, both records present (T-surface-1)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initWith(.{ .slots = 2 }, &log) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const fw = try f.p.addFake(W, H, &.{ .outdated, .ok, .lost, .ok });
+    const before = f.p.statsNow();
+    var out: [W * H * 4]u8 = undefined;
+    var seqs: [2]u64 = undefined;
+    for (&seqs, 0..) |*sq, i| {
+        const r = f.p.record(fw, W, H, 0) orelse return error.NoFreeRecord;
+        try quad(r, .none, .over, 0, 0, W, H, .{ @intCast(10 + i), 20, 30, 255 }, null);
+        if (i == 1) try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+        sq.* = try f.p.hand(r);
+    }
+    // P waits at the latch, as in a Fifo acquire, until the test lets it through.
+    try until(.{ f.p, fw }, struct {
+        fn c(x: struct { *Present, u32 }) bool {
+            return x[0].fakeState(x[1]).waiting == 1;
+        }
+    }.c);
+    try std.testing.expectEqual(@as(u64, 0), f.p.fakeState(fw).presents);
+    f.p.fakeRelease(fw, 4);
+    f.p.wait(seqs[1]);
+    const st = f.p.statsNow();
+    try std.testing.expectEqual(before.reconfigured + 2, st.reconfigured);
+    try std.testing.expectEqual(before.presented + 2, st.presented);
+    const fs = f.p.fakeState(fw);
+    try std.testing.expectEqual(@as(u64, 4), fs.acquires);
+    try std.testing.expectEqual(@as(u64, 2), fs.presents);
+    try expectPx(&out, 8, 8, .{ 11, 20, 30, 255 });
+    // The order of one record in the log.
+    for (seqs) |sq| {
+        const take = log.find(.rec_take, sq) orelse return error.NoEvent;
+        const acq = log.find(.acquire, sq) orelse return error.NoEvent;
+        const sub = log.find(.rec_submit, sq) orelse return error.NoEvent;
+        const pre = log.find(.present, sq) orelse return error.NoEvent;
+        try std.testing.expect(take < acq and acq < sub and sub < pre);
+    }
+}
+
+test "present: a fake surface: a timeout throttles the window and opens the gate (T-surface-2)" {
+    var wakes: Wakes = .{};
+    var f = try Fix.initWith(.{ .slots = 2, .wake = Wakes.wake, .ctx = &wakes }, null) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    const fw = try f.p.addFake(W, H, &.{.timeout});
+    f.p.fakeRelease(fw, 1);
+    const r = f.p.record(fw, W, H, 0) orelse return error.NoFreeRecord;
+    try quad(r, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, W, H, white, null);
+    const sq = try f.p.hand(r);
+    // The list after the record waits for it; it runs once P skipped the record.
+    try cv.send(f.p, 3, .{ 1, 2, 3, 255 });
+    f.p.wait(sq);
+    try std.testing.expect(f.s.waitFrameRun(3, 20000));
+    const st = f.p.statsNow();
+    try std.testing.expectEqual(@as(u64, 1), st.throttled);
+    try std.testing.expectEqual(@as(u64, 0), f.p.fakeState(fw).presents);
+    // The wake comes after the record is back (`wait` can return first).
+    try until(&wakes, struct {
+        fn c(w: *Wakes) bool {
+            w.m.lock();
+            defer w.m.unlock();
+            return w.throttled >= 1;
+        }
+    }.c);
+    wakes.m.lock();
+    defer wakes.m.unlock();
+    try std.testing.expectEqual(@as(u32, 1), wakes.throttled);
+    try std.testing.expectEqual(gpu.present.Event.Kind.throttled, wakes.last.?.kind);
+}
+
+test "present: P waits for a frame list with no polling quantum (T-wait-1)" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    f.s.testCloseLatch();
+    try cv.send(f.p, 1, .{ 0, 9, 0, 255 });
+    const r = try f.record(1);
+    try quad(r, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 8, 8, white, null);
+    const sq = try f.p.hand(r);
+    try until(f.s, struct {
+        fn c(s: *gpu.Service) bool {
+            return s.pipeStats().frame_waiters == 1;
+        }
+    }.c);
+    const a = f.s.pipeStats();
+    // Setup only: P waits a while; no wake may come in that time.
+    sleepMs(40);
+    f.s.testOpenLatch();
+    f.p.wait(sq);
+    const b = f.s.pipeStats();
+    try std.testing.expect(b.frame_wakes - a.frame_wakes <= b.frame_signals - a.frame_signals);
+    try std.testing.expectEqual(@as(u64, 0), f.p.statsNow().late);
+}
+
+test "present: a canvas that G resizes while P holds it for a record is drawn as it was (T-canvas-1)" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    var out: [W * H * 4]u8 = undefined;
+    try cv.send(f.p, 1, .{ 200, 0, 0, 255 });
+    f.p.testPauseCanvas(true);
+    const r = try f.record(1);
+    try quad(r, .{ .canvas = .{ .handle = cv.handle, .filter = .nearest } }, .over, 0, 0, W, H, white, null);
+    try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+    const sq = try f.p.hand(r);
+    // P holds a reference to the canvas texture, not yet encoded.
+    try until(f.p, struct {
+        fn c(p: *Present) bool {
+            return p.canvasWaiting() == 1;
+        }
+    }.c);
+    try std.testing.expectEqual(@as(i64, 1), f.s.canvasRefs());
+    // G replaces the storage texture of the canvas (a new size) and releases the old one.
+    f.s.surfaceResized("canvas", 32, 32);
+    f.s.sync();
+    f.p.testPauseCanvas(false);
+    f.p.wait(sq);
+    try std.testing.expect(r.readsOk());
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+    try expectPx(&out, 8, 8, .{ 200, 0, 0, 255 });
+    try std.testing.expectEqual(@as(i64, 0), f.s.canvasRefs());
+    // The next record draws the new texture: the old picture where it fits, zero outside.
+    const r2 = try f.record(0);
+    try quad(r2, .{ .canvas = .{ .handle = cv.handle, .filter = .nearest } }, .over, 0, 0, W, H, white, null);
+    try f.show(r2, &out);
+    try expectPx(&out, 8, 8, .{ 200, 0, 0, 255 });
+    try expectPx(&out, 60, 28, .{ 0, 0, 0, 0 });
+    try std.testing.expectEqual(@as(i64, 0), f.s.canvasRefs());
+}
+
+/// An allocator that never gives memory back and writes zeros over what is freed: a read after
+/// free sees 0 (a gate count of 0 holds every gated list), so the fault shows in the test.
+const Poison = struct {
+    fn alloc(_: *anyopaque, n: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
+        return gpa.vtable.alloc(gpa.ptr, n, a, ra);
+    }
+    fn resize(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) bool {
+        return gpa.vtable.resize(gpa.ptr, m, a, n, ra);
+    }
+    fn remap(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
+        return gpa.vtable.remap(gpa.ptr, m, a, n, ra);
+    }
+    fn free(_: *anyopaque, m: []u8, _: std.mem.Alignment, _: usize) void {
+        @memset(m, 0);
+    }
+    const vtable: std.mem.Allocator.VTable = .{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
+    var dummy: u8 = 0;
+    const allocator: std.mem.Allocator = .{ .ptr = &dummy, .vtable = &vtable };
+};
+
+test "present: stop with a gated list queued: the list runs after P is gone (T-stop-1)" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+    var a = s.call(120, 0, "", "", 0);
+    defer a.deinit(gpa);
+    if (a.status == 6) {
+        s.stop();
+        if (required()) return error.NoAdapter;
+        return error.SkipZigTest;
+    }
+    try expect200(&a);
+    const cv = try Canvas.init(s);
+    const p = try Present.start(Poison.allocator, s, .{ .slots = 2 });
+    const win = try p.addOffscreen(W, H);
+    // P keeps record 1; G stops at the latch; the list of frame 5 waits for record 1, behind it.
+    p.testKeepRecords(true);
+    const r = p.record(win, W, H, 0) orelse return error.NoFreeRecord;
+    try quad(r, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, 8, 8, white, null);
+    _ = try p.hand(r);
+    s.testCloseLatch();
+    try cv.send(p, 5, .{ 1, 2, 3, 255 });
+    // P draws record 1 and goes; its memory is zeros now.
+    p.stop();
+    try std.testing.expect(!s.presentAttached());
+    s.testOpenLatch();
+    // The list runs: G does not read the count of a stopped P.
+    const ran = s.waitFrameRun(5, 5000);
+    if (!ran) return error.TestUnexpectedResult; // G is stuck at the gate: no `s.stop` (it would wait)
+    s.stop();
+}
+
+fn deferred1(s: *gpu.Service) bool {
+    return s.pipeStats().g_deferred >= 1;
+}
+
+test "present: the scope lock: a scoped kind of G waits while P encodes; its error is its own (T-lock-2)" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const before = f.s.uncapturedErrors();
+    // The test takes the scope lock as P does around its encode.
+    f.s.dev.lockP(.scope);
+    const t = try f.s.submit(121, 1, "this is not WGSL", "main\n64\n0 rw 4\n", 0);
+    try until(f.s, deferred1);
+    const early = f.s.take(t);
+    f.s.dev.unlockP(.scope, f.s);
+    if (early) |a| {
+        var x = a;
+        x.deinit(gpa);
+        return error.TestUnexpectedResult;
+    }
+    var a = f.s.wait(t);
+    defer a.deinit(gpa);
+    try std.testing.expectEqual(@as(u32, 9), a.status);
+    try std.testing.expectEqual(before, f.s.uncapturedErrors());
+    // P draws a record after it, with no error.
+    var out: [W * H * 4]u8 = undefined;
+    const r = try f.record(0);
+    try quad(r, .none, .over, 0, 0, W, H, .{ 1, 2, 3, 255 }, null);
+    try f.show(r, &out);
+    try expectPx(&out, 8, 8, .{ 1, 2, 3, 255 });
+}
+
+test "present: the scope lock: a frame list with no error scope runs while P encodes (T-lock-3)" {
+    var f = try Fix.initScopes(.{ .slots = 2 }, null, false) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    f.s.dev.lockP(.scope);
+    var l = try cv.list(.{ 5, 6, 7, 255 });
+    defer l.deinit();
+    try f.s.frameList(l.b.items, 1, false);
+    const ran = f.s.waitFrameRun(1, 20000);
+    f.s.dev.unlockP(.scope, f.s);
+    try std.testing.expect(ran);
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+}
+
+fn waitingAt(x: struct { *Present, u32 }) bool {
+    return x[0].fakeState(x[1]).waiting == 1;
+}
+
+fn presentingAt(x: struct { *Present, u32 }) bool {
+    return x[0].fakeState(x[1]).presenting == 1;
+}
+
+fn configuringAt(x: struct { *Present, u32 }) bool {
+    return x[0].fakeState(x[1]).configuring == 1;
+}
+
+/// G ran the frame list `frame`, or deferred a round after `before` rounds were deferred: either
+/// answers the question of a lock test at once, with no wait for a time.
+const RanOrDeferred = struct {
+    s: *gpu.Service,
+    frame: u64,
+    before: u64,
+
+    fn check(x: RanOrDeferred) bool {
+        return x.s.waitFrameRun(x.frame, 0) or x.s.pipeStats().g_deferred > x.before;
+    }
+};
+
+test "present: full overlap: G runs a frame list and a kind while P waits in an acquire (T-lock-1)" {
+    // Frame lists with an error scope: a round of G needs both locks, and P holds none of them
+    // while it waits for an image (wgpu-core 30).
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initScopes(.{ .slots = 2 }, &log, true) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    const fw = try f.p.addFake(W, H, &.{});
+    const r = f.p.record(fw, W, H, 0) orelse return error.NoFreeRecord;
+    try quad(r, .none, .over, 0, 0, W, H, white, null);
+    const sq = try f.p.hand(r);
+    try until(.{ f.p, fw }, waitingAt);
+    const before = f.s.pipeStats().g_deferred;
+    // A list that writes no canvas of the record, then a kind: both while P is in the acquire.
+    var l = try cv.list(.{ 5, 6, 7, 255 });
+    defer l.deinit();
+    try f.s.frameList(l.b.items, 1, false);
+    try until(RanOrDeferred{ .s = f.s, .frame = 1, .before = before }, RanOrDeferred.check);
+    try std.testing.expect(f.s.waitFrameRun(1, 0));
+    var a = f.s.call(137, 0, "", "", 0);
+    defer a.deinit(gpa);
+    try expect200(&a);
+    try std.testing.expectEqual(before, f.s.pipeStats().g_deferred);
+    const fs = f.p.fakeState(fw);
+    try std.testing.expectEqual(@as(u32, 1), fs.waiting);
+    try std.testing.expectEqual(@as(u64, 0), fs.presents);
+    f.p.fakeRelease(fw, 1);
+    f.p.wait(sq);
+    try std.testing.expectEqual(@as(u64, 1), f.p.fakeState(fw).presents);
+    // The order in the log: G submitted the list before P had its image.
+    const sub = log.find(.list_submit, 1) orelse return error.NoEvent;
+    const acq = log.find(.acquire, sq) orelse return error.NoEvent;
+    const pre = log.find(.present, sq) orelse return error.NoEvent;
+    try std.testing.expect(sub < acq and acq < pre);
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+}
+
+test "present: full overlap: G submits frame f + 1 while P presents frame f (T-lock-4)" {
+    var log: gpu.EventLog = .{};
+    var f = try Fix.initScopes(.{ .slots = 2 }, &log, true) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    const fw = try f.p.addFake(W, H, &.{});
+    var out: [W * H * 4]u8 = undefined;
+    try cv.send(f.p, 1, .{ 200, 0, 0, 255 });
+    // Record 1 samples the canvas; P stops in its present, after the submit.
+    f.p.fakeHold(fw, .present, true);
+    f.p.fakeRelease(fw, 1);
+    const r = f.p.record(fw, W, H, 1) orelse return error.NoFreeRecord;
+    try quad(r, .{ .canvas = .{ .handle = cv.handle, .filter = .nearest } }, .over, 0, 0, W, H, white, null);
+    try r.read(0, .{ .x = 0, .y = 0, .w = W, .h = H }, &out);
+    const sq = try f.p.hand(r);
+    try until(.{ f.p, fw }, presentingAt);
+    const before = f.s.pipeStats().g_deferred;
+    // The list of frame 2 writes the canvas that record 1 sampled: its gate is open (P submitted),
+    // and G runs it while P is in the present.
+    try cv.send(f.p, 2, .{ 0, 0, 200, 255 });
+    try until(RanOrDeferred{ .s = f.s, .frame = 2, .before = before }, RanOrDeferred.check);
+    try std.testing.expect(f.s.waitFrameRun(2, 0));
+    try std.testing.expectEqual(before, f.s.pipeStats().g_deferred);
+    const fs = f.p.fakeState(fw);
+    try std.testing.expectEqual(@as(u32, 1), fs.presenting);
+    try std.testing.expectEqual(@as(u64, 0), fs.presents);
+    f.p.fakeHold(fw, .present, false);
+    f.p.wait(sq);
+    try std.testing.expect(r.readsOk());
+    // Record 1 shows the canvas of frame 1: its submit went before the list of frame 2.
+    try expectPx(&out, 8, 8, .{ 200, 0, 0, 255 });
+    const rsub = log.find(.rec_submit, sq) orelse return error.NoEvent;
+    const lsub = log.find(.list_submit, 2) orelse return error.NoEvent;
+    const pre = log.find(.present, sq) orelse return error.NoEvent;
+    try std.testing.expect(rsub < lsub and lsub < pre);
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+    try std.testing.expectEqual(@as(i64, 0), f.s.canvasRefs());
+}
+
+test "present: a configure keeps the surface lock: no round of G while P configures (T-lock-5)" {
+    // Frame lists with no error scope: a round of G needs only the surface lock.
+    var f = try Fix.initScopes(.{ .slots = 2 }, null, false) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const cv = try Canvas.init(f.s);
+    const fw = try f.p.addFake(W, H, &.{.outdated});
+    f.p.fakeHold(fw, .configure, true);
+    f.p.fakeRelease(fw, 2);
+    const r = f.p.record(fw, W, H, 0) orelse return error.NoFreeRecord;
+    try quad(r, .none, .over, 0, 0, W, H, white, null);
+    const sq = try f.p.hand(r);
+    try until(.{ f.p, fw }, configuringAt);
+    const before = f.s.pipeStats().g_deferred;
+    var l = try cv.list(.{ 5, 6, 7, 255 });
+    defer l.deinit();
+    try f.s.frameList(l.b.items, 1, false);
+    try until(RanOrDeferred{ .s = f.s, .frame = 1, .before = before }, RanOrDeferred.check);
+    const early = f.s.waitFrameRun(1, 0);
+    f.p.fakeHold(fw, .configure, false);
+    try std.testing.expect(!early);
+    f.p.wait(sq);
+    try std.testing.expect(f.s.waitFrameRun(1, 20000));
+    const st = f.p.fakeState(fw);
+    try std.testing.expectEqual(@as(u64, 1), st.presents);
+    try std.testing.expectEqual(@as(u64, 2), st.acquires);
+    try std.testing.expect(f.s.pipeStats().g_deferred > before);
+    try std.testing.expectEqual(@as(u32, 0), f.s.uncapturedErrors());
+}
+
+test "present: Options.latency is 1 by default, 2 at most" {
+    {
+        var f = try Fix.init(2) orelse return error.SkipZigTest;
+        defer f.deinit();
+        try std.testing.expectEqual(@as(u32, 1), f.p.latency());
+    }
+    var f = try Fix.initWith(.{ .latency = 9 }, null) orelse return error.SkipZigTest;
+    defer f.deinit();
+    try std.testing.expectEqual(@as(u32, 2), f.p.latency());
 }
 
 // ------------------------------------------------------------------ a real swapchain (X11)

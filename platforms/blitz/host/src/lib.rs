@@ -69,6 +69,9 @@ pub mod fragment;
 pub mod goldens;
 // The frame loop and the GPU command list of core `Frame` and `Encoder`.
 pub mod game;
+/// The frame counters of the spec host (perf-010 T6, T7).
+#[cfg(feature = "spec")]
+pub mod framestats;
 /// No usable GPU (GP1): the line the app ends with.
 pub mod gpu;
 /// The GPU kinds 120 to 137 (`GpuDevice`, `Gpu`, `Render`).
@@ -219,5 +222,5 @@ mod no_app {
             }
         )*};
     }
-    none!(roc_init roc_view roc_render roc_job roc_keep_load roc_keep_save roc_drop_model roc_frame roc_frame_spec);
+    none!(roc_init roc_view roc_render roc_job roc_service roc_keep_load roc_keep_save roc_drop_model roc_frame roc_frame_spec);
 }

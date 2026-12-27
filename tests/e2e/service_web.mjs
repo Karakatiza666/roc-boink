@@ -4,6 +4,7 @@
 //   - a service keeps its state between messages, answers in order, and refuses after close;
 //   - two services of one name keep two states; each has a worker of its own, ended by close;
 //   - a crash is `Lost` and later messages are refused; a failed start and a missing name are `Lost`;
+//   - a service whose steps fork gives the answers of the sequential path;
 //   - probe PH0: a 16 MB state stepped 400 times in the kept instance, in place, against a
 //     control that copies the state each step (the times of the steps in the worker).
 // With `--site <dir>` it serves a built site instead and runs one service there (the mark of
@@ -78,6 +79,9 @@ await run('two', 'two: 1 11 2 12');
 await run('boom', 'boom: 1 lost: boom in a service refused');
 await run('missing', 'missing: lost: no service missing');
 await run('picky', 'picky: lost: no start bytes');
+// A service whose steps fork (Forks.roc): two phases, no chunks, a crash in a chunk, and the
+// answers of `Worker.run_turn` with no host.
+await run('fork', 'fork: 6 8 10 zero 12 lost: boom in a chunk refused same');
 s = await stats();
 check(s.services === 0, `no service is left open (${JSON.stringify(s)})`);
 

@@ -9,13 +9,17 @@
 //! | --- | --- |
 //! | UI | takes a free record of a window (`record`), writes it, hands it (`hand`); hands the frame list of each turn with `frameList`, before the record of that turn |
 //! | P | per record, in hand order: waits until G ran the frame list of `Record.frame`, runs the texture ops, acquires, encodes, submits, presents, then gives the record back (`Event.done`) |
-//! | G | the `gpu.Service` thread; a frame list waits until P has submitted the records handed before it, so the queue keeps "UI pass of frame f" before "app work of frame f + 1" |
+//! | G | the `gpu.Service` thread; a frame list waits until P has submitted the records handed before it that sample a surface that the list writes, so the queue keeps "UI pass of frame f" before "app work of frame f + 1" on each canvas |
 //!
 //! The gate is what makes 2 records per window correct: without it, G writes the canvas of frame
 //! f + 1 before P samples it for the record of frame f (spike DVP0: newer content in 47 to 61 of 74
-//! checks with 2 records, none with 1).
+//! checks with 2 records, none with 1). It is per surface (docs/design/perf/frame-pipelining.md 4):
+//! a list that writes no canvas of an earlier record runs at once.
 //!
-//! P holds the device lock (`gpu.DeviceLock`) around its wgpu calls, and pushes no error scope.
+//! P holds the scope lock (`gpu.DeviceLock`) around its create and encode calls, and the surface
+//! lock too around configure; it pushes no error scope. Acquire and present take no lock
+//! (wgpu-core 30): G encodes and submits frame f + 1 while P waits for an image or presents frame
+//! f (frame-pipelining.md step 7).
 //! Stop P (`stop`) before the service.
 const std = @import("std");
 const gpu = @import("gpu.zig");
@@ -51,6 +55,10 @@ pub const Options = struct {
     test_delay_ms: u32 = 0,
     /// Test hook: the record with this number is reported as `throttled` (0: none).
     test_throttle: u64 = 0,
+    /// `desiredMaximumFrameLatency` of a window surface: 1 (the default, a UI first host) or 2
+    /// (one more image in flight: more tolerance to a slow frame, about one refresh more input
+    /// latency). On DVUI the app sets it (`Dvui.latency`).
+    latency: u8 = 1,
 };
 
 fn noWake(_: ?*anyopaque, _: Event) void {}
@@ -66,9 +74,70 @@ pub const Stats = struct {
     stale: u64 = 0,
     /// Records whose frame list did not run in 2 s.
     late: u64 = 0,
+    /// Configures after an Outdated or Lost acquire.
+    reconfigured: u64 = 0,
+};
+
+/// One scripted acquire of a fake surface (`Present.addFake`).
+pub const FakeAcquire = enum { ok, timeout, outdated, lost };
+
+/// What a fake surface counts (`Present.fakeState`).
+pub const FakeState = struct {
+    /// P waits at the latch now (in place of a Fifo wait).
+    waiting: u32 = 0,
+    /// P waits in a present now (`fakeHold(.present)`).
+    presenting: u32 = 0,
+    /// P waits in a configure now, with both device locks (`fakeHold(.configure)`).
+    configuring: u32 = 0,
+    acquires: u64 = 0,
+    presents: u64 = 0,
+};
+
+/// Where P can be held on a fake surface (`Present.fakeHold`).
+pub const FakeStop = enum { present, configure };
+
+/// A fake surface: an offscreen texture with a script of acquire results and a latch. Each acquire
+/// takes one permit of the latch (`fakeRelease`) with no device lock, as a Fifo acquire blocks on
+/// wgpu-core 30. A present and a configure (Outdated, Lost) can be held too (`fakeHold`).
+const Fake = struct {
+    script: [16]FakeAcquire = undefined,
+    n: usize = 0,
+    at: usize = 0,
+    permits: u32 = 0,
+    hold: std.EnumArray(FakeStop, bool) = .initFill(false),
+    state: FakeState = .{},
 };
 
 const max_slots = 2;
+
+/// The canvas handles that a record samples (its `.draw` steps), at most 8, else `all`.
+const Samples = struct {
+    h: [gpu.GateSnap.max]u64 = undefined,
+    n: u8 = 0,
+    all: bool = false,
+
+    fn of(r: *const uiframe.Record) Samples {
+        var s: Samples = .{};
+        for (r.steps.items) |st| switch (st) {
+            .draw => |d| switch (d.source) {
+                .canvas => |cv| s.add(cv.handle),
+                .none, .texture => {},
+            },
+            .target, .clear, .read => {},
+        };
+        return s;
+    }
+
+    fn add(s: *Samples, handle: u64) void {
+        for (s.h[0..s.n]) |x| if (x == handle) return;
+        if (s.n == s.h.len) {
+            s.all = true;
+            return;
+        }
+        s.h[s.n] = handle;
+        s.n += 1;
+    }
+};
 const timeout_frame_ms = 2000;
 
 const Win = struct {
@@ -83,9 +152,13 @@ const Win = struct {
     /// The window texture has CopySrc (reads of the window).
     can_copy: bool = false,
     visible: bool = true,
+    /// Tests: a fake surface (`addFake`).
+    fake: ?Fake = null,
     slots: u8,
     records: [max_slots]uiframe.Record,
     busy: [max_slots]bool = @splat(false),
+    /// The canvases that each handed record samples (the gate snapshot of `frameList`).
+    samples: [max_slots]Samples = @splat(.{}),
     queued: u32 = 0,
 };
 
@@ -102,6 +175,7 @@ const Tex = struct {
 const Ctl = struct {
     op: enum { add, remove },
     native: gpu.Native = .none,
+    fake: ?[]const FakeAcquire = null,
     w: u32 = 0,
     h: u32 = 0,
     id: u32 = 0,
@@ -140,6 +214,11 @@ pub const Present = struct {
     next_win: u32 = 1,
     handed: u64 = 0,
     finished: u64 = 0,
+    /// The record that P draws now (taken from `queue`, not yet back).
+    cur: ?*uiframe.Record = null,
+    /// Test hook: P stops after it took the canvas references of a record (`testPauseCanvas`).
+    canvas_hold: bool = false,
+    canvas_waiting: u32 = 0,
     ctl: ?*Ctl = null,
     stopping: bool = false,
     paused: bool = false,
@@ -172,9 +251,11 @@ pub const Present = struct {
         const p = try gpa.create(Present);
         p.* = .{ .gpa = gpa, .s = s, .opts = opts, .dev = dev };
         p.opts.slots = @min(@max(opts.slots, 1), max_slots);
+        p.opts.latency = @min(@max(opts.latency, 1), 2);
         s.attachPresent(&p.processed);
         // WGSL compiles here: 8 MiB, as G (a secondary thread of Darwin has 512 KiB).
         p.thread = std.Thread.spawn(.{ .stack_size = 8 * 1024 * 1024 }, run, .{p}) catch |e| {
+            s.detachPresent();
             gpa.destroy(p);
             return e;
         };
@@ -189,6 +270,8 @@ pub const Present = struct {
         p.cv.broadcast();
         p.m.unlock();
         if (p.thread) |t| t.join();
+        // G may still hold a gated list: from now on it no longer reads `processed`.
+        p.s.detachPresent();
         for (p.wins.items) |w| {
             for (&w.records) |*r| r.deinit();
             p.gpa.destroy(w);
@@ -203,7 +286,7 @@ pub const Present = struct {
         return p.why_buf[0..p.why_len];
     }
 
-    /// A window with a native surface, configured at `w` x `h` (Fifo, frame latency 1). Its id;
+    /// A window with a native surface, configured at `w` x `h` (Fifo, `Options.latency`). Its id;
     /// error.NoSurface with `why` when the adapter cannot present to it.
     pub fn addWindow(p: *Present, native: gpu.Native, w: u32, h: u32) !u32 {
         if (native == .none) return error.NoSurface;
@@ -213,6 +296,48 @@ pub const Present = struct {
     /// A window that draws into a texture (BGRA8Unorm): no surface, no acquire, no present.
     pub fn addOffscreen(p: *Present, w: u32, h: u32) !u32 {
         return p.add(.none, w, h);
+    }
+
+    /// Tests: a window with a fake surface (12.1): an offscreen texture whose acquires follow
+    /// `script` (then `ok`), and wait at a latch for a permit (`fakeRelease`) in place of a Fifo
+    /// wait. The same on lavapipe, SwiftShader and hardware.
+    pub fn addFake(p: *Present, w: u32, h: u32, script: []const FakeAcquire) !u32 {
+        if (script.len > 16) return error.NoSurface;
+        var ct: Ctl = .{ .op = .add, .native = .none, .w = w, .h = h, .fake = script };
+        p.control(&ct);
+        if (!ct.ok) return error.NoSurface;
+        return ct.id;
+    }
+
+    /// Tests: let `n` more acquires of the fake surface of window `id` through.
+    pub fn fakeRelease(p: *Present, id: u32, n: u32) void {
+        p.m.lock();
+        defer p.m.unlock();
+        const w = p.findLocked(id) orelse return;
+        if (w.fake) |*f| f.permits += n;
+        p.cv.broadcast();
+    }
+
+    /// Tests: hold P in the present or in the configure of the fake surface of window `id` (on),
+    /// or let it go (off). `FakeState.presenting` and `.configuring` say that P waits there.
+    pub fn fakeHold(p: *Present, id: u32, at: FakeStop, on: bool) void {
+        p.m.lock();
+        defer p.m.unlock();
+        const w = p.findLocked(id) orelse return;
+        if (w.fake) |*f| f.hold.set(at, on);
+        p.cv.broadcast();
+    }
+
+    /// The frame latency of the window surfaces (`Options.latency`, 1 or 2).
+    pub fn latency(p: *const Present) u32 {
+        return p.opts.latency;
+    }
+
+    pub fn fakeState(p: *Present, id: u32) FakeState {
+        p.m.lock();
+        defer p.m.unlock();
+        const w = p.findLocked(id) orelse return .{};
+        return if (w.fake) |f| f.state else .{};
     }
 
     fn add(p: *Present, native: gpu.Native, w: u32, h: u32) !u32 {
@@ -275,23 +400,59 @@ pub const Present = struct {
     /// Hand a record to P; its number (`wait`). In a frame loop the record of frame f goes before
     /// the frame list of f + 1, so that G writes the canvas of f + 1 after P has drawn f.
     pub fn hand(p: *Present, r: *uiframe.Record) !u64 {
+        // The canvases it samples, before the lock (the gate of later frame lists).
+        const samples = Samples.of(r);
         p.m.lock();
         defer p.m.unlock();
         try p.queue.append(p.gpa, r);
         p.handed += 1;
         r.seq = p.handed;
-        if (p.findLocked(r.window)) |w| w.queued += 1;
+        if (p.findLocked(r.window)) |w| {
+            w.queued += 1;
+            if (slotOf(w, r)) |i| w.samples[i] = samples;
+        }
         p.cv.broadcast();
         return r.seq;
     }
 
-    /// The frame list of a turn (`gpu.Service.frameList`): G runs it after P has submitted or skipped
-    /// the records handed before it. Every list goes here (arrival turns too), so the order stays.
+    fn slotOf(w: *Win, r: *const uiframe.Record) ?usize {
+        for (&w.records, 0..) |*x, i| if (x == r) return i;
+        return null;
+    }
+
+    /// The frame list of a turn (`gpu.Service.frameList`): G runs it after P has submitted or
+    /// skipped the records handed before it that sample a surface that the list writes
+    /// (frame-pipelining.md 4). Every list goes here (arrival turns too), so the order stays.
     pub fn frameList(p: *Present, list: []const u8, frame: u64, arrival: bool) !void {
+        try p.s.frameListGated(list, frame, arrival, p.gateSnap());
+    }
+
+    /// `frameList` with no copy of the list: G reads `list` until it calls `held.release`
+    /// (`gpu.Service.frameListHeld`, perf-010 P5).
+    pub fn frameListHeld(p: *Present, list: []const u8, frame: u64, arrival: bool, held: gpu.Held) !void {
+        try p.s.frameListHeld(list, frame, arrival, p.gateSnap(), held);
+    }
+
+    /// The gate snapshot of a frame list queued now.
+    fn gateSnap(p: *Present) gpu.GateSnap {
+        var snap: gpu.GateSnap = .{};
         p.m.lock();
-        const gate = p.handed;
-        p.m.unlock();
-        try p.s.frameListAfter(list, frame, arrival, gate);
+        defer p.m.unlock();
+        snap.all_seq = p.handed;
+        const done = p.processed.load(.acquire);
+        for (p.queue.items) |r| p.snapRecord(&snap, r, done);
+        if (p.cur) |r| p.snapRecord(&snap, r, done);
+        return snap;
+    }
+
+    /// Under `m`: a handed record that P has not submitted yet joins the snapshot.
+    fn snapRecord(p: *Present, snap: *gpu.GateSnap, r: *const uiframe.Record, done: u64) void {
+        if (r.seq <= done) return;
+        const w = p.findLocked(r.window) orelse return;
+        const i = slotOf(w, r) orelse return;
+        const sm = &w.samples[i];
+        if (sm.all) snap.all = true;
+        for (sm.h[0..sm.n]) |h| snap.add(h, r.seq);
     }
 
     /// The records handed, and those that P is done with (presented or skipped).
@@ -339,6 +500,21 @@ pub const Present = struct {
         return p.stats;
     }
 
+    /// Test hook: P stops after it took the canvas references of a record, before its acquire
+    /// and encode, while on. `canvasWaiting`: P waits there now.
+    pub fn testPauseCanvas(p: *Present, on: bool) void {
+        p.m.lock();
+        defer p.m.unlock();
+        p.canvas_hold = on;
+        p.cv.broadcast();
+    }
+
+    pub fn canvasWaiting(p: *Present) u32 {
+        p.m.lock();
+        defer p.m.unlock();
+        return p.canvas_waiting;
+    }
+
     /// Test hook: P takes no record while on.
     pub fn testKeepRecords(p: *Present, on: bool) void {
         p.m.lock();
@@ -361,23 +537,26 @@ pub const Present = struct {
 
     // ---------------------------------------------------------------- the device lock
 
-    /// The device lock around P's create, write and encode calls (error scopes are per device).
+    /// The scope lock around P's create, write and encode calls and its submit (error scopes are
+    /// one stack per device in wgpu-native v29 and in the v30.0.0-rb.1 fork).
     fn hold(p: *Present) void {
-        p.s.dev.lockP();
+        p.s.dev.lockP(.scope);
     }
 
     fn release(p: *Present) void {
-        p.s.dev.unlockP(p.s);
+        p.s.dev.unlockP(.scope, p.s);
     }
 
-    /// The device lock around acquire, present and configure: wgpu-core 29 holds its fence lock
-    /// across them. With wgpu-native on wgpu-core 30 these two need no lock: make them empty.
+    /// Both locks around a configure, window add and remove and the teardown: `wgpuSurfaceConfigure`
+    /// waits for the device to be idle, and wgpu-native aborts when G submits in that wait
+    /// (`surface`); configure creates objects (`scope`). Acquire, present and the map polls of
+    /// reads take no lock on wgpu-core 30 (frame-pipelining.md 5.4, step 0 (d)).
     fn surfaceHold(p: *Present) void {
-        p.hold();
+        p.s.dev.lockP(.both);
     }
 
     fn surfaceRelease(p: *Present) void {
-        p.release();
+        p.s.dev.unlockP(.both, p.s);
     }
 
     // ---------------------------------------------------------------- the thread
@@ -404,24 +583,27 @@ pub const Present = struct {
                 break;
             }
             const r = p.queue.orderedRemove(0);
+            p.cur = r;
             const w = p.findLocked(r.window);
             const visible = if (w) |x| x.visible else false;
             p.m.unlock();
+            p.s.note(.p, .rec_take, r.seq, 0);
             if (p.opts.test_delay_ms > 0) p.napMs(p.opts.test_delay_ms);
             const kind = p.draw(r, w, visible);
             // The record is the UI's again once free.
             const ev: Event = .{ .kind = kind, .window = r.window, .seq = r.seq, .frame = r.frame };
             p.m.lock();
             if (w) |x| x.queued -= 1;
+            p.cur = null;
             p.free(r);
             p.finished = ev.seq;
             p.cv.broadcast();
             p.m.unlock();
             p.opts.wake(p.opts.ctx, ev);
         }
-        p.hold();
+        p.surfaceHold();
         p.teardown();
-        p.release();
+        p.surfaceRelease();
     }
 
     fn napMs(p: *Present, ms: u32) void {
@@ -444,6 +626,11 @@ pub const Present = struct {
             .add => {
                 const w = p.gpa.create(Win) catch return;
                 w.* = .{ .id = 0, .slots = p.opts.slots, .records = .{ uiframe.Record.init(p.gpa), uiframe.Record.init(p.gpa) } };
+                if (ct.fake) |sc| {
+                    var f: Fake = .{ .n = sc.len };
+                    @memcpy(f.script[0..sc.len], sc);
+                    w.fake = f;
+                }
                 p.surfaceHold();
                 const ok = p.openWindow(w, ct.native, @max(ct.w, 1), @max(ct.h, 1));
                 p.surfaceRelease();
@@ -530,7 +717,8 @@ pub const Present = struct {
         return w.configured;
     }
 
-    /// Fifo, frame latency 1, a plain 8-bit format; CopySrc when the surface has it (reads).
+    /// Fifo, frame latency `Options.latency`, a plain 8-bit format; CopySrc when the surface has it
+    /// (reads). The caller holds both locks.
     fn configure(p: *Present, w: *Win, width: u32, height: u32) bool {
         w.configured = false;
         var caps = std.mem.zeroes(c.WGPUSurfaceCapabilities);
@@ -544,7 +732,7 @@ pub const Present = struct {
         };
         var extras = std.mem.zeroes(c.WGPUSurfaceConfigurationExtras);
         extras.chain.sType = c.WGPUSType_SurfaceConfigurationExtras;
-        extras.desiredMaximumFrameLatency = 1;
+        extras.desiredMaximumFrameLatency = p.opts.latency;
         var cfg = std.mem.zeroes(c.WGPUSurfaceConfiguration);
         cfg.nextInChain = @ptrCast(&extras);
         cfg.device = p.dev.device;
@@ -764,6 +952,37 @@ pub const Present = struct {
         }
     };
 
+    /// The canvas textures of one record, each with a reference from the canvas table of G
+    /// (`gpu.Service.canvasTake`), taken before the acquire and given back after the submit.
+    const Canvases = struct {
+        handles: [8]u64 = undefined,
+        texs: [8]c.WGPUTexture = undefined,
+        n: usize = 0,
+
+        fn get(cs: *const Canvases, handle: u64) c.WGPUTexture {
+            for (cs.handles[0..cs.n], cs.texs[0..cs.n]) |h, x| if (h == handle) return x;
+            return null;
+        }
+    };
+
+    fn takeCanvases(p: *Present, r: *const uiframe.Record) Canvases {
+        var cs: Canvases = .{};
+        const sm = Samples.of(r);
+        for (sm.h[0..sm.n]) |h| {
+            const x = p.s.canvasTake(h);
+            if (x == null) continue;
+            cs.handles[cs.n] = h;
+            cs.texs[cs.n] = x;
+            cs.n += 1;
+        }
+        return cs;
+    }
+
+    fn giveCanvases(p: *Present, cs: *Canvases) void {
+        for (cs.texs[0..cs.n]) |x| p.s.canvasGive(x);
+        cs.n = 0;
+    }
+
     /// A read waiting for its map.
     const Pending = struct { buf: c.WGPUBuffer, step: usize, row: u32, bgra: bool, done: std.atomic.Value(bool) = .init(false), ok: std.atomic.Value(bool) = .init(false) };
 
@@ -795,20 +1014,28 @@ pub const Present = struct {
         const buffers_ok = p.writeBuffers(r, &targets);
         p.release();
 
+        // The canvases, with references: a canvas that G replaces from now on is drawn as it was.
+        var canvases = p.takeCanvases(r);
+        defer p.giveCanvases(&canvases);
+        p.m.lock();
+        if (p.canvas_hold) {
+            p.canvas_waiting += 1;
+            p.cv.broadcast();
+            while (p.canvas_hold and !p.stopping) p.cv.wait(&p.m);
+            p.canvas_waiting -= 1;
+        }
+        p.m.unlock();
+
         // 2. The window texture.
         var kind: Event.Kind = .done;
         var st = std.mem.zeroes(c.WGPUSurfaceTexture);
         var frame_tex: c.WGPUTexture = null;
         const draws_window = r.window_part and visible and r.w > 0 and r.h > 0 and buffers_ok;
         if (draws_window) {
-            p.surfaceHold();
-            if (w.surface == null) {
-                if (w.w != r.w or w.h != r.h) _ = p.sizeOffscreen(w, r.w, r.h);
-                frame_tex = w.offscreen;
-            } else {
-                frame_tex = p.acquire(w, r, &st, &kind);
-            }
-            p.surfaceRelease();
+            // No device lock: G runs its rounds while P waits for an image (a configure inside
+            // takes both locks).
+            frame_tex = if (w.fake != null) p.fakeAcquire(w, r, &kind) else if (w.surface == null) p.offscreenTexture(w, r) else p.acquire(w, r, &st, &kind);
+            if (frame_tex != null) p.s.note(.p, .acquire, r.seq, 0);
         }
         if (frame_tex == null and draws_window) kind = .throttled;
         if (r.seq == p.opts.test_throttle) kind = .throttled;
@@ -818,31 +1045,77 @@ pub const Present = struct {
         p.hold();
         var pending: [8]Pending = undefined;
         var n_pending: usize = 0;
-        if (buffers_ok) p.encode(r, w, frame_tex, &targets, &pending, &n_pending);
+        if (buffers_ok) p.encode(r, w, frame_tex, &targets, &canvases, &pending, &n_pending);
         p.release();
+        p.s.note(.p, .rec_submit, r.seq, 0);
         p.opened(r.seq);
         gate_open = true;
 
-        // 4. Present, then the destroys and the reads.
-        if (st.texture != null) {
-            p.surfaceHold();
-            if (frame_tex != null) _ = lib.wgpuSurfacePresent(w.surface);
-            lib.wgpuTextureRelease(st.texture);
-            p.surfaceRelease();
+        // 4. Present, with no device lock: G encodes and submits the next frame meanwhile.
+        if (frame_tex != null and (st.texture != null or w.fake != null)) {
+            if (w.fake != null) p.fakePresent(w) else _ = lib.wgpuSurfacePresent(w.surface);
+            p.s.note(.p, .present, r.seq, 0);
         }
+        if (st.texture != null) lib.wgpuTextureRelease(st.texture);
         if (frame_tex != null) p.count("presented");
+        // 5. The destroys and the reads: the map polls wait with no lock, in slices.
         p.hold();
         p.runDestroys(r);
-        if (n_pending > 0) p.finishReads(r, pending[0..n_pending]);
+        if (n_pending > 0) p.mapReads(r, pending[0..n_pending]);
         p.release();
+        if (n_pending > 0) {
+            waitReads(p.dev.device, pending[0..n_pending]);
+            p.hold();
+            p.finishReads(r, pending[0..n_pending]);
+            p.release();
+        }
         return kind;
+    }
+
+    /// The texture of an offscreen window, made again at the record's size.
+    fn offscreenTexture(p: *Present, w: *Win, r: *const uiframe.Record) c.WGPUTexture {
+        if (w.w != r.w or w.h != r.h) {
+            p.hold();
+            _ = p.sizeOffscreen(w, r.w, r.h);
+            p.release();
+        }
+        return w.offscreen;
+    }
+
+    /// A configure with both locks (it waits for the device to be idle).
+    fn configureLocked(p: *Present, w: *Win, width: u32, height: u32) bool {
+        p.surfaceHold();
+        defer p.surfaceRelease();
+        return p.configure(w, width, height);
+    }
+
+    /// The present of a fake surface: a count, after the hold of a test (`fakeHold(.present)`).
+    fn fakePresent(p: *Present, w: *Win) void {
+        p.m.lock();
+        defer p.m.unlock();
+        p.fakeWait(w, .present);
+        w.fake.?.state.presents += 1;
+    }
+
+    /// Under `m`: wait while a test holds P at `at` of the fake surface of `w`.
+    fn fakeWait(p: *Present, w: *Win, at: FakeStop) void {
+        const f = &w.fake.?;
+        if (!f.hold.get(at)) return;
+        const n = switch (at) {
+            .present => &f.state.presenting,
+            .configure => &f.state.configuring,
+        };
+        n.* += 1;
+        p.cv.broadcast();
+        while (f.hold.get(at) and !p.stopping) p.cv.wait(&p.m);
+        n.* -= 1;
     }
 
     /// The window's texture, after a reconfigure when the size changed. SuccessSuboptimal is
     /// presented as it is; Outdated and Lost configure again once; Timeout skips the record.
     fn acquire(p: *Present, w: *Win, r: *const uiframe.Record, st: *c.WGPUSurfaceTexture, kind: *Event.Kind) c.WGPUTexture {
         if (!w.configured or w.w != r.w or w.h != r.h) {
-            if (!p.configure(w, r.w, r.h)) return null;
+            if (!p.configureLocked(w, r.w, r.h)) return null;
         }
         var tries: u32 = 0;
         while (tries < 2) : (tries += 1) {
@@ -853,7 +1126,8 @@ pub const Present = struct {
                 c.WGPUSurfaceGetCurrentTextureStatus_Outdated, c.WGPUSurfaceGetCurrentTextureStatus_Lost => {
                     if (st.texture != null) lib.wgpuTextureRelease(st.texture);
                     st.texture = null;
-                    if (!p.configure(w, r.w, r.h)) return null;
+                    p.count("reconfigured");
+                    if (!p.configureLocked(w, r.w, r.h)) return null;
                 },
                 c.WGPUSurfaceGetCurrentTextureStatus_Timeout => {
                     if (st.texture != null) lib.wgpuTextureRelease(st.texture);
@@ -870,6 +1144,49 @@ pub const Present = struct {
             }
         }
         return null;
+    }
+
+    /// The acquire of a fake surface: a permit of the latch, then the next result of the script.
+    /// Outdated and Lost configure again once, as `acquire`, with both locks.
+    fn fakeAcquire(p: *Present, w: *Win, r: *const uiframe.Record, kind: *Event.Kind) c.WGPUTexture {
+        if (w.w != r.w or w.h != r.h) _ = p.fakeConfigure(w, r);
+        var tries: u32 = 0;
+        while (tries < 2) : (tries += 1) {
+            p.m.lock();
+            const f = &w.fake.?;
+            f.state.waiting += 1;
+            p.cv.broadcast();
+            while (f.permits == 0 and !p.stopping) p.cv.wait(&p.m);
+            f.state.waiting -= 1;
+            if (f.permits > 0) f.permits -= 1;
+            const step: FakeAcquire = if (f.at < f.n) f.script[f.at] else .ok;
+            f.at += 1;
+            f.state.acquires += 1;
+            p.m.unlock();
+            switch (step) {
+                .ok => return w.offscreen,
+                .timeout => {
+                    kind.* = .throttled;
+                    p.count("throttled");
+                    return null;
+                },
+                .outdated, .lost => {
+                    p.count("reconfigured");
+                    if (!p.fakeConfigure(w, r)) return null;
+                },
+            }
+        }
+        return null;
+    }
+
+    /// The configure of a fake surface: both locks, as `configureLocked`.
+    fn fakeConfigure(p: *Present, w: *Win, r: *const uiframe.Record) bool {
+        p.surfaceHold();
+        defer p.surfaceRelease();
+        p.m.lock();
+        p.fakeWait(w, .configure);
+        p.m.unlock();
+        return p.sizeOffscreen(w, r.w, r.h);
     }
 
     fn runOps(p: *Present, r: *const uiframe.Record) void {
@@ -964,6 +1281,8 @@ pub const Present = struct {
         /// The bind groups of canvases, released after the submit.
         canvases: [8]struct { handle: u64, filter: uiframe.Filter, view: c.WGPUTextureView, group: c.WGPUBindGroup } = undefined,
         n_canvas: usize = 0,
+        /// The canvas textures of the record (references taken before the acquire).
+        refs: *const Canvases,
     };
 
     fn endPass(e: *Enc) void {
@@ -1027,7 +1346,7 @@ pub const Present = struct {
             .canvas => |cv| {
                 for (e.canvases[0..e.n_canvas]) |x| if (x.handle == cv.handle and x.filter == cv.filter) return x.group;
                 if (e.n_canvas == e.canvases.len) return null;
-                const t = p.s.canvasTexture(cv.handle);
+                const t = e.refs.get(cv.handle);
                 if (t == null) return null;
                 const v = lib.wgpuTextureCreateView(t, null);
                 const g = p.textureGroup(v, cv.filter, .clamp, .clamp);
@@ -1038,8 +1357,8 @@ pub const Present = struct {
         }
     }
 
-    fn encode(p: *Present, r: *uiframe.Record, w: *Win, frame_tex: c.WGPUTexture, targets: *Targets, pending: *[8]Pending, n_pending: *usize) void {
-        var e: Enc = .{ .enc = lib.wgpuDeviceCreateCommandEncoder(p.dev.device, null), .frame_tex = frame_tex, .frame_format = w.format };
+    fn encode(p: *Present, r: *uiframe.Record, w: *Win, frame_tex: c.WGPUTexture, targets: *Targets, canvases: *const Canvases, pending: *[8]Pending, n_pending: *usize) void {
+        var e: Enc = .{ .enc = lib.wgpuDeviceCreateCommandEncoder(p.dev.device, null), .frame_tex = frame_tex, .frame_format = w.format, .refs = canvases };
         if (frame_tex != null) e.frame_view = lib.wgpuTextureCreateView(frame_tex, null);
         defer if (e.frame_view != null) lib.wgpuTextureViewRelease(e.frame_view);
         var skip_target = false;
@@ -1163,8 +1482,8 @@ pub const Present = struct {
         x.done.store(true, .release);
     }
 
-    /// Map the reads and copy them out as RGBA rows (screenshots and tests: P waits for the GPU).
-    fn finishReads(p: *Present, r: *uiframe.Record, pending: []Pending) void {
+    /// Map the reads (with the scope lock).
+    fn mapReads(_: *Present, r: *uiframe.Record, pending: []Pending) void {
         for (pending) |*x| {
             var info = std.mem.zeroes(c.WGPUBufferMapCallbackInfo);
             info.mode = c.WGPUCallbackMode_AllowSpontaneous;
@@ -1173,13 +1492,23 @@ pub const Present = struct {
             const rd = r.steps.items[x.step].read;
             _ = lib.wgpuBufferMapAsync(x.buf, c.WGPUMapMode_Read, 0, @as(usize, x.row) * rd.rect.h, info);
         }
+    }
+
+    /// Wait for the maps of the reads (screenshots and tests: P waits for the GPU), with no lock:
+    /// the polls wait in slices (`gpu.waitPoll`), so a destroy of G does not wait for a whole
+    /// fence wait of P.
+    fn waitReads(device: c.WGPUDevice, pending: []Pending) void {
         var n: usize = 0;
         while (n < 1000) : (n += 1) {
             var all = true;
             for (pending) |*x| all = all and x.done.load(.acquire);
             if (all) break;
-            _ = lib.wgpuDevicePoll(p.dev.device, 1, null);
+            gpu.waitPoll(device, null);
         }
+    }
+
+    /// Copy the mapped reads out as RGBA rows (with the scope lock).
+    fn finishReads(_: *Present, r: *uiframe.Record, pending: []Pending) void {
         for (pending) |*x| {
             const rd = &r.steps.items[x.step].read;
             if (x.done.load(.acquire) and x.ok.load(.acquire)) {

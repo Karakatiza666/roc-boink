@@ -25,8 +25,6 @@ boink build examples/export/app.roc     # the site in examples/export/dist/
 
 Replace `https://example.com` in `Build.roc` with the address of your host, or remove `origin`. The paths in the headers of `app.roc` and `Build.roc` name this repository. A copy outside it names the bundles of a release that has static export. The markdown plugin is not in the releases, so this example as it is builds only with a checkout of this repository.
 
-`README.md` is beside `app.roc`, so the markdown plugin makes a component `README` of it too. Nothing uses it.
-
 ## Tests
 
 | Command | What it checks |

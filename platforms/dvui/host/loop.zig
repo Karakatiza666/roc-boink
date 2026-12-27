@@ -723,7 +723,9 @@ pub fn run(args_in: []const []const u8) u8 {
     var size: dvui.Size = .{ .w = 640, .h = 480 };
     var title: [:0]const u8 = "Boink";
     var title_buf: [256]u8 = undefined;
+    var latency: u8 = 1; // `Dvui.latency`, GPU host only
     if (firstWindow(&st.tree)) |w| {
+        latency = w.style.latency;
         if (w.style.size) |sz| size = .{ .w = sz[0], .h = sz[1] };
         if (w.style.title) |t| title = std.mem.printSentinel(&title_buf, "{s}", .{t}, 0) catch title;
     }
@@ -739,7 +741,7 @@ pub fn run(args_in: []const []const u8) u8 {
     // The GPU host: wgpu-native, the GPU thread and its device before the window (hostlib/gpu/start.zig).
     if (comptime gpu_host) {
         Sdl.check = st.check;
-        if (Sdl.startGpu(title, &tasks.gpuBoot)) |code| return code;
+        if (Sdl.startGpu(title, latency, &tasks.gpuBoot)) |code| return code;
     }
     st.back = Sdl.initWindow(.{
         .io = st.threaded.io(),

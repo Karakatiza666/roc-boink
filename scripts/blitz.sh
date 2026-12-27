@@ -211,6 +211,7 @@
 #   scripts/blitz.sh jobs-tests [T]     the job pool and guard tests (tests/blitz/jobs/run.sh): built
 #                                       and run here, or cross-built for target T
 #                                       (x86_64-pc-windows-gnullvm: the x64mingw job of blitz-targets)
+#   scripts/blitz.sh jobs-mutants       the mutants of jobs.rs and jobs/fork.rs (tests/blitz/jobs/mutants.py)
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
 # ~/.cargo/bin/cargo), CARGO_TARGET_DIR (default .tmp/blitz/target), TMPDIR (.tmp/tmp).
 # Runs under bash 3.2 and BSD tools (macOS) as under Linux (M7); Windows runs bundles
@@ -2087,6 +2088,7 @@ for l in open(sys.argv[1]):
 
 case ${1:-} in
 glue) shift; glue "$@" ;;
+jobs-mutants) sources && python3 -I tests/blitz/jobs/mutants.py "$CARGO" ;;
 sources) sources ;;
 host) host ;;
 host-deps) with_host_lock host_deps ;;

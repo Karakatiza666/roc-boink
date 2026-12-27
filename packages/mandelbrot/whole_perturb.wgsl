@@ -85,38 +85,65 @@ fn r2(p0 : Complex) -> Complex {
 		let n6_t0 = n2;
 		n6_0 = n6_t0;
 	}
-	let n7 = 0f;
-	let n8 = (n6_0 == n7);
-	let n10 = 0i;
-	var n29_0 : Complex;
-	if (n8) {
-		let n28 = Complex(n10, n7, n7);
-		let n29_t0 = n28;
-		n29_0 = n29_t0;
+	let n7 = bitcast<u32>(n6_0);
+	let n8 = 23u;
+	let n9 = (n7 >> u32(n8));
+	let n10 = 1u;
+	let n11 = (n9 - n10);
+	let n12 = 128u;
+	let n13 = (n11 < n12);
+	var n49_0 : Complex;
+	if (n13) {
+		let n37 = n0.e;
+		let n38 = bitcast<i32>(n9);
+		let n39 = (n37 + n38);
+		let n40 = 127i;
+		let n41 = (n39 - n40);
+		let n42 = 254u;
+		let n43 = (n42 - n9);
+		let n44 = (n43 << u32(n8));
+		let n45 = bitcast<f32>(n44);
+		let n46 = (n1 * n45);
+		let n47 = (n3 * n45);
+		let n48 = Complex(n41, n46, n47);
+		let n49_t0 = n48;
+		n49_0 = n49_t0;
 	} else {
-		let n9 = n0.e;
-		let n11 = FloatExp(n10, n6_0);
-		let n12 = n11;
-		let n13 = r3(n12);
-		let n14 = n13;
-		let n15 = n14.e;
-		let n16 = (n9 + n15);
-		let n17 = (n10 - n15);
-		let n18 = 2i;
-		let n19 = (n17 / n18);
-		let n20 = r4(n19);
-		let n21 = (n1 * n20);
-		let n22 = (n17 - n19);
-		let n23 = r4(n22);
-		let n24 = (n21 * n23);
-		let n25 = (n3 * n20);
-		let n26 = (n25 * n23);
-		let n27 = Complex(n16, n24, n26);
-		let n29_t0 = n27;
-		n29_0 = n29_t0;
+		let n14 = 0f;
+		let n15 = (n6_0 == n14);
+		let n17 = 0i;
+		var n36_0 : Complex;
+		if (n15) {
+			let n35 = Complex(n17, n14, n14);
+			let n36_t0 = n35;
+			n36_0 = n36_t0;
+		} else {
+			let n16 = n0.e;
+			let n18 = FloatExp(n17, n6_0);
+			let n19 = n18;
+			let n20 = r3(n19);
+			let n21 = n20;
+			let n22 = n21.e;
+			let n23 = (n16 + n22);
+			let n24 = (n17 - n22);
+			let n25 = 2i;
+			let n26 = (n24 / n25);
+			let n27 = r4(n26);
+			let n28 = (n1 * n27);
+			let n29 = (n24 - n26);
+			let n30 = r4(n29);
+			let n31 = (n28 * n30);
+			let n32 = (n3 * n27);
+			let n33 = (n32 * n30);
+			let n34 = Complex(n23, n31, n33);
+			let n36_t0 = n34;
+			n36_0 = n36_t0;
+		}
+		let n49_t0 = n36_0;
+		n49_0 = n49_t0;
 	}
-	let n30 = n29_0;
-	return n30;
+	let n50 = n49_0;
+	return n50;
 }
 
 fn r3(p0 : FloatExp) -> FloatExp {

@@ -379,7 +379,7 @@ fn gThread() void {
         }
         const before = p_in.load(.monotonic);
         const t = SDL_GetTicksNS();
-        _ = c.wgpuDevicePoll(device, 0, null);
+        _ = c.wgpuDevicePoll(device, 0, null, 0);
         const took = SDL_GetTicksNS() - t;
         st_g_poll.add(took);
         book(1, if (before != 0) before else p_in.load(.monotonic), took);
@@ -851,7 +851,7 @@ pub export fn main(argc: c_int, argv: [*][*:0]u8) c_int {
     unlock();
     gt.join();
     pt.join();
-    _ = c.wgpuDevicePoll(device, 1, null);
+    _ = c.wgpuDevicePoll(device, 1, null, 0);
 
     std.debug.print("adapter \"{s}\", windows={d} present={d} latency={d} work={d} g-busy={d}us no-wait={} offscreen={} slots={d} g-delay={d}ms gate={} ui={d}ms\n", .{ str(info.device), opts.windows, opts.present, opts.latency, opts.work, opts.g_busy_us, opts.no_wait, opts.offscreen, opts.slots, opts.g_delay_ms, opts.gate, opts.ui_ms });
     std.debug.print("  present modes offered: {any}; format {d}\n", .{ present_modes[0..present_mode_count], configured_format });

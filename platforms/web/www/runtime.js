@@ -298,6 +298,8 @@ function build(html, ns = HTML_NS, inert) {
 }
 
 // JSPI: a wasm call can wait for a promise (direct-style tasks, docs 5.3).
+// The function on a root that starts its idle frame loop again (game.js).
+const WAKE = Symbol.for('boink.wake');
 const JSPI = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
 // Imports of an app: the wait of a direct-style task (`js_wait`; without JSPI a wait does
 // not wait, status 0), and the `Io` calls that do not wait (`js_io`, a plain import).
@@ -2428,6 +2430,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   function flush() {
     if (x.cmd_len() > 0 || x.effects_len() > 0 || queued.length > 0) apply();
     else if (check) checkPromises();
+    root[WAKE]?.();
   }
 
   // Cancel task `id` and its descendants (R6). Its wait gives status 2 at once.
@@ -2867,7 +2870,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   function guarded(f) {
     if (life.dead) return false;
     try {
-      return f();
+      const r = f();
+      // An idle frame loop (game.js) starts again after an update.
+      root[WAKE]?.();
+      return r;
     } catch (e) {
       try {
         drainLog();
@@ -3318,8 +3324,9 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     for (const s of sockets.values()) wsClose(s, 1001, 'the app restarts');
     for (const f of files.values()) if (f.url) URL.revokeObjectURL(f.url);
   };
-  // A restart mounts from `init!` in the cleared root; the check host says so (K4).
-  if (life.n > 0) while (firstOf(root)) removeNode(firstOf(root));
+  // A mount clears the root first: a "Loading" text of the page, or what a trap left. The check
+  // host says a restart (K4).
+  while (!hydrate && firstOf(root)) removeNode(firstOf(root));
   if (check) x.debug_on?.(life.n, life.limit);
   const [fp, fl] = writeStr(flags);
   const t0 = performance.now();

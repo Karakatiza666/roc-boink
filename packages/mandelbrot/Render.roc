@@ -200,7 +200,7 @@ Render :: [].{
 		where [g.Compute(e)]
 	slots! = |gpu, owner, pixels, count| {
 		capacity = rounded(pixels)
-		words = { size: capacity.to_u64() * 4, usage: [Storage, CopySrc], owner }
+		words = { size: capacity.to_u64() * 4, usage: [Storage, CopySrc, CopyDst], owner }
 		var $all = []
 		for _ in 0.U32..<count {
 			$all = $all.append(gpu.buffer!(words)?)
@@ -299,7 +299,6 @@ Render :: [].{
 	step_bytes = |picture, sources, chunk, part| {
 		started_bytes(picture, sources, chunk, if (part == First) 1 else 0)
 	}
-
 
 	## The size of a buffer for `step_bytes`: whole numbers of the parameters of each step
 	## kernel (44 and 80 bytes), as a binding must be.
@@ -674,6 +673,18 @@ Render :: [].{
 		made = Render.lay_list!(gpu, Encoder.new({}), scene, view, size, out)?
 		_ = gpu.send!(made.list, { ahead: 2 })?
 		Ok(made.layer)
+	}
+
+	## `lay!` for the rows `from` to before `from + rows` of the layer in `into` alone, which stays there: its other rows have
+	## what `scene` shows of them already. They go through `out`, the spare buffer, as a buffer that is read is not written.
+	lay_rows! : g, Render.Scene(GpuDevice.Buffer), Orbit.View, { height : U32, width : U32 }, { from : U32, rows : U32 }, { into : GpuDevice.Buffer, out : GpuDevice.Buffer } => Try({}, [Canceled, Invalid(Str), ..e])
+		where [g.Compute(e)]
+	lay_rows! = |gpu, scene, view, size, { from, rows }, { into, out }| {
+		part = Render.part_view(view, size, { height: rows, width: size.width, x: 0, y: from })
+		made = Render.lay_list!(gpu, Encoder.new({}), scene, part, { height: rows, width: size.width }, out)?
+		row = size.width.to_u64() * 4
+		_ = gpu.send!(made.list.copy_buffer(out, 0, into, from.to_u64() * row, rows.to_u64() * row), { ahead: 2 })?
+		Ok({})
 	}
 
 	# What `colour` and `lay` read. A grid that is not there has another one's buffer, or `filler`:

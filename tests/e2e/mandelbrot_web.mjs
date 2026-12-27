@@ -86,11 +86,20 @@ async function open(args, init) {
 // `boinkHold = true`: the GPU does not end a dispatch of a step kernel (`boinkHeld` of them so
 // far) until it is false again. The other dispatches go on. `boinkDeep`: the dispatches so far of the
 // step kernels that need an orbit. `boinkLate`: each answer of the GPU comes so many ms late, as on a
-// busy machine. `boinkRuns`: the dispatches so far of the step kernels, and of the others.
+// busy machine. `boinkFrame`: no frame comes sooner than so many ms after the app asks for it, as there. `boinkRuns`: the dispatches so far of the step kernels, and of the others.
 // `boinkNext = true`: `boinkHold` from the next `carry` on, so that the first pass of the next render is held.
 // `boinkHalf`: the colours so far that read the states or the words that the last step kernel wrote, before a `lay` put them into a level. `boinkLays`: the dispatches of `lay` so far. `boinkWork`: the dispatches so far of all kernels.
 function hold() {
   window.boinkLate = 0;
+  window.boinkFrame = 0;
+  const frame = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (f) => {
+    const asked = performance.now();
+    return frame(function next(t) {
+      if (performance.now() - asked < window.boinkFrame) frame(next);
+      else f(t);
+    });
+  };
   window.boinkRuns = [0, 0];
   window.boinkHalf = 0;
   window.boinkLays = 0;
@@ -550,36 +559,41 @@ if (mode === 'www') {
   {
     const start = await shot();
     old = await canvas();
-    const notches = async (dy) => {
+    const notches = async (dy, x = 1 / 4, y = 1 / 3) => {
       const b = await box();
-      await page.mouse.move(b.x + b.width / 4, b.y + b.height / 3);
+      await page.mouse.move(b.x + b.width * x, b.y + b.height * y);
       for (let i = 0; i < 4; i++) {
         await page.mouse.wheel(0, dy);
         await page.waitForTimeout(60);
       }
     };
     // Finer pixels come while the view still moves, also where each answer of the GPU is late: a piece of a level in at
-    // least every second frame, or the final pixels are there already when the render begins, right after the glide.
-    await page.evaluate(() => {
+    // least every second frame, or the final pixels are there already when the render begins, right after the glide. The old
+    // picture alone gives 22% of them: where the machine shows only a few frames, two pieces would be enough without that.
+    const early = (interval) => page.evaluate((interval) => {
       window.early = null;
       window.boinkRuns = [0, 0];
       window.boinkHalf = 0;
       window.boinkLate = 15;
+      window.boinkFrame = interval;
       const message = document.getElementById('message');
       const seen = new MutationObserver(() => {
         if (message.textContent !== 'drawing') return;
         seen.disconnect();
         window.boinkLate = 0;
+        window.boinkFrame = 0;
         window.early = { half: window.boinkHalf, runs: [...window.boinkRuns], canvas: window.boinkPixels() };
       });
       seen.observe(message, { subtree: true, characterData: true, childList: true });
-    });
+    }, interval);
+    // The first frame after a rest comes at once on any machine, and one quick frame is enough for a build that draws no level when
+    // frames are slow: it then had time for a whole tile before the next one.
+    await early(25);
     await step('wheel in by 2 octaves', () => notches(-100));
-    const early = await page.evaluate(async () => window.early && { half: window.early.half, runs: window.early.runs, canvas: await window.early.canvas });
-    const share = early ? moved(early.canvas, await canvas(), (x, y) => [x, y]) : 0;
-    const [pieces, others] = early?.runs ?? [0, 0];
-    check(share >= 0.8 || (pieces > 0 && pieces * 2 >= others), `finer pixels come during a zoom in on a busy machine (${pieces} pieces beside ${others} other dispatches, ${percent(share)} of the pixels are final when it ends)`);
-    check((early?.half ?? 0) > 0, `a frame shows what is finished of a tile that is being drawn (${early?.half} frames)`);
+    const seen = await page.evaluate(async () => window.early && { runs: window.early.runs, canvas: await window.early.canvas });
+    const share = seen ? moved(seen.canvas, await canvas(), (x, y) => [x, y]) : 0;
+    const [pieces, others] = seen?.runs ?? [0, 0];
+    check(share >= 0.8 || (share > 0.3 && pieces > 0 && pieces * 2 >= others), `finer pixels come during a zoom in on a busy machine (${pieces} pieces beside ${others} other dispatches, ${percent(share)} of the pixels are final when it ends)`);
     await page.waitForTimeout(500);
     await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkHold = true)));
     await step('wheel back', async () => {
@@ -591,6 +605,15 @@ if (mode === 'www') {
     check(end.args.slice(0, 7).join() === start.args.slice(0, 7).join(), `the glide ends on the pixels of the old view (${end.args.slice(2, 6).join(' ')})`);
     check(/^the finished ones of (99|100)% of the pixels stay$/.test(await text('kept')), `the old view is kept whole (${await text('kept')})`);
     await exact('wheel in and back');
+    // A way in with frames as quick as the machine has them: some come between two bands of a tile. It is to another place, as the
+    // levels of the first one are still there.
+    if (!skips('a frame shows what is finished of a tile that is being drawn')) {
+      await early(0);
+      await step('wheel in with quick frames', () => notches(-100, 3 / 4, 2 / 3));
+      const half = await page.evaluate(() => window.early?.half ?? 0);
+      check(half > 0, `a frame shows what is finished of a tile that is being drawn (${half} frames)`);
+      await step('wheel back after quick frames', () => notches(100, 3 / 4, 2 / 3));
+    }
   }
   old = await canvas();
   await step('pan with the orbit', () => drag(40, 0, async () => {
