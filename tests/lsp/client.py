@@ -946,7 +946,7 @@ def check_unblocked(srv_cmd, roc):
 def plugin_copy(case):
     """A copy of examples/plugin with the markdown plugin and tests/plugin/markdown/Page.md
     (as tests/plugin/run.sh md_copy), as deep as build/plugin-e2e/<case>: each relative path
-    of a header gets one more `../`."""
+    of a header gets one more `../`. Its folder `content` has the same page as content/web/page.md."""
     shutil.rmtree(case, ignore_errors=True)
     shutil.copytree(os.path.join(ROOT, "examples/plugin"), case, ignore=shutil.ignore_patterns(".boink"))
     for d, _, files in os.walk(case):
@@ -959,11 +959,13 @@ def plugin_copy(case):
     t = open(build, encoding="utf-8").read()
     t = re.sub(r'^\tupper: "plugins/upper/main.roc",', '\tmd: "../../../plugins/markdown/main.roc",', t, flags=re.M)
     t = t.replace("import upper.Upper", "import md.Markdown")
-    t = re.sub(r"BoinkPlugin\.use\(Upper\.plugin, .*", "BoinkPlugin.use(Markdown.plugin, { holes: Bool.True }),", t)
+    t = re.sub(r"BoinkPlugin\.use\(Upper\.plugin, .*", 'BoinkPlugin.use(Markdown.plugin, { holes: Bool.True, folder: "content" }),', t)
     open(build, "w", encoding="utf-8").write(t)
     os.remove(os.path.join(case, "Page.up"))
     page = os.path.join(case, "Page.md")
     shutil.copy(os.path.join(ROOT, "tests/plugin/markdown/Page.md"), page)
+    os.makedirs(os.path.join(case, "content/web"))
+    shutil.copy(page, os.path.join(case, "content/web/page.md"))
     return page
 
 
@@ -1054,9 +1056,45 @@ def check_plugin(srv_cmd, roc):
         ok(f"plugin: roc's error in a hole at Page.md:25:45 on save ({time.monotonic() - t0:.1f} s)")
     else:
         fail("plugin: roc's error in a hole at Page.md:25:45 on save", f"got {ds}")
+    open(page, "w", encoding="utf-8").write(text)
+    srv.change(page, text, 7)
+    check_folder(srv, os.path.join(os.path.dirname(page), "content/web/page.md"), at, rng)
     code = srv.stop()
     if code != 0:
         fail("plugin: exit", f"status {code} after shutdown and exit, want 0")
+
+
+def check_folder(srv, page, at, rng):
+    """A page in a folder of the plugin (the module WebPage): as Page.md, at its own path."""
+    u = uri(page)
+    text = srv.open(page)
+    ds = srv.diagnostics(u, 30)
+    if ds == []:
+        ok("plugin: a page in a folder has its diagnostics")
+    else:
+        fail("plugin: a page in a folder has its diagnostics", f"got {ds}")
+    h = srv.at("textDocument/hover", page, 24, 17)
+    df = srv.at("textDocument/definition", page, 24, 17)
+    if "n : I64" in hover_text(h) and rng(h) == ((24, 17), (24, 18)) and df and [(x["uri"], rng(x)) for x in df] == [(u, ((8, 10), (8, 11)))]:
+        ok("plugin: hover and definition in a page of a folder, at content/web/page.md")
+    else:
+        fail("plugin: hover and definition in a page of a folder", f"hover {h}, definition {df}")
+    srv.change(page, text + "\nA {broken hole.\n", 2)
+    ds = srv.diagnostics(u, 20)
+    if at(ds, "UNCLOSED HOLE") == [(45, 2)]:
+        ok("plugin: UNCLOSED HOLE at content/web/page.md:46:3 as you type")
+    else:
+        fail("plugin: UNCLOSED HOLE at content/web/page.md:46:3", f"got {ds}")
+    # On save, the check of the app tells it at the page.
+    bad = text.replace("The count is <b>{n}</b>", "The count is <b>{nope}</b>")
+    open(page, "w", encoding="utf-8").write(bad)
+    srv.change(page, bad, 3)
+    srv.notify("textDocument/didSave", {"textDocument": {"uri": u}})
+    ds = srv.diagnostics(u, 300, source="boink check")
+    if at(ds, "NOT IN SCOPE", "boink check") == [(24, 17)]:
+        ok("plugin: NOT IN SCOPE at content/web/page.md:25:18 on save")
+    else:
+        fail("plugin: NOT IN SCOPE at content/web/page.md:25:18 on save", f"got {ds}")
 
 
 def main():

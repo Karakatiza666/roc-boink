@@ -517,7 +517,7 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         try list.append(a, .{
             // The runner key (the store directory's name) covers Build.roc, its options and
             // every plugin's code.
-            .entry = .{ .name = info.name, .version = info.version, .kind = .roc, .claims = info.claims, .virtual = info.virtual, .ident = std.fs.path.basename(std.fs.path.dirname(exe) orelse "") },
+            .entry = .{ .name = info.name, .version = info.version, .kind = .roc, .claims = info.claims, .virtual = info.virtual, .folders = info.folders, .ident = std.fs.path.basename(std.fs.path.dirname(exe) orelse "") },
             .ctx = b,
             .transform = Bound.transform,
             .load = boundLoad,
@@ -673,7 +673,7 @@ fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, b
     // Requests name the plugin of `Build.roc`; the program's own name is not used.
     b.* = .{ .runner = r, .name = info.name };
     return .{ .runner = r, .plugin = .{
-        .entry = .{ .name = info.name, .version = me.version, .kind = .exe, .claims = me.claims, .virtual = me.virtual, .ident = try std.fmt.allocPrint(a, "{s} {s} {x}", .{ got, info.options, boink }) },
+        .entry = .{ .name = info.name, .version = me.version, .kind = .exe, .claims = me.claims, .virtual = me.virtual, .folders = me.folders, .ident = try std.fmt.allocPrint(a, "{s} {s} {x}", .{ got, info.options, boink }) },
         .ctx = b,
         .transform = Bound.transform,
         .load = boundLoad,

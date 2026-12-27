@@ -18,13 +18,17 @@ BoinkPlugin :: [].{
 	Output : { kind : [Boink, Roc], text : Str, runs : List(Run), anchors : List(Anchor), deps : List(Str) }
 
 	## What `configure` gives besides the state: the extensions the plugin claims (`.md`)
-	## and the modules with no file that it makes.
-	Config : { claims : List(Str), virtual : List(Str) }
+	## and the modules with no file that it makes. It gets the files beside the app file with
+	## these extensions. `folders`: also those in these directories of the app (`content`) and
+	## their subdirectories, where the module name is the path in the folder:
+	## `content/web/getting-started.md` is `WebGettingStarted`.
+	Config : { claims : List(Str), virtual : List(Str), folders ?: List(Str) }
 
 	## Facts boink passes to `configure`: its version and the schema (`html`, `dvui`).
 	Env : { boink : Str, schema : Str }
 
-	## A file as boink gives it: its name and bytes, and the bytes of its deps.
+	## A file as boink gives it: its path from the app directory, its bytes, and the bytes of
+	## its deps.
 	Input : { file : Str, text : Str, deps : List({ path : Str, text : Str }) }
 
 	## The plugin object. `opts` is the plugin's own options type; `st` is its state.

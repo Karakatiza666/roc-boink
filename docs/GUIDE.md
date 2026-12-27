@@ -3285,7 +3285,7 @@ A file of `www/` with the name of a host config (`www/_redirects`, `www/.htacces
 
 ### The markdown plugin
 
-The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file of an app a template. Add it to `Build.roc`:
+The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below). Add it to `Build.roc`:
 
 ```roc
 md: "../../plugins/markdown/main.roc",
@@ -3318,6 +3318,36 @@ The front matter subset:
 | `tags: [a, "b c"]`, or `tags:` and then one `- a` line for each item | `List(Str)` |
 
 A key is a lower-case Roc name. Blank lines and `#` comments are allowed. Any other form (a nested map, `null`, a block scalar, an anchor) is the error FRONT MATTER at its line. Example: `examples/docs_md`. Recipe: [docs/RECIPES.md](RECIPES.md) "Markdown pages".
+
+#### Pages in folders
+
+Without an option, the `.md` files beside `app.roc` are pages. `folder` names a directory of the app whose `.md` files are pages too, with its subdirectories:
+
+```roc
+build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True, folder: "content" })] }
+```
+
+The module name is the path in the folder, each word with a capital:
+
+| File | Module |
+|---|---|
+| `content/boink/getting-started.md` | `BoinkGettingStarted` |
+| `content/web/getting-started.md` | `WebGettingStarted` |
+| `content/how_to/v1.2 notes.md` | `HowToV12Notes`: `/`, `-`, `_`, `.`, a space and other ASCII punctuation end a word. Digits stay |
+| `content/FAQ.md`, `content/webSpecs.md` | `FAQ`, `WebSpecs`: only the first letter of a word changes |
+| `content/web/2-setup.md` | `Web2Setup` |
+| `content/2-setup.md`, `content/über.md` | An error: a module name starts with a letter and has ASCII letters and digits only |
+| `Intro.md` beside `app.roc` | `Intro`, with the option and without it |
+
+| Rule | Detail |
+|---|---|
+| One module, one file | Two files that give one module name are an error that names both. So is a file of the folder with the name of a component, of a Roc module or of a page beside `app.roc` |
+| The folder | A path from the app directory, such as `content` or `docs/content`. Not `..`, not an absolute path, not a name that starts with a dot, and not in `www` or `routes`. It must exist |
+| Links | A link to a file of the app is a page. A link that leaves the app directory, or to a directory, is an error |
+| Left out | Files and directories whose name starts with a dot |
+| Errors | At the path from the app directory: `content/web/getting-started.md:3:8` |
+
+`boink dev` sees a new, moved or removed file and a new directory, and builds.
 
 #### Your own elements, links and highlight
 

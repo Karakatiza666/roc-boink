@@ -46,6 +46,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const analyze = @import("lsp_analyze.zig");
 const srcmap = @import("srcmap.zig");
+const foldersm = @import("folders.zig");
 
 const message_bytes_max = 64 << 20;
 const header_lines_max = 8;
@@ -264,8 +265,11 @@ const Last = struct {
     text: []u8,
     boink: []u8,
     map: []u8,
+    /// The module of the file: its name, or the one of its path in a folder of the plugin.
+    module: []u8,
 
     fn free(l: Last, gpa: Allocator) void {
+        gpa.free(l.module);
         gpa.free(l.text);
         gpa.free(l.boink);
         gpa.free(l.map);
@@ -285,7 +289,7 @@ const Document = struct {
     /// The components (sibling modules) its last text that parsed uses.
     uses: [][]u8 = &.{},
     /// PL1b: a file a plugin may claim (not `.boink` or `.roc`, beside a `Build.roc` and an
-    /// app file): the app file. Its typing diagnostics are boink's, through the plugin.
+    /// app file, or below them): the app file. Its typing diagnostics are boink's, through the plugin.
     app: ?[]u8 = null,
     /// The number of its last plugin run; the state of its runs (one at a time: an edit
     /// during a run gives one more run after it).
@@ -453,7 +457,7 @@ const Server = struct {
     /// The open `.boink` buffers beside `d` (its components' text wins over their files).
     fn siblingDocs(s: *const Server, a: Allocator, d: *const Document) []const analyze.Doc {
         var out: std.ArrayList(analyze.Doc) = .empty;
-        const dir = std.fs.path.dirname(d.path) orelse ".";
+        const dir = std.fs.path.dirname(d.app orelse d.path) orelse ".";
         for (s.docs.items) |o| {
             if (o.path.ptr == d.path.ptr or !std.mem.endsWith(u8, o.path, ".boink")) continue;
             if (!std.mem.eql(u8, std.fs.path.dirname(o.path) orelse ".", dir)) continue;
@@ -726,7 +730,7 @@ const Server = struct {
     }
 
     fn claimedHover(s: *Server, a: Allocator, d: *Document, p: At) ?[]const u8 {
-        const gen = generatedPath(a, d.path) orelse return null;
+        const gen = generatedPath(a, d) orelse return null;
         const json = s.claimedAsk(a, d, "hover", p, gen) orelse return null;
         var h = (std.json.parseFromSliceLeaky(?analyze.Hover, a, json, .{ .ignore_unknown_fields = true }) catch return null) orelse return null;
         const l = d.last.?;
@@ -736,7 +740,7 @@ const Server = struct {
     }
 
     fn claimedDefinition(s: *Server, a: Allocator, d: *Document, p: At) ?[]const u8 {
-        const gen = generatedPath(a, d.path) orelse return null;
+        const gen = generatedPath(a, d) orelse return null;
         const json = s.claimedAsk(a, d, "define", p, gen) orelse return null;
         const locs = std.json.parseFromSliceLeaky([]const analyze.Location, a, json, .{ .ignore_unknown_fields = true }) catch return null;
         const l = d.last.?;
@@ -761,9 +765,9 @@ const Server = struct {
         const path = try pathOf(a, p.textDocument.uri);
         s.forgetRunners();
         // A claimed file is checked as a template is: roc's report through the plugin's map.
-        const claimed = if (s.find(p.textDocument.uri)) |d| d.app != null else false;
-        if (!std.mem.endsWith(u8, path, ".boink") and !claimed) return;
-        const dir = std.fs.path.dirname(path) orelse return;
+        const app = if (s.find(p.textDocument.uri)) |d| d.app else null;
+        if (!std.mem.endsWith(u8, path, ".boink") and app == null) return;
+        const dir = std.fs.path.dirname(app orelse path) orelse return;
         try s.startCheck(dir);
     }
 
@@ -842,12 +846,13 @@ const Server = struct {
 
     /// The plugin's output of a run that gave a module: `d`'s last good pair.
     fn keepLast(s: *Server, a: Allocator, d: *Document, r: ClaimedRun) void {
-        const Out = struct { boink: []const u8, map: []const u8 };
+        const Out = struct { boink: []const u8, map: []const u8, module: []const u8 };
         const o = std.json.parseFromSliceLeaky(Out, a, r.out, .{}) catch return;
         const text = s.gpa.dupe(u8, r.text) catch return;
         const boink = s.gpa.dupe(u8, o.boink) catch return;
         const map = s.gpa.dupe(u8, o.map) catch return;
-        d.setLast(s.gpa, .{ .text = text, .boink = boink, .map = map });
+        const module = s.gpa.dupe(u8, o.module) catch return;
+        d.setLast(s.gpa, .{ .text = text, .boink = boink, .map = map, .module = module });
     }
 
     /// A file was saved or changed: a run that does not find the runner builds it again
@@ -965,14 +970,22 @@ const building_json =
 ;
 
 /// The app of a file that a plugin may claim: not `.boink` or `.roc`, in a directory with a
-/// `Build.roc` and an app file. Null: not such a file.
+/// `Build.roc` and an app file, or below it, where a folder of a plugin may be (`boink emit` says
+/// whether it is; `www/` and `routes/` have none). Null: not such a file.
 fn claimedApp(gpa: Allocator, io: Io, path: []const u8) ?[]u8 {
     const ext = std.fs.path.extension(path);
     if (ext.len < 2 or std.mem.eql(u8, ext, ".boink") or std.mem.eql(u8, ext, ".roc")) return null;
-    const dir = std.fs.path.dirname(path) orelse return null;
+    var dir = std.fs.path.dirname(path) orelse return null;
     var buf: [4096]u8 = undefined;
-    const build = std.fmt.bufPrint(&buf, "{s}/Build.roc", .{dir}) catch return null;
-    Io.Dir.cwd().access(io, build, .{}) catch return null;
+    var below: []const u8 = "";
+    while (true) {
+        const build = std.fmt.bufPrint(&buf, "{s}/Build.roc", .{dir}) catch return null;
+        if (Io.Dir.cwd().access(io, build, .{})) |_| break else |_| {}
+        below = std.fs.path.basename(dir);
+        if (below.len == 0 or below[0] == '.') return null;
+        dir = std.fs.path.dirname(dir) orelse return null;
+    }
+    if (below.len > 0 and foldersm.problem(below) != null) return null;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const app = findApp(arena.allocator(), io, dir) orelse return null;
@@ -1040,10 +1053,11 @@ fn claimedJson(a: Allocator, report: []const u8, code: u8, path: []const u8, tex
 }
 
 /// The path that lsp_analyze reads for the plugin's text of a claimed file: the module's
-/// `.boink` file beside it.
-fn generatedPath(a: Allocator, path: []const u8) ?[]const u8 {
-    const dir = std.fs.path.dirname(path) orelse ".";
-    return std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, std.fs.path.stem(path) }) catch null;
+/// `.boink` file beside the app, where its components are. Null before its first good run.
+fn generatedPath(a: Allocator, d: *const Document) ?[]const u8 {
+    const l = d.last orelse return null;
+    const dir = std.fs.path.dirname(d.app orelse return null) orelse ".";
+    return std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, l.module }) catch null;
 }
 
 /// The offset where line `line` (0-based) of `text` starts; null: no such line.
@@ -1338,6 +1352,25 @@ test "lsp: URIs and report headers" {
     // `●`: a Roc warning, or a boink error.
     try std.testing.expectEqual(@as(u8, 2), parseHeader("── ● redundant pattern ───── Bad.boink:22:9").?.severity);
     try std.testing.expectEqual(@as(u8, 1), parseHeader("── ● MATCH WRITE ── Bad.boink:18:22").?.severity);
+}
+
+test "lsp: the app of a file that a plugin may claim: beside it, and below it" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "x/content/web");
+    for ([_][]const u8{ "x/Build.roc", "x/app.roc" }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "" });
+    const top = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(top);
+    inline for ([_]struct { []const u8, bool }{ .{ "x/Page.md", true }, .{ "x/content/web/a.md", true }, .{ "x/content/routes/a.md", true }, .{ "x/content/A.boink", false }, .{ "x/www/a.css", false }, .{ "x/routes/a/b.md", false }, .{ "x/.git/a.md", false }, .{ "a.md", false } }) |c| {
+        const path = try std.fs.path.join(gpa, &.{ top, c[0] });
+        defer gpa.free(path);
+        const app = claimedApp(gpa, io, path);
+        defer if (app) |p| gpa.free(p);
+        try std.testing.expectEqual(c[1], app != null);
+        if (app) |p| try std.testing.expect(std.mem.endsWith(u8, p, "/x/app.roc"));
+    }
 }
 
 test "lsp: a claimed file's report (PL1b): at the file, another file at 1:1, a bare failure" {

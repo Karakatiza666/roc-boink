@@ -887,7 +887,7 @@ Protocol: one JSON object per line on stdin and stdout, the same for the runner 
 
 | Request | Reply |
 |---|---|
-| `{"op":"configure","boink","schema","options"}` | `{"ok":true,"plugins":[{"name","version","claims":[".md"],"virtual":["Routes"]}]}` (an Exe plugin lists one), or `{"ok":false,"plugin","error"}` |
+| `{"op":"configure","boink","schema","options"}` | `{"ok":true,"plugins":[{"name","version","claims":[".md"],"virtual":["Routes"],"folders":["content"]}]}` (an Exe plugin lists one), or `{"ok":false,"plugin","error"}` |
 | `{"op":"transform","plugin","file","text","deps":[{"path","text"}]}` | `{"ok":true,"kind":"boink","text","runs":"<map v2>","deps":["a.txt"]}`, or `{"ok":false,"diags":[{"line","col","title","text"}]}` |
 | `{"op":"load","plugin","name"}` | As `transform`, for the virtual module `name` |
 | `{"op":"update","plugin","paths":["Post.md"]}` | `{"ok":true,"modules":["Routes"]}` |
@@ -898,6 +898,7 @@ Each request has a time limit (10 s; `BOINK_PLUGIN_TIMEOUT_MS`) and an output li
 | Item | Rule |
 |---|---|
 | Stage order | `update` of each plugin with the claimed files whose input changed since the last run (`.boink/<app>/plugins/<name>/<file>.key`); then `transform` of each claimed file; then `load` of each virtual module |
+| Folders | A plugin claims the files beside `app.roc`. `folders` (optional) names directories of the app where its claims hold too, with their subdirectories (`folders.zig`). The path from the app directory is the name of such a file in requests, maps, messages and `update`; the module name is the path in the folder in PascalCase. In the names of the records its `/` is `%2F` |
 | Virtual module | `load` gives its text; boink writes `.boink/<app>/<Name>.boink` and compiles it. Its messages name that file (it has no source). A virtual module with the name of a file module stops the build |
 | Transform cache | `.boink/<app>/plugins/<name>/<key>` holds the reply. Key: the plugin's name, version and code (runner key, or `sha256` and options), the schema, the file name and bytes, and the bytes of each dependency that the last run named (`<file>.deps`). The plugin gets these bytes in `Input.deps`. A plugin with no version is never cached; a module that `update` named is made again |
 | `--no-plugins` | No plugin runs. A file that a plugin claims (by `.boink/<app>/plugins/claims`, the claims of the last run with plugins) fails |

@@ -13,6 +13,11 @@
 # | then, the markdown plugin (PL2) and tests/plugin/markdown/Page.md in place of Page.up: |
 # | prose of Page.md (a list item's text)   | level 2: `markup 1 with no build`, no build 2    |
 # | a table cell of Page.md (`{n + 1}` to `{n + 2}`) | level 1: build 2                       |
+# | then, `folder: "content"`, with the page as content/page.md: |
+# | prose of content/page.md                | level 2, no build 2                             |
+# | a new file in a new directory of content | level 1: build 2, and its module                |
+# | the file moved to another directory     | level 1: build 3, and the module of the new path only |
+# | the file removed                        | level 1: build 4, and no module of it           |
 # | then, the Exe plugin tests/plugin/exe/vpage: the virtual module Hello is hello.txt (PL1b): |
 # | markup of hello.txt (the button's text) | level 2: `markup 1 with no build`, no build 2    |
 # | code of hello.txt (`n + 1` to `n + 2`)  | level 1: build 2                                |
@@ -74,6 +79,37 @@ if wait_for "build 1 ok" 180; then
 	fi
 	sed -i 's/{n + 1}/{n + 2}/' "$d/Page.md"
 	wait_for "build 2 ok" 120 && say "md code ok (level 1)"
+fi
+kill "$pid" 2> /dev/null
+wait "$pid" 2> /dev/null
+
+# A folder of the markdown plugin: a change, a new file, a move and a removed file below it.
+rm -rf "$d/.boink"
+mkdir "$d/content"
+mv "$d/Page.md" "$d/content/page.md"
+sed -i 's|{ holes: Bool.True }|{ holes: Bool.True, folder: "content" }|' "$d/Build.roc"
+"$boink" dev --roc="$roc" --port="$port" --max-seconds=300 "$d/app.roc" > "$log" 2>&1 &
+pid=$!
+if wait_for "build 1 ok" 180; then
+	sleep 0.5
+	sed -i 's/^- four and five$/- four/' "$d/content/page.md"
+	if wait_for "markup 1 with no build (level 2)" 60; then
+		if grep -qF "build 2" "$log"; then say "folder prose: a build ran"; fail=1; else say "folder prose ok (level 2)"; fi
+	fi
+	mkdir -p "$d/content/web/deep"
+	printf '# New\n' > "$d/content/web/deep/new-page.md"
+	if wait_for "build 2 ok" 120; then
+		if [ -f "$d/.boink/app/WebDeepNewPage.roc" ]; then say "folder new file ok (level 1)"; else say "folder new file: no module"; fail=1; fi
+	fi
+	mkdir -p "$d/content/boink/deep"
+	mv "$d/content/web/deep/new-page.md" "$d/content/boink/deep/new-page.md"
+	if wait_for "build 3 ok" 120; then
+		if [ -f "$d/.boink/app/BoinkDeepNewPage.roc" ] && [ ! -f "$d/.boink/app/WebDeepNewPage.roc" ]; then say "folder move ok (level 1)"; else say "folder move: the wrong modules"; fail=1; fi
+	fi
+	rm "$d/content/boink/deep/new-page.md"
+	if wait_for "build 4 ok" 120; then
+		if [ ! -f "$d/.boink/app/BoinkDeepNewPage.roc" ]; then say "folder removed file ok (level 1)"; else say "folder removed file: its module stays"; fail=1; fi
+	fi
 fi
 kill "$pid" 2> /dev/null
 wait "$pid" 2> /dev/null
