@@ -87,6 +87,7 @@ FLIP (`animate:flip` on the root element of a keyed `each` item; in L3 `Dvui.ani
 | `Dvui.each(todos_lens, \|t\| t.id, item)` | `{#each todos as todo (todo.id)} ... {/each}` |
 | `Dvui.on_click_remove({})` in an item | `onclick={\|_\| drop(todo)}` |
 | `Dvui.title_of(\|m\| "Todos (${left(m).to_str()})")` | `title="Todos ({left(model)})"` |
+| `Dvui.table([Dvui.on_sort(f)], lens, key, cols)` | `<table col_sizes="fit fill" onsort={\|e\| rows = sorted(rows, e)}>` with a `<table_head>` of `<th>`, then the `<tr>` rows in a `<column>` in a `<scroll>`. `e` is a `Dvui.SortEvent`: `column` (from 0) and `direction` (`Asc` or `Desc`). Lesson: tutorial `dvui/06-tables` |
 | `Dvui.scroll(Vertical, [...], [...])` | `<scroll axis="y">...</scroll>` (or `axis={Vertical}`, a hole) |
 | `Dvui.style(Style.new.pad(16).gap(8).bg(Token(Surface)))` | `pad="16" gap="8" bg="@surface"` |
 | `Dvui.styled(\|st\| ... if st.hovered Token(PrimaryWeak) ...)` | `hover:bg="@primary_weak"` (the prefixes `hover:`, `pressed:`, `focused:`, `disabled:`) |

@@ -135,7 +135,7 @@
         .{ .tag = "tabs", .attr = "selected" },
     },
     // `on<event>`: the events that the host sends to an element (`Dvui.on_*`).
-    .events = .{ "click", "input", "change", "submit", "focus", "blur", "hover", "close", "dismiss", "open", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
+    .events = .{ "click", "input", "change", "submit", "focus", "blur", "hover", "close", "dismiss", "open", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "sort" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -281,6 +281,17 @@
             .value = "{ev} == \"true\"",
             .value_type = "Bool",
             .doc = "true when the pointer lock of `onpointerdown|lock` starts, false when it ends (Escape, `ctx.unlock_pointer!()`)",
+        },
+        // `onsort` of a `<table>`: a click on a `<th>` of its `<table_head>`.
+        .{
+            .events = .{"sort"},
+            .value = "Dvui.sort_data({ev})",
+            .value_type = "Dvui.SortEvent",
+            .doc = "a click on a header cell of the `<table>`: the `column`, from 0, and the `direction`",
+            .fields = .{
+                .{ .name = "column", .ty = "U64", .doc = "the column of the header cell, from 0" },
+                .{ .name = "direction", .ty = "Dvui.SortDir", .doc = "`Asc`, or `Desc` on the second click of the same header" },
+            },
         },
     },
     // `bind:<name>={path}` (docs/BOINK_SCHEMA.md 16): one entry per element, so a bind on an

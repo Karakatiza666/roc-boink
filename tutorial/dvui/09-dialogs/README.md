@@ -1,4 +1,4 @@
-# 8. Dialogs and toasts
+# 9. Dialogs and toasts
 
 A dialog asks the user a question, and a toast is a short message in a corner. Neither one has an "open" call. Each is an element that the model mounts, so the model always says what is on the screen.
 
@@ -47,4 +47,4 @@ Run it in your project as in [lesson 1](../01-first-window).
 - Add `about : Bool` to the model, and `about: Bool.False` in `init!`. Then add a `<popover open={about} ondismiss={|_| about = Bool.False}>` with a button that sets `about = !about` and an `<overlay_body>` with a label. The box opens below the button.
 - Open the dialog and press Escape.
 
-Next: [9. A second window](../09-windows)
+Next: [10. A second window](../10-windows)

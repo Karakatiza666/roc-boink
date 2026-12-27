@@ -40,4 +40,4 @@ See [Lazy lists](../../../site/content/dvui/lazy-lists.md) for row heights and o
 <button onclick={|_, ctx| ctx.scroll_to!("#rows", Index(5000), Start)}>Go to row 5000</button>
 ```
 
-Next: [6. Keyboard shortcuts](../06-keys)
+Next: [6. Tables](../06-tables)

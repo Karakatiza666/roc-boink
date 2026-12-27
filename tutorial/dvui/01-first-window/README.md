@@ -34,7 +34,7 @@ You need `boink` and the Roc compiler (see [Install](../../../README.md#install)
 | Windows (x64) | Nothing more |
 | macOS (Apple silicon) | macOS 15 or newer |
 
-In a checkout of this repository, `boink dev` cannot start a DVUI lesson, because the platform there builds only a library. Make one project for all DVUI lessons:
+In a checkout of this repository on Linux, `boink dev app.roc` in a lesson directory builds the DVUI host first, which takes some minutes the first time. Another way, which works on every system, is one project for all DVUI lessons:
 
 ```sh
 boink new my-app --platform=dvui

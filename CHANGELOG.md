@@ -14,6 +14,7 @@
 
 ### New
 
+- DVUI: `onsort` of a `<table>` in a template: a click on a header gives a `Dvui.SortEvent` (`column`, `direction`). `Dvui.sort_data` reads it from the event text. New tutorial lesson DVUI, 6. Tables; the lessons after it have new numbers.
 - DVUI: `boink dev` on an app of a checkout (`platforms/dvui/main.roc`) works on Linux: it builds the window host first. Before, it ended with `AccessDenied`, because that platform builds only an archive. On other systems it now says what to do.
 - Blitz: `Desktop.open!` and links work on macOS (`open`) and Windows (`ShellExecuteW`), and `Desktop.notify!` on macOS (`osascript`). On Windows `notify!` is `OpenFailed` with that reason. Before, all of them started `xdg-open` or `notify-send`. Built from Linux and never run on macOS or Windows.
 - A phone app sets its own icon and launch image: `APP_ICON` and `LAUNCH_IMAGE` (PNG files) for `apk.sh`, `--icon` and `--launch-image` for `ios.sh link`. The iOS options have not been run on a Mac.

@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+import dvui.Dvui
+
+# `onsort` of a `<table>` in a DVUI template: the handler gets a `Dvui.SortEvent`.
+Model : { last : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { last: "none" }
+
+described : Dvui.SortEvent -> Str
+described = |e| "${e.column.to_str()} ${Str.inspect(e.direction)}"
+</script>
+
+<window title="Sort">
+	<table col_sizes="fit fill" onsort={|e| last = described(e)}>
+		<table_head>
+			<th>Name</th>
+			<th>Size</th>
+		</table_head>
+		<column>
+			<tr>
+				<label>{last}</label>
+				<label>1</label>
+			</tr>
+		</column>
+	</table>
+</window>

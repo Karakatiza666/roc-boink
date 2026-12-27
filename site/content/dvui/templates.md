@@ -67,6 +67,31 @@ init! = |_args, _ctx| { wide: False }
 
 Write a constant as a text (`width="fill"`), and use braces for a value that reads the model.
 
+## Tables
+
+A `<table>` has columns of one width each. `col_sizes` gives them: `fit`, `fill`, pixels or percent. Its `<table_head>` has a `<th>` for each column, and each `<tr>` is a row. A click on a header sends `onsort` with a `Dvui.SortEvent`: the `column`, from 0, and the `direction`, `Asc` or `Desc`. Your handler sorts the list. The lesson [Tables](/tutorial/dvui/tables) has a whole app.
+
+```boink Names.boink
+<script lang="roc">
+import dvui.Dvui
+
+Model : { names : List(Str), newest_first : Bool }
+
+init! = |_args, _ctx| { names: ["Ada", "Grace"], newest_first: False }
+</script>
+
+<window>
+	<table col_sizes="fill" onsort={|e| newest_first = e.direction == Desc}>
+		<table_head><th>Name</th></table_head>
+		<column>
+			{#each (if newest_first names.rev() else names) as name (name)}
+				<tr><label>{name}</label></tr>
+			{/each}
+		</column>
+	</table>
+</window>
+```
+
 ## Events and binds
 
 | Bind | Elements | Type of the field |
@@ -85,6 +110,5 @@ A button and a box that contains other elements send `onclick`. A control that c
 | `<style>` | [`class` and a stylesheet](/docs/dvui/styling) |
 | `style:` | `css="..."` or the attributes |
 | `<a href>` | A button with `Router.push!`. See [routes](/docs/dvui/routes) |
-| Frame latency (`Dvui.latency`) | Only a view written in Roc has it. See [Release](/docs/dvui/release#frame-latency) |
 
 The system events work as elements: [`<boink:title>`](/docs/boink/boink-title), [`<boink:window>`](/docs/boink/boink-window), [`<boink:media>`](/docs/boink/boink-media) and [`<boink:frame>`](/docs/boink/boink-frame).

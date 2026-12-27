@@ -1,4 +1,4 @@
-# 12. Draw on a canvas
+# 13. Draw on a canvas
 
 A **canvas** is a box in which you draw shapes. You do not draw step by step. You write a function that returns the list of shapes for a model, and the canvas draws that list.
 
@@ -38,4 +38,4 @@ Run it in your project as in [lesson 1](../01-first-window).
 - Draw a line through the dots: put `[Polyline({ points: m.dots, width: 2, color: Token(Primary) })].concat(` before `m.dots.map`, and close the parenthesis after it.
 - Add `Dvui.on_pointer(ContextMenu, |_, m| { dots: m.dots.drop_last(1) })` to the properties. A right click removes the last dot.
 
-Next: [13. Testing](../13-testing)
+Next: [14. Testing](../14-testing)

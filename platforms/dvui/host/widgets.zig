@@ -1228,13 +1228,21 @@ fn tableHead(w: *Walker, h: u32, ctx: Ctx) void {
         bw.init(@src(), .{}, bo);
         bw.processEvents();
         bw.drawBackground();
-        const arrow: []const u8 = if (c.sort_col == k) (if (c.sort_desc) " \u{25BC}" else " \u{25B2}") else "";
         const hfont = (ctx.font orelse dvui.Font.theme(.body)).withWeight(.bold);
-        dvui.label(@src(), "{s}{s}", .{ title, arrow }, .{ .id_extra = ch, .margin = .{}, .padding = .{}, .font = hfont, .gravity_x = widgets3.colAlign(w, ctx.table, k) });
+        // The sort arrow is an icon: the theme's fonts have no triangle glyph.
+        const arrow_h = hfont.textSize("M").h * 0.7;
+        {
+            var line: dvui.BoxWidget = undefined;
+            line.init(@src(), .{ .dir = .horizontal }, .{ .id_extra = ch, .margin = .{}, .padding = .{}, .gravity_x = widgets3.colAlign(w, ctx.table, k) });
+            defer line.deinit();
+            dvui.label(@src(), "{s}", .{title}, .{ .id_extra = ch, .margin = .{}, .padding = .{}, .font = hfont });
+            if (c.sort_col == k)
+                dvui.icon(@src(), "sort", if (c.sort_desc) dvui.entypo.triangle_down else dvui.entypo.triangle_up, .{}, .{ .id_extra = ch, .gravity_y = 0.5, .margin = .{ .x = 4 }, .padding = .{}, .min_size_content = .{ .h = arrow_h } });
+        }
         // A `Fit` column is at least as wide as its title with a sort arrow (the
         // width does not jump on a sort), padding included.
         if (k < c.cur.items.len) {
-            const tw = hfont.textSize(title).w + hfont.textSize(" \u{25BC}").w + 8 + @as(f32, if (rz) 6 else 0);
+            const tw = hfont.textSize(title).w + 4 + arrow_h + 8 + @as(f32, if (rz) 6 else 0);
             c.cur.items[k] = @max(c.cur.items[k], tw);
         }
         const clicked = bw.clicked();
