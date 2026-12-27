@@ -31,11 +31,18 @@
 // callbacks run since the start; `testClock.animating()` is true while an animation has not
 // finished or a frame callback is pending. `testClock.settle()` resolves after two of the
 // browser's own frames, when the animation events of a seek have been sent.
+// `testClock.rest()` resolves when no smooth scroll runs (they run in real time), 2 s at most:
+// the runner calls it before a key. Chromium drops a scroll key that comes when a scroll is at
+// its target and its `scrollend` is still to come.
 // `testClock.follow(ms)` and `testClock.followStep()` move the clock for the web runner's
 // `until`, as the Blitz harness's `until` moves its animation clock: frames of 16 ms
 // while a frame callback is pending, else with the real time since `follow`, at most ms in
 // all; `followStep()` is false when the time is spent.
 (() => {
+  const scrolling = new Set(); // the document and the elements with a scroll that has not ended
+  // An older Safari has no `scrollend`: nothing to wait for.
+  if ('onscrollend' in window) document.addEventListener('scroll', (e) => scrolling.add(e.target), true);
+  document.addEventListener('scrollend', (e) => scrolling.delete(e.target), true);
   const timers = new Map(); // id -> [period, callback], in the order they started
   let now = 0;
   let next = 1;
@@ -161,6 +168,12 @@
     // Two of the browser's own frames: the animation events of a seek or a finish are sent
     // in a frame's rendering steps, so after this they have run (parity.mjs waited 3 frames).
     settle: () => new Promise((ok) => realRaf(() => realRaf(() => ok(String(vt))))),
+    rest: () =>
+      new Promise((ok) => {
+        const end = performance.now() + 2000;
+        const look = () => ([...scrolling].some((t) => t.isConnected) && performance.now() < end ? realRaf(look) : ok(''));
+        look();
+      }),
     get frames() {
       return frames;
     },
