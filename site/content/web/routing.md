@@ -1,8 +1,8 @@
 ---
-description: "Routing in the browser: links, history, scroll, the base path and hash URLs."
+description: "Use routing in the browser, with links, history, scroll, the base path and hash URLs."
 ---
 
-[Routing](/docs/boink/routing) explains the `routes/` folder, pages, layouts, guards and typed links. This page has what the browser adds.
+[Routing](/docs/boink/routing) explains the `routes/` directory, pages, layouts, guards and typed links. This page describes what the browser adds.
 
 ## Links
 
@@ -40,11 +40,11 @@ In a routed app, write `href={Route.href(About)}`: a link to a page that does no
 
 A new page starts at the top, or at its `#fragment`. Back and Forward restore the old position, also after a reload. For a box that scrolls on its own, such as a sidebar, add `data-boink-scroll="name"` to keep its position too.
 
-After a change of page, the focus goes to the first element with `autofocus`, else to the app's root, and screen readers hear the new [title](/docs/boink/boink-title).
+After a change of page, the focus goes to the first element with `autofocus`, else to the app's root. Screen readers then announce the new [title](/docs/boink/boink-title).
 
 ## Leaving with unsaved work
 
-[`<boink:leave>`](/docs/boink/boink-leave) holds a move inside the app, so that you can ask first. When the user closes the tab, reloads or goes to another site, the browser shows its own question, and you cannot change its text.
+[`<boink:leave>`](/docs/boink/boink-leave) holds a navigation inside the app, so that you can ask the user first. When the user closes the tab, reloads or goes to another site, the browser shows its own dialog, and you cannot change its text.
 
 ## Base path
 
@@ -57,7 +57,7 @@ build = Build.{ web: Web.site("dist").base("/docs") }
 
 ## Hash URLs
 
-By default URLs look like `/posts/3`, and the host must answer them: see [Deploying routes](/docs/web/deploy). `.urls(Hash)` makes them `#/posts/3`, so one `index.html` answers every route and the host needs no rule. A base path is not used with hash URLs (warning `WEB BASE HASH`).
+By default URLs look like `/posts/3`, and the web host must answer them. See [Deploying routes](/docs/web/deploy). `.urls(Hash)` makes them `#/posts/3`, so one `index.html` answers every route and the web host needs no rule. A base path is not used with hash URLs (warning `WEB BASE HASH`).
 
 ```roc Build.roc
 build : Build

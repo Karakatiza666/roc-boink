@@ -2,9 +2,9 @@
 description: "Static export writes a complete HTML file for each URL of a web app, so the text is there before the program runs."
 ---
 
-A web app normally starts with an empty page. The text appears when the program has loaded. A search engine, a link preview and a reader without JavaScript may see nothing.
+A web app normally starts with an empty page. The text appears when the program has loaded. A search engine, a link preview and a user without JavaScript may see nothing.
 
-With static export, `boink build` writes a complete HTML file for each URL. The app then starts in the browser on top of that HTML. Use it for pages that are there to be read, such as documentation or a blog.
+With static export, `boink build` writes a complete HTML file for each URL. The app then starts in the browser on top of that HTML. Use it for pages that people read, such as documentation or a blog.
 
 ## Turn it on
 
@@ -17,7 +17,7 @@ build = Build.{ web: Web.site("dist").base("/docs").export({ origin: "https://me
 
 The app's code does not change, and you do not mark anything as static. `.base` is the path that the site is served under. `origin` is optional: the scheme and the host of the site, with no path and no `/` at its end.
 
-The repository has a complete example, [examples/export](https://github.com/Karakatiza666/roc-boink/tree/master/examples/export): a small documentation site with Markdown pages, a menu and a live button in the middle of a text. Copy it to start a site of your own. Its headers name files of the repository, and it uses the markdown plugin, which is not in the releases. So as it is, it builds only with a checkout of roc-boink.
+The repository has a complete example, [examples/export](https://github.com/Karakatiza666/roc-boink/tree/master/examples/export): a small documentation site with Markdown pages, a menu and a live button in the middle of a text. Copy it to start a site of your own. Its headers name files of the repository, and it uses the markdown plugin, which is not in the releases. So without changes, it builds only with a checkout of roc-boink.
 
 ## Which pages get a file
 
@@ -51,21 +51,21 @@ Each record has the parameters of the page. The list is usually made from your o
 | A page with a parameter and no `pages` | No file. A host with rewrites serves the empty page of the app | 200 with a rewrite, else 404 |
 | A page whose `guard` redirects | The empty page, so nothing of the guarded page is in the file | 200 |
 
-`404.html` holds the rendered not-found page when every page with a parameter has `pages`. Otherwise it is the empty page of the app. An app with no `routes/` has one page, `index.html`.
+`404.html` contains the rendered not-found page when every page with a parameter has `pages`. Otherwise it is the empty page of the app. An app with no `routes/` has one page, `index.html`.
 
-The name `pages` belongs to boink in a page, also without export. In a page with no parameter it gives the warning `ROUTE PAGES`.
+boink reserves the name `pages` in a page, also without export. In a page with no parameter it gives the warning `ROUTE PAGES`.
 
 ## What is in a file
 
-A page is rendered as a server renders it: `init`, then one render. Effects do nothing. A load or an `{#await}` shows its pending part, and `<boink:effect>` and `<boink:every>` do not run. Stored values, the time and the window size are not known, so the file has the first state. The app corrects what differs when it starts, and the reader may see it change. A page that crashes stops the build.
+A page is rendered as a server renders it: `init`, then one render. Effects do nothing. A load or an `{#await}` shows its pending part, and `<boink:effect>` and `<boink:every>` do not run. Stored values, the time and the window size are not known, so the file has the first state. When the app starts, it corrects what differs, and the user may see the change. A page that crashes stops the build.
 
-The `<head>` of each file has the page's [`<boink:title>`](/docs/boink/boink-title) and the `<meta>` and `<link>` elements of its [`<boink:head>`](/docs/boink/boink-head). With `origin`, each page also has a canonical link, and the site has `sitemap.xml` with one line for each rendered page. A canonical link or a `www/sitemap.xml` of your own takes the place of the generated one.
+The `<head>` of each file has the page's [`<boink:title>`](/docs/boink/boink-title) and the `<meta>` and `<link>` elements of its [`<boink:head>`](/docs/boink/boink-head). With `origin`, each page also has a canonical link, and the site has `sitemap.xml` with one line for each rendered page. A canonical link or a `www/sitemap.xml` of your own replaces the generated one.
 
-## What stays out of the wasm
+## What stays out of the program
 
-The file has the text, so the program does not have to carry text that can never change. boink finds such parts by itself. An element's content is left out of the wasm when it is the same in the file and in every browser at that URL, whatever the user does.
+The file has the text, so the program does not have to contain text that can never change. boink finds such parts by itself. boink leaves out an element's content that is the same in the file and in every browser at that URL, whatever the user does.
 
-It stays in the program when, for example:
+The content stays in the program when, for example:
 
 - it reads state, a load, or a name that boink does not know, or a block on state is around it (`{#if open}`)
 - it has a handler, `bind:`, a transition or an effect
@@ -74,9 +74,9 @@ It stays in the program when, for example:
 - in a routed app, `app.roc` does not show `Routes.view` as its whole view
 - it is shorter than 64 bytes
 
-When boink is not sure, the content stays. That costs some bytes, but never shows old text. A live component in a long article keeps its own paragraph in the program, not the article.
+When boink is not sure, the content stays. This costs some bytes, but the page never shows old text. A live component in a long article keeps its own paragraph in the program, not the article.
 
-The build summary tells how much text is in the wasm:
+The build summary reports how much text is in the program:
 
 ```sh
 boink build app.roc
@@ -98,14 +98,14 @@ A `<script>` element in static text does not run after a link (warning `STATIC S
 
 [`boink dev`](/docs/web/dev-mode) serves the pages as a host does, with real 404 answers. An edit of static text reaches the open page with no build, and the app keeps its state. A change of code or of live markup builds the app and loads the page again.
 
-`boink build` does not run `roc` when the code is that of the last build: it only writes the site again. `boink build --no-cache` runs it.
+If the code is the same as in the last build, `boink build` does not run `roc`. It only writes the site again. `boink build --no-cache` runs it.
 
 ## Limits
 
 | Limit | What to do |
 |---|---|
 | `boink build` exports only on x86_64 Linux (error `EXPORT HOST`) | Build the site there, for example in CI |
-| Not with `Web.single` or `.urls(Hash)` (error `EXPORT SITE`) | Use `Web.site` with path URLs |
-| Tested with a local server and Chromium, not yet on a real GitHub Pages host | Check your site after the first deploy |
+| Export does not work with `Web.single` or `.urls(Hash)` (error `EXPORT SITE`) | Use `Web.site` with path URLs |
+| Export was tested with a local server and Chromium, not on a real GitHub Pages host | Check your site after the first deploy |
 
 To publish the site, see [Deploying routes](/docs/web/deploy#github-pages).

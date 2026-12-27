@@ -1,5 +1,5 @@
 ---
-description: "Build a web app into one HTML file that holds the program, the runtime and the CSS."
+description: "Build a web app into one HTML file that contains the program, the runtime and the CSS."
 ---
 
 `Web.single` puts the whole app into one `.html` file. Send it as an attachment, offer it as a download, or open it from disk with no server.
@@ -11,7 +11,7 @@ build = Build.{ web: Web.single("app.html") }
 
 `boink build app.roc` writes `app.html` and prints its size.
 
-## What goes in
+## What the file contains
 
 | Part | In the file? |
 |---|---|
@@ -23,7 +23,7 @@ build = Build.{ web: Web.single("app.html") }
 
 For a small file that the program needs, [bundle it with a file import](/docs/web/assets#bundle-a-file-into-the-program). For a large one, give a full URL, or build a site.
 
-Your own `www/index.html` is used as in a site: it needs one element with `id="app"` and no script of your own.
+Your own `www/index.html` is used as in a site, so it needs one element with `id="app"` and no script that starts the app.
 
 ## Routes
 
@@ -32,7 +32,7 @@ Your own `www/index.html` is used as in a site: it needs one element with `id="a
 | Served by a server that answers each path with the file | URLs such as `/posts/3` | URLs such as `#/posts/3` |
 | Opened from disk | The route is kept after `#`. Links and Back work | The same |
 
-A link opened in a new tab does not reach the app from disk with path URLs. For a file that people open from disk, use `.urls(Hash)`.
+From disk, with path URLs, a link that opens in a new tab does not reach the app. For a file that people open from disk, use `.urls(Hash)`.
 
 ## Things to know
 

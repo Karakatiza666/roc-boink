@@ -1,10 +1,10 @@
 ---
-description: A web app of Boink is a WebAssembly program and a folder of static files. What boink new, dev and build make, and what the browser needs.
+description: See what boink new, dev and build make for a WebAssembly web app of Boink, and what the browser needs.
 ---
 
-A web app of Boink is one WebAssembly program and a folder of static files. `boink` makes both. There is no JavaScript to write and no bundler to set up.
+A web app of Boink is one WebAssembly program and a directory of static files. boink makes both. There is no JavaScript to write and no bundler to set up.
 
-If you have no `boink` yet, [install it first](/docs/boink/getting-started#install).
+If you do not have boink, [install it first](/docs/boink/getting-started#install).
 
 ## A page or a site
 
@@ -13,7 +13,7 @@ If you have no `boink` yet, [install it first](/docs/boink/getting-started#insta
 | Command | What you get |
 |---|---|
 | `boink new my-app` | One page, `Counter.boink` |
-| `boink new my-site --routes` | An app with URLs: each folder in `routes/` with a `Page.boink` is a page |
+| `boink new my-site --routes` | An app with URLs: each directory in `routes/` with a `Page.boink` is a page |
 
 Both have an `app.roc`, which names the web platform. Start either with the dev server:
 
@@ -41,7 +41,7 @@ init! = |_args, _ctx| { name: "" }
 </main>
 ```
 
-Put CSS files, images and an own `index.html` in the folder `www/` beside `app.roc`. See [Assets and your own shell](/docs/web/assets).
+Put CSS files, images and your own `index.html` in the directory `www/` beside `app.roc`. See [Assets and your own shell](/docs/web/assets).
 
 ## Build the site
 
@@ -50,7 +50,7 @@ boink build app.roc
 python3 -m http.server -d dist 8080
 ```
 
-`boink build` writes the folder `dist/`:
+`boink build` writes the directory `dist/`:
 
 | Path | What it is |
 |---|---|
@@ -58,10 +58,10 @@ python3 -m http.server -d dist 8080
 | `_boink/` | The program, the runtime and `boot.js`, which starts them |
 | Everything from `www/` | Your files, as they are |
 
-The names in `_boink/` carry a hash of the content, except `boot.js`. So a browser may keep these files for long, and a new version never mixes with an old one.
+The names in `_boink/` carry a hash of the content, except `boot.js`. So a browser may keep these files for a long time, and a new version never mixes with an old one.
 
 > [!NOTE]
-> The host must send `.js` files as `text/javascript` and `.wasm` files as `application/wasm`.
+> Your web host must send `.js` files as `text/javascript` and `.wasm` files as `application/wasm`.
 
 ## What the browser needs
 
@@ -75,8 +75,8 @@ In an older browser such an app does not start.
 
 ## Other ways to deliver it
 
-The site that `boink build` writes starts empty and draws itself in the browser. When the text has to be there first, choose another way:
+The page that `boink build` writes starts empty, and the program draws it in the browser. If the text must be there before the program runs, choose another way:
 
-- [Server rendering](/docs/web/ssr): a server writes each page, and the browser takes it over.
+- [Server rendering](/docs/web/ssr): a server writes each page, and the program in the browser reuses its elements.
 - [Release build](/docs/web/release): the options of a build and the headers of a host.
 - [One HTML file](/docs/web/single-file): the whole app in a file that you can send.

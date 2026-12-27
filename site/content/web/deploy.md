@@ -24,13 +24,13 @@ The files are in `dist/`. Upload it, and you are done.
 |---|---|---|
 | Netlify, Cloudflare Pages | `_redirects`, `_headers` | 200 |
 | GitLab Pages | `_redirects` | 200 |
-| Azure Static Web Apps | `staticwebapp.config.json` | 200. A parameter before a fixed part, such as `[[lang]]/docs`, has no rule: 404 |
+| Azure Static Web Apps | `staticwebapp.config.json` | 200. A parameter before a fixed part, such as `[[lang]]/docs`, has no rule and gets 404 |
 | Apache with `AllowOverride` | `.htaccess` | 200 |
-| GitHub Pages | `.nojekyll` | No rewrites: 404, but the app shows the right page |
+| GitHub Pages | `.nojekyll` | 404, because there are no rewrites, but the app shows the right page |
 
 ## Hosts that read their config from your project
 
-For these, boink writes a part of a config file into `.boink/<app>/hosts/`. Copy its lines into your own file. Each file says at its top where they go.
+For these, boink writes a part of a config file into `.boink/<app>/hosts/`. Copy its lines into your own file. The top of each file states where the lines go.
 
 | Host | File |
 |---|---|
@@ -41,7 +41,7 @@ For these, boink writes a part of a config file into `.boink/<app>/hosts/`. Copy
 
 ## Hosts with no rules
 
-S3 and Google Cloud Storage websites cannot rewrite. Set their error document to `404.html`: a URL with a parameter shows the right page with status 404. A plain file server needs [hash URLs](/docs/web/routing#hash-urls), so that one `index.html` answers every route.
+S3 and Google Cloud Storage websites cannot rewrite. Set their error document to `404.html`. Then a URL with a parameter shows the right page with status 404. A plain file server needs [hash URLs](/docs/web/routing#hash-urls), so that one `index.html` answers every route.
 
 ## Your own rules
 
@@ -67,4 +67,4 @@ In the settings of the repository, under Pages, choose "GitHub Actions" as the s
 3. Uploads `dist/` with `actions/upload-pages-artifact`.
 4. Publishes it with `actions/deploy-pages`.
 
-Copy the complete file from the recipe [A site on GitHub Pages](https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#a-site-on-github-pages). The workflow was not yet run against a real GitHub Pages site with static export, so check the result: a page shows its text with JavaScript off, a link keeps the menu, and a wrong URL gives status 404.
+Copy the complete file from the recipe [A site on GitHub Pages](https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#a-site-on-github-pages). The workflow was not run against a real GitHub Pages site with static export, so check the result: a page shows its text with JavaScript off, a link keeps the menu, and a wrong URL gives status 404.

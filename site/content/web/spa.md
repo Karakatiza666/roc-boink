@@ -1,8 +1,8 @@
 ---
-description: "How a Boink single-page app starts in the browser, what it gets at the start, and what happens after a crash."
+description: "Learn how a Boink single-page app starts in the browser, what it gets at the start, and what happens after a crash."
 ---
 
-A single-page app is the normal web app of Boink: the server sends an almost empty page, and the program draws everything in the browser. It needs no server of your own, so any static file host can serve it. To have text in the page before the program runs, use [static export](/docs/web/static-export) or [server rendering](/docs/web/ssr).
+A single-page app is the normal web app of Boink. The server sends an almost empty page, and the program draws everything in the browser. It needs no server of your own, so any static file host can serve it. To have text in the page before the program runs, use [static export](/docs/web/static-export) or [server rendering](/docs/web/ssr).
 
 ## How it starts
 
@@ -10,7 +10,7 @@ A single-page app is the normal web app of Boink: the server sends an almost emp
 2. The script `_boink/boot.js` loads the program and mounts it in that element.
 3. `init!` runs and gives the first [model](/docs/boink/model).
 
-The first argument of `init!` is the **flags**, one string. In a routed app it holds the URL without the base path, and the place in the history; [routing](/docs/boink/routing) reads it for you. In an app without routes it is empty. To read the address there, ask the [context](/docs/boink/ctx) with `ctx.current_url!`.
+The first argument of `init!` is the flags, one string. In a routed app it contains the URL without the base path, and the place in the history. [routing](/docs/boink/routing) reads the flags for you. In an app without routes it is empty. To read the address in such an app, call `ctx.current_url!` on the [context](/docs/boink/ctx).
 
 ```boink Start.boink
 <script lang="roc">

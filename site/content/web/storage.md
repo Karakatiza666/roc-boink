@@ -1,15 +1,15 @@
 ---
-description: "Where stored values live in the browser, how tabs share them, and what can go wrong."
+description: "Learn where the browser stores values, how tabs share them and what can go wrong."
 ---
 
-[Storage](/docs/boink/storage) explains typed keys, codecs, reads, writes and `<boink:persist>`. This page has what the browser adds.
+[Storage](/docs/boink/storage) explains typed keys, codecs, reads, writes and `<boink:persist>`. This page describes what the browser adds.
 
 | Key | Where it is | How long |
 |---|---|---|
 | `Stored.local` | `localStorage` | Until the user or the browser removes it |
 | `Stored.session` | `sessionStorage` | One tab. A tab that you open from it gets a copy |
 
-A site from `boink build` puts its base path in front of each name, so `/docs/` and `/shop/` on one origin do not meet. The prefix does not change with a build, so a new deploy keeps the data.
+A site from `boink build` puts its base path in front of each name, so `/docs/` and `/shop/` on one origin do not share stored values. The prefix does not change with a build, so a new deploy keeps the data.
 
 ## Other tabs
 
@@ -46,8 +46,8 @@ For a read and then a write that two tabs must not do at the same time, use `io.
 | Answer | When |
 |---|---|
 | `Err(Quota)` | The store is full |
-| `Err(Failed(why))` | The browser blocks site data. Every operation gives it, and the app runs on |
+| `Err(Failed(why))` | The browser blocks site data. Every operation returns this error, and the app continues to run |
 
-A browser may remove stored data when space is short. `ctx.durable_storage!(reply)` asks it not to, and answers `Ok(Bool.False)` when the browser says no.
+A browser may remove stored data when space is short. `ctx.durable_storage!(reply)` requests that the browser keep the data. It answers `Ok(Bool.False)` when the browser refuses.
 
-Do not keep secrets here: any script of the same origin can read them.
+Do not keep secrets in storage, because any script of the same origin can read them.
