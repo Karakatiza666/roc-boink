@@ -2035,7 +2035,10 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // `run`: check first, so the errors are mapped; then roc runs the app with the terminal.
     const first = if (std.mem.eql(u8, sub, "run")) "check" else sub;
     const path_env = ctx.env.get("PATH") orelse "";
-    const known = if (keyed) try rebuild.stored(ctx.a, ctx.io, output, try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app))) else null;
+    // Of what roc is about to read. A file saved while roc runs gives another key the next time, so at
+    // worst roc runs once more; a key made after the run would name the new file for the old program.
+    var key: u64 = if (keyed) try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app)) else 0;
+    const known = if (keyed) try rebuild.stored(ctx.a, ctx.io, output, key) else null;
     if (keyed and known == null) try rebuild.forget(ctx.a, ctx.io, output);
     var res = known orelse try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
     ctx.made = true;
@@ -2060,6 +2063,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
                 p.off = try std.fmt.allocPrint(ctx.a, "no JSON codec for `{s}`", .{v.only});
                 keep_line = try keepm.noCodecLine(ctx.a, v.only);
             } else p.hash = 0;
+            // The copy has lost its `keep`.
+            if (keyed) key = try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app));
             res = try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
         }
     };
@@ -2067,8 +2072,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (keyed and known == null and res.term == .exited and (res.term.exited == 0 or res.term.exited == 2) and
         devm.errorsIn(res.stdout) == 0 and devm.errorsIn(res.stderr) == 0)
     {
-        // Of the copy as it is now: it can have lost its `keep`.
-        try rebuild.store(ctx.a, ctx.io, output, try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app)), res);
+        try rebuild.store(ctx.a, ctx.io, output, key, res);
     }
     // Its warnings are true again, its time is not.
     if (known != null and res.term.exited == 0) {
