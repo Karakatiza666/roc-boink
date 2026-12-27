@@ -78,7 +78,10 @@
      the drawer it has the colour of the page, as the drawer has. */
   html:has(#drawer[open]) { overflow: hidden; scrollbar-gutter: stable; }
   :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
-  a:hover, button:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  /* A finger does not hover: a tapped button would keep the line. */
+  @media (hover: hover) {
+    a:hover, button:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  }
 }
 
 @utility theme-dark {
