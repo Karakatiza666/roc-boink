@@ -22,7 +22,8 @@ Web :: { shape : [Site, Single], path : Str, base : Str, urls : [Path, Hash], ex
 
 	## Static export: `boink build` renders each page into its HTML file. The pages are the
 	## routes with no parameter, and the values of `pages` of a page with one. `origin`
-	## (`"https://me.github.io"`) is where the site is, with no path.
+	## (`"https://me.github.io"`) is where the site is, with no path: with it each rendered page
+	## has a canonical link, and the site has a `sitemap.xml`.
 	##
 	## ```roc
 	## Web.site("dist").base("/docs").export({ origin: "https://me.github.io" })
