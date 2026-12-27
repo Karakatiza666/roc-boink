@@ -53,6 +53,13 @@
 // `hydrateFrom`). When nothing matches, the root is cleared and mounted as
 // usual. `app.hydration` tells which one ran, and why not (docs 11.7).
 //
+// Static export (docs/design/static-export-design.md 7.5): an element with `data-boink-static` has
+// its content in the page's HTML file only; the view has it empty. Hydration keeps that content, and
+// router.js fills the elements that the app makes later. The mount options of an exported site:
+// `pages`, a RegExp with no flags that matches the path of each URL that has a file (with the base,
+// percent-encoded as in `location.pathname`, without a trailing slash), and `title`, the title of the
+// site's shell, for a page that has none.
+//
 // Direct-style tasks (experimental, docs 5.3): effect TASK runs a task through
 // `WebAssembly.promising(run_task)`. A wait in the task calls the import
 // `js_wait`, a `WebAssembly.Suspending` function (JSPI), so the task stops in
@@ -181,6 +188,7 @@ const MARKED = { 0: 'each', 1: 'show', 2: 'switch', 4: 'each', 5: 'each', 7: 'ea
 const PROPS = new Set(['value', 'checked', 'selected', 'selectedIndex', 'indeterminate', 'muted', 'scrollTop', 'scrollLeft']);
 // The attributes the runtime writes, which the render law ignores: the phases of an animation, and
 // the pointer add-on's mark (`|capture`, `oncontextmenu|prevent`; EV2).
+const STATIC = 'data-boink-static';
 const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transition', 'data-boink-pointer', 'data-boink-lazy']);
 
 // What the runtime keeps on a node is behind symbols, and it reads and writes a node that can be a
@@ -393,7 +401,7 @@ function restartable(module, options) {
 // One instance of the app's module. `life`: its restart number `n` and the `limit`, `dead`
 // once it trapped, `trap` (called on a trap), `drop` (set here: what it owns goes), the
 // page's `records` and port handlers (`ports`, `calls`).
-async function boot(module, { wasm, root, addons, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }, life) {
+async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }, life) {
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
   const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
@@ -417,7 +425,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   // The titles of the mounted `<boink:title>` nodes (the page's own title first): the last shows. A
   // stopped title keeps its place until the update ends, and the title that starts next takes it, so
   // a title whose text changed does not move (`gone`).
-  let titles = [[document.title]];
+  const own = title ?? document.title;
+  let titles = [[own]];
   let gone;
   const showTitle = () => {
     document.title = (titles = titles.filter((t) => t.length)).at(-1)[0];
@@ -444,7 +453,9 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   // the port's handler (`addon(name)`, the import). Each command goes through the load, so they run in order. A
   // `<boink:leave>` (RT11) loads the router add-on too: its guards are counted there.
   const addon = (name) => addons?.[name]?.() ?? Promise.reject(new Error(`boink: the page gave no add-on "${name}" (mount option addons)`));
-  const nav = (v) => (nav.f ??= addon('router').then((m) => m.router(sendPort, root))).then((f) => f(v));
+  // `site`: what router.js needs to show the exported pages in place (mount option `pages`).
+  const site = pages && { root, pages, inLeave, title: (t = own) => ((titles[0][0] = t), showTitle()) };
+  const nav = (v) => (nav.f ??= addon('router').then((m) => m.router(sendPort, root, site))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
   for (const [name, f] of life.ports) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.
@@ -1828,8 +1839,9 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       const cs = childrenOf(contentOf(tn));
       for (let k = 0; k < cs.length; k++) c = adoptNode(cs[k], [...path, k], base, t, into, c, null, hy, false);
       hy.raw -= raw;
-      // The rest goes (M2); a textarea's server text is its default value (SSR4).
-      if (nameOf(cur) !== 'textarea') while (c) c = drop(hy, c);
+      // The rest goes (M2); a textarea's server text is its default value (SSR4). The content of a
+      // static part is in the page only.
+      if (nameOf(cur) !== 'textarea' && !hasAttr(cur, STATIC)) while (c) c = drop(hy, c);
       return nextOf(cur);
     }
     const h = base + r;
@@ -3190,7 +3202,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
 
   // A canonical form: comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:`
 // before SVG and MathML tags; without leaving nodes, an animation's phase attributes, a details' open,
-  // the size that gpu.js gives a `<canvas data-gpu>`.
+  // the size that gpu.js gives a `<canvas data-gpu>`, the content of a static part.
   function canon(node) {
     let out = '';
     let text = '';
@@ -3207,7 +3219,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       text = '';
       const attrs = [...attrsOf(c)].filter((a) => !PHASE.has(a.name) && (a.name !== 'open' || nameOf(c) !== 'details') && !(/^(width|height)$/.test(a.name) && hasAttr(c, 'data-gpu'))).map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
       const tag = (nsOf(c) === SVG_NS ? 'svg:' : nsOf(c) === MATH_NS ? 'math:' : '') + nameOf(c);
-      out += `<${[tag, ...attrs].join(' ')}>${canon(c)}</${tag}>`;
+      out += `<${[tag, ...attrs].join(' ')}>${hasAttr(c, STATIC) ? '' : canon(c)}</${tag}>`;
     }
     return out + esc(text);
   }
@@ -3312,6 +3324,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   guarded(() => x.start(fp, fl, hydrating));
   if (!life.dead) apply(t0);
   if (held && !life.dead) deliverHeld();
+  // A static part that this mount made (a repair of hydration, a restart) is empty: router.js fills it.
+  if (site && !life.dead && root.querySelector(`[${STATIC}]:empty`)) addon('router').then((m) => m.refill(site));
   // An app with a `game` (core Frame): gpu.js loads game.js, which runs the frame loop.
   if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded, apply);
   // The pointer add-on that the first update asked for is there before the mount ends: a
