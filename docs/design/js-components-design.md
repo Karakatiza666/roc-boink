@@ -1,6 +1,6 @@
 # JavaScript components in a Boink app
 
-Status: accepted by the owner on 2026-12-27, except the tool for packages and bundles (`npm-packages-design.md`). [Section 2](#2-web-components) is new since then, because the owner requires web components without glue. Nothing is built. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository or in the named package, [inferred] reasoning only, [plan] decided here and not tried.
+Status: accepted by the owner on 2026-12-27, except esbuild as the bundler (`npm-packages-design.md`). [Section 2](#2-web-components) is new since then, because the owner requires web components without glue. Nothing is built. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository or in the named package, [inferred] reasoning only, [plan] decided here and not tried.
 
 ## 1. The decision
 
@@ -16,18 +16,23 @@ Write a component file only when the package has no element for the job, or when
 `npm` in `Build.roc` gets `@vaadin/grid` 25.4.1 and `@shoelace-style/shoelace` 2.20.1.
 
 ```js
-// Elements.js
+// Grid.js
 import '@vaadin/grid';
 import '@vaadin/grid/vaadin-grid-selection-column.js';
-import '@shoelace-style/shoelace/dist/themes/light.css';
+
+// Input.js
 import '@shoelace-style/shoelace/dist/components/input/input.js';
+
+// Switch.js
 import '@shoelace-style/shoelace/dist/components/switch/switch.js';
 ```
 
 ```html
 <!-- Page.boink -->
 <script lang="roc">
-import Elements
+import Grid
+import Input
+import Switch
 Row : { id : U64, name : Str, team : Str }
 Model : { rows : List(Row), picked : List(Row), last : Str, name : Str, dark : Bool }
 </script>
@@ -42,7 +47,9 @@ Model : { rows : List(Row), picked : List(Row), last : Str, name : Str, dark : B
 <sl-switch bind:checked={dark}>Dark</sl-switch>
 ```
 
-`rows` goes in as an array, and the picked rows come back as a `List(Row)`. The template loads `Elements.js` because it imports it. The file has no default export, so it is no tag.
+`rows` goes in as an array, and the picked rows come back as a `List(Row)`. The template imports the three files, so the page loads them. They have no default export, so they are no tags of their own.
+
+One file for each component is the normal case, here and for component files such as `Chart.js`. A page then loads only what it uses. One file for several components is allowed. The theme of Shoelace is a stylesheet for all its elements, so `www/index.html` links it once: `.boink/node_modules/@shoelace-style/shoelace/dist/themes/light.css`, with `../` before it.
 
 ### Example 2: a chart (uPlot, a function API)
 
@@ -135,7 +142,7 @@ boink has none of this yet. The trials used the Roc that boink would write. For 
 |---|---|
 | Types of a component file | None by default. A comment with Roc types is optional |
 | Named functions and methods | `ctx.call!` with a selector |
-| `import Elements` with no tag of that name | Loads the file |
+| `import Grid` with no tag of that name | Loads the file |
 | Other platforms than the web | The fallback, with a warning |
 
 ## 2. Web components
@@ -170,8 +177,7 @@ One form for all types: `name={expr}`. On a tag with a hyphen, boink encodes the
 |---|---|
 | Always attributes | No lists. `wa-input` and `md-outlined-text-field` ignore the attribute after the user has typed |
 | A form of its own for properties, as `.prop` in Vue | The reader must know how each element is made. It can come later for an element that hides its property |
-| The rule of Vue: `in` decides at that moment | If the element is not defined yet, Vue sets an attribute, and a list becomes text [source: `runtime-dom`] |
-| The rule of Svelte: a setter decides, and an object always goes to the property before the definition | A value set too early hides the setter of the class for ever [measured]. Lit repairs this for its elements [source], a plain class does not |
+| The rules of Vue and Svelte before the element is defined | Vue sets an attribute, and a list becomes text. Svelte sets a property, which hides the setter of a plain class for ever [measured; source: `runtime-dom`, `svelte`] |
 
 ### State that the user changes
 
@@ -220,8 +226,7 @@ A page with one text and one `Bool` as JSON got 3 kB more after gzip. The trial 
 | Which files count | A `.js` or `.ts` file whose name is a tag or an `import` in a template. boink does not open other files |
 | Name | The module name: `Chart.js` for `<Chart>`. `Chart.js` and `Chart.boink` together stop the build, as `Post.md` and `Post.boink` do today |
 | A file elsewhere, or in a package | One line in `Chart.js`: `export { default } from '@acme/chart/boink.js';`. An `import` with a path would need a second form in templates |
-| `.ts` | bun removes the types and does not check them |
-| `.jsx`, `.tsx` | Not as a component file. `Chart.js` can import one, and the app then names React in `npm` |
+| `.ts`, `.jsx` | esbuild removes the types of a `.ts` file and does not check them. A `.jsx` file is no component file, but `Chart.js` can import one |
 | Props and binds | One object: `{ points, picked }`. A bind of a name that is also a prop is an error |
 | `id`, `class`, `style` | They go to the host element and not to the glue |
 | Children | The fallback. Without children the static page has an empty place, so boink warns when the app has a static export |
@@ -265,9 +270,9 @@ A plugin does not see the uses, so it would need the declaration. boink also nee
 
 | Where | Behaviour [plan] |
 |---|---|
-| `boink check` | Checks that the file exists, and the declaration. With bun present it also bundles, which finds a wrong `import` |
+| `boink check` | Checks that the file exists, and the declaration. When the packages are installed it also bundles, which finds a wrong `import` |
 | `boink dev` | A change of the file makes a new bundle and reloads the page. A change of markup mounts the view again, so the glue ends and starts |
-| Language server | Goes to `Chart.js` from the tag, completes declared props. It never runs bun |
+| Language server | Goes to `Chart.js` from the tag, completes declared props. It never runs the bundler |
 | Content hash, base path | `_boink/Chart.<hash>.js`, as for the other files of `_boink/` |
 | `Web.single` | The error JS SINGLE, because its CSP allows one script. A later version can put the bundle into that script |
 
@@ -339,23 +344,27 @@ The host element has a box with the fallback, which boink updates, and `node`, w
 | `{#if}` | `destroy` when the element goes. If the file is still loading, the glue never starts |
 | `{#each}` with moves | The host waits one microtask after a removal. It ends the glue only if the element is still outside the page [measured] |
 | Static export | The JSON of the props is in the page too. 10,000 points add 178 kB, so load large data after the start |
-| Loading only when in view | The glue does it: an `IntersectionObserver` and `import('./editor.js')`. bun makes a file of its own for that import |
+| Loading only when in view | The glue does it: an `IntersectionObserver` and `import('./editor.js')`. esbuild makes a file of its own for that import |
 | An error in the start or in `update` | The host logs it with the file name, calls `destroy` and shows the fallback [plan] |
 
 Only the web platform runs JavaScript. On Blitz, DVUI, macOS and the phones boink renders the fallback and prints the warning JS PLATFORM. Without a fallback it is an error.
 
 ## 8. The bundle
 
-A file with no `import` needs no bun, because boink can copy it. For all others boink runs `bun build --production --splitting` on the files in use, with `NODE_PATH=.boink/node_modules`. How bun and the packages get there is in [`npm-packages-design.md`](npm-packages-design.md).
+boink copies a file with no `import`. For all others it runs esbuild on the files in use, with the packages of the field `npm`. [`npm-packages-design.md`](npm-packages-design.md) describes the tool, the lock file and esbuild.
 
-| Way | Why not, or why |
+Each component file becomes a file of its own, and code that several of them need goes into shared files. In a trial with Vaadin's grid and three elements of Shoelace, Lit was in one shared file, and each page load needs it once [measured]:
+
+| File, after gzip | Size |
+|---|---|
+| `Grid`, `Dialog`, `Input`, `Switch` | 63, 5.7, 3.9 and 2.2 kB |
+| Four shared files, one of them with Lit | 17 kB in total |
+
+| Other way | Why not |
 |---|---|
 | Files that a browser loads as they are | Even Chart.js imports `@kurkle/color` |
-| Import map | CodeMirror has 18 packages and 333 kB after gzip, against 172 kB in a bundle [measured]. The CSP needs a hash of the map |
-| The developer's own bundler | Works today, as in our site, with a build script in each app |
-| bun | One program installs and bundles. 19 packages took 25 ms [measured] |
-
-After gzip [measured]: uPlot 23 kB, Chart.js 77 kB, CodeMirror 172 kB, two elements of Shoelace 25 kB, of Web Awesome 48 kB, of `@material/web` 22 kB.
+| Import map | CodeMirror has 18 packages and 333 kB after gzip, against 170 kB in a bundle [measured]. The CSP needs a hash of the map |
+| No file at all: `import "@vaadin/grid"` in the template | A tag does not say which file of the package defines it, and a theme or a setting needs a place too. Roc has no import of this form. The file has one line, so little is gained |
 
 ## 9. Security
 
@@ -363,11 +372,11 @@ The file and its packages run in the page with all rights of the app: the DOM, t
 
 | Risk | Protection | What remains |
 |---|---|---|
-| A package runs code in the bundler | bun refuses macros from `node_modules` [measured]. boink passes no plugins | A macro in the developer's own file runs |
-| A bad dependency | `npm.lock` pins each one | For CodeMirror, 16 names in the lock that the developer did not choose |
+| A package runs code in the bundler | esbuild has no macros, and boink gives it no plugins | None known |
+| A bad dependency | The lock file beside `Build.roc` pins each one | For CodeMirror, 16 packages that the developer did not choose |
 | Scripts from another server | Boink's CSP refuses them | The CSP does not limit `connect-src` and `img-src`, so a bad package can send data out |
 
-The developer reads the diff of `npm.lock`, chooses packages with few dependencies, and sets `connect-src` if the app has secrets. RECIPES says so. CodeMirror, uPlot and Shoelace work with Boink's CSP as it is [measured].
+The developer reads the diff of the lock file, chooses packages with few dependencies, and sets `connect-src` if the app has secrets. RECIPES says so. CodeMirror, uPlot and Shoelace work with Boink's CSP as it is [measured].
 
 ## 10. What is built first
 
@@ -379,7 +388,7 @@ Lines are guesses from like parts of boink, with tests. Steps 1 to 3 are in the 
 | 2 | npm: the field `npm` in `Build.roc` | Files of packages in an app without a `package.json` | See `npm-packages-design.md` |
 | 3 | The plugin `icons` | `<button class="sp sp-sun">` | See `icons-design.md` |
 | 4 | Web components: values, binds, `\|name`, the time of handlers, the render law | Each web component that `www/index.html` loads, such as the `cdn/` files of Shoelace | 550 |
-| 5 | `Chart.js` as a component and `import Elements`, for files with no `import` in them | Components in plain JavaScript | 750 |
+| 5 | `Chart.js` as a component and `import Grid`, for files with no `import` in them | Components in plain JavaScript | 750 |
 | 6 | The bundle, `.ts`, CSS, licences of bundled packages | Examples 1 and 2. Our site drops its own editor element and build script | 350 |
 | 7 | `ctx.call!` for both kinds | Example 3 | 200 |
 | 8 | The comment with `Props` and `Binds`, completion | Checked props for shared components | 250 |

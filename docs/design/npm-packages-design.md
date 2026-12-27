@@ -1,17 +1,34 @@
 # Files of npm packages in a Boink app
 
-Status: a design to build from. Two points are open: bun as a requirement and the place of the hash ([section 9](#9-questions-for-the-owner)). Nothing is built. Date: 2026-12-27. Labels: [measured] run in a throwaway directory on this machine, [source] read in this repository, [inferred] reasoning only.
+Status: a design to build from. The owner decided on 2026-12-27: `Build.roc` names the tool, the packages and their exact versions, and the lock file of the tool stands beside `Build.roc`. One point is open ([section 10](#10-question-for-the-owner)). Nothing is built. Labels: [measured] run in a throwaway directory on this machine (Linux), [source] read in this repository, [inferred] reasoning only.
 
 ## 1. The decision
 
-An app names the package once in `Build.roc`, with its exact version. boink runs `bun`, which installs the package and its dependencies into `.boink/node_modules/`. Code then names a file by its path, as it names any other file. boink reads a file there only because a template, a script, a stylesheet or a plugin names it.
+`npm` is a field of `Build`, beside `web` and `plugins`. It has the package manager and the packages. boink calls that program, which installs into `.boink/node_modules/`. Code then names a file by its path, as it names any other file.
 
 ```roc
-# Build.roc
+app [build] {
+	pf: platform "https://.../boink-plugin.tar.zst",
+	plugin: "https://.../plugin.tar.zst",
+	icons: "https://.../icons.tar.zst",
+}
+import plugin.BoinkPlugin
+import plugin.Build
+import plugin.Web
+import icons.Icons
+
 build : Build
 build = Build.{
 	web: Web.site("dist").base("/docs"),
-	npm: [{ name: "@swisspost/design-system-icons", version: "10.12.0" }],
+	npm: Pnpm([
+		{ name: "@swisspost/design-system-icons", version: "10.12.0" },
+		{ name: "uplot", version: "1.6.32" },
+	]),
+	plugins: [
+		BoinkPlugin.use(Icons.plugin, [
+			{ prefix: "sp", from: ".boink/node_modules/@swisspost/design-system-icons/public/post-icons" },
+		]),
+	],
 }
 ```
 
@@ -23,73 +40,83 @@ build = Build.{
 
 | Point | Decision |
 |---|---|
-| To add a package | One line in `Build.roc`. The next `boink dev`, `check` or `build` installs it |
-| What the developer commits | `Build.roc` and `npm.lock`, which boink writes beside it |
-| `package.json` | boink writes it to `.boink/`, which git ignores. The developer never edits it |
-| The name of a file | One form everywhere: the relative path from the file in which it stands |
-| What ships | Only the files that the code names, and the JavaScript that a component imports |
-| Install scripts | Never run. There is no option to do so |
-| An app with its own `node_modules` | Works the same with paths such as `node_modules/<package>/...`. boink does not care which tool filled the directory |
+| To add a package | One entry in `Build.roc`. The next `boink dev`, `check` or `build` installs it |
+| What the developer commits | `Build.roc` and the lock file, here `pnpm-lock.yaml` |
+| Who writes the lock file | The tool, called by boink. The developer never edits it |
+| `package.json` | boink writes it to `.boink/`, which git ignores |
+| What boink reads | Only the files that a template, a script, a stylesheet or a plugin names. It never scans `node_modules` |
+| What ships | Only the named files, and the JavaScript that a component imports |
+| Install scripts | Never run |
+| An app with its own `package.json` | Has no field `npm`. Paths such as `node_modules/<package>/...` work the same ([section 3](#an-app-with-its-own-packagejson)) |
 | An app without npm packages | Needs `boink` and `roc` alone |
 
-The last but one row lets us build this in two parts. Part 1 ships a file that code names. Our site can use it at once, because it has its own `node_modules`. Part 2 is the field `npm`.
-
-## 2. Who installs
-
-| | bun | npm or pnpm | boink with `curl` |
-|---|---|---|---|
-| What the developer installs | One program of 93 MB, once per machine and in CI | Node and a manager | Nothing |
-| Dependencies | Yes | Yes | No. That needs a solver and a lock |
-| Bundles JavaScript for `Chart.js` components | Yes, `bun build` | No, another package is necessary | No |
-| Unpacks archives from strangers | bun's code | Their code | Our code, on three systems |
-| Work for us | About 370 lines | The same for each manager, because each has its own lock format | About 830 lines, and still no JavaScript with dependencies |
-
-Decision: bun, and no other manager in the first version. One tool then serves icons, fonts, stylesheets and JavaScript. In a sample of 106 asset packages, 24 had dependencies and 5 an install script. A package with a script that must run is not usable through the field `npm`. The app can install it with its own manager.
-
-A developer who has only npm can keep a `package.json` of the app, and boink uses that `node_modules`.
-
-## 3. What boink runs
-
-| Place | Content |
-|---|---|
-| `npm.lock`, beside `Build.roc` | The lock file of bun: exact version and sha512 of each package, dependencies included. Committed |
-| `.boink/package.json` | Written by boink from the field `npm` |
-| `.boink/bun.lock` | A copy of `npm.lock` for bun |
-| `.boink/node_modules/` | The packages |
-| `.boink/npm-cache/` | bun's cache for this app |
-
-1. boink runs `Build.roc` and writes `.boink/package.json`.
-2. If `npm.lock` fits `Build.roc` and is the one that was installed last, boink does nothing more.
-3. If `npm.lock` fits but is not installed, boink copies it to `.boink/bun.lock` and runs `bun install --frozen-lockfile --ignore-scripts` in `.boink/`.
-4. If there is no `npm.lock`, or `Build.roc` has another package or version, boink runs `bun install --ignore-scripts --minimum-release-age=172800`. It copies the new lock to `npm.lock` and prints what was added:
-
-```
-npm: added codemirror 6.0.2 (MIT) and 15 packages that it needs. Commit npm.lock.
-```
-
-`boink build --locked` stops with NPM LOCK in step 4. Use it in CI. Two builds at once take turns by the lock that boink already has for `.boink/`.
-
-| Trial | Result [measured] |
-|---|---|
-| 19 packages, empty cache | 0.6 s |
-| 16 packages, full cache | 0.005 s |
-| The icon package | 27 packages, 78 MB, 1.2 s |
-| `npm.lock` and `package.json` differ, frozen | bun stops: "lockfile had changes, but lockfile is frozen" |
-| A wrong hash in the lock, empty cache | bun stops: "Integrity check failed" |
-| A wrong hash in the lock, package in the cache | bun installs it and reports nothing |
-
-The last row is the reason for the cache in `.boink/`. boink empties it when `npm.lock` is not the one of the last install, so bun compares each hash with a new download. A change of one package then loads all of them again.
-
-Because the entries are values of `Build.roc`, boink must run it before it can install. So `Build.roc` itself cannot `import` a file of `.boink/node_modules` in a fresh clone.
+## 2. The tool
 
 ```roc
-npm : List({ name : Str, version : Str }) ?? [],
+npm : [None, Npm(List(Package)), Pnpm(List(Package)), Yarn(List(Package)), Bun(List(Package))] ?? None,
+Package : { name : Str, version : Str },
 ```
 
-| Field | Rule |
+A tag around the list has two advantages over a text such as `tool: "pnpm"`. roc finds a misspelled tool, and packages without a tool cannot be written. So there is no default. `name` is an npm name. `version` is exact, with no `^` and no `latest`, else NPM ENTRY.
+
+boink starts `npm`, `pnpm`, `yarn` or `bun` from PATH. A path or a wrapper is no part of `Build.roc`, because it differs between machines. The programs that corepack puts on PATH work in the same way [inferred]. The developer pins the version of the tool in CI, as for `roc`.
+
+| | npm | pnpm | Yarn 4 | bun |
+|---|---|---|---|---|
+| Tried [measured] | 11.21.3, 12.2.3 | 12.31.0 | 4.19.0 | 1.3.14 |
+| Lock file | `package-lock.json` | `pnpm-lock.yaml` | `yarn.lock` | `bun.lock` |
+| Install | `npm install` | `pnpm install --no-frozen-lockfile` | `yarn install --no-immutable` | `bun install` |
+| Exactly the lock file | `npm ci` | `--frozen-lockfile` | `--immutable` | `--frozen-lockfile` |
+| No scripts | `--ignore-scripts` | `--ignore-scripts` | `--mode=skip-build` | `--ignore-scripts` |
+| At least 2 days old | `--min-release-age=2` | `--config.minimum-release-age=2880` | `YARN_NPM_MINIMAL_AGE_GATE=2880` | `--minimum-release-age=172800` |
+| Cache | `--cache` | `--store-dir` | `YARN_GLOBAL_FOLDER` | `BUN_INSTALL_CACHE_DIR` |
+| Real directories, no links | Always | `--config.node-linker=hoisted` | `YARN_NODE_LINKER=node-modules` | Always for one project |
+| Not part of a project above | `--prefix .` | `--ignore-workspace` | An empty `yarn.lock` before the first install | Nothing to set |
+| Another version in `Build.roc`, frozen | Stops | Stops | Stops | Stops |
+| Wrong hash in the lock file, empty cache | Stops | Stops | Stops | Stops |
+| The same, package in the cache | Stops | Stops | Stops | Installs it and says nothing |
+| A package that is too young | Stops | Stops | Stops | Stops |
+| `uplot`, `codemirror` and `esbuild`, empty cache | 0.7 to 1.1 s | 0.4 s | 0.8 s | 0.5 s |
+
+- npm and pnpm try a wrong hash again for more than a minute. boink passes `--fetch-retries=0` for npm and `--config.fetch-retries=0` for pnpm when the install is frozen. Then they stop in less than a second [measured for npm, for pnpm only the stop].
+- bun compares hashes only with a download. boink gives bun a cache in `.boink/` and empties it when the lock file changes. The other tools use the cache of the user.
+- Yarn 1 is not supported. It has no minimum age [measured], and it stops when a `package.json` above names another tool. boink runs `yarn --version` and gives NPM TOOL for a version below 4.
+- The settings of a directory above count in part. A registry in `.npmrc`, `.yarnrc.yml` or `bunfig.toml` beside `Build.roc` had no effect on npm, pnpm and bun. For Yarn 4 this was not tried with the empty `yarn.lock`. The `.npmrc` in the home directory counts, so a private registry belongs there [inferred].
+- A workspace above that lists `.boink` by name takes over the install of bun [measured]. The usual patterns such as `packages/*` do not match it [inferred].
+
+boink has one table with these rows and one piece of code for all tools.
+
+## 3. The lock file
+
+An exact version in `Build.roc` pins only that package, because npm does not let anybody publish other bytes under an existing version [inferred from npm's rules]. Its dependencies have ranges: 16 of the 18 packages of CodeMirror, 17 of 18 of the Vaadin grid, 16 of 18 of Shoelace, 14 of 27 of the icon package [measured]. Two installs of CodeMirror, one limited to versions older than 200 days, differed in 13 of 15 packages. With the lock file they differed in none [measured with all four tools].
+
+| Step | What boink does |
 |---|---|
-| `name` | An npm name, with or without a scope. One entry for a name |
-| `version` | Exact. No `^` and no `latest`, else NPM ENTRY |
+| 1 | Runs `Build.roc` and writes `.boink/package.json`. The name of this project is `boink-npm` |
+| 2 | Copies the lock file from beside `Build.roc` to `.boink/` |
+| 3 | If the lock file and `.boink/package.json` are those of the last install, it starts no tool |
+| 4 | Else it installs exactly the lock file |
+| 5 | If there is no lock file, or the tool says that it does not fit, boink installs without "exactly" and with the minimum age. Then it copies the new lock file back and prints what it added |
+
+```
+npm: added codemirror 6.0.2 (MIT) and 15 packages that it needs. Commit pnpm-lock.yaml.
+```
+
+A change of one entry leaves the versions of all other packages as they are [measured with all four tools]. `boink build --locked` stops with NPM LOCK in step 5, for CI. Two builds at once take turns by the lock that boink already has for `.boink/`.
+
+If the lock file is not committed, the build works, and each fresh clone gets the newest dependencies that are 2 days old. For icons and fonts nothing of them ships. For JavaScript components they run in the page, so boink prints a reminder when git does not know the file.
+
+Programs that look for known bad versions, such as Dependabot, need a `package.json` beside the lock file and do not work here [inferred]. The audit command of the tool works in `.boink/` [inferred].
+
+### An app with its own `package.json`
+
+If a `package.json` stands beside `Build.roc`, the lock file there belongs to the app. boink never writes a lock file in such a directory. The field `npm` is then the error NPM OWN, and the app installs its packages itself. Our site is such an app, because it needs Tailwind and Shiki.
+
+### Another tool
+
+When `Pnpm` becomes `Bun`, boink writes `bun.lock` with a new choice of dependencies. It does not delete `pnpm-lock.yaml`. It prints NPM LEFT until the developer deletes the old file.
+
+`Build.roc` must run before the install. So `Build.roc` itself cannot `import` a file of `.boink/node_modules` in a fresh clone.
 
 ## 4. How code names a file
 
@@ -105,7 +132,7 @@ The rule: a relative path that has a part `node_modules` names a file on disk, r
 | `url()` and `@import` in a `.css` file of `www/` | `url("../.boink/node_modules/@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2")` | boink | The URL of the shipped file |
 | Tailwind's `@import`, `@source`, `@plugin` | `@source "./.boink/node_modules/x/dist/*.html";` | Tailwind, which the user runs | `@plugin` runs code of the package in Node |
 | An option of a plugin in `Build.roc` | `from: ".boink/node_modules/@swisspost/design-system-icons/public/post-icons"` | boink, for the plugin | Text for the plugin ([section 5](#5-how-a-plugin-reads-a-file)) |
-| A JavaScript component | `import uPlot from 'uplot';` | bun | A part of the bundle ([`js-components-design.md`](js-components-design.md)) |
+| A JavaScript component | `import uPlot from 'uplot';` | esbuild | A part of the bundle ([`js-components-design.md`](js-components-design.md)) |
 
 A path in a string of a script or of a `.roc` module is not replaced, because boink cannot know that the string is a URL. Write the path in the attribute. A file with no reference, such as one that a script loads by a fixed URL, must be copied into `www/`.
 
@@ -128,11 +155,11 @@ Tailwind's command line tool copies `url()` from an imported stylesheet as it is
 
 ### What boink reads without being told
 
-boink does not scan `node_modules`. It opens the named path and nothing else, with two exceptions. When a file is missing, it lists the one directory of that path for the near names. When a file ships, it reads `package.json` and the licence files at the top of that package. A link, as pnpm makes for a package, is followed once. The real file must be in the real directory of the package.
+boink does not scan `node_modules`. It opens the named path and nothing else, with two exceptions. When a file is missing, it lists the one directory of that path for the near names. When a file ships, it reads `package.json` and the licence files at the top of that package. pnpm links packages in an app's own `node_modules`. boink follows that link once, and the real file must be in the real directory of the package.
 
 ### Licences
 
-boink writes `npm-licenses.txt` at the root of the site, with name, version, the `license` field and the full texts of `LICENSE*`, `LICENCE*`, `COPYING*` and `NOTICE*`. It lists each package of which a file was shipped, imported, bundled or given to a plugin. The metafile of `bun build` names the bundled ones. For a plugin it adds the line `Changed: made into other files by the plugin <name>.` A native build gets the file beside the program.
+boink writes `npm-licenses.txt` at the root of the site, with name, version, the `license` field and the full texts of `LICENSE*`, `LICENCE*`, `COPYING*` and `NOTICE*`. It lists each package of which a file was shipped, imported, bundled or given to a plugin. The metafile of esbuild names the bundled ones. For a plugin it adds the line `Changed: made into other files by the plugin <name>.` A native build gets the file beside the program.
 
 Our icons are Apache-2.0: the licence text, the copyright line and a note of changes must go with the site. The fonts are OFL-1.1: copyright line and licence text. Apache-2.0 gives no right to trade marks, and some icons may show marks. This is a reading of the texts, not legal advice.
 
@@ -144,22 +171,36 @@ The limit for the paths that a plugin may name is a separate fix, on the branch 
 
 The icon plugin gets its directory from the option `from` in `Build.roc`, and the names from the classes in the templates. boink generates its stylesheet, so no CSS file of the app names the package.
 
-## 6. Security
+## 6. The bundle for components
 
-The hashes in `npm.lock` prove that each machine gets the same bytes as the first install. They do not prove that these bytes are good, or that the named author made them. The first install trusts npm and TLS.
+`js-components-design.md` needs a bundler for a component file that has an `import`. boink uses esbuild for all four tools, because one bundler is less work than two and only bun has its own. When a component file has an `import`, boink adds `esbuild` to `.boink/package.json` in the version that belongs to the release of boink.
 
-For files such as icons and fonts, no code of a package runs on the developer's machine or in the page. JavaScript of a package runs in the page with all rights of the site. `js-components-design.md` has that part.
+| Point | esbuild 0.28.2 |
+|---|---|
+| Install scripts off | Works with all tools, because the program is in a package of its own for each system, such as `@esbuild/linux-x64` [measured on Linux] |
+| Node | Not needed. boink starts the program itself and not the script in `.bin/` [measured] |
+| macOS, Windows | The lock file of each tool lists the program for each system. Not run there |
+| Size against bun, after gzip | uPlot 23.0 and 23.4 kB, CodeMirror 170 and 172 kB [measured] |
+| Time | 40 ms for both [measured] |
+| The examples of the other document | They ran in Chromium with bun's bundles. With esbuild they were only bundled |
+| An app with its own `package.json` | Uses the esbuild in its `node_modules`, else NPM TOOL says how to add it |
+
+## 7. Security
+
+The hashes in the lock file prove that each machine gets the same bytes as the first install. They do not prove that these bytes are good, or that the named author made them. The first install trusts npm and TLS.
+
+For icons and fonts, no code of a package runs on the developer's machine or in the page. JavaScript of a package runs in the page with all rights of the site. `js-components-design.md` has that part.
 
 | Threat | What happens here | What the user must still do |
 |---|---|---|
-| Install scripts, `bin` | boink passes `--ignore-scripts` and starts no program of a package | Nothing. With an own `node_modules`: npm 12, pnpm and bun block scripts, npm 11 and older run them |
+| Install scripts, `bin` | Off for each tool. The only program that boink starts is esbuild | With an own `package.json`: npm 12, pnpm and bun block scripts, npm 11 and older run them |
 | A maintainer or a package is taken over | A new version reaches nobody by itself, dependencies included | Read what changed before a new version |
-| A bad version, very young | A new lock takes no version younger than 2 days. Many bad versions are found in that time, not all | Do not hurry with updates |
-| A typing error in a name | boink prints name, version and licence of what it added. It does not know what you meant | Copy names from the project's own page |
-| A bad dependency | `npm.lock` pins it. Its files do not ship unless code names or imports them | Read the diff of `npm.lock` |
-| The registry or a mirror lies, or an archive changes | After the first install: NPM INSTALL. At the first install: not detected | Make the first lock with the registry of npm |
-| A hostile archive (paths with `..`, links, size) | bun unpacks it. boink adds no check of its own, and opens only files inside the package | Keep bun up to date |
-| bun itself | It runs with the rights of the user | Install it from its own site, and pin its version in CI |
+| A bad version, very young | A new lock file takes no version younger than 2 days. Many bad versions are found in that time, not all | Do not hurry with updates |
+| A typing error in a name | boink prints name, version and licence of what it added | Copy names from the project's own page |
+| A bad dependency | The lock file pins it. Its files do not ship unless code names or imports them | Read the diff of the lock file |
+| The registry lies, or an archive changes | After the first install the tool stops. At the first install nobody notices | Make the first lock file with the registry of npm |
+| A hostile archive (paths with `..`, links, size) | The tool unpacks it. boink opens only files inside the package | Keep the tool up to date |
+| The tool itself | It runs with the rights of the user | Pin its version in CI |
 | An SVG with a script | In `<img>` and in CSS it does not run. When a reader opens its URL, it runs with the rights of the site | Look at an SVG before you ship it, or send `Content-Security-Policy: script-src 'none'` for `*.svg` |
 | CSS that loads from another host | boink warns, NPM REMOTE, for a stylesheet that it ships. Boink's own policy limits scripts only. CSS can also hide or cover parts of a page | Remove the address, or take another package |
 | A bad font or image | boink does not read its content. Browsers check fonts, and decoders have had faults | Take known packages |
@@ -169,27 +210,29 @@ For files such as icons and fonts, no code of a package runs on the developer's 
 
 Not in the first version: provenance (which workflow built a package), signatures of the registry, and lists of known bad versions.
 
-## 7. Offline, errors
+## 8. Offline, errors
 
 | Command | Installs | With no network, and packages missing |
 |---|---|---|
-| `boink check`, `build`, `test`, `run` | When `npm.lock` is not installed | NPM INSTALL, exit 1 |
+| `boink check`, `build`, `test`, `run` | When the lock file is not installed | NPM INSTALL, exit 1 |
 | `boink dev` | At the start, and after a change of `Build.roc` | At the start it stops. Later it shows the error and keeps the last good page |
 | `boink lsp` | Never | One note, NPM MISSING |
 
 | Title | Text |
 |---|---|
-| NPM TOOL | `Build.roc names npm packages, and boink installs them with bun. bun is not on PATH. Install it: https://bun.sh. An app with its own node_modules does not need it for files.` |
+| NPM TOOL | `Build.roc installs npm packages with pnpm, and pnpm is not on PATH. Install it: https://pnpm.io/installation. Or name a tool that you have: Npm, Yarn or Bun.` For an old one: `This is pnpm 9.1.0. boink needs {version} or newer, because older ones cannot refuse a version that is too young.` |
 | NPM ENTRY | `"^10.12.0" is not an exact version. Write one version, such as "10.12.0".` Also for a wrong name and a name that stands twice |
-| NPM LOCK | `npm.lock does not fit Build.roc: {name} is {version} here and {version} there. Run "boink check" without --locked, and commit npm.lock.` |
-| NPM INSTALL | `bun cannot install the packages: {the message of bun}.` Also for a wrong hash, no network and an unknown version |
+| NPM OWN | `This directory has its own package.json. Install {name} there, and remove "npm" from Build.roc.` |
+| NPM LOCK | `pnpm-lock.yaml does not fit Build.roc. Run "boink check" without --locked, and commit pnpm-lock.yaml.` |
+| NPM LEFT (warning) | `pnpm-lock.yaml is not used any more, because Build.roc names Bun. Delete it.` |
+| NPM INSTALL | `pnpm cannot install the packages: {the message of pnpm}.` Also for a wrong hash, no network, an unknown version and a version that is too young |
 | NPM FILE | `Header.boink:3:11`: `The package {name} has no file "public/post-icons/gihub.svg". Did you mean "github.svg"?` For a package that is not there: `Add it to "npm" in Build.roc, or install it with your package manager.` |
 | NPM PATH | `This path is put together at run time, so boink cannot find the file. Write the whole path in one string.` Also for a path that leaves the package |
 | NPM REMOTE (warning) | `{file} loads {url} from another host. A reader's browser will ask that host.` |
 | NPM LICENSE (warning) | `{name} {version} has no licence file. Its package.json says "{license}". Find out what you must ship.` |
 | NPM MISSING (note in the editor) | `The package {name} is not here yet. Run "boink check".` |
 
-## 8. What is built first
+## 9. What is built first
 
 Lines are guesses from like parts of boink, with tests. Each step is usable alone.
 
@@ -199,42 +242,28 @@ Lines are guesses from like parts of boink, with tests. Each step is usable alon
 | | Paths in `www/index.html` and CSS, stylesheets of a package | | 200 |
 | | `_boink/`, `boink dev`, `Web.single`, export | | 150 |
 | | `npm-licenses.txt` | Files of packages in an app with its own `node_modules`, such as our site | 100 |
-| 2. The field `npm` | Its checks, `.boink/package.json`, the runs of bun, `npm.lock`, cache, `--locked` | | 300 |
-| | The report of new packages, the note in the editor | Files of packages in an app without Node | 70 |
+| 2. The field `npm` | The field, `.boink/package.json`, the table of tools, the runs, the lock file | | 330 |
+| | Messages, the report of new packages, `--locked`, the note in the editor | Files of packages in an app without a `package.json` | 150 |
 | 3. Icons | The plugin `icons`, in `icons-design.md` | `<button class="sp sp-sun">` | There |
-| 4 to 7. JavaScript | `Chart.js` as a component, the bundle, calls, the declaration, in `js-components-design.md` | Charts, editors, web components | There |
+| 4 to 8. JavaScript | Web components, `Chart.js` as a component, the bundle, calls, the declaration, in `js-components-design.md` | Tables, charts, editors | There |
 
-Steps 1 and 2 are about 1070 lines, and about 200 more for the language server, GUIDE, RECIPES and CHANGELOG. Icons need step 2 only for apps without their own `node_modules`. JavaScript components without an `import` need neither step, so they could be built earlier.
+Steps 1 and 2 are about 1180 lines, and about 200 more for the language server, GUIDE, RECIPES and CHANGELOG. Icons need step 2 only for an app without a `package.json`. Web components need neither step, so they could be built earlier.
 
-Left out: updates of versions, private registries, and packages from other places than an npm registry. `tln outdated` could later read and write the `npm` entries.
+Tests: a small program that acts as the tool checks arguments, files and messages for each row of the table. One CI job on Linux installs one small package with each of the four real tools, with a good and a wrong hash. macOS and Windows run npm only.
 
-## 9. Questions for the owner
+Left out: updates of versions and packages from other places than a registry. `tln outdated` could later read and write the `npm` entries.
+
+## 10. Question for the owner
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | Is bun a requirement for an app that has the field `npm`? | Yes. Without it, step 2 needs about 830 lines for a download of our own, and components cannot use packages with dependencies |
-| 2 | Where does the hash stand? The two forms are below | `npm.lock` alone |
-| 3 | Plain paths (`.boink/node_modules/...`) and no short form such as `npm:...`? | Yes. roc, Tailwind and editors understand a path |
-| 4 | A minimum age of 2 days for a new lock? | Yes, the same as Talon |
+| 1 | esbuild as the one bundler for all four tools, also for bun? | Yes. boink adds it only for an app whose component files have an `import` |
 
-### The hash
+## 11. Not verified
 
-| | A. `npm.lock` alone | B. `npm.lock`, and an optional `integrity` in `Build.roc` |
-|---|---|---|
-| `Build.roc` | `{ name: "uplot", version: "1.6.32" }` | `{ name: "uplot", version: "1.6.32", integrity: "sha512-..." }` |
-| Who writes the hash | boink | boink writes `npm.lock`, the developer copies the hash |
-| What it covers | Each package | The same, and the named package a second time. For CodeMirror that is 2 of 18 |
-| `npm.lock` is deleted, or made again by a bad change | The new hash is accepted. The diff of `npm.lock` shows it | For a named package, boink stops with NPM INTEGRITY |
-| `Build.roc` alone pins what the app names | The version only | Version and hash |
-| A new version | Change one value | Change two, or remove the hash |
-| Work | None | About 40 lines |
-
-A is enough because npm does not let anybody publish other bytes under a version that exists [inferred from npm's rules]. The dependencies need the lock in both forms. B is right if `Build.roc` must be the only file that a reviewer reads for named packages. The field is optional, so B can come later without a change in any app.
-
-## 10. Not verified
-
-- The effect of `--minimum-release-age` on a young package. bun accepted the option.
-- That bun keeps the other versions of `npm.lock` when one entry of `Build.roc` changes.
-- bun on Windows and macOS, and how it treats hostile archives.
+- All tools on Windows and macOS. On Windows, `npm`, `pnpm` and `yarn` are `.cmd` files, which need another start than a program.
+- The oldest version of each tool that has the option for the age.
+- `npm: Pnpm([...])` with roc. It is a normal tag, but no `Build.roc` with it was compiled.
+- How the tools treat hostile archives, and the settings of a home directory.
 - The URL rules with a base path and the export are a plan from the source, not a trial.
 - pnpm's links with a real pnpm project, and an imported SVG on Blitz.
