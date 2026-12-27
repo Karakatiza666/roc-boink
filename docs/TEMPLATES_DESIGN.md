@@ -352,9 +352,32 @@ Custom element events (CE1). On the html target (schema field `custom_events`, d
 | Name | Lower-case letters, digits and `-` after `on`. Another character (`onmy_change`, `onmy:change`) is UNKNOWN EVENT |
 | Upper case | A name with upper-case letters (`onmyChange`) is EVENT CASE: HTML reads attribute names in any case. To listen to a case-sensitive event name (`myChange`), use `Html.on("myChange", ...)` in a plain view, placed with `{@render V.view at f}` |
 | Value | A handler in braces, with its parameter, as every `on<event>`. A text value or no value is ON ATTRIBUTE (section 7) |
-| `e` | The target's `value` property as a `Str`, else "". A form-like custom element keeps its value there (`onsl-change={\|v\| name = v}`). The event's `detail` is not read |
-| Delivery | As every handler: the runtime listens on the root in the capture phase. A bubbling event reaches the element's handler, then the handlers around it; a non-bubbling event reaches only the element's own handler; `\|stop` and `\|prevent` work. An event from a shadow root reaches its host's handler when the event is `composed` |
+| `e` | The target's `value` property as a `Str`, else "". A form-like custom element keeps its value there (`onsl-change={\|v\| name = v}`). `onx\|name={...}` reads another property, or a value in the event's `detail` (CE2 below) |
+| Delivery | As every handler: the runtime listens on the root in the capture phase. The handlers of a custom element run after the element's own listeners, because these can change its `value`. If a listener stops the event before the event comes to the element, the handlers do not run. A bubbling event reaches the element's handler, then the handlers around it; a non-bubbling event reaches only the element's own handler; `\|stop` and `\|prevent` work. An event from a shadow root reaches its host's handler when the event is `composed` |
 | Other targets | DVUI and macOS have a closed list of events: an event that is not in `events` is UNKNOWN EVENT |
+
+Values of custom elements (CE2). On a tag with a hyphen, the html target (schema field `custom_elements`, docs/BOINK_SCHEMA.md 11.2) gives values to the element and reads them back. The page loads the script of the element, for example in `www/index.html`:
+
+```
+<vaadin-grid items={rows} bind:selected-items={picked} onactive-item-changed|detail.value={|row| last = row.name}></vaadin-grid>
+<sl-switch bind:checked={dark}>Dark</sl-switch>
+```
+
+| Form | Detail |
+|---|---|
+| `name={expr}` | Text, `Bool`, numbers, lists, records and tags. The runtime sets the property `name` if the class of the element has it. It compares names without `-` and case (`help-text` is `helpText`). Without such a property, text and numbers are an attribute, `True` is an attribute without a value and `False` is no attribute. A list or a record is then an error in the console |
+| Before the definition | An element whose script comes later has the attributes only. When the browser defines the element, the runtime gives it all values. Attributes that it had before stay |
+| Attributes of every element | `class`, `id`, `slot`, `title`, `hidden`, `data-*`, `aria-*` and the others of the HTML standard are attributes, as on any element. The runtime sets no property that `HTMLElement` has (`innerHTML`) and no function. A URL name (`href`) takes no `javascript:` text |
+| A type of the app | A nominal type with `to_str` is that text. Boink knows the type of a path (`user.color`), but not of a call: write `pick(user).to_str()`. All other types need a JSON form |
+| `bind:name={path}` | Binds any property. The runtime reads the property at `input`, `change`, `show`, `after-show`, `hide`, `after-hide`, `open`, `close` and `toggle`, at the same names with the prefix of the tag (`sl-input`), and at `<name>-changed`. It reads only at events of the element itself |
+| `on<event>\|name={\|v\| ...}` | `v` is the property `name` of the element that has the handler. The type of `v` comes from its use. If the body only calls a method of `v`, Roc cannot find the type: call the function by its full name (`Str.trim(v)`) |
+| `on<event>\|detail.path={\|v\| ...}` | `v` is the value at `path` in the event's `detail`. A missing value is `null` |
+| A value of another type | The handler or the bind does not run. The console has the line of the template, the element, the event and the reason |
+| After a handler | After a handler or a bind of the element, the runtime sets `value`, `checked` and the bound properties that differ from the model. Without a handler, the element keeps what the user did |
+| Equal values | The runtime does not set a property that has an equal value (compared as JSON) |
+| Changes by the element | The render law and hydration skip the attributes of a custom element, and the children that the view did not make |
+| HTML of a page | The server and the static export write text, numbers and `True` as attributes. They leave out lists and records |
+| Other targets | A list or a record on such a tag is CUSTOM ELEMENT on Blitz. `bind:name` is BIND and `\|name` is MODIFIER |
 
 Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
 
