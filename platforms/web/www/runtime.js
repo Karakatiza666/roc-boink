@@ -3017,12 +3017,13 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   }
 
   // Run a handler of `scan` with its data (undefined: none, `selected` told why). A custom element
-  // then shows the model.
-  function dispatch([block, handler, , n, data]) {
+  // then shows the model, but not while more of its binds of the same event wait (`more`): the
+  // model does not have those values yet.
+  function dispatch([block, handler, , n, data], more) {
     const t0 = performance.now();
     if (data === undefined) return;
     if (guarded(() => x.dispatch(...two(block), handler, ...writeStr(data)))) apply(t0);
-    if (n[GIVEN]) showGiven(n);
+    if (n[GIVEN] && !more) showGiven(n);
   }
 
   function handle(e, type, t, path, bubbles, given) {
@@ -3030,7 +3031,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     // R-d: a held click runs first, but for its own field's `input` and `change` (R-a).
     if (heldClick && !(heldClick.t === t && (type === 'input' || type === 'change'))) runHeld();
     if (type === 'input') canceled.delete(t);
-    if (t[GIVEN]) readBinds(t, type);
+    // Each value is that at the event, so all are read before a handler runs.
+    const binds = t[GIVEN] ? readBinds(t, type) : [];
     // The field the event edits: its target, or for a click in the first summary of a details,
     // the details (it toggles `open`).
     let field = t;
@@ -3040,7 +3042,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       if (d && kindOf(d) === 1 && nameOf(d) === 'details' && [...childrenOf(d)].find((c) => kindOf(c) === 1 && nameOf(c) === 'summary') === s) field = d;
     }
     const found = scan(path, type, bubbles);
-    if (!found?.length) return;
+    const write = () => binds.forEach((b, i) => dispatch(b, i + 1 < binds.length));
+    if (!found?.length) return write();
     const flags = found.flags;
     // Rule B: whether a handler of the field itself runs (a handler around it never answers).
     const own = found.some((h) => h[3] === field);
@@ -3067,6 +3070,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     const ptr = /^(pointer|click|auxclick|contextmenu)/.test(type) && given == null;
     const data = given ?? (anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type === 'hover' ? String(e.type === 'pointerenter') : type === 'wheel' ? wheelData(e, t) : ptr ? '' : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '');
     for (const h of found) h[4] = h[4] ? selected(e, h[3], h[4]) : ptr ? pointerData(e, t, h[3], h[2], type) : data;
+    write();
     // G4: hold the click of a toggle (not a prevented one, R-b; not one of a bound radio button
     // that was selected already, R-c) while an `input` or `change` handler is on its path.
     if (type === 'click' && !(flags & 8) && /^(checkbox|radio)$/.test(t.type) && nameOf(t) === 'input' && !(t.type === 'radio' && t[MODEL]?.checked) && path.some((n) => n[HANDLERS]?.input || n[HANDLERS]?.change)) {
@@ -3138,14 +3142,16 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // The binds of `n` that listen to `type` read their property: `.name` as JSON, `'name` as text.
   // A property that did not get a value yet has the element's own start value.
   function readBinds(n, type) {
+    const read = [];
     for (const ev in n[HANDLERS]) {
       const name = ev.slice(1);
       const g = n[GIVEN][name];
       if (!/^[.']/.test(ev) || !g?.key || !bindEvents(n, name).includes(type)) continue;
       const v = n[g.key];
       const wire = json(v) ?? 'null';
-      if (wire !== g.wire) dispatch([...n[HANDLERS][ev], n, ev[0] === '.' ? wire : String(v ?? '')]);
+      if (wire !== g.wire) read.push([...n[HANDLERS][ev], n, ev[0] === '.' ? wire : String(v ?? '')]);
     }
+    return read;
   }
 
   // The data of `onsl-change|checked` (a property of `n`) and of `onx|detail.value`, as JSON.

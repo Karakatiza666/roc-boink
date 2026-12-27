@@ -101,6 +101,9 @@ values! = |query, late| {
 	step!("slot of a component", "el('inner').type('x')", "DORA|on|3|two|x|open|one,two,three|f|off")?
 	step!("no event of a bind", "el('bound').level = 5; el('bound').dispatchEvent(new KeyboardEvent('keyup', { key: 'a', bubbles: true })); el('bound').level = 3", "DORA|on|3|two|x|open|one,two,three|f|off")?
 	step!("switch", "el('bound').click()", "DORA|off|3|two|x|open|one,two,three|f|off")?
+	# One event tells of both properties, and each handler gets the value of the element at the event.
+	step!("two binds of one event", "el('bound').level = 4; el('bound').click()", "DORA|on|4|two|x|open|one,two,three|f|off")?
+	step!("a bind and a handler of one event", "el('mixed').level = 6; el('mixed').click()", "DORA|off|6|two|x|open|one,two,three|f|off")?
 	step!("typed events", "el('event').level = 9; el('event').click()", "DORA|on|9|two|x|open|one,two,three|f|off")?
 	shows!("both switches", "[el('bound').checked, el('bound').level, el('event').checked].join()", "true,9,true")?
 	# A value of another type runs no handler, and the console says which.
