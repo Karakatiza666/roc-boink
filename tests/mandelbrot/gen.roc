@@ -29,12 +29,14 @@ Grid : { layer1 : Wgsl.Buffer(U32), layer2 : Wgsl.Buffer(U32), layer3 : Wgsl.Buf
 
 colour : Wgsl.Id, Grid -> Wgsl.Rgba
 colour = |id, inputs| {
-	c = Math.colour(id.index, inputs)
+	# `Math.colour`, written out: the reify compiler cannot follow a buffer read three calls below the kernel.
+	head = inputs.params.at(0)
+	c = Math.tint(id.index, head, Math.look(id.index, inputs, head.look == 1))
 	Wgsl.Rgba.({ r: c.r, g: c.g, b: c.b, a: c.a })
 }
 
 lay : Wgsl.Id, Grid -> U32
-lay = |id, inputs| Math.lay(id.index, inputs)
+lay = |id, inputs| Math.look(id.index, inputs, Bool.False).word
 
 carry_direct : Wgsl.Id, { params : Wgsl.Buffer(Math.GridParams), state : Wgsl.Buffer(Math.DirectState), words : Wgsl.Buffer(U32) } -> Math.DirectState
 carry_direct = |id, inputs| Math.carry_direct(id.index, inputs)

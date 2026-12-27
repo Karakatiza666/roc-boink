@@ -79,7 +79,7 @@ run! = || {
 	$report = $report.append(four_k!())
 	$report = $report.append(sampled!({ ..still, name: "samples, F32" })).append(sampled!({ ..near, name: "samples, perturbation" }))
 	$report = $report.append(paced!()).append(levelled!()).append(widened!()).append(started!("spiral", spiral.re, spiral.im)).append(started!("seahorse", near.re, near.im))
-	$report = $report.append(checked!("table", -90)).append(checked!("table", -342)).append(checked!("series", -46))
+	$report = $report.append(checked!("table", -90)).append(checked!("table", -342)).append(checked!("series", -46)).append(checked!("series", -58))
 	for m in moves {
 		$report = $report.append(moved!(m))
 	}
@@ -270,7 +270,7 @@ One := { state : Math.PerturbState }.{
 
 # Where the table of a request (`2^20` wider than the view here) takes at most 1.1 times the turns
 # of one 4 times as wide as the view: a spiral, and the Feigenbaum point, where a table wider
-# than the view at a pixel of `2^-52` skips far less. A turn is one `perturb` of `chunk` 1.
+# than the view at a pixel of `2^-58` skips far less. A turn is one `perturb` of `chunk` 1.
 widened! : () => Str
 widened! = || {
 	places = [
@@ -1098,6 +1098,7 @@ Move : {
 	re : F64,
 	im : F64,
 	span : F64,
+	# With a table, for each view whose kernel takes one (`Camera.method`).
 	table : Bool,
 	act : Camera.View -> Camera.View,
 	# The second view takes a reference at its own center.
@@ -1141,6 +1142,11 @@ near = { ..still, re: -0.743643887037151, im: 0.13182590420533, span: 1.0e-6 }
 spiral : Move
 spiral = { ..still, re: -0.7766105925997018, im: 0.13460896167502816, span: 4.547473508864641e-13 }
 
+# The same place at a pixel of `2^-58`, the last one of the F32 kernel: a zoom goes on from the states of the other one. The pixels that
+# may differ are those of a zoom within one kernel (`keep the series`).
+edge : Move
+edge = { ..spiral, span: 1.1102230246251565e-16, table: Bool.True }
+
 moves : List(Move)
 moves = [
 	{ ..still, name: "keep F32, pan", act: |v| Camera.pan(v, 32, 9, -5), saved: 60 },
@@ -1163,6 +1169,9 @@ moves = [
 	{ ..spiral, name: "resume the series after a cancel", act: |v| Camera.pan(v, 32, -7, 4), cancel: After(75), saved: 30 },
 	{ ..still, name: "keep the table, deep pan", re: 0.0, im: 1.0, span: 1.0e-30, table: Bool.True, act: |v| Camera.pan(v, 32, 11, 6), saved: 40 },
 	{ ..still, name: "keep the table, deep zoom", re: 0.0, im: 1.0, span: 1.0e-30, table: Bool.True, act: |v| Camera.zoom(v, 32, 0.5, { x: 4, y: 4 }), saved: 15, allowed: 4 },
+	{ ..edge, name: "from the F32 kernel to the table, zoom in", act: |v| Camera.zoom(v, 32, 0.5, { x: -5, y: 6 }), saved: 15, allowed: 40 },
+	{ ..edge, name: "from the table to the F32 kernel, zoom out", span: 5.551115123125783e-17, act: |v| Camera.zoom(v, 32, 2.0, { x: -5, y: 6 }), saved: 15, allowed: 40 },
+	{ ..edge, name: "from the table to the F32 kernel after a cancel", span: 5.551115123125783e-17, act: |v| Camera.zoom(v, 32, 2.0, { x: -5, y: 6 }), cancel: After(75), saved: 5, allowed: 40 },
 ]
 
 moved! : Move => Str
@@ -1211,7 +1220,7 @@ blank = |m, view, reference, width, height, room, block| {
 
 go! : Fake, Render.Target(GpuDevice.Surface), Move, Camera.View, Camera.View, Camera.Reference, Camera.Reference => Try(Str, [Canceled, Invalid(Str)])
 go! = |gpu, target, m, first, second, reference, reference2| {
-	opts = |r| { look: Plain, orbit: r.orbit, pace: Fixed(40), plain: r.plain, series: r.series, table: if (m.table) r.table else [] }
+	opts = |r, p| { look: Plain, orbit: r.orbit, pace: Fixed(40), plain: r.plain, series: r.series, table: if (m.table and Camera.method(p.view.scale) == Bla) r.table else [] }
 	room = Render.room!(gpu, App, m.width * m.height)?
 	start = blank(m, first, reference, m.width, m.height, room, 4)
 	Host.cell_put!(1, Box.box(start))
@@ -1223,7 +1232,7 @@ go! = |gpu, target, m, first, second, reference, reference2| {
 		Never => {}
 		After(n) => Fake.cancel_after!(n)
 	}
-	drawn = Render.refine!(gpu, target, start, opts(reference), keep!)
+	drawn = Render.refine!(gpu, target, start, opts(reference, start), keep!)
 	canceled = drawn.is_err()
 	Fake.cancel_after!(1_000_000)
 	old : Render.Picture(GpuDevice.Buffer)
@@ -1259,14 +1268,14 @@ go! = |gpu, target, m, first, second, reference, reference2| {
 	first_place = gpu.upload!({ usage: [Storage], owner: Task }, Render.scene_bytes(Render.alone(carried), seen_as, next.width, next.height, Plain))?
 	Render.show!(gpu, next_target, Render.alone(carried), first_place)?
 	kept_picture = Fake.surface(Fake.state!({}), 1)
-	done = Render.refine!(gpu, next_target, carried, opts(reference2), |_, _| {})?
+	done = Render.refine!(gpu, next_target, carried, opts(reference2, next), |_, _| {})?
 	final = Fake.surface(Fake.state!({}), 1)
 	final_states = gpu.read!(done.picture.room.now, 0, items * stride)?
 
 	# The same view from nothing, with the same reference.
 	(_, alone) = Fake.start_more!(m.next_width, m.next_height)
 	fresh_room = Render.room!(gpu, App, m.next_width * m.next_height)?
-	_ = Render.refine!(gpu, { ..next_target, surface: alone }, { ..next, block: 1, room: fresh_room }, opts(reference2), |_, _| {})?
+	_ = Render.refine!(gpu, { ..next_target, surface: alone }, { ..next, block: 1, room: fresh_room }, opts(reference2, next), |_, _| {})?
 	fresh = Fake.surface(Fake.state!({}), 2)
 
 	kept = turns(start_states, next.kind, limit)
