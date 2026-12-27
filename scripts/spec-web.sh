@@ -877,7 +877,7 @@ EOF
 	# `javascript:` href that is not refused runs its script, and a command that waits for no load
 	# (the `start` and `replace` of init!) is lost.
 	served_mutant 'a link click is not intercepted' tests/spec/specs/router.scm expect-text platforms/web/www/router.js $'    e.preventDefault();\n    move(\'push\', to);' '    ;'
-	served_mutant 'a popstate ignores the index of its entry' tests/spec/specs/router.scm expect-text platforms/web/www/router.js 'at = i ?? at;' 'at = at;'
+	served_mutant 'a popstate ignores the index of its entry' tests/spec/specs/router.scm expect-text platforms/web/www/router.js "land('pop', i ?? at);" "land('pop', at);"
 	served_mutant 'a Back restores no scroll' tests/spec/specs/router.scm expect-scroll platforms/web/www/router.js "if (kind === 'pop' && restore()) {" 'if (false) {'
 	served_mutant 'a javascript: URL is followed' tests/spec/specs/router.scm click platforms/web/www/router.js 'if (/^https?:$/.test(t.protocol) || t.protocol === location.protocol) return t;' 'return t;'
 	# W4: `Post` and mail on the web (game.js, jobs.js), on tests/spec/specs/service_frame.scm.

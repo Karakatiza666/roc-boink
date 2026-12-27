@@ -55,7 +55,7 @@
 //
 // Static export (docs/design/static-export-design.md 7.5): an element with `data-boink-static` has
 // its content in the page's HTML file only; the view has it empty. Hydration keeps that content, and
-// router.js fills the elements that the app makes later. The mount options of an exported site:
+// the add-on pages.js fills the elements that the app makes later. The mount options of an exported site:
 // `pages`, a RegExp with no flags that matches the path of each URL that has a file (with the base,
 // percent-encoded as in `location.pathname`, without a trailing slash), and `title`, the title of the
 // site's shell, for a page that has none.
@@ -453,9 +453,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // the port's handler (`addon(name)`, the import). Each command goes through the load, so they run in order. A
   // `<boink:leave>` (RT11) loads the router add-on too: its guards are counted there.
   const addon = (name) => addons?.[name]?.() ?? Promise.reject(new Error(`boink: the page gave no add-on "${name}" (mount option addons)`));
-  // `site`: what router.js needs to show the exported pages in place (mount option `pages`).
+  // `site`: what pages.js needs to show the exported pages in place (mount option `pages`). It comes
+  // together with router.js, so it adds no wait before the first click.
   const site = pages && { root, pages, inLeave, title: (t = own) => ((titles[0][0] = t), showTitle()) };
-  const nav = (v) => (nav.f ??= addon('router').then((m) => m.router(sendPort, root, site))).then((f) => f(v));
+  const nav = (v) => (nav.f ??= Promise.all([addon('router'), site && addon('pages')]).then(([m, p]) => m.router(sendPort, root, p?.pages(site)))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
   for (const [name, f] of life.ports) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.
@@ -3324,8 +3325,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   guarded(() => x.start(fp, fl, hydrating));
   if (!life.dead) apply(t0);
   if (held && !life.dead) deliverHeld();
-  // A static part that this mount made (a repair of hydration, a restart) is empty: router.js fills it.
-  if (site && !life.dead && root.querySelector(`[${STATIC}]:empty`)) addon('router').then((m) => m.refill(site));
+  // A static part that this mount made (a repair of hydration, a restart) is empty: pages.js fills it.
+  if (site && !life.dead && root.querySelector(`[${STATIC}]:empty`)) addon('pages').then((m) => m.refill(site));
   // An app with a `game` (core Frame): gpu.js loads game.js, which runs the frame loop.
   if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded, apply);
   // The pointer add-on that the first update asked for is there before the mount ends: a
