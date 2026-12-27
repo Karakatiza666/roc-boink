@@ -1,0 +1,11 @@
+== Guide.md
+Guide.md:1:1  html  the whole file  not in the wasm: only static content uses it, or nothing does
+== Intro.md
+Intro.md:9:1  live  <h1>  the same everywhere, but shorter than 64 bytes (Intro.md:9:1)
+Intro.md:11:1  html  <p>  about 76 bytes
+Intro.md:13:19  live  <strong>  `likes` is state (Intro.md:13:22)
+Intro.md:15:1  live  <p>  the handler `onclick` (Intro.md:15:9)
+Intro.md:15:1  live  <button>  the content of `<button>` cannot be filled later (Intro.md:15:1)
+== Page.boink
+Page.boink:13:2  live  <h1>  `likes` is state (Page.boink:13:27)
+Page.boink:14:2  html  <article>  about 167 bytes

@@ -545,7 +545,8 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
 /// `boink explain` of `file` with the rows of static.zig after the others, when the app exports
 /// its pages (`Ctx.exports`); else `text` as it is. Null after a message.
 fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]const u8 {
-    if (!ctx.exports) return text;
+    // `Route` and `Routes` are boink's own and have no content.
+    if (!ctx.exports or std.mem.eql(u8, file, "Routes") or std.mem.eql(u8, file, "Route")) return text;
     const at = routesm.appOf(file);
     const app_dir = if (ctx.emit_app) |app| std.fs.path.dirname(app) orelse "." else if (at) |x| x.app_dir else std.fs.path.dirname(file) orelse ".";
     const app = ctx.emit_app orelse try std.fs.path.join(ctx.a, &.{ app_dir, "app.roc" });
@@ -565,6 +566,8 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
     defer if (loaded) |l| l.finish();
     if (loaded) |l| ctx.plugins = l.plugins;
     const all = try staticApp(ctx, app, file) orelse return null;
+    // Only the web is exported.
+    if (all.schema != &schemam.html) return text;
     const name = if (at) |x| x.rel else std.fs.path.basename(file);
     const module = std.fs.path.stem(name);
     const k = for (all.files, 0..) |f, k| {
@@ -581,7 +584,7 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
     return try std.mem.concat(ctx.a, u8, &.{ head, if (std.mem.endsWith(u8, head, "[")) "\n" else ",\n", rows, text[end..] });
 }
 
-/// Every template of the app as gen gets it, for static.zig: its `.boink` files, the route tree,
+/// Every template of the app as gen gets it, for static.zig: its `.boink` files, the route tree
 /// and what its plugins (`ctx.plugins`) make. `file`: the one that `--stdin` is the text of. Null
 /// after a message.
 fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8) !?staticm.App {

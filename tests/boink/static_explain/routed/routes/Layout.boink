@@ -1,0 +1,11 @@
+<div>
+	<nav>
+		<a href={Route.href(Index)} class:on={route == Index}>Home</a>
+		<a href={Route.href(About)} class:on={route == About}>About</a>
+	</nav>
+	<nav>
+		<a href={Route.href(DocsSlug({ slug: "a" }))} class:on={route == DocsSlug({ slug: "a" })}>The first document</a>
+	</nav>
+	<main>{@render children()}</main>
+	<footer><p>You are at {Route.href(route)}: 404.html does not know that.</p></footer>
+</div>

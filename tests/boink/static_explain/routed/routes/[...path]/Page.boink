@@ -1,0 +1,5 @@
+<section>
+	<boink:title>Not found</boink:title>
+	<p>Nothing is at /{Str.join_with(params.path, "/")}, and the HTML file does not know the URL.</p>
+	<p>This part of the page is the same for every URL that has no page.</p>
+</section>

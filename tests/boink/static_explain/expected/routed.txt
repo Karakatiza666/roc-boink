@@ -1,0 +1,19 @@
+== routes/Layout.boink
+routes/Layout.boink:2:2  html  <nav>  about 115 bytes
+routes/Layout.boink:6:2  live  <nav>  `route` is live here: 404.html does not know its URL (routes/Layout.boink:7:59)
+routes/Layout.boink:7:3  live  <a>  the same everywhere, but shorter than 64 bytes (routes/Layout.boink:7:3)
+routes/Layout.boink:9:2  live  <main>  the pages below the layout (routes/Layout.boink:9:8)
+routes/Layout.boink:10:10  live  <p>  `route` is live here: 404.html does not know its URL (routes/Layout.boink:10:36)
+== routes/Page.boink
+routes/Page.boink:1:1  html  <section>  about 110 bytes
+== routes/[...path]/Page.boink
+routes/[...path]/Page.boink:2:2  html  <boink:title>  about 9 bytes
+routes/[...path]/Page.boink:3:2  live  <p>  `params` is live here: 404.html does not know its URL (routes/[...path]/Page.boink:3:35)
+routes/[...path]/Page.boink:4:2  html  <p>  about 65 bytes
+== routes/about/Page.boink
+routes/about/Page.boink:6:2  html  <boink:title>  about 5 bytes
+routes/about/Page.boink:7:2  live  <h1>  the same everywhere, but shorter than 64 bytes (routes/about/Page.boink:7:2)
+routes/about/Page.boink:8:2  live  <p>  `nav` is live: the query and the fragment are not known at export (routes/about/Page.boink:8:18)
+routes/about/Page.boink:9:2  html  <p>  about 78 bytes
+== routes/docs/[slug]/Page.boink
+routes/docs/[slug]/Page.boink:6:1  html  <article>  about 182 bytes

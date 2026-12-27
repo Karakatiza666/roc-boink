@@ -1,0 +1,11 @@
+<script lang="roc">
+pages : List({ slug : Str })
+pages = [{ slug: "a" }, { slug: "b" }]
+</script>
+
+<article>
+	{#match params.slug}
+		{:case "a"}<div><h1>The first document</h1><p>Its text is only in its own HTML file.</p></div>
+		{:case _}<div><h1>Another document</h1><p>So is this text.</p></div>
+	{/match}
+</article>

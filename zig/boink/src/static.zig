@@ -1184,7 +1184,10 @@ const Pass = struct {
         if (!try viewUses(p.a, p.app.app_roc, &views)) try unread.append(p.a, p.app.app_roc);
         for (p.app.modules) |m| if (!try viewUses(p.a, m, &views)) try unread.append(p.a, m);
         for (p.files) |*g| {
-            try viewsIn(p.a, g.in.src, &views);
+            // A text can say `Routes.view` (the documents of a framework do).
+            const code = try p.a.dupe(u8, g.in.src);
+            hideText(code, g.nodes);
+            try viewsIn(p.a, code, &views);
             for (try scopem.componentsUsed(p.a, g.in.src, g.nodes)) |u| if (!inList(tags.items, u.name)) try tags.append(p.a, u.name);
         }
         const routed = root != null and eql(u8, root.?, "Routes") and count(views.items, "Routes") == 1;
@@ -1246,6 +1249,31 @@ fn count(list: []const []const u8, s: []const u8) usize {
 
 fn isWord(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
+}
+
+/// The text of the nodes, not of their holes, as spaces.
+fn hideText(src: []u8, ns: []const parse.Node) void {
+    for (ns) |n| switch (n) {
+        .text => |t| @memset(src[t.start..t.end], ' '),
+        .element => |el| hideText(src, el.kids),
+        .if_ => |x| {
+            for (x.arms) |arm| hideText(src, arm.body);
+            if (x.else_) |e| hideText(src, e);
+        },
+        .each => |x| {
+            hideText(src, x.body);
+            if (x.else_) |e| hideText(src, e);
+        },
+        .key => |x| hideText(src, x.body),
+        .match_ => |x| for (x.cases) |c| hideText(src, c.body),
+        .snippet => |x| hideText(src, x.body),
+        .render => |x| if (x.fallback) |b| hideText(src, b),
+        .await_ => |x| {
+            hideText(src, x.pending);
+            for ([_]?parse.AwaitPart{ x.then_, x.catch_ }) |part| if (part) |t| hideText(src, t.body);
+        },
+        .expr, .const_ => {},
+    };
 }
 
 /// Each `Module` of a `Module.view` in the text of a template (white space around the dot
@@ -1411,6 +1439,8 @@ pub fn locate(s: Source, pos: u32) diagm.Loc {
     const lc = diagm.lineCol(s.src, pos);
     if (s.map) |m| if (m.resolve(lc.line, lc.col)) |x|
         return .{ .file = m.source orelse s.file, .lc = .{ .line = x.line, .col = x.col } };
+    // The whole file.
+    if (pos == 0) if (s.map) |m| return .{ .file = m.source orelse s.file, .lc = lc };
     return .{ .file = s.file, .lc = lc };
 }
 
@@ -1746,6 +1776,8 @@ test "a component shown by Roc code, and the shapes of app.roc" {
         return error.TestUnexpectedResult;
     }
     // Another module, a script or an expression that shows a component.
+    // A text that names one does not.
+    try expectRow(try rowsOf(a, &.{.{ "Page.boink", state_n ++ "<main>{n}<p>Write Page.view and Page.view. " ++ long ++ "</p></main>" }}, plain_app), "html  <p>");
     const card: TestFile = .{ "Card.boink", "<script lang=\"roc\" component>\n</script>\n<p>" ++ long ++ "</p>" };
     var app = try testApp(a, &.{ card, .{ "Page.boink", state_n ++ "<main>{n}<div>{n}<Card /></div></main>" } }, plain_app);
     try testing.expect((try find(a, app)).files[0].isStatic(@intCast(std.mem.indexOf(u8, card[1], "<p>").?)));

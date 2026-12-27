@@ -1,0 +1,9 @@
+<script lang="roc" component>
+Props : { label : Str }
+</script>
+
+<section>
+	<h2>{label}, the label of this box: live, as one use gives it state</h2>
+	<p>The same text at each use of the box, so it is in the HTML only.</p>
+	<div>{@render children()}</div>
+</section>
