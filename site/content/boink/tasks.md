@@ -1,8 +1,8 @@
 ---
-description: "Tasks in Boink: code that waits and then changes the model, who owns a task, start modes, cancelling, errors and running several at once."
+description: "Tasks in Boink: code that waits and then changes the model, who owns a task, start modes, canceling, errors and running several at once."
 ---
 
-A **task** is a function that can wait: for a server, for a timer, for a file. It is written top to bottom, with no callbacks. While it waits, the app goes on. [Handlers](/docs/boink/handlers) never wait, so they start a task.
+A **task** is a function that can wait: for a server, for a timer, for a file. You write it from top to bottom, with no callbacks. While it waits, the app keeps running. [Handlers](/docs/boink/handlers) never wait, so they start a task.
 
 ## Start a task
 
@@ -47,11 +47,11 @@ search! = |q, io, hits| {
 | `io : Io({})` | Waits and effects: HTTP, `io.sleep!`, `io.now!`, child tasks. It cannot read the model |
 | A writer | `write!(f)` changes its place and refreshes what reads it. `read!(f)` reads it now |
 
-With one path the task gets the writer. With several, such as `ctx.at(hits, busy)`, it gets a record of writers: `w.hits` and `w.busy`. A task reads other values when it starts, as `query` above.
+With one path the task gets the writer. With several, such as `ctx.at(hits, busy)`, it gets a record of writers: `w.hits` and `w.busy`. A task reads other values when it starts, as with `query` in the sample.
 
-A task can also take the whole model: `ctx.run!(save!)`, where `save! : Io(Model) => Try({}, [Canceled])` calls `io.write!(f)` and `io.read!(f)`. Writers are better: a write through one refreshes less.
+A task can also take the whole model: `ctx.run!(save!)`, where `save! : Io(Model) => Try({}, [Canceled])` calls `io.write!(f)` and `io.read!(f)`. Writers are better, because a write through one refreshes less.
 
-`io.sleep!` before the request is a debounce: a new keystroke cancels the task while it sleeps, so no request goes out.
+`io.sleep!` before the request is a debounce. A new keystroke cancels the task while it sleeps, so no request is sent.
 
 ## Start modes
 
@@ -64,9 +64,9 @@ A task can also take the whole model: `ctx.run!(save!)`, where `save! : Io(Model
 
 Inside an item of an `{#each}`, each item has its own keys: the key `"save"` in two rows names two tasks. From inside a task, `io.run!`, `io.latest!`, `io.first!` and `io.cancel!` do the same.
 
-## Owners and cancelling
+## Owners and canceling
 
-Every task has an owner, and ends when its owner goes. A handler's task is owned by the block of the handler: an `{#if}` branch, an item, a page. When the branch hides, the item is removed or the route changes, the task is canceled and its request is aborted.
+Every task has an owner, and ends when its owner is removed. A handler's task is owned by the [block](/docs/boink/effects) of the handler: an `{#if}` branch, an item, a page. When the branch or the item is removed, or the route changes, the task is canceled and its request is aborted.
 
 A canceled task cannot change anything. Its next wait gives `Err(Canceled)`, so `?` leaves the function, and its later writes are dropped. An old answer therefore never replaces a newer one.
 
@@ -109,6 +109,6 @@ parts = Task.all!(io, [
 | Platform | Notes |
 |---|---|
 | Web | Needs JSPI: Chrome and Edge 137, Firefox 153, Safari 27. In an older browser an app with tasks does not start |
-| Blitz, DVUI, macOS, Android, iOS | No browser, so no version floor. `pf.Task` and `pf.WebSocket` are on Blitz and DVUI only |
+| Blitz, DVUI, macOS, Android, iOS | These have no browser, so they have no minimum version. `pf.Task` and `pf.WebSocket` are on Blitz and DVUI only |
 
-A long computation blocks the app, because tasks and the view take turns on one thread. Call `io.yield!()?` now and then, or move the work to a [worker](/docs/boink/gpu).
+A long computation blocks the app, because tasks and the view take turns on one thread. Call `io.yield!()?` from time to time, or move the work to a [worker](/docs/boink/gpu).

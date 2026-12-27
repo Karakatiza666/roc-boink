@@ -10,10 +10,10 @@ The template language, the model and the handlers are the same as on the web. Th
 |---|---|
 | HTML elements | [DVUI elements](/docs/dvui/templates): `window`, `row`, `column`, `button`, ... |
 | `<style>` | A [stylesheet on the window](/docs/dvui/styling) |
-| `style:` | Not there |
+| `style:` | Not available |
 | `<a href>` | A button with [`Router.push!`](/docs/dvui/routes) |
-| `\|prevent`, `\|stop` on a handler | Not there. An event goes to one widget |
-| Custom elements | Not there |
+| `\|prevent`, `\|stop` on a handler | Not available. An event goes to one widget |
+| Custom elements | Not available |
 
 ## Animation
 
@@ -24,7 +24,7 @@ The template language, the model and the handlers are the same as on the web. Th
 | `scale`, `blur`, `css`, `Spring` | Use `fade`, `fly`, `slide` or `custom` |
 | CSS loops | Use `play:` on the element |
 
-A leaving item of a list stays in its place while it fades. The items after it move up when it is gone.
+A leaving item of a list stays in its place while it fades. The items after it move up when it is removed.
 
 Reduced motion follows the system on Linux with GNOME, on Windows and on macOS. The variable `BOINK_REDUCED_MOTION` overrides it.
 
@@ -33,15 +33,15 @@ Reduced motion follows the system on Linux with GNOME, on Windows and on macOS. 
 | Subject | On DVUI |
 |---|---|
 | Files, processes, standard input | [There](/docs/dvui/tasks), not in a browser |
-| Streaming HTTP transfers and `file_body` | Not there |
+| Streaming HTTP transfers and `file_body` | Not available |
 | HTTPS with your own certificate | `BOINK_CA_FILE=cert.pem` adds it |
 | Screen readers | Not on Linux arm64 |
 | Desktop notifications | An error on Windows |
-| `localStorage` | [Storage](/docs/boink/storage) keeps a file in the data folder of the app |
+| `localStorage` | [Storage](/docs/boink/storage) keeps a file in the data directory of the app |
 
 ## GPU
 
-An app that calls [`GpuDevice.open!`](/docs/boink/gpu) draws its window with the GPU. It needs Vulkan on Linux, Direct3D 12 on Windows or Metal on macOS; without an adapter the app does not open. `boink build` and `boink dev` put the wgpu-native library and its license file beside the program. A program built by plain `roc build` answers `Unsupported` to every GPU call.
+An app that calls [`GpuDevice.open!`](/docs/boink/gpu) draws its window with the GPU. It needs Vulkan on Linux, Direct3D 12 on Windows or Metal on macOS. Without a GPU adapter the app does not open. `boink build` and `boink dev` put the wgpu-native library and its license file beside the program. A program built by plain `roc build` returns `Unsupported` for every GPU call.
 
 ## Views in Roc
 

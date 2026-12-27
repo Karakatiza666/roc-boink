@@ -2,7 +2,7 @@
 description: "The elements, attributes, events and binds of .boink templates on DVUI, and what differs from HTML."
 ---
 
-A DVUI template is a `.boink` file like any other: a `<script>`, then markup. The [template language](/docs/boink/template-language) is the same: `{#if}`, `{#each}`, `{#match}`, `{#await}`, snippets, components. What differs is the vocabulary. The elements are those of DVUI, and boink knows the whole list, so a wrong name is an error at its line.
+A DVUI template is a `.boink` file like any other: a `<script>`, then markup. The [template language](/docs/boink/template-language) is the same: `{#if}`, `{#each}`, `{#match}`, `{#await}`, snippets, components. The elements are those of DVUI. boink has the whole list of them, so a wrong name is an error at its line.
 
 ```boink Settings.boink
 <script lang="roc">
@@ -49,7 +49,7 @@ init! = |_args, _ctx| { name: "", plan: "Free", news: False, volume: 5, tab: "yo
 
 ## Attributes and values
 
-An attribute with a fixed value is a text, as in `pad="8 4 8 4"` or `align="center"`. An attribute with braces reads Roc, and the compiler checks its type:
+An attribute with a fixed value is a text, as in `pad="8 4 8 4"` or `align="center"`. An attribute with braces takes a Roc expression, and the compiler checks its type:
 
 ```boink Wide.boink
 <script lang="roc">
@@ -76,15 +76,15 @@ Write a constant as a text (`width="fill"`), and use braces for a value that rea
 | `bind:checked` | `checkbox`, `toggle` | `Bool` |
 | `bind:selected` | `select`, `radio_group`, `tabs` | `Str`, the `key` of the choice |
 
-A button and a box that holds others send `onclick`. A control that changes a value sends `onchange` or `oninput`, so `onclick` on it is the error VALUE EVENT. See [on events](/docs/boink/events) and, for the keyboard, [Keys](/docs/dvui/keys).
+A button and a box that contains other elements send `onclick`. A control that changes a value sends `onchange` or `oninput`, so `onclick` on it is the error `VALUE EVENT`. See [on events](/docs/boink/events) and, for the keyboard, [Keys](/docs/dvui/keys).
 
 ## Not in DVUI templates
 
-| Not there | Use |
+| Not available | Use |
 |---|---|
 | `<style>` | [`class` and a stylesheet](/docs/dvui/styling) |
 | `style:` | `css="..."` or the attributes |
-| `<a href>` | A button with `Router.push!`, see [routes](/docs/dvui/routes) |
-| Frame latency (`Dvui.latency`) | Only a view written in Roc has it, see [Release](/docs/dvui/release#frame-latency) |
+| `<a href>` | A button with `Router.push!`. See [routes](/docs/dvui/routes) |
+| Frame latency (`Dvui.latency`) | Only a view written in Roc has it. See [Release](/docs/dvui/release#frame-latency) |
 
 The system events work as elements: [`<boink:title>`](/docs/boink/boink-title), [`<boink:window>`](/docs/boink/boink-window), [`<boink:media>`](/docs/boink/boink-media) and [`<boink:frame>`](/docs/boink/boink-frame).

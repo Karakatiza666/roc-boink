@@ -6,7 +6,7 @@ You can run your app on a real phone or on an emulator. You need the [Android to
 
 ## Connect
 
-For a phone, turn on USB debugging in its developer options, connect it, and accept the prompt on the phone. For an emulator, start one:
+For a phone, turn on USB debugging in its developer options and connect it. Then accept the prompt on the phone. For an emulator, start one:
 
 ```sh
 emulator -avd NAME
@@ -14,7 +14,7 @@ adb devices
 boink dev --host=android app.roc
 ```
 
-boink finds `adb` in `ANDROID_HOME/platform-tools`, else on your `PATH`.
+boink finds `adb` in `ANDROID_HOME/platform-tools`, and otherwise on your `PATH`.
 
 | `adb devices` shows | What boink does |
 |---|---|
@@ -34,7 +34,7 @@ sh <platform>/android/apk.sh apk out arm64-v8a=app-arm64.a x86_64=app-x64.a
 adb install out/app-debug.apk
 ```
 
-`<platform>` is the folder of the unpacked `roc-boink-android` bundle in the cache of Roc. Its hash is in the platform URL of `app.roc`.
+`<platform>` is the directory of the unpacked `roc-boink-android` bundle in the cache of Roc. Its hash is in the platform URL of `app.roc`.
 
 ## A server on your computer
 
@@ -44,10 +44,10 @@ A release APK allows HTTPS only. A debug APK also allows plain `http://127.0.0.1
 adb reverse tcp:8000 tcp:8000
 ```
 
-A request from a phone needs a full URL: an app has no page to resolve `/api` against. See [HTTP](/docs/boink/http).
+A request from a phone needs a full URL because an app has no page to resolve `/api` against. See [HTTP](/docs/boink/http).
 
 ## What was not tested on a phone
 
-Boink's checks of screens, sheets and animations run on an emulator. A real finger on a sheet or a gesture, what TalkBack says after a rotation, and the frame rate of a real phone were not tested. Try your app on your own phone.
+Boink's checks of screens, sheets and animations run on an emulator. A real finger on a sheet or a gesture, what TalkBack announces after a rotation, and the frame rate of a real phone were not tested. Try your app on your own phone.
 
 For a release, see [Ship to a store](/docs/mobile/store).

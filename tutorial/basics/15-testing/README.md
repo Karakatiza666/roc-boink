@@ -27,11 +27,11 @@ expect {
 boink test app.roc
 ```
 
-`TestHost` is a pretend page. `TestHost.start(view, model)` mounts your `view` on a model. `.fire_on("button", 0, "click", "")` clicks the first element that matches `button`, and `.html()` gives the page as text. An `expect` passes when its last line is true.
+`TestHost` is a page for tests that needs no browser. `TestHost.start(view, model)` mounts your `view` on a model. `.fire_on("button", 0, "click", "")` clicks the first element that matches `button`, and `.html()` returns the page as text. An `expect` passes when its last line is true.
 
-Only pure handlers can be fired this way. That is one reason to keep most of your logic in them. An `expect` cannot run effects, so a handler that takes a `ctx` cannot be fired here.
+You can fire only pure handlers this way. An `expect` cannot run effects, so a handler that takes a `ctx` cannot be fired here. That is one reason to keep most of your logic in pure handlers.
 
-Boink has a rule of its own: the page you get by updating must equal the page you get by drawing again from the model. `page.lawful()` is `Bool.True` when that holds, so you can add it to an `expect`.
+Boink also has a rule: the page that you get by updating must equal the page that you get by drawing again from the model. `page.lawful()` is `Bool.True` when the two pages are equal, so you can add it to an `expect`.
 
 ## Try it
 

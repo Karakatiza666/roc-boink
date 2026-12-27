@@ -1,6 +1,6 @@
 # 5. Time line
 
-Sometimes several things follow one clock: a bar grows, a number counts up, and you want to pause, rewind or drag through it. `core.Timeline` is a play head that lives in the model.
+`core.Timeline` moves several things with one clock, such as a growing bar and a number that counts up. You can pause, rewind or drag through that clock. It is a play head in the model.
 
 ```html
 bar : Timeline -> Str
@@ -25,13 +25,13 @@ init! = |_args, _ctx| { show: Timeline.new({ duration: 3000 }) }
 </main>
 ```
 
-`Timeline.new` gives a play head at 0 with a length in milliseconds. `play()` and `reverse()` move it forward or back from where it is, and `seek(ms)` puts it somewhere. `<boink:frame>` steps it, as in [lesson 3](../03-springs).
+`Timeline.new` returns a play head at 0 with a length in milliseconds. `play()` and `reverse()` move it forward or back from where it is, and `seek(ms)` moves it to a position. `<boink:frame>` steps it, as in [lesson 3](../03-springs).
 
-The tracks are not stored in the model. A track is a list of `(place, value)` keys that the view reads at the play head, where place 0 is the start and 1 the end. `keys` goes in a straight line between two keys, so `count` stays at 0 for the first half. `eased` also bends the way with a curve, here `CubicOut`, which starts fast and ends slowly.
+The model does not store the tracks. A track is a list of `(place, value)` keys that the view reads at the play head. Place 0 is the start and place 1 is the end. `keys` goes in a straight line between two keys, so `count` stays at 0 for the first half. `eased` also bends the path between keys with a curve, here `CubicOut`, which starts fast and ends slowly.
 
-Since the whole picture is computed from the play head, the slider works with no extra code: `head()` gives its position, and dragging it stops the clock and seeks.
+Because the view computes the whole picture from the play head, the slider works with no extra code. `head()` gives its position, and dragging it stops the clock and seeks.
 
-As with springs, the setting for less motion does not stop a time line by itself. Use `finish()`, which jumps to the end, in place of `play()`.
+As with springs, the setting for less motion does not stop a time line by itself. Use `finish()`, which jumps to the end, instead of `play()`.
 
 All the calls are in [RECIPES, A time line](../../../docs/RECIPES.md#a-time-line-seek-reverse-repeat).
 

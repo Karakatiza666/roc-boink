@@ -27,7 +27,7 @@ init! = |_args, _ctx| { hot: Bool.False, count: 0 }
 </main>
 ```
 
-The condition is a `Bool`, and the name is written as it is. An element can have any number of them, beside a `class`.
+The condition is a `Bool`, and the name is written as it is. An element can have any number of `class:` directives, beside a `class`.
 
 ## A class from a value
 
@@ -41,11 +41,11 @@ Model : { open : Bool, done : Bool }
 <p class={"card ${if open "wide" else "narrow"}"} class:done={done}>Card</p>
 ```
 
-With a `class:` on the element, `class` is fixed text or one expression in braces. Text with holes in it, `class="card {size}"`, is then the error `CLASS`.
+With a `class:` on the element, `class` is fixed text or one expression in braces. Text with holes, `{expr}`, in it, such as `class="card {size}"`, is then the error `CLASS`.
 
 ## Tailwind
 
-Tailwind finds classes by reading the text of your files, and it reads `class:bg-sky-500` as one word. So write Tailwind classes as whole names in `class`, and keep `class:` for classes of your own CSS. A name with `/`, such as `w-1/2`, cannot be in `class:` at all: it is the error `ATTRIBUTE NAME`. See [Tailwind classes](/docs/boink/tailwind).
+Tailwind finds classes by reading the text of your files, and it reads `class:bg-sky-500` as one word. So write Tailwind classes as whole names in `class`, and keep `class:` for classes of your own CSS. A name with `/`, such as `w-1/2`, cannot be in `class:` at all. It is the error `ATTRIBUTE NAME`. See [Tailwind classes](/docs/boink/tailwind).
 
 ## Errors
 
@@ -57,4 +57,4 @@ Tailwind finds classes by reading the text of your files, and it reads `class:bg
 
 ## Other platforms
 
-`class:` works on the web, Blitz and [DVUI](/docs/dvui/styling), where the classes are those of the app's stylesheet. macOS and phones have no `class:`: it is the error `UNKNOWN DIRECTIVE`.
+`class:` works on the web, Blitz and [DVUI](/docs/dvui/styling), where the classes are those of the app's stylesheet. macOS and phones have no `class:`, so it is the error `UNKNOWN DIRECTIVE`.

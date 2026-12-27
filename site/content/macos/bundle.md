@@ -2,7 +2,7 @@
 description: "Make a .app folder from the program of a macOS app: Info.plist, icon, assets and signature."
 ---
 
-`boink build` writes a program, not a `.app` folder. A bundle is a folder with a fixed layout, which you can make with tools of macOS.
+`boink build` writes a program, not a `.app` folder. A bundle is a folder with a fixed layout, which you can make with the tools of macOS.
 
 ```sh
 boink build --output=Notes app.roc
@@ -22,7 +22,7 @@ cp -R assets Notes.app/Contents/Resources/assets
 | `Contents/Resources/AppIcon.icns` | The icon |
 | `Contents/Frameworks/` | The GPU libraries, only for an app that uses the GPU |
 
-A program finds its assets in `Contents/Resources/assets`, else in `assets/` beside it. The variable `ROC_ASSETS` names another folder.
+A program finds its assets in `Contents/Resources/assets`, else in `assets/` beside it. The variable `ROC_ASSETS` names another directory.
 
 ## Info.plist
 
@@ -54,11 +54,11 @@ Make `AppIcon.icns` from a 1024 pixel PNG with `sips` and `iconutil`, then sign:
 codesign --force --sign - Notes.app
 ```
 
-`-` is an ad-hoc signature, good for your own Mac. To give the app to others, you need a Developer ID and notarization from Apple. No Boink script does that, and a bundle of a Boink app has not been tried with them, or opened from Finder by a person.
+`-` makes an ad-hoc signature, which is good for your own Mac. To give the app to others, you need a Developer ID and notarization from Apple. No Boink script does that. Nobody has tried a bundle of a Boink app with them, or opened one from Finder by hand.
 
 ## With the repository
 
-For the examples of the repository, `scripts/macos.sh bundle APP` makes the bundle with the icon and checks the files. It needs a Mac and `assets/icon.png` in the app.
+For the examples of the repository, `scripts/macos.sh bundle APP` makes the bundle with the icon and checks the files. The script needs a Mac and `assets/icon.png` in the app.
 
 ## GPU apps
 

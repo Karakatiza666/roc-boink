@@ -2,7 +2,7 @@
 description: "Let a component change its parent's state with Binds and bind:."
 ---
 
-A [prop](/docs/boink/props) brings a value into a component. A **bindable prop** also lets the component write it. A stepper is an example: it changes a number that the parent owns.
+A [prop](/docs/boink/props) gives a value to a component. A **bindable prop** also lets the component write it. For example, a stepper changes a number that the parent owns.
 
 The component lists its bindable props in `Binds`, and reads and writes them by name:
 
@@ -20,7 +20,7 @@ Props : { label : Str }
 </span>
 ```
 
-The parent says which part of its state each one is, with `bind:`:
+With `bind:`, the parent states which part of its state each bindable prop is:
 
 ```boink Page.boink
 <script lang="roc">
@@ -41,7 +41,7 @@ init! = |_args, _ctx| { adults: 2, kids: 0 }
 </main>
 ```
 
-A click in the first stepper writes `adults`, and the paragraph changes. The parent can write the field too, and the stepper shows it. The component keeps no copy: there is one value, in the parent's model.
+A click in the first stepper writes `adults`, and the paragraph changes. The parent can write the field too, and the stepper shows it. The component keeps no copy, so there is only one value, in the parent's model.
 
 ## What you can bind
 

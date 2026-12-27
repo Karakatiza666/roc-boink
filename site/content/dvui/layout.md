@@ -53,12 +53,12 @@ init! = |_args, _ctx| { open: False }
 | `justify` | Place along the box, for example `between` |
 | `align_self` | `align` for one child |
 | `equal` | Every child gets the same share |
-| `width`, `height` | `Px(n)`, `Pct(n)`, `Fit` or `Fill`; as text, `width="fill"` |
+| `width`, `height` | `Px(n)`, `Pct(n)`, `Fit` or `Fill`. As text, `width="fill"` |
 | `min_width`, `max_width`, `min_height`, `max_height` | Limits |
 
 ## Who stretches
 
-A `row` or a `column` puts its children at the start of the cross direction. So a button in a row keeps its own height, and a child of a column keeps its own width. A child stretches when it asks: `width="fill"` in a column, `height="fill"` in a row. The parent can ask for all of them with `align="stretch"`.
+A `row` or a `column` puts its children at the start of the cross direction. So a button in a row keeps its own height, and a child of a column keeps its own width. A child stretches when you set `width="fill"` in a column or `height="fill"` in a row. The parent can stretch all of them with `align="stretch"`.
 
 Along the main direction, `fill` takes the free space. In the sample, the label pushes the button to the right edge.
 

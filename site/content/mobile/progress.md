@@ -22,11 +22,11 @@ init! = |_args, _ctx| { sent: 0, total: 10 }
 
 | Attribute | Value | Meaning |
 |---|---|---|
-| `indeterminate` | none, or a `Bool` | A spinner; `value` and `max` are ignored |
+| `indeterminate` | none, or a `Bool` | A spinner. `value` and `max` are ignored |
 | `value` | a number | The done part. Without it, 0 |
 | `max` | a number | The whole. Without it, 100 |
 
-A number goes in braces: `value="3"` is the error `TYPED ATTRIBUTE`.
+Put a number in braces. `value="3"` is the error `TYPED ATTRIBUTE`.
 
 | Case | Result |
 |---|---|

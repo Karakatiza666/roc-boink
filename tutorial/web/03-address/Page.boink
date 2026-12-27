@@ -4,7 +4,7 @@ import core.Router
 
 Model : { nav : Router.Nav }
 
-## The model follows what the host reports: every navigation, Back and Forward too.
+## Updates `nav` after every navigation, Back and Forward too. `Router.push!` does not write the model.
 arrived : Router.Nav, Str -> Router.Nav
 arrived = |nav, event|
 	match Router.event(event) {

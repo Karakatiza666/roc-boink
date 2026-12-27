@@ -1,4 +1,4 @@
-# Lower case letters, digits and `-`.
+# A `Slug` holds lower case letters, digits and `-`, and is not empty.
 Slug :: { text : Str }.{
 	is_eq : _
 

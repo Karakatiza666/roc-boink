@@ -40,7 +40,7 @@ saved = Stored.local("prefs.name", Codec.text)
 </main>
 ```
 
-A missing key keeps the value of the model, so the first model value is the default. When another tab or window changes the key, the model gets the new value. The element goes in the template of the app, not inside an `{#each}`, a component use or a part of `{#await}` (the error `PERSIST`). It needs no tasks.
+If the key is missing, the model keeps its value, so the first model value is the default. When another tab or window changes the key, the model gets the new value. Put the element in the template of the app, not inside an `{#each}`, a component use or a part of `{#await}` (the error `PERSIST`). The element needs no tasks.
 
 ## Read and write yourself
 
@@ -51,7 +51,7 @@ A missing key keeps the value of the model, so the first model value is the defa
 | `ctx.forget!(key, reply)` | Removes a key |
 | `ctx.stored_keys!(area, reply)`, `ctx.clear_stored!(area, reply)` | The keys of this app in an area |
 
-The `reply` changes the model. In a task, `io.load!(key)` and `io.store!(key, value)` return the result. A browser that blocks site data answers `Failed` to each call, and the app goes on.
+The `reply` changes the model. In a task, `io.load!(key)` and `io.store!(key, value)` return the result. In a browser that blocks site data, each call gives `Failed`, and the app keeps running.
 
 To change a value in several tabs or processes without losing a write, do the read and the write inside `io.exclusive!(name, body!)`. On Android the lock works inside one process only.
 
@@ -63,7 +63,7 @@ To change a value in several tabs or processes without losing a write, do the re
 | `Codec.msgpack({})` | Bytes |
 | `Codec.or_older(new, older, upgrade)` | Reads an old form when the new one does not read the bytes |
 
-Adding an optional field or removing a field needs nothing. For a renamed field or a new meaning, use `or_older`.
+To add an optional field or to remove a field, you need no extra code. For a renamed field or a new meaning, use `or_older`.
 
 ## Where the values are
 
@@ -75,4 +75,4 @@ Adding an optional field or removing a field needs nothing. For a renamed field 
 | iOS | UserDefaults | Not seen |
 | Android | A file in the files directory of the app | Not seen |
 
-Android never answers `Quota`. A cookie is not part of the store.
+Android never gives `Quota`. Cookies are not part of this storage.

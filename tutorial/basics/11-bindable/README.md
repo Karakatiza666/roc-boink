@@ -1,6 +1,6 @@
 # 11. Bindable props
 
-A component often needs to change something that belongs to its parent. A stepper changes a number, and the parent owns the number. That is what `Binds` is for.
+A component often needs to change something that belongs to its parent. A stepper changes a number, and the parent owns the number. Such a value is a bindable prop, and the component declares it in `Binds`.
 
 `Stepper.boink`:
 
@@ -27,7 +27,7 @@ In `Page.boink`:
 <p>Table for {adults + kids}.</p>
 ```
 
-Inside the component, `n` reads and writes like any field. Outside, `bind:n={adults}` says "this component's `n` is my `adults`". So a click in the stepper writes the parent's model, and the paragraph below changes.
+Inside the component, you read and write `n` like any field. In the parent, `bind:n={adults}` connects the `n` of the component to the `adults` field of the parent. So a click in the stepper writes the parent's model, and the paragraph below changes.
 
 The same component serves both fields, and the parent can write them too: the "No kids" button sets `kids = 0`, and the second stepper shows it.
 

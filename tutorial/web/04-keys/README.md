@@ -1,6 +1,6 @@
 # 4. Keys
 
-Two ways to listen to the keyboard.
+This lesson shows two ways to listen to the keyboard: on one element and on the whole window.
 
 ```html
 <script lang="roc">
@@ -22,11 +22,11 @@ init! = |_args, _ctx| { x: 0, last: "" }
 </main>
 ```
 
-An `onkeydown` on an element hears keys while that element has focus. Its parameter is a key event. `e.key` is the key's name, such as `"Enter"`, `"Escape"` or `"a"`. Boink knows the valid names, so a typo like `e.key == "Entr"` is an error when you check the file, not a silent bug.
+An `onkeydown` handler on an element runs when you press a key while that element has the focus. Its parameter is a key event. `e.key` is the key's name, such as `"Enter"`, `"Escape"` or `"a"`. boink has the list of valid names. So a typo like `e.key == "Entr"` is an error when you check the file, not a bug that you find later.
 
-`<boink:window event="keydown" ... />` listens on the whole window, whatever has focus. Its handler gets only the key's name as a `Str`, not a record, so `last = e` stores text. Like `<boink:port>` in the last lesson it is a subscription: it draws nothing and lives as long as the part of the page that holds it.
+`<boink:window event="keydown" ... />` listens on the whole window, whatever has focus. Its handler gets only the key's name as a `Str`, not a record, so `last = e` stores text. Like `<boink:port>` in the last lesson, it is a subscription. It draws nothing, and it exists as long as the part of the page that contains it.
 
-The key event also tells you which modifier keys are held (`e.mods`), and Boink maps them so a shortcut works on any keyboard layout and treats Command on a Mac as Control elsewhere.
+The key event also has the modifier keys that are held down (`e.mods`). Boink maps them so that a shortcut works on any keyboard layout. It also treats Command on a Mac like Control on other computers.
 
 Press keys outside the input and watch the first line change. Click the input, and press Enter.
 

@@ -36,7 +36,7 @@ init! = |_args, _ctx| { count: 0 }
 </window>
 ```
 
-The view is written one time, as markup. `{count}` shows a field of the model. A handler changes the model: `count = count + 1`. After the change, boink updates only the places that read `count`. The part inside `{#if}` is there only while the condition is true.
+You write the view one time, as markup. `{count}` shows a field of the model. A handler changes the model: `count = count + 1`. After the change, Boink updates only the places that read `count`. The part inside `{#if}` is mounted only while the condition is true.
 
 See [the model](/docs/boink/model) and [handlers](/docs/boink/handlers).
 
@@ -87,7 +87,7 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0 }
 
 - `bind:value={draft}` keeps the text field and `draft` the same. `bind:checked` does that for a checkbox.
 - `onsubmit` runs when you press Enter in the text field.
-- `{#each}` shows one row for each todo. The key `(todo.id)` says which row is which. Inside the row, `drop(todo)` removes the todo.
+- `{#each}` shows one row for each todo. The key `(todo.id)` identifies each row. Inside the row, `drop(todo)` removes the todo.
 - `width="fill"` gives the label the free space of its row, so the `x` buttons are at the right edge.
 
 See [`{#each}`](/docs/boink/each) and [bind:](/docs/boink/bind).
@@ -108,7 +108,7 @@ Binds : { n : I64 }
 </row>
 ```
 
-`Binds` are the values that the component reads and writes, and that its user owns. Import the component in `Counter.boink`, add a field `goal`, and use it:
+`Binds` are the values that the component reads and writes, and that its parent owns. Import the component in `Counter.boink`, add a field `goal`, and use it:
 
 ```boink Counter.boink
 <script lang="roc">
@@ -162,7 +162,7 @@ The buttons of the component change `goal` of your model. See [bindable props](/
 
 ## 4. Data that loads
 
-As you type, the app asks a server for hints. `https://hints.example.com` is a placeholder: without a server of your own you see the error line.
+As you type, the app asks a server for hints. `https://hints.example.com` is a placeholder, so without a server of your own you see the error line.
 
 ```boink Counter.boink
 <script lang="roc">
@@ -231,7 +231,7 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0, goal: 3, asked: "" }
 
 - `{#await}` runs the function and shows one part while it waits, and another for the result.
 - The request depends on `asked`. When `asked` changes, the old request is canceled and a new one starts. A late answer never shows.
-- `ctx.at(asked).debounce!` writes `asked` 300 ms after the last key. So the app asks once for each pause, not for each letter.
+- `ctx.at(asked).debounce!` writes `asked` 300 ms after the last key. So the app sends one request for each pause, not one for each letter.
 
 See [`{#await}`](/docs/boink/await). To keep answers and use them again, see [loads and the cache](/docs/boink/loads).
 
@@ -347,10 +347,10 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0, goal: 3, asked: "", left_
 
 A **task** is a function that can wait. There are two ways to start one here:
 
-| Start | The task lives | Example |
+| Start | The task runs | Example |
 |---|---|---|
-| `<boink:effect run={...}>` | While its block is in the view | `tick!`: "Focus 25 min" starts it, "Stop" cancels it |
-| `ctx.run!(...)` in a handler | While the part of the view that started it is there | `save!` |
+| `<boink:effect run={...}>` | While its block is mounted | `tick!`: "Focus 25 min" starts it and "Stop" cancels it |
+| `ctx.run!(...)` in a handler | While the part of the view that started it is mounted | `save!` |
 
 `tick!` may write only `left_s`, which `at={left_s}` names. `save!` gets `io : Io(Model)` and writes the model with `io.write!`. `io.defer!` runs when the task ends, however it ends, so the button cannot stay disabled.
 

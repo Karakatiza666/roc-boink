@@ -26,13 +26,13 @@ A scheme is a lower-case letter, then lower-case letters, digits, `+`, `-` or `.
 
 ## What opens
 
-The page opens with the pages above it in `routes/` below it, so Back goes up through the app. With `routes/Page.boink`, `routes/posts/Page.boink` and `routes/posts/[id=U64]/Page.boink`, `notes://posts/3` gives the screens `/`, `/posts` and `/posts/3`.
+The page opens on top of the pages of its parent directories in `routes/`, so Back goes up through the app. With `routes/Page.boink`, `routes/posts/Page.boink` and `routes/posts/[id=U64]/Page.boink`, `notes://posts/3` gives the screens `/`, `/posts` and `/posts/3`.
 
 | The app | What happens |
 |---|---|
 | Not running | Starts with these screens |
 | Running | The stack becomes these screens. Screens at the start with the same URL keep their state |
-| A screen that would go has a `<boink:leave>` draft | The link waits, and that page asks |
+| A screen that would be removed has a `<boink:leave>` draft | The link waits, and that page shows its question |
 
 With [tabs](/docs/mobile/tabs), the tab that owns the URL is selected.
 
@@ -42,4 +42,4 @@ Anyone can send a link. One with a user, a port, a space, a control character or
 
 To open a web page or a mail link from your app, use `Router.load!(ctx, url)`. It opens `http`, `https` and `mailto` with the system.
 
-These are links with your own scheme. They are not links of a web domain (universal links or App Links).
+The links that open your app are links with your own scheme. They are not links of a web domain (universal links or App Links).

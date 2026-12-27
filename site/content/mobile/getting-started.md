@@ -1,12 +1,12 @@
 ---
-description: "Make an Android or iOS app with Boink: native elements, the same model and handlers. What to install and on which computer."
+description: "Make an Android or iOS app with native elements and the same model and handlers, and learn what to install on which computer."
 ---
 
-A phone app of Boink draws the phone's own controls: Jetpack Compose on Android, SwiftUI and UIKit on iOS. There is no web view. The model, the handlers and the template blocks are those of every Boink app. The elements are different: a phone has no HTML.
+A Boink phone app draws the phone's own controls: Jetpack Compose on Android, SwiftUI and UIKit on iOS. There is no web view. The model, the handlers and the template blocks are those of every Boink app. The elements are different because a phone has no HTML.
 
 ## What you need
 
-`boink` and `roc`: [install them first](/docs/boink/getting-started#install). Then the tools of the phone system:
+You need `boink` and `roc`, so [install them first](/docs/boink/getting-started#install). Then install the tools of the phone system:
 
 | You make | Computer | Also install | Runs on |
 |---|---|---|---|
@@ -52,12 +52,12 @@ init! = |_args, _ctx| { count: 0 }
 
 ## One template, two systems
 
-The same `Counter.boink` builds for Android and iOS. Only the platform line of `app.roc` differs. A few things work on one system only; the pages of this group say so.
+The same `Counter.boink` builds for Android and iOS. Only the platform line of `app.roc` differs. A few things work on one system only, and the pages of this group state which.
 
 `boink check app.roc` and `boink test app.roc` need no phone.
 
-## Go on
+## Next steps
 
 - [Run in dev mode](/docs/mobile/dev-mode), on an [Android device](/docs/mobile/android-device) or the [iOS simulator](/docs/mobile/ios-simulator).
 - [Phone elements](/docs/mobile/elements) and [Controls](/docs/mobile/controls).
-- [Native stack and Back](/docs/mobile/stack): more than one screen.
+- [Native stack and Back](/docs/mobile/stack), for more than one screen.

@@ -1,5 +1,5 @@
 ---
-description: "What a Blitz app does on a computer with no usable GPU, what a window needs on each system and how to check it."
+description: "Learn what a Blitz app does on a computer with no usable GPU, what a window needs on each system and how to check it."
 ---
 
 A Blitz window is drawn on the GPU. When it cannot be drawn, the app ends with exit status 1 and one line on standard error:
@@ -8,7 +8,7 @@ A Blitz window is drawn on the GPU. When it cannot be drawn, the app ends with e
 [host] no usable GPU: no GPU adapter for window 0. A window needs a Vulkan driver; check with `vulkaninfo --summary` ...
 ```
 
-The line says what could not be made, for which window (0 is the main one), what a window needs, how to check it, and the reason that the graphics library gave.
+The line states what could not be created, for which window (0 is the main one), what a window needs, how to check it, and the reason that the graphics library gave.
 
 ## What a window needs
 
@@ -20,7 +20,7 @@ The line says what could not be made, for which window (0 is the main one), what
 
 ## Virtual machines and servers
 
-A Linux machine with no GPU, as many virtual machines are, can use Mesa's software driver, lavapipe. It is in the same package and draws on the CPU.
+A Linux computer with no GPU, such as many virtual machines, can use Mesa's software driver, lavapipe. It is in the same package and draws on the CPU.
 
 ## A driver that is there but not found
 
@@ -34,4 +34,4 @@ These environment variables can hide a working driver. Unset them and start the 
 
 ## Tests need no window
 
-`boink test` and headless runs of an app need no GPU. An app that computes on the GPU in a headless run still needs an adapter: see [GPU compute](/docs/boink/gpu).
+`boink test` and headless runs of an app need no GPU. An app that computes on the GPU in a headless run still needs an adapter. See [GPU compute](/docs/boink/gpu).

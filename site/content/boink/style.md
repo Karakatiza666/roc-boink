@@ -30,22 +30,22 @@ init! = |_args, _ctx| { width: 40, color: "tomato" }
 
 The name is a CSS property as CSS writes it, such as `background-color`, or a custom property, `--accent`. The value is a `Str` or a number. Put the unit in the string: `style:width={"${n.to_str()}px"}`. A number alone suits properties with no unit, such as `opacity`.
 
-The braces are needed. `style:color="red"` is the error `STYLE`: fixed values go in `style="..."`, which an element can have as well.
+The braces are needed. `style:color="red"` is the error `STYLE`. Write fixed values in `style="..."`, which an element can have as well.
 
 Each directive sets its one property. A value from the model cannot add more declarations.
 
-Boink checks the form of the name, not whether CSS has such a property: a misspelled name compiles and does nothing.
+Boink checks the form of the name, not whether CSS has such a property, so a misspelled name compiles and does nothing.
 
 ## Which to use
 
 | Need | Use |
 |---|---|
 | A value that varies, such as a width or a position | `style:` |
-| A look that is on or off | [`class:`](/docs/boink/class) |
+| A style that is on or off | [`class:`](/docs/boink/class) |
 | A rule for many elements | [CSS](/docs/boink/css) |
 
 A custom property from `style:` is a good way to give a value to your CSS rules.
 
 ## Other platforms
 
-`style:` works on the web and Blitz. DVUI, macOS and phones have no CSS properties: it is the error `UNKNOWN DIRECTIVE`. There, set the attributes of the element, such as [the props of a DVUI widget](/docs/dvui/styling).
+`style:` works on the web and Blitz. DVUI, macOS and phones have no CSS properties, so it is the error `UNKNOWN DIRECTIVE`. There, set the attributes of the element, such as [the props of a DVUI widget](/docs/dvui/styling).

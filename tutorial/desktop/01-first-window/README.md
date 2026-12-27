@@ -12,7 +12,7 @@ Here is the counter from the basics, as a desktop app:
 </main>
 ```
 
-The script part is the same as on the web (see `Page.boink`). The only difference is one line of `app.roc`, the platform:
+The script is the same as on the web (see `Page.boink`). The only difference is one line of `app.roc`, the platform:
 
 ```roc
 pf: platform "../../../platforms/blitz/main.roc",
@@ -29,11 +29,11 @@ In a checkout of this repository, the first start builds the Blitz host. That ne
 
 A window opens. Edit `Page.boink` and save: the window updates and keeps its model, as in the browser.
 
-A window is drawn on the GPU. On Linux you need a Vulkan driver (`vulkaninfo --summary` lists one). If there is none, install `mesa-vulkan-drivers`, which can also draw on the CPU.
+Blitz draws the window on the GPU. On Linux you need a Vulkan driver (`vulkaninfo --summary` lists one). If there is none, install `mesa-vulkan-drivers`, which can also draw on the CPU.
 
 ## Try it
 
-- Change the heading and watch the window follow.
+- Change the heading and watch the window change.
 - Click a few times, then edit the text. The count stays.
 
 Next: [2. The same view](../02-same-view)

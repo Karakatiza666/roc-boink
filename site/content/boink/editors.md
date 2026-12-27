@@ -2,14 +2,14 @@
 description: "Set up VS Code, Zed or another editor for .boink files with the Boink language server."
 ---
 
-`boink lsp` is the language server of `.boink` files. Each release of Boink has a plugin for VS Code and one for Zed, and another editor can start the server itself.
+`boink lsp` is the language server of `.boink` files. Each release of Boink has an extension for VS Code. The extension for Zed is in the repository. Another editor can start the server itself.
 
 ## What you get
 
 - Errors of boink as you type, at their place in the file.
 - Errors of Roc when you save, at the lines of the `.boink` file.
 - Completion of fields, names, blocks and components.
-- Hover: the type of a name, and on a handler what it reads and writes.
+- Hover, which shows the type of a name, and on a handler what it reads and writes.
 - Go to definition of a component, a snippet, a field of the model or a function of the script.
 
 Errors that only Roc finds, such as a wrong type in `{...}`, appear on save and not while you type. The server does not format code.
@@ -36,11 +36,15 @@ The extension adds highlighting, folding and an outline, and starts the server. 
 
 ## Zed
 
-The Zed extension is in the folder `editors/zed` of the repository. It is a development extension: run `zed: install dev extension` and choose that folder.
+The Zed extension is in the directory `editors/zed` of the repository. It is a development extension: run `zed: install dev extension` and choose that folder.
 
 Zed builds the grammar from the repository and commit that `editors/zed/extension.toml` names. Before you install, set `repository` there to a `file://` URL of your checkout, and `rev` to the id of its commit.
 
-The extension runs the program of the Zed setting `lsp.boink.binary`, else `boink` on your `PATH`, else the boink of its own release, which it downloads once.
+The Zed extension chooses a `boink` in this order:
+
+1. The program that the Zed setting `lsp.boink.binary` names.
+2. `boink` on your `PATH`.
+3. The boink of its own release, which it downloads once.
 
 ## Other editors
 

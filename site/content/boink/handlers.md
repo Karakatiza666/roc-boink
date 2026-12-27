@@ -1,5 +1,5 @@
 ---
-description: "A handler is what runs on a click or another event: statements that write the model."
+description: "A handler is a list of statements that write the model, and it runs on a click or another event."
 ---
 
 A **handler** runs when something happens, such as a click. It is Roc code in braces that writes the [model](/docs/boink/model).
@@ -27,7 +27,7 @@ The name between the bars is the event's data. Write `_` when you do not read it
 
 ## Statements
 
-The body is a Roc block. Put each statement on its own line, or split them with `;`. A later statement sees what an earlier one wrote.
+The body is a Roc block. Put each statement on its own line, or split them with `;`. A later statement reads what an earlier one wrote.
 
 | Statement | What it does |
 |---|---|
@@ -69,15 +69,15 @@ init! = |_args, _ctx| { total: 0, log: [] }
 </main>
 ```
 
-Here `amount` is a local name. It lives only in the handler.
+Here `amount` is a local name. It exists only in the handler.
 
-A write cannot stand inside a lambda or inside the right side of another write. That is the error `WRITE`: use a `for` loop. A handler has no `return` (the error `RETURN`).
+A write cannot be inside a lambda or inside the right side of another write. That is the error `WRITE`. Use a `for` loop instead. A handler has no `return` (the error `RETURN`).
 
 ## Handlers that do more
 
 A handler with one parameter only computes the next model. To wait, to log, to move the focus or to send a request, a handler takes a second parameter, [`ctx`](/docs/boink/ctx).
 
-Logic that several handlers share goes in a function of the script. See [reducers](/docs/boink/reducers).
+Put logic that several handlers share in a function of the script. See [reducers](/docs/boink/reducers).
 
 > [!NOTE]
-> A handler always names its parameter. `onclick={count = 0}` is the error `HANDLER PARAMETER`: write `onclick={|_| count = 0}`.
+> A handler always names its parameter. `onclick={count = 0}` is the error `HANDLER PARAMETER`. Write `onclick={|_| count = 0}`.

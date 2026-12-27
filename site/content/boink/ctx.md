@@ -27,7 +27,7 @@ init! = |_args, _ctx| { status: "Ready", shown: 0 }
 </main>
 ```
 
-The name is yours to choose. What counts is that the handler has two parameters: the event, then the context. A name that ends in `!` does something outside the model.
+You can choose any name. The handler must have two parameters, the event first and then the context. A function with a name that ends in `!` does something outside the model.
 
 ## When a handler needs it
 
@@ -40,13 +40,13 @@ The name is yours to choose. What counts is that the handler has two parameters:
 | Move the keyboard focus | `ctx.focus!(selector)` |
 | Open or close a `<dialog>` | `ctx.show_modal!(selector)`, `ctx.close_modal!(selector)` |
 | Start a task, such as a request | `ctx.run!(task!)`, `ctx.latest!(key, task!)`, `ctx.first!(key, task!)` |
-| Stop a task or a wait | `ctx.cancel!(key)` |
+| Cancel a task or a wait | `ctx.cancel!(key)` |
 
 [Context: ctx and tasks](/docs/boink/tasks) explains tasks and the other calls.
 
-## Changes that come later
+## Delayed changes
 
-The `f` that you give to `after!` is a function from a model to a model. It runs later, on the model as it is **then**, not as it was at the click:
+The `f` that you give to `after!` is a function from a model to a model. It runs later, on the model as it is at that time, not as it was at the click:
 
 <!-- with
 Model : { note : Str, saved : U64 }
@@ -59,12 +59,12 @@ Model : { note : Str, saved : U64 }
 }}>Save</button>
 ```
 
-In an item of an `{#each}`, `ctx` belongs to the item, and `f` takes the item instead of the model. When the item is gone by then, the write is dropped.
+In an item of an `{#each}`, `ctx` belongs to the item, and `f` takes the item instead of the model. If the item is removed before then, the write is dropped.
 
 ## Where it works
 
-The handlers of a [component](/docs/boink/props) have no `ctx`: that is the error `COMPONENT`. To run something outside the model in a component, use [`<boink:effect>`](/docs/boink/boink-effect).
+The handlers of a [component](/docs/boink/props) have no `ctx`. Using one there is the error `COMPONENT`. To run something outside the model in a component, use [`<boink:effect>`](/docs/boink/boink-effect).
 
 A handler that reads `ctx` and does not name it as its second parameter is the error `HANDLER PARAMETER`.
 
-Give a handler a `ctx` only when it needs one. A test can run a handler without `ctx` on [`TestHost`](/docs/boink/testing), and not one with it.
+Give a handler a `ctx` only when it needs one. A test can run a handler without `ctx` on [`TestHost`](/docs/boink/testing), but not one with it.

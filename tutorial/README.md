@@ -1,12 +1,12 @@
 # The Boink tutorial
 
-Boink builds user interfaces in Roc. You describe a page as a pure function of one **model**, and handlers turn one model into the next. The page is written in `.boink` files, which look like HTML with Roc in curly braces, and boink compiles them ahead of time.
+With Boink, you write user interfaces in Roc. You describe a page as a pure function of one **model**, and handlers turn one model into the next. The page is written in `.boink` files, which look like HTML with Roc in curly braces, and boink compiles them ahead of time.
 
-This tutorial teaches that, one small app at a time. Every lesson is a working app of 10 to 40 lines, and each one adds a single idea to the one before.
+This tutorial teaches these ideas with one small app at a time. Every lesson is a working app of 10 to 40 lines, and each one adds a single idea to the one before.
 
 ## Run a lesson
 
-You need `boink` and `roc`, and no Node.js. Install boink with Talon (see the [main README](../README.md#install)). In a checkout of this repository, set up the toolchain and the web platform once (Node.js and npm are used only by the Playwright tests, and that step skips them when npm is missing):
+You need `boink` and `roc`. You do not need Node.js. Install boink with Talon (see the [main README](../README.md#install)). In a checkout of this repository, prepare the toolchain and the web platform one time. Only the Playwright tests use Node.js and npm, and the script does not install Playwright when npm is missing. Run these commands:
 
 ```sh
 scripts/fetch-tools.sh
@@ -20,23 +20,23 @@ cd tutorial/basics/01-hello
 boink dev app.roc
 ```
 
-`boink dev` prints a local address. Open it in a browser. When you save a `.boink` file, the page updates. A change of the markup keeps the model. A change of the code builds the app again, and the model is kept only when the new build can read the saved one. In some lessons, such as those with routes, it starts again from `init`, and `boink dev` says so.
+`boink dev` prints a local address. Open it in a browser. When you save a `.boink` file, the page updates. A change of the markup keeps the model. A change of the code builds the app again, and the model is kept only when the new build can read the saved one. In some lessons, such as those with routes, the model starts again from `init`, and `boink dev` reports this.
 
 `boink check app.roc` only checks the lesson and prints errors with the file and line. `boink build app.roc` makes the finished program.
 
-Each lesson folder holds a `README.md` (the lesson), an `app.roc` (the entry file, which connects the pages to a platform) and the files that you read and change. Open `Page.boink` first. A lesson with several pages has a `routes/` folder instead: start with its `Page.boink` and `Layout.boink`.
+Each lesson directory contains a `README.md` (the lesson), an `app.roc` and the files that you read and change. The `app.roc` is the entry file, which connects the pages to a platform. Open `Page.boink` first. A lesson with several pages has a `routes/` directory instead. Start with its `Page.boink` and `Layout.boink`.
 
-The desktop and phone lessons need more tools than the web ones. Their first lesson says which.
+The desktop and phone lessons need more tools than the web lessons. The first desktop lesson and the first phone lesson name these tools.
 
 ## In your own project
 
-`boink new my-app` makes a new project with the same layout. Copy a lesson's `.boink` files into it, and keep the project's own `app.roc` (change `import Counter` and `Counter.` to the name of the page you copied). For a lesson with a `routes/` folder, start from `boink new my-app --routes`.
+`boink new my-app` makes a new project with the same layout. Copy a lesson's `.boink` files into it, and keep the project's own `app.roc`. In that file, change `import Counter` and `Counter.` to the name of the page that you copied. For a lesson with a `routes/` directory, start from `boink new my-app --routes`.
 
 ## The lessons
 
 ### Basics
 
-Web apps, one concept each.
+Each of these web apps teaches one concept.
 
 1. [Hello](basics/01-hello): markup and `{holes}`
 2. [State](basics/02-state): the model and a click handler
@@ -56,7 +56,7 @@ Web apps, one concept each.
 
 ### The web
 
-Things only a browser does: requests, addresses, storage, keys, servers.
+These lessons cover things that only a browser does: requests, addresses, storage, keys and servers.
 
 1. [Fetch](web/01-fetch): `Http.get` and `ctx.run!`
 2. [Storage](web/02-storage): local storage
@@ -67,19 +67,19 @@ Things only a browser does: requests, addresses, storage, keys, servers.
 
 ### Routes
 
-An app with several pages: the folders under `routes/` are the addresses.
+These apps have several pages. The directories under `routes/` are the addresses.
 
-1. [Pages](routes/01-pages): folders as pages, links and a not-found page
+1. [Pages](routes/01-pages): directories as pages, links and a not-found page
 2. [Params](routes/02-params): parts of the address as values
 3. [Layouts](routes/03-layouts): a frame around pages, with its own state
 4. [Search](routes/04-search): the query of the address as a record
-5. [Guards](routes/05-guards): send a visitor elsewhere
+5. [Guards](routes/05-guards): send the user to another page
 
 ### Assets
 
-Files of your app and the way it is built.
+These lessons cover the files of your app and how the app is built.
 
-1. [Static files](assets/01-static-files): the `www/` folder and `.css` files
+1. [Static files](assets/01-static-files): the `www/` directory and `.css` files
 2. [Your own shell](assets/02-shell): your own `index.html`
 3. [Images](assets/03-images): `<img>` and SVG in markup
 4. [Bundled files](assets/04-bundled): file imports that are part of the program
@@ -88,7 +88,7 @@ Files of your app and the way it is built.
 
 ### Data
 
-Loading, saving and working with data.
+These lessons show how to load, save and use data.
 
 1. [Loads](data/01-loads): data declared in the script and kept in a cache
 2. [Dependent loads](data/02-dependent-loads): a load that needs the result of another
@@ -99,7 +99,7 @@ Loading, saving and working with data.
 
 ### Templates
 
-More of the `.boink` language.
+These lessons show more of the `.boink` language.
 
 1. [Public script](templates/01-public-script): share types and functions between files
 2. [List edits](templates/02-list-edits): change a long list in place
@@ -119,20 +119,20 @@ More of the `.boink` language.
 
 ### Desktop
 
-The same apps in a native window, with Blitz.
+These lessons run the same apps in a native window, with Blitz.
 
 1. [First window](desktop/01-first-window): a page in a native window
 2. [Same view](desktop/02-same-view): markup and CSS as on the web
 3. [Dialogs](desktop/03-dialogs): a modal `<dialog>`
 4. [Keyboard](desktop/04-keyboard): keys of the whole window
 5. [Pages](desktop/05-pages): the file router in a window
-6. [Release](desktop/06-release): one program to hand out
+6. [Release](desktop/06-release): one program that you can distribute
 
 ### Phone
 
-Native apps for Android and iOS, with the same pages.
+These lessons build native apps for Android and iOS with the same pages.
 
-1. [First app](phone/01-first-app): phone elements in place of HTML
+1. [First app](phone/01-first-app): phone elements instead of HTML
 2. [Controls](phone/02-controls): switches, sliders and text fields
 3. [Stack](phone/03-stack): screens on top of each other
 4. [Tabs](phone/04-tabs): a bar that switches between parts

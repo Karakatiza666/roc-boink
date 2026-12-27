@@ -1,5 +1,5 @@
 ---
-description: "Buttons, text fields, checkboxes, switches, pickers and sliders of a Boink phone app, and how bind: connects them to the model."
+description: "Use the buttons, text fields, checkboxes, switches, pickers and sliders of a Boink phone app, and connect them to the model with bind:."
 ---
 
 The controls are the ones of the system, so they look different on Android and iOS with the same code. [`bind:`](/docs/boink/bind) connects a control to a field of the model.
@@ -32,11 +32,11 @@ init! = |_args, _ctx| { name: "", loud: Bool.False, volume: 3, size: "M" }
 | `<slider>` | `bind:value`, a number | `input` at each step |
 | `<picker>` | `bind:value` | `change`, with the chosen title |
 
-The controls take `enabled={...}`. A click handler on a checkbox, switch, slider, text field or picker is a compile error that names the event to use. There are no radio buttons: use a `<picker>`.
+The controls take `enabled={...}`. A click handler on a checkbox, switch, slider, text field or picker is a compile error that names the event to use. There are no radio buttons, so use a `<picker>`.
 
 ## Slider
 
-It goes from `min` (0) to `max` (100) in steps of `step` (1). A field of whole numbers needs a whole `min` and `step`. `step={0}` lets it move freely.
+A `<slider>` goes from `min` (0) to `max` (100) in steps of `step` (1). A field of whole numbers needs a whole `min` and `step`. `step={0}` lets the slider move freely.
 
 ## Picker with other values
 
@@ -62,7 +62,7 @@ init! = |_args, _ctx| { level: 1 }
 | `placeholder` | Text that shows while the field is empty |
 | `secure` | Hides the text, for a password. One line only |
 | `keyboard` | `Text`, `Number`, `Decimal`, `Email`, `Phone`, `Url`. It does not check the text |
-| `lines` | The rows of the field; more than 1 takes line breaks |
+| `lines` | The rows of the field. More than 1 accepts line breaks |
 | `autofill` | `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` |
 
 ## Forms

@@ -1,6 +1,6 @@
 # 3. Reducers
 
-When many buttons change the same data, the logic ends up spread over the markup. Put it in one function that takes the data and an action, and returns the new data.
+This lesson puts the logic of many buttons into one function, a reducer. When many buttons change the same data, the logic is spread over the markup. Put it in one function that takes the data and an action, and returns the new data.
 
 ```html
 <script lang="roc">
@@ -21,13 +21,13 @@ step = |cart, action|
 	}
 ```
 
-A handler just says what happened:
+A handler only states what happened:
 
 ```html
 <button onclick={|_| cart = step(cart, AddApple)}>Apple</button>
 ```
 
-`Action` is a tag union, and `match` must cover all of it. Add an action and forget its branch, and the check fails.
+`Action` is a tag union, and `match` must cover all of it. If you add an action and forget its branch, the check fails.
 
 The function is plain Roc, so test it with `expect`. A `TestHost` expect checks that the button and the page are connected:
 
@@ -46,13 +46,13 @@ expect {
 boink test app.roc
 ```
 
-A reducer costs nothing extra on screen: boink reads it and knows which fields each action changes. `boink explain Page.boink` shows it:
+A reducer adds no cost to screen updates, because boink reads it and finds which fields each action changes. `boink explain Page.boink` shows it:
 
 ```
 Page.boink:34:23  handler  click, no list  writes cart.apples (step, AddApple)
 ```
 
-So after "Apple", only the text that reads `cart.apples` is updated. More in [GUIDE.md](../../../docs/GUIDE.md#reducers-a-write-through-a-script-function).
+So after "Apple", only the text that reads `cart.apples` is updated. See [GUIDE.md](../../../docs/GUIDE.md#reducers-a-write-through-a-script-function) for more.
 
 ## Try it
 

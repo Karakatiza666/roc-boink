@@ -40,7 +40,7 @@ Press the button. The running task is canceled, and a new one starts.
 
 | Part | |
 |---|---|
-| `{#await task}` | The task, `\|io\| ...`. What follows is the pending part |
+| `{#await task}` | The task, `\|io\| ...`. The pending part follows it |
 | `{:then value}` | Shows for `Ok(value)` |
 | `{:catch err}` | Shows for any `Err` but `Canceled`. The name may be left out |
 | `{/await}` | Ends the block |
@@ -67,9 +67,9 @@ With `delay`, the block keeps what it showed for the first `ms` milliseconds: no
 ## Rules
 
 - A list over the value, `{#each hits as h (h.id)}` under `{:then hits}`, is read-only. A write to an item, `bind:` or a `ctx` handler in it is the error `AWAIT EACH`.
-- A value name must not be the name of a field. That is `NAME CLASH`.
+- A value name must not be the name of a field. Such a name is the error `NAME CLASH`.
 - The error `AWAIT` covers the form: no task, `{:else}`, a part twice, or a bad `delay`.
 
-A server render and a static export show the pending part. On the web, a task that waits needs a browser with JSPI: see [getting started](/docs/boink/getting-started).
+A server render and a static export show the pending part. On the web, a task that waits needs a browser with JSPI. See [getting started](/docs/boink/getting-started).
 
 `{#await}` also takes a [load](/docs/boink/loads), a value that is cached and shared. The block works on the web, Blitz, DVUI, macOS and phones.

@@ -27,22 +27,22 @@ init! = |_args, _ctx| { items: [{ id: 1, name: "Tea", price: 4, count: 2 }] }
 </ul>
 ```
 
-The value follows what it reads: add one and `total` changes.
+The value follows what it reads, so `total` changes when you add one.
 
-## Where it can stand
+## Where you can write it
 
-Directly in a block:
+You can write it directly in a block:
 
-- the body of `{#if}`, `{:else}`, `{#each}` and `{#key}`;
-- a part of `{#await}`;
-- a case of `{#match}`;
-- a [snippet](/docs/boink/snippet);
+- the body of `{#if}`, `{:else}`, `{#each}` and `{#key}`
+- a part of `{#await}`
+- a case of `{#match}`
+- a [snippet](/docs/boink/snippet)
 - the content that a use gives a [component](/docs/boink/render-slot).
 
 An element is not a block, and neither is the root of the markup: `{@const}` there is the error `CONST PLACE`. For a value of the whole template, write a function in the script and call it, such as `{total(model)}`. See [derived values](/docs/boink/derived-values).
 
 ## Rules
 
-The name is read-only: a handler that writes it is the error `WRITE`. It must be new, not the name of a field or of another name in scope (`NAME CLASH`). The form is one name, with no pattern: `{@const (a, b) = pair}` is the error `CONST`.
+The name is read-only, so a handler that writes it is the error `WRITE`. It must be new, not the name of a field or of another name in scope (`NAME CLASH`). The form is one name, with no pattern. `{@const (a, b) = pair}` is the error `CONST`.
 
-It works the same on every platform.
+`{@const}` works the same on every platform.

@@ -1,5 +1,5 @@
 ---
-description: "Native tabs at the bottom of a phone app, declared in the root layout, each with its own stack of screens."
+description: "Add native tabs at the bottom of a phone app in the root layout, each with its own stack of screens."
 ---
 
 To show tabs, add a `tabs` value to the script of the root layout, `routes/Layout.boink`. Android shows a Material navigation bar and iOS the system tab bar.
@@ -23,7 +23,7 @@ tabs = [
 </column>
 ```
 
-Each entry is the route of the first page of a tab, its title and its icon. The pages do not change. Each tab has its own [stack](/docs/mobile/stack).
+Each item of the list is the route of the first page of a tab, its title and its icon. The pages do not change. Each tab has its own [stack](/docs/mobile/stack).
 
 ## What moves where
 
@@ -33,7 +33,7 @@ Each entry is the route of the first page of a tab, its title and its icon. The 
 | A push of a URL that no tab owns | Opens in the tab that shows |
 | A push of a URL of another tab | That tab is selected, and the page is pushed there |
 | Back on the first screen of a tab other than the first | The first tab is selected |
-| Back on the first screen of the first tab | The app is left |
+| Back on the first screen of the first tab | Back leaves the app |
 
 A tab owns its own URL and the URLs below it. With a tab at `/profile`, `/profile/edit` belongs to it. The tab at `/` owns only `/`.
 
@@ -43,7 +43,7 @@ A tab owns its own URL and the URLs below it. With a tab at `/profile`, `/profil
 
 | | Android | iOS |
 |---|---|---|
-| Symbols | A small set, below | Any SF Symbol |
+| Symbols | A small set, listed in the next table | Any SF Symbol |
 | Names | The Material name or the SF Symbol name | The SF Symbol name |
 
 The symbols that both systems have:

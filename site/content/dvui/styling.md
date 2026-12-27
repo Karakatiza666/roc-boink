@@ -2,7 +2,7 @@
 description: "Style a DVUI app with classes and a stylesheet, inline CSS, themes and Tailwind."
 ---
 
-A DVUI window has a CSS engine. Give elements a `class`, and give the `<window>` a `stylesheet`: a text with CSS rules. A template has no `<style>` element.
+A DVUI window has a CSS engine. Give elements a `class`, and give the `<window>` a `stylesheet`, which is a text with CSS rules. A template has no `<style>` element.
 
 ```boink Styled.boink
 <script lang="roc">
@@ -37,7 +37,7 @@ init! = |_args, _ctx| { dark: False, done: False }
 | `stylesheet={...}` on `<window>` | The rules of the window |
 | `theme={...}` on `<window>` | The colors. `Theme.light` and `Theme.dark`, from `dvui.Theme` |
 
-The theme gives its colors to CSS as variables, `--boink-surface`, `--boink-primary-weak`, `--boink-text-muted` and others. A change of theme restyles the window.
+The theme gives its colors to CSS as variables such as `--boink-surface`, `--boink-primary-weak` and `--boink-text-muted`. A change of theme restyles the window.
 
 The attributes for looks (`bg`, `fg`, `border`, `radius`, `shadow`, `opacity`, `font_size`, `weight` and the `hover:` forms) work, but they are deprecated. Use classes in new code. The attributes for [layout](/docs/dvui/layout) are not deprecated.
 
@@ -45,9 +45,9 @@ The attributes for looks (`bg`, `fg`, `border`, `radius`, `shadow`, `opacity`, `
 
 Tailwind makes CSS from the classes in your files, and the app compiles that CSS in. The host reads it like any other stylesheet.
 
-You need the Tailwind 4 command and the file `packages/dvui/boink.css` of the boink repository, which maps Tailwind colors to the theme. So Tailwind needs a checkout of the repository; the script `scripts/tailwind.sh` in it downloads the command.
+You need the Tailwind 4 command and the file `packages/dvui/boink.css` of the boink repository, which maps Tailwind colors to the theme. So Tailwind needs a checkout of the repository. The script `scripts/tailwind.sh` in the repository downloads the command.
 
-`app.css`, beside the app:
+Write this `app.css` beside the app:
 
 ```sh
 @import "tailwindcss" source(none);
@@ -63,6 +63,6 @@ Then import the result in the script (`import "tw.css" as tw : Str`), write `<wi
 
 ## What the engine cannot draw
 
-The host writes a line on standard error for CSS that it cannot draw, such as gradients, transforms, dashed borders, borders on one side only, or font weights other than 400 and 700. A checkbox, a slider and a toggle keep their own look; `accent-color` changes them.
+The host writes a line on standard error for CSS that it cannot draw, such as gradients, transforms, dashed borders, borders on one side only, or font weights other than 400 and 700. A checkbox, a slider and a toggle keep their own look, but `accent-color` changes them.
 
-Images and fonts are compiled into the program, not read from disk. The view names an asset that `init!` gives to `Desktop.add_assets!`. A missing one draws nothing and writes a line.
+Images and fonts are compiled into the program, not read from disk. The view names an asset that `init!` passes to `Desktop.add_assets!`. A missing asset draws nothing and writes a line.

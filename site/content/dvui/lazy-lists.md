@@ -2,7 +2,7 @@
 description: "Show a long list in a DVUI window: a lazy {#each} in a scroll draws only the rows in view."
 ---
 
-A list of many thousands of rows is slow when each row is a widget. Add `lazy` to the [`{#each}`](/docs/boink/each), and only the rows in view are there.
+A list of many thousands of rows is slow when each row is a widget. Add `lazy` to the [`{#each}`](/docs/boink/each), and only the rows in view are mounted.
 
 ```boink Lines.boink
 <script lang="roc">
@@ -36,17 +36,17 @@ init! = |_args, _ctx| {
 
 ## The rules on DVUI
 
-- The `{#each}` is in a `<scroll>`, or in the only `<column>` or `<row>` of a `<scroll>`. In another place it is the error `LAZY PLACE`.
+- Put the `{#each}` in a `<scroll>`, or in the only `<column>` or `<row>` of a `<scroll>`. Any other place is the error `LAZY PLACE`.
 - Give the `scroll` a height.
 - The host measures the rows that it draws. For the others it uses the mean height, so rows may differ in height.
-- The row with the focus stays in the view while it is out of sight.
-- A scroll changes nothing in your model. `onrange` tells which rows are in view: `start`, `end` (not included) and `len`.
+- The row with the focus stays mounted while it is out of sight.
+- A scroll changes nothing in your model. `onrange` reports which rows are in view: `start`, `end` (not included) and `len`.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `lazy={{ initial: 30 }}` | 50 | Rows that are there before the layout is known |
+| `lazy={{ initial: 30 }}` | 50 | Rows that are mounted before the layout is known |
 | `lazy={{ overscan: 2 }}` | 4 | Rows past each edge of the view |
 
 `ctx.scroll_to!(selector, target, align)` scrolls from a handler. The target is `Key(k)` or `Index(i)`, and `align` is `Start`, `Center`, `End` or `Nearest`.
 
-A [test without a window](/docs/dvui/testing) has no layout: it keeps the first `initial` rows.
+A [test without a window](/docs/dvui/testing) has no layout, so it keeps the first `initial` rows.

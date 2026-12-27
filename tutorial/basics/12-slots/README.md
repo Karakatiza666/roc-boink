@@ -1,6 +1,6 @@
 # 12. Slots
 
-A prop passes a value. A **slot** passes markup.
+A prop passes a value, and a **slot** passes markup.
 
 `Card.boink`:
 
@@ -16,7 +16,7 @@ A prop passes a value. A **slot** passes markup.
 </section>
 ```
 
-The page that uses it:
+The page uses the card like this:
 
 ```html
 <Card title="Counter" bind:open={a.open}>
@@ -25,13 +25,13 @@ The page that uses it:
 </Card>
 ```
 
-Whatever you put between `<Card>` and `</Card>` is the slot `children`. The card shows it where it says `{@render children()}`.
+Whatever you put between `<Card>` and `</Card>` is the slot `children`. The card shows this slot at `{@render children()}`.
 
-A slot with a name, like `footer`, comes from a `{#snippet footer()}` in the use. The card asks for it with `{#render footer()}`, and what follows `{:else}` is the fallback for when the use gives none. A slot that the component needs always, like `children` here, is written `{@render name()}`.
+The content of a slot with a name, such as `footer`, comes from a `{#snippet footer()}` between the tags. The card renders it with `{#render footer()}`. The part after `{:else}` is the fallback, which is shown when the page gives no `footer`. A slot that the component always needs, such as `children` here, is written `{@render name()}`.
 
-The content belongs to the page that wrote it, so the button reads the page's `n`, even though the card draws it.
+The content belongs to the page that contains it, so the button reads the page's `n`, although the card shows the button.
 
-A snippet can also take arguments, and it can be used inside one file: [Templates, 4. Snippets](../../templates/04-snippets).
+A snippet can also take arguments, and you can use it inside one file: [Templates, 4. Snippets](../../templates/04-snippets).
 
 ## Try it
 

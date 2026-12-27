@@ -2,7 +2,7 @@
 description: "The boink:head element: add meta and link tags to the head of server-rendered and statically exported pages."
 ---
 
-`<boink:head>` holds `<meta>` and `<link>` elements for the `<head>` of a page that is rendered to HTML. Search engines and link previews read these tags from the HTML file, before any script runs.
+`<boink:head>` contains `<meta>` and `<link>` elements for the `<head>` of a page that is rendered to HTML. Search engines and link previews read these tags from the HTML file, before any script runs.
 
 ```boink Post.boink
 <script lang="roc">
@@ -25,9 +25,9 @@ init! = |_args, _ctx| { summary: "Notes on tides." }
 
 ## What it takes
 
-The element has no attributes. It holds `<meta>` and `<link>` only, with text and `{holes}` in their attributes. There are no handlers and no directives: nothing runs in these tags. Anything else is the error `HEAD ELEMENT`. A script goes in `www/index.html`.
+The element has no attributes. It contains only `<meta>` and `<link>`, with text and `{holes}` in their attributes. There are no handlers and no directives, because nothing runs in these tags. Anything else is the error `HEAD ELEMENT`. A script goes in `www/index.html`.
 
-It stands where an element can stand, inside the root of the template. A block goes around it, not inside it:
+Put it where an element can be, inside the root of the template. Put a block around it, not inside it:
 
 <!-- with
 Model : { draft : Bool }
@@ -39,19 +39,19 @@ Model : { draft : Bool }
 {/if}
 ```
 
-## Which tag wins
+## Which tag is used
 
-When two tags have the same `name`, the same `property`, or are both `rel="canonical"`, the last one wins. So a layout can give a default, and a page its own.
+When two tags have the same `name`, the same `property`, or are both `rel="canonical"`, the last one is used. So a layout can give a default, and a page can give its own.
 
 ## Where the tags appear
 
 | How the page is made | The tags |
 |---|---|
-| [Static export](/docs/web/static-export) | Written into the file of each page. A tag replaces the one of `www/index.html` with the same `name` or `property`. After a link in the app, the tags of the new page are copied from its file |
-| [Your own server](/docs/web/ssr) | `Html.head_of(view, model)` gives them as text. Your server puts it before `</head>` |
-| `boink build` or `boink dev` of an app with neither | Not used. They add nothing to the wasm, and a change of the model changes no tag |
+| [Static export](/docs/web/static-export) | Written into the file of each page. A tag replaces the one of `www/index.html` with the same `name` or `property`. After the user follows a link in the app, the tags of the new page are copied from its file |
+| [Your own server](/docs/web/ssr) | `Html.head_of(view, model)` gives them as text. Your server puts the text before `</head>` |
+| `boink build` or `boink dev` of an app with neither | Not used. They add nothing to the WebAssembly program, and a change of the model changes no tag |
 | Desktop and phone apps | Accepted, and nothing happens |
 
-So do not use it for anything that must change while the app runs. The title is different: [`<boink:title>`](/docs/boink/boink-title) works in the running app too.
+So do not use it for anything that must change while the app runs. The title is different. [`<boink:title>`](/docs/boink/boink-title) also works in the running app.
 
 A static export with an `origin` writes the canonical link of each page itself. Your own canonical link in `<boink:head>` replaces it.

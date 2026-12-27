@@ -1,6 +1,6 @@
 # 1. Hello
 
-A Boink page is a `.boink` file. It looks like HTML, with two additions: a `<script>` that describes your data, and `{curly braces}` that put Roc values into the page.
+This lesson shows a first Boink page, which is a `.boink` file. Such a file looks like HTML with a `<script>` that describes your data, and `{curly braces}` that put Roc values into the page.
 
 ```html
 <script lang="roc">
@@ -18,13 +18,13 @@ init! = |_args, _ctx| { name: "world" }
 </main>
 ```
 
-Everything your page knows lives in one value, the **model**. Here it is a record with one field, `name`. The script says what the model looks like, and `init!` makes the first model when the page starts. Boink knows the name `init!`, so `app.roc` can use it with no other word.
+All the data of your page is in one value, the **model**. Here the model is a record with one field, `name`. The script declares the type of the model, and `init!` makes the first model when the page starts. The name `init!` has a fixed meaning for boink, so `app.roc` can use it and you do not have to make it public.
 
-In the markup, `{name}` shows the field `name`. Between the braces you can write any Roc expression, so `{name.with_ascii_uppercased()}` shows `name` in capitals.
+In the markup, `{name}` is a hole. It shows the field `name`. Between the braces you can write any Roc expression that gives a string or a number, so `{name.with_ascii_uppercased()}` shows `name` in capitals.
 
-A page has exactly one root element, so we wrap the content in `<main>`.
+A page has exactly one root element, so the content is inside `<main>`.
 
-The file `app.roc` next to it connects the page to the web platform. It is the same in all the basics, and you can leave it alone.
+The file `app.roc` next to `Page.boink` connects the page to the web platform. It is the same in all the Basics lessons, and you do not have to change it.
 
 ## Try it
 

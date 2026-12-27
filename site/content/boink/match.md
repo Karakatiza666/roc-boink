@@ -40,13 +40,13 @@ init! = |_args, _ctx| { page: Loaded("Errands", [{ id: 1, label: "Post", done: B
 
 `{:case pattern}` takes any Roc pattern: a tag with its arguments, `_`, or `A | B`. A case may have a condition, `{:case Loaded(_, rows) if rows.len() == 0}`. The first case that matches is shown.
 
-The cases must cover every value. Roc reports a missing one at the `{#match}`. So when you add a tag to the union, each place that must handle it is named for you. There is no `{:else}`: write `{:case _}`.
+The cases must cover every value. Roc reports a missing one at the `{#match}`. So when you add a tag to the union, Roc reports each place that must handle it. There is no `{:else}`, so write `{:case _}`.
 
 ## Names in a pattern
 
 A name in a pattern, such as `title`, is in scope in its case. While the case stays the same, its elements stay, and a change of a payload updates only the places that read it.
 
-A name that is directly an argument of a tag, matched on a field of the model, can be written. A handler, [`bind:`](/docs/boink/bind) and a list over it write into the tag, as `title` and `rows` above do.
+A name that is directly an argument of a tag, matched on a field of the model, can be written. A handler, [`bind:`](/docs/boink/bind) and a list over it write into the tag, as `title` and `rows` do in the sample.
 
 These names are read-only: a name in an or-pattern, after `as`, in a record or list pattern, and any name when the matched value is an expression or the whole `model`.
 
@@ -61,6 +61,6 @@ A name in a pattern must not be the name of a field or of another name of the te
 | `MATCH WRITE` | A write to a read-only name |
 | `MATCH EACH` | A handler with [`ctx`](/docs/boink/ctx) in an item of a list over a payload. Put it outside the list |
 | `NAME CLASH` | A pattern name that is taken |
-| `non exhaustive match`, `redundant pattern` (from Roc) | A tag with no case; a case that can never match (a warning) |
+| `non exhaustive match`, `redundant pattern` (from Roc) | A tag with no case, or a case that can never match (a warning) |
 
 The block works on the web, Blitz, DVUI, macOS and phones.

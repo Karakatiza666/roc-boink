@@ -1,8 +1,8 @@
 ---
-description: "Forms in Boink: a Form field in the model, a schema that says what is valid, typed binds, submit and server errors."
+description: "Forms in Boink: a Form field in the model, a schema that states what is valid, typed binds, submit and server errors."
 ---
 
-A form is a `Form(Draft, Code)` field of the model. The **draft** is a record that the inputs bind to. Its `check` method says what is valid, and the form computes the issues from it. In a template, `bind:` on a path under `draft` is all the wiring a field needs.
+A form is a `Form(Draft, Code)` field of the model. The **draft** is a record that the inputs bind to. Its `check` method states what is valid, and the form computes the issues from it. In a template, a field needs only a `bind:` on a path under `draft`.
 
 <!-- not checked: the samples of this site have no `valid` package; checked with the header of examples/form -->
 
@@ -60,11 +60,11 @@ init! = |_args, _ctx| { signup: Form.new({ name: "", email: "" }) }
 </form>
 ```
 
-`Form.submit!` checks the draft, sends it, and keeps the outcome in the form. A refused draft sends nothing and moves the focus to the first invalid field. A second submit while one is out does nothing.
+`Form.submit!` checks the draft, sends it, and keeps the outcome in the form. When the check refuses the draft, nothing is sent and the focus moves to the first invalid field. A second submit while one is pending does nothing.
 
 ## Rules
 
-The `valid` package builds `check`. Name it in the header of `app.roc`, beside `core`.
+You build `check` with the `valid` package. Name it in the header of `app.roc`, beside `core`.
 
 | Module | For | Rules |
 |---|---|---|
@@ -101,7 +101,7 @@ A `bind:` uses the type of the field, also outside forms.
 
 | Input | Field type |
 |---|---|
-| Text, email, `textarea` | `Str`, or `Bind.Entry(t)`: what the user typed stays when it is not yet a value |
+| Text, email, `textarea` | `Str`, or `Bind.Entry(t)`, which keeps what the user typed when it is not yet a value |
 | `number` | `Bind.Entry(n)`. A `Str` is the error `BIND TYPE` |
 | Date and time inputs | `Bind.Entry(Date)`, `Bind.Entry(Time)` |
 | `checkbox` | `Bool` |
@@ -111,4 +111,4 @@ See [bind:](/docs/boink/bind).
 
 ## Platforms
 
-Forms work on the web, Blitz, macOS and DVUI. Blitz checks only `required` of the native constraints, and shows no browser message. On DVUI the fields go in a `<form>`, and Enter in a text input submits it. The repository has a full sign-up form with an async check in `examples/form`.
+Forms work on the web, Blitz, DVUI and macOS. Of the native constraints, Blitz checks only `required`, and it shows no browser message. On DVUI, put the fields in a `<form>`, and Enter in a text input submits it. The repository has a full sign-up form with an async check in `examples/form`.

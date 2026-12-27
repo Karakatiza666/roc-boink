@@ -15,7 +15,7 @@ The rest of this page is about views.
 
 ## A view built from data
 
-Use this when the shape of the page is known only at run time. `expr` is a `View({})`: a view with no state.
+Use this form when the shape of the page is known only at run time. `expr` is a `View({})`, which is a view with no state.
 
 ```boink Page.boink
 <script lang="roc">
@@ -38,7 +38,7 @@ init! = |_args, _ctx| { tags: ["roc", "web"] }
 </main>
 ```
 
-It can stand wherever an element can. When a value that the expression reads changes, the view is built again. If the value is equal to the old one, nothing happens.
+`{@render expr}` can be wherever an element can be. When a value that the expression reads changes, the view is built again. If the value is equal to the old one, nothing happens.
 
 To compare, each value needs `is_eq`. A type of your own declares `is_eq : _`. With `key={k}`, where `k` is a `Str`, only `k` is compared:
 
@@ -46,11 +46,11 @@ To compare, each value needs `is_eq`. A type of your own declares `is_eq : _`. W
 {@render Doc.view(doc) key={doc.id}}
 ```
 
-A view with no state cannot write the model, so **its handlers are left out**. A check build prints a line that says so. Text from data is escaped as anywhere else. Keep tag and attribute names from a list of your own.
+A view with no state cannot write the model, so its handlers are left out. A check build prints a line that says so. Text from data is escaped as anywhere else. Take tag and attribute names from a list of your own.
 
 ## A view with its own state
 
-`{@render Counter.view at counter}` shows a `View` whose state is the field `counter`, with its handlers. It stands at the root of an app's template, not in a component or a list item. A [component](/docs/boink/props) is usually the better choice.
+`{@render Counter.view at counter}` shows a `View` whose state is the field `counter`, with its handlers. You can use it at the root of an app's template, but not in a component or a list item. A [component](/docs/boink/props) is usually the better choice.
 
 At the root of an app's template, an expression that reads no name of the template, such as `{@render Doc.view("x")}`, is read as this form. For a view with no state there, write `{@render View.stateless(expr)}` or read a field.
 
@@ -63,4 +63,4 @@ At the root of an app's template, an expression that reads no name of the templa
 | `RENDER TYPE` (a hint on a Roc error) | A view with state where a `View({})` is needed |
 | `NOT IN SCOPE` | An unknown name |
 
-Every platform takes these forms. A view built from data adds code to the app the first time it is used (about 21 KB of wasm on the web) and is compiled at run time for each new shape, so keep the data small.
+Every platform takes these forms. A view built from data adds code to the app the first time it is used (about 21 KB of wasm on the web). It is compiled at run time for each new shape, so keep the data small.

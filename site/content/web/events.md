@@ -1,12 +1,12 @@
 ---
-description: "Keyboard and pointer events in the browser: key names, shortcuts, window events, pointer capture and custom elements."
+description: "Handle keyboard and pointer events in the browser, with key names, shortcuts, window events, pointer capture and custom elements."
 ---
 
-[on events](/docs/boink/events) explains handlers and `|prevent` and `|stop`. This page has keys and what is special to the browser.
+[on events](/docs/boink/events) explains handlers and `|prevent` and `|stop`. This page describes keys and what is specific to the browser.
 
 ## Keys
 
-`onkeydown` and `onkeyup` give a key event with `key`, `code`, `mods` and `repeat`. `key` is the character or a name such as `"Enter"` or `"Escape"`. `code` is the physical key, such as `"KeyW"`, for keys by place in a game. A wrong name, such as `"Entr"`, is an error.
+`onkeydown` and `onkeyup` give a key event with `key`, `code`, `mods` and `repeat`. `key` is the character or a name such as `"Enter"` or `"Escape"`. `code` is the physical key, such as `"KeyW"`. Use it in a game that selects keys by their position. A wrong name, such as `"Entr"`, is an error.
 
 ```boink Keys.boink
 <script lang="roc">
@@ -29,18 +29,18 @@ init! = |_args, _ctx| { saved: 0, last: "" }
 </main>
 ```
 
-`mods.primary` is Command on a Mac and Control elsewhere, so one shortcut works everywhere. With Control or Command down, letters come in lower case, also from a Cyrillic or Greek layout. While an input method composes, no handler sees its keys.
+`mods.primary` is Command on a Mac and Control elsewhere, so one shortcut works everywhere. With Control or Command down, letters are lower case, also from a Cyrillic or Greek layout. While an input method composes, no handler gets its keys.
 
 ## The whole window
 
-[`<boink:window>`](/docs/boink/boink-window) listens on the window, whatever has the focus. For a key event its handler gets only the key's name as a `Str`; for other events it gets `""`.
+[`<boink:window>`](/docs/boink/boink-window) listens on the window, whatever has the focus. For a key event its handler gets only the key's name as a `Str`. For other events it gets `""`.
 
 ## Pointer
 
 Pointer events (`onpointerdown`, `onpointermove` and so on) give the position and the button. On the web:
 
 - `onpointerdown|capture` keeps the pointer on the element while it moves away.
-- `onpointerdown|lock` hides the cursor and keeps reporting movement, for games and 3D views. Escape ends it.
+- `onpointerdown|lock` hides the cursor and keeps reporting movement, for games and 3D views. Escape ends the lock.
 - A long press of a finger is `oncontextmenu`.
 
 These parts of the runtime load when the first handler needs them.

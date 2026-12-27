@@ -2,7 +2,7 @@
 description: "Compute totals, counts and labels from the model with functions of the script, and {@const}."
 ---
 
-A total, a count or a label follows from the model. Do not store it. Compute it with a function of the script, and call the function in the markup.
+You can compute a total, a count or a label from the model, so do not store it. Compute it with a function of the script, and call the function in the markup.
 
 ```boink Page.boink
 <script lang="roc">
@@ -33,7 +33,7 @@ expect left([{ id: 1, title: "a", done: Bool.False }, { id: 2, title: "b", done:
 </main>
 ```
 
-Boink reads what `left` looks at: the list and the field `done` of each todo. Ticking a box computes the paragraph again. A change of `heading` or of a title does not. There is nothing to declare, and the value cannot get out of date, because it is not stored.
+boink finds what `left` reads, which is the list and the field `done` of each todo. When you tick a box, Boink computes the paragraph again. A change of `heading` or of a title does not. There is nothing to declare, and the value cannot get out of date, because it is not stored.
 
 ## Give the function what it needs
 
@@ -42,11 +42,11 @@ Boink reads what `left` looks at: the list and the field `done` of each todo. Ti
 | `{left(todos)}` | What `left` reads of `todos`: the list and each `done` |
 | `{total(model)}` | What `total` reads of the model |
 
-A function can take the whole model. Boink then looks into the function to see which fields it uses. When it cannot follow a call, the place reads everything. `boink explain` tells which of the two happened, and why.
+A function can take the whole model. boink then reads the function to find which fields it uses. When boink cannot follow a call, the place reads everything. `boink explain` reports which of the two happened, and why.
 
-There is no cache: each place that calls the function runs it, when a field that the function reads changes.
+There is no cache. Each place that calls the function runs it when a field that the function reads changes.
 
-A function in a hole must be called. `{left}` alone is the error `FUNCTION HOLE`.
+A function in a hole, `{expr}`, must be called. `{left}` alone is the error `FUNCTION HOLE`.
 
 ## A name inside a block
 

@@ -61,7 +61,7 @@ Model : { title : Str, count : I64 }
 
 After the click, Boink updates the places that read `count`. The `<p>` reads only `title`, so it is not computed again. You do not declare which place reads which field, and you never ask for a redraw.
 
-A change that does not go through the model does not reach the page. Keep in the model what the view shows and what can change.
+A change that does not go through the model does not appear on the page. Keep in the model what the view shows and what can change.
 
 ## See what reads what
 
@@ -71,6 +71,6 @@ A change that does not go through the model does not reach the page. Keep in the
 boink explain Page.boink
 ```
 
-## Where else state lives
+## Other places for state
 
-A [component](/docs/boink/props) has no model of its own: it works on fields of its parent's model through [bindable props](/docs/boink/bindable-props). State that many components use can live in [shared state](/docs/boink/shared-state). Each page of a routed app has its own model, see [Routing](/docs/boink/routing).
+A [component](/docs/boink/props) has no model of its own. It works on fields of its parent's model through [bindable props](/docs/boink/bindable-props). State that many components use can be in [shared state](/docs/boink/shared-state). Each page of a routed app has its own model. See [Routing](/docs/boink/routing).

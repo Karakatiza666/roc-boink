@@ -2,7 +2,7 @@
 description: "Declare a value from a server in one line, keep it in a typed cache, and show it with {#await}."
 ---
 
-A **load** is a value that a task gets, for example from a server. It is kept in a cache in the model, so two parts of the page share it and a value that you saw before shows at once. You declare it in one line of the script.
+A **load** is a value that a task gets, for example from a server. It is kept in a cache in the model, so two parts of the page share it. For the same reason, a value that you saw before shows at once. You declare it in one line of the script.
 
 ```boink User.boink
 <script lang="roc">
@@ -42,7 +42,7 @@ user = users.at(user_id).from(get_user!)
 | `users : Loaded(U64, User, Http.Error)` | The cache, with the types of the key, the value and the error |
 | `Loaded.empty({ keep, max_age })` | `keep`: about how many entries stay. `max_age`: the ms after which a value is loaded again at the next mount |
 | `users.at(user_id).from(get_user!)` | "The entry `user_id` of `users`, from `get_user!`" |
-| `{#await user}` | A **mount**. It keeps the entry loaded while it is there |
+| `{#await user}` | A **mount**. It keeps the entry loaded while it is mounted |
 
 The function after `.from` reads its key and nothing of the model. Put each value that changes the result into the key.
 
@@ -54,13 +54,13 @@ The function after `.from` reads its key and nothing of the model. Put each valu
 | `user.loading()`, `user.problem()` | Whether a load runs, and the error of the last one |
 | `user.reload()`, `user.update(f)`, `user.set(value, time)`, `user.cancel()` | A new cache. Assign it: `users = user.reload()` |
 
-Reading a load starts nothing. `{#await user}` or `{@load user}` mounts it. `{@load user}` has no parts: use it when only an attribute or a function reads the value, or to load before the reader asks. When nothing mounts a load that a file reads, `boink check` warns `LOAD NOT MOUNTED`. Two mounts of one key send one request.
+Reading a load starts nothing. `{#await user}` or `{@load user}` mounts it. `{@load user}` has no parts: use it when only an attribute or a function reads the value, or to load before the user asks. When nothing mounts a load that a file reads, `boink check` warns `LOAD NOT MOUNTED`. Two mounts of one key send one request.
 
-`{#await}` shows the pending part only while there is no value. When a reload fails, the old value stays on screen. Show `user.problem()` if the reader must know.
+`{#await}` shows the pending part only while there is no value. When a reload fails, the old value stays on screen. Show `user.problem()` if the user must know.
 
 ## A key that waits
 
-`user.ready()?` in a key is the value of `user`, or it stops there. The second load then waits for the first:
+In a key, `user.ready()?` gives the value of `user`. While `user` has no value, the key has none. The second load then waits for the first:
 
 ```boink
 <script lang="roc">
@@ -109,16 +109,16 @@ One `{#await projects}` also mounts `user`. A key that is `Idle`, such as `users
 | `c.at(key)` | The state of a key |
 | `c.set(key, value, time)`, `c.update(key, f)` | Puts or changes a value. A load that runs is ignored |
 | `c.invalidate(key)`, `c.invalidate_if(f)` | Marks entries as old. A mounted load loads now |
-| `c.recheck()` | Mounted loads look at the age of their entry again |
-| `c.remove(key)`, `c.remove_if(f)` | Forgets entries |
+| `c.recheck()` | Checks the age of the entry of each mounted load again |
+| `c.remove(key)`, `c.remove_if(f)` | Removes entries |
 | `c.cancel(key)` | The result of the running load is ignored |
 
-A value that grows older while it shows does not load again by itself. To refresh on focus, write `<boink:window event="focus" on={|_| users = users.recheck()} />`.
+A value that gets older while it is shown does not load again by itself. To refresh on focus, write `<boink:window event="focus" on={|_| users = users.recheck()} />`.
 
-A key can be a number, `Str`, `Bool`, a tag, or a record or list of these. Do not use a float, and do not put a token in a key: the key is printed in the page.
+A key can be a number, `Str`, `Bool`, a tag, or a record or list of these. Do not use a float, and do not put a token in a key, because the key is printed in the page.
 
 ## Pages, components and the server
 
-In a [routed app](/docs/boink/routing), keep the cache in a layout and declare the load in the page: `user = root.users.at(params.id).from(Api.get_user!)`. A save that must finish after the page is left starts on `ctx.top()`.
+In a [routed app](/docs/boink/routing), keep the cache in a layout and declare the load in the page: `user = root.users.at(params.id).from(Api.get_user!)`. Start a save that must finish after the user leaves the page on `ctx.top()`.
 
 A server render runs no task. A load with no value renders its pending part. To render a value on the server, `set` it in `init!`. Loads need [JSPI](/docs/boink/tasks) on the web. The repository has a complete app in `examples/loads`.

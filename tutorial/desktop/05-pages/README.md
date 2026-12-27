@@ -1,8 +1,8 @@
 # 5. Pages
 
-A desktop app with several screens can use the same file router as a web app. The folders under `routes/` are the pages. A window has no address bar and no Back button, so the app draws its own.
+A desktop app with several screens can use the same file router as a web app. The directories under `routes/` are the pages. A window has no address bar and no Back button, so the app draws its own.
 
-`routes/Layout.boink` is around every page:
+`routes/Layout.boink` surrounds every page:
 
 ```html
 <script lang="roc">
@@ -32,19 +32,19 @@ import core.Router
 </section>
 ```
 
-boink reads the folders and writes two modules: `Route`, the list of your pages, and `Routes`, the app that shows the right one. So `app.roc` imports `Routes` in place of a `Page`.
+boink reads the directories and generates two modules: `Route`, the list of your pages, and `Routes`, the app that shows the right one. So `app.roc` imports `Routes` instead of a `Page`.
 
-A link to `Route.href(About)` opens that page in the same window. `Router.push!` does the same from a handler. In the layout, `route` is the current page and `nav` is the history: `Router.can_back(nav)` says whether there is a page to go back to, and `Router.go!(ctx, -1)` goes there.
+A link to `Route.href(About)` opens that page in the same window. `Router.push!` does the same from a handler. In the layout, `route` is the current page and `nav` is the history. `Router.can_back(nav)` returns whether there is a page to go back to, and `Router.go!(ctx, -1)` goes there.
 
 `routes/[...path]/Page.boink` is shown for an address that has no page.
 
 A link to an `http`, `https` or `mailto` address, as in the About page, opens in the user's own browser or mail program.
 
-The routes track starts from the web and goes further, with parameters, layouts and guards: [Routes, 1. Pages](../../routes/01-pages).
+The routes lessons start on the web and also cover parameters, layouts and guards. Start with [Routes, 1. Pages](../../routes/01-pages).
 
 ## Try it
 
 - Add a link with `Route.href(Settings)` to the layout and read the error. Then add `routes/settings/Page.boink`.
-- Use `Router.replace!` in place of `Router.push!` on the first page. What does Back do now?
+- Use `Router.replace!` instead of `Router.push!` on the first page. What does Back do now?
 
 Next: [6. A release build](../06-release)

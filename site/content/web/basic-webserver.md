@@ -13,7 +13,7 @@ scripts/spa.sh serve release 8080
 
 ## What the server does
 
-It reads `dist/index.html` once at start, and serves `dist/_boink/`. It does not need to know the hashed file names: they are in the page and in `boot.js`.
+It reads `dist/index.html` once at start, and serves `dist/_boink/`. It does not need the hashed file names, because they are in the page and in `boot.js`.
 
 | Request | Answer |
 |---|---|
@@ -30,7 +30,7 @@ A route whose last part has a dot, such as `/users/a.b`, gets 404. Change `route
 | Variable | Meaning | Default |
 |---|---|---|
 | `BOINK_WWW` | The directory that `boink build` wrote | `dist` |
-| `HOST` | The address to listen on. In a container, `0.0.0.0` | `127.0.0.1` |
+| `HOST` | The address to listen on. In a container, use `0.0.0.0` | `127.0.0.1` |
 | `PORT` | The port | `8080` |
 
-Put a reverse proxy in front of it for TLS. A basic-webserver release is built for one Roc nightly, so keep your Roc version and the platform URL of the server together.
+Put a reverse proxy in front of the server for TLS. A basic-webserver release is built for one Roc nightly, so keep your Roc version and the platform URL of the server together.

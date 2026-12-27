@@ -2,7 +2,7 @@
 description: "Change long lists so that only the affected rows are updated: append, drop, map, keep_if and more."
 ---
 
-Some ways to write a list tell Boink what changed in it. It then updates only those rows. Write the list's own method on the right side of `=`:
+Some ways to write a list tell Boink what changed in it. Boink then updates only those rows. Write the list's own method on the right side of `=`:
 
 ```boink Page.boink
 <script lang="roc">
@@ -42,12 +42,12 @@ Inside `{#each}`, `row.votes = ...` changes one field of one row, and `drop(row)
 | Statement | What is updated |
 |---|---|
 | `rows = rows.append(x)`, `prepend`, `concat(more)`, `insert(i, x)` | The new rows appear |
-| `rows = rows.drop_at(i)` | One row goes |
+| `rows = rows.drop_at(i)` | One row is removed |
 | `rows = rows.swap(i, j)` | Two rows move |
 | `rows = rows.update(i, f)`, `set(i, x)` | Row `i` |
 | `rows = rows.map(f)`, `map_with_index(f)` | The rows that `f` changed |
-| `rows = rows.keep_if(p)`, `drop_if(p)` | The removed rows go |
-| `rows = []` | All rows go |
+| `rows = rows.keep_if(p)`, `drop_if(p)` | The dropped rows are removed |
+| `rows = []` | All rows are removed |
 
 With an index that is out of range, `drop_at`, `swap`, `insert`, `update` and `set` leave the list as it is.
 
@@ -71,6 +71,6 @@ In `map`, return the row itself when nothing changes in it, and keep the key: `i
 boink explain Page.boink
 ```
 
-The report says for each such statement whether it reports the changed rows, or why it is a full write. It also points out a full write that a `map` could replace.
+For each such statement, the report states whether the statement reports the changed rows, or why it is a full write. The report also shows a full write that a `map` could replace.
 
-The web, Blitz, MacOS and DVUI update single rows in this way. For a list with thousands of rows, see also [lazy lists](/docs/boink/each#lazy-lists).
+The web, Blitz, DVUI and macOS update single rows in this way. For a list with thousands of rows, see also [lazy lists](/docs/boink/each#lazy-lists).

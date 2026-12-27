@@ -1,6 +1,6 @@
 # 9. Match
 
-When a value has several shapes, model it with a Roc tag union and show it with `{#match}`.
+When a value can have one of several forms, model it with a Roc tag union and show it with `{#match}`.
 
 ```html
 <script lang="roc">
@@ -31,11 +31,11 @@ init! = |_args, _ctx| { load: Idle }
 </main>
 ```
 
-`Load` says: the page is idle, loading, loaded with some text, or failed with a reason. Nothing else. There is no state where it is loading and also failed.
+`Load` lists the states of the page: idle, loading, loaded with some text, or failed with a reason. There are no other states, so the page cannot be loading and also failed.
 
-Each `{:case}` holds a Roc pattern, and the names in it, like `text`, are available in that case only. Roc checks the cases for you. If you forget one, or add a tag and do not handle it, you get an error before the page runs.
+Each `{:case}` holds a Roc pattern, and the names in it, such as `text`, are available in that case only. Roc checks the cases for you. If you forget one, or add a tag and do not handle it, you get an error before the page runs.
 
-This is the usual way to model anything that is a stage of something: a request, a form that is editing or saving, a game that is waiting or playing.
+A tag union is the usual way to model anything that has stages, such as a request, a form that is editing or saving, a game that is waiting or playing.
 
 ## Try it
 

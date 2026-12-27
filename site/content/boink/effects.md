@@ -1,32 +1,32 @@
 ---
-description: "How long things live in a Boink app: blocks, what mounting starts, what removing stops, and which effect to use."
+description: "How long each part of a Boink app exists: blocks, what mounting starts, what removing stops, and which effect to use."
 ---
 
-A part of the page that can come and go is a **block**: the app itself, a branch of `{#if}` or `{#match}`, one item of an `{#each}`, the body of `{#key}`, a page. Everything that runs for a part of the page belongs to its block. It starts when the block **mounts** and stops when the block **goes**. You write no cleanup code.
+A **block** is a part of the page that can be mounted and removed: the app itself, a branch of `{#if}` or `{#match}`, one item of an `{#each}`, the body of `{#key}`, a page. Everything that runs for a part of the page belongs to its block. It starts when the block **mounts** and stops when the block is **removed**. You write no cleanup code.
 
-| What makes a block go | Example |
+| What removes a block | Example |
 |---|---|
 | The condition changes | `{#if open}` becomes false |
 | Its key leaves the list | An item is removed. A moved item stays |
-| The key of `{#key}` changes | The old body goes and a new one mounts |
+| The key of `{#key}` changes | The old body is removed and a new one is mounted |
 | The route changes | A page is left. A layout above it stays |
 
 ## What a block owns
 
-| Thing | When the block goes |
+| Thing | When the block is removed |
 |---|---|
 | A [task](/docs/boink/tasks) that a handler started | It is canceled, unless `ctx.root()` started it |
 | [`<boink:effect>`](/docs/boink/boink-effect) | Its task is canceled and its `defer!` writes apply |
 | [`{#await}`](/docs/boink/await) | Its task is canceled and its request aborted |
 | [`<boink:every>`](/docs/boink/boink-every), [`<boink:window>`](/docs/boink/boink-window) | The timer or listener is removed |
-| [`<boink:title>`](/docs/boink/boink-title) | The title before it shows again |
-| A mount of a [load](/docs/boink/loads) | The load goes on and fills the cache |
+| [`<boink:title>`](/docs/boink/boink-title) | The previous title shows again |
+| A mount of a [load](/docs/boink/loads) | The load continues and fills the cache |
 
-The model is not part of a block. A value that must go with a part of the page belongs in that item or that page.
+The model is not part of a block. A value that must be removed with a part of the page belongs in that item or that page.
 
 ## Which one to use
 
-An **effect** keeps something outside the model in step with it. Try the first rows before an effect:
+An **effect** keeps something outside the model synchronized with the model. Before you use an effect, try the first rows of this table:
 
 | Need | Use |
 |---|---|
@@ -36,7 +36,7 @@ An **effect** keeps something outside the model in step with it. Try the first r
 | A value to load, share and cache | A [load](/docs/boink/loads) |
 | A value to keep stored | [`<boink:persist>`](/docs/boink/storage) |
 | A socket, a stream, a loop | `<boink:effect run={task}>` |
-| Tell the outside about a change: focus, a port, analytics | `<boink:effect do={...}>` |
+| Report a change to something outside the model: focus, a port, analytics | `<boink:effect do={...}>` |
 
 ```boink
 <script lang="roc">

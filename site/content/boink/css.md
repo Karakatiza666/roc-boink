@@ -2,11 +2,11 @@
 description: "Style a Boink web app with CSS: a style element in the template, CSS files in www/, and styles that follow the model with class: and style:."
 ---
 
-You style a Boink page with CSS, as any web page. Write rules in a `<style>` element or in a `.css` file, and let the model choose classes and values.
+You style a Boink page with CSS, as you style any web page. Write rules in a `<style>` element or in a `.css` file, and let the model choose classes and values.
 
 ## A style element
 
-Put `<style>` inside the root element of the template. Its text goes to the browser as it is: a `{` in it is CSS, not a Roc hole.
+Put `<style>` inside the root element of the template. Its text goes to the browser as it is, so a `{` in it is CSS and does not start a hole, `{expr}`.
 
 ```boink Badge.boink
 <script lang="roc">
@@ -32,19 +32,19 @@ init! = |_args, _ctx| { hot: Bool.False, size: 24 }
 </main>
 ```
 
-The rules are not limited to the template that holds them. They apply to the whole page while the element is mounted. Use class names that do not clash.
+The rules are not limited to the template that contains them. They apply to the whole page while the `<style>` element is mounted. Choose class names that are unique on the page.
 
 ## Styles from the model
 
 | Write | Result |
 |---|---|
-| `class:hot={hot}` | The element has the class `hot` while `hot` is true. It stands beside a plain `class="badge"` |
+| `class:hot={hot}` | The element has the class `hot` while `hot` is true. You can also give the element a plain `class="badge"` |
 | `style:color={c}` | Sets one CSS property. The value is a Roc expression |
 | `style:--gap={v}` | Sets a custom property, which your rules read with `var(--gap)` |
 
-A unit belongs to the value: build the whole string, as in `style:font-size={"${size.to_str()}px"}`. See [`class:`](/docs/boink/class) and [`style:`](/docs/boink/style).
+A unit is part of the value, so build the whole string, as in `style:font-size={"${size.to_str()}px"}`. See [`class:`](/docs/boink/class) and [`style:`](/docs/boink/style).
 
-Use `class:` when the look is in a stylesheet, and `style:` when the model computes a number or a color.
+Use `class:` when the style is in a stylesheet, and `style:` when the model computes a number or a color.
 
 ## CSS files
 
@@ -73,6 +73,6 @@ A routed app answers URLs such as `/posts/7`, so write the link with a path from
 
 ## Other platforms
 
-A `<style>` element is HTML, so this page is about the web. A Blitz window also draws HTML and CSS: see [HTML and CSS in a window](/docs/blitz/html-css). DVUI has its own [styling](/docs/dvui/styling).
+A `<style>` element is HTML, so this page is about the web. A Blitz window also draws HTML and CSS. See [HTML and CSS in a window](/docs/blitz/html-css). DVUI has its own [styling](/docs/dvui/styling).
 
 For utility classes, see [Tailwind classes](/docs/boink/tailwind).

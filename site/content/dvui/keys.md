@@ -2,7 +2,7 @@
 description: "Take keys and keyboard shortcuts in a DVUI app with <boink:key>."
 ---
 
-Use [`<boink:key>`](/docs/boink/boink-key) to react to the keyboard. It is there as long as its block is in the view.
+Use [`<boink:key>`](/docs/boink/boink-key) to react to the keyboard. It is active as long as its block is mounted.
 
 | Form | When `on` runs | What `on` gets |
 |---|---|---|
@@ -37,9 +37,9 @@ init! = |_args, _ctx| { last: "none", saves: 0, bold: 0, editing: True }
 
 ## The keys of a shortcut
 
-`keys` is a fixed text. Write any of `ctrl`, `shift`, `alt` and `cmd` in any order, then one key: a letter, a digit, `f1` to `f12`, or a name such as `enter`, `escape`, `space`, `page_up`, `left` or `slash`. A name that is no key is an error of the compiler. The modifiers must match exactly: `ctrl+s` does not run for Ctrl+Shift+S.
+`keys` is a fixed text. Write any of `ctrl`, `shift`, `alt` and `cmd` in any order, then one key: a letter, a digit, `f1` to `f12`, or a name such as `enter`, `escape`, `space`, `page_up`, `left` or `slash`. The compiler reports an error for a name that is not a key. The modifiers must match exactly: `ctrl+s` does not run for Ctrl+Shift+S.
 
-A shortcut takes its key, so `keydown` does not get it. A text field with the focus takes the keys that it types; a shortcut with `ctrl` still runs.
+A shortcut takes its key, so `keydown` does not get it. A text field with the focus takes the keys that it types, but a shortcut with `ctrl` still runs.
 
 ## Keys that belong to a widget
 

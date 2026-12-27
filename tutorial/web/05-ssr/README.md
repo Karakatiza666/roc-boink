@@ -1,10 +1,10 @@
 # 5. Server rendering
 
-So far the browser has made the whole page after it loaded the program. With **server rendering** the server sends the finished HTML for each request, so the text is there before any program runs. Then the browser starts your app and **hydrates** the page: it adopts the nodes that the server sent instead of making new ones, and your handlers start working.
+This lesson shows **server rendering**, where the server sends the finished HTML for each request. In the lessons so far, the browser made the whole page after it loaded the program. With server rendering, the text is there before any program runs. Then the browser starts your app and **hydrates** the page. It reuses the nodes that the server sent instead of making new ones, and your handlers start working.
 
-The page is the same Boink code in both places. It is a pure function of the model, so the server can run it too, and a server request gives the model: from the path, the query, or a database.
+The page is the same Boink code in both places. It is a pure function of the model, so the server can run it too. For each request, the server gets the model from the path, the query or a database.
 
-This lesson is a tour of a bigger example, `examples/ssr`, because it needs three parts: the routes, a browser client and a server.
+This lesson is a tour of a bigger example, `examples/ssr`, because the example needs three parts: the routes, a browser client and a server.
 
 ```
 examples/ssr/
@@ -21,7 +21,7 @@ scripts/ssr.sh serve release 8080
 curl -s 'http://127.0.0.1:8080/items/3?name=Ada'
 ```
 
-The `curl` shows the server's HTML, with "Hello, Ada!" already in it. Open the same address in a browser and click the buttons: the page is alive.
+The `curl` command prints the HTML of the server, with "Hello, Ada!" already in it. Open the same address in a browser and click the buttons. They work, because the browser hydrated the page.
 
 The server writes the address of the request into a string, the **flags**, and builds the model from it:
 
@@ -30,7 +30,11 @@ model = Routes.start(flags)
 Html.render(Routes.view, model)
 ```
 
-`Routes.start` is a plain function, with no context, so it runs on the server. The browser gets the same flags and ends with the same model. The server also picks the status from the route (404 for the not-found page, 308 for a trailing slash), answers a guarded page of a logged-out request with a 302, and puts the page's `<boink:title>` into the shell's `<title>`.
+`Routes.start` is a plain function, with no context, so it runs on the server. The browser gets the same flags and builds the same model. The server also does these things:
+
+- It picks the status from the route: 404 for the not-found page, 308 for a trailing slash.
+- It answers a request for a guarded page with a 302 when the user is logged out.
+- It puts the page's `<boink:title>` into the shell's `<title>`.
 
 ## Try it
 

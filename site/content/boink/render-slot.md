@@ -43,11 +43,11 @@ The markup between the tags is the slot `children`. A [`{#snippet}`](/docs/boink
 | `{@render name()}` | Must give the slot |
 | `{#render name()}{:else}fallback{/render}` | May give it. Without it, the fallback shows |
 
-Nothing goes between `{#render name()}` and `{:else}`.
+Write nothing between `{#render name()}` and `{:else}`.
 
 ## Names in the content
 
-Content belongs to the template that writes it. It reads and writes that template's fields, here `count`. It cannot see the component's fields, such as `title`.
+Content belongs to the template that writes it. It reads and writes that template's fields, here `count`. It cannot read the component's fields, such as `title`.
 
 ## Arguments
 
@@ -85,7 +85,7 @@ init! = |_args, _ctx| { fruit: [{ id: 1, name: "Fig" }] }
 
 Arguments are read-only in the content. To give `children` arguments, write `{#snippet children(x)}`.
 
-A slot stands among the children of an element, or is the whole body of a block. As a whole body, its content is one element or block. A component can show a slot several times, and can pass it on: `{@render children()}` inside the content of another component.
+A slot can be among the children of an element, or be the whole body of a block. If it is the whole body, its content is one element or block. A component can show a slot several times, and can pass it on: `{@render children()}` inside the content of another component.
 
 ## Errors
 

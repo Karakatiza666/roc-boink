@@ -1,8 +1,8 @@
 ---
-description: "Make a native macOS app with boink: AppKit windows and controls written as .boink templates. What a Mac needs and the first run."
+description: "Make a native macOS app from .boink templates with AppKit windows and controls, and see what a Mac needs for the first run."
 ---
 
-A macOS app of Boink uses the views and controls of AppKit. You write it as `.boink` templates, with the same [model and handlers](/docs/boink/model) as a web app. The elements are not HTML: they are `vstack`, `hstack`, `text`, `button` and so on. There is no web view.
+A Boink app for macOS uses the views and controls of AppKit. You write it as `.boink` templates, with the same [model and handlers](/docs/boink/model) as a web app. The elements are `vstack`, `hstack`, `text`, `button` and so on. They are not HTML elements. There is no web view.
 
 ## What you need
 
@@ -11,7 +11,7 @@ A macOS app of Boink uses the views and controls of AppKit. You write it as `.bo
 | Build and run the app | A Mac with Apple silicon, macOS 15 or newer, `boink` and Roc |
 | Only check the templates | `boink` and Roc on Linux or another system |
 
-[Getting started](/docs/boink/getting-started#install) shows how to install `boink` and Roc. You do not need Xcode: the platform has what the linker needs. `boink new` downloads the list of the release files with `curl`.
+[Getting started](/docs/boink/getting-started#install) shows how to install `boink` and Roc. You do not need Xcode, because the platform has what the linker needs. `boink new` downloads the list of the release files with `curl`.
 
 A macOS app is built only on a Mac. On another system, `boink check app.roc` still finds the errors.
 
@@ -23,7 +23,7 @@ cd my-app
 boink dev app.roc
 ```
 
-A window opens with a counter. `app.roc` names the macOS platform, and `Counter.boink` holds the model and the view:
+A window opens with a counter. `app.roc` names the macOS platform, and `Counter.boink` contains the model and the view:
 
 ```boink Counter.boink
 <script lang="roc">
@@ -45,7 +45,7 @@ init! = |_args, _ctx| { count: 0 }
 </vstack>
 ```
 
-A `vstack` puts its children one below the other, an `hstack` side by side. `role={Default}` makes the button that Return presses.
+A `vstack` puts its children one below the other, and an `hstack` puts them side by side. `role={Default}` makes a button the default, which the Return key presses.
 
 Edit the file while the app runs. See [Dev mode](/docs/macos/dev-mode).
 
@@ -59,11 +59,11 @@ boink build --output=my-app app.roc
 
 `test` runs your `expect` lines. `build` writes the program. To make a `.app` folder from it, see [Build a .app bundle](/docs/macos/bundle).
 
-## What is not checked yet
+## What is not checked
 
-The macOS platform is tested by scripts on build machines. Nobody has checked by hand how the menu bar looks, the focus rings, the live resize of a window, and input with an input method.
+The macOS platform is tested by scripts on build machines. Nobody has checked the look of the menu bar, the focus rings, the live resize of a window or input with an input method by hand.
 
-## Go on
+## Next steps
 
 - [Templates and AppKit elements](/docs/macos/templates)
 - [Events and shortcuts](/docs/macos/events)

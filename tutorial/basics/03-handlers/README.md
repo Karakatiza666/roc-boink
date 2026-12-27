@@ -24,13 +24,13 @@ init! = |_args, _ctx| { count: 0, step: 1 }
 </main>
 ```
 
-One statement needs no braces: `count = count + step`. For several, wrap them in `{ ... }` and write one per line, as the third button does.
+One statement needs no braces: `count = count + step`. For several statements, wrap them in `{ ... }` and write one per line, as the third button does.
 
-A handler is really a function from the old model to the new one: `Model -> Model`. The assignments are a short way to say "give me the model with this field changed". That is why a handler cannot sneak a change anywhere else: the model it returns is the only thing it can change.
+A handler is a function from the old model to the new one, of type `Model -> Model`. An assignment is a short way to return the model with that field changed. For this reason, a handler cannot make a change anywhere else. It can change only the model that it returns.
 
-Handlers like these are **pure**: they only compute. The next lessons add handlers that talk to the outside world.
+Handlers like these are **pure**, which means that they only compute. The next lesson adds handlers with effects, such as waiting and logging.
 
-A handler can also call a function of your script that does the writing. The templates track shows how: [Templates, 3. Reducers](../../templates/03-reducers).
+A handler can also call a function of your script that writes the fields. See [Templates, 3. Reducers](../../templates/03-reducers).
 
 ## Try it
 

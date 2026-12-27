@@ -32,8 +32,8 @@ Type in the field and press the button. The field is empty again, because it is 
 
 Boink normally keeps an element and changes what is in it. Use `{#key}` when a new value means a new thing:
 
-- clear what the browser holds in an element, such as typed text, scroll or focus;
-- play an [`in:`](/docs/boink/in-out) animation again;
+- clear what the browser keeps in an element, such as typed text, scroll or focus
+- play an [`in:`](/docs/boink/in-out) animation again
 - start the [tasks](/docs/boink/await) of the body again, after canceling the old ones.
 
 For example, this message flies in again on each new attempt:
@@ -52,7 +52,7 @@ Model : { tries : U64 }
 
 ## The form
 
-`{#key expr}...{/key}`, where `expr` is a Roc expression with a `to_str` method, such as a number or a `Str`. A write that leaves the value as it was changes nothing. To depend on two values, put them in one string: `{#key "${room}/${user}"}`.
+The form is `{#key expr}...{/key}`, where `expr` is a Roc expression with a `to_str` method, such as a number or a `Str`. A write that leaves the value as it was changes nothing. To depend on two values, put them in one string: `{#key "${room}/${user}"}`.
 
 `{#key expr as k}` also names the value as `k` inside the block:
 
@@ -66,6 +66,6 @@ Model : { user : { id : U64, name : Str } }
 {/key}
 ```
 
-The block has no `{:else}`. That is the error `BLOCK MISMATCH`. Empty braces are `EMPTY EXPRESSION`, and a value with no `to_str` is a `missing method` error of Roc.
+The block has no `{:else}`, so `{:else}` is the error `BLOCK MISMATCH`. Empty braces are `EMPTY EXPRESSION`, and a value with no `to_str` is a `missing method` error of Roc.
 
-The key of a list row is a different thing: it says which row is which. See [`{#each}`](/docs/boink/each). The block works the same on every platform.
+The key of a list row is a different thing: it identifies the row. See [`{#each}`](/docs/boink/each). The block works the same on every platform.

@@ -1,15 +1,15 @@
 # 2. Dependent loads
 
-Sometimes one request needs the answer of another. Here a user has the name of a team, and the page wants the team. The key of one load can wait for another load.
+Sometimes one request needs the answer of another. Here a user has the name of a team, and the page needs the team. The key of one load can wait for another load.
 
 ```html
 user = users.at(user_id).from(get_user!)
 team = teams.at(user.ready()?.team).from(get_team!)
 ```
 
-`user.ready()` is the user if it is there. The `?` stops the key when it is not, and then `team` waits too: it is loading, and no request goes out. When the user arrives, the key has a value and the request for the team starts. If the user fails, `team` fails with the same error.
+`user.ready()` is the user if the user is loaded. If not, the `?` stops the key, and then `team` waits too. It counts as loading, and no request is sent. When the user arrives, the key has a value and the request for the team starts. If the user fails, `team` fails with the same error.
 
-The page asks only for the team. The user loads because the key needs it:
+The template awaits only the team. The user loads because the key of the team needs it:
 
 ```html
 {#await team}
@@ -21,7 +21,7 @@ The page asks only for the team. The user loads because the key needs it:
 {/await}
 ```
 
-A cache can also be changed. Each of these gives a new cache, and the handler assigns it, like any other field:
+You can also change a cache. Each of these calls returns a new cache, and the handler assigns it like any other field:
 
 ```html
 <button onclick={|_| teams = team.update(|t| { ..t, wins: t.wins + 1 })}>Add a win</button>
@@ -33,13 +33,19 @@ A cache can also be changed. Each of these gives a new cache, and the handler as
 - `team.reload()` marks the entry as old, so it loads again. The old value stays on the page until the new one is there, and `team.loading()` is true in between.
 - `teams.invalidate_if(f)` marks every entry whose key passes `f`. The team on the page loads now, and the others load when you visit them. `teams.invalidate(key)` does it for one key.
 
-Click "Add a win" twice and then "Reload the team". The count goes back to 3, because the server never heard about the wins. So the usual order after a change is: `update` the cache, send the request, and then `invalidate` the entry to get the server's truth. The guide has this as [a complete task](../../../docs/GUIDE.md#in-a-script-function).
+Click "Add a win" twice and then "Reload the team". The count goes back to 3, because the server never got the wins. So after a change, the usual order is:
+
+1. `update` the cache.
+2. Send the request.
+3. `invalidate` the entry, to get the value that the server has.
+
+The guide has this as [a complete task](../../../docs/GUIDE.md#in-a-script-function).
 
 ## Try it
 
 - Change `wins` in `www/teams/red.json`, save, and press "Reload the team". Watch the number change with no "Loading..." in between.
-- Show the user as well: import `core.Remote`, write `{#await { user, team }.Remote}` and `{:then p}`, and use `p.user.name` and `p.team.title`. The block waits for both.
-- A failed reload keeps the old value and shows nothing. Add this above the buttons, rename `red.json`, and reload:
+- To show the user as well, import `core.Remote`. Write `{#await { user, team }.Remote}` and `{:then p}`, and use `p.user.name` and `p.team.title`. The block waits for both.
+- A failed reload keeps the old value and shows nothing. To show the error, add this above the buttons. Then rename `red.json` and reload:
 
 ```
 {#match team.problem()}

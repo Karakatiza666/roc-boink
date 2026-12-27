@@ -1,5 +1,5 @@
 ---
-description: "What boink build does for a web app, how to set the output directory and base path, and which headers a host should send."
+description: "See what boink build does for a web app, how to set the output directory and base path, and which headers a host should send."
 ---
 
 `boink build` of a web app writes a site that any static file server can serve. It builds the program for size: `--target=wasm32 --opt=size` and a stack of 1 MiB, unless you give these options yourself. [Getting started](/docs/web/getting-started#build-the-site) lists the files of the site.
@@ -8,7 +8,7 @@ description: "What boink build does for a web app, how to set the output directo
 boink build app.roc
 ```
 
-## Choose where it goes
+## Choose the output directory
 
 A file `Build.roc` beside `app.roc` changes the output:
 
@@ -23,7 +23,7 @@ build = Build.{ web: Web.site("public").base("/docs") }
 | `.base("/docs")` | The path that the app is served under. It starts with `/` and has no `/` at its end |
 | `.urls(Hash)` | URLs such as `#/posts/3`, for a host that cannot rewrite |
 | `.export({})` | An HTML file with the text for each page: [static export](/docs/web/static-export) |
-| `Web.single(file)` | [One HTML file](/docs/web/single-file) in place of a site |
+| `Web.single(file)` | [One HTML file](/docs/web/single-file) instead of a site |
 
 The directory must be inside the app's directory, and not inside `www/`, `routes/` or `.boink/` (error `WEB PATH`). A build removes only the files that the last build wrote there.
 
@@ -58,7 +58,7 @@ style-src-attr 'unsafe-hashes' 'sha256-tcbDxjMo+xKqM21aCGYbs/QAJqB7yUXC06oPWDapB
 
 ## Only the program
 
-A script that makes its own page can ask for the wasm file alone, and write the site from it later:
+A script that makes its own page can build only the program, and write the site from that file later:
 
 ```sh
 boink build --output=app.wasm app.roc

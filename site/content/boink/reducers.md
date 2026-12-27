@@ -2,7 +2,7 @@
 description: "Move the logic of many handlers into one function with typed actions, and keep updates small."
 ---
 
-When several handlers change the same data, put the logic in one function. It takes the data and an action, and returns the new data. A handler then only says what happened.
+When several handlers change the same data, put the logic in one function. It takes the data and an action, and returns the new data. A handler then only names the action.
 
 ```boink Page.boink
 <script lang="roc">
@@ -41,7 +41,7 @@ The actions are a tag union, and Roc checks that the `match` covers all of them.
 
 ## Updates stay small
 
-Boink reads the function and finds what its result can change. After "Apple", it updates only the places that read `cart.apples`.
+boink reads the function and finds what its result can change. After a click on "Apple", Boink updates only the places that read `cart.apples`.
 
 | Call in the handler | What the handler writes |
 |---|---|
@@ -53,11 +53,15 @@ The page is correct in all three cases. They differ in how much is computed agai
 
 ## What boink can follow
 
-It follows record updates (`{ ..cart, apples: 1 }`), new records, `if`, `match`, blocks with local names, and calls of other functions of the same file.
+boink follows record updates (`{ ..cart, apples: 1 }`), new records, `if`, `match`, blocks with local names, and calls of other functions of the same file.
 
-It writes the whole target when the function has a `!`, a `return`, a `?`, a `var` or a loop, calls a method or a function of another module, or calls itself.
+The handler writes the whole target in these cases:
 
-A list counts as one value: a function that changes some rows writes the list. For long lists, write the change as a [list edit](/docs/boink/list-edits) in the handler.
+- The function has a `!`, a `return`, a `?`, a `var` or a loop.
+- The function calls a method or a function of another module.
+- The function calls itself.
+
+A list counts as one value, so a function that changes some rows writes the list. For long lists, write the change as a [list edit](/docs/boink/list-edits) in the handler.
 
 ## See what a handler writes
 
@@ -65,4 +69,4 @@ A list counts as one value: a function that changes some rows writes the list. F
 boink explain Page.boink
 ```
 
-The report names the function and the action of each handler, or says why it writes the whole value.
+The report names the function and the action of each handler, or states why the handler writes the whole value.

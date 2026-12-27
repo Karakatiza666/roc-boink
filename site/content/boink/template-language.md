@@ -1,14 +1,14 @@
 ---
-description: "A compact reference of the .boink template language: script blocks, markup, blocks, directives, handlers and special elements."
+description: "This compact reference lists the script blocks, markup, blocks, directives, handlers and special elements of the .boink template language."
 ---
 
-A `.boink` file has script blocks in Roc and markup. This page lists every construct; the linked page explains it.
+A `.boink` file has script blocks in Roc and markup. This page lists every construct, and the linked page explains it.
 
 ## The file
 
-| Part | What it holds |
+| Part | What it contains |
 |---|---|
-| `<script lang="roc">` | Imports, types, functions, loads. Only the names that boink knows are public |
+| `<script lang="roc">` | Imports, types, functions, loads. Only the names that boink reads are public |
 | `<script public lang="roc">` | Definitions that other files use |
 | `<script lang="roc" component>` | A component: `Binds` and `Props` |
 | Markup | The view |
@@ -19,9 +19,9 @@ See [.boink files](/docs/boink/boink-files). The model is the type `Model`, or t
 
 | Construct | Rule |
 |---|---|
-| Elements | HTML and SVG names on the web; each platform has its own set. `<x />` closes any element |
+| Elements | HTML and SVG names on the web. Each platform has its own set. `<x />` closes any element |
 | Attributes | `a="text"`, `a={e}`, `a="text {e}"`, and a bare `a` for a boolean |
-| `{e}` | A Roc expression as text. It is escaped |
+| `{e}` | A hole. It shows a Roc expression as text, which is escaped |
 | `<!-- -->` | A comment, left out |
 | Components | `<Card title={t} bind:c={a} />`. See [Props](/docs/boink/props) and [Bindable props](/docs/boink/bindable-props) |
 
@@ -39,7 +39,7 @@ See [Basic markup](/docs/boink/basic-markup).
 | `params`, `route`, `nav`, a layout's name | In a [route file](/docs/boink/routing) |
 | A name from the script or an import | As in Roc |
 
-A name that begins with `boink_` is reserved. A function used without a call, `{total}` for a function, is the error `FUNCTION HOLE`: write `{total(model)}`.
+A name that begins with `boink_` is reserved. A function that you use without a call, such as `{total}`, is the error `FUNCTION HOLE`: write `{total(model)}`.
 
 ## Blocks
 
@@ -89,6 +89,6 @@ Each one works while its block is mounted. Only `<boink:title>` and `<boink:head
 | [`<boink:persist>`](/docs/boink/boink-persist) | Keeps a model value in storage |
 | [`<boink:title>`](/docs/boink/boink-title) | The title of the page or window |
 | [`<boink:head>`](/docs/boink/boink-head) | `meta` and `link` of the rendered page |
-| [`<boink:leave when={...}>`](/docs/boink/boink-leave) | Holds a move away |
+| [`<boink:leave when={...}>`](/docs/boink/boink-leave) | Asks before the user leaves |
 
 Not every platform has every element: a template that uses a missing one is an [error](/docs/boink/messages) at the tag.

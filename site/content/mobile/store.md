@@ -6,7 +6,7 @@ An app has its own identity: an application id, a name and a version. You give t
 
 ## Android
 
-On Linux. Build one archive for each processor type, then package:
+On Linux, build one archive for each processor type, and then package them:
 
 ```sh
 boink build --target=arm64glibc --output=app-arm64.a app.roc
@@ -20,7 +20,7 @@ sh <platform>/android/apk.sh bundle  out arm64-v8a=app-arm64.a x86_64=app-x64.a
 sh <platform>/android/apk.sh release out arm64-v8a=app-arm64.a x86_64=app-x64.a
 ```
 
-`bundle` writes `out/app-release.aab` for Google Play. `release` writes `out/app-release.apk` to install by hand. `<platform>` is the folder of the `roc-boink-android` bundle in the cache of Roc.
+`bundle` writes `out/app-release.aab` for Google Play. `release` writes `out/app-release.apk` to install by hand. `<platform>` is the directory of the `roc-boink-android` bundle in the cache of Roc.
 
 | Variable | Value |
 |---|---|
@@ -28,7 +28,7 @@ sh <platform>/android/apk.sh release out arm64-v8a=app-arm64.a x86_64=app-x64.a
 | `APP_NAME` | The name under the icon |
 | `VERSION_CODE` | A whole number from 1. Each upload to Google Play needs a larger one |
 | `VERSION_NAME` | The version that people see, such as `1.2.0` |
-| `KEYSTORE`, `KEY_ALIAS`, `KEYSTORE_PASSWORD` | Your signing key. `KEY_PASSWORD` defaults to the store password |
+| `KEYSTORE`, `KEY_ALIAS`, `KEYSTORE_PASSWORD` | Your signing key. `KEY_PASSWORD` defaults to `KEYSTORE_PASSWORD` |
 
 `bundle` and `release` need the first four. Without `KEYSTORE` the files are not signed.
 
@@ -43,7 +43,7 @@ keytool -genkeypair -keystore upload.jks -alias upload -keyalg RSA -keysize 2048
 
 ## iOS
 
-On a Mac:
+On a Mac, build the archive and then link it:
 
 ```sh
 boink build --target=arm64mac --output=app.a app.roc

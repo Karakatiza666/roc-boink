@@ -1,5 +1,5 @@
 ---
-description: "Test a Boink app with expect and boink test: functions, views with TestHost, and browser specs."
+description: "Test a Boink app with expect and boink test, including its functions, its views with TestHost and browser specs."
 ---
 
 A view is a function of the model, so most of an app can be tested without a browser. Write `expect` lines in the script of a template or in a Roc module, and run:
@@ -48,7 +48,7 @@ expect {
 
 ## Test a task
 
-A task takes its effects from `io`, so a test can give it its own. `Io.scripted(model, answers)` answers HTTP requests from a list and returns from `sleep!` at once:
+A task takes its effects from `io`, so a test can give the task its own `io`. `Io.scripted(model, answers)` answers HTTP requests from a list and returns from `sleep!` at once:
 
 ```roc
 io = Io.scripted({ query: "roc" }, [
@@ -56,16 +56,16 @@ io = Io.scripted({ query: "roc" }, [
 ])
 ```
 
-A task is effectful, so call it from a Roc program with a `main!`, not from an `expect`. Its writes are dropped by this `io`; test what it computes.
+A task is effectful, so call it from a Roc program with a `main!`, not from an `expect`. This `io` drops the writes of the task, so test what the task computes.
 
 ## Test in a browser
 
-To drive the app with Playwright or another tool, build the check build:
+To control the app with Playwright or another tool, make the check build:
 
 ```sh
 boink build --check app.roc
 ```
 
-It has the render law on, so the tool can check the page after each step.
+This build includes the render law check. So the tool can check after each step that the updated page equals a new render of the model.
 
-The repository of Boink also has **specs**: `.scm` files beside an app that click, type, stub HTTP and check the page, and run on the web, Blitz, DVUI, macOS and a test platform. Running them needs a checkout of the repository (`zig build spec-native`, `spec-web`). See `docs/BOINK_SPECS.md` there.
+The repository of Boink also has **specs**: `.scm` files beside an app that click, type, stub HTTP and check the page. The specs run on the web, Blitz, DVUI, macOS and a test platform. Running them needs a checkout of the repository (`zig build spec-native`, `spec-web`). See `docs/BOINK_SPECS.md` there.

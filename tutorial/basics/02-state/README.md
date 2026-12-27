@@ -1,6 +1,6 @@
 # 2. State
 
-A page that never changes is just a document. To make it move, write to the model.
+In this lesson, a click handler writes to the model, and the page changes.
 
 ```html
 <script lang="roc">
@@ -18,11 +18,11 @@ init! = |_args, _ctx| { count: 0 }
 </main>
 ```
 
-The new part is `onclick={|_| count = count + 1}`. It is a **handler**: a small function that runs when the button is clicked. Inside it, `count` is a field of the model, and `count = count + 1` writes a new value to it.
+The new part is `onclick={|_| count = count + 1}`. It is a **handler**, which is a small function that runs when the button is clicked. Inside it, `count` is a field of the model, and `count = count + 1` writes a new value to it.
 
-When the model changes, Boink finds the places in the page that read `count` and updates only those. The `<p>` text changes and nothing else is touched. You never ask the page to redraw.
+When the model changes, Boink finds the places in the page that read `count` and updates only those. The `<p>` text changes and nothing else does. You never have to tell the page to redraw.
 
-The `|_|` is the handler's parameter list. The one parameter is the event data, which we ignore for now, so we call it `_`.
+The `|_|` is the handler's parameter list. The one parameter is the event data. This handler does not use the data, so the parameter is named `_`.
 
 ## Try it
 

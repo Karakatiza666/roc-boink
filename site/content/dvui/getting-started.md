@@ -6,7 +6,7 @@ A DVUI app is a desktop program. The GPU draws its window and its widgets with [
 
 ## What you need
 
-You need `boink` and the Roc compiler. [Getting started](/docs/boink/getting-started#install) shows how to install both. `boink new` downloads the list of the release files with `curl`. You need no Zig, no SDL and no C compiler: the platform comes with a prebuilt host.
+You need `boink` and the Roc compiler. [Getting started](/docs/boink/getting-started#install) shows how to install both. `boink new` downloads the list of the release files with `curl`. You need no Zig, no SDL and no C compiler, because the platform comes with a prebuilt host.
 
 | System | What a DVUI app needs |
 |---|---|
@@ -24,7 +24,7 @@ cd my-app
 boink dev app.roc
 ```
 
-A window opens with a counter. The folder has two files that matter:
+A window opens with a counter. The directory has two files that matter:
 
 | File | What it is |
 |---|---|
@@ -50,7 +50,7 @@ init! = |_args, _ctx| { count: 0 }
 </window>
 ```
 
-The root element is `<window>`. Its `title` and `size` are those of the desktop window. A `<row>` puts its children side by side, a `<column>` puts them one below the other.
+The root element is `<window>`. Its `title` and `size` are those of the desktop window. A `<row>` puts its children side by side, and a `<column>` puts them one below the other.
 
 `init!` gets the arguments of the program as one string, joined by newlines. `boink dev app.roc -- one two` passes them.
 
@@ -60,16 +60,16 @@ Keep `boink dev` running and edit `Counter.boink`.
 
 | What you change | What happens |
 |---|---|
-| Markup | The window shows it at once. There is no build |
+| Markup | The window shows the change at once. There is no build |
 | Code | boink builds the app. The app starts again and keeps its model |
-| Code with a mistake | A "Build failed" window shows the report. The app runs on with its last good build |
-| The shape of `Model` | The app starts fresh and says "Model not kept" for some seconds |
+| Code with a mistake | A "Build failed" window shows the report. The app continues to run with its last good build |
+| The shape of `Model` | The app starts fresh and shows "Model not kept" for some seconds |
 
-The main window keeps its size and place over a build. On Wayland it keeps its size only.
+The main window keeps its size and place after a build. On Wayland it keeps its size only.
 
-For pages with URLs, add `--routes` to `boink new`: see [Routes in a window](/docs/dvui/routes).
+For pages with URLs, add `--routes` to `boink new`. See [Routes in a window](/docs/dvui/routes).
 
-## Go on
+## Next steps
 
 - [Your first hour](/docs/dvui/first-hour) builds a todo app in five steps.
 - [Templates on DVUI](/docs/dvui/templates) lists the elements.

@@ -2,7 +2,7 @@
 description: "The boink:effect element: start a task or run commands while a part of the page is mounted, and again when a value changes."
 ---
 
-`<boink:effect>` keeps something outside the model in step with the model: a request, a loop, a socket, the focus. It draws nothing. It lives as long as the block around it: the page, an `{#if}` branch or one row of an `{#each}`.
+`<boink:effect>` keeps something outside the model synchronized with the model: a request, a loop, a socket, the focus. It draws nothing. It exists as long as the block around it, which is the page, an `{#if}` branch or one row of an `{#each}`.
 
 It has two forms. `run` starts a [task](/docs/boink/tasks), which can wait and write the model. `do` runs commands that end at once.
 
@@ -50,7 +50,7 @@ An effect has `run` or `do`, not both, and no children.
 
 ## When it runs again
 
-boink makes a **key** from the values that `run` or `do` reads. When the key changes, `do` runs again, and a task is canceled and a new one starts. A function that reads nothing, such as `clock!` above, starts once for each mount. `key={""}` also does that.
+boink makes a **key** from the values that `run` or `do` reads. When the key changes, `do` runs again, and a task is canceled and a new one starts. A function that reads nothing, such as `clock!` above, starts once for each mount. With `key={""}`, an effect also starts once for each mount.
 
 ## The writers of a task
 
@@ -78,7 +78,7 @@ init! = |_args, _ctx| { theme: "light" }
 </main>
 ```
 
-It logs at the mount and after each change of `theme`. A `do` cannot write the model or start a task.
+This effect logs at the mount and after each change of `theme`. A `do` cannot write the model or start a task.
 
 ## Errors
 
@@ -91,6 +91,6 @@ It logs at the mount and after each change of `theme`. A `do` cannot write the m
 
 ## Platforms
 
-Every platform runs effects. On the web, `run` needs a browser with JSPI, as every task does; `do` does not. A server render and a static export run no effect.
+Every platform runs effects. On the web, `run` needs a browser with [JSPI](/docs/boink/tasks), as every task does. `do` does not need JSPI. A server render and a static export run no effect.
 
 Often something else fits better: a function for a derived value, a handler for an answer to a click, [`{#await}`](/docs/boink/await) or a [load](/docs/boink/loads) for data. See [Effects and lifetime](/docs/boink/effects).
