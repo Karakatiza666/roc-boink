@@ -75,5 +75,7 @@ if [ -z "$part" ] || [ "$part" = 1 ]; then
   scripts/single-web.sh "$roc"
   # The exported pages: hydration, links and Back with static parts (scripts/static-web.sh).
   scripts/static-web.sh "$roc"
+  # The static parts of an exported site are right, and not in the wasm (scripts/static-dom.sh).
+  scripts/static-dom.sh "$roc"
 fi
 "$roc" tests/e2e/run.roc

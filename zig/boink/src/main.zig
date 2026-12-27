@@ -164,7 +164,7 @@ const Ctx = struct {
     site: ?*const SitePlan = null,
     exporting: ?Exporting = null,
     /// `--live` (boink's own): the pages are exported, and all of their content is in the wasm
-    /// too. For the check of the static parts (scripts/export-dom.sh), and `boink site --wasm=`,
+    /// too. For the check of the static parts (scripts/static-dom.sh), and `boink site --wasm=`,
     /// whose wasm was built with `--output`.
     live: bool = false,
     /// The static parts of the app that a build of a site or its export program compiles.

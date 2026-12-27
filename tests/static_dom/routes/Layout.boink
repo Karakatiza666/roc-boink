@@ -26,6 +26,7 @@ init = |_| { menu: Bool.False, clicks: 0 }
 		<a href={Route.href(Forms)} class:here={route == Forms}>Forms</a>
 		<a id="typo" href={Route.href(DocsSlug({ slug: "typo" }))}>A wrong link</a>
 	</nav>
+	<div id="lost-url"><b class:here={route == Path({ path: ["404"] })}>Marked at the URL that 404.html was rendered for, but other URLs get that file too: live.</b></div>
 	<main>{@render children()}</main>
 	<footer data-clicks={clicks.to_str()}><p>The foot of the page ONLYHTML: its element has a live attribute, and its content is static.</p></footer>
 </div>

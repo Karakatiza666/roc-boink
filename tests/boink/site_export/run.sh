@@ -7,6 +7,7 @@
 # |-----------|-------------------------------------------|--------------------------------------------------|
 # | site      | app/ under /site, its own www/index.html  | files.txt; title and body in the shell, escaped; a guarded page is the empty shell, with nothing of the page; 404.html is the not-found page; no slug in the boot, no rewrite; boot.txt |
 # | gone      | a slug less                               | its two files go                                 |
+# | script    | a `<script>` in static and in live content | STATIC SCRIPT for the static one only           |
 # | crash     | a page crashes                            | EXPORT CRASH with its URL, exit 1, no file of the site changed |
 # | page      | `pages` with a URL two times, and an empty one | EXPORT PAGE, exit 1, no file changed        |
 # | open      | the route has no `pages`                  | 404.html and `_boink_shell/` are the empty page, the hosts rewrite to it, "not rendered" |
@@ -45,7 +46,9 @@ has "$work/site.log" 'not rendered: /members (its guard redirects to /login)' si
 page=$dist/docs/intro.html
 has "$page" '<title>Intro &amp; &lt;start&gt;</title>' site
 has "$page" '<main id="app" class="wide"><div style="display: contents">' site
-has "$page" '<h1>Intro &amp; &lt;start&gt;</h1>' site
+# Static parts have a mark in the file, and their text is not in the wasm (scripts/static-dom.sh).
+has "$page" '<h1 data-boink-static="">Intro &amp; &lt;start&gt;</h1>' site
+has "$work/site.log" 'wasm: ' site
 has "$page" '<footer>The foot</footer>' site
 has "$page" 'href="/site/docs/intro" class="here"' site
 hasnt "$page" 'Wait' site
@@ -69,6 +72,11 @@ cp "$doc" "$work/doc"
 sed -i 's/d.slug != "a b\/ü"/d.slug == "intro"/' "$doc"
 good gone
 [ -e "$dist/docs/intro.html" ] && [ ! -e "$dist/docs/loads.html" ] && [ ! -e "$dist/docs/loads" ] || bad "gone: the files of a page that is gone"
+
+sed 's|^	<p>.*|	<p>{Nav.text(params.slug)} <script src="/static.js"></script></p>\n	<p>{n} <script src="/live.js"></script></p>|' "$work/doc" > "$doc"
+good script
+[ "$(grep -c 'STATIC SCRIPT' "$work/script.log")" = 1 ] || bad "script: not one warning"
+has "$work/script.log" '<script src="/static.js">' script
 
 sums > "$work/before"
 sed 's/^init = |_| { n: 0 }/init = |p| if (p.slug == "loads") { crash "no data" } else { n: 0 }/' "$work/doc" > "$doc"
