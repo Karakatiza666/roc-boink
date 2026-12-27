@@ -379,6 +379,22 @@ Values of custom elements (CE2). On a tag with a hyphen, the html target (schema
 | HTML of a page | The server and the static export write text, numbers and `True` as attributes. They leave out lists and records |
 | Other targets | A list or a record on such a tag is CUSTOM ELEMENT on Blitz. `bind:name` is BIND and `\|name` is MODIFIER |
 
+JavaScript components (docs/design/js-components-design.md). `import Chart` with a file `Chart.js` beside the template is a component of that file, and boink leaves the import out of the generated module. [GUIDE](GUIDE.md#javascript-components) has the rules for the author. `zig/boink/src/jsfile.zig` writes each use as an element after the load pass, and the generator reads that text:
+
+| Use | Element |
+|---|---|
+| `<Switch bind:checked={dark}>` with `export default 'sl-switch'` | `<sl-switch bind:checked={dark} data-js="boink:js/Switch.js">` |
+| `<Chart points={points} bind:picked={picked}>` with a function | `<boink-js data-js="boink:js/Chart.js" props={{ points: points, picked: picked }} onjs={...}>` |
+
+| Part | Rule |
+|---|---|
+| The default export | A tokenizer reads the file. `export default` with a text, up to a `;` or the end of the line, is a web component. All else is a function, and the browser reports what is none |
+| `data-js` | The mark is in the wasm. site.zig puts only the files into the site whose mark is there, and `js.js` finds the elements by it |
+| `js.js` | It defines `<boink-js>` and loads the files. The boot starts it after the mount, so hydration reads the page before a component changes it. A site without such a component does not have it |
+| `onjs` | The event of `send`. Its data has a line `name JSON` for each value. The act decodes each one and writes the binds in one step (`Js.sent`) |
+| The content between the tags | The children of `<boink-js>`. A shadow root shows them, or `node`, which stands beside them |
+| `boink dev` | The boot names each file with a hash of its text, so an edit is a new boot also where only the pages of an export are new |
+
 Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
 
 | Statement | Edit report | Note |

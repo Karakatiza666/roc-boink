@@ -77,28 +77,41 @@ Origin: these rules are the same as Joy's `runtime.js`, and are not HTML's or Ch
 
 When an event runs several handlers, a modifier of any of them applies: `onclick|prevent` on a `div` keeps a checkbox in it from toggling. A subscription's handler takes neither (`Html.keyboard` has its own `prevent`). DVUI refuses both at compile time, and macOS refuses `|prevent` (its controls act before the handler runs) and honors `|stop`.
 
-### Custom elements
+### JavaScript components
 
-A template listens to the events of a custom element (a web component, such as Shoelace or Web Awesome) with a handler, as for a DOM event:
+A chart, an editor or a web component goes into a `.js` file beside the templates, and the name of the file is the tag ([GUIDE](GUIDE.md#javascript-components), example `examples/js`).
+
+| You have | Write |
+|---|---|
+| A library that draws into an element | `Chart.js` with `export default (node, props, send) => ({ update, destroy })` |
+| A web component, such as Shoelace or Web Awesome | `Switch.js` with `export default 'sl-switch';` |
+
+Boink does not bundle packages yet, so the file cannot import one. Copy the script of the package to `www/` and load it in `www/index.html`:
 
 ```html
-<sl-input value={name} onsl-change={|v| name = v}></sl-input>
-<my-list onpicked={|_| picked = picked + 1}></my-list>
-<div onsl-change={|v| last = v}>
-	<sl-input></sl-input>
-	<sl-input></sl-input>
-</div>
+<head>
+	<link rel="stylesheet" href="shoelace/light.css">
+	<script type="module" src="shoelace/shoelace.js"></script>
+</head>
 ```
 
-| Rule | Detail |
-|---|---|
-| Where | On an element whose tag has a hyphen (`<sl-input>`, `<my-list>`), with any event name. On another element (a wrapper `div`) only when the event name has a hyphen (`onsl-change`). `<div onmychange={...}>` is the error UNKNOWN EVENT: it can be a typo of `onchange` |
-| Name | Lower-case letters, digits and `-`. An event name with upper-case letters (`myChange`) cannot be written in a template: use `Html.on("myChange", ...)` in a plain view, placed with `{@render V.view at f}` |
-| Value | A handler in braces with its parameter. A text value (`onsl-change="go()"`) is the error ON ATTRIBUTE: the browser can run such text as script |
-| The parameter | The custom element's `value` property as a `Str`, else "". The event's `detail` is not read |
-| Delivery | As for a DOM event: a bubbling event reaches the element's handler, then the handlers around it; a non-bubbling event reaches only the element's own handler. `\|stop` and `\|prevent` work. An event from inside a shadow root reaches the host's handler when it is `composed` |
+```js
+// Input.js
+export default 'sl-input';
+```
 
-Blitz runs no JavaScript, so a custom element there has no script that sends its events. DVUI and macOS have no custom elements.
+```
+<Input bind:value={name} onsl-clear={|_| cleared = cleared + 1}></Input>
+```
+
+A script that gives the library a global name works the same way for a function: `Chart.js` then uses `window.uPlot`.
+
+| Rule of an event | Detail |
+|---|---|
+| Where | On a web component, with any event name. On another element around it, such as a `div`, only when the event name has a hyphen (`onsl-change`). `<div onmychange={...}>` is the error UNKNOWN EVENT: it can be a typo of `onchange` |
+| Name | Lower-case letters, digits and `-`. An event name with upper-case letters (`myChange`) cannot be written in a template: use `Html.on("myChange", ...)` in a plain view, placed with `{@render V.view at f}` |
+| The parameter | The property `value` of the element as a `Str`, else "". `onsl-change\|checked={\|on\| ...}` gives another property, and `onx\|detail.value={\|v\| ...}` a value of the event |
+| Delivery | As for a DOM event: a bubbling event reaches the element's handler, then the handlers around it. A non-bubbling event reaches only the element's own handler. `\|stop` and `\|prevent` work. An event from inside a shadow root reaches the host's handler when it is `composed` |
 
 ### Tailwind classes
 
