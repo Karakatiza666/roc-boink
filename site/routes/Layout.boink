@@ -15,6 +15,13 @@ group = |r|
 		DocsGroupSlug(p) => p.group
 		_ => ""
 	}
+
+track : Route -> Str
+track = |r|
+	match r {
+		TutorialTrackSlug(p) => p.track
+		_ => ""
+	}
 </script>
 
 <div class="page min-h-screen bg-bg font-sans text-body text-ink antialiased">
@@ -23,7 +30,7 @@ group = |r|
 			ctx.focus!(if menu == Docs "#docs-button" else "#tutorial-button")
 			menu = Closed
 		}} />
-		<SiteHeader group={group(route)} bind:menu={menu} />
+		<SiteHeader group={group(route)} track={track(route)} bind:menu={menu} />
 		{#if menu != Closed}<button type="button" class="absolute inset-0 z-10 size-full cursor-default" tabindex="-1" aria-label="Close the menu" onclick={|_| menu = Closed}></button>{/if}
 		{@render children()}
 	</div>

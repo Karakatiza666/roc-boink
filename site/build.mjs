@@ -4,6 +4,8 @@
 // check.mjs. A file is written only when its text changes, so that roc's cache stays good.
 //
 //   Written.roc, Docs.boink   from the `.md` files: content/boink/each.md is `boink/each`
+//   content/tutorial/, LessonText.boink, LessonFiles.boink   the lessons of ../tutorial (lessons.mjs)
+//   www/editor.js             CodeMirror for the files of a lesson, from editor.mjs
 //   tokens.txt                the colours of the code samples, from Shiki (Tokens.roc reads it)
 //   www/index.html            shell.html with the base path of Site.roc
 //   www/app.css, www/fonts/   Tailwind, and the two font families from npm
@@ -11,7 +13,9 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 import { highlighter } from './highlight.mjs';
+import { makeLessons } from './lessons.mjs';
 
 const site = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(site);
@@ -32,7 +36,7 @@ const run = (cmd, argv, env = {}) => {
 
 const groups = ['boink', 'web', 'blitz', 'dvui', 'macos', 'mobile'];
 const pages = readdirSync('content', { recursive: true })
-  .filter((f) => f.endsWith('.md'))
+  .filter((f) => f.endsWith('.md') && !f.startsWith('tutorial/'))
   .sort()
   .map((name) => {
     const file = `content/${name}`;
@@ -71,7 +75,9 @@ ${pages.map((p) => `	{:case "${p.id}"}<Article headings={${p.module}.headings.ke
 
 const colour = await highlighter(root);
 const entries = new Set();
-for (const p of pages) {
+const repo = read('Site.roc').match(/^\trepo = "(.*)"$/m)[1];
+const lessons = makeLessons({ root, repo, write, colour, written: pages.map((p) => p.id) });
+for (const p of [...pages, ...lessons]) {
   for (const [, lang, code] of p.text.matchAll(/^```(roc|boink)\b.*\n([\s\S]*?)\n```$/gm)) {
     entries.add(`\u0001${lang}\u0002${code}\u0002${colour(lang, code)}\u0002\n`);
   }
@@ -92,6 +98,7 @@ const fonts = {
 };
 for (const [to, from] of Object.entries(fonts)) copyFileSync(`node_modules/@fontsource-variable/${from}`, `www/fonts/${to}`);
 run('node_modules/.bin/tailwindcss', ['--input', 'app.css', '--output', 'www/app.css', '--minify']);
+await build({ entryPoints: ['editor.mjs'], outfile: 'www/editor.js', bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'eof', logLevel: 'warning' });
 if (args.includes('--prepare')) process.exit(0);
 
 // ---- the site ----

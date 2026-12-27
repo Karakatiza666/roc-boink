@@ -1,6 +1,7 @@
 // The links of the built site: node check.mjs. Each link and each `src` of a page goes to a file of
-// dist/, each `#part` to an element of its page, and each `.md` file has a page.
+// dist/, each `#part` to an element of its page, and each `.md` file and each lesson has a page.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { lessons } from './lessons.mjs';
 
 const base = readFileSync('Site.roc', 'utf8').match(/^\tbase = "(.*)"$/m)[1];
 const files = readdirSync('dist', { recursive: true }).filter((f) => f.endsWith('.html') && !f.startsWith('_boink') && !f.endsWith('/index.html'));
@@ -32,5 +33,9 @@ for (const f of files) {
 for (const [, id, file] of readFileSync('Written.roc', 'utf8').matchAll(/id: "(.*?)", file: "(.*?)"/g)) {
   if (id !== 'boink/overview' && !existsSync(`dist/docs/${id}.html`)) fail(`${file} has no page: is its slug in Nav.roc?`);
 }
+const all = lessons();
+for (const { id, dir } of all) if (!existsSync(`dist/tutorial/${id}.html`)) fail(`${dir} has no page: is its line in Nav.roc in the form of the others?`);
+const tutorial = files.filter((f) => f.startsWith('tutorial/')).length;
+if (tutorial !== all.length) fail(`the site has ${tutorial} lessons, and build.mjs found ${all.length} in Nav.roc`);
 console.log(`check: ${files.length} pages, ${links} links, ${later} links to pages that are not written, ${bad} faults`);
 process.exit(bad ? 1 : 0);

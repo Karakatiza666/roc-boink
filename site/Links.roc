@@ -1,5 +1,5 @@
 ## The links of the Markdown pages, checked when the site builds. A link to a page of the site is
-## written with its path and no base: `[keys](/docs/boink/each#keys)`.
+## written with its path and no base: `[keys](/docs/boink/each#keys)`, `[Each](/tutorial/basics/each)`.
 import Nav
 import Site
 
@@ -11,6 +11,9 @@ Links :: {}.{
 	check = |to|
 		if !to.starts_with("/") {
 			Ok(to)
+		} else if to.starts_with("/tutorial/") {
+			path = to.split_on("#").first() ?? ""
+			if (Nav.lesson(path.drop_prefix("/tutorial/")).path == path) Ok(Site.url(to)) else Err("The tutorial has no lesson `${path}`. Its lessons are in Nav.roc.")
 		} else {
 			parts = to.split_on("#")
 			path = parts.first() ?? ""
@@ -34,3 +37,5 @@ expect Links.check("#keys") == Ok("#keys")
 expect Links.check("/") == Ok(Site.url("/"))
 expect Links.check("/docs/boink/each#keys") == Ok(Site.url("/docs/boink/each#keys"))
 expect Links.check("/docs/boink/typo").is_err()
+expect Links.check("/tutorial/basics/each") == Ok(Site.url("/tutorial/basics/each"))
+expect Links.check("/tutorial/basics/typo").is_err()

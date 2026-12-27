@@ -22,7 +22,7 @@ const root = path.dirname(site);
 process.chdir(site);
 const boink = process.env.BOINK ?? path.join(root, 'zig-out/bin/boink');
 const roc = process.env.ROC ?? path.join(root, 'tools/roc/roc');
-const files = process.argv.length > 2 ? process.argv.slice(2) : readdirSync('content', { recursive: true }).filter((f) => f.endsWith('.md')).map((f) => `content/${f}`);
+const files = process.argv.length > 2 ? process.argv.slice(2) : readdirSync('content', { recursive: true }).filter((f) => f.endsWith('.md') && !f.startsWith('tutorial/')).map((f) => `content/${f}`);
 
 // The `app.roc` of a sample: the header of an app of the repository, then the lines that name `Sample`.
 const headers = {

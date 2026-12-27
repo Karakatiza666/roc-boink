@@ -1,0 +1,62 @@
+<script lang="roc" component>
+import Discs
+import LessonFiles
+import LessonText
+import Nav
+import Poster
+import Site
+
+# A lesson: the poster, previous and next beside it, the text, its files, all lessons of the track.
+# `lesson` is its id in Nav.roc, `basics/each`. No part but the poster is live, so the rest is not in the wasm.
+Props : { lesson : Str }
+Binds : { discs : Discs.State }
+
+track : Str -> Nav.Track
+track = |lesson| Nav.track(Nav.lesson(lesson).track)
+
+count : Str -> Str
+count = |lesson| Nav.lessons(track(lesson)).len().to_str()
+
+in_section : Str, Str -> List(Nav.Lesson)
+in_section = |lesson, section| Nav.lessons(track(lesson)).keep_if(|l| l.section == section)
+
+columns : U64, U64 -> U64
+columns = |n, high| (n + high - 1) // high
+
+## How many lessons stand under each other in the list at the end: the fewest, from 5, with which all
+## sections of the track fit side by side in five columns.
+rows : Str -> U64
+rows = |lesson| {
+	sizes = track(lesson).sections.map(|s| s.lessons.len())
+	[5, 6, 7, 8, 9, 10].find_first(|r| sizes.fold(0, |sum, n| sum + columns(n, r)) <= 5) ?? 12
+}
+</script>
+
+<main class="group/lesson grid max-w-[1632px] grid-cols-4 gap-x-(--g) px-(--m) mid:-mt-[72px] mid:grid-cols-12">
+	<boink:title>{Nav.lesson(lesson).title} - Boink tutorial</boink:title>
+	<Poster title={Nav.lesson(lesson).title} crumb={track(lesson).name} section={"Lesson ${Nav.lesson(lesson).number.to_str()} of ${count(lesson)}"} bind:discs={discs} />
+	<nav class="col-[1/-1] row-start-2 grid grid-cols-2 gap-x-4 border-b border-rule mid:col-[1/4] mid:row-start-1 mid:block mid:border-b-0 mid:pt-24 wide:col-[1/3]" aria-label="Place in the tutorial">
+		{#each Nav.lessons_beside(lesson).before as l (l.slug)}<a class="col-start-1 pt-[7px] pb-2 mid:block mid:h-[72px] mid:border-t mid:border-rule mid:pb-0" href={Site.url(l.path)}><span class="block text-small">Previous</span><b class="block font-bold">{l.number} {l.title}</b></a>{/each}
+		{#each Nav.lessons_beside(lesson).after as l (l.slug)}<a class="col-start-2 pt-[7px] pb-2 mid:block mid:h-[72px] mid:border-t mid:border-rule mid:pb-0" href={Site.url(l.path)}><span class="block text-small">Next</span><b class="block font-bold">{l.number} {l.title}</b></a>{/each}
+		<a class="col-[1/-1] border-t border-rule py-[11px] text-here mid:block mid:pt-[7px]" href="#lessons"><span class="underline decoration-1 underline-offset-4">All {count(lesson)} lessons</span></a>
+	</nav>
+	<div class="col-[1/-1] row-start-3 mt-8 min-w-0 mid:row-start-2 mid:mt-10 wide:col-[1/9] wide:group-has-[lesson-files]/lesson:col-[1/6]"><LessonText lesson={lesson} /></div>
+	<div class="col-[1/-1] row-start-4 mt-8 -mx-(--m) min-w-0 mid:row-start-3 mid:mx-0 mid:mt-10 wide:row-start-2 wide:col-[6/-1]"><LessonFiles lesson={lesson} /></div>
+	<section id="lessons" class="col-[1/-1] row-start-5 mt-14 mb-[72px] grid scroll-mt-6 grid-cols-subgrid gap-y-6 mid:row-start-4">
+		<div class="col-[1/-1] border-t border-rule pt-[7px] text-small wide:col-[1/3]">
+			<h2 class="mb-2 text-head font-bold tracking-[-.02em]">{track(lesson).name}</h2>
+			<p>{count(lesson)} lessons</p>
+			<p><a class="text-here underline decoration-1 underline-offset-4 hover:decoration-2" href="{Site.repo}/tree/master/tutorial/{Nav.lesson(lesson).dir}">This lesson on GitHub</a></p>
+		</div>
+		<div class="col-[1/-1] grid grid-cols-subgrid content-start gap-y-6 wide:col-[3/-1]">
+			{#each track(lesson).sections as s (s.name)}
+				<nav aria-label={s.name} style="--rows: {rows(lesson)}; --cols: {columns(s.lessons.len(), rows(lesson))}; --span: {2 * columns(s.lessons.len(), rows(lesson))}" class="col-[1/-1] border-t border-rule pt-[7px] text-small wide:col-[span_var(--span)/span_var(--span)]">
+					<h3 class="mb-2 font-bold">{s.name}</h3>
+					<ol class="grid grid-cols-2 gap-x-(--g) mid:grid-cols-4 wide:grid-flow-col wide:grid-cols-none wide:grid-rows-[repeat(var(--rows),24px)] wide:auto-cols-[calc((100%-(var(--cols)-1)*var(--g))/var(--cols))]">
+						{#each in_section(lesson, s.name) as l (l.slug)}<li><a href={Site.url(l.path)} aria-current={if "${l.track}/${l.slug}" == lesson "page" else "false"} class="cell flex py-2 mid:py-0"><span class="w-6 shrink-0 tabular-nums">{l.number}</span><span>{l.title}</span></a></li>{/each}
+					</ol>
+				</nav>
+			{/each}
+		</div>
+	</section>
+</main>
