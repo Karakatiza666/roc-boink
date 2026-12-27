@@ -1,0 +1,11 @@
+<script component lang="roc">
+Binds : {}
+Props : { head : Str }
+</script>
+
+<section>
+	<h3>{head}</h3>
+	<p>The static text of the box.</p>
+	<div>{@render children()}</div>
+	<footer>{#render foot()}{:else}<small>No <b>foot</b> given</small>{/render}</footer>
+</section>

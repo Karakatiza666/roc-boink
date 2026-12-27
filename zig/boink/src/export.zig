@@ -19,6 +19,7 @@ const Allocator = std.mem.Allocator;
 const diagm = @import("diag.zig");
 const hostsm = @import("hosts.zig");
 const pluginm = @import("plugin.zig");
+const statichtml = @import("statichtml.zig");
 const routesm = @import("routes.zig");
 
 /// A page as the program lists it (core `App.export`): its URL without the base, the directory
@@ -52,6 +53,8 @@ pub const Options = struct {
     /// Render the not-found page: the app has routes, and each with a parameter has `pages`.
     lost: bool = false,
     pinned: bool = false,
+    /// The static text that the program does not have.
+    parts: statichtml.Parts = .{},
     /// The time limit of one reply.
     time_ms: i64 = 60_000,
 };
@@ -141,7 +144,7 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
             return null;
         }
         g.moved = r.moved;
-        g.html = .{ .title = r.title, .head = r.head, .body = r.body };
+        g.html = .{ .title = r.title, .head = r.head, .body = try o.parts.expand(a, r.body) };
     }
     var out: Exported = .{ .pages = pages, .pinned = o.pinned };
     if (o.lost) {
@@ -151,7 +154,7 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
             return null;
         }
         // A guard of the root layout: the empty shell.
-        if (r.moved.len == 0) out.lost = .{ .title = r.title, .head = r.head, .body = r.body };
+        if (r.moved.len == 0) out.lost = .{ .title = r.title, .head = r.head, .body = try o.parts.expand(a, r.body) };
     }
     return out;
 }

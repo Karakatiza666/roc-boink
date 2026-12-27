@@ -50,6 +50,7 @@ const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const sitem = @import("site.zig");
 const exportm = @import("export.zig");
+const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
@@ -167,6 +168,14 @@ const Ctx = struct {
     /// too. For the check of the static parts (scripts/static-dom.sh), and `boink site --wasm=`,
     /// whose wasm was built with `--output`.
     live: bool = false,
+    /// `--whole` (boink's own): the export program has all of the text of the pages. Else static text
+    /// is kept out of it, for the speed of its build (statichtml.zig). For the check that both give
+    /// the same files (tests/boink/static_html).
+    whole: bool = false,
+    /// `boink build --export --static-html=FILE`: the static text goes to FILE. `parts_html`: that
+    /// text, while the templates of the app compile.
+    static_html: []const u8 = "",
+    parts_html: ?*statichtml.Parts = null,
     /// The static parts of the app that a build of a site or its export program compiles.
     statics: ?Statics = null,
     /// `transformClaimed` and `loadVirtual` give the plugin's text and compile nothing.
@@ -856,7 +865,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer for (d.items.items) |m| {
         if (std.mem.eql(u8, m.title, near.title)) ctx.near_name = true;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1162,6 +1171,8 @@ const Exporting = struct {
     /// The program, and what that boink wrote.
     exe: []const u8,
     log: []const u8,
+    /// The static text of the pages (statichtml.zig); no file with `--whole`.
+    parts: []const u8,
 };
 
 /// Static export: `boink build --export` of the app in a process of its own, beside the wasm (it
@@ -1187,12 +1198,18 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
         try std.fmt.allocPrint(ctx.a, "--output={s}", .{exe}),
     });
     if (ctx.live) try argv.append(ctx.a, "--live");
+    const parts = try std.fs.path.join(ctx.a, &.{ dir, "static.html" });
+    cwd.deleteFile(ctx.io, parts) catch {};
+    if (!ctx.whole) try argv.append(ctx.a, try std.fmt.allocPrint(ctx.a, "--static-html={s}", .{parts}));
+    // The program runs one time, for less than a second: roc's fast backend. With `speed` LLVM takes
+    // most of the build of a large site.
+    try argv.append(ctx.a, "--opt=dev");
     // The user's options, less those of the wasm.
     var k: usize = 0;
     next: while (k < plan.args.len) : (k += 1) {
         const x: []const u8 = plan.args[k];
         for ([_][]const u8{ "--roc=", "--output=", "--target=", "--wasm-stack-size", "--opt" }) |o| if (std.mem.startsWith(u8, x, o)) continue :next;
-        if (std.mem.eql(u8, x, "--check") or std.mem.eql(u8, x, "--live")) continue;
+        if (std.mem.eql(u8, x, "--check") or std.mem.eql(u8, x, "--live") or std.mem.eql(u8, x, "--whole")) continue;
         if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < plan.args.len) {
             if (!try isPlatform(ctx, plan.app, src, plan.args[k + 1])) try argv.appendSlice(ctx.a, &.{ x, plan.args[k + 1], plan.args[k + 2] });
             k += 2;
@@ -1207,17 +1224,17 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv.items[0], @errorName(e) });
         return false;
     };
-    ctx.exporting = .{ .child = child, .exe = exe, .log = log };
+    ctx.exporting = .{ .child = child, .exe = exe, .log = log, .parts = parts };
     return true;
 }
 
 /// The end of `startExport`'s build: the program, or null after what that boink wrote (`tell`).
-fn endExport(ctx: *Ctx, tell: bool) !?[]const u8 {
+fn endExport(ctx: *Ctx, tell: bool) !?Exporting {
     var x = ctx.exporting orelse return null;
     ctx.exporting = null;
     const term = try x.child.wait(ctx.io);
     // roc exits 2 when it only warns; the build of the wasm has the same warnings.
-    if (term == .exited and (term.exited == 0 or term.exited == 2)) if (Io.Dir.cwd().access(ctx.io, x.exe, .{})) |_| return x.exe else |_| {};
+    if (term == .exited and (term.exited == 0 or term.exited == 2)) if (Io.Dir.cwd().access(ctx.io, x.exe, .{})) |_| return x else |_| {};
     if (tell) {
         try ctx.err.appendSlice(ctx.a, Io.Dir.cwd().readFileAlloc(ctx.io, x.log, ctx.a, .limited(16 << 20)) catch "");
         try ctx.err.print(ctx.a, "boink: the export program of the app was not built (`.export` in {s}); the site is as it was\n", .{runnerm.build_file});
@@ -1607,13 +1624,23 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         .check = plan.check,
     };
     if (ctx.web.exports) {
-        const exe = try endExport(ctx, true) orelse return 1;
+        const done = try endExport(ctx, true) orelse return 1;
+        const parts = if (ctx.whole) statichtml.Parts{} else blk: {
+            const text = Io.Dir.cwd().readFileAlloc(ctx.io, done.parts, ctx.a, .limited(1 << 30)) catch "";
+            // Without them the pages have holes.
+            break :blk try statichtml.Parts.read(ctx.a, text) orelse {
+                try ctx.err.print(ctx.a, "boink: cannot read the static text of the pages ({s}); the site is as it was\n", .{done.parts});
+                return 1;
+            };
+        };
+        if (parts.why.len > 0) try ctx.err.print(ctx.a, "note: {s} prints views itself (`.render`), so the export program has all of the text of the pages and its build takes longer\n", .{parts.why});
         const has_params = for (dynamics) |p| {
             if (!p.exported) break true;
         } else false;
         const pages = try ctx.a.create(exportm.Exported);
         pages.* = try exportm.run(ctx.a, ctx.io, &ctx.err, .{
-            .exe = exe,
+            .exe = done.exe,
+            .parts = parts,
             .app_dir = plan.app_dir,
             .lost = statics != null and !has_params,
             .pinned = if (ctx.routes) |t| t.pinned else false,
@@ -1786,6 +1813,14 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         }
         if (std.mem.eql(u8, x, "--live")) {
             ctx.live = true;
+            continue;
+        }
+        if (std.mem.eql(u8, x, "--whole")) {
+            ctx.whole = true;
+            continue;
+        }
+        if (std.mem.startsWith(u8, x, "--static-html=")) {
+            ctx.static_html = x["--static-html=".len..];
             continue;
         }
         if (std.mem.eql(u8, x, "--verify-plugins")) {
@@ -2424,7 +2459,13 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     var types: u64 = 0;
     // The static parts, before the templates compile. A plugin's `update` comes before its first
     // `transform`, so here too.
-    const exported = at == null and ctx.web.exports and !ctx.live and (ctx.site != null or ctx.export_build);
+    var parts: statichtml.Parts = .{};
+    defer if (at == null) {
+        ctx.parts_html = null;
+    };
+    // With `.export` only: `findStatics` reads the sources of the app.
+    const apart = at == null and ctx.export_build and ctx.web.exports and ctx.static_html.len > 0;
+    const exported = at == null and ctx.web.exports and (!ctx.live or apart) and (ctx.site != null or ctx.export_build);
     if (exported) {
         if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) failed = true;
         // On a failure the templates compile without, for all of the messages.
@@ -2434,6 +2475,12 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             unread = try ctx.a.dupe(u8, ctx.err.items[said..]);
             ctx.err.shrinkRetainingCapacity(said);
         }
+        if (apart) if (ctx.statics) |s| {
+            parts.mark = try statichtml.markFor(ctx.a, s.app);
+            parts.why = try statichtml.printsViews(ctx.a, s.app) orelse "";
+            if (parts.why.len == 0) ctx.parts_html = &parts;
+        };
+        if (ctx.live) ctx.statics = null;
     }
     const told = ctx.err.items.len;
     for (boinks) |f| {
@@ -2544,6 +2591,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         if (ctx.err.items.len == told) try ctx.err.appendSlice(ctx.a, unread);
         return null;
     }
+    ctx.parts_html = null;
+    if (apart) try writeIfChanged(ctx, ctx.static_html, try parts.write(ctx.a));
     var src_dir = try cwd.openDir(io, app_dir, .{ .iterate = true });
     defer src_dir.close(io);
     var it = src_dir.iterate();
@@ -3816,6 +3865,7 @@ test {
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
     _ = @import("static.zig");
+    _ = @import("statichtml.zig");
     _ = @import("export.zig");
     _ = @import("sitemap.zig");
     _ = @import("site.zig");

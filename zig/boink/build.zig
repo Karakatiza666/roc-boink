@@ -45,9 +45,9 @@ pub fn build(b: *std.Build) void {
 
 /// The modules that boink's sources import by name: the frontend schemas (src/schema.zig,
 /// docs/BOINK_SCHEMA.md 4), each `.zon` a module so `@import("html_boink")` reads it at build
-/// time, and the URL rule of the web hosts, hostlib/urls.zig, as `urls` (JU1). `root` is the
-/// repository root, relative to the build root of `b` ("" for the root build.zig). `version` is
-/// the `.version` of build.zig.zon. `new_files` is the templates of `boink new` (newFiles).
+/// time, the URL rule of the web hosts, hostlib/urls.zig, as `urls` (JU1), and their rule of names,
+/// hostlib/engine/names.zig, as `names`. `root` is the repository root, relative to the build root
+/// of `b` ("" for the root build.zig). `version` is the `.version` of build.zig.zon. `new_files` is the templates of `boink new` (newFiles).
 /// This is the one list: add a new module here only.
 pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version: []const u8) void {
     const modules = [_][2][]const u8{
@@ -57,6 +57,11 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version
         .{ "macos_boink", "packages/macos/boink.zon" },
         .{ "mobile_boink", "packages/mobile/boink.zon" },
         .{ "urls", "hostlib/urls.zig" },
+        // The names a page refuses, and the tables of the printer's rules (statichtml.zig; tests).
+        .{ "names", "hostlib/engine/names.zig" },
+        .{ "names_table", "hostlib/test/names.txt" },
+        .{ "markup_table", "hostlib/test/markup.txt" },
+        .{ "static_table", "hostlib/test/static.txt" },
         .{ "default_icons", "assets/icons/default_icons.zig" },
     };
     for (modules) |e| m.addAnonymousImport(e[0], .{ .root_source_file = b.path(b.fmt("{s}{s}", .{ root, e[1] })) });

@@ -1,0 +1,77 @@
+<script lang="roc">
+import Views
+import Icon
+import Both
+import Row
+import Desc
+import Panel
+import Svg
+import Tree
+import Branch
+
+Model : { q : Str, pick : Str, on : Bool, rows : List(U64), more : List(Str), tree : Tree }
+
+init : {} -> Model
+init = |_| { q: "", pick: "b", on: Bool.True, rows: [1, 2], more: ["x", "y"], tree: Tree.sample }
+</script>
+
+<div>
+	<p>A text in a list {q}</p>
+	<h1 id="t" class="a  b" hidden title="&quot;q&quot; &lt;b&gt; &amp;amp; $x \ é" style="color: red; width: 1px" data-x="">Texts &amp; $x &#123;y} "q" \ é &nbsp;.</h1>
+	<p>{q} between <b>static</b> texts {q}<i>and {q}</i> <br> the <code>end</code></p>
+	<pre>
+
+  two line ends	at the start
+</pre>
+	<pre>{q}
+<b>
+ in a pre with a hole </b>
+</pre>
+	<style>
+		.a > b::before { content: "<&> \201C $x"; }
+		/* <wbr boink-part="RoutesPage.0"> */
+	</style>
+	<p>&lt;wbr boink-part="RoutesPage.0"&gt; {Views.sample} <wbr boink-part="RoutesPage.0"> {q}</p>
+	<a href="/x?a=1&amp;b=2" target="_blank">a link</a>
+	<img src="/i.png" alt="" /><hr /><input type="checkbox" checked disabled value="v" />
+
+	<svg viewBox="0 0 9 9" aria-hidden="true"><path d="M0 0" /><style>a &gt; b</style><foreignObject><p>HTML <br></p></foreignObject></svg>
+	<svg viewBox="0 0 {rows.len()} 9"><Icon /><Both /><g><br>x</g><foreignObject><Both /><p>y<br></p></foreignObject><desc>z<br></desc></svg>
+	<math><mi>x<br></mi><mrow><mo>+</mo></mrow></math>
+	<Both /><Desc />
+	<Svg><circle r="1" /><style>a &gt; b</style><g>text <br></g></Svg>
+
+	<table><caption>A <b>static</b> table</caption><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>
+	<table>
+		<thead><tr><th>a</th><th>b</th></tr></thead>
+		<Row />
+		<tr><td>static</td><td>row</td></tr>
+		{#each rows as r (r)}<tr><td>{r}</td><td>static cell <b>x</b></td></tr>{/each}
+		{#if on}<tr><td>shown</td><td>row</td></tr>{/if}
+		<tfoot><tr><td>foot</td></tr></tfoot>
+	</table>
+
+	<select bind:value={pick}><option value="a">A</option><optgroup label="g"><option value="b">B</option></optgroup><option>c</option></select>
+	<select><option selected>one</option><option>two</option></select>
+	<textarea bind:value={q}></textarea><textarea>static &lt;text&gt;</textarea>
+	<button type="button" onclick={|_| on = !on}>A <b>button</b></button>
+
+	{#if on}<p>on <b>1</b></p>{:else}<p>off</p>{/if}
+	{#if !on}<p>never <b>shown</b></p>{/if}
+	{#key pick}<p>keyed <b>x</b></p>{/key}
+	{#match pick}{:case "a"}<p>case a</p>{:case _}<p>case <b>other</b></p>{/match}
+	<ul>{#each more as m (m)}<li>{m}</li>{:else}<li>none</li>{/each}</ul>
+	<ul>{#each more as m (m)}<li class="s">the same <b>item</b></li>{/each}</ul>
+
+	<Panel head="One">content <b>static</b><p>a paragraph {q}</p><hr /></Panel>
+	<Panel head="Two">
+		{#snippet foot()}<b>A foot</b> <i>x</i>{/snippet}
+		<p>only text</p>
+	</Panel>
+	<ul><Branch bind:node={tree} /></ul>
+	{@render Views.view(q)}
+	{#snippet part(s)}<p>A snippet <b>with</b> {s}</p>{/snippet}
+	{@render part("1")}{@render part(q)}
+	<code-pane lang="roc"><pre>x = 1</pre></code-pane>
+	<p data-end>The end of the page.</p>
+</div>
