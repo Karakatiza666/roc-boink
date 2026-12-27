@@ -87,4 +87,4 @@ Login :: [].{
 
 An item of an `each_with` list can read the shared state, so a write that reaches the list refreshes all its items. A plain `each` over pairs of an item and the shared state type-checks, but leaves items out of date: use `each_with`. The repository has a complete app in `examples/shared_l3`.
 
-`{@render Login.toggle at p}` puts such a view in the root of an app template. See [{@render ...}](/docs/boink/render-view).
+`{@render Login.toggle at p}` puts such a view in the root of an app template. See [`{@render ...}`](/docs/boink/render-view).

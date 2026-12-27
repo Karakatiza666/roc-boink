@@ -12,7 +12,9 @@ let later = 0;
 const fail = (text) => (bad++, console.error(`check: ${text}`));
 for (const f of files) {
   later += html[f].split(' data-later').length - 1;
-  for (const [, to] of html[f].matchAll(/ (?:href|src)="([^"]*)"/g)) {
+  // Only in tags: a code sample can show `href="..."` as text.
+  const tags = [...html[f].matchAll(/<[a-z](?:"[^"]*"|[^">])*>/gi)].map((m) => m[0]).join('');
+  for (const [, to] of tags.matchAll(/ (?:href|src)="([^"]*)"/g)) {
     if (/^[a-z]+:/.test(to)) continue;
     if (!to) { fail(`${f}: a link to nowhere`); continue; }
     links++;

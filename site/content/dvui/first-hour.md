@@ -90,7 +90,7 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0 }
 - `{#each}` shows one row for each todo. The key `(todo.id)` says which row is which. Inside the row, `drop(todo)` removes the todo.
 - `width="fill"` gives the label the free space of its row, so the `x` buttons are at the right edge.
 
-See [{#each}](/docs/boink/each) and [bind:](/docs/boink/bind).
+See [`{#each}`](/docs/boink/each) and [bind:](/docs/boink/bind).
 
 ## 3. A component
 
@@ -233,7 +233,7 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0, goal: 3, asked: "" }
 - The request depends on `asked`. When `asked` changes, the old request is canceled and a new one starts. A late answer never shows.
 - `ctx.at(asked).debounce!` writes `asked` 300 ms after the last key. So the app asks once for each pause, not for each letter.
 
-See [{#await}](/docs/boink/await). To keep answers and use them again, see [loads and the cache](/docs/boink/loads).
+See [`{#await}`](/docs/boink/await). To keep answers and use them again, see [loads and the cache](/docs/boink/loads).
 
 ## 5. Tasks
 
