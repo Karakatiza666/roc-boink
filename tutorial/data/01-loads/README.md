@@ -1,6 +1,6 @@
 # 1. Loads
 
-This lesson shows how a load keeps the answers of a server, so that the page does not request them again. `{#await}` on a task drops its result when the block starts again. So if you go to another user and back, the page sends the request a second time. A load keeps its answers in the model, so going back shows the value at once.
+This lesson shows how a load keeps the answers of a server, so that the page does not request them again. `{#await}` on a task drops its result when the block starts again. So if you go to another user and back, the page sends the request a second time. A **load** keeps its answers in the model, so going back shows the value at once.
 
 `Page.boink` declares the cache, the function that fills it, and the load:
 

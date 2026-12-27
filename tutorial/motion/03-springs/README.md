@@ -35,7 +35,7 @@ init! = |_args, _ctx| {
 
 `x.to(300.0)` sets a target. It does not move anything by itself. `<boink:frame>` runs its handler once per screen frame with the time `t`, and `step(t)` moves the value. The `{#if}` removes the subscription when both have arrived, so an idle page does no work. `value()` returns the current position, and `shift` in the file turns that into CSS.
 
-A tween has a `duration` and arrives after exactly that time. A spring has no duration. It has a `stiffness` (how hard it pulls) and a `damping` (how fast it slows down), and it arrives when it stops. With little damping it passes the target and comes back.
+A **tween** has a `duration` and arrives after exactly that time. A **spring** has no duration. It has a `stiffness` (how hard it pulls) and a `damping` (how fast it slows down), and it arrives when it stops. With little damping it passes the target and comes back.
 
 If you change the target half way, both continue from where they are. The tween turns around at once. The spring keeps its speed, so it moves on a little before it turns back.
 

@@ -1,6 +1,6 @@
 # 4. Bundled files
 
-This lesson shows how to make a file part of the program with a file import. The browser loads a file in `www/` only when the page requests it, but a bundled file is inside the program.
+This lesson shows how to make a file part of the program with a **file import**. The browser loads a file in `www/` only when the page requests it, but a bundled file is inside the program.
 
 `Files.roc`, next to `app.roc`:
 

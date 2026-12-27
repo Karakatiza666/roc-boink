@@ -1,6 +1,6 @@
 # 4. Context
 
-This lesson shows handlers with effects, such as waiting, logging and network requests. A handler that has effects takes a second parameter, the context.
+This lesson shows handlers with effects, such as waiting, logging and network requests. A handler that has effects takes a second parameter, the **context**.
 
 ```html
 <main>

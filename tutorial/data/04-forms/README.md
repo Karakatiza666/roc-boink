@@ -8,7 +8,7 @@ The rules come from a package of this repository, `valid`, so `app.roc` has one 
 valid: "../../../packages/valid/main.roc",
 ```
 
-The text in the inputs is the draft. Its `check` method states what is valid:
+The text in the inputs is the **draft**. Its `check` method states what is valid:
 
 ```html
 Draft := { name : Str, email : Str }.{

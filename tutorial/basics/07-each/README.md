@@ -17,7 +17,7 @@ To show a list, use `{#each}`.
 
 `{#each todos as todo (todo.id)}` repeats its body for each item of the list `todos`, and names the current item `todo`.
 
-The part in parentheses is the key, which identifies an item. When the list changes, Boink uses the keys to find which rows stayed, which are new and which were removed, and updates only what changed. Give every item a key that does not change, such as an id. Do not use the position.
+The part in parentheses is the **key**, which identifies an item. When the list changes, Boink uses the keys to find which rows stayed, which are new and which were removed, and updates only what changed. Give every item a key that does not change, such as an id. Do not use the position.
 
 The `{:else}` part is shown when the list is empty.
 

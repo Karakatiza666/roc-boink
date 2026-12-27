@@ -1,6 +1,6 @@
 # 6. Workers
 
-This lesson moves slow work to a worker, so that the page does not stop. A task can wait without freezing the page, because waiting costs nothing. Computing is different. A handler that computes for two seconds stops the page for two seconds. A worker computes apart from the page, so the page continues to run.
+This lesson moves slow work to a worker, so that the page does not stop. A task can wait without freezing the page, because waiting costs nothing. Computing is different. A handler that computes for two seconds stops the page for two seconds. A **worker** computes apart from the page, so the page continues to run.
 
 `Primes.roc` has a slow function, and a job made from it:
 
@@ -37,7 +37,7 @@ Press "Count on a worker" and watch the ticks. They continue. Then press "Count 
 
 A job is useful for work that is slow enough to notice. Starting a worker and sending the bytes also takes time.
 
-A job keeps no state after it ends. A service is a job that stays. It keeps a state from one message to the next. The app lists it in `services` beside `jobs`. A task starts it with `Worker.open!`, sends it a message and waits for the answer with `Worker.call!`, and stops it with `Worker.close!`. This lesson does not need one. The guide has [jobs and services](../../../docs/GUIDE.md#a-job).
+A job keeps no state after it ends. A **service** is a job that stays. It keeps a state from one message to the next. The app lists it in `services` beside `jobs`. A task starts it with `Worker.open!`, sends it a message and waits for the answer with `Worker.call!`, and stops it with `Worker.close!`. This lesson does not need one. The guide has [jobs and services](../../../docs/GUIDE.md#a-job).
 
 ## Try it
 

@@ -1,6 +1,6 @@
 # 3. Effects
 
-This lesson builds a search box with an effect. A search box should search while you type, but not on every letter, and an old answer must never replace a newer one. You could start a task from the input's handler. An effect is shorter. It runs because a value changed, no matter who changed it.
+This lesson builds a search box with an effect. A search box should search while you type, but not on every letter, and an old answer must never replace a newer one. You could start a task from the input's handler. An **effect** is shorter. It runs because a value changed, no matter who changed it.
 
 ```html
 <input bind:value={query} />
@@ -23,8 +23,8 @@ search! = |query, io, w| {
 
 It starts when the page appears. The task reads `query`, so each time `query` changes, Boink cancels the old task and starts a new one. That gives you two things:
 
-- A debounce, so the search waits until you stop typing. The task sleeps first. A letter within 300 ms cancels the sleep, and no request is sent.
-- No old answers. A letter during the request cancels the request.
+- **A debounce**, so the search waits until you stop typing. The task sleeps first. A letter within 300 ms cancels the sleep, and no request is sent.
+- **No old answers**. A letter during the request cancels the request.
 
 `at={hits}` names the only place the task may write, and `w` is the writer for it. `w.write!` takes a function from the old value to the new one.
 

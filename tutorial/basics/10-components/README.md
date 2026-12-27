@@ -37,7 +37,7 @@ init! = |_args, _ctx| { names: ["Ada", "Grace", "Linus"] }
 </main>
 ```
 
-The word `component` on the script marks the file as a component. A component declares its inputs, which are called props, in a record called `Props`. A prop is read-only: you pass it a value, and the component shows it. `who="everyone"` passes a string. With braces, as in `who={n}`, you can pass any Roc expression.
+The word `component` on the script marks the file as a component. A component declares its inputs, which are called **props**, in a record called `Props`. A prop is read-only: you pass it a value, and the component shows it. `who="everyone"` passes a string. With braces, as in `who={n}`, you can pass any Roc expression.
 
 `Binds` is for the data that a component may change. `Greeting` changes nothing, so its `Binds` is empty. The next lesson uses `Binds`.
 

@@ -1,6 +1,6 @@
 # 6. Markdown
 
-Long text is easier to write as Markdown than as HTML. A plugin lets boink read other kinds of files, and the markdown plugin turns each `.md` file into a component.
+Long text is easier to write as Markdown than as HTML. A **plugin** lets boink read other kinds of files, and the markdown plugin turns each `.md` file into a component.
 
 `Build.roc` names the plugin:
 
@@ -13,7 +13,7 @@ build : Build
 build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })] }
 ```
 
-Now `Intro.md` is a component called `Intro`. The part between the `---` lines at the top is front matter, which contains named values that you read as `Intro.meta`. With `holes: Bool.True`, `{...}` in the text is a hole, and `{#if}` lines work. A page that needs state has a script with `Binds`, like any component:
+Now `Intro.md` is a component called `Intro`. The part between the `---` lines at the top is **front matter**, which contains named values that you read as `Intro.meta`. With `holes: Bool.True`, `{...}` in the text is a hole, and `{#if}` lines work. A page that needs state has a script with `Binds`, like any component:
 
 ```
 <script lang="roc" component>

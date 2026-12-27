@@ -18,7 +18,7 @@ init! = |_args, _ctx| { name: "world" }
 </main>
 ```
 
-All the data of your page is in one value, the model. Here the model is a record with one field, `name`. The script declares the type of the model, and `init!` makes the first model when the page starts. The name `init!` has a fixed meaning for boink, so `app.roc` can use it and you do not have to make it public.
+All the data of your page is in one value, the **model**. Here the model is a record with one field, `name`. The script declares the type of the model, and `init!` makes the first model when the page starts. The name `init!` has a fixed meaning for boink, so `app.roc` can use it and you do not have to make it public.
 
 In the markup, `{name}` is a hole. It shows the field `name`. Between the braces you can write any Roc expression that gives a string or a number, so `{name.with_ascii_uppercased()}` shows `name` in capitals.
 
