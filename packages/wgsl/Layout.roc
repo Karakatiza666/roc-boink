@@ -290,20 +290,24 @@ Layout :: {}.{
 	load : List(Struct), Code.Ty, Str -> Try(Str, Refusal)
 	load = |structs, ty, text| {
 		name = Layout.type_in(structs, ty)?
-		Ok(match Layout.flagged(structs, name) {
-			Ok(_) => "${name}_load(${text})"
-			Err(_) => text
-		})
+		Ok(
+			match Layout.flagged(structs, name) {
+				Ok(_) => "${name}_load(${text})"
+				Err(_) => text
+			},
+		)
 	}
 
 	## `text`, a value of the type `ty`, as a buffer item.
 	store : List(Struct), Code.Ty, Str -> Try(Str, Refusal)
 	store = |structs, ty, text| {
 		name = Layout.type_in(structs, ty)?
-		Ok(match Layout.flagged(structs, name) {
-			Ok(_) => "${name}_store(${text})"
-			Err(_) => text
-		})
+		Ok(
+			match Layout.flagged(structs, name) {
+				Ok(_) => "${name}_store(${text})"
+				Err(_) => text
+			},
+		)
 	}
 
 	## The nominal that names a struct: the first by name, one of the `wgsl` package
@@ -404,7 +408,7 @@ Layout :: {}.{
 		}
 		stored_fields = s.fields.map(|field| { ..field, wgsl: if (field.wgsl == "bool") "u32" else Layout.stored_name(structs, field.wgsl) })
 		loads = s.fields.map(
-			|field| if (field.wgsl == "bool") {
+			|field| if field.wgsl == "bool" {
 				"s.${field.name} != 0u"
 			} else {
 				match Layout.flagged(structs, field.wgsl) {
@@ -414,7 +418,7 @@ Layout :: {}.{
 			},
 		)
 		stores = s.fields.map(
-			|field| if (field.wgsl == "bool") {
+			|field| if field.wgsl == "bool" {
 				"select(0u, 1u, v.${field.name})"
 			} else {
 				match Layout.flagged(structs, field.wgsl) {

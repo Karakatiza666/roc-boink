@@ -21,23 +21,25 @@ Loaded(k, a, e) :: {
 	round : U64,
 	sweeping : Bool,
 	sweep_at : I64,
-	entries : List({
-		key : k,
-		value : Try(a, [None]),
-		problem : Try(e, [None]),
-		# When the value was loaded, and when the last run ended (Unix ms).
-		at : I64,
-		ended : I64,
-		stale : Bool,
-		# A first load was canceled: no node loads the entry until the app asks.
-		held : Bool,
-		# The run that loads the entry, 0: none. Only that run can end it.
-		run : U64,
-		# The number of the last start or `set`: the oldest goes first at a sweep.
-		order : U64,
-		# The last sweep in which a shown node marked the entry.
-		seen : U64,
-	}),
+	entries : List(
+		{
+			key : k,
+			value : Try(a, [None]),
+			problem : Try(e, [None]),
+			# When the value was loaded, and when the last run ended (Unix ms).
+			at : I64,
+			ended : I64,
+			stale : Bool,
+			# A first load was canceled: no node loads the entry until the app asks.
+			held : Bool,
+			# The run that loads the entry, 0: none. Only that run can end it.
+			run : U64,
+			# The number of the last start or `set`: the oldest goes first at a sweep.
+			order : U64,
+			# The last sweep in which a shown node marked the entry.
+			seen : U64,
+		},
+	),
 }.{
 
 	## Derived `==` (when `k`, `a` and `e` have it).
@@ -199,11 +201,11 @@ Loaded(k, a, e) :: {
 			Ok(x) => {
 				unmarked = x.seen < q.round
 				if x.run != 0 {
-					if unmarked Mark else Join
+					if (unmarked) Mark else Join
 				} else if x.stale or (x.value.is_err() and x.problem.is_err()) {
 					Load
 				} else if x.held {
-					if unmarked Mark else Fresh
+					if (unmarked) Mark else Fresh
 				} else if unmarked and q.sweeping and now - q.sweep_at < 500 {
 					Mark
 				} else if (x.problem.is_ok() or q.too_old(x.at, now)) and now - x.ended >= 100 {
@@ -283,7 +285,7 @@ Loaded(k, a, e) :: {
 	tidy : Loaded(k, a, e), I64 -> Loaded(k, a, e)
 	tidy = |q, now|
 		if q.sweeping {
-			if now - q.sweep_at >= 500 q.swept() else q
+			if (now - q.sweep_at >= 500) q.swept() else q
 		} else if q.entries.len() > q.limit {
 			{ ..q, round: q.round + 1, sweeping: Bool.True, sweep_at: now }
 		} else {

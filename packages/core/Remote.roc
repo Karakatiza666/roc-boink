@@ -143,7 +143,7 @@ expect {
 
 expect {
 	next : U64 -> Remote(U64, [Oops])
-	next = |n| if n == 0 Failed(Oops) else if n == 1 Loading else if n == 2 Idle else Ready(n + 1)
+	next = |n| if (n == 0) Failed(Oops) else if (n == 1) Loading else if (n == 2) Idle else Ready(n + 1)
 	i : Remote(U64, [Oops])
 	i = Idle
 	l : Remote(U64, [Oops])

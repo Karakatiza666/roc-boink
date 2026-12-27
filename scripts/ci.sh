@@ -848,7 +848,8 @@ if wanted fmt; then
 	zig_gated=$?
 	scope 300 "$ROC" fmt --check "${FMT_GATED[@]}" > "$OUT/fmt-gated.log" 2>&1
 	gated=$?
-	mapfile -t fmt_files < <(roc_files packages platforms examples plugins)
+	# The header of packages/wgsl/main.roc names the reify compiler, and the pinned roc cannot read that version.
+	mapfile -t fmt_files < <(roc_files packages platforms examples plugins | grep -vxF packages/wgsl/main.roc)
 	scope 300 "$ROC" fmt --check "${fmt_files[@]}" > "$OUT/fmt.log" 2>&1
 	code=$?
 	if [ $zig_gated -ne 0 ]; then

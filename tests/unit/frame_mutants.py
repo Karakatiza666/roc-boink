@@ -73,7 +73,7 @@ muts = [
     ("limits: any value turns indirect on", G, "indirect: n == 1 }", "indirect: n >= 0 }"),
     ("send: ahead 0 stays 0", G, "if (n < 1) 1 else", "if (n < 1) 0 else"),
     ("send: ahead has no upper bound", G, "else if (n > 4) 4 else", "else if (n > 99) 4 else"),
-    ("send: ticket 0 is a ticket", G, "if (num == 0) {", "if (num == 99) {"),
+    ("send: ticket 0 is a ticket", G, "if num == 0 {", "if num == 99 {"),
     ("wait: exact read the wrong way", G, 'after == "1")', 'after == "0")'),
     ("wait: the time is dropped", G, "(U64.from_str(before) ?? 0, after", "(0, after"),
     ("wait: the reads are dropped", G, "arrivals: Frame.Arrivals.from_bytes(body), busy_ns", "arrivals: Frame.Arrivals.from_bytes([]), busy_ns"),

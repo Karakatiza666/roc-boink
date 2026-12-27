@@ -784,11 +784,11 @@ Dvui :: [].{
 
 	## The most characters the user can type (0: no limit). The model can still set a longer text.
 	maxlength : U32 -> Prop(s, w) where [w.accepts_edit : w -> {}]
-	maxlength = |n| Prop.static("maxlength", if n == 0 "" else n.to_str())
+	maxlength = |n| Prop.static("maxlength", if (n == 0) "" else n.to_str())
 
 	## The field is invalid: the error border, and the invalid flag for screen readers.
 	invalid_of : (s -> Bool) -> Prop(s, w) where [w.accepts_focus : w -> {}]
-	invalid_of = |f| Prop.one(Hole(11, "invalid", View.str_fn(|m| if f(m) "true" else "false")))
+	invalid_of = |f| Prop.one(Hole(11, "invalid", View.str_fn(|m| if (f(m)) "true" else "false")))
 
 	## The button submits the `form` around it (after its own `on_click`).
 	submit : {} -> Prop(s, Dvui.Button)
