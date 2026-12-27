@@ -1,6 +1,6 @@
 # 7. A view from data
 
-Sometimes the shape of the page is decided by data, and nothing in it needs a button: a menu, a table of contents, a document. A plain Roc function can build the view, and `{@render}` shows it.
+This lesson builds a view from data with a plain Roc function, and shows it with `{@render}`. Use this for a part of the page whose shape comes from data and that needs no button, such as a menu, a table of contents or a document.
 
 `Menu.roc`:
 
@@ -29,11 +29,11 @@ Menu := [Item(Str), Group(Str, List(Menu))].{
 </ul>
 ```
 
-`Html.el(tag, attributes, children)` and `Html.text(s)` build elements in Roc. The function calls itself for the items of a group, to any depth. The type `View({})` says that the view has no state: it cannot change the model.
+`Html.el(tag, attributes, children)` and `Html.text(s)` build elements in Roc. The function calls itself for the items of a group, to any depth. The type `View({})` says that the view has no state, so it cannot change the model.
 
-The view is built again when `menu` changes. To know that, boink compares the old and the new value, so the type needs `is_eq : _`.
+The view is built again when `menu` changes. To find that change, Boink compares the old and the new value, so the type needs `is_eq : _`.
 
-Compare this with the tree of lesson 5. There, each level could change its own node. Here, the view only shows. A handler in such a view is left out. More in [GUIDE.md](../../../docs/GUIDE.md#a-view-built-from-data-render-e).
+Compare this with the tree in [Templates, 5. Trees](../05-trees). There, each level could change its own node. Here, the view only shows data. A handler in such a view is left out. See [GUIDE.md](../../../docs/GUIDE.md#a-view-built-from-data-render-e) for more.
 
 ## Try it
 

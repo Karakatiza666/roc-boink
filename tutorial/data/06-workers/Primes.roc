@@ -3,7 +3,7 @@ import core.Worker
 
 Primes :: [].{
 
-	## How many primes there are below `n`, found the slow way.
+	## Counts the primes below `n`. It is slow on purpose, so that a worker makes a visible difference.
 	count : U64 -> U64
 	count = |n| {
 		var $count = 0.U64

@@ -1,6 +1,6 @@
 # 2. List edits
 
-A list can be long. When one row changes, the page should not look at all the others. Some ways of writing a list tell boink what changed.
+This lesson shows how to write to a list so that Boink updates only the changed rows. A list can be long, and when one row changes, the page should not look at all the others. Some ways of writing a list tell boink what changed.
 
 ```html
 <button onclick={|_| rows = rows.append({ id: next, label: "Dish ${next.to_str()}", votes: 0 }); next = next + 1}>Add</button>
@@ -9,7 +9,7 @@ A list can be long. When one row changes, the page should not look at all the ot
 <button onclick={|_| rows = reset(rows)}>Reset, the slow way</button>
 ```
 
-And inside a row:
+Inside a row, the buttons are these:
 
 ```html
 <button onclick={|_| row.votes = row.votes + 1}>Vote</button>
@@ -18,9 +18,9 @@ And inside a row:
 
 Inside `{#each}`, `row` is the item itself. `row.votes = ...` changes one field of one row, and `drop(row)` removes it.
 
-Outside, write the list with its own method on the right side: `rows = rows.append(...)`, `drop_at`, `map`, and also `prepend`, `concat`, `insert`, `swap`, `update`, `set`, `keep_if`, `drop_if` and `[]`. boink reads the statement and adds, removes or refreshes only the rows that changed.
+Outside of `{#each}`, call a method of the list itself on the right side, as in `rows = rows.append(...)`. You can also use `drop_at`, `map`, `prepend`, `concat`, `insert`, `swap`, `update`, `set`, `keep_if`, `drop_if` and `[]`. boink reads the statement and adds, removes or refreshes only the rows that changed.
 
-`rows = reset(rows)` gives the same page, but boink cannot see what `reset` did. So it refreshes every row. `boink explain` shows the difference:
+`rows = reset(rows)` gives the same page, but boink cannot tell what `reset` changed. So it refreshes every row. `boink explain` shows the difference:
 
 ```sh
 boink explain Page.boink
