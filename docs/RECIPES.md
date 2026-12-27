@@ -511,7 +511,7 @@ Links: a click on `<a href>`, or Enter on the focused one, opens an http, https 
 el("button", [Html.on_click(|m| { ..m, page: About })], [text("About")])
 ```
 
-`href="#id"` scrolls to that element. To open something else, such as a file or another program's scheme, call `Desktop.open!(io, target)` from a task: it takes any target the app chooses, so never one from data the app does not trust. A target with a leading `-` is `Err(OpenFailed(...))` (`xdg-open` would read it as an option; write `./-name` for such a file), and the title and body of `Desktop.notify!` are never options.
+`href="#id"` scrolls to that element. To open something else, such as a file or another program's scheme, call `Desktop.open!(io, target)` from a task: it takes any target the app chooses, so never one from data the app does not trust. `open!` uses `xdg-open` on Linux, `open` on macOS and `ShellExecuteW` on Windows. `Desktop.notify!` uses `notify-send` on Linux and `osascript` on macOS. Windows has no notifications here, and `notify!` is `Err(OpenFailed("desktop notifications are not supported on Windows"))`. A target with a leading `-` is `Err(OpenFailed(...))` on every system (`xdg-open` would read it as an option, so write `./-name` for such a file), and the title and body of `Desktop.notify!` are never options.
 
 What `Desktop.open!` starts is on its own: the app never ends it, also when the task is canceled, its view goes or the app quits, and reads nothing of its output. The answer is `Ok({})` when the opener ended with exit code 0, or still runs after 5 s (it became the browser, or the program it opened, and runs until the user closes it). So `Ok` means handed over, not that anything is shown. Another exit code is `Err(OpenFailed("exit code N"))`, and an opener that cannot be started is `Err(OpenFailed("xdg-open"))`. A cancel ends the wait at once and leaves the opener. `Desktop.notify!` is the same, but has no limit: its answer comes when `notify-send` ends. To run a program the app controls, use `Process.run!` or `Process.spawn!`, which a cancel does kill.
 
@@ -656,6 +656,11 @@ tools/zig/zig build macos-engine                   # zig-out/lib/libboink_engine
 ```
 
 The app links on a Mac with the Swift host and the AppKit frameworks. Brief for the Mac build: [docs/BOINK_MACOS_HANDOVER.md](BOINK_MACOS_HANDOVER.md); targets and schema: [docs/TEMPLATE_TARGETS.md](TEMPLATE_TARGETS.md).
+
+No `boink` command makes a `.app` bundle or runs specs for your own app:
+
+- **A bundle.** `boink build` writes a program. Make the folder yourself, with `Info.plist`, the icon and `assets/`, and sign it with `codesign`. The steps are on the website page [A .app bundle](../site/content/macos/bundle.md). `scripts/macos.sh bundle APP` of this repository works for the apps in `examples/macos/` only.
+- **Tests.** Test the Roc code of your app with `expect` and `boink test`. The spec runners (`zig build macos-linux-spec`, `scripts/macos.sh spec`) run the examples of this repository.
 
 ## 8. Tests: TestHost and specs
 
