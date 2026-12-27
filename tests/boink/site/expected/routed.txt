@@ -52,11 +52,16 @@ style.css
 == _boink/boot.js
 import { mount } from '/docs/_boink/runtime.HASH.js';
 const f = document.getElementById('boink-flags');
-const at = location.pathname.slice(5) || '/';
+const served = f ? JSON.parse(f.textContent) : '';
+let booted = false;
 window.app = await mount({
   wasm: '/docs/_boink/app.HASH.wasm',
   root: document.getElementById('app'),
-  flags: f ? JSON.parse(f.textContent) : `${at}${location.search}${location.hash}\n${history.state?.i ?? 0}`,
+  // Read at each mount: a restart after a trap gets the address of now.
+  get flags() {
+    if (f && !booted) return (booted = true), served;
+    return [`${location.pathname.slice(5) || '/'}${location.search}${location.hash}`, history.state?.i ?? 0, ...served.split('\n').slice(2)].join('\n');
+  },
   hydrate: !!f,
   check: false,
   storagePrefix: '/docs:',

@@ -41,11 +41,13 @@ d2FzbSBieXRlcyBvbmU=
     return { locks };
 == boot
 const b64 = document.getElementById('boink-wasm').textContent;
-const at = location.protocol === 'file:' ? location.hash.slice(1) || '/' : (location.pathname.slice(5) || '/') + location.search + location.hash;
 window.app = await mount({
   wasm: Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
   root: document.getElementById('app'),
-  flags: `${at}\n${history.state?.i ?? 0}`,
+  // Read at each mount: a restart after a trap gets the address of now.
+  get flags() {
+    return `${location.protocol === 'file:' ? location.hash.slice(1) || '/' : `${location.pathname.slice(5) || '/'}${location.search}${location.hash}`}\n${history.state?.i ?? 0}`;
+  },
   check: false,
   storagePrefix: 'app:',
   addons,

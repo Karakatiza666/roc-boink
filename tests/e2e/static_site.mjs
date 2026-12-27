@@ -25,7 +25,9 @@ function check(ok, what) {
 const shell = readFileSync(path.join(dist, 'index.html'), 'utf8');
 const wasmName = readdirSync(path.join(dist, '_boink')).find((f) => /^app\..*\.wasm$/.test(f));
 const module = await WebAssembly.compile(readFileSync(path.join(dist, '_boink', wasmName)));
-const boot = readFileSync(path.join(dist, '_boink', 'boot.js'), 'utf8').replace(
+// The boot as `boink build` wrote it: a routed app that is not exported.
+const built = readFileSync(path.join(dist, '_boink', 'boot.js'), 'utf8');
+const boot = built.replace(
   'hydrate: !!f,',
   "hydrate: !!document.getElementById('app').firstElementChild,\n  pages: /^\\/site(\\/form|\\/fade|\\/manual|\\/(docs|guide)\\/[^/]+)?$/,\n  title: 'Site',",
 ).replace('addons: { ', "addons: { pages: () => import('/site/_boink/pages.js'), ");
@@ -98,7 +100,7 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x').pathname;
   if (u === '/site/early.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(early);
   if (u === '/site/_boink/pages.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(pagesJs);
-  if (u === '/site/_boink/boot.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(boot);
+  if (u === '/site/_boink/boot.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(rules.built ? built : boot);
   if (/\.\w+$/.test(u)) {
     try {
       const data = readFileSync(path.join(dist, u.slice('/site/'.length).replace(/app\.other\.wasm$/, wasmName)));
@@ -116,7 +118,7 @@ const server = http.createServer(async (req, res) => {
   if (r.drop) return void req.socket.destroy();
   if (r.location) return void res.writeHead(302, { location: r.location }).end();
   const status = r.status ?? 200;
-  const body = r.body ?? (status === 404 ? '<!DOCTYPE html><title>404</title><h1 id="host">No such page</h1>' : p === '/live' ? shell : await fileOf(p));
+  const body = r.body ?? (status === 404 ? '<!DOCTYPE html><title>404</title><h1 id="host">No such page</h1>' : p === '/live' || rules.built ? shell.replace('<div id="app">', () => `${rules.flags ?? ''}<div id="app">`) : await fileOf(p));
   res.writeHead(status, { 'content-type': mime['.html'], 'cache-control': r.store === false ? 'no-store' : 'max-age=600' }).end(body);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -475,6 +477,40 @@ await test('a restart after a trap', '/docs/a', async (s, ok) => {
   await s.click('to-b');
   ok(await s.doc('b'), 'links work');
 }, { errors: ['trap', 'unreachable', 'RuntimeError'] });
+
+// With no `pages`, only the boot's flags give a fresh instance its URL. `flags`: the page is one that
+// a server rendered, with a `boink-flags` element of its first URL (the app mounts, as `#app` is empty).
+for (const [kind, flags] of [['a routed app', ''], ['a server-rendered app', `<script type="application/json" id="boink-flags">${JSON.stringify('/docs/a\n0')}</script>`]])
+  await test(`${kind}, restarts after traps`, '/docs/a', async (s, ok) => {
+    const at = async (what, url, index) => {
+      const want = JSON.stringify({ url, where: `${url} at ${index}` });
+      let got;
+      const all = await until(async () => { const n = await s.now(); return (got = JSON.stringify({ url: n.url, where: n.where })) === want; });
+      ok(all, `${what}${all ? '' : ` (${got}, not ${want})`}`);
+    };
+    // Until the fresh instance has mounted: its nodes are new ones.
+    const trap = async () => {
+      await s.page.evaluate(() => (document.querySelector('#trap').old = true));
+      await s.click('trap');
+      await until(() => s.page.evaluate(() => document.querySelector('#trap')?.old === undefined));
+      // Its router takes over from the old one just after that.
+      await pause(100);
+    };
+    await s.click('to-mixed');
+    await s.click('to-b');
+    await s.page.evaluate(() => history.replaceState(history.state, '', '/site/docs/b?q=1#part'));
+    await trap();
+    await at('the fresh instance is at the address', '/docs/b?q=1#part', 2);
+    await s.click('to-other');
+    await at('a link works', '/docs/other', 3);
+    await trap();
+    await at('a second restart is at the new address', '/docs/other', 3);
+    await s.page.goBack();
+    await at('Back works', '/docs/b?q=1#part', 2);
+    await s.page.goForward();
+    await at('Forward works', '/docs/other', 3);
+    ok(s.seen.loads === 1, `with no page load (${log})`);
+  }, { init: () => { rules.built = true; rules.flags = flags; }, errors: ['trap', 'unreachable', 'RuntimeError'] });
 
 // ---- a page load of the browser ----
 
