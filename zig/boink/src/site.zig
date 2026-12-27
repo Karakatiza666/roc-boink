@@ -81,12 +81,12 @@ const render_mark = "boink:core.Render";
 const controls_mark = "boink:core.Controls";
 
 /// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs` and `controls` only with their mark in the wasm.
-/// `pages` (pages.js) is for a site with `.export` only, which boink does not have yet.
+/// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`.
 fn usedAddons(a: Allocator, in: Input) !Input {
     var keep: std.ArrayList(Addon) = .empty;
     const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else !std.mem.eql(u8, ad.name, "pages");
+        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else true;
         if (used) try keep.append(a, ad);
     }
     var out = in;
@@ -527,7 +527,7 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     const hash = in.web.urls == .hash;
     try o.print(a, "import {{ mount }} from '{s}{s}';\n", .{ here, runtime_name });
     if (in.exported != null) {
-        try o.appendSlice(a, "const mark = (name) => document.querySelector(`meta[name=\"boink-${name}\"]`);\n");
+        try o.appendSlice(a, "const root = document.getElementById('app');\n");
     } else if (routed) try o.appendSlice(a, "const f = document.getElementById('boink-flags');\n");
     if (routed and !hash) {
         const cut = if (std.mem.eql(u8, in.web.base, "/")) 0 else in.web.base.len;
@@ -537,13 +537,14 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     if (rel) {
         try o.print(a, "  wasm: new URL('{s}{s}', import.meta.url).href,\n", .{ here, wasm_name });
     } else try o.print(a, "  wasm: '{s}{s}',\n", .{ here, wasm_name });
-    try o.appendSlice(a, "  root: document.getElementById('app'),\n");
+    try o.appendSlice(a, if (in.exported != null) "  root,\n" else "  root: document.getElementById('app'),\n");
     if (in.exported) |x| {
-        // The page is in the file, unless it is the empty shell. ` 404` after the history index: the
+        // The page is in the file. In the empty shell there is nothing, or what the author wrote there:
+        // hydration takes that out. ` 404` after the history index: the
         // host has no file for this URL (`exportm.lost_mark`, routes.zig `pinned`).
-        const mark = if (x.pinned) "${mark('404') ? ' 404' : ''}" else "";
+        const mark = if (x.pinned) "${document.querySelector('meta[name=\"boink-404\"]') ? ' 404' : ''}" else "";
         if (routed) try o.print(a, "  flags: `${{at}}${{location.search}}${{location.hash}}\\n${{history.state?.i ?? 0}}{s}`,\n", .{mark}) else try o.appendSlice(a, "  flags: '',\n");
-        try o.appendSlice(a, "  hydrate: !mark('empty'),\n");
+        try o.appendSlice(a, "  hydrate: root.hasChildNodes(),\n");
         if (try pagesOf(a, in)) |re| try o.print(a, "  pages: /{s}/,\n", .{re});
         try o.print(a, "  title: {s},\n", .{try std.json.Stringify.valueAlloc(a, title, .{})});
     } else if (!routed) {

@@ -12,6 +12,7 @@ pages = Nav.docs.keep_if(|d| d.slug != "a b/ü").map(|d| { slug: d.slug })
 
 <article>
 	<boink:title>{Nav.title(params.slug)}</boink:title>
+	<boink:head><meta name="description" content="About {Nav.title(params.slug)}" /></boink:head>
 	<h1>{Nav.title(params.slug)}</h1>
 	<p>{Nav.text(params.slug)}</p>
 	<button id="count" onclick={|_| n = n + 1}>{n}</button>

@@ -53,15 +53,17 @@ hasnt "$page" 'name="boink-' site
 cmp "$page" "$dist/docs/intro/index.html" || bad "site: the two files of a page differ"
 has "$dist/index.html" '<h1>Home</h1>' site
 has "$dist/index.html" '<title>The site &amp; more</title>' site
-has "$dist/members.html" '<meta name="boink-empty">' site
 has "$dist/members.html" 'Wait <main>...</main></main>' site
 hasnt "$dist/members.html" 'boink-404' site
 ! grep -rqF SECRET "$dist" --include='*.html' || bad "site: a hidden page is in a file"
 has "$dist/404.html" '<meta name="boink-404">' site
 has "$dist/404.html" '<title>Not found</title>' site
-hasnt "$dist/404.html" 'boink-empty' site
 [ ! -e "$dist/_redirects" ] && [ ! -e "$dist/_boink_shell" ] || bad "site: a rewrite"
 has "$dist/_headers" '/site/docs/:slug' site
+# A tag of a page takes the place of the shell's one, which the other pages keep for the router to swap.
+[ "$(grep -c 'name="description"' "$page")" = 1 ] || bad "site: not one description"
+has "$page" '<meta name="description" content="About Intro &amp;' site
+has "$dist/index.html" '<meta data-boink-head name="description" content="The site">' site
 
 cp "$doc" "$work/doc"
 sed -i 's/d.slug != "a b\/ü"/d.slug == "intro"/' "$doc"
@@ -80,6 +82,7 @@ sed 's/^pages = .*/pages = [{ slug: "intro" }, { slug: "intro" }, { slug: "" }]/
 if build page; then bad "page: exit 0"; fi
 has "$work/page.log" 'EXPORT PAGE' page
 has "$work/page.log" 'has the URL /docs/intro, and so has the value `{ slug: "intro" }`. Give each URL one time.' page
+has "$work/page.log" '| pages : List(' page
 [ "$(grep -c 'EXPORT PAGE' "$work/page.log")" = 2 ] || { bad "page: not two messages"; cat "$work/page.log"; }
 sums | cmp - "$work/before" || bad "page: the site changed"
 
@@ -88,7 +91,7 @@ good open
 has "$work/open.log" '(2 pages rendered, 404.html is the empty page; 200 rewrites for docs/[slug])' open
 has "$work/open.log" 'not rendered: docs/[slug] (no `pages`; 404.html answers it)' open
 has "$dist/_redirects" '/site/docs/:slug  /site/_boink_shell/  200' open
-has "$dist/404.html" '<meta name="boink-empty">' open
+has "$dist/404.html" 'Wait <main>...</main></main>' open
 hasnt "$dist/404.html" 'boink-404' open
 cmp "$dist/404.html" "$dist/_boink_shell/index.html" || bad "open: the shell"
 has "$dist/index.html" '<h1>Home</h1>' open
@@ -103,7 +106,7 @@ sed -i 's/\.export({ origin: "https:\/\/example.com" })//' "$app/Build.roc"
 good without
 has "$work/without.log" 'dist/ (index.html, ' without
 hasnt "$dist/index.html" '<h1>Home</h1>' without
-for w in pages: title: boink-404 mark; do hasnt "$dist/_boink/boot.js" "$w" without; done
+for w in pages: title: boink-404; do hasnt "$dist/_boink/boot.js" "$w" without; done
 [ ! -e "$dist/docs" ] || bad "without: a page is left"
 
 for k in 'hash|Web.site("dist").urls(Hash).export({})|A page with a hash URL has no file of its own.' \

@@ -183,8 +183,9 @@ export function pages(site) {
       for (const e of old) now.some((n) => n.isEqualNode(e)) || e.remove();
       for (const n of now) old.some((e) => e.isEqualNode(n)) || document.head.append(document.importNode(n, true));
       site.title(d?.title);
-      // The page that the browser loaded is not among the kept ones yet.
-      if (hasFile(from)) fileOf(pathOf(from), true).catch(() => {});
+      // The page that the browser loaded is not among the kept ones yet. `404.html` is no file of its URL:
+      // on the way back the browser loads it again.
+      if (hasFile(from) && !document.querySelector('meta[name="boink-404"]')) fileOf(pathOf(from), true).catch(() => {});
       return true;
     };
 

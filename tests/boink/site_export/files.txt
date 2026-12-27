@@ -4,6 +4,7 @@
 ./_boink/app.HASH.wasm
 ./_boink/boot.js
 ./_boink/locks.HASH.js
+./_boink/pages.HASH.js
 ./_boink/pointer.HASH.js
 ./_boink/router.HASH.js
 ./_boink/runtime.HASH.js

@@ -111,30 +111,33 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
     p.mr.init(a, io, p.buf.toStreams(), &.{ p.child.stdout.?, p.child.stderr.? });
     defer p.mr.deinit();
     const say = struct {
-        fn f(al: Allocator, e: *std.ArrayList(u8), opt: Options, page: []const u8, title: []const u8, text: []const u8) !void {
+        fn f(al: Allocator, ioo: Io, e: *std.ArrayList(u8), opt: Options, page: []const u8, title: []const u8, text: []const u8) !void {
             const file = if (page.len == 0) "app.roc" else try std.fmt.allocPrint(al, "{s}/Page.boink", .{page});
-            var d: diagm.Diag = .{ .gpa = al, .file = try routesm.shown(al, opt.app_dir, file), .src = "" };
-            if (d.report(0, title, "{s}", .{text}) == error.OutOfMemory) return error.OutOfMemory;
+            const src = Io.Dir.cwd().readFileAlloc(ioo, try std.fs.path.join(al, &.{ opt.app_dir, file }), al, .limited(16 << 20)) catch "";
+            var d: diagm.Diag = .{ .gpa = al, .file = try routesm.shown(al, opt.app_dir, file), .src = src };
+            // The values come from `pages`; a crash has no place.
+            const at = if (std.mem.eql(u8, title, "EXPORT PAGE")) std.mem.indexOf(u8, src, "\npages") else null;
+            if (d.report(if (at) |k| k + 1 else 0, title, "{s}", .{text}) == error.OutOfMemory) return error.OutOfMemory;
             try e.appendSlice(al, d.out.items);
         }
     }.f;
     const list = try p.ask(.{ .op = "pages" });
     if (list.crash) |text| {
-        try say(a, err, o, "", "EXPORT CRASH", try std.fmt.allocPrint(a, "The list of the pages: {s}", .{text}));
+        try say(a, io, err, o, "", "EXPORT CRASH", try std.fmt.allocPrint(a, "The list of the pages: {s}", .{text}));
         return null;
     }
     const pages = try a.alloc(Page, list.pages.len);
     for (list.pages, pages) |l, *g| g.* = .{ .at = l, .path = "" };
     var bad = false;
     for (try check(a, pages)) |x| {
-        try say(a, err, o, x.page, "EXPORT PAGE", x.text);
+        try say(a, io, err, o, x.page, "EXPORT PAGE", x.text);
         bad = true;
     }
     if (bad) return null;
     for (pages) |*g| {
         const r = try p.ask(.{ .op = "render", .url = g.at.url });
         if (r.crash) |text| {
-            try say(a, err, o, g.at.page, "EXPORT CRASH", try std.fmt.allocPrint(a, "{s}: {s}", .{ g.at.url, text }));
+            try say(a, io, err, o, g.at.page, "EXPORT CRASH", try std.fmt.allocPrint(a, "{s}: {s}", .{ g.at.url, text }));
             return null;
         }
         g.moved = r.moved;
@@ -144,7 +147,7 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
     if (o.lost) {
         const r = try p.ask(.{ .op = "not_found", .url = "/404" });
         if (r.crash) |text| {
-            try say(a, err, o, "", "EXPORT CRASH", try std.fmt.allocPrint(a, "The not-found page, for 404.html: {s}", .{text}));
+            try say(a, io, err, o, "", "EXPORT CRASH", try std.fmt.allocPrint(a, "The not-found page, for 404.html: {s}", .{text}));
             return null;
         }
         // A guard of the root layout: the empty shell.
@@ -214,11 +217,9 @@ pub fn sitePaths(a: Allocator, path: []const u8) ![]const []const u8 {
 
 // ---- the shell ----
 
-/// The marks that the boot reads (site.zig `bootText`). `lost_mark`: the host sends this file for a
-/// URL with no file, so it is `404.html` or the page of a rewrite. `empty_mark`: no page is in
-/// `#app`, only what the author wrote there, so there is nothing to hydrate.
+/// The mark of a file that the host sends for a URL with no file: `404.html` and the page of a
+/// rewrite. The boot reads it (site.zig `bootText`).
 pub const lost_mark = "<meta name=\"boink-404\">\n";
-pub const empty_mark = "<meta name=\"boink-empty\">\n";
 
 /// Where a page's parts go in a shell.
 pub const Shell = struct {
@@ -331,7 +332,8 @@ pub const Shell = struct {
 
     /// The shell with no page, for a host's answer to a URL with no file.
     pub fn empty(s: Shell, a: Allocator, marked: bool) ![]const u8 {
-        return std.mem.concat(a, u8, &.{ s.text[0..s.head], if (marked) lost_mark else "", empty_mark, s.text[s.head..] });
+        if (!marked) return s.text;
+        return std.mem.concat(a, u8, &.{ s.text[0..s.head], lost_mark, s.text[s.head..] });
     }
 
     /// The title of the shell as text ("" for none): the router shows it on a page that has none.
@@ -542,8 +544,8 @@ test "export: a page in the shell: the title escaped, head and body as they are,
         try s.page(a, .{ .title = "A <b> & \"c\"", .head = "<meta name=\"d\">", .body = "<p>$& \\1</p>" }, false),
     );
     try has(try s.page(a, .{ .body = "<p>y</p>" }, true), "<title lang=en>Mine &amp; yours</title><meta name=\"boink-404\">\n</HEAD>");
-    try has(try s.empty(a, false), "</title><meta name=\"boink-empty\">\n</HEAD>");
-    try has(try s.empty(a, true), "</title><meta name=\"boink-404\">\n<meta name=\"boink-empty\">\n</HEAD>");
+    try testing.expectEqualStrings(text, try s.empty(a, false));
+    try has(try s.empty(a, true), "</title><meta name=\"boink-404\">\n</HEAD>");
     // No title in the shell; a `<title>` of an SVG in the body is not the page's.
     const bare = Shell.of("<head></head><svg><title>s</title></svg><div id='app'></div>").?;
     try testing.expectEqualStrings("", try bare.ownTitle(a));
