@@ -65,6 +65,7 @@ const where = (page) => {
 {
   const p = await open(`${origin}/about`);
   check(await shows(p, 'About'), 'Path file over HTTP: a route URL opened directly shows its page');
+  check(!(await p.page.textContent('#app')).includes('Loading'), 'Path file over HTTP: the text of the shell in #app goes when the app starts');
   await p.page.click('nav a[href="/"]');
   check((await shows(p, 'Home')) && where(p.page) === '/', `Path file over HTTP: a link is a push, no fragment (${where(p.page)})`);
   await p.page.goBack();

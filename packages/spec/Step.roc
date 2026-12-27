@@ -729,13 +729,16 @@ Step := [
 			_ => Bool.False
 		}
 
-	## The host lines the macOS runner reads (LD3M): `sim` (no record mode: nothing to do) and
-	## `expect running N` (the running tasks), the task layer's lines of DVUI.
+	## The host lines the macOS runner reads (LD3M): `sim` (no record mode: nothing to do),
+	## `expect running N` (the running tasks), the task layer's lines of DVUI, and
+	## `expect fork-copies N` and `expect job-copies N` (the lists the job glue copied).
 	macos_host : List(Str) -> Bool
 	macos_host = |words|
 		match words {
 			["sim"] => Bool.True
 			["expect", "running", n] => U64.from_str(n).is_ok()
+			["expect", "fork-copies", n] => U64.from_str(n).is_ok()
+			["expect", "job-copies", n] => U64.from_str(n).is_ok()
 			_ => Bool.False
 		}
 
@@ -1085,6 +1088,12 @@ Step := [
 			# The frame counters (BOINK_SPECS 6.23).
 			["frame-stats", "reset"] => Bool.True
 			["expect", "frame-stats", _, n] | ["expect", "frame-stats", _, "max", n] => U64.from_str(n).is_ok()
+			# The copy counters of perf-010 (BOINK_SPECS 6.25): state lists (T5), the frame boundary
+			# (T7) and the service steps (T4).
+			["expect", "state-lists", _, n] | ["expect", "state-lists", _, "max", n] => U64.from_str(n).is_ok()
+			["expect", "copies", _, n] | ["expect", "copies", _, "max", n] => U64.from_str(n).is_ok()
+			["service-stats", "reset"] => Bool.True
+			["expect", "service-stats", _, n] | ["expect", "service-stats", _, "max", n] => U64.from_str(n).is_ok()
 			["expect", "fatal", _] | ["expect", "live", _] | ["expect", "locks", _] => Bool.True
 			["expect", "jspi", w] => w == "present" or w == "absent"
 			["type", _, _] | ["clipboard", _] => Bool.True

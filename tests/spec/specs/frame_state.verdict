@@ -1,0 +1,45 @@
+test "frame state: a state list kept in place, then held twice and copied each turn"
+ok 1 advance 16
+ok 2 wait 10
+ok 3 advance 16
+ok 4 wait 10
+ok 5 advance 16
+ok 6 wait 10
+ok 7 host "frame-stats" "reset"
+ok 8 advance 16
+ok 9 wait 10
+ok 10 advance 16
+ok 11 wait 10
+ok 12 advance 16
+ok 13 wait 10
+ok 14 host "expect" "frame-stats" "turns" "3"
+ok 15 host "expect" "frame-stats" "moved" "0"
+ok 16 host "expect" "frame-stats" "shared" "0"
+ok 17 host "expect" "frame-stats" "allocs" "max" "2"
+ok 18 host "expect" "frame-stats" "bytes" "max" "140"
+ok 19 host "expect" "frame-stats" "largest" "max" "72"
+ok 20 host "expect" "state-lists" "watched" "2"
+ok 21 host "expect" "state-lists" "turns" "3"
+ok 22 host "expect" "state-lists" "moved" "0"
+ok 23 host "expect" "state-lists" "shared" "0"
+ok 24 click css "#show"
+ok 25 expect-text css "#shown" "turned"
+ok 26 click css "#hold"
+ok 27 advance 16
+ok 28 wait 10
+ok 29 advance 16
+ok 30 wait 10
+ok 31 host "frame-stats" "reset"
+ok 32 advance 16
+ok 33 wait 10
+ok 34 advance 16
+ok 35 wait 10
+ok 36 advance 16
+ok 37 wait 10
+ok 38 host "expect" "frame-stats" "turns" "3"
+ok 39 host "expect" "frame-stats" "largest" "8008"
+ok 40 host "expect" "state-lists" "watched" "3"
+ok 41 host "expect" "state-lists" "moved" "3"
+ok 42 host "expect" "state-lists" "shared" "3"
+ok 43 expect-law
+passed 43 of 43

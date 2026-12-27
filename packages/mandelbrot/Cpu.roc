@@ -465,6 +465,18 @@ expect {
 		and at({ ..stretched, look: 0 }, close) == 24 * 65536
 }
 
+# Each of the four corners has to be finished, also where the counts are so low that an
+# unfinished one is within 16 of the others.
+expect {
+	stretched = { ..one_to_one, ratio: 0.5, width: 5 }
+	at = |counts| look_at(stretched, counts, 6).word
+	at([4, 6, 0, 6, 8, 0, 0, 0, 0]) == 6 * 65536
+		and at([0, 6, 0, 6, 8, 0, 0, 0, 0]) == 8 * 65536
+		and at([4, 0, 0, 6, 8, 0, 0, 0, 0]) == 8 * 65536
+		and at([4, 6, 0, 0, 8, 0, 0, 0, 0]) == 8 * 65536
+		and look_at(stretched, [4, 8, 0, 6, 0, 0, 0, 0, 0], 1).word == 8 * 65536
+}
+
 # A pixel that shows the first one of its block takes its slope from the blocks about it, over
 # the pixels of a block.
 expect {

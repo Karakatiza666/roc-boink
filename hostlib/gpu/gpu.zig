@@ -6,8 +6,8 @@
 //! symbol. The host gives the allocator (thread-safe), a wake function and the native surfaces.
 //!
 //! Threads (6.2): every `wgpu-native` call runs on the one GPU thread of a `Service` (G), never on
-//! a fiber stack, or on the present thread P of the DVUI GPU host (`present.zig`) under the device
-//! lock (`DeviceLock`). The host thread calls `submit` (the request is copied), then waits for `wake(ctx,
+//! a fiber stack, or on the present thread P of the DVUI GPU host (`present.zig`), which takes the
+//! device locks (`DeviceLock`) where it needs them. The host thread calls `submit` (the request is copied), then waits for `wake(ctx,
 //! ticket)` (called on the GPU thread) and takes the answer with `take`. `free`, `endScope` and the
 //! surface events are queued in order with the requests, so the handle table, the owners and the
 //! pipeline cache (`table.zig`) belong to the GPU thread alone.
@@ -32,6 +32,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const table = @import("table.zig");
+const bindcache = @import("bindcache.zig");
 pub const commands = @import("commands.zig");
 pub const c = @import("wgpu_c");
 
@@ -85,6 +86,163 @@ pub const Options = struct {
     /// The DVUI GPU host: a `none` surface has no screen texture, kind 130 draws nothing (P draws the
     /// canvas) and `screen` answers an error.
     no_screen: bool = false,
+    /// Error scopes around each frame list (perf-010 P7). Off: a frame list pushes no scope and
+    /// its errors come from the uncaptured-error callback while G encodes and submits it, with
+    /// no spin on the events. Null: on in Debug builds only. Task lists always have scopes.
+    frame_scopes: ?bool = null,
+    /// Tests: the event log of G and P (frame-pipelining.md 12.1). Null: no log.
+    log: ?*EventLog = null,
+    /// Tests: no staging ring; every payload goes through the queue (the path of a full ring).
+    no_ring: bool = false,
+};
+
+/// The gate of a frame list (frame-pipelining.md 4.4): for each canvas handle that a record
+/// handed and not yet submitted samples, the highest sequence number of such a record. P makes it
+/// under its lock when the list is queued (`Present.frameList`).
+pub const GateSnap = struct {
+    pub const max = 8;
+    handles: [max]u64 = undefined,
+    seqs: [max]u64 = undefined,
+    n: u8 = 0,
+    /// A record sampled more canvases than fit: every list that writes a surface waits for `all_seq`.
+    all: bool = false,
+    /// P's count of handed records when the list was queued (the global gate); 0: no gate.
+    all_seq: u64 = 0,
+
+    pub fn add(sn: *GateSnap, handle: u64, seq: u64) void {
+        for (sn.handles[0..sn.n], 0..) |h, i| if (h == handle) {
+            sn.seqs[i] = @max(sn.seqs[i], seq);
+            return;
+        };
+        if (sn.n == max) {
+            sn.all = true;
+            return;
+        }
+        sn.handles[sn.n] = handle;
+        sn.seqs[sn.n] = seq;
+        sn.n += 1;
+    }
+};
+
+/// The surfaces that a frame list writes (render pass targets and storage textures of
+/// dispatches): at most 8, else `all`.
+pub const WriteSet = struct {
+    handles: [8]u64 = undefined,
+    n: u8 = 0,
+    all: bool = false,
+
+    fn add(ws: *WriteSet, handle: u64) void {
+        for (ws.handles[0..ws.n]) |h| if (h == handle) return;
+        if (ws.n == ws.handles.len) {
+            ws.all = true;
+            return;
+        }
+        ws.handles[ws.n] = handle;
+        ws.n += 1;
+    }
+
+    fn has(ws: *const WriteSet, handle: u64) bool {
+        if (ws.all) return true;
+        for (ws.handles[0..ws.n]) |h| if (h == handle) return true;
+        return false;
+    }
+};
+
+/// The counts of the pipelining of G and P (frame-pipelining.md 12.1), under the service lock.
+pub const PipeStats = struct {
+    /// Frame lists that waited at least one round for their gate.
+    gate_waits: u64 = 0,
+    /// Frame lists that ran while the global gate (all records handed before them) would have
+    /// held them.
+    gate_open_early: u64 = 0,
+    /// Rounds of G deferred because P had the device lock.
+    g_deferred: u64 = 0,
+    /// Broadcasts of `frame_cv` (a change of `frame_run`, a loss, the end of G).
+    frame_signals: u64 = 0,
+    /// Wakes of the waiters of `frame_cv` (each return from a wait).
+    frame_wakes: u64 = 0,
+    /// The threads that wait in `waitFrameRun` now.
+    frame_waiters: u32 = 0,
+    /// Blocking polls of G (a wait for the GPU in a round).
+    g_wait_polls: u64 = 0,
+};
+
+/// A test log of ordered events of G and P: a fixed ring under its own lock. Tests assert the
+/// order of events, never a time.
+pub const EventLog = struct {
+    pub const Who = enum(u8) { g, p, ui };
+    pub const Ev = enum(u8) { list_run, list_submit, rec_take, rec_submit, acquire, present, gate_wait, g_deferred, answer, g_wait_poll };
+    pub const Entry = struct { thread: Who, ev: Ev, seq: u64, handle: u64 };
+    pub const cap = 4096;
+
+    m: Lock = .{},
+    items: [cap]Entry = undefined,
+    n: usize = 0,
+
+    pub fn add(l: *EventLog, thread: Who, ev: Ev, seq: u64, handle: u64) void {
+        l.m.lock();
+        defer l.m.unlock();
+        if (l.n == cap) return;
+        l.items[l.n] = .{ .thread = thread, .ev = ev, .seq = seq, .handle = handle };
+        l.n += 1;
+    }
+
+    /// The place of the first `ev` with `seq`, else null.
+    pub fn find(l: *EventLog, ev: Ev, seq: u64) ?usize {
+        l.m.lock();
+        defer l.m.unlock();
+        for (l.items[0..l.n], 0..) |e, i| if (e.ev == ev and e.seq == seq) return i;
+        return null;
+    }
+
+    pub fn count(l: *EventLog, ev: Ev) usize {
+        l.m.lock();
+        defer l.m.unlock();
+        var k: usize = 0;
+        for (l.items[0..l.n]) |e| k += @intFromBool(e.ev == ev);
+        return k;
+    }
+
+    pub fn clear(l: *EventLog) void {
+        l.m.lock();
+        defer l.m.unlock();
+        l.n = 0;
+    }
+};
+
+/// The counts of the replay (docs/design/perf/bindgroup-cache.md 7): totals of every list, and
+/// those of the last frame list.
+pub const ListStats = struct {
+    /// Bind groups made for dispatches (cache misses).
+    bind_groups_made: u64 = 0,
+    /// Dispatch records encoded.
+    dispatches: u64 = 0,
+    /// The last frame list: bind groups made, dispatches.
+    last_bind_groups: u32 = 0,
+    last_dispatches: u32 = 0,
+    /// The bind groups in the cache at the end of the last list.
+    cached_groups: u32 = 0,
+    /// CPU bytes copied for command lists (perf-010 P5): the copy of a list that the service
+    /// does not hold by reference, the payload bytes put into the staging ring, and the bytes
+    /// given to `wgpuQueueWriteBuffer` or `wgpuQueueWriteTexture` (wgpu copies them once).
+    bytes_copied: u64 = 0,
+    /// The last frame list: CPU bytes copied, and its payload bytes (the data of its
+    /// `WriteBuffer` records and the rows of its `WriteTexture` records).
+    last_copied: u64 = 0,
+    last_payload: u64 = 0,
+    /// Chunks of the staging ring made so far, and lists that found no free chunk (they write
+    /// through the queue).
+    ring_chunks_made: u64 = 0,
+    ring_misses: u64 = 0,
+};
+
+/// A frame list that the service holds by reference, not by copy (`Service.frameListHeld`): G
+/// calls `release` once when it no longer reads the bytes (on G, or on the host thread in
+/// `stop`). The host frees the list then; it must not change the bytes before.
+pub const Held = struct {
+    ctx: ?*anyopaque = null,
+    release: *const fn (ctx: ?*anyopaque, token: u64) void,
+    token: u64,
 };
 
 /// Why the device could not be made, once a kind has answered it (`Service.openFail`).
@@ -123,7 +281,7 @@ pub const Answer = struct {
 
 // ------------------------------------------------------------------ the host side
 
-const Op = enum { kind, free, end_scope, cancel, surface_ready, surface_resized, surface_gone, screen, frame_list, hold, lose, sleep, stop };
+const Op = enum { kind, free, end_scope, cancel, surface_ready, surface_resized, surface_gone, screen, frame_list, hold, lose, sleep, latch, stop };
 
 const Job = struct {
     op: Op,
@@ -137,10 +295,16 @@ const Job = struct {
     w: u32 = 0,
     h: u32 = 0,
     arrival: bool = false,
-    /// A frame list runs when P's count of records reaches this (0: at once).
-    gate: u64 = 0,
+    /// A frame list: the records of P that it waits for (`GateSnap`; `all_seq` 0: none).
+    snap: GateSnap = .{},
+    /// A frame list: the count of P that its gate needs, once G has worked it out.
+    need: ?u64 = null,
     /// A parked kind 125 or 136 that runs now: it is not parked again.
     unparked: bool = false,
+    /// A frame list waited for its gate at least once (`gate_waits`).
+    gate_waited: bool = false,
+    /// A frame list held by reference: `body` is the host's, not the service's.
+    held: ?Held = null,
 };
 
 pub const Service = struct {
@@ -148,7 +312,17 @@ pub const Service = struct {
     opts: Options,
     thread: ?Thread = null,
     lock: Lock = .{},
-    cond: Cond = .{},
+    /// G waits here for a job, a kick (P's count of records or the device lock changed) or the
+    /// test latch. One condition variable per wait reason (frame-pipelining.md 10).
+    jobs_cv: Cond = .{},
+    /// The host waits here for answers and arrivals (`wait`, `waitFrame`).
+    answers_cv: Cond = .{},
+    /// P waits here for `frame_run` (`waitFrameRun`); also signaled on loss and stop.
+    frame_cv: Cond = .{},
+    /// Under the lock: bumped by `kick`. G, when it defers a round, waits until it changes.
+    kicks: u64 = 0,
+    /// Under the lock: a test latch job at the head of the queue waits while this is false.
+    latch_open: bool = true,
     jobs: std.ArrayList(Job) = .empty,
     /// Kinds 125 and 136 that wait for a free slab or for their place under `ahead`, in ask order.
     /// Under the lock: `cancel` takes one out before the GPU thread can run it.
@@ -169,8 +343,23 @@ pub const Service = struct {
     present_gate: ?*const std.atomic.Value(u64) = null,
     /// The frame number of the last frame list that G ran (submitted or refused).
     frame_run: u64 = 0,
-    /// Errors outside an error scope (P pushes none).
+    /// Under the lock: G left its loop (P's waits end).
+    g_done: bool = false,
+    /// Under the lock: G waits at a closed test latch.
+    at_latch: bool = false,
+    /// Errors outside an error scope (P pushes none), less those of a frame list that G
+    /// encodes with no scope (they are its report).
     uncaptured: std.atomic.Value(u32) = .init(0),
+    /// Under the lock.
+    stats: ListStats = .{},
+    /// Under the lock.
+    pipe: PipeStats = .{},
+    /// The canvas table (frame-pipelining.md 5.2): the storage texture of each surface handle,
+    /// with a reference of its own. G writes it; P reads it (`canvasTake`). Under `canvas_m`.
+    canvas_m: Lock = .{},
+    canvas_tab: std.AutoHashMapUnmanaged(u64, c.WGPUTexture) = .empty,
+    /// The canvas references that P holds now (`canvasTake` less `canvasGive`).
+    canvas_refs: std.atomic.Value(i64) = .init(0),
     /// GPU thread state.
     gpu: Gpu = undefined,
 
@@ -188,11 +377,14 @@ pub const Service = struct {
 
     /// Stop the thread; every handle and the device go. Answers not taken are dropped.
     pub fn stop(s: *Service) void {
+        s.lock.lock();
+        s.latch_open = true;
+        s.lock.unlock();
         s.push(.{ .op = .stop }) catch {
             // No memory for the job: stop by the flag.
             s.lock.lock();
             s.gpu.stopping = true;
-            s.cond.broadcast();
+            s.jobs_cv.broadcast();
             s.lock.unlock();
         };
         if (s.thread) |t| t.join();
@@ -237,7 +429,7 @@ pub const Service = struct {
         defer s.lock.unlock();
         while (true) {
             if (s.done.fetchRemove(ticket)) |kv| return kv.value;
-            s.cond.wait(&s.lock);
+            s.answers_cv.wait(&s.lock);
         }
     }
 
@@ -272,14 +464,27 @@ pub const Service = struct {
         return s.frameListAfter(list, frame, arrival, 0);
     }
 
-    /// `frameList` that runs only when P has submitted or skipped `gate` records (`present.zig`
-    /// gives the gate). The jobs behind it wait too, so the order stays.
+    /// `frameList` that runs only when P has submitted or skipped `gate` records. The jobs behind
+    /// it wait too, so the order stays.
     pub fn frameListAfter(s: *Service, list: []const u8, frame: u64, arrival: bool, gate: u64) !void {
+        return s.frameListGated(list, frame, arrival, .{ .all = true, .all_seq = gate });
+    }
+
+    /// `frameList` with a per-surface gate (`present.zig` gives the snapshot): it waits only for
+    /// the records that sample a surface that it writes. The jobs behind it wait too.
+    pub fn frameListGated(s: *Service, list: []const u8, frame: u64, arrival: bool, snap: GateSnap) !void {
         const b = try s.gpa.dupe(u8, list);
-        s.push(.{ .op = .frame_list, .num = frame, .body = b, .arrival = arrival, .gate = gate }) catch |e| {
+        s.push(.{ .op = .frame_list, .num = frame, .body = b, .arrival = arrival, .snap = snap }) catch |e| {
             s.gpa.free(b);
             return e;
         };
+    }
+
+    /// `frameListGated` with no copy of the list (perf-010 P5): the service reads `list` until it
+    /// calls `held.release` (once, also when the list does not run or the service stops). On an
+    /// error nothing is queued and `release` is not called.
+    pub fn frameListHeld(s: *Service, list: []const u8, frame: u64, arrival: bool, snap: GateSnap, held: Held) !void {
+        try s.push(.{ .op = .frame_list, .num = frame, .body = @constCast(list), .arrival = arrival, .snap = snap, .held = held });
     }
 
     // ---------------------------------------------------------------- for the present thread P
@@ -310,22 +515,45 @@ pub const Service = struct {
         s.present_gate = gate;
     }
 
-    /// Wake G (P's count of records changed).
+    /// P stops (`Present.stop`, after its join and before it frees the count): every gate is open
+    /// from now on, and G no longer reads the count. A gated list that G has not run yet runs.
+    pub fn detachPresent(s: *Service) void {
+        s.lock.lock();
+        defer s.lock.unlock();
+        s.present_gate = null;
+        s.kicks +%= 1;
+        s.jobs_cv.broadcast();
+    }
+
+    /// A count of records is attached (tests).
+    pub fn presentAttached(s: *Service) bool {
+        s.lock.lock();
+        defer s.lock.unlock();
+        return s.present_gate != null;
+    }
+
+    /// Wake G (P's count of records or the device lock changed).
     pub fn kick(s: *Service) void {
         s.lock.lock();
-        s.cond.broadcast();
+        s.kicks +%= 1;
+        s.jobs_cv.broadcast();
         s.lock.unlock();
     }
 
     /// Wait until G has run the frame list of `frame` (true), or the device is lost or `ms` passed.
+    /// G signals `frame_cv` when `frame_run` changes, on a loss and at its end: no polling quantum.
     pub fn waitFrameRun(s: *Service, frame: u64, ms: u32) bool {
         s.lock.lock();
         defer s.lock.unlock();
-        var waited: u32 = 0;
+        const end = monoNs() + @as(u64, ms) * std.time.ns_per_ms;
+        s.pipe.frame_waiters += 1;
+        defer s.pipe.frame_waiters -= 1;
         while (s.frame_run < frame) {
-            if (s.gpu.isLost() or s.gpu.stopping or waited >= ms) return false;
-            s.cond.timedWait(&s.lock, 10);
-            waited += 10;
+            if (s.gpu.isLost() or s.gpu.stopping or s.g_done) return false;
+            const now = monoNs();
+            if (now >= end) return false;
+            s.frame_cv.timedWait(&s.lock, @intCast(@max((end - now) / std.time.ns_per_ms, 1)));
+            s.pipe.frame_wakes += 1;
         }
         return true;
     }
@@ -360,11 +588,26 @@ pub const Service = struct {
     pub const SurfaceError = Gpu.SurfaceError;
     pub const surfaceWhy = Gpu.surfaceWhy;
 
-    /// The texture that the kernels of the surface handle `id` write (a canvas), else null. P
-    /// only, with the device lock (G changes the table only in its rounds).
-    pub fn canvasTexture(s: *Service, id: u64) c.WGPUTexture {
-        const e = s.gpu.handles.get(id, .surface) orelse return null;
-        return e.obj.surface.storage;
+    /// The texture that the kernels of the surface handle `id` write (a canvas), with a reference
+    /// for the caller (P), else null. From the canvas table: P does not read G's handle table and
+    /// needs no device lock. Give it back with `canvasGive` after the submit that uses it.
+    pub fn canvasTake(s: *Service, id: u64) c.WGPUTexture {
+        s.canvas_m.lock();
+        defer s.canvas_m.unlock();
+        const t = s.canvas_tab.get(id) orelse return null;
+        lib.wgpuTextureAddRef(t);
+        _ = s.canvas_refs.fetchAdd(1, .monotonic);
+        return t;
+    }
+
+    pub fn canvasGive(s: *Service, t: c.WGPUTexture) void {
+        lib.wgpuTextureRelease(t);
+        _ = s.canvas_refs.fetchSub(1, .monotonic);
+    }
+
+    /// The canvas references that P holds now (tests).
+    pub fn canvasRefs(s: *Service) i64 {
+        return s.canvas_refs.load(.monotonic);
     }
 
     /// The arrivals since the last take (owned by the caller), else null: `body` is
@@ -389,8 +632,27 @@ pub const Service = struct {
         defer s.lock.unlock();
         while (true) {
             if (s.takeFrameLocked()) |a| return a;
-            s.cond.wait(&s.lock);
+            s.answers_cv.wait(&s.lock);
         }
+    }
+
+    /// The counts of the pipelining of G and P.
+    pub fn pipeStats(s: *Service) PipeStats {
+        s.lock.lock();
+        defer s.lock.unlock();
+        return s.pipe;
+    }
+
+    /// Test log: an event of G or P (no log: nothing).
+    pub fn note(s: *Service, thread: EventLog.Who, ev: EventLog.Ev, seq: u64, handle: u64) void {
+        if (s.opts.log) |l| l.add(thread, ev, seq, handle);
+    }
+
+    /// The bind groups and dispatches of the replay (under the lock).
+    pub fn listStats(s: *Service) ListStats {
+        s.lock.lock();
+        defer s.lock.unlock();
+        return s.stats;
     }
 
     pub fn submitCount(s: *Service) u64 {
@@ -413,6 +675,29 @@ pub const Service = struct {
     /// lock).
     pub fn testSleep(s: *Service, ms: u32) void {
         s.push(.{ .op = .sleep, .w = ms }) catch {};
+    }
+
+    /// Test hook: close the latch and queue a latch job. G stops at that job (without the device
+    /// lock) until `testOpenLatch`. The jobs behind it wait, in order.
+    pub fn testCloseLatch(s: *Service) void {
+        s.lock.lock();
+        s.latch_open = false;
+        s.lock.unlock();
+        s.push(.{ .op = .latch }) catch {};
+    }
+
+    pub fn testOpenLatch(s: *Service) void {
+        s.lock.lock();
+        s.latch_open = true;
+        s.jobs_cv.broadcast();
+        s.lock.unlock();
+    }
+
+    /// Test hook: G waits at a closed latch (the latch job is at the head and taken).
+    pub fn testAtLatch(s: *Service) bool {
+        s.lock.lock();
+        defer s.lock.unlock();
+        return s.at_latch;
     }
 
     /// Kind 127 (no wait): free any handle. A later use answers 9.
@@ -477,44 +762,67 @@ pub const Service = struct {
         s.lock.lock();
         defer s.lock.unlock();
         try s.jobs.append(s.gpa, j);
-        s.cond.broadcast();
+        s.jobs_cv.broadcast();
     }
 
     fn dropJob(s: *Service, j: *Job) void {
         s.gpa.free(j.text);
+        if (j.held) |h| {
+            j.held = null;
+            return h.release(h.ctx, h.token);
+        }
         s.gpa.free(j.body);
     }
 
     /// GPU thread: post an answer and wake the host.
     fn answer(s: *Service, ticket: u64, a: Answer) void {
+        s.note(.g, .answer, ticket, 0);
         s.lock.lock();
         s.done.put(s.gpa, ticket, a) catch {
             var x = a;
             x.deinit(s.gpa);
         };
-        s.cond.broadcast();
+        s.answers_cv.broadcast();
         s.lock.unlock();
         s.opts.wake(s.opts.ctx, ticket);
     }
 
-    /// A frame list with a gate waits for P's count of records.
-    fn gateOpen(s: *Service, j: *const Job) bool {
-        if (j.op != .frame_list or j.gate == 0) return true;
+    /// A frame list with a gate waits for P's count of records: up to the records that sample a
+    /// surface that the list writes (G, under the lock, at the head of the queue).
+    fn gateOpen(s: *Service, j: *Job) bool {
+        if (j.op != .frame_list or j.snap.all_seq == 0) return true;
         const g = s.present_gate orelse return true;
-        return g.load(.acquire) >= j.gate;
+        const done = g.load(.acquire);
+        if (done >= j.snap.all_seq) return true;
+        const need = j.need orelse blk: {
+            const n = s.gpu.gateNeed(j);
+            j.need = n;
+            break :blk n;
+        };
+        return done >= need;
     }
 
     fn threadMain(s: *Service) void {
-        // A round that could not run: the device lock was P's, or the first job waits for P.
+        // A round that could not run: the device lock was P's, or the first job waits for P. Then
+        // G waits for a kick (`kicks` changes): P's count of records or the device lock changed.
         var deferred = false;
+        var seen_kicks: u64 = 0;
+        var lost_woken = false;
         while (true) {
             s.lock.lock();
-            // While a map is pending the thread polls every millisecond; it never waits on one.
-            if (deferred) {
-                if (!s.gpu.stopping) s.cond.timedWait(&s.lock, 1);
-            } else if (s.gpu.inflight.items.len > 0 or s.parked.items.len > 0) {
-                if (s.jobs.items.len == 0 and !s.gpu.stopping) s.cond.timedWait(&s.lock, 1);
-            } else while (s.jobs.items.len == 0 and !s.gpu.stopping) s.cond.wait(&s.lock);
+            while (!s.gpu.stopping) {
+                if (s.jobs.items.len > 0 and s.jobs.items[0].op == .stop) break;
+                if (deferred) {
+                    if (s.kicks != seen_kicks) break;
+                } else if (s.jobs.items.len > 0) break;
+                // While a map is pending the thread polls every millisecond; it never waits on one
+                // (wgpu-native gives no event to wait on).
+                if (s.gpu.inflight.items.len > 0 or s.parked.items.len > 0) {
+                    s.jobs_cv.timedWait(&s.lock, 1);
+                    break;
+                }
+                s.jobs_cv.wait(&s.lock);
+            }
             deferred = false;
             if (s.jobs.items.len > 0 and s.jobs.items[0].op == .stop) {
                 var j = s.jobs.orderedRemove(0);
@@ -528,39 +836,85 @@ pub const Service = struct {
             }
             if (s.jobs.items.len > 0 and s.jobs.items[0].op == .sleep) {
                 const j = s.jobs.orderedRemove(0);
+                s.dev.dropWant();
                 var left = j.w;
-                while (left > 0) : (left -|= 5) s.cond.timedWait(&s.lock, 5);
+                while (left > 0) : (left -|= 5) s.jobs_cv.timedWait(&s.lock, 5);
                 s.lock.unlock();
                 continue;
             }
-            // Each round (a job and a poll) holds the device lock; G never waits for it.
-            if (!s.dev.tryG()) {
+            if (s.jobs.items.len > 0 and s.jobs.items[0].op == .latch) {
+                _ = s.jobs.orderedRemove(0);
+                s.dev.dropWant();
+                s.at_latch = true;
+                while (!s.latch_open and !s.gpu.stopping) s.jobs_cv.wait(&s.lock);
+                s.at_latch = false;
                 s.lock.unlock();
+                continue;
+            }
+            // Each round (a job, a poll, the parked jobs) holds the device locks that it needs; G
+            // never waits for them. Only a frame list with no error scope needs no `scope`.
+            seen_kicks = s.kicks;
+            // (A round with no job only polls the maps: no scope either.)
+            const scopeless = s.parked.items.len == 0 and (s.jobs.items.len == 0 or (s.jobs.items[0].op == .frame_list and !s.gpu.frameScopes()));
+            if (!s.dev.tryG(!scopeless)) {
+                s.pipe.g_deferred += 1;
+                s.lock.unlock();
+                s.note(.g, .g_deferred, 0, 0);
                 deferred = true;
                 continue;
             }
             var job: ?Job = null;
+            var gate_wait: ?u64 = null;
             if (s.jobs.items.len > 0) {
-                if (s.gateOpen(&s.jobs.items[0])) job = s.jobs.orderedRemove(0) else deferred = true;
+                const head = &s.jobs.items[0];
+                if (s.gateOpen(head)) {
+                    if (head.op == .frame_list and head.snap.all_seq > 0) {
+                        if (s.present_gate) |g| if (g.load(.acquire) < head.snap.all_seq) {
+                            s.pipe.gate_open_early += 1;
+                        };
+                    }
+                    job = s.jobs.orderedRemove(0);
+                } else {
+                    deferred = true;
+                    if (!head.gate_waited) {
+                        head.gate_waited = true;
+                        s.pipe.gate_waits += 1;
+                        gate_wait = head.num;
+                    }
+                }
             }
             s.lock.unlock();
+            if (gate_wait) |f| s.note(.g, .gate_wait, f, 0);
             var ran: ?u64 = null;
             if (job) |*j| {
-                if (j.op == .frame_list) ran = j.num;
+                if (j.op == .frame_list) {
+                    ran = j.num;
+                    s.note(.g, .list_run, j.num, 0);
+                }
                 s.gpu.run(j);
+                if (j.op == .frame_list) s.note(.g, .list_submit, j.num, 0);
                 s.dropJob(j);
             }
             s.gpu.poll();
             s.gpu.unpark();
             s.dev.unlockG();
             // After the poll: the arrivals of the list are out before the waiters wake.
-            if (ran) |f| {
+            const lost = s.gpu.isLost() and !lost_woken;
+            if (ran != null or lost) {
                 s.lock.lock();
-                s.frame_run = @max(s.frame_run, f);
-                s.cond.broadcast();
+                if (ran) |f| s.frame_run = @max(s.frame_run, f);
+                lost_woken = lost_woken or lost;
+                s.pipe.frame_signals += 1;
+                s.frame_cv.broadcast();
                 s.lock.unlock();
             }
         }
+        s.lock.lock();
+        s.g_done = true;
+        s.pipe.frame_signals += 1;
+        s.frame_cv.broadcast();
+        s.lock.unlock();
+        s.dev.endG();
         s.gpu.deinit();
     }
 };
@@ -665,11 +1019,9 @@ pub const Cond = if (windows) struct {
     pub fn timedWait(cv: *@This(), l: *Lock, ms: u32) void {
         var t: std.c.timespec = undefined;
         _ = posix.clock_gettime(0, &t); // CLOCK_REALTIME, the clock of the condition variable
-        t.nsec += @intCast(ms * std.time.ns_per_ms);
-        if (t.nsec >= std.time.ns_per_s) {
-            t.sec += 1;
-            t.nsec -= std.time.ns_per_s;
-        }
+        const ns = @as(u64, @intCast(t.nsec)) + @as(u64, ms) * std.time.ns_per_ms;
+        t.sec += @intCast(ns / std.time.ns_per_s);
+        t.nsec = @intCast(ns % std.time.ns_per_s);
         _ = posix.pthread_cond_timedwait(&cv.cv, &l.m, &t);
     }
     pub fn broadcast(cv: *@This()) void {
@@ -679,64 +1031,122 @@ pub const Cond = if (windows) struct {
 
 // ------------------------------------------------------------------ the device lock
 
-/// The device lock of G and the present thread P, a fix for wgpu-native v29.0.1.1.
+/// The device locks of G and the present thread P (frame-pipelining.md 5): two locks under one
+/// mutex.
 ///
-/// wgpu-core 29 holds the device fence lock across `wgpuSurfaceGetCurrentTexture` (up to its fixed
-/// 1000 ms timeout) and `wgpuSurfacePresent`: a submit or poll of G at that time waits as long
-/// (spike DVP0). So P holds this lock around acquire, present and configure. P also holds it around
-/// its create and encode calls, as the error scopes of a device are one stack for all threads and
-/// G's rounds push scopes. G only tries it at the start of a round (a job and a poll) and defers the
-/// round when P has it: G never blocks here, and a round that G wants goes before P's next hold.
-/// No wgpu-native release is built on wgpu-core 30 yet (it has no fence lock across acquire and
-/// present). With one, P keeps this lock only around its create and encode calls: see
-/// `Present.surfaceHold` in present.zig, the one place to change.
+/// | Lock | Why | P holds it around | G holds it |
+/// | --- | --- | --- | --- |
+/// | `scope` (ScopeLock) | the error scopes of a device are one stack for all threads (wgpu-native v29.0.1.1 and v30.0.0-rb.1, `ErrorSinkRaw.scopes`) | its create, write and encode calls and its submit | in a round that may push a scope: every round but a frame list with no scope (P7) |
+/// | `surface` (SurfaceLock) | `wgpuSurfaceConfigure` waits for the device to be idle, and wgpu-native aborts when another thread submits during that wait | configure (resize, Outdated, Lost), window add and remove, its teardown (with `scope`) | in every round |
+///
+/// On wgpu-core 30 (the pin v30.0.0-rb.1) acquire and present hold no device lock of wgpu-core
+/// across the platform call, so P takes neither lock there: G encodes and submits frame f + 1
+/// while P waits for an image or presents frame f (frame-pipelining.md step 7). G's waits for the
+/// GPU go in slices (`waitPoll`), so a present does not wait for a whole fence wait of G. A host
+/// with P gives G no native surface (DVUI: `no_screen`), so G never configures while P presents.
+///
+/// G only tries the locks at the start of a round (a job, a poll and the parked jobs) and defers
+/// the round when P has one that it needs: G never blocks here, and a round that G wants goes
+/// before P's next hold.
 pub const DeviceLock = struct {
     m: Lock = .{},
     cv: Cond = .{},
-    owner: enum { none, g, p } = .none,
+    scope: Owner = .none,
+    surface: Owner = .none,
     g_wants: bool = false,
     g_rounds: u64 = 0,
+    g_ended: bool = false,
 
-    fn tryG(d: *DeviceLock) bool {
+    pub const Owner = enum { none, g, p };
+    pub const Which = enum { scope, surface, both };
+
+    /// G: take `surface`, and `scope` when the round may push an error scope; false when P has one
+    /// of them (G wants a round then).
+    fn tryG(d: *DeviceLock, need_scope: bool) bool {
         d.m.lock();
         defer d.m.unlock();
-        if (d.owner != .none) {
+        if (d.surface != .none or (need_scope and d.scope != .none)) {
             d.g_wants = true;
             return false;
         }
-        d.owner = .g;
+        d.surface = .g;
+        if (need_scope) d.scope = .g;
         d.g_wants = false;
         return true;
     }
 
     fn unlockG(d: *DeviceLock) void {
         d.m.lock();
-        d.owner = .none;
+        if (d.scope == .g) d.scope = .none;
+        if (d.surface == .g) d.surface = .none;
         d.g_rounds += 1;
         d.cv.broadcast();
         d.m.unlock();
     }
 
-    /// P: wait for the lock. When G waits for it, G first gets one round (P waits up to 3 ms).
-    pub fn lockP(d: *DeviceLock) void {
+    /// G runs a test sleep or latch first: P need not give it a round.
+    fn dropWant(d: *DeviceLock) void {
+        d.m.lock();
+        d.g_wants = false;
+        d.cv.broadcast();
+        d.m.unlock();
+    }
+
+    /// G left its loop: it wants no round any more.
+    fn endG(d: *DeviceLock) void {
+        d.m.lock();
+        d.g_wants = false;
+        d.g_ended = true;
+        d.cv.broadcast();
+        d.m.unlock();
+    }
+
+    fn busy(d: *const DeviceLock, which: Which) bool {
+        return switch (which) {
+            .scope => d.scope != .none,
+            .surface => d.surface != .none,
+            .both => d.scope != .none or d.surface != .none,
+        };
+    }
+
+    /// P: wait for `which`. When G waits for a lock (a round was deferred), G first gets one
+    /// round: P waits on `cv` until `unlockG` counts that round. No timed steps. P never holds one
+    /// lock while it waits for the other (it takes `both` at once).
+    pub fn lockP(d: *DeviceLock, which: Which) void {
         d.m.lock();
         defer d.m.unlock();
         const round = d.g_rounds;
-        var tries: u32 = 0;
-        while (d.owner != .none or (d.g_wants and d.g_rounds == round and tries < 3)) : (tries += 1) d.cv.timedWait(&d.m, 1);
-        d.owner = .p;
+        while (d.busy(which) or (d.g_wants and !d.g_ended and d.g_rounds == round)) d.cv.wait(&d.m);
+        if (which != .surface) d.scope = .p;
+        if (which != .scope) d.surface = .p;
     }
 
-    /// P: give the lock back; wake G when it waits for it.
-    pub fn unlockP(d: *DeviceLock, s: *Service) void {
+    /// P: give `which` back; wake G when it waits for a lock.
+    pub fn unlockP(d: *DeviceLock, which: Which, s: *Service) void {
         d.m.lock();
-        d.owner = .none;
+        if (which != .surface) d.scope = .none;
+        if (which != .scope) d.surface = .none;
         const wants = d.g_wants;
         d.cv.broadcast();
         d.m.unlock();
         if (wants) s.kick();
     }
 };
+
+/// A wait for the GPU in slices of `poll_slice_ns` (wgpu-native 30 `timeout_ns`). The fence wait of
+/// a blocking `wgpuDevicePoll` holds the snatch lock of the device (read), and a present of P takes
+/// it (write) for a short time: between two slices the lock is free, so a present never waits for
+/// a whole GPU wait of another thread. `idx`: wait for that submission (null: all work). Gives up
+/// after `max_poll_slices` slices; the caller checks its callbacks.
+pub fn waitPoll(device: c.WGPUDevice, idx: ?*const c.WGPUSubmissionIndex) void {
+    var n: u32 = 0;
+    while (n < max_poll_slices) : (n += 1) {
+        if (lib.wgpuDevicePoll(device, 1, idx, poll_slice_ns) != c.WGPUNativePollStatus_Timeout) return;
+    }
+}
+
+pub const poll_slice_ns = std.time.ns_per_ms;
+const max_poll_slices = 10_000;
 
 // ------------------------------------------------------------------ the GPU thread
 
@@ -762,6 +1172,8 @@ const Surface = struct {
     id_hint: u32 = 0,
     /// Kind 133: render passes draw into `storage`, and no kernel binds it.
     target: bool = false,
+    /// Changes each time `storage` is made again (the cache key, bindgroup-cache.md 4).
+    gen: u32 = 0,
 };
 
 /// A render pipeline: its group layouts (explicit, for the dynamic offsets) and their slots.
@@ -803,7 +1215,39 @@ const Pending = struct { tag: u32, stamp: u64, len: u32, status: u16 = 200, at: 
 /// ticket of a kind 136 or 125 (no reads). No slab: nothing to wait for. `sent`: a list of
 /// `Gpu.send!`, whose answer goes to its `Sent`. `submit_ns`: the clock at its submit.
 /// `timed`: the last `time_bytes` of the slab are the list's timestamps.
-const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, timed: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{} };
+/// `raw`: a kind 126, whose answer is the first `raw` bytes of the slab.
+const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, timed: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{}, raw: ?u64 = null };
+
+/// A slab bigger than this goes after a kind 126 that needed it (a big read does not stay).
+const max_kept_slab = 16 * 1024 * 1024;
+
+/// The staging ring of the payloads of command lists (perf-010 P5, as wgpu's `StagingBelt`): a
+/// list copies its `WriteBuffer` and `WriteTexture` bytes once, into a mapped chunk, and its
+/// copy commands read them from there. A chunk is unmapped for the submission and mapped again
+/// after it (`wgpuBufferMapAsync`); its map callback says that the GPU is done with it, and only
+/// then can a later list take it. With frames in flight two or three chunks are in use.
+const Chunk = struct {
+    buf: c.WGPUBuffer = null,
+    cap: u64 = 0,
+    /// The mapped range while the chunk is free; null while it is in a submission or its map is
+    /// pending.
+    ptr: ?[*]u8 = null,
+    /// A map after a submission is pending.
+    pending: bool = false,
+    done: std.atomic.Value(bool) = .init(false),
+    ok: std.atomic.Value(bool) = .init(false),
+};
+const max_chunks = 4;
+const min_chunk = 64 * 1024;
+/// A chunk larger than this is not kept after its submission.
+const max_kept_chunk = 16 * 1024 * 1024;
+
+/// A payload that goes through the queue (no free chunk): written after the checks of the
+/// list, just before its submission (`flushQueued`).
+const Queued = union(enum) {
+    buffer: struct { to: c.WGPUBuffer, at: u64, data: []const u8 },
+    texture: struct { to: c.WGPUTexture, x: u32, y: u32, w: u32, h: u32, bytes_per_row: u32, data: []const u8 },
+};
 
 /// The bytes of the two timestamps of a sent list.
 const time_bytes = 16;
@@ -854,6 +1298,24 @@ fn failed(status: u16, index: u32, comptime fmt: []const u8, args: anytype) Fail
     return f;
 }
 
+/// A frame list with no error scope (P7): the uncaptured-error callback writes here when it runs
+/// on G while G encodes or submits the list (wgpu-native calls it in the call that failed).
+const FrameSink = struct { hit: bool = false, oom: bool = false, buf: [256]u8 = undefined, len: usize = 0 };
+
+/// Set on G while it encodes and submits a frame list with no error scope.
+threadlocal var frame_sink: ?*FrameSink = null;
+
+/// What `check` finds for `encode`, so `encode` walks the list once (perf-010 P11).
+const Plan = struct {
+    last_read: ?u32 = null,
+    last_work: u32 = 0,
+    /// The bytes of the upload buffer (or staging chunk) that the list fills.
+    upload: u64 = 0,
+    /// The first record that may use a resource on the GPU (not a write, `Nothing` or `Post`):
+    /// a write before it may go straight to its destination through the queue.
+    first_use: u32 = std.math.maxInt(u32),
+};
+
 const Gpu = struct {
     s: *Service,
     slabs: [max_slabs]Slab = @splat(.{}),
@@ -864,9 +1326,14 @@ const Gpu = struct {
     times: ?Times = null,
     /// The clock when the last batch with a slab was found finished (`busy_ns`, design 6).
     last_end_ns: u64 = 0,
-    /// The bytes of the `WriteBuffer` records of a list.
+    /// The payloads of a list that found no free chunk, for its copy commands (written through
+    /// the queue).
     upload: c.WGPUBuffer = null,
     upload_cap: u64 = 0,
+    /// The staging ring (`Chunk`).
+    chunks: [max_chunks]Chunk = @splat(.{}),
+    /// The payloads of the list that runs now that go through the queue.
+    queued: std.ArrayList(Queued) = .empty,
     /// Arrivals or reports were added since the last wake.
     news: bool = false,
     hold: bool = false,
@@ -898,6 +1365,20 @@ const Gpu = struct {
     adapter_text: [256]u8 = undefined,
     adapter_len: usize = 0,
     handles: table.Table(Obj) = undefined,
+    /// The bind groups of dispatches and the views of textures (bindgroup-cache.md).
+    cache: bindcache.Cache(c.WGPUBindGroup, c.WGPUTextureView) = undefined,
+    /// The generation counter of the cache keys.
+    gen: u32 = 0,
+    /// A frame list with no error scope: what the uncaptured-error callback said while G encoded
+    /// and submitted it.
+    sink: FrameSink = .{},
+    /// The counts of the list that runs now.
+    made_now: u32 = 0,
+    dispatched_now: u32 = 0,
+    copied_now: u64 = 0,
+    payload_now: u64 = 0,
+    chunks_made_now: u32 = 0,
+    ring_miss_now: bool = false,
     known: std.StringHashMapUnmanaged(Known) = .empty,
     waiters: std.ArrayList(Waiter) = .empty,
     blit: ?struct { module: c.WGPUShaderModule, pipes: [4]?struct { format: c.WGPUTextureFormat, p: c.WGPURenderPipeline } } = null,
@@ -905,16 +1386,51 @@ const Gpu = struct {
     fn init(s: *Service) Gpu {
         var g: Gpu = .{ .s = s };
         g.handles = table.Table(Obj).init(s.gpa, releaseObj, null);
+        g.cache = .init(s.gpa, releaseGroup, releaseView);
         return g;
+    }
+
+    fn releaseGroup(x: c.WGPUBindGroup) void {
+        lib.wgpuBindGroupRelease(x);
+    }
+
+    fn releaseView(x: c.WGPUTextureView) void {
+        lib.wgpuTextureViewRelease(x);
+    }
+
+    fn nextGen(g: *Gpu) u32 {
+        g.gen +%= 1;
+        if (g.gen == 0) g.gen = 1;
+        return g.gen;
+    }
+
+    /// The storage texture of `sf` is made again or dropped: keys with the old one never match,
+    /// and what the cache holds of it goes.
+    fn renewed(g: *Gpu, sf: *Surface) void {
+        sf.gen = g.nextGen();
+        if (sf.id_hint != 0) g.cache.evictId(sf.id_hint);
+    }
+
+    /// The default view of a texture or a surface's storage, kept in the cache. Null when it
+    /// cannot be made. `owned`: the caller releases it (the cache did not keep it).
+    fn viewOf(g: *Gpu, id: u32, gen: u32, tex: c.WGPUTexture, owned: *bool) c.WGPUTextureView {
+        owned.* = false;
+        if (g.cache.view(id, gen)) |v| return v;
+        const v = lib.wgpuTextureCreateView(tex, null);
+        if (v == null) return null;
+        owned.* = !g.cache.putView(id, gen, v);
+        return v;
     }
 
     fn deinit(g: *Gpu) void {
         // A map that is pending calls back into `slabs`: wait for it.
         for (&g.slabs) |*sl| if (sl.used and !sl.done.load(.acquire) and g.device != null) {
-            _ = lib.wgpuDevicePoll(g.device, 1, null);
+            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
             lib.wgpuInstanceProcessEvents(g.instance);
         };
         g.dropSlabs();
+        g.dropChunks(true);
+        g.queued.deinit(g.s.gpa);
         for (g.inflight.items) |b| g.s.gpa.free(b.reads);
         g.inflight.deinit(g.s.gpa);
         for (g.sent.items) |*x| x.answer.deinit(g.s.gpa);
@@ -926,6 +1442,14 @@ const Gpu = struct {
         }
         g.handles.ctx = g;
         g.handles.deinit();
+        // The table's references (the surfaces went with the handles).
+        g.s.canvas_m.lock();
+        var ct = g.s.canvas_tab.valueIterator();
+        while (ct.next()) |x| lib.wgpuTextureRelease(x.*);
+        g.s.canvas_tab.deinit(g.s.gpa);
+        g.s.canvas_tab = .empty;
+        g.s.canvas_m.unlock();
+        g.cache.deinit();
         var it = g.known.iterator();
         while (it.next()) |e| g.s.gpa.free(e.key_ptr.*);
         g.known.deinit(g.s.gpa);
@@ -941,8 +1465,10 @@ const Gpu = struct {
         if (g.instance != null) lib.wgpuInstanceRelease(g.instance);
     }
 
-    fn releaseObj(ctx: ?*anyopaque, _: table.Kind, obj: *Obj) void {
+    fn releaseObj(ctx: ?*anyopaque, _: table.Kind, id: u32, obj: *Obj) void {
         const g: *Gpu = @ptrCast(@alignCast(ctx.?));
+        // Before the object goes: a bind group or a view of it must not outlive it.
+        g.cache.evictId(id);
         switch (obj.*) {
             .buffer => |b| {
                 lib.wgpuBufferDestroy(b.b);
@@ -1011,10 +1537,11 @@ const Gpu = struct {
             },
             .frame_list => {
                 g.framed = true;
-                _ = g.runList(j.body, j.num, 0, j.arrival, null);
+                // A list that the service copied (`frameListGated`) counts that copy.
+                _ = g.runList(j.body, j.num, 0, j.arrival, null, if (j.held == null) j.body.len else 0);
             },
             .hold => g.hold = j.w != 0,
-            .sleep => {},
+            .sleep, .latch => {},
             .lose => g.setLost("the test lost the device"),
             .surface_ready => g.surfaceReady(j.text, j.native, j.w, j.h),
             .surface_resized => g.surfaceResized(j.text, j.w, j.h),
@@ -1054,7 +1581,7 @@ const Gpu = struct {
         if (!g.opened) g.open();
         if (g.fail) |f| return g.textAnswer(f.status, "{s}", .{f.text});
         if (g.isLost()) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
-        if ((j.kind == 125 or j.kind == 136) and !j.unparked and g.park(j)) return null;
+        if ((j.kind == 125 or j.kind == 126 or j.kind == 136) and !j.unparked and g.park(j)) return null;
         return switch (j.kind) {
             120 => .{ .status = 200, .num = 1, .text = g.s.gpa.dupe(u8, g.adapter_text[0..g.adapter_len]) catch &.{} },
             121 => g.pipeline(j),
@@ -1071,7 +1598,7 @@ const Gpu = struct {
             133 => g.surface(j),
             134 => g.renderPipeline(j),
             135 => g.bindGroup(j),
-            136 => g.runList(j.body, 0, j.ticket, false, if (j.num > 0) j.scope else null),
+            136 => g.runList(j.body, 0, j.ticket, false, if (j.num > 0) j.scope else null, j.body.len),
             137 => g.limitsAnswer(),
             138 => g.waitSent(j),
             else => unreachable,
@@ -1150,7 +1677,13 @@ const Gpu = struct {
     }
 
     /// Errors outside an error scope: P's calls (P pushes no scope) and bugs. Any thread.
-    fn onUncaptured(_: [*c]const c.WGPUDevice, _: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+    fn onUncaptured(_: [*c]const c.WGPUDevice, kind_: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+        if (frame_sink) |fs| {
+            if (!fs.hit) fs.len = copyView(&fs.buf, message);
+            fs.hit = true;
+            if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;
+            return;
+        }
         if (ud1) |p| _ = @as(*std.atomic.Value(u32), @ptrCast(@alignCast(p))).fetchAdd(1, .monotonic);
         var buf: [512]u8 = undefined;
         const n = copyView(&buf, message);
@@ -1424,6 +1957,22 @@ const Gpu = struct {
         while (!r.done.load(.acquire) and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
     }
 
+    /// Frame lists push error scopes (P7): in Debug builds, or when the options say so.
+    fn frameScopes(g: *const Gpu) bool {
+        return g.s.opts.frame_scopes orelse (builtin.mode == .debug);
+    }
+
+    fn openSink(g: *Gpu) void {
+        g.sink = .{};
+        frame_sink = &g.sink;
+    }
+
+    /// The error that the callback gave since `openSink`, as `pop` gives it.
+    fn sinkError(g: *Gpu) ?Answer {
+        if (!g.sink.hit) return null;
+        return g.textAnswer(if (g.sink.oom) 8 else 9, "{s}", .{g.sink.buf[0..g.sink.len]});
+    }
+
     // ---------------------------------------------------------------- kinds
 
     fn ownerOf(g: *Gpu, text: []const u8, scope: u64) ?table.Owner {
@@ -1630,7 +2179,54 @@ const Gpu = struct {
     }
 
     /// Copy `size` bytes of `src` at `off` into a mapped buffer and give them (owned).
+    /// The count of P that a frame list waits for (frame-pipelining.md 4.4): the highest seq of
+    /// its snapshot whose canvas the list writes; `all_seq` when the snapshot overflowed; 0 when
+    /// it writes no sampled surface. G only (the handle table).
+    fn gateNeed(g: *Gpu, j: *const Job) u64 {
+        const sn = &j.snap;
+        if (sn.n == 0 and !sn.all) return 0;
+        const ws = g.writeSet(j.body);
+        if (ws.n == 0 and !ws.all) return 0;
+        if (sn.all) return sn.all_seq;
+        var need: u64 = 0;
+        for (sn.handles[0..sn.n], sn.seqs[0..sn.n]) |h, seq| {
+            if (ws.has(h)) need = @max(need, seq);
+        }
+        return need;
+    }
+
+    /// The surfaces that a frame list writes: the target of a render pass and the surfaces bound
+    /// to a dispatch. Each record kind is classified here (no `else`), so a new kind does not
+    /// compile until it is. A list that does not decode writes `all` (it fails its check anyway).
+    fn writeSet(g: *Gpu, list: []const u8) WriteSet {
+        var ws: WriteSet = .{};
+        var it = commands.Iterator.init(list) catch return .{ .all = true };
+        while (it.next() catch return .{ .all = true }) |r| {
+            const cmd = commands.decode(r) catch return .{ .all = true };
+            switch (cmd) {
+                .begin_pass => |b| if (g.isSurface(b.target)) ws.add(b.target),
+                .dispatch => |d| for (0..d.n) |k| {
+                    const id = d.entry(k).id;
+                    if (g.isSurface(id)) ws.add(id);
+                },
+                // Buffers, textures (WriteTexture takes no surface), and the state of a pass.
+                .write, .copy, .clear, .read, .nothing, .post, .end_pass, .pipeline, .group, .vertex, .index, .draw, .draw_indexed, .viewport, .scissor, .draw_indirect, .draw_indexed_indirect, .write_texture, .later => {},
+            }
+            if (ws.all) return ws;
+        }
+        return ws;
+    }
+
+    fn isSurface(g: *Gpu, id: u64) bool {
+        const e = g.handles.getAny(id) orelse return false;
+        return e.kind == .surface;
+    }
+
     fn readBack(g: *Gpu, enc: c.WGPUCommandEncoder, tmp: c.WGPUBuffer, size: u64) ?[]u8 {
+        g.s.lock.lock();
+        g.s.pipe.g_wait_polls += 1;
+        g.s.lock.unlock();
+        g.s.note(.g, .g_wait_poll, 0, 0);
         const cmd = lib.wgpuCommandEncoderFinish(enc, null);
         const idx = lib.wgpuQueueSubmitForIndex(g.queue, 1, &cmd);
         lib.wgpuCommandBufferRelease(cmd);
@@ -1640,11 +2236,11 @@ const Gpu = struct {
         info.callback = onMap;
         info.userdata1 = &r;
         _ = lib.wgpuBufferMapAsync(tmp, c.WGPUMapMode_Read, 0, @intCast(size), info);
-        _ = lib.wgpuDevicePoll(g.device, 1, &idx);
+        waitPoll(g.device, &idx);
         var n: usize = 0;
         while (!r.done.load(.acquire) and n < 1000) : (n += 1) {
             lib.wgpuInstanceProcessEvents(g.instance);
-            _ = lib.wgpuDevicePoll(g.device, 1, null);
+            waitPoll(g.device, null);
         }
         if (!r.ok.load(.acquire)) return null;
         defer lib.wgpuBufferUnmap(tmp);
@@ -1653,7 +2249,7 @@ const Gpu = struct {
     }
 
     // Kind 126: `num` the buffer, `text` "OFFSET\tLEN".
-    fn read(g: *Gpu, j: *Job) Answer {
+    fn read(g: *Gpu, j: *Job) ?Answer {
         const e = g.handles.get(j.num, .buffer) orelse return g.stale(j.num);
         const b = e.obj.buffer;
         const ol = table.parsePair(j.text) orelse return g.textAnswer(9, "read: {s}", .{j.text});
@@ -1661,27 +2257,28 @@ const Gpu = struct {
         const len = ol[1];
         if (off % 4 != 0 or off + len > b.len) return g.textAnswer(9, "read {d}+{d} of {d} bytes (offset: a multiple of 4)", .{ off, len, b.len });
         if (len == 0) return .{ .status = 200 };
+        // Through the slab ring, as a kind 136 (P16): the copy is submitted now, and the answer
+        // comes from `deliver` when the slab is mapped. G does not wait for the GPU.
         const size = table.pad4(len);
-        var d = std.mem.zeroes(c.WGPUBufferDescriptor);
-        d.usage = c.WGPUBufferUsage_MapRead | c.WGPUBufferUsage_CopyDst;
-        d.size = size;
-        const tmp = lib.wgpuDeviceCreateBuffer(g.device, &d) orelse return .{ .status = 8 };
-        defer {
-            lib.wgpuBufferDestroy(tmp);
-            lib.wgpuBufferRelease(tmp);
-        }
+        const slab = g.takeSlab(size) orelse return .{ .status = 8 };
         const enc = lib.wgpuDeviceCreateCommandEncoder(g.device, null);
-        defer lib.wgpuCommandEncoderRelease(enc);
-        lib.wgpuCommandEncoderCopyBufferToBuffer(enc, b.b, off, tmp, 0, @min(size, table.pad4(b.len) - off));
-        const bytes = g.readBack(enc, tmp, size) orelse return g.textAnswer(11, "read: the buffer did not map", .{});
-        if (bytes.len > len) {
-            const exact = g.s.gpa.dupe(u8, bytes[0..@intCast(len)]) catch {
-                g.s.gpa.free(bytes);
-                return .{ .status = 8 };
-            };
-            g.s.gpa.free(bytes);
-            return .{ .status = 200, .body = exact };
-        }
+        lib.wgpuCommandEncoderCopyBufferToBuffer(enc, b.b, off, g.slabs[slab].buf, 0, @min(size, table.pad4(b.len) - off));
+        const cmd = lib.wgpuCommandEncoderFinish(enc, null);
+        lib.wgpuCommandEncoderRelease(enc);
+        lib.wgpuQueueSubmit(g.queue, 1, &cmd);
+        lib.wgpuCommandBufferRelease(cmd);
+        g.mapSlab(slab, size);
+        var none: std.ArrayList(Pending) = .empty;
+        // Out of memory: the slab stays used (its map is pending), as for kind 125.
+        g.queueBatch(.{ .slab = slab, .ticket = j.ticket, .used = size, .submit_ns = monoNs(), .raw = len }, &none) catch return .{ .status = 8 };
+        return null;
+    }
+
+    /// The answer of a kind 126: the bytes it asked for.
+    fn rawAnswer(g: *Gpu, b: Batch, mapped: []const u8, len: u64) Answer {
+        if (b.lost) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
+        if (mapped.len < len) return g.textAnswer(11, "read: the buffer did not map", .{});
+        const bytes = g.s.gpa.dupe(u8, mapped[0..@intCast(len)]) catch return .{ .status = 8 };
         return .{ .status = 200, .body = bytes };
     }
 
@@ -1700,20 +2297,51 @@ const Gpu = struct {
     /// Run a command list: all of it or nothing (R12). `ticket` 0: a frame list, answered in the
     /// arrivals; else kind 136, whose answer comes when its slab is mapped (null) or now. `send`:
     /// the task scope of a `Gpu.send!`, answered now with its ticket (design 5.2).
-    fn runList(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, arrival: bool, send: ?u64) ?Answer {
+    /// `copied`: the CPU bytes copied of the list before it came here (`ListStats`).
+    fn runList(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, arrival: bool, send: ?u64, copied: u64) ?Answer {
         var reads: std.ArrayList(Pending) = .empty;
         defer reads.deinit(g.s.gpa);
-        // The reads first: a list that does not run answers each of them.
-        scan: {
-            var it = commands.Iterator.init(list) catch break :scan;
-            while (it.next() catch break :scan) |r| {
-                const cmd = commands.decode(r) catch continue;
-                if (cmd == .read) reads.append(g.s.gpa, .{ .tag = cmd.read.tag, .stamp = cmd.read.stamp, .len = cmd.read.len }) catch
-                    return g.reject(failed(8, commands.no_index, "out of memory", .{}), frame_no, ticket, &reads);
+        g.made_now = 0;
+        g.dispatched_now = 0;
+        g.copied_now = copied;
+        g.payload_now = 0;
+        g.chunks_made_now = 0;
+        g.ring_miss_now = false;
+        defer g.noteList(ticket == 0);
+        // `check` takes the reads and the plan of `encode` in its walk (P11).
+        var plan: Plan = .{};
+        if (g.check(list, arrival, ticket != 0, &reads, &plan)) |f| {
+            // A list that does not run answers each of its reads, also those after the bad record.
+            reads.clearRetainingCapacity();
+            scan: {
+                var it = commands.Iterator.init(list) catch break :scan;
+                while (it.next() catch break :scan) |r| {
+                    const cmd = commands.decode(r) catch continue;
+                    if (cmd == .read) reads.append(g.s.gpa, .{ .tag = cmd.read.tag, .stamp = cmd.read.stamp, .len = cmd.read.len }) catch
+                        return g.reject(failed(8, commands.no_index, "out of memory", .{}), frame_no, ticket, &reads);
+                }
             }
+            return g.reject(f, frame_no, ticket, &reads);
         }
-        if (g.check(list, arrival, ticket != 0)) |f| return g.reject(f, frame_no, ticket, &reads);
-        return g.encode(list, frame_no, ticket, &reads, send);
+        return g.encode(list, frame_no, ticket, &reads, send, plan);
+    }
+
+    /// The counts of the list that ran (`ListStats`).
+    fn noteList(g: *Gpu, is_frame: bool) void {
+        g.s.lock.lock();
+        defer g.s.lock.unlock();
+        g.s.stats.bind_groups_made += g.made_now;
+        g.s.stats.dispatches += g.dispatched_now;
+        g.s.stats.cached_groups = @intCast(g.cache.groups.count());
+        g.s.stats.bytes_copied += g.copied_now;
+        g.s.stats.ring_chunks_made += g.chunks_made_now;
+        g.s.stats.ring_misses += @intFromBool(g.ring_miss_now);
+        if (is_frame) {
+            g.s.stats.last_bind_groups = g.made_now;
+            g.s.stats.last_dispatches = g.dispatched_now;
+            g.s.stats.last_copied = g.copied_now;
+            g.s.stats.last_payload = g.payload_now;
+        }
     }
 
     /// A list that does not run. A task gets the answer; a frame list gets a report, and each
@@ -1756,7 +2384,8 @@ const Gpu = struct {
 
     /// The first record that cannot run, else null (R3 to R11; nothing is encoded before). A pass
     /// with a depth texture of another size is skipped: a task's list (`task`) fails for it.
-    fn check(g: *Gpu, list: []const u8, arrival: bool, task: bool) ?Fail {
+    /// Its walk also gives the reads of the list (`reads`) and what `encode` needs (`plan`).
+    fn check(g: *Gpu, list: []const u8, arrival: bool, task: bool, reads: *std.ArrayList(Pending), plan: *Plan) ?Fail {
         var it = commands.Iterator.init(list) catch return failed(9, 0, "the command list has no contract word 1", .{});
         if (!g.opened) g.open();
         if (g.fail) |f| return failed(3, commands.no_index, "{s}", .{f.text});
@@ -1781,6 +2410,12 @@ const Gpu = struct {
                 if (r.op != 0x0101 and !pass) return failed(9, i, "a render record outside a pass", .{});
             }
             switch (cmd) {
+                .nothing, .post, .write, .write_texture => {},
+                else => if (plan.first_use == std.math.maxInt(u32)) {
+                    plan.first_use = i;
+                },
+            }
+            switch (cmd) {
                 .nothing, .post => {},
                 .begin_pass => |b| {
                     const to = g.passTarget(b.target) orelse return failed(9, i, "target {d}: not a Target surface or texture", .{b.target});
@@ -1789,6 +2424,7 @@ const Gpu = struct {
                         if (skipped == null and (d.w != to.w or d.h != to.h)) skipped = failed(9, i, "a {d}x{d} depth texture for a {d}x{d} target", .{ d.w, d.h, to.w, to.h });
                     }
                     pass = true;
+                    plan.last_work = i;
                 },
                 .end_pass => pass = false,
                 .pipeline => |id| if (g.handles.get(id, .render_pipeline) == null) return failed(9, i, "stale or wrong pipeline {d}", .{id}),
@@ -1804,17 +2440,27 @@ const Gpu = struct {
                 .draw, .draw_indexed, .viewport, .scissor => {},
                 .draw_indirect => |x| if (g.checkIndirect(x, 16, i)) |f| return f,
                 .draw_indexed_indirect => |x| if (g.checkIndirect(x, 20, i)) |f| return f,
-                .write_texture => |x| if (g.checkWriteTexture(x, i)) |f| return f,
+                .write_texture => |x| {
+                    if (g.checkWriteTexture(x, i)) |f| return f;
+                    plan.upload = std.mem.alignForward(u64, plan.upload, 256) + @as(u64, g.pitchOf(x)) * x.h;
+                    plan.last_work = i;
+                },
                 .later => return failed(3, i, "op 0x{x} is not on {s} yet", .{ r.op, g.s.opts.host }),
-                .dispatch => |d| if (g.checkDispatch(d, i)) |f| return f,
+                .dispatch => |d| {
+                    if (g.checkDispatch(d, i)) |f| return f;
+                    plan.last_work = i;
+                },
                 .write => |w| {
                     const b = g.bufferOf(w.buffer) orelse return staleAt(i, w.buffer);
                     if (w.offset % 4 != 0 or !commands.within(w.offset, w.data.len, b.len)) return failed(9, i, "write {d}+{d} of {d} bytes (offset: a multiple of 4)", .{ w.offset, w.data.len, b.len });
+                    plan.upload += commands.pad4(w.data.len);
+                    plan.last_work = i;
                 },
                 .copy => |x| {
                     const from = g.bufferOf(x.source) orelse return staleAt(i, x.source);
                     const to = g.bufferOf(x.target) orelse return staleAt(i, x.target);
                     if (commands.copyRule(from.len, x.source_offset, to.len, x.target_offset, x.len, x.source == x.target)) |why| return failed(9, i, "{s}", .{why});
+                    plan.last_work = i;
                 },
                 .clear => |x| {
                     const b = g.bufferOf(x.buffer) orelse return staleAt(i, x.buffer);
@@ -1822,6 +2468,7 @@ const Gpu = struct {
                         .size => {},
                         .bad => |why| return failed(9, i, "{s}", .{why}),
                     }
+                    plan.last_work = i;
                 },
                 .read => |x| {
                     const b = g.bufferOf(x.buffer) orelse return staleAt(i, x.buffer);
@@ -1829,6 +2476,8 @@ const Gpu = struct {
                     n_reads += 1;
                     read_bytes += x.len;
                     if (n_reads > commands.max_reads or read_bytes > commands.max_read_bytes) return failed(9, i, "over {d} reads or {d} read bytes in one list", .{ commands.max_reads, commands.max_read_bytes });
+                    reads.append(g.s.gpa, .{ .tag = x.tag, .stamp = x.stamp, .len = x.len }) catch return failed(8, commands.no_index, "out of memory", .{});
+                    plan.last_read = i;
                 },
             }
         }
@@ -1911,53 +2560,78 @@ const Gpu = struct {
         return .{ if (d.invocations) table.workgroups(d.x, workgroup) else d.x, d.y, d.z };
     }
 
-    /// The dispatch of a checked record into the open pass.
+    /// The dispatch of a checked record into the open pass. Its bind group comes from the cache
+    /// (bindgroup-cache.md): a list that the frame before also sent makes none.
     fn encodeDispatch(g: *Gpu, pass: c.WGPUComputePassEncoder, d: commands.Dispatch) !void {
         const p = g.handles.get(d.pipeline, .pipeline).?.obj.pipeline;
+        lib.wgpuComputePassEncoderSetPipeline(pass, p.p);
+        if (p.bindings.len > 0) {
+            try g.cache.begin(d.pipeline);
+            for (p.bindings, 0..) |b, k| {
+                const en = d.entry(k);
+                switch (g.handles.getAny(en.id).?.obj) {
+                    .buffer => |x| try g.cache.add(en.id, 0, en.offset, g.entrySize(d, x.len, en, b)),
+                    .texture => try g.cache.add(en.id, 0, 0, 0),
+                    .surface => |sf| try g.cache.add(en.id, sf.gen, 0, 0),
+                    else => unreachable,
+                }
+            }
+            var owned = false;
+            const bg = g.cache.lookup() orelse try g.makeGroup(p, d, &owned);
+            if (bg != null) {
+                lib.wgpuComputePassEncoderSetBindGroup(pass, 0, bg, 0, null);
+                if (owned) lib.wgpuBindGroupRelease(bg);
+            }
+        }
+        g.dispatched_now +|= 1;
+        if (d.indirect) |x| return lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, x.offset);
+        const groups = dispatchGroups(d, p.workgroup);
+        if (groups[0] > 0 and groups[1] > 0 and groups[2] > 0) lib.wgpuComputePassEncoderDispatchWorkgroups(pass, groups[0], groups[1], groups[2]);
+    }
+
+    /// The size of a buffer entry of a dispatch.
+    fn entrySize(g: *Gpu, d: commands.Dispatch, len: u64, en: commands.Dispatch.Entry, b: table.Binding) u64 {
+        return if (d.windows) commands.window(len, en.offset, en.size, b.stride, g.limits.maxStorageBufferBindingSize).size else commands.pad4(len);
+    }
+
+    /// A cache miss: a new bind group, kept under the key of `encodeDispatch`. `owned`: the cache
+    /// did not keep it, and the caller releases it after its use.
+    fn makeGroup(g: *Gpu, p: Pipeline, d: commands.Dispatch, owned: *bool) !c.WGPUBindGroup {
         const entries = try g.s.gpa.alloc(c.WGPUBindGroupEntry, p.bindings.len);
         defer g.s.gpa.free(entries);
         const views = try g.s.gpa.alloc(c.WGPUTextureView, p.bindings.len);
         defer g.s.gpa.free(views);
         @memset(views, null);
+        // The views that the cache did not keep.
         defer for (views) |v| if (v != null) lib.wgpuTextureViewRelease(v);
         for (p.bindings, 0..) |b, k| {
             const en = d.entry(k);
             entries[k] = std.mem.zeroes(c.WGPUBindGroupEntry);
             entries[k].binding = b.slot;
+            var own = false;
             switch (g.handles.getAny(en.id).?.obj) {
                 .buffer => |x| {
                     entries[k].buffer = x.b;
                     entries[k].offset = en.offset;
-                    entries[k].size = if (d.windows) commands.window(x.len, en.offset, en.size, b.stride, g.limits.maxStorageBufferBindingSize).size else commands.pad4(x.len);
+                    entries[k].size = g.entrySize(d, x.len, en, b);
                 },
-                .texture => |t| {
-                    views[k] = lib.wgpuTextureCreateView(t, null);
-                    entries[k].textureView = views[k];
-                },
-                .surface => |sf| {
-                    views[k] = lib.wgpuTextureCreateView(sf.storage, null);
-                    entries[k].textureView = views[k];
-                },
+                .texture => |t| entries[k].textureView = g.viewOf(en.id, 0, t, &own),
+                .surface => |sf| entries[k].textureView = g.viewOf(en.id, sf.gen, sf.storage, &own),
                 else => unreachable,
             }
+            if (own) views[k] = entries[k].textureView;
         }
-        lib.wgpuComputePassEncoderSetPipeline(pass, p.p);
-        if (entries.len > 0) {
-            const bgl = lib.wgpuComputePipelineGetBindGroupLayout(p.p, 0);
-            var bgd = std.mem.zeroes(c.WGPUBindGroupDescriptor);
-            bgd.layout = bgl;
-            bgd.entryCount = entries.len;
-            bgd.entries = entries.ptr;
-            const bg = lib.wgpuDeviceCreateBindGroup(g.device, &bgd);
-            if (bg != null) {
-                lib.wgpuComputePassEncoderSetBindGroup(pass, 0, bg, 0, null);
-                lib.wgpuBindGroupRelease(bg);
-            }
-            if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
-        }
-        if (d.indirect) |x| return lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, x.offset);
-        const groups = dispatchGroups(d, p.workgroup);
-        if (groups[0] > 0 and groups[1] > 0 and groups[2] > 0) lib.wgpuComputePassEncoderDispatchWorkgroups(pass, groups[0], groups[1], groups[2]);
+        const bgl = lib.wgpuComputePipelineGetBindGroupLayout(p.p, 0);
+        defer if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
+        var bgd = std.mem.zeroes(c.WGPUBindGroupDescriptor);
+        bgd.layout = bgl;
+        bgd.entryCount = entries.len;
+        bgd.entries = entries.ptr;
+        const bg = lib.wgpuDeviceCreateBindGroup(g.device, &bgd);
+        if (bg == null) return null;
+        g.made_now +|= 1;
+        owned.* = !g.cache.insert(bg);
+        return bg;
     }
 
     fn newBuf(g: *Gpu, size: u64, usage: c.WGPUBufferUsage) c.WGPUBuffer {
@@ -2002,17 +2676,161 @@ const Gpu = struct {
         sl.done.store(true, .release);
     }
 
-    /// Put `bytes` into the upload buffer; it runs before the next submission, so earlier ones
-    /// keep what they read.
-    fn fillUpload(g: *Gpu, bytes: []const u8) bool {
-        if (g.upload_cap < bytes.len) {
+    // ------------------------------------------------------------ the staging ring (`Chunk`)
+
+    fn onChunk(status: c.WGPUMapAsyncStatus, _: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+        const ch: *Chunk = @ptrCast(@alignCast(ud1.?));
+        ch.ok.store(status == c.WGPUMapAsyncStatus_Success, .release);
+        ch.done.store(true, .release);
+    }
+
+    /// The chunks whose map came back are free again (or dropped, when the map failed).
+    fn settleChunks(g: *Gpu) void {
+        for (&g.chunks) |*ch| {
+            if (!ch.pending or !ch.done.load(.acquire)) continue;
+            ch.pending = false;
+            if (ch.ok.load(.acquire)) {
+                if (lib.wgpuBufferGetMappedRange(ch.buf, 0, @intCast(ch.cap))) |p| {
+                    ch.ptr = @ptrCast(p);
+                    continue;
+                }
+            }
+            dropChunk(ch);
+        }
+    }
+
+    fn dropChunk(ch: *Chunk) void {
+        if (ch.buf != null) {
+            lib.wgpuBufferDestroy(ch.buf);
+            lib.wgpuBufferRelease(ch.buf);
+        }
+        ch.* = .{};
+    }
+
+    /// All chunks go. `wait`: the device finishes its work first, so a pending map calls back
+    /// into `chunks` now and not later (the end of G).
+    fn dropChunks(g: *Gpu, wait: bool) void {
+        var pending = false;
+        for (&g.chunks) |*ch| pending = pending or ch.pending;
+        if (wait and pending and g.device != null) {
+            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
+            lib.wgpuInstanceProcessEvents(g.instance);
+        }
+        for (&g.chunks) |*ch| dropChunk(ch);
+        // A map that the destroy aborted calls back now, while `chunks` is there.
+        if (wait and pending and g.instance != null) lib.wgpuInstanceProcessEvents(g.instance);
+    }
+
+    fn freeChunk(g: *Gpu, len: u64) ?*Chunk {
+        var best: ?*Chunk = null;
+        for (&g.chunks) |*ch| {
+            if (ch.ptr == null or ch.cap < len) continue;
+            if (best == null or ch.cap < best.?.cap) best = ch;
+        }
+        return best;
+    }
+
+    /// A free mapped chunk of at least `len` bytes, or a new one; null when all are in use (the
+    /// list writes through the queue). Never waits for the GPU.
+    fn takeChunk(g: *Gpu, len: u64) ?*Chunk {
+        if (g.s.opts.no_ring) return null;
+        g.settleChunks();
+        if (g.freeChunk(len)) |ch| return ch;
+        var pending = false;
+        for (&g.chunks) |*ch| pending = pending or ch.pending;
+        if (pending) {
+            // Maps of finished submissions come back with no wait.
+            _ = lib.wgpuDevicePoll(g.device, 0, null, 0);
+            lib.wgpuInstanceProcessEvents(g.instance);
+            g.settleChunks();
+            if (g.freeChunk(len)) |ch| return ch;
+        }
+        // An empty slot, else a free chunk that is too small.
+        var slot: ?*Chunk = null;
+        for (&g.chunks) |*ch| if (ch.buf == null) {
+            slot = ch;
+            break;
+        };
+        if (slot == null) for (&g.chunks) |*ch| if (ch.ptr != null) {
+            slot = ch;
+            break;
+        };
+        const ch = slot orelse return null;
+        dropChunk(ch);
+        const cap = std.math.ceilPowerOfTwo(u64, @max(len, min_chunk)) catch return null;
+        var d = std.mem.zeroes(c.WGPUBufferDescriptor);
+        d.usage = c.WGPUBufferUsage_MapWrite | c.WGPUBufferUsage_CopySrc;
+        d.size = cap;
+        d.mappedAtCreation = 1;
+        ch.buf = lib.wgpuDeviceCreateBuffer(g.device, &d);
+        if (ch.buf == null) return null;
+        ch.cap = cap;
+        ch.ptr = @ptrCast(lib.wgpuBufferGetMappedRange(ch.buf, 0, @intCast(cap)) orelse {
+            dropChunk(ch);
+            return null;
+        });
+        g.chunks_made_now += 1;
+        return ch;
+    }
+
+    /// After the last submission that reads `ch`: map it again; its callback frees it. A large
+    /// chunk goes (wgpu keeps it until the submission is done).
+    fn recycleChunk(ch: *Chunk) void {
+        if (ch.cap > max_kept_chunk) {
+            lib.wgpuBufferRelease(ch.buf);
+            ch.* = .{};
+            return;
+        }
+        ch.pending = true;
+        ch.done.store(false, .release);
+        ch.ok.store(false, .release);
+        var info = std.mem.zeroes(c.WGPUBufferMapCallbackInfo);
+        info.mode = c.WGPUCallbackMode_AllowProcessEvents;
+        info.callback = onChunk;
+        info.userdata1 = ch;
+        _ = lib.wgpuBufferMapAsync(ch.buf, c.WGPUMapMode_Write, 0, @intCast(ch.cap), info);
+    }
+
+    /// `data` to `to` at `at` through the queue (wgpu copies it), padded with zeros to 4 bytes.
+    fn queueBytes(g: *Gpu, to: c.WGPUBuffer, at: u64, data: []const u8) void {
+        const whole = data.len & ~@as(usize, 3);
+        if (whole > 0) lib.wgpuQueueWriteBuffer(g.queue, to, at, data.ptr, whole);
+        if (whole < data.len) {
+            var tail: [4]u8 = @splat(0);
+            @memcpy(tail[0 .. data.len - whole], data[whole..]);
+            lib.wgpuQueueWriteBuffer(g.queue, to, at + whole, &tail, 4);
+        }
+    }
+
+    /// The payloads of a checked list that go through the queue, before its submission. The
+    /// queue runs them after the earlier submissions, so those keep what they read.
+    fn flushQueued(g: *Gpu) void {
+        for (g.queued.items) |q| switch (q) {
+            .buffer => |x| g.queueBytes(x.to, x.at, x.data),
+            .texture => |x| {
+                var to = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
+                to.texture = x.to;
+                to.origin = .{ .x = x.x, .y = x.y, .z = 0 };
+                to.aspect = c.WGPUTextureAspect_All;
+                var layout = std.mem.zeroes(c.WGPUTexelCopyBufferLayout);
+                layout.bytesPerRow = x.bytes_per_row;
+                layout.rowsPerImage = x.h;
+                const size: c.WGPUExtent3D = .{ .width = x.w, .height = x.h, .depthOrArrayLayers = 1 };
+                lib.wgpuQueueWriteTexture(g.queue, &to, x.data.ptr, x.data.len, &layout, &size);
+            },
+        };
+        g.queued.clearRetainingCapacity();
+    }
+
+    /// An upload buffer of at least `len` bytes, for the payloads of a list with no free chunk.
+    fn sizeUpload(g: *Gpu, len: u64) bool {
+        if (g.upload_cap < len) {
             if (g.upload != null) lib.wgpuBufferRelease(g.upload);
-            g.upload_cap = std.math.ceilPowerOfTwo(u64, @max(bytes.len, 4096)) catch return false;
+            g.upload_cap = std.math.ceilPowerOfTwo(u64, @max(len, 4096)) catch return false;
             g.upload = g.newBuf(g.upload_cap, c.WGPUBufferUsage_CopySrc | c.WGPUBufferUsage_CopyDst);
             if (g.upload == null) g.upload_cap = 0;
             if (g.upload == null) return false;
         }
-        lib.wgpuQueueWriteBuffer(g.queue, g.upload, 0, bytes.ptr, bytes.len);
         return true;
     }
 
@@ -2031,36 +2849,16 @@ const Gpu = struct {
 
     /// Encode and submit a checked list. A frame list ends its first submission after its last
     /// `ReadBuffer` (R13), so the map does not wait for the work that follows.
-    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64) ?Answer {
+    /// One walk of the list: `plan` (from `check`) gives the split, the reads and the upload size.
+    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64, plan: Plan) ?Answer {
         const oom = "out of memory";
-        var upload: std.ArrayList(u8) = .empty;
-        defer upload.deinit(g.s.gpa);
-        var last_read: ?u32 = null;
-        var last_work: u32 = 0;
-        var it = commands.Iterator.init(list) catch unreachable;
-        while (it.next() catch unreachable) |r| {
-            switch (commands.decode(r) catch unreachable) {
-                .write => |w| {
-                    upload.appendSlice(g.s.gpa, w.data) catch return g.reject(failed(8, commands.no_index, oom, .{}), frame_no, ticket, reads);
-                    upload.appendNTimes(g.s.gpa, 0, @intCast(commands.pad4(w.data.len) - w.data.len)) catch return g.reject(failed(8, commands.no_index, oom, .{}), frame_no, ticket, reads);
-                    last_work = r.index;
-                },
-                .read => last_read = r.index,
-                .dispatch, .copy, .clear, .begin_pass => last_work = r.index,
-                .write_texture => |w| {
-                    g.stageRows(&upload, w) catch return g.reject(failed(8, commands.no_index, oom, .{}), frame_no, ticket, reads);
-                    last_work = r.index;
-                },
-                else => {},
-            }
-        }
         var bytes: u64 = 0;
         for (reads.items) |*x| {
             x.at = bytes;
             // Map offsets are multiples of 8.
             bytes += (commands.pad4(x.len) + 7) & ~@as(u64, 7);
         }
-        const split: ?u32 = if (ticket == 0 and last_read != null and last_read.? < last_work) last_read else null;
+        const split: ?u32 = if (ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;
 
         const times: ?Times = if (send != null) g.times else null;
         const timing: u64 = if (times != null) time_bytes else 0;
@@ -2075,8 +2873,20 @@ const Gpu = struct {
                 x.status = 12;
             };
         }
-        g.push();
-        var ok = upload.items.len == 0 or g.fillUpload(upload.items);
+        // The payloads: once into a free chunk of the staging ring; with none, through the queue
+        // (P5). Before the error scope: the ring may poll the device.
+        const chunk: ?*Chunk = if (plan.upload > 0) g.takeChunk(plan.upload) else null;
+        g.ring_miss_now = plan.upload > 0 and chunk == null;
+        g.queued.clearRetainingCapacity();
+        const serial = g.cache.nextList();
+        // P7: a frame list pushes no error scope (but in Debug builds); its errors come through
+        // the sink, with no spin on the events.
+        const scoped = ticket != 0 or g.frameScopes();
+        if (scoped) g.push() else g.openSink();
+        defer frame_sink = null;
+        var ok = plan.upload == 0 or chunk != null or g.sizeUpload(plan.upload);
+        // The staging buffer of the copy commands: the chunk, else the upload buffer.
+        const up_buf = if (chunk) |ch| ch.buf else g.upload;
         // The temporary buffers of the copies within one buffer.
         var temps: std.ArrayList(c.WGPUBuffer) = .empty;
         defer {
@@ -2091,7 +2901,7 @@ const Gpu = struct {
         if (times) |t| mark(t, enc, 0);
         var up_at: u64 = 0;
         var n_read: usize = 0;
-        it = commands.Iterator.init(list) catch unreachable;
+        var it = commands.Iterator.init(list) catch unreachable;
         while (ok) {
             const r = (it.next() catch unreachable) orelse break;
             switch (commands.decode(r) catch unreachable) {
@@ -2104,7 +2914,22 @@ const Gpu = struct {
                 .write => |w| {
                     endPass(&pass);
                     const n = commands.pad4(w.data.len);
-                    if (n > 0) lib.wgpuCommandEncoderCopyBufferToBuffer(enc, g.upload, up_at, g.bufferOf(w.buffer).?.b, w.offset, n);
+                    const to = g.bufferOf(w.buffer).?.b;
+                    g.payload_now += w.data.len;
+                    g.copied_now += w.data.len;
+                    if (chunk) |ch| {
+                        @memcpy(ch.ptr.?[@intCast(up_at)..][0..w.data.len], w.data);
+                        @memset(ch.ptr.?[@intCast(up_at + w.data.len)..@intCast(up_at + n)], 0);
+                    } else if (r.index < plan.first_use) {
+                        // Nothing before it in the list uses the GPU: straight to the buffer.
+                        if (n > 0) g.queued.append(g.s.gpa, .{ .buffer = .{ .to = to, .at = w.offset, .data = w.data } }) catch {
+                            ok = false;
+                        };
+                        continue;
+                    } else if (n > 0) g.queued.append(g.s.gpa, .{ .buffer = .{ .to = g.upload, .at = up_at, .data = w.data } }) catch {
+                        ok = false;
+                    };
+                    if (n > 0) lib.wgpuCommandEncoderCopyBufferToBuffer(enc, up_buf, up_at, to, w.offset, n);
                     up_at += n;
                 },
                 .copy => |x| {
@@ -2147,7 +2972,7 @@ const Gpu = struct {
                         var text: [128]u8 = undefined;
                         const why = std.fmt.bufPrint(&text, "command {d}: a {d}x{d} depth texture for a {d}x{d} target", .{ r.index, depth.?.w, depth.?.h, to.w, to.h }) catch &text;
                         g.report(commands.pass_invalid, 0, why);
-                    } else draw = beginDraw(enc, b.keep, b.clear, b.depth_clear, to, depth);
+                    } else draw = g.beginDraw(enc, b.keep, b.clear, b.depth_clear, to, depth);
                 },
                 .end_pass => endDraw(&draw),
                 .pipeline => |id| if (draw != null) lib.wgpuRenderPassEncoderSetPipeline(draw, g.handles.get(id, .render_pipeline).?.obj.render.p),
@@ -2168,15 +2993,35 @@ const Gpu = struct {
                 .scissor => |x| if (draw != null) lib.wgpuRenderPassEncoderSetScissorRect(draw, x[0], x[1], x[2], x[3]),
                 .write_texture => |w| {
                     endPass(&pass);
+                    const tex = g.handles.get(w.texture, .texture).?.obj.texture;
+                    const row = w.w * texelSize(tex);
+                    g.payload_now += @as(u64, row) * w.h;
+                    g.copied_now += @as(u64, row) * w.h;
+                    if (chunk == null and r.index < plan.first_use) {
+                        // Straight to the texture, in the rows of the list.
+                        g.queued.append(g.s.gpa, .{ .texture = .{ .to = tex, .x = w.x, .y = w.y, .w = w.w, .h = w.h, .bytes_per_row = w.bytes_per_row, .data = w.data } }) catch {
+                            ok = false;
+                        };
+                        continue;
+                    }
                     const pitch = g.pitchOf(w);
                     up_at = std.mem.alignForward(u64, up_at, 256);
+                    for (0..w.h) |y| {
+                        const from_row = w.data[y * w.bytes_per_row ..][0..row];
+                        const at = up_at + y * pitch;
+                        if (chunk) |ch| {
+                            @memcpy(ch.ptr.?[@intCast(at)..][0..row], from_row);
+                        } else g.queued.append(g.s.gpa, .{ .buffer = .{ .to = g.upload, .at = at, .data = from_row } }) catch {
+                            ok = false;
+                        };
+                    }
                     var from = std.mem.zeroes(c.WGPUTexelCopyBufferInfo);
-                    from.buffer = g.upload;
+                    from.buffer = up_buf;
                     from.layout.offset = up_at;
                     from.layout.bytesPerRow = pitch;
                     from.layout.rowsPerImage = w.h;
                     var to = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
-                    to.texture = g.handles.get(w.texture, .texture).?.obj.texture;
+                    to.texture = tex;
                     to.origin = .{ .x = w.x, .y = w.y, .z = 0 };
                     to.aspect = c.WGPUTextureAspect_All;
                     const size: c.WGPUExtent3D = .{ .width = w.w, .height = w.h, .depthOrArrayLayers = 1 };
@@ -2201,9 +3046,13 @@ const Gpu = struct {
         const last = finish(enc);
         defer lib.wgpuCommandBufferRelease(last);
         defer if (first != null) lib.wgpuCommandBufferRelease(first);
-        const err = g.pop();
+        const err = if (scoped) g.pop() else g.sinkError();
         if (err != null or !ok) {
+            // Its new bind groups may be error objects.
+            g.cache.evictBorn(serial);
             if (slab) |s| g.slabs[s].used = false;
+            // A chunk that was not submitted stays mapped and free; nothing was queued.
+            g.queued.clearRetainingCapacity();
             var f = failed(8, commands.no_index, oom, .{});
             if (err) |e| {
                 var x = e;
@@ -2218,11 +3067,28 @@ const Gpu = struct {
             }
             return g.reject(f, frame_no, ticket, reads);
         }
+        // The payloads through the queue, and the chunk unmapped: before the submission that reads them.
+        g.flushQueued();
+        if (chunk) |ch| {
+            lib.wgpuBufferUnmap(ch.buf);
+            ch.ptr = null;
+        }
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &first) else lib.wgpuQueueSubmit(g.queue, 1, &last);
         const at = monoNs();
         const used = @max(bytes + timing, 4);
         if (slab) |s| g.mapSlab(s, used);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &last);
+        // The chunk is free again when its map after this submission comes back.
+        if (chunk) |ch| recycleChunk(ch);
+        if (!scoped and g.sink.hit) {
+            // An error that only the submission found: the report, and the reads answer 9.
+            frame_sink = null;
+            g.cache.evictBorn(serial);
+            g.report(commands.command_invalid, commands.no_index, g.sink.buf[0..g.sink.len]);
+            for (reads.items) |*x| if (x.status == 200) {
+                x.status = 9;
+            };
+        }
         g.s.lock.lock();
         g.s.submits += if (first != null) 2 else 1;
         g.s.lock.unlock();
@@ -2248,9 +3114,10 @@ const Gpu = struct {
     /// oldest first.
     fn poll(g: *Gpu) void {
         if (g.inflight.items.len > 0 and g.device != null) {
-            _ = lib.wgpuDevicePoll(g.device, 0, null);
+            _ = lib.wgpuDevicePoll(g.device, 0, null, 0);
             lib.wgpuInstanceProcessEvents(g.instance);
         }
+        g.settleChunks();
         if (g.isLost() and !g.lost_done) g.lose();
         while (!g.hold and g.inflight.items.len > 0) {
             if (g.inflight.items[0].slab) |s| if (!g.slabs[s].done.load(.acquire)) break;
@@ -2267,6 +3134,7 @@ const Gpu = struct {
     /// host that takes the reads has it too.
     fn lose(g: *Gpu) void {
         g.lost_done = true;
+        g.cache.clear();
         g.hold = false;
         if (g.framed) g.report(commands.device_lost, 0, g.lost_buf[0..g.lost_len]);
         for (g.inflight.items) |*b| {
@@ -2277,6 +3145,7 @@ const Gpu = struct {
             b.lost = true;
         }
         g.dropSlabs();
+        g.dropChunks(false);
     }
 
     fn deliver(g: *Gpu, b: Batch) void {
@@ -2288,8 +3157,14 @@ const Gpu = struct {
             }
         }
         defer if (b.slab) |s| {
-            if (g.slabs[s].ok.load(.acquire)) lib.wgpuBufferUnmap(g.slabs[s].buf);
-            g.slabs[s].used = false;
+            const sl = &g.slabs[s];
+            if (sl.ok.load(.acquire)) lib.wgpuBufferUnmap(sl.buf);
+            sl.used = false;
+            if (b.raw != null and sl.cap > max_kept_slab) {
+                lib.wgpuBufferDestroy(sl.buf);
+                lib.wgpuBufferRelease(sl.buf);
+                sl.* = .{};
+            }
         };
         // `busy_ns` (design 6): the GPU's timestamps of a sent list; else the clock, the end minus
         // the later of the submit and the end of the list before it on this device.
@@ -2300,6 +3175,7 @@ const Gpu = struct {
             g.last_end_ns = now;
         }
         if (b.dropped) return;
+        if (b.raw) |n| return g.s.answer(b.ticket, g.rawAnswer(b, mapped, n));
         const stamped = if (b.timed and mapped.len >= time_bytes) g.gpuNs(mapped[mapped.len - time_bytes ..]) else null;
         if (b.sent) return g.sentDone(b.ticket, g.taskAnswer(b, mapped, .{ .ns = stamped orelse busy, .exact = stamped != null }));
         if (b.ticket != 0) return g.s.answer(b.ticket, g.taskAnswer(b, mapped, null));
@@ -2314,7 +3190,7 @@ const Gpu = struct {
             commands.putReadback(&g.s.arrivals, g.s.gpa, r.tag, r.stamp, b.frame, status, data) catch break;
         }
         g.news = g.news or b.reads.len > 0;
-        g.s.cond.broadcast();
+        g.s.answers_cv.broadcast();
     }
 
     /// The answer of a task's list (136) or dispatch (125): its readbacks; with `busy`, a sent
@@ -2899,16 +3775,17 @@ const Gpu = struct {
 
     // ---------------------------------------------------------------- render passes
 
-    const Attached = struct { tex: c.WGPUTexture, w: u32, h: u32, stencil: bool = false };
+    /// `id` and `gen`: the key of its view in the cache (P14).
+    const Attached = struct { tex: c.WGPUTexture, w: u32, h: u32, stencil: bool = false, id: u32 = 0, gen: u32 = 0 };
 
     /// The color target of a pass: a `Target` surface, or a texture with `Target` usage.
     fn passTarget(g: *Gpu, id: u64) ?Attached {
         const e = g.handles.getAny(id) orelse return null;
         switch (e.obj) {
-            .surface => |sf| return if (sf.target) .{ .tex = sf.storage, .w = sf.w, .h = sf.h } else null,
+            .surface => |sf| return if (sf.target) .{ .tex = sf.storage, .w = sf.w, .h = sf.h, .id = @intCast(id), .gen = sf.gen } else null,
             .texture => |t| {
                 if (lib.wgpuTextureGetUsage(t) & c.WGPUTextureUsage_RenderAttachment == 0) return null;
-                return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t) };
+                return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t), .id = @intCast(id) };
             },
             else => return null,
         }
@@ -2919,13 +3796,15 @@ const Gpu = struct {
         const f = lib.wgpuTextureGetFormat(t);
         const stencil = f == c.WGPUTextureFormat_Depth24PlusStencil8;
         if (f != c.WGPUTextureFormat_Depth32Float and !stencil) return null;
-        return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t), .stencil = stencil };
+        return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t), .stencil = stencil, .id = @intCast(id) };
     }
 
-    fn beginDraw(enc: c.WGPUCommandEncoder, keep: bool, clear: [4]f32, depth_clear: f32, to: Attached, depth: ?Attached) c.WGPURenderPassEncoder {
+    /// The views of the target and of the depth texture come from the cache (P14).
+    fn beginDraw(g: *Gpu, enc: c.WGPUCommandEncoder, keep: bool, clear: [4]f32, depth_clear: f32, to: Attached, depth: ?Attached) c.WGPURenderPassEncoder {
         const load: c.WGPULoadOp = if (keep) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
-        const color_view = lib.wgpuTextureCreateView(to.tex, null);
-        defer if (color_view != null) lib.wgpuTextureViewRelease(color_view);
+        var own_color = false;
+        const color_view = g.viewOf(to.id, to.gen, to.tex, &own_color);
+        defer if (own_color) lib.wgpuTextureViewRelease(color_view);
         var att = std.mem.zeroes(c.WGPURenderPassColorAttachment);
         att.view = color_view;
         att.depthSlice = std.math.maxInt(u32);
@@ -2933,8 +3812,9 @@ const Gpu = struct {
         att.storeOp = c.WGPUStoreOp_Store;
         att.clearValue = .{ .r = clear[0], .g = clear[1], .b = clear[2], .a = clear[3] };
         var z = std.mem.zeroes(c.WGPURenderPassDepthStencilAttachment);
-        const depth_view = if (depth) |d| lib.wgpuTextureCreateView(d.tex, null) else null;
-        defer if (depth_view != null) lib.wgpuTextureViewRelease(depth_view);
+        var own_depth = false;
+        const depth_view = if (depth) |d| g.viewOf(d.id, d.gen, d.tex, &own_depth) else null;
+        defer if (own_depth) lib.wgpuTextureViewRelease(depth_view);
         var rp = std.mem.zeroes(c.WGPURenderPassDescriptor);
         rp.colorAttachmentCount = 1;
         rp.colorAttachments = &att;
@@ -2985,18 +3865,6 @@ const Gpu = struct {
     fn pitchOf(g: *Gpu, x: Rows) u32 {
         const t = g.handles.get(x.texture, .texture).?.obj.texture;
         return std.mem.alignForward(u32, x.w * texelSize(t), 256);
-    }
-
-    /// The rows of a checked `WriteTexture` into the upload, at the pitch.
-    fn stageRows(g: *Gpu, upload: *std.ArrayList(u8), x: Rows) !void {
-        const t = g.handles.get(x.texture, .texture).?.obj.texture;
-        const row = x.w * texelSize(t);
-        const pitch = g.pitchOf(x);
-        try upload.appendNTimes(g.s.gpa, 0, std.mem.alignForward(usize, upload.items.len, 256) - upload.items.len);
-        for (0..x.h) |y| {
-            try upload.appendSlice(g.s.gpa, x.data[y * x.bytes_per_row ..][0..row]);
-            try upload.appendNTimes(g.s.gpa, 0, pitch - row);
-        }
     }
 
     // ---------------------------------------------------------------- surfaces (6.6)
@@ -3069,6 +3937,7 @@ const Gpu = struct {
         };
         sf.id_hint = id;
         k.id = id;
+        g.publishCanvas(sf);
         return g.sizeText(id, sf);
     }
 
@@ -3154,9 +4023,12 @@ const Gpu = struct {
         return lib.wgpuInstanceCreateSurface(g.instance, &d) orelse error.NoSurface;
     }
 
-    fn dropSurfaceTextures(_: *Gpu, sf: *Surface) void {
+    /// The storage texture goes: out of the canvas table, and released, not destroyed (P may
+    /// still hold a reference to it for a record that it has not submitted, 5.2).
+    fn dropSurfaceTextures(g: *Gpu, sf: *Surface) void {
         if (sf.storage != null) {
-            lib.wgpuTextureDestroy(sf.storage);
+            g.renewed(sf);
+            g.unpublishCanvas(sf.id_hint);
             lib.wgpuTextureRelease(sf.storage);
             sf.storage = null;
         }
@@ -3165,6 +4037,27 @@ const Gpu = struct {
             lib.wgpuTextureRelease(sf.screen);
             sf.screen = null;
         }
+    }
+
+    /// Put the storage texture of `sf` in the canvas table under its handle id, with a reference
+    /// of the table; the reference of the texture before goes.
+    fn publishCanvas(g: *Gpu, sf: *Surface) void {
+        if (sf.id_hint == 0) return;
+        const s = g.s;
+        s.canvas_m.lock();
+        defer s.canvas_m.unlock();
+        if (s.canvas_tab.fetchRemove(sf.id_hint)) |old| lib.wgpuTextureRelease(old.value);
+        if (sf.storage == null) return;
+        s.canvas_tab.put(s.gpa, sf.id_hint, sf.storage) catch return;
+        lib.wgpuTextureAddRef(sf.storage);
+    }
+
+    fn unpublishCanvas(g: *Gpu, id: u64) void {
+        if (id == 0) return;
+        const s = g.s;
+        s.canvas_m.lock();
+        defer s.canvas_m.unlock();
+        if (s.canvas_tab.fetchRemove(id)) |old| lib.wgpuTextureRelease(old.value);
     }
 
     fn newTexture(g: *Gpu, w: u32, h: u32, format: c.WGPUTextureFormat, usage: c.WGPUTextureUsage) c.WGPUTexture {
@@ -3198,11 +4091,12 @@ const Gpu = struct {
             lib.wgpuCommandBufferRelease(cmd);
             lib.wgpuCommandEncoderRelease(enc);
         }
-        if (sf.storage != null) {
-            lib.wgpuTextureDestroy(sf.storage);
-            lib.wgpuTextureRelease(sf.storage);
-        }
+        // Released, not destroyed: P may hold a reference for a record (5.2). Its memory goes with
+        // the last reference.
+        if (sf.storage != null) lib.wgpuTextureRelease(sf.storage);
         sf.storage = t;
+        g.publishCanvas(sf);
+        g.renewed(sf);
         var presents = true;
         if (sf.wsurf == null and !g.s.opts.no_screen) {
             if (sf.screen != null) {
@@ -3409,7 +4303,7 @@ const Gpu = struct {
         if (sf.wsurf == null) {
             if (g.s.opts.no_screen) return .{ .status = 200 };
             if (g.blitTo(sf, sf.screen)) |err| return err;
-            _ = lib.wgpuDevicePoll(g.device, 1, null);
+            waitPoll(g.device, null);
             return .{ .status = 200 };
         }
         // GetCurrentTexture of an unconfigured surface aborts.
@@ -3503,6 +4397,7 @@ const Dyn = struct {
     pub var wgpuBindGroupRelease: *const @TypeOf(c.wgpuBindGroupRelease) = undefined;
     pub var wgpuBufferDestroy: *const @TypeOf(c.wgpuBufferDestroy) = undefined;
     pub var wgpuBufferGetConstMappedRange: *const @TypeOf(c.wgpuBufferGetConstMappedRange) = undefined;
+    pub var wgpuBufferGetMappedRange: *const @TypeOf(c.wgpuBufferGetMappedRange) = undefined;
     pub var wgpuBufferMapAsync: *const @TypeOf(c.wgpuBufferMapAsync) = undefined;
     pub var wgpuBufferRelease: *const @TypeOf(c.wgpuBufferRelease) = undefined;
     pub var wgpuBufferUnmap: *const @TypeOf(c.wgpuBufferUnmap) = undefined;
@@ -3578,6 +4473,7 @@ const Dyn = struct {
     pub var wgpuSurfacePresent: *const @TypeOf(c.wgpuSurfacePresent) = undefined;
     pub var wgpuSurfaceRelease: *const @TypeOf(c.wgpuSurfaceRelease) = undefined;
     pub var wgpuSurfaceUnconfigure: *const @TypeOf(c.wgpuSurfaceUnconfigure) = undefined;
+    pub var wgpuTextureAddRef: *const @TypeOf(c.wgpuTextureAddRef) = undefined;
     pub var wgpuTextureCreateView: *const @TypeOf(c.wgpuTextureCreateView) = undefined;
     pub var wgpuTextureDestroy: *const @TypeOf(c.wgpuTextureDestroy) = undefined;
     pub var wgpuTextureGetDimension: *const @TypeOf(c.wgpuTextureGetDimension) = undefined;
@@ -3601,6 +4497,7 @@ const Dyn = struct {
         "wgpuBindGroupRelease",
         "wgpuBufferDestroy",
         "wgpuBufferGetConstMappedRange",
+        "wgpuBufferGetMappedRange",
         "wgpuBufferMapAsync",
         "wgpuBufferRelease",
         "wgpuBufferUnmap",
@@ -3676,6 +4573,7 @@ const Dyn = struct {
         "wgpuSurfacePresent",
         "wgpuSurfaceRelease",
         "wgpuSurfaceUnconfigure",
+        "wgpuTextureAddRef",
         "wgpuTextureCreateView",
         "wgpuTextureDestroy",
         "wgpuTextureGetDimension",

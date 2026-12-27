@@ -11,50 +11,52 @@
             .hash = "dvui-0.6.0-dev-AQFJmZgmBAGqbzc6FF8Y97w_IncZTfl3Z1mp13NdLWnb",
             .lazy = true,
         },
-        // Lazy: wgpu-native v29.0.1.1 (MIT OR Apache-2.0), the GPU library of hostlib/gpu/gpu.zig
-        // (docs/design/gpu-worker-design.md 6.8). Only the GPU steps fetch an entry (gpu-zig-test:
+        // Lazy: wgpu-native v30.0.0-rb.1 (MIT OR Apache-2.0), the GPU library of hostlib/gpu/gpu.zig
+        // (docs/design/gpu-worker-design.md 6.8). A fork release (Karakatiza666/wgpu-native, branch
+        // rb/wgpu30): gfx-rs/wgpu-native PR #630 (8322fe1a, wgpu-core 30) and a CI runner change only,
+        // until upstream releases on wgpu-core 30. Only the GPU steps fetch an entry (gpu-zig-test:
         // the Linux x64 one). The comment of each zip is its SHA-256 (GitHub release digest).
-        // sha256 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+        // sha256 f77d06fdfd47854fb1387228731d720e41116ad909521dd31bf9208aaebf89df
         .wgpu_linux_x86_64 = .{
-            .url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip",
-            .hash = "N-V-__8AAAVLrgM9jWFLs7n4rHyodpjIYxtBBE1No8nK0pRz",
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-linux-x86_64-release.zip",
+            .hash = "N-V-__8AAKYUkQSNGVAsVj7kKx_3W60Y5NUkolUlJxOfQFXf",
             .lazy = true,
         },
-        // sha256 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
+        // sha256 063fe0121dd0020387c66edb245a4c2ec2909e99910aeca641b7735379ca27a0
         .wgpu_linux_aarch64 = .{
-            .url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-aarch64-release.zip",
-            .hash = "N-V-__8AACvXrAO11f5LA-Qfgm2C0XyWNhS_0N30HTL-Y5pQ",
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-linux-aarch64-release.zip",
+            .hash = "N-V-__8AADpvlgTny1kXYBeuB6E9fTgftt4akWkm18zE2o49",
             .lazy = true,
         },
-        // sha256 721741f1b05a20c1738166bedf7a5efb2ba4b382da689526d3fc33de22bdd573
+        // sha256 77463858d16498422f543dc4ed77c656e6f38f6989444c603127ecb2a6149945
         .wgpu_android_aarch64 = .{
-            .url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-android-aarch64-release.zip",
-            .hash = "N-V-__8AANP92gMj0bJTDLcmtwElCPQQKgga3W3mt87F04uu",
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-android-aarch64-release.zip",
+            .hash = "N-V-__8AABgimgR34oQMThoX6C9B8YWpPYP0vINFl7nfo6l4",
             .lazy = true,
         },
-        // sha256 ef16fc0644bf0e308a39ac4516742da8e22d8c201d3a542cc5baf533d272c491
+        // sha256 5d684ce3f0fc5d3252457919ac3c0046b164bdb11bc225da2e3951e3b30dcf4b
         .wgpu_android_x86_64 = .{
-            .url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-android-x86_64-release.zip",
-            .hash = "N-V-__8AAEMD2wOU3TihKy1U7Is3TVMYEOgFywHBlZgxB_Pd",
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-android-x86_64-release.zip",
+            .hash = "N-V-__8AAH48nwTyvq7JCW1smAFkOzna--waIna3y3OWM8Ad",
             .lazy = true,
         },
-        // sha256 a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e
+        // sha256 8761cbbeb88d36dab455b4ddba841c0bb9a922c8b4444b82deabbae49e7c1955
         .wgpu_macos_aarch64 = .{
-            .url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-macos-aarch64-release.zip",
-            .hash = "N-V-__8AAAUNfQJBPHGd3KMhFvl4WLpzHDx9rFkwSf2rFVhr",
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-macos-aarch64-release.zip",
+            .hash = "N-V-__8AAHrAjQMIPsC5Ur1LeJGu6-nj8m5HGTKk4LK7zN0f",
             .lazy = true,
         },
-        // sha256 d471e3614733c1d4ddd61bfd19868356477d0d37bf531bf8c6cb64a7f579bd2a
+        // sha256 3ba696c69388c25fe7616ebb0441398ddf04a93ee93697274144b88b3de21cc2
         .wgpu_windows_x86_64_gnu = .{
-            .url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-windows-x86_64-gnu-release.zip",
-            .hash = "N-V-__8AAIV6GgPzrhI9UgYVJuTvVgZIm4n3bPc6dMAOpPYl",
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-windows-x86_64-gnu-release.zip",
+            .hash = "N-V-__8AAKZgKARMtJmCthVNy6bZfH7BQSXQ3x6Oh7fyHMY8",
             .lazy = true,
         },
-        // The source at the tag (commit 6aed50955d934ac36049ba8d002034841633ae02): its Cargo.lock is the
+        // The source at the tag (commit 7c7558d93869a28edadf507c32cd3304a0b29dc9): its Cargo.lock is the
         // crate list of the license text (scripts/wgpu-licenses.py, zig build wgpu-licenses).
         .wgpu_native_src = .{
-            .url = "https://github.com/gfx-rs/wgpu-native/archive/6aed50955d934ac36049ba8d002034841633ae02.tar.gz",
-            .hash = "N-V-__8AAGZgCQDUAOUHz64elg-OuzXi_mnfrRl5JrrRr_P5",
+            .url = "https://github.com/Karakatiza666/wgpu-native/archive/7c7558d93869a28edadf507c32cd3304a0b29dc9.tar.gz",
+            .hash = "N-V-__8AAHFeDABci6USlFReVHj3bS2vtGKu0_cPf1IHRZvI",
             .lazy = true,
         },
         // In this repo (no fetch): the TLS record layer of the desktop host's wss://

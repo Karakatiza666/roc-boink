@@ -39,28 +39,30 @@ ALLOW = [
      rb"/home/runner/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
     (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)targets/arm64mac/libaccesskit\.a$",
      rb"/Users/runner/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
-    # libwgpu_native is wgpu-native v29.0.1.1's prebuilt release library (the lazy entries
-    # wgpu_android_* and wgpu_macos_aarch64 of build.zig.zon); no build here makes it. Its Rust
-    # panic locations name the crates' sources on wgpu-native's own CI runners. The file must be
+    # libwgpu_native is wgpu-native v30.0.0-rb.1's prebuilt release library (the lazy entries
+    # wgpu_android_* and wgpu_macos_aarch64 of build.zig.zon: a release of the fork
+    # Karakatiza666/wgpu-native, gfx-rs/wgpu-native PR #630); no build here makes it. Its Rust
+    # panic locations name the crates' sources on the fork's CI runners: the registry crates and
+    # the git checkout of gfx-rs/wgpu (wgpu-core 30 is a git dependency). The file must be
     # that library, unchanged (PINNED), else the scan fails.
     (r"roc-boink-(android|macos)(-.*)?\.tar\.(zst|gz)", r"(^|/)(android/wgpu/[^/]+/libwgpu_native\.so|gpu/libwgpu_native\.dylib)$",
-     rb"(/home/runner|/root|/Users/runner)/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
+     rb"(/home/runner|/root|/Users/runner)/\.cargo/(registry/src/index\.crates\.io-[0-9a-f]+|git/checkouts/wgpu-[0-9a-f]+/[0-9a-f]+)/"),
     # The same library in the DVUI bundle (gpu/T/, lazy entries wgpu_linux_*, wgpu_windows_* and
     # wgpu_macos_aarch64); the Windows one names its runner's drive paths.
     (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)gpu/(x64glibc|arm64glibc|arm64mac)/libwgpu_native\.(so|dylib)$",
-     rb"(/root|/Users/runner)/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/"),
+     rb"(/root|/Users/runner)/\.cargo/(registry/src/index\.crates\.io-[0-9a-f]+|git/checkouts/wgpu-[0-9a-f]+/[0-9a-f]+)/"),
     (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)gpu/x64mingw/wgpu_native\.dll$",
-     rb"C:\\Users\\runneradmin\\\.cargo\\registry\\src\\index\.crates\.io-[0-9a-f]+\\|D:\\a\\wgpu-native\\wgpu-native\\"),
+     rb"C:\\Users\\runneradmin\\\.cargo\\(registry\\src\\index\.crates\.io-[0-9a-f]+|git\\checkouts\\wgpu-[0-9a-f]+\\[0-9a-f]+)\\|D:\\a\\wgpu-native\\wgpu-native\\"),
 ]
 # The sha256 of each shipped wgpu-native library, by the end of its path in the bundle.
 PINNED = {
-    "android/wgpu/arm64-v8a/libwgpu_native.so": "8fa49645ac72c470c4bc386b3f28ad48df3d2d56cd67c01e259361c30d91614b",
-    "android/wgpu/x86_64/libwgpu_native.so": "be7d19afe4ee8b303d5525f2c3ba4d50f24f6e063b121b9eaed43b1a865a2843",
-    "gpu/libwgpu_native.dylib": "e72e8f1777dd0315bfee91c6b7e7b105234d5c1cc1621db4cf92ffee2ac2ae32",
-    "gpu/x64glibc/libwgpu_native.so": "be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c",
-    "gpu/arm64glibc/libwgpu_native.so": "51d8a711c9a687f824712c42a206800b69f14eff8667a88f2f86936cdef0ebd0",
-    "gpu/x64mingw/wgpu_native.dll": "61da1bec4f888a20253d42b535f2952c51d8e9fd24efbc687318c2d20d139262",
-    "gpu/arm64mac/libwgpu_native.dylib": "e72e8f1777dd0315bfee91c6b7e7b105234d5c1cc1621db4cf92ffee2ac2ae32",
+    "android/wgpu/arm64-v8a/libwgpu_native.so": "6ecbadd80c1e58c724f544c7f58baf35e3c91f92eea4acf5690cfb1f39423b55",
+    "android/wgpu/x86_64/libwgpu_native.so": "a16c6fdbf7e100dbccfcfaac28895e8c7a5c167f0913bf6e3f37022b08b6b0ff",
+    "gpu/libwgpu_native.dylib": "7414649d0dae5d0db92f10dabd03e6bd71f707c20ccbb85b1ac02f879ccdad57",
+    "gpu/x64glibc/libwgpu_native.so": "637587ded59a0c4dc518c9b2cd3148e314d93bb6e58979a135d4dad8944d5bb3",
+    "gpu/arm64glibc/libwgpu_native.so": "8e33df0efdf6e104b9e00b8e63dec2e2083f9957ed8cba3b70d706a9769182e0",
+    "gpu/x64mingw/wgpu_native.dll": "6b4577edc492c4f34aa2ad7786e57f7d12c7e337b5dbf0547fdb78d6a4802c49",
+    "gpu/arm64mac/libwgpu_native.dylib": "7414649d0dae5d0db92f10dabd03e6bd71f707c20ccbb85b1ac02f879ccdad57",
 }
 # The pinned upstream copies: the zig-pkg directory (the dependency hash), and for each target of
 # the bundle the library in it and its sha256.
@@ -117,7 +119,7 @@ def check_pinned(path, data):
     if want is None:
         return "no pinned sha256 for it (PINNED)"
     if hashlib.sha256(data).hexdigest() != want:
-        return "not wgpu-native v29.0.1.1's library (its sha256 differs)"
+        return "not wgpu-native v30.0.0-rb.1's library (its sha256 differs)"
     return None
 
 

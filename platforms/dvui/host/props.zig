@@ -89,6 +89,9 @@ pub const Style = struct {
     title: ?[]const u8 = null,
     size: ?[2]f32 = null,
     min_size: ?[2]f32 = null,
+    /// `Dvui.latency` of the main window: the frame latency of the window surfaces of the
+    /// GPU host, 1 (`low`) or 2 (`smooth`). Read one time, at start (loop.zig).
+    latency: u8 = 1,
     /// `name=color;...` as written; the walk builds the window's `dvui.Theme` from it.
     theme: ?[]const u8 = null,
     /// Batch 2A: a popover's or an expander's open state from the model (null: host state).
@@ -607,6 +610,12 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return L;
             }
         }.f },
+        .{ "latency", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.latency = if (std.mem.eql(u8, v, "low")) 1 else if (std.mem.eql(u8, v, "smooth")) 2 else return null;
+                return P;
+            }
+        }.f },
         .{ "theme", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
                 if (!theme(v)) return null;
@@ -890,6 +899,12 @@ test "sizes, colors, pad, state props" {
     try tt.expectEqual(Result.bad, apply(&s, "font_face", "Hack"));
     try tt.expectEqual(Result.bad, apply(&s, "opacity", "150"));
     try tt.expectEqual(Result.bad, apply(&s, "italic", "yes"));
+    try tt.expectEqual(@as(u8, 1), s.latency);
+    _ = apply(&s, "latency", "smooth");
+    try tt.expectEqual(@as(u8, 2), s.latency);
+    _ = apply(&s, "latency", "low");
+    try tt.expectEqual(@as(u8, 1), s.latency);
+    try tt.expectEqual(Result.bad, apply(&s, "latency", "2"));
     _ = apply(&s, "anchor", "1 0.5");
     try tt.expectEqual([2]f32{ 1, 0.5 }, s.anchor.?);
 }
@@ -918,7 +933,7 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
         // Batch 2B.
                             .{ "theme_dark", "text=#ffffffff" },
         .{ "text_align", "center" },                     .{ "cursor", "pointer" },          .{ "font_face", "Hack\thack/Hack-Bold.ttf\tbold" },
-        .{ "font", "@mono" },
+        .{ "font", "@mono" },                            .{ "latency", "smooth" },
     };
     // Batch 2A.
     const cases2a = [_][2][]const u8{

@@ -5,8 +5,8 @@
 package
 	[Bla, Camera, Check, Cpu, Kernels, Levels, Math, Orbit, Paint, Render, Rest, Sampler, Samples, Series]
 	{
-		bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
+		bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.2/GF5UGP98BN1RekecLkpGTx2zDgpSQf1UxWozovFeMk2i.tar.zst",
 		core: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-core-9hqsWxPftiNhrMC8VG1Sbwwc3pF58W48726KHk7h1jtR.tar.zst",
-		floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst",
+		floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.1/A8bKnpcZ6uxcRnyEDW9kecojKZVj9k24k4KpfaWsEdqm.tar.zst",
 		roc: "nightly-2026-12-16-0107675",
 	}

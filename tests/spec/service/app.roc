@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../../platforms/web/main.roc",
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
+	pf: platform "../../../platforms/web/main.roc",
 }
 
 import core.App
@@ -9,10 +9,12 @@ import core.Ctx
 import core.Io
 import core.View
 import core.Worker
+import Forks
+import Wide
 import html.Html exposing [attr, el, on_click_run, text, text_of]
 
-# `core.Worker` services: a state kept between messages on a worker of its own. Until command
-# lists post to a service, the test path is kind 152 (one message and its answer, from a task).
+# `core.Worker` services: a state kept between messages on a worker of its own, with
+# messages from a task (`Worker.call!`).
 # tests/spec/specs/service.scm and tests/e2e/service_web.mjs drive it; `probe` and `probe_copy`
 # are probe PH0 (a 16 MB state stepped 400 times, in place and with a copy each step).
 Model : { log : List(Str) }
@@ -43,7 +45,7 @@ boom = Worker.service(
 
 # Its start refuses empty start bytes.
 picky : Worker.Service
-picky = Worker.service("picky", |bytes| if bytes.is_empty() Err("no start bytes") else Ok({}), |s, msg| (s, msg))
+picky = Worker.service("picky", |bytes| if (bytes.is_empty()) Err("no start bytes") else Ok({}), |s, msg| (s, msg))
 
 # Not in `main.services`.
 missing : Worker.Service
@@ -59,7 +61,7 @@ probe_step = |hold| |s, _msg| {
 	i = steps % items.len()
 	v = items.get(i) ?? 0
 	next = items.set(i, v + 1) ?? []
-	(if hold { items: next, alias: next, steps: steps + 1 } else { items: next, alias, steps: steps + 1 }, (steps + 1).to_str().to_utf8())
+	(if (hold) { items: next, alias: next, steps: steps + 1 } else { items: next, alias, steps: steps + 1 }, (steps + 1).to_str().to_utf8())
 }
 
 probe_start : List(U8) -> Try(Probe, Str)
@@ -71,7 +73,10 @@ probe = Worker.service("probe", probe_start, probe_step(Bool.False))
 probe_copy : Worker.Service
 probe_copy = Worker.service("probe_copy", probe_start, probe_step(Bool.True))
 
-main = App.{ init!, view, services: [counter, boom, picky, probe, probe_copy] }
+# `Wide.service` (not opened here) has kernels of other context types than those of `Forks`. Listed
+# after `Forks.forker`, it made the pinned Roc run a Wide kernel for a Forks fork before the Box in
+# `Worker.Kernel` (docs/gpu/roc-compiler-bugs.md, bug 21): the "fork" answers then go wrong.
+main = App.{ init!, view, services: [counter, boom, picky, probe, probe_copy, Forks.other, Forks.forker, Wide.service] }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { log: [] }
@@ -82,18 +87,9 @@ say! = |io, line| {
 	Ok({})
 }
 
-# The test path: one message to the service and its answer.
+# One message to the service, and its answer as text.
 call! : Io(Model), Worker.Port, List(U8) => Try(Str, Worker.Error)
-call! = |io, port, bytes| {
-	a = io.op!(152, Worker.port_id(port).to_u64(), "", bytes)
-	if a.status == 200 {
-		Ok(Str.from_utf8(a.body) ?? "?")
-	} else if a.status == 11 {
-		Err(Lost(a.text))
-	} else {
-		Err(Refused)
-	}
-}
+call! = |io, port, bytes| Worker.call!(io, port, bytes).map_ok(|b| Str.from_utf8(b) ?? "?")
 
 shown : Try(Str, Worker.Error) -> Str
 shown = |r|
@@ -172,6 +168,20 @@ probe! = |io| probe_of!(io, "probe", probe)
 probe_copy! : Io(Model) => Try({}, [Canceled])
 probe_copy! = |io| probe_of!(io, "probe_copy", probe_copy)
 
+# A service that forks: two phases, no chunks, a crash in a chunk, the same answers as with no host.
+fork! : Io(Model) => Try({}, [Canceled])
+fork! = |io|
+	match Worker.open!(io, Forks.forker, []) {
+		Ok(port) => {
+			var $out = []
+			for msg in Forks.messages {
+				$out = $out.append(shown(call!(io, port, msg)))
+			}
+			say!(io, "fork: ${Str.join_with($out, " ")} ${Forks.same($out)}")
+		}
+		Err(e) => say!(io, "fork: ${Worker.message(e)}")
+	}
+
 button : Str, (Io(Model) => Try({}, [Canceled])) -> View(Model)
 button = |id, task!| el("button", [attr("id", id), on_click_run(|m| m, task!)], [text(id)])
 
@@ -188,6 +198,7 @@ view =
 			button("picky", picky!),
 			button("probe", probe!),
 			button("probe_copy", probe_copy!),
+			button("fork", fork!),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, ", "))]),
 		],
 	)

@@ -27,7 +27,7 @@ ok 25 await-work
 ok 26 advance 16
 ok 27 await-work
 ok 28 click css "#show"
-ok 29 expect-text css "#shown" "6.1 1:4=6@6; 7.0 unsupported core GpuDevice: libboink_gpu.so is not in this app"
+ok 29 expect-text css "#shown" "6.1 1:4=6@6; 7.0 unsupported core GpuDevice: the boink_gpu library is not in this app"
 ok 30 click css "#eager"
 ok 31 click css "#many"
 ok 32 advance 16

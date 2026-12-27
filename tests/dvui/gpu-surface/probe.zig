@@ -430,7 +430,7 @@ fn direct(wins: *[count]Win, x: ?X, opts: Opts, driver: []const u8) void {
             presented += 1;
         }
         if (presented < 3) fail("window {d}: {d} frames presented", .{ i, presented });
-        _ = c.wgpuDevicePoll(device, 1, null);
+        _ = c.wgpuDevicePoll(device, 1, null, 0);
 
         if (can_copy) {
             var mapped: ?bool = null;
@@ -441,7 +441,7 @@ fn direct(wins: *[count]Win, x: ?X, opts: Opts, driver: []const u8) void {
             _ = c.wgpuBufferMapAsync(buf, c.WGPUMapMode_Read, 0, @intCast(bdesc.size), cb);
             for (0..1000) |_| {
                 if (mapped != null) break;
-                _ = c.wgpuDevicePoll(device, 1, null);
+                _ = c.wgpuDevicePoll(device, 1, null, 0);
                 c.wgpuInstanceProcessEvents(instance);
             }
             if (mapped != true) fail("window {d}: the read back buffer did not map", .{i});

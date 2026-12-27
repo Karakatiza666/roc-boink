@@ -45,6 +45,9 @@ uint32_t boink_engine_test_pending_effects(void);
 
 /* Workers (M18, workers.zig). worker-pool N: at most N worker threads (before the first job). */
 void boink_engine_test_worker_pool(uint32_t n);
+/* `host expect fork-copies N` (which 0), `host expect job-copies N` (which 1): lists that the
+   job glue copied because they were not unique (hostlib/jobs `fork_copies`, `job_copies`). */
+uint64_t boink_engine_test_copies(uint32_t which);
 /* expect-workers: `out[10]` gets limit, live, running, queued, started, answered, lost,
  * stopped, timed out, dropped. */
 void boink_engine_test_workers(uint64_t *out);

@@ -21,7 +21,7 @@
 #
 # GPU (core GpuDevice, GPU14): an app archive with the mark `boink:core.GpuDevice.open!` is linked
 # with libboink_gpu.a (the GPU kinds; `apk`, `release`, `bundle`: lib/<abi>/libboink_gpu.a) and gets
-# WGPU_DIR/<abi>/libwgpu_native.so (wgpu-native v29.0.1.1, loaded by the engine at the first GPU kind)
+# WGPU_DIR/<abi>/libwgpu_native.so (wgpu-native v30.0.0-rb.1, loaded by the engine at the first GPU kind)
 # in its APK, and WGPU_DIR/THIRD_PARTY_LICENSES.md as assets/licenses/wgpu-native.md (`apk`,
 # `release`, `bundle`; `assemble` takes them from JNI_DIR and the wgpu-native.md next to it). Default WGPU_DIR: wgpu/ next to this file.
 # An app without the mark gets neither.

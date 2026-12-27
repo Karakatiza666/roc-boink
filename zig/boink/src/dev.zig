@@ -1055,6 +1055,7 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
 
 fn claimedBy(name: []const u8, claims: []const []const u8) bool {
     if (std.mem.endsWith(u8, name, ".boink")) return true;
+    if (@import("plugin.zig").isReadme(name)) return false;
     const ext = std.fs.path.extension(name);
     for (claims) |x| if (std.mem.eql(u8, x, ext)) return true;
     return false;
@@ -1193,7 +1194,7 @@ fn rocOf(env: *const std.process.Environ.Map, pass: []const []const u8) []const 
 }
 
 /// `Foo` of the line `ops = Foo.ops` in app.roc: the module of the root op list.
-fn rootModule(src: []const u8) ?[]const u8 {
+pub fn rootModule(src: []const u8) ?[]const u8 {
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |l| {
         const t = std.mem.trimEnd(u8, l, " \r\t");

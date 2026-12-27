@@ -275,7 +275,8 @@ pub fn pipelineKey(gpa: std.mem.Allocator, source: []const u8, layout_body: []co
 }
 
 /// The handles of one device. `Obj` is the host's object; `release` frees it (called once per
-/// handle, by `remove` and the owner sweeps only).
+/// handle, by `remove` and the owner sweeps only), with its id, so the host can drop what it
+/// cached for the id (docs/design/perf/bindgroup-cache.md 5).
 pub fn Table(comptime Obj: type) type {
     return struct {
         const Self = @This();
@@ -293,10 +294,10 @@ pub fn Table(comptime Obj: type) type {
         cache: std.StringHashMapUnmanaged(u32) = .empty,
         /// Ids are never used again, so a stale handle stays stale (answer 9).
         next: u32 = 1,
-        release: *const fn (ctx: ?*anyopaque, kind: Kind, obj: *Obj) void,
+        release: *const fn (ctx: ?*anyopaque, kind: Kind, id: u32, obj: *Obj) void,
         ctx: ?*anyopaque = null,
 
-        pub fn init(gpa: std.mem.Allocator, release: *const fn (ctx: ?*anyopaque, kind: Kind, obj: *Obj) void, ctx: ?*anyopaque) Self {
+        pub fn init(gpa: std.mem.Allocator, release: *const fn (ctx: ?*anyopaque, kind: Kind, id: u32, obj: *Obj) void, ctx: ?*anyopaque) Self {
             return .{ .gpa = gpa, .release = release, .ctx = ctx };
         }
 
@@ -352,7 +353,7 @@ pub fn Table(comptime Obj: type) type {
                 _ = t.cache.remove(kv.value.key);
                 t.gpa.free(kv.value.key);
             }
-            t.release(t.ctx, kv.value.kind, &kv.value.obj);
+            t.release(t.ctx, kv.value.kind, kv.key, &kv.value.obj);
             return true;
         }
 
@@ -517,7 +518,7 @@ const testing = std.testing;
 const Probe = struct {
     released: std.ArrayList(u32) = .empty,
 
-    fn release(ctx: ?*anyopaque, _: Kind, obj: *u32) void {
+    fn release(ctx: ?*anyopaque, _: Kind, _: u32, obj: *u32) void {
         const p: *Probe = @ptrCast(@alignCast(ctx.?));
         p.released.append(testing.allocator, obj.*) catch unreachable;
     }
@@ -728,4 +729,9 @@ test "kinds 132, 134 and 135: the texts" {
     try testing.expect(b.kind == .Buf and b.id == 7 and b.offset == 256 and b.size == 16);
     try testing.expect(parseBound("Tex\t3").?.kind == .Tex);
     try testing.expect(parseBound("Nope\t3") == null);
+}
+
+test {
+    // The cache of the replay has no build step of its own: its tests run with these.
+    _ = @import("bindcache.zig");
 }

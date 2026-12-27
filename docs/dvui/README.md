@@ -177,6 +177,25 @@ An asset the view names but the app did not add draws nothing and is a check lin
 
 Recipes: [COOKBOOK.md](COOKBOOK.md#files-other-programs-the-clipboard). Paths are strings, not capability handles: a grant-based file API (a directory handle that can only reach below it) was considered and left for later (docs/gpu/DESIGN.md "Batch 3C"); `Io.restrict` covers the case of a library that should not touch files at all.
 
+## Window settings
+
+Put these props on `Dvui.window`.
+
+| Prop | Meaning |
+|---|---|
+| `Dvui.title("Counter")`, `title_of` | The window title |
+| `Dvui.size(320, 200)`, `min_size` | The initial size and the minimum size, in logical pixels |
+| `Dvui.latency(Low)` or `Dvui.latency(Smooth)` | How many frames wait for the display: see below |
+
+`Dvui.latency` sets the frame latency of the window surfaces. Put it on the main window. It applies to all windows of the app. The host reads it one time, at start.
+
+| Value | Frames queued | Effect |
+|---|---|---|
+| `Low` (default) | 1 | Least input lag |
+| `Smooth` | 2 | Fewer dropped frames under a high GPU load, about one refresh more input lag |
+
+Only a window app that draws with the GPU (`boink build`, `boink dev`) has this control. A plain `roc build` window app ignores it. The web, Blitz, macOS, Android and iOS targets do not use `packages/dvui`.
+
 ## Develop with boink dev
 
 `boink dev app.roc` opens the window, watches the files and sends each change to the app, for an app whose header names the release bundle (as `boink new --platform=dvui` writes it). A markup change needs no build, and the model is kept over a build. The full table is in [GUIDE](../GUIDE.md#run-a-dvui-app-in-dev-mode).

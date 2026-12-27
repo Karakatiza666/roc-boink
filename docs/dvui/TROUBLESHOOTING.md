@@ -53,7 +53,7 @@ The value's type, which does not have a method named accepts_click, is:
 | `slide` | `number_of`, `step`, `on_slide` | `slider` |
 | `pick` | `selected_of`, `on_pick` | `select` |
 | `focus` | `disabled_of`, `tab_index`, `no_tab`, `autofocus`, `on_focus*` | `button`, inputs, `checkbox`, `slider`, `select` |
-| `window` | `title*`, `size`, `min_size`, `font_face`, `theme*`, `on_close` | `window` |
+| `window` | `title*`, `size`, `min_size`, `latency`, `font_face`, `theme*`, `on_close` | `window` |
 | none | `id`, `class`, `tooltip*`, `align_self`, `anchor`, `on_with` | all |
 
 Other cases from `tests/dvui/typing/`:

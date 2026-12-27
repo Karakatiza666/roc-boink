@@ -415,6 +415,7 @@ Dvui :: [].{
 
 	Placement : Style.Placement
 	LayoutEngine : Style.LayoutEngine
+	Latency : Style.Latency
 
 	## Batch 2A. A modifier of a `shortcut`.
 	Mod : [Ctrl, Shift, Alt, Cmd]
@@ -518,6 +519,16 @@ Dvui :: [].{
 
 	min_size : U32, U32 -> Prop(s, w) where [w.accepts_window : w -> {}]
 	min_size = |x, y| Prop.static("min_size", "${x.to_str()} ${y.to_str()}")
+
+	## How many frames can wait for the display. `Low` (the default) queues 1 frame.
+	## `Smooth` queues 1 frame more: fewer dropped frames under a high GPU load, and
+	## about one refresh more input lag.
+	##
+	## Put it on the main (first mounted) window. It applies to every window of the
+	## app. The host reads it one time, at start. It has an effect only in a window
+	## app that draws with the GPU; other builds ignore it.
+	latency : Dvui.Latency -> Prop(s, w) where [w.accepts_window : w -> {}]
+	latency = |l| Prop.static("latency", Style.latency_wire(l))
 
 	## A font compiled into the app (an `Asset` the app added with
 	## `Desktop.add_assets!`) under a family name: `font_face("Hack", hack)`.

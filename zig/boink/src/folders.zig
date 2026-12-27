@@ -133,7 +133,8 @@ const Walk = struct {
     fn walk(w: *Walk, dir: Io.Dir, rel: []const u8) !void {
         var it = dir.iterate();
         while (try it.next(w.io)) |e| {
-            if (e.name.len == 0 or e.name[0] == '.') continue;
+            // A README is about its directory, as beside the app file.
+            if (e.name.len == 0 or e.name[0] == '.' or @import("plugin.zig").isReadme(e.name)) continue;
             const path = try std.fmt.allocPrint(w.a, "{s}/{s}", .{ rel, e.name });
             const claimed = for (w.exts) |x| {
                 if (std.mem.eql(u8, x, std.fs.path.extension(e.name))) break true;
@@ -223,7 +224,7 @@ test "folders: the files, with links that stay in the app and links that leave i
     defer tmp.cleanup();
     const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
     for ([_][]const u8{ "app/content/b/deep", "app/content/.git", "app/empty", "app2" }) |d| try tmp.dir.createDirPath(io, d);
-    for ([_][]const u8{ "app/content/b/deep/x.md", "app/content/a.md", "app/content/a.txt", "app/content/.git/no.md", "app/content/.no.md", "app/Beside.md", "app2/secret.md" }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "x" });
+    for ([_][]const u8{ "app/content/b/deep/x.md", "app/content/a.md", "app/content/a.txt", "app/content/b/README.md", "app/content/.git/no.md", "app/content/.no.md", "app/Beside.md", "app2/secret.md" }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "x" });
     var err: std.ArrayList(u8) = .empty;
     var out: std.ArrayList([]const u8) = .empty;
     const T = struct {

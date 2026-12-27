@@ -21,6 +21,15 @@ struct S_cde53499 {
 	at : u32,
 	hit : u32,
 }
+struct S_2a1d44b6 {
+	cx : f32,
+	cy : f32,
+	steep : f32,
+}
+struct S_a3dd6d13 {
+	around : S_2a1d44b6,
+	word : u32,
+}
 struct Rgba {
 	a : f32,
 	b : f32,
@@ -42,7 +51,192 @@ struct S_4b8b6531 {
 @group(0) @binding(6) var<storage, read> in_words : array<u32>;
 @group(0) @binding(7) var surface : texture_storage_2d<rgba8unorm, write>;
 
-fn r1(p0 : u32, p1 : u32) -> bool {
+fn r1(p0 : u32, p1 : u32, p2 : f32, p3 : f32, p4 : f32, p5 : u32, p6 : u32) -> S_cde53499 {
+	let n0 = (p0 % p1);
+	let n1 = f32(n0);
+	let n2 = (n1 * p2);
+	let n3 = (n2 + p3);
+	let n4 = (-0.5f);
+	let n5 = (n3 < n4);
+	let n6 = (p0 / p1);
+	let n7 = f32(n6);
+	let n8 = (n7 * p2);
+	let n9 = (n8 + p4);
+	var n19_0 : bool = n5;
+	if (!n19_0) {
+		let n10 = (n9 < n4);
+		let n19_t0 = n10;
+		n19_0 = n19_t0;
+		if (!n19_0) {
+			let n11 = f32(p5);
+			let n12 = 0.5f;
+			let n13 = (n11 - n12);
+			let n14 = (n13 <= n3);
+			let n19_t0 = n14;
+			n19_0 = n19_t0;
+			if (!n19_0) {
+				let n15 = f32(p6);
+				let n16 = 0.5f;
+				let n17 = (n15 - n16);
+				let n18 = (n17 <= n9);
+				let n19_t0 = n18;
+				n19_0 = n19_t0;
+			}
+		}
+	}
+	var n38_0 : S_cde53499;
+	if (n19_0) {
+		let n36 = 0u;
+		let n37 = S_cde53499(n36, n36);
+		let n38_t0 = n37;
+		n38_0 = n38_t0;
+	} else {
+		let n20 = 0.5f;
+		let n21 = (n9 + n20);
+		let n22 = u32(n21);
+		let n23 = (n22 * p5);
+		let n24 = (n3 + n20);
+		let n25 = u32(n24);
+		let n26 = (n23 + n25);
+		let n27 = f32(n25);
+		let n28 = (n27 == n3);
+		var n31_0 : bool = n28;
+		if (n31_0) {
+			let n29 = f32(n22);
+			let n30 = (n29 == n9);
+			let n31_t0 = n30;
+			n31_0 = n31_t0;
+		}
+		var n34_0 : u32;
+		if (n31_0) {
+			let n33 = 2u;
+			let n34_t0 = n33;
+			n34_0 = n34_t0;
+		} else {
+			let n32 = 1u;
+			let n34_t0 = n32;
+			n34_0 = n34_t0;
+		}
+		let n35 = S_cde53499(n26, n34_0);
+		let n38_t0 = n35;
+		n38_0 = n38_t0;
+	}
+	return n38_0;
+}
+
+fn r2(p0 : u32, p1 : u32) -> u32 {
+	var n2_0 : u32;
+	if (p0 == 0u) {
+		let n0 = 0u;
+		let n2_t0 = n0;
+		n2_0 = n2_t0;
+	} else if (p0 == 1u) {
+		let n2_t0 = p1;
+		n2_0 = n2_t0;
+	} else {
+		let n1 = 4294967295u;
+		let n2_t0 = n1;
+		n2_0 = n2_t0;
+	}
+	return n2_0;
+}
+
+fn r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(p0 : i32, p1 : i32, p2 : u32, p3 : u32, p4 : u32, p11 : u32, p12 : u32, p13 : u32) -> u32 {
+	let n0 = 0i;
+	let n1 = (n0 <= p0);
+	var n7_0 : bool = n1;
+	if (n7_0) {
+		let n2 = (n0 <= p1);
+		let n7_t0 = n2;
+		n7_0 = n7_t0;
+		if (n7_0) {
+			let n3 = bitcast<i32>(p2);
+			let n4 = (p0 < n3);
+			let n7_t0 = n4;
+			n7_0 = n7_t0;
+			if (n7_0) {
+				let n5 = bitcast<i32>(p3);
+				let n6 = (p1 < n5);
+				let n7_t0 = n6;
+				n7_0 = n7_t0;
+			}
+		}
+	}
+	var n41_0 : u32;
+	if (n7_0) {
+		let n9 = bitcast<u32>(p1);
+		let n10 = (n9 * p2);
+		let n11 = bitcast<u32>(p0);
+		let n12 = (n10 + n11);
+		var n40_0 : u32;
+		if (p4 == 1u) {
+			let n13 = in_layer1[n12];
+			let n40_t0 = n13;
+			n40_0 = n40_t0;
+		} else if (p4 == 2u) {
+			let n14 = in_layer2[n12];
+			let n40_t0 = n14;
+			n40_0 = n40_t0;
+		} else if (p4 == 3u) {
+			let n15 = in_layer3[n12];
+			let n40_t0 = n15;
+			n40_0 = n40_t0;
+		} else if (p4 == 4u) {
+			let n16 = in_layer4[n12];
+			let n40_t0 = n16;
+			n40_0 = n40_t0;
+		} else if (p4 == 5u) {
+			let n17 = in_layer5[n12];
+			let n40_t0 = n17;
+			n40_0 = n40_t0;
+		} else {
+			let n18 = (n12 * p11);
+			let n19 = in_words[n18];
+			let n20 = (n18 + p12);
+			let n21 = in_words[n20];
+			let n22 = r2(n19, n21);
+			let n23 = 0u;
+			let n24 = (n22 == n23);
+			var n27_0 : bool = n24;
+			if (n27_0) {
+				let n25 = 1u;
+				let n26 = (n25 < p13);
+				let n27_t0 = n26;
+				n27_0 = n27_t0;
+			}
+			var n39_0 : u32;
+			if (n27_0) {
+				let n28 = (n9 % p13);
+				let n29 = (n9 - n28);
+				let n30 = (n29 * p2);
+				let n31 = (n30 + n11);
+				let n32 = (n11 % p13);
+				let n33 = (n31 - n32);
+				let n34 = (n33 * p11);
+				let n35 = in_words[n34];
+				let n36 = (n34 + p12);
+				let n37 = in_words[n36];
+				let n38 = r2(n35, n37);
+				let n39_t0 = n38;
+				n39_0 = n39_t0;
+			} else {
+				let n39_t0 = n22;
+				n39_0 = n39_t0;
+			}
+			let n40_t0 = n39_0;
+			n40_0 = n40_t0;
+		}
+		let n41_t0 = n40_0;
+		n41_0 = n41_t0;
+	} else {
+		let n8 = 0u;
+		let n41_t0 = n8;
+		n41_0 = n41_t0;
+	}
+	return n41_0;
+}
+
+fn r4(p0 : u32, p1 : u32) -> bool {
 	let n0 = 0u;
 	let n1 = (p0 == n0);
 	let n2 = !(n1);
@@ -64,24 +258,7 @@ fn r1(p0 : u32, p1 : u32) -> bool {
 	return n9_0;
 }
 
-fn r2(p0 : u32, p1 : u32) -> u32 {
-	var n2_0 : u32;
-	if (p0 == 0u) {
-		let n0 = 0u;
-		let n2_t0 = n0;
-		n2_0 = n2_t0;
-	} else if (p0 == 1u) {
-		let n2_t0 = p1;
-		n2_0 = n2_t0;
-	} else {
-		let n1 = 4294967295u;
-		let n2_t0 = n1;
-		n2_0 = n2_t0;
-	}
-	return n2_0;
-}
-
-fn r3(p0 : u32, p1 : u32) -> f32 {
+fn r5(p0 : u32, p1 : u32) -> f32 {
 	let n0 = bitcast<i32>(p0);
 	let n1 = bitcast<i32>(p1);
 	let n2 = (n0 - n1);
@@ -93,7 +270,22 @@ fn r3(p0 : u32, p1 : u32) -> f32 {
 	return n7;
 }
 
-fn r4(p0 : f32, p1 : f32, p2 : f32, p3 : f32) -> S_4b8b6531 {
+fn r6(p0 : u32, p1 : u32, p2 : u32) -> f32 {
+	let n0 = r4(p0, p1);
+	var n3_0 : f32;
+	if (n0) {
+		let n2 = r5(p0, p2);
+		let n3_t0 = n2;
+		n3_0 = n3_t0;
+	} else {
+		let n1 = 0f;
+		let n3_t0 = n1;
+		n3_0 = n3_t0;
+	}
+	return n3_0;
+}
+
+fn r7(p0 : f32, p1 : f32, p2 : f32, p3 : f32) -> S_4b8b6531 {
 	let n0 = (-0.0041960864f);
 	let n1 = 0.5464f;
 	let n2 = (-0.3264f);
@@ -230,7 +422,7 @@ fn r4(p0 : f32, p1 : f32, p2 : f32, p3 : f32) -> S_4b8b6531 {
 	return n132;
 }
 
-fn r5(p0 : f32) -> f32 {
+fn r8(p0 : f32) -> f32 {
 	let n0 = 0.75f;
 	let n1 = (p0 <= n0);
 	var n8_0 : f32;
@@ -250,7 +442,7 @@ fn r5(p0 : f32) -> f32 {
 	return n8_0;
 }
 
-fn r6(p0 : f32) -> f32 {
+fn r9(p0 : f32) -> f32 {
 	let n0 = 0.6620027f;
 	let n1 = sqrt(p0);
 	let n2 = (n0 * n1);
@@ -268,7 +460,7 @@ fn r6(p0 : f32) -> f32 {
 	return n13;
 }
 
-fn r7(p0 : f32, p1 : f32, p2 : f32) -> f32 {
+fn r10(p0 : f32, p1 : f32, p2 : f32) -> f32 {
 	let n0 = (p0 - p1);
 	let n1 = (p2 - p1);
 	let n2 = (n0 / n1);
@@ -295,1142 +487,593 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 	let p0 = Id(item);
 	let n1 = 0u;
 	let n2 = in_params[n1];
-	let n3 = 0i;
-	let n4 = 1u;
-	let n5 = 0f;
-	let n6 = false;
-	let n7 = true;
-	let n8 = n2.look;
-	let n9 = 6u;
-	let n11 = 10u;
-	var n12_0 : u32;
-	if (n8 == 0u) {
-		let n12_t0 = n9;
-		n12_0 = n12_t0;
-	} else if (n8 == 1u) {
-		let n10 = 14u;
-		let n12_t0 = n10;
-		n12_0 = n12_t0;
+	let n3 = n2.look;
+	let n4 = (n3 == n1);
+	let n5 = !(n4);
+	let n6 = p0;
+	let n7 = n6.index;
+	let n8 = n2.width;
+	let n9 = n2.ratio;
+	let n10 = n2.shift_x;
+	let n11 = n2.shift_y;
+	let n12 = n2.grid_width;
+	let n13 = n2.grid_height;
+	let n14 = r1(n7, n8, n9, n10, n11, n12, n13);
+	let n15 = n14.hit;
+	let n16 = (n15 == n1);
+	let n17 = !(n16);
+	let n18 = 1u;
+	var n48_0 : u32;
+	var n48_1 : u32;
+	var n48_2 : u32;
+	var n48_3 : u32;
+	if (n17) {
+		let n20 = n14.at;
+		let n21 = n2.stride;
+		let n22 = (n20 * n21);
+		let n23 = in_words[n22];
+		let n24 = n2.n_word;
+		let n25 = (n22 + n24);
+		let n26 = in_words[n25];
+		let n27 = r2(n23, n26);
+		let n28 = (n27 == n1);
+		var n31_0 : bool = n28;
+		if (n31_0) {
+			let n29 = n2.block;
+			let n30 = (n18 < n29);
+			let n31_t0 = n30;
+			n31_0 = n31_t0;
+		}
+		let n32 = (n20 % n12);
+		let n33 = (n20 / n12);
+		var n47_0 : u32;
+		var n47_1 : u32;
+		var n47_2 : u32;
+		var n47_3 : u32;
+		if (n31_0) {
+			let n34 = n2.block;
+			let n35 = (n32 % n34);
+			let n36 = (n32 - n35);
+			let n37 = (n33 % n34);
+			let n38 = (n33 - n37);
+			let n39 = (n38 * n12);
+			let n40 = (n39 + n36);
+			let n41 = (n40 * n21);
+			let n42 = in_words[n41];
+			let n43 = (n41 + n24);
+			let n44 = in_words[n43];
+			let n45 = r2(n42, n44);
+			var n46_0 : u32;
+			if (n45 == 0u) {
+				let n46_t0 = n18;
+				n46_0 = n46_t0;
+			} else {
+				let n46_t0 = n34;
+				n46_0 = n46_t0;
+			}
+			let n47_t0 = n36;
+			let n47_t1 = n38;
+			let n47_t2 = n45;
+			let n47_t3 = n46_0;
+			n47_0 = n47_t0;
+			n47_1 = n47_t1;
+			n47_2 = n47_t2;
+			n47_3 = n47_t3;
+		} else {
+			let n47_t0 = n32;
+			let n47_t1 = n33;
+			let n47_t2 = n27;
+			let n47_t3 = n18;
+			n47_0 = n47_t0;
+			n47_1 = n47_t1;
+			n47_2 = n47_t2;
+			n47_3 = n47_t3;
+		}
+		let n48_t0 = n47_0;
+		let n48_t1 = n47_1;
+		let n48_t2 = n47_2;
+		let n48_t3 = n47_3;
+		n48_0 = n48_t0;
+		n48_1 = n48_t1;
+		n48_2 = n48_t2;
+		n48_3 = n48_t3;
 	} else {
-		let n12_t0 = n11;
-		n12_0 = n12_t0;
+		let n48_t0 = n1;
+		let n48_t1 = n1;
+		let n48_t2 = n1;
+		let n48_t3 = n18;
+		n48_0 = n48_t0;
+		n48_1 = n48_t1;
+		n48_2 = n48_t2;
+		n48_3 = n48_t3;
 	}
-	let n18 = p0;
-	let n19 = n18.index;
-	let n27 = (-0.5f);
-	let n37 = 0.5f;
-	let n56 = 2u;
-	let n59 = S_cde53499(n1, n1);
-	let n72 = (n8 == n4);
-	let n73 = n2.limit;
-	let n79 = 7u;
-	let n81 = 9u;
-	let n87 = 8u;
-	let n93 = 12u;
-	let n174 = 1.5f;
-	let n183 = 0.999f;
-	let n187 = n2.width;
-	let n194 = 1f;
-	let n198 = 2f;
-	let n214 = 2i;
-	var a264_0 : S_10e8bb28 = n2;
-	var a264_1 : u32 = n1;
-	var a264_2 : i32 = n3;
-	var a264_3 : i32 = n3;
-	var a264_4 : u32 = n4;
-	var a264_5 : u32 = n1;
-	var a264_6 : f32 = n5;
-	var a264_7 : f32 = n5;
-	var a264_8 : i32 = n3;
-	var a264_9 : i32 = n3;
-	var a264_10 : bool = n6;
-	var a264_11 : f32 = n5;
-	var a264_12 : f32 = n5;
-	var a264_13 : f32 = n5;
-	var a264_14 : bool = n7;
-	var a264_15 : f32 = n5;
-	var a264_16 : f32 = n5;
-	var a264_17 : f32 = n5;
-	var a264_18 : f32 = n5;
-	var a264_19 : u32 = n1;
-	var n264_0 : S_10e8bb28;
-	var n264_1 : u32;
-	var n264_2 : u32;
-	var n264_3 : bool;
-	var n264_4 : f32;
-	var n264_5 : f32;
-	var n264_6 : f32;
-	var n264_7 : bool;
-	var n264_8 : f32;
-	var n264_9 : f32;
-	var n264_10 : f32;
-	var n264_11 : f32;
+	let n50 = 6u;
+	var a81_0 : u32 = n48_0;
+	var a81_1 : u32 = n48_1;
+	var a81_2 : u32 = n48_2;
+	var a81_3 : u32 = n1;
+	var a81_4 : u32 = n18;
+	var n81_0 : u32;
+	var n81_1 : u32;
+	var n81_2 : u32;
+	var n81_3 : u32;
 	loop {
-		let n13 = (a264_19 < n12_0);
-		if (n13) {
-			let n14 = (a264_19 < n9);
-			var n70_0 : S_10e8bb28;
-			var n70_1 : u32;
-			var n70_2 : bool;
-			var n70_3 : i32;
-			var n70_4 : i32;
-			var n70_5 : i32;
-			var n70_6 : i32;
-			if (n14) {
-				let n15 = (n1 < a264_19);
-				var n17_0 : S_10e8bb28;
-				var n17_1 : u32;
-				if (n15) {
-					let n16 = in_params[a264_19];
-					let n17_t0 = n16;
-					let n17_t1 = a264_19;
-					n17_0 = n17_t0;
-					n17_1 = n17_t1;
-				} else {
-					let n17_t0 = a264_0;
-					let n17_t1 = a264_1;
-					n17_0 = n17_t0;
-					n17_1 = n17_t1;
-				}
-				let n20 = n17_0.width;
-				let n21 = (n19 % n20);
-				let n22 = f32(n21);
-				let n23 = n17_0.ratio;
-				let n24 = (n22 * n23);
-				let n25 = n17_0.shift_x;
-				let n26 = (n24 + n25);
-				let n28 = (n26 < n27);
-				let n29 = (n19 / n20);
-				let n30 = f32(n29);
-				let n31 = (n30 * n23);
-				let n32 = n17_0.shift_y;
-				let n33 = (n31 + n32);
-				let n35 = n17_0.grid_width;
-				var n44_0 : bool = n28;
-				if (!n44_0) {
-					let n34 = (n33 < n27);
-					let n44_t0 = n34;
-					n44_0 = n44_t0;
-					if (!n44_0) {
-						let n36 = f32(n35);
-						let n38 = (n36 - n37);
-						let n39 = (n38 <= n26);
-						let n44_t0 = n39;
-						n44_0 = n44_t0;
-						if (!n44_0) {
-							let n40 = n17_0.grid_height;
-							let n41 = f32(n40);
-							let n42 = (n41 - n37);
-							let n43 = (n42 <= n33);
-							let n44_t0 = n43;
-							n44_0 = n44_t0;
-						}
-					}
-				}
-				var n60_0 : S_cde53499;
-				if (n44_0) {
-					let n60_t0 = n59;
-					n60_0 = n60_t0;
-				} else {
-					let n45 = (n33 + n37);
-					let n46 = u32(n45);
-					let n47 = (n46 * n35);
-					let n48 = (n26 + n37);
-					let n49 = u32(n48);
-					let n50 = (n47 + n49);
-					let n51 = f32(n49);
-					let n52 = (n51 == n26);
-					var n55_0 : bool = n52;
-					if (n55_0) {
-						let n53 = f32(n46);
-						let n54 = (n53 == n33);
-						let n55_t0 = n54;
-						n55_0 = n55_t0;
-					}
-					var n57_0 : u32;
-					if (n55_0) {
-						let n57_t0 = n56;
-						n57_0 = n57_t0;
-					} else {
-						let n57_t0 = n4;
-						n57_0 = n57_t0;
-					}
-					let n58 = S_cde53499(n50, n57_0);
-					let n60_t0 = n58;
-					n60_0 = n60_t0;
-				}
-				let n61 = n60_0.hit;
-				let n62 = (n61 == n1);
-				let n63 = !(n62);
-				var n69_0 : bool;
-				var n69_1 : i32;
-				var n69_2 : i32;
-				var n69_3 : i32;
-				var n69_4 : i32;
-				if (n63) {
-					let n64 = n60_0.at;
-					let n65 = (n64 % n35);
-					let n66 = bitcast<i32>(n65);
-					let n67 = (n64 / n35);
-					let n68 = bitcast<i32>(n67);
-					let n69_t0 = n7;
-					let n69_t1 = n66;
-					let n69_t2 = n68;
-					let n69_t3 = n66;
-					let n69_t4 = n68;
-					n69_0 = n69_t0;
-					n69_1 = n69_t1;
-					n69_2 = n69_t2;
-					n69_3 = n69_t3;
-					n69_4 = n69_t4;
-				} else {
-					let n69_t0 = n6;
-					let n69_t1 = n3;
-					let n69_t2 = n3;
-					let n69_t3 = a264_2;
-					let n69_t4 = a264_3;
-					n69_0 = n69_t0;
-					n69_1 = n69_t1;
-					n69_2 = n69_t2;
-					n69_3 = n69_t3;
-					n69_4 = n69_t4;
-				}
-				let n70_t0 = n17_0;
-				let n70_t1 = n17_1;
-				let n70_t2 = n69_0;
-				let n70_t3 = n69_1;
-				let n70_t4 = n69_2;
-				let n70_t5 = n69_3;
-				let n70_t6 = n69_4;
-				n70_0 = n70_t0;
-				n70_1 = n70_t1;
-				n70_2 = n70_t2;
-				n70_3 = n70_t3;
-				n70_4 = n70_t4;
-				n70_5 = n70_t5;
-				n70_6 = n70_t6;
+		let n49 = (a81_2 == n1);
+		var n52_0 : bool = n49;
+		if (n52_0) {
+			let n51 = (a81_4 < n50);
+			let n52_t0 = n51;
+			n52_0 = n52_t0;
+		}
+		if (n52_0) {
+			let n53 = in_params[a81_4];
+			let n54 = n53.width;
+			let n55 = n53.ratio;
+			let n56 = n53.shift_x;
+			let n57 = n53.shift_y;
+			let n58 = n53.grid_width;
+			let n59 = n53.grid_height;
+			let n60 = r1(n7, n54, n55, n56, n57, n58, n59);
+			let n61 = n60.hit;
+			let n62 = (n61 == n1);
+			let n63 = !(n62);
+			var n78_0 : u32;
+			var n78_1 : u32;
+			var n78_2 : u32;
+			var n78_3 : u32;
+			if (n63) {
+				let n64 = n60.at;
+				let n65 = (n64 % n58);
+				let n66 = (n64 / n58);
+				let n67 = bitcast<i32>(n65);
+				let n68 = bitcast<i32>(n66);
+				let n74 = n53.stride;
+				let n75 = n53.n_word;
+				let n76 = n53.block;
+				let n77 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n67, n68, n58, n59, a81_4, n74, n75, n76);
+				let n78_t0 = n65;
+				let n78_t1 = n66;
+				let n78_t2 = n77;
+				let n78_t3 = a81_4;
+				n78_0 = n78_t0;
+				n78_1 = n78_t1;
+				n78_2 = n78_t2;
+				n78_3 = n78_t3;
 			} else {
-				let n70_t0 = a264_0;
-				let n70_t1 = a264_1;
-				let n70_t2 = n6;
-				let n70_t3 = n3;
-				let n70_t4 = n3;
-				let n70_t5 = a264_2;
-				let n70_t6 = a264_3;
-				n70_0 = n70_t0;
-				n70_1 = n70_t1;
-				n70_2 = n70_t2;
-				n70_3 = n70_t3;
-				n70_4 = n70_t4;
-				n70_5 = n70_t5;
-				n70_6 = n70_t6;
+				let n78_t0 = a81_0;
+				let n78_t1 = a81_1;
+				let n78_t2 = a81_2;
+				let n78_t3 = a81_3;
+				n78_0 = n78_t0;
+				n78_1 = n78_t1;
+				n78_2 = n78_t2;
+				n78_3 = n78_t3;
 			}
-			let n71 = (n11 <= a264_19);
-			var n75_0 : bool = n71;
-			if (n75_0) {
-				let n75_t0 = n72;
-				n75_0 = n75_t0;
-				if (n75_0) {
-					let n74 = r1(a264_5, n73);
-					let n75_t0 = n74;
-					n75_0 = n75_t0;
-				}
-			}
-			let n76 = (n9 <= a264_19);
-			var n105_0 : bool;
-			var n105_1 : i32;
-			var n105_2 : i32;
-			if (n75_0) {
-				let n94 = (a264_19 < n93);
-				let n95 = (a264_19 == n11);
-				var n97_0 : bool = n95;
-				if (!n97_0) {
-					let n96 = (a264_19 == n93);
-					let n97_t0 = n96;
-					n97_0 = n97_t0;
-				}
-				let n98 = bitcast<i32>(a264_4);
-				var n100_0 : i32;
-				if (n97_0) {
-					let n99 = (n3 - n98);
-					let n100_t0 = n99;
-					n100_0 = n100_t0;
-				} else {
-					let n100_t0 = n98;
-					n100_0 = n100_t0;
-				}
-				var n102_0 : i32;
-				if (n94) {
-					let n101 = (n70_5 + n100_0);
-					let n102_t0 = n101;
-					n102_0 = n102_t0;
-				} else {
-					let n102_t0 = n70_5;
-					n102_0 = n102_t0;
-				}
-				var n104_0 : i32;
-				if (n94) {
-					let n104_t0 = n70_6;
-					n104_0 = n104_t0;
-				} else {
-					let n103 = (n70_6 + n100_0);
-					let n104_t0 = n103;
-					n104_0 = n104_t0;
-				}
-				let n105_t0 = n7;
-				let n105_t1 = n102_0;
-				let n105_t2 = n104_0;
-				n105_0 = n105_t0;
-				n105_1 = n105_t1;
-				n105_2 = n105_t2;
-			} else {
-				var n78_0 : bool = n76;
-				if (n78_0) {
-					let n77 = (a264_19 < n11);
-					let n78_t0 = n77;
-					n78_0 = n78_t0;
-					if (n78_0) {
-						let n78_t0 = a264_10;
-						n78_0 = n78_t0;
-					}
-				}
-				var n92_0 : bool;
-				var n92_1 : i32;
-				var n92_2 : i32;
-				if (n78_0) {
-					let n80 = (a264_19 == n79);
-					var n83_0 : bool = n80;
-					if (!n83_0) {
-						let n82 = (a264_19 == n81);
-						let n83_t0 = n82;
-						n83_0 = n83_t0;
-					}
-					var n86_0 : i32;
-					if (n83_0) {
-						let n84 = bitcast<i32>(a264_4);
-						let n85 = (a264_8 + n84);
-						let n86_t0 = n85;
-						n86_0 = n86_t0;
-					} else {
-						let n86_t0 = a264_8;
-						n86_0 = n86_t0;
-					}
-					let n88 = (a264_19 < n87);
-					var n91_0 : i32;
-					if (n88) {
-						let n91_t0 = a264_9;
-						n91_0 = n91_t0;
-					} else {
-						let n89 = bitcast<i32>(a264_4);
-						let n90 = (a264_9 + n89);
-						let n91_t0 = n90;
-						n91_0 = n91_t0;
-					}
-					let n92_t0 = n7;
-					let n92_t1 = n86_0;
-					let n92_t2 = n91_0;
-					n92_0 = n92_t0;
-					n92_1 = n92_t1;
-					n92_2 = n92_t2;
-				} else {
-					let n92_t0 = n70_2;
-					let n92_t1 = n70_3;
-					let n92_t2 = n70_4;
-					n92_0 = n92_t0;
-					n92_1 = n92_t1;
-					n92_2 = n92_t2;
-				}
-				let n105_t0 = n92_0;
-				let n105_t1 = n92_1;
-				let n105_t2 = n92_2;
-				n105_0 = n105_t0;
-				n105_1 = n105_t1;
-				n105_2 = n105_t2;
-			}
-			var n114_0 : bool = n105_0;
-			if (n114_0) {
-				let n106 = (n3 <= n105_1);
-				let n114_t0 = n106;
-				n114_0 = n114_t0;
-				if (n114_0) {
-					let n107 = (n3 <= n105_2);
-					let n114_t0 = n107;
-					n114_0 = n114_t0;
-					if (n114_0) {
-						let n108 = n70_0.grid_width;
-						let n109 = bitcast<i32>(n108);
-						let n110 = (n105_1 < n109);
-						let n114_t0 = n110;
-						n114_0 = n114_t0;
-						if (n114_0) {
-							let n111 = n70_0.grid_height;
-							let n112 = bitcast<i32>(n111);
-							let n113 = (n105_2 < n112);
-							let n114_t0 = n113;
-							n114_0 = n114_t0;
-						}
-					}
-				}
-			}
-			let n133 = (a264_19 == n1);
-			var n165_0 : i32;
-			var n165_1 : i32;
-			var n165_2 : u32;
-			var n165_3 : u32;
-			if (n114_0) {
-				let n115 = (n70_1 == n1);
-				let n117 = bitcast<u32>(n105_2);
-				let n118 = n70_0.grid_width;
-				let n119 = (n117 * n118);
-				let n120 = bitcast<u32>(n105_1);
-				let n121 = (n119 + n120);
-				var n153_0 : i32;
-				var n153_1 : i32;
-				var n153_2 : u32;
-				var n153_3 : u32;
-				if (n115) {
-					let n122 = n70_0.stride;
-					let n123 = (n121 * n122);
-					let n124 = in_words[n123];
-					let n125 = n70_0.n_word;
-					let n126 = (n123 + n125);
-					let n127 = in_words[n126];
-					let n128 = r2(n124, n127);
-					let n129 = (n128 == n1);
-					var n132_0 : bool = n129;
-					if (n132_0) {
-						let n130 = n70_0.block;
-						let n131 = (n4 < n130);
-						let n132_t0 = n131;
-						n132_0 = n132_t0;
-					}
-					var n152_0 : i32;
-					var n152_1 : i32;
-					var n152_2 : u32;
-					var n152_3 : u32;
-					if (n132_0) {
-						let n134 = n70_0.block;
-						var n140_0 : i32;
-						var n140_1 : i32;
-						var n140_2 : u32;
-						if (n133) {
-							let n135 = bitcast<i32>(n134);
-							let n136 = (n105_1 % n135);
-							let n137 = (n105_1 - n136);
-							let n138 = (n105_2 % n135);
-							let n139 = (n105_2 - n138);
-							let n140_t0 = n137;
-							let n140_t1 = n139;
-							let n140_t2 = n134;
-							n140_0 = n140_t0;
-							n140_1 = n140_t1;
-							n140_2 = n140_t2;
-						} else {
-							let n140_t0 = n70_5;
-							let n140_t1 = n70_6;
-							let n140_t2 = a264_4;
-							n140_0 = n140_t0;
-							n140_1 = n140_t1;
-							n140_2 = n140_t2;
-						}
-						let n141 = (n117 % n134);
-						let n142 = (n117 - n141);
-						let n143 = (n142 * n118);
-						let n144 = (n143 + n120);
-						let n145 = (n120 % n134);
-						let n146 = (n144 - n145);
-						let n147 = (n146 * n122);
-						let n148 = in_words[n147];
-						let n149 = (n147 + n125);
-						let n150 = in_words[n149];
-						let n151 = r2(n148, n150);
-						let n152_t0 = n140_0;
-						let n152_t1 = n140_1;
-						let n152_t2 = n151;
-						let n152_t3 = n140_2;
-						n152_0 = n152_t0;
-						n152_1 = n152_t1;
-						n152_2 = n152_t2;
-						n152_3 = n152_t3;
-					} else {
-						let n152_t0 = n70_5;
-						let n152_t1 = n70_6;
-						let n152_t2 = n128;
-						let n152_t3 = a264_4;
-						n152_0 = n152_t0;
-						n152_1 = n152_t1;
-						n152_2 = n152_t2;
-						n152_3 = n152_t3;
-					}
-					let n153_t0 = n152_0;
-					let n153_t1 = n152_1;
-					let n153_t2 = n152_2;
-					let n153_t3 = n152_3;
-					n153_0 = n153_t0;
-					n153_1 = n153_t1;
-					n153_2 = n153_t2;
-					n153_3 = n153_t3;
-				} else {
-					let n153_t0 = n70_5;
-					let n153_t1 = n70_6;
-					let n153_t2 = n1;
-					let n153_t3 = a264_4;
-					n153_0 = n153_t0;
-					n153_1 = n153_t1;
-					n153_2 = n153_t2;
-					n153_3 = n153_t3;
-				}
-				var n164_0 : u32;
-				if (n70_1 == 1u) {
-					let n155 = in_layer1[n121];
-					let n164_t0 = n155;
-					n164_0 = n164_t0;
-				} else if (n70_1 == 2u) {
-					let n157 = in_layer2[n121];
-					let n164_t0 = n157;
-					n164_0 = n164_t0;
-				} else if (n70_1 == 3u) {
-					let n159 = in_layer3[n121];
-					let n164_t0 = n159;
-					n164_0 = n164_t0;
-				} else if (n70_1 == 4u) {
-					let n161 = in_layer4[n121];
-					let n164_t0 = n161;
-					n164_0 = n164_t0;
-				} else if (n70_1 == 5u) {
-					let n163 = in_layer5[n121];
-					let n164_t0 = n163;
-					n164_0 = n164_t0;
-				} else {
-					let n164_t0 = n153_2;
-					n164_0 = n164_t0;
-				}
-				let n165_t0 = n153_0;
-				let n165_t1 = n153_1;
-				let n165_t2 = n164_0;
-				let n165_t3 = n153_3;
-				n165_0 = n165_t0;
-				n165_1 = n165_t1;
-				n165_2 = n165_t2;
-				n165_3 = n165_t3;
-			} else {
-				let n165_t0 = n70_5;
-				let n165_t1 = n70_6;
-				let n165_t2 = n1;
-				let n165_t3 = a264_4;
-				n165_0 = n165_t0;
-				n165_1 = n165_t1;
-				n165_2 = n165_t2;
-				n165_3 = n165_t3;
-			}
-			var n166_0 : bool = n14;
-			if (n166_0) {
-				let n166_t0 = n105_0;
-				n166_0 = n166_t0;
-			}
-			var n167_0 : u32;
-			if (n166_0) {
-				let n167_t0 = n165_2;
-				n167_0 = n167_t0;
-			} else {
-				let n167_t0 = a264_5;
-				n167_0 = n167_t0;
-			}
-			var n171_0 : bool = n133;
-			if (n171_0) {
-				let n170 = (n167_0 == n1);
-				let n171_t0 = n170;
-				n171_0 = n171_t0;
-			}
-			var n172_0 : u32;
-			if (n171_0) {
-				let n172_t0 = n4;
-				n172_0 = n172_t0;
-			} else {
-				let n172_t0 = n165_3;
-				n172_0 = n172_t0;
-			}
-			var n177_0 : bool = n14;
-			if (n177_0) {
-				let n168 = (n167_0 == n1);
-				let n169 = !(n168);
-				let n177_t0 = n169;
-				n177_0 = n177_t0;
-				if (n177_0) {
-					let n173 = (n172_0 == n4);
-					let n177_t0 = n173;
-					n177_0 = n177_t0;
-					if (n177_0) {
-						let n175 = n70_0.ratio;
-						let n176 = (n174 <= n175);
-						let n177_t0 = n176;
-						n177_0 = n177_t0;
-					}
-				}
-			}
-			var n181_0 : u32;
-			if (n177_0) {
-				let n178 = n70_0.ratio;
-				let n179 = (n178 + n37);
-				let n180 = u32(n179);
-				let n181_t0 = n180;
-				n181_0 = n181_t0;
-			} else {
-				let n181_t0 = n172_0;
-				n181_0 = n181_t0;
-			}
-			var n186_0 : bool = n14;
-			if (n186_0) {
-				let n182 = n70_0.ratio;
-				let n184 = (n182 < n183);
-				let n186_t0 = n184;
-				n186_0 = n186_t0;
-				if (n186_0) {
-					let n185 = r1(n167_0, n73);
-					let n186_t0 = n185;
-					n186_0 = n186_t0;
-				}
-			}
-			var n221_0 : f32;
-			var n221_1 : f32;
-			var n221_2 : i32;
-			var n221_3 : i32;
-			var n221_4 : bool;
-			if (n186_0) {
-				let n188 = (n19 % n187);
-				let n189 = f32(n188);
-				let n190 = n70_0.ratio;
-				let n191 = (n189 * n190);
-				let n192 = n70_0.shift_x;
-				let n193 = (n191 + n192);
-				let n195 = f32(n172_0);
-				let n196 = (n194 / n195);
-				let n197 = (n193 * n196);
-				let n199 = (n197 + n198);
-				let n200 = u32(n199);
-				let n201 = f32(n200);
-				let n202 = (n199 - n201);
-				let n203 = (n19 / n187);
-				let n204 = f32(n203);
-				let n205 = (n204 * n190);
-				let n206 = n70_0.shift_y;
-				let n207 = (n205 + n206);
-				let n208 = (n207 * n196);
-				let n209 = (n208 + n198);
-				let n210 = u32(n209);
-				let n211 = f32(n210);
-				let n212 = (n209 - n211);
-				let n213 = bitcast<i32>(n200);
-				let n215 = (n213 - n214);
-				let n216 = bitcast<i32>(n172_0);
-				let n217 = (n215 * n216);
-				let n218 = bitcast<i32>(n210);
-				let n219 = (n218 - n214);
-				let n220 = (n219 * n216);
-				let n221_t0 = n202;
-				let n221_t1 = n212;
-				let n221_t2 = n217;
-				let n221_t3 = n220;
-				let n221_t4 = n7;
-				n221_0 = n221_t0;
-				n221_1 = n221_t1;
-				n221_2 = n221_t2;
-				n221_3 = n221_t3;
-				n221_4 = n221_t4;
-			} else {
-				let n221_t0 = a264_6;
-				let n221_t1 = a264_7;
-				let n221_t2 = a264_8;
-				let n221_t3 = a264_9;
-				let n221_t4 = a264_10;
-				n221_0 = n221_t0;
-				n221_1 = n221_t1;
-				n221_2 = n221_t2;
-				n221_3 = n221_t3;
-				n221_4 = n221_t4;
-			}
-			var n223_0 : bool = n76;
-			if (n223_0) {
-				let n222 = (a264_19 < n11);
-				let n223_t0 = n222;
-				n223_0 = n223_t0;
-				if (n223_0) {
-					let n223_t0 = n105_0;
-					n223_0 = n223_t0;
-				}
-			}
-			var n240_0 : f32;
-			var n240_1 : f32;
-			var n240_2 : f32;
-			var n240_3 : bool;
-			if (n223_0) {
-				let n224 = r1(n165_2, n73);
-				var n239_0 : f32;
-				var n239_1 : f32;
-				var n239_2 : f32;
-				var n239_3 : bool;
-				if (n224) {
-					let n225 = r3(n165_2, n167_0);
-					let n226 = (a264_19 == n79);
-					var n228_0 : bool = n226;
-					if (!n228_0) {
-						let n227 = (a264_19 == n81);
-						let n228_t0 = n227;
-						n228_0 = n228_t0;
-					}
-					var n230_0 : f32;
-					if (n228_0) {
-						let n230_t0 = n221_0;
-						n230_0 = n230_t0;
-					} else {
-						let n229 = (n194 - n221_0);
-						let n230_t0 = n229;
-						n230_0 = n230_t0;
-					}
-					let n231 = (n225 * n230_0);
-					let n232 = (a264_19 < n87);
-					var n234_0 : f32;
-					if (n232) {
-						let n233 = (n194 - n221_1);
-						let n234_t0 = n233;
-						n234_0 = n234_t0;
-					} else {
-						let n234_t0 = n221_1;
-						n234_0 = n234_t0;
-					}
-					let n235 = (n231 * n234_0);
-					let n236 = (a264_11 + n235);
-					let n237 = min(a264_12, n225);
-					let n238 = max(a264_13, n225);
-					let n239_t0 = n236;
-					let n239_t1 = n237;
-					let n239_t2 = n238;
-					let n239_t3 = a264_14;
-					n239_0 = n239_t0;
-					n239_1 = n239_t1;
-					n239_2 = n239_t2;
-					n239_3 = n239_t3;
-				} else {
-					let n239_t0 = a264_11;
-					let n239_t1 = a264_12;
-					let n239_t2 = a264_13;
-					let n239_t3 = n6;
-					n239_0 = n239_t0;
-					n239_1 = n239_t1;
-					n239_2 = n239_t2;
-					n239_3 = n239_t3;
-				}
-				let n240_t0 = n239_0;
-				let n240_t1 = n239_1;
-				let n240_t2 = n239_2;
-				let n240_t3 = n239_3;
-				n240_0 = n240_t0;
-				n240_1 = n240_t1;
-				n240_2 = n240_t2;
-				n240_3 = n240_t3;
-			} else {
-				let n240_t0 = a264_11;
-				let n240_t1 = a264_12;
-				let n240_t2 = a264_13;
-				let n240_t3 = a264_14;
-				n240_0 = n240_t0;
-				n240_1 = n240_t1;
-				n240_2 = n240_t2;
-				n240_3 = n240_t3;
-			}
-			var n242_0 : bool = n71;
-			if (n242_0) {
-				let n241 = r1(n165_2, n73);
-				let n242_t0 = n241;
-				n242_0 = n242_t0;
-				if (n242_0) {
-					let n242_t0 = n105_0;
-					n242_0 = n242_t0;
-				}
-			}
-			var n256_0 : f32;
-			var n256_1 : f32;
-			var n256_2 : f32;
-			var n256_3 : f32;
-			if (n242_0) {
-				let n243 = (a264_19 < n93);
-				let n244 = (a264_19 == n11);
-				var n246_0 : bool = n244;
-				if (!n246_0) {
-					let n245 = (a264_19 == n93);
-					let n246_t0 = n245;
-					n246_0 = n246_t0;
-				}
-				let n247 = r3(n165_2, n167_0);
-				var n249_0 : f32;
-				if (n246_0) {
-					let n248 = (n5 - n247);
-					let n249_t0 = n248;
-					n249_0 = n249_t0;
-				} else {
-					let n249_t0 = n247;
-					n249_0 = n249_t0;
-				}
-				let n251 = abs(n247);
-				var n255_0 : f32;
-				var n255_1 : f32;
-				var n255_2 : f32;
-				var n255_3 : f32;
-				if (n243) {
-					let n253 = (a264_15 + n249_0);
-					let n254 = max(a264_16, n251);
-					let n255_t0 = n253;
-					let n255_t1 = n254;
-					let n255_t2 = a264_17;
-					let n255_t3 = a264_18;
-					n255_0 = n255_t0;
-					n255_1 = n255_t1;
-					n255_2 = n255_t2;
-					n255_3 = n255_t3;
-				} else {
-					let n250 = (a264_17 + n249_0);
-					let n252 = max(a264_18, n251);
-					let n255_t0 = a264_15;
-					let n255_t1 = a264_16;
-					let n255_t2 = n250;
-					let n255_t3 = n252;
-					n255_0 = n255_t0;
-					n255_1 = n255_t1;
-					n255_2 = n255_t2;
-					n255_3 = n255_t3;
-				}
-				let n256_t0 = n255_0;
-				let n256_t1 = n255_1;
-				let n256_t2 = n255_2;
-				let n256_t3 = n255_3;
-				n256_0 = n256_t0;
-				n256_1 = n256_t1;
-				n256_2 = n256_t2;
-				n256_3 = n256_t3;
-			} else {
-				let n256_t0 = a264_15;
-				let n256_t1 = a264_16;
-				let n256_t2 = a264_17;
-				let n256_t3 = a264_18;
-				n256_0 = n256_t0;
-				n256_1 = n256_t1;
-				n256_2 = n256_t2;
-				n256_3 = n256_t3;
-			}
-			var n258_0 : bool = n76;
-			if (!n258_0) {
-				let n257 = (n167_0 == n1);
-				let n258_t0 = n257;
-				n258_0 = n258_t0;
-			}
-			var n262_0 : u32;
-			if (n258_0) {
-				var n261_0 : u32;
-				if (a264_19 == 5u) {
-					let n261_t0 = n12_0;
-					n261_0 = n261_t0;
-				} else {
-					let n260 = (a264_19 + n4);
-					let n261_t0 = n260;
-					n261_0 = n261_t0;
-				}
-				let n262_t0 = n261_0;
-				n262_0 = n262_t0;
-			} else {
-				var n259_0 : u32;
-				if (n221_4) {
-					let n259_t0 = n9;
-					n259_0 = n259_t0;
-				} else {
-					let n259_t0 = n11;
-					n259_0 = n259_t0;
-				}
-				let n262_t0 = n259_0;
-				n262_0 = n262_t0;
-			}
-			let a264_t0 = n70_0;
-			let a264_t1 = n70_1;
-			let a264_t2 = n165_0;
-			let a264_t3 = n165_1;
-			let a264_t4 = n181_0;
-			let a264_t5 = n167_0;
-			let a264_t6 = n221_0;
-			let a264_t7 = n221_1;
-			let a264_t8 = n221_2;
-			let a264_t9 = n221_3;
-			let a264_t10 = n221_4;
-			let a264_t11 = n240_0;
-			let a264_t12 = n240_1;
-			let a264_t13 = n240_2;
-			let a264_t14 = n240_3;
-			let a264_t15 = n256_0;
-			let a264_t16 = n256_1;
-			let a264_t17 = n256_2;
-			let a264_t18 = n256_3;
-			let a264_t19 = n262_0;
-			a264_0 = a264_t0;
-			a264_1 = a264_t1;
-			a264_2 = a264_t2;
-			a264_3 = a264_t3;
-			a264_4 = a264_t4;
-			a264_5 = a264_t5;
-			a264_6 = a264_t6;
-			a264_7 = a264_t7;
-			a264_8 = a264_t8;
-			a264_9 = a264_t9;
-			a264_10 = a264_t10;
-			a264_11 = a264_t11;
-			a264_12 = a264_t12;
-			a264_13 = a264_t13;
-			a264_14 = a264_t14;
-			a264_15 = a264_t15;
-			a264_16 = a264_t16;
-			a264_17 = a264_t17;
-			a264_18 = a264_t18;
-			a264_19 = a264_t19;
+			let n79 = (a81_4 + n18);
+			let a81_t0 = n78_0;
+			let a81_t1 = n78_1;
+			let a81_t2 = n78_2;
+			let a81_t3 = n78_3;
+			let a81_t4 = n79;
+			a81_0 = a81_t0;
+			a81_1 = a81_t1;
+			a81_2 = a81_t2;
+			a81_3 = a81_t3;
+			a81_4 = a81_t4;
 			continue;
 		} else {
-			let n264_t0 = a264_0;
-			let n264_t1 = a264_4;
-			let n264_t2 = a264_5;
-			let n264_t3 = a264_10;
-			let n264_t4 = a264_11;
-			let n264_t5 = a264_12;
-			let n264_t6 = a264_13;
-			let n264_t7 = a264_14;
-			let n264_t8 = a264_15;
-			let n264_t9 = a264_16;
-			let n264_t10 = a264_17;
-			let n264_t11 = a264_18;
-			n264_0 = n264_t0;
-			n264_1 = n264_t1;
-			n264_2 = n264_t2;
-			n264_3 = n264_t3;
-			n264_4 = n264_t4;
-			n264_5 = n264_t5;
-			n264_6 = n264_t6;
-			n264_7 = n264_t7;
-			n264_8 = n264_t8;
-			n264_9 = n264_t9;
-			n264_10 = n264_t10;
-			n264_11 = n264_t11;
+			let n81_t0 = a81_0;
+			let n81_t1 = a81_1;
+			let n81_t2 = a81_2;
+			let n81_t3 = a81_3;
+			n81_0 = n81_t0;
+			n81_1 = n81_t1;
+			n81_2 = n81_t2;
+			n81_3 = n81_t3;
 			break;
 		}
 	}
-	var n268_0 : bool = n264_3;
-	if (n268_0) {
-		let n268_t0 = n264_7;
-		n268_0 = n268_t0;
-		if (n268_0) {
-			let n265 = (n264_6 - n264_5);
-			let n266 = 16f;
-			let n267 = (n265 < n266);
-			let n268_t0 = n267;
-			n268_0 = n268_t0;
-		}
+	let n82 = n2.limit;
+	var n84_0 : bool = n5;
+	if (n84_0) {
+		let n83 = r4(n81_2, n82);
+		let n84_t0 = n83;
+		n84_0 = n84_t0;
 	}
-	var n277_0 : u32;
-	if (n268_0) {
-		let n269 = 65536f;
-		let n270 = (n264_4 * n269);
-		let n271 = 2097152.5f;
-		let n272 = (n270 + n271);
-		let n273 = u32(n272);
-		let n274 = (n264_2 + n273);
-		let n275 = 2097152u;
-		let n276 = (n274 - n275);
-		let n277_t0 = n276;
-		n277_0 = n277_t0;
-	} else {
-		let n277_t0 = n264_2;
-		n277_0 = n277_t0;
-	}
-	let n278 = r1(n277_0, n73);
-	var n442_0 : Rgba;
-	if (n278) {
-		let n280 = 4194303u;
-		let n281 = (n277_0 & n280);
-		let n282 = f32(n281);
-		let n283 = 6.2831855f;
-		let n284 = 4194304f;
-		let n285 = (n283 / n284);
-		let n286 = (n282 * n285);
-		var n441_0 : Rgba;
-		if (n8 == 0u) {
-			let n287 = r4(n194, n286, n194, n194);
-			let n288 = n287.b;
-			let n289 = r5(n288);
-			let n290 = r6(n289);
-			let n291 = n287.g;
-			let n292 = r5(n291);
-			let n293 = r6(n292);
-			let n294 = n287.r;
-			let n295 = r5(n294);
-			let n296 = r6(n295);
-			let n297 = Rgba(n194, n290, n293, n296);
-			let n441_t0 = n297;
-			n441_0 = n441_t0;
+	let n106 = 1f;
+	var n233_0 : S_a3dd6d13;
+	if (n84_0) {
+		let n89 = in_params[n81_3];
+		let n90 = n89.ratio;
+		let n91 = 0.999f;
+		let n92 = (n90 < n91);
+		var n188_0 : u32;
+		var n188_1 : u32;
+		if (n92) {
+			let n101 = (n7 % n8);
+			let n102 = f32(n101);
+			let n103 = (n102 * n90);
+			let n104 = n89.shift_x;
+			let n105 = (n103 + n104);
+			let n107 = f32(n48_3);
+			let n108 = (n106 / n107);
+			let n109 = (n105 * n108);
+			let n110 = 2f;
+			let n111 = (n109 + n110);
+			let n112 = u32(n111);
+			let n113 = bitcast<i32>(n112);
+			let n114 = 2i;
+			let n115 = (n113 - n114);
+			let n116 = bitcast<i32>(n48_3);
+			let n117 = (n115 * n116);
+			let n118 = (n7 / n8);
+			let n119 = f32(n118);
+			let n120 = (n119 * n90);
+			let n121 = n89.shift_y;
+			let n122 = (n120 + n121);
+			let n123 = (n122 * n108);
+			let n124 = (n123 + n110);
+			let n125 = u32(n124);
+			let n126 = bitcast<i32>(n125);
+			let n127 = (n126 - n114);
+			let n128 = (n127 * n116);
+			let n129 = n89.grid_width;
+			let n130 = n89.grid_height;
+			let n131 = n89.stride;
+			let n132 = n89.n_word;
+			let n133 = n89.block;
+			let n134 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n117, n128, n129, n130, n81_3, n131, n132, n133);
+			let n135 = r4(n134, n82);
+			let n136 = (n117 + n116);
+			let n137 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n136, n128, n129, n130, n81_3, n131, n132, n133);
+			let n139 = (n128 + n116);
+			let n140 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n117, n139, n129, n130, n81_3, n131, n132, n133);
+			let n142 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n136, n139, n129, n130, n81_3, n131, n132, n133);
+			var n144_0 : bool = n135;
+			if (n144_0) {
+				let n138 = r4(n137, n82);
+				let n144_t0 = n138;
+				n144_0 = n144_t0;
+				if (n144_0) {
+					let n141 = r4(n140, n82);
+					let n144_t0 = n141;
+					n144_0 = n144_t0;
+					if (n144_0) {
+						let n143 = r4(n142, n82);
+						let n144_t0 = n143;
+						n144_0 = n144_t0;
+					}
+				}
+			}
+			var n187_0 : u32;
+			if (n144_0) {
+				let n145 = r5(n134, n81_2);
+				let n146 = r5(n137, n81_2);
+				let n147 = max(n145, n146);
+				let n148 = r5(n140, n81_2);
+				let n149 = r5(n142, n81_2);
+				let n150 = max(n148, n149);
+				let n151 = max(n147, n150);
+				let n152 = 0f;
+				let n153 = max(n151, n152);
+				let n154 = min(n145, n146);
+				let n155 = min(n148, n149);
+				let n156 = min(n154, n155);
+				let n157 = min(n156, n152);
+				let n158 = (n153 - n157);
+				let n159 = 16f;
+				let n160 = (n158 < n159);
+				var n186_0 : u32;
+				if (n160) {
+					let n161 = f32(n112);
+					let n162 = (n111 - n161);
+					let n163 = (n106 - n162);
+					let n164 = (n145 * n163);
+					let n165 = f32(n125);
+					let n166 = (n124 - n165);
+					let n167 = (n106 - n166);
+					let n168 = (n164 * n167);
+					let n169 = (n146 * n162);
+					let n170 = (n169 * n167);
+					let n171 = (n168 + n170);
+					let n172 = (n148 * n163);
+					let n173 = (n172 * n166);
+					let n174 = (n171 + n173);
+					let n175 = (n149 * n162);
+					let n176 = (n175 * n166);
+					let n177 = (n174 + n176);
+					let n178 = 65536f;
+					let n179 = (n177 * n178);
+					let n180 = 2097152.5f;
+					let n181 = (n179 + n180);
+					let n182 = u32(n181);
+					let n183 = (n81_2 + n182);
+					let n184 = 2097152u;
+					let n185 = (n183 - n184);
+					let n186_t0 = n185;
+					n186_0 = n186_t0;
+				} else {
+					let n186_t0 = n81_2;
+					n186_0 = n186_t0;
+				}
+				let n187_t0 = n186_0;
+				n187_0 = n187_t0;
+			} else {
+				let n187_t0 = n81_2;
+				n187_0 = n187_t0;
+			}
+			let n188_t0 = n48_3;
+			let n188_t1 = n187_0;
+			n188_0 = n188_t0;
+			n188_1 = n188_t1;
 		} else {
-			let n298 = 0.7f;
-			let n299 = (n264_9 * n264_9);
-			let n300 = (n264_11 * n264_11);
-			let n301 = (n299 + n300);
-			let n302 = sqrt(n301);
-			let n303 = n264_0.ratio;
-			let n304 = f32(n264_1);
-			let n305 = (n303 / n304);
-			let n306 = (n302 * n305);
-			let n307 = 64f;
-			let n308 = (n194 / n307);
-			let n309 = (n306 * n308);
-			let n310 = 0.0833f;
-			let n311 = 0.3333f;
-			let n312 = r7(n309, n310, n311);
-			let n313 = (n298 * n312);
-			let n314 = (n194 - n313);
-			let n315 = 0.0417f;
-			let n316 = 0.1667f;
-			let n317 = r7(n309, n315, n316);
-			let n318 = (n194 - n317);
-			let n319 = 0.0278f;
-			let n320 = 0.1111f;
-			let n321 = r7(n309, n319, n320);
-			let n322 = (n194 - n321);
-			let n323 = r4(n314, n286, n318, n322);
-			let n324 = n323.b;
-			let n325 = 0.8f;
-			let n326 = (n264_8 * n37);
-			let n327 = (n326 * n305);
-			let n328 = 0.0625f;
-			let n329 = r7(n309, n328, n37);
-			let n330 = (n194 - n329);
-			let n331 = 0.6f;
-			let n332 = (n330 * n331);
-			let n333 = (n327 * n327);
-			let n334 = (n264_10 * n37);
-			let n335 = (n334 * n305);
-			let n336 = (n335 * n335);
-			let n337 = (n333 + n336);
-			let n338 = sqrt(n337);
-			let n339 = (n331 * n338);
-			let n340 = (n194 + n339);
-			let n341 = (n332 / n340);
-			let n342 = (n327 * n341);
-			let n343 = (n5 - n342);
-			let n344 = (-0.4804f);
-			let n345 = (n343 * n344);
-			let n346 = (n335 * n341);
-			let n347 = (n5 - n346);
-			let n348 = (-0.6005f);
-			let n349 = (n347 * n348);
-			let n350 = (n345 + n349);
-			let n351 = 0.6394f;
-			let n352 = (n350 + n351);
-			let n353 = (n343 * n343);
-			let n354 = (n347 * n347);
-			let n355 = (n353 + n354);
-			let n356 = (n355 + n194);
-			let n357 = sqrt(n356);
-			let n358 = (n194 / n357);
-			let n359 = (n352 * n358);
-			let n360 = (n359 - n351);
-			let n361 = (n325 * n360);
-			let n362 = (n194 + n361);
-			let n363 = (n324 * n362);
-			let n364 = 0.18f;
-			let n365 = (-0.2653f);
-			let n366 = (n343 * n365);
-			let n367 = (-0.3316f);
-			let n368 = (n347 * n367);
-			let n369 = (n366 + n368);
-			let n370 = 0.9053f;
-			let n371 = (n369 + n370);
-			let n372 = (n371 * n358);
-			let n373 = max(n372, n5);
-			let n374 = (n373 * n373);
-			let n375 = (n374 * n374);
-			let n376 = (n375 * n375);
-			let n377 = (n376 * n376);
-			let n378 = (n377 * n377);
-			let n379 = 0.0416f;
-			let n380 = (n378 - n379);
-			let n381 = max(n380, n5);
-			let n382 = (n364 * n381);
-			let n383 = (n363 + n382);
-			let n384 = 0.22f;
-			let n385 = 1.442695f;
-			let n386 = 0.001f;
-			let n387 = max(n306, n386);
-			let n388 = (n385 / n387);
-			let n389 = (n331 - n388);
-			let n390 = r7(n389, n5, n331);
-			let n391 = (n384 * n390);
-			let n392 = 0.125f;
-			let n393 = 0.75f;
-			let n394 = r7(n309, n392, n393);
-			let n395 = (n194 - n394);
-			let n396 = (n391 * n395);
-			let n397 = (n383 + n396);
-			let n398 = r5(n397);
-			let n399 = r6(n398);
-			let n400 = (n19 + n4);
-			let n401 = 2654435761u;
-			let n402 = (n400 * n401);
-			let n403 = 15u;
-			let n404 = (n402 >> u32(n403));
-			let n405 = (n402 ^ n404);
-			let n406 = 2246822507u;
-			let n407 = (n405 * n406);
-			let n408 = 13u;
-			let n409 = (n407 >> u32(n408));
-			let n410 = (n407 ^ n409);
-			let n411 = 24u;
-			let n412 = (n410 >> u32(n411));
-			let n413 = f32(n412);
-			let n414 = 127.5f;
-			let n415 = (n413 - n414);
-			let n416 = 256f;
-			let n417 = (n194 / n416);
-			let n418 = (n415 * n417);
-			let n419 = 255f;
-			let n420 = (n194 / n419);
-			let n421 = (n418 * n420);
-			let n422 = (n399 + n421);
-			let n423 = n323.g;
-			let n424 = (n423 * n362);
-			let n425 = (n424 + n382);
-			let n426 = (n396 * n393);
-			let n427 = (n425 + n426);
-			let n428 = r5(n427);
-			let n429 = r6(n428);
-			let n430 = (n429 + n421);
-			let n431 = n323.r;
-			let n432 = (n431 * n362);
-			let n433 = (n432 + n382);
-			let n434 = 0.45f;
-			let n435 = (n396 * n434);
-			let n436 = (n433 + n435);
-			let n437 = r5(n436);
-			let n438 = r6(n437);
-			let n439 = (n438 + n421);
-			let n440 = Rgba(n194, n422, n430, n439);
-			let n441_t0 = n440;
-			n441_0 = n441_t0;
+			let n93 = (n48_3 == n18);
+			var n96_0 : bool = n93;
+			if (n96_0) {
+				let n94 = 1.5f;
+				let n95 = (n94 <= n90);
+				let n96_t0 = n95;
+				n96_0 = n96_t0;
+			}
+			var n100_0 : u32;
+			if (n96_0) {
+				let n97 = 0.5f;
+				let n98 = (n90 + n97);
+				let n99 = u32(n98);
+				let n100_t0 = n99;
+				n100_0 = n100_t0;
+			} else {
+				let n100_t0 = n48_3;
+				n100_0 = n100_t0;
+			}
+			let n188_t0 = n100_0;
+			let n188_t1 = n81_2;
+			n188_0 = n188_t0;
+			n188_1 = n188_t1;
 		}
-		let n442_t0 = n441_0;
-		n442_0 = n442_t0;
+		var n231_0 : S_2a1d44b6;
+		if (n3 == 1u) {
+			let n88 = bitcast<i32>(n81_0);
+			let n189 = bitcast<i32>(n188_0);
+			let n190 = (n88 + n189);
+			let n191 = bitcast<i32>(n81_1);
+			let n192 = n89.grid_width;
+			let n193 = n89.grid_height;
+			let n194 = n89.stride;
+			let n195 = n89.n_word;
+			let n196 = n89.block;
+			let n197 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n190, n191, n192, n193, n81_3, n194, n195, n196);
+			let n198 = r6(n197, n82, n81_2);
+			let n199 = (n88 - n189);
+			let n200 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n199, n191, n192, n193, n81_3, n194, n195, n196);
+			let n201 = r6(n200, n82, n81_2);
+			let n202 = (n198 - n201);
+			let n203 = 0.5f;
+			let n204 = (n202 * n203);
+			let n205 = f32(n188_0);
+			let n206 = (n90 / n205);
+			let n207 = (n204 * n206);
+			let n208 = (n191 + n189);
+			let n209 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n88, n208, n192, n193, n81_3, n194, n195, n196);
+			let n210 = r6(n209, n82, n81_2);
+			let n211 = (n191 - n189);
+			let n212 = r3_in_layer1_in_layer2_in_layer3_in_layer4_in_layer5_in_words(n88, n211, n192, n193, n81_3, n194, n195, n196);
+			let n213 = r6(n212, n82, n81_2);
+			let n214 = (n210 - n213);
+			let n215 = (n214 * n203);
+			let n216 = (n215 * n206);
+			let n217 = abs(n201);
+			let n218 = abs(n198);
+			let n219 = max(n217, n218);
+			let n220 = (n219 * n219);
+			let n221 = abs(n213);
+			let n222 = abs(n210);
+			let n223 = max(n221, n222);
+			let n224 = (n223 * n223);
+			let n225 = (n220 + n224);
+			let n226 = sqrt(n225);
+			let n227 = (n226 * n206);
+			let n228 = S_2a1d44b6(n207, n216, n227);
+			let n231_t0 = n228;
+			n231_0 = n231_t0;
+		} else {
+			let n229 = 0f;
+			let n230 = S_2a1d44b6(n229, n229, n229);
+			let n231_t0 = n230;
+			n231_0 = n231_t0;
+		}
+		let n232 = S_a3dd6d13(n231_0, n188_1);
+		let n233_t0 = n232;
+		n233_0 = n233_t0;
 	} else {
-		let n279 = Rgba(n194, n5, n5, n5);
-		let n442_t0 = n279;
-		n442_0 = n442_t0;
+		let n85 = 0f;
+		let n86 = S_2a1d44b6(n85, n85, n85);
+		let n87 = S_a3dd6d13(n86, n81_2);
+		let n233_t0 = n87;
+		n233_0 = n233_t0;
 	}
-	let n443 = n442_0.a;
-	let n444 = n442_0.b;
-	let n445 = n442_0.g;
-	let n446 = n442_0.r;
-	let n447 = Rgba(n443, n444, n445, n446);
-	let n448 = n447;
-	let px = n448;
+	let n234 = n233_0.word;
+	let n235 = r4(n234, n82);
+	var n394_0 : Rgba;
+	if (n235) {
+		let n238 = 4194303u;
+		let n239 = (n234 & n238);
+		let n240 = f32(n239);
+		let n241 = 6.2831855f;
+		let n242 = 4194304f;
+		let n243 = (n241 / n242);
+		let n244 = (n240 * n243);
+		var n393_0 : Rgba;
+		if (n3 == 0u) {
+			let n245 = r7(n106, n244, n106, n106);
+			let n246 = n245.b;
+			let n247 = r8(n246);
+			let n248 = r9(n247);
+			let n249 = n245.g;
+			let n250 = r8(n249);
+			let n251 = r9(n250);
+			let n252 = n245.r;
+			let n253 = r8(n252);
+			let n254 = r9(n253);
+			let n255 = Rgba(n106, n248, n251, n254);
+			let n393_t0 = n255;
+			n393_0 = n393_t0;
+		} else {
+			let n256 = 0.7f;
+			let n257 = n233_0.around;
+			let n258 = n257.steep;
+			let n259 = 64f;
+			let n260 = (n106 / n259);
+			let n261 = (n258 * n260);
+			let n262 = 0.0833f;
+			let n263 = 0.3333f;
+			let n264 = r10(n261, n262, n263);
+			let n265 = (n256 * n264);
+			let n266 = (n106 - n265);
+			let n267 = 0.0417f;
+			let n268 = 0.1667f;
+			let n269 = r10(n261, n267, n268);
+			let n270 = (n106 - n269);
+			let n271 = 0.0278f;
+			let n272 = 0.1111f;
+			let n273 = r10(n261, n271, n272);
+			let n274 = (n106 - n273);
+			let n275 = r7(n266, n244, n270, n274);
+			let n276 = n275.b;
+			let n277 = 0.8f;
+			let n278 = 0f;
+			let n279 = n257.cx;
+			let n280 = 0.0625f;
+			let n281 = 0.5f;
+			let n282 = r10(n261, n280, n281);
+			let n283 = (n106 - n282);
+			let n284 = 0.6f;
+			let n285 = (n283 * n284);
+			let n286 = (n279 * n279);
+			let n287 = n257.cy;
+			let n288 = (n287 * n287);
+			let n289 = (n286 + n288);
+			let n290 = sqrt(n289);
+			let n291 = (n284 * n290);
+			let n292 = (n106 + n291);
+			let n293 = (n285 / n292);
+			let n294 = (n279 * n293);
+			let n295 = (n278 - n294);
+			let n296 = (-0.4804f);
+			let n297 = (n295 * n296);
+			let n298 = (n287 * n293);
+			let n299 = (n278 - n298);
+			let n300 = (-0.6005f);
+			let n301 = (n299 * n300);
+			let n302 = (n297 + n301);
+			let n303 = 0.6394f;
+			let n304 = (n302 + n303);
+			let n305 = (n295 * n295);
+			let n306 = (n299 * n299);
+			let n307 = (n305 + n306);
+			let n308 = (n307 + n106);
+			let n309 = sqrt(n308);
+			let n310 = (n106 / n309);
+			let n311 = (n304 * n310);
+			let n312 = (n311 - n303);
+			let n313 = (n277 * n312);
+			let n314 = (n106 + n313);
+			let n315 = (n276 * n314);
+			let n316 = 0.18f;
+			let n317 = (-0.2653f);
+			let n318 = (n295 * n317);
+			let n319 = (-0.3316f);
+			let n320 = (n299 * n319);
+			let n321 = (n318 + n320);
+			let n322 = 0.9053f;
+			let n323 = (n321 + n322);
+			let n324 = (n323 * n310);
+			let n325 = max(n324, n278);
+			let n326 = (n325 * n325);
+			let n327 = (n326 * n326);
+			let n328 = (n327 * n327);
+			let n329 = (n328 * n328);
+			let n330 = (n329 * n329);
+			let n331 = 0.0416f;
+			let n332 = (n330 - n331);
+			let n333 = max(n332, n278);
+			let n334 = (n316 * n333);
+			let n335 = (n315 + n334);
+			let n336 = 0.22f;
+			let n337 = 1.442695f;
+			let n338 = 0.001f;
+			let n339 = max(n258, n338);
+			let n340 = (n337 / n339);
+			let n341 = (n284 - n340);
+			let n342 = r10(n341, n278, n284);
+			let n343 = (n336 * n342);
+			let n344 = 0.125f;
+			let n345 = 0.75f;
+			let n346 = r10(n261, n344, n345);
+			let n347 = (n106 - n346);
+			let n348 = (n343 * n347);
+			let n349 = (n335 + n348);
+			let n350 = r8(n349);
+			let n351 = r9(n350);
+			let n352 = (n7 + n18);
+			let n353 = 2654435761u;
+			let n354 = (n352 * n353);
+			let n355 = 15u;
+			let n356 = (n354 >> u32(n355));
+			let n357 = (n354 ^ n356);
+			let n358 = 2246822507u;
+			let n359 = (n357 * n358);
+			let n360 = 13u;
+			let n361 = (n359 >> u32(n360));
+			let n362 = (n359 ^ n361);
+			let n363 = 24u;
+			let n364 = (n362 >> u32(n363));
+			let n365 = f32(n364);
+			let n366 = 127.5f;
+			let n367 = (n365 - n366);
+			let n368 = 256f;
+			let n369 = (n106 / n368);
+			let n370 = (n367 * n369);
+			let n371 = 255f;
+			let n372 = (n106 / n371);
+			let n373 = (n370 * n372);
+			let n374 = (n351 + n373);
+			let n375 = n275.g;
+			let n376 = (n375 * n314);
+			let n377 = (n376 + n334);
+			let n378 = (n348 * n345);
+			let n379 = (n377 + n378);
+			let n380 = r8(n379);
+			let n381 = r9(n380);
+			let n382 = (n381 + n373);
+			let n383 = n275.r;
+			let n384 = (n383 * n314);
+			let n385 = (n384 + n334);
+			let n386 = 0.45f;
+			let n387 = (n348 * n386);
+			let n388 = (n385 + n387);
+			let n389 = r8(n388);
+			let n390 = r9(n389);
+			let n391 = (n390 + n373);
+			let n392 = Rgba(n106, n374, n382, n391);
+			let n393_t0 = n392;
+			n393_0 = n393_t0;
+		}
+		let n394_t0 = n393_0;
+		n394_0 = n394_t0;
+	} else {
+		let n236 = 0f;
+		let n237 = Rgba(n106, n236, n236, n236);
+		let n394_t0 = n237;
+		n394_0 = n394_t0;
+	}
+	let n395 = n394_0.a;
+	let n396 = n394_0.b;
+	let n397 = n394_0.g;
+	let n398 = n394_0.r;
+	let n399 = Rgba(n395, n396, n397, n398);
+	let n400 = n399;
+	let px = n400;
 	textureStore(surface, vec2<u32>(item % size.x, item / size.x), vec4<f32>(px.r, px.g, px.b, px.a));
 	return;
 }

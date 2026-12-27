@@ -104,11 +104,7 @@ Frame :: [].{
 			]
 			var $out = header.fold(
 				arrivals.bytes,
-				|b, w|
-					b.append(w.to_u8_wrap())
-					.append(w.shr_zf_wrap(8).to_u8_wrap())
-					.append(w.shr_zf_wrap(16).to_u8_wrap())
-					.append(w.shr_zf_wrap(24).to_u8_wrap()),
+				|b, w| w.to_u64().append_le_bytes_to(b, 4) ?? [],
 			).concat(r.bytes)
 			while $out.len() % 4 != 0 {
 				$out = $out.append(0)
@@ -166,10 +162,22 @@ Frame :: [].{
 			size = into.len()
 			n = len.to_u64().min(below(from.len(), at)).min(below(size, to))
 			var $out = into
-			var $i = 0.U64
-			while $i < n {
-				$out = $out.set(to + $i, from.get(at + $i) ?? 0) ?? $out
-				$i = $i + 1
+			# Blocks of 16 bytes; the last block ends at `n` and can overlap the one before.
+			# Both lists hold `n` bytes from their start, so no access is out of bounds, and
+			# `?? []` is never used (`?? $out` would copy the list at each block).
+			if n >= 16 {
+				var $i = 0.U64
+				while $i + 16 < n {
+					$out = U8x16.store(U8x16.load(from, at + $i) ?? U8x16.default(), $out, to + $i) ?? []
+					$i = $i + 16
+				}
+				$out = U8x16.store(U8x16.load(from, at + n - 16) ?? U8x16.default(), $out, to + n - 16) ?? []
+			} else {
+				var $i = 0.U64
+				while $i < n {
+					$out = $out.set(to + $i, from.get(at + $i) ?? 0) ?? []
+					$i = $i + 1
+				}
 			}
 			$out
 		}
@@ -368,43 +376,86 @@ expect Frame.Arrivals.from_bytes([1, 2]).copy_into(5, 4, [9], 7) == [9]
 # A normal copy from the start of the answers.
 expect Frame.Arrivals.from_bytes([1, 2]).copy_into(0, 2, [9, 9, 9], 1) == [9, 1, 2]
 
+# The byte loop, one block, and blocks with an overlapping last one: each length to 70.
+counting : U64 -> List(U8)
+counting = |n| {
+	var $out = []
+	var $i = 0.U64
+	while $i < n {
+		$out = $out.append(($i % 251).to_u8_wrap())
+		$i = $i + 1
+	}
+	$out
+}
+
+copies_like_a_byte_loop : U64 -> Bool
+copies_like_a_byte_loop = |n| {
+	from = counting(100)
+	out = Frame.Arrivals.from_bytes(from).copy_into(3, n.to_u32_wrap(), List.repeat(255, 90), 7)
+	out
+		== List.repeat(255, 7)
+			.concat(from.sublist({ start: 3, len: n }))
+			.concat(List.repeat(255, 83 - n))
+}
+
+expect {
+	var $ok = Bool.True
+	var $n = 0.U64
+	while $n <= 70 {
+		$ok = $ok and copies_like_a_byte_loop($n)
+		$n = $n + 1
+	}
+	$ok
+}
+
+# A large copy, cut at the end of the target.
+expect {
+	from = counting(1_000_000)
+	out = Frame.Arrivals.from_bytes(from).copy_into(1, 1_000_000, List.repeat(0, 800_000), 5)
+	out.len() == 800_000 and out == List.repeat(0, 5).concat(from.sublist({ start: 1, len: 799_995 }))
+}
+
+# The answer words of an answer with the largest values.
+expect {
+	a = Frame.Arrivals.empty({}).answer({ tag: 0xFFFFFFFF, stamp: 0xFFFFFFFFFFFFFFFF, bytes: [7] })
+	a.bytes() == le([1, 9, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0, 0, 200, 1, 7])
+}
+
 sample : Frame.Raw
 sample = {
 	fixed: le([1, 14, 2, 1, 4, 3, 6, 5, 8, 7, 640, 480, 0x40000000, 3]),
-	events: le(
-		[
-			1,
-			0x0005_8001,
-			3,
-			5,
-			0x64616572,
-			0x21,
-			0x0002_0001,
-			99,
-			0x0003_8002,
-			2,
-			0x6F6E,
-			0x0002_8003,
-			7,
-			0x0003_8004,
-			1,
-			0x61,
-			0x0003_8005,
-			1,
-			0x62,
-			0x0004_8006,
-			2,
-			1,
-			0x63,
-			0x0003_8007,
-			2,
-			9,
-			0x0004_8008,
-			3,
-			40,
-			1,
-		],
-	),
+	events: le([
+		1,
+		0x0005_8001,
+		3,
+		5,
+		0x64616572,
+		0x21,
+		0x0002_0001,
+		99,
+		0x0003_8002,
+		2,
+		0x6F6E,
+		0x0002_8003,
+		7,
+		0x0003_8004,
+		1,
+		0x61,
+		0x0003_8005,
+		1,
+		0x62,
+		0x0004_8006,
+		2,
+		1,
+		0x63,
+		0x0003_8007,
+		2,
+		9,
+		0x0004_8008,
+		3,
+		40,
+		1,
+	]),
 	readbacks: two,
 	mail: [],
 }
