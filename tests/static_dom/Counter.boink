@@ -1,0 +1,6 @@
+<script lang="roc" component>
+Props : { label : Str }
+Binds : { n : U64 }
+</script>
+
+<button class="counter" onclick={|_| n = n + 1}>{label}: {n}</button>

@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Props : { kind : Str }
+</script>
+
+<aside class="note" data-kind={kind}><b>{kind}</b> <span>The text of each note ONLYHTML, which is long enough for a part.</span>{@render children()}</aside>

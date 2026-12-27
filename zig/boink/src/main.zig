@@ -148,6 +148,8 @@ const Ctx = struct {
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
+    /// The text of the claimed file that it read.
+    claimed_src: []const u8 = "",
     /// The claimed file's text when it is not the file's (`--stdin`).
     text: ?[]const u8 = null,
     /// A stage records what the next run compares with: each claimed file's key and deps,
@@ -161,6 +163,14 @@ const Ctx = struct {
     /// The site that this build writes: with `.export` its export program is built beside the wasm.
     site: ?*const SitePlan = null,
     exporting: ?Exporting = null,
+    /// `--live` (boink's own): the pages are exported, and all of their content is in the wasm
+    /// too. For the check of the static parts (scripts/static-dom.sh), and `boink site --wasm=`,
+    /// whose wasm was built with `--output`.
+    live: bool = false,
+    /// The static parts of the app that a build of a site or its export program compiles.
+    statics: ?Statics = null,
+    /// `transformClaimed` and `loadVirtual` give the plugin's text and compile nothing.
+    text_only: bool = false,
     /// Modules that a plugin's `update` named in this run: made again with no cache.
     forced: std.StringHashMapUnmanaged(void) = .empty,
 };
@@ -448,6 +458,8 @@ fn loadWeb(ctx: *Ctx) !bool {
     return true;
 }
 
+const Statics = struct { app: staticm.App, found: staticm.Result };
+
 /// What a web build writes, from `Build.roc`.
 fn setWeb(ctx: *Ctx, web: pluginm.Web) void {
     ctx.web = web;
@@ -591,7 +603,7 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
         setWeb(ctx, l.web);
         if (!ctx.exports) return text;
     }
-    const all = try staticApp(ctx, app, file) orelse return null;
+    const all = try staticApp(ctx, app, file, null) orelse return null;
     // Only the web is exported.
     if (all.schema != &schemam.html) return text;
     const name = if (at) |x| x.rel else std.fs.path.basename(file);
@@ -611,9 +623,9 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
 }
 
 /// Every template of the app as gen gets it, for static.zig: its `.boink` files, the route tree
-/// and what its plugins (`ctx.plugins`) make. `file`: the one that `--stdin` is the text of. Null
-/// after a message.
-fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8) !?staticm.App {
+/// and what its plugins (`ctx.plugins`) make. `file`: the one that `--stdin` is the text of.
+/// `copy`: the copy whose store of plugin outputs is used. Null after a message.
+fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?staticm.App {
     const a = ctx.a;
     const cwd = Io.Dir.cwd();
     const app_dir = std.fs.path.dirname(app) orelse ".";
@@ -624,18 +636,20 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8) !?staticm.App {
     const record = ctx.record;
     defer ctx.record = record;
     ctx.record = false;
+    defer ctx.text_only = false;
+    ctx.text_only = true;
     var files: std.ArrayList(staticm.Source) = .empty;
     for ((try boinkFiles(ctx, app_dir) orelse return null).items) |f| {
         const src = cwd.readFileAlloc(ctx.io, f, a, .limited(16 << 20)) catch |e| {
             try ctx.err.print(a, "boink: cannot read {s}: {s}\n", .{ f, @errorName(e) });
             return null;
         };
-        try files.append(a, .{ .file = std.fs.path.basename(f), .module = std.fs.path.stem(f), .src = src });
+        try files.append(a, .{ .file = std.fs.path.basename(f), .module = std.fs.path.stem(f), .src = src, .path = f });
     }
     if (!try loadRoutes(ctx, app_dir)) return null;
-    if (ctx.routes) |t| for (t.files) |f| try files.append(a, .{ .file = f.rel, .module = f.module, .src = f.src, .route = f.route });
+    if (ctx.routes) |t| for (t.files) |f| try files.append(a, .{ .file = f.rel, .module = f.module, .src = f.src, .route = f.route, .path = try routesm.shown(a, app_dir, f.rel) });
     if (ctx.plugins.len > 0) {
-        const dir = try std.fs.path.join(a, &.{ app_dir, ".boink", std.fs.path.stem(app) });
+        const dir = copy orelse try std.fs.path.join(a, &.{ app_dir, ".boink", std.fs.path.stem(app) });
         try cwd.createDirPath(ctx.io, dir);
         const text = ctx.text;
         defer ctx.text = text;
@@ -650,13 +664,20 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8) !?staticm.App {
             map.* = (try srcmap.parse(a, ctx.claimed_map)).?;
             map.source = std.fs.path.basename(c.path);
             const module = std.fs.path.stem(c.path);
-            try files.append(a, .{ .file = try std.fmt.allocPrint(a, "{s}.boink", .{module}), .module = module, .src = ctx.claimed_boink, .map = map });
+            try files.append(a, .{
+                .file = try std.fmt.allocPrint(a, "{s}.boink", .{module}),
+                .module = module,
+                .src = ctx.claimed_boink,
+                .map = map,
+                .path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, module }),
+                .up = .{ .map = map, .file = c.path, .src = ctx.claimed_src, .plugin = c.plugin.entry.name },
+            });
         }
         for (ctx.plugins) |*t| for (t.entry.virtual) |mod| {
             const said = ctx.err.items.len;
             _ = try loadVirtual(ctx, dir, app_dir, t, mod, .none) orelse return null;
             ctx.err.shrinkRetainingCapacity(said);
-            try files.append(a, .{ .file = try std.fmt.allocPrint(a, "{s}.boink", .{mod}), .module = mod, .src = ctx.claimed_boink });
+            try files.append(a, .{ .file = try std.fmt.allocPrint(a, "{s}.boink", .{mod}), .module = mod, .src = ctx.claimed_boink, .path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, mod }) });
         };
     }
     var modules: std.ArrayList([]const u8) = .empty;
@@ -679,6 +700,27 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8) !?staticm.App {
         // The boot says when the host sent `404.html` (`exportm.lost_mark`).
         .not_found_pinned = true,
     };
+}
+
+/// The static parts of the app at `app_dir` for its copy `dir`. False after a message.
+fn findStatics(ctx: *Ctx, app: []const u8, dir: []const u8) !bool {
+    const all = try staticApp(ctx, app, "", dir) orelse return false;
+    if (all.schema != &schemam.html) return true;
+    const found = try staticm.find(ctx.a, all);
+    // The build of the wasm tells it; the one of the export program is beside it.
+    if (ctx.browser) try ctx.err.appendSlice(ctx.a, try staticm.warnings(ctx.a, all, found));
+    ctx.statics = .{ .app = all, .found = found };
+    return true;
+}
+
+/// What is static in the template `src` of `module`. Null too when the text is not the one that
+/// `findStatics` read: all of it is live then.
+fn staticsOf(ctx: *Ctx, module: []const u8, src: []const u8) !?gen.Static {
+    const s = ctx.statics orelse return null;
+    for (s.app.files, s.found.files) |f, r| {
+        if (std.mem.eql(u8, f.module, module) and std.mem.eql(u8, f.src, src)) return try r.forGen(ctx.a, s.found.titles == null);
+    }
+    return null;
 }
 
 /// The time limit of one plugin request: `BOINK_PLUGIN_TIMEOUT_MS`, else 10 s.
@@ -814,7 +856,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer for (d.items.items) |m| {
         if (std.mem.eql(u8, m.title, near.title)) ctx.near_name = true;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1144,12 +1186,13 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
         try std.fmt.allocPrint(ctx.a, "--roc={s}", .{roc}),
         try std.fmt.allocPrint(ctx.a, "--output={s}", .{exe}),
     });
+    if (ctx.live) try argv.append(ctx.a, "--live");
     // The user's options, less those of the wasm.
     var k: usize = 0;
     next: while (k < plan.args.len) : (k += 1) {
         const x: []const u8 = plan.args[k];
         for ([_][]const u8{ "--roc=", "--output=", "--target=", "--wasm-stack-size", "--opt" }) |o| if (std.mem.startsWith(u8, x, o)) continue :next;
-        if (std.mem.eql(u8, x, "--check")) continue;
+        if (std.mem.eql(u8, x, "--check") or std.mem.eql(u8, x, "--live")) continue;
         if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < plan.args.len) {
             if (!try isPlatform(ctx, plan.app, src, plan.args[k + 1])) try argv.appendSlice(ctx.a, &.{ x, plan.args[k + 1], plan.args[k + 2] });
             k += 2;
@@ -1597,7 +1640,15 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     flushErr(ctx);
     const hosts_dir = try sitem.hostsPath(ctx.a, plan.app_dir, name);
     try sitem.writeHosts(ctx.a, ctx.io, hosts_dir, made.hosts);
-    try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.summary(ctx.a, out_dir, hosts_dir, made));
+    var text = try sitem.summary(ctx.a, out_dir, hosts_dir, made);
+    if (ctx.web.exports) {
+        // After the line of the site.
+        const nl = std.mem.indexOfScalar(u8, text, '\n').? + 1;
+        const size = try sitem.gzipSize(ctx.a, wasm);
+        const line = if (ctx.statics) |s| try staticm.summary(ctx.a, s.app, s.found, size) else try std.fmt.allocPrint(ctx.a, "wasm: {d} kB gzip\n", .{(size + 500) / 1000});
+        text = try std.mem.concat(ctx.a, u8, &.{ text[0..nl], line, text[nl..] });
+    }
+    try Io.File.stdout().writeStreamingAll(ctx.io, text);
     return code;
 }
 
@@ -1644,6 +1695,8 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (!try loadRoutes(ctx, app_dir)) return 1;
     if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = true });
     const plan: SitePlan = .{ .args = &.{try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{app}, 0)}, .app = app, .app_dir = app_dir, .wasm = file, .check = check };
+    // That wasm has all of the content.
+    ctx.live = true;
     if (ctx.web.exports and !try startExport(ctx, &plan, ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc")) return 1;
     return writeSite(ctx, plan, 0);
 }
@@ -1729,6 +1782,10 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // app's pages, on the export platform (stage.zig, platforms/web/export.roc).
         if (std.mem.eql(u8, x, "--export")) {
             ctx.export_build = true;
+            continue;
+        }
+        if (std.mem.eql(u8, x, "--live")) {
+            ctx.live = true;
             continue;
         }
         if (std.mem.eql(u8, x, "--verify-plugins")) {
@@ -2258,6 +2315,7 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, name });
     if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
     ctx.claimed_boink = res.text;
+    if (ctx.text_only) return .{ .roc = "", .map = "" };
     return compileText(ctx, res.text, out_path, app_dir, explain, null);
 }
 
@@ -2302,6 +2360,8 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     map.source = base;
     ctx.claimed_boink = res.text;
     ctx.claimed_map = res.runs;
+    ctx.claimed_src = src;
+    if (ctx.text_only) return .{ .roc = "", .map = "" };
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, std.fs.path.stem(c.path) });
     if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
     return compileText(ctx, res.text, out_path, app_dir, explain, .{ .map = &map, .file = c.path, .src = src, .plugin = name });
@@ -2359,8 +2419,23 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     var keep: std.StringHashMapUnmanaged(void) = .empty;
     var pkg_stages: std.ArrayList(Stage) = .empty;
     var failed = false;
+    var unread: []const u8 = "";
     // The type text of the copy (keep.zig `typesHash`), one sum over its modules.
     var types: u64 = 0;
+    // The static parts, before the templates compile. A plugin's `update` comes before its first
+    // `transform`, so here too.
+    const exported = at == null and ctx.web.exports and !ctx.live and (ctx.site != null or ctx.export_build);
+    if (exported) {
+        if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) failed = true;
+        // On a failure the templates compile without, for all of the messages.
+        const said = ctx.err.items.len;
+        if (!try findStatics(ctx, try std.fs.path.join(ctx.a, &.{ app_dir, try std.fmt.allocPrint(ctx.a, "{s}.roc", .{name}) }), dir)) {
+            failed = true;
+            unread = try ctx.a.dupe(u8, ctx.err.items[said..]);
+            ctx.err.shrinkRetainingCapacity(said);
+        }
+    }
+    const told = ctx.err.items.len;
     for (boinks) |f| {
         const r = try compileFile(ctx, f) orelse {
             failed = true;
@@ -2414,7 +2489,9 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     };
     // Files that a plugin claims (PL1): the plugin's `.boink` output stays in the copy, for
     // reading and for `boink emit`. First `update` with the files that changed.
-    if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) failed = true;
+    if (!exported) if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) {
+        failed = true;
+    };
     for (claimed) |c| {
         const mod = std.fs.path.stem(c.path);
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
@@ -2463,7 +2540,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try keep.put(ctx.a, map_name, {});
         try keep.put(ctx.a, vfile, {});
     };
-    if (failed) return null;
+    if (failed) {
+        if (ctx.err.items.len == told) try ctx.err.appendSlice(ctx.a, unread);
+        return null;
+    }
     var src_dir = try cwd.openDir(io, app_dir, .{ .iterate = true });
     defer src_dir.close(io);
     var it = src_dir.iterate();
@@ -2501,6 +2581,9 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             const plugins = ctx.plugins;
             ctx.plugins = &.{};
             defer ctx.plugins = plugins;
+            const statics = ctx.statics;
+            ctx.statics = null;
+            defer ctx.statics = statics;
             // A package's public names are for its consumers (NEAR NAME).
             const own_dir = ctx.app_dir;
             ctx.app_dir = null;
@@ -3734,6 +3817,7 @@ test {
     _ = @import("stage.zig");
     _ = @import("static.zig");
     _ = @import("export.zig");
+    _ = @import("sitemap.zig");
     _ = @import("site.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");

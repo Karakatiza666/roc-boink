@@ -1,0 +1,6 @@
+<script lang="roc">
+guard : {}, { root : RoutesLayout.Model } -> [Show, Redirect(Route)]
+guard = |_, layouts| if (layouts.root.menu) Show else Redirect(Login)
+</script>
+
+<p>A page behind a guard: its text is in no HTML file, so it is in the wasm. INWASM</p>

@@ -23,6 +23,7 @@
 //! | a reply that is not a reply                | `PLUGIN RUNNER` at the input file               |
 //! | a `Web` with an unusable path or base      | `WEB PATH`, `WEB BASE` at the `web` of Build.roc |
 //! | `.export` with `Web.single` or `urls(Hash)` | `EXPORT SITE` there                           |
+//! | an `origin` of `.export` that is not one    | `WEB ORIGIN` there                              |
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -558,6 +559,11 @@ fn loadWeb(a: std.mem.Allocator, err: *std.ArrayList(u8), r: *Runner, build_path
             "`.export` writes one file for each page, and `Web.single` is one file. Use `Web.site(...)` with path URLs."
         else
             "A page with a hash URL has no file of its own. Use `Web.site(...)` with path URLs."}) == error.OutOfMemory) return error.OutOfMemory;
+        try err.appendSlice(a, d.out.items);
+        return null;
+    }
+    if (try pluginm.webOriginProblem(a, w.origin)) |msg| {
+        if (d.report(at, "WEB ORIGIN", "{s}", .{msg}) == error.OutOfMemory) return error.OutOfMemory;
         try err.appendSlice(a, d.out.items);
         return null;
     }

@@ -8,7 +8,7 @@ Page.boink:18:2  html  <header>  about 111 bytes
 Page.boink:22:2  live  <button>  `n` is state (Page.boink:22:35)
 Page.boink:23:2  live  <p>  `model` is state (Page.boink:23:11)
 Page.boink:24:2  html  <ul>  about 104 bytes
-Page.boink:25:2  live  <p>  the same everywhere, but shorter than 64 bytes (Page.boink:25:2)
+Page.boink:25:2  html  <p>  about 16 bytes
 Page.boink:26:12  live  <p>  it is in `{#if open}`: `open` is state (Page.boink:26:2)
 Page.boink:28:39  html  <p>  about 78 bytes
 Page.boink:29:2  live  <style>  the same everywhere, but shorter than 64 bytes (Page.boink:29:2)

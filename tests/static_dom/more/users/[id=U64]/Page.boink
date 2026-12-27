@@ -1,0 +1,1 @@
+<div><boink:title>User {params.id}</boink:title><h1>User {params.id}</h1><p>A page with no list of its values: there is no file for it, and its text is in the wasm. INWASM</p></div>

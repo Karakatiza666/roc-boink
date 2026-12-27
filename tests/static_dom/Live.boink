@@ -1,0 +1,27 @@
+<script lang="roc" component>
+Binds : { n : U64, open : Bool }
+
+rows : List(Str)
+rows = ["one", "two"]
+</script>
+
+<article>
+	<h1>Live parts</h1>
+	<p>The first paragraph ONLYHTML has nothing live in it, so it is a part of its own in the page.</p>
+	<p>Try it: <Counter label="Clicks" bind:n={n} /> and read on, in the same sentence, to its end.</p>
+	<ul>
+		<li>The first item ONLYHTML of a list, with a text that is longer than sixty-four bytes in all.</li>
+		<li>An item with a counter: <Counter label="In a list" bind:n={n} /></li>
+		{#each rows as r, i (r)}<li>Row {i}, {r} ONLYHTML: an item of a list that is the same everywhere, with a text.</li>{/each}
+	</ul>
+	<button id="open" onclick={|_| open = !open}>Open</button>
+	{#if open}<p>A text in a block on state: it is not in the HTML, so it has to be in the wasm. INWASM</p>{/if}
+	<Card title="A live card" open={open} />
+	<Card title="A closed card" open={Bool.False} />
+	<Note kind={if open "open" else "closed"}><p>Words ONLYHTML in a note whose own content is live, because of its kind.</p></Note>
+	<Outer />
+	<p>Text before <boink:title>Live parts</boink:title>and after a title, all in one paragraph that has {n} in it.</p>
+	<select id="pick"><option value="a">The first option of a select, which is live</option><option value="b">The second option of it</option></select>
+	<div transition:fade={{ duration: 0 }}><p>In an element with a transition: the text of it is live, by rule six of the design. INWASM</p></div>
+	<p>The last paragraph ONLYHTML has nothing live in it, and it comes after all of the live parts.</p>
+</article>

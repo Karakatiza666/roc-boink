@@ -1,0 +1,10 @@
+<script lang="roc" component>
+</script>
+
+<article>
+	<h1>Beta</h1>
+	<p>Beta ONLYHTML has a component that other pages have in a live part too.</p>
+	<Note kind="tip"><p>Words in a note ONLYHTML in a static article.</p></Note>
+	<code-pane lang="roc"><pre>x = 1</pre></code-pane>
+	<h2 id="part">The part</h2>
+</article>

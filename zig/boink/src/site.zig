@@ -18,6 +18,8 @@
 //! each route with no parameter, and each value of `pages`. `404.html` is then the not-found page,
 //! or the empty shell when a route with a parameter has no `pages`; the host configs rewrite the
 //! URLs of such a route to `_boink_shell/index.html`, the empty shell, because `/` has a page.
+//! With its `origin` each rendered page has a canonical link and the site has `sitemap.xml`
+//! (sitemap.zig), unless `www/` has one.
 //!
 //! The URLs in a shell are relative (`_boink/boot.js`) for an app with no routes at base `/`:
 //! the site then works under any path. Otherwise they are absolute with the base, because the
@@ -47,6 +49,7 @@ const stagem = @import("stage.zig");
 const flavor = @import("flavor.zig");
 const hostsm = @import("hosts.zig");
 const exportm = @import("export.zig");
+const sitemapm = @import("sitemap.zig");
 const default_icons = @import("default_icons");
 
 /// The directory of boink's files in a site.
@@ -142,6 +145,8 @@ pub const Made = struct {
     exported: bool = false,
     unrendered: []const []const u8 = &.{},
     empty_404: bool = false,
+    /// boink wrote `sitemap.xml` (the `origin` of `.export`).
+    sitemap: bool = false,
 };
 
 const Maker = struct {
@@ -262,20 +267,23 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     var pages: usize = 0;
     var unrendered: std.ArrayList([]const u8) = .empty;
     var own_title: []const u8 = "";
+    var sitemap = false;
+    var own_sitemap = false;
     if (in.exported) |x| {
         const plain = exportm.Shell.of(shell) orelse {
             try m.fail(try std.fs.path.join(a, &.{ www_dir, "index.html" }), "WEB SHELL", "The element with `id=\"app\"` has no end tag: boink writes each page into it.", .{});
             return .{ .messages = m.out.items, .errors = m.errors };
         };
-        const heads = try a.alloc([]const u8, x.pages.len + 1);
-        for (x.pages, heads[1..]) |p, *h| h.* = if (p.moved.len > 0) "" else p.html.head;
+        const listed = if (in.web.origin.len > 0) try sitemapm.withCanonical(a, in.web.origin, in.web.base, x.pages) else x.pages;
+        const heads = try a.alloc([]const u8, listed.len + 1);
+        for (listed, heads[1..]) |p, *h| h.* = if (p.moved.len > 0) "" else p.html.head;
         heads[0] = if (x.lost) |r| r.head else "";
         const sh = try plain.sharing(a, heads);
         own_title = try sh.ownTitle(a);
         const lost = if (x.lost) |r| try sh.page(a, r, x.pinned) else try sh.empty(a, x.pinned);
         try m.put("404.html", lost, "");
         if (dynamics.items.len > 0) try m.put(shell_dir ++ "index.html", try sh.empty(a, x.pinned), "");
-        for (x.pages) |p| {
+        for (listed) |p| {
             const data = if (p.moved.len > 0) try sh.empty(a, false) else try sh.page(a, p.html, false);
             const from = if (p.at.page.len == 0) "" else try std.fs.path.join(a, &.{ in.app_dir, p.at.page, "Page.boink" });
             for (try exportm.sitePaths(a, p.path)) |f| try m.put(f, data, from);
@@ -283,6 +291,16 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         }
         // No page has the URL `/`.
         if (!m.names.contains("index.html")) try m.put("index.html", lost, "");
+        // A `sitemap.xml` of `www/` is the app's own, as a favicon is.
+        if (in.web.origin.len > 0) {
+            own_sitemap = for (www.items) |f| {
+                if (std.mem.eql(u8, f.path, "sitemap.xml")) break true;
+            } else false;
+            if (!own_sitemap) if (try sitemapm.sitemap(a, in.web.origin, in.web.base, listed)) |data| {
+                try m.put("sitemap.xml", data, "");
+                sitemap = true;
+            };
+        }
     } else {
         try m.put("index.html", shell, "");
         try m.put("404.html", shell, "");
@@ -338,7 +356,8 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         .pages = pages,
         .hosts = project,
         .rewrites = hosts_made.rewrites,
-        .notes = hosts_made.notes,
+        .notes = if (own_sitemap) try std.mem.concat(a, []const u8, &.{ hosts_made.notes, &.{"the site has your www/sitemap.xml; boink wrote none"} }) else hosts_made.notes,
+        .sitemap = sitemap,
         .host_files = host_files.items,
     };
 }
@@ -511,11 +530,25 @@ fn scriptAround(t: []const u8, p: usize) bool {
     return std.ascii.startsWithIgnoreCase(t[open..], "<script") or std.ascii.startsWithIgnoreCase(t[open..], "<link");
 }
 
-/// The mount option `pages` of a static export; null for none: an app with one page, or none rendered.
+/// The mount option `pages` of a static export, in JavaScript; null for none: no page is rendered.
+/// An app with no `routes/` gives the path of its one file, only to fill the static parts from it.
 fn pagesOf(a: Allocator, in: Input) !?[]const u8 {
     const x = in.exported orelse return null;
-    if (in.statics == null) return null;
-    return exportm.pagesRe(a, if (std.mem.eql(u8, in.web.base, "/")) "" else in.web.base, x.pages, in.dynamics);
+    const root = std.mem.eql(u8, in.web.base, "/");
+    if (in.statics == null) return try std.fmt.allocPrint(a, "'{s}/'", .{if (root) "" else in.web.base});
+    const re = try exportm.pagesRe(a, if (root) "" else in.web.base, x.pages, in.dynamics) orelse return null;
+    return try std.fmt.allocPrint(a, "/{s}/", .{re});
+}
+
+/// The size of `data` as a host sends it.
+pub fn gzipSize(a: Allocator, data: []const u8) !usize {
+    const flate = std.compress.flate;
+    const window = try a.alloc(u8, flate.max_window_len);
+    var out: Io.Writer.Allocating = try .initCapacity(a, data.len / 2 + 64);
+    var c: flate.Compress = try .init(&out.writer, window, .gzip, .default);
+    try c.writer.writeAll(data);
+    try c.finish();
+    return out.written().len;
 }
 
 /// `title`: the shell's own, for the pages of a static export that have none.
@@ -545,7 +578,7 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
         const mark = if (x.pinned) "${document.querySelector('meta[name=\"boink-404\"]') ? ' 404' : ''}" else "";
         if (routed) try o.print(a, "  flags: `${{at}}${{location.search}}${{location.hash}}\\n${{history.state?.i ?? 0}}{s}`,\n", .{mark}) else try o.appendSlice(a, "  flags: '',\n");
         try o.appendSlice(a, "  hydrate: root.hasChildNodes(),\n");
-        if (try pagesOf(a, in)) |re| try o.print(a, "  pages: /{s}/,\n", .{re});
+        if (try pagesOf(a, in)) |re| try o.print(a, "  pages: {s},\n", .{re});
         try o.print(a, "  title: {s},\n", .{try std.json.Stringify.valueAlloc(a, title, .{})});
     } else if (!routed) {
         try o.appendSlice(a, "  flags: '',\n");
@@ -950,6 +983,7 @@ pub fn summary(a: Allocator, out_dir: []const u8, hosts_dir: []const u8, made: M
     } else try o.appendSlice(a, "index.html, ");
     if (!made.exported and made.pages > 0) try o.print(a, "{d} static page{s}, ", .{ made.pages, if (made.pages == 1) "" else "s" });
     try o.appendSlice(a, if (made.exported and made.empty_404) "404.html is the empty page" else "404.html");
+    if (made.sitemap) try o.appendSlice(a, ", sitemap.xml");
     if (made.rewrites.len > 0) {
         try o.appendSlice(a, "; 200 rewrites for ");
         for (made.rewrites, 0..) |r, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else ", ", r });
@@ -1367,4 +1401,53 @@ test "site write: the manifest removes what boink wrote, never a user's file or 
     for ([_][]const u8{ "dist/old.css", "dist/a..b.js", "dist/_boink/app.1.wasm", "dist/_boink" }) |f|
         try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, f, .{}));
     for ([_][]const u8{ "dist/mine.txt", "outside.txt", "dist/index.html" }) |f| _ = try tmp.dir.statFile(io, f, .{});
+}
+
+test "site: the origin of an export: canonical links, sitemap.xml, and the app's own sitemap.xml" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "www");
+    try tmp.dir.writeFile(io, .{ .sub_path = "www/index.html", .data = "<head><link rel=\"canonical\" href=\"/shell\"></head><body><div id=\"app\"></div></body>" });
+    const pages = [_]exportm.Page{
+        .{ .at = .{ .url = "/" }, .path = "", .html = .{ .body = "home" } },
+        .{ .at = .{ .url = "/own" }, .path = "own", .html = .{ .head = "<link rel=\"canonical\" href=\"/mine\" data-boink-head>\n", .body = "own" } },
+        .{ .at = .{ .url = "/members" }, .path = "members", .moved = "/own" },
+    };
+    const x: exportm.Exported = .{ .pages = &pages, .lost = .{ .body = "lost" } };
+    var in = testIn(&.{ "/own", "/members" }, .{ .base = "/s", .exports = true, .origin = "https://a.b" });
+    in.app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    in.exported = &x;
+    var s = try make(a, io, in);
+    const has = struct {
+        fn f(text: []const u8, part: []const u8) !void {
+            try std.testing.expect(std.mem.indexOf(u8, text, part) != null);
+        }
+    }.f;
+    try has(fileOf(s.files, "index.html"), "<link rel=\"canonical\" href=\"https://a.b/s/\" data-boink-head>");
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(s.files, "index.html"), "/shell") == null);
+    try has(fileOf(s.files, "own.html"), "href=\"/mine\"");
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(s.files, "own.html"), "https://a.b") == null);
+    for ([_][]const u8{ "404.html", "members.html" }) |p| {
+        try has(fileOf(s.files, p), "<link data-boink-head rel=\"canonical\" href=\"/shell\">");
+        try std.testing.expect(std.mem.indexOf(u8, fileOf(s.files, p), "https://a.b") == null);
+    }
+    try has(fileOf(s.files, "sitemap.xml"), "<loc>https://a.b/s/</loc></url>\n<url><loc>https://a.b/s/own</loc></url>\n</urlset>");
+    try has(try summary(a, "dist", "h", s), "site: dist/ (2 pages rendered, 404.html, sitemap.xml)\n");
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "www/sitemap.xml", .data = "mine" });
+    s = try make(a, io, in);
+    try std.testing.expectEqual(@as(u32, 0), s.errors);
+    try std.testing.expectEqualStrings("mine", fileOf(s.files, "sitemap.xml"));
+    const told = try summary(a, "dist", "h", s);
+    try has(told, "404.html)\n");
+    try has(told, "note: the site has your www/sitemap.xml; boink wrote none\n");
+
+    in.web.origin = "";
+    s = try make(a, io, in);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(s.files, "index.html"), "https://") == null);
+    try std.testing.expect(std.mem.indexOf(u8, try summary(a, "dist", "h", s), "sitemap") == null);
 }

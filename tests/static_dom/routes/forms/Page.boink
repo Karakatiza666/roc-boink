@@ -1,0 +1,17 @@
+<script lang="roc">
+Model : { text : Str, on : Bool, pick : Str }
+
+init : {} -> Model
+init = |_| { text: "first", on: Bool.True, pick: "b" }
+</script>
+
+<form onsubmit={|e| on = !on}>
+	<boink:title>Forms</boink:title>
+	<label>Text <input id="text" bind:value={text} /> <span>The help of the field ONLYHTML, which is long enough to be a part.</span></label>
+	<input type="checkbox" bind:checked={on} />
+	<select bind:value={pick}><option value="a">An option with a long text, so that it has more than</option><option value="b">sixty-four bytes in all</option></select>
+	<textarea rows="2">A text area with a text of its own that is live, and longer than sixty-four bytes</textarea>
+	<button type="button" onclick={|_| text = "${text}!"}>A button whose label is long enough, and which is live as a form control</button>
+	<p>You wrote {text}</p>
+	<p>The end of the form ONLYHTML, a paragraph that no state changes and that has a long text.</p>
+</form>

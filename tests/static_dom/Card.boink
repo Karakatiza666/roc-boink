@@ -1,0 +1,9 @@
+<script lang="roc" component>
+Props : { title : Str, open : Bool }
+</script>
+
+<section class="card">
+	<h3 class:open={open}>{title}</h3>
+	{#if open}<p>An open card: a text in a block on a prop, which is live in one of the uses of the card.</p>{/if}
+	<footer>The foot of a card ONLYHTML: the same in each use, whatever the props of the card are.</footer>
+</section>

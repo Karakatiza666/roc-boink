@@ -1,0 +1,20 @@
+<script lang="roc">
+import Docs
+import Nav
+
+Model : { n : U64, open : Bool }
+
+init : { slug : Str } -> Model
+init = |_| { n: 0, open: Bool.False }
+
+pages : List({ slug : Str })
+pages = Nav.docs.map(|d| { slug: d.slug })
+</script>
+
+<div class="docs">
+	<boink:title>{Nav.title(params.slug)}</boink:title>
+	<boink:head><meta name="description" content="About {Nav.title(params.slug)} ONLYHTML" /></boink:head>
+	<div class="text"><Docs slug={params.slug} bind:n={n} bind:open={open} /></div>
+	{#if params.slug != "gamma"}<p class="note">{Nav.note(params.slug)}</p>{/if}
+	<output>{n}</output>
+</div>

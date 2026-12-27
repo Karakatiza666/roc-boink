@@ -1,0 +1,25 @@
+<script lang="roc">
+import Outer
+import Card
+
+Model : { open : Bool }
+
+init : {} -> Model
+init = |_| { open: Bool.False }
+
+years : List(U64)
+years = [2024, 2025]
+</script>
+
+<div>
+	{#if route == About}<boink:title>About us</boink:title>{:else}<boink:title>Never</boink:title>{/if}
+	<boink:head><meta name="description" content="About ONLYHTML" /></boink:head>
+	<h1>About</h1>
+	<button id="open" onclick={|_| open = !open}>Open</button>
+	{#if open}<div><p>In a block on state, with a component that has static parts elsewhere. INWASM</p></div>{/if}
+	<Outer />
+	<Card title="On this page" open={open} />
+	<dl>{#each years as y (y)}{@const last = years.last() ?? 0}<dd>{if y == last "the last year ONLYHTML of the list" else "a year before it"}</dd>{:else}<dd>none</dd>{/each}</dl>
+	{#key years.len()}<p class="key">A text in a key block ONLYHTML: the key is the same in the file and in the browser.</p>{/key}
+	<style>.here { font-weight: bold } /* a style ONLYHTML that is longer than sixty-four bytes */</style>
+</div>

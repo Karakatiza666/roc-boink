@@ -1,0 +1,4 @@
+<script lang="roc" component>
+</script>
+
+<div class="outer"><p>A component in a component ONLYHTML: a static part that has static parts in it.</p><Note kind="inner"><i>Content of the inner note ONLYHTML, given by the outer component.</i></Note><Card title="Closed" open={Bool.False} /></div>

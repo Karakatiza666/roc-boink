@@ -1,0 +1,32 @@
+<script lang="roc">
+import Nav
+import Note
+
+# The header is live; the sidebar with its active link, and the foot, are static.
+Model : { menu : Bool, clicks : U64 }
+
+init : Str -> Model
+init = |_| { menu: Bool.False, clicks: 0 }
+</script>
+
+<div id="page">
+	<header>
+		<a id="home" href={Route.href(Index)} class:here={route == Index}>Home</a>
+		<button id="menu" onclick={|_| { menu = !menu
+			clicks = clicks + 1 }}>Menu {clicks}</button>
+		{#if menu}<p id="opened">The menu is open, and this text is in a block on the state of the layout. INWASM</p>{/if}
+		<code id="where">{Router.query(nav.url)}</code>
+	</header>
+	<nav id="side">
+		<b>The documents of the site ONLYHTML</b>
+		{#each Nav.docs as d (d.slug)}
+			<a href={Route.href(DocsSlug({ slug: d.slug }))} class:here={route == DocsSlug({ slug: d.slug })}>{d.title}</a>
+		{/each}
+		<a href={Route.href(About)} class:here={route == About}>About</a>
+		<a href={Route.href(Forms)} class:here={route == Forms}>Forms</a>
+		<a id="typo" href={Route.href(DocsSlug({ slug: "typo" }))}>A wrong link</a>
+	</nav>
+	<div id="lost-url"><b class:here={route == Path({ path: ["404"] })}>Marked at the URL that 404.html was rendered for, but other URLs get that file too: live.</b></div>
+	<main>{@render children()}</main>
+	<footer data-clicks={clicks.to_str()}><p>The foot of the page ONLYHTML: its element has a live attribute, and its content is static.</p></footer>
+</div>

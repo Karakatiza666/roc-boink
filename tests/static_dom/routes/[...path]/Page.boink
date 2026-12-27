@@ -1,0 +1,6 @@
+<div id="lost">
+	<boink:title>Not found</boink:title>
+	<h1>Not found</h1>
+	<p>Nothing is at <code>{Str.join_with(params.path, "/")}</code>, a text that depends on the unknown URL.</p>
+	<p>The help of the not-found page ONLYHTML: it says the same for each URL that has no file.</p>
+</div>
