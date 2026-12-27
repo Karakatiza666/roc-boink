@@ -1,6 +1,7 @@
 //! The stage of a web app's build: the check platform for `boink check` and `boink build
 //! --check`, and for `boink dev` the dev platform (a template app, level 2) or the check
-//! platform (docs/BUILD_FLAVORS.md 2.1). An app names one platform; boink replaces it with
+//! platform (docs/BUILD_FLAVORS.md 2.1). `boink build --export` builds on the export platform
+//! (export.roc, `export/` in the bundle), the native program that renders the pages. An app names one platform; boink replaces it with
 //! the stage's platform through `roc --replace-dep OLD NEW`, so the user never edits a URL.
 //!
 //! - The app names a URL (the release bundle `roc-boink-web`, whose root is the release
@@ -23,7 +24,7 @@ const std = @import("std");
 const Io = std.Io;
 const flavor = @import("flavor.zig");
 
-pub const Stage = enum { check, dev };
+pub const Stage = enum { check, dev, @"export" };
 
 /// The replacement of a stage: `--replace-dep old new`.
 pub const Dep = struct { old: []const u8, new: []const u8 };
@@ -111,7 +112,7 @@ pub fn pick(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, r
     if (!isUrl(spec)) {
         const row = flavor.appPlatform(src) orelse return .none;
         if (row.platform != .web) return .none;
-        const want = flavor.pick(.web, .{ .dev = stage == .dev }).?;
+        const want = flavor.pick(.web, .{ .dev = stage == .dev, .@"export" = stage == .@"export" }).?;
         if (std.mem.eql(u8, row.file, want)) return .own;
         const cwd = try std.process.currentPathAlloc(io, a);
         const old = try std.fs.path.resolveAlloc(a, &.{ cwd, app_dir, spec });
