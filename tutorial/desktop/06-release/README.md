@@ -13,7 +13,9 @@ The page is the counter from lesson 1. Nothing in your code changes between deve
 
 The computer that runs the file needs a graphics driver: Vulkan on Linux, Metal on macOS, Direct3D 12 or Vulkan on Windows. Without one, the app stops and writes one line to standard error. The line contains the command that tells you what is missing.
 
-boink builds the file for the system that you build on. A project made by `boink new`, which uses the released platform, can also build a file for another system: add `--target=x64mingw` for Windows or `--target=arm64glibc` for Linux on ARM. For macOS, build on a Mac.
+boink builds the file for the system that you build on. A project made by `boink new`, which uses the released platform, can also build a file for another system: add `--target=x64mingw` for Windows or `--target=arm64glibc` for Linux on ARM.
+
+The released platform has no macOS target, so a project made by `boink new` does not build for macOS, also on a Mac. On a Mac, build your app in a checkout of this repository, as this lesson does: `app.roc` names the platform by a path (`pf: platform "../../../platforms/blitz/main.roc"`). This needs Rust and Apple's command line tools (`xcode-select --install`). Run `scripts/blitz.sh host` one time (the first `boink dev` also does this), then `boink build`.
 
 ## Try it
 
