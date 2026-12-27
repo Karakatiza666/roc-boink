@@ -37,91 +37,117 @@ fn r2(p0 : Complex) -> Complex {
 		let n6_t0 = n2;
 		n6_0 = n6_t0;
 	}
-	let n7 = 0f;
-	let n8 = (n6_0 == n7);
-	let n10 = 0i;
-	var n62_0 : Complex;
-	if (n8) {
-		let n61 = Complex(n10, n7, n7);
-		let n62_t0 = n61;
-		n62_0 = n62_t0;
+	let n7 = bitcast<u32>(n6_0);
+	let n8 = 23u;
+	let n9 = (n7 >> u32(n8));
+	let n10 = 1u;
+	let n11 = (n9 - n10);
+	let n12 = 128u;
+	let n13 = (n11 < n12);
+	var n81_0 : Complex;
+	if (n13) {
+		let n69 = n0.e;
+		let n70 = bitcast<i32>(n9);
+		let n71 = (n69 + n70);
+		let n72 = 127i;
+		let n73 = (n71 - n72);
+		let n74 = 254u;
+		let n75 = (n74 - n9);
+		let n76 = (n75 << u32(n8));
+		let n77 = bitcast<f32>(n76);
+		let n78 = (n1 * n77);
+		let n79 = (n3 * n77);
+		let n80 = Complex(n73, n78, n79);
+		let n81_t0 = n80;
+		n81_0 = n81_t0;
 	} else {
-		let n9 = n0.e;
-		let n11 = FloatExp(n10, n6_0);
-		let n12 = n11;
-		let n16 = 23u;
-		let n18 = 255u;
-		let n22 = 24i;
-		let n24 = 16777216f;
-		let n28 = FloatExp(n10, n7);
-		let n29 = n28;
-		let n36 = 127i;
-		let n38 = 2155872255u;
-		let n40 = 1065353216u;
-		var a46_0 : FloatExp = n12;
-		var n46_0 : FloatExp;
-		loop {
-			let n13 = a46_0;
-			let n14 = n13.m;
-			let n15 = bitcast<u32>(n14);
-			let n17 = (n15 >> u32(n16));
-			let n19 = (n17 & n18);
-			if (n19 == 0u) {
-				let n20 = (n14 == n7);
-				if (n20) {
-					let n46_t0 = n29;
-					n46_0 = n46_t0;
+		let n14 = 0f;
+		let n15 = (n6_0 == n14);
+		let n17 = 0i;
+		var n68_0 : Complex;
+		if (n15) {
+			let n67 = Complex(n17, n14, n14);
+			let n68_t0 = n67;
+			n68_0 = n68_t0;
+		} else {
+			let n16 = n0.e;
+			let n18 = FloatExp(n17, n6_0);
+			let n19 = n18;
+			let n24 = 255u;
+			let n28 = 24i;
+			let n30 = 16777216f;
+			let n34 = FloatExp(n17, n14);
+			let n35 = n34;
+			let n42 = 127i;
+			let n44 = 2155872255u;
+			let n46 = 1065353216u;
+			var a52_0 : FloatExp = n19;
+			var n52_0 : FloatExp;
+			loop {
+				let n20 = a52_0;
+				let n21 = n20.m;
+				let n22 = bitcast<u32>(n21);
+				let n23 = (n22 >> u32(n8));
+				let n25 = (n23 & n24);
+				if (n25 == 0u) {
+					let n26 = (n21 == n14);
+					if (n26) {
+						let n52_t0 = n35;
+						n52_0 = n52_t0;
+						break;
+					} else {
+						let n27 = n20.e;
+						let n29 = (n27 - n28);
+						let n31 = (n21 * n30);
+						let n32 = FloatExp(n29, n31);
+						let n33 = n32;
+						let a52_t0 = n33;
+						a52_0 = a52_t0;
+						continue;
+					}
+				} else if (n25 == 255u) {
+					let n37 = FloatExp(n17, n21);
+					let n38 = n37;
+					let n52_t0 = n38;
+					n52_0 = n52_t0;
 					break;
 				} else {
-					let n21 = n13.e;
-					let n23 = (n21 - n22);
-					let n25 = (n14 * n24);
-					let n26 = FloatExp(n23, n25);
-					let n27 = n26;
-					let a46_t0 = n27;
-					a46_0 = a46_t0;
-					continue;
+					let n39 = n20.e;
+					let n40 = bitcast<i32>(n25);
+					let n41 = (n39 + n40);
+					let n43 = (n41 - n42);
+					let n45 = (n22 & n44);
+					let n47 = (n45 | n46);
+					let n48 = bitcast<f32>(n47);
+					let n49 = FloatExp(n43, n48);
+					let n50 = n49;
+					let n52_t0 = n50;
+					n52_0 = n52_t0;
+					break;
 				}
-			} else if (n19 == 255u) {
-				let n31 = FloatExp(n10, n14);
-				let n32 = n31;
-				let n46_t0 = n32;
-				n46_0 = n46_t0;
-				break;
-			} else {
-				let n33 = n13.e;
-				let n34 = bitcast<i32>(n19);
-				let n35 = (n33 + n34);
-				let n37 = (n35 - n36);
-				let n39 = (n15 & n38);
-				let n41 = (n39 | n40);
-				let n42 = bitcast<f32>(n41);
-				let n43 = FloatExp(n37, n42);
-				let n44 = n43;
-				let n46_t0 = n44;
-				n46_0 = n46_t0;
-				break;
 			}
+			let n53 = n52_0;
+			let n54 = n53.e;
+			let n55 = (n16 + n54);
+			let n56 = (n17 - n54);
+			let n57 = 2i;
+			let n58 = (n56 / n57);
+			let n59 = r3(n58);
+			let n60 = (n1 * n59);
+			let n61 = (n56 - n58);
+			let n62 = r3(n61);
+			let n63 = (n60 * n62);
+			let n64 = (n3 * n59);
+			let n65 = (n64 * n62);
+			let n66 = Complex(n55, n63, n65);
+			let n68_t0 = n66;
+			n68_0 = n68_t0;
 		}
-		let n47 = n46_0;
-		let n48 = n47.e;
-		let n49 = (n9 + n48);
-		let n50 = (n10 - n48);
-		let n51 = 2i;
-		let n52 = (n50 / n51);
-		let n53 = r3(n52);
-		let n54 = (n1 * n53);
-		let n55 = (n50 - n52);
-		let n56 = r3(n55);
-		let n57 = (n54 * n56);
-		let n58 = (n3 * n53);
-		let n59 = (n58 * n56);
-		let n60 = Complex(n49, n57, n59);
-		let n62_t0 = n60;
-		n62_0 = n62_t0;
+		let n81_t0 = n68_0;
+		n81_0 = n81_t0;
 	}
-	let n63 = n62_0;
-	return n63;
+	let n82 = n81_0;
+	return n82;
 }
 
 fn r3(p0 : i32) -> f32 {
