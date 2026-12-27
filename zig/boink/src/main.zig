@@ -23,7 +23,7 @@
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
 //!   boink strip-js IN OUT                    IN without its comments to OUT (jsstrip.zig)
-//!   boink dev [dev options] [build options] app.roc   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
+//!   boink dev [dev options] [build options] [app.roc]   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -86,7 +86,7 @@ const usage =
     \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
-    \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] app.roc [-- app arguments]
+    \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] [app.roc] [-- app arguments]
     \\
     ;
 

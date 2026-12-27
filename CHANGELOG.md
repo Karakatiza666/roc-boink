@@ -14,6 +14,7 @@
 
 ### New
 
+- `boink dev` without an app file takes `app.roc` of the working directory and says so in its first line. Without that file it says that there is no `app.roc`.
 - DVUI: `Dvui.latency(Low)` or `Dvui.latency(Smooth)` on the main window sets the frame latency of a GPU window app. `Low` (the default) queues 1 frame. `Smooth` queues 2: fewer dropped frames under a high GPU load, about one refresh more input lag. Builds with no GPU host ignore it.
 - `core.Worker`: a service step can fork (docs/design/perf/worker-fork-join.md, W11). `Worker.forking` makes a service whose step gives a `Worker.Turn`: `Done(state, answer)`, or `Fork` with chunks of bytes, the name of a kernel and a join. `Worker.kernel` makes a kernel (`setup` from constant bytes, `run` for one chunk). The join gets the results in chunk order and can fork again. `Worker.run_turn` runs a turn in Roc with no host (the sequential path).
 - Every host with services (the web, DVUI, Blitz, macOS, iOS, Android) runs a fork: the platforms provide two new entries, `roc_fork_join` and `roc_kernel`, and `roc_service` gives a turn record (`Worker.HostTurn`) in place of a pair. The glue files are made again; the wire version does not change. Until the pools take chunks, the service thread (on the web, the service's worker) runs all chunks of a fork itself, in order.

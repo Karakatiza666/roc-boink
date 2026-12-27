@@ -3,7 +3,9 @@
 //! docs/DEV-MODEL-KEEP.md 7; docs/MOBILE_DEV_DESIGN.md).
 //!
 //!   boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N]
-//!             [--max-builds=N] [--no-host-build] [boink build options] app.roc [-- app arguments]
+//!             [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]
+//!
+//! Without `app.roc`, `dev` takes `app.roc` of the working directory.
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (not subdirectories, no inotify), and on a change build
@@ -120,6 +122,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var o: Opts = .{};
     var pass: std.ArrayList([]const u8) = .empty;
     var app: ?[]const u8 = null;
+    // A word that is not an option and not the app: then `app.roc` is no default.
+    var has_word = false;
     var has_opt = false;
     var has_dep = false;
     var app_args: std.ArrayList([]const u8) = .empty;
@@ -156,11 +160,21 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             return usage(io);
         } else {
             if (std.mem.startsWith(u8, x, "--opt=")) has_opt = true;
+            if (!std.mem.startsWith(u8, x, "-")) has_word = true;
             try pass.append(a, x);
         }
     }
-    const app_path = app orelse return usage(io);
     const cwd = Io.Dir.cwd();
+    const app_path = app orelse blk: {
+        if (has_word) return usage(io);
+        const st = cwd.statFile(io, "app.roc", .{}) catch null;
+        if (st == null or st.?.kind != .file) {
+            try say(io, "boink dev: no app.roc in the working directory: give the app file\n", .{});
+            return usage(io);
+        }
+        try say(io, "boink dev: using app.roc of the working directory\n", .{});
+        break :blk "app.roc";
+    };
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
     const plat = flavor.appPlatform(app_src);
     // The host of the app's platform line (web when it names none of them; DVUI has no flavor row).
@@ -1262,7 +1276,7 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]\n", .{});
     return 2;
 }
 
