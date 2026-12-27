@@ -66,14 +66,21 @@ pub const Table = struct {
         return null;
     }
 
-    /// The plugin that claims `file` by its extension.
+    /// The plugin that claims `file` by its extension; none for a README (`isReadme`).
     pub fn claimant(t: *const Table, file: []const u8) ?*const Entry {
+        if (isReadme(file)) return null;
         const ext = std.fs.path.extension(file);
         if (ext.len < 2) return null;
         for (t.entries.items) |*e| for (e.claims) |x| if (std.mem.eql(u8, x, ext)) return e;
         return null;
     }
 };
+
+/// `README.md`, `readme.markdown`: the text about a directory, never a component, whatever
+/// extensions the plugins claim.
+pub fn isReadme(file: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(std.fs.path.stem(file), "readme");
+}
 
 // ---- protocol messages ----
 
@@ -290,6 +297,9 @@ test "table: claims, one plugin per extension, boink's own extensions" {
     try std.testing.expectEqualStrings("upper", t.claimant("X.up").?.name);
     try std.testing.expect(t.claimant("Post.boink") == null);
     try std.testing.expect(t.claimant("README") == null);
+    try std.testing.expect(t.claimant("README.md") == null);
+    try std.testing.expect(t.claimant("docs/readme.markdown") == null);
+    try std.testing.expectEqualStrings("md", t.claimant("ReadmeFirst.md").?.name);
     try std.testing.expect(t.claimant("Post.md.bak") == null);
     const second = (try t.add(a, .{ .name = "md2", .claims = &.{".md"} })).?;
     try std.testing.expect(std.mem.indexOf(u8, second, "`md` and `md2` both claim `.md`") != null);

@@ -324,6 +324,8 @@ md_copy() { # CASE: the ok case with the markdown plugin and tests/plugin/markdo
 	sed -i 's|^\tupper: "plugins/upper/main.roc",|\tmd: "../../../plugins/markdown/main.roc",|; s|^import upper.Upper|import md.Markdown|; s|BoinkPlugin.use(Upper.plugin, .*|BoinkPlugin.use(Markdown.plugin, { holes: Bool.True }),|' "$out/$1/Build.roc"
 	rm "$out/$1/Page.up"
 	cp tests/plugin/markdown/Page.md "$out/$1/Page.md"
+	# No component: the plugin does not get it (a brace with no `}` would be UNCLOSED HOLE).
+	printf '# About\n\nA {brace.\n' > "$out/$1/README.md"
 }
 md_copy md
 if ! build md || [ ! -s "$out/md.wasm" ]; then

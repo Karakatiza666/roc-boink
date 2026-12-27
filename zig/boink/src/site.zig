@@ -832,38 +832,74 @@ fn hasDotDot(line: []const u8) bool {
     return false;
 }
 
-/// Writes the site into `out_dir`: the files of the last manifest are removed first (and their
-/// empty directories), then `files` are written and the manifest says which.
-pub fn write(a: Allocator, io: Io, out_dir: []const u8, manifest: []const u8, files: []const File) !void {
+/// A manifest's first line is `/ <dir>`, the output directory from the app directory. (No file
+/// of a site starts with `/`, and a boink before 0.0.10 skips such a line.)
+const dir_mark = "/ ";
+
+/// `dist` of `./dist/`; `.` of an empty path.
+fn plainDir(dir: []const u8) []const u8 {
+    var d = std.mem.trimEnd(u8, dir, "/");
+    while (std.mem.startsWith(u8, d, "./")) d = std.mem.trimStart(u8, d[2..], "/");
+    return if (d.len == 0) "." else d;
+}
+
+/// Writes the files of a build into `dir` of the app directory: the files of the last manifest are
+/// removed first (and their empty directories), then `files` are written and the manifest says
+/// which. When the last build wrote to another directory, its files stay, because the user may
+/// keep them; the result names them for a note (null: nothing is left).
+pub fn write(a: Allocator, io: Io, app_dir: []const u8, dir: []const u8, manifest: []const u8, files: []const File) !?[]const u8 {
     const cwd = Io.Dir.cwd();
+    const out_dir = try std.fs.path.join(a, &.{ app_dir, dir });
+    var left: ?[]const u8 = null;
     if (cwd.readFileAlloc(io, manifest, a, .limited(16 << 20))) |old| {
         var lines = std.mem.splitScalar(u8, old, '\n');
-        var dirs: std.ArrayList([]const u8) = .empty;
+        var olds: std.ArrayList([]const u8) = .empty;
+        var old_dir: ?[]const u8 = null;
         while (lines.next()) |l| {
+            if (std.mem.startsWith(u8, l, dir_mark)) old_dir = plainDir(l[dir_mark.len..]);
             if (l.len == 0 or l[0] == '/' or l[0] == '\\' or hasDotDot(l)) continue;
-            const p = try std.fs.path.join(a, &.{ out_dir, l });
-            cwd.deleteFile(io, p) catch {};
-            var up = std.fs.path.dirname(l);
-            while (up) |u| : (up = std.fs.path.dirname(u)) try dirs.append(a, try std.fs.path.join(a, &.{ out_dir, u }));
+            try olds.append(a, l);
         }
-        // Deepest first; a directory with a file of the user's stays.
-        std.mem.sort([]const u8, dirs.items, {}, struct {
-            fn lt(_: void, x: []const u8, y: []const u8) bool {
-                return x.len > y.len;
-            }
-        }.lt);
-        for (dirs.items) |dp| cwd.deleteDir(io, dp) catch {};
+        if (old_dir == null or std.mem.eql(u8, old_dir.?, plainDir(dir))) {
+            try removeOld(a, io, out_dir, olds.items);
+        } else for (olds.items) |l| {
+            const p = if (std.mem.eql(u8, old_dir.?, ".")) l else try std.fs.path.join(a, &.{ old_dir.?, l });
+            cwd.access(io, try std.fs.path.join(a, &.{ app_dir, p }), .{}) catch continue;
+            // One file (`Web.single`) by its name, a site by its directory.
+            left = if (olds.items.len == 1) p else try std.fmt.allocPrint(a, "{s}/", .{old_dir.?});
+            break;
+        }
     } else |_| {}
     try cwd.createDirPath(io, out_dir);
     var list: std.ArrayList(u8) = .empty;
+    try list.print(a, "{s}{s}\n", .{ dir_mark, plainDir(dir) });
     for (files) |f| {
         const p = try std.fs.path.join(a, &.{ out_dir, f.path });
-        if (std.fs.path.dirname(p)) |dir| try cwd.createDirPath(io, dir);
+        if (std.fs.path.dirname(p)) |d| try cwd.createDirPath(io, d);
         try cwd.writeFile(io, .{ .sub_path = p, .data = f.data });
         try list.print(a, "{s}\n", .{f.path});
     }
     try cwd.createDirPath(io, std.fs.path.dirname(manifest).?);
     try cwd.writeFile(io, .{ .sub_path = manifest, .data = list.items });
+    return left;
+}
+
+/// Removes the files `olds` of `out_dir`, then their directories that are empty.
+fn removeOld(a: Allocator, io: Io, out_dir: []const u8, olds: []const []const u8) !void {
+    const cwd = Io.Dir.cwd();
+    var dirs: std.ArrayList([]const u8) = .empty;
+    for (olds) |l| {
+        cwd.deleteFile(io, try std.fs.path.join(a, &.{ out_dir, l })) catch {};
+        var up = std.fs.path.dirname(l);
+        while (up) |u| : (up = std.fs.path.dirname(u)) try dirs.append(a, try std.fs.path.join(a, &.{ out_dir, u }));
+    }
+    // Deepest first; a directory with a file of the user's stays.
+    std.mem.sort([]const u8, dirs.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return x.len > y.len;
+        }
+    }.lt);
+    for (dirs.items) |dp| cwd.deleteDir(io, dp) catch {};
 }
 
 /// The build summary: `site: dist/ (index.html, 3 static pages, 404.html; 200 rewrites for
@@ -1280,12 +1316,37 @@ test "site write: the manifest removes what boink wrote, never a user's file or 
     try tmp.dir.createDirPath(io, ".boink/app");
     for ([_][]const u8{ "dist/old.css", "dist/a..b.js", "dist/mine.txt", "dist/_boink/app.1.wasm", "outside.txt" }) |f|
         try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "x" });
-    const out_dir = try std.fs.path.join(a, &.{ root, "dist" });
     const manifest = try std.fs.path.join(a, &.{ root, ".boink/app/site-manifest" });
     const lines = try std.fmt.allocPrint(a, "old.css\na..b.js\n_boink/app.1.wasm\n../outside.txt\n_boink/../../outside.txt\n{s}/outside.txt\n", .{root});
     try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/site-manifest", .data = lines });
-    try write(a, io, out_dir, manifest, &.{.{ .path = "index.html", .data = "i" }});
+    try std.testing.expect(try write(a, io, root, "dist", manifest, &.{.{ .path = "index.html", .data = "i" }}) == null);
     for ([_][]const u8{ "dist/old.css", "dist/a..b.js", "dist/_boink/app.1.wasm", "dist/_boink" }) |f|
         try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, f, .{}));
     for ([_][]const u8{ "dist/mine.txt", "outside.txt", "dist/index.html" }) |f| _ = try tmp.dir.statFile(io, f, .{});
+}
+
+test "site write: another output directory keeps its files and the user's, and the old output is named" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const manifest = try std.fs.path.join(a, &.{ root, ".boink/app/site-manifest" });
+    const site = [_]File{ .{ .path = "index.html", .data = "i" }, .{ .path = "about.html", .data = "a" } };
+    const one = [_]File{.{ .path = "app.html", .data = "o" }};
+    try std.testing.expect(try write(a, io, root, "dist", manifest, &site) == null);
+    // `about.html` of `public/` is the user's: the last build wrote one of that name to `dist/`.
+    try tmp.dir.createDirPath(io, "public");
+    try tmp.dir.writeFile(io, .{ .sub_path = "public/about.html", .data = "mine" });
+    try std.testing.expectEqualStrings("dist/", (try write(a, io, root, "public", manifest, site[0..1])).?);
+    for ([_][]const u8{ "public/about.html", "dist/about.html" }) |f| _ = try tmp.dir.statFile(io, f, .{});
+    // `Web.single`: another name in the same directory, then a site elsewhere.
+    _ = try write(a, io, root, "", manifest, &one);
+    try std.testing.expect(try write(a, io, root, "./", manifest, &.{.{ .path = "b.html", .data = "o" }}) == null);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "app.html", .{}));
+    try std.testing.expectEqualStrings("b.html", (try write(a, io, root, "dist", manifest, &site)).?);
+    // Only once: the next build knows only its own files.
+    try std.testing.expect(try write(a, io, root, "dist/", manifest, &site) == null);
 }

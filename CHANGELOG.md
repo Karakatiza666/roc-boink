@@ -58,15 +58,26 @@
 - `examples/mandelbrot` and `examples/blitz/mandelbrot`: a resting picture that skipped iterations (the approximation table, or the series) checks itself: three of its rows are solved again with every iteration. When they differ, the table and the series are off for that reference orbit, the view is drawn anew, and the status line says so.
 - `examples/mandelbrot` and `examples/blitz/mandelbrot`: a gesture that stopped a render before all its pixels were done could leave coarse pixels in the next picture for good, until the self-check found them and the app went on without the skips. A picture now gives its pixels to the levels only once all of them are done.
 - `examples/mandelbrot` and `examples/blitz/mandelbrot`: finer pixels come sooner, during a gesture and at rest. Each pixel of a level runs to its end in one dispatch and only its word is written, in bands of rows that go to the GPU with `Gpu.send!`, so it does not wait for the app between them; a frame shows each band.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: a zoom out is sharper, and has much less black at its edges, or none. The levels are drawn for the view as it will be when they are done, coarse first, with pixels as fine as the measured speed allows; before, each piece was for the view of that moment, which was over when the piece came. On a busy machine it draws as far ahead as the tiles are late (`Levels.Budget` has `wait`), and a view that was covered does not get black again.
+- `mandelbrot`: `Levels.outward` plans a zoom out, for a `Levels.pressed` budget; `Levels.stride`, `coarse`, `fast` and `reach` are gone. The `Tile` of `Levels.Work` has `from`, a finer level that goes in with it. `Render.lay_rows!` lays some rows of a layer that is there (`Levels.changed`). `Levels.order` no longer leaves out a level that alone has a part of the view for one that nothing is seen of; `Levels.order_in` takes the number of layers.
 - `mandelbrot`: `Render.band_list` solves rows of a picture with no states (kernels `whole_direct`, `whole_shallow`, `whole_perturb`), `Render.Slots` has a buffer `tile` for them, `Render.lay!` does not wait for the GPU, `Levels.exact_work` is the level with the pixels of a view, and `Levels.Budget` has `tiles`. `Camera.notch` is the zoom of a wheel notch.
 - `mandelbrot`: a level that took pixels from one with a lower iteration limit kept its own limit, so a picture could take a pixel as inside that was not solved that far.
 - `examples/mandelbrot` and `examples/blitz/mandelbrot`: after a short drag, the task that draws the levels could begin beside the render and use the same buffers, and the part that the drag uncovered kept wrong pixels.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: a zoom in no longer has a frame of 90 to 170 ms where the kernel changes: the first bands of another kernel are small.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: views with a pixel between `2^-52` and `2^-58` are drawn by the F32 perturbation kernel, 3 to 4 times faster a pixel. Single pixels in chaotic parts look different there than before, and are no less exact.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: the job of a new reference orbit is 1.6 to 1.7 times as fast at 1e-50 to 1e-100, and 1.25 times for a center on the real axis (measured on wasm32). `Orbit.points` takes its step with `BigFloat.complex_square_plus`, or with the operations one by one on the real axis.
+- `mandelbrot` and the apps name roc-bigfloat 0.1.2 and roc-floatexp 0.1.1. The kernels `perturb` and `whole_perturb` are generated from the new `Complex.normalize`; they give the same words.
+- `mandelbrot`: `Math.look` reads the pixels about a pixel one after the other and not in a loop. `colour` takes 40 to 60% less time and `lay` up to 70% less, with the same output. `Math.tint` is the part of `Math.colour` after the look.
 - `mandelbrot`: `Paint` has the smooth count and the colours, `Series` the series of an orbit, and `Rest` the limit at rest. The word of a pixel that left the disk is its smooth count in 1/65536, `Math.colour` takes a `Render.Look`, and `Camera.Reference` and `Render.Bytes` have the series too.
 - `mandelbrot`: `Check`, the self-check.
 - `mandelbrot`: `Sampler` draws the samples, `Samples` has their kernels `flat`, `gather` and `resolve`, and `Paint.lit` is `Paint.screen` of `Paint.light`.
 - `mandelbrot`: `Levels` plans the octave levels (which part to draw next, what a frame shows), `Render.piece!` draws a tile of one in pieces, `Render.lay!` puts it into the buffer of its level, `Render.paint!` is `Render.show!` without the present; `piece_list`, `lay_list!` and `paint_list!` put the same work at the end of a command list, `Camera.pack` and `Camera.unpack` are the bytes of an orbit answer, and `Kernels.colour` and `Kernels.lay` take a picture and up to 5 layers.
 - `mandelbrot`: `Render.move!` and `Render.escaped!` are one command list each. A GPU handle for the package needs `read!` too (for `Check`).
 - `zig build spec-web-gpu` has 14 parts: 11 to 14 are the mutants of `examples/mandelbrot`.
+
+### Services
+
+- `Worker.call!(io, port, bytes)` sends a message to a service from a task and waits for its answer, on every host. Until now only the frame loop of a game could send one.
 
 ### Fixed
 
@@ -77,6 +88,10 @@
 - Web: an eased transition that turns round half way starts where it is. It jumped, except with linear easing.
 - `{#each [1, 2, 3] as id (id)}` with a handler that writes `id` to a `U64` field shows `1`. It showed `1.0`.
 - Web, check host: no false `model capture` line when unused bytes of a tag union in the model hold an old address of a host block.
+- Web: what the `id="app"` element of your `www/index.html` holds, such as `Loading`, goes when the app starts. The app was added after it.
+- A plugin does not get the `README.md` of the app directory. The markdown plugin made it a component, so a brace in it stopped the build.
+- `boink build`: when the output path in `Build.roc` changes, the build no longer removes files in the new directory that have the name of a file of the last build. It names the old output in a note. `Web.single` removes the file of the last build in the same directory.
+- `boink explain` and `boink emit` of a file that is not a template, such as `app.roc`, say so and name the template. They told about capital letters, or crashed on a short name.
 
 ### Docs
 

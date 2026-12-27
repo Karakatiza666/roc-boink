@@ -2,8 +2,8 @@
 ; its own, answers in order, a refusal after close, two services of one name, a crash, a failed
 ; start, a name that `main` lacks, and a service whose steps fork (Forks.roc: two phases, no
 ; chunks, a crash in a chunk, the answers of `Worker.run_turn`). The web host keeps one wasm
-; instance per service in a dedicated worker (platforms/web/www/jobs.js); the messages go by the
-; test path, kind 152. The
+; instance per service in a dedicated worker (platforms/web/www/jobs.js); the messages go with
+; `Worker.call!`, kind 152. The
 ; answers come from another thread, so each web check is a bounded `until`. The DVUI, macOS and
 ; Blitz hosts keep a thread per service (hostlib/jobs, the Blitz `jobs.rs`); their answers come
 ; in at `await-work`.

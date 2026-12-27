@@ -13,8 +13,8 @@ import Forks
 import Wide
 import html.Html exposing [attr, el, on_click_run, text, text_of]
 
-# `core.Worker` services: a state kept between messages on a worker of its own. Until command
-# lists post to a service, the test path is kind 152 (one message and its answer, from a task).
+# `core.Worker` services: a state kept between messages on a worker of its own, with
+# messages from a task (`Worker.call!`).
 # tests/spec/specs/service.scm and tests/e2e/service_web.mjs drive it; `probe` and `probe_copy`
 # are probe PH0 (a 16 MB state stepped 400 times, in place and with a copy each step).
 Model : { log : List(Str) }
@@ -87,18 +87,9 @@ say! = |io, line| {
 	Ok({})
 }
 
-# The test path: one message to the service and its answer.
+# One message to the service, and its answer as text.
 call! : Io(Model), Worker.Port, List(U8) => Try(Str, Worker.Error)
-call! = |io, port, bytes| {
-	a = io.op!(152, Worker.port_id(port).to_u64(), "", bytes)
-	if a.status == 200 {
-		Ok(Str.from_utf8(a.body) ?? "?")
-	} else if a.status == 11 {
-		Err(Lost(a.text))
-	} else {
-		Err(Refused)
-	}
-}
+call! = |io, port, bytes| Worker.call!(io, port, bytes).map_ok(|b| Str.from_utf8(b) ?? "?")
 
 shown : Try(Str, Worker.Error) -> Str
 shown = |r|

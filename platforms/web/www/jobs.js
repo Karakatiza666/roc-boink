@@ -12,8 +12,8 @@
 //        when its start fails or crashes. A service is not the task's: it lives until 151 or the
 //        end of the app's instance.
 //   151  close: the worker of the port is terminated; its waiting messages get [12].
-//   152  one message to a service, and wait for its answer (a test path; frames post with
-//        command lists): [200, '', answer], [11, why] when the service crashed, [12] when the
+//   152  one message to a service, and wait for its answer (`Worker.call!`; frames post
+//        with command lists): [200, '', answer], [11, why] when the service crashed, [12] when the
 //        port is closed or lost.
 // The `Post` records of a frame list (game.js) go the same way as 152. game.js is told of a lost
 // port and of one with more than 8 messages waiting.

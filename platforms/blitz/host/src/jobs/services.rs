@@ -44,7 +44,7 @@ pub fn open(asker: u64, text: &str, input: &[u8]) -> u64 {
     (st().services.expect("services are on").open)(asker, text, input)
 }
 
-/// Kind 152 (the test path): one message of task `asker`; the job that waits for its answer, or
+/// Kind 152 (`Worker.call!`): one message of task `asker`; the job that waits for its answer, or
 /// None when the port is closed or lost.
 pub fn ask(asker: u64, id: u64, bytes: &[u8]) -> Option<u64> {
     (st().services?.ask)(asker, id, bytes)

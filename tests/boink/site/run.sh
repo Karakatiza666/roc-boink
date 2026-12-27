@@ -79,7 +79,8 @@ verify() { # verify CASE OUT: the checks of every site
   grep -q "$(basename "$(ls "$out"/_boink/runtime.*.js)")" "$out/index.html" || bad "$c: the shell does not name the runtime"
   grep -q "$(basename "$(ls "$out"/_boink/app.*.wasm)")" "$out/index.html" || bad "$c: the shell does not name the wasm"
   (cd "$out" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$work/$c.found"
-  LC_ALL=C sort "$work/$c/.boink/app/site-manifest" > "$work/$c.manifest"
+  # Its first line is the output directory (`/ dist`).
+  grep -v "^/ " "$work/$c/.boink/app/site-manifest" | LC_ALL=C sort > "$work/$c.manifest"
   diff -q "$work/$c.found" "$work/$c.manifest" > /dev/null || bad "$c: the manifest does not list the files of the site"
 }
 
@@ -135,6 +136,25 @@ grep -q '^single: out/app.html (' "$work/single.log" || bad "single: the summary
 grep -q 'WEB SINGLE ASSETS' "$work/single.log" && grep -q '`notes.txt`' "$work/single.log" || bad "single: WEB SINGLE ASSETS for notes.txt"
 if grep -q 'favicon.ico`\|logo.svg`' "$work/single.log"; then bad "single: a file that is inlined is told as missing"; fi
 [ ! -e "$work/single/out/index.html" ] && [ ! -d "$work/single/.boink/app/hosts" ] || bad "single: a site next to the file"
+# Another output path: the old file stays and a note names it, and a file of the user's in the new
+# directory that has the old file's name stays too. The next build has no note.
+sed -i 's#Web.single("out/app.html")#Web.site("public")#' "$work/single/Build.roc"
+mkdir -p "$work/single/public" && echo mine > "$work/single/public/app.html"
+site single one.wasm
+grep -q '^exit 0$' "$work/single.log" && grep -qF 'note: `out/app.html` is from the last build' "$work/single.log" || { bad "single to site: no note"; cat "$work/single.log"; }
+[ -f "$work/single/out/app.html" ] && [ "$(cat "$work/single/public/app.html")" = mine ] || bad "single to site: a file was removed"
+site single one.wasm
+if grep -q 'from the last build' "$work/single.log"; then bad "single to site: the note comes again"; fi
+
+# A file that is not a template.
+for cmd in explain emit; do
+  for f in a.md app.roc; do
+    echo 'ops = Home.ops' > "$work/$f"
+    msg=$(timeout 20 "$boink" $cmd "$work/$f" 2>&1); rc=$?
+    [ $rc = 1 ] && grep -qF "is not a template. Name a \`.boink\` file" <<< "$msg" || bad "$cmd $f: exit $rc: $msg"
+  done
+  grep -qF "$work/Home.boink" <<< "$msg" || bad "$cmd app.roc does not name the root template: $msg"
+done
 
 # The summary lines, the hosts' view of the shells of the routed case.
 grep -q '^site: public/ (index.html, 5 static pages, 404.html; 200 rewrites for posts/\[\.\.\.rest\], users/\[id=U64\], \[\[lang\]\]/guide)$' "$work/routed.log" || bad "routed: the summary line"

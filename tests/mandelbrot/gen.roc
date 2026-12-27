@@ -1,6 +1,6 @@
 # The kernel generator of packages/mandelbrot (scripts/mandelbrot-kernels.sh), built with the
 # reify compiler: it translates each kernel function of `mandelbrot.Math` and `mandelbrot.Samples` and prints its WGSL.
-app [main!] { fe: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst", mandelbrot: "../../packages/mandelbrot/main.roc", wgsl: "../../packages/wgsl/main.roc" }
+app [main!] { fe: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.1/A8bKnpcZ6uxcRnyEDW9kecojKZVj9k24k4KpfaWsEdqm.tar.zst", mandelbrot: "../../packages/mandelbrot/main.roc", wgsl: "../../packages/wgsl/main.roc" }
 
 import wgsl.Wgsl
 import mandelbrot.Math
@@ -29,12 +29,14 @@ Grid : { layer1 : Wgsl.Buffer(U32), layer2 : Wgsl.Buffer(U32), layer3 : Wgsl.Buf
 
 colour : Wgsl.Id, Grid -> Wgsl.Rgba
 colour = |id, inputs| {
-	c = Math.colour(id.index, inputs)
+	# `Math.colour`, written out: the reify compiler cannot follow a buffer read three calls below the kernel.
+	head = inputs.params.at(0)
+	c = Math.tint(id.index, head, Math.look(id.index, inputs, head.look == 1))
 	Wgsl.Rgba.({ r: c.r, g: c.g, b: c.b, a: c.a })
 }
 
 lay : Wgsl.Id, Grid -> U32
-lay = |id, inputs| Math.lay(id.index, inputs)
+lay = |id, inputs| Math.look(id.index, inputs, Bool.False).word
 
 carry_direct : Wgsl.Id, { params : Wgsl.Buffer(Math.GridParams), state : Wgsl.Buffer(Math.DirectState), words : Wgsl.Buffer(U32) } -> Math.DirectState
 carry_direct = |id, inputs| Math.carry_direct(id.index, inputs)
