@@ -7,7 +7,7 @@ An app of this repository's web platform, exported to static files. Its design i
 You need the tools of the repository (`scripts/fetch-tools.sh`; `. scripts/roc-env.sh`), Node.js 22 or later, `boink` and the hosts:
 
 ```sh
-zig build boink host plugin-host export-host
+tools/zig/zig build boink host plugin-host export-host
 cd site
 npm ci
 node build.mjs     # writes dist/
