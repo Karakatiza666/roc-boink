@@ -17,11 +17,11 @@ flip = |now, one| if (now == one) Closed else one
 	<a class="pointer-events-auto ml-[22px] flex w-[116px] items-center gap-4 text-[19px] leading-6 font-extrabold tracking-[-.02em] mid:ml-6 mid:w-[100px] desk:ml-12 full:w-[116px]" href={Site.url("/")}><Logo /><span>Boink</span></a>
 	<nav class="pointer-events-auto mr-3.5 ml-auto flex mid:mr-0 mid:ml-0" aria-label="Main">
 		<button type="button" id="docs-button" aria-expanded={menu == Docs} aria-controls="docs-menu"
-			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small hover:no-underline ${if menu == Docs "bg-field text-on" else ""}"}
+			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small -outline-offset-6 hover:no-underline ${if menu == Docs "bg-field text-on" else ""}"}
 			onclick={|_| menu = flip(menu, Docs)}>Docs</button>
 		<Menu id="docs-menu" name="Docs" unit="Pages" rows={Nav.docs_rows} group={group} open={menu == Docs} bind:menu={menu} />
 		<button type="button" id="tutorial-button" aria-expanded={menu == Tutorial} aria-controls="tutorial-menu"
-			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small hover:no-underline ${if menu == Tutorial "bg-field text-on" else ""}"}
+			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small -outline-offset-6 hover:no-underline ${if menu == Tutorial "bg-field text-on" else ""}"}
 			onclick={|_| menu = flip(menu, Tutorial)}>Tutorial</button>
 		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group="" open={menu == Tutorial} bind:menu={menu} />
 	</nav>

@@ -10,11 +10,11 @@
 @font-face { font-family: Archivo; font-style: italic; font-weight: 100 900; font-display: swap; src: url("fonts/archivo-italic.woff2") format("woff2"); }
 @font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("fonts/geist-mono.woff2") format("woff2"); }
 
-/* The widths are those of the page element, not of the window. */
+/* The widths are those of the page element, not of the window: 1440 less a scrollbar is `full` too. */
 @custom-variant mid { @container page (min-width: 800px) { @slot; } }
 @custom-variant desk { @container page (min-width: 900px) { @slot; } }
 @custom-variant wide { @container page (min-width: 1360px) { @slot; } }
-@custom-variant full { @container page (min-width: 1440px) { @slot; } }
+@custom-variant full { @container page (min-width: 1420px) { @slot; } }
 /* A menu is open: the poster under it hides its discs. */
 @custom-variant covered (&:where(.menu-open *));
 @custom-variant noscript { @media (scripting: none) { @slot; } }
