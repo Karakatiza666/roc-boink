@@ -199,6 +199,10 @@ without 0068, measured 2026-12-09); `cargo test -p blitz-dom --no-default-featur
 svg,woff,accessibility --lib` 161 passed and the same 1 failed, with 22 of `text_history` (one new).
 Not checked with `rustfmt` (not installed here).
 0069 (BOINK_CONSOLIDATE LK2): not run as a Blitz suite (a default method and one call); the host's `links::tests::every_other_scheme_is_refused` and `tests/blitz/links/links.scm` fail without it.
+0070 to 0072: `cargo test -p blitz-tests --test all` 662 passed and the same 2 failed
+(`inline_svg_restyle`). The checkout has no `[patch]` for our Stylo and no fontconfig headers, so
+the run adds, for its time only, the `stylo` and `stylo_atoms` paths to the workspace and
+`fontique`'s `fontconfig-dlopen` to `blitz-tests`.
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
 with the series as commits; step 2 of "Updating the pin" makes one), then `git format-patch --zero-commit --no-signature -o
