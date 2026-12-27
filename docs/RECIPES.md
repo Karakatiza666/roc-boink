@@ -1530,7 +1530,7 @@ A project can use [roc-blueprint](https://github.com/lukewilliamboswell/roc-blue
 
 ## Markdown pages
 
-The markdown plugin (`plugins/markdown`) makes each `.md` file of an app a component. The complete example is `examples/docs_md`: three pages and a template that shows them. Rules: [GUIDE.md](GUIDE.md#the-markdown-plugin).
+The markdown plugin (`plugins/markdown`) makes each `.md` file of an app a component, except `README.md`. The complete example is `examples/docs_md`: three pages and a template that shows them. Rules: [GUIDE.md](GUIDE.md#the-markdown-plugin).
 
 ### The plugin
 

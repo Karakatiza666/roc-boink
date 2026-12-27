@@ -37,7 +37,7 @@ Press "Count on a worker" and watch the ticks: they go on. Press "Count right he
 
 A job is worth it for work that you can feel. Starting a worker and moving the bytes also takes time.
 
-A job forgets everything when it ends. A **service** is a job that stays: it keeps a state from one message to the next. The app lists it in `services` beside `jobs`, and a task starts it with `Worker.open!` and stops it with `Worker.close!`. Its messages come from the frame loop of a game, so this lesson does not use one. The guide has [jobs and services](../../../docs/GUIDE.md#a-job).
+A job forgets everything when it ends. A **service** is a job that stays: it keeps a state from one message to the next. The app lists it in `services` beside `jobs`, a task starts it with `Worker.open!`, sends it a message and waits for the answer with `Worker.call!`, and stops it with `Worker.close!`. This lesson does not need one. The guide has [jobs and services](../../../docs/GUIDE.md#a-job).
 
 ## Try it
 

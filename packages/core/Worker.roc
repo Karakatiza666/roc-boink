@@ -26,8 +26,9 @@ import Codec
 ##
 ## A service is a job that lives: it keeps a state between messages, on its own thread, and
 ## is pure. The app lists it in `main.services`; a task opens it with `Worker.open!` and closes
-## it with `Worker.close!` (kinds 150 and 151). The service steps one message at a time, in
-## order, and gives one answer for each message:
+## it with `Worker.close!` (kinds 150 and 151). `Worker.call!` sends a message and waits for its
+## answer (kind 152). The service steps one message at a time, in order, and gives one answer
+## for each message:
 ##
 ## ```roc
 ## counter : Worker.Service
@@ -59,7 +60,7 @@ Worker :: [].{
 	## A service as `main.services` lists it, by name. `start` and the steps are pure.
 	Service : { name : Str, start : List(U8) -> Try(Worker.Run, Str) }
 
-	## An open service: what `close!` takes.
+	## An open service: what `call!` and `close!` take.
 	Port :: { id : U32 }
 
 	## Why a job has no answer: `Canceled` when the job or the asking task was canceled.
@@ -141,6 +142,16 @@ Worker :: [].{
 		if (a.status == 200) Ok({ id: a.num.to_u32_wrap() }) else Err(error_of(a))
 	}
 
+	## Send one message to a service and wait for its answer. A cancellation point:
+	## `Err(Canceled)` when this task is canceled; the service steps the message all the same.
+	## `Err(Refused)` when the port is closed or its service was lost, `Err(Lost(why))` when the
+	## service crashes on this message.
+	call! : Io(t), Worker.Port, List(U8) => Try(List(U8), Worker.Error)
+	call! = |io, p, bytes| {
+		a = io.op!(152, p.id.to_u64(), "", bytes)
+		if (a.status == 200) Ok(a.body) else Err(error_of(a))
+	}
+
 	## Stop a service. Its messages that are not stepped yet are dropped; later ones are refused.
 	close! : Io(t), Worker.Port => {}
 	close! = |io, p| {
@@ -219,7 +230,7 @@ run_of = |st, on| {
 submit_mark : Str
 submit_mark = "boink:core.Worker.submit!"
 
-# An answer as an error (the statuses of kinds 140 to 142, 150).
+# An answer as an error (the statuses of kinds 140 to 142, 150 and 152).
 error_of : Io.Answer -> Worker.Error
 error_of = |a|
 	match a.status {
@@ -232,6 +243,8 @@ error_of = |a|
 	}
 
 expect error_of({ status: 7, num: 0, text: "", body: [] }) == Timeout
+
+expect error_of({ status: 12, num: 0, text: "", body: [] }) == Refused
 
 expect Worker.run_message([], "sum\u(0)".to_utf8()) == [0].concat("no job sum".to_utf8())
 

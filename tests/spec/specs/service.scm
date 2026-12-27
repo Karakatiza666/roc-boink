@@ -1,7 +1,7 @@
 ; `core.Worker` services (tests/spec/service/app.roc): a state kept between messages on a worker of
 ; its own, answers in order, a refusal after close, two services of one name, a crash, a failed
 ; start and a name that `main` lacks. The web host keeps one wasm instance per service in a
-; dedicated worker (platforms/web/www/jobs.js); the messages go by the test path, kind 152. The
+; dedicated worker (platforms/web/www/jobs.js); the messages go with `Worker.call!`, kind 152. The
 ; answers come from another thread, so each web check is a bounded `until`. The DVUI, macOS and
 ; Blitz hosts keep a thread per service (hostlib/jobs, the Blitz `jobs.rs`); their answers come
 ; in at `await-work`.

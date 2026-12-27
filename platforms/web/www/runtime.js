@@ -3304,8 +3304,9 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     for (const s of sockets.values()) wsClose(s, 1001, 'the app restarts');
     for (const f of files.values()) if (f.url) URL.revokeObjectURL(f.url);
   };
-  // A restart mounts from `init!` in the cleared root; the check host says so (K4).
-  if (life.n > 0) while (firstOf(root)) removeNode(firstOf(root));
+  // A mount clears the root first: a "Loading" text of the page, or what a trap left. The check
+  // host says a restart (K4).
+  while (!hydrate && firstOf(root)) removeNode(firstOf(root));
   if (check) x.debug_on?.(life.n, life.limit);
   const [fp, fl] = writeStr(flags);
   const t0 = performance.now();

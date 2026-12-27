@@ -70,18 +70,9 @@ say! = |io, line| {
 	Ok({})
 }
 
-# The test path: one message to the service and its answer.
+# One message to the service, and its answer as text.
 call! : Io(Services.Model), Worker.Port, List(U8) => Try(Str, Worker.Error)
-call! = |io, port, bytes| {
-	a = io.op!(152, Worker.port_id(port).to_u64(), "", bytes)
-	if a.status == 200 {
-		Ok(Str.from_utf8(a.body) ?? "?")
-	} else if a.status == 11 {
-		Err(Lost(a.text))
-	} else {
-		Err(Refused)
-	}
-}
+call! = |io, port, bytes| Worker.call!(io, port, bytes).map_ok(|b| Str.from_utf8(b) ?? "?")
 
 shown : Try(Str, Worker.Error) -> Str
 shown = |r|
