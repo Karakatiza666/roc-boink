@@ -24,7 +24,7 @@ cd my-app
 boink dev app.roc
 ```
 
-Open `http://127.0.0.1:8788/`. You see a counter with two buttons.
+Open the address that it prints, `http://127.0.0.1:8788/` when that port is free. You see a counter with two buttons.
 
 > [!NOTE]
 > An app that waits for something, such as an HTTP request, needs a browser with JSPI: Chrome or Edge 137, Firefox 153, Safari 27, or later. The counter works in older browsers too.

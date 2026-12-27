@@ -8,13 +8,13 @@ description: "boink dev for a web app: the server, what each kind of change does
 boink dev app.roc
 ```
 
-The address is printed at once, `http://127.0.0.1:8788/` by default. To open a route first, give it after `--`, and use `--port=9000` for another port:
+The address is printed at once, `http://127.0.0.1:8788/` by default. When port 8788 is in use, boink takes the next free one, up to 8807, and says so. To open a route first, give it after `--`, and use `--port=9000` for another port:
 
 ```sh
 boink dev --port=9000 app.roc -- /about
 ```
 
-A port in use stops the command with `port 9000 is already in use`.
+A port that you name with `--port` must be free. Else the command stops with `port 9000 is already in use`.
 
 ## What a change does
 

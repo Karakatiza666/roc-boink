@@ -4,7 +4,7 @@ description: "Every command and flag of boink: new, dev, check, build, test, run
 
 `boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it, and reports errors at the lines of your `.boink` files. Run `boink` with no argument to see the usage.
 
-The app file is `main.roc` when you name none. `boink new` makes `app.roc`, so name it.
+`check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when you name no app file, and say so. Without that file they stop with exit code 2. An app in a file of another name, such as `main.roc`, must be named.
 
 ## Commands
 
@@ -58,7 +58,7 @@ Other options go to `roc`.
 | Flag | Meaning |
 |---|---|
 | `--host=NAME` | `web`, `blitz`, `macos`, `dvui`, `android` or `ios`. Else the platform of the app |
-| `--port=N` | The port of the web server (default 8788) |
+| `--port=N` | The port of the web server. Without it: 8788, or the next free port up to 8807 |
 | `--device=ID` | The phone, emulator or simulator |
 | `--no-host-build` | Does not build the host (in a checkout of boink) |
 | `--poll-ms=N` | How often to look for changes |

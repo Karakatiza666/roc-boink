@@ -37,7 +37,7 @@ The platform comes from the header of `app.roc`, or you name it with `--host`.
 
 | Platform | Command | Notes |
 |---|---|---|
-| Web | `boink dev app.roc` | Serves on `http://127.0.0.1:8788/`. See [Dev mode on the web](/docs/web/dev-mode) |
+| Web | `boink dev app.roc` | Serves on `http://127.0.0.1:8788/`, or on the next free port. See [Dev mode on the web](/docs/web/dev-mode) |
 | Blitz | `boink dev --host=blitz app.roc` | See [Dev mode on Blitz](/docs/blitz/dev-mode) |
 | DVUI | `boink dev --host=dvui app.roc` | The window keeps its size and place |
 | macOS | `boink dev --host=macos app.roc` | See [Dev mode on macOS](/docs/macos/dev-mode) |
