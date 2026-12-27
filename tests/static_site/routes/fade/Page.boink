@@ -1,0 +1,4 @@
+<div id="fade" out:fade={{ duration: 400 }}>
+	<p>This page leaves slowly.</p>
+	<section id="slow" data-boink-static></section>
+</div>

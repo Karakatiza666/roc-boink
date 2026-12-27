@@ -1,6 +1,6 @@
 // router.js: the web host of the router's port `boink.nav` (RT4, rt-router.md section 8). An
 // add-on: runtime.js calls the page's importer, `await options.addons.router()`, the first
-// time the app uses the port, then `router(sendPort, root)`, which returns the handler of
+// time the app uses the port, then `router(sendPort, root, extend)`, which returns the handler of
 // the port's commands (each command waits for the load, so they run in order). It keeps the
 // history (`pushState` with the entry index `i`), turns link clicks and Back and Forward into
 // events, restores scroll, moves focus and announces the new page.
@@ -19,6 +19,10 @@
 // taken too, so they can be held.
 // While any guard is mounted, the browser asks before the page unloads (a tab close, a reload,
 // another origin, `Router.load!`).
+//
+// `extend`: only on an exported site, from the add-on pages.js, which gets the file of a page before it
+// opens. `extend(parts)` takes the parts of the router that it calls (`site` below) and gives what the
+// router calls: `move`, `pop`, `start`, and `closing`, true while the browser loads another page.
 const leaves = [0, 0, 0];
 const unload = (e) => e.preventDefault();
 export const leave = (l) => {
@@ -27,7 +31,7 @@ export const leave = (l) => {
   return () => --leaves[l] || leaves.some(Number) || removeEventListener('beforeunload', unload);
 };
 let off;
-export function router(sendPort, root) {
+export function router(sendPort, root, extend) {
   // A restart of the app calls it again: the listeners of the one before go.
   off?.abort();
   const { signal } = (off = new AbortController());
@@ -45,7 +49,7 @@ export function router(sendPort, root) {
   const part = (to) => (pathOf(to) !== pathOf(url) ? 0 : to.split('#')[0] !== url.split('#')[0] ? 1 : to !== url ? 2 : 3);
   // `held`: the held navigation, which `proceed` runs with `free` set (past the guard once);
   // `undo`: the traversal back of a held pop. A move that is held gives true.
-  let held, undo, free;
+  let held, undo, free, site;
   const holds = (kind, i, to, run) => !free && leaves.some((n, l) => n && l >= part(to)) && (sendPort('boink.nav', `held\n${kind}\n${i}\n${to}`), (held = run));
   let url = here();
   let at = history.state?.i ?? 0;
@@ -61,7 +65,7 @@ export function router(sendPort, root) {
   const spots = () => [...root.querySelectorAll('[data-boink-scroll]')];
   const jump = (el, [left, top]) => el.scrollTo({ left, top, behavior: 'instant' });
   const mark = () => {
-    saved[at] = { p: pathOf(url), w: [scrollX, scrollY], e: Object.fromEntries(spots().map((el) => [el.dataset.boinkScroll, [el.scrollLeft, el.scrollTop]])) };
+    if (!site?.closing) saved[at] = { p: pathOf(url), w: [scrollX, scrollY], e: Object.fromEntries(spots().map((el) => [el.dataset.boinkScroll, [el.scrollLeft, el.scrollTop]])) };
     try {
       sessionStorage.setItem('boink.scroll', JSON.stringify(saved));
     } catch {}
@@ -72,6 +76,10 @@ export function router(sendPort, root) {
     jump(window, s.w);
     for (const el of spots()) if (s.e[el.dataset.boinkScroll]) jump(el, s.e[el.dataset.boinkScroll]);
     return true;
+  };
+  // The entries from `n` on go (a push).
+  const forget = (n) => {
+    for (const k in saved) if (k >= n) delete saved[k];
   };
   on(window, 'pagehide', mark);
 
@@ -110,12 +118,11 @@ export function router(sendPort, root) {
     queueMicrotask(() => (live.textContent = document.title || pathOf(url)));
   };
 
-  // Tell the app, in a view transition when the route changes and the page asked for it.
-  const deliver = (kind, from, browser) => {
-    const run = () => {
-      sendPort('boink.nav', `${kind}\n${at}\n${url}`);
-      arrive(kind, from, browser);
-    };
+  // Tell the app, in a view transition when the route changes and the page asked for it. `show(tell)`
+  // (pages.js) calls `tell` and completes the page; false when the browser loads it.
+  const deliver = (kind, from, browser, show = (tell) => (tell(), true)) => {
+    const event = `${kind}\n${at}\n${url}`;
+    const run = () => show(() => sendPort('boink.nav', event)) && arrive(kind, from, browser);
     // A newer transition skips this one: its `ready` rejects with an AbortError, which is no failure. A failure of `run` still rejects `updateCallbackDone` and `finished`.
     if (transitions && document.startViewTransition && pathOf(from) !== pathOf(url)) document.startViewTransition(run).ready.catch(() => {});
     else run();
@@ -143,21 +150,27 @@ export function router(sendPort, root) {
   };
 
   const move = (kind, u) => {
-    const to = resolve(u);
-    if (!to || holds(kind, kind === 'push' ? at + 1 : at, to, () => move(kind, u))) return;
+    const to = resolve(u), n = kind === 'push' ? at + 1 : at, again = () => move(kind, u);
+    if (!to) return;
+    if (site) return site.move(kind, to, again);
+    if (holds(kind, n, to, again)) return;
     free = 0;
+    enter(kind, n, to);
+  };
+  // Make `to` the entry `n`.
+  const enter = (kind, n, to, show) => {
     mark();
     const from = url;
-    const state = { i: kind === 'push' ? ++at : at };
-    if (kind === 'push') for (const k of Object.keys(saved)) if (k >= at) delete saved[k];
+    if (kind === 'push') forget(n);
     try {
-      history[`${kind}State`](state, '', hash ? `#${to}` : to);
+      history[`${kind}State`]({ i: n }, '', hash ? `#${to}` : to);
     } catch (e) {
       console.error('boink: Router could not change the URL', e);
       return;
     }
+    at = n;
     url = here();
-    deliver(kind, from);
+    deliver(kind, from, 0, show);
   };
 
   const start = (base, t, u) => {
@@ -175,6 +188,7 @@ export function router(sendPort, root) {
       url = here();
       sendPort('boink.nav', `replace\n${at}\n${url}`);
     }
+    site?.start();
   };
 
   const command = (text = '') => {
@@ -201,22 +215,26 @@ export function router(sendPort, root) {
     // The traversal back of a held pop: the page never left. A held pop (of an entry of ours) goes
     // back to the page's entry at once.
     if (undo) return void (undo = 0);
+    if (site) return site.pop(i);
     if (i !== undefined && i !== at && holds('pop', i, here(), () => history.go(i - at))) return void ((undo = 1), history.go(at - i));
     free = 0;
-    const from = url;
     // A move of the browser's own to a fragment (a link left to it, an address typed) has no index: it is a new entry after this one. The browser scrolls to its target, smooth or not.
     if (i === undefined && !hash) {
       // The same URL again: the browser replaced the entry and its state, not added one.
       if (here() === url) return void history.replaceState({ i: at }, '');
-      for (const k in saved) if (k > at) delete saved[k];
+      forget(at + 1);
       history.replaceState({ i: ++at }, '');
-      url = here();
-      return deliver('push', from, 1);
+      return land('push', at, 1);
     }
-    mark();
-    at = i ?? at;
+    land('pop', i ?? at);
+  };
+  // The browser is at the entry `n`: show it.
+  const land = (kind, n, browser, show) => {
+    const from = url;
+    if (!browser) mark();
+    at = n;
     url = here();
-    deliver('pop', from);
+    deliver(kind, from, browser, show);
   };
   on(window, 'popstate', (e) => pop(e.state?.i));
   on(window, 'hashchange', () => hash && here() !== url && pop());
@@ -239,6 +257,17 @@ export function router(sendPort, root) {
     else to = hash ? h : a.pathname + a.search + a.hash;
     e.preventDefault();
     move('push', to);
+  });
+
+  site = extend?.({
+    holds, enter, land, forget, mark, signal,
+    unguard: () => removeEventListener('beforeunload', unload),
+    now: () => ({ at, url }),
+    // Past the guard: a navigation that `proceed` runs, once.
+    pass: () => [free, (free = 0)][0],
+    // The browser goes `n` entries back to the page shown, which is no navigation.
+    undo: (n) => ((undo = 1), history.go(n)),
+    tell: (kind) => sendPort('boink.nav', `${kind}\n${at}\n${url}`),
   });
 
   // A reload (or a return to this document) keeps the entry: its scroll comes back.

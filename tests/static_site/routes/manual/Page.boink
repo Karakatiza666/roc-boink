@@ -1,0 +1,7 @@
+<!-- The boxes of guide/[slug]: another page, so the app makes them new. -->
+<div id="manual">
+	<nav id="own" data-boink-static style="height: 80px; overflow: auto"></nav>
+	<div id="wrap" data-boink-scroll="wrap" style="height: 80px; overflow: auto"><ul data-boink-static></ul></div>
+	<div id="whole" data-boink-static></div>
+	<article id="story" data-boink-static style="height: 80px; overflow: auto"></article>
+</div>

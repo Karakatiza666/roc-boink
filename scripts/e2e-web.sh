@@ -73,5 +73,7 @@ cd "$root"
 # over HTTP and from file:// (scripts/single-web.sh). With part 1, or with no part.
 if [ -z "$part" ] || [ "$part" = 1 ]; then
   scripts/single-web.sh "$roc"
+  # The exported pages: hydration, links and Back with static parts (scripts/static-web.sh).
+  scripts/static-web.sh "$roc"
 fi
 "$roc" tests/e2e/run.roc
