@@ -1,6 +1,6 @@
 # 12. Slots
 
-A prop passes a value, and a slot passes markup.
+A prop passes a value, and a **slot** passes markup.
 
 `Card.boink`:
 

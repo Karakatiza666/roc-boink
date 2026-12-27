@@ -1,6 +1,6 @@
 # 5. Server rendering
 
-This lesson shows server rendering, where the server sends the finished HTML for each request. In the lessons so far, the browser made the whole page after it loaded the program. With server rendering, the text is there before any program runs. Then the browser starts your app and hydrates the page. It reuses the nodes that the server sent instead of making new ones, and your handlers start working.
+This lesson shows **server rendering**, where the server sends the finished HTML for each request. In the lessons so far, the browser made the whole page after it loaded the program. With server rendering, the text is there before any program runs. Then the browser starts your app and **hydrates** the page. It reuses the nodes that the server sent instead of making new ones, and your handlers start working.
 
 The page is the same Boink code in both places. It is a pure function of the model, so the server can run it too. For each request, the server gets the model from the path, the query or a database.
 
@@ -23,7 +23,7 @@ curl -s 'http://127.0.0.1:8080/items/3?name=Ada'
 
 The `curl` command prints the HTML of the server, with "Hello, Ada!" already in it. Open the same address in a browser and click the buttons. They work, because the browser hydrated the page.
 
-The server writes the address of the request into a string, the flags, and builds the model from it:
+The server writes the address of the request into a string, the **flags**, and builds the model from it:
 
 ```roc
 model = Routes.start(flags)

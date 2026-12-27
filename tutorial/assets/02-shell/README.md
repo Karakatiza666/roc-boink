@@ -1,6 +1,6 @@
 # 2. Your own shell
 
-The shell is the HTML page that starts your app. boink writes a plain one. When you want your own title, meta tags or a header outside the app, write `www/index.html`, and boink uses it instead.
+The **shell** is the HTML page that starts your app. boink writes a plain one. When you want your own title, meta tags or a header outside the app, write `www/index.html`, and boink uses it instead.
 
 ```html
 <meta name="description" content="A counter with its own shell.">

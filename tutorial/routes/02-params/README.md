@@ -1,6 +1,6 @@
 # 2. Params
 
-One file can be the page for many URLs, such as `/users/1` and `/users/2`. A directory name in brackets is a parameter.
+One file can be the page for many URLs, such as `/users/1` and `/users/2`. A directory name in brackets is a **parameter**.
 
 ```
 routes/

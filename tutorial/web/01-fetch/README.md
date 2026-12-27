@@ -1,6 +1,6 @@
 # 1. Fetch
 
-A handler that does more than change the model takes a second parameter, the context. With it you can start a task that makes a request.
+A handler that does more than change the model takes a second parameter, the **context**. With it you can start a task that makes a request.
 
 ```html
 <script lang="roc">

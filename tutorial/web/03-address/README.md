@@ -10,7 +10,7 @@ A web app has an address, and the address is part of its state. With one module,
 
 `Router.push!(ctx, address)` changes the address bar without loading a new page, and adds a step to the browser history, so the Back button works. It does not write the model. Instead, the browser sends an event for every navigation, and the model follows that event.
 
-`<boink:port name="boink.nav" on={...} />` is a subscription. It draws nothing. Whenever the app navigates, it runs this handler with the report of the browser. A button that calls `Router.push!`, the Back button and a link all reach this handler, so the app writes its address in one place. `Router.event` reads the report, and `Router.apply` updates `nav`. `nav` holds the address (`nav.url`) and the place in the history (`nav.at`), and `Router.can_back(nav)` tells whether there is a page to go back to.
+`<boink:port name="boink.nav" on={...} />` is a **subscription**. It draws nothing. Whenever the app navigates, it runs this handler with the report of the browser. A button that calls `Router.push!`, the Back button and a link all reach this handler, so the app writes its address in one place. `Router.event` reads the report, and `Router.apply` updates `nav`. `nav` holds the address (`nav.url`) and the place in the history (`nav.at`), and `Router.can_back(nav)` tells whether there is a page to go back to.
 
 To read the address once, at the start, call `ctx.current_url!(reply)` in `init!`. In the reply, pass the URL to `Router.start(url, 0)`.
 

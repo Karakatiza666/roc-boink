@@ -1,6 +1,6 @@
 # The Boink tutorial
 
-With Boink, you write user interfaces in Roc. You describe a page as a pure function of one model, and handlers turn one model into the next. The page is written in `.boink` files, which look like HTML with Roc in curly braces, and boink compiles them ahead of time.
+With Boink, you write user interfaces in Roc. You describe a page as a pure function of one **model**, and handlers turn one model into the next. The page is written in `.boink` files, which look like HTML with Roc in curly braces, and boink compiles them ahead of time.
 
 This tutorial teaches these ideas with one small app at a time. Every lesson is a working app of 10 to 40 lines, and each one adds a single idea to the one before.
 

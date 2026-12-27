@@ -1,6 +1,6 @@
 # 3. Layouts
 
-A layout holds state that stays while you move between pages, such as the signed-in user or the text of a filter.
+A **layout** holds state that stays while you move between pages, such as the signed-in user or the text of a filter.
 
 A layout can be in any directory of `routes/`, and it wraps the pages below it. It can have its own `Model` and `init`. `routes/posts/Layout.boink`:
 
@@ -39,7 +39,7 @@ init = |params| { likes: params.id * 10 }
 
 So "Next post" starts with fresh likes. The filter and the user are still there, even after you leave the posts and come back. Only a reload resets everything.
 
-A directory in parentheses, such as `(account)`, is a group. It can have a layout, but it adds nothing to the URL: `routes/(account)/login/Page.boink` is `/login`.
+A directory in parentheses, such as `(account)`, is a **group**. It can have a layout, but it adds nothing to the URL: `routes/(account)/login/Page.boink` is `/login`.
 
 The names and their types are in [GUIDE: A page and a layout](../../../docs/GUIDE.md#a-page-and-a-layout).
 

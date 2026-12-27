@@ -18,7 +18,7 @@ init! = |_args, _ctx| { count: 0 }
 </main>
 ```
 
-The new part is `onclick={|_| count = count + 1}`. It is a handler, which is a small function that runs when the button is clicked. Inside it, `count` is a field of the model, and `count = count + 1` writes a new value to it.
+The new part is `onclick={|_| count = count + 1}`. It is a **handler**, which is a small function that runs when the button is clicked. Inside it, `count` is a field of the model, and `count = count + 1` writes a new value to it.
 
 When the model changes, Boink finds the places in the page that read `count` and updates only those. The `<p>` text changes and nothing else does. You never have to tell the page to redraw.
 

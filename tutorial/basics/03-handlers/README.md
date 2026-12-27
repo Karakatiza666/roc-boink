@@ -28,7 +28,7 @@ One statement needs no braces: `count = count + step`. For several statements, w
 
 A handler is a function from the old model to the new one, of type `Model -> Model`. An assignment is a short way to return the model with that field changed. For this reason, a handler cannot make a change anywhere else. It can change only the model that it returns.
 
-Handlers like these are pure, which means that they only compute. The next lesson adds handlers with effects, such as waiting and logging.
+Handlers like these are **pure**, which means that they only compute. The next lesson adds handlers with effects, such as waiting and logging.
 
 A handler can also call a function of your script that writes the fields. See [Templates, 3. Reducers](../../templates/03-reducers).
 
