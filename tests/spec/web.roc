@@ -624,6 +624,8 @@ step! = |page, st, s|
 				Missing.key!(page, at, init, mods).map_ok(|_| st)
 			} else {
 				(key, mods) = key_of(chord)?
+				# A key that comes before the last scroll ends can be lost (test-clock.js, `rest`).
+				_ = page.evaluate!("window.testClock ? testClock.rest() : ''").map_err(Str.inspect)?
 				done = match target {
 					Focused => Playwright.key_press_targetless!(page, key, mods)
 					At(loc) => Playwright.key_press!(page, selector(loc), key, mods)
