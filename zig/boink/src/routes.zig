@@ -45,7 +45,7 @@ pub const Options = struct {
     /// may name besides the integers.
     modules: []const []const u8 = &.{},
     /// The export build of a web app (docs/design/static-export-design.md 7.1): `Routes` has
-    /// `export`, the URLs of the pages and the verdict of their guards (core `App`). Without it
+    /// `export`, the pages and the verdict of their guards (core `App`). Without it
     /// the text of `Routes` is as before.
     exports: bool = false,
     /// The frontend: its neutral group is the router template's root element.
@@ -84,6 +84,9 @@ pub const Tree = struct {
     /// parameter or a rest, in the order of priority. The root `[...path]` has none (it is the
     /// not-found page).
     dynamics: []const hostsm.Pattern = &.{},
+    /// `.export` of an app with `pages`: the router starts on the not-found page when the boot
+    /// says that the URL has no file (`Gen.pinned`).
+    pinned: bool = false,
     messages: []const Msg = &.{},
     errors: u32 = 0,
 
@@ -741,6 +744,7 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
         }
     }
     var g: Gen = .{ .s = &s, .pages = pages.items, .variants = variants.items, .not_found = !catch_all };
+    g.pinned = g.pins();
     const route_roc = try g.routeRoc();
     const routes_boink = try g.routesBoink();
     // The route files and their names (gen `Route`).
@@ -766,6 +770,7 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
     var tree = s.done(files.items, route_roc, routes_boink);
     tree.statics = try staticPaths(a, variants.items);
     tree.dynamics = try dynamicPatterns(a, &s, pages.items, variants.items);
+    tree.pinned = g.pinned;
     return tree;
 }
 
@@ -796,26 +801,28 @@ fn staticPaths(a: Allocator, variants: []const Variant) ![]const []const u8 {
 
 /// The routes with a parameter or a rest, for the host configs: one pattern per variant that
 /// is not static, with the page's route as the user wrote it (`posts/[...rest]`). A rest at
-/// the start of the path (the not-found page) has none.
+/// the start of the path (the not-found page) has none, unless a static export writes its `pages`.
 fn dynamicPatterns(a: Allocator, s: *const Scan, pages: []const PageX, variants: []const Variant) ![]const hostsm.Pattern {
     var out: std.ArrayList(hostsm.Pattern) = .empty;
     for (variants) |v| {
         var segs: std.ArrayList(hostsm.Seg) = .empty;
+        const exported = s.opts.web.exports and s.files.items[pages[v.page].file].info.pages;
         var dynamic = false;
         for (v.items) |it| switch (it.cls) {
             .static => try segs.append(a, .{ .kind = .static, .text = it.text }),
             .str, .typed => {
                 dynamic = true;
-                try segs.append(a, .{ .kind = .param, .text = pages[v.page].params[it.param].name });
+                const re = if (it.cls == .str or !isInt(it.text)) "[^/]+" else if (it.text[0] == 'I') "-?\\d+" else "\\d+";
+                try segs.append(a, .{ .kind = .param, .text = pages[v.page].params[it.param].name, .re = re });
             },
             .rest => {
                 dynamic = true;
                 try segs.append(a, .{ .kind = .rest, .text = pages[v.page].params[it.param].name });
             },
         };
-        if (!dynamic or (segs.items.len == 1 and segs.items[0].kind == .rest)) continue;
+        if (!dynamic or (segs.items.len == 1 and segs.items[0].kind == .rest and !exported)) continue;
         const pat = try patternText(a, s.nodes.items[s.files.items[pages[v.page].file].node].segs);
-        try out.append(a, .{ .segs = segs.items, .label = if (pat.len > 0) pat[1..] else pat });
+        try out.append(a, .{ .segs = segs.items, .label = if (pat.len > 0) pat[1..] else pat, .exported = exported });
     }
     return out.items;
 }
@@ -1074,6 +1081,46 @@ const Gen = struct {
     pages: []const PageX,
     variants: []const Variant,
     not_found: bool,
+    pinned: bool = false,
+
+    /// Static export: a page has `pages`, so a URL that its parameters match can have no file
+    /// (`/docs/typo`). The host then sends `404.html` or the empty page of a rewrite, whose mark the
+    /// boot passes on after the history index (" 404", site.zig `bootText`), and the router starts on the not-found page.
+    fn pins(g: *const Gen) bool {
+        if (!g.s.opts.web.exports or g.stack()) return false;
+        for (g.pages) |p| if (g.pinnable(p)) return true;
+        return false;
+    }
+
+    fn pinnable(g: *const Gen, p: PageX) bool {
+        return g.fileOf(p).info.pages and p.params.len > 0 and !isLost(p);
+    }
+
+    /// The page is the not-found page: a rest from the root is one of its patterns.
+    fn isLost(p: PageX) bool {
+        for (p.variants.items) |v| if (v.items.len == 1 and v.items[0].cls == .rest) return true;
+        return false;
+    }
+
+    /// `lost`: the route of a URL that has no file.
+    fn lostFn(g: *const Gen, o: *std.ArrayList(u8)) !void {
+        const a = g.s.a;
+        var to: []const u8 = "NotFound(Router.path(url))";
+        if (!g.not_found) for (g.pages) |p| if (isLost(p)) {
+            var t: std.ArrayList(u8) = .empty;
+            try t.print(a, "{s}({{ ", .{p.tag});
+            for (p.params, 0..) |pr, k| try t.print(a, "{s}{s}: {s}", .{ if (k > 0) ", " else "", pr.name, if (pr.kind == .rest) "Router.segments(url)" else "Err(Missing)" });
+            try t.appendSlice(a, " })");
+            to = t.items;
+        };
+        try o.appendSlice(a, "\n" ++
+            "# The route of a URL that has no HTML file: a value that is not in `pages` is not found.\n" ++
+            "lost : Route, Str -> Route\n" ++
+            "lost = |r, url|\n" ++
+            "\tmatch r {\n");
+        for (g.pages) |p| if (g.pinnable(p)) try o.print(a, "\t\t{s}(_) => {s}\n", .{ p.tag, to });
+        try o.appendSlice(a, "\t\t_ => r\n\t}\n");
+    }
 
     /// NV4: the stack form (a mobile target): the open pages are the `screen`s of a `stack`.
     fn stack(g: *const Gen) bool {
@@ -1753,6 +1800,13 @@ const Gen = struct {
             "\t\tOk(Stay) => { nav: { ..m.nav, held: None }, route: m.route, page: m.page }\n" ++
             "\t\tErr(BadEvent) => { nav: m.nav, route: m.route, page: m.page }\n" ++
             "\t}\n");
+        if (g.pinned) {
+            // A navigation to the same path keeps the route that `lost` gave.
+            o = .fromOwnedSlice(try std.mem.replaceOwned(u8, a, o.items, "\t\t\tr = Route.parse(nav.url)\n", "\t\t\tseen = Route.parse(nav.url)\n" ++
+                "\t\t\t# The same path: a route that `lost` gave stays.\n" ++
+                "\t\t\tr = if (seen == Route.parse(m.nav.url)) m.route else seen\n"));
+            try g.lostFn(&o);
+        }
         // `init!` is a known name of an app template (SCRIPT_MODULE_DESIGN 3): in `<script>`.
         const w = g.s.opts.web;
         try o.print(a, "\n" ++
@@ -1791,7 +1845,12 @@ const Gen = struct {
                 "\t\tmatch lines.find_first(|l| l.starts_with(\"--route=\")) {\n" ++
                 "\t\t\tOk(l) => l.drop_prefix(\"--route=\")\n" ++
                 "\t\t\tErr(NotFound) => lines.get(0) ?? \"/\"\n" ++
-                "\t\t}\n" ++
+                "\t\t}\n");
+            try o.appendSlice(a, if (g.pinned)
+                "\t# ` 404` after the index: the host found no file for the URL.\n" ++
+                    "\tat = lines.get(1) ?? \"0\"\n" ++
+                    "\tr = if (at.ends_with(\" 404\")) lost(Route.parse(url), url) else Route.parse(url)\n"
+            else
                 "\tr = Route.parse(url)\n");
         }
         if (g.tabbed()) {
@@ -1801,7 +1860,7 @@ const Gen = struct {
         } else if (g.stack()) {
             try o.appendSlice(a, "\tnav = Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0)\n" ++
                 "\t{ nav, route: r, stack: [{ id: 0, nav, route: r, page: page_of(r) }], made: 1, layouts: ");
-        } else try o.appendSlice(a, if (blitz) "\t{ nav: Router.start(url, 0), route: r, page: page_of(r), layouts: " else "\t{ nav: Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0), route: r, page: page_of(r), layouts: ");
+        } else try o.appendSlice(a, if (g.pinned) "\t{ nav: Router.start(url, U64.from_str(at.drop_suffix(\" 404\")) ?? 0), route: r, page: page_of(r), layouts: " else if (blitz) "\t{ nav: Router.start(url, 0), route: r, page: page_of(r), layouts: " else "\t{ nav: Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0), route: r, page: page_of(r), layouts: ");
         if (nl == 0) try o.appendSlice(a, "{}") else {
             try o.appendSlice(a, "{ ");
             var k2: usize = 0;
@@ -1950,8 +2009,8 @@ const Gen = struct {
         try o.appendSlice(a, "{/match}\n");
     }
 
-    /// `export` (core `App`): the URLs of the pages that a static export writes, and where a
-    /// guard sends the app instead of showing the page. Both without the base path, as the boot
+    /// `export` (core `App`): the pages that a static export writes, and where a guard
+    /// sends the app instead of showing the page. The URLs have no base path, as the boot
     /// gives the app its URL (site.zig `bootText`).
     fn exportFns(g: *const Gen, o: *std.ArrayList(u8)) !void {
         const a = g.s.a;
@@ -1959,14 +2018,14 @@ const Gen = struct {
         const open: []const u8 = if (pre.len == 0) "" else "less_base(";
         const close: []const u8 = if (pre.len == 0) "" else ")";
         try o.appendSlice(a, "\n" ++
-            "# What a static export asks (core `App`): the URLs of the pages with no parameter value and\n" ++
-            "# of the values of `pages`, and where the guards send the app (\"\" when the page shows).\n" ++
-            "export : { urls : {} -> List(Str), moved : Model -> Str }\n" ++
+            "# What a static export asks (core `App`): the pages with no parameter value and those of the\n" ++
+            "# values of `pages`, and where the guards send the app (\"\" when the page shows).\n" ++
+            "export : { pages : {} -> List(Exported), moved : Model -> Str }\n" ++
             "export = {\n" ++
-            "\turls: |{}| List.join([\n");
+            "\tpages: |{}| List.join([\n");
         for (g.pages, 0..) |p, pi| {
             if (g.fileOf(p).info.pages and p.params.len > 0) {
-                try o.print(a, "\t\t{s}.pages.map(|p| {s}Route.href({s}(p)){s}),\n", .{ g.fileOf(p).module, open, p.tag, close });
+                try o.print(a, "\t\t{s}.pages.map(|p| exported({s}(p), Str.inspect(p))),\n", .{ g.fileOf(p).module, p.tag });
                 continue;
             }
             for (p.variants.items) |v| {
@@ -1977,10 +2036,24 @@ const Gen = struct {
                 if (!plain) continue;
                 const segs = try g.sample(v, 0) orelse continue;
                 if (g.firstMatch(segs) != pi) continue;
-                try o.print(a, "\t\t[{s}Route.href({s}){s}],\n", .{ open, try g.sampleValue(p, v, 0), close });
+                try o.print(a, "\t\t[exported({s}, \"\")],\n", .{try g.sampleValue(p, v, 0)});
             }
         }
         try o.print(a, "\t]),\n\tmoved: |m| {s}verdict_key(m){s},\n}}\n", .{ open, close });
+        try o.print(a, "\n" ++
+            "# A page of the export: its URL, the directory of its route, its value of `pages`, and the\n" ++
+            "# directory of the page that the URL opens.\n" ++
+            "Exported : {{ url : Str, page : Str, value : Str, opens : Str }}\n" ++
+            "\n" ++
+            "exported : Route, Str -> Exported\n" ++
+            "exported = |r, value| {{ url: {s}Route.href(r){s}, page: page_dir(r), value, opens: page_dir(Route.parse(Route.href(r))) }}\n" ++
+            "\n" ++
+            "page_dir : Route -> Str\n" ++
+            "page_dir = |r|\n" ++
+            "\tmatch r {{\n", .{ open, close });
+        for (g.pages) |p| try o.print(a, "\t\t{s}{s} => \"{s}\"\n", .{ p.tag, if (p.params.len > 0) "(_)" else "", std.fs.path.dirnamePosix(g.fileOf(p).rel).? });
+        if (g.not_found) try o.appendSlice(a, "\t\tNotFound(_) => \"\"\n");
+        try o.appendSlice(a, "\t}\n");
         if (pre.len > 0) try o.print(a, "\n" ++
             "# A URL of `Route.href` without the base `{s}` (\"\" stays: no redirect).\n" ++
             "less_base : Str -> Str\n" ++
@@ -2123,26 +2196,59 @@ test "routes: `export` has the URLs with no parameter value, `pages`, and no bas
     try std.testing.expect(std.mem.indexOf(u8, plain.routes_boink, "export") == null);
     const t = try scan(a, &entries, .{ .exports = true });
     const want = "export = {\n" ++
-        "\turls: |{}| List.join([\n" ++
-        "\t\t[Route.href(Index)],\n" ++
-        "\t\t[Route.href(About)],\n" ++
-        "\t\t[Route.href(LangDocs({ lang: Err(Missing) }))],\n" ++
-        "\t\t[Route.href(FilesRest({ rest: [] }))],\n" ++
-        "\t\t[Route.href(Posts)],\n" ++
-        "\t\tRoutesPostsIdPage.pages.map(|p| Route.href(PostsId(p))),\n" ++
+        "\tpages: |{}| List.join([\n" ++
+        "\t\t[exported(Index, \"\")],\n" ++
+        "\t\t[exported(About, \"\")],\n" ++
+        "\t\t[exported(LangDocs({ lang: Err(Missing) }), \"\")],\n" ++
+        "\t\t[exported(FilesRest({ rest: [] }), \"\")],\n" ++
+        "\t\t[exported(Posts, \"\")],\n" ++
+        "\t\tRoutesPostsIdPage.pages.map(|p| exported(PostsId(p), Str.inspect(p))),\n" ++
         "\t]),\n" ++
         "\tmoved: |m| verdict_key(m),\n" ++
-        "}\n" ++
-        "</script>";
+        "}\n";
     const at = std.mem.indexOf(u8, t.routes_boink, "export = {").?;
     try std.testing.expectEqualStrings(want, t.routes_boink[at..][0..@min(want.len, t.routes_boink.len - at)]);
+    for ([_][]const u8{ "exported = |r, value| { url: Route.href(r), page: page_dir(r), value,", "\t\tPostsId(_) => \"routes/posts/[id=U64]\"\n", "\t\tPath(_) => \"routes/[...path]\"\n" }) |x|
+        try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, x) != null);
     // The rest of the text is the same.
     const from = std.mem.indexOf(u8, t.routes_boink, "\n# What a static export asks").?;
     const to = std.mem.indexOfPos(u8, t.routes_boink, from, "</script>").?;
     try std.testing.expectEqualStrings(plain.routes_boink, try std.mem.concat(a, u8, &.{ t.routes_boink[0..from], t.routes_boink[to..] }));
     const based = try scan(a, &entries, .{ .exports = true, .web = .{ .base = "/site" } });
-    for ([_][]const u8{ "[less_base(Route.href(Index))],", "RoutesPostsIdPage.pages.map(|p| less_base(Route.href(PostsId(p)))),", "moved: |m| less_base(verdict_key(m)),", "if (url == \"/site\") \"/\" else url.drop_prefix(\"/site\")" }) |x|
+    for ([_][]const u8{ "exported = |r, value| { url: less_base(Route.href(r)),", "moved: |m| less_base(verdict_key(m)),", "if (url == \"/site\") \"/\" else url.drop_prefix(\"/site\")" }) |x|
         try std.testing.expect(std.mem.indexOf(u8, based.routes_boink, x) != null);
+}
+
+test "routes: with `.export` a URL with no file starts on the not-found page; the patterns say which pages are exported" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pages = "<script lang=\"roc\">\npages = []\n</script>\n<p>x</p>\n";
+    const doc: Entry = .{ .rel = "routes/docs/[slug]/Page.boink", .text = pages };
+    const user: Entry = .{ .rel = "routes/users/[id=I64]/Page.boink", .text = "<p>x</p>" };
+    const rest: Entry = .{ .rel = "routes/[...path]/Page.boink", .text = pages };
+    const web: pluginm.Web = .{ .exports = true };
+    const t = try scan(a, &.{ rest, doc, user }, .{ .web = web });
+    try std.testing.expect(t.pinned);
+    for ([_][]const u8{
+        "lost = |r, url|\n\tmatch r {\n\t\tDocsSlug(_) => Path({ path: Router.segments(url) })\n\t\t_ => r\n\t}\n",
+        "r = if (at.ends_with(\" 404\")) lost(Route.parse(url), url) else Route.parse(url)\n",
+        "r = if (seen == Route.parse(m.nav.url)) m.route else seen\n",
+    }) |x| try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, x) != null);
+    // The not-found page has `pages` of its own: a pattern, which the host configs leave out.
+    try std.testing.expectEqual(@as(usize, 3), t.dynamics.len);
+    try std.testing.expect(t.dynamics[0].exported and !t.dynamics[1].exported and t.dynamics[2].exported);
+    try std.testing.expectEqualStrings("-?\\d+", t.dynamics[1].segs[1].re);
+    // No not-found page of the app; and no page with `pages`.
+    const none = try scan(a, &.{doc}, .{ .web = web });
+    try std.testing.expect(std.mem.indexOf(u8, none.routes_boink, "DocsSlug(_) => NotFound(Router.path(url))\n") != null);
+    const plain = try scan(a, &.{ rest, user }, .{ .web = web });
+    try std.testing.expect(!plain.pinned);
+    try std.testing.expectEqualStrings((try scan(a, &.{ rest, user }, .{})).routes_boink, plain.routes_boink);
+    // Without `.export` nothing of it.
+    const off = try scan(a, &.{ rest, doc, user }, .{});
+    try std.testing.expect(!off.pinned and std.mem.indexOf(u8, off.routes_boink, "404") == null);
+    try std.testing.expectEqual(@as(usize, 2), off.dynamics.len);
 }
 
 test "routes: modules, tags, parameters and the layouts above a page" {

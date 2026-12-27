@@ -24,9 +24,12 @@ import Frame
 ## - `dev` marks a dev build (`boink dev` writes it into its copy of the app), so a platform
 ##   links its dev-mode code only when the field is there.
 ## - `export` says which pages a static export writes (boink writes it into its copy of an app
-##   with `routes/`): `urls` gives their URLs, and `moved` where a guard sends the app instead
-##   of showing the page of the model, `""` when the page shows. Only the web's export
-##   platform (platforms/web/export.roc) reads it.
+##   with `routes/`): `pages` gives them, each with its URL, the directory of its route
+##   (`routes/docs/[slug]`), its value of the page's `pages` as text (`""` with no parameter),
+##   and the directory of the page that the URL opens (the same one, unless the value is wrong;
+##   `""` for no page). `moved` gives where a guard sends the app instead of showing the page of
+##   the model, `""` when the page shows. Only the web's export platform
+##   (platforms/web/export.roc) reads it.
 ##
 ## A platform reads an optional field with `main.?ops`, which gives `Ok(ops)` or
 ## `Err(MissingField)`; the compiler drops the branch of a field the app did not give.
@@ -41,5 +44,5 @@ App(model) := {
 	game ?: Frame.Loop(model),
 	services ?: List(Worker.Service),
 	dev ?: {},
-	export ?: { urls : {} -> List(Str), moved : model -> Str },
+	export ?: { pages : {} -> List({ url : Str, page : Str, value : Str, opens : Str }), moved : model -> Str },
 }
