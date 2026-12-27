@@ -1,0 +1,149 @@
+/* The styles of the site. The components are styled with Tailwind classes in their files; here are
+   the tokens, the variants for the widths of the page, and what no class can say: the scrollbars, the
+   discs, the colours of code. The reasons are in docs/design/docs-site-design.md. */
+@import "tailwindcss" source(none);
+@source "./*.boink";
+@source "./*.roc";
+@source "./routes/**/*.boink";
+
+@font-face { font-family: Archivo; font-style: normal; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url("fonts/archivo.woff2") format("woff2"); }
+@font-face { font-family: Archivo; font-style: italic; font-weight: 100 900; font-display: swap; src: url("fonts/archivo-italic.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("fonts/geist-mono.woff2") format("woff2"); }
+
+/* The widths are those of the page element, not of the window. */
+@custom-variant mid { @container page (min-width: 800px) { @slot; } }
+@custom-variant desk { @container page (min-width: 900px) { @slot; } }
+@custom-variant wide { @container page (min-width: 1360px) { @slot; } }
+@custom-variant full { @container page (min-width: 1440px) { @slot; } }
+/* A menu is open: the poster under it hides its discs. */
+@custom-variant covered (&:where(.menu-open *));
+@custom-variant noscript { @media (scripting: none) { @slot; } }
+
+@theme {
+  --font-sans: Archivo, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, Menlo, monospace;
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-rule: var(--rule);
+  --color-here: var(--here);
+  --color-field: var(--field);
+  --color-on: var(--on);
+  --color-onsoft: var(--onsoft);
+  --color-onrule: var(--onrule);
+  --color-panel: var(--panel);
+  --color-halo: var(--halo);
+  --text-*: initial;
+  --text-small: 15px;
+  --text-small--line-height: 24px;
+  --text-body: 17px;
+  --text-body--line-height: 24px;
+  --text-menu: 20px;
+  --text-menu--line-height: 24px;
+  --text-head: 24px;
+  --text-head--line-height: 24px;
+  --text-motto: 30px;
+  --text-motto--line-height: 32px;
+}
+
+@layer base {
+  :root {
+    --bg: #eef8fb; --ink: #162346; --soft: #4b597d; --rule: #162346; --here: #1a2bcb; --halo: #fff;
+    --field: #162346; --on: #eef8fb; --onsoft: #a9b8d6; --onrule: #6f81ab; --panel: #dfeef4;
+    --syn-mark: #56648a; --syn-type: #006a94; --syn-value: #3a37c4;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] { @apply theme-dark; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { @apply theme-dark; }
+  }
+  html { background: var(--bg); }
+  /* A link to a page that is not written yet (Links.roc, MdA.boink): its text only. */
+  a[href=""] { color: inherit !important; text-decoration: none !important; pointer-events: none; }
+  /* The menus without JavaScript: open while their button or one of their links has the focus. In this
+     layer, as `[hidden]` of Tailwind is `!important` here. */
+  @media (scripting: none) {
+    button:focus + .menu[hidden], .menu[hidden]:focus-within { display: block !important; }
+  }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+  a:hover, button:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+}
+
+@utility theme-dark {
+  --bg: #162346; --ink: #eef8fb; --soft: #a9b8d6; --rule: #8c9dc3; --here: #00bfff; --halo: #000;
+  --field: #eef8fb; --on: #162346; --onsoft: #4b597d; --onrule: #162346; --panel: #1f2e56;
+  --syn-mark: #9dadd0; --syn-type: #6fd3ff; --syn-value: #b3baff;
+  color-scheme: dark;
+}
+
+/* ---- the grid: 12 columns from 800px, 4 below. They are lengths, so that an element with its own
+   container (the poster) reads the numbers of the page. ---- */
+@property --w { syntax: "<length>"; inherits: true; initial-value: 0px; } /* the page */
+@property --m { syntax: "<length>"; inherits: true; initial-value: 0px; } /* the margin */
+@property --g { syntax: "<length>"; inherits: true; initial-value: 0px; } /* the gutter */
+@property --p { syntax: "<length>"; inherits: true; initial-value: 0px; } /* a column and its gutter */
+@property --edge { syntax: "<length>"; inherits: true; initial-value: 0px; } /* where the poster starts */
+
+@layer components {
+  .page { container: page / inline-size; word-spacing: .05em; }
+  .frame {
+    --w: 100cqw; --m: 24px; --g: 16px;
+    @variant mid { --m: 48px; --g: 24px; --p: calc((min(100cqw, 1632px) - 2 * var(--m) + var(--g)) / 12); --edge: calc(var(--m) + 3 * var(--p)); }
+    @variant wide { --edge: calc(var(--m) + 2 * var(--p)); }
+  }
+
+  /* ---- the poster ---- */
+  .stage {
+    --r: 24cqw; --x1: 38cqw; --y1: 70%;
+    /* The two holes of the logo: 2.3 radii apart, on its slope of 12 degrees. The second one starts
+       from the first one's place at rest, so it stays when the first is dragged (Discs.roc). */
+    --x2: calc(var(--rest-x, 38cqw) + 2.253 * var(--r)); --y2: calc(var(--rest-y, 70%) + .467 * var(--r));
+    @variant mid { --r: 15.4cqw; --rest-x: 53cqw; --rest-y: 64%; --x1: var(--rest-x); --y1: var(--rest-y); }
+    @variant wide { --rest-y: 62%; }
+  }
+  .discs {
+    --d1: radial-gradient(circle at var(--x1) var(--y1), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px));
+    --d2: radial-gradient(circle at var(--x2) var(--y2), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px));
+    mask: var(--d1), var(--d2);
+  }
+  .grip-1 { left: calc(var(--x1) - var(--r)); top: calc(var(--y1) - var(--r)); }
+  .grip-2 { left: calc(var(--x2) - var(--r)); top: calc(var(--y2) - var(--r)); }
+
+  /* ---- "you are here" in a list of the page: an 8px cell ---- */
+  .cell[aria-current] { position: relative; color: var(--here); font-weight: 700; }
+  .cell[aria-current]::before { content: ""; position: absolute; left: -16px; top: calc(50% - 4px); width: 8px; height: 8px; background: var(--here); }
+
+  /* ---- the word on the theme switch: the theme that it gives ---- */
+  .when-dark { display: none; }
+  :root[data-theme="dark"] :is(.when-dark) { display: inline; }
+  :root[data-theme="dark"] :is(.when-light) { display: none; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) :is(.when-dark) { display: inline; }
+    :root:not([data-theme="light"]) :is(.when-light) { display: none; }
+  }
+
+  /* ---- code ---- */
+  .code { font-variant-ligatures: none; tab-size: 2; word-spacing: 0; }
+  .tok-k { font-weight: 600; }
+  .tok-m, .tok-c { color: var(--syn-mark); }
+  .tok-t { color: var(--syn-type); }
+  .tok-v { color: var(--syn-value); }
+}
+
+/* ---- scrollbars: a 1px rule with a square 8px block on it, the accent under the pointer ---- */
+html::-webkit-scrollbar { width: 16px; height: 16px; }
+html::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat; }
+html::-webkit-scrollbar-thumb { background: var(--ink) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
+html::-webkit-scrollbar-thumb:hover { background-color: var(--here); }
+.scroll-x::-webkit-scrollbar { height: 8px; }
+.scroll-x::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
+.scroll-x::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; }
+.scroll-x::-webkit-scrollbar-thumb:hover { background: var(--here); }
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: var(--ink) transparent; scrollbar-width: thin; }
+  .scroll-x { scrollbar-color: var(--soft) transparent; scrollbar-width: thin; }
+}

@@ -1,0 +1,4 @@
+<script lang="roc" component>
+</script>
+
+<p class="max-w-[584px] wide:col-start-2 wide:max-w-[624px]">{@render children()}</p>

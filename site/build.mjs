@@ -1,0 +1,99 @@
+// The build of the site: node build.mjs [--prepare] [--live] (README.md).
+//
+// It makes the files that boink reads (`--prepare` stops there), then runs `boink build` and
+// check.mjs. A file is written only when its text changes, so that roc's cache stays good.
+//
+//   Written.roc, Docs.boink   from the names of the `.md` files: BoinkEach.md is `boink/each`
+//   tokens.txt                the colours of the code samples, from Shiki (Tokens.roc reads it)
+//   www/index.html            shell.html with the base path of Site.roc
+//   www/app.css, www/fonts/   Tailwind, and the two font families from npm
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { highlighter } from './highlight.mjs';
+
+const site = path.dirname(fileURLToPath(import.meta.url));
+const root = path.dirname(site);
+process.chdir(site);
+const args = process.argv.slice(2);
+
+const read = (f) => readFileSync(f, 'utf8');
+const write = (f, text) => {
+  if (!existsSync(f) || read(f) !== text) writeFileSync(f, text);
+};
+const run = (cmd, argv, env = {}) => {
+  const r = spawnSync(cmd, argv, { stdio: 'inherit', env: { ...process.env, ...env } });
+  if (r.error) console.error(r.error.message);
+  if (r.status !== 0) process.exit(r.status || 1);
+};
+
+// ---- the pages ----
+
+const groups = ['boink', 'web', 'blitz', 'dvui', 'macos', 'mobile'];
+const pages = readdirSync('.')
+  .filter((f) => f.endsWith('.md') && f !== 'README.md')
+  .sort()
+  .map((file) => {
+    const module = file.slice(0, -3);
+    const [group, ...rest] = module.replace(/(?<=.)([A-Z])/g, '-$1').toLowerCase().split('-');
+    if (!groups.includes(group) || !rest.length) throw new Error(`${file}: the name of a page is its group and its slug, as BoinkEach.md`);
+    const text = read(file);
+    return { file, module, text, id: `${group}/${rest.join('-')}`, live: /^Binds :/m.test(text) };
+  });
+
+write('Written.roc', `## The pages that are written. Made by build.mjs from the \`.md\` files.
+Written :: {}.{
+	pages : List({ id : Str, file : Str })
+	pages = [
+${pages.map((p) => `\t\t{ id: "${p.id}", file: "${p.file}" },\n`).join('')}	]
+}
+`);
+
+write('Docs.boink', `<script lang="roc" component>
+# The document of a page, in its frame. Made by build.mjs from the \`.md\` files.
+import Article
+import Demo
+${pages.map((p) => `import ${p.module}\n`).join('')}
+Props : { page : Str }
+Binds : { demo : Demo.State }
+</script>
+
+{#match page}
+${pages.map((p) => `	{:case "${p.id}"}<Article headings={${p.module}.headings.keep_if(|h| h.level == 2)} about={${p.module}.meta.description}><${p.module}${p.live ? ' bind:demo={demo}' : ''} /></Article>\n`).join('')}	{:case _}<p>No such page</p>
+{/match}
+`);
+
+// ---- the colours of the code samples ----
+
+const colour = await highlighter(root);
+const entries = new Set();
+for (const p of pages) {
+  for (const [, lang, code] of p.text.matchAll(/^```(roc|boink)\b.*\n([\s\S]*?)\n```$/gm)) {
+    entries.add(`\u0001${lang}\u0002${code}\u0002${colour(lang, code)}\u0002\n`);
+  }
+}
+write('tokens.txt', [...entries].join(''));
+
+// ---- the shell, the styles and the fonts ----
+
+const base = read('Site.roc').match(/^\tbase = "(.*)"$/m)[1];
+write('www/index.html', read('shell.html').replaceAll('{base}', base));
+mkdirSync('www/fonts', { recursive: true });
+const fonts = {
+  'archivo.woff2': 'archivo/files/archivo-latin-wdth-normal.woff2',
+  'archivo-italic.woff2': 'archivo/files/archivo-latin-wght-italic.woff2',
+  'archivo-LICENSE.txt': 'archivo/LICENSE',
+  'geist-mono.woff2': 'geist-mono/files/geist-mono-latin-wght-normal.woff2',
+  'geist-mono-LICENSE.txt': 'geist-mono/LICENSE',
+};
+for (const [to, from] of Object.entries(fonts)) copyFileSync(`node_modules/@fontsource-variable/${from}`, `www/fonts/${to}`);
+run('node_modules/.bin/tailwindcss', ['--input', 'app.css', '--output', 'www/app.css', '--minify']);
+if (args.includes('--prepare')) process.exit(0);
+
+// ---- the site ----
+
+const boink = process.env.BOINK ?? path.join(root, 'zig-out/bin/boink');
+const roc = process.env.ROC ?? path.join(root, 'tools/roc/roc');
+run(boink, ['build', `--roc=${roc}`, ...args, 'app.roc']);
+run(process.execPath, ['check.mjs']);

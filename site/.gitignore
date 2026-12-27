@@ -1,0 +1,9 @@
+node_modules/
+.samples/
+# Made by build.mjs, for each build
+/Docs.boink
+/Written.roc
+/tokens.txt
+/www/index.html
+/www/app.css
+/www/fonts/

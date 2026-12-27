@@ -1,0 +1,5 @@
+<script lang="roc" component>
+# The items have the 8px square of the scrollbars and the lists, in the ink: no place is marked here.
+</script>
+
+<ul class="flex max-w-[584px] flex-col gap-2 [&>li]:relative [&>li]:pl-6 [&>li]:before:absolute [&>li]:before:top-2 [&>li]:before:left-0 [&>li]:before:size-2 [&>li]:before:bg-ink wide:col-start-2 wide:max-w-[624px]">{@render children()}</ul>

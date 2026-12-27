@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Props : { start : U64 }
+</script>
+
+<ol start={start} class="flex max-w-[584px] list-decimal flex-col gap-2 pl-6 tabular-nums wide:col-start-2 wide:max-w-[624px]">{@render children()}</ol>

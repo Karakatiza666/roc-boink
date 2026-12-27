@@ -1,0 +1,30 @@
+<script lang="roc">
+import Discs
+import SiteHeader
+
+# What stays while the pages change: the open menu and the places of the discs.
+Model : { menu : [Closed, Docs, Tutorial], discs : Discs.State }
+
+init : Str -> Model
+init = |_| { menu: Closed, discs: Discs.rest }
+
+group : Route -> Str
+group = |r|
+	match r {
+		Index => "boink"
+		DocsGroupSlug(p) => p.group
+		_ => ""
+	}
+</script>
+
+<div class="page min-h-screen bg-bg font-sans text-body text-ink antialiased">
+	<div class={"frame relative overflow-clip ${if menu == Closed "" else "menu-open"}"}>
+		<boink:window event="keydown" on={|e, ctx| if e == "Escape" and menu != Closed {
+			ctx.focus!(if menu == Docs "#docs-button" else "#tutorial-button")
+			menu = Closed
+		}} />
+		<SiteHeader group={group(route)} bind:menu={menu} />
+		{#if menu != Closed}<button type="button" class="absolute inset-0 z-10 size-full cursor-default" tabindex="-1" aria-label="Close the menu" onclick={|_| menu = Closed}></button>{/if}
+		{@render children()}
+	</div>
+</div>

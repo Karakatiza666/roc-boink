@@ -1,0 +1,53 @@
+<script lang="roc" component>
+import Discs
+
+# The head of a page: its title in the largest type, with the two discs over it. The words are there
+# twice, the second time in the other colours and cut out by the discs (`.discs` in app.css). A disc
+# is held at a round grip with no colour; the poster takes the moves, as it knows its own size.
+Props : { title : Str, crumb : Str, section : Str }
+Binds : { discs : Discs.State }
+
+## What stands on the poster: `{#each ...}` is `{#each}` there.
+words : Str -> List(Str)
+words = |title| title.replace_each(" ...", "").split_on(" ").keep_if(|w| w != "")
+
+## The type of a title, by its longest word and the number of words. A title that starts with a mark
+## hangs in the column before the text.
+size : Str -> Str
+size = |title| {
+	all = words(title)
+	longest = all.fold(0, |n, w| U64.max(n, w.count_utf8_bytes()))
+	marked = ["{", "<", ".", "["].any(|c| title.starts_with(c))
+	if all.len() == 1 and longest <= 7 and marked {
+		"text-[28.4cqw] leading-[.8] -mb-[.045em] -ml-[.045em] [font-stretch:93%] mid:text-[28.8cqw]"
+	} else if all.len() == 1 and longest <= 5 {
+		"text-[28.4cqw] leading-[.8] -mb-[.045em] ml-5 [font-stretch:93%] mid:text-[24cqw] mid:ml-[calc(var(--p)-.06em)]"
+	} else if all.len() == 1 and marked {
+		"text-[12.6cqw] leading-[.84] -mb-[.03em] -ml-[.03em]"
+	} else if all.len() <= 2 and longest <= 9 {
+		"text-[21.6cqw] leading-[.84] -mb-[.055em] ml-[19px] mid:text-[14.6cqw] mid:ml-[calc(var(--p)-.06em)] [&>span]:block"
+	} else {
+		"text-[13cqw] leading-[.88] whitespace-normal [word-spacing:.08em] -mb-[.055em] ml-5 mid:text-[9.4cqw] mid:ml-[calc(var(--p)-.06em)]"
+	}
+}
+</script>
+
+<div class="relative col-[1/-1] row-start-1 -ml-(--m) w-(--w) overflow-clip bg-field text-on [container-type:inline-size] mid:col-[4/-1] mid:ml-0 mid:w-[calc(var(--w)-var(--edge))] wide:col-[3/-1]">
+	<div class="contents">
+		<p class="absolute top-11 left-6 z-10 bg-field text-body leading-10 font-bold shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] covered:invisible mid:top-6 mid:left-(--p) mid:text-small mid:leading-6">{crumb}</p>
+		<p class="absolute top-11 right-6 z-10 bg-field text-body leading-10 shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] covered:invisible mid:top-6 mid:right-auto mid:left-[calc(2*var(--p))] mid:text-small mid:leading-6">{section}</p>
+	</div>
+	<div id="poster" class={"stage relative grid h-72 touch-auto mid:h-[max(31cqw,312px)] wide:h-[max(31cqw,300px)] ${if discs.held == None "" else "cursor-grabbing"}"} style={Discs.style(discs)}
+		onpointerdown|capture={|_| {}}
+		onpointermove={|e| discs = Discs.move(discs, e)}
+		onpointerup={|_| discs.held = None}
+		onpointercancel={|_| discs.held = None}
+		onclick={|e| if e.clicks == 2 { discs = Discs.rest }}>
+		<div class="contents">
+			<div class="col-start-1 row-start-1 grid items-end"><h1 class={"block font-black tracking-[-.055em] whitespace-nowrap ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</h1></div>
+			<div class="discs pointer-events-none col-start-1 row-start-1 grid items-end bg-bg text-ink covered:invisible" aria-hidden="true"><div class={"block font-black tracking-[-.055em] whitespace-nowrap ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</div></div>
+		</div>
+		<div aria-hidden="true" class="grip-1 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none covered:invisible" onpointerdown={|e| if e.button == Primary { discs.held = One(Discs.grab(e)) }}></div>
+		<div aria-hidden="true" class="grip-2 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none covered:invisible" onpointerdown={|e| if e.button == Primary { discs.held = Two(Discs.grab(e)) }}></div>
+	</div>
+</div>

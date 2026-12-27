@@ -1,0 +1,34 @@
+<script lang="roc" component>
+import Logo
+import Menu
+import Nav
+import Site
+
+# The header: the logo and the two menus on the page, the tools on the poster. The pointer goes
+# through it where it has nothing, so that a disc under it can be held.
+Props : { group : Str }
+Binds : { menu : [Closed, Docs, Tutorial] }
+
+flip : [Closed, Docs, Tutorial], [Closed, Docs, Tutorial] -> [Closed, Docs, Tutorial]
+flip = |now, one| if (now == one) Closed else one
+</script>
+
+<header class="pointer-events-none relative z-20 flex h-16 mid:h-[72px]">
+	<a class="pointer-events-auto ml-[22px] flex w-[116px] items-center gap-4 text-[19px] leading-6 font-extrabold tracking-[-.02em] mid:ml-6 mid:w-[100px] desk:ml-12 full:w-[116px]" href={Site.url("/")}><Logo /><span>Boink</span></a>
+	<nav class="pointer-events-auto mr-3.5 ml-auto flex mid:mr-0 mid:ml-0" aria-label="Main">
+		<button type="button" id="docs-button" aria-expanded={menu == Docs} aria-controls="docs-menu"
+			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small hover:no-underline ${if menu == Docs "bg-field text-on" else ""}"}
+			onclick={|_| menu = flip(menu, Docs)}>Docs</button>
+		<Menu id="docs-menu" name="Docs" unit="Pages" rows={Nav.docs_rows} group={group} open={menu == Docs} bind:menu={menu} />
+		<button type="button" id="tutorial-button" aria-expanded={menu == Tutorial} aria-controls="tutorial-menu"
+			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small hover:no-underline ${if menu == Tutorial "bg-field text-on" else ""}"}
+			onclick={|_| menu = flip(menu, Tutorial)}>Tutorial</button>
+		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group="" open={menu == Tutorial} bind:menu={menu} />
+	</nav>
+	<div class="absolute inset-x-0 top-16 grid max-w-[1632px] grid-cols-4 gap-x-(--g) px-(--m) text-body text-on mid:top-6 mid:grid-cols-12 mid:text-small">
+		<input type="search" disabled placeholder="Search (soon)" aria-label="Search, not ready yet"
+			class="pointer-events-auto col-[1/3] my-1 h-10 w-full max-w-44 appearance-none rounded-none border-b border-onsoft bg-field shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] placeholder:text-onsoft placeholder:opacity-100 mid:col-[8/11] mid:-my-1 mid:h-8 mid:justify-self-end wide:col-[9/11]">
+		<button type="button" id="theme" class="pointer-events-auto min-w-11 justify-self-start bg-field text-left leading-12 shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] mid:col-[11] mid:leading-6"><span class="when-light">Dark</span><span class="when-dark">Light</span><span class="sr-only"> theme</span></button>
+		<a class="pointer-events-auto col-[4] min-w-11 justify-self-end bg-field leading-12 shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] mid:col-[12] mid:leading-6 wide:justify-self-start" href={Site.repo}>GitHub</a>
+	</div>
+</header>

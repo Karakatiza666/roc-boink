@@ -1,0 +1,7 @@
+<script lang="roc" component>
+# `href` is "" for a page that is not written yet (Links.roc); app.css shows its text alone. An
+# `{#if href == ""}` cannot do it: it sees the destination as the page has it, before Links.check.
+Props : { href : Str }
+</script>
+
+<a href={href} class="text-here underline decoration-1 underline-offset-4 hover:decoration-2">{@render children()}</a>

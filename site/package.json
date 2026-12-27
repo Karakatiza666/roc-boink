@@ -1,0 +1,17 @@
+{
+  "name": "boink-docs-site",
+  "private": true,
+  "type": "module",
+  "description": "The build tools of the documentation site (site/README.md)",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node serve.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "6.0.1",
+    "@fontsource-variable/geist-mono": "6.0.1",
+    "@tailwindcss/cli": "4.3.5",
+    "shiki": "4.8.2",
+    "tailwindcss": "4.3.5"
+  }
+}
