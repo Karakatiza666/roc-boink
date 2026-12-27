@@ -29,5 +29,8 @@
   "files.exclude": {
     "**/.zig-cache": true
   },
+  // Test runs start hundreds of short-lived servers: do not forward each port to the host.
+  "remote.autoForwardPorts": false,
+  "remote.restoreForwardedPorts": false,
   "rust-analyzer.files.excludeDirs": [".tmp", ".claude", "zig-out", "zig-pkg", "tools/zig"]
 }

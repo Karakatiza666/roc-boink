@@ -164,16 +164,17 @@ function group(d, env, add, id, index, body) {
     const x = env.get(+handle, type);
     if (tag !== want || !x) return [9, `entry ${i}: ${kind} needs a live ${type}`];
     let resource = x.obj;
-    if (type === 'texture') resource = x.obj.createView();
+    if (type === 'texture') resource = env.view(x);
     else if (type === 'buffer') {
       const n = +size || x.len - +offset;
       if (n <= 0 || +offset + n > x.len) return [9, `entry ${i}: ${offset}+${size} of ${x.len} bytes`];
       resource = { buffer: x.obj, offset: +offset, size: n };
     }
     if (dyn === '1') dynamic++;
-    entries.push({ binding: +binding, resource });
+    // `x`: the handle, for the direct writes; WebGPU reads no such member.
+    entries.push({ binding: +binding, resource, x });
   }
-  return scoped(d, () => add({ kind: 'group', obj: d.createBindGroup({ layout: p.layouts[index], entries }), dynamic }));
+  return scoped(d, () => add({ kind: 'group', obj: d.createBindGroup({ layout: p.layouts[index], entries }), dynamic, uses: entries.map((e) => e.x) }));
 }
 
 // The records of a render pass, for the check and the encode of game.js.
@@ -194,16 +195,18 @@ export const records = {
       if (!screen && !(x?.kind === 'texture' && x.obj.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return bad(`target ${arg(0)}: not a Target surface or texture`);
       const [w, h] = screen ? [x.w, x.h] : [x.obj.width, x.obj.height];
       let depth = null;
+      let deep;
       pass = { skip: false };
       if (arg(6)) {
-        depth = env.get(arg(6), 'texture')?.obj;
+        depth = (deep = env.get(arg(6), 'texture'))?.obj;
         if (!depth?.format.startsWith('depth')) return bad(`depth texture ${arg(6)}: not a live depth texture`);
         if (depth.width !== w || depth.height !== h) {
           pass.skip = true;
           reports.push(`command ${i}: a ${depth.width}x${depth.height} depth texture for a ${w}x${h} target`);
         }
       }
-      Object.assign(r, { x, keep: arg(1) === 1, clear: [float(2), float(3), float(4), float(5)], depth, depthClear: float(7) });
+      // A texture's view is kept; the one of a surface's current texture is new in each frame.
+      Object.assign(r, { x, view: !screen && env.view(x), keep: arg(1) === 1, clear: [float(2), float(3), float(4), float(5)], depth, depthView: deep && env.view(deep), depthClear: float(7), uses: [x, deep || x] });
     } else if (op === 0x0102) {
       if ((e = want(0))) return e;
     } else if (op === 0x0103) {
@@ -214,7 +217,7 @@ export const records = {
       const g = env.get(arg(1), 'group');
       if (!g) return bad(`stale or wrong bind group ${arg(1)}`);
       if (arg(2) !== g.dynamic) return bad(`${arg(2)} dynamic offsets for ${g.dynamic}`);
-      Object.assign(r, { index: arg(0), g, offsets: Array.from({ length: arg(2) }, (_, j) => arg(3 + j)) });
+      Object.assign(r, { index: arg(0), g, offsets: Array.from({ length: arg(2) }, (_, j) => arg(3 + j)), uses: g.uses });
     } else if (op === 0x0105 || op === 0x0106) {
       if ((e = want(4))) return e;
       const index = op === 0x0106;
@@ -239,6 +242,8 @@ export const records = {
       if ((e = want(6))) return e;
       r.n = [0, 1, 2, 3, 4, 5].map(float);
     }
+    // The buffer of a vertex, index or indirect record.
+    if (r.t) r.uses = [r.t];
     c.pass = pass;
   },
 
@@ -251,8 +256,8 @@ export const records = {
       const loadOp = r.keep ? 'load' : 'clear';
       const stencil = r.depth?.format === 'depth24plus-stencil8';
       draw = e.beginRenderPass({
-        colorAttachments: [{ view: (x.t ? x.ctx.getCurrentTexture() : x.obj).createView(), loadOp, storeOp: 'store', clearValue: r.clear }],
-        depthStencilAttachment: r.depth ? { view: r.depth.createView(), depthLoadOp: loadOp, depthStoreOp: 'store', depthClearValue: r.depthClear, ...(stencil && { stencilLoadOp: 'clear', stencilStoreOp: 'discard' }) } : undefined,
+        colorAttachments: [{ view: r.view || x.ctx.getCurrentTexture().createView(), loadOp, storeOp: 'store', clearValue: r.clear }],
+        depthStencilAttachment: r.depth ? { view: r.depthView, depthLoadOp: loadOp, depthStoreOp: 'store', depthClearValue: r.depthClear, ...(stencil && { stencilLoadOp: 'clear', stencilStoreOp: 'discard' }) } : undefined,
       });
     } else if (r.op === 0x0102) {
       draw.end();

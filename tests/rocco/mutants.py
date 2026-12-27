@@ -22,7 +22,8 @@ muts = [
     ("commands: the list is replaced", F, "enc.padded(d.commands().drop_first(4))", "enc.reset().padded(d.commands().drop_first(4))"),
     ("input: the time of the frame dropped", I, "frame.controls, frame.now_ns)", "frame.controls, 0)"),
     ("size: width and height swapped", G, "{ width: sf.width, height: sf.height }\n\n\t## The GPU", "{ width: sf.height, height: sf.width }\n\n\t## The GPU"),
-    ("phys: another service name", W, "Worker.service(Service.name,", 'Worker.service("x",'),
+    ("phys: another service name", W, "Worker.forking(Service.name,", 'Worker.forking("x",'),
+    ("phys: another kernel name", W, "[Worker.kernel(Service.kernel,", '[Worker.kernel("x",'),
 ]
 work = os.path.join(".tmp", "rocco-mutants")
 killed = 0

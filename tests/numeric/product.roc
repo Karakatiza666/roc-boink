@@ -1,5 +1,5 @@
 app [run] {
-	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
+	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.2/GF5UGP98BN1RekecLkpGTx2zDgpSQf1UxWozovFeMk2i.tar.zst",
 	pf: platform "platform/main.roc",
 }
 

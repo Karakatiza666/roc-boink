@@ -1,0 +1,34 @@
+<script lang="roc">
+import Nav
+import Start
+import Writing
+import Live
+
+# The page of one document. `clicks` is for the button in content/live.md.
+Model : { clicks : U64 }
+
+init : { slug : Str } -> Model
+init = |_| { clicks: 0 }
+
+## The values of `slug` that get an HTML file.
+pages : List({ slug : Str })
+pages = Nav.docs.map(|d| { slug: d.slug })
+</script>
+
+<div class="docs">
+	<boink:title>{Nav.title(params.slug)}</boink:title>
+	<boink:head><meta name="description" content={Nav.about(params.slug)} /></boink:head>
+	<nav aria-label="Documentation">
+		{#each Nav.docs as d (d.slug)}
+			<a id="doc-{d.slug}" href={Route.href(DocsSlug({ slug: d.slug }))} class:here={d.slug == params.slug}>{d.title}</a>
+		{/each}
+	</nav>
+	<div class="text">
+		{#match params.slug}
+			{:case "start"}<Start />
+			{:case "writing"}<Writing />
+			{:case "live"}<Live bind:clicks={clicks} />
+			{:case _}<p>There is no page with this name.</p>
+		{/match}
+	</div>
+</div>

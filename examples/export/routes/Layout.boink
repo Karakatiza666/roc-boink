@@ -1,0 +1,19 @@
+<script lang="roc">
+# The root layout: the menu, and one field of state. The layout stays when a link opens another
+# page, so the large text stays too.
+Model : { large : Bool }
+
+init : Str -> Model
+init = |_| { large: Bool.False }
+</script>
+
+<div id="shell" class:large={large}>
+	<header>
+		<nav aria-label="Site">
+			<a id="to-home" href={Route.href(Index)} class:here={route == Index}>Home</a>
+			<a id="to-docs" href={Route.href(DocsSlug({ slug: "start" }))}>Documentation</a>
+		</nav>
+		<button id="large" aria-pressed={large} onclick={|_| large = !large}>Large text</button>
+	</header>
+	<main>{@render children()}</main>
+</div>

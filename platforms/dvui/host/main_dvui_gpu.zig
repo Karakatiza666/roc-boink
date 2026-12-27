@@ -34,6 +34,13 @@ pub const gpu_host = struct {
         return dvui.backend.frameList(list, frame, arrival);
     }
 
+    /// `frameList` with no copy: the GPU thread calls `held.release` when it no longer reads `list`.
+    pub const Held = dvui.backend.Held;
+
+    pub fn frameListHeld(list: []const u8, frame: u64, arrival: bool, held: Held) !void {
+        return dvui.backend.frameListHeld(list, frame, arrival, held);
+    }
+
     pub fn stopPresent() void {
         dvui.backend.stopPresent();
     }

@@ -86,5 +86,9 @@ ok 84 host "expect" "frame-stats" "lists" "26"
 ok 85 host "expect" "frame-stats" "reads" "22"
 ok 86 host "expect" "frame-stats" "dropped" "3"
 ok 87 host "expect" "frame-stats" "shared" "2"
-ok 88 expect-law
-passed 88 of 88
+ok 88 host "expect" "copies" "list_bytes" "1840"
+ok 89 host "expect" "copies" "list_copied" "101"
+ok 90 host "expect" "copies" "raw_bytes" "1140"
+ok 91 host "expect" "copies" "raw_copied" "1224"
+ok 92 expect-law
+passed 92 of 92

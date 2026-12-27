@@ -135,7 +135,7 @@ yes = |b| if (b) "yes" else "no"
 view : View(Model)
 view =
 	Dvui.window(
-		[Dvui.id("main"), Dvui.title("Loop"), Dvui.size(360, 260)],
+		[Dvui.id("main"), Dvui.title("Loop"), Dvui.size(360, 260), Dvui.latency(Smooth)],
 		[
 			Dvui.column(
 				[Dvui.width(Fill), Dvui.height(Fill), Dvui.pad(8), Dvui.gap(6)],

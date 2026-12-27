@@ -46,7 +46,10 @@ for dirpath, _, files in os.walk(src):
         if not f.endswith(".zig"):
             continue
         p = os.path.relpath(os.path.join(dirpath, f), root)
-        for name in re.findall(r'@import\("([^"]+)"\)', read(p)):
+        text = read(p)
+        # `@embedFile("static_table")` names a module too; a name with a dot is a file.
+        embedded = [n for n in re.findall(r'@embedFile\("([^"]+)"\)', text) if "." not in n]
+        for name in re.findall(r'@import\("([^"]+)"\)', text) + embedded:
             if name.endswith(".zig") or name.endswith(".zon") or name in ("std", "builtin", "root"):
                 continue
             imported.setdefault(name, p)

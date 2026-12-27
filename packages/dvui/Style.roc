@@ -116,6 +116,10 @@ Style := {
 	## removed). Without the prop, `BOINK_LAYOUT=dvui` in the environment picks Dvui.
 	LayoutEngine : [Css, Dvui]
 
+	## How many frames a window can queue for the display (`Dvui.latency`): `Low` (the
+	## default, 1 frame) or `Smooth` (2 frames).
+	Latency : [Low, Smooth]
+
 	## How the children of `Dvui.animate` come in.
 	Motion : [Fade, Vertical, Horizontal]
 
@@ -413,6 +417,13 @@ Style := {
 		match e {
 			Css => "css"
 			Dvui => "dvui"
+		}
+
+	latency_wire : Style.Latency -> Str
+	latency_wire = |l|
+		match l {
+			Low => "low"
+			Smooth => "smooth"
 		}
 
 	motion_wire : Style.Motion -> Str

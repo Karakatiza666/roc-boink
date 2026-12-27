@@ -146,4 +146,30 @@
     (only web (host expect frame-stats reads 22))
     (only web (host expect frame-stats dropped 3))
     (only web (host expect frame-stats shared 2))
+    ; The bytes at the frame boundary since the start (perf-010 T7, BOINK_SPECS 6.25): the
+    ; command lists that the game gave, the bytes of them that the host copied, the bytes of the
+    ; turn input (events, readbacks, mail) and the bytes of it that the host copied. The same
+    ; lists on each host; the copies are what each host does today:
+    ;   web    the 1 byte of the post and the dispatch records kept by the bind group cache
+    ;          (game.js); the list itself is read in wasm memory; the input is written into
+    ;          wasm memory and each readback is copied out of its mapped buffer
+    ;   dvui   the spec host gives each list to the GPU library through its C table, which
+    ;          copies it (the window host holds it by reference: hostlib/gpu_test.zig); 27
+    ;          bytes of lists with no GPU work stay in the host
+    ;   blitz  the 1 byte of the post; the list is read in place; each answer is copied. The
+    ;          Blitz host runs on the wall clock, so its input differs from run to run: one
+    ;          event of 24 bytes more or less (1116 or 1140), and the copied answer bytes
+    ;          (1216 and 2080 seen) are not asserted
+    (only web dvui blitz (host expect copies list_bytes 1840))
+    (only web
+      (host expect copies list_copied 101)
+      (host expect copies raw_bytes 1140)
+      (host expect copies raw_copied 1224))
+    (only dvui
+      (host expect copies list_copied 1813)
+      (host expect copies raw_bytes 1128)
+      (host expect copies raw_copied 1092))
+    (only blitz
+      (host expect copies list_copied 1)
+      (host expect copies raw_bytes max 1164))
     (expect-law)))

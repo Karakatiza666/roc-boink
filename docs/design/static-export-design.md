@@ -1,6 +1,6 @@
 # Static export, and how the exported pages load
 
-Status: design, 2026-12-27, on master `9931ae66`. Nothing here is built in the repository. The owner chose page loading (c) of section 5 and asked for a design with no mark for static content. This version has none. Labels: **[measured]** run in a probe, **[source]** read in the named file, **[assumed]** not checked. A probe is a trial outside the repository: its compiler pass is a prototype, and its runtime changes are patches of the built files. The probes used the released boink 0.0.9 and Roc nightly 2026-12-16 on a shared, busy machine, so times show the order of size only (section 10).
+Status: built (E1 to E10), 2026-12-27. The design was written on master `9931ae66`; where the code turned out otherwise, the text below is corrected and says so. The user text is in [GUIDE](../GUIDE.md#static-export). The owner chose page loading (c) of section 5 and asked for a design with no mark for static content. This version has none. Labels: **[measured]** run in a probe, **[source]** read in the named file, **[assumed]** not checked. A probe is a trial outside the repository: its compiler pass is a prototype, and its runtime changes are patches of the built files. The probes used the released boink 0.0.9 and Roc nightly 2026-12-16 on a shared, busy machine, so times show the order of size only (section 10).
 
 ## 1. The problem
 
@@ -23,7 +23,7 @@ The answer is one line in `Build.roc`: `.export({})`. Then:
 | `pages : List(Params)` | The `<script>` of a `Page.boink` with a parameter | The parameter values to export. A new name that boink knows, beside `init`, `guard` and `screen` |
 | `<boink:head>...</boink:head>` | Any template | `<meta>` and `<link>` elements for the `<head>` of the HTML |
 
-No new command: `boink build` exports, and `boink dev` serves the same HTML. An app without `.export` is built as today, byte for byte.
+No new command: `boink build` exports, and `boink dev` serves the same HTML. An app without `.export` gets the same generated modules. Its JavaScript is not the same: the runtime and the router have code for exported pages, about 401 bytes (gzip) more for a routed app (as built; the design said "byte for byte").
 
 ## 3. A complete example
 
@@ -145,6 +145,7 @@ Pages without state need no `Model`, `init` or `bind:`. A site may also use one 
 | `/` | `index.html` | Rendered |
 | `/docs/intro` | `docs/intro.html` and `docs/intro/index.html` | Rendered. Two files as for static routes today, so hosts of both kinds find it |
 | A URL with no file | `404.html` | When each route with a parameter has `pages`: the rendered not-found page. Else the empty shell, because the app may know the URL |
+| A URL of a route with no `pages` | `_boink_shell/index.html` | The empty shell; the host configs rewrite those URLs to it (as built: `/` has a page of its own) |
 | `/sitemap.xml` | with `origin` only | One line for each rendered page, without the not-found page |
 | Assets, `_boink/`, host configs | as today | A route whose `pages` is given gets no rewrite rule: an unknown value is a real 404 |
 
@@ -218,7 +219,7 @@ wasm: 121 kB gzip; 43 kB of 602 kB of text is in it
 
 | | Content |
 |---|---|
-| No `.export` | As today. A server render too: the client's build cannot know that a server sends the content |
+| No `.export` | As today (but see section 2 on the JavaScript). A server render too: the client's build cannot know that a server sends the content |
 | `boink check`, `boink test`, specs on `TestHost` | The whole template |
 | `boink dev` with `.export` | As the release: the same parts come from the HTML, so a fault shows while you write |
 
@@ -309,12 +310,14 @@ Two limits:
 
 `platforms/web/export.roc` takes the same `main : App(Model)` and exposes the same modules (`Task`, `WebSocket`), so an app needs no change; `platforms/spec` already runs web apps natively in this way [source]. Its host is the host of the plugin platform: one line in, one line out, a crash becomes a reply [source: `platforms/plugin/host/main.zig`]. As with plugins, that host exists for x86_64 Linux only.
 
-boink writes one more optional field into its copy of `app.roc`, as `boink dev` does with `dev`: `export: Routes.export`, with the list of URLs (static routes, and `Route.href` of each value of `pages`) and the verdict of the guards.
+boink writes one more optional field into its copy of `app.roc`, as `boink dev` does with `dev`: `export: Routes.export`. As built, core `App.export` is `{ pages, moved }`: `pages : {} -> List({ url, page, value, opens })` lists the URLs (static routes, and `Route.href` of each value of `pages`), and `moved : model -> Str` is where a guard sends the app, `""` when the page shows.
 
 ```
-{"op":"pages"}                   -> {"ok":true,"urls":["/","/docs/intro"]}
-{"op":"render","url":"/docs/x"}  -> {"ok":true,"title":"...","head":"...","body":"..."}
-                                 or {"ok":true,"moved":"/login"}
+{"op":"pages"}                       -> {"ok":true,"pages":[{"url":"/docs/x","page":"routes/docs/[slug]","value":"{ slug: \"x\" }","opens":"routes/docs/[slug]"}]}
+{"op":"render","url":"/docs/x"}      -> {"ok":true,"title":"...","head":"...","body":"..."}
+                                     or {"ok":true,"moved":"/login"}
+{"op":"not_found","url":"/404"}      -> as render: the page of 404.html
+a request that crashes               -> {"ok":false,"crash":"..."}, then the program ends
 ```
 
 boink puts the parts into the shell and writes the files. The title and URLs are escaped there.
@@ -346,23 +349,27 @@ The audit's 36 s for 166 pages is almost all one phase of Roc: lambda-set solvin
 
 (All [measured].) The design takes the third row. `--specialize=no` gave the same HTML for the 167 pages here, but it has known compiler faults, one a silent wrong result (`docs/gpu/roc-compiler-bugs.md` 11 and 13), so a build must not rest on it. For the site's present hand-made exporter it is a good stopgap: add `--specialize=no` to the command.
 
-**Static text kept out of Roc.** In the export build, gen writes each largest hole-free subtree of a template as one placeholder element, `View.el("boink-html", [Static("n", "Intro.0")], [])`, and its HTML into a side file. boink prints that HTML itself from the op list it already makes, and puts it in the place of the placeholder in the answer. In a probe a 25-line printer did this for 166 documents, and all 166 finished files were equal to those of `Html.render`, byte for byte [measured].
+**Static text kept out of Roc.** In the export build, gen writes each largest hole-free subtree of a template as one placeholder, an empty `<wbr>` with the name of the part, and its HTML into a side file. boink prints that HTML itself, by the rules of `View.render_page` (the two share test tables), and puts it into the pages. A file that prints a view itself (`.render`) keeps all of its text in the program, and boink says so.
 
-The browser build of the same app takes 11 s cold and 2.1 s after an edit, against 48 s with the content in the wasm [measured, single runs, the last beside another build]. The two builds can run side by side.
+**What the time was.** As built first, most of the export build was not Roc's front phases but LLVM, with `--opt=speed`. The program runs one time for less than a second, so it is now built with `--opt=dev`. On 166 documents a first build went from 117 s to 14.5 s, a build after an edit of code takes about 6 s, and after an edit of text 1.3 s. A program whose code did not change is not built again (`rebuild.zig`): `boink build` says "The code is that of the last build: roc did not run."
 
 ### 7.4 `boink dev`
 
-- boink builds the export program after the wasm, keeps it running as it does the plugin runner, and asks it for the page of each request. It writes no files. The page has the dev client as today.
-- An edit of static text changes only the side file, so neither program is built again. boink tells the page `static`, and the router fetches and fills the static parts: well under a second [assumed: the parts are the plugin run, 0.2 s, and one page load].
-- An edit of static markup with holes, or of front matter, builds the export program only: about 2 s.
-- An edit that changes the list of static parts, or live code, builds both. boink compares the browser's modules of the two versions to know.
-- An error of the export build goes to the same panel. The page keeps the last good content.
+As built, boink does not keep the export program running and does not render a page per request.
+
+- After each good build boink runs the export program and writes **all** pages into the dev directory. The dev server answers each URL with its file, and a URL with no file with `404.html` and status 404.
+- roc runs only for a program whose code changed. An edit of static text changes only the side file, so no program is built.
+- When the wasm and the boot are those that the page has, the message is `pages`: the open page takes the text from its new file and keeps its state.
+- There is no markup swap (level 2): an edit of anything that is in the wasm builds, and the page loads again.
+- A page that crashes fails the build. The last good pages stay.
+- On another system boink says one note and serves the app as without `.export`.
 
 ### 7.5 Runtime
 
 - `runtime.js`: hydration does not adopt or remove the children of an element with `data-boink-static`. One condition in `adoptNode` [measured]. The check build's comparison of the page with the view skips them too.
 - **Hydration that repairs.** When hydration must make such an element new, it is empty. The runtime then gets the page's file again and fills it. This happened in a probe: the export had the markers of a title that the browser's view did not have, and the sidebar came out empty. So the two bodies must have the same nodes (7.1), and the repair must fill.
-- `router.js`: in `deliver`, when the path changes and the target has a file with static parts, get the page first. The boot gives the router the patterns of these routes, so a page without a file opens as today with no fetch. After the event is sent, the static parts of the document and of the fetched page are matched **by their order**: rule 3 of 4.3 makes the order the same whatever the state is. Elements that are leaving with an `out:` transition are not counted. A part whose HTML is equal stays, so a sidebar keeps its scroll.
+- As built, this is an add-on of its own, `pages.js`, which only an exported site loads; `router.js` has the hooks for it. When the path changes and the target has a file, the add-on gets the file first. The boot gives the pattern of the URLs with a file, so a page without a file opens with no fetch.
+- A URL with no file: the host sends `404.html`, which has a mark, and the app starts on the not-found page for that URL, also when the router's patterns match it. After the event is sent, the static parts of the document and of the fetched page are matched **by their order**: rule 3 of 4.3 makes the order the same whatever the state is. Elements that are leaving with an `out:` transition are not counted. A part whose HTML is equal stays, so a sidebar keeps its scroll.
 - Then title, head tags, scroll and focus. In a view transition the fill is inside it.
 - `site.zig` `bootText`: with `.export`, `hydrate: true` when `#app` has a child element.
 - `Web.base`, hashes, CSP and preload tags: no change.
@@ -371,13 +378,16 @@ The browser build of the same app takes 11 s cold and 2.1 s after an edit, again
 
 | Title | When | Text |
 |---|---|---|
-| (note in the summary) | A page with a parameter has no `pages` | `not rendered: users/[id=U64] (no `pages`; 404.html answers it)` |
+| (note in the summary) | A page with a parameter has no `pages` | `not rendered: docs/[slug] (no `pages`; 404.html answers it)` |
+| (note in the summary) | A guard redirects at export | `not rendered: /members (its guard redirects to /login)` |
 | (line in the summary) | More than 4 kB of a file's text is in the wasm | See 4.5 |
-| EXPORT PAGE | Two values give one URL, or a value's URL opens another page | ``The value { slug: "new" } of `pages` has the URL /docs/new, which is the page routes/docs/new.`` |
-| EXPORT CRASH | A page crashes | `/docs/loads: ` and Roc's text. No file of the site is changed |
+| EXPORT PAGE | A value's URL opens another page, two pages have one URL or file, or a URL cannot be a file name | ``The value `{ slug: "new" }` of `pages` has the URL /docs/new, which is the page routes/docs/new.`` |
+| EXPORT CRASH | The list or a page crashes, or takes longer than 60 s. No file of the site is changed | `/docs/loads: ` and Roc's text |
+| EXPORT TEXT | A placeholder is left in a page: a fault of boink | `boink did not find the text of a static part of the page, ...` |
 | EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | ``A page with a hash URL has no file of its own. Use `Web.site(...)` with path URLs.`` |
 | EXPORT HOST | `.export` on another system | ``boink exports on x86_64 Linux only in this version. Build the site there, for example in CI, or remove `.export`.`` |
-| HEAD ELEMENT | Another element in `<boink:head>` | `` `<boink:head>` takes `<meta>` and `<link>`. Put a script in `www/index.html`.`` |
+| WEB ORIGIN | `origin` is not a scheme and a host | ``The origin `https://a.b/` of `.export` ends with `/`. ...`` |
+| HEAD ELEMENT | Something else in `<boink:head>` | `` `<boink:head>` takes `<meta>` and `<link>`. Put a script in `www/index.html`.`` |
 | STATIC SCRIPT (warning) | A `<script>` element in static content | ``This script does not run when the reader comes by a link. Use a custom element, or put it in `www/index.html`.`` |
 
 No message is about static or live content being wrong: there is nothing the author can get wrong. The type of `pages` is checked by Roc, at its line.
@@ -440,6 +450,8 @@ Not checked: the pass inside gen, snippets, rule 6 (from known browser behaviour
 | Dev: an edit of static text runs no build | The dev server's tests |
 
 ## 12. Work packages
+
+All are built. The DOM comparison of E10 is `scripts/static-dom.sh` (its case `example` is `examples/export`).
 
 Packages in one row of the first column can be built at the same time. Rows 1 and 2 do not depend on how static parts are found. Each package leaves the tests green.
 

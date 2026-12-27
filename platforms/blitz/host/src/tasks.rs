@@ -2405,7 +2405,7 @@ fn job_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
 /// links without the service code.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_services() {
-    crate::jobs::enable(crate::jobs::Hooks { serve: crate::jobs::roc_serve, unserve: crate::jobs::roc_unserve, event: crate::game::service_event });
+    crate::jobs::enable(crate::jobs::Hooks { event: crate::game::service_event, ..crate::jobs::ROC_HOOKS });
 }
 
 /// `core.Worker` services (kinds 150 to 152, `jobs/services.rs`).
@@ -2441,7 +2441,11 @@ fn job_wait(i: *mut Info, id: u64) -> Answer {
     inf(i).busy_turns = 0;
     loop {
         if let Some(a) = crate::jobs::answer_of(id) {
-            let r = answer(a.status, a.num, a.text, a.body);
+            let mut r = answer(a.status, a.num, a.text, if a.hold.is_some() { b"" } else { a.body });
+            // The job's own list, with a reference of the task's: no copy (perf-010 P13).
+            if let Some(h) = a.hold {
+                r.body = crate::jobs::take(h);
+            }
             crate::jobs::release(id);
             return r;
         }

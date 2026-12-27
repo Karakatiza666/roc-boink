@@ -23,12 +23,14 @@ platform ""
 		"roc_drop_keys": drop_keys_for_host,
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
+		"roc_fork_join": fork_join_for_host,
 		"roc_frame": frame_for_host,
 		"roc_frame_spec": frame_spec_for_host,
 		"roc_init": init_for_host!,
 		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
+		"roc_kernel": kernel_for_host,
 		"roc_render": render_for_host,
 		"roc_render_page": page_for_host,
 		"roc_service": service_for_host,
@@ -56,7 +58,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "frame", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_list", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "fork_run", "lane_run", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "frame", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
 		},
 	}
 
@@ -206,42 +208,54 @@ keep_load_for_host = |text, b|
 		Err(MissingField) => Err("no keep")
 	}
 
-# A job of `main.jobs` by name (core `Worker`). The web host calls it in a worker's own
-# instance, which never ran `roc_init`. One list, so the host stays small: 1 and the output,
-# 0 and the error text, or nothing when `main` has no jobs.
-# A job of `main.jobs` (core `Worker`). The web host calls it in a worker's own instance, which
-# never ran `roc_init`. Bytes both ways (`Worker.run_message`), so the host entry stays small;
-# nothing when `main` has no jobs.
-job_for_host : List(U8) -> List(U8)
+# A job of `main.jobs` by name (`core.Worker`, kinds 140 to 142), in a lane's kept instance
+# (www/jobs.js), which never ran `roc_init`. The message is the name, a 0 byte and the input; the
+# answer is the job's own list, or why it failed: the status is the tag, not a byte in front, so
+# the host copies the output once, out of the instance (perf-010 P13).
+job_for_host : List(U8) -> Try(List(U8), Str)
 job_for_host = |msg|
 	match main.?jobs {
-		Ok(jobs) => Worker.run_message(jobs, msg)
-		Err(MissingField) => []
+		Ok(jobs) => {
+			var $at = 0
+			while $at < msg.len() and msg.get($at) != Ok(0) {
+				$at = $at + 1
+			}
+			name = Str.from_utf8(msg.take_first($at)) ?? ""
+			match jobs.find_first(|e| e.name == name) {
+				Ok(e) => (e.run)(msg.drop_first($at + 1))
+				Err(_) => Err("no job ${name}")
+			}
+		}
+		Err(MissingField) => Err("no jobs in main")
 	}
 
-# A service of `main.services` (core `Worker`), in a worker's own instance that never ran
-# `roc_init` and that the host keeps. One entry: with no `Run` (`Err({})`) the message is the
-# name, a 0 byte and the start bytes, and the answer is the first `Run`, or none and the error
-# text; with a `Run` it is one step, which consumes the box (the state is updated in place).
-# With no `services` in `main` the entry is one line.
-service_for_host : Try(Box(Worker.Run), {}), List(U8) -> (Try(Box(Worker.Run), {}), List(U8))
+# A service of `main.services` (core `Worker`), in an instance of a web worker that keeps its `Run`
+# (`Worker.serve`). With no `Run` (`Err({})`) the message is the name, a 0 byte and the start
+# bytes; with a `Run` it is one step, which consumes the box (the state is updated in place). A
+# step gives an answer, or a fork: its chunks for `roc_kernel`, then `roc_fork_join`. With no
+# `services` in `main` each entry is one line.
+service_for_host : Try(Box(Worker.Next), {}), List(U8) -> Worker.HostTurn
 service_for_host = |run, msg|
 	match main.?services {
-		Ok(services) =>
-			match run {
-				Ok(b) => {
-					(r, out) = Worker.step(Box.unbox(b), msg)
-					(Ok(Box.box(r)), out)
-				}
-				# A match, not `map_ok` with a lambda: that crashed `roc check --specialize=yes`
-				# (lambda_solve) of the apps with no services.
-				Err({}) =>
-					match Worker.start_message(services, msg) {
-						Ok(r) => (Ok(Box.box(r)), [])
-						Err(why) => (Err({}), why.to_utf8())
-					}
-			}
-		Err(MissingField) => (run, [])
+		Ok(services) => Worker.serve(services, run, msg)
+		Err(MissingField) => Worker.idle_turn(run, Err({}))
+	}
+
+# The results of a fork in chunk order and its shared bytes: the next turn (`Worker.fork_join`).
+fork_join_for_host : Box(Worker.Resume), List(List(U8)), List(U8) -> Worker.HostTurn
+fork_join_for_host = |join, results, shared|
+	match main.?services {
+		Ok(_) => Worker.fork_join(join, results, shared)
+		Err(MissingField) => Worker.idle_turn(Err({}), Ok(join))
+	}
+
+# One kernel call of a fork on a lane (`Worker.kernel_step`): with no `Lane` its setup on the
+# constant bytes, with a `Lane` one chunk with the shared bytes.
+kernel_for_host : U32, U32, Try(Box(Worker.ChunkRun), {}), List(U8), List(U8) -> (Try(Box(Worker.ChunkRun), {}), List(U8))
+kernel_for_host = |service, kernel, lane, bytes, chunk|
+	match main.?services {
+		Ok(services) => Worker.kernel_step(services, service, kernel, lane, bytes, chunk)
+		Err(MissingField) => (lane, [])
 	}
 
 # Apply a reply. The model box is consumed, so the write is in place.

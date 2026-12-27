@@ -18,9 +18,12 @@ import phys_worker.Service
 ## ```
 RoccoWorker :: [].{
 
-	## The CPU physics world of `phys-worker`, for `main.services`.
+	## The CPU physics world of `phys-worker`, for `main.services`. A large step runs in parts
+	## on the host pool (`Worker.forking`, docs/design/perf/worker-fork-join.md): the narrow
+	## phase, then the solve island by island, with the answers in part order. A small step
+	## makes no part. The bits are those of `Service.step` for any pool size.
 	phys : Worker.Service
-	phys = Worker.service(Service.name, Service.start, Service.step)
+	phys = Worker.forking(Service.name, Service.start, phys_turn, [Worker.kernel(Service.kernel, Service.lane, Service.work)])
 
 	## Start `service` with the start bytes `bytes`. `Ok` has the number of its port
 	## (`Port.new`, `Encoder.post`), `Err` the reason as a line for people. A service stays
@@ -42,7 +45,40 @@ RoccoWorker :: [].{
 	}
 }
 
+# The turn of a physics batch: the parts of `Service.begin`, then of each `Service.resume`,
+# until the batch ends. The service state and the pending step go in arguments, not in a
+# record (`Service.Pending` holds only numbers): see phys-cpu `CpuWorld.Pending`.
+phys_turn : Service, List(U8) -> Worker.Turn(Service)
+phys_turn = |s, batch| {
+	(s1, k, parts) = Service.begin(s, batch)
+	phys_next(s1, k, parts)
+}
+
+phys_next : Service, Service.Pending, List(List(U8)) -> Worker.Turn(Service)
+phys_next = |s, k, parts|
+	if Service.ended(k) {
+		answer = Service.answer(s)
+		Done(s, answer)
+	} else {
+		consts = Service.consts(s)
+		# The constant bytes (the meshes) never change in the life of a service: stamp 1.
+		Fork({
+			kernel: Service.kernel,
+			stamp: 1,
+			consts,
+			shared: [],
+			chunks: parts,
+			state: s,
+			join: |s2, joined| {
+				(s3, k3, p3) = Service.resume(s2, k, joined.results)
+				phys_next(s3, k3, p3)
+			},
+		})
+	}
+
 expect RoccoWorker.phys.name == "phys"
+
+expect RoccoWorker.phys.kernels.map(|k| k.name) == ["phys.part"]
 
 expect Worker.start_message([RoccoWorker.phys], "phys\u(0)".to_utf8()).is_ok()
 

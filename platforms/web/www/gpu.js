@@ -32,8 +32,60 @@
 //   from runtime.js), 138 wait for a sent list: game.js (the add-on `game`). Both on this table.
 // Statuses: 2 canceled (runtime.js), 8 out of memory, 9 invalid (`text`), 11 device lost.
 
-// The live handle tables of the page, for gpuStats.
+// The live handle tables of the page, and their caches, for gpuStats.
 const tables = new Set();
+
+// The most cached bind groups, and the most free staging buffers and their largest size.
+const MAX_GROUPS = 1024;
+const MAX_STAGED = 8;
+const STAGE_BYTES = 4194304;
+
+// The bind group cache of the replay of frame lists (game.js), with the key, invalidation and
+// eviction rules of the native hosts (perf-010 P1). `key`: the pipeline id, then for each binding
+// the resource id, its generation and the offset and size of the entry. An entry that leaves the
+// cache is `dead`, so a plan that holds it looks it up again. `serial` counts the lists, `sub`
+// the submissions, `epoch` the frees and remade surface textures (a kept plan needs the same).
+function bindCache() {
+  const map = new Map();
+  // `dead`: game.js keeps the entry on the record.
+  const purge = (f) => map.forEach((e) => f(e) && ((e.dead = true), map.delete(e.key)));
+  const c = {
+    serial: 0,
+    sub: 0,
+    epoch: 0,
+    made: 0,
+    dispatches: 0,
+    // Of the last list: the two counts, and the groups cached at its end.
+    last: [0, 0, 0],
+    get: (key) => map.get(key),
+    // Keep the group of `key`.
+    add(key, group) {
+      if (map.size >= MAX_GROUPS) {
+        let old;
+        for (const e of map.values()) if (!old || e.used < old.used) old = e;
+        purge((e) => e === old);
+      }
+      const e = { key, group, used: c.serial, made: c.serial };
+      map.set(key, e);
+      c.made++;
+      return e;
+    },
+    // Handle `id` is freed, or its surface texture is made again. A key is the pipeline id, then
+    // four numbers for each binding, the first the resource id.
+    drop(id) {
+      c.epoch++;
+      purge((e) => e.key.split(',').some((v, i) => (!i || i % 4 === 1) && +v === id));
+    },
+    // List `serial` failed: the groups it made may be error objects.
+    failed: (serial) => purge((e) => e.made === serial),
+    clear: () => purge(() => true),
+    end: (made, dispatches) => (c.last = [c.made - made, c.dispatches - dispatches, map.size]),
+  };
+  return c;
+}
+
+// The default view of the texture of handle `x`, made once for its texture.
+const view = (x) => (x.view ??= x.obj.createView());
 
 export function gpu(files, prefix, root, module, signal, addon) {
   // The device (a promise of the GPUDevice, or of an answer when there is none), its loss.
@@ -49,10 +101,32 @@ export function gpu(files, prefix, root, module, signal, addon) {
   const names = new Map();
   let watch = null;
   tables.add(h);
+  const bcache = (h.binds = bindCache());
+  // Errors of the device outside every error scope (a frame list of a release build): their
+  // count, and who is told.
+  const errors = { n: 0, listeners: [] };
+  // A frame loop opens the device with the fast adapter.
+  let game = false;
+  // Free MAP_READ buffers for reads, by size.
+  const staged = [];
+  const staging = {
+    take(d, len) {
+      const size = 2 ** Math.ceil(Math.log2(Math.max(len, 256)));
+      const i = staged.findIndex((b) => b.size === size);
+      return i < 0 ? d.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : staged.splice(i, 1)[0];
+    },
+    // `b` must be unmapped, with no submit that writes it still to run.
+    give(b) {
+      if (staged.length < MAX_STAGED && b.size <= STAGE_BYTES) staged.push(b);
+      else b.destroy();
+    },
+  };
 
   async function open() {
     if (!navigator.gpu) return [3, 'WebGPU: this browser has no navigator.gpu'];
-    const a = await navigator.gpu.requestAdapter().catch(() => null);
+    // The kind 0 of a frame loop is asked in the same turn as the first task's kinds: wait for it.
+    await null;
+    const a = await navigator.gpu.requestAdapter(game ? { powerPreference: 'high-performance' } : {}).catch(() => null);
     if (!a) return [6, 'WebGPU: no adapter'];
     // The adapter's buffer limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
     const { maxBufferSize, maxStorageBufferBindingSize } = a.limits;
@@ -62,7 +136,15 @@ export function gpu(files, prefix, root, module, signal, addon) {
     // The adapter for kind 120's `text` (GPUAdapterInfo; native hosts give theirs too).
     const i = a.info || {};
     adapter = [i.vendor, i.architecture, i.description].filter(Boolean).join(' ') || 'WebGPU';
-    d.lost.then((i) => (lost = i.message || 'device lost'));
+    d.lost.then((i) => {
+      lost = i.message || 'device lost';
+      bcache.clear();
+    });
+    d.addEventListener('uncapturederror', (e) => {
+      errors.n++;
+      bcache.clear();
+      for (const f of errors.listeners) f(e.error);
+    });
     return d;
   }
 
@@ -87,6 +169,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
   function add(x, o, task) {
     const id = next++;
     h.set(id, x);
+    x.id = id;
     x.owner = o.split(' ')[0];
     if (x.owner === 'task' && task) task.scopes.at(-1)?.conns.push(() => free(id));
     else if (x.owner === 'surface') h.get(+o.split(' ')[1])?.owned?.push(id);
@@ -98,6 +181,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     const x = h.get(id);
     if (!x) return;
     h.delete(id);
+    bcache.drop(id);
     if (x.kind === 'pipeline') cache.delete(x.key);
     if (x.kind === 'surface') {
       names.delete(x.name);
@@ -146,6 +230,10 @@ export function gpu(files, prefix, root, module, signal, addon) {
     }
     s.w = w;
     s.h = hh;
+    // A new texture under the same id: a new generation, and no old view or bind group.
+    s.gen = (s.gen ?? 0) + 1;
+    s.view = null;
+    if (old) bcache.drop(s.id);
   }
 
   async function surface(d, name, task, ac) {
@@ -221,7 +309,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
       if (!x || !['buffer', 'texture', 'surface'].includes(x.kind)) return stale(ids[i]);
       if ((b.access === 's') !== (x.kind !== 'buffer')) return [9, `binding ${b.slot}: ${x.kind} for access ${b.access}`];
       if (x.kind === 'buffer' && b.stride > 0 && x.len % b.stride) return [9, `binding ${b.slot}: ${x.len} bytes not a multiple of stride ${b.stride}`];
-      entries.push({ binding: b.slot, resource: x.kind === 'buffer' ? { buffer: x.obj } : x.obj?.createView() });
+      entries.push({ binding: b.slot, resource: x.kind === 'buffer' ? { buffer: x.obj } : x.obj && view(x) });
     }
     // The workgroups in each dimension; at most the device's limit in each.
     const groups = [Math.ceil(items[0] / p.wg), items[1] ?? 1, items[2] ?? 1];
@@ -248,16 +336,21 @@ export function gpu(files, prefix, root, module, signal, addon) {
     const [off, len] = text.split('\t').map(Number);
     if (off % 4 || off + len > b.len) return [9, `read ${off}+${len} of ${b.len} bytes (offset: a multiple of 4)`];
     const size = pad4(Math.max(len, 4));
-    const tmp = d.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const tmp = staging.take(d, size);
+    let out;
     try {
       const e = d.createCommandEncoder();
       e.copyBufferToBuffer(b.obj, off, tmp, 0, Math.min(size, b.obj.size - off));
       d.queue.submit([e.finish()]);
-      await Promise.race([tmp.mapAsync(GPUMapMode.READ), aborted(ac)]);
+      await Promise.race([tmp.mapAsync(GPUMapMode.READ, 0, size), aborted(ac)]);
       if (ac.signal.aborted) return [2];
-      return [200, '', new Uint8Array(tmp.getMappedRange()).slice(0, len)];
+      out = new Uint8Array(tmp.getMappedRange(0, size)).slice(0, len);
+      tmp.unmap();
+      return [200, '', out];
     } finally {
-      tmp.destroy();
+      // A canceled or failed map may still run: that buffer is not used again.
+      if (out) staging.give(tmp);
+      else tmp.destroy();
     }
   }
 
@@ -323,7 +416,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
     return (dev ??= open().catch((e) => [11, msg(e)]));
   }
   async function wait(k, num, text, body, task, ac) {
-    if (!k || k > 131 && k < 139) return (await addon(k && k < 136 ? 'render' : 'game')).game(k, num, text, body, ac, { h, get, device, names, free, addon, task, lost: _ => lost, root });
+    if (!k) game = true;
+    if (!k || k > 131 && k < 139) return (await addon(k && k < 136 ? 'render' : 'game')).game(k, num, text, body, ac, { h, get, device, names, free, addon, task, lost: _ => lost, root, cache: bcache, view, errors, staging });
     if (k > 131) return [3, `no GPU kind ${k}`];
     const d = await device();
     if (Array.isArray(d)) return d;
@@ -356,6 +450,11 @@ export function gpu(files, prefix, root, module, signal, addon) {
 export function gpuStats() {
   const out = { handles: 0, buffer: 0, texture: 0, pipeline: 0, surface: 0, task: [] };
   for (const t of tables) for (const [id, x] of t) (out.handles++, out[x.kind]++, x.owner === 'task' && out.task.push(id));
+  // The bind groups of the replay of the lists, with the counter names of the native hosts
+  // (`Service.listStats`): made and dispatched since the page started, both of the last list, and
+  // the groups cached at its end.
+  const sum = (f) => [...tables].reduce((n, t) => n + f(t.binds), 0);
+  out.binds = { bind_groups_made: sum((c) => c.made), dispatches: sum((c) => c.dispatches), last_bind_groups: sum((c) => c.last[0]), last_dispatches: sum((c) => c.last[1]), cached_groups: sum((c) => c.last[2]) };
   return out;
 }
 

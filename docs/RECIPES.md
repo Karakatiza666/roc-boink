@@ -26,11 +26,11 @@ All commands run from the repo root after `scripts/fetch-tools.sh` ([Setup](DEVE
 | [7. macOS](#7-macos) | a native window (AppKit) | none | macos, core, macos vocabulary |
 | [8. Tests: TestHost and specs](#8-tests-testhost-and-specs) | none (a model) | none, or a test server | core; the spec runners |
 
-Hosting a server of recipe 2 or 3: [Hosting](#hosting). Putting a site on a static host: [Deploy a site](#deploy-a-site). One file: [One HTML file](#one-html-file). Using the release bundles instead of this checkout: [Outside this repo](#outside-this-repo).
+Pages with their text in the HTML and no server: [A site on GitHub Pages](#a-site-on-github-pages). Hosting a server of recipe 2 or 3: [Hosting](#hosting). Putting a site on a static host: [Deploy a site](#deploy-a-site). One file: [One HTML file](#one-html-file). Using the release bundles instead of this checkout: [Outside this repo](#outside-this-repo).
 
 ## 1. SPA on the web platform
 
-The page mounts the app from its templates in the browser. Nothing is rendered before the wasm runs.
+The page mounts the app from its templates in the browser. Nothing is rendered before the wasm runs. (With [static export](GUIDE.md#static-export), `boink build` renders each page into its HTML file: [A site on GitHub Pages](#a-site-on-github-pages).)
 
 ### While you develop
 
@@ -491,7 +491,7 @@ tools/zig/zig build web-apps
 node scripts/prerender.mjs build/speed/hydrate.wasm build/speed/hydrate.html
 ```
 
-This is what tests hydration in this repo (`examples/hydrate_l3/specs`, `examples/hydrate_repair_l3/specs`, run by `tools/zig/zig build spec-web`). It is not a way to deploy changing content: the page is fixed at build time, effects of `init!` do not run, and a release wasm has no static render (its output is empty). For pages that depend on the request or on data, use recipe 3.
+This is what tests hydration in this repo (`examples/hydrate_l3/specs`, `examples/hydrate_repair_l3/specs`, run by `tools/zig/zig build spec-web`). It is not a way to deploy changing content: the page is fixed at build time, effects of `init!` do not run, and a release wasm has no static render (its output is empty). For pages that are known at build time, use [static export](GUIDE.md#static-export). For pages that depend on the request or on data, use recipe 3.
 
 ## 5. Desktop on Blitz
 
@@ -1357,9 +1357,101 @@ The `Http` tasks need JSPI on the web (Chrome and Edge 137, Firefox 153, Safari 
 
 A spec stubs a request on every runner (web, native, Blitz, DVUI): `stub-http URL STATUS BODY` with `:after MS` (the answer comes after MS of the test clock) and `:chunks ("a" "b") :every MS` (a stream), `stub-http-reject`, `expect-request` (URL, method, headers, body, `:count`), `run-effect`, `expect-pending-effects` ([BOINK_SPECS.md](BOINK_SPECS.md)). `examples/api_l3/specs` has the specs of the example.
 
+## A site on GitHub Pages
+
+A documentation site with [static export](GUIDE.md#static-export): each URL is an HTML file with its text, and the app starts on top of it. The example is `examples/export`. A GitHub Actions workflow builds the site and publishes it.
+
+### The app
+
+A project page is at `https://USER.github.io/REPO/`. So `Build.roc` has the base `/REPO` and the origin `https://USER.github.io`. (A site at the root of its host, such as `USER.github.io`, has no `.base`.)
+
+```roc
+build : Build
+build = Build.{ web: Web.site("dist").base("/REPO").export({ origin: "https://USER.github.io" }) }
+```
+
+The header of `app.roc` names the bundles of one roc-boink release (its `header.roc`), and the header of `Build.roc` names `roc-boink-plugin` and `roc-boink-plugin-api` of the same release (its `urls.txt`). Static export needs a release newer than 0.0.9. The markdown plugin is not in the releases: a site that uses it builds only with a checkout of roc-boink.
+
+Give each page with a parameter its [`pages`](GUIDE.md#which-pages-get-a-file). GitHub Pages has no rewrites: a URL with no file gets `404.html` with status 404.
+
+### The workflow
+
+In the settings of the repository, under Pages, set the source to "GitHub Actions". Then add `.github/workflows/pages.yml`. Here `app.roc` is in the root of the repository:
+
+```yaml
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+env:
+  # One roc-boink release with static export, the SHA-256 of its x86_64 Linux archive (the line
+  # of that file in SHA256SUMS of the release), and the Roc nightly of its header.roc.
+  BOINK_VERSION: "X.Y.Z"
+  BOINK_SHA256: "the 64 digits from SHA256SUMS"
+  ROC_NIGHTLY: "YYYY-MM-DD-HASH"
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      - name: Fetch Roc and boink
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dl/roc" "$RUNNER_TEMP/boink" "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/dl/roc.tar.gz" \
+            "https://github.com/roc-lang/nightlies/releases/download/nightly-$ROC_NIGHTLY/roc_nightly-linux_x86_64-$ROC_NIGHTLY.tar.gz"
+          tar -xzf "$RUNNER_TEMP/dl/roc.tar.gz" -C "$RUNNER_TEMP/dl/roc"
+          cp "$(find "$RUNNER_TEMP/dl/roc" -type f -name roc | head -1)" "$RUNNER_TEMP/bin/roc"
+          archive="boink-$BOINK_VERSION-x86_64-linux.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/dl/$archive" \
+            "https://github.com/Karakatiza666/roc-boink/releases/download/$BOINK_VERSION/$archive"
+          echo "$BOINK_SHA256  $RUNNER_TEMP/dl/$archive" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/dl/$archive" -C "$RUNNER_TEMP/boink"
+          cp "$(find "$RUNNER_TEMP/boink" -type f -name boink | head -1)" "$RUNNER_TEMP/bin/boink"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build the site
+        run: boink build app.roc
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+```
+
+`boink build` stops with a message and a non-zero exit code when a page crashes, so a broken site is not published. The artifact leaves out files whose name starts with a dot (`.nojekyll`, `.htaccess`): a deploy by Actions does not need them.
+
+### After the first deploy
+
+| Check | Expected |
+|---|---|
+| A page of the site, with JavaScript off | The text shows |
+| A link from one page to another | The menu stays, and the page is not loaded again |
+| A URL with no page | The not-found page, status 404 |
+| `sitemap.xml` under the base | One line for each page |
+
 ## Deploy a site
 
-`boink build app.roc` writes the site ([Release build](#release-build-any-static-host)). Upload the directory to a static host. A static host answers a URL with a file, so a routed app needs one more thing: an answer for the URLs that have no file. This recipe has the steps for each host.
+`boink build app.roc` writes the site ([Release build](#release-build-any-static-host)). Upload the directory to a static host. A static host answers a URL with a file, so a routed app needs one more thing: an answer for the URLs that have no file. This recipe has the steps for each host. With [static export](GUIDE.md#static-export) each rendered page has a file of its own, and a route with `pages` needs no rewrite.
 
 ### The three answers
 
@@ -1395,7 +1487,7 @@ note: Azure cannot rewrite [[lang]]/docs (a parameter before a static segment, o
 | GitLab Pages | `_redirects` | 200 | `404.html`, 404 | 200 rewrites with placeholders and splats |
 | Azure Static Web Apps | `staticwebapp.config.json` | 200 | `404.html`, 404 | A wildcard is only at the end of a route, so `[id]` becomes `prefix/*` (deeper URLs also get 200) and a pattern with a parameter before a static segment (`[[lang]]/docs`) has no rule: those URLs get 404 with the right page. The summary names such routes |
 | Apache (`AllowOverride`) | `.htaccess` | 200 | `404.html`, 404 | Inert where `AllowOverride None` |
-| GitHub Pages | `.nojekyll` | `404.html`, **404** | `404.html`, 404 | No rewrites exist. The app shows the right page, but the status is 404, so a crawler may skip these pages: use [recipe 3](#3-ssr-with-hydration) for pages that must be indexed. `.nojekyll` keeps `_boink/` (Jekyll drops directories that start with `_`) |
+| GitHub Pages | `.nojekyll` | `404.html`, **404** | `404.html`, 404 | No rewrites exist. The app shows the right page, but the status is 404, so a crawler may skip these pages: for pages that must be indexed use [static export](#a-site-on-github-pages) (each value of `pages` then has a file, status 200) or [recipe 3](#3-ssr-with-hydration). `.nojekyll` keeps `_boink/` (Jekyll drops directories that start with `_`) |
 
 ### Hosts that read their config from the project
 
@@ -1533,7 +1625,7 @@ A project can use [roc-blueprint](https://github.com/lukewilliamboswell/roc-blue
 
 ## Markdown pages
 
-The markdown plugin (`plugins/markdown`) makes each `.md` file beside `app.roc` a component. The complete example is `examples/docs_md`: three pages and a template that shows them. Rules: [GUIDE.md](GUIDE.md#the-markdown-plugin).
+The markdown plugin (`plugins/markdown`) makes each `.md` file beside `app.roc` a component, except `README.md`. The complete example is `examples/docs_md`: three pages and a template that shows them. Rules: [GUIDE.md](GUIDE.md#the-markdown-plugin).
 
 ### The plugin
 

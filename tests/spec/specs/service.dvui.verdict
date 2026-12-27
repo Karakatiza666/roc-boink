@@ -1,4 +1,4 @@
-test "service: a kept state, order, close, two services, a crash, a failed start"
+test "service: a kept state, order, close, two services, a crash, a failed start, a fork"
 ok 1 click css "#count"
 ok 2 await-work
 ok 3 expect-text css "#log" "count: 5 8 8 refused"
@@ -14,5 +14,8 @@ ok 12 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost
 ok 13 click css "#picky"
 ok 14 await-work
 ok 15 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost: boom in a service refused, missing: lost: no service missing, picky: lost: no start bytes"
-ok 16 expect-law
-passed 16 of 16
+ok 16 click css "#fork"
+ok 17 await-work
+ok 18 expect-text css "#log" "count: 5 8 8 refused, two: 1 11 2 12, boom: 1 lost: boom in a service refused, missing: lost: no service missing, picky: lost: no start bytes, fork: 6 8 10 zero 12 lost: boom in a chunk refused same"
+ok 19 expect-law
+passed 19 of 19

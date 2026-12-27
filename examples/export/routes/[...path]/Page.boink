@@ -1,0 +1,5 @@
+<div id="lost">
+	<boink:title>Not found</boink:title>
+	<h1>Not found</h1>
+	<p>Nothing is at <code>/{Str.join_with(params.path, "/")}</code>. <a href={Route.href(Index)}>Go to the home page.</a></p>
+</div>

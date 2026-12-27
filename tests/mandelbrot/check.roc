@@ -8,8 +8,8 @@
 # Usage, from the repo root: roc build --opt=speed tests/mandelbrot/check.roc --output=<dir>/check && <dir>/check [name]
 # (a name: only the views that have it).
 app [main!] {
-	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.1/8pNJi8Y5LVPb2xhzW3pax5EVSuKXzYfCHZqpDSMTfoUw.tar.zst",
-	floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst",
+	bigfloat: "https://github.com/Karakatiza666/roc-bigfloat/releases/download/0.1.2/GF5UGP98BN1RekecLkpGTx2zDgpSQf1UxWozovFeMk2i.tar.zst",
+	floatexp: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.1/A8bKnpcZ6uxcRnyEDW9kecojKZVj9k24k4KpfaWsEdqm.tar.zst",
 	mandelbrot: "../../packages/mandelbrot/main.roc",
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.33.0/Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2.tar.zst",
 }
@@ -46,6 +46,7 @@ views = [
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -40 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -46 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -52 },
+	{ name: "spiral", re: spiral_re, im: spiral_im, e: -58 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -60 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -90 },
 	{ name: "spiral", re: spiral_re, im: spiral_im, e: -142 },

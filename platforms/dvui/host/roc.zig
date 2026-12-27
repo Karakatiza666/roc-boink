@@ -39,6 +39,50 @@ inline fn count(len: usize) void {
     if (!counting) return;
     frame_allocs += 1;
     frame_bytes += len;
+    @import("framestats").note(len);
+}
+
+/// The spec hosts: every live Roc allocation, its start and length, so the frame counters can
+/// find the heap parts of the model (perf-010 T5, `allocOf`). Job threads allocate too.
+const Live = struct {
+    var busy: std.atomic.Value(bool) = .init(false);
+    var map: std.AutoHashMapUnmanaged(usize, usize) = .empty;
+
+    /// A spin lock: held for one map operation.
+    fn lock() void {
+        while (busy.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+    }
+
+    fn unlock() void {
+        busy.store(false, .release);
+    }
+
+    fn add(p: ?*anyopaque, len: usize) void {
+        if (!counting) return;
+        const a = p orelse return;
+        lock();
+        defer unlock();
+        map.put(std.heap.page_allocator, @intFromPtr(a), len) catch {};
+    }
+
+    fn drop(p: ?*anyopaque) void {
+        if (!counting) return;
+        const a = p orelse return;
+        lock();
+        defer unlock();
+        _ = map.remove(@intFromPtr(a));
+    }
+};
+
+/// The Roc allocation whose data starts at `data` (its reference count in the word before):
+/// its start and length; null for anything else (the spec hosts only).
+pub fn allocOf(data: usize) ?struct { start: usize, len: usize } {
+    if (!counting or data < 16 or data % @sizeOf(usize) != 0) return null;
+    Live.lock();
+    defer Live.unlock();
+    // The data of an allocation follows its reference count, at 8 or 16 (16-byte alignment).
+    inline for (.{ 8, 16 }) |d| if (Live.map.get(data - d)) |len| if (len > d) return .{ .start = data - d, .len = len };
+    return null;
 }
 
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) ?*anyopaque {
@@ -58,6 +102,7 @@ export fn roc_alloc(len: usize, alignment: usize) callconv(.c) ?*anyopaque {
     _ = live.fetchAdd(1, .monotonic);
     _ = total.fetchAdd(1, .monotonic);
     count(len);
+    Live.add(p, len);
     return p;
 }
 
@@ -66,6 +111,7 @@ export fn roc_dealloc(p: ?*anyopaque, alignment: usize) callconv(.c) void {
     guard.enterHost();
     defer guard.leaveHost();
     _ = live.fetchSub(1, .monotonic);
+    Live.drop(p);
     free(p);
 }
 
@@ -76,10 +122,13 @@ export fn roc_realloc(p: ?*anyopaque, n: usize, alignment: usize) callconv(.c) ?
     const job = jobs.onJob();
     if (job) |t| jobs.check(t);
     count(n);
-    return realloc(p, n) orelse {
+    Live.drop(p);
+    const q = realloc(p, n) orelse {
         if (job) |t| jobs.lost(t, "out of memory");
         guard.fatal("out of memory");
     };
+    Live.add(q, n);
+    return q;
 }
 
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {

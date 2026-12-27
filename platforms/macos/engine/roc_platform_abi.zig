@@ -1191,6 +1191,224 @@ comptime {
     }
 }
 
+/// Element type for __AnonStruct_22ff8545eaaefe89
+pub const __AnonStruct_22ff8545eaaefe89 = if (@sizeOf(usize) == 4) extern struct {
+    stamp: u64,
+    answer: RocListWith(u8, false),
+    chunks: RocList(RocListWith(u8, false)),
+    consts: RocListWith(u8, false),
+    join: TryType88,
+    run: Service_for_hostArg0Result,
+    shared: RocListWith(u8, false),
+    kernel: u32,
+    service: u32,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.answer.decref(roc_host);
+        decrefListOfListOfType86(value.chunks, roc_host);
+        value.consts.decref(roc_host);
+        value.join.decref(roc_host);
+        value.run.decref(roc_host);
+        value.shared.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.answer.incref(amount);
+        value.chunks.incref(amount);
+        value.consts.incref(amount);
+        value.join.incref(amount);
+        value.run.incref(amount);
+        value.shared.incref(amount);
+    }
+} else extern struct {
+    stamp: u64,
+    answer: RocListWith(u8, false),
+    chunks: RocList(RocListWith(u8, false)),
+    consts: RocListWith(u8, false),
+    join: TryType88,
+    run: Service_for_hostArg0Result,
+    shared: RocListWith(u8, false),
+    kernel: u32,
+    service: u32,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        value.answer.decref(roc_host);
+        decrefListOfListOfType86(value.chunks, roc_host);
+        value.consts.decref(roc_host);
+        value.join.decref(roc_host);
+        value.run.decref(roc_host);
+        value.shared.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.answer.incref(amount);
+        value.chunks.incref(amount);
+        value.consts.incref(amount);
+        value.join.incref(amount);
+        value.run.incref(amount);
+        value.shared.incref(amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_22ff8545eaaefe89) != 144) @compileError("__AnonStruct_22ff8545eaaefe89 size mismatch");
+        if (@alignOf(__AnonStruct_22ff8545eaaefe89) != 8) @compileError("__AnonStruct_22ff8545eaaefe89 alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_22ff8545eaaefe89) != 80) @compileError("__AnonStruct_22ff8545eaaefe89 size mismatch");
+        if (@alignOf(__AnonStruct_22ff8545eaaefe89) != 8) @compileError("__AnonStruct_22ff8545eaaefe89 alignment mismatch");
+    }
+}
+
+/// Element type for Worker.Run
+pub const WorkerRun = if (@sizeOf(usize) == 4) extern struct {
+    next: RocErasedCallable,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        decrefErasedCallable(value.next, roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        increfErasedCallable(value.next, amount);
+    }
+} else extern struct {
+    next: RocErasedCallable,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        decrefErasedCallable(value.next, roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        increfErasedCallable(value.next, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(WorkerRun) != 8) @compileError("WorkerRun size mismatch");
+        if (@alignOf(WorkerRun) != 8) @compileError("WorkerRun alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(WorkerRun) != 4) @compileError("WorkerRun size mismatch");
+        if (@alignOf(WorkerRun) != 4) @compileError("WorkerRun alignment mismatch");
+    }
+}
+
+/// Element type for __AnonStruct_b0d13497a2a21969
+pub const __AnonStruct_b0d13497a2a21969 = if (@sizeOf(usize) == 4) extern struct {
+    stamp: u64,
+    chunks: RocList(RocListWith(u8, false)),
+    consts: RocListWith(u8, false),
+    join: WorkerJoin,
+    shared: RocListWith(u8, false),
+    kernel: u32,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        decrefListOfListOfType98(value.chunks, roc_host);
+        value.consts.decref(roc_host);
+        value.join.decref(roc_host);
+        value.shared.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.chunks.incref(amount);
+        value.consts.incref(amount);
+        value.join.incref(amount);
+        value.shared.incref(amount);
+    }
+} else extern struct {
+    stamp: u64,
+    chunks: RocList(RocListWith(u8, false)),
+    consts: RocListWith(u8, false),
+    join: WorkerJoin,
+    shared: RocListWith(u8, false),
+    kernel: u32,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        decrefListOfListOfType98(value.chunks, roc_host);
+        value.consts.decref(roc_host);
+        value.join.decref(roc_host);
+        value.shared.decref(roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.chunks.incref(amount);
+        value.consts.incref(amount);
+        value.join.incref(amount);
+        value.shared.incref(amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_b0d13497a2a21969) != 96) @compileError("__AnonStruct_b0d13497a2a21969 size mismatch");
+        if (@alignOf(__AnonStruct_b0d13497a2a21969) != 8) @compileError("__AnonStruct_b0d13497a2a21969 alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_b0d13497a2a21969) != 56) @compileError("__AnonStruct_b0d13497a2a21969 size mismatch");
+        if (@alignOf(__AnonStruct_b0d13497a2a21969) != 8) @compileError("__AnonStruct_b0d13497a2a21969 alignment mismatch");
+    }
+}
+
+/// Element type for Worker.Join
+pub const WorkerJoin = if (@sizeOf(usize) == 4) extern struct {
+    go: RocErasedCallable,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        decrefErasedCallable(value.go, roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        increfErasedCallable(value.go, amount);
+    }
+} else extern struct {
+    go: RocErasedCallable,
+    /// Recursively decrement Roc-owned fields.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        const value = self;
+        decrefErasedCallable(value.go, roc_host);
+    }
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        increfErasedCallable(value.go, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(WorkerJoin) != 8) @compileError("WorkerJoin size mismatch");
+        if (@alignOf(WorkerJoin) != 8) @compileError("WorkerJoin alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(WorkerJoin) != 4) @compileError("WorkerJoin size mismatch");
+        if (@alignOf(WorkerJoin) != 4) @compileError("WorkerJoin alignment mismatch");
+    }
+}
+
 /// Element type for __AnonStruct_6fe04a0a03434e97
 pub const __AnonStruct_6fe04a0a03434e97 = if (@sizeOf(usize) == 4) extern struct {
     out: __AnonStruct_f29cdf8870298174,
@@ -1437,7 +1655,7 @@ comptime {
 
 /// Element type for __AnonStruct_4988f2abacb09b0d
 pub const __AnonStruct_4988f2abacb09b0d = if (@sizeOf(usize) == 4) extern struct {
-    _0: Service_for_hostArg0Result,
+    _0: Kernel_for_hostArg2Result,
     _1: RocListWith(u8, false),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
@@ -1453,7 +1671,7 @@ pub const __AnonStruct_4988f2abacb09b0d = if (@sizeOf(usize) == 4) extern struct
         value._1.incref(amount);
     }
 } else extern struct {
-    _0: Service_for_hostArg0Result,
+    _0: Kernel_for_hostArg2Result,
     _1: RocListWith(u8, false),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
@@ -1481,89 +1699,293 @@ comptime {
     }
 }
 
-/// Element type for Worker.Run
-pub const WorkerRun = if (@sizeOf(usize) == 4) extern struct {
-    next: RocErasedCallable,
+/// Element type for __AnonStruct_35f13644b64f8234
+pub const __AnonStruct_35f13644b64f8234 = if (@sizeOf(usize) == 4) extern struct {
+    _0: WorkerLane,
+    _1: RocListWith(u8, false),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        decrefErasedCallable(value.next, roc_host);
+        value._0.decref(roc_host);
+        value._1.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        increfErasedCallable(value.next, amount);
+        value._0.incref(amount);
+        value._1.incref(amount);
     }
 } else extern struct {
-    next: RocErasedCallable,
+    _0: WorkerLane,
+    _1: RocListWith(u8, false),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        decrefErasedCallable(value.next, roc_host);
+        value._0.decref(roc_host);
+        value._1.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        increfErasedCallable(value.next, amount);
+        value._0.incref(amount);
+        value._1.incref(amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(WorkerRun) != 8) @compileError("WorkerRun size mismatch");
-        if (@alignOf(WorkerRun) != 8) @compileError("WorkerRun alignment mismatch");
+        if (@sizeOf(__AnonStruct_35f13644b64f8234) != 32) @compileError("__AnonStruct_35f13644b64f8234 size mismatch");
+        if (@alignOf(__AnonStruct_35f13644b64f8234) != 8) @compileError("__AnonStruct_35f13644b64f8234 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(WorkerRun) != 4) @compileError("WorkerRun size mismatch");
-        if (@alignOf(WorkerRun) != 4) @compileError("WorkerRun alignment mismatch");
+        if (@sizeOf(__AnonStruct_35f13644b64f8234) != 16) @compileError("__AnonStruct_35f13644b64f8234 size mismatch");
+        if (@alignOf(__AnonStruct_35f13644b64f8234) != 4) @compileError("__AnonStruct_35f13644b64f8234 alignment mismatch");
     }
 }
 
-/// Element type for __AnonStruct_c22c5389265fe145
-pub const __AnonStruct_c22c5389265fe145 = if (@sizeOf(usize) == 4) extern struct {
-    _0: WorkerRun,
-    _1: RocListWith(u8, false),
+/// Element type for Worker.Lane
+pub const WorkerLane = if (@sizeOf(usize) == 4) extern struct {
+    run: RocErasedCallable,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value._0.decref(roc_host);
-        value._1.decref(roc_host);
+        decrefErasedCallable(value.run, roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value._0.incref(amount);
-        value._1.incref(amount);
+        increfErasedCallable(value.run, amount);
     }
 } else extern struct {
-    _0: WorkerRun,
-    _1: RocListWith(u8, false),
+    run: RocErasedCallable,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value._0.decref(roc_host);
-        value._1.decref(roc_host);
+        decrefErasedCallable(value.run, roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value._0.incref(amount);
-        value._1.incref(amount);
+        increfErasedCallable(value.run, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_c22c5389265fe145) != 32) @compileError("__AnonStruct_c22c5389265fe145 size mismatch");
-        if (@alignOf(__AnonStruct_c22c5389265fe145) != 8) @compileError("__AnonStruct_c22c5389265fe145 alignment mismatch");
+        if (@sizeOf(WorkerLane) != 8) @compileError("WorkerLane size mismatch");
+        if (@alignOf(WorkerLane) != 8) @compileError("WorkerLane alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_c22c5389265fe145) != 16) @compileError("__AnonStruct_c22c5389265fe145 size mismatch");
-        if (@alignOf(__AnonStruct_c22c5389265fe145) != 4) @compileError("__AnonStruct_c22c5389265fe145 alignment mismatch");
+        if (@sizeOf(WorkerLane) != 4) @compileError("WorkerLane size mismatch");
+        if (@alignOf(WorkerLane) != 4) @compileError("WorkerLane alignment mismatch");
+    }
+}
+
+/// Tag discriminant for Try.
+pub const TryType88Tag = enum(u8) {
+    Err = 0,
+    Ok = 1,
+};
+
+/// Payload union for Try.
+pub const TryType88Payload = extern union {
+    err: [0]u8,
+    ok: RocErasedCallable,
+};
+
+/// Tag union: Try
+pub const TryType88 = if (@sizeOf(usize) == 4) extern struct {
+    payload: [4]u8 align(4),
+    tag: TryType88Tag,
+    pub fn payload_ok(self: *const @This()) RocErasedCallable {
+        const ptr: *const RocErasedCallable = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefTryType88(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfTryType88(self, amount);
+    }
+} else extern struct {
+    payload: TryType88Payload,
+    tag: TryType88Tag,
+    pub fn payload_ok(self: *const @This()) RocErasedCallable {
+        return self.payload.ok;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefTryType88(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfTryType88(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(TryType88) != 16) @compileError("TryType88 size mismatch");
+        if (@alignOf(TryType88) != 8) @compileError("TryType88 alignment mismatch");
+        if (@offsetOf(TryType88, "tag") != 8) @compileError("TryType88 tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(TryType88) != 8) @compileError("TryType88 size mismatch");
+        if (@alignOf(TryType88) != 4) @compileError("TryType88 alignment mismatch");
+        if (@offsetOf(TryType88, "tag") != 4) @compileError("TryType88 tag offset mismatch");
+    }
+}
+
+/// Payload struct for Answer variant.
+pub const AnswerOrSplitAnswerPayload = if (@sizeOf(usize) == 4) extern struct {
+    _0: WorkerRun,
+    _1: RocListWith(u8, false),
+} else extern struct {
+    _0: WorkerRun,
+    _1: RocListWith(u8, false),
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(AnswerOrSplitAnswerPayload) != 32) @compileError("AnswerOrSplitAnswerPayload size mismatch");
+        if (@alignOf(AnswerOrSplitAnswerPayload) != 8) @compileError("AnswerOrSplitAnswerPayload alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(AnswerOrSplitAnswerPayload) != 16) @compileError("AnswerOrSplitAnswerPayload size mismatch");
+        if (@alignOf(AnswerOrSplitAnswerPayload) != 4) @compileError("AnswerOrSplitAnswerPayload alignment mismatch");
+    }
+}
+
+/// Tag discriminant for AnswerOrSplit.
+pub const AnswerOrSplitTag = enum(u8) {
+    Answer = 0,
+    Split = 1,
+};
+
+/// Payload union for AnswerOrSplit.
+pub const AnswerOrSplitPayload = extern union {
+    answer: AnswerOrSplitAnswerPayload,
+    split: __AnonStruct_b0d13497a2a21969,
+};
+
+/// Tag union: AnswerOrSplit
+pub const AnswerOrSplit = if (@sizeOf(usize) == 4) extern struct {
+    payload: [56]u8 align(8),
+    tag: AnswerOrSplitTag,
+    pub fn payload_answer(self: *const @This()) AnswerOrSplitAnswerPayload {
+        const ptr: *const AnswerOrSplitAnswerPayload = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_split(self: *const @This()) __AnonStruct_b0d13497a2a21969 {
+        const ptr: *const __AnonStruct_b0d13497a2a21969 = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefAnswerOrSplit(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfAnswerOrSplit(self, amount);
+    }
+} else extern struct {
+    payload: AnswerOrSplitPayload,
+    tag: AnswerOrSplitTag,
+    pub fn payload_answer(self: *const @This()) AnswerOrSplitAnswerPayload {
+        return self.payload.answer;
+    }
+    pub fn payload_split(self: *const @This()) __AnonStruct_b0d13497a2a21969 {
+        return self.payload.split;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefAnswerOrSplit(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfAnswerOrSplit(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(AnswerOrSplit) != 104) @compileError("AnswerOrSplit size mismatch");
+        if (@alignOf(AnswerOrSplit) != 8) @compileError("AnswerOrSplit alignment mismatch");
+        if (@offsetOf(AnswerOrSplit, "tag") != 96) @compileError("AnswerOrSplit tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(AnswerOrSplit) != 64) @compileError("AnswerOrSplit size mismatch");
+        if (@alignOf(AnswerOrSplit) != 8) @compileError("AnswerOrSplit alignment mismatch");
+        if (@offsetOf(AnswerOrSplit, "tag") != 56) @compileError("AnswerOrSplit tag offset mismatch");
+    }
+}
+
+/// Tag discriminant for Try.
+pub const Service_for_hostArg0ResultTag = enum(u8) {
+    Err = 0,
+    Ok = 1,
+};
+
+/// Payload union for Try.
+pub const Service_for_hostArg0ResultPayload = extern union {
+    err: [0]u8,
+    ok: RocErasedCallable,
+};
+
+/// Tag union: Try
+pub const Service_for_hostArg0Result = if (@sizeOf(usize) == 4) extern struct {
+    payload: [4]u8 align(4),
+    tag: Service_for_hostArg0ResultTag,
+    pub fn payload_ok(self: *const @This()) RocErasedCallable {
+        const ptr: *const RocErasedCallable = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefService_for_hostArg0Result(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfService_for_hostArg0Result(self, amount);
+    }
+} else extern struct {
+    payload: Service_for_hostArg0ResultPayload,
+    tag: Service_for_hostArg0ResultTag,
+    pub fn payload_ok(self: *const @This()) RocErasedCallable {
+        return self.payload.ok;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefService_for_hostArg0Result(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfService_for_hostArg0Result(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(Service_for_hostArg0Result) != 16) @compileError("Service_for_hostArg0Result size mismatch");
+        if (@alignOf(Service_for_hostArg0Result) != 8) @compileError("Service_for_hostArg0Result alignment mismatch");
+        if (@offsetOf(Service_for_hostArg0Result, "tag") != 8) @compileError("Service_for_hostArg0Result tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(Service_for_hostArg0Result) != 8) @compileError("Service_for_hostArg0Result size mismatch");
+        if (@alignOf(Service_for_hostArg0Result) != 4) @compileError("Service_for_hostArg0Result alignment mismatch");
+        if (@offsetOf(Service_for_hostArg0Result, "tag") != 4) @compileError("Service_for_hostArg0Result tag offset mismatch");
     }
 }
 
@@ -1592,6 +2014,72 @@ comptime {
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(ContinueOrIdle) != 1) @compileError("ContinueOrIdle size mismatch");
         if (@alignOf(ContinueOrIdle) != 1) @compileError("ContinueOrIdle alignment mismatch");
+    }
+}
+
+/// Tag discriminant for Try.
+pub const Job_for_hostResultTag = enum(u8) {
+    Err = 0,
+    Ok = 1,
+};
+
+/// Payload union for Try.
+pub const Job_for_hostResultPayload = extern union {
+    err: RocStr,
+    ok: RocListWith(u8, false),
+};
+
+/// Tag union: Try
+pub const Job_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(4),
+    tag: Job_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_ok(self: *const @This()) RocListWith(u8, false) {
+        const ptr: *const RocListWith(u8, false) = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefJob_for_hostResult(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfJob_for_hostResult(self, amount);
+    }
+} else extern struct {
+    payload: Job_for_hostResultPayload,
+    tag: Job_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        return self.payload.err;
+    }
+    pub fn payload_ok(self: *const @This()) RocListWith(u8, false) {
+        return self.payload.ok;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefJob_for_hostResult(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfJob_for_hostResult(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(Job_for_hostResult) != 32) @compileError("Job_for_hostResult size mismatch");
+        if (@alignOf(Job_for_hostResult) != 8) @compileError("Job_for_hostResult alignment mismatch");
+        if (@offsetOf(Job_for_hostResult, "tag") != 24) @compileError("Job_for_hostResult tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(Job_for_hostResult) != 16) @compileError("Job_for_hostResult size mismatch");
+        if (@alignOf(Job_for_hostResult) != 4) @compileError("Job_for_hostResult alignment mismatch");
+        if (@offsetOf(Job_for_hostResult, "tag") != 12) @compileError("Job_for_hostResult tag offset mismatch");
     }
 }
 
@@ -1726,61 +2214,61 @@ comptime {
 }
 
 /// Tag discriminant for Try.
-pub const Service_for_hostArg0ResultTag = enum(u8) {
+pub const Kernel_for_hostArg2ResultTag = enum(u8) {
     Err = 0,
     Ok = 1,
 };
 
 /// Payload union for Try.
-pub const Service_for_hostArg0ResultPayload = extern union {
+pub const Kernel_for_hostArg2ResultPayload = extern union {
     err: [0]u8,
-    ok: *WorkerRun,
+    ok: RocErasedCallable,
 };
 
 /// Tag union: Try
-pub const Service_for_hostArg0Result = if (@sizeOf(usize) == 4) extern struct {
+pub const Kernel_for_hostArg2Result = if (@sizeOf(usize) == 4) extern struct {
     payload: [4]u8 align(4),
-    tag: Service_for_hostArg0ResultTag,
-    pub fn payload_ok(self: *const @This()) *WorkerRun {
-        const ptr: *const *WorkerRun = @ptrCast(@alignCast(&self.payload));
+    tag: Kernel_for_hostArg2ResultTag,
+    pub fn payload_ok(self: *const @This()) RocErasedCallable {
+        const ptr: *const RocErasedCallable = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefService_for_hostArg0Result(self, roc_host);
+        decrefKernel_for_hostArg2Result(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfService_for_hostArg0Result(self, amount);
+        increfKernel_for_hostArg2Result(self, amount);
     }
 } else extern struct {
-    payload: Service_for_hostArg0ResultPayload,
-    tag: Service_for_hostArg0ResultTag,
-    pub fn payload_ok(self: *const @This()) *WorkerRun {
+    payload: Kernel_for_hostArg2ResultPayload,
+    tag: Kernel_for_hostArg2ResultTag,
+    pub fn payload_ok(self: *const @This()) RocErasedCallable {
         return self.payload.ok;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefService_for_hostArg0Result(self, roc_host);
+        decrefKernel_for_hostArg2Result(self, roc_host);
     }
 
     /// Increment Roc-owned payloads.
     pub fn incref(self: @This(), amount: isize) void {
-        increfService_for_hostArg0Result(self, amount);
+        increfKernel_for_hostArg2Result(self, amount);
     }
 };
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(Service_for_hostArg0Result) != 16) @compileError("Service_for_hostArg0Result size mismatch");
-        if (@alignOf(Service_for_hostArg0Result) != 8) @compileError("Service_for_hostArg0Result alignment mismatch");
-        if (@offsetOf(Service_for_hostArg0Result, "tag") != 8) @compileError("Service_for_hostArg0Result tag offset mismatch");
+        if (@sizeOf(Kernel_for_hostArg2Result) != 16) @compileError("Kernel_for_hostArg2Result size mismatch");
+        if (@alignOf(Kernel_for_hostArg2Result) != 8) @compileError("Kernel_for_hostArg2Result alignment mismatch");
+        if (@offsetOf(Kernel_for_hostArg2Result, "tag") != 8) @compileError("Kernel_for_hostArg2Result tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(Service_for_hostArg0Result) != 8) @compileError("Service_for_hostArg0Result size mismatch");
-        if (@alignOf(Service_for_hostArg0Result) != 4) @compileError("Service_for_hostArg0Result alignment mismatch");
-        if (@offsetOf(Service_for_hostArg0Result, "tag") != 4) @compileError("Service_for_hostArg0Result tag offset mismatch");
+        if (@sizeOf(Kernel_for_hostArg2Result) != 8) @compileError("Kernel_for_hostArg2Result size mismatch");
+        if (@alignOf(Kernel_for_hostArg2Result) != 4) @compileError("Kernel_for_hostArg2Result alignment mismatch");
+        if (@offsetOf(Kernel_for_hostArg2Result, "tag") != 4) @compileError("Kernel_for_hostArg2Result tag offset mismatch");
     }
 }
 
@@ -1927,17 +2415,29 @@ pub const HostWriteArgs = extern struct {
 pub const HostCall = __AnonStruct_9106d6e78a7e5106;
 pub const HostSettleArg1 = Template;
 pub const TemplateOps = __AnonStruct_abc85d7b07eebe63;
+pub const Fork_join_for_host = __AnonStruct_22ff8545eaaefe89;
+pub const Fork_join_for_hostJoinResult = TryType88;
+pub const Fork_join_for_hostJoinResultPayload = TryType88Payload;
+pub const Fork_join_for_hostJoinResultTag = TryType88Tag;
+pub const Fork_join_for_hostRunResult = Service_for_hostArg0Result;
+pub const Fork_join_for_hostRunResultPayload = Service_for_hostArg0ResultPayload;
+pub const Fork_join_for_hostRunResultTag = Service_for_hostArg0ResultTag;
 pub const Frame_for_hostArg1 = __AnonStruct_7b4b272252381730;
 pub const Frame_for_host = __AnonStruct_6fe04a0a03434e97;
 pub const Frame_for_hostOut = __AnonStruct_f29cdf8870298174;
 pub const Frame_spec_for_host = __AnonStruct_7671c1f55cb118a9;
 pub const Frame_spec_for_hostSpec = __AnonStruct_ee22235666e4744d;
-pub const Service_for_hostArg0Ok = WorkerRun;
-pub const Service_for_host = __AnonStruct_4988f2abacb09b0d;
-pub const Service_for_host0Result = Service_for_hostArg0Result;
-pub const Service_for_host0ResultPayload = Service_for_hostArg0ResultPayload;
-pub const Service_for_host0ResultTag = Service_for_hostArg0ResultTag;
-pub const Service_for_host0Ok = WorkerRun;
+pub const Kernel_for_host = __AnonStruct_4988f2abacb09b0d;
+pub const Kernel_for_host0Result = Kernel_for_hostArg2Result;
+pub const Kernel_for_host0ResultPayload = Kernel_for_hostArg2ResultPayload;
+pub const Kernel_for_host0ResultTag = Kernel_for_hostArg2ResultTag;
+pub const Service_for_host = __AnonStruct_22ff8545eaaefe89;
+pub const Service_for_hostJoinResult = TryType88;
+pub const Service_for_hostJoinResultPayload = TryType88Payload;
+pub const Service_for_hostJoinResultTag = TryType88Tag;
+pub const Service_for_hostRunResult = Service_for_hostArg0Result;
+pub const Service_for_hostRunResultPayload = Service_for_hostArg0ResultPayload;
+pub const Service_for_hostRunResultTag = Service_for_hostArg0ResultTag;
 
 // Generated Refcount Helpers
 
@@ -1965,6 +2465,110 @@ pub const __AnonStruct_abc85d7b07eebe63Release = struct {
     }
 };
 
+pub const __AnonStruct_22ff8545eaaefe89Release = struct {
+    pub fn release(value: __AnonStruct_22ff8545eaaefe89, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefTryType88(value: TryType88, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Err => {},
+        .Ok => {
+            decrefErasedCallable(value.payload_ok(), roc_host);
+        },
+    }
+}
+
+fn increfTryType88(value: TryType88, amount: isize) void {
+    switch (value.tag) {
+        .Err => {},
+        .Ok => {
+            increfErasedCallable(value.payload_ok(), amount);
+        },
+    }
+}
+
+pub const TryType88Release = struct {
+    pub fn release(value: TryType88, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefAnswerOrSplit(value: AnswerOrSplit, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Answer => {
+            const payload = value.payload_answer();
+            payload._0.decref(roc_host);
+            payload._1.decref(roc_host);
+        },
+        .Split => {
+            value.payload_split().decref(roc_host);
+        },
+    }
+}
+
+fn increfAnswerOrSplit(value: AnswerOrSplit, amount: isize) void {
+    switch (value.tag) {
+        .Answer => {
+            const payload = value.payload_answer();
+            payload._0.incref(amount);
+            payload._1.incref(amount);
+        },
+        .Split => {
+            value.payload_split().incref(amount);
+        },
+    }
+}
+
+pub const AnswerOrSplitRelease = struct {
+    pub fn release(value: AnswerOrSplit, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const WorkerRunRelease = struct {
+    pub fn release(value: WorkerRun, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const __AnonStruct_b0d13497a2a21969Release = struct {
+    pub fn release(value: __AnonStruct_b0d13497a2a21969, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+pub const WorkerJoinRelease = struct {
+    pub fn release(value: WorkerJoin, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefService_for_hostArg0Result(value: Service_for_hostArg0Result, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Err => {},
+        .Ok => {
+            decrefErasedCallable(value.payload_ok(), roc_host);
+        },
+    }
+}
+
+fn increfService_for_hostArg0Result(value: Service_for_hostArg0Result, amount: isize) void {
+    switch (value.tag) {
+        .Err => {},
+        .Ok => {
+            increfErasedCallable(value.payload_ok(), amount);
+        },
+    }
+}
+
+pub const Service_for_hostArg0ResultRelease = struct {
+    pub fn release(value: Service_for_hostArg0Result, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
 pub const __AnonStruct_f29cdf8870298174Release = struct {
     pub fn release(value: __AnonStruct_f29cdf8870298174, roc_host: *RocHost) void {
         value.decref(roc_host);
@@ -1985,6 +2589,34 @@ pub const __AnonStruct_7671c1f55cb118a9Release = struct {
 
 pub const __AnonStruct_ee22235666e4744dRelease = struct {
     pub fn release(value: __AnonStruct_ee22235666e4744d, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
+fn decrefJob_for_hostResult(value: Job_for_hostResult, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .Err => {
+            value.payload_err().decref(roc_host);
+        },
+        .Ok => {
+            value.payload_ok().decref(roc_host);
+        },
+    }
+}
+
+fn increfJob_for_hostResult(value: Job_for_hostResult, amount: isize) void {
+    switch (value.tag) {
+        .Err => {
+            value.payload_err().incref(amount);
+        },
+        .Ok => {
+            value.payload_ok().incref(amount);
+        },
+    }
+}
+
+pub const Job_for_hostResultRelease = struct {
+    pub fn release(value: Job_for_hostResult, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -2034,38 +2666,38 @@ pub const __AnonStruct_4988f2abacb09b0dRelease = struct {
     }
 };
 
-fn decrefService_for_hostArg0Result(value: Service_for_hostArg0Result, roc_host: *RocHost) void {
+fn decrefKernel_for_hostArg2Result(value: Kernel_for_hostArg2Result, roc_host: *RocHost) void {
     switch (value.tag) {
         .Err => {},
         .Ok => {
-            decrefBoxWith(@ptrCast(value.payload_ok()), @alignOf(WorkerRun), true, &decrefBoxPayloadType114, roc_host);
+            decrefErasedCallable(value.payload_ok(), roc_host);
         },
     }
 }
 
-fn increfService_for_hostArg0Result(value: Service_for_hostArg0Result, amount: isize) void {
+fn increfKernel_for_hostArg2Result(value: Kernel_for_hostArg2Result, amount: isize) void {
     switch (value.tag) {
         .Err => {},
         .Ok => {
-            increfBox(@ptrCast(value.payload_ok()), amount);
+            increfErasedCallable(value.payload_ok(), amount);
         },
     }
 }
 
-pub const Service_for_hostArg0ResultRelease = struct {
-    pub fn release(value: Service_for_hostArg0Result, roc_host: *RocHost) void {
+pub const Kernel_for_hostArg2ResultRelease = struct {
+    pub fn release(value: Kernel_for_hostArg2Result, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
-pub const WorkerRunRelease = struct {
-    pub fn release(value: WorkerRun, roc_host: *RocHost) void {
+pub const __AnonStruct_35f13644b64f8234Release = struct {
+    pub fn release(value: __AnonStruct_35f13644b64f8234, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
 
-pub const __AnonStruct_c22c5389265fe145Release = struct {
-    pub fn release(value: __AnonStruct_c22c5389265fe145, roc_host: *RocHost) void {
+pub const WorkerLaneRelease = struct {
+    pub fn release(value: WorkerLane, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -2102,13 +2734,48 @@ pub fn decrefListOfStr(value: RocList(RocStr), roc_host: *RocHost) void {
     value.deinitWith(RocStrRelease, roc_host);
 }
 
-fn decrefBoxPayloadType38(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
-    const payload: *Template = @ptrCast(@alignCast(data_ptr orelse return));
-    payload.*.decref(roc_host);
+/// Release one owned reference to a `RocList(RocListWith(u8, false))`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOfListOfType86(value: RocList(RocListWith(u8, false)), roc_host: *RocHost) void {
+    value.deinitWith(RocListSpineRelease(RocListWith(u8, false)), roc_host);
 }
 
-fn decrefBoxPayloadType114(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
-    const payload: *WorkerRun = @ptrCast(@alignCast(data_ptr orelse return));
+/// Release one owned reference to a `RocList(RocListWith(u8, false))`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOfListOfType98(value: RocList(RocListWith(u8, false)), roc_host: *RocHost) void {
+    value.deinitWith(RocListSpineRelease(RocListWith(u8, false)), roc_host);
+}
+
+/// Release one owned reference to a `RocList(RocListWith(u8, false))`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOfListOfType106(value: RocList(RocListWith(u8, false)), roc_host: *RocHost) void {
+    value.deinitWith(RocListSpineRelease(RocListWith(u8, false)), roc_host);
+}
+
+/// Release one owned reference to a `RocList(RocListWith(u8, false))`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOfListOfType114(value: RocList(RocListWith(u8, false)), roc_host: *RocHost) void {
+    value.deinitWith(RocListSpineRelease(RocListWith(u8, false)), roc_host);
+}
+
+/// Release one owned reference to a `RocList(RocListWith(u8, false))`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOfListOfType128(value: RocList(RocListWith(u8, false)), roc_host: *RocHost) void {
+    value.deinitWith(RocListSpineRelease(RocListWith(u8, false)), roc_host);
+}
+
+fn decrefBoxPayloadType38(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
+    const payload: *Template = @ptrCast(@alignCast(data_ptr orelse return));
     payload.*.decref(roc_host);
 }
 
@@ -2127,16 +2794,24 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_abc85d7b07eebe63) return __AnonStruct_abc85d7b07eebe63Release;
     if (T == RocListWith(bool, false)) return RocListSpineRelease(RocListWith(bool, false));
     if (T == RocList(RocStr)) return RocListRelease(RocList(RocStr), RocStrRelease);
+    if (T == __AnonStruct_22ff8545eaaefe89) return __AnonStruct_22ff8545eaaefe89Release;
+    if (T == RocList(RocListWith(u8, false))) return RocListRelease(RocList(RocListWith(u8, false)), RocListSpineRelease(RocListWith(u8, false)));
+    if (T == TryType88) return TryType88Release;
+    if (T == AnswerOrSplit) return AnswerOrSplitRelease;
+    if (T == WorkerRun) return WorkerRunRelease;
+    if (T == __AnonStruct_b0d13497a2a21969) return __AnonStruct_b0d13497a2a21969Release;
+    if (T == WorkerJoin) return WorkerJoinRelease;
+    if (T == Service_for_hostArg0Result) return Service_for_hostArg0ResultRelease;
     if (T == __AnonStruct_f29cdf8870298174) return __AnonStruct_f29cdf8870298174Release;
     if (T == __AnonStruct_7b4b272252381730) return __AnonStruct_7b4b272252381730Release;
     if (T == __AnonStruct_7671c1f55cb118a9) return __AnonStruct_7671c1f55cb118a9Release;
     if (T == __AnonStruct_ee22235666e4744d) return __AnonStruct_ee22235666e4744dRelease;
+    if (T == Job_for_hostResult) return Job_for_hostResultRelease;
     if (T == Keep_save_for_hostResult) return Keep_save_for_hostResultRelease;
     if (T == __AnonStruct_4988f2abacb09b0d) return __AnonStruct_4988f2abacb09b0dRelease;
-    if (T == Service_for_hostArg0Result) return Service_for_hostArg0ResultRelease;
-    if (T == *WorkerRun) return RocBoxRelease(*WorkerRun, WorkerRun, WorkerRunRelease);
-    if (T == WorkerRun) return WorkerRunRelease;
-    if (T == __AnonStruct_c22c5389265fe145) return __AnonStruct_c22c5389265fe145Release;
+    if (T == Kernel_for_hostArg2Result) return Kernel_for_hostArg2ResultRelease;
+    if (T == __AnonStruct_35f13644b64f8234) return __AnonStruct_35f13644b64f8234Release;
+    if (T == WorkerLane) return WorkerLaneRelease;
     @compileError("generated glue has no recursive release policy for " ++ @typeName(T));
 }
 
@@ -2422,6 +3097,9 @@ pub extern fn roc_drop_model(arg0: RocBox) callconv(.c) void;
 /// Entrypoint: drop_str_for_host
 pub extern fn roc_drop_str(arg0: RocStr) callconv(.c) void;
 
+/// Entrypoint: fork_join_for_host
+pub extern fn roc_fork_join(arg0: RocErasedCallable, arg1: RocList(RocListWith(u8, false)), arg2: RocListWith(u8, false)) callconv(.c) __AnonStruct_22ff8545eaaefe89;
+
 /// Entrypoint: frame_for_host
 pub extern fn roc_frame(arg0: RocBox, arg1: __AnonStruct_7b4b272252381730) callconv(.c) __AnonStruct_6fe04a0a03434e97;
 
@@ -2435,7 +3113,7 @@ pub extern fn roc_init(arg0: RocStr) callconv(.c) RocBox;
 pub extern fn roc_inspect(arg0: RocBox) callconv(.c) RocStr;
 
 /// Entrypoint: job_for_host
-pub extern fn roc_job(arg0: RocListWith(u8, false)) callconv(.c) RocListWith(u8, false);
+pub extern fn roc_job(arg0: RocListWith(u8, false)) callconv(.c) Job_for_hostResult;
 
 /// Entrypoint: keep_load_for_host
 pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) Keep_load_for_hostResult;
@@ -2443,11 +3121,14 @@ pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) Keep_load_f
 /// Entrypoint: keep_save_for_host
 pub extern fn roc_keep_save(arg0: RocBox) callconv(.c) Keep_save_for_hostResult;
 
+/// Entrypoint: kernel_for_host
+pub extern fn roc_kernel(arg0: u32, arg1: u32, arg2: Kernel_for_hostArg2Result, arg3: RocListWith(u8, false), arg4: RocListWith(u8, false)) callconv(.c) __AnonStruct_4988f2abacb09b0d;
+
 /// Entrypoint: render_for_host
 pub extern fn roc_render(arg0: RocBox) callconv(.c) RocStr;
 
 /// Entrypoint: service_for_host
-pub extern fn roc_service(arg0: Service_for_hostArg0Result, arg1: RocListWith(u8, false)) callconv(.c) __AnonStruct_4988f2abacb09b0d;
+pub extern fn roc_service(arg0: Service_for_hostArg0Result, arg1: RocListWith(u8, false)) callconv(.c) __AnonStruct_22ff8545eaaefe89;
 
 /// Entrypoint: view_for_host
 pub extern fn roc_view() callconv(.c) Template;

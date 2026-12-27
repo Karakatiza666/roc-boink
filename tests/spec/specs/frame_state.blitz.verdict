@@ -1,0 +1,27 @@
+test "frame state: a state list kept in place, then held twice and copied each turn"
+ok 1 advance 16
+ok 2 advance 16
+ok 3 advance 16
+ok 4 host "frame-stats" "reset"
+ok 5 advance 16
+ok 6 advance 16
+ok 7 advance 16
+ok 8 host "expect" "frame-stats" "turns" "3"
+ok 9 host "expect" "frame-stats" "moved" "0"
+ok 10 host "expect" "frame-stats" "shared" "0"
+ok 11 host "expect" "frame-stats" "allocs" "max" "2"
+ok 12 host "expect" "frame-stats" "bytes" "max" "184"
+ok 13 host "expect" "frame-stats" "largest" "max" "156"
+ok 14 click css "#show"
+ok 15 expect-text css "#shown" "turned"
+ok 16 click css "#hold"
+ok 17 advance 16
+ok 18 advance 16
+ok 19 host "frame-stats" "reset"
+ok 20 advance 16
+ok 21 advance 16
+ok 22 advance 16
+ok 23 host "expect" "frame-stats" "turns" "3"
+ok 24 host "expect" "frame-stats" "largest" "8008"
+ok 25 expect-law
+passed 25 of 25

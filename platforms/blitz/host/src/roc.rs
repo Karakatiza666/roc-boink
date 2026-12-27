@@ -42,9 +42,19 @@ pub static ALLOC_CALLS: AtomicU64 = AtomicU64::new(0);
 pub static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Inline `expect`s that failed.
 pub static EXPECTS_FAILED: AtomicUsize = AtomicUsize::new(0);
+/// The spec host: the largest single request since the frame counters set it to 0
+/// (framestats.rs; a copy of a store is one large request).
+#[cfg(feature = "spec")]
+pub static LARGEST: AtomicU64 = AtomicU64::new(0);
 
 pub fn live() -> isize {
     LIVE.load(Ordering::Relaxed)
+}
+
+/// A job's allocation moves to the main thread (a job's output list, `jobs::Held`): it is not
+/// in the counters yet, and the main thread frees it, so it counts from now on.
+pub fn adopt() {
+    LIVE.fetch_add(1, Ordering::Relaxed);
 }
 
 #[unsafe(no_mangle)]
@@ -68,6 +78,8 @@ pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> NonNull<c_void> 
     TOTAL.fetch_add(1, Ordering::Relaxed);
     ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
     ALLOC_BYTES.fetch_add(length as u64, Ordering::Relaxed);
+    #[cfg(feature = "spec")]
+    LARGEST.fetch_max(length as u64, Ordering::Relaxed);
     let p = NonNull::new(unsafe { malloc(length.max(1)) }).unwrap_or_else(|| fatal("out of memory"));
     guard::leave_host();
     p
@@ -96,6 +108,8 @@ pub extern "C" fn roc_realloc(ptr: *mut c_void, new_length: usize, _alignment: u
     // Every request, moved or not (glibc's choice depends on the heap's layout).
     ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
     ALLOC_BYTES.fetch_add(new_length as u64, Ordering::Relaxed);
+    #[cfg(feature = "spec")]
+    LARGEST.fetch_max(new_length as u64, Ordering::Relaxed);
     guard::leave_host();
     p
 }

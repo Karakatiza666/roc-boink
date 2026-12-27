@@ -1,0 +1,33 @@
+body {
+	margin: 0 auto;
+	max-width: 52rem;
+	padding: 1rem;
+	font: 1rem/1.5 system-ui, sans-serif;
+}
+header,
+header nav {
+	display: flex;
+	gap: 1rem;
+	align-items: center;
+}
+header {
+	justify-content: space-between;
+}
+.large {
+	font-size: 1.25rem;
+}
+.docs {
+	display: grid;
+	grid-template-columns: 12rem minmax(0, 1fr);
+	gap: 2rem;
+}
+.docs > nav {
+	display: flex;
+	flex-direction: column;
+}
+.here {
+	font-weight: bold;
+}
+[aria-busy="true"] {
+	cursor: progress;
+}

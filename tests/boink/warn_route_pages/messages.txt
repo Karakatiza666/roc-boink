@@ -1,0 +1,7 @@
+── ○ ROUTE PAGES ── routes/about/Page.boink:2:1
+
+2 | pages : U64
+    ^
+
+The URL of this page has no parameter, so static export does not read `pages`: it is the list of the parameter values that get an HTML file. Remove it. If it is a value of your own, give it another name.
+

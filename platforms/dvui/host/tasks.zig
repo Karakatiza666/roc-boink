@@ -383,6 +383,14 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         if (mode != .record) awaitWork();
         return true;
     }
+    // `expect fork-copies N`, `expect job-copies N`: lists that the job glue copied because they
+    // were not unique (hostlib/jobs; perf-010 P13, F8).
+    if (eq(u8, cmd, "expect") and w.len == 3 and (eq(u8, w[1], "fork-copies") or eq(u8, w[1], "job-copies"))) {
+        const want = std.fmt.parseInt(u32, w[2], 10) catch return badUsage("expect fork-copies N");
+        const got = if (eq(u8, w[1], "fork-copies")) jobs.fork_copies.load(.monotonic) else jobs.job_copies.load(.monotonic);
+        if (got != want) fail("{s}: expected {d}, got {d}", .{ w[1], want, got });
+        return true;
+    }
     // GPU surfaces with no walk: `gpu-surface NAME W H`, `NAME size W H`, `NAME gone`.
     if (eq(u8, cmd, "gpu-surface")) {
         const usage = "gpu-surface NAME W H | NAME size W H | NAME gone";
@@ -398,8 +406,32 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         return true;
     }
     // The frame counters: `frame-stats reset`, `expect frame-stats NAME N` or `NAME max N`.
+    // The reset zeroes the state list counters and the boundary copies too (perf-010 T5, T7).
     if (spec_host and eq(u8, cmd, "frame-stats") and w.len == 2 and eq(u8, w[1], "reset")) {
         if (!gpuMutant("dvui-frame-stats-kept")) frame_stats.reset();
+        state_watch.reset();
+        copies.reset();
+        return true;
+    }
+    // perf-010: `expect state-lists NAME [max] N` (T5, `framestats.Watch`), `expect copies NAME
+    // [max] N` (T7, `framestats.Copies`), `service-stats reset` and `expect service-stats NAME
+    // [max] N` (T4, hostlib/jobs `service_stats`).
+    if (spec_host and eq(u8, cmd, "service-stats") and w.len == 2 and eq(u8, w[1], "reset")) {
+        jobs.service_stats.reset();
+        return true;
+    }
+    if (spec_host and eq(u8, cmd, "expect") and w.len >= 4 and w.len <= 5 and (eq(u8, w[1], "state-lists") or eq(u8, w[1], "copies") or eq(u8, w[1], "service-stats"))) {
+        const usage = "expect state-lists|copies|service-stats NAME [max] N";
+        const atMost = w.len == 5;
+        if (atMost and !eq(u8, w[3], "max")) return badUsage(usage);
+        const want = std.fmt.parseInt(u64, w[w.len - 1], 10) catch return badUsage(usage);
+        const got: u64 = if (eq(u8, w[1], "state-lists"))
+            state_watch.get(@backingInt(std.meta.stringToEnum(framestats.WatchName, w[2]) orelse return badUsage(usage)))
+        else if (eq(u8, w[1], "copies"))
+            copies.get(std.meta.stringToEnum(framestats.CopyName, w[2]) orelse return badUsage(usage))
+        else
+            jobs.service_stats.get(w[2]) orelse return badUsage(usage);
+        if (if (atMost) got > want else got != want) fail("{s} {s}: expected {s}{d}, got {d}", .{ w[1], w[2], if (atMost) "at most " else "", want, got });
         return true;
     }
     if (spec_host and eq(u8, cmd, "expect") and w.len >= 4 and w.len <= 5 and eq(u8, w[1], "frame-stats")) {
@@ -2166,7 +2198,7 @@ fn jobNotify(w: jobs.Waiter) void {
 }
 
 fn initJobs(wake: ?*const fn () void) void {
-    jobs.init(.{ .gpa = gpa, .run = &workerRun, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
+    jobs.init(.{ .gpa = gpa, .run = &workerRun, .drop = &JobGlue.drop, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
 }
 
 fn stopJobs() void {
@@ -2176,46 +2208,26 @@ fn stopJobs() void {
     job_wake.queue = null;
 }
 
+/// The job and service glue of hostlib/jobs over this platform's `abi`.
+const JobGlue = jobs.RocHooks(abi, &roc.host);
+
 /// `run` of the job pool: the app's `roc_job` on a job thread, on its fiber. The message is
-/// consumed by Roc; the answer list is copied into `gpa` and dropped.
-fn workerRun(msg: []const u8) []u8 {
+/// consumed by Roc; the answer list moves to the main thread with no copy (perf-010 P13).
+fn workerRun(msg: []const u8) jobs.Ran {
     const arg = Bytes.fromSlice(msg, &roc.host);
     jobs.roc(true);
     const r = abi.roc_job(arg);
     jobs.roc(false);
-    const out = gpa.dupe(u8, r.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
-    r.decref(&roc.host);
-    return out;
+    return JobGlue.ran(r);
 }
 
 /// The hosted `roc_services`: the app lists services. Nothing else refers to the hooks, so an
-/// app with none links without them.
+/// app with none links without them (hostlib/jobs `RocHooks`: `roc_service`, `roc_fork_join`,
+/// `roc_kernel`).
 pub fn servicesOn() void {
-    jobs.enableServices(.{ .serve = &workerServe, .unserve = &workerUnserve, .event = &serviceEvent });
-}
-
-/// `serve` of the job pool: the app's `roc_service` on a service thread. With no `run` it
-/// starts (name, 0, start bytes); else it steps, which consumes the box. The answer list is
-/// copied into `gpa` and dropped.
-fn workerServe(run: ?*anyopaque, msg: []const u8) jobs.Served {
-    var arg: abi.Service_for_hostArg0Result = undefined;
-    arg.tag = if (run == null) .Err else .Ok;
-    if (run) |r| @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(r);
-    const bytes = Bytes.fromSlice(msg, &roc.host);
-    jobs.roc(true);
-    const r = abi.roc_service(arg, bytes);
-    jobs.roc(false);
-    const out = gpa.dupe(u8, r._1.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
-    r._1.decref(&roc.host);
-    return .{ .run = if (r._0.tag == .Ok) @ptrCast(r._0.payload_ok()) else null, .out = out };
-}
-
-fn workerUnserve(run: *anyopaque) void {
-    var arg: abi.Service_for_hostArg0Result = undefined;
-    arg.tag = .Ok;
-    @as(*usize, @ptrCast(@alignCast(&arg.payload))).* = @intFromPtr(run);
-    jobs.roc(true);
-    arg.decref(&roc.host);
+    // The spec hosts count the Roc allocations of each service step (perf-010 T4).
+    if (spec_host) jobs.roc_counts = &rocCounts;
+    jobs.enableServices(JobGlue.hooks(&serviceEvent));
 }
 
 /// The answers of posts and the reports of ports, for the next turn of the frame loop (dropped
@@ -2223,9 +2235,12 @@ fn workerUnserve(run: *anyopaque) void {
 fn serviceEvent(e: jobs.Event) void {
     if (game_spec == null or !game_spec.?.present) return;
     switch (e) {
-        .mail => |m| if (!gpuMutant("dvui-service-mail-dropped")) commands.putReadback(&game.mail, gpa, m.port, m.stamp, m.frame, m.status, m.data) catch oom(),
-        .lost => |l| if (!gpuMutant("dvui-service-no-report")) commands.putReport(&game.events, gpa, commands.service_lost, l.port, l.text) catch oom(),
-        .behind => |b| commands.putBehind(&game.events, gpa, b.port, b.depth) catch oom(),
+        .mail => |m| if (!gpuMutant("dvui-service-mail-dropped")) {
+            if (spec_host) copies.add(.raw_copied, m.data.len);
+            commands.putReadback(&game.mail, roc_block, m.port, m.stamp, m.frame, m.status, m.data) catch oom();
+        },
+        .lost => |l| if (!gpuMutant("dvui-service-no-report")) commands.putReport(&game.events, roc_block, commands.service_lost, l.port, l.text) catch oom(),
+        .behind => |b| commands.putBehind(&game.events, roc_block, b.port, b.depth) catch oom(),
     }
 }
 
@@ -2233,7 +2248,9 @@ fn serviceEvent(e: jobs.Event) void {
 fn workerWait(i: *Info, id: u64) Answer {
     while (true) {
         if (jobs.answerOf(id)) |x| {
-            const r = answer(x.status, x.num, x.text, x.body);
+            var r = answer(x.status, x.num, x.text, if (x.hold == null) x.body else "");
+            // The job's own list, with a reference of the task's: no copy (perf-010 P13).
+            if (x.hold) |h| r.body = JobGlue.take(h);
             jobs.release(id);
             return r;
         }
@@ -2339,8 +2356,9 @@ const gpu_lib_name = switch (builtin.os.tag) {
     else => "libboink_gpu.so",
 };
 
-/// The text of status 3: the library is not beside the program, or the window host has no GPU.
-const gpu_not_in_app = if (gpu_none) "core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)" else "core GpuDevice: " ++ gpu_lib_name ++ " is not in this app";
+/// The text of status 3: the library is not beside the program, or the window host has no GPU. It is
+/// the same on every OS (the specs check it): no file name.
+const gpu_not_in_app = if (gpu_none) "core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)" else "core GpuDevice: the boink_gpu library is not in this app";
 
 const dl = if (builtin.os.tag == .windows) struct {
     extern "kernel32" fn LoadLibraryA(path: [*:0]const u8) callconv(.winapi) ?*anyopaque;
@@ -2676,6 +2694,11 @@ fn gpuStop() void {
         // P draws with G's device: it stops first.
         if (comptime gpu_inproc) @import("root").gpu_host.stopPresent();
         t.stop(g);
+        // The service released every list it held (`stop` drops its queue).
+        if (comptime gpu_inproc) {
+            held_lists.drain();
+            std.debug.assert(held_lists.count() == 0);
+        }
     };
     gpu_svc = null;
     for (gpu_waits.items) |w| gpa.free(w.name);
@@ -2796,12 +2819,48 @@ var game: game_mod.State = .{};
 const framestats = @import("framestats");
 /// The frame counters (the spec hosts): `frame-stats reset`, `expect frame-stats NAME [max] N`.
 var frame_stats: framestats.Stats = .{};
+/// The heap parts of the model after each turn (the spec hosts, perf-010 T5).
+var state_watch: framestats.Watch = .{};
+/// The bytes at the frame boundary (the spec hosts, perf-010 T7).
+var copies: framestats.Copies = .{};
+
+/// The model's box and each Roc allocation that a word of it points to, but the command list
+/// `cmds` (the turn's `out` holds it too): the spec host's table of live allocations
+/// (`roc.allocOf`) gives their starts and lengths.
+fn watchModel(m: usize, cmds: usize) void {
+    var parts: [framestats.max_parts]framestats.Part = undefined;
+    var n: usize = 0;
+    if (roc.allocOf(m)) |box| {
+        parts[0] = .{ .ptr = m, .cap = box.len, .refs = holdersOf(m) };
+        n = 1;
+        const words: [*]const usize = @ptrFromInt(m);
+        for (words[0 .. (box.start + box.len - m) / @sizeOf(usize)]) |p| {
+            if (p == cmds or n == parts.len) continue;
+            const a = roc.allocOf(p) orelse continue;
+            parts[n] = .{ .ptr = p, .cap = a.len, .refs = holdersOf(p) };
+            n += 1;
+        }
+    }
+    state_watch.turn(parts[0..n]);
+}
+
+/// The reference count of the Roc allocation of data `p`: in the word before the data.
+fn holdersOf(p: usize) isize {
+    return @as(*const isize, @ptrFromInt(p - @sizeOf(isize))).*;
+}
+
+/// The Roc allocations and bytes of this thread (`jobs.roc_counts` of the spec hosts).
+fn rocCounts() [2]usize {
+    return .{ roc.frame_allocs, roc.frame_bytes };
+}
 /// What `roc_frame_spec` said, read once: whether `main` has a `game`, and its surface name.
 const GameSpec = struct { present: bool, surface: []u8, every_ns: u64 };
 var game_spec: ?GameSpec = null;
 
 fn gameStop() void {
-    game.deinit(gpa);
+    game.deinit(roc_block);
+    game_fixed.deinit(roc_block);
+    game_fixed = .empty;
     if (game_spec) |s| gpa.free(s.surface);
     game_spec = null;
     controls.surface = null;
@@ -2902,7 +2961,9 @@ fn gameTake(t: *const gpu_api.Api, g: *anyopaque) void {
     var x: gpu_api.Answer = .{};
     if (t.take_frame(g, &x) == 0) return;
     defer t.drop(g, &x);
-    game.take(gpa, if (x.body) |p| p[0..x.body_len] else "", if (x.text) |p| p[0..x.text_len] else "") catch oom();
+    // The answers and reports are copied into the lists of the next turn.
+    if (spec_host) copies.add(.raw_copied, x.body_len + x.text_len);
+    game.take(roc_block, if (x.body) |p| p[0..x.body_len] else "", if (x.text) |p| p[0..x.text_len] else "") catch oom();
 }
 
 /// An arrival turn when one is due; not while a vsync turn is due (it takes the reads).
@@ -2923,29 +2984,41 @@ fn gameTurn(now: u64, arrival: bool) void {
     if (comptime gpu_inproc) if (!arrival and game.vsync.slot != null and !gpuMutant("dvui-slot-no-frame")) {
         gpu_redraw = true;
     };
-    var words: [56 + controls.WORDS * 4]u8 = undefined;
+    // The lists that the GPU thread no longer reads.
+    if (comptime gpu_inproc) held_lists.drain();
+    // `Frame.Raw.fixed`, written in place in its kept block (perf-010 P12).
+    const n_fixed = 56 + controls.WORDS * 4;
+    game_fixed.resize(roc_block, n_fixed) catch oom();
+    const words = game_fixed.items[0..n_fixed];
     words[0..56].* = game_mod.fixed(t, size, game.scale);
-    std.mem.writeInt(u32, words[4..8], words.len / 4, .little);
+    std.mem.writeInt(u32, words[4..8], n_fixed / 4, .little);
     controls.put(words[56..], !arrival, size.w, size.h, game.scale);
     if (spec_host) {
+        copies.add(.raw_bytes, game.events.items.len + game.readbacks.items.len + game.mail.items.len);
         frame_stats.given(arrival, game.readbacks.items, game.events.items);
         if (frame_stats.report()) |rec| if (!gpuMutant("dvui-frame-no-stats")) {
-            if (game.events.items.len == 0) game.events.appendSlice(gpa, &.{ 1, 0, 0, 0 }) catch oom();
-            game.events.appendSlice(gpa, &rec) catch oom();
+            if (game.events.items.len == 0) game.events.appendSlice(roc_block, &.{ 1, 0, 0, 0 }) catch oom();
+            game.events.appendSlice(roc_block, &rec) catch oom();
         };
     }
-    // Before the arguments of the call: they are Roc lists of the host's, not of the frame.
+    // Before the arguments of the call: they are Roc lists of the host's, not of the frame. The
+    // four lists are lent with no copy: their blocks are Roc allocations (`roc_block`), and Roc
+    // gets a reference of its own (perf-010 P12).
     var args: @typeInfo(@TypeOf(abi.roc_frame)).@"fn".param_types[1].? = undefined;
     args = .{
-        .events = bytesOf(game.events.items),
-        .fixed = bytesOf(&words),
-        .mail = bytesOf(game.mail.items),
-        .readbacks = bytesOf(game.readbacks.items),
+        .events = lend(&game.events),
+        .fixed = lend(&game_fixed),
+        .mail = lend(&game.mail),
+        .readbacks = lend(&game.readbacks),
     };
     const allocs = roc.frame_allocs;
     const bytes = roc.frame_bytes;
     const r = abi.roc_frame(E.Core.MODEL, args);
     E.Core.MODEL = r.model;
+    reclaim(&game.events, args.events);
+    reclaim(&game_fixed, args.fixed);
+    reclaim(&game.mail, args.mail);
+    reclaim(&game.readbacks, args.readbacks);
     const out = r.out;
     defer out.decref(&roc.host);
     if (spec_host) {
@@ -2953,6 +3026,7 @@ fn gameTurn(now: u64, arrival: bool) void {
         // The count of an allocation is in the word before its data.
         const holders: isize = if (c.len() > 0) @as(*const isize, @ptrFromInt(framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) - @sizeOf(isize))).* else 0;
         frame_stats.done(roc.frame_allocs - allocs, roc.frame_bytes - bytes, c.len(), @intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr, holders);
+        watchModel(@intFromPtr(E.Core.MODEL), if (c.len() > 0) framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) else 0);
     }
     // The labeled refresh of what the turn wrote (design 4.5): before `end` takes the epoch.
     const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
@@ -2961,17 +3035,116 @@ fn gameTurn(now: u64, arrival: bool) void {
         afterWrite();
     }
     game.end(out.on_arrival, goes_idle, E.epoch());
-    const list = out.commands.items();
     // A list of the contract word alone has nothing to run.
-    if (list.len > 4) gameSend(list, t.frame, arrival);
+    if (out.commands.len() > 4) gameSend(out.commands, t.frame, arrival);
 }
 
-fn bytesOf(b: []const u8) Bytes {
-    return if (b.len == 0) Bytes.empty() else Bytes.fromSlice(b, &roc.host);
+/// The allocator of the host's lists that go to Roc (`Frame.Raw`): each block is a Roc list
+/// allocation (a reference count of 1 in the word before the data), so `lend` gives it to Roc
+/// with no copy. Its blocks are freed only while the host holds the one reference.
+const roc_block: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
+    .alloc = rocBlockAlloc,
+    .resize = rocBlockResize,
+    .remap = rocBlockRemap,
+    .free = rocBlockFree,
+} };
+
+/// The word of the reference count before the data (`RocListWith(u8, false)`).
+const roc_header = @sizeOf(usize);
+
+fn rocBlockAlloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
+    if (alignment.toByteUnits() > roc_header) return null;
+    const base: [*]u8 = @ptrCast(roc.host.roc_alloc(&roc.host, len + roc_header, roc_header));
+    @as(*isize, @ptrCast(@alignCast(base))).* = 1;
+    return base + roc_header;
 }
+
+fn rocBlockResize(_: *anyopaque, memory: []u8, _: std.mem.Alignment, new_len: usize, _: usize) bool {
+    return new_len <= memory.len;
+}
+
+fn rocBlockRemap(_: *anyopaque, memory: []u8, _: std.mem.Alignment, new_len: usize, _: usize) ?[*]u8 {
+    return if (new_len <= memory.len) memory.ptr else null;
+}
+
+fn rocBlockFree(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
+    roc.host.roc_dealloc(&roc.host, memory.ptr - roc_header, roc_header);
+}
+
+/// A host list in a `roc_block` block for one `roc_frame`: Roc gets a reference of its own, the
+/// host keeps its one. Roc sees a shared list, so it never writes the block in place. Empty:
+/// the empty list.
+fn lend(l: *std.ArrayList(u8)) Bytes {
+    if (l.items.len == 0) return Bytes.empty();
+    // The capacity Roc sees is the length: the bytes after it are the host's.
+    const b: Bytes = .{ .elements_ptr = l.items.ptr, .length = l.items.len, .capacity_or_alloc_ptr = l.items.len << 1 };
+    b.incref(1);
+    return b;
+}
+
+/// After `roc_frame`: the block of `l` is the host's again when Roc dropped its reference.
+/// Else Roc keeps the list (in the model): the host drops its own reference and takes a new
+/// block next time.
+fn reclaim(l: *std.ArrayList(u8), lent: Bytes) void {
+    if (lent.length == 0) return;
+    if (lent.isUnique()) return;
+    lent.decref(&roc.host);
+    l.* = .empty;
+}
+
+/// `Frame.Raw.fixed` in its kept `roc_block` block.
+var game_fixed: std.ArrayList(u8) = .empty;
+
+/// The command lists of turns that the GPU thread holds by reference (perf-010 P5): one
+/// reference each, taken on this thread and dropped on this thread (`drain`) once the GPU thread
+/// says that it no longer reads the bytes (`release`, on any thread). No copy of the list.
+const HeldLists = struct {
+    const max = 64;
+    lists: [max]Bytes = @splat(Bytes.empty()),
+    used: [max]bool = @splat(false),
+    done: [max]std.atomic.Value(bool) = @splat(.init(false)),
+
+    /// A slot for `list`, with a reference of its own; null when all are in use.
+    fn hold(h: *HeldLists, list: Bytes) ?u64 {
+        for (&h.used, 0..) |*u, i| {
+            if (u.*) continue;
+            u.* = true;
+            h.done[i].store(false, .release);
+            list.incref(1);
+            h.lists[i] = list;
+            return i;
+        }
+        return null;
+    }
+
+    fn release(ctx: ?*anyopaque, token: u64) void {
+        const h: *HeldLists = @ptrCast(@alignCast(ctx.?));
+        h.done[@intCast(token)].store(true, .release);
+    }
+
+    /// Drop the lists that the GPU thread released, or one that it never took (`token`).
+    fn drop(h: *HeldLists, i: usize) void {
+        h.lists[i].decref(&roc.host);
+        h.lists[i] = Bytes.empty();
+        h.used[i] = false;
+    }
+
+    fn drain(h: *HeldLists) void {
+        for (&h.used, 0..) |u, i| if (u and h.done[i].load(.acquire)) h.drop(i);
+    }
+
+    fn count(h: *const HeldLists) usize {
+        var n: usize = 0;
+        for (h.used) |u| n += @intFromBool(u);
+        return n;
+    }
+};
+var held_lists: HeldLists = .{};
 
 /// The posts of the list go to their services, then the rest to the GPU thread.
-fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
+fn gameSend(commands_list: Bytes, frame: u64, arrival: bool) void {
+    const list = commands_list.items();
+    if (spec_host) copies.add(.list_bytes, list.len);
     var posts: PostSink = .{ .frame = frame };
     if (!game_mod.route(list, arrival and !gpuMutant("dvui-service-pass-posts"), &posts)) return;
     const why: []const u8 = blk: {
@@ -2979,22 +3152,41 @@ fn gameSend(list: []const u8, frame: u64, arrival: bool) void {
         const g = gpuService() orelse break :blk "the GPU thread did not start";
         const flag: u32 = @intFromBool(arrival and !gpuMutant("dvui-frame-arrival-flag"));
         // The GPU host: through P's gate, so the UI pass of a turn stays before the next turn's work.
+        // The GPU thread reads the Roc list itself, with no copy (P5); with no free slot, a copy.
         if (comptime gpu_inproc) {
-            @import("root").gpu_host.frameList(list, frame, flag != 0) catch break :blk "out of memory";
+            const gh = @import("root").gpu_host;
+            const slot = held_lists.hold(commands_list);
+            if (slot) |i| {
+                gh.frameListHeld(list, frame, flag != 0, gh.Held{ .ctx = &held_lists, .release = HeldLists.release, .token = i }) catch {
+                    held_lists.drop(i);
+                    break :blk "out of memory";
+                };
+            } else {
+                gh.frameList(list, frame, flag != 0) catch break :blk "out of memory";
+                if (spec_host) copies.add(.list_copied, list.len);
+            }
             gpu_redraw = true;
             return game.sent(list);
         }
-        if (t.frame_list(g, list.ptr, list.len, frame, flag) == 0) break :blk "out of memory";
+        // The library's entry copies the list (hostlib/gpu/export.zig `frameList`). The host
+        // mutant `dvui-list-copied` copies it once more first, as a host that kept a copy would.
+        const sent = if (spec_host and gpuMutant("dvui-list-copied")) gpa.dupe(u8, list) catch oom() else list;
+        defer if (sent.ptr != list.ptr) gpa.free(sent);
+        if (sent.ptr != list.ptr) copies.add(.list_copied, sent.len);
+        if (t.frame_list(g, sent.ptr, sent.len, frame, flag) == 0) break :blk "out of memory";
+        if (spec_host) copies.add(.list_copied, list.len);
         gpu_unflushed = true;
         return game.sent(list);
     };
-    game.refused(gpa, why) catch oom();
+    game.refused(roc_block, why) catch oom();
 }
 
 const PostSink = struct {
     frame: u64,
     pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
         if (gpuMutant("dvui-service-no-post")) return;
+        // The bytes of a post are copied for its service.
+        if (spec_host) copies.add(.list_copied, data.len);
         // With no services no port is open: status 12, as Blitz.
         if (jobs.servicesOn()) return jobs.post(port, stamp, s.frame, data);
         if (!gpuMutant("dvui-post-closed-dropped")) serviceEvent(.{ .mail = .{ .port = port, .stamp = stamp, .frame = s.frame, .status = 12, .data = "" } });

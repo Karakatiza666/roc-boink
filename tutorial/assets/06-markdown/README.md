@@ -36,7 +36,7 @@ You like it a lot.
 <Intro bind:likes={likes} />
 ```
 
-Every `.md` file next to `app.roc` is read this way, this `README.md` too. So in such a folder, keep braces in prose inside backticks or code blocks, where they are plain text.
+Every `.md` file next to `app.roc` is read this way, except a `README.md`. In those files, keep braces that are plain text inside backticks or code blocks.
 
 For diagrams, name `plugins/markdown-mermaid` instead, and a `mermaid` code block becomes a drawing.
 

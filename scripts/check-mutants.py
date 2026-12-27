@@ -244,7 +244,9 @@ def arrays():
         check(s, name, "platforms/web/www/" + f, old)
     for name, f, old, _ in array_after(s, 4, 4):
         check(s, name, "platforms/web/www/" + f, old)
-    for name, f, old, _, aim in array_after(s, 5, 5):
+    for name, f, old, _ in array_after(s, 5, 4):
+        check(s, name, "platforms/web/www/" + f, old)
+    for name, f, old, _, aim in array_after(s, 6, 5):
         check(s, name, "examples/mandelbrot/" + f, old, once=False)
         # Each literal part of the texts of the checks that the mutant is aimed at.
         for part in re.split(r"\.\*|\|", aim):
