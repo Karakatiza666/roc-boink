@@ -2913,7 +2913,7 @@ The type of the bind decides what `send` can write. A value of another type chan
 | JS NAME | `Chart.js` and `Chart.boink` are both there |
 | JS IMPORT | A tag without its `import`, an `import` with another name, or an `import` in the file |
 | JS DEFAULT | No default export, or one that is no function and no name of a web component |
-| JS TAG (console) | Nothing defines the element that the file names |
+| JS TAG (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded |
 | JS EVENT, JS PROP | An `on<event>` on a function component. A prop that is no field name, or a name that is there two times |
 | JS UNUSED (warning) | An `import` whose tag the file does not use |
 

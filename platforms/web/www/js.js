@@ -17,7 +17,7 @@ export function start(root, files) {
     if (!loads.has(id)) loads.set(id, files[id]());
     return loads.get(id);
   };
-  const loaded = document.readyState === 'complete' ? Promise.resolve() : new Promise((done) => addEventListener('load', done, { once: true }));
+  const loaded = new Promise((done) => (document.readyState === 'complete' ? done() : addEventListener('load', done)));
 
   // A web component: the file defines the element, or a script of the page does.
   const seen = new Set();
@@ -28,6 +28,8 @@ export function start(root, files) {
     try {
       await load(id);
       await loaded;
+      // A lazy loader defines its elements some time after the load.
+      await new Promise((done) => setTimeout(done, 5e3));
       if (!customElements.get(el.localName)) report(id, `JS TAG: nothing defines the element <${el.localName}>. Is the name in \`export default\` right?`);
     } catch (e) {
       report(id, e);
