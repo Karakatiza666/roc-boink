@@ -21,7 +21,7 @@ Both have an `app.roc`, which names the web platform. Start either with the dev 
 boink dev app.roc
 ```
 
-It builds the app, serves it on `http://127.0.0.1:8788/` and reloads after each save. Choose another port with `--port=9000`.
+It builds the app, serves it on `http://127.0.0.1:8788/` and updates the page after each save. Choose another port with `--port=9000`.
 
 ## HTML in a template
 

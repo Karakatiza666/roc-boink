@@ -19,15 +19,17 @@ size = |title| {
 	longest = all.fold(0, |n, w| U64.max(n, w.count_utf8_bytes()))
 	marked = ["{", "<", ".", "["].any(|c| title.starts_with(c))
 	if all.len() == 1 and longest <= 7 and marked {
-		"text-[28.4cqw] leading-[.8] -mb-[.045em] -ml-[.045em] [font-stretch:93%] mid:text-[28.8cqw]"
+		"whitespace-nowrap text-[28.4cqw] leading-[.8] -mb-[.045em] -ml-[.045em] [font-stretch:93%] mid:text-[28.8cqw]"
 	} else if all.len() == 1 and longest <= 5 {
-		"text-[28.4cqw] leading-[.8] -mb-[.045em] ml-5 [font-stretch:93%] mid:text-[24cqw] mid:ml-[calc(var(--p)-.06em)]"
+		"whitespace-nowrap text-[28.4cqw] leading-[.8] -mb-[.045em] ml-5 [font-stretch:93%] mid:text-[24cqw] mid:ml-[calc(var(--p)-.06em)]"
 	} else if all.len() == 1 and marked {
-		"text-[12.6cqw] leading-[.84] -mb-[.03em] -ml-[.03em]"
-	} else if all.len() <= 2 and longest <= 9 {
-		"text-[21.6cqw] leading-[.84] -mb-[.055em] ml-[19px] mid:text-[14.6cqw] mid:ml-[calc(var(--p)-.06em)] [&>span]:block"
+		"whitespace-nowrap text-[12.2cqw] leading-[.84] -mb-[.03em] -ml-[.03em]"
+	} else if all.len() <= 2 and longest <= 7 {
+		"whitespace-nowrap text-[21.6cqw] leading-[.84] -mb-[.055em] ml-[19px] mid:text-[14.6cqw] mid:ml-[calc(var(--p)-.06em)] [&>span]:block"
+	} else if all.len() <= 2 and longest <= 10 {
+		"whitespace-nowrap text-[17cqw] leading-[.84] -mb-[.055em] ml-5 mid:text-[14.6cqw] mid:ml-[calc(var(--p)-.06em)] [&>span]:block"
 	} else {
-		"text-[13cqw] leading-[.88] whitespace-normal [word-spacing:.08em] -mb-[.055em] ml-5 mid:text-[9.4cqw] mid:ml-[calc(var(--p)-.06em)]"
+		"text-[13cqw] leading-[.88] [word-spacing:.08em] -mb-[.055em] ml-5 mid:text-[9.4cqw] mid:ml-[calc(var(--p)-.06em)]"
 	}
 }
 </script>
@@ -44,8 +46,8 @@ size = |title| {
 		onpointercancel={|_| discs.held = None}
 		onclick={|e| if e.clicks == 2 { discs = Discs.rest }}>
 		<div class="contents">
-			<div class="col-start-1 row-start-1 grid items-end"><h1 class={"block font-black tracking-[-.055em] whitespace-nowrap ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</h1></div>
-			<div class="discs pointer-events-none col-start-1 row-start-1 grid items-end bg-bg text-ink covered:invisible" aria-hidden="true"><div class={"block font-black tracking-[-.055em] whitespace-nowrap ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</div></div>
+			<div class="col-start-1 row-start-1 grid items-end"><h1 class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</h1></div>
+			<div class="discs pointer-events-none col-start-1 row-start-1 grid items-end bg-bg text-ink covered:invisible" aria-hidden="true"><div class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</div></div>
 		</div>
 		<div aria-hidden="true" class="grip-1 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none covered:invisible" onpointerdown={|e| if e.button == Primary { discs.held = One(Discs.grab(e)) }}></div>
 		<div aria-hidden="true" class="grip-2 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none covered:invisible" onpointerdown={|e| if e.button == Primary { discs.held = Two(Discs.grab(e)) }}></div>

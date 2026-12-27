@@ -9,7 +9,7 @@ const kinds = { k: '#000001', m: '#000002', t: '#000003', v: '#000004', c: '#000
 const plain = '#000000';
 // Later rules and longer scopes win.
 const rules = {
-  m: ['punctuation', 'keyword.operator', 'entity.name.tag', 'entity.other.attribute-name'],
+  m: ['punctuation', 'keyword.operator', 'entity.name.tag', 'entity.other.attribute-name', 'entity.name.function.event'],
   '': ['meta.embedded.expression', 'meta.embedded.block', 'variable', 'entity.name.function'],
   k: ['keyword', 'keyword.control', 'storage', 'punctuation.section.embedded', 'punctuation.definition.block'],
   t: ['entity.name.type', 'support.type', 'support.class', 'entity.name.tag.component', 'entity.other.attribute-name.directive', 'keyword.other.directive', 'meta.attribute.directive entity.name.function', 'meta.attribute.directive punctuation.separator.namespace'],
