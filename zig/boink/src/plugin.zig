@@ -44,7 +44,7 @@ pub const Entry = struct {
 };
 
 /// The extensions boink owns itself: no plugin claims them.
-const own = [_][]const u8{ ".boink", ".roc", ".map" };
+const own = [_][]const u8{ ".boink", ".roc", ".map", ".js", ".ts" };
 
 /// The plugins of an app, in the order of its list.
 pub const Table = struct {
@@ -357,7 +357,7 @@ test "table: claims, one plugin per extension, boink's own extensions" {
     const second = (try t.add(a, .{ .name = "md2", .claims = &.{".md"} })).?;
     try std.testing.expect(std.mem.indexOf(u8, second, "`md` and `md2` both claim `.md`") != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "md" })).?, "Two plugins are named `md`") != null);
-    try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "b", .claims = &.{".boink"} })).?, "boink reads `.boink` files itself") != null);
+    for ([_][]const u8{ ".boink", ".js", ".ts" }) |x| try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "b", .claims = &.{x} })).?, try std.fmt.allocPrint(a, "boink reads `{s}` files itself", .{x})) != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "c", .claims = &.{"md"} })).?, "A claim is an extension") != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "d", .claims = &.{".a.b"} })).?, "A claim is an extension") != null);
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "e", .claims = &.{ ".x", ".x" } })).?, "two times") != null);
