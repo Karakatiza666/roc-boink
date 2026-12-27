@@ -22,7 +22,7 @@ slide : Str
 slide = "motion-safe:transition-[translate,clip-path,visibility] motion-safe:duration-200 motion-safe:ease-out"
 </script>
 
-{#snippet cells(g : Nav.Row)}<span class="text-menu font-bold tracking-[-.01em] group-[:any-link:hover]/row:underline group-[:any-link:hover]/row:decoration-2 group-[:any-link:hover]/row:underline-offset-4 mid:col-[1/3]">{g.name}</span><span class="col-[1/3] row-start-2 text-small leading-5 mid:col-[3/9] mid:row-start-1 mid:text-body wide:col-[3/10]">{g.covers}</span><span class="col-[2] row-start-1 text-right tabular-nums mid:col-[9] mid:pr-3 wide:col-[10]">{g.pages}</span>{/snippet}
+{#snippet cells(g : Nav.Row)}<span class="text-menu font-bold tracking-[-.01em] group-[:any-link]/row:group-hover/row:underline group-[:any-link]/row:group-hover/row:decoration-2 group-[:any-link]/row:group-hover/row:underline-offset-4 mid:col-[1/3]">{g.name}</span><span class="col-[1/3] row-start-2 text-small leading-5 mid:col-[3/9] mid:row-start-1 mid:text-body wide:col-[3/10]">{g.covers}</span><span class="col-[2] row-start-1 text-right tabular-nums mid:col-[9] mid:pr-3 wide:col-[10]">{g.pages}</span>{/snippet}
 
 <div id={id} onclick={|_| menus = Menus.closed} onhover={|over| menus = Menus.hover_menu(menus, over)}
 	class={"menu absolute inset-x-0 top-16 z-10 bg-field pb-8 text-on [clip-path:inset(0)] mid:top-[72px] mid:pt-6 mid:pb-12 ${place(open)} ${if menus.swapped "" else slide}"}>

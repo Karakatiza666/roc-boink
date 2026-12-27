@@ -20,18 +20,17 @@ Menus :: {}.{
 			{ shown: widen(menu), pending: Idle, by_hover: Bool.False, swapped: s.shown != Closed }
 		}
 
-	## The pointer came over the button of `menu` (`over`) or left it. From one button to the other the
-	## menu changes at once; from none, it waits, so a pointer that only crosses the header opens nothing.
+	## The pointer came over the button of `menu` (`over`) or left it. A menu opens, or takes the place
+	## of the other one, when the time of `pending` is over. So a pointer that only crosses a button, as
+	## on the way from "Docs" down to a row far to the right, changes nothing.
 	hover_button : State, [Docs, Tutorial], Bool -> State
 	hover_button = |s, menu, over|
 		if (!over) {
 			leave(s)
-		} else if (s.shown == Closed) {
-			{ ..s, pending: Opening(menu) }
 		} else if shows(s, menu) {
 			{ ..s, pending: Idle }
 		} else {
-			{ shown: widen(menu), pending: Idle, by_hover: Bool.True, swapped: Bool.True }
+			{ ..s, pending: Opening(menu) }
 		}
 
 	## The pointer came over the open menu or left it.
@@ -43,7 +42,7 @@ Menus :: {}.{
 	elapse = |s|
 		match s.pending {
 			Idle => s
-			Opening(menu) => { shown: widen(menu), pending: Idle, by_hover: Bool.True, swapped: Bool.False }
+			Opening(menu) => { shown: widen(menu), pending: Idle, by_hover: Bool.True, swapped: s.shown != Closed }
 			Leaving => Menus.closed
 		}
 }
@@ -70,3 +69,13 @@ expect Menus.click(Menus.click(hovered, Docs, Mouse), Docs, Mouse).shown == Clos
 expect Menus.click(hovered, Docs, Keyboard).shown == Closed
 expect Menus.elapse(Menus.hover_button(Menus.hover_button(Menus.closed, Docs, Bool.True), Docs, Bool.False)).shown == Closed
 expect Menus.elapse(Menus.hover_button(hovered, Docs, Bool.False)).shown == Closed
+
+## From the button of the open menu onto the other one.
+crossing : Menus.State
+crossing = Menus.hover_button(Menus.hover_button(hovered, Docs, Bool.False), Tutorial, Bool.True)
+
+expect crossing.shown == Docs
+expect Menus.elapse(crossing).shown == Tutorial
+expect Menus.elapse(crossing).swapped
+expect Menus.elapse(Menus.hover_menu(Menus.hover_button(crossing, Tutorial, Bool.False), Bool.True)).shown == Docs
+expect Menus.click(crossing, Tutorial, Mouse).shown == Tutorial

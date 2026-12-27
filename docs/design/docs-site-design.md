@@ -82,9 +82,7 @@ The header scrolls away; "On this page" stays. A menu covers the poster and has 
 
 Escape closes a menu and gives the focus back to its button. A click outside and a link close it too. Without JavaScript a menu is open while it has the focus or the pointer. The theme is the system's until the reader switches it; `site.js` sets it before the first paint.
 
-A mouse or a pen that hovers opens a menu; a finger taps, and the keyboard presses Enter or Space. The times are in `SiteHeader.boink`, the rules in `Menus.roc`: the pointer has to rest 80 ms on a button, so one that crosses the header opens nothing; from one button to the other the menu changes at once; it closes 150 ms after the pointer has left the button and the menu, so the way between them does not close it. The first click of a mouse on a menu that hover opened keeps it open. The menu slides out from under the header and back in 200 ms; a change from one menu to the other does not slide, and neither does anything with reduced motion. The page does not move.
-
-A known limit: the way from "Docs" down to a row far to the right can cross "Tutorial", which then takes the menu.
+A mouse or a pen that hovers opens a menu; a finger taps, and the keyboard presses Enter or Space. The times are in `SiteHeader.boink`, the rules in `Menus.roc`: the pointer has to rest 80 ms on a button, so one that crosses the header opens nothing; from one button to the other it changes after the same 80 ms, with no slide, and a pointer that passes over the other button into the open menu changes nothing; it closes 150 ms after the pointer has left the button and the menu, so the way between them does not close it. The first click of a mouse on a menu that hover opened keeps it open. The menu slides out from under the header and back in 200 ms; a change from one menu to the other does not slide, and neither does anything with reduced motion. The page does not move.
 
 ### Below 800px
 
