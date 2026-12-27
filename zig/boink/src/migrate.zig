@@ -5,6 +5,7 @@
 //! A second run changes nothing.
 
 const std = @import("std");
+const app_pathm = @import("app_path.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const parse = @import("parse.zig");
@@ -527,7 +528,7 @@ fn importsOf(a: Allocator, inputs: []const Input, by_path: *const std.StringHash
 }
 
 fn headerOf(a: Allocator, inputs: []const Input, by_path: *const std.StringHashMapUnmanaged(usize), moddir: []const u8) ![]const [2][]const u8 {
-    for ([_][]const u8{ "app.roc", "main.roc" }) |h| {
+    for ([_][]const u8{ app_pathm.name, "main.roc" }) |h| {
         const p = try normalize(a, try std.mem.concat(a, u8, &.{ moddir, "/", h }));
         if (by_path.get(p)) |k| return shorthands(a, inputs[k].text);
     }

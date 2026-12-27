@@ -1,6 +1,7 @@
 //! boink: the Boink template compiler (docs/TEMPLATES_DESIGN.md).
 //!
 //!   boink check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
+//!       (these, `dev` and `site`: without an app file, `app.roc` of the working directory, app_path.zig)
 //!       compile the app directory's templates into <app dir>/.boink/<app>/ with
 //!       the app's other modules, run roc on that copy, and report its errors at
 //!       the .boink and .roc files they come from (6, 5.9). `run` checks first, then
@@ -28,6 +29,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const build_info = @import("build_info");
+const app_pathm = @import("app_path.zig");
 const Io = std.Io;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
@@ -65,6 +67,7 @@ pub const parse = @import("parse.zig");
 const usage =
     "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
     \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
+    \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
@@ -386,7 +389,7 @@ fn loadRoutes(ctx: *Ctx, app_dir: []const u8) !bool {
         ctx.routes_app = app_dir;
         return false;
     }
-    const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, "app.roc" }));
+    const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, app_pathm.name }));
     const t = try routesm.scan(ctx.a, entries, .{ .web = ctx.web, .modules = try routesm.appModules(ctx.a, ctx.io, app_dir), .exports = ctx.export_build, .schema = sc });
     try ctx.err.appendSlice(ctx.a, try t.print(ctx.a, app_dir));
     ctx.routes = t;
@@ -1289,17 +1292,21 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
             scheme = x["--url-scheme=".len..];
         } else try kept.append(ctx.a, x);
     }
-    const args = kept.items;
-    const url_scheme = scheme orelse return rocCmdBuild(ctx, sub, args);
-    if (!std.mem.eql(u8, sub, "build")) {
+    if (scheme != null and !std.mem.eql(u8, sub, "build")) {
         try ctx.err.print(ctx.a, "boink: --url-scheme is an option of boink build (the registration of the app's executable)\n", .{});
         return 2;
     }
-    if (urlschemem.nameError(url_scheme)) |why| {
-        try ctx.err.print(ctx.a, "boink: --url-scheme={s}: {s}\n", .{ url_scheme, why });
+    if (scheme) |s| if (urlschemem.nameError(s)) |why| {
+        try ctx.err.print(ctx.a, "boink: --url-scheme={s}: {s}\n", .{ s, why });
         return 2;
-    }
-    const app_path = appArg(args) orelse "main.roc";
+    };
+    // `roc <sub> --help` needs no app.
+    if (appArg(kept.items) == null) for (kept.items) |x| {
+        if (std.mem.eql(u8, x, "--help") or std.mem.eql(u8, x, "-h")) return rocHelp(ctx, sub, kept.items);
+    };
+    const args = try withApp(ctx, sub, kept.items) orelse return 2;
+    const url_scheme = scheme orelse return rocCmdBuild(ctx, sub, args);
+    const app_path = appOf(args);
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app_path, ctx.a, .limited(64 << 20)) catch "";
     const which = schemam.forApp(app_src);
     if (which == &schemam.html) {
@@ -1323,6 +1330,38 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
     const code = try rocCmdBuild(ctx, sub, run_args.items);
     if (code != 0 and code != 2) return code;
     return writeUrlScheme(ctx, code, args, app_path, exe_path, url_scheme, which == &schemam.macos);
+}
+
+/// `args` with an app file: as they are when they name one, else with that of the working
+/// directory (app_path.zig). Null after the error.
+fn withApp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !?[]const [:0]const u8 {
+    const found = try app_pathm.resolve(ctx.a, ctx.io, Io.Dir.cwd(), sub, appArg(args));
+    try ctx.err.appendSlice(ctx.a, found.line);
+    if (found.path == null) {
+        const tail: []const u8 = if (std.mem.eql(u8, sub, "run")) " [app args]" else "";
+        try ctx.err.print(ctx.a, "usage: boink {s} [--roc=<roc>] [--target=<target>] [roc options] [app.roc]{s}\n", .{ sub, tail });
+        return null;
+    }
+    if (found.line.len == 0) return args;
+    flushErr(ctx);
+    return try app_pathm.add(ctx.a, sub, args);
+}
+
+/// `boink <sub> --help` with no app file: roc's help.
+fn rocHelp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    var rest: std.ArrayList([]const u8) = .empty;
+    for (args) |x| {
+        if (std.mem.startsWith(u8, x, "--roc=")) roc = x["--roc=".len..] else try rest.append(ctx.a, x);
+    }
+    var argv = try rocArgv(ctx, roc, sub);
+    try argv.appendSlice(ctx.a, rest.items);
+    return spawnInherit(ctx, argv.items);
+}
+
+/// The app file of the arguments of a command after `withApp`.
+fn appOf(args: []const [:0]const u8) []const u8 {
+    return appArg(args) orelse app_pathm.name;
 }
 
 /// The path of roc's `--output=PATH`, `--output PATH` or `-o PATH`, if the arguments give one.
@@ -1405,7 +1444,7 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
 /// `--replace-dep` decide alone.
 fn dvuiGpu(ctx: *Ctx, args: []const [:0]const u8) !?u8 {
     for (args) |x| if (std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--replace-dep")) return null;
-    const app = appArg(args) orelse "main.roc";
+    const app = appOf(args);
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return null;
     if (schemam.forApp(src) != &schemam.dvui) return null;
     const spec = stagem.platformString(src) orelse return null;
@@ -1441,7 +1480,7 @@ const DvuiBuilds = struct {
 /// GPU libraries beside it (macosgpu.zig).
 fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     if (code != 0 and code != 2) return code;
-    const app = appArg(args) orelse "main.roc";
+    const app = appOf(args);
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
     if (schemam.forApp(app_src) != &schemam.macos) return code;
     // roc's program: `--output`, else the app's stem in the current directory.
@@ -1474,7 +1513,7 @@ const SitePlan = struct {
 
 /// The app file among roc's arguments: the first `.roc` word that is neither an option nor
 /// the value of one (MR2: `--replace-dep OLD NEW` takes two, often `.roc` files, as
-/// `rocCmdRun` reads them). Null: none, roc's `main.roc`.
+/// `rocCmdRun` reads them). Null: none.
 fn appArg(args: []const [:0]const u8) ?[]const u8 {
     var k: usize = 0;
     while (k < args.len) : (k += 1) {
@@ -1618,7 +1657,7 @@ fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
         if (std.mem.startsWith(u8, x, "--wasm-stack-size")) has.stack = true;
         if (std.mem.startsWith(u8, x, "--opt")) has.opt = true;
     }
-    const app_path = appArg(args) orelse "main.roc";
+    const app_path = appOf(args);
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app_path, ctx.a, .limited(64 << 20)) catch return null;
     if (!sitem.isWeb(src)) return null;
     const app_dir = std.fs.path.dirname(app_path) orelse ".";
@@ -1737,7 +1776,7 @@ fn writeOutput(ctx: *Ctx, app_dir: []const u8, dir: []const u8, name: []const u8
 /// the app's `Build.roc` and its routes. What `boink build` does after roc, for a wasm that a
 /// pipeline built with `--output`.
 fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
-    var app: []const u8 = "main.roc";
+    var app_arg: ?[]const u8 = null;
     var wasm: ?[]const u8 = null;
     var check = false;
     var dev: ?[]const u8 = null;
@@ -1751,7 +1790,7 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         } else if (std.mem.eql(u8, x, "--check")) {
             check = true;
         } else if (std.mem.endsWith(u8, x, ".roc")) {
-            app = x;
+            app_arg = x;
         } else {
             try ctx.err.appendSlice(ctx.a, usage);
             return 2;
@@ -1761,6 +1800,13 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         try ctx.err.appendSlice(ctx.a, usage);
         return 2;
     };
+    const found = try app_pathm.resolve(ctx.a, ctx.io, Io.Dir.cwd(), "site", app_arg);
+    try ctx.err.appendSlice(ctx.a, found.line);
+    const app = found.path orelse {
+        try ctx.err.appendSlice(ctx.a, "usage: boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]\n");
+        return 2;
+    };
+    flushErr(ctx);
     const app_dir = std.fs.path.dirname(app) orelse ".";
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch |e| {
         try ctx.err.print(ctx.a, "boink: cannot read {s}: {s}\n", .{ app, @errorName(e) });
@@ -1924,7 +1970,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
     if (app_at == null) {
         app_at = pass.items.len;
-        try pass.append(ctx.a, "main.roc");
+        try pass.append(ctx.a, app_pathm.name);
     }
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
@@ -4108,6 +4154,7 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 
 test {
     _ = lex;
+    _ = app_pathm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");
     _ = @import("new.zig");

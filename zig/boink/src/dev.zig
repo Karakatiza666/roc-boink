@@ -82,6 +82,7 @@ const mainm = @import("main.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
+const app_pathm = @import("app_path.zig");
 
 /// The web server's port without `--port`, and how many ports from it `dev` tries.
 const default_port: u16 = 8788;
@@ -170,16 +171,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
     }
     const cwd = Io.Dir.cwd();
-    const app_path = app orelse blk: {
-        if (has_word) return usage(io);
-        const st = cwd.statFile(io, "app.roc", .{}) catch null;
-        if (st == null or st.?.kind != .file) {
-            try say(io, "boink dev: no app.roc in the working directory: give the app file\n", .{});
-            return usage(io);
-        }
-        try say(io, "boink dev: using app.roc of the working directory\n", .{});
-        break :blk "app.roc";
-    };
+    if (app == null and has_word) return usage(io);
+    const found = try app_pathm.resolve(a, io, cwd, "dev", app);
+    if (found.line.len > 0) try say(io, "{s}", .{found.line});
+    const app_path = found.path orelse return usage(io);
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
     const plat = flavor.appPlatform(app_src);
     // The host of the app's platform line (web when it names none of them; DVUI has no flavor row).

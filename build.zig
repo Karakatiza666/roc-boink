@@ -297,6 +297,10 @@ pub fn build(b: *std.Build) void {
         devserve_mutants.has_side_effects = true;
         devserve_mutants.step.dependOn(&unit_run.step);
         golden.step.dependOn(&devserve_mutants.step);
+        const app_path_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/app_path_mutants.py", b.graph.zig_exe });
+        app_path_mutants.has_side_effects = true;
+        app_path_mutants.step.dependOn(&unit_run.step);
+        golden.step.dependOn(&app_path_mutants.step);
         // tests/boink/no_node runs with the goldens; its mutants build boink, after them.
         const no_node_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/no_node_mutants.py", b.graph.zig_exe, roc });
         no_node_mutants.has_side_effects = true;

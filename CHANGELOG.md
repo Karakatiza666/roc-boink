@@ -15,7 +15,6 @@
 ### New
 
 - `boink dev` without `--port` takes the next free port when 8788 is in use, up to 8807, and prints the port it took. A busy port of `--port=N` is still an error.
-- `boink dev` without an app file takes `app.roc` of the working directory and says so in its first line. Without that file it says that there is no `app.roc`.
 - DVUI: `Dvui.latency(Low)` or `Dvui.latency(Smooth)` on the main window sets the frame latency of a GPU window app. `Low` (the default) queues 1 frame. `Smooth` queues 2: fewer dropped frames under a high GPU load, about one refresh more input lag. Builds with no GPU host ignore it.
 - `core.Worker`: a service step can fork (docs/design/perf/worker-fork-join.md, W11). `Worker.forking` makes a service whose step gives a `Worker.Turn`: `Done(state, answer)`, or `Fork` with chunks of bytes, the name of a kernel and a join. `Worker.kernel` makes a kernel (`setup` from constant bytes, `run` for one chunk). The join gets the results in chunk order and can fork again. `Worker.run_turn` runs a turn in Roc with no host (the sequential path).
 - Every host with services (the web, DVUI, Blitz, macOS, iOS, Android) runs a fork: the platforms provide two new entries, `roc_fork_join` and `roc_kernel`, and `roc_service` gives a turn record (`Worker.HostTurn`) in place of a pair. The glue files are made again; the wire version does not change. Until the pools take chunks, the service thread (on the web, the service's worker) runs all chunks of a fork itself, in order.
@@ -29,10 +28,12 @@
 - Copy regression tests (perf-010 T4 to T7, BOINK_SPECS 6.25): host steps `host expect state-lists`, `host expect copies`, `host service-stats reset` and `host expect service-stats`; the Blitz spec host counts frame turns (`host frame-stats reset`, `host expect frame-stats`); `largest` on the web runner. New specs `frame_state` (web, DVUI, Blitz) and `service_steady` (web, DVUI); `gpu_readback` asserts the boundary copies of each host. The web check host has the test export `stat_list` (not in the release flavor). game.js grows by 253 bytes (stripped; Brotli 55), within its budget.
 ### Breaking
 
+- `boink check`, `build`, `test`, `run` and `site` without an app file take `app.roc`, not `main.roc`. For an app in `main.roc`, give the file: `boink build main.roc`, or rename it to `app.roc`.
 - `core.Worker`: `Worker.Service` has a third field `kernels`. A service record that an app writes by hand needs `kernels: []`; `Worker.service` gives it.
 
 ### Changed
 
+- `boink check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when the arguments name no app file, and say so in their first line. Without that file they say that there is no `app.roc` and exit with code 2.
 - `core.Worker`: a steady service step makes no Roc allocation at --opt=speed and size (was 1: a box of the `Run` record, 12 bytes on wasm32, 24 on x64). The host holds the step, join and lane functions boxed: `Worker.HostTurn.run` and `join` are boxes of `Worker.Next` and `Worker.Resume`, and `kernel_step` takes a box of `Worker.ChunkRun`. For platforms only; apps do not change. A dev build makes one block per step (144 bytes in the steady service test).
 - Web GPU host: a frame list keeps its compute bind groups and texture views in a cache, keeps the decoded dispatch records of the last list, and writes `write_buffer` and `write_texture` bytes straight to the target when no earlier record of the submit used it. A release build has no error scope on a frame list, so a read does not wait for one; an error of the device is told as `CommandInvalid` of command 4294967295.
 - Web frame loop: `Frame.Raw` uses one block for `fixed` and makes the other lists in place; an empty list has no bytes. `read!` uses pooled staging buffers, the canvas node is kept, an app with a `game` asks for the high-performance adapter, and an `Idle` loop asks for no animation frame until an update.

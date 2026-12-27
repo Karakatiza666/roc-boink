@@ -7,6 +7,7 @@
 //! them at build time (decision O3); `include` is resolved here, at comptime.
 
 const std = @import("std");
+const app_pathm = @import("app_path.zig");
 const stage = @import("stage.zig");
 
 /// `bind:<name>={p}` on an element: a hole and a handler (docs/BOINK_SCHEMA.md 16). `bind:`
@@ -1385,7 +1386,7 @@ pub fn forFile(a: std.mem.Allocator, io: std.Io, boink_path: []const u8) !*const
     const here = try std.process.currentPathAlloc(io, a);
     var dir: []const u8 = try std.fs.path.resolveAlloc(a, &.{ here, std.fs.path.dirname(boink_path) orelse "." });
     while (true) {
-        const app = try std.fs.path.join(a, &.{ dir, "app.roc" });
+        const app = try std.fs.path.join(a, &.{ dir, app_pathm.name });
         if (cwd.readFileAlloc(io, app, a, .limited(1 << 20))) |src| return forApp(src) else |_| {}
         if (cwd.statFile(io, try std.fs.path.join(a, &.{ dir, ".git" }), .{})) |_| break else |_| {}
         dir = std.fs.path.dirname(dir) orelse break;

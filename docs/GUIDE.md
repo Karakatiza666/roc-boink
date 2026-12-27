@@ -2901,7 +2901,15 @@ cd my-app
 boink dev app.roc              # or: boink dev app.roc -- /about
 ```
 
-The app file is optional on every host. Without it, `boink dev` takes `app.roc` of the working directory and says so in its first line. When there is no `app.roc`, it stops with a message and exit code 2.
+The app file is optional on every host. `boink check`, `build`, `test`, `run`, `dev` and `site` follow one rule:
+
+| Arguments | `app.roc` in the working directory | What happens |
+|---|---|---|
+| Name an app file | Any | The command takes that file |
+| Name no app file | There | The command takes it. The first line is `boink <command>: using app.roc of the working directory` |
+| Name no app file | Not there | `boink <command>: no app.roc in the working directory: give the app file` and exit code 2 |
+
+`main.roc` is not a default.
 
 boink prints the address on stderr at once, before the first build finishes:
 
