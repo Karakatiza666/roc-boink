@@ -1,0 +1,21 @@
+<script lang="roc">
+Doc : { slug : Str, title : Str }
+
+docs : List(Doc)
+docs = [{ slug: "intro", title: "Intro & \"start\"" }, { slug: "a b/ü", title: "<Odd>" }]
+
+title : Str -> Str
+title = |slug| docs.find_first(|d| d.slug == slug).map_ok(|d| d.title) ?? "none"
+
+pages : List({ slug : Str })
+pages = docs.map(|d| { slug: d.slug })
+</script>
+
+<article>
+	<boink:title>{title(params.slug)}</boink:title>
+	<h1 title={title(params.slug)}>{title(params.slug)}</h1>
+	<ul>
+		{#each docs as d (d.slug)}<li>{d.title}</li>{/each}
+	</ul>
+	{#each pages as p (p.slug)}<a href={Route.href(DocsSlug(p))}>{p.slug}</a>{/each}
+</article>

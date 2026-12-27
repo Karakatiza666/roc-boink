@@ -44,6 +44,10 @@ pub const Options = struct {
     /// The type modules of the app directory (`Slug` for `Slug.roc`): the types a parameter
     /// may name besides the integers.
     modules: []const []const u8 = &.{},
+    /// The export build of a web app (docs/design/static-export-design.md 7.1): `Routes` has
+    /// `export`, the URLs of the pages and the verdict of their guards (core `App`). Without it
+    /// the text of `Routes` is as before.
+    exports: bool = false,
     /// The frontend: its neutral group is the router template's root element.
     schema: *const schemam.Schema = &schemam.html,
 };
@@ -196,8 +200,9 @@ const Param = struct { name: []const u8, kind: Kind, ty: []const u8 };
 const Role = gen.Route.Role;
 
 /// What a route file declares: its `Model` fields (null: no `Model`), `guard`, `screen` (NV8: how a
-/// page opens on the native stack) and `tabs` (NV11: the tabs of the root layout).
-const Info = struct { fields: ?[]const parse.Field = null, guard: bool = false, screen: bool = false, tabs: bool = false };
+/// page opens on the native stack), `tabs` (NV11: the tabs of the root layout) and `pages` (the
+/// parameter values of a page that a static export writes).
+const Info = struct { fields: ?[]const parse.Field = null, guard: bool = false, screen: bool = false, tabs: bool = false, pages: bool = false };
 
 const FileX = struct {
     rel: []const u8,
@@ -459,6 +464,7 @@ fn infoOf(a: Allocator, src: []const u8, role: knownm.Role) !Info {
             if (std.mem.eql(u8, n.text(src), "guard")) info.guard = true;
             if (std.mem.eql(u8, n.text(src), "screen")) info.screen = true;
             if (std.mem.eql(u8, n.text(src), "tabs")) info.tabs = true;
+            if (std.mem.eql(u8, n.text(src), "pages")) info.pages = true;
         }
     }
     return info;
@@ -1810,9 +1816,9 @@ const Gen = struct {
         try o.print(a, "\n" ++
             "# The guards of the shown page, root layout down: `Show`, or the route to replace it with.\n" ++
             "verdict : Model -> [Show, Redirect(Route)]\n" ++
-            "verdict = |m| {s}\n" ++
-            "</script>\n" ++
-            "\n", .{if (g.stack()) "verdict_of({ page: top(m).page, layouts: m.layouts })" else "verdict_of(m)"});
+            "verdict = |m| {s}\n", .{if (g.stack()) "verdict_of({ page: top(m).page, layouts: m.layouts })" else "verdict_of(m)"});
+        if (g.s.opts.exports and !g.stack()) try g.exportFns(&o);
+        try o.appendSlice(a, "</script>\n\n");
         // The template.
         const grp = g.s.opts.schema.group;
         try o.print(a, "<{s}{s}{s}>\n", .{ grp.tag, if (grp.attrs.len > 0) " " else "", grp.attrs });
@@ -1944,6 +1950,43 @@ const Gen = struct {
         try o.appendSlice(a, "{/match}\n");
     }
 
+    /// `export` (core `App`): the URLs of the pages that a static export writes, and where a
+    /// guard sends the app instead of showing the page. Both without the base path, as the boot
+    /// gives the app its URL (site.zig `bootText`).
+    fn exportFns(g: *const Gen, o: *std.ArrayList(u8)) !void {
+        const a = g.s.a;
+        const pre = g.prefix();
+        const open: []const u8 = if (pre.len == 0) "" else "less_base(";
+        const close: []const u8 = if (pre.len == 0) "" else ")";
+        try o.appendSlice(a, "\n" ++
+            "# What a static export asks (core `App`): the URLs of the pages with no parameter value and\n" ++
+            "# of the values of `pages`, and where the guards send the app (\"\" when the page shows).\n" ++
+            "export : { urls : {} -> List(Str), moved : Model -> Str }\n" ++
+            "export = {\n" ++
+            "\turls: |{}| List.join([\n");
+        for (g.pages, 0..) |p, pi| {
+            if (g.fileOf(p).info.pages and p.params.len > 0) {
+                try o.print(a, "\t\t{s}.pages.map(|p| {s}Route.href({s}(p)){s}),\n", .{ g.fileOf(p).module, open, p.tag, close });
+                continue;
+            }
+            for (p.variants.items) |v| {
+                // The URL with no parameter value (as `staticPaths`), when this page answers it.
+                const plain = for (v.items) |it| {
+                    if (it.cls == .str or it.cls == .typed) break false;
+                } else true;
+                if (!plain) continue;
+                const segs = try g.sample(v, 0) orelse continue;
+                if (g.firstMatch(segs) != pi) continue;
+                try o.print(a, "\t\t[{s}Route.href({s}){s}],\n", .{ open, try g.sampleValue(p, v, 0), close });
+            }
+        }
+        try o.print(a, "\t]),\n\tmoved: |m| {s}verdict_key(m){s},\n}}\n", .{ open, close });
+        if (pre.len > 0) try o.print(a, "\n" ++
+            "# A URL of `Route.href` without the base `{s}` (\"\" stays: no redirect).\n" ++
+            "less_base : Str -> Str\n" ++
+            "less_base = |url| if (url == \"{s}\") \"/\" else url.drop_prefix(\"{s}\")\n", .{ pre, pre, pre });
+    }
+
     /// `verdict_of`: the guards of the shown page, root layout down.
     fn verdictFn(g: *const Gen, o: *std.ArrayList(u8)) !void {
         const a = g.s.a;
@@ -2046,7 +2089,8 @@ test "routes: the router reads `guard`, `screen` and `tabs` in either script, by
     const a = arena.allocator();
     const priv = "<script lang=\"roc\">\nModel : { n : U64 }\ninit = |_| { n: 0 }\nguard = |_, _| Show\nscreen = { present: Sheet }\ntabs = []\n</script>\n<p>x</p>";
     const page = try infoOf(a, priv, .page);
-    try std.testing.expect(page.guard and page.screen and !page.tabs);
+    try std.testing.expect(page.guard and page.screen and !page.tabs and !page.pages);
+    try std.testing.expect((try infoOf(a, "<script lang=\"roc\">\npages = []\n</script>\n<p>x</p>", .page)).pages);
     try std.testing.expectEqual(@as(usize, 1), page.fields.?.len);
     const root = try infoOf(a, priv, .root_layout);
     try std.testing.expect(root.guard and !root.screen and root.tabs);
@@ -2055,6 +2099,50 @@ test "routes: the router reads `guard`, `screen` and `tabs` in either script, by
     // In `<script public>` each name counts, as before.
     const module = try infoOf(a, "<script public lang=\"roc\">\nscreen = { present: Sheet }\ntabs = []\n</script>\n<p>x</p>", .layout);
     try std.testing.expect(module.screen and module.tabs and !module.guard);
+}
+
+test "routes: `export` has the URLs with no parameter value, `pages`, and no base; only with `exports`" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pages = "<script lang=\"roc\">\npages = [{ id: 1 }]\n</script>\n<p>x</p>\n";
+    const entries = [_]Entry{
+        .{ .rel = "routes/Page.boink", .text = "<p>x</p>" },
+        .{ .rel = "routes/[...path]/Page.boink", .text = "<p>x</p>" },
+        .{ .rel = "routes/[[lang]]/docs/Page.boink", .text = "<p>x</p>" },
+        // No `pages`: not exported. `pages` of a page with no parameter is not read.
+        .{ .rel = "routes/users/[id=U64]/Page.boink", .text = "<p>x</p>" },
+        .{ .rel = "routes/about/Page.boink", .text = pages },
+        .{ .rel = "routes/posts/Page.boink", .text = "<p>x</p>" },
+        // `/posts` is the page before it.
+        .{ .rel = "routes/posts/[...rest]/Page.boink", .text = "<p>x</p>" },
+        .{ .rel = "routes/posts/[id=U64]/Page.boink", .text = pages },
+        .{ .rel = "routes/files/[...rest]/Page.boink", .text = "<p>x</p>" },
+    };
+    const plain = try scan(a, &entries, .{});
+    try std.testing.expect(std.mem.indexOf(u8, plain.routes_boink, "export") == null);
+    const t = try scan(a, &entries, .{ .exports = true });
+    const want = "export = {\n" ++
+        "\turls: |{}| List.join([\n" ++
+        "\t\t[Route.href(Index)],\n" ++
+        "\t\t[Route.href(About)],\n" ++
+        "\t\t[Route.href(LangDocs({ lang: Err(Missing) }))],\n" ++
+        "\t\t[Route.href(FilesRest({ rest: [] }))],\n" ++
+        "\t\t[Route.href(Posts)],\n" ++
+        "\t\tRoutesPostsIdPage.pages.map(|p| Route.href(PostsId(p))),\n" ++
+        "\t]),\n" ++
+        "\tmoved: |m| verdict_key(m),\n" ++
+        "}\n" ++
+        "</script>";
+    const at = std.mem.indexOf(u8, t.routes_boink, "export = {").?;
+    try std.testing.expectEqualStrings(want, t.routes_boink[at..][0..@min(want.len, t.routes_boink.len - at)]);
+    // The rest of the text is the same.
+    const from = std.mem.indexOf(u8, t.routes_boink, "\n# What a static export asks").?;
+    const to = std.mem.indexOfPos(u8, t.routes_boink, from, "</script>").?;
+    try std.testing.expectEqualStrings(plain.routes_boink, try std.mem.concat(a, u8, &.{ t.routes_boink[0..from], t.routes_boink[to..] }));
+    const based = try scan(a, &entries, .{ .exports = true, .web = .{ .base = "/site" } });
+    for ([_][]const u8{ "[less_base(Route.href(Index))],", "RoutesPostsIdPage.pages.map(|p| less_base(Route.href(PostsId(p)))),", "moved: |m| less_base(verdict_key(m)),", "if (url == \"/site\") \"/\" else url.drop_prefix(\"/site\")" }) |x|
+        try std.testing.expect(std.mem.indexOf(u8, based.routes_boink, x) != null);
 }
 
 test "routes: modules, tags, parameters and the layouts above a page" {

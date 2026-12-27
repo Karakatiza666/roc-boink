@@ -34,7 +34,7 @@ pub const Names = struct {
 pub const table = std.enums.EnumArray(Role, Names).init(.{
     .app = .{ .types = &.{"Model"}, .values = &.{"init!"} },
     .component = .{ .types = &.{ "Props", "Binds" }, .values = &.{} },
-    .page = .{ .types = &.{"Model"}, .values = &.{ "init", "guard", "screen" } },
+    .page = .{ .types = &.{"Model"}, .values = &.{ "init", "guard", "screen", "pages" } },
     .root_layout = .{ .types = &.{"Model"}, .values = &.{ "init", "guard", "tabs" } },
     .layout = .{ .types = &.{"Model"}, .values = &.{ "init", "guard" } },
 });
@@ -58,11 +58,11 @@ test "known names: the table of each role (SCRIPT_MODULE_DESIGN 3)" {
     const rows = [_]Row{
         .{ .role = .app, .values = &.{"init!"}, .types = &.{"Model"} },
         .{ .role = .component, .values = &.{}, .types = &.{ "Props", "Binds" } },
-        .{ .role = .page, .values = &.{ "init", "guard", "screen" }, .types = &.{"Model"} },
+        .{ .role = .page, .values = &.{ "init", "guard", "screen", "pages" }, .types = &.{"Model"} },
         .{ .role = .root_layout, .values = &.{ "init", "guard", "tabs" }, .types = &.{"Model"} },
         .{ .role = .layout, .values = &.{ "init", "guard" }, .types = &.{"Model"} },
     };
-    const values = [_][]const u8{ "init!", "init", "guard", "screen", "tabs", "view", "ops", "start" };
+    const values = [_][]const u8{ "init!", "init", "guard", "screen", "tabs", "pages", "view", "ops", "start" };
     const types = [_][]const u8{ "Model", "Props", "Binds", "Todo" };
     for (rows) |row| {
         for (values) |n| try std.testing.expectEqual(has(row.values, n), isValue(row.role, n));
