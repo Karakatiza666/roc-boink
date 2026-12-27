@@ -28,9 +28,9 @@
 # note: web/game.js.raw 22528 and web/game.js.br 6592 (record 22286 / 6510), web/render.js.raw 13184 and web/render.js.br 4288 (record 13012 / 4245): the indirect dispatch and draw ops (P7A), measured by hand; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-25 for P7.
 # note: web/game.js.raw 25024 and web/game.js.br 7424 (record 24734 / 7331), web/gpu.js.raw 16256 and web/gpu.js.br 5056 (record 16045 / 4950): Gpu.send! and Gpu.wait! on the web (SB3) and GPU timestamps (SB6), measured by hand; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-25.
 # note: W11 (Worker fork-join, perf-010, by hand, no systemd-run, 2026-12-26, on perf-w11w 15568e54): every web wasm row grows by 2313 to 2385 B over the record (web/speed/jsbench.wasm 2742 B, web/size/tree.wasm.br 1126 B): roc_fork_join, roc_kernel and the HostTurn glue of steps 1 to 3 (counter 93029 to 95181), and the web fork code of step 5 (fork_run, lane_run, the join in `service`; counter 95181 to 95360, +179 B). The 16 rows over budget get the measurement as the record and measured + 1 %, rounded up to 64 B, as the budget, approved by the user on 2026-12-26 (perf/feature-costs.tsv, W11).
-# commit: 91c08581 dirty
-# date: 2026-12-27T09:22:07Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 9.55 9.64 12.75
+# commit: 2b865ebc dirty
+# date: 2026-12-27T11:35:39Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 31.38 26.30 31.36
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
@@ -56,8 +56,8 @@ web/size/slots_nested.wasm	124503	-
 web/size/render_value.wasm	108397	-
 web/size/tree.wasm	110196	111168
 web/size/tree.wasm.br	41716	42112
-web/runtime.js.raw	97272	97280
-web/runtime.js.br	25149	25152
+web/runtime.js.raw	97268	97280
+web/runtime.js.br	25150	25152
 web/router.js.raw	8331	8384
 web/router.js.br	2638	2688
 web/stream.js.raw	4731	4800
@@ -74,7 +74,7 @@ web/render.js.raw	13179	13184
 web/render.js.br	4321	4416
 web/controls.js.raw	3211	3264
 web/controls.js.br	1292	1344
-tool/boink.x86_64-linux	5714408	5762176
+tool/boink.x86_64-linux	5719912	5762176
 dvui/headless/libhost.a	4315504	-
 dvui/window/libhost.a	9872858	-
 dvui/arm64glibc/headless/libhost.a	3829712	-
