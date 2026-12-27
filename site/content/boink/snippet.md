@@ -2,7 +2,7 @@
 description: "Name a part of a template with {#snippet} and show it in several places, with typed and recursive snippets."
 ---
 
-A **snippet** is a named part of a template. `{#snippet name(a, b)}` defines it, and [`{@render name(x, y)}`](/docs/boink/render-view) shows it.
+A snippet is a named part of a template. `{#snippet name(a, b)}` defines it, and [`{@render name(x, y)}`](/docs/boink/render-view) shows it.
 
 ```boink Page.boink
 <script lang="roc">
@@ -27,7 +27,7 @@ init! = |_args, _ctx| { home: "Elm Street", work: "" }
 
 ## Parameters
 
-An argument that is a path, such as `home`, is another name for that place. A write through the parameter, here the `bind:`, changes `home`. Any other argument, such as `"Home"`, can only be read: a write to it is the error `WRITE`.
+When an argument is a path, such as `home`, the parameter is another name for that place. A write through the parameter, here the `bind:`, changes `home`. Any other argument, such as `"Home"`, is read-only, so a write to it is the error `WRITE`.
 
 A parameter may have a type, `value : Str`. Boink then checks each argument against it, and a wrong one is reported at the argument.
 
@@ -71,7 +71,7 @@ Tree := [Leaf(Str), Dir(Str, List(Tree))].{
 
 The list in this sample has no key, which a recursive snippet with no handlers allows. The data sets the depth, up to 512 nested elements.
 
-A recursive snippet can also change its data, with handlers and `bind:`. Then it renders the next level in one `{#each}` over a list of the node, such as `{#each n.kids as k (k.id)}`, and it stops at 64 levels. A second place, or one outside such a list, is the error `REC EDGE`. An argument that reads the parent node is `REC ARG`.
+A recursive snippet can also change its data, with handlers and `bind:`. Then it renders the next level in one `{#each}` over a list of the node, such as `{#each n.kids as k (k.id)}`, and it stops at 64 levels. A second place that renders the next level, or a place outside such a list, is the error `REC EDGE`. An argument that reads the parent node is the error `REC ARG`.
 
 ## Errors
 
@@ -82,4 +82,4 @@ A recursive snippet can also change its data, with handlers and `bind:`. Then it
 | `NOT IN SCOPE` | No snippet or value has that name |
 | `WRITE` | A write to a parameter whose argument is not a path |
 
-To give markup to a component, write a `{#snippet}` between its tags: see [`{#render}`](/docs/boink/render-slot). Snippets work the same on every platform.
+To give markup to a component, write a `{#snippet}` between its tags. See [`{#render}`](/docs/boink/render-slot). Snippets work the same on every platform.

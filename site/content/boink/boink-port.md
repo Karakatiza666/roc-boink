@@ -26,7 +26,7 @@ The JavaScript side:
 window.app.sendPort("message", "hello");
 ```
 
-`boink build` and `boink dev` set `window.app` when the app has mounted. Call it from your own script after that, for example in an event listener.
+`boink build` and `boink dev` set `window.app` when the app has mounted. Use `window.app` in your own script after that, for example in an event listener.
 
 ## Attributes
 
@@ -67,4 +67,4 @@ Ports to your own JavaScript are a web feature. The router uses one port of its 
 | Blitz, Android, iOS | The error `SUBSCRIPTION` |
 | DVUI, macOS | Compiles, but nothing sends to it |
 
-A desktop app has no page to talk to. Keep the state in the model and call the system through the platform's modules, such as `pf.File` and `pf.Process`.
+A desktop app has no page to send values to. Keep the state in the model and call the system through the platform's modules, such as `pf.File` and `pf.Process`.

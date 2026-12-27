@@ -42,7 +42,7 @@ load! = |io, w| {
 </main>
 ```
 
-`first!` ignores a second click while the request is out. `latest!` cancels the older request instead.
+`first!` ignores a second click while the request is pending. `latest!` cancels the older request instead.
 
 ## The parts of a request
 
@@ -58,7 +58,7 @@ load! = |io, w| {
 
 `send!` gives `Err(Canceled)` or `Err(HttpErr(problem))`. A problem is `Timeout`, `Network(why)`, `Status(response)`, `Decode(why)` or `Encode(why)`. `Http.message` gives a line for the user, and `Http.error_body(problem, codec)` decodes the body of a `Status`, such as the field errors of a 422.
 
-The default timeout is 30 seconds; `timeout_ms(0)` sets none. `retry(n)` tries again after a timeout, a network error, or a status 408, 429, 500, 502, 503 or 504, with a growing wait. It applies to `GET`, `HEAD`, `PUT`, `DELETE` and `OPTIONS`, and to a request with an `idempotency-key` header, so a plain `POST` is never sent twice.
+The default timeout is 30 seconds. `timeout_ms(0)` sets no timeout. `retry(n)` tries again after a timeout, a network error, or a status 408, 429, 500, 502, 503 or 504, with a growing wait. It applies to `GET`, `HEAD`, `PUT`, `DELETE` and `OPTIONS`, and to a request with an `idempotency-key` header, so a plain `POST` is never sent twice.
 
 ## Send from a handler
 
@@ -70,14 +70,14 @@ ctx.run!(Http.post("/log").json(event).task(Http.empty, |_| |m| m))
 
 ## Streams
 
-`req.open!(io)` gives a transfer at once. `next!` gives its events one at a time (upload progress, the head, each chunk, the end), and `collect!` reads the rest and reports the progress. It is not available on Android yet.
+`req.open!(io)` gives a transfer at once. `next!` gives its events one at a time (upload progress, the head, each chunk, the end), and `collect!` reads the rest and reports the progress. `open!` is not available on Android.
 
 ## Platforms
 
 | Subject | Differs on |
 |---|---|
 | Cookies, redirects, `fetch` options | The web and the native hosts, see [HTTP on the web](/docs/web/http) |
-| Picked files as a body | Web and macOS. DVUI, Blitz and Android refuse |
+| Picked files as a body | Work on the web and macOS. DVUI, Blitz and Android refuse them |
 | Android release APK | HTTPS only. A debug APK also allows `127.0.0.1` |
 
 To test a request, see [Testing](/docs/boink/testing).

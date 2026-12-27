@@ -2,7 +2,7 @@
 description: "The boink:title element: set the title of the browser tab, the window or the screen from the model."
 ---
 
-`<boink:title>` sets the title of the app: the browser tab, the window or the screen. Its text can have holes, and the title follows the model.
+`<boink:title>` sets the title of the app: the browser tab, the window or the screen. Its text can have holes, `{expr}`, and the title follows the model.
 
 ```boink Inbox.boink
 <script lang="roc">
@@ -39,7 +39,7 @@ Model : { editing : Bool, name : Str }
 
 ## Which title shows
 
-You can write it in any template and any block. The last one mounted, in document order, shows. When it goes, the one before it shows again. So a layout can give a default, and a page or a dialog can replace it. With none mounted, the platform keeps its own title.
+You can write it in any template and any block. The last one mounted, in document order, shows. When it is removed, the one before it shows again. So a layout can give a default, and a page or a dialog can replace it. With no `<boink:title>` mounted, the platform keeps its own title.
 
 ## Platforms
 

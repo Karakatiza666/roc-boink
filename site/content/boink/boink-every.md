@@ -4,7 +4,7 @@ description: "The boink:every element: run a handler at a fixed interval while a
 
 `<boink:every>` runs a handler again and again, at a fixed interval in milliseconds. Use it for a clock, a countdown or a regular check. It draws nothing.
 
-The timer starts when the block of the element mounts and stops when the block goes. So to pause it, put it in an `{#if}`.
+The timer starts when the block of the element mounts and stops when the block is removed. So to pause it, put it in an `{#if}`.
 
 ```boink Ticker.boink
 <script lang="roc">
@@ -34,7 +34,7 @@ init! = |_args, _ctx| { running: Bool.False, seconds: 0 }
 
 Both are required, and the element has no children.
 
-`ms` is fixed text, not a hole. To change the speed, write one element for each speed, each in its own branch.
+`ms` is fixed text, not a hole, `{expr}`. To change the speed, write one element for each speed, each in its own branch.
 
 <!-- with
 Model : { fast : Bool, n : U64 }
@@ -54,6 +54,6 @@ A missing attribute, an `ms` that is not a whole number, or children give the er
 
 ## Platforms
 
-`<boink:every>` works on every platform. A server render and a static export do not run it. On a phone, a page below another page of the [stack](/docs/mobile/stack) stays mounted, so its timer goes on.
+`<boink:every>` works on every platform. A server render and a static export do not run it. On a phone, a page below another page of the [stack](/docs/mobile/stack) stays mounted, so its timer continues to run.
 
-Do not use it to move something on the screen. For that there is [`<boink:frame>`](/docs/boink/boink-frame) or a CSS animation. For work that waits between steps, a loop in a [`<boink:effect>`](/docs/boink/boink-effect) can fit better.
+Do not use it to move something on the screen. For that, use [`<boink:frame>`](/docs/boink/boink-frame) or a CSS animation. For work that waits between steps, a loop in a [`<boink:effect>`](/docs/boink/boink-effect) can fit better.

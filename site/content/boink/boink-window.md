@@ -2,7 +2,7 @@
 description: "The boink:window element: listen to events of the window, such as keydown and resize, while a part of the page is mounted."
 ---
 
-`<boink:window>` runs a handler for an event of the whole window, whichever element has the focus. It draws nothing. It listens from the moment its block mounts until the block goes, so an `{#if}` around it turns it on and off.
+`<boink:window>` runs a handler for an event of the whole window, whichever element has the focus. It draws nothing. It listens from the moment its block mounts until the block is removed, so an `{#if}` around it controls when it listens.
 
 ```boink Arrows.boink
 <script lang="roc">
@@ -39,7 +39,7 @@ Both are required. The element has no children. The handler takes no modifier su
 
 On the web and on Blitz, a key event gives the name of the key, such as `"Enter"`, `"Escape"` or `"a"`. Every other event gives `""`. A key press that belongs to an input method, which is composing a character, is not sent.
 
-For the modifier keys, or for the events of one element, use a handler on the element: see [on events](/docs/boink/events).
+For the modifier keys, or for the events of one element, use a handler on the element. See [on events](/docs/boink/events).
 
 ## Platforms
 
@@ -48,7 +48,7 @@ For the modifier keys, or for the events of one element, use a handler on the el
 | Web | Any event that reaches the browser's `window` |
 | Blitz | Events of the elements, such as keys, clicks and input. There is no `resize`, `focus` or `online` |
 | DVUI | Only the five events below |
-| macOS, Android, iOS | None: the element is the error `SUBSCRIPTION` |
+| macOS, Android, iOS | None, and the element is the error `SUBSCRIPTION` |
 
 On DVUI the events are these:
 
@@ -58,7 +58,7 @@ On DVUI the events are these:
 | `scheme` | `"dark"` or `"light"`, at the mount and on each change |
 | `appearance` | The scheme, `1` or `0` for reduced motion, and the scale, separated by tabs |
 | `files` | The paths of files dropped on the window, one on each line |
-| `quit` | `"window"` or `"system"`: the app is about to end |
+| `quit` | `"window"` or `"system"`, when the app is about to end |
 
 For keys on DVUI, use [`<boink:key>`](/docs/boink/boink-key). For the color scheme on every platform, use [`<boink:media>`](/docs/boink/boink-media).
 

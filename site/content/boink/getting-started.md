@@ -12,9 +12,9 @@ On Linux (x64 and arm64), macOS on Apple silicon and Windows (x64), install `boi
 tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 ```
 
-Write `/boink` after the name of the repository: without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
+Write `/boink` after the name of the repository, because without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
 
-Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`. You can also give its place to a command with `--roc=<path>`.
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`.
 
 ## Make an app
 
@@ -24,10 +24,10 @@ cd my-app
 boink dev app.roc
 ```
 
-Open the address that it prints, `http://127.0.0.1:8788/` when that port is free. You see a counter with two buttons.
+Open the address that `boink dev` prints. It is `http://127.0.0.1:8788/` when that port is free. You see a counter with two buttons.
 
 > [!NOTE]
-> An app that waits for something, such as an HTTP request, needs a browser with JSPI: Chrome or Edge 137, Firefox 153, Safari 27, or later. The counter works in older browsers too.
+> An app that waits for something, such as an HTTP request, needs a browser with JSPI (JavaScript Promise Integration): Chrome or Edge 137, Firefox 153, Safari 27, or later. The counter works in older browsers too.
 
 ## Look inside
 
@@ -73,7 +73,7 @@ boink test app.roc
 boink build app.roc
 ```
 
-`check` looks for type errors. `test` runs the `expect` lines of your modules. `build` writes a site into `dist/` that any static file host can serve.
+`check` finds type errors. `test` runs the `expect` lines of your modules. `build` writes a site into `dist/` that any static host can serve.
 
 For a desktop app or a phone app, name the platform when you start:
 
@@ -83,8 +83,8 @@ boink new my-window --platform=blitz
 
 The other names are `web`, `dvui`, `macos`, `android` and `ios`.
 
-## Go on
+## Next steps
 
-- [`.boink` files](/docs/boink/boink-files) tells what goes into a script and what other files can use.
+- [`.boink` files](/docs/boink/boink-files) describes what a script contains and what other files can use.
 - [Editors](/docs/boink/editors) sets up VS Code or Zed.
-- [Web](/docs/web/getting-started) tells what the build of a web app is made of.
+- [Web](/docs/web/getting-started) describes the files in the build of a web app.

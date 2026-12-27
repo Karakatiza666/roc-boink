@@ -2,7 +2,7 @@
 description: "Make a game with rocconstein, a game engine of pure Roc packages, and the rocco package that connects it to Boink."
 ---
 
-[rocconstein](https://github.com/Karakatiza666/rocconstein) is a game engine as pure Roc packages: entity stores, a game loop with a fixed step, deterministic physics, GPU compute, drawing and input. Its packages import no platform. The package `rocco` connects them to Boink.
+[rocconstein](https://github.com/Karakatiza666/rocconstein) is a game engine made of pure Roc packages: entity stores, a game loop with a fixed step, deterministic physics, GPU compute, drawing and input. Its packages import no platform. The package `rocco` connects them to Boink.
 
 | Module | Gives |
 |---|---|
@@ -30,10 +30,10 @@ app [Model, main] {
 Each release of Boink lists the URLs in `urls.txt`, and the Roc nightly in `header.roc`.
 
 > [!NOTE]
-> All rocconstein URLs of an app must be of the one release that your `rocco` names. Roc takes two URLs of one package as two packages with two sets of types, and the compiler refuses the mix.
+> All rocconstein URLs of an app must be from the one release that your `rocco` names. Roc treats two URLs of one package as two packages with two sets of types, and the compiler refuses the mix.
 
 ## The game loop
 
-A game has a frame loop, `main.game`, next to its view. It reads the keyboard and the mouse from the controls of the frame, with no handlers, and draws into a GPU surface. It can post messages to a service without waiting. The frame loop runs on the web, Blitz and DVUI. What the GPU needs on each host is in [GPU compute and workers](/docs/boink/gpu).
+A game has a frame loop, `main.game`, next to its view. It reads the keyboard and the mouse from the controls of the frame, with no handlers, and draws into a GPU surface. It can post messages to a service without waiting. The frame loop runs on the web, Blitz and DVUI. For what the GPU needs on each host, see [GPU compute and workers](/docs/boink/gpu).
 
 The [rocconstein README](https://github.com/Karakatiza666/rocconstein#readme) describes the packages and their examples.

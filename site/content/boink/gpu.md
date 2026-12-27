@@ -6,7 +6,7 @@ A long computation blocks the app. `core.Worker` runs a pure Roc function on ano
 
 ## A job
 
-A **job** is a pure function with a name. Its input and answer go as bytes, so you give a codec for each:
+A job is a pure function with a name. Its input and answer are sent as bytes, so you give a codec for each:
 
 ```roc Primes.roc
 import core.Codec
@@ -71,11 +71,11 @@ List the job in `app.roc`, so that a worker can find it:
 main = App.{ init!, view, ops, jobs: [Worker.entry(Primes.job)] }
 ```
 
-A job sees only its input: no model and no effects. It is canceled with its task. `Worker.submit!` and `Worker.await!` start a job now and wait later. A spec such as `{ timeout_ms: 5000 }` in place of `{}` stops a job that runs too long.
+A job reads only its input. It has no model and no effects. It is canceled with its task. With `Worker.submit!` and `Worker.await!`, you start a job now and wait for it later. A spec such as `{ timeout_ms: 5000 }` instead of `{}` stops a job that runs too long.
 
 ## A service
 
-A **service** is a job that keeps a state between messages. `Worker.service(name, start, step)` makes one, and the app lists it in `main.services`.
+A service is a job that keeps a state between messages. `Worker.service(name, start, step)` makes one, and the app lists it in `main.services`.
 
 | Call | Does |
 |---|---|
@@ -83,9 +83,9 @@ A **service** is a job that keeps a state between messages. `Worker.service(name
 | `Worker.call!(io, port, bytes)` | Sends one message and waits for the answer |
 | `Worker.close!(io, port)` | Stops it |
 
-A service lives until `close!` or the end of the app, not with the task that opened it.
+A service runs until `close!` or the end of the app. It does not stop with the task that opened it.
 
-To use all the cores for one message, make it with `Worker.forking(name, start, step, kernels)`. A step then gives `Done(state, answer)`, or a `Fork`: chunks of bytes, the name of a **kernel** that runs on each chunk, and a `join` that gets the results in order.
+To use all the cores for one message, make the service with `Worker.forking(name, start, step, kernels)`. A step then gives `Done(state, answer)`, or a `Fork`: chunks of bytes, the name of a kernel that runs on each chunk, and a `join` that gets the results in order.
 
 ```roc
 squares : Worker.Kernel
@@ -101,11 +101,11 @@ summer : Worker.Service
 summer = Worker.forking("summer", |_| Ok(0), step, [squares])
 ```
 
-`sum_of_squares`, `split` and `add_up` are functions of your own. Split by the state and the message only, never by the number of cores, so that every host gives the same result. `Worker.run_turn` runs a turn in an `expect`, with no host.
+`sum_of_squares`, `split` and `add_up` are functions of your own. Make the split depend only on the state and the message, never on the number of cores, so that every host gives the same result. `Worker.run_turn` runs a turn in an `expect`, with no host.
 
 ## The GPU
 
-`GpuDevice.open!(io)` gives the device. You write kernels as WGSL text, or as Roc functions that the `wgsl` package translates at build time, and you draw into a surface such as `<canvas data-gpu="NAME">`. Show the error when there is no GPU:
+`GpuDevice.open!(io)` gives the device. You write kernels as WGSL text, or as Roc functions that the `wgsl` package translates at build time. You draw into a surface such as `<canvas data-gpu="NAME">`. Show the error when there is no GPU:
 
 ```roc
 match GpuDevice.open!(io) {
@@ -130,4 +130,4 @@ The examples `examples/gpu_l3` and `examples/mandelbrot` show a full kernel and 
 
 Without a GPU, a call gives `Unsupported(why)` or `NoGpu`. A job needs no GPU, so a pure Roc function can compute the same result there.
 
-A web app with its own Content-Security-Policy needs `worker-src blob:`. On a native host the memory of a job that was stopped or crashed is not freed. A DVUI window app that draws with the GPU does not open on a machine with no GPU adapter.
+A web app with its own Content-Security-Policy needs `worker-src blob:`. On a native host the memory of a job that was stopped or crashed is not freed. A DVUI window app that draws with the GPU does not open on a computer with no GPU adapter.

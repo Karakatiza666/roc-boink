@@ -2,9 +2,9 @@
 description: "Every command and flag of boink: new, dev, check, build, test, run, explain, emit, migrate, lsp and more."
 ---
 
-`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it, and reports errors at the lines of your `.boink` files. Run `boink` with no argument to see the usage.
+boink compiles your templates into a copy of the app in `.boink/<app>/` and runs `roc` on it. It reports errors at the lines of your `.boink` files. Run `boink` with no argument to see the usage.
 
-`check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when you name no app file, and say so. Without that file they stop with exit code 2. An app in a file of another name, such as `main.roc`, must be named.
+`check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when you name no app file, and they report this choice. Without that file they stop with exit code 2. An app in a file of another name, such as `main.roc`, must be named.
 
 ## Commands
 
@@ -12,7 +12,7 @@ description: "Every command and flag of boink: new, dev, check, build, test, run
 |---|---|
 | `boink new <dir>` | Makes a new app |
 | `boink dev app.roc` | Builds, runs, watches and sends changes to the running app. See [Dev mode](/docs/boink/dev-mode) |
-| `boink check app.roc` | Type check |
+| `boink check app.roc` | Checks the types |
 | `boink build app.roc` | Builds the app. A web app with no `--output` gets a site in `dist/` |
 | `boink test app.roc` | Runs `roc test` on the app and its modules. See [Testing](/docs/boink/testing) |
 | `boink run app.roc [args]` | Checks, then runs |
@@ -21,7 +21,7 @@ description: "Every command and flag of boink: new, dev, check, build, test, run
 | `boink migrate [DIR ...]` | Rewrites old `<script module>` blocks |
 | `boink lsp` | The language server, on stdio. See [Editors](/docs/boink/editors) |
 | `boink plugin pin app.roc` | Writes the `sha256` of each Exe [plugin](/docs/boink/plugins) into `Build.roc` |
-| `boink site --wasm=app.wasm app.roc` | Writes the site of a wasm that was built already |
+| `boink site --wasm=app.wasm app.roc` | Writes the site for a WebAssembly program that is already built |
 | `boink flavor ...` | Picks or makes a build flavor of a platform |
 | `boink strip-js IN OUT` | Writes a JavaScript file without its comments |
 | `boink ios-retag sim\|device APP.a` | Marks the archive of an app for iOS |
@@ -32,7 +32,7 @@ description: "Every command and flag of boink: new, dev, check, build, test, run
 | Flag | Meaning |
 |---|---|
 | `--platform=NAME` | `web` (default), `blitz`, `dvui`, `macos`, `android` or `ios` |
-| `--routes` | A [routed](/docs/boink/routing) app. On `web`, `blitz` and `dvui` |
+| `--routes` | A [routed](/docs/boink/routing) app, only on `web`, `blitz` and `dvui` |
 | `--urls=FILE` | Takes the URLs of the packages from a `urls.txt` or a `manifest.json`. A build of boink that is not a release needs it |
 
 ## check, build, test and run
@@ -45,7 +45,7 @@ Other options go to `roc`.
 | `--target=NAME` | all | The target |
 | `--no-plugins` | all | Runs no plugin |
 | `--verify-plugins` | all | Runs each plugin twice and fails when the outputs differ |
-| `--output=FILE` | `build` | Writes the program or wasm only, not a site |
+| `--output=FILE` | `build` | Writes only the program, native or WebAssembly, not a site |
 | `--check` | `build` | The check build of a web app, for browser tests |
 | `--headless` | `build` | A DVUI app on its headless platform |
 | `--url-scheme=NAME` | `build` | Makes the file that registers a link scheme of a Blitz or macOS app |
@@ -72,9 +72,9 @@ It also takes the options of `boink build`.
 | Flag | Meaning |
 |---|---|
 | `--json` | (`explain`) JSON output |
-| `--export` | (`explain`) Also which content is only in the [exported HTML](/docs/web/static-export) |
+| `--export` | (`explain`) Also lists the content that is only in the [exported HTML](/docs/web/static-export) |
 | `--target=NAME` | The element set of the platform |
-| `--app=app.roc` | A file that a plugin claims, such as a `.md` page, or a route file |
+| `--app=app.roc` | Names the app of a file that a plugin claims, such as a `.md` page, or of a route file |
 | `--out=DIR` | (`emit`) Writes each module and its source map to a directory |
 
 ## migrate
@@ -82,7 +82,7 @@ It also takes the options of `boink build`.
 | Flag | Meaning |
 |---|---|
 | `--check` | Writes nothing. Exit code 1 when a file would change |
-| `--library` | For a package of components: keeps every type alias public |
+| `--library` | For a package of components. Keeps every type alias public |
 
 Give all the directories that share a template in one run.
 

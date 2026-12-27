@@ -48,14 +48,14 @@ All three are required.
 - After each change of the value, it stores the new value.
 - When another tab or process changes the key, the value goes into the model. When another tab removes it, `onproblem` gets `Removed` and the model keeps its value.
 
-It stops when its block goes.
+It stops when its block is removed.
 
-## Where it can stand
+## Where you can put it
 
-It goes in the template of an app. It cannot stand in an `{#each}`, in the content of a component use or in a part of an `{#await}`, because it keeps one path for as long as it is mounted. A wrong place, a missing attribute or children give the error `PERSIST`.
+Put it in the template of an app. It cannot be in an `{#each}`, in the content of a component use or in a part of an `{#await}`, because it keeps one path for as long as it is mounted. A wrong place, a missing attribute or children give the error `PERSIST`.
 
 ## Platforms
 
-It works on every platform, and on the web it needs no JSPI. On the web the values are in `localStorage` or `sessionStorage`. A desktop or phone app keeps them in its own storage. On Android the `session` values are lost when the system ends the app in the background.
+It works on every platform, and on the web it needs no [JSPI](/docs/boink/tasks). On the web the values are in `localStorage` or `sessionStorage`. A desktop or phone app keeps them in its own storage. On Android the `session` values are lost when the system ends the app in the background.
 
-A server render and a static export do not know the stored values. The page shows the first state of the model, and then the app reads the key.
+A server render and a static export cannot read the stored values. The page shows the first state of the model, and then the app reads the key.

@@ -2,7 +2,7 @@
 description: "Make a component in its own .boink file and give it values with props."
 ---
 
-A **component** is a `.boink` file that other templates use as an element. Its script tag has the word `component`, and it declares the values that it takes in `Props`.
+A component is a `.boink` file that other templates use as an element. Its script tag has the word `component`, and it declares the values that it takes in `Props`.
 
 ```boink Greeting.boink
 <script lang="roc" component>
@@ -41,7 +41,7 @@ init! = |_args, _ctx| { names: ["Ada", "Grace"] }
 |---|---|
 | `who="everyone"` | The text |
 | `who={name}` | The value of the expression |
-| `level={3}` | A number of the type that `Props` says, such as `U64` |
+| `level={3}` | A number of the type that `Props` declares, such as `U64` |
 
 The type in `Props` is the type of the value. It can use types that the component's script imports or defines. A value of another type is a type error at that place.
 
@@ -58,4 +58,4 @@ To change something of the parent, use a [bindable prop](/docs/boink/bindable-pr
 - It has no model and no `init!`. The name `model` in it is the error `COMPONENT`.
 - Its handlers take no [`ctx`](/docs/boink/ctx). [`<boink:effect>`](/docs/boink/boink-effect) works in it.
 
-A use can also put markup between the tags, which the component shows where it chooses. See [`{#render}`](/docs/boink/render-slot).
+A use can also put markup between the tags, which the component places in its own markup. See [`{#render}`](/docs/boink/render-slot).

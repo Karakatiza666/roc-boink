@@ -1,8 +1,8 @@
 ---
-description: "The titles of boink's errors and warnings, by theme, each with its cause and cure."
+description: "Find the title of each boink error and warning, by theme, with its cause and cure."
 ---
 
-Boink reports a message under a title, with the file, line and column and a sentence that says how to repair it. This page lists the titles. Type errors of Roc come from Roc, at the lines of your template. A warning does not stop a build.
+boink reports each message under a title, with the file, line and column and a sentence that states how to repair it. This page lists the titles. Type errors of Roc come from Roc, at the lines of your template. A warning does not stop a build.
 
 ## Syntax of a template
 
@@ -12,7 +12,7 @@ Boink reports a message under a title, with the file, line and column and a sent
 | `BLOCK MISMATCH`, `UNCLOSED BLOCK`, `UNKNOWN BLOCK`, `BLOCK TAG`, `UNKNOWN TAG` | A `{#...}` block or `{@...}` tag is wrong or not closed |
 | `UNCLOSED COMMENT`, `UNCLOSED STRING`, `UNCLOSED EXPRESSION`, `UNBALANCED EXPRESSION`, `EMPTY EXPRESSION` | Fix the comment, string or brackets |
 | `ATTRIBUTE`, `ATTRIBUTE NAME` | An attribute without a name or value, or a name in braces. Write names as text |
-| `SCRIPT` | A `<script>` inside an element, or the old `<script module>`. Put it at the top level; run `boink migrate` |
+| `SCRIPT` | A `<script>` inside an element, or the old `<script module>`. Put a `<script>` at the top level. For `<script module>`, run `boink migrate` |
 | `ONE ROOT` | A part with several roots. Wrap them in one element |
 
 ## Names, model and scripts
@@ -20,9 +20,9 @@ Boink reports a message under a title, with the file, line and column and a sent
 | Title | Cause, and cure |
 |---|---|
 | `NO MODEL`, `MODEL` | No `Model` record alias in the script. Add one |
-| `PROPS` | `Props` is not a record. Make it one |
+| `PROPS` | `Props` is not a record. Make it a record |
 | `NAME CLASH` | Two things with one name, or a reserved `boink_` name. Rename one |
-| `NEAR NAME` | Warning: a name one letter from a name that boink reads. Correct it or use it |
+| `NEAR NAME` | Warning: a name that differs by one letter from a name that boink reads. Correct the name or use it |
 | `NOT IN SCOPE`, `RESERVED NAME` | Nothing has that name here. Name a field, a definition or an item |
 | `FUNCTION HOLE` | A function used as a value. Call it: `{total(model)}` |
 | `MODEL IN AN ITEM` | `model` in an item reads everything. Name the fields |
@@ -33,16 +33,16 @@ Boink reports a message under a title, with the file, line and column and a sent
 
 | Title | Cause, and cure |
 |---|---|
-| `EACH`, `EACH KEY`, `EACH SOURCE`, `EACH PATTERN`, `EACH WRITE` | No key, a key from the index, a wrong source, or a write of a read-only item. Key by a field; name the item |
-| `SELECT` | `select` without `select={field}` on the each |
+| `EACH`, `EACH KEY`, `EACH SOURCE`, `EACH PATTERN`, `EACH WRITE` | No key, a key from the index, a wrong source, or a write of a read-only item. Key by a field. Name the item |
+| `SELECT` | `select` without `select={field}` on the `{#each}` |
 | `LAZY TARGET`, `LAZY PLACE`, `LAZY OPTION`, `LAZY HANDLER`, `WINDOW GONE` | A lazy list where it cannot be, a wrong option, or the old `window=`. Follow the message |
-| `MATCH`, `MATCH ELSE`, `MATCH BRANCH`, `MATCH WRITE`, `MATCH EACH` | Parts of `{#match}`: use `{:case _}`, braces on a branch that writes, and no write of a read-only payload |
+| `MATCH`, `MATCH ELSE`, `MATCH BRANCH`, `MATCH WRITE`, `MATCH EACH` | Parts of `{#match}`. Use `{:case _}`, put braces on a branch that writes, and do not write a read-only payload |
 | `AWAIT`, `AWAIT KEY`, `AWAIT TASK`, `AWAIT EACH`, `AWAIT TARGET` | Parts of `{#await}`: no task, a key that cannot be compared, a write in a read-only value, or a platform without it |
 | `VIEW KEY`, `RENDER TYPE` | `{@render e}` cannot compare its value, or got a view with state. Add `key=`, or render at the root |
-| `SNIPPET`, `SNIPPET TYPE`, `ARGUMENT TYPE`, `RENDER` | Twice the same snippet, a missing type, or wrong arguments |
-| `REC ARG`, `REC EDGE`, `REC PLACE` | A recursive part breaks a rule: render the next level from an `{#each}`, pass shared parameters unchanged |
+| `SNIPPET`, `SNIPPET TYPE`, `ARGUMENT TYPE`, `RENDER` | Two snippets with one name, a missing type, or wrong arguments |
+| `REC ARG`, `REC EDGE`, `REC PLACE` | A recursive part breaks a rule. Render the next level from an `{#each}`, and pass shared parameters unchanged |
 | `PLACE` | A directive on the wrong element, such as `animate:` off the root of a keyed item |
-| `TABLE ROW` | An item of an `{#each}` in a table element has two elements. Put them in one |
+| `TABLE ROW` | An item of an `{#each}` in a table element has two elements. Put them in one element |
 
 ## Handlers and writes
 
@@ -54,9 +54,9 @@ Boink reports a message under a title, with the file, line and column and a sent
 | `DROP` | `drop` of something that is no `{#each}` item |
 | `MODIFIER`, `QUIET IS GONE` | An unknown modifier. Remove `\|quiet` |
 | `ON ATTRIBUTE` | A name that starts with `on` with no handler. Use `data-...` |
-| `UNKNOWN EVENT`, `EVENT CASE`, `VALUE EVENT` | The platform has no such event, it is not in lower case, or a click that is never sent |
+| `UNKNOWN EVENT`, `EVENT CASE`, `VALUE EVENT` | The platform has no such event, it is not in lower case, or the click is never sent |
 | `KEY EVENT`, `KEY VALUE`, `KEY CODE` | A key event compared wrongly or with a name that does not exist |
-| `QUERY` | `<boink:query>` is gone. Declare a load |
+| `QUERY` | boink has no `<boink:query>`. Declare a load |
 
 ## Elements and attributes
 
@@ -70,7 +70,7 @@ Boink reports a message under a title, with the file, line and column and a sent
 
 ## HTML that a browser changes
 
-These are warnings. The browser's parser would change the markup, so the page would differ from the template. Move the element where the message says.
+These are warnings. The browser's parser would change the markup, so the page would differ from the template. Move the element where the message states.
 
 `TABLE CONTENT`, `TABLE PART`, `NESTED ELEMENT`, `IMPLIED END`, `IGNORED ELEMENT`, `FOREIGN CONTENT`, `TEXT ELEMENT`, `LEADING NEWLINE`, `FOLDED NAME`, `CLICKABLE LINK`.
 
@@ -85,8 +85,8 @@ These are warnings. The browser's parser would change the markup, so the page wo
 
 | Title | Cause, and cure |
 |---|---|
-| `BIND`, `BIND TYPE` | A wrong `bind:`, or a field type that cannot hold what the input gives |
-| `FORM`, `FORM PATH`, `FORM STATE`, `DUPLICATE` | A form bind out of reach, a path that is no field, no one reads `state`, or a call that boink already makes |
+| `BIND`, `BIND TYPE` | A wrong `bind:`, or a field type that cannot store what the input gives |
+| `FORM`, `FORM PATH`, `FORM STATE`, `DUPLICATE` | A form bind out of reach, a path that is no field, nothing reads `state`, or a call that boink already makes |
 | `BUTTON TYPE`, `RESET` | A button with no `type`, or `type="reset"`, in a form |
 | `COMPONENT`, `COMPONENT PROP`, `COMPONENT CYCLE`, `SLOT` | A `Ctx` handler in a component, a prop given wrongly, two components that use each other, or a write of a slot argument |
 
@@ -119,7 +119,7 @@ These are warnings. The browser's parser would change the markup, so the page wo
 | `WEB SINGLE`, `WEB SINGLE ASSETS` | A file that cannot go into one HTML file, or an asset that is left out |
 | `EXPORT SITE`, `EXPORT HOST` | Export needs `Web.site` with path URLs, on x86_64 Linux |
 | `EXPORT PAGE`, `EXPORT CRASH`, `EXPORT TEXT` | A page cannot be rendered. The message names the page |
-| `STATIC SCRIPT` | A `<script>` that does not run when the reader comes by a link |
+| `STATIC SCRIPT` | A `<script>` that does not run when the user arrives by a link |
 | `HEAD ELEMENT` | Something other than `meta` or `link` in `<boink:head>` |
 | `NO TEMPLATE` | A platform that needs a template, in an app without one |
 
@@ -130,7 +130,7 @@ See [Static export](/docs/web/static-export).
 | Title | Cause, and cure |
 |---|---|
 | `PLUGIN CONFIG`, `PLUGIN KIND` | The plugin refused its options, or the kind does not exist |
-| `PLUGIN EXE`, `PLUGIN PIN` | An Exe plugin's file is missing or changed. `boink plugin pin` |
+| `PLUGIN EXE`, `PLUGIN PIN` | An Exe plugin's file is missing or changed. Run `boink plugin pin` |
 | `PLUGIN RUNNER`, `PLUGIN CRASH`, `PLUGIN LIMIT`, `BOINK PLUGIN` | The plugin runner failed, crashed or gave too much output |
 | `FRONT MATTER`, `UNCLOSED HOLE`, `LINK`, `HIGHLIGHT`, `MERMAID` | Errors of the [markdown plugin](/docs/boink/plugins) |
 
@@ -143,4 +143,4 @@ See [Static export](/docs/web/static-export).
 
 ## Other
 
-`BOINK CHECK` is the editor's note that the check could not run. `SCOPE CHECK` is a fault of boink: please report it.
+`BOINK CHECK` is the editor's note that the check could not run. `SCOPE CHECK` is a fault of boink. Report it.

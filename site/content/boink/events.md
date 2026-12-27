@@ -26,7 +26,7 @@ init! = |_args, _ctx| { at: "", query: "", sent: "" }
 
 ## The handler
 
-The form is `on<event>={|data| statements}`, or `{|data, ctx| ...}` for a handler that needs [`ctx`](/docs/boink/ctx). Event names are in lower case. `_` stands for data that you do not read.
+The form is `on<event>={|data| statements}`, or `{|data, ctx| ...}` for a handler that needs [`ctx`](/docs/boink/ctx). Event names are in lower case. Use `_` for data that you do not read.
 
 ## The data of an event
 
@@ -39,7 +39,7 @@ The form is `on<event>={|data| statements}`, or `{|data, ctx| ...}` for a handle
 | `input`, `change` on a checkbox or radio button | A `Bool`: checked |
 | Others, such as `input`, `change`, `submit`, `scroll` | A `Str`: the text of the field, where there is one |
 
-A double click is a `click` with `e.clicks == 2`. The `mouse...` and `touch...` events are not there: a touch screen would send both and run a handler twice. The error says which pointer event to write. Use `onhover` in place of `mouseover`.
+A double click is a `click` with `e.clicks == 2`. There are no `mouse...` and `touch...` events, because a touch screen would send both and run a handler twice. The error states which pointer event to write. Use `onhover` instead of `mouseover`.
 
 Keys, the whole window, pointer capture and custom element events are in [events in the browser](/docs/web/events).
 
@@ -52,7 +52,7 @@ Write them after the name, in any order.
 | `\|prevent` | Stops the default action, such as a form that loads a new page |
 | `\|stop` | The event does not reach handlers further out |
 | `\|capture` | `onpointerdown` only: the element keeps the pointer until it is released |
-| `\|lock` | `onpointerdown` only: the cursor hides and movement goes on |
+| `\|lock` | `onpointerdown` only: the cursor is hidden and pointer movement continues |
 
 ## Controls with a value
 
@@ -63,8 +63,8 @@ On a checkbox, radio button, range or `select`, a click is the change of value. 
 | Error | Cause |
 |---|---|
 | `HANDLER PARAMETER` | No `\|_\|` before the statements |
-| `HANDLER` | Text in place of braces: `onclick="go()"` |
-| `EVENT CASE` | `onClick` in place of `onclick` |
+| `HANDLER` | Text instead of braces: `onclick="go()"` |
+| `EVENT CASE` | `onClick` instead of `onclick` |
 | `UNKNOWN EVENT` | A name that the platform does not send, with a suggestion |
 | `KEY VALUE` | A key that does not exist, such as `"Entr"` |
 | `MODIFIER` | A modifier that does not exist |

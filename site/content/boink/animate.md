@@ -28,9 +28,9 @@ init! = |_args, _ctx| { rows: [1, 2, 3], next: 4 }
 </main>
 ```
 
-The word goes on the root element of an item of a keyed [`{#each}`](/docs/boink/each): the one element of the item's body. Anywhere else it is the error `PLACE`. The key is what tells Boink where an item went.
+Write `animate:flip` on the root element of an item of a keyed [`{#each}`](/docs/boink/each), which is the one element of the item's body. Anywhere else it is the error `PLACE`. Boink uses the key to find where an item moved.
 
-Only the items whose place changed move. It goes well with [`in:` and `out:`](/docs/boink/in-out): on the web, a leaving item gives up its place at once, and the others slide to close the gap.
+Only the items whose place changed move. `animate:flip` works well with [`in:` and `out:`](/docs/boink/in-out). On the web, a leaving item frees its place at once, and the others slide to close the gap.
 
 ## Options
 
@@ -42,7 +42,7 @@ Only the items whose place changed move. It goes well with [`in:` and `out:`](/d
 
 The options are constants, as for [`transition:`](/docs/boink/transition). The one modifier is `|always`: without it, items jump to their places when the user asks for reduced motion.
 
-To name your settings once, write a function of the script and use its name:
+To write your settings only once, write a function of the script and use its name:
 
 ```boink Glide.boink
 <script lang="roc">

@@ -1,8 +1,8 @@
 ---
-description: "Animate an element as it comes and goes with transition:, with the kinds, options and modifiers of all animations."
+description: "Animate an element when it is mounted and removed with transition:, with the kinds, options and modifiers of all animations."
 ---
 
-`transition:kind` plays when an element comes, and plays backwards when it goes. The element stays on the page until the animation ends.
+`transition:kind` plays when an element is mounted, and plays backwards when the element is removed. The element stays on the page until the animation ends.
 
 ```boink Page.boink
 <script lang="roc">
@@ -23,9 +23,9 @@ init! = |_args, _ctx| { open: Bool.False }
 </main>
 ```
 
-"Comes and goes" means the block around the element: `{#if}`, `{#each}`, `{#match}`, `{#key}`. Nothing plays when the page first shows. Close and open again quickly, and the animation turns back from where it is.
+The block around the element mounts and removes it: `{#if}`, `{#each}`, `{#match}` or `{#key}`. Nothing plays when the page first shows. If you close and open again quickly, the animation reverses from its current state.
 
-This page has the options that `transition:`, [`in:` and `out:`](/docs/boink/in-out) share.
+This page describes the options that `transition:`, [`in:` and `out:`](/docs/boink/in-out) share.
 
 ## Kinds and options
 
@@ -41,14 +41,14 @@ Options are a record, `transition:fly={{ y: 20 }}`. Each has a default.
 
 `opacity` and `start` are the values at the hidden end. `easing` is a CSS easing as a string. `fade` is linear by default, and `fly`, `slide` and `scale` slow down toward the end.
 
-The options must be constants: a literal or a name of the script. A field of the model is the error `DIRECTIVE`.
+Each option must be a constant, which is a literal or a name of the script. A field of the model is the error `DIRECTIVE`.
 
 ## Modifiers
 
 | Modifier | Effect |
 |---|---|
-| `\|local` | The default: play only when the element's own block comes or goes |
-| `\|global` | Play also when an outer block comes or goes |
+| `\|local` | The default: play only when the element's own block is mounted or removed |
+| `\|global` | Play also when an outer block is mounted or removed |
 | `\|always` | Play also when the user asks for reduced motion |
 
 With reduced motion, the built-in kinds are instant unless they have `\|always`.
@@ -87,11 +87,11 @@ A kind that does not exist is an error of Roc, such as `html.Anim.wobble does no
 
 ## Other platforms
 
-The words are the same. The kinds come from the platform's own type, and easings are tags there, such as `OutCubic`, not strings.
+The directive words are the same. The kinds come from the platform's own type, and easings are tags there, such as `OutCubic`, not strings.
 
 | Platform | What differs |
 |---|---|
 | Blitz | As the web |
 | [DVUI](/docs/dvui/styling) | `fade`, `fly`, `slide`, `custom`. No `scale`, `blur` or `css` |
-| [macOS](/docs/macos/animation) | No `blur` or `css`; springs, and kinds for table rows |
-| [Phones](/docs/mobile/animation) | No `slide`, `blur` or `css`; springs, `stagger` and `per_os` |
+| [macOS](/docs/macos/animation) | No `blur` or `css`. Has springs and kinds for table rows |
+| [Phones](/docs/mobile/animation) | No `slide`, `blur` or `css`. Has springs, `stagger` and `per_os` |

@@ -1,5 +1,5 @@
 ---
-description: "boink dev builds the app, watches its files and sends each change to the running app, and keeps the model."
+description: "boink dev builds the app, watches its files, sends each change to the running app and keeps the model."
 ---
 
 `boink dev` builds your app, starts it, watches its files and sends each change to the running app.
@@ -12,14 +12,14 @@ boink dev app.roc -- /about    # arguments for the app
 | What you change | What happens |
 |---|---|
 | The markup of a template | The new markup shows. No build runs, and the model stays |
-| Code | Boink builds. The app loads or starts again with its model |
-| A file that does not compile | A report shows over the app, which keeps running the last good build. The next good build removes it |
+| Code | boink builds, and the app loads or starts again with its model |
+| A file that does not compile | A report appears over the app, which keeps running the last good build. The next good build removes the report |
 
 A change of text in a file that a [plugin](/docs/boink/plugins) claims, such as Markdown prose, is also a markup change.
 
 ## The model is kept
 
-After a code change the app gets the model that it had. Boink saves it as text and reads it back after the build. When the shape of the model changed so much that the text cannot be read, the app starts fresh. You can decide how the model is saved and read with `keep` in `main`:
+After a code change the app gets the model that it had. Boink saves it as text and reads it back after the build. When the shape of the model changed so much that the text cannot be read, the app starts with a new model. You can decide how the model is saved and read with `keep` in `main`:
 
 ```roc
 keep : Ctx.Keep(Model)
