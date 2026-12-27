@@ -143,11 +143,12 @@ pub const Server = struct {
                 const nokeep = try text(gpa, r.nokeep);
                 errdefer gpa.free(nokeep);
                 const f = try event(gpa, "reload", .{ .build = r.build, .nokeep = nokeep });
+                // The same build again (a file of www/ changed): its page needs the markup since.
+                if (s.state.build != r.build) s.clearSpecs();
                 s.state.build = r.build;
                 gpa.free(s.state.nokeep);
                 s.state.nokeep = nokeep;
                 s.clearError();
-                s.clearSpecs();
                 break :blk f;
             },
             .specs => |x| blk: {
@@ -338,6 +339,10 @@ const Exchange = struct {
         if (try wwwPath(x.a, rest, builtin.os.tag == .windows)) |sub| {
             const path = try x.join(&.{ x.s.opts.www, sub });
             if (try x.file(path, mimeType(path), true)) return;
+        }
+        // The boink logo, for an app with no icon of its own (`boink site --dev` wrote it).
+        for (sitem.icon_names) |icon| {
+            if (eql(rest[1..], icon)) return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", icon }), mimeType(icon), false);
         }
         // A path with no file extension is a route of the page.
         if (!hasExtension(rest)) return x.page();
@@ -953,6 +958,14 @@ test "files of www/, with their types, and the history fallback" {
     try testing.expectEqualStrings("", head.body);
     const page = try f.req("HEAD", "/", "");
     try testing.expectEqualStrings("", page.body);
+    // The icon of the app, else the boink logo that the build wrote, else 404.
+    try testing.expectEqual(404, (try f.get("/favicon.svg")).status);
+    try f.write("out/site/favicon.svg", "boink");
+    const icon = try f.get("/favicon.svg");
+    try testing.expectEqualStrings("boink", icon.body);
+    try testing.expect(icon.has("content-type: image/svg+xml"));
+    try f.write("www/favicon.svg", "own");
+    try testing.expectEqualStrings("own", (try f.get("/favicon.svg")).body);
 }
 
 test "no path leaves www/ or names a hidden file" {
@@ -1114,6 +1127,9 @@ test "hello holds the current state" {
     try f.s.post(.{ .fail = "\x1b[1;31mbad\x1b[0m\nline" });
     try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"bad\\nline\",\"specs\":null,\"nokeep\":\"why\"}");
     try f.s.post(.{ .specs = .{ .build = 5, .seq = 1, .data = "d" } });
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\"}");
+    // A file of www/ changed: the page loads the same build again and keeps its markup.
+    try f.s.post(.{ .reload = .{ .build = 5, .nokeep = "why" } });
     try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\"}");
     try f.s.post(.{ .fail = "again" });
     try f.s.post(.{ .reload = .{ .build = 6, .nokeep = "" } });

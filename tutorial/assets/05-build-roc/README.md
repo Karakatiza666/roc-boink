@@ -19,7 +19,7 @@ build = Build.{ web: Web.single("app.html") }
 
 What goes into the file:
 
-- Every `.css` file directly in `www/`.
+- Every `.css` file directly in `www/`, and one in a subfolder that your own `www/index.html` links.
 - A picture or font that the CSS names with `url()`, as here `dots.svg`.
 
 Other files of `www/` stay out, and the build warns about them with `WEB SINGLE ASSETS`. Here that is `notes.txt`.

@@ -306,7 +306,9 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var app_stamp = stamp(io, app_dir, &dev.watch);
     // The other files of the last good build: after a failed build, templates alone do not decide.
     var good_other = app_stamp.other;
-    var www_stamp = stamp(io, www, &.{});
+    var www_stamp = stampWww(io, www);
+    // The report on the page is of the shell, not of a build.
+    var www_failed = false;
     const start = now(io);
     while (!interrupt.hit() and (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s)) {
         try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
@@ -329,6 +331,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     try say(io, "boink dev: stopped at a change after {d} builds (--max-builds)\n", .{dev.builds});
                     return 0;
                 }
+                www_failed = false;
                 dev.build() catch |e| {
                     if (e == error.DevStop) return if (interrupt.hit()) 0 else dev.rem.?.code;
                     return e;
@@ -339,8 +342,15 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             }
         }
         if (host == .web) {
-            const w = stamp(io, www, &.{});
-            if (!std.meta.eql(w, www_stamp)) {
+            var w = stampWww(io, www);
+            if (w != www_stamp) {
+                // Wait until the files stay the same for one poll, as for the app.
+                while (true) {
+                    try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
+                    const w2 = stampWww(io, www);
+                    if (w2 == w) break;
+                    w = w2;
+                }
                 www_stamp = w;
                 if (dev.good > 0) {
                     // The shell is the app's `www/index.html` (or has its stylesheets).
@@ -349,7 +359,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     const why = if (dev.site) try dev.writeSite(wa.allocator(), try std.fs.path.join(wa.allocator(), &.{ dev.out, "app.wasm" })) else null;
                     if (why) |text| {
                         try say(io, "{s}\nboink dev: the page keeps the last good shell\n", .{text});
+                        www_failed = true;
                         try dev.post(.{ .fail = text });
+                    } else if (dev.failed and !www_failed) {
+                        // The page keeps the report of the failed build; the next good one reloads it.
                     } else try dev.post(.{ .reload = .{ .build = dev.good, .nokeep = dev.nokeep() } });
                 }
             }
@@ -519,7 +532,8 @@ const Dev = struct {
         for (names.items) |f| {
             const mod = std.fs.path.stem(f);
             const text = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ d.stage, try std.fmt.allocPrint(a, "{s}.roc", .{mod}) }), a, .limited(16 << 20)) catch continue;
-            const s = try markup.split(a, text) orelse continue;
+            // `boink emit` names the files of `import "file"` from the app's directory.
+            const s = try markup.split(a, try std.mem.replaceOwned(u8, a, text, "\nimport \"" ++ mainm.up_two, "\nimport \"")) orelse continue;
             try d.base.put(a, mod, s);
         }
     }
@@ -1009,6 +1023,13 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
     return sum;
 }
 
+/// The files of `www/`, with its subdirectories.
+fn stampWww(io: Io, www: []const u8) u64 {
+    var sum: u64 = 0;
+    stampTree(io, Io.Dir.cwd(), www, &sum, 0);
+    return sum;
+}
+
 /// Every file below `rel` of `dir` (its path and its stamp) into `sum`; `depth` bounds a cycle
 /// of links.
 fn stampTree(io: Io, dir: Io.Dir, rel: []const u8, sum: *u64, depth: u8) void {
@@ -1157,6 +1178,27 @@ fn usage(io: Io) !u8 {
 test {
     _ = markup;
     _ = devremote;
+}
+
+test "stampWww: an edit, a new file and a removed file, also below a subdirectory; not a hidden file" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "www/css/deep");
+    try tmp.dir.writeFile(io, .{ .sub_path = "www/css/deep/a.css", .data = "a{}" });
+    var buf: [128]u8 = undefined;
+    const www = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/www", .{tmp.sub_path});
+    const s0 = stampWww(io, www);
+    try std.testing.expectEqual(s0, stampWww(io, www));
+    try tmp.dir.writeFile(io, .{ .sub_path = "www/css/deep/a.css", .data = "a{color:red}" });
+    const s1 = stampWww(io, www);
+    try std.testing.expect(s1 != s0);
+    try tmp.dir.writeFile(io, .{ .sub_path = "www/css/.a.css.swp", .data = "x" });
+    try std.testing.expectEqual(s1, stampWww(io, www));
+    try tmp.dir.writeFile(io, .{ .sub_path = "www/css/b.css", .data = "b{}" });
+    try std.testing.expect(stampWww(io, www) != s1);
+    try tmp.dir.deleteFile(io, "www/css/b.css");
+    try std.testing.expectEqual(s1, stampWww(io, www));
 }
 
 test "rootModule finds the module of the app's ops" {

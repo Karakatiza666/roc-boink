@@ -56,9 +56,9 @@ export fn roc_crashed(bytes: [*]const u8, len: usize) callconv(.c) void {
 pub fn RocHostOf(comptime RocHost: type) type {
     return struct {
         fn ctxAlloc(_: *RocHost, len: usize, a: usize) callconv(.c) *anyopaque {
-            alloc.ROC_BYTES += len;
-            alloc.ROC_ALLOCS += 1;
-            return @ptrFromInt(alloc.allocOrTrap(len, a));
+            const p = alloc.rocAlloc(len, a);
+            if (p == 0) mem.trap();
+            return @ptrFromInt(p);
         }
         fn ctxDealloc(_: *RocHost, p: *anyopaque, _: usize) callconv(.c) void {
             alloc.hostDealloc(@intFromPtr(p));

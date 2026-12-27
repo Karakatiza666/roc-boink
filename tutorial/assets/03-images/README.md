@@ -43,6 +43,6 @@ Which one to use:
 
 - Click "More" until the level goes back to 0.
 - Change `fill="currentColor"` in `Icon.boink` to `fill="gold"`: the heart no longer follows the "Colour" button.
-- Open `www/logo.svg` and change its `fill`, then reload the browser.
+- Open `www/logo.svg` and change its `fill`: the page shows the new colour.
 
 Next: [4. Bundled files](../04-bundled)

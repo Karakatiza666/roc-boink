@@ -133,6 +133,8 @@ const Ctx = struct {
     near_name: bool = false,
     /// The module and source name of the next `compileText`, when not its file's (RT3).
     compile_as: ?struct { module: []const u8, file: []const u8 } = null,
+    /// `stageAt`: from the copy to the app (`../../`), for the `import "file"` lines of templates.
+    file_prefix: []const u8 = "",
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
@@ -626,6 +628,16 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
     return compileText(ctx, src, path, std.fs.path.dirname(path) orelse ".", explain, null);
 }
 
+/// What goes before a path that a template names from its own directory: `file` is its name in
+/// the app (`routes/posts/Page.boink`).
+fn filePrefix(ctx: *Ctx, file: []const u8) ![]const u8 {
+    if (ctx.file_prefix.len == 0) return "";
+    const dir = std.fs.path.dirname(file) orelse return ctx.file_prefix;
+    const from = try std.fmt.allocPrint(ctx.a, "{s}{s}/", .{ ctx.file_prefix, dir });
+    if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, from, std.fs.path.sep, '/');
+    return from;
+}
+
 /// Compile the template `src`, named `path` (`Foo.boink`, the module name), whose sibling
 /// components are in `dir`. With `up` (PL1), `src` is a plugin's output: the map, the
 /// comments and every message (boink's and the post-compile checks') name the plugin's
@@ -653,7 +665,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer for (d.items.items) |m| {
         if (std.mem.eql(u8, m.title, near.title)) ctx.near_name = true;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1388,8 +1400,10 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     const site = try std.fs.path.join(ctx.a, &.{ dir, "site" });
     const cwd = Io.Dir.cwd();
     try cwd.createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ site, sitem.boink_dir }));
+    // The app may have its own icon now.
+    for (sitem.icon_names) |icon| cwd.deleteFile(ctx.io, try std.fs.path.join(ctx.a, &.{ site, icon })) catch {};
     for (made.files) |f| {
-        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js"))
+        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path))
             try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, f.path }), .data = f.data });
     }
     // The base last: the dev server reads it with the files of this build.
@@ -2025,7 +2039,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const lock_path = try std.fmt.allocPrint(ctx.a, "{s}/{s}.lock", .{ top, name });
         try stageLock(io, lock_path);
     }
-    const prefix = if (at) |p| p.prefix else "../../";
+    const prefix = if (at) |p| p.prefix else up_two;
+    const outer = ctx.file_prefix;
+    defer ctx.file_prefix = outer;
+    ctx.file_prefix = prefix;
 
     const cwd_abs = try std.process.currentPathAlloc(io, ctx.a);
     var st: Stage = .{
@@ -2279,10 +2296,13 @@ fn headerRecord(src: []const u8) ?[2]usize {
     return .{ b, q };
 }
 
+/// From the copy of an app (`.boink/<name>/`) to the app.
+pub const up_two = "../../";
+
 /// The app's source for its copy two directories deeper: each relative path in
 /// the app or package header and in an `import "file"` line gets `../../`.
 pub fn deepen(a: std.mem.Allocator, src: []const u8) ![]u8 {
-    return deepenBy(a, src, "../../");
+    return deepenBy(a, src, up_two);
 }
 
 /// `deepen` with another `prefix` before each relative path (a package's copy, GM1).
@@ -2904,6 +2924,16 @@ test "LD5: no `never resolved` report at the uses of a load that has its own err
     // With no error of the load's own, its uses are reported.
     const alone = use ++ "── 1 error and 0 warnings ───────── app.roc\n";
     try std.testing.expectEqualStrings(alone, try dedupe(a, alone));
+}
+
+test "filePrefix: from the copy to the directory of the template" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var ctx: Ctx = .{ .a = arena.allocator(), .io = std.testing.io, .env = undefined };
+    try std.testing.expectEqualStrings("", try filePrefix(&ctx, "routes/posts/Page.boink"));
+    ctx.file_prefix = up_two;
+    try std.testing.expectEqualStrings("../../", try filePrefix(&ctx, "Note.boink"));
+    try std.testing.expectEqualStrings("../../routes/posts/", try filePrefix(&ctx, "routes/posts/Page.boink"));
 }
 
 test "deepen: a package header's paths get ../../ too (GM1, a local package's copy)" {

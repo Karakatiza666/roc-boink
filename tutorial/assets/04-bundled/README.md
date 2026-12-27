@@ -35,7 +35,7 @@ import Files
 <p>The badge is {Files.badge_size} bytes. You picked {picked}.</p>
 ```
 
-Write the file import in a `.roc` module, as here. In the script of a `.boink` file it does not work: the build says `file not found`.
+A file import works in the `<script>` of a `.boink` file too. The path starts at the directory of the file that has the import.
 
 When to bundle, and when to use `www/`:
 

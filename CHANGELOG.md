@@ -22,8 +22,19 @@
 - `mandelbrot`: `Render.move!` and `Render.escaped!` are one command list each. A GPU handle for the package needs `read!` too (for `Check`).
 - `zig build spec-web-gpu` has 14 parts: 11 to 14 are the mutants of `examples/mandelbrot`.
 
+### Fixed
+
+- `boink dev`: the page loads again when a file in `www/` changes, also in a subdirectory. It keeps the model and the markup edits since the last build.
+- `boink dev` serves the Boink logo as `favicon.svg` and `favicon.ico` for an app with no icon of its own. They were 404.
+- `import "file"` works in the script of a `.boink` file. The path starts at the directory of that file. It was `file not found`.
+- `Web.single` keeps a stylesheet of a subdirectory of `www/` that the app's `www/index.html` links: it becomes a `<style>` in its place, and its `url()` files go into the page.
+- Web: an eased transition that turns round half way starts where it is. It jumped, except with linear easing.
+- `{#each [1, 2, 3] as id (id)}` with a handler that writes `id` to a `U64` field shows `1`. It showed `1.0`.
+- Web, check host: no false `model capture` line when unused bytes of a tag union in the model hold an old address of a host block.
+
 ### Docs
 
+- [GUIDE](docs/GUIDE.md): the state of a layout lasts as long as the app, not as long as the layout is mounted.
 - The tutorial has six new tracks, 34 lessons: routes (the file router, params, layouts, search, guards), assets (`www/`, your own `index.html`, images and SVG, bundled files, `Build.roc`, markdown pages), data (loads, effects, forms, persist, workers), templates, motion and phone. The lessons for the web and the desktop are corrected where they were out of date, and `desktop/05-pages` is a routed app. `scripts/tutorial-check.sh` checks the new tracks, and `scripts/ci.sh` has the step `tutorial-phone`.
 
 ## 0.0.9 (2026-12-26)

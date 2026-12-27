@@ -29,14 +29,14 @@ background: url(img/dots.svg);
 
 Fonts work the same way, with `url()` in an `@font-face` rule.
 
-`boink dev` serves `www/` too. It does not refresh the page by itself when a file there changes: reload the browser. The count on the button stays.
+`boink dev` serves `www/` too. When a file there changes, the page loads again by itself, with no build. The count on the button stays.
 
 The full rules are in [the site of a web build](../../../docs/GUIDE.md#the-site-of-a-web-build).
 
 ## Try it
 
-- Move `www/extra/big.css` up to `www/` and reload: the heading grows.
-- Rename `theme.css` to `a-theme.css` and reload. It is now linked first, so the heading is teal.
+- Move `www/extra/big.css` up to `www/`: the heading grows.
+- Rename `theme.css` to `a-theme.css`. It is now linked first, so the heading is teal.
 - Run `boink build app.roc` and look in `dist/`: your files are there, next to `index.html`.
 
 Next: [2. Your own shell](../02-shell)
