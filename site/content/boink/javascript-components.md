@@ -177,7 +177,11 @@ import '@shoelace-style/shoelace/dist/components/switch/switch.js';
 export default 'sl-switch';
 ```
 
-<!-- not checked: Plot.js and Toggle.js need npm packages -->
+<!-- with
+import Plot
+import Toggle
+Model : { points : List(U32), dark : Bool }
+-->
 
 ```boink
 <main>
@@ -230,7 +234,7 @@ You can also load the script of a library from your own [`www/index.html`](/docs
 </body>
 ```
 
-The component file then uses the global name of the library, here `uPlot`, and has no `import`. For an element that such a script defines, the file has one line: `export default 'sl-switch';`. The script must define the element when it loads. With a script that defines elements later, the console can report `JS TAG` although the element works.
+The component file then uses the global name of the library, here `uPlot`, and has no `import`. For an element that such a script defines, the file has one line: `export default 'sl-switch';`. The script can define the element after the page has loaded, as the autoloader of Shoelace does.
 
 The page that boink writes runs scripts of your own site only, so a script from a CDN does not load. See [Content Security Policy](/docs/web/release#content-security-policy).
 
@@ -264,7 +268,7 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | A package of templates cannot have a component file | Put the file and its use into the app |
 | A function component has no events | Call `send` and use `bind:` |
 | A template cannot call a function of a component | Put a value in the model and pass it as a prop |
-| With `Web.single`, a `<script type="module">` of `www/` does not load | Import the package in the component file, or build a site |
+| With `Web.single`, a script in the `<body>` of `www/index.html` does not run | Write it in the `<head>` |
 | With `Web.single`, a component file that imports nothing can have `export` only before a declaration or `default` | Remove the other `export` forms |
 
 ## Errors
@@ -284,4 +288,4 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | `JS UNUSED` (warning) | Nothing in the file uses the tag of an `import` | Remove the `import` |
 | `JS PACKAGE` | A package of templates uses a component file | Move the file and its use to the app |
 | `ROUTE FILE` | The component file is in `routes/` | Move it to the directory of `app.roc` |
-| `JS TAG` (console) | Nothing defines the element that the file names | Check the name, and the script or the `import` that defines it |
+| `JS TAG` (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded | Check the name, and the script or the `import` that defines it |
