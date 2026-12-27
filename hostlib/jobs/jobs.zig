@@ -531,7 +531,7 @@ pub fn open(asker: u64, text: []const u8, input: []const u8) u64 {
     return services_().?.open(asker, text, input);
 }
 
-/// One message to port `id` from task `asker` (the test path, kind 152): the job that waits for
+/// One message to port `id` from task `asker` (`Worker.call!`, kind 152): the job that waits for
 /// its answer, or null when the port is closed or lost.
 pub fn askPort(asker: u64, id: u64, bytes: []const u8) ?u64 {
     return (services_() orelse return null).ask(asker, id, bytes);

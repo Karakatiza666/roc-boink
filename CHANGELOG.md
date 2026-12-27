@@ -22,6 +22,10 @@
 - `mandelbrot`: `Render.move!` and `Render.escaped!` are one command list each. A GPU handle for the package needs `read!` too (for `Check`).
 - `zig build spec-web-gpu` has 14 parts: 11 to 14 are the mutants of `examples/mandelbrot`.
 
+### Services
+
+- `Worker.call!(io, port, bytes)` sends a message to a service from a task and waits for its answer, on every host. Until now only the frame loop of a game could send one.
+
 ### Fixed
 
 - `boink dev`: the page loads again when a file in `www/` changes, also in a subdirectory. It keeps the model and the markup edits since the last build.
@@ -31,6 +35,10 @@
 - Web: an eased transition that turns round half way starts where it is. It jumped, except with linear easing.
 - `{#each [1, 2, 3] as id (id)}` with a handler that writes `id` to a `U64` field shows `1`. It showed `1.0`.
 - Web, check host: no false `model capture` line when unused bytes of a tag union in the model hold an old address of a host block.
+- Web: what the `id="app"` element of your `www/index.html` holds, such as `Loading`, goes when the app starts. The app was added after it.
+- A plugin does not get the `README.md` of the app directory. The markdown plugin made it a component, so a brace in it stopped the build.
+- `boink build`: when the output path in `Build.roc` changes, the build no longer removes files in the new directory that have the name of a file of the last build. It names the old output in a note. `Web.single` removes the file of the last build in the same directory.
+- `boink explain` and `boink emit` of a file that is not a template, such as `app.roc`, say so and name the template. They told about capital letters, or crashed on a short name.
 
 ### Docs
 

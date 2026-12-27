@@ -396,6 +396,18 @@ fn compileNamed(ctx: *Ctx, file: []const u8, explain: @FieldType(gen.Options, "e
         try ctx.err.print(ctx.a, "boink: `{s}` is not a file: the modules with no file are `{s}` and `{s}` (an app with `{s}/`)\n", .{ file, routesm.route_module, routesm.routes_module, routesm.dir_name });
         return .failed;
     }
+    if (!std.mem.endsWith(u8, file, ".boink")) {
+        try ctx.err.print(ctx.a, "boink: `{s}` is not a template. Name a `.boink` file", .{file});
+        // An app file: its root template.
+        const src = if (std.mem.endsWith(u8, file, ".roc")) Io.Dir.cwd().readFileAlloc(ctx.io, file, ctx.a, .limited(64 << 20)) catch "" else "";
+        if (devm.rootModule(src)) |m| {
+            const root = if (std.mem.eql(u8, m, routesm.routes_module)) "routes/Page.boink" else try std.fmt.allocPrint(ctx.a, "{s}.boink", .{m});
+            const dir = std.fs.path.dirname(file) orelse "";
+            try ctx.err.print(ctx.a, ", as `{s}`", .{try std.fs.path.join(ctx.a, &.{ dir, root })});
+        }
+        try ctx.err.appendSlice(ctx.a, ".\n");
+        return .failed;
+    }
     if (ctx.route == null) if (routesm.appOf(file)) |at| {
         if (!try loadRoutes(ctx, at.app_dir)) return .failed;
         if (ctx.routes) |t| if (t.byRel(at.rel)) |f| return if (try compileRoute(ctx, f.*, explain)) |r| .{ .out = r } else .failed;
@@ -1306,8 +1318,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         try ctx.err.appendSlice(ctx.a, one.messages);
         if (one.errors > 0) return 1;
         const file = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
-        if (std.fs.path.dirname(file)) |dir| try Io.Dir.cwd().createDirPath(ctx.io, dir);
-        try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = file, .data = one.files[0].data });
+        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, &.{.{ .path = std.fs.path.basename(ctx.web.path), .data = one.files[0].data }});
         flushErr(ctx);
         try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.singleSummary(ctx.a, file, one.files[0].data.len));
         return code;
@@ -1316,12 +1327,19 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     try ctx.err.appendSlice(ctx.a, made.messages);
     if (made.errors > 0) return 1;
     const out_dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
-    try sitem.write(ctx.a, ctx.io, out_dir, try sitem.manifestPath(ctx.a, plan.app_dir, name), made.files);
+    try writeOutput(ctx, plan.app_dir, ctx.web.path, name, made.files);
     flushErr(ctx);
     const hosts_dir = try sitem.hostsPath(ctx.a, plan.app_dir, name);
     try sitem.writeHosts(ctx.a, ctx.io, hosts_dir, made.hosts);
     try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.summary(ctx.a, out_dir, hosts_dir, made));
     return code;
+}
+
+/// The files of a web build in `dir` of the app directory (site.zig `write`), with a note when
+/// the last build wrote somewhere else.
+fn writeOutput(ctx: *Ctx, app_dir: []const u8, dir: []const u8, name: []const u8, files: []const sitem.File) !void {
+    const left = try sitem.write(ctx.a, ctx.io, app_dir, dir, try sitem.manifestPath(ctx.a, app_dir, name), files) orelse return;
+    try ctx.err.print(ctx.a, "boink: note: `{s}` is from the last build, and this build does not write it. Delete it if you do not need it.\n", .{left});
 }
 
 /// `boink site --wasm=app.wasm [app.roc]`: the site of a wasm that exists, with the `web` of
