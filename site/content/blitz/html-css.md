@@ -104,7 +104,6 @@ Each window is a document of its own, so put the styles that a window needs insi
 | `<input>` of type `date`, `time`, `datetime-local`, `month`, `week`, `color` | A text field with no picker. The value is what the user types, such as `2026-12-27` or `#ff0000`, and it is not checked |
 | `contenteditable` | Cannot be edited |
 | `popover`, `popovertarget` | Show nothing |
-| `<input type="password">` | Shows the characters that the user types |
 | `filter`, `backdrop-filter`, `column-count`, `writing-mode` | No effect |
 | `text-overflow: ellipsis`, `-webkit-line-clamp` | The text is cut with no dots, or not cut |
 

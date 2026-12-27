@@ -615,7 +615,7 @@ A Blitz window does not do everything a browser does with keys. These do not wor
 
 Escape closes the top modal dialog, as in a browser ("Modal dialogs", above): the dialog gets `cancel`, then `close`, and the focus goes back. A `keyboard` subscription that prevents Escape keeps the dialog open. Escape does nothing on a dialog that the view opened with `open` only.
 
-An `<input>` of type `date`, `time`, `datetime-local`, `month`, `week` or `color` is a text field with no picker: the value is what the user types, and it is not checked. An unknown `type` is a text field too. A `password` field shows its characters.
+An `<input>` of type `date`, `time`, `datetime-local`, `month`, `week` or `color` is a text field with no picker: the value is what the user types, and it is not checked. An unknown `type` is a text field too. A `password` field shows one bullet for each character. It copies and cuts nothing, and word keys and a double click take its whole text. Its value in the model is the text.
 
 Not available: `contenteditable` cannot be edited, and `popover` and `popovertarget` show nothing. Use controls of the app's own.
 

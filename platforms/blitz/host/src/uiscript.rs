@@ -87,6 +87,8 @@
 //! expect refused URL        the asset provider refused URL (not embedded; never fetched)
 //! expect clipboard "t" | running N | conns N   the task layer's (M4); `clipboard "t"`
 //!                            sets the in-memory clipboard Ctrl+V pastes from
+//! expect a11y-value SEL ROLE "v"   the accessibility node's role (AccessKit's name) and value
+//! expect a11y-lacks "t"      no node of the accessibility tree has "t" in its value or label
 //! expect numeric SEL VALUE MIN MAX   the accessibility node's numbers (`none` without one)
 //! expect pixels FILE [TOL] [PERMILLE]   the pixel golden FILE (PNG; goldens.rs)
 //! expect ink SEL MIN [MAX]   MIN to MAX pixels (device px, vello_cpu) of the element's
@@ -1263,6 +1265,26 @@ impl Run {
                 let got = [node.numeric_value(), node.min_numeric_value(), node.max_numeric_value()].map(|x| x.map_or_else(|| "none".to_string(), |x| x.to_string()));
                 if got[..] != w[2..5] {
                     return Err(format!("numeric value, min and max of {}: {got:?}, expected {:?}", w[1], &w[2..5]));
+                }
+            }
+            ("a11y-value", 4) => {
+                let n = self.find(&w[1], nth)?;
+                view::flush();
+                let Some(v) = ui::win(cur()) else { return Err("no window".into()) };
+                v.resolve();
+                let Some(node) = crate::a11y::node_of(v, n) else { return Err(format!("{} is not in the accessibility tree", w[1])) };
+                let got = (format!("{:?}", node.role()), node.value().unwrap_or_default());
+                if got.0 != w[2] || got.1 != w[3] {
+                    return Err(format!("role and value of {}: {got:?}, expected {:?}", w[1], (&w[2], &w[3])));
+                }
+            }
+            ("a11y-lacks", 2) => {
+                view::flush();
+                let Some(v) = ui::win(cur()) else { return Err("no window".into()) };
+                v.resolve();
+                let has = |text: Option<&str>| text.is_some_and(|t| t.contains(w[1].as_str()));
+                if let Some((id, node)) = crate::a11y::tree(v).nodes.iter().find(|(_, n)| has(n.value()) || has(n.label())) {
+                    return Err(format!("accessibility node {} ({:?}) has {:?}", id.0, node.role(), w[1]));
                 }
             }
             ("invalid", 3) | ("described-by", 3) => {

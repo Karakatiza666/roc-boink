@@ -12,7 +12,7 @@ import core.Ctx
 # Every `input` type that is a line of text is a text field (Blitz patch 0070): with no CSS
 # size it has the box of `<input>`, shows its value and takes typing. An unknown type is the
 # Text state (HTML); the date, time and color states have no picker, so their value is typed.
-# fields.scm, with a pixel golden. `password` shows its characters (Blitz masks nothing).
+# fields.scm, with a pixel golden. A password field is in password.scm.
 Model : { number : Str, date : Str }
 
 main = App.{ init!, view }

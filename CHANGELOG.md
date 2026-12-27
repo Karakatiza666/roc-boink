@@ -129,7 +129,8 @@
 - `animate:fade`, and any other built-in kind of `animate:` but `flip`, is the error DIRECTIVE, which names `flip`. It compiled. An animation of your own function still works.
 - The error for an unknown `bind:` on an `<input>` (`bind:this`) names `bind:group` too, with the `type`s that have it.
 - The templates of `boink new` for DVUI style their headings with `css="..."`. They used `font_size` and `weight`, which are deprecated.
-- Blitz: an `<input type="number">` with no CSS size was a box of a few pixels that showed no text. It has the size of a text input. Inputs of type `date`, `month`, `week`, `time`, `datetime-local`, `color` and of an unknown type are text fields (they had no editor). A `password` field still shows its characters.
+- Blitz: an `<input type="number">` with no CSS size was a box of a few pixels that showed no text. It has the size of a text input. Inputs of type `date`, `month`, `week`, `time`, `datetime-local`, `color` and of an unknown type are text fields (they had no editor).
+- Blitz: a `password` field showed its characters. It shows one bullet for each, and assistive technology gets the bullets. The value, `bind:value`, `oninput` and form data keep the text. The field copies and cuts nothing, and word movement, word deletion and a double click take the whole text.
 - Blitz: `<progress>` and `<meter>` draw a track and a bar, and assistive technology gets their value. They showed their fallback text.
 - Blitz: content written directly in a second `<boink-window>` is shown in that window. Only the content of `Window.window` was; the rest was not painted, and the render law failed.
 - Blitz: an SVG `background-image` or `mask-image` repeats as `background-repeat` or `mask-repeat` says. It was drawn once.

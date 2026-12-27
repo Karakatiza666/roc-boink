@@ -357,6 +357,7 @@ context, edits 0056's tests and the caps test of `text_history.rs` and adds one 
 | 0070 | number, date, month, week, time, datetime-local, color and unknown `input` types are text fields | Blitz bugs | `queue/fields` | low |
 | 0071 | `progress` and `meter` are drawn, with their accessible values | Blitz bugs | `queue/gauges` | low |
 | 0072 | an SVG background or mask image repeats | Blitz bugs | `queue/svg_tiles` | low |
+| 0073 | a password field paints bullets | Blitz bugs | `queue/password` | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2841,6 +2842,22 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Without it:** an SVG layer is drawn once. A PNG layer repeats.
 - **Touches:** `blitz-paint/src/render/background.rs`, `render.rs`.
 - **Covered by:** `tests/blitz/queue/svg_tiles.scm` (fails without it).
+
+### 0073 Mask a password field
+
+- **File:** `0073-Mask-a-password-field.patch`.
+- **Patch rule:** actual bug (HTML: the Password state obscures the value).
+- **What / why:** Parley's `PlainEditor` lays out its own buffer and has no display transform.
+  The editor of an `input` of type password keeps the value and takes a font family built in
+  the engine (`mask_font.rs`): a cmap of format 13 maps every code point to one bullet glyph.
+  Caret, selection, hit testing, scrolling and preedit are those of that layout. Copy and cut
+  do nothing, the text is one word, and the accessibility tree gets bullets
+  (`accessible_text`). A combining mark that does not compose with its base gets a bullet of
+  its own, above or on the base's.
+- **Without it:** a password field shows its characters.
+- **Touches:** `mask_font.rs` (new), `lib.rs`, `document.rs`, `node/text.rs`,
+  `events/pointer.rs`, `layout/construct.rs`, `accessibility.rs`.
+- **Covered by:** `tests/blitz/queue/password.scm` (fails without it).
 
 ## Not patched
 
