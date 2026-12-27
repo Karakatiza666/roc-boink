@@ -76,7 +76,7 @@ The states below are those of `macos-ci` at `7445fad` (2026-11-28), read from th
 | Benchmark (M17) | `bench_*`, `tests/macos/bench.md` | counts checked, times recorded | `3460f74` (merge `c61aacd`); perf `a88ba3c`..`e409012` (merge `2eb67ff`) | the pass rule of 3.3 is judged on a Mac, not on the runner (3.3) |
 | Bundle (M8) | `scripts/macos.sh bundle` | done | `f8628eb` | `.app` with `Info.plist`, icon and `assets/`, file-checked |
 | Guide | `platforms/macos/README.md` | done | M20b | |
-| Storage and files (M11, M13) | none | not started | | design approved: `.tmp/design/core-storage-files.md` (1.3b) |
+| Storage and files (M11, M13) | `host/Files.swift`, `hostlib/store.zig` | built after the date of this brief | `b47dd140a` (2026-11-30) | `core.Stored` in UserDefaults, open and save panels, drop zones (`examples/macos/stopwatch`, `file_inspector`). The other parts of this brief that call storage or files not built are older than this row |
 | Audio, ports, Metal (D8, D9, D12) | none | not started | | 1.3b |
 
 ### 1.3a How to work: the Linux test target and the runner workflow
@@ -296,7 +296,7 @@ The shared parts changed a lot after the first version of this brief. Most chang
 | Workers: pure Roc jobs | `Worker.roc`, deviations W1 to W10 | built (M18, `bb4e626`, `de14d79`) | Done: a pool of background threads (`workers.zig`), answers by `boink_host_work_wake` and `boink_engine_work_done`. The Roc runtime counts references atomically for every value a host sees, which makes a shared job safe |
 | Surface and overlay | upstream `ui-surface`, `ui-overlay` | built (M19 a, c, `f75afa6`) | Done: `Drawing.swift` with Core Graphics, a `shader` event at each batch's end, `expect-surfaces`, `expect-scene`; Metal is not taken |
 | Media: `prefers-color-scheme` | `<boink:media>` (Q6b) | built (M20a, `83129d6`) | Done: `Host.reportMedia` tells each media SUB `dark` or `light` once and on each change of `NSApp.effectiveAppearance` |
-| Storage, file read and save | `.tmp/design/core-storage-files.md` | not built (M11, M13) | Later: the host answers the new `Call` kinds 70 to 73 and 80 to 84 (1.3b) |
+| Storage, file read and save | `core.Stored`, `platforms/macos/host/Files.swift` | built (M11, M13, `b47dd140a`, after the date of this brief) | Done: the engine's store (`hostlib/store.zig`) answers the `Call` kinds 70 to 77 and 80 to 84, and `Files.swift` keeps the store in UserDefaults |
 
 ## 2. Your role and working method
 
