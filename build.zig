@@ -305,6 +305,10 @@ pub fn build(b: *std.Build) void {
         plugin_path_mutants.has_side_effects = true;
         plugin_path_mutants.step.dependOn(&unit_run.step);
         golden.step.dependOn(&plugin_path_mutants.step);
+        const roc_target_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/roc_target_mutants.py", b.graph.zig_exe });
+        roc_target_mutants.has_side_effects = true;
+        roc_target_mutants.step.dependOn(&unit_run.step);
+        golden.step.dependOn(&roc_target_mutants.step);
         // tests/boink/no_node runs with the goldens; its mutants build boink, after them.
         const no_node_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/no_node_mutants.py", b.graph.zig_exe, roc });
         no_node_mutants.has_side_effects = true;

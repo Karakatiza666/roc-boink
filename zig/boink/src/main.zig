@@ -30,6 +30,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
+const roc_targetm = @import("roc_target.zig");
 const Io = std.Io;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
@@ -2063,7 +2064,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             } else false;
             try pass.insertSlice(ctx.a, app_at.?, deps);
             app_at = app_at.? + deps.len;
-            if (!target) try pass.append(ctx.a, "--target=x64musl");
+            if (!target) try pass.append(ctx.a, "--target=" ++ roc_targetm.export_target);
         } else return 1;
     } else if (!user_dep and (check_stage or dev_keep)) {
         const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
@@ -4253,6 +4254,7 @@ test {
     _ = lex;
     _ = app_pathm;
     _ = plugin_pathm;
+    _ = roc_targetm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");
     _ = @import("new.zig");

@@ -32,6 +32,7 @@ const pluginm = @import("plugin.zig");
 const diagm = @import("diag.zig");
 const gen = @import("gen.zig");
 const devm = @import("dev.zig");
+const roc_targetm = @import("roc_target.zig");
 
 /// The limits of one request (design 3.6): the time until the reply line, and its size.
 /// `BOINK_PLUGIN_TIMEOUT_MS` sets the time (the tests use a short one).
@@ -108,6 +109,7 @@ pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const
     part(&h, std.mem.asBytes(&boink));
     part(&h, @tagName(builtin.cpu.arch));
     part(&h, @tagName(builtin.os.tag));
+    if (roc_targetm.host()) |t| part(&h, t.name);
     for (try headerLocations(a, build_src)) |loc| part(&h, loc);
     for (try sources(a, io, app_dir, build_src)) |f| {
         part(&h, f.name);
@@ -216,7 +218,8 @@ fn fileId(a: std.mem.Allocator, io: Io, path: []const u8, store: []const u8) !u6
 }
 
 /// The `.roc` files under `dir` (relative names), and a platform host
-/// (`targets/<target>/libhost.a`). Hidden directories (`.boink`, `.git`) are skipped.
+/// (`targets/<target>/libhost.a`), but not the runner's host of another target (roc_target.zig
+/// `foreignHost`). Hidden directories (`.boink`, `.git`) are skipped.
 pub fn rocFiles(a: std.mem.Allocator, io: Io, root: []const u8, rel: []const u8, out: *std.ArrayList([]const u8)) !void {
     var d = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ root, rel }), .{ .iterate = true }) catch return;
     defer d.close(io);
@@ -226,7 +229,8 @@ pub fn rocFiles(a: std.mem.Allocator, io: Io, root: []const u8, rel: []const u8,
         const name = if (rel.len == 0) try a.dupe(u8, e.name) else try std.fs.path.join(a, &.{ rel, e.name });
         switch (e.kind) {
             .directory => try rocFiles(a, io, root, name, out),
-            .file, .sym_link => if (std.mem.endsWith(u8, e.name, ".roc") or std.mem.eql(u8, e.name, "libhost.a")) try out.append(a, name),
+            .file, .sym_link => if (std.mem.endsWith(u8, e.name, ".roc") or
+                (std.mem.eql(u8, e.name, "libhost.a") and !roc_targetm.foreignHost(name, roc_targetm.host()))) try out.append(a, name),
             else => {},
         }
     }
@@ -780,9 +784,14 @@ test "runnerOpt: dev only for a Build.roc that names plugins/markdown-mermaid" {
 /// The runner of `Build.roc` from the store, built when its key is new. Null after a message.
 fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, build_path: []const u8, build_src: []const u8, boink: u64) !?[]const u8 {
     const locs = try headerLocations(a, build_src);
+    const target = roc_targetm.host() orelse {
+        try err.print(a, "boink: the plugin runner has no host for {s} {s}\n", .{ @tagName(builtin.os.tag), @tagName(builtin.cpu.arch) });
+        return null;
+    };
     // The platform host must be there before roc links against it.
     for (locs) |loc| if (!isUrl(loc) and std.mem.endsWith(u8, loc, "platforms/plugin/main.roc")) {
-        const host = try std.fs.path.join(a, &.{ o.app_dir, std.fs.path.dirname(loc) orelse ".", "targets/x64musl/libhost.a" });
+        const platform_dir = try std.fs.path.join(a, &.{ o.app_dir, std.fs.path.dirname(loc) orelse "." });
+        const host = try roc_targetm.hostPath(a, platform_dir, target);
         Io.Dir.cwd().access(io, host, .{}) catch {
             try err.print(a, "boink: {s}: the plugin platform has no host {s} (run `zig build plugin-host`)\n", .{ build_path, host });
             return null;
@@ -794,7 +803,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     };
     const k = try key(a, io, o.app_dir, build_src, ver.stdout, boink);
     const dir = try std.fmt.allocPrint(a, "{s}/.boink/{s}/runner/{x:0>16}", .{ o.app_dir, o.name, k });
-    const exe = try std.fs.path.join(a, &.{ dir, "runner" });
+    const exe = try std.fs.path.join(a, &.{ dir, try roc_targetm.runnerName(a, target) });
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
     if (!o.build) {
         try err.print(a, "boink: the plugin runner of {s} is not built yet (the key {x:0>16} is new)\n", .{ build_path, k });
@@ -806,7 +815,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     _ = try Io.Dir.cwd().createFile(io, try std.fs.path.join(a, &.{ dir, "lock" }), .{ .lock = .exclusive, .truncate = false });
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
     const tmp = try std.fs.path.join(a, &.{ dir, "runner.part" });
-    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(locs), try std.fmt.allocPrint(a, "--output={s}", .{tmp}), build_path } }) catch |e| {
+    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(locs), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{tmp}), build_path } }) catch |e| {
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };
@@ -1021,4 +1030,30 @@ test "runner errors (P9): a crash reply, an end with no reply, the time limit, a
         try std.testing.expect(r.dead);
         try std.testing.expect(std.mem.indexOf(u8, err.items, "── ● PLUGIN RUNNER ── app/Post.up:1:1") != null);
     }
+}
+
+test "rocFiles: the runner's host of this system, not the one of another target" {
+    if (roc_targetm.host() == null) return error.SkipZigTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const own = roc_targetm.host().?.name;
+    const other = if (std.mem.eql(u8, own, "x64win")) "x64mac" else "x64win";
+    for ([_][]const u8{ own, other, "wasm32" }) |t| {
+        const d = try std.fmt.allocPrint(a, "targets/{s}", .{t});
+        try tmp.dir.createDirPath(io, d);
+        try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/libhost.a", .{d}), .data = t });
+    }
+    var out: std.ArrayList([]const u8) = .empty;
+    try rocFiles(a, io, try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path}), "", &out);
+    var mine: usize = 0;
+    for (out.items) |f| {
+        try std.testing.expect(std.mem.indexOf(u8, f, other) == null);
+        if (std.mem.indexOf(u8, f, own) != null) mine += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), mine);
+    try std.testing.expectEqual(@as(usize, 2), out.items.len);
 }
