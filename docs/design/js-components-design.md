@@ -1,63 +1,10 @@
 # JavaScript components in a Boink app
 
-Status: accepted by the owner on 2026-12-27, except esbuild as the bundler (`npm-packages-design.md`). [Section 2](#2-web-components) is new since then, because the owner requires web components without glue. Nothing is built. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository or in the named package, [inferred] reasoning only, [plan] decided here and not tried.
+Status: accepted by the owner on 2026-12-27. The owner then decided that the file name gives the tag name for both kinds of component. The form for it, `export default 'sl-switch'`, is a proposal. The mechanism of [section 2](#2-web-components) is being built on the branch `web-components`. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository or in the named package, [inferred] reasoning only, [plan] decided here and not tried.
 
 ## 1. The decision
 
-There are two kinds of JavaScript component.
-
-- A web component is a tag with a hyphen. A file that only imports it is enough. Boink writes its properties, hears its events, and `bind:` works in both directions.
-- A library that is no web component gets a file such as `Chart.js`. The template uses it as `<Chart ... />`, as if it were `Chart.boink`.
-
-Write a component file only when the package has no element for the job, or when a property needs a function.
-
-### Example 1: web components (a data table of Vaadin, Shoelace)
-
-`npm` in `Build.roc` gets `@vaadin/grid` 25.4.1 and `@shoelace-style/shoelace` 2.20.1.
-
-```js
-// Grid.js
-import '@vaadin/grid';
-import '@vaadin/grid/vaadin-grid-selection-column.js';
-
-// Input.js
-import '@shoelace-style/shoelace/dist/components/input/input.js';
-
-// Switch.js
-import '@shoelace-style/shoelace/dist/components/switch/switch.js';
-```
-
-```html
-<!-- Page.boink -->
-<script lang="roc">
-import Grid
-import Input
-import Switch
-Row : { id : U64, name : Str, team : Str }
-Model : { rows : List(Row), picked : List(Row), last : Str, name : Str, dark : Bool }
-</script>
-
-<vaadin-grid item-id-path="id" items={rows} bind:selected-items={picked}
-	onactive-item-changed|detail.value={|row| last = row.name}>
-	<vaadin-grid-selection-column></vaadin-grid-selection-column>
-	<vaadin-grid-column path="name"></vaadin-grid-column>
-	<vaadin-grid-column path="team"></vaadin-grid-column>
-</vaadin-grid>
-<sl-input label="Name" bind:value={name}></sl-input>
-<sl-switch bind:checked={dark}>Dark</sl-switch>
-```
-
-`rows` goes in as an array, and the picked rows come back as a `List(Row)`. The template imports the three files, so the page loads them. They have no default export, so they are no tags of their own.
-
-One file for each component is the normal case, here and for component files such as `Chart.js`. A page then loads only what it uses. One file for several components is allowed. The theme of Shoelace is a stylesheet for all its elements, so `www/index.html` links it once: `.boink/node_modules/@shoelace-style/shoelace/dist/themes/light.css`, with `../` before it.
-
-### Example 2: a chart (uPlot, a function API)
-
-```roc
-# Build.roc, only because the chart uses a package of npm
-build : Build
-build = Build.{ web: Web.site("dist"), npm: Pnpm([{ name: "uplot", version: "1.6.32" }]) }
-```
+A JavaScript file beside the templates is a component, and its name is the tag. `import Chart` finds `Chart.js`, as `import Card` finds `Card.boink`. The default export says what the file wraps: a function starts a library, a text names a web component.
 
 ```js
 // Chart.js
@@ -76,20 +23,69 @@ export default (node, props, send) => {
 };
 ```
 
+```js
+// Switch.js
+import '@shoelace-style/shoelace/dist/components/switch/switch.js';
+export default 'sl-switch';
+```
+
 ```html
 <!-- Page.boink -->
 <script lang="roc">
-Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)] }
+import Chart
+import Switch
+Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)], dark : Bool }
 </script>
 
-<Chart points={points} bind:picked={picked}>
-	<p>A chart of {points.len().to_str()} points</p>
-</Chart>
+<Chart points={points} bind:picked={picked}><p>A chart of {points.len().to_str()} points</p></Chart>
+<Switch bind:checked={dark}>Dark</Switch>
 ```
 
-The children are the fallback: a page without JavaScript shows the paragraph.
+`Switch.js` has no `update` and no `destroy`. Boink writes the properties of the element and hears its events. Write a function only when the package has no element for the job, or when a property needs a function.
 
-### Example 3: an editor (CodeMirror 6, 18 packages, text in both directions)
+The packages stand in `Build.roc`: `npm: Pnpm([{ name: "uplot", version: "1.6.32" }, { name: "@shoelace-style/shoelace", version: "2.20.1" }])`.
+
+### One rule for both kinds
+
+| In the template | `Chart.js`, a function | `Switch.js`, a web component |
+|---|---|---|
+| Tag name | The file name | The file name |
+| `name={expr}`, any value that JSON can hold | A field of `props` | A property of the element |
+| `bind:name={path}` | In and out | In and out |
+| `id`, `class`, `style`, `ctx.call!` | The host element, a function of the glue | The element, a method of the element |
+| Content between the tags | Shown until the glue starts, and without JavaScript | The same, and then the element shows it as its own content, also with `slot="..."` |
+| `onsl-change={...}` and other events | An error that names `bind:` | Allowed |
+
+Events with `on` stay for web components, although their package names then stand in the template. `bind:` is enough for state. But some events are not state, such as the click on a row, and boink cannot know which of them the app needs.
+
+### Example: a table with parts (Vaadin)
+
+```js
+// Grid.js
+import '@vaadin/grid';
+export default 'vaadin-grid';
+
+// Column.js
+import '@vaadin/grid/vaadin-grid-column.js';
+export default 'vaadin-grid-column';
+
+// PickColumn.js
+import '@vaadin/grid/vaadin-grid-selection-column.js';
+export default 'vaadin-grid-selection-column';
+```
+
+```html
+<Grid item-id-path="id" items={rows} bind:selected-items={picked}
+	onactive-item-changed|detail.value={|row| last = row.name}>
+	<PickColumn></PickColumn>
+	<Column path="name"></Column>
+	<Column path="team"></Column>
+</Grid>
+```
+
+`rows` goes in as an array, and the picked rows come back as a `List(Row)`. Each part is a component with its own file, by the same rule. A page then loads only what it uses. The theme of Shoelace is a stylesheet for all its elements, so `www/index.html` links it once.
+
+### Example: an editor (CodeMirror 6, 18 packages, text in both directions)
 
 `npm` in `Build.roc` gets `codemirror` 6.0.2 and `@codemirror/lang-javascript` 6.2.5.
 
@@ -125,7 +121,7 @@ export default (node, props, send) => {
 
 ### What was tried
 
-boink has none of this yet. The trials used the Roc that boink would write. For web components the trial changed a copy of `runtime.js` by about 60 lines. For component files it used a small custom element as host. All ran in Chromium under Boink's CSP.
+boink has none of this yet. The trials used the Roc that boink would write. The web components stood in the template under their own tags, because `<Switch>` is only another name for the compiler. For them the trial changed a copy of `runtime.js` by about 60 lines. For component files it used a small custom element as host. All ran in Chromium under Boink's CSP.
 
 | Trial | Result [measured] |
 |---|---|
@@ -133,19 +129,31 @@ boink has none of this yet. The trials used the Roc that boink would write. For 
 | One generic Roc module encodes and decodes for all uses, with no type written | Works with the present compiler, also in an `{#each}` item. In a component it was only built |
 | Chart and editor: start, click, typing, text set from Roc | Work. `focus` was not tried |
 | New props with 10,000 points (178 kB of JSON) | 3 ms from the click on a button until `update` has returned |
-| Two editors in a keyed `{#each}` change places. `{#if}` hides the chart and shows it again | The editors keep running. The chart gets one `destroy`, then a new start |
-| The file is missing. Static export | The fallback stays, the rest of the page works. Hydration has no error |
+| A move in a keyed `{#each}`, `{#if}`, a missing file, static export | Work, see [section 7](#7-who-owns-the-dom-of-a-function-component) |
 
-### Decisions
-
-| Point | Decision |
-|---|---|
-| Types of a component file | None by default. A comment with Roc types is optional |
-| Named functions and methods | `ctx.call!` with a selector |
-| `import Grid` with no tag of that name | Loads the file |
-| Other platforms than the web | The fallback, with a warning |
+Also decided: no types by default with an optional comment, `ctx.call!` with a selector for functions and methods, and the content between the tags with a warning on other platforms.
 
 ## 2. Web components
+
+### The default export
+
+boink must know the kind and the tag when it compiles, because the static page and hydration need `<sl-switch>`. It does not run JavaScript. So it reads one line of the file: `export default '<name with a hyphen>';`, alone on its line. It skips comments and template strings. If the line is there, the file is a web component. If not, it is a function.
+
+In a trial a small scanner read eight of nine short test files as intended. It missed the line in a file with backticks inside regular expressions [measured].
+
+| Case | Result |
+|---|---|
+| A variable or a class after `export default`, or a line that the scanner misses | At the start the runtime sees a text or a class and not a function: the error JS DEFAULT, "write the name as a text on a line of its own" [plan] |
+| The name in the line is wrong | The runtime asks the browser for the element after the file has loaded. If it is not defined: JS TAG, with the name and the file [plan] |
+| The package exports the class only | The file defines it: `customElements.define('my-switch', SlSwitch); export default 'my-switch';` [measured]. A class can have one name only, and a second one needs `class extends SlSwitch {}` |
+
+`<Switch bind:checked={dark}>` then compiles exactly as `<sl-switch bind:checked={dark}>`.
+
+### Plain tags
+
+`<sl-switch>` in a template is valid HTML and works as today, also when `www/index.html` loads the element. The new forms (`bind:`, lists, `|name`) are open on plain tags with a hyphen too. A component compiles to such a tag, so a ban would need extra code and would help nobody. GUIDE teaches the component form only, because it also loads the file.
+
+### What works
 
 | Element | Today [measured] | With this design [measured] |
 |---|---|---|
@@ -159,7 +167,7 @@ boink has none of this yet. The trials used the Roc that boink would write. For 
 
 ### Values in
 
-One form for all types: `name={expr}`. On a tag with a hyphen, boink encodes the value as JSON, with the table of [section 4](#4-the-values-that-cross). The runtime then chooses:
+One form for all types: `name={expr}`. For a web component, boink encodes the value as JSON, with the table of [section 4](#4-the-values-that-cross). The runtime then chooses:
 
 | The element | What the runtime does |
 |---|---|
@@ -170,14 +178,10 @@ One form for all types: `name={expr}`. On a tag with a hyphen, boink encodes the
 - The name: the runtime removes `-` and ignores case. So `help-text` finds `helpText`, and `selected-items` finds `selectedItems`. Of 1273 attributes of Shoelace and Web Awesome, 1259 have a property of the same name. The other 14, such as `value` of `wa-input`, set a default value, and the property `value` is the right target [measured in the manifests].
 - It looks only at what the class of the element adds to `HTMLElement`, needs a setter or a field, and never takes a function. So `title`, `hidden`, `class`, `style`, `slot`, `id`, `aria-*` and `data-*` are attributes, and `innerHTML` cannot be set.
 - A name for a URL, such as `href`, passes the same check against `javascript:` as today.
-- A text with no braces, such as `label="Name"`, is always an attribute.
+- A text with no braces, such as `label="Name"`, is an attribute. In a function component it is a prop with a text.
 - If the property already has an equal value, the runtime does not set it. A new copy of the same list would make a table draw again.
 
-| Other way | Why not |
-|---|---|
-| Always attributes | No lists. `wa-input` and `md-outlined-text-field` ignore the attribute after the user has typed |
-| A form of its own for properties, as `.prop` in Vue | The reader must know how each element is made. It can come later for an element that hides its property |
-| The rules of Vue and Svelte before the element is defined | Vue sets an attribute, and a list becomes text. Svelte sets a property, which hides the setter of a plain class for ever [measured; source: `runtime-dom`, `svelte`] |
+Attributes alone would not carry lists, and `wa-input` ignores its attribute after the user has typed. A form of its own for properties, as `.prop` in Vue, would ask the reader how each element is made. Vue and Svelte decide before the element is defined: Vue then writes a list as text, and Svelte sets a property that hides the setter of a plain class for ever [measured; source: `runtime-dom`, `svelte`].
 
 ### State that the user changes
 
@@ -223,19 +227,19 @@ A page with one text and one `Bool` as JSON got 3 kB more after gzip. The trial 
 
 | Point | Rule [plan] |
 |---|---|
-| Which files count | A `.js` or `.ts` file whose name is a tag or an `import` in a template. boink does not open other files |
-| Name | The module name: `Chart.js` for `<Chart>`. `Chart.js` and `Chart.boink` together stop the build, as `Post.md` and `Post.boink` do today |
+| Which files count | A `.js` or `.ts` file whose name is a tag in a template. boink does not open other files |
+| An `import` that is no tag | The warning JS UNUSED, and the file is not loaded. Setup code for elements, such as the path of their icons, is a module that `Switch.js` imports |
+| Name | `Switch.js` for `<Switch>`. `Switch.js` and `Switch.boink` together stop the build, as `Post.md` and `Post.boink` do today |
 | A file elsewhere, or in a package | One line in `Chart.js`: `export { default } from '@acme/chart/boink.js';`. An `import` with a path would need a second form in templates |
 | `.ts`, `.jsx` | esbuild removes the types of a `.ts` file and does not check them. A `.jsx` file is no component file, but `Chart.js` can import one |
 | Props and binds | One object: `{ points, picked }`. A bind of a name that is also a prop is an error |
-| `id`, `class`, `style` | They go to the host element and not to the glue |
-| Children | The fallback. Without children the static page has an empty place, so boink warns when the app has a static export |
+| No content between the tags of a function component | The static page has an empty place, so boink warns when the app has a static export |
 
-The contract is `(node, props, send) => ({ update, destroy, ...named })`. All parts of the result are optional. `node` is an empty `<div>` that belongs to the glue.
+The contract of a function is `(node, props, send) => ({ update, destroy, ...named })`. All parts of the result are optional. `node` is an empty `<div>` that belongs to the glue.
 
 `send({ picked: ... })` writes binds by name. One call can write several, and they make one change of the model [measured]. A name with no bind at the use does nothing, because a page need not use each event.
 
-boink writes this at the place of the tag, so Roc finds the types from the values of the model. The file is no Roc module, so boink removes its `import` from the generated code.
+For `<Chart>`, boink writes this at the place of the tag, so Roc finds the types from the values of the model. The file is no Roc module, so boink removes its `import` from the generated code.
 
 ```html
 <boink-js data-src="..." data-props={JsGlue.props({ points: points, picked: picked })}
@@ -244,11 +248,11 @@ boink writes this at the place of the tag, so Roc finds the types from the value
 
 ### An optional declaration
 
-With no declaration, some mistakes appear late:
+The comment works for both kinds. With no declaration, some mistakes appear late:
 
 | Mistake or need | With no declaration | With the comment below |
 |---|---|---|
-| A misspelled or missing prop | The glue reads `undefined` | COMPONENT PROP at the tag, in `boink check` |
+| A misspelled or missing prop | The glue reads `undefined`. An element gets an unknown attribute | COMPONENT PROP at the tag, in `boink check` |
 | A prop of a wrong type | The glue gets another value | A type error at the value |
 | Completion of props in the editor | None | Names and types |
 | Default values | JavaScript: `({ width = 600 })` | The same. Mark the prop with `?:` |
@@ -261,8 +265,6 @@ Binds : { picked : [None, Point(U64)] }
 ```
 
 The comment has the same Roc text as the script of a component. boink checks it as it checks typed parameters of snippets, which adds no code to a release. It is for shared components. For a component with one use, leave it out.
-
-Two other places are worse. An `export const props` makes boink parse JavaScript, and a `Chart.roc` or `Chart.d.ts` is a second file to keep in step. The `.d.ts` of a package describes the library, not the props that the app chooses.
 
 ### A part of boink, not a plugin
 
@@ -334,9 +336,9 @@ Decision: `ctx.call! : Ctx(s), Str, Str, a => {}`, with a selector as in `ctx.fo
 | `update`, `destroy` | Cannot be called by name |
 | A result, such as the PNG | The glue sends it to a bind: `exportPng: () => send({ png: plot.ctx.canvas.toDataURL() })`. A call that waits for an answer can come later, with the JSPI rules of `Await.port_call!` |
 
-## 7. Who owns the DOM
+## 7. Who owns the DOM of a function component
 
-The host element has a box with the fallback, which boink updates, and `node`, which only the glue changes. After the start boink hides the fallback.
+The host element has a box with the content between the tags, called the fallback here, which boink updates, and `node`, which only the glue changes. After the start boink hides the fallback.
 
 | Case | Behaviour |
 |---|---|
@@ -344,10 +346,10 @@ The host element has a box with the fallback, which boink updates, and `node`, w
 | `{#if}` | `destroy` when the element goes. If the file is still loading, the glue never starts |
 | `{#each}` with moves | The host waits one microtask after a removal. It ends the glue only if the element is still outside the page [measured] |
 | Static export | The JSON of the props is in the page too. 10,000 points add 178 kB, so load large data after the start |
-| Loading only when in view | The glue does it: an `IntersectionObserver` and `import('./editor.js')`. esbuild makes a file of its own for that import |
+| The file is missing | The fallback stays, the rest of the page works [measured] |
 | An error in the start or in `update` | The host logs it with the file name, calls `destroy` and shows the fallback [plan] |
 
-Only the web platform runs JavaScript. On Blitz, DVUI, macOS and the phones boink renders the fallback and prints the warning JS PLATFORM. Without a fallback it is an error.
+Only the web platform runs JavaScript. On Blitz, DVUI, macOS and the phones boink renders the content between the tags, for both kinds, and prints the warning JS PLATFORM. Without content it is an error.
 
 ## 8. The bundle
 
@@ -364,7 +366,7 @@ Each component file becomes a file of its own, and code that several of them nee
 |---|---|
 | Files that a browser loads as they are | Even Chart.js imports `@kurkle/color` |
 | Import map | CodeMirror has 18 packages and 333 kB after gzip, against 170 kB in a bundle [measured]. The CSP needs a hash of the map |
-| No file at all: `import "@vaadin/grid"` in the template | A tag does not say which file of the package defines it, and a theme or a setting needs a place too. Roc has no import of this form. The file has one line, so little is gained |
+| No file at all: `import "@vaadin/grid"` in the template | The file gives the tag its name, and it has two lines. Roc has no import of this form |
 
 ## 9. Security
 
@@ -387,16 +389,17 @@ Lines are guesses from like parts of boink, with tests. Steps 1 to 3 are in the 
 | 1 | npm: code names a file by its path | Our site, with its own `node_modules` | 700 |
 | 2 | npm: the field `npm` in `Build.roc` | Files of packages in an app without a `package.json` | See `npm-packages-design.md` |
 | 3 | The plugin `icons` | `<button class="sp sp-sun">` | See `icons-design.md` |
-| 4 | Web components: values, binds, `\|name`, the time of handlers, the render law | Each web component that `www/index.html` loads, such as the `cdn/` files of Shoelace | 550 |
-| 5 | `Chart.js` as a component and `import Grid`, for files with no `import` in them | Components in plain JavaScript | 750 |
-| 6 | The bundle, `.ts`, CSS, licences of bundled packages | Examples 1 and 2. Our site drops its own editor element and build script | 350 |
-| 7 | `ctx.call!` for both kinds | Example 3 | 200 |
+| 4 | The mechanism of web components: values, binds, `\|name`, the time of handlers, the render law. Now on the branch `web-components` | Plain tags such as `<sl-switch bind:checked={dark}>`, with a script that `www/index.html` loads | 550 |
+| 5 | A `.js` file as a component, for files with no `import`: the name, the reader of `export default '...'`, loading, the host element for functions | `<Chart>` and `<Switch>` with plain JavaScript | 800 |
+| 6 | The bundle, `.ts`, CSS, licences of bundled packages. Needs step 2 or an app with its own `node_modules` | `Chart.js` and `Switch.js` of the first example. Our site drops its own editor element and build script | 350 |
+| 7 | `ctx.call!` for both kinds | The editor example | 200 |
 | 8 | The comment with `Props` and `Binds`, completion | Checked props for shared components | 250 |
 
-GUIDE, RECIPES and an example app come with each step, about 300 lines in total. Step 4 makes web components complete. It needs none of the other steps, so it can be built first.
+GUIDE, RECIPES and an example app come with each step, about 300 lines in total. Step 5 reads `Switch.js`. It needs step 4 for `bind:` and lists on the element, and it changes only the name of the tag before the code of step 4 runs. The agent of step 4 needs nothing from step 5.
 
 ## 11. Not verified
 
+- `<Switch>` in a template, and the errors JS DEFAULT, JS TAG and JS UNUSED. A name with a hyphen on a component tag, such as `bind:selected-items`, needs a change in the parser or a check that it has none [inferred].
 - boink's own part of each step: templates, messages for bad values, `ctx.call!`, the comment, `boink dev` and the language server. A handler of a component is pure, so the report of a bad value needs a way out of the generated code.
 - `update` after `send`. In the trials Roc never changed the text during the handler.
 - The caret when a handler changes the text of a web component, and input methods that compose characters.
