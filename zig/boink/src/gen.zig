@@ -4213,7 +4213,18 @@ pub const Gen = struct {
         }
         // The elements that have this name.
         var tags: std.ArrayList([]const u8) = .empty;
-        for (sc.bind) |b| if (b.refuse.len == 0 and std.mem.eql(u8, b.name, arg)) try tags.append(g.a, try g.whenText(b.tag, b.when));
+        // An element that has the name with no condition is not listed with one too.
+        var plain: std.ArrayList([]const u8) = .empty;
+        for ([_]bool{ false, true }) |with_when| for (sc.bind) |*b| {
+            if (b.refuse.len > 0 or !std.mem.eql(u8, b.name, arg) or (b.when.attr.len > 0) != with_when) continue;
+            const own = [_][]const u8{b.tag};
+            for (if (b.tags.len > 0) b.tags else &own) |t| {
+                if (with_when and inList(plain.items, t)) continue;
+                if (!with_when) try plain.append(g.a, t);
+                const one = try g.whenText(t, b.when);
+                if (!inList(tags.items, one)) try tags.append(g.a, one);
+            }
+        };
         // The names this element has.
         var names: std.ArrayList([]const u8) = .empty;
         for (sc.bind) |b| if (b.tag.len == 0 or std.mem.eql(u8, b.tag, tag)) {
@@ -20886,7 +20897,7 @@ test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{
         .{ .body = "<input value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`: this `<input>` has no static `type`.", .at = "bind:group" },
         .{ .body = "<input type={size} value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`: this `<input>` has no static `type`.", .at = "bind:group" },
         .{ .body = "<input type=\"text\" value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`, not on `type=\"text\"`.", .at = "bind:group" },
-        .{ .body = "<select bind:group={size}></select>", .text = "`bind:group`: version 1 has `bind:value` and `bind:checked`. `bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`.", .at = "bind:group" },
+        .{ .body = "<select bind:group={size}></select>", .text = "`bind:group`: version 1 has `bind:value`. `bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`.", .at = "bind:group" },
         .{ .body = "<window><checkbox bind:group={size}>s</checkbox></window>", .text = "`bind:group`: the dvui target has no radio or checkbox inputs with a `value`. For one choice of several, use `<radio_group bind:selected={p}>` or `<select bind:selected={p}>`; for each flag, `<checkbox bind:checked={p}>`.", .at = "bind:group", .schema = &schemam.dvui },
         .{ .body = "<vstack><checkbox bind:group={size} /></vstack>", .text = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`.", .at = "bind:group", .schema = &schemam.macos },
     };

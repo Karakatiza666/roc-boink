@@ -120,6 +120,7 @@
 - `boink explain` and `boink emit` of a file that is not a template, such as `app.roc`, say so and name the template. They told about capital letters, or crashed on a short name.
 - `boink <command> --help` and `-h` print the usage of the command and exit 0, for every command. Before, `check` without roc said "cannot run roc", `emit` and `explain` took `--help` for a module name, and `lsp` started the server. `check`, `build`, `test` and `run` print roc's help after their own; `boink run app.roc --help` still gives `--help` to the app.
 - A template with a taken file name, such as `List.boink`, `Str.boink` or `View.boink`, is one error, NAME TAKEN. It was many errors of roc about the generated modules.
+- In the html target `bind:value` on an element with no value, such as `<div bind:value={s}>`, is the error BIND; so is `bind:checked` on an element that is no `<input>`. They compiled and did nothing. Custom elements take both as before.
 
 ### Docs
 

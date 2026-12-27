@@ -1,0 +1,7 @@
+── ● BIND ── Bad.boink:6:7
+
+6 | 	<div bind:value={s}>{s}</div>
+    	     ^
+
+`bind:value`: `<div>` has no `bind:` entry in the html target. `bind:value` is on `<input>`, `<textarea>` and `<select>`.
+

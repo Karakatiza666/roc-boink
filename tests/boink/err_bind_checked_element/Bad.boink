@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { on : Bool }
+</script>
+
+<main>
+	<textarea bind:checked={on}></textarea>
+</main>
