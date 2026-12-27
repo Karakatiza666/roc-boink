@@ -3325,7 +3325,7 @@ pages : List({ slug : Str })
 pages = Nav.docs.map(|d| { slug: d.slug })
 ```
 
-The record has the parameters of the page. `pages` is a [name that boink knows](#the-names-that-boink-knows) in a page, also without export: do not use it there for a value of your own. An app with no `routes/` has one page, `index.html`.
+The record has the parameters of the page. `pages` is a [name that boink knows](#the-names-that-boink-knows) in a page, also without export: do not use it there for a value of your own. In a page with no parameter nothing reads it, and boink warns ROUTE PAGES. An app with no `routes/` has one page, `index.html`.
 
 A file is `docs/intro.html` and also `docs/intro/index.html`, so both kinds of hosts find it.
 
@@ -3417,6 +3417,7 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 | EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | Use `Web.site` with path URLs |
 | WEB ORIGIN | `origin` is not a scheme and a host, for example it has a path or ends with `/` | Write `https://host`. The path is `.base(...)` |
 | EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, or a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes) | Change the values of `pages`, or rename a route |
+| ROUTE PAGES (warning) | `pages` in a page whose URL has no parameter. Also without export | Remove it, or rename it if it is a value of your own |
 | EXPORT CRASH | The list of pages or the render of a page crashes, or gives no answer in 60 seconds. The message has the URL. No file of the site changes | Fix the code of that page |
 | EXPORT TEXT | boink did not find the text of a static part. This is a fault of boink | Report it |
 | STATIC SCRIPT (warning) | A `<script>` element in static text | Use a custom element, or put it in `www/index.html` |

@@ -10,7 +10,7 @@
 //! file there is ROUTE FILE; two pages that match the same URLs are ROUTE CLASH; a name that
 //! makes no Roc tag, module or record field is ROUTE NAME; a bad parameter is ROUTE PARAM. A
 //! tree whose pages do not match every URL gets the tag `NotFound(Str)` and the warning
-//! ROUTE FALLBACK.
+//! ROUTE FALLBACK. A `pages` in a page with no parameter is the warning ROUTE PAGES.
 //!
 //! The text made here is plain Roc and `.boink`: what an app could write by hand on top of
 //! `core.Router` (the router without files).
@@ -204,8 +204,8 @@ const Role = gen.Route.Role;
 
 /// What a route file declares: its `Model` fields (null: no `Model`), `guard`, `screen` (NV8: how a
 /// page opens on the native stack), `tabs` (NV11: the tabs of the root layout) and `pages` (the
-/// parameter values of a page that a static export writes).
-const Info = struct { fields: ?[]const parse.Field = null, guard: bool = false, screen: bool = false, tabs: bool = false, pages: bool = false };
+/// parameter values of a page that a static export writes; `pages_at` is its place).
+const Info = struct { fields: ?[]const parse.Field = null, guard: bool = false, screen: bool = false, tabs: bool = false, pages: bool = false, pages_at: u32 = 0 };
 
 const FileX = struct {
     rel: []const u8,
@@ -467,7 +467,10 @@ fn infoOf(a: Allocator, src: []const u8, role: knownm.Role) !Info {
             if (std.mem.eql(u8, n.text(src), "guard")) info.guard = true;
             if (std.mem.eql(u8, n.text(src), "screen")) info.screen = true;
             if (std.mem.eql(u8, n.text(src), "tabs")) info.tabs = true;
-            if (std.mem.eql(u8, n.text(src), "pages")) info.pages = true;
+            if (std.mem.eql(u8, n.text(src), "pages") and !info.pages) {
+                info.pages = true;
+                info.pages_at = n.start;
+            }
         }
     }
     return info;
@@ -742,6 +745,10 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
         if (at) |f| {
             try s.msgs.append(a, .{ .rel = s.files.items[f].rel, .src = s.files.items[f].src, .kind = .warning, .title = "ROUTE FALLBACK", .body = try std.fmt.allocPrint(a, "No page matches every URL, so a URL that no page matches is `Route.NotFound` and shows the root layout with no page in it. Add a not-found page: `{s}/[...path]/Page.boink`.", .{dir_name}) });
         }
+    }
+    for (pages.items) |p| {
+        const f = s.files.items[p.file];
+        if (p.params.len == 0 and f.info.pages) try s.msgs.append(a, .{ .rel = f.rel, .src = f.src, .pos = f.info.pages_at, .kind = .warning, .title = "ROUTE PAGES", .body = "The URL of this page has no parameter, so static export does not read `pages`: it is the list of the parameter values that get an HTML file. Remove it. If it is a value of your own, give it another name." });
     }
     var g: Gen = .{ .s = &s, .pages = pages.items, .variants = variants.items, .not_found = !catch_all };
     g.pinned = g.pins();
@@ -2194,6 +2201,14 @@ test "routes: `export` has the URLs with no parameter value, `pages`, and no bas
     };
     const plain = try scan(a, &entries, .{});
     try std.testing.expect(std.mem.indexOf(u8, plain.routes_boink, "export") == null);
+    // The `pages` that is not read is a warning, at its name, with and without the export.
+    var told: usize = 0;
+    for (plain.messages) |m| if (std.mem.eql(u8, m.title, "ROUTE PAGES")) {
+        told += 1;
+        try std.testing.expectEqualStrings("routes/about/Page.boink", m.rel);
+        try std.testing.expect(m.kind == .warning and std.mem.startsWith(u8, m.src[m.pos..], "pages = "));
+    };
+    try std.testing.expectEqual(@as(usize, 1), told);
     const t = try scan(a, &entries, .{ .exports = true });
     const want = "export = {\n" ++
         "\tpages: |{}| List.join([\n" ++

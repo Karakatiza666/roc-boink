@@ -1,0 +1,6 @@
+<script lang="roc">
+pages : List({ slug : Str })
+pages = [{ slug: "a" }]
+</script>
+
+<h1>{params.slug}</h1>
