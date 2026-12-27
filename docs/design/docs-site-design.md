@@ -12,8 +12,8 @@ Swiss Style: a quiet ruled grid, one sans, two values. One block on it, the coun
 |---|---|---|
 | Thin rule, 1px | a field begins | everywhere |
 | Filled panel | code | samples, inline code, the file viewer of a lesson |
-| Counter-field | the poster, and the menu that covers it | once on a screen; the open button joins it |
-| Filled bar | you are here | menu, sidebar |
+| Counter-field | the poster, a menu that covers it, the drawer | once on a screen; the open button joins it |
+| Filled bar | you are here | menu, drawer, sidebar |
 | 8px cell, `here` colour, 700 | you are here | "On this page" |
 | 8px square block on a 1px rule | where the view is | scrollbars |
 | Two discs | the holes of the logo, enlarged | poster only |
@@ -28,7 +28,7 @@ The steps follow the width of the page element (container queries, `app.css`):
 
 | From | Change |
 |---|---|
-| below 800 (`mid`) | 4 columns, margin 24, gutter 16; the sidebar is a list that opens |
+| below 800 (`max-mid`) | 4 columns, margin 24, gutter 16; the sidebar is a list that opens, the header is one line with a drawer |
 | below 1360 (`wide`) | the sidebar takes 3 columns, headings stack above the text, "On this page" stands before the text |
 | above 1632 | the content stops growing; the poster still runs to the right edge |
 
@@ -40,7 +40,7 @@ Archivo for all but code, Geist Mono for code, ligatures off. Both come from npm
 
 | Text | Size/line, weight |
 |---|---|
-| Poster | by the length of the title (`Poster.boink`), 900 |
+| Poster | by the length of the title (`Poster.boink`), 900. Below 800 one line of at most 108px or two of 54px |
 | Motto | 30/32, 900 |
 | h2, previous, next | 24, 700 |
 | Menu names | 20, 700 |
@@ -48,7 +48,9 @@ Archivo for all but code, Geist Mono for code, ligatures off. Both come from npm
 | h3 | 17/24, 700, in the text column |
 | Navigation, code | 15/24 |
 
-A title of punctuation, such as `{#each ...}`, drops its dots, and its first brace hangs in the column before the title, cut by the edge of the field.
+The poster is at most 400px high from 800px on. Below 800px its height is 130px. The line with the logo is not part of these heights. From a poster width of 1290px on, the type and the discs do not grow.
+
+A title of punctuation, such as `{#each ...}`, drops its dots, and its first brace hangs in the column before the title, cut by the edge of the field. Below 800 the brace starts 6px from the edge and is whole.
 
 ## Colour
 
@@ -71,13 +73,23 @@ Dark `here` is the cyan of the logo. Light `here` is its indigo, made brighter, 
 
 The logo is `favicon.svg` with an outline of 8px, white in light and black in dark. It stands on the edge of the sidebar.
 
-The centres of the discs are 2.3 radii apart on the logo's slope of 12 degrees. A disc is a mask over a second copy of the title in the other value, so words invert where it passes. Each disc can be dragged; its centre stays in the poster. A double click puts both back. The place is kept while the reader goes from page to page, and not over a reload.
+The radius of a disc is about half the height of the poster. The centres of the discs are 2.3 radii apart on the logo's slope of 12 degrees. A disc is a mask over a second copy of the title in the other value, so words invert where it passes. Each disc can be dragged; its centre stays in the poster. A double click puts both back. The place is kept while the reader goes from page to page, and not over a reload.
 
 ## Header and menus
 
 The header scrolls away; "On this page" stays. A menu covers the poster and has the page's columns: name, what it covers, number of pages. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
 
 Escape closes a menu and gives the focus back to its button. A click outside and a link close it too. Without JavaScript a menu is open while it has the focus or the pointer. The theme is the system's until the reader switches it; `site.js` sets it before the first paint.
+
+### Below 800px
+
+The header is one line: logo, search field, one menu button, burger. The menu button is `Tutorial` on the start page and on the pages under `/docs`, and `Docs` on all others. The crumb and the section stay on the poster, in one line over the title.
+
+The search field covers the logo while it has the focus or text. Escape empties and closes it. A line under the header says that search is not ready. The field is in the page colour with a rule under it, 2px while it has the focus. Below 375px the closed field is only its icon.
+
+The drawer is a modal `<dialog>` on the right, at most 360px wide, with at least 56px of the page beside it under a veil in the page colour. It lists the groups of Docs and Tutorial with no further step. Its search row closes the drawer and opens the field of the header, so there is one field. The close button stands where the burger is. With reduced motion the drawer and the field do not move. Without JavaScript the burger is a link to `#drawer`, and the theme switch is not shown.
+
+Icons are from `@swisspost/design-system-icons`, in the text colour, 24px (20px in the search field).
 
 ## Structure
 
@@ -113,5 +125,6 @@ Colours: the build makes them with Shiki, from the TextMate grammars of the edit
 
 ## Open
 
-- Search: the field is disabled and says "Search (soon)". It needs an index.
+- Search: it needs an index. From 800px on the field is disabled and says "Search (soon)". Below 800px a reader can type in it, and a line says that search is not ready.
+- Icons: `site/icons.mjs` is a stand-in for a plugin that makes a webfont.
 - The colours of the lines (a colour for each platform) are not used.

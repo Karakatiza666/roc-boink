@@ -53,6 +53,12 @@ Model : { todos : List({ id : U64, text : Str }) }
 
 A sample is checked for the platform of its group; one in `boink/` for the web. `<!-- with dvui` as the first line of the comment names another platform (`web`, `blitz`, `dvui`, `macos`, `mobile`). A sample can import another file of the same page: a block named `Card.boink` or `Prices.roc`. A component is checked with the sample that imports it. `<!-- not checked: why -->` leaves a sample out, such as one that shows an error. `roc` samples are not compiled.
 
+### Icons
+
+A component shows an icon of `@swisspost/design-system-icons` with two classes: `<button class="sp sp-sun" aria-label="Light theme"></button>`. The name is the one of the file in `node_modules/@swisspost/design-system-icons/public/post-icons/`. The icon has the colour of the text and the size of the font. Write both classes together and in full, because `icons.mjs` searches the `.boink` files for them. Run `--prepare` after you add one. A name that does not exist stops the build.
+
+`icons.mjs` is a stand-in until a plugin makes a webfont with these classes. The markup stays the same then. The licence of the icons (Apache-2.0) is in the built site as `icons-LICENSE.txt`.
+
 ### Live parts
 
 A component can stand anywhere in a page. Give the page a component script with `Binds : { demo : Demo.State }`, import `Demo` and the component, and write `<LiveCounter bind:demo={demo} />`. `content/boink/overview.md` is an example. The state is in `Demo.roc`; the frame with "Try it" is `Live.boink`.

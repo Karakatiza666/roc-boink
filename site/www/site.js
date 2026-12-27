@@ -9,7 +9,7 @@
     if (stored === 'light' || stored === 'dark') html.dataset.theme = stored;
   } catch {}
   document.addEventListener('click', (e) => {
-    if (!e.target.closest?.('#theme')) return;
+    if (!e.target.closest?.('[data-theme-switch]')) return;
     const now = html.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     html.dataset.theme = now === 'dark' ? 'light' : 'dark';
     try {

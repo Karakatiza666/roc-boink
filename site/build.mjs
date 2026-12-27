@@ -8,6 +8,7 @@
 //   www/editor.js             CodeMirror for the files of a lesson, from editor.mjs
 //   tokens.txt                the colours of the code samples, from Shiki (Tokens.roc reads it)
 //   www/index.html            shell.html with the base path of Site.roc
+//   icons.css                 the icons that the components use (icons.mjs)
 //   www/app.css, www/fonts/   Tailwind, and the two font families from npm
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -15,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { highlighter } from './highlight.mjs';
+import { iconLicence, iconStyles } from './icons.mjs';
 import { makeLessons } from './lessons.mjs';
 
 const site = path.dirname(fileURLToPath(import.meta.url));
@@ -97,6 +99,8 @@ const fonts = {
   'geist-mono-LICENSE.txt': 'geist-mono/LICENSE',
 };
 for (const [to, from] of Object.entries(fonts)) copyFileSync(`node_modules/@fontsource-variable/${from}`, `www/fonts/${to}`);
+write('icons.css', iconStyles());
+write('www/icons-LICENSE.txt', iconLicence());
 run('node_modules/.bin/tailwindcss', ['--input', 'app.css', '--output', 'www/app.css', '--minify']);
 await build({ entryPoints: ['editor.mjs'], outfile: 'www/editor.js', bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'eof', logLevel: 'warning' });
 if (args.includes('--prepare')) process.exit(0);

@@ -2,6 +2,7 @@
    the tokens, the variants for the widths of the page, and what no class can say: the scrollbars, the
    discs, the colours of code. The reasons are in docs/design/docs-site-design.md. */
 @import "tailwindcss" source(none);
+@import "./icons.css" layer(components);
 @source "./*.boink";
 @source "./*.roc";
 @source "./routes/**/*.boink";
@@ -13,11 +14,14 @@
 
 /* The widths are those of the page element, not of the window: 1440 less a scrollbar is `full` too. */
 @custom-variant mid { @container page (min-width: 800px) { @slot; } }
+@custom-variant max-mid { @container page (max-width: 799.98px) { @slot; } }
 @custom-variant desk { @container page (min-width: 900px) { @slot; } }
 @custom-variant wide { @container page (min-width: 1360px) { @slot; } }
 @custom-variant full { @container page (min-width: 1420px) { @slot; } }
 /* A menu is open: the poster under it hides its discs. */
 @custom-variant covered (&:where(.menu-open *));
+/* The search field of the narrow header has the focus or text, and Escape did not close it. */
+@custom-variant searching (&:where(.search:not(.shut):is(:focus-within, :has(input:not(:placeholder-shown))), .search:not(.shut):is(:focus-within, :has(input:not(:placeholder-shown))) *));
 @custom-variant noscript { @media (scripting: none) { @slot; } }
 
 @theme {
@@ -68,6 +72,9 @@
     button:focus + .menu[hidden], .menu[hidden]:is(:focus-within, :hover) { display: block !important; }
   }
   button { cursor: pointer; }
+  /* The page does not scroll behind the open drawer. The gutter keeps the width of the page, and it
+     has the colour of the drawer beside it. */
+  html:has(#drawer[open]) { overflow: hidden; scrollbar-gutter: stable; background: var(--field); }
   :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
   a:hover, button:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 }
@@ -97,11 +104,13 @@
 
   /* ---- the poster ---- */
   .stage {
-    --r: 24cqw; --x1: 38cqw; --y1: 70%;
+    --r: min(15.4cqw, 62px); --rest-x: 53cqw; --rest-y: 62%; --x1: var(--rest-x); --y1: var(--rest-y);
     /* The two holes of the logo: 2.3 radii apart, on its slope of 12 degrees. The second one starts
        from the first one's place at rest, so it stays when the first is dragged (Discs.roc). */
-    --x2: calc(var(--rest-x, 38cqw) + 2.253 * var(--r)); --y2: calc(var(--rest-y, 70%) + .467 * var(--r));
-    @variant mid { --r: 15.4cqw; --rest-x: 53cqw; --rest-y: 64%; --x1: var(--rest-x); --y1: var(--rest-y); }
+    --x2: calc(var(--rest-x) + 2.253 * var(--r)); --y2: calc(var(--rest-y) + .467 * var(--r));
+    /* `--u` is the unit of the type and the discs. Its limit is the width at which the poster reaches
+       its largest height: 31 * 12.9px = 400px. */
+    @variant mid { --u: min(1cqw, 12.9px); --r: calc(15.4 * var(--u)); --rest-x: min(53cqw, 880px); --rest-y: 64%; }
     @variant wide { --rest-y: 62%; }
   }
   .discs {
@@ -116,14 +125,10 @@
   .cell[aria-current]:not([aria-current="false"]) { position: relative; color: var(--here); font-weight: 700; }
   .cell[aria-current]:not([aria-current="false"])::before { content: ""; position: absolute; left: -16px; top: calc(50% - 4px); width: 8px; height: 8px; background: var(--here); }
 
-  /* ---- the word on the theme switch: the theme that it gives ---- */
-  .when-dark { display: none; }
-  :root[data-theme="dark"] :is(.when-dark) { display: inline; }
-  :root[data-theme="dark"] :is(.when-light) { display: none; }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) :is(.when-dark) { display: inline; }
-    :root:not([data-theme="light"]) :is(.when-light) { display: none; }
-  }
+  /* ---- the word or icon on the theme switch: the theme that it gives ---- */
+  :root[data-theme="light"] .when-dark, :root[data-theme="dark"] .when-light { display: none; }
+  @media (prefers-color-scheme: light) { :root:not([data-theme]) .when-dark { display: none; } }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme]) .when-light { display: none; } }
 
   /* ---- code ---- */
   .code { font-variant-ligatures: none; tab-size: 2; word-spacing: 0; }
