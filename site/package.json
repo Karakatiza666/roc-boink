@@ -8,9 +8,12 @@
     "serve": "node serve.mjs"
   },
   "devDependencies": {
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
     "@fontsource-variable/archivo": "6.0.1",
     "@fontsource-variable/geist-mono": "6.0.1",
     "@tailwindcss/cli": "4.3.5",
+    "esbuild": "0.28.2",
     "shiki": "4.8.2",
     "tailwindcss": "4.3.5"
   }

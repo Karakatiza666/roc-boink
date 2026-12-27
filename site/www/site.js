@@ -21,6 +21,47 @@
     if (e.key === key) e.newValue ? (html.dataset.theme = e.newValue) : delete html.dataset.theme;
   });
 
+  // The files of a lesson (lessons.mjs). They are in the page as coloured code, so a click on a name can
+  // show another one at once; editor.js, which only these pages load, then puts an editor in the place
+  // of the code. A link to another lesson takes this element away and brings a new one.
+  customElements.define('lesson-files', class extends HTMLElement {
+    connectedCallback() {
+      this.onclick = (e) => {
+        const a = e.target.closest('nav a');
+        if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        this.show(a.hash.slice(1));
+      };
+      // On the first page the element is here before its content.
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => this.start(), { once: true });
+      else this.start();
+    }
+    disconnectedCallback() {
+      this.near?.disconnect();
+      this.editor?.stop();
+      this.editor = null;
+    }
+    show(id) {
+      for (const f of this.querySelectorAll('[data-name]')) f.toggleAttribute('data-open', f.id === id);
+      for (const a of this.querySelectorAll('nav a')) a.setAttribute('aria-current', a.hash === `#${id}`);
+      this.editor?.show();
+    }
+    start() {
+      // A link to one file.
+      const id = decodeURIComponent(location.hash.slice(1));
+      if (id && this.querySelector(`[data-name][id="${CSS.escape(id)}"]`)) this.show(id);
+      // The editor starts when the code comes into view: out of view CodeMirror only guesses its height.
+      this.near = new IntersectionObserver((seen) => {
+        if (!seen.some((s) => s.isIntersecting)) return;
+        this.near.disconnect();
+        import('./editor.js').then(({ edit }) => {
+          if (this.isConnected && !this.editor) this.editor = edit(this, { readOnly: true });
+        }).catch((e) => console.warn('The code has no editor:', e));
+      });
+      this.near.observe(this);
+    }
+  });
+
   // The link of the last heading that has passed the top of the window. The list is static content,
   // which the app leaves alone; a link to another page brings a new one.
   let due = false;

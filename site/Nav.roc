@@ -12,6 +12,12 @@ Nav :: {}.{
 	## A page, its group and its section. `path` is `""` for a page that is not written.
 	Entry : { group : Str, section : Str, slug : Str, title : Str, path : Str }
 
+	## A track of the tutorial.
+	Track : { slug : Str, name : Str, covers : Str, sections : List({ name : Str, lessons : List((Str, Str, Str)) }) }
+
+	## A lesson, its track and its section. `number` counts in the track, from 1.
+	Lesson : { track : Str, section : Str, slug : Str, title : Str, dir : Str, path : Str, number : U64 }
+
 	## A row of a menu of the header.
 	Row : { slug : Str, name : Str, covers : Str, path : Str, pages : U64 }
 
@@ -281,8 +287,10 @@ Nav :: {}.{
 		},
 	]
 
-	## The tracks of the tutorial. No lesson has a page yet.
-	tutorial : List(Group)
+	## The tracks of the tutorial. A lesson is `(slug, title, directory in tutorial/)`; the directory has
+	## its text, README.md, and its files. To add a lesson, add its line (README.md). build.mjs reads the
+	## lines too (lessons.mjs), so keep each in this form.
+	tutorial : List(Track)
 	tutorial = [
 		{
 			slug: "basics",
@@ -291,34 +299,34 @@ Nav :: {}.{
 			sections: [
 				{
 					name: "The basics",
-					pages: [
-						("hello", "Hello"),
-						("state", "State"),
-						("handlers", "Handlers"),
-						("context", "Context"),
-						("inputs", "Inputs"),
-						("if", "If"),
-						("each", "Each"),
-						("derived-values", "Derived values"),
-						("match", "Match"),
-						("components", "Components"),
-						("bindable-props", "Bindable props"),
-						("slots", "Slots"),
-						("await", "Await"),
-						("styles", "Styles"),
-						("testing", "Testing"),
+					lessons: [
+						("hello", "Hello", "basics/01-hello"),
+						("state", "State", "basics/02-state"),
+						("handlers", "Handlers", "basics/03-handlers"),
+						("context", "Context", "basics/04-ctx"),
+						("inputs", "Inputs", "basics/05-inputs"),
+						("if", "If", "basics/06-if"),
+						("each", "Each", "basics/07-each"),
+						("derived-values", "Derived values", "basics/08-derived"),
+						("match", "Match", "basics/09-match"),
+						("components", "Components", "basics/10-components"),
+						("bindable-props", "Bindable props", "basics/11-bindable"),
+						("slots", "Slots", "basics/12-slots"),
+						("await", "Await", "basics/13-await"),
+						("styles", "Styles", "basics/14-styles"),
+						("testing", "Testing", "basics/15-testing"),
 					],
 				},
 				{
 					name: "Templates",
-					pages: [
-						("public-script", "Public script"),
-						("list-edits", "List edits"),
-						("reducers", "Reducers"),
-						("snippets", "Snippets"),
-						("trees", "Trees"),
-						("lazy-lists", "Lazy lists"),
-						("view-from-data", "A view from data"),
+					lessons: [
+						("public-script", "Public script", "templates/01-public-script"),
+						("list-edits", "List edits", "templates/02-list-edits"),
+						("reducers", "Reducers", "templates/03-reducers"),
+						("snippets", "Snippets", "templates/04-snippets"),
+						("trees", "Trees", "templates/05-trees"),
+						("lazy-lists", "Lazy lists", "templates/06-lazy-lists"),
+						("view-from-data", "A view from data", "templates/07-render-data"),
 					],
 				},
 			],
@@ -330,45 +338,56 @@ Nav :: {}.{
 			sections: [
 				{
 					name: "The web",
-					pages: [
-						("fetch", "Fetch"),
-						("storage", "Storage"),
-						("address", "Address"),
-						("keys", "Keys"),
-						("server-rendering", "Server rendering"),
-						("deploy", "Deploy"),
-						("static-export", "Static export"),
+					lessons: [
+						("fetch", "Fetch", "web/01-fetch"),
+						("storage", "Storage", "web/02-storage"),
+						("address", "Address", "web/03-address"),
+						("keys", "Keys", "web/04-keys"),
+						("server-rendering", "Server rendering", "web/05-ssr"),
+						("deploy", "Deploy", "web/06-deploy"),
 					],
 				},
 				{
 					name: "Routes",
-					pages: [("pages", "Pages"), ("params", "Params"), ("layouts", "Layouts"), ("search", "Search"), ("guards", "Guards")],
+					lessons: [
+						("pages", "Pages", "routes/01-pages"),
+						("params", "Params", "routes/02-params"),
+						("layouts", "Layouts", "routes/03-layouts"),
+						("search", "Search", "routes/04-search"),
+						("guards", "Guards", "routes/05-guards"),
+					],
 				},
 				{
 					name: "Assets",
-					pages: [
-						("static-files", "Static files"),
-						("shell", "Your own shell"),
-						("images", "Images"),
-						("bundled-files", "Bundled files"),
-						("build-roc", "Build.roc"),
-						("markdown", "Markdown"),
+					lessons: [
+						("static-files", "Static files", "assets/01-static-files"),
+						("shell", "Your own shell", "assets/02-shell"),
+						("images", "Images", "assets/03-images"),
+						("bundled-files", "Bundled files", "assets/04-bundled"),
+						("build-roc", "Build.roc", "assets/05-build-roc"),
+						("markdown", "Markdown", "assets/06-markdown"),
 					],
 				},
 				{
 					name: "Data",
-					pages: [
-						("loads", "Loads"),
-						("dependent-loads", "Dependent loads"),
-						("effects", "Effects"),
-						("forms", "Forms"),
-						("persist", "Persist"),
-						("workers", "Workers"),
+					lessons: [
+						("loads", "Loads", "data/01-loads"),
+						("dependent-loads", "Dependent loads", "data/02-dependent-loads"),
+						("effects", "Effects", "data/03-effects"),
+						("forms", "Forms", "data/04-forms"),
+						("persist", "Persist", "data/05-persist"),
+						("workers", "Workers", "data/06-workers"),
 					],
 				},
 				{
 					name: "Motion",
-					pages: [("transitions", "Transitions"), ("lists", "Lists"), ("springs", "Springs"), ("loops", "Loops"), ("time-line", "Time line")],
+					lessons: [
+						("transitions", "Transitions", "motion/01-transitions"),
+						("lists", "Lists", "motion/02-lists"),
+						("springs", "Springs", "motion/03-springs"),
+						("loops", "Loops", "motion/04-loops"),
+						("time-line", "Time line", "motion/05-timeline"),
+					],
 				},
 			],
 		},
@@ -381,7 +400,13 @@ Nav :: {}.{
 			sections: [
 				{
 					name: "Phone",
-					pages: [("first-app", "First app"), ("controls", "Controls"), ("stack", "Stack"), ("tabs", "Tabs"), ("device", "Device")],
+					lessons: [
+						("first-app", "First app", "phone/01-first-app"),
+						("controls", "Controls", "phone/02-controls"),
+						("stack", "Stack", "phone/03-stack"),
+						("tabs", "Tabs", "phone/04-tabs"),
+						("device", "Device", "phone/05-device"),
+					],
 				},
 			],
 		},
@@ -431,7 +456,39 @@ Nav :: {}.{
 	docs_rows = Nav.docs.map(to_row)
 
 	tutorial_rows : List(Row)
-	tutorial_rows = Nav.tutorial.map(|g| { ..to_row(g), path: "" })
+	tutorial_rows = Nav.tutorial.map(
+		|t| {
+			all = Nav.lessons(t)
+			{ slug: t.slug, name: t.name, covers: t.covers, path: all.first().map_ok(|l| l.path) ?? "", pages: all.len() }
+		},
+	)
+
+	## The lessons of a track, in order.
+	lessons : Track -> List(Lesson)
+	lessons = |t|
+		t.sections.join_map(|s| s.lessons.map(|l| (s.name, l))).map_with_index(
+			|(section, (slug, title, dir)), i| { track: t.slug, section, slug, title, dir, path: "/tutorial/${t.slug}/${slug}", number: i + 1 },
+		)
+
+	track : Str -> Track
+	track = |slug| Nav.tutorial.find_first(|t| t.slug == slug) ?? { slug, name: slug, covers: "", sections: [] }
+
+	## The lesson of an id, `basics/each`.
+	lesson : Str -> Lesson
+	lesson = |id|
+		Nav.tutorial.join_map(Nav.lessons).find_first(|l| "${l.track}/${l.slug}" == id) ?? { track: "", section: "", slug: "", title: "", dir: "", path: "", number: 0 }
+
+	## The lessons before and after a lesson in its track.
+	lessons_beside : Str -> { before : List(Lesson), after : List(Lesson) }
+	lessons_beside = |id| {
+		l = Nav.lesson(id)
+		all = Nav.lessons(Nav.track(l.track))
+		{ before: all.keep_if(|x| x.number + 1 == l.number), after: all.keep_if(|x| x.number == l.number + 1) }
+	}
+
+	## The parameters of the exported lessons.
+	lesson_params : List({ track : Str, slug : Str })
+	lesson_params = Nav.tutorial.join_map(Nav.lessons).map(|l| { track: l.track, slug: l.slug })
 
 	## The parameters of the exported pages. The start page has its own route.
 	params : List({ group : Str, slug : Str })

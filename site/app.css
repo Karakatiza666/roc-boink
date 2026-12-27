@@ -5,6 +5,7 @@
 @source "./*.boink";
 @source "./*.roc";
 @source "./routes/**/*.boink";
+@source "./lessons.mjs";
 
 @font-face { font-family: Archivo; font-style: normal; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url("fonts/archivo.woff2") format("woff2"); }
 @font-face { font-family: Archivo; font-style: italic; font-weight: 100 900; font-display: swap; src: url("fonts/archivo-italic.woff2") format("woff2"); }
@@ -112,8 +113,8 @@
   .grip-2 { left: calc(var(--x2) - var(--r)); top: calc(var(--y2) - var(--r)); }
 
   /* ---- "you are here" in a list of the page: an 8px cell ---- */
-  .cell[aria-current] { position: relative; color: var(--here); font-weight: 700; }
-  .cell[aria-current]::before { content: ""; position: absolute; left: -16px; top: calc(50% - 4px); width: 8px; height: 8px; background: var(--here); }
+  .cell[aria-current]:not([aria-current="false"]) { position: relative; color: var(--here); font-weight: 700; }
+  .cell[aria-current]:not([aria-current="false"])::before { content: ""; position: absolute; left: -16px; top: calc(50% - 4px); width: 8px; height: 8px; background: var(--here); }
 
   /* ---- the word on the theme switch: the theme that it gives ---- */
   .when-dark { display: none; }

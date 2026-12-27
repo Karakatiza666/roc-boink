@@ -6,7 +6,7 @@ import Site
 
 # The header: the logo and the two menus on the page, the tools on the poster. The pointer goes
 # through it where it has nothing, so that a disc under it can be held.
-Props : { group : Str }
+Props : { group : Str, track : Str }
 Binds : { menu : [Closed, Docs, Tutorial] }
 
 flip : [Closed, Docs, Tutorial], [Closed, Docs, Tutorial] -> [Closed, Docs, Tutorial]
@@ -23,7 +23,7 @@ flip = |now, one| if (now == one) Closed else one
 		<button type="button" id="tutorial-button" aria-expanded={menu == Tutorial} aria-controls="tutorial-menu"
 			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small -outline-offset-6 hover:no-underline ${if menu == Tutorial "bg-field text-on" else ""}"}
 			onclick={|_| menu = flip(menu, Tutorial)}>Tutorial</button>
-		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group="" open={menu == Tutorial} bind:menu={menu} />
+		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group={track} open={menu == Tutorial} bind:menu={menu} />
 	</nav>
 	<div class="absolute inset-x-0 top-16 grid max-w-[1632px] grid-cols-4 gap-x-(--g) px-(--m) text-body text-on mid:top-6 mid:grid-cols-12 mid:text-small">
 		<input type="search" disabled placeholder="Search (soon)" aria-label="Search, not ready yet"
