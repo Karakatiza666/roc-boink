@@ -1,12 +1,13 @@
 <script lang="roc">
 import Discs
+import Menus
 import SiteHeader
 
 # What stays while the pages change: the open menu or drawer, the search field and the places of the discs.
-Model : { menu : [Closed, Docs, Tutorial], drawer : [Closed, Open, ToSearch], query : Str, shut : Bool, discs : Discs.State }
+Model : { menus : Menus.State, drawer : [Closed, Open, Closing, ToSearch], query : Str, shut : Bool, discs : Discs.State }
 
 init : Str -> Model
-init = |_| { menu: Closed, drawer: Closed, query: "", shut: Bool.False, discs: Discs.rest }
+init = |_| { menus: Menus.closed, drawer: Closed, query: "", shut: Bool.False, discs: Discs.rest }
 
 group : Route -> Str
 group = |r|
@@ -25,13 +26,13 @@ track = |r|
 </script>
 
 <div class="page min-h-screen bg-bg font-sans text-body text-ink antialiased">
-	<div class={"frame relative overflow-clip ${if menu == Closed "" else "menu-open"}"}>
-		<boink:window event="keydown" on={|e, ctx| if e == "Escape" and menu != Closed {
-			ctx.focus!(if menu == Docs "#docs-button" else "#tutorial-button")
-			menu = Closed
+	<div class={"frame relative overflow-clip ${if menus.shown == Closed "" else "menu-open"}"}>
+		<boink:window event="keydown" on={|e, ctx| if e == "Escape" {
+			if menus.shown != Closed { ctx.focus!(if menus.shown == Docs "#docs-button" else "#tutorial-button") }
+			menus = Menus.closed
 		}} />
-		<SiteHeader group={group(route)} track={track(route)} bind:menu={menu} bind:drawer={drawer} bind:query={query} bind:shut={shut} />
-		{#if menu != Closed}<button type="button" class="absolute inset-0 z-10 size-full cursor-default" tabindex="-1" aria-label="Close the menu" onclick={|_| menu = Closed}></button>{/if}
+		<SiteHeader group={group(route)} track={track(route)} bind:menus={menus} bind:drawer={drawer} bind:query={query} bind:shut={shut} />
+		{#if menus.shown != Closed}<button type="button" class="absolute inset-0 z-10 size-full cursor-default" tabindex="-1" aria-label="Close the menu" onclick={|_| menus = Menus.closed}></button>{/if}
 		{@render children()}
 	</div>
 </div>

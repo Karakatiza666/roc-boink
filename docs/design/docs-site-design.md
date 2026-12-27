@@ -12,8 +12,9 @@ Swiss Style: a quiet ruled grid, one sans, two values. One block on it, the coun
 |---|---|---|
 | Thin rule, 1px | a field begins | everywhere |
 | Filled panel | code | samples, inline code, the file viewer of a lesson |
-| Counter-field | the poster, a menu that covers it, the drawer | once on a screen; the open button joins it |
-| Filled bar | you are here | menu, drawer, sidebar |
+| Counter-field | the poster, a menu that covers it | once on a screen; the open button joins it |
+| Counter-field at half strength | what is behind, not to be used now | the page beside the open drawer |
+| Filled bar | you are here | menu, sidebar |
 | 8px cell, `here` colour, 700 | you are here | "On this page" |
 | 8px square block on a 1px rule | where the view is | scrollbars |
 | Two discs | the holes of the logo, enlarged | poster only |
@@ -30,7 +31,7 @@ The steps follow the width of the page element (container queries, `app.css`):
 |---|---|
 | below 800 (`max-mid`) | 4 columns, margin 24, gutter 16; the sidebar is a list that opens, the header is one line with a drawer |
 | below 1360 (`wide`) | the sidebar takes 3 columns, headings stack above the text, "On this page" stands before the text |
-| above 1632 | the content stops growing; the poster still runs to the right edge |
+| above 1632 | the content stops growing and is centred, with the header and the menus; the poster still runs to the right edge, and the sidebar's bar still starts at the left one |
 
 A section has a rule over the full article, its heading 8px under it, 40px to the text (32 below 800) and 32px after it. The label of a note and "Try it" hang in the column of the headings.
 
@@ -81,13 +82,17 @@ The header scrolls away; "On this page" stays. A menu covers the poster and has 
 
 Escape closes a menu and gives the focus back to its button. A click outside and a link close it too. Without JavaScript a menu is open while it has the focus or the pointer. The theme is the system's until the reader switches it; `site.js` sets it before the first paint.
 
+A mouse or a pen that hovers opens a menu; a finger taps, and the keyboard presses Enter or Space. The times are in `SiteHeader.boink`, the rules in `Menus.roc`: the pointer has to rest 80 ms on a button, so one that crosses the header opens nothing; from one button to the other the menu changes at once; it closes 150 ms after the pointer has left the button and the menu, so the way between them does not close it. The first click of a mouse on a menu that hover opened keeps it open. The menu slides out from under the header and back in 200 ms; a change from one menu to the other does not slide, and neither does anything with reduced motion. The page does not move.
+
+A known limit: the way from "Docs" down to a row far to the right can cross "Tutorial", which then takes the menu.
+
 ### Below 800px
 
-The header is one line: logo, search field, one menu button, burger. The menu button is `Tutorial` on the start page and on the pages under `/docs`, and `Docs` on all others. The crumb and the section stay on the poster, in one line over the title.
+The header is one line: logo, search field, "Docs", "Tutorial", burger. The logo has no word; its link keeps the name "Boink" for a screen reader. The crumb and the section stay on the poster, in one line over the title. There is no theme switch: the theme is the system's, or the one chosen on a wide window.
 
 The search field covers the logo while it has the focus or text. Escape empties and closes it. A line under the header says that search is not ready. The field is in the page colour with a rule under it, 2px while it has the focus. Below 375px the closed field is only its icon.
 
-The drawer is a modal `<dialog>` on the right, at most 360px wide, with at least 56px of the page beside it under a veil in the page colour. It lists the groups of Docs and Tutorial with no further step. Its search row closes the drawer and opens the field of the header, so there is one field. The close button stands where the burger is. With reduced motion the drawer and the field do not move. Without JavaScript the burger is a link to `#drawer`, and the theme switch is not shown.
+The drawer is a modal `<dialog>` on the right, at most 360px wide, with at least 56px of the page beside it. It has what the line of the header has no room for: Search and GitHub. It is in the colours of the page, and the page beside it is under a layer of the counter-field at half strength. The panel slides and the layer fades, in and out, in 200 ms. On the way out the dialog stays modal until the time is over, as a browser other than Chromium cannot animate a dialog that closes. The search row closes the drawer at once and opens the field of the header, so there is one field. The close button stands where the burger is. With reduced motion the drawer and the field do not move. Without JavaScript the burger is a link to `#drawer`.
 
 Icons are from `@swisspost/design-system-icons`, in the text colour, 24px (20px in the search field).
 
@@ -100,15 +105,15 @@ Icons are from `@swisspost/design-system-icons`, in the text colour, 24px (20px 
 
 ## Lessons
 
-Previous, next and "All lessons" stand beside the poster, where the docs have the sidebar. Below it the text has columns 1-5, the file tree 6-7 and the source 8-12. All lessons of the track are at the end.
+Previous, next and "All lessons" stand beside the poster, where the docs have the sidebar. From 1360 the text has columns 1-5 below it (at most 624px, about 80 characters), the file tree 6-7 and the source 8-12. All lessons of the track are at the end.
 
 | Part | Facts |
 |---|---|
-| Text | A heading is a label in column 1 with no rule, the text stands in 2-5. Code and tables take 1-5, as 2-5 is too narrow for them |
+| Text | A heading has no rule. Beside the files it stands over its text, and the text has all five columns. Where the text stands alone, the heading is a label to the left of it, and the prose is in the middle of the window |
 | Files | Tree and source are one panel, parted by a 2px line in the page colour. The source is at least 658px high (24 lines), so another file does not move the page. The gutter is 48px, on the phone 38, with numbers aligned right |
-| From 1360 | The files stay in view beside a longer text, when no file has more than 24 lines |
+| From 1360 | The files stay in view beside a longer text. The panel is at most as high as the window, 24px from its top and bottom, and the tree and the code scroll in it. It stops before the list of lessons |
 | Below 1360 | The files stand under the text. Below 800 the tree is over the source, and the panel runs to both edges |
-| A lesson with no files | The text has columns 1-8 |
+| A lesson with no files | The text stands alone |
 | All lessons | A section has as many columns as it needs with 5 to 10 lessons in each, so that a track fits in five |
 
 The lessons of a track are numbered through, not in each section.

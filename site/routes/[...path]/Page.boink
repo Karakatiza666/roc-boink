@@ -7,7 +7,7 @@ groups : List(Nav.Group)
 groups = Nav.docs.keep_if(|g| Nav.start(g) != "")
 </script>
 
-<main class="grid max-w-[1632px] grid-cols-4 gap-x-(--g) px-(--m) mid:-mt-[72px] mid:grid-cols-12">
+<main class="mx-auto grid max-w-[1632px] grid-cols-4 gap-x-(--g) px-(--m) mid:-mt-[72px] mid:grid-cols-12">
 	<boink:title>Page not found - Boink</boink:title>
 	<Poster title="404" crumb="Boink" section="Page not found" bind:discs={root.discs} />
 	<div class="col-[1/-1] row-start-2 mt-8 mb-30 flex flex-col gap-6 mid:col-[4/-1] mid:mt-10 mid:mb-60 mid:border-t mid:border-rule mid:pt-[7px] wide:col-[3/11]">
