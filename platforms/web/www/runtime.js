@@ -1112,9 +1112,12 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     const frames = k.vars ? bind(k.frames, (n) => (n.startsWith('m-') ? cs.getPropertyValue(n.slice(2)) : undefined)) : k.frames;
     const seq = side === 'in' ? frames : frames.map((f) => ({ ...f, offset: 1 - f.offset })).reverse();
     const a = play(el, seq.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay: turn ? 0 : k.delay, easing: k.easing, fill: 'both' });
-    // It starts as if begun before by the time at which the easing gives `from`, found by halves.
-    for (let step = k.duration / 2, delay = 0; from > 0 && step > 0.1; step /= 2)
-      a.effect.updateTiming({ delay: (delay += a.effect.getComputedTiming().progress < from ? -step : step) });
+    // It starts as if begun before by the time at which the easing gives `from`: found by halves,
+    // the last one to 1/1000 ms, so that a linear one ends on time.
+    for (let by = k.duration / 2, at = 0; from > 0 && by > 1e-4; by /= 2) {
+      at += a.effect.getComputedTiming().progress < from ? -by : by;
+      a.effect.updateTiming({ delay: by > 2e-4 ? at : +at.toFixed(3) });
+    }
     const m = (el[MOTION] = { a, side });
     // An intro that ended leaves no fill behind.
     if (side === 'in')
