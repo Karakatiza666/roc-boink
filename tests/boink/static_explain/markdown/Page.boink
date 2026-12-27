@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Ctx
+import Guide
+import Intro
+
+Model : { likes : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { likes: 0 }
+</script>
+
+<main>
+	<h1>{Guide.meta.title}: {likes}</h1>
+	<article><Guide /></article>
+	<Intro bind:likes={likes} />
+</main>

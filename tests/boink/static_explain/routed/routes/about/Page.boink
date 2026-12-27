@@ -1,0 +1,10 @@
+<script lang="roc">
+import core.Router
+</script>
+
+<section>
+	<boink:title>About</boink:title>
+	<h1>About</h1>
+	<p>{Router.path(nav)}: the query and the fragment of a URL are not in its file.</p>
+	<p>The page of the URL {Route.href(route)}, which is known when the page is exported.</p>
+</section>
