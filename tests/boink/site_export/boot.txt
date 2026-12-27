@@ -1,10 +1,13 @@
 import { mount } from '/site/_boink/runtime.HASH.js';
 const root = document.getElementById('app');
-const at = location.pathname.slice(5) || '/';
+const lost = document.querySelector('meta[name="boink-404"]') && location.pathname.replace(/\/$/, '');
 window.app = await mount({
   wasm: '/site/_boink/app.HASH.wasm',
   root,
-  flags: `${at}${location.search}${location.hash}\n${history.state?.i ?? 0}${document.querySelector('meta[name="boink-404"]') ? ' 404' : ''}`,
+  // Read at each mount: a restart after a trap gets the address of now.
+  get flags() {
+    return `${location.pathname.slice(5) || '/'}${location.search}${location.hash}\n${history.state?.i ?? 0}${location.pathname.replace(/\/$/, '') === lost ? ' 404' : ''}`;
+  },
   hydrate: root.hasChildNodes(),
   pages: /^\/site(|\/docs\/[^/]+|\/login)$/,
   title: "The site & more",

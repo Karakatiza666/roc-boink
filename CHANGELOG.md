@@ -106,6 +106,7 @@
 
 ### Fixed
 
+- Web: after a trap, a routed app restarts at the current address. It showed the page of the URL that the document was loaded with; on an exported site, `init!` ran on that URL, so its guard could change the address. `boink build` writes the fix into the boot. A page of your own that makes `flags` from the URL has to give them as a getter (`get flags() { ... }`).
 - Security: a plugin could make boink read a file outside the app directory, and put its bytes into the app. A Roc plugin, which only computes, could do this with a path in `deps` (`../../.ssh/id_ed25519`) or with an `import "file"` in the text that it gave. Such a path must now be inside the app directory, also after links are followed (PLUGIN PATH). A file that a plugin claims beside the app file must not be a link that leaves the app directory, as in a plugin folder. A plugin name must be one directory name. [GUIDE](docs/GUIDE.md#plugins).
 - `boink dev`: the page loads again when a file in `www/` changes, also in a subdirectory. It keeps the model and the markup edits since the last build.
 - `boink dev` serves the Boink logo as `favicon.svg` and `favicon.ico` for an app with no icon of its own. They were 404.

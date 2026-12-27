@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The exported pages in the browser (docs/design/static-export-design.md 5.3, 5.4, 7.5): the routed app
 # tests/static_site, built by `boink build --check` and opened in headless Chromium by
-# tests/e2e/static_site.mjs, which completes its HTML files. Part of e2e-web-1 (scripts/e2e-web.sh),
+# tests/e2e/static_site.mjs, which completes its HTML files; the app with no routes
+# tests/static_flags, for the flags after a restart. Part of e2e-web-1 (scripts/e2e-web.sh),
 # which has the web hosts, boink and Playwright. Then the site that `.export` writes, as it is:
 # tests/boink/site_export/app in tests/e2e/site_export.mjs (x86_64 Linux only, as the export).
 # Usage: static-web.sh <roc>. Work files: .tmp/static-web/ (two levels below the repo root, as the app,
@@ -29,8 +30,19 @@ if { [ $rc -ne 0 ] && [ $rc -ne 2 ]; } || [ ! -f "$app/dist/index.html" ]; then
 	echo "static-web: tests/static_site did not build" >&2
 	exit 1
 fi
+# An app with no routes (tests/static_flags): a restart gives it its own flags again.
+flags=.tmp/static-flags
+rm -rf "$flags"
+cp -r tests/static_flags "$flags"
+o=$("$boink" build --check --roc="$roc" $ROC_LOWER --opt=size --no-cache "$flags/app.roc" 2>&1)
+rc=$?
+if { [ $rc -ne 0 ] && [ $rc -ne 2 ]; } || [ ! -f "$flags/dist/index.html" ]; then
+	printf '%s\n' "$o" >&2
+	echo "static-web: tests/static_flags did not build" >&2
+	exit 1
+fi
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-	timeout 200 node tests/e2e/static_site.mjs "$app/dist" || exit 1
+	timeout 200 node tests/e2e/static_site.mjs "$app/dist" "$flags/dist" || exit 1
 
 [ "$(uname -sm)" = "Linux x86_64" ] || { echo "static-web: no export on this system, tests/e2e/site_export.mjs is left out"; exit 0; }
 # Four levels below the root, as the app.
