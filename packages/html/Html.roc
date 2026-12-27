@@ -834,23 +834,19 @@ head_view = Html.el(
 	"main",
 	[],
 	[
-		View.head(
-			[
-				Html.el("meta", [Html.attr("name", "description"), Html.attr("content", "layout")], []),
-				Html.el("meta", [Html.attr("charset", "utf-8")], []),
-				Html.el("link", [Html.attr("rel", "canonical"), Html.attr("href", "/a")], []),
-				Html.el("link", [Html.attr("rel", "icon"), Html.attr("href", "/i.png")], []),
-			],
-		),
+		View.head([
+			Html.el("meta", [Html.attr("name", "description"), Html.attr("content", "layout")], []),
+			Html.el("meta", [Html.attr("charset", "utf-8")], []),
+			Html.el("link", [Html.attr("rel", "canonical"), Html.attr("href", "/a")], []),
+			Html.el("link", [Html.attr("rel", "icon"), Html.attr("href", "/i.png")], []),
+		]),
 		View.head([Html.show(|m| m.on, View.head([Html.el("meta", [Html.attr("property", "og:title"), Html.attr_of("content", |m| m.d)], [])]))]),
 		Html.el("p", [], [Html.text("x")]),
-		View.head(
-			[
-				Html.el("meta", [Html.attr("name", "Description"), Html.attr_of("content", |m| m.d)], []),
-				Html.el("link", [Html.attr("rel", "Canonical"), Html.attr("href", "javascript:x")], []),
-				Html.el("script", [], [Html.text("x")]),
-			],
-		),
+		View.head([
+			Html.el("meta", [Html.attr("name", "Description"), Html.attr_of("content", |m| m.d)], []),
+			Html.el("link", [Html.attr("rel", "Canonical"), Html.attr("href", "javascript:x")], []),
+			Html.el("script", [], [Html.text("x")]),
+		]),
 	],
 )
 

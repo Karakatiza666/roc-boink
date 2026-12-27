@@ -480,7 +480,7 @@ View(s) := [
 		tags.fold_rev(
 			{ keys: [], out: "" },
 			|t, acc|
-				if (t.key != "" and acc.keys.contains(t.key)) {
+				if t.key != "" and acc.keys.contains(t.key) {
 					acc
 				} else {
 					{ keys: acc.keys.append(t.key), out: "${t.html}\n${acc.out}" }
@@ -1128,11 +1128,11 @@ head_tag = |node, model, env| {
 			name = value("name")
 			property = value("property")
 			key =
-				if (tag == "link") {
+				if tag == "link" {
 					if (value("rel").with_ascii_lowercased() == "canonical") "canonical" else ""
-				} else if (name != "") {
+				} else if name != "" {
 					"name ${name.with_ascii_lowercased()}"
-				} else if (property != "") {
+				} else if property != "" {
 					"property ${property}"
 				} else {
 					""
