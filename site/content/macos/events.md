@@ -1,8 +1,8 @@
 ---
-description: "Events of macOS templates: clicks, the pointer, hover, window shortcuts and the system events."
+description: "Handle the events of macOS templates: clicks, the pointer, hover, window shortcuts and system events."
 ---
 
-A handler is `on` and the name of the event. [on events](/docs/boink/events) explains the typed pointer events, which are the same on macOS. This page says which element sends what, and how shortcuts work.
+The attribute of a handler is `on` followed by the name of the event. [on events](/docs/boink/events) explains the typed pointer events, which are the same on macOS. This page lists which events each element sends and how shortcuts work.
 
 | Element | Events |
 |---|---|
@@ -16,11 +16,11 @@ A handler is `on` and the name of the event. [on events](/docs/boink/events) exp
 | `file-button`, `drop-zone` | `onfiles` |
 | Any element | `onpointerdown`, `onpointermove`, `onclick`, `oncontextmenu`, `onwheel` and the other pointer events |
 
-AppKit sends `click` from a button's action only. So `onclick` on a checkbox, a slider or a text field is the error VALUE EVENT: use `bind:` or `onchange`.
+AppKit sends `click` from a button's action only. So `onclick` on a checkbox, a slider or a text field is the error `VALUE EVENT`. Use `bind:` or `onchange`.
 
 ## Shortcuts
 
-`<shortcut>` takes keys for the whole window. It has no view, and it works as long as its block is there.
+`<shortcut>` takes keys for the whole window. It has no view, and it works while its block is mounted.
 
 ```boink Keys.boink
 <script lang="roc">

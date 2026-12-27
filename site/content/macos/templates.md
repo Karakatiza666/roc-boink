@@ -1,8 +1,8 @@
 ---
-description: "The AppKit elements of macOS templates, their attributes and binds, and what differs from HTML."
+description: "See the AppKit elements of macOS templates, their attributes and binds, and what differs from HTML."
 ---
 
-The [template language](/docs/boink/template-language) is the same on macOS: `{#if}`, `{#each}`, `{#match}`, `{#await}`, snippets and components. The elements are native AppKit views. boink knows the whole list, so a wrong element or attribute is an error at its line.
+The [template language](/docs/boink/template-language) is the same on macOS: `{#if}`, `{#each}`, `{#match}`, `{#await}`, snippets and components. The elements are native AppKit views. boink has the full list of elements and attributes, so a wrong element or attribute is an error at its line.
 
 ```boink Settings.boink
 <script lang="roc">
@@ -23,7 +23,7 @@ init! = |_args, _ctx| { name: "", plan: "Free", news: False, volume: 40 }
 </vstack>
 ```
 
-The root is one element, usually a stack. There is no `<window>` element: the app has one window, which takes its size from the content. `<boink:title>` sets its title.
+The root is one element, usually a stack. There is no `<window>` element, because the app has one window, which takes its size from the content. `<boink:title>` sets its title.
 
 ## Elements
 
@@ -46,7 +46,7 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `padding` | `All(n)`, `Axes({ horizontal, vertical })` |
 | `spacing`, `radius` | A number of points |
 | `align` | In a `vstack`: `Leading`, `Center`, `Trailing`, `Fill`. In an `hstack`: `Top`, `Center`, `Bottom`, `FirstBaseline`, `Fill` |
-| `text-style` | `LargeTitle`, `Title1`, `Headline`, `Body`, `Caption1` and the others of macOS |
+| `text-style` | `LargeTitle`, `Title1`, `Headline`, `Body`, `Caption1` and the other macOS text styles |
 | `color`, `fill` | System colors such as `Label`, `SecondaryLabel`, `Accent`, or `Adaptive({ light, dark })` |
 
 ## Binds
@@ -58,8 +58,8 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `bind:value` | `dropdown`, `segmented` | `Str`, the title. With `values={list}` beside `choices`, another type |
 | `bind:checked` | `checkbox` | `Bool` |
 
-There is no `bind:group`: for one choice of several, use `segmented` or `dropdown`.
+There is no `bind:group`. For one choice of several, use `segmented` or `dropdown`.
 
 ## Not on macOS
 
-There is no CSS: no `class`, no `style` and no `<style>`. The look comes from the attributes and from the system, so light and dark mode work with system colors. There are no custom elements. A form has [the same wiring](/docs/boink/forms) as on the web. For pages with URLs, see [routing](/docs/boink/routing): Cmd+[ and Cmd+] go back and forward. `boink new --routes` does not write a macOS app, so add the `routes/` folder yourself.
+There is no CSS: no `class`, no `style` and no `<style>`. The look comes from the attributes and from the system, so light and dark mode work with system colors. There are no custom elements. A [form](/docs/boink/forms) works as on the web. For pages with URLs, see [routing](/docs/boink/routing). On macOS, Cmd+[ and Cmd+] go back and forward. `boink new --routes` does not write a macOS app, so add the `routes/` directory yourself.

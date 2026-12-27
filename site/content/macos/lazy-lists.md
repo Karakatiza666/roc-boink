@@ -1,5 +1,5 @@
 ---
-description: "Long lists on macOS: a lazy {#each} in a list is a table that makes views only for the rows in sight."
+description: "On macOS, show long lists with a lazy {#each} in a list, which is a table that makes views only for the rows in sight."
 ---
 
 A `list` is a native table, and each child of it is a `row`. With `lazy` on its [`{#each}`](/docs/boink/each), the table has a place for each item, and only the rows in sight have views.
@@ -37,12 +37,12 @@ init! = |_args, _ctx| {
 
 ## The rules on macOS
 
-- A lazy `{#each}` is the only child of a `list`. In another place it is the error `LAZY PLACE`.
-- A `list` scrolls by itself. Give it `opening-height`. Do not put it in a `scroll`: there it gets no height.
-- A row with the focus stays while it is scrolled out of sight.
+- A lazy `{#each}` must be the only child of a `list`. In another place it is the error `LAZY PLACE`.
+- A `list` scrolls by itself. Give it `opening-height`. Do not put it in a `scroll`, because it gets no height there.
+- A row with the focus stays mounted while it is scrolled out of sight.
 - `onrange` gets `start`, `end` (not included) and `len`.
-- `keep_if` works: the places count the items that are kept.
-- `ctx.scroll_to!(selector, target, align)` scrolls, with `Key(k)` or `Index(i)`, and `Start`, `Center`, `End` or `Nearest`.
+- `keep_if` works, and the places count the items that it keeps.
+- `ctx.scroll_to!(selector, target, align)` scrolls. The target is `Key(k)` or `Index(i)`, and the alignment is `Start`, `Center`, `End` or `Nearest`.
 
 `lazy={{ initial: 100, overscan: 8 }}` sets how many rows exist before the layout is known (50 by default) and past each edge (4).
 
