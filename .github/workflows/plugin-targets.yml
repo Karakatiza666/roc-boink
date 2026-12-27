@@ -1,6 +1,6 @@
 # The plugin runner (Build.roc) on the targets that the development machine cannot run
-# (docs/design/plugin-hosts-design.md 7.2). Runs only by hand (workflow_dispatch), on free
-# runners only. Each job runs scripts/plugin-smoke.sh.
+# (docs/design/plugin-hosts-design.md 7.2). Runs by hand (workflow_dispatch) or on a push to
+# plugin-hosts or plugin-ci-*, on free runners only. Each job runs scripts/plugin-smoke.sh.
 #   hosts       ubuntu-latest: what the Windows job cannot build: the web host, the plugin
 #               hosts, the archived boink.exe (scripts/release-tools.sh build-one) and the
 #               Exe test plugin banner.exe.
@@ -12,6 +12,8 @@
 name: plugin-targets
 on:
   workflow_dispatch:
+  push:
+    branches: [plugin-hosts, 'plugin-ci-*']
 permissions:
   contents: read
 concurrency:
