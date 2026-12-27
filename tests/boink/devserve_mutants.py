@@ -1,7 +1,7 @@
 # Mutants of zig/boink/src/devserve.zig: each edit must make its unit tests fail. Run by the
 # boink-test step (zig build boink-test); alone:
 #   python3 -I tests/boink/devserve_mutants.py tools/zig/zig
-# Each runs `zig test` on a copy, beside a site.zig that holds only `addon_names` (seconds).
+# Each runs `zig test` on a copy, beside a site.zig that holds only the names it reads (seconds).
 # Exits 1 when a mutant survives or does not apply.
 import os, shutil, subprocess, sys
 
@@ -17,7 +17,8 @@ muts = [
     ("keepline: runtime.js has no keep line", "&.{ js[0..at], keep_put, js[at..] }", "&.{ js[0..at], js[at..] }"),
     ("keepline-crlf: a CRLF runtime.js gets no keep line", 'std.mem.indexOf(u8, js, std.mem.trimEnd(u8, start_line, "\\n"))', "std.mem.indexOf(u8, js, start_line)"),
     ("hello-state: hello sends build 0", 'const hello = try event(s.gpa, "hello", s.state);', 'const hello = try event(s.gpa, "hello", State{ .@"error" = s.state.@"error", .specs = s.state.specs, .nokeep = s.state.nokeep });'),
-    ("reload-clears: a reload keeps the old error", "                s.clearError();\n                s.clearSpecs();\n                break :blk f;", "                s.clearSpecs();\n                break :blk f;"),
+    ("reload-clears: a reload keeps the old error", "                s.state.nokeep = nokeep;\n                s.clearError();\n", "                s.state.nokeep = nokeep;\n"),
+    ("reload-specs: a reload of the same build loses its markup", "if (s.state.build != r.build) s.clearSpecs();", "s.clearSpecs();"),
     ("range: a range gets the whole file", "part = parseRange(r, size);", "part = if (r.len == 0) parseRange(r, size) else .whole;"),
 ]
 
@@ -38,12 +39,12 @@ def main():
     with open("zig/boink/src/devserve.zig", encoding="utf-8") as h:
         src = h.read()
     with open("zig/boink/src/site.zig", encoding="utf-8") as h:
-        addons = [l for l in h if l.startswith("pub const addon_names ")]
+        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names "))]
     d = os.path.abspath(".tmp/mut/devserve")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     with open(os.path.join(d, "site.zig"), "w", encoding="utf-8") as h:
-        h.writelines(addons)
+        h.writelines(names)
     ok, out = run(zig, d, src)
     if not ok:
         print("the unit tests fail with no mutant:\n" + out[-3000:])

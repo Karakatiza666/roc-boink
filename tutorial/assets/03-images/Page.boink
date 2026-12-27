@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+import Icon
+
+Model : { level : U64, warm : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { level: 3, warm: Bool.False }
+</script>
+
+<main class:warm={warm}>
+	<style>
+		main { color: teal; }
+		main.warm { color: orangered; }
+	</style>
+
+	<p>
+		<img src="logo.svg" alt="Logo" width="48" height="48">
+		<img src="dot.png" alt="Red dot" width="48" height="48">
+	</p>
+	<svg viewBox="0 0 100 10" width="300" height="30" role="img" aria-label="Level {level}">
+		<rect width="100" height="10" fill="#ddd" />
+		<rect width={level * 10} height="10" fill="currentColor" />
+	</svg>
+	<p>
+		<Icon path="M12 21 3 12a5 5 0 0 1 9-6 5 5 0 0 1 9 6z" />
+		<button onclick={|_| level = (level + 1) % 11}>More</button>
+		<button onclick={|_| warm = !warm}>Colour</button>
+	</p>
+</main>

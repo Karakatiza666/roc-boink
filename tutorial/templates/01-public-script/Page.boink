@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Ctx
+import Card
+
+Model : { tea : Card.Counted, coffee : Card.Counted }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { tea: Card.empty("Tea"), coffee: Card.empty("Coffee") }
+</script>
+
+<main>
+	<Card bind:card={tea} />
+	<Card bind:card={coffee} />
+	<button onclick={|_| tea = Card.empty("Tea")}>New pot of tea</button>
+</main>

@@ -16,6 +16,8 @@ To read the address once, at the start, ask the context in `init!`: `ctx.current
 
 Keep `nav` and the page in step, and you get routing: write the page that matches `Router.path(nav.url)` with `{#match}` or `{#if}`, and push a new address instead of switching a flag.
 
+An app with several pages does not have to write this itself. A folder of routes does it: [Routes, 1. Pages](../../routes/01-pages).
+
 `Router.replace!` is like `push!` but adds no history step, which suits an address that follows a search box. `Router.go!(ctx, -1)` is Back. The query is typed: `Router.search(nav, Codec.form({}))` reads it as a record, and `Router.with_search` writes it.
 
 ## Try it

@@ -1,0 +1,4 @@
+<button onclick={|_, ctx| {
+	root.user = "ann"
+	Router.push!(ctx, Route.href(Diary))
+}}>Log in</button>

@@ -360,6 +360,14 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
     }
 }
 
+/// The default icon of a site, for an app with none of its own.
+pub const icon_names = [_][]const u8{ "favicon.svg", "favicon.ico" };
+
+pub fn isIcon(path: []const u8) bool {
+    for (icon_names) |n| if (std.mem.eql(u8, path, n)) return true;
+    return false;
+}
+
 /// Whether the app has its own favicon: an icon link in its shell, or a `www/favicon.ico` or
 /// `www/favicon.svg`. Then boink adds no default icon (the boink logo) to the site.
 fn ownIcon(template: ?[]const u8, www: []const File) bool {
@@ -579,15 +587,23 @@ fn wwwIndex(files: []const File, ref: []const u8) ?usize {
     return null;
 }
 
-/// A stylesheet with each `url(x)` that names a file of `www/` written as a `data:` URL.
-fn inlineCss(a: Allocator, css: []const u8, files: []const File, used: []bool) ![]const u8 {
+/// The reference `ref` of a file in the directory `dir` of `www/` ("": `www/` itself), from
+/// `www/`. An absolute path, a URL and a `#fragment` stay as they are.
+fn fromWww(a: Allocator, dir: []const u8, ref: []const u8) ![]const u8 {
+    if (dir.len == 0 or ref.len == 0 or ref[0] == '/' or ref[0] == '#' or std.mem.indexOfScalar(u8, ref, ':') != null) return ref;
+    return std.fs.path.resolvePosix(a, &.{ dir, ref[0 .. std.mem.indexOfAny(u8, ref, "?#") orelse ref.len] });
+}
+
+/// A stylesheet of the directory `dir` of `www/` ("": `www/` itself) with each `url(x)` that
+/// names a file of `www/` written as a `data:` URL.
+fn inlineCss(a: Allocator, css: []const u8, dir: []const u8, files: []const File, used: []bool) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
     var at: usize = 0;
     while (std.mem.indexOfPos(u8, css, at, "url(")) |p| {
         const close = std.mem.indexOfScalarPos(u8, css, p, ')') orelse break;
         const arg = std.mem.trim(u8, css[p + 4 .. close], " \t\r\n\"'");
         try o.appendSlice(a, css[at..p]);
-        if (wwwIndex(files, arg)) |k| {
+        if (wwwIndex(files, try fromWww(a, dir, arg))) |k| {
             used[k] = true;
             try o.print(a, "url(\"{s}\")", .{try dataUrl(a, files[k])});
         } else try o.appendSlice(a, css[p .. close + 1]);
@@ -621,8 +637,17 @@ fn inlineAttrs(a: Allocator, tag: []const u8, files: []const File, used: []bool)
     return o.items;
 }
 
+/// The ` media="..."` of a tag, else "".
+fn mediaOf(a: Allocator, tag: []const u8) ![]const u8 {
+    const m = (ifind(tag, " media=", 0) orelse return "") + " media=".len;
+    if (m >= tag.len or (tag[m] != '"' and tag[m] != '\'')) return "";
+    const e = std.mem.indexOfScalarPos(u8, tag, m + 1, tag[m]) orelse return "";
+    return std.fmt.allocPrint(a, " media={s}", .{tag[m .. e + 1]});
+}
+
 /// The template with its tags that name a file of `www/` inlined: a stylesheet link of a top-level
-/// `.css` goes (its text is in the `<style>`), `href` and `src` become `data:` URLs.
+/// `.css` goes (its text is in the `<style>`), one of a subdirectory becomes a `<style>` in its
+/// place, `href` and `src` become `data:` URLs.
 fn inlineTemplate(a: Allocator, t: []const u8, files: []const File, used: []bool) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
     var at: usize = 0;
@@ -635,9 +660,15 @@ fn inlineTemplate(a: Allocator, t: []const u8, files: []const File, used: []bool
             if (ifind(tag, "href=", 0)) |h| {
                 const q = h + 5;
                 if (q < tag.len and (tag[q] == '"' or tag[q] == '\'')) if (std.mem.indexOfScalarPos(u8, tag, q + 1, tag[q])) |e| {
-                    if (wwwIndex(files, tag[q + 1 .. e])) |k| if (std.mem.indexOfScalar(u8, files[k].path, '/') == null and std.mem.endsWith(u8, files[k].path, ".css")) {
-                        // The line break after it goes too.
-                        if (at < t.len and t[at] == '\n') at += 1;
+                    if (wwwIndex(files, tag[q + 1 .. e])) |k| if (std.mem.endsWith(u8, files[k].path, ".css")) {
+                        const dir = std.fs.path.dirnamePosix(files[k].path) orelse {
+                            // The line break after it goes too.
+                            if (at < t.len and t[at] == '\n') at += 1;
+                            continue;
+                        };
+                        used[k] = true;
+                        const css = try inlineCss(a, files[k].data, dir, files, used);
+                        try o.print(a, "<style{s}>\n{s}\n</style>", .{ try mediaOf(a, tag), try replaceAll(a, css, "</style", "<\\/style") });
                         continue;
                     };
                 };
@@ -684,7 +715,7 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     var css: std.ArrayList(u8) = .empty;
     for (www.items, 0..) |f, k| if (std.mem.indexOfScalar(u8, f.path, '/') == null and std.mem.endsWith(u8, f.path, ".css")) {
         used[k] = true;
-        try css.appendSlice(a, try inlineCss(a, f.data, www.items, used));
+        try css.appendSlice(a, try inlineCss(a, f.data, "", www.items, used));
         if (!std.mem.endsWith(u8, css.items, "\n")) try css.append(a, '\n');
     };
     const style = if (css.items.len == 0) "" else try std.fmt.allocPrint(a, "<style>\n{s}</style>\n", .{try replaceAll(a, css.items, "</style", "<\\/style")});
@@ -948,6 +979,17 @@ fn testIn(statics: ?[]const []const u8, web: pluginm.Web) Input {
     };
 }
 
+test "isIcon: the names that make puts for an app with no icon" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var in = testIn(&.{}, .{});
+    in.dev = true;
+    const s = try make(arena.allocator(), std.testing.io, in);
+    var n: usize = 0;
+    for (s.files) |f| n += @intFromBool(isIcon(f.path));
+    try std.testing.expectEqual(icon_names.len, n);
+}
+
 test "ownIcon: a link with rel icon, or a favicon file, is the app's own" {
     const none = [_]File{.{ .path = "style.css", .data = "" }};
     const ico = [_]File{.{ .path = "favicon.ico", .data = "" }};
@@ -1199,7 +1241,7 @@ test "single: url() and href name files of www/, which become data URLs" {
     const a = arena.allocator();
     const files = [_]File{ .{ .path = "img/a.svg", .data = "<svg/>" }, .{ .path = "favicon.ico", .data = "ico" }, .{ .path = "style.css", .data = "" } };
     var used = [_]bool{ false, false, false };
-    const css = try inlineCss(a, "a{background:url('img/a.svg') no-repeat}b{background:url(https://x/y.png)}", &files, &used);
+    const css = try inlineCss(a, "a{background:url('img/a.svg') no-repeat}b{background:url(https://x/y.png)}", "", &files, &used);
     try std.testing.expect(std.mem.indexOf(u8, css, "url(\"data:image/svg+xml;base64,PHN2Zy8+\")") != null);
     try std.testing.expect(std.mem.indexOf(u8, css, "url(https://x/y.png)") != null);
     try std.testing.expect(used[0] and !used[1]);
@@ -1208,6 +1250,22 @@ test "single: url() and href name files of www/, which become data URLs" {
     try std.testing.expect(std.mem.indexOf(u8, t, "stylesheet") == null);
     try std.testing.expect(std.mem.indexOf(u8, t, "href=\"/abs\"") != null);
     try std.testing.expect(used[1]);
+}
+
+test "single: a stylesheet of a subdirectory of www/ becomes a <style> in its place, its url() read from its directory" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const files = [_]File{
+        .{ .path = "css/print.css", .data = "a{background:url(../img/a.svg?v=1)}b{background:url(b.png)}c{background:url(#g)}d{content:'</style>'}" },
+        .{ .path = "img/a.svg", .data = "<svg/>" },
+        .{ .path = "css/b.png", .data = "b" },
+        .{ .path = "b.png", .data = "other" },
+    };
+    var used = [_]bool{ false, false, false, false };
+    const t = try inlineTemplate(a, "<head>\n<link rel=\"stylesheet\" href=\"./css/print.css\" media=\"print\">\n<title>x</title></head>", &files, &used);
+    try std.testing.expectEqualStrings("<head>\n<style media=\"print\">\na{background:url(\"data:image/svg+xml;base64,PHN2Zy8+\")}b{background:url(\"data:image/png;base64,Yg==\")}c{background:url(#g)}d{content:'<\\/style>'}\n</style>\n<title>x</title></head>", t);
+    try std.testing.expectEqualSlices(bool, &.{ true, true, true, false }, &used);
 }
 
 test "site write: the manifest removes what boink wrote, never a user's file or a file outside the output (B6)" {

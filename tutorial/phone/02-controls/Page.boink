@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str, loud : Bool, volume : U8 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "", loud: Bool.False, volume: 3 }
+</script>
+
+<scroll spacing={12} padding={All(16)}>
+	<text-field bind:value={name} placeholder="Name" />
+	<switch title="Shout" bind:checked={loud} />
+	<slider min={0} max={10} bind:value={volume} />
+	<text text-style={TitleLarge}>Hello, {if loud name.with_ascii_uppercased() else name}</text>
+	<text>Volume: {volume}</text>
+</scroll>

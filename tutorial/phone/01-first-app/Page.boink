@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+import core.TestHost
+
+Model : { count : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+
+expect {
+	page = TestHost.start(view, { count: 0 }).fire_on("button", 1, "click", "")
+	page.html().contains(">1</text>")
+}
+</script>
+
+<column spacing={12} padding={All(20)} align={Center}>
+	<text text-style={DisplayLarge}>{count}</text>
+	<row spacing={8}>
+		<button onclick={|_| count = count - 1}>-</button>
+		<button variant={Filled} onclick={|_| count = count + 1}>+</button>
+	</row>
+</column>

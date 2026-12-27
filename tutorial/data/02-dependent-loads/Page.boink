@@ -1,0 +1,47 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+User : { name : Str, team : Str }
+
+Team : { title : Str, wins : U64 }
+
+Model : {
+	user_id : U64,
+	users : Loaded(U64, User, Http.Error),
+	teams : Loaded(Str, Team, Http.Error),
+}
+
+get_user! : U64, Io({}) => Try(User, Http.Error)
+get_user! = |id, io| Http.get("/users/${id.to_str()}.json").send!(io, Http.as_json({}))
+
+get_team! : Str, Io({}) => Try(Team, Http.Error)
+get_team! = |name, io| Http.get("/teams/${name}.json").send!(io, Http.as_json({}))
+
+user = users.at(user_id).from(get_user!)
+team = teams.at(user.ready()?.team).from(get_team!)
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	user_id: 1,
+	users: Loaded.empty({ keep: 50, max_age: 60_000 }),
+	teams: Loaded.empty({ keep: 50, max_age: 60_000 }),
+}
+</script>
+
+<main>
+	<button onclick={|_| user_id = 1}>User 1</button>
+	<button onclick={|_| user_id = 2}>User 2</button>
+	{#await team}
+		<p>Loading...</p>
+	{:then t}
+		<p>{t.title} has {t.wins} wins.</p>
+	{:catch e}
+		<p>{Http.message(e)}</p>
+	{/await}
+	<button onclick={|_| teams = team.update(|t| { ..t, wins: t.wins + 1 })}>Add a win</button>
+	<button onclick={|_| teams = team.reload()} disabled={team.loading()}>Reload the team</button>
+	<button onclick={|_| teams = teams.invalidate_if(|_| Bool.True)}>Reload every team</button>
+</main>

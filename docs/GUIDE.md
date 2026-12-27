@@ -1215,7 +1215,7 @@ A page is a template. Its names:
 | `params` | the page's parameter record | no | From the route |
 | `route` | `Route` | no | The current route (`class:active={route == About}`) |
 | `nav` | `Router.Nav` | no | `nav.url`, `nav.at`, `nav.held`, `Router.can_back(nav)`, `Router.search(nav, codec)` |
-| One name per ancestor layout (`root`, `posts`, `auth`) | that layout's `Model` | yes | State of the subtree, for as long as the layout is mounted |
+| One name per ancestor layout (`root`, `posts`, `auth`) | that layout's `Model` | yes | State of the subtree. `init` runs once, when the app starts, and the state lasts as long as the app: it is the same after the reader leaves the subtree and comes back |
 
 Data has no router loader. A page loads with `{#await}` and `Http`, and the await restarts when `params` change and aborts when the page goes:
 

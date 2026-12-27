@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+import Tree
+
+Model : { tree : Tree }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { tree: Tree.sample }
+</script>
+
+{#snippet node(n : Tree)}
+	<li>
+		<button onclick={|_| n.open = !n.open}>{n.name}</button>
+		<button onclick={|_| n.likes = n.likes + 1}>likes: {n.likes}</button>
+		{#if n.open}
+			<ul>
+				{#each n.kids as k (k.id)}
+					{@render node(k)}
+				{/each}
+			</ul>
+		{/if}
+	</li>
+{/snippet}
+
+<main>
+	<ul>{@render node(tree)}</ul>
+</main>

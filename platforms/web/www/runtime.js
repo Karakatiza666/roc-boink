@@ -1095,31 +1095,29 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     return el;
   }
 
-  // The progress of a motion (0..1 of its active time).
-  function progress(a) {
-    const t = a.effect?.getComputedTiming();
-    if (!t || t.localTime == null || !(t.duration > 0)) return 1;
-    return Math.min(1, Math.max(0, (t.localTime - t.delay) / t.duration));
-  }
-
   // Play the frames of `k` on `el`: an intro in order, an outro mirrored (`P%` at `100-P%`). A
-  // motion of the other side stops; the new one starts at the progress it had reached.
+  // motion of the other side stops; the new one starts at the eased progress it had reached,
+  // so the element does not jump.
   function motion(el, k, side) {
     el[PHASE_OF] = null;
     for (const p of ['data-closed', 'data-enter', 'data-leave', 'data-transition']) dropAttr(el, p);
     const old = el[MOTION];
-    let delay = k.delay;
-    if (old) {
-      if (old.side !== side) delay = -(1 - progress(old.a)) * k.duration;
-      old.a.cancel();
-      el[MOTION] = null;
-    }
+    const turn = old && old.side !== side;
+    const from = turn && 1 - (old.a.effect?.getComputedTiming().progress ?? 1);
+    old?.a.cancel();
+    el[MOTION] = null;
     if (!k.always && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     // `--boink-m-PROP`: the computed PROP of the element before the play.
     const cs = k.vars && getComputedStyle(el);
     const frames = k.vars ? bind(k.frames, (n) => (n.startsWith('m-') ? cs.getPropertyValue(n.slice(2)) : undefined)) : k.frames;
     const seq = side === 'in' ? frames : frames.map((f) => ({ ...f, offset: 1 - f.offset })).reverse();
-    const a = play(el, seq.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay, easing: k.easing, fill: 'both' });
+    const a = play(el, seq.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay: turn ? 0 : k.delay, easing: k.easing, fill: 'both' });
+    // It starts as if begun before by the time at which the easing gives `from`: found by halves,
+    // the last one to 1/1000 ms, so that a linear one ends on time.
+    for (let by = k.duration / 2, at = 0; from > 0 && by > 1e-4; by /= 2) {
+      at += a.effect.getComputedTiming().progress < from ? -by : by;
+      a.effect.updateTiming({ delay: by > 2e-4 ? at : +at.toFixed(3) });
+    }
     const m = (el[MOTION] = { a, side });
     // An intro that ended leaves no fill behind.
     if (side === 'in')

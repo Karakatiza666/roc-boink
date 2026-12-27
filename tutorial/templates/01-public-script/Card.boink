@@ -1,0 +1,17 @@
+<script lang="roc" component>
+Binds : { card : Counted }
+
+step : U64
+step = 1
+</script>
+
+<script public lang="roc">
+Counted : { name : Str, count : U64 }
+
+empty : Str -> Counted
+empty = |name| { name, count: 0 }
+</script>
+
+<p>
+	<button onclick={|_| card.count = card.count + step}>{card.name}: {card.count}</button>
+</p>

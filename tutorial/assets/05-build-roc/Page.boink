@@ -1,0 +1,13 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { count : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+</script>
+
+<main>
+	<h1>One file</h1>
+	<button onclick={|_| count = count + 1}>Clicked {count} times</button>
+</main>

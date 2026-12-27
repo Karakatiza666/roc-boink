@@ -31,6 +31,8 @@ A slot with a name, like `footer`, comes from a `{#snippet footer()}` in the use
 
 The content belongs to the page that wrote it, so the button reads the page's `n`, even though the card draws it.
 
+A snippet can also take arguments, and it can be used inside one file: [Templates, 4. Snippets](../../templates/04-snippets).
+
 ## Try it
 
 - Delete the `footer` snippet from the first card. The fallback appears.

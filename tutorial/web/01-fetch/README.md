@@ -39,10 +39,12 @@ The result is a `Try(Str, Http.Problem)`: `Ok` has the text, and `Err` says why 
 
 `boink dev` serves the files in the lesson's `www` folder, so `/message.txt` works without a server of your own. The file is small and answers at once, so "Loading..." flashes by. In your own app, give the address of a real endpoint.
 
+This page asks when you press a button. Data that a page needs as soon as it shows has a shorter form, a load: [Data, 1. Loads](../../data/01-loads).
+
 ## Try it
 
 - Edit `www/message.txt` and press the button again.
-- Ask for an address that does not exist and see which branch runs (a 404 is an error for `Http.as_text`).
+- Ask for a file that does not exist, such as `/nope.txt`, and see which branch runs (a 404 is an error for `Http.as_text`).
 - Replace `Http.as_text` with `Http.response` to get the whole response, and show its `status` in the page.
 
 Next: [2. Storage](../02-storage)

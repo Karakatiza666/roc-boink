@@ -1863,7 +1863,9 @@ fn dbgCapture() void {
         if (heapSpan(c) == 0) continue;
         if (topIndex(c)) |k| {
             TOP_COUNT[k] += 1;
-        } else if (TOP_N < MAX_TOP) {
+        } else if (TOP_N < MAX_TOP and lib.alloc.spanIsRoc(heapSpan(c))) {
+            // A tag union has bytes that its tag does not use, with an old address in them maybe:
+            // a block of the host there now has no refcount.
             TOP_PTR[TOP_N] = c;
             TOP_COUNT[TOP_N] = 1;
             TOP_N += 1;

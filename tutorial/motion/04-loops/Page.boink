@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { busy : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { busy: Bool.True }
+</script>
+
+<main>
+	<style>
+		@keyframes pulse { 50% { opacity: 0.2; } }
+		.loading { animation: pulse 1s infinite; }
+
+		@media (prefers-reduced-motion: reduce) {
+			.loading { animation: none; }
+		}
+	</style>
+
+	<button onclick={|_| busy = !busy}>Toggle</button>
+
+	{#if busy}
+		<p class="loading" out:fade>Loading...</p>
+	{:else}
+		<p in:fade>Ready.</p>
+	{/if}
+</main>

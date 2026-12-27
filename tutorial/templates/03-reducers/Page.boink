@@ -1,0 +1,40 @@
+<script lang="roc">
+import core.Ctx
+import core.TestHost
+
+Cart : { apples : U64, pears : U64, paid : Bool }
+
+Action : [AddApple, AddPear, Pay, Empty]
+
+step : Cart, Action -> Cart
+step = |cart, action|
+	match action {
+		AddApple => { ..cart, apples: cart.apples + 1 }
+		AddPear => { ..cart, pears: cart.pears + 1 }
+		Pay => { ..cart, paid: Bool.True }
+		Empty => { apples: 0, pears: 0, paid: Bool.False }
+	}
+
+Model : { cart : Cart }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { cart: { apples: 0, pears: 0, paid: Bool.False } }
+
+expect step({ apples: 1, pears: 0, paid: Bool.False }, AddApple).apples == 2
+
+expect step({ apples: 3, pears: 2, paid: Bool.True }, Empty) == { apples: 0, pears: 0, paid: Bool.False }
+
+expect {
+	page = TestHost.start(view, { cart: { apples: 0, pears: 0, paid: Bool.False } })
+	page.fire_on("button", 0, "click", "").html().contains("<p>1 apples, 0 pears</p>")
+}
+</script>
+
+<main>
+	<button onclick={|_| cart = step(cart, AddApple)}>Apple</button>
+	<button onclick={|_| cart = step(cart, AddPear)}>Pear</button>
+	<button onclick={|_| cart = step(cart, Pay)}>Pay</button>
+	<button onclick={|_| cart = step(cart, Empty)}>Empty</button>
+	<p>{cart.apples} apples, {cart.pears} pears</p>
+	{#if cart.paid}<p>Thank you!</p>{/if}
+</main>

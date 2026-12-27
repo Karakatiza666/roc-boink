@@ -44,6 +44,9 @@ sed -i -e 's#{{roc-boink-web}}#../../platforms/web/main.roc#' -e 's#{{roc-boink-
 mkdir -p "$rt/www/img"
 printf '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n' > "$rt/www/img/logo.svg"
 printf 'body { margin: 0 }\n' > "$rt/www/style.css"
+# A page that imports a file (the path starts at the directory of the page) and has a transition.
+printf 'from about.txt' > "$rt/about.txt"
+{ printf '<script lang="roc">\nimport "../../about.txt" as about_txt : Str\n\nModel : { open : Bool }\n\ninit : {} -> Model\ninit = |_| { open: Bool.False }\n</script>\n\n'; sed 's#</section>#\t<i>{about_txt}</i>\n\t<button onclick={|_| open = !open}>Turn</button>\n\t{\#if open}<div id="slide" transition:slide={{ duration: 800 }} style="height: 200px"></div>{/if}\n&#' templates/new/web-routes/routes/about/Page.boink; } > "$rt/routes/about/Page.boink"
 printf 'app [build] {\n\tpf: platform "../../platforms/plugin/main.roc",\n\tplugin: "../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: Web.site("dist").base("/docs") }\n' > "$rt/Build.roc"
 
 # The lazy `{#each}` (WN3): a copy of examples/lazy with 2,000 rows, and the same list as a plain
@@ -88,7 +91,7 @@ PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwrigh
   timeout 120 node tests/e2e/dev_lazy.mjs "http://127.0.0.1:$((port + 3))/" "$lz" "http://127.0.0.1:$((port + 4))/" || bad=1
 # The site of the routed copy: the base, the history fallback, www/ subdirectories (RT16d).
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-  timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" || bad=1
+  timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" "$rt" || bad=1
 # The terminal has each failed build's report too.
 for d in "$l3" "$tpl"; do
   if grep -q 'failed in .* ms; the page keeps the last good build' "$d.log"; then

@@ -1,0 +1,32 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Router
+import core.Writer
+
+Model : { query : Str, hits : List(Str) }
+
+search! : Str, Io({}), Writer(List(Str)) => Try({}, Http.Error)
+search! = |query, io, w| {
+	io.sleep!(300)?
+	names : List(Str)
+	names = Http.get("/fruits.json").send!(io, Http.as_json({}))?
+	w.write!(|_| names.keep_if(|name| name.contains(query)))
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { query: "", hits: [] }
+</script>
+
+<main>
+	<input bind:value={query} />
+	<boink:effect at={hits} run={|io, w| search!(query, io, w)} />
+	<boink:effect do={|ctx| Router.replace!(ctx, "/?q=${Router.encode_segment(query)}")} />
+	<ul>
+		{#each hits as name (name)}
+			<li>{name}</li>
+		{/each}
+	</ul>
+</main>

@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+import mobile.Mobile
+
+Model : { asked : Bool, liked : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { asked: Bool.False, liked: Bool.True }
+
+link : Str
+link = "https://roc-lang.org"
+</script>
+
+<column spacing={8} padding={All(16)} align={Center}>
+	<image src="https://raw.githubusercontent.com/Karakatiza666/roc-boink/master/assets/icons/icon-512.png" width={Fixed(160)} aria-label="The Boink logo" />
+	<button onclick={|_, ctx| Mobile.share!(ctx, link)}>Share</button>
+	<button onclick={|_, ctx| {
+		Mobile.copy!(ctx, link)
+		Mobile.haptic!(ctx, Success)
+	}}>Copy</button>
+	{#if liked}
+		<button onclick={|_| asked = Bool.True}>Remove like</button>
+	{:else}
+		<button onclick={|_| liked = Bool.True}>Like</button>
+	{/if}
+	{#if asked}
+		<dialog title="Remove your like?" onclose={|_| asked = Bool.False}>
+			<button role="cancel" onclick={|_| asked = Bool.False}>Keep</button>
+			<button role="destructive" onclick={|_| { asked = Bool.False
+				liked = Bool.False }}>Remove</button>
+		</dialog>
+	{/if}
+</column>

@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+import Menu
+
+Model : { menu : Menu }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { menu: Menu.drinks }
+</script>
+
+<main>
+	<button onclick={|_| menu = Menu.drinks}>Drinks</button>
+	<button onclick={|_| menu = Menu.food}>Food</button>
+	<ul>
+		{@render Menu.view(menu)}
+	</ul>
+</main>
