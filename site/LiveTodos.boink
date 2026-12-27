@@ -1,0 +1,20 @@
+<script lang="roc" component>
+import Demo
+import Live
+
+# The list of the page `{#each ...}`: its state is `demo.todos`.
+Binds : { demo : Demo.State }
+</script>
+
+<Live>
+	<ul class="flex flex-col gap-2">
+		{#each demo.todos as todo (todo.id)}
+			<li class="flex items-center justify-between gap-4">
+				{todo.text}
+				<button class="size-10 border border-rule text-center font-bold hover:no-underline" aria-label="Drop {todo.text}" onclick={|_| drop(todo)}>x</button>
+			</li>
+		{:else}
+			<li>Nothing to do.</li>
+		{/each}
+	</ul>
+</Live>

@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# A document. Below 1360px it has no box of its own: "On this page" stands between its first
+# section and the rest (Article.boink).
+</script>
+
+<article class="contents wide:col-[1/9] wide:row-start-1 wide:grid wide:grid-cols-[160px_minmax(0,1fr)] wide:content-start wide:gap-x-(--g) wide:gap-y-6 wide:border-t wide:border-rule wide:pt-[7px]">{@render children()}</article>

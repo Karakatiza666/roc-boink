@@ -1,0 +1,4 @@
+<script lang="roc" component>
+</script>
+
+<code class="code bg-panel box-decoration-clone px-1 py-px font-mono text-small mid:whitespace-nowrap">{@render children()}</code>

@@ -1,0 +1,16 @@
+<script lang="roc" component>
+import Demo
+import Live
+
+# The counter of the start page. It is alive in the browser: its state is `demo.count`.
+Binds : { demo : Demo.State }
+</script>
+
+<Live>
+	<div class="flex items-center gap-4">
+		<button class="size-10 border border-rule text-center font-bold hover:no-underline" aria-label="One less" onclick={|_| demo.count = demo.count - 1}>-</button>
+		<b class="min-w-10 text-center font-bold tabular-nums">{demo.count}</b>
+		<button class="size-10 border border-rule text-center font-bold hover:no-underline" aria-label="One more" onclick={|_| demo.count = demo.count + 1}>+</button>
+		{#if demo.count > 9}<p>That is a lot.</p>{/if}
+	</div>
+</Live>

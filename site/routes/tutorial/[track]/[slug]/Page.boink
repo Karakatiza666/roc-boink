@@ -1,0 +1,9 @@
+<script lang="roc">
+import LessonPage
+import Nav
+
+pages : List({ track : Str, slug : Str })
+pages = Nav.lesson_params
+</script>
+
+<LessonPage lesson={"${params.track}/${params.slug}"} bind:discs={root.discs} />

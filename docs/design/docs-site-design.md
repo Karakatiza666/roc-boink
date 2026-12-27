@@ -1,0 +1,130 @@
+# The design of the documentation website
+
+The site is in `site/`; `site/README.md` tells how to build it and how to write a page. This file has the facts of its visual design and the reasons for its structure.
+
+## Idea
+
+Swiss Style: a quiet ruled grid, one sans, two values. One block on it, the counter-field, is a poster in the opposite value. The motto is "An unapologetic fusion of ideas".
+
+## One meaning for each device
+
+| Device | Meaning | Where |
+|---|---|---|
+| Thin rule, 1px | a field begins | everywhere |
+| Filled panel | code | samples, inline code, the file viewer of a lesson |
+| Counter-field | the poster, a menu that covers it, the drawer | once on a screen; the open button joins it |
+| Filled bar | you are here | menu, drawer, sidebar |
+| 8px cell, `here` colour, 700 | you are here | "On this page" |
+| 8px square block on a 1px rule | where the view is | scrollbars |
+| Two discs | the holes of the logo, enlarged | poster only |
+
+Do not use a device for something else, and do not add shadows, round corners or a third value.
+
+## Grid
+
+At 1440: 12 columns, margin 48, gutter 24, pitch 114. The poster starts at 276, the text at 460, "On this page" at 1188. Prose is at most 624px wide; code and tables use the whole text column, 460 to 1164. The text lines are 24px.
+
+The steps follow the width of the page element (container queries, `app.css`):
+
+| From | Change |
+|---|---|
+| below 800 (`max-mid`) | 4 columns, margin 24, gutter 16; the sidebar is a list that opens, the header is one line with a drawer |
+| below 1360 (`wide`) | the sidebar takes 3 columns, headings stack above the text, "On this page" stands before the text |
+| above 1632 | the content stops growing; the poster still runs to the right edge |
+
+A section has a rule over the full article, its heading 8px under it, 40px to the text (32 below 800) and 32px after it. The label of a note and "Try it" hang in the column of the headings.
+
+## Type
+
+Archivo for all but code, Geist Mono for code, ligatures off. Both come from npm and are served by the site.
+
+| Text | Size/line, weight |
+|---|---|
+| Poster | by the length of the title (`Poster.boink`), 900. Below 800 one line of at most 108px or two of 54px |
+| Motto | 30/32, 900 |
+| h2, previous, next | 24, 700 |
+| Menu names | 20, 700 |
+| Text | 17/24 |
+| h3 | 17/24, 700, in the text column |
+| Navigation, code | 15/24 |
+
+The poster is at most 400px high from 800px on. Below 800px its height is 130px. The line with the logo is not part of these heights. From a poster width of 1290px on, the type and the discs do not grow.
+
+A title of punctuation, such as `{#each ...}`, drops its dots, and its first brace hangs in the column before the title, cut by the edge of the field. Below 800 the brace starts 6px from the edge and is whole.
+
+## Colour
+
+| Token | Light | Dark |
+|---|---|---|
+| `bg`, `on` | `#eef8fb` | `#162346` |
+| `ink`, `field` | `#162346` | `#eef8fb` |
+| `soft` | `#4b597d` | `#a9b8d6` |
+| `rule` | `#162346` | `#8c9dc3` |
+| `panel` | `#dfeef4` | `#1f2e56` |
+| `onrule`, rules on the field | `#6f81ab` | `#162346` |
+| `here`, links and the current place | `#1a2bcb` | `#00bfff` |
+| code: marks, comments | `#56648a` | `#9dadd0` |
+| code: types, components, directives | `#006a94` | `#6fd3ff` |
+| code: strings, numbers | `#3a37c4` | `#b3baff` |
+
+Dark `here` is the cyan of the logo. Light `here` is its indigo, made brighter, as the original is too near to the ink. Keywords and template braces are ink, 600. The samples carry kinds, not colours, so a theme switch needs no new render.
+
+## Logo and discs
+
+The logo is `favicon.svg` with an outline of 8px, white in light and black in dark. It stands on the edge of the sidebar.
+
+The radius of a disc is about half the height of the poster. The centres of the discs are 2.3 radii apart on the logo's slope of 12 degrees. A disc is a mask over a second copy of the title in the other value, so words invert where it passes. Each disc can be dragged; its centre stays in the poster. A double click puts both back. The place is kept while the reader goes from page to page, and not over a reload.
+
+## Header and menus
+
+The header scrolls away; "On this page" stays. A menu covers the poster and has the page's columns: name, what it covers, number of pages. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
+
+Escape closes a menu and gives the focus back to its button. A click outside and a link close it too. Without JavaScript a menu is open while it has the focus or the pointer. The theme is the system's until the reader switches it; `site.js` sets it before the first paint.
+
+### Below 800px
+
+The header is one line: logo, search field, one menu button, burger. The menu button is `Tutorial` on the start page and on the pages under `/docs`, and `Docs` on all others. The crumb and the section stay on the poster, in one line over the title.
+
+The search field covers the logo while it has the focus or text. Escape empties and closes it. A line under the header says that search is not ready. The field is in the page colour with a rule under it, 2px while it has the focus. Below 375px the closed field is only its icon.
+
+The drawer is a modal `<dialog>` on the right, at most 360px wide, with at least 56px of the page beside it under a veil in the page colour. It lists the groups of Docs and Tutorial with no further step. Its search row closes the drawer and opens the field of the header, so there is one field. The close button stands where the burger is. With reduced motion the drawer and the field do not move. Without JavaScript the burger is a link to `#drawer`, and the theme switch is not shown.
+
+Icons are from `@swisspost/design-system-icons`, in the text colour, 24px (20px in the search field).
+
+## Structure
+
+- One list, `Nav.roc`, has every group, section, page and lesson. Pages that are not written stay in it, in the soft colour and with no link, so a reader sees what will come and an author does not touch the menus.
+- The start page is Boink's Overview. There is no landing page.
+- Pages are Markdown. Each element is a component, `Md*.boink`, copied into the page when it builds.
+- Header, sidebar and poster are one app; a link swaps the page in place. Text, sidebar and code samples are not in the wasm. Keep it so: live markup that reads `Nav.docs` puts every title into the wasm. `Nav.docs_rows` is a constant with only what the menus show.
+
+## Lessons
+
+Previous, next and "All lessons" stand beside the poster, where the docs have the sidebar. Below it the text has columns 1-5, the file tree 6-7 and the source 8-12. All lessons of the track are at the end.
+
+| Part | Facts |
+|---|---|
+| Text | A heading is a label in column 1 with no rule, the text stands in 2-5. Code and tables take 1-5, as 2-5 is too narrow for them |
+| Files | Tree and source are one panel, parted by a 2px line in the page colour. The source is at least 658px high (24 lines), so another file does not move the page. The gutter is 48px, on the phone 38, with numbers aligned right |
+| From 1360 | The files stay in view beside a longer text, when no file has more than 24 lines |
+| Below 1360 | The files stand under the text. Below 800 the tree is over the source, and the panel runs to both edges |
+| A lesson with no files | The text has columns 1-8 |
+| All lessons | A section has as many columns as it needs with 5 to 10 lessons in each, so that a track fits in five |
+
+The lessons of a track are numbered through, not in each section.
+
+### The files of a lesson
+
+The sources are in the page as coloured code, so they can be read without JavaScript: then all files stand under each other, and the tree has links to them. They are static content, so they are not in the wasm.
+
+`<lesson-files>` (`www/site.js`) is the border to the app. The browser starts and stops it as a page comes and goes, also on Back and Forward. It changes the file at once. When the code comes into view it loads `editor.js` (CodeMirror 6, about 70 kB with gzip), which only lessons need, and an editor takes the place of the code with the same type and measures. It does not start earlier: out of view CodeMirror guesses the height of its lines, and the page would jump.
+
+There is one view, and an editor state for each file. Read-only is a setting (`lock` in `editor.mjs`), so files can become editable with no change of the design.
+
+Colours: the build makes them with Shiki, from the TextMate grammars of the editors. The editor reads text and colours from the page and shows them as decorations with the classes of the samples (`.tok-k`), so both themes come from `app.css`. When a file is edited, the decorations move with the text, but new text has no colour. To edit, load Shiki in the browser with its JavaScript regex engine and the grammars `roc` and `boink`, at the first edit, and replace the field `colours` by one that colours again from the changed line to the first line that ends in the same grammar state as before. `highlight.mjs` has the rules from scopes to kinds, so the colours stay the same.
+
+## Open
+
+- Search: it needs an index. From 800px on the field is disabled and says "Search (soon)". Below 800px a reader can type in it, and a line says that search is not ready.
+- Icons: `site/icons.mjs` is a stand-in for a plugin that makes a webfont.
+- The colours of the lines (a colour for each platform) are not used.

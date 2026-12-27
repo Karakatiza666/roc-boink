@@ -1,0 +1,62 @@
+<script lang="roc" component>
+import Drawer
+import Logo
+import Menu
+import Nav
+import Site
+
+# The header: the logo and the two menus on the page, the tools on the poster. The pointer goes
+# through it where it has nothing, so that a disc under it can be held.
+#
+# Below 800px the header is one line: the logo, the search field, one menu and the button of the
+# drawer. The field covers the logo while it is in use (`searching:` in app.css). Escape sets `shut`,
+# because the field keeps the focus. The next key, a click or a blur clears it.
+Props : { group : Str, track : Str }
+Binds : { menu : [Closed, Docs, Tutorial], drawer : [Closed, Open, ToSearch], query : Str, shut : Bool }
+
+flip : [Closed, Docs, Tutorial], [Closed, Docs, Tutorial] -> [Closed, Docs, Tutorial]
+flip = |now, one| if (now == one) Closed else one
+</script>
+
+<header class="pointer-events-none relative z-20 flex h-16 mid:h-[72px]">
+	<a class="pointer-events-auto ml-[22px] flex w-[116px] items-center gap-4 text-[19px] leading-6 font-extrabold tracking-[-.02em] mid:ml-6 mid:w-[100px] desk:ml-12 full:w-[116px]" href={Site.url("/")}><Logo /><span>Boink</span></a>
+	<div class={"search pointer-events-auto relative min-w-0 flex-1 mid:hidden ${if shut "shut" else ""}"}>
+		<label class="absolute inset-0 z-10 flex items-center bg-bg px-1 motion-safe:transition-[left,padding] motion-safe:duration-200 searching:-left-[138px] searching:pl-(--m)">
+			<span class="sp sp-search flex h-11 w-full items-center gap-2 border-b border-rule before:shrink-0 before:text-[20px] focus-within:border-b-2">
+				<input id="search" type="search" placeholder="Search" aria-label="Search" aria-describedby="search-note" autocomplete="off" bind:value={query}
+					class="h-full w-full min-w-0 appearance-none rounded-none bg-transparent outline-none placeholder:text-soft placeholder:opacity-100 [@container_page_(width<375px)]:not-searching:placeholder:text-transparent [&::-webkit-search-cancel-button]:hidden"
+					onfocus={|_| menu = Closed}
+					onblur={|_| shut = Bool.False}
+					onclick={|_| shut = Bool.False}
+					onkeydown={|e| {
+						shut = e.key == "Escape"
+						if e.key == "Escape" { query = "" }
+					}}>
+			</span>
+		</label>
+		<p id="search-note" class="absolute top-16 -left-[138px] hidden h-10 w-(--w) items-center bg-field px-(--m) text-small text-on searching:flex">Search is not ready yet. Use the menus.</p>
+	</div>
+	<nav class="pointer-events-auto flex" aria-label="Main">
+		<button type="button" id="docs-button" aria-expanded={menu == Docs} aria-controls="docs-menu"
+			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small -outline-offset-6 hover:no-underline ${if menu == Docs "bg-field text-on" else ""} ${if group == "" "" else "max-mid:hidden"}"}
+			onclick={|_| menu = flip(menu, Docs)}>Docs</button>
+		<Menu id="docs-menu" name="Docs" unit="Pages" rows={Nav.docs_rows} group={group} open={menu == Docs} bind:menu={menu} />
+		<button type="button" id="tutorial-button" aria-expanded={menu == Tutorial} aria-controls="tutorial-menu"
+			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small -outline-offset-6 hover:no-underline ${if menu == Tutorial "bg-field text-on" else ""} ${if group == "" "max-mid:hidden" else ""}"}
+			onclick={|_| menu = flip(menu, Tutorial)}>Tutorial</button>
+		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group={track} open={menu == Tutorial} bind:menu={menu} />
+	</nav>
+	<button type="button" id="drawer-button" aria-label="Menu" aria-haspopup="dialog" aria-expanded={drawer == Open} aria-controls="drawer" class="sp sp-burger pointer-events-auto mr-3.5 flex h-16 w-11 items-center justify-center text-[24px] leading-none -outline-offset-6 hover:no-underline mid:hidden noscript:hidden"
+		onclick={|_| {
+			menu = Closed
+			drawer = Open
+		}}></button>
+	<a href="#drawer" aria-label="Menu" class="sp sp-burger pointer-events-auto mr-3.5 hidden h-16 w-11 items-center justify-center text-[24px] leading-none -outline-offset-6 hover:no-underline max-mid:noscript:flex"></a>
+	<div class="absolute inset-x-0 top-6 hidden max-w-[1632px] grid-cols-12 gap-x-(--g) px-(--m) text-small text-on mid:grid">
+		<input type="search" disabled placeholder="Search (soon)" aria-label="Search, not ready yet"
+			class="pointer-events-auto col-[8/11] -my-1 h-8 w-full max-w-44 appearance-none justify-self-end rounded-none border-b border-onsoft bg-field shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] placeholder:text-onsoft placeholder:opacity-100 wide:col-[9/11]">
+		<button type="button" data-theme-switch class="pointer-events-auto col-[11] min-w-11 justify-self-start bg-field text-left shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)]"><span class="when-light">Dark</span><span class="when-dark">Light</span><span class="sr-only"> theme</span></button>
+		<a class="pointer-events-auto col-[12] min-w-11 justify-self-end bg-field shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] wide:justify-self-start" href={Site.repo}>GitHub</a>
+	</div>
+	<Drawer group={group} track={track} bind:drawer={drawer} />
+</header>

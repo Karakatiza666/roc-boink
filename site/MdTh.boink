@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Props : { align : Str }
+</script>
+
+<th scope="col" class="pr-6 pb-2 align-top font-bold last:pr-0 data-[align=center]:text-center data-[align=right]:text-right" data-align={align}>{@render children()}</th>

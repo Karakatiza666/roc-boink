@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# The panel of a code sample. Only the code scrolls sideways; on the phone it runs to both edges.
+Props : { info : Str }
+</script>
+
+<div class="-mx-6 min-w-0 bg-panel mid:mx-0 wide:col-start-2">
+	{#if info != ""}<p class="px-6 pt-[18px] -mb-2.5 text-small font-bold">{info}</p>{/if}
+	<div class="code scroll-x overflow-x-auto py-[18px] font-mono text-small [&>pre]:w-max [&>pre]:min-w-full [&>pre]:px-6" tabindex="0" role="group" aria-label="Code sample">{@render children()}</div>
+</div>

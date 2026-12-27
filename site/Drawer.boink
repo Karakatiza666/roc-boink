@@ -1,0 +1,54 @@
+<script lang="roc" component>
+import Nav
+import Site
+
+# The drawer of the header below 800px: a modal `<dialog>` with everything that the header has. The
+# browser keeps the focus in the dialog, closes it on Escape and returns the focus to the burger button.
+# Without JavaScript the link to `#drawer` opens the dialog (`noscript:target:`).
+#
+# `ToSearch` closes the drawer and moves the focus to the search field of the header.
+Props : { group : Str, track : Str }
+Binds : { drawer : [Closed, Open, ToSearch] }
+
+## A group that has no written page is a row with no link.
+row : Str
+row = "flex h-11 items-center border-t border-onrule -outline-offset-4 aria-[current=true]:bg-bg aria-[current=true]:font-bold aria-[current=true]:text-ink aria-[current=true]:-mr-6 aria-[current=true]:-ml-3 aria-[current=true]:pl-3"
+
+icon_button : Str
+icon_button = "flex size-11 items-center justify-center text-[24px] leading-none -outline-offset-4 hover:no-underline"
+</script>
+
+{#snippet groups(name : Str, rows : List(Nav.Row), current : Str)}
+	<nav aria-label={name} class="grid grid-cols-[88px_minmax(0,1fr)] border-t border-onrule">
+		<h2 class="flex h-11 items-center font-bold">{name}</h2>
+		<ul class="[&>li:first-child>*]:border-t-0">
+			{#each rows as g (g.slug)}<li>{#if g.path == ""}<span class="{row} text-onsoft">{g.name}</span>{:else}<a href={Site.url(g.path)} aria-current={if g.slug == current "true" else "false"} class={row}>{g.name}</a>{/if}</li>{/each}
+		</ul>
+	</nav>
+{/snippet}
+
+<dialog id="drawer" aria-label="Menu" open={drawer == Open} onclose={|_| drawer = Closed}
+	class="group/drawer pointer-events-auto fixed inset-0 z-20 m-0 size-full max-h-none max-w-none overflow-clip bg-transparent text-on motion-safe:transition-[display,overlay] motion-safe:duration-200 motion-safe:transition-discrete backdrop:bg-transparent noscript:target:block">
+	<boink:effect do={|ctx| match drawer {
+		Closed => ctx.close_modal!("#drawer")
+		Open => ctx.show_modal!("#drawer")
+		ToSearch => {
+			ctx.close_modal!("#drawer")
+			ctx.focus!("#search")
+		}
+	}} />
+	<div class="absolute inset-y-0 right-0 z-10 w-[min(100%-56px,360px)] translate-x-full overflow-y-auto overscroll-contain bg-field px-6 pb-6 group-open/drawer:translate-x-0 motion-safe:transition-[translate] motion-safe:duration-200 motion-safe:ease-out motion-safe:starting:group-open/drawer:translate-x-full noscript:translate-x-0">
+		<div class="-mx-2.5 flex h-16 items-center justify-between">
+			<button type="button" data-theme-switch class="{icon_button} noscript:invisible"><span class="sp sp-moon when-light"></span><span class="sp sp-sun when-dark"></span><span class="sr-only"><span class="when-light">Dark</span><span class="when-dark">Light</span> theme</span></button>
+			<button type="button" autofocus aria-label="Close the menu" class="sp sp-closex {icon_button} noscript:hidden" onclick={|_| drawer = Closed}></button>
+			<a href="#" aria-label="Close the menu" class="sp sp-closex {icon_button} hidden noscript:flex"></a>
+		</div>
+		<button type="button" class="sp sp-search flex h-11 w-full items-center gap-3 border-t border-onrule text-left font-bold -outline-offset-4 before:text-[24px] noscript:hidden" onclick={|_| drawer = ToSearch}>Search</button>
+		<div onclick={|_| drawer = Closed}>
+			{@render groups("Docs", Nav.docs_rows, group)}
+			{@render groups("Tutorial", Nav.tutorial_rows, track)}
+		</div>
+		<a href={Site.repo} class="sp sp-github flex h-11 items-center gap-3 border-y border-onrule font-bold -outline-offset-4 before:text-[24px]">GitHub</a>
+	</div>
+	<button type="button" tabindex="-1" aria-label="Close the menu" class="absolute inset-0 size-full cursor-default bg-bg/80 noscript:hidden" onclick={|_| drawer = Closed}></button>
+</dialog>

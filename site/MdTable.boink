@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# Two columns stand on two and three of five parts, as in the design; more share the width.
+Props : { columns : U64 }
+</script>
+
+<div class="scroll-x min-w-0 overflow-x-auto border-t border-rule pt-[7px] wide:col-start-2">
+	{#if columns == 2}<table class="w-full table-fixed border-collapse text-left [&_th:first-child]:w-2/5 [&_tr:last-child>td]:pb-0">{@render children()}</table>{:else}<table class="w-full border-collapse text-left [&_tr:last-child>td]:pb-0">{@render children()}</table>{/if}
+</div>

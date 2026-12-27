@@ -1,0 +1,4 @@
+<script lang="roc" component>
+</script>
+
+<li class="[&>*+*]:mt-2">{@render children()}</li>

@@ -1591,7 +1591,7 @@ configure = |opts, _env|
 | Give a `version` | A plugin with no version is never cached. Change the version, or the code, when the output changes |
 | Give the same output for the same input | The cache and dev mode depend on it. `boink build --verify-plugins` checks it |
 | Copy text in runs (`Run`: output line and column, source line and column, length) | boink's messages and roc's errors in a hole then point at the line of the plugin's file |
-| Name the other files you read in `deps` | boink gives their bytes in `Input.deps` next time, and a change of one runs the plugin again (and in `boink dev`, a markup swap when the code is the same) |
+| Name the other files you read in `deps` | A path from the app directory, to a file inside it ([GUIDE](GUIDE.md#plugins)). boink gives their bytes in `Input.deps` next time, and a change of one runs the plugin again (and in `boink dev`, a markup swap when the code is the same) |
 | Add `folders: ["content"]` to the record of `configure` to claim the files of a directory too | Without it, the plugin gets the files beside `app.roc` only. `Input.file` is then the path from the app directory, and the module name is made from the path in the folder ([GUIDE.md](GUIDE.md#pages-in-folders)) |
 | Return `Err([{ line, col, title, text }])` for an error in the file | boink tells it at that place of the file |
 | A module with no file: list it in `virtual` and give `load` | boink calls `load` with the name and compiles the text as `<Name>.boink`. `update` gets the changed files and names the modules to make again. An Exe plugin whose `load` reads files names them in `deps`: a change of one loads the module again, and in `boink dev` it is a markup swap when the code is the same |

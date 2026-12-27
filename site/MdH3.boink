@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Props : { id : Str }
+</script>
+
+<h3 id={id} class="mt-2 -mb-2 scroll-mt-6 font-bold wide:col-start-2">{@render children()}</h3>

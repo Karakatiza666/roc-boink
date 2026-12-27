@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# A field begins: a rule over the whole article, and the heading runs on into the text column.
+Props : { id : Str }
+</script>
+
+<h2 id={id} class="mt-4 mb-4 scroll-mt-6 border-t border-rule pt-[5px] pb-0.5 text-head font-bold tracking-[-.02em] mid:mb-6 wide:col-[1/-1] wide:mt-2 wide:mb-4">{@render children()}</h2>

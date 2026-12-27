@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# A note: `> [!NOTE]`. Its label hangs in the column of the headings.
+Props : { kind : Str }
+</script>
+
+<div class="flex flex-col wide:col-[1/-1] wide:grid wide:grid-cols-subgrid wide:gap-y-6" role="note">
+	<p class="font-bold">{#if kind == "warning"}Warning{:else if kind == "tip"}Tip{:else if kind == "important"}Important{:else if kind == "caution"}Caution{:else}Note{/if}</p>
+	<div class="flex flex-col gap-4 wide:gap-6">{@render children()}</div>
+</div>

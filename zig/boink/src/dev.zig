@@ -78,6 +78,7 @@ const keepm = @import("keep.zig");
 const builtin = @import("builtin");
 const runnerm = @import("runner.zig");
 const foldersm = @import("folders.zig");
+const plugin_pathm = @import("plugin_path.zig");
 const mainm = @import("main.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
@@ -1067,7 +1068,8 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
         while (try it2.next(io)) |f| {
             if (!std.mem.endsWith(u8, f.name, ".deps")) continue;
             var ds = std.mem.splitScalar(u8, sub.readFileAlloc(io, f.name, a, .limited(1 << 20)) catch "", '\n');
-            while (ds.next()) |p| if (p.len > 0) try deps.append(a, try std.fs.path.join(a, &.{ app_dir, p }));
+            // A path that leaves the app is not watched (the build refuses it).
+            while (ds.next()) |p| if (plugin_pathm.textProblem(p) == null) try deps.append(a, try std.fs.path.join(a, &.{ app_dir, p }));
         }
     }
     w.deps = deps.items;

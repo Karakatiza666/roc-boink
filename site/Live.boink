@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# The frame of a live part in a page: a field with its label where the label of a note is.
+</script>
+
+<div class="flex flex-col gap-y-2 border-t border-b border-rule pt-[7px] pb-2 wide:col-[1/-1] wide:grid wide:grid-cols-subgrid">
+	<p class="font-bold">Try it</p>
+	<div class="max-w-[584px] min-w-0 wide:max-w-[624px]">{@render children()}</div>
+</div>

@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# `href` is "" for a page that is not written yet (Links.roc): its text is no link. check.mjs counts them.
+Props : { href : Str }
+</script>
+
+{#if href == ""}<span data-later="">{@render children()}</span>{:else}<a href={href} class="text-here underline decoration-1 underline-offset-4 hover:decoration-2">{@render children()}</a>{/if}

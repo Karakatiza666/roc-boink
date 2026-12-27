@@ -1,0 +1,15 @@
+<script lang="roc">
+import Demo
+import DocsPage
+import Nav
+
+Model : { demo : Demo.State, side : Bool }
+
+init : { group : Str, slug : Str } -> Model
+init = |_| { demo: Demo.start, side: Bool.False }
+
+pages : List({ group : Str, slug : Str })
+pages = Nav.params
+</script>
+
+<DocsPage page={"${params.group}/${params.slug}"} bind:discs={root.discs} bind:demo={demo} bind:side={side} />
