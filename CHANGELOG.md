@@ -3,6 +3,7 @@
 ### Fixed
 
 - Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
+- Security: an `import "file"` in a plugin package could read a file of the developer, as `../../../../.ssh/id_ed25519` from a package of a URL, and put its bytes into the app. A package of the plugin runner now imports files of its own directory only, and a URL package names only URL packages or packages inside itself (PLUGIN PATH, before the runner is built). [GUIDE](docs/GUIDE.md#plugins).
 
 ### Plugins
 

@@ -1,6 +1,6 @@
 # The files that a plugin's own source imports
 
-Status: design, for the owner to decide. Nothing is built. Date: 2026-12-27. Base: master `cde8955e`, which has `zig/boink/src/plugin_path.zig` (the rule for the paths that a plugin names at run time). Labels: [measured] run in a throwaway directory on this machine (Linux x64, Roc nightly 2026-12-16, boink built from `cde8955e`), [source] read in the named file, [inferred] reasoning only.
+Status: built (steps S1 to S5, branch `plugin-hosts`). The owner chose option A (section 10). Date: 2026-12-27. Base: master `cde8955e`, which has `zig/boink/src/plugin_path.zig` (the rule for the paths that a plugin names at run time). Labels: [measured] run in a throwaway directory on this machine (Linux x64, Roc nightly 2026-12-16, boink built from `cde8955e`), [source] read in the named file, [inferred] reasoning only.
 
 ## 1. Summary
 
@@ -252,6 +252,18 @@ Checks after each step: `zig build boink-test`; after S4 also `zig build plugin-
 | 2 | The same roc behaviour lets a URL package that `app.roc` imports embed a file of the developer in the app (2.4). Should boink check the URL packages of `app.roc` too, with the same function? | Yes, as a separate step after this design: same code, another entry point (`boink check`, `build`, `dev`) |
 | 3 | roc confines `roc bundle` but not the use of a downloaded package. Report this to roc? I did not post anything | Yes, by the owner. The fix in roc would protect all Roc users; boink's check stays as a second line |
 | 4 | `Build.roc` and the app's own modules keep no limit on their file imports. Agree? | Yes. They are the app's code, like `app.roc` |
+
+### 10.1 Decisions and differences from this design
+
+| Point | Decision, or what was built |
+|---|---|
+| 1 | Option A, for every plugin package, local or URL |
+| 2 | Decided for later: boink does not check the URL packages of `app.roc` yet |
+| 4 | `Build.roc` and the app's own modules keep no limit |
+| Hidden names | A package cannot import a hidden file (a name that starts with a dot), also in its own directory |
+| Files of a package | Each `.roc` file and host of a package passes the same rule as its imports, so a link out of the package is not read |
+| Directory links | A link to a directory with a capital letter first, in a package, is refused: `rocFiles` does not walk it and a module path can go through it |
+| `allSources` | rebuild.zig reads the app header's packages with no rule (they are the app's) |
 
 ## 11. Not verified
 
