@@ -1,6 +1,6 @@
 # JavaScript components in a Boink app
 
-Status: accepted by the owner on 2026-12-27. The owner then decided that the file name gives the tag name for both kinds of component. The form for it, `export default 'sl-switch'`, is a proposal. The mechanism of [section 2](#2-web-components) is being built on the branch `web-components`. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository or in the named package, [inferred] reasoning only, [plan] decided here and not tried.
+Status: accepted by the owner on 2026-12-27, with the file name as the tag name for both kinds of component and the form `export default 'sl-switch'`. The mechanism of [section 2](#2-web-components) is being built on the branch `web-components`. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository or in the named package, [inferred] reasoning only, [plan] decided here and not tried.
 
 ## 1. The decision
 
