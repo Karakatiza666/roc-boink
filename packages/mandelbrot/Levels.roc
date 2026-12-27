@@ -1079,6 +1079,15 @@ expect {
 # The new parts are the coarser the less time there is: 1 octave for a quarter of the pixels, and so on, at most 3.
 expect [1.0.F64, 5, 5.1, 20, 21, 80, 81, 1000].map(|octaves| Levels.dulled({ octaves, x: 0, y: 0 }, test_budget)) == [0, 0, 1, 1, 2, 2, 3, 3]
 
+# One notch of the wheel, half an octave to go at first, is no fast zoom; two are.
+expect [0.5.F64, 1, -1].map(|left| Levels.dulled({ octaves: left / 0.17, x: 0, y: 0 }, test_budget)) == [0, 1, 0]
+
+# A fast zoom out has no pixel with a grain above 4, and none above 8 where the GPU is slow for that too.
+expect {
+	(fast, slow_gpu) = (hurried(test_budget, 8, 4), hurried({ ..test_budget, octave_ms: 400 }, 8, 8))
+	fast.good and slow_gpu.good
+}
+
 # A GPU that has the time for a fast zoom draws all of its pixels: none with a grain above 2.
 expect {
 	quick = { ..test_budget, octave_ms: 30 }
