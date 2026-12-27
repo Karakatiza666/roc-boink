@@ -37,7 +37,8 @@ Levels :: [].{
 	## `ms`: the ms a second for them. `slots`: how many levels may be held at once, in the
 	## slots below it. A level with a higher slot is one that the caller has elsewhere, on points of
 	## the lattice (its finished picture): it is read, and never written or given up. `tiles`: how many tiles the grid of a level is, at least.
-	Budget : { ms : F64, octave_ms : F64, slots : U32, tiles : U32 }
+	## `wait`: the ms from the choice of a tile until it shows, for a zoom out.
+	Budget : { ms : F64, octave_ms : F64, slots : U32, tiles : U32, wait : F64 }
 
 	## One piece of work. `into`: the level as it is after the work (`put` it then). `keep`: the
 	## level that had this slot, when its content stays, at its own center: lay it in along.
@@ -215,7 +216,7 @@ Levels :: [].{
 			return Nothing
 		}
 		j = Levels.covering(lat, screen.view) + 2
-		work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots, tiles: 1 }, { j, part: Seen }, [j])
+		work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots, tiles: 1, wait: 0 }, { j, part: Seen }, [j])
 	}
 
 	## The work for the pixels of the view itself, for a render: what a picture takes as its own (`Render.move!`). `Nothing`
@@ -226,7 +227,7 @@ Levels :: [].{
 			return Nothing
 		}
 		j = Levels.covering(lat, screen.view)
-		match work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots, tiles: 1 }, { j, part: Seen }, [j, j + 1, j + 2]) {
+		match work(lat, levels, screen, { octaves: 0, x: 0, y: 0 }, { ms: 1, octave_ms: 1, slots, tiles: 1, wait: 0 }, { j, part: Seen }, [j, j + 1, j + 2]) {
 			# A new level goes to the limit of `screen` at once; one with pixels in it has their limit.
 			Tile({ from, into, keep: None, rect }) => Tile({ from, into: { ..into, at: { ..into.at, limit: into.at.limit.max(screen.view.limit) } }, keep: None, rect })
 			found => found
@@ -260,9 +261,9 @@ Levels :: [].{
 	put = |levels, level| levels.keep_if(|l| l.slot != level.slot).append(level)
 
 	## How far ahead a zoom out draws, in octaves: a piece must be there when the view comes to it, and until then the view goes on for the
-	## time of a tile and its way to the GPU.
-	lead : Levels.Motion -> F64
-	lead = |motion| (0.1 + 0.2 * motion.octaves).min(1.5)
+	## time that a tile takes to show (`Budget.wait`, 0.1 s at least) and 0.1 s more. At most 2.5: what is farther away is too coarse now.
+	lead : Levels.Motion, Levels.Budget -> F64
+	lead = |motion, budget| (0.1 + (0.1 + budget.wait.max(100) / 1000) * motion.octaves).min(2.5)
 
 	## Where a zoom out that is about to end comes to rest, when that has the step of a level: its
 	## pixels are the finished picture. A glide of `octaves` a second has 0.17 of them left (`Camera.glided`).
@@ -323,9 +324,9 @@ Levels :: [].{
 
 	## What `next` takes for a zoom out on a GPU that draws the levels of one octave in `gpu` ms of its own, and in `clock` ms by the clock: all
 	## of what comes in between is in that, so they may take 0.7 of the time, and a tile takes about 100 ms at most, as the view goes on
-	## meanwhile. The wait for a tile does not get shorter with the tile, so on a machine that is busy a tile is not cut for it.
-	pressed : { clock : F64, gpu : F64 }, U32 -> Levels.Budget
-	pressed = |{ clock, gpu }, slots| { ms: 700 * gpu / clock.max(0.001), octave_ms: gpu, slots, tiles: (clock.min(gpu * 3) / 75).max(4).min(32).floor_to_i64_try().map_ok(|n| n.to_u32_wrap()) ?? 4 }
+	## meanwhile. `wait` is that of `Budget`. The wait for a tile does not get shorter with the tile, so on a machine that is busy a tile is not cut for it.
+	pressed : { clock : F64, gpu : F64, wait : F64 }, U32 -> Levels.Budget
+	pressed = |{ clock, gpu, wait }, slots| { ms: 700 * gpu / clock.max(0.001), octave_ms: gpu, slots, tiles: (clock.min(gpu * 3) / 75).max(4).min(32).floor_to_i64_try().map_ok(|n| n.to_u32_wrap()) ?? 4, wait }
 
 	## How many octaves coarser than the view the new parts of a zoom out are drawn, from 0 to 3: the fewest for which `budget` has
 	## the time at this speed. Each one leaves a quarter of the pixels.
@@ -342,7 +343,7 @@ Levels :: [].{
 	outward : Levels.Lattice, List(Levels.Level), Levels.Screen, Levels.Motion, Levels.Budget -> Levels.Work
 	outward = |lat, levels, screen, motion, budget| {
 		c = Levels.dulled(motion, budget)
-		ahead = Levels.lead(motion)
+		ahead = Levels.lead(motion, budget)
 		after = |octaves| later(lat, screen, motion, (2.0.F64).pow(octaves))
 		soon = after(ahead)
 		at = Levels.covering(lat, soon.view)
@@ -373,10 +374,13 @@ Levels :: [].{
 			}
 		goals = safe.concat(main).concat(between).concat(lands).concat(finer)
 		wanted = [now, now + 1, at + 3].concat(goals.map(|goal| goal.j))
+		# No piece takes the buffer of a level that alone has a part of the view as it is when the piece shows: that part would be bare
+		# again. Only the cover may, as it has all of that view.
+		held = alone(lat, levels, soon)
 		# A tile costs a layer whatever its size, so a sliver waits until it is worth one, or the view is half the way to it.
 		waits = safe.is_empty() and lands.is_empty() and fine(after(ahead * 0.5), c)
 		for goal in goals {
-			match work(lat, levels, screen, motion, budget, goal, wanted) {
+			match work(lat, levels, screen, motion, budget, goal, if (safe.first() == Ok(goal)) wanted else wanted.concat(held)) {
 				Nothing => {}
 				Tile({ rect: r, .. }) if waits and r.width.to_u64() * r.height.to_u64() * 64 < screen.width.to_u64() * screen.height.to_u64() => {}
 				found => return found
@@ -606,6 +610,14 @@ rank = |g|
 		2.0e9 - g
 	}
 
+# The `j` of the levels that alone have a part of the view.
+alone : Levels.Lattice, List(Levels.Level), Levels.Screen -> List(I64)
+alone = |lat, levels, screen| {
+	bare = |some| total(some.fold([screen_box(screen)], |left, level| minus(left, shown(level, screen))))
+	all = bare(levels)
+	levels.keep_if(|level| bare(levels.keep_if(|l| l.slot != level.slot)) > all).map(|level| Levels.number(lat, level))
+}
+
 # A slot that no level has, of `slots`, else the one to give up.
 slot_for : Levels.Lattice, List(Levels.Level), Orbit.View, U32, List(I64) -> [None, Some(U32)]
 slot_for = |lat, levels, view, slots, wanted| {
@@ -733,7 +745,10 @@ work = |lat, levels, screen, motion, budget, goal, wanted| {
 	pixels = size.width.to_i64() * size.height.to_i64()
 	# On a zoom out the strips are one tile when the pixels between them take less time than their layers, about 1 ns a pixel of the surface each.
 	worth = if (motion.octaves > 0) ((missed.len().to_i64_wrap() - 1).to_f64() * pixels.to_f64() * pixels.to_f64() * 0.00000075 / budget.octave_ms.max(1)).min(pixels.to_f64()).floor_to_i64_try() ?? 0 else pixels // 16 - total(missed)
-	tiles = if (area(around) <= (total(missed) + worth).max(total(missed) * 5 // 4).min(most)) [around] else missed.fold([], |out, b| out.concat(split(b, most)))
+	# What is new of a coarse level is a few strips of some pixels each, and the view waits as long for each of them as for all: up to a
+	# 24th of the surface is one tile.
+	small = if (motion.octaves > 0 and p.ratio < 0.26) pixels // 24 else 0
+	tiles = if (area(around) <= (total(missed) + worth).max(total(missed) * 5 // 4).max(small).min(most)) [around] else missed.fold([], |out, b| out.concat(split(b, most)))
 	tile = tiles.fold(
 		{ box: { x0: 0, x1: 0, y0: 0, y1: 0 }, first: 0.I64, second: 0.I64 },
 		|a, b| {
@@ -791,7 +806,7 @@ test_view : F64 -> Camera.View
 test_view = |span| { im: Camera.number(0.13182590420533, 6), re: Camera.number(-0.743643887037151, 6), span: FloatExp.from_f64(span) }
 
 test_budget : Levels.Budget
-test_budget = { ms: 500, octave_ms: 100, slots: 6, tiles: 4 }
+test_budget = { ms: 500, octave_ms: 100, slots: 6, tiles: 4, wait: 100 }
 
 # The work that `next` gives, done as soon as it is given: the levels after it, the pixels
 # solved, and whether it came to an end with no tile of more than a quarter of the surface.
@@ -1000,7 +1015,7 @@ expect {
 	layers = |per_step, octaves, octave_ms| {
 		base = rest(test_view(1.0e-6))
 		at = { x: -30, y: 20 }
-		budget = Levels.pressed({ clock: octave_ms, gpu: octave_ms }, 5)
+		budget = Levels.pressed({ clock: octave_ms, gpu: octave_ms, wait: 100 }, 5)
 		var $view = test_view(1.0e-6)
 		var $levels = base.levels.keep_if(|l| l.slot < 5)
 		var $gone = 0.F64
@@ -1446,7 +1461,7 @@ raced = |rate, octaves| {
 	base = rest(test_view(1.0e-6))
 	at = { x: 10, y: -7 }
 	octave_ms = 2304 * 1000 / 60 / rate.to_f64()
-	budget = Levels.pressed({ clock: octave_ms, gpu: octave_ms }, 5)
+	budget = Levels.pressed({ clock: octave_ms, gpu: octave_ms, wait: 100 }, 5)
 	factor = (2.0.F64).pow(octaves / 60)
 	var $view = test_view(1.0e-6)
 	var $levels = base.levels.keep_if(|l| l.slot < 5)
@@ -1511,6 +1526,82 @@ expect {
 	at_least(600, 1.25, 99) and at_least(600, 3.75, 94) and at_least(600, 8, 86) and at_least(64, 1.25, 83) and at_least(64, 3.75, 58) and at_least(64, 8, 14) and at_least(20, 1.25, 69) and at_least(20, 3.75, 11) and at_least(20, 8, 6)
 }
 
+# A zoom out of 2 seconds at `octaves` a second where each piece takes `wait` frames more until it shows, as on a busy machine, on a GPU that
+# solves `rate` pixels in a frame. `bare`: the frames after the first 10 with a pixel that no level has. `lost`: the pieces that
+# took a level away without which a part of the view was bare that had pixels before.
+waited : { octaves : F64, rate : I64, slots : U32, wait : I64 } -> { bare : I64, lost : I64 }
+waited = |{ octaves, rate, slots, wait }| {
+	base = rest(test_view(1.0e-6))
+	at = { x: 10, y: -7 }
+	octave_ms = 2304 * 1000 / 60 / rate.to_f64()
+	factor = (2.0.F64).pow(octaves / 60)
+	bare_of = |levels, screen| total(levels.fold([screen_box(screen)], |left, l| minus(left, shown(l, screen))))
+	var $view = test_view(1.0e-6)
+	var $levels = base.levels.keep_if(|l| l.slot < slots)
+	var $going = []
+	var $took = 100.F64
+	var $begun = 0.U32
+	var $time = 0
+	var $bare = 0
+	var $lost = 0
+	for frame in 0.U32..<120 {
+		$view = Camera.zoom($view, test_height, factor, at)
+		screen = test_screen($view)
+		$time = rate
+		while $time > 0 {
+			match $going.first() {
+				Ok({ cost, into }) if cost <= $time => {
+					$time = $time - cost
+					$took = $took * 0.7 + (frame - $begun + 1).to_f64() * 5
+					after = Levels.put($levels, into)
+					$lost = $lost + (if (bare_of(after, screen) > bare_of($levels, screen)) 1 else 0)
+					$levels = after
+					$going = []
+				}
+				Ok({ cost, into }) => {
+					$going = [{ cost: cost - $time, into }]
+					$time = 0
+				}
+				Err(_) => {
+					$begun = frame
+					cost = rate // 4 + rate * wait
+					match Levels.next(base.lat, $levels, screen, { octaves, x: at.x, y: at.y }, Levels.pressed({ clock: octave_ms * 1.5, gpu: octave_ms, wait: $took }, slots)) {
+						Nothing => {
+							$time = 0
+						}
+						Copy({ into, .. }) => {
+							$going = [{ cost, into }]
+						}
+						Tile({ into, rect: r, .. }) => {
+							$going = [{ cost: cost + r.width.to_i64() * r.height.to_i64(), into }]
+						}
+					}
+				}
+			}
+		}
+		if frame >= 10 and bare_of($levels, screen) > 0 {
+			$bare = $bare + 1
+		}
+	}
+	{ bare: $bare, lost: $lost }
+}
+
+# On a busy machine no part of the view gets bare: the cover comes in one tile and not in strips that each wait, and no piece takes the buffer
+# of the level that the view needs when it shows.
+expect [
+	{ octaves: 2.5, rate: 64, slots: 5, wait: 5 },
+	{ octaves: 3.75, rate: 200, slots: 5, wait: 2 },
+	{ octaves: 8, rate: 200, slots: 5, wait: 5 },
+	{ octaves: 8, rate: 600, slots: 5, wait: 5 },
+	{ octaves: 2.5, rate: 200, slots: 6, wait: 5 },
+].map(waited).all(|run| run.bare == 0 and run.lost == 0)
+
+# The longer a tile takes to show, the farther ahead it is drawn: with waits of 170 ms too, no part gets bare.
+expect [{ octaves: 8, rate: 600, slots: 5, wait: 10 }, { octaves: 1.25, rate: 200, slots: 5, wait: 10 }, { octaves: 1.25, rate: 200, slots: 6, wait: 10 }].map(waited).all(|run| run.bare == 0 and run.lost == 0)
+expect {
+	lead = |octaves, wait| Levels.lead({ octaves, x: 0, y: 0 }, { ..test_budget, wait })
+	(lead(1, 0) - 0.3).abs() < 0.001 and lead(1, 100) == lead(1, 0) and (lead(2, 400) - 1.1).abs() < 0.001 and lead(8, 5000) == 2.5
+}
 # The rows of a tile, when the level was there before; all of the grid when it was not, or has moved.
 expect {
 	screen = test_screen(test_view(1.0e-6))

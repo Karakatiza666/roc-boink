@@ -186,6 +186,10 @@ Explorer :: [].{
 
 		view : Camera.View,
 
+		## The ms of the last tiles from their choice until their layer is sent (`tile`), and of the last bands from the sending until the
+		## answer (`lag`): together about what a tile takes to show (`Levels.Budget`).
+		wait : { lag : F64, tile : F64 },
+
 		## Every pixel of `picture` has been finished once, up to the limit of its depth at least. Before that the layer
 		## under it has coarse pixels of other levels, which a frame may show, but which are not its own.
 		whole : Bool,
@@ -230,6 +234,7 @@ Explorer :: [].{
 		trash: [],
 		unsound: None,
 		view: Camera.home,
+		wait: { lag: 0, tile: 0 },
 		whole: Bool.False,
 	}
 
@@ -389,9 +394,9 @@ Explorer :: [].{
 				all = slots.all.len().to_u32_wrap()
 				budget =
 					if speed.octaves > 0 {
-						Levels.pressed({ clock: Explorer.octave_of(m), gpu: m.octave_ms }, all)
+						Levels.pressed({ clock: Explorer.octave_of(m), gpu: m.octave_ms, wait: m.wait.tile + m.wait.lag }, all)
 					} else {
-						{ ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 120, octave_ms: m.octave_ms, slots: all, tiles: Explorer.tiles_of(speed.octaves, Camera.step(m.view, m.size.height)) }
+						{ ms: if (speed.octaves < 0) 1.0e9 else m.share.to_f64() * 120, octave_ms: m.octave_ms, slots: all, tiles: Explorer.tiles_of(speed.octaves, Camera.step(m.view, m.size.height)), wait: 0 }
 					}
 				Levels.next(lattice, Explorer.planned(m), Explorer.screen(m), speed, budget)
 			}
@@ -432,7 +437,8 @@ Explorer :: [].{
 	## changed says nothing of the bands of now. The first one of another kernel gives `octave_ms` alone, and `flow` as many times as
 	## slow or quick: what else the machine does goes on.
 	timed : Explorer.Model, { now : I64, pixels : U64, sent : I64, solver : Explorer.Solver, turns : U64, us : U64 } -> Explorer.Model
-	timed = |m, { now, pixels, sent, solver, turns, us }| {
+	timed = |was, { now, pixels, sent, solver, turns, us }| {
+		m = { ..was, wait: { ..was.wait, lag: Explorer.recent(was.wait.lag, now - sent) } }
 		if m.solver != solver {
 			return m
 		}
@@ -444,6 +450,10 @@ Explorer :: [].{
 			{ ..m, band, flow: { ..m.flow, at: now, ms: m.flow.ms * octave / m.octave_ms.max(0.001) }, octave_ms: octave, rated: solver }
 		}
 	}
+
+	## A mean of the last waits: `was` with one of `ms` more. One of more than 2 s is a pause of the page.
+	recent : F64, I64 -> F64
+	recent = |was, ms| was * 0.7 + ms.max(0).min(2000).to_f64() * 0.3
 
 	## The most turns of the first band of a kernel: 1 to 3 ms with the table, the slowest a turn, on the GPU of a laptop.
 	first_band : U64
@@ -1229,6 +1239,7 @@ levels! = |io, gpu, painter, last, next, show!| {
 	var $bands = []
 	while $going {
 		m = io.read!(|now| now)
+		begun = io.now!()
 		work = next(m)
 		kept = |keep| match keep {
 			Some(level) => layer_of(m, level)
@@ -1282,7 +1293,8 @@ levels! = |io, gpu, painter, last, next, show!| {
 								Render.swapped(slots, into.slot)
 							}
 						}
-						io.write!(|n| { ..n, filled: n.filled + 1, levels: Levels.put(n.levels, into), partial: None, slots: Some(after) })
+						took = io.now!() - begun
+						io.write!(|n| { ..n, filled: n.filled + 1, levels: Levels.put(n.levels, into), partial: None, slots: Some(after), wait: { ..n.wait, tile: Explorer.recent(n.wait.tile, took) } })
 					}
 				}
 		}
@@ -1646,7 +1658,7 @@ expect {
 	first = ended(old, Table, 1600)
 	same = |a, b| (a - b).abs() < 0.001
 	then = ended(first, Table, 1600)
-	old.octave_ms == 15 and old.flow.ms == 60 and old.rated == Plain
+	old.wait.lag > 8 and old.wait.lag < 9 and old.octave_ms == 15 and old.flow.ms == 60 and old.rated == Plain
 		and same(first.octave_ms, 120) and same(Explorer.octave_of(first), Explorer.octave_of(plain) * 8) and first.rated == Table
 		and same(then.octave_ms, 120) and then.flow.pixels > 900_000
 }

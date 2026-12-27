@@ -46,6 +46,7 @@ Model : {
 	trash : List(U64),
 	unsound : [None, Some({ im : BigFloat, re : BigFloat })],
 	view : Camera.View,
+	wait : { lag : F64, tile : F64 },
 	whole : Bool,
 }
 
