@@ -352,6 +352,7 @@ context, edits 0056's tests and the caps test of `text_history.rs` and adds one 
 | 0069 | `NavigationProvider::unparsable_link(href)`, called when a clicked link's `href` does not parse as a URL | LK2 | host `links::tests::every_other_scheme_is_refused`; `links/links` | low |
 | 0070 | number, date, month, week, time, datetime-local, color and unknown `input` types are text fields | Blitz bugs | `queue/fields` | low |
 | 0071 | `progress` and `meter` are drawn, with their accessible values | Blitz bugs | `queue/gauges` | low |
+| 0072 | an SVG background or mask image repeats | Blitz bugs | `queue/svg_tiles` | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2824,6 +2825,18 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `gauge.rs`, `lib.rs`, `range.rs`, `accessibility.rs`, `layout/construct.rs`,
   `assets/default.css`, `blitz-paint/src/render/form_controls.rs`.
 - **Covered by:** `tests/blitz/queue/gauges.scm` (fails without it).
+
+### 0072 Repeat an SVG background and mask image
+
+- **File:** `0072-Repeat-an-SVG-background-and-mask-image.patch`.
+- **Patch rule:** actual bug (CSS Backgrounds 3, `background-repeat`; CSS Masking 1,
+  `mask-repeat`).
+- **What / why:** `draw_svg_image_layer` places its tiles as the gradient layer does
+  (`gradient_axis_tiling`) and draws the tree at each, in one layer (`draw_svg_tiles`). A layer
+  of more than 10000 tiles is not drawn (`MAX_SVG_TILES`).
+- **Without it:** an SVG layer is drawn once. A PNG layer repeats.
+- **Touches:** `blitz-paint/src/render/background.rs`, `render.rs`.
+- **Covered by:** `tests/blitz/queue/svg_tiles.scm` (fails without it).
 
 ## Not patched
 
