@@ -33,7 +33,7 @@ The `{:else}` part shows when the list is empty. Inside an item you may read and
 
 ## Keys
 
-The part in parentheses is the key. It identifies each item. When the list changes, Boink uses the keys to find which rows are new and which are removed, and it keeps the other rows. The key is required.
+The part in parentheses is the **key**. It identifies each item. When the list changes, Boink uses the keys to find which rows are new and which are removed, and it keeps the other rows. The key is required.
 
 > [!NOTE]
 > Give every item a key that does not change, such as an id. Do not use the position. A key that reads the index is the error `EACH KEY`.

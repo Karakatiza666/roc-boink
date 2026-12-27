@@ -2,7 +2,7 @@
 description: "A server renders each page as HTML, and the browser reuses the nodes that the server sent."
 ---
 
-With server rendering, a Roc server writes the HTML of a page for each request. The browser shows it at once, then loads the program, which hydrates the page. Hydration means that the program reuses the server's elements instead of making new ones.
+With server rendering, a Roc server writes the HTML of a page for each request. The browser shows it at once, then loads the program, which **hydrates** the page. Hydration means that the program reuses the server's elements instead of making new ones.
 
 Use it when a page depends on the request or on data that changes. For pages that are known when you build, [static export](/docs/web/static-export) needs no server.
 
@@ -10,7 +10,7 @@ Use it when a page depends on the request or on data that changes. For pages tha
 
 The view is a pure function of the model, so the server can run the same code as the browser. A routed app gives the server its `Route` and `Routes` modules.
 
-The server and the browser must start from the same flags, one string with the URL, the history index and any data that the server adds. The server builds the model from that string, renders it and puts the string into the page:
+The server and the browser must start from the same **flags**, one string with the URL, the history index and any data that the server adds. The server builds the model from that string, renders it and puts the string into the page:
 
 ```roc server.roc
 model = Routes.start(flags)

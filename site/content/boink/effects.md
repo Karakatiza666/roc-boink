@@ -2,7 +2,7 @@
 description: "How long each part of a Boink app exists: blocks, what mounting starts, what removing stops, and which effect to use."
 ---
 
-A block is a part of the page that can be mounted and removed: the app itself, a branch of `{#if}` or `{#match}`, one item of an `{#each}`, the body of `{#key}`, a page. Everything that runs for a part of the page belongs to its block. It starts when the block mounts and stops when the block is removed. You write no cleanup code.
+A **block** is a part of the page that can be mounted and removed: the app itself, a branch of `{#if}` or `{#match}`, one item of an `{#each}`, the body of `{#key}`, a page. Everything that runs for a part of the page belongs to its block. It starts when the block **mounts** and stops when the block is **removed**. You write no cleanup code.
 
 | What removes a block | Example |
 |---|---|
@@ -26,7 +26,7 @@ The model is not part of a block. A value that must be removed with a part of th
 
 ## Which one to use
 
-An effect keeps something outside the model synchronized with the model. Before you use an effect, try the first rows of this table:
+An **effect** keeps something outside the model synchronized with the model. Before you use an effect, try the first rows of this table:
 
 | Need | Use |
 |---|---|

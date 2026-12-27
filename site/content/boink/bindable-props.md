@@ -2,7 +2,7 @@
 description: "Let a component change its parent's state with Binds and bind:."
 ---
 
-A [prop](/docs/boink/props) gives a value to a component. A bindable prop also lets the component write it. For example, a stepper changes a number that the parent owns.
+A [prop](/docs/boink/props) gives a value to a component. A **bindable prop** also lets the component write it. For example, a stepper changes a number that the parent owns.
 
 The component lists its bindable props in `Binds`, and reads and writes them by name:
 

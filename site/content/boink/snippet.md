@@ -2,7 +2,7 @@
 description: "Name a part of a template with {#snippet} and show it in several places, with typed and recursive snippets."
 ---
 
-A snippet is a named part of a template. `{#snippet name(a, b)}` defines it, and [`{@render name(x, y)}`](/docs/boink/render-view) shows it.
+A **snippet** is a named part of a template. `{#snippet name(a, b)}` defines it, and [`{@render name(x, y)}`](/docs/boink/render-view) shows it.
 
 ```boink Page.boink
 <script lang="roc">

@@ -2,7 +2,7 @@
 description: "A handler is a list of statements that write the model, and it runs on a click or another event."
 ---
 
-A handler runs when something happens, such as a click. It is Roc code in braces that writes the [model](/docs/boink/model).
+A **handler** runs when something happens, such as a click. It is Roc code in braces that writes the [model](/docs/boink/model).
 
 ```boink Page.boink
 <script lang="roc">

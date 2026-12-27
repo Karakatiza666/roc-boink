@@ -2,7 +2,7 @@
 description: "ctx is the second parameter of a handler that waits, logs, moves the focus or starts a task."
 ---
 
-Most handlers only compute the next model. A handler that has to do something else takes a second parameter, the context. By custom it is named `ctx`.
+Most handlers only compute the next model. A handler that has to do something else takes a second parameter, the **context**. By custom it is named `ctx`.
 
 ```boink Page.boink
 <script lang="roc">

@@ -2,7 +2,7 @@
 description: "Specs are scripts, run in a checkout of the boink repository, that click through a macOS app and check what it shows."
 ---
 
-A spec is a script that drives an app and checks it. Spec files end in `.scm`. Specs run the real engine, on a Mac against AppKit, and on Linux against a test host that records what AppKit would get.
+A **spec** is a script that drives an app and checks it. Spec files end in `.scm`. Specs run the real engine, on a Mac against AppKit, and on Linux against a test host that records what AppKit would get.
 
 The spec runner is part of the boink repository, not of the `boink` command. It runs the apps in `examples/macos/`. For your own app, test the Roc code with `expect` and `boink test`. See [Testing](/docs/boink/testing).
 

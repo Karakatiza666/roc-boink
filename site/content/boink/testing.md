@@ -68,4 +68,4 @@ boink build --check app.roc
 
 This build includes the render law check. So the tool can check after each step that the updated page equals a new render of the model.
 
-The repository of Boink also has specs: `.scm` files beside an app that click, type, stub HTTP and check the page. The specs run on the web, Blitz, DVUI, macOS and a test platform. Running them needs a checkout of the repository (`zig build spec-native`, `spec-web`). See `docs/BOINK_SPECS.md` there.
+The repository of Boink also has **specs**: `.scm` files beside an app that click, type, stub HTTP and check the page. The specs run on the web, Blitz, DVUI, macOS and a test platform. Running them needs a checkout of the repository (`zig build spec-native`, `spec-web`). See `docs/BOINK_SPECS.md` there.

@@ -25,9 +25,9 @@ init! = |_args, _ctx| { text: "" }
 
 ## What the browser decides
 
-- The origin. A path such as `/quote.txt` is sent to the server of the page. A request to another origin needs CORS headers from that server.
-- Cookies. `credentials` is `SameOrigin` by default. `Include` also sends cookies to another origin, and the server must allow it.
-- Redirects. `redirect(Follow | Error | Manual)` is the `redirect` option of `fetch`. `Manual` gives a response with status 0 that you cannot read.
+- **The origin.** A path such as `/quote.txt` is sent to the server of the page. A request to another origin needs CORS headers from that server.
+- **Cookies.** `credentials` is `SameOrigin` by default. `Include` also sends cookies to another origin, and the server must allow it.
+- **Redirects.** `redirect(Follow | Error | Manual)` is the `redirect` option of `fetch`. `Manual` gives a response with status 0 that you cannot read.
 
 ## Browser options
 

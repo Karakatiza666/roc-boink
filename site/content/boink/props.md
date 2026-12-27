@@ -2,7 +2,7 @@
 description: "Make a component in its own .boink file and give it values with props."
 ---
 
-A component is a `.boink` file that other templates use as an element. Its script tag has the word `component`, and it declares the values that it takes in `Props`.
+A **component** is a `.boink` file that other templates use as an element. Its script tag has the word `component`, and it declares the values that it takes in `Props`.
 
 ```boink Greeting.boink
 <script lang="roc" component>

@@ -2,7 +2,7 @@
 description: "Run a long computation on a background thread of a macOS app, so the window stays responsive."
 ---
 
-Your handlers and tasks run on the main thread, so the window does not respond during a long computation. A worker runs a pure function on another thread. A task starts it and waits for the result.
+Your handlers and tasks run on the main thread, so the window does not respond during a long computation. A **worker** runs a pure function on another thread. A task starts it and waits for the result.
 
 macOS has two ways to use a worker:
 

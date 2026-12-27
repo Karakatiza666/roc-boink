@@ -2,7 +2,7 @@
 description: "Declare plugins in Build.roc, and make pages from Markdown files with the markdown plugin."
 ---
 
-A plugin lets an app use a source format that boink does not read, such as Markdown or a data file. A plugin can also make a module that has no file. The plugin gives boink template text, and boink compiles it like a `.boink` file. boink reports an error at the line of your source file.
+A **plugin** lets an app use a source format that boink does not read, such as Markdown or a data file. A plugin can also make a module that has no file. The plugin gives boink template text, and boink compiles it like a `.boink` file. boink reports an error at the line of your source file.
 
 ## Build.roc
 

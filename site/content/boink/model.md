@@ -2,7 +2,7 @@
 description: "The model is the state of a Boink view: one Roc record that the markup reads and the handlers write."
 ---
 
-The model is the state of your app. It is one Roc record. The markup reads its fields, and [handlers](/docs/boink/handlers) write them.
+The **model** is the state of your app. It is one Roc record. The markup reads its fields, and [handlers](/docs/boink/handlers) write them.
 
 ## Declare it
 

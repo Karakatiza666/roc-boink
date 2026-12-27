@@ -345,7 +345,7 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0, goal: 3, asked: "", left_
 </window>
 ```
 
-A task is a function that can wait. There are two ways to start one here:
+A **task** is a function that can wait. There are two ways to start one here:
 
 | Start | The task runs | Example |
 |---|---|---|

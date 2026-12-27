@@ -6,7 +6,7 @@ A long computation blocks the app. `core.Worker` runs a pure Roc function on ano
 
 ## A job
 
-A job is a pure function with a name. Its input and answer are sent as bytes, so you give a codec for each:
+A **job** is a pure function with a name. Its input and answer are sent as bytes, so you give a codec for each:
 
 ```roc Primes.roc
 import core.Codec
@@ -75,7 +75,7 @@ A job reads only its input. It has no model and no effects. It is canceled with 
 
 ## A service
 
-A service is a job that keeps a state between messages. `Worker.service(name, start, step)` makes one, and the app lists it in `main.services`.
+A **service** is a job that keeps a state between messages. `Worker.service(name, start, step)` makes one, and the app lists it in `main.services`.
 
 | Call | Does |
 |---|---|
@@ -85,7 +85,7 @@ A service is a job that keeps a state between messages. `Worker.service(name, st
 
 A service runs until `close!` or the end of the app. It does not stop with the task that opened it.
 
-To use all the cores for one message, make the service with `Worker.forking(name, start, step, kernels)`. A step then gives `Done(state, answer)`, or a `Fork`: chunks of bytes, the name of a kernel that runs on each chunk, and a `join` that gets the results in order.
+To use all the cores for one message, make the service with `Worker.forking(name, start, step, kernels)`. A step then gives `Done(state, answer)`, or a `Fork`: chunks of bytes, the name of a **kernel** that runs on each chunk, and a `join` that gets the results in order.
 
 ```roc
 squares : Worker.Kernel

@@ -2,7 +2,7 @@
 description: "Give a component markup to show: slots, snippets at the use, and fallbacks with {#render}."
 ---
 
-A use of a component can give it markup. The places where the component shows it are slots. `{#render name()}` shows an optional slot, with a fallback. A required slot is written [`{@render name()}`](/docs/boink/render-view).
+A use of a component can give it markup. The places where the component shows it are **slots**. `{#render name()}` shows an optional slot, with a fallback. A required slot is written [`{@render name()}`](/docs/boink/render-view).
 
 ```boink Card.boink
 <script lang="roc" component>

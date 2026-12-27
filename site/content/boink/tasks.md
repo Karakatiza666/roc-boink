@@ -2,7 +2,7 @@
 description: "Tasks in Boink: code that waits and then changes the model, who owns a task, start modes, canceling, errors and running several at once."
 ---
 
-A task is a function that can wait: for a server, for a timer, for a file. You write it from top to bottom, with no callbacks. While it waits, the app keeps running. [Handlers](/docs/boink/handlers) never wait, so they start a task.
+A **task** is a function that can wait: for a server, for a timer, for a file. You write it from top to bottom, with no callbacks. While it waits, the app keeps running. [Handlers](/docs/boink/handlers) never wait, so they start a task.
 
 ## Start a task
 

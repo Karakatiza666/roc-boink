@@ -50,7 +50,7 @@ An effect has `run` or `do`, not both, and no children.
 
 ## When it runs again
 
-boink makes a key from the values that `run` or `do` reads. When the key changes, `do` runs again, and a task is canceled and a new one starts. A function that reads nothing, such as `clock!` above, starts once for each mount. With `key={""}`, an effect also starts once for each mount.
+boink makes a **key** from the values that `run` or `do` reads. When the key changes, `do` runs again, and a task is canceled and a new one starts. A function that reads nothing, such as `clock!` above, starts once for each mount. With `key={""}`, an effect also starts once for each mount.
 
 ## The writers of a task
 

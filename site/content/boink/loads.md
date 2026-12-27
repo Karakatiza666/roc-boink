@@ -2,7 +2,7 @@
 description: "Declare a value from a server in one line, keep it in a typed cache, and show it with {#await}."
 ---
 
-A load is a value that a task gets, for example from a server. It is kept in a cache in the model, so two parts of the page share it. For the same reason, a value that you saw before shows at once. You declare it in one line of the script.
+A **load** is a value that a task gets, for example from a server. It is kept in a cache in the model, so two parts of the page share it. For the same reason, a value that you saw before shows at once. You declare it in one line of the script.
 
 ```boink User.boink
 <script lang="roc">
@@ -42,7 +42,7 @@ user = users.at(user_id).from(get_user!)
 | `users : Loaded(U64, User, Http.Error)` | The cache, with the types of the key, the value and the error |
 | `Loaded.empty({ keep, max_age })` | `keep`: about how many entries stay. `max_age`: the ms after which a value is loaded again at the next mount |
 | `users.at(user_id).from(get_user!)` | "The entry `user_id` of `users`, from `get_user!`" |
-| `{#await user}` | A mount. It keeps the entry loaded while it is mounted |
+| `{#await user}` | A **mount**. It keeps the entry loaded while it is mounted |
 
 The function after `.from` reads its key and nothing of the model. Put each value that changes the result into the key.
 

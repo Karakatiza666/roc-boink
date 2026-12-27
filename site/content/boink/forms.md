@@ -2,7 +2,7 @@
 description: "Forms in Boink: a Form field in the model, a schema that states what is valid, typed binds, submit and server errors."
 ---
 
-A form is a `Form(Draft, Code)` field of the model. The draft is a record that the inputs bind to. Its `check` method states what is valid, and the form computes the issues from it. In a template, a field needs only a `bind:` on a path under `draft`.
+A form is a `Form(Draft, Code)` field of the model. The **draft** is a record that the inputs bind to. Its `check` method states what is valid, and the form computes the issues from it. In a template, a field needs only a `bind:` on a path under `draft`.
 
 <!-- not checked: the samples of this site have no `valid` package; checked with the header of examples/form -->
 
