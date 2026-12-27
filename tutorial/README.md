@@ -121,12 +121,12 @@ These lessons show more of the `.boink` language.
 
 These lessons run the same apps in a native window, with Blitz.
 
-1. [First window](desktop/01-first-window): a page in a native window
-2. [Same view](desktop/02-same-view): markup and CSS as on the web
-3. [Dialogs](desktop/03-dialogs): a modal `<dialog>`
-4. [Keyboard](desktop/04-keyboard): keys of the whole window
-5. [Pages](desktop/05-pages): the file router in a window
-6. [Release](desktop/06-release): one program that you can distribute
+1. [First window](blitz/01-first-window): a page in a native window
+2. [Same view](blitz/02-same-view): markup and CSS as on the web
+3. [Dialogs](blitz/03-dialogs): a modal `<dialog>`
+4. [Keyboard](blitz/04-keyboard): keys of the whole window
+5. [Pages](blitz/05-pages): the file router in a window
+6. [Release](blitz/06-release): one program that you can distribute
 
 ### Phone
 

@@ -3,7 +3,7 @@
 This lesson shows how to build your app into one executable file that you can give to someone. `boink dev` is for development, so use `boink build` for this:
 
 ```sh
-cd tutorial/desktop/06-release
+cd tutorial/blitz/06-release
 boink build --opt=size --output=hello app.roc
 ```
 

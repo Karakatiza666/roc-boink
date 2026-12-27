@@ -21,7 +21,7 @@ pf: platform "../../../platforms/blitz/main.roc",
 To run it, start boink with the Blitz host:
 
 ```sh
-cd tutorial/desktop/01-first-window
+cd tutorial/blitz/01-first-window
 boink dev --host=blitz app.roc
 ```
 

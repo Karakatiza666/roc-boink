@@ -40,4 +40,4 @@ All the calls are in [RECIPES, A time line](../../../docs/RECIPES.md#a-time-line
 - Add a Stop button: `onclick={|_| show = show.stop()}`.
 - Play it there and back: `Timeline.new({ duration: 3000, repeat: Times(2), alternate: Bool.True })`, and give the slider `max="6000"`.
 
-Next: [Desktop, 1. Your first window](../../desktop/01-first-window)
+Next: [Desktop, 1. Your first window](../../blitz/01-first-window)
