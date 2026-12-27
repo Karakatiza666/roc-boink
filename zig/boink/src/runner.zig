@@ -8,7 +8,14 @@
 //! boink version and the hash of the boink executable (`buildId`), the target, the files of
 //! `sources` (each path package that the build imports, directly or not, the platform host,
 //! `import "file"` files and the app's own modules), and the location of each URL package
-//! (roc checks its hash). Store: `<app dir>/.boink/<app>/runner/<key>/runner` (`runner.exe` on
+//! (roc checks its hash).
+//!
+//! A package of the runner imports files of its own directory only, as `roc bundle` requires
+//! (docs/design/plugin-imports-design.md, plugin_path.zig `moduleImport`). `sources` checks each
+//! file of each path package before boink reads it, and a refusal stops the build before the key.
+//! roc takes a URL package from its cache with no such limit, so before a runner is built boink
+//! walks them there too (`urlRefusal`): their imports, and the packages that they name, which are
+//! URLs or paths inside the package. `Build.roc` and the app's modules have no limit. Store: `<app dir>/.boink/<app>/runner/<key>/runner` (`runner.exe` on
 //! Windows, roc_target.zig `runnerName`). The key names
 //! the plugin's code in the transform cache (main.zig), so a new key drops its stored outputs.
 //!
@@ -34,6 +41,8 @@ const diagm = @import("diag.zig");
 const gen = @import("gen.zig");
 const devm = @import("dev.zig");
 const roc_targetm = @import("roc_target.zig");
+const plugin_pathm = @import("plugin_path.zig");
+const stagem = @import("stage.zig");
 
 /// The limits of one request (design 3.6): the time until the reply line, and its size.
 /// `BOINK_PLUGIN_TIMEOUT_MS` sets the time (the tests use a short one).
@@ -89,9 +98,9 @@ pub fn isUrl(loc: []const u8) bool {
     return std.mem.indexOf(u8, loc, "://") != null;
 }
 
-/// The runner's cache key (module doc). `roc_version` is roc's `version` line; `app_dir`
-/// is where the header's relative paths start; `boink` is `buildId`.
-pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8, roc_version: []const u8, boink: u64) !u64 {
+/// The runner's cache key (module doc). `roc_version` is roc's `version` line; `files` are
+/// those of `sources`; `boink` is `buildId`.
+pub fn key(a: std.mem.Allocator, io: Io, build_src: []const u8, files: []const Source, roc_version: []const u8, boink: u64) !u64 {
     var h = std.hash.Wyhash.init(0x504c31);
     const part = struct {
         fn f(hh: *std.hash.Wyhash, bytes: []const u8) void {
@@ -112,7 +121,7 @@ pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const
     part(&h, @tagName(builtin.os.tag));
     if (roc_targetm.host()) |t| part(&h, t.name);
     for (try headerLocations(a, build_src)) |loc| part(&h, loc);
-    for (try sources(a, io, app_dir, build_src)) |f| {
+    for (files) |f| {
         part(&h, f.name);
         part(&h, Io.Dir.cwd().readFileAlloc(io, f.path, a, .limited(256 << 20)) catch "");
     }
@@ -122,11 +131,48 @@ pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const
 /// A file that the build of `Build.roc` reads: its name in its package, and its path.
 pub const Source = struct { name: []const u8, path: []const u8 };
 
+/// A path of a package that boink does not read, or a package that it does not build with:
+/// the message PLUGIN PATH at the place `at` of the file `file`.
+pub const Refusal = struct {
+    file: []const u8,
+    src: []const u8 = "",
+    at: usize = 0,
+    text: []const u8,
+
+    pub fn write(r: Refusal, a: std.mem.Allocator, err: *std.ArrayList(u8)) !void {
+        var d: diagm.Diag = .{ .gpa = a, .file = r.file, .src = r.src };
+        if (d.report(r.at, "PLUGIN PATH", "{s}", .{r.text}) == error.OutOfMemory) return error.OutOfMemory;
+        try err.appendSlice(a, d.out.items);
+    }
+};
+
+pub const Sources = struct {
+    /// The files that boink may read, in a fixed order.
+    files: []const Source,
+    /// The URL packages that `Build.roc` and the path packages name, for `urlRefusal`.
+    urls: []const []const u8 = &.{},
+    /// The first path that is refused; its file is not in `files`.
+    refusal: ?Refusal = null,
+};
+
 /// The files of the build of `build_src`, `Build.roc` aside, in a fixed order: the files of
 /// each path package that a header names, followed from package to package (`rocFiles`),
 /// each `import "file"` of those, and the modules that `Build.roc` imports from the app.
-pub fn sources(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8) ![]const Source {
+/// Each file of a package passes the rule of its package (`packageFiles`).
+pub fn sources(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8) !Sources {
+    return walk(a, io, app_dir, build_src, true);
+}
+
+/// `sources` with no rule, for a header that is the app's own (rebuild.zig): the app's
+/// packages may import any file.
+pub fn allSources(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8) ![]const Source {
+    return (try walk(a, io, app_dir, build_src, false)).files;
+}
+
+fn walk(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8, checked: bool) !Sources {
     var out: std.ArrayList(Source) = .empty;
+    var urls: std.ArrayList([]const u8) = .empty;
+    var refusal: ?Refusal = null;
     // Directory and location of each package still to read.
     var todo: std.ArrayList([2][]const u8) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
@@ -134,21 +180,26 @@ pub fn sources(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []c
     var next: usize = 0;
     while (next < todo.items.len) : (next += 1) {
         const from, const loc = todo.items[next];
-        if (isUrl(loc)) continue;
+        if (isUrl(loc)) {
+            try urls.append(a, loc);
+            continue;
+        }
         const main = try std.fs.path.resolve(a, &.{ from, loc });
         if ((try seen.getOrPut(a, main)).found_existing) continue;
         const dir = std.fs.path.dirname(main) orelse ".";
-        var files: std.ArrayList([]const u8) = .empty;
-        try rocFiles(a, io, dir, "", &files);
-        std.mem.sort([]const u8, files.items, {}, struct {
-            fn lt(_: void, x: []const u8, y: []const u8) bool {
-                return std.mem.order(u8, x, y) == .lt;
+        if (checked) {
+            try packageFiles(a, io, dir, loc, &out, &refusal);
+            // main.roc passed the rule if it is in `out`.
+            const listed = for (out.items) |f| {
+                if (std.mem.eql(u8, f.path, try std.fs.path.join(a, &.{ dir, std.fs.path.basename(main) }))) break true;
+            } else false;
+            if (!listed) continue;
+        } else {
+            for (try packageList(a, io, dir, null)) |f| {
+                const path = try std.fs.path.join(a, &.{ dir, f });
+                try out.append(a, .{ .name = f, .path = path });
+                if (std.mem.endsWith(u8, f, ".roc")) try imports(a, io, path, Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20)) catch "", &out, null);
             }
-        }.lt);
-        for (files.items) |f| {
-            const path = try std.fs.path.join(a, &.{ dir, f });
-            try out.append(a, .{ .name = f, .path = path });
-            if (std.mem.endsWith(u8, f, ".roc")) try imports(a, io, path, Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20)) catch "", &out, null);
         }
         const src = Io.Dir.cwd().readFileAlloc(io, main, a, .limited(16 << 20)) catch continue;
         for (try headerLocations(a, src)) |l| try todo.append(a, .{ dir, l });
@@ -160,23 +211,156 @@ pub fn sources(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []c
         const path = own.items[k];
         try imports(a, io, path, Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch "", &out, &own);
     }
-    return out.items;
+    return .{ .files = out.items, .urls = urls.items, .refusal = refusal };
+}
+
+/// The files of the package in `dir` (`rocFiles`), sorted. With `links`: the links to a
+/// directory that a module name can go through (it starts with a capital letter).
+fn packageList(a: std.mem.Allocator, io: Io, dir: []const u8, links: ?*std.ArrayList([]const u8)) ![]const []const u8 {
+    var files: std.ArrayList([]const u8) = .empty;
+    try listFiles(a, io, dir, "", &files, links);
+    std.mem.sort([]const u8, files.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.order(u8, x, y) == .lt;
+        }
+    }.lt);
+    return files.items;
+}
+
+/// The files of the package in `dir`, and each `import "file"` of its modules, into `out`.
+/// Each path passes plugin_path.zig with the package directory as the root; the first that
+/// does not goes to `refusal`, and boink reads nothing through it. `package` is the name of
+/// the package as its parent gives it.
+fn packageFiles(a: std.mem.Allocator, io: Io, dir: []const u8, package: []const u8, out: *std.ArrayList(Source), refusal: *?Refusal) !void {
+    const root: plugin_pathm.Root = .{ .dir = dir, .kind = .package };
+    const rule = "so boink does not build the plugin runner. A package imports files of its own directory only, as `roc bundle` requires.";
+    var links: std.ArrayList([]const u8) = .empty;
+    const files = try packageList(a, io, dir, &links);
+    // roc can read a module through such a link, and boink does not walk it.
+    if (links.items.len > 0 and refusal.* == null) refusal.* = .{
+        .file = try std.fs.path.join(a, &.{ dir, links.items[0] }),
+        .text = try std.fmt.allocPrint(a, "The package `{s}` has the link `{s}` to a directory. boink does not follow it, so boink does not build the plugin runner. Move the directory to that place.", .{ package, links.items[0] }),
+    };
+    for (files) |f| {
+        const name = try a.dupe(u8, f);
+        if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, name, std.fs.path.sep, '/');
+        const path = try std.fs.path.join(a, &.{ dir, f });
+        switch (try plugin_pathm.resolveIn(a, io, root, name)) {
+            .ok => {},
+            .refused => |why| {
+                if (refusal.* == null) refusal.* = .{ .file = path, .text = try std.fmt.allocPrint(a, "The package `{s}` has the file `{s}`. That path {s}, so boink does not build the plugin runner. The files of a package are in its own directory.", .{ package, name, why }) };
+                continue;
+            },
+        }
+        try out.append(a, .{ .name = f, .path = path });
+        if (!std.mem.endsWith(u8, f, ".roc")) continue;
+        const src = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20)) catch continue;
+        var found: std.ArrayList(plugin_pathm.FileImport) = .empty;
+        try plugin_pathm.fileImports(a, src, &found);
+        for (found.items) |i| switch (try plugin_pathm.moduleImport(a, io, root, name, i.path)) {
+            .ok => |real| try out.append(a, .{ .name = i.path, .path = real }),
+            .refused => |why| if (refusal.* == null) {
+                refusal.* = .{ .file = path, .src = src, .at = i.at, .text = try std.fmt.allocPrint(a, "The package `{s}` imports the file `{s}` in {s}. That path {s}, {s}", .{ package, i.path, name, why, rule }) };
+            },
+        };
+    }
+}
+
+/// The URL packages `urls` (and theirs) in roc's cache, checked before roc builds with them:
+/// each file import stays in its package (`packageFiles`), and a path package that one names
+/// is inside it. When one is not in the cache yet, `roc deps` of `Build.roc` downloads them.
+/// Null when all pass; else true after a message.
+fn urlRefusal(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, build_path: []const u8, urls: []const []const u8) !bool {
+    var todo: std.ArrayList([]const u8) = .empty;
+    try todo.appendSlice(a, urls);
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var downloaded = false;
+    var next: usize = 0;
+    while (next < todo.items.len) : (next += 1) {
+        const url = todo.items[next];
+        if ((try seen.getOrPut(a, url)).found_existing) continue;
+        const hash = stagem.urlHash(url) orelse {
+            try err.print(a, "boink: cannot check the package {s}: boink knows the URL of a `.tar.zst` bundle only\n", .{url});
+            return true;
+        };
+        const dir = (if (o.env) |env| try stagem.cacheDir(a, env, hash) else null) orelse {
+            try err.print(a, "boink: cannot check the package {s}: neither XDG_CACHE_HOME nor HOME is set, so roc's package cache is unknown\n", .{url});
+            return true;
+        };
+        const main = try std.fs.path.join(a, &.{ dir, "main.roc" });
+        if (Io.Dir.cwd().access(io, main, .{})) |_| {} else |_| {
+            var said: []const u8 = "";
+            if (!downloaded) {
+                downloaded = true;
+                const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "deps", try rocPath(a, build_path) } }) catch |e| {
+                    try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
+                    return true;
+                };
+                said = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
+            }
+            Io.Dir.cwd().access(io, main, .{}) catch {
+                try err.print(a, "{s}boink: roc did not download {s}\n", .{ said, url });
+                return true;
+            };
+        }
+        var files: std.ArrayList(Source) = .empty;
+        var refusal: ?Refusal = null;
+        try packageFiles(a, io, dir, url, &files, &refusal);
+        // The headers: the package's own, then those of the path packages inside it. `rel`
+        // is the place of a header from the package directory.
+        var headers: std.ArrayList([]const u8) = .empty;
+        try headers.append(a, "main.roc");
+        var h: usize = 0;
+        while (h < headers.items.len and refusal == null) : (h += 1) {
+            const rel = headers.items[h];
+            const path = try std.fs.path.join(a, &.{ dir, rel });
+            // Passed already: `main.roc` by `packageFiles`, the others below.
+            const src = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch continue;
+            for (try headerLocations(a, src)) |loc| {
+                if (isUrl(loc)) {
+                    try todo.append(a, loc);
+                    continue;
+                }
+                const at = if (std.mem.lastIndexOfScalar(u8, rel, '/')) |n| try std.mem.concat(a, u8, &.{ rel[0 .. n + 1], loc }) else loc;
+                switch (try plugin_pathm.resolveAs(a, io, .{ .dir = dir, .kind = .package }, at, loc)) {
+                    .refused => |why| {
+                        refusal = .{ .file = path, .src = src, .at = std.mem.indexOf(u8, src, loc) orelse 0, .text = try std.fmt.allocPrint(a, "The package `{s}` names the package `{s}`. That path {s}, so boink does not build the plugin runner. A package from a URL names URL packages, or packages inside its own directory.", .{ url, loc, why }) };
+                        break;
+                    },
+                    .ok => |real| {
+                        const known = for (headers.items) |had| {
+                            if (std.mem.eql(u8, had, at)) break true;
+                        } else false;
+                        // More than 100 headers is a cycle of paths (`a/../a/..`).
+                        if (known or headers.items.len > 100) continue;
+                        try headers.append(a, at);
+                        // The nested package has its own directory as its root.
+                        try packageFiles(a, io, std.fs.path.dirname(real) orelse ".", loc, &files, &refusal);
+                    },
+                }
+            }
+        }
+        if (refusal) |r| {
+            try r.write(a, err);
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The imports of the file `path`: each `import "file"` into `out`; with `own` (the app's
 /// modules), each module that is a file beside it into `own` and `out`, once.
 pub fn imports(a: std.mem.Allocator, io: Io, path: []const u8, src: []const u8, out: *std.ArrayList(Source), own: ?*std.ArrayList([]const u8)) !void {
     const dir = std.fs.path.dirname(path) orelse ".";
+    var found: std.ArrayList(plugin_pathm.FileImport) = .empty;
+    try plugin_pathm.fileImports(a, src, &found);
+    for (found.items) |i| try out.append(a, .{ .name = i.path, .path = try std.fs.path.join(a, &.{ dir, i.path }) });
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |line| {
         const l = std.mem.trimStart(u8, line, " \t");
         if (!std.mem.startsWith(u8, l, "import ")) continue;
         const what = std.mem.trimStart(u8, l["import ".len..], " \t");
-        if (std.mem.startsWith(u8, what, "\"")) {
-            const end = std.mem.indexOfScalarPos(u8, what, 1, '"') orelse continue;
-            try out.append(a, .{ .name = what[1..end], .path = try std.fs.path.join(a, &.{ dir, what[1..end] }) });
-            continue;
-        }
+        if (std.mem.startsWith(u8, what, "\"")) continue;
         const list = own orelse continue;
         var end: usize = 0;
         while (end < what.len and (std.ascii.isAlphanumeric(what[end]) or what[end] == '_' or what[end] == '.')) end += 1;
@@ -222,6 +406,11 @@ fn fileId(a: std.mem.Allocator, io: Io, path: []const u8, store: []const u8) !u6
 /// (`targets/<target>/libhost.a`), but not the runner's host of another target (roc_target.zig
 /// `foreignHost`). Hidden directories (`.boink`, `.git`) are skipped.
 pub fn rocFiles(a: std.mem.Allocator, io: Io, root: []const u8, rel: []const u8, out: *std.ArrayList([]const u8)) !void {
+    return listFiles(a, io, root, rel, out, null);
+}
+
+/// `rocFiles`; with `links`, the links to a directory with a capital letter first.
+fn listFiles(a: std.mem.Allocator, io: Io, root: []const u8, rel: []const u8, out: *std.ArrayList([]const u8), links: ?*std.ArrayList([]const u8)) !void {
     var d = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ root, rel }), .{ .iterate = true }) catch return;
     defer d.close(io);
     var it = d.iterate();
@@ -229,11 +418,17 @@ pub fn rocFiles(a: std.mem.Allocator, io: Io, root: []const u8, rel: []const u8,
         if (e.name.len == 0 or e.name[0] == '.') continue;
         const name = if (rel.len == 0) try a.dupe(u8, e.name) else try std.fs.path.join(a, &.{ rel, e.name });
         switch (e.kind) {
-            .directory => try rocFiles(a, io, root, name, out),
+            .directory => try listFiles(a, io, root, name, out, links),
             .file, .sym_link => if (std.mem.endsWith(u8, e.name, ".roc") or
                 (std.mem.eql(u8, e.name, "libhost.a") and !roc_targetm.foreignHost(name, roc_targetm.host()))) try out.append(a, name),
             else => {},
         }
+        if (e.kind == .sym_link and std.ascii.isUpper(e.name[0])) if (links) |l| {
+            if (d.openDir(io, e.name, .{})) |sub| {
+                sub.close(io);
+                try l.append(a, name);
+            } else |_| {}
+        };
     }
 }
 
@@ -823,7 +1018,12 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };
-    const k = try key(a, io, o.app_dir, build_src, ver.stdout, boink);
+    const got = try sources(a, io, o.app_dir, build_src);
+    if (got.refusal) |r| {
+        try r.write(a, err);
+        return null;
+    }
+    const k = try key(a, io, build_src, got.files, ver.stdout, boink);
     const dir = try std.fmt.allocPrint(a, "{s}/.boink/{s}/runner/{x:0>16}", .{ o.app_dir, o.name, k });
     const exe = try std.fs.path.join(a, &.{ dir, try roc_targetm.runnerName(a, target) });
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
@@ -831,6 +1031,8 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
         try err.print(a, "boink: the plugin runner of {s} is not built yet (the key {x:0>16} is new)\n", .{ build_path, k });
         return error.RunnerNotBuilt;
     }
+    // The key holds each URL, so a runner that is there passed this check when it was built.
+    if (try urlRefusal(a, io, err, o, build_path, got.urls)) return null;
     try Io.Dir.cwd().createDirPath(io, dir);
     // One build of a key at a time: a second boink waits here, then finds the runner. The
     // lock goes with the process (as the stage lock, main.zig `stage`).
@@ -1023,34 +1225,126 @@ test "key: changes with Build.roc, roc, boink, and each file that the build read
     for ([_][]const u8{ "app", "up", "deep", "deeper" }) |d| try tmp.dir.createDirPath(io, d);
     const files = [_][2][]const u8{
         .{ "up/main.roc", "package [Up] { deep: \"../deep/main.roc\" }\n" },
-        .{ "up/Up.roc", "import \"../words.txt\" as words : Str\nUp :: [].{}\n" },
+        .{ "up/Up.roc", "import \"words.txt\" as words : Str\nUp :: [].{}\n" },
         .{ "deep/main.roc", "package [Deep] { deeper: \"../deeper/main.roc\", up: \"../up/main.roc\" }\n" },
         .{ "deeper/main.roc", "package [D] {}\n" },
-        .{ "words.txt", "a" },
+        .{ "up/words.txt", "a" },
         .{ "app/Helper.roc", "import Other\nHelper :: [].{}\n" },
         .{ "app/Other.roc", "Other :: [].{}\n" },
         .{ "app/app.roc", "app [main] {}\n" },
     };
     for (files) |f| try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
     const src = "app [build] { up: \"../up/main.roc\" }\nimport up.Up\nimport Helper\nbuild = Build.{}\n";
-    const k0 = try key(a, io, dir, src, "roc 1", 1);
-    try std.testing.expectEqual(k0, try key(a, io, dir, src, "roc 1", 1));
-    try std.testing.expect(k0 != try key(a, io, dir, src ++ "\n", "roc 1", 1));
-    try std.testing.expect(k0 != try key(a, io, dir, src, "roc 2", 1));
-    try std.testing.expect(k0 != try key(a, io, dir, src, "roc 1", 2));
+    const keyOf = struct {
+        fn f(al: std.mem.Allocator, at: []const u8, b: []const u8, roc: []const u8, boink: u64) !u64 {
+            const got = try sources(al, std.testing.io, at, b);
+            try std.testing.expect(got.refusal == null);
+            return key(al, std.testing.io, b, got.files, roc, boink);
+        }
+    }.f;
+    const k0 = try keyOf(a, dir, src, "roc 1", 1);
+    try std.testing.expectEqual(k0, try keyOf(a, dir, src, "roc 1", 1));
+    try std.testing.expect(k0 != try keyOf(a, dir, src ++ "\n", "roc 1", 1));
+    try std.testing.expect(k0 != try keyOf(a, dir, src, "roc 2", 1));
+    try std.testing.expect(k0 != try keyOf(a, dir, src, "roc 1", 2));
     // The app's own code that `Build.roc` does not import is no part of the runner.
     try tmp.dir.writeFile(io, .{ .sub_path = "app/app.roc", .data = "app [main] {}\n# x\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "up/notes.txt", .data = "x" });
-    try std.testing.expectEqual(k0, try key(a, io, dir, src, "roc 1", 1));
+    try std.testing.expectEqual(k0, try keyOf(a, dir, src, "roc 1", 1));
     // A package of a package of a package, an imported file, an imported module of a module.
     var last = k0;
-    for ([_][]const u8{ "up/Up.roc", "deeper/main.roc", "words.txt", "app/Other.roc" }) |f| {
+    for ([_][]const u8{ "up/Up.roc", "deeper/main.roc", "up/words.txt", "app/Other.roc" }) |f| {
         const had = try tmp.dir.readFileAlloc(io, f, a, .limited(1 << 16));
         try tmp.dir.writeFile(io, .{ .sub_path = f, .data = try std.mem.concat(a, u8, &.{ had, "\n" }) });
-        const k = try key(a, io, dir, src, "roc 1", 1);
+        const k = try keyOf(a, dir, src, "roc 1", 1);
         try std.testing.expect(k != last);
         last = k;
     }
+}
+
+test "sources: a package imports files of its own directory only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
+    for ([_][]const u8{ "app", "up/sub" }) |d| try tmp.dir.createDirPath(io, d);
+    for ([_][2][]const u8{
+        .{ "up/main.roc", "package [Up] {}\n" },
+        .{ "up/words.txt", "w" },
+        .{ "words.txt", "secret" },
+        .{ "up/sub/X.roc", "import \"../words.txt\" as w : Str\n" },
+    }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    const src = "app [build] { up: \"../up/main.roc\" }\n";
+    const good = try sources(a, io, dir, src);
+    try std.testing.expect(good.refusal == null);
+    try tmp.dir.writeFile(io, .{ .sub_path = "up/Up.roc", .data = "# x\nimport \"../words.txt\" as w : Str\n" });
+    const bad = try sources(a, io, dir, src);
+    var err: std.ArrayList(u8) = .empty;
+    try bad.refusal.?.write(a, &err);
+    try std.testing.expect(std.mem.indexOf(u8, err.items, "up/Up.roc:2:1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, err.items, "The package `../up/main.roc` imports the file `../words.txt` in Up.roc. That path is not inside the package directory") != null);
+    // The key does not read the refused file: it is not in the list.
+    for (bad.files) |f| try std.testing.expect(!std.mem.endsWith(u8, f.name, "../words.txt") or std.mem.indexOf(u8, f.path, "/up/words.txt") != null);
+    // A module that is a link out of the package is not read; a link to a directory is refused.
+    try tmp.dir.deleteFile(io, "up/Up.roc");
+    try tmp.dir.symLink(io, "../words.txt", "up/Out.roc", .{});
+    const out = try sources(a, io, dir, src);
+    try std.testing.expect(std.mem.indexOf(u8, out.refusal.?.text, "leaves the package directory") != null);
+    for (out.files) |f| try std.testing.expect(!std.mem.eql(u8, f.name, "Out.roc"));
+    try tmp.dir.deleteFile(io, "up/Out.roc");
+    try tmp.dir.symLink(io, "sub", "up/Again", .{});
+    try std.testing.expect(std.mem.indexOf(u8, (try sources(a, io, dir, src)).refusal.?.text, "the link `Again` to a directory") != null);
+}
+
+test "urlRefusal: the packages of a URL in roc's cache" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var env = std.process.Environ.Map.init(a);
+    try env.put("XDG_CACHE_HOME", top);
+    for ([_][]const u8{ "roc/packages/Aaa/inner", "roc/packages/Bbb", "outside" }) |d| try tmp.dir.createDirPath(io, d);
+    for ([_][2][]const u8{
+        .{ "roc/packages/Aaa/main.roc", "package [A] { inner: \"inner/main.roc\" }\n" },
+        .{ "roc/packages/Aaa/inner/main.roc", "package [I] { b: \"https://h/x-Bbb.tar.zst\" }\n" },
+        .{ "roc/packages/Aaa/in.txt", "i" },
+        .{ "roc/packages/Aaa/A.roc", "import \"in.txt\" as i : Str\n" },
+        .{ "roc/packages/Bbb/main.roc", "package [B] {}\n" },
+        .{ "outside/main.roc", "package [O] {}\n" },
+    }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    var err: std.ArrayList(u8) = .empty;
+    // Every package is in the cache, so roc (`false`) is not run.
+    const o: Options = .{ .roc = "false", .app_dir = top, .name = "app", .schema = "html", .env = &env };
+    const urls = [_][]const u8{"https://h/Aaa.tar.zst"};
+    try std.testing.expect(!try urlRefusal(a, io, &err, o, "Build.roc", &urls));
+    const Case = struct { file: []const u8, data: []const u8, want: []const u8 };
+    for ([_]Case{
+        .{ .file = "roc/packages/Bbb/B.roc", .data = "import \"../Aaa/in.txt\" as i : Str\n", .want = "The package `https://h/x-Bbb.tar.zst` imports the file `../Aaa/in.txt` in B.roc" },
+        .{ .file = "roc/packages/Aaa/inner/I.roc", .data = "import \"../in.txt\" as i : Str\n", .want = "That path is not inside the package directory" },
+        .{ .file = "roc/packages/Aaa/inner/main.roc", .data = "package [I] { o: \"../../../../outside/main.roc\" }\n", .want = "names the package `../../../../outside/main.roc`. That path is not inside the package directory" },
+        .{ .file = "roc/packages/Aaa/main.roc", .data = "package [A] { o: \"/x/main.roc\" }\n", .want = "That path is an absolute path" },
+    }) |c| {
+        const had = tmp.dir.readFileAlloc(io, c.file, a, .limited(1000)) catch null;
+        try tmp.dir.writeFile(io, .{ .sub_path = c.file, .data = c.data });
+        err.clearRetainingCapacity();
+        try std.testing.expect(try urlRefusal(a, io, &err, o, "Build.roc", &urls));
+        if (std.mem.indexOf(u8, err.items, c.want) == null) {
+            std.debug.print("{s}", .{err.items});
+            return error.TestUnexpectedResult;
+        }
+        if (had) |data| try tmp.dir.writeFile(io, .{ .sub_path = c.file, .data = data }) else try tmp.dir.deleteFile(io, c.file);
+    }
+    // A package that roc does not download.
+    err.clearRetainingCapacity();
+    if (builtin.os.tag == .windows) return;
+    try std.testing.expect(try urlRefusal(a, io, &err, o, "Build.roc", &.{"https://h/Ccc.tar.zst"}));
+    try std.testing.expect(std.mem.indexOf(u8, err.items, "roc did not download https://h/Ccc.tar.zst") != null);
 }
 
 test "buildId: the hash of the file, read again only when the file changes" {

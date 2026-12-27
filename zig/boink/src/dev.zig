@@ -1034,7 +1034,7 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     }
     w.code = code.items;
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;
-    for (try runnerm.sources(a, io, app_dir, build_src)) |f| try code.append(a, f.path);
+    for ((try runnerm.sources(a, io, app_dir, build_src)).files) |f| try code.append(a, f.path);
     for (try runnerm.pinSites(a, build_src)) |site| try code.append(a, try std.fs.path.join(a, &.{ app_dir, site.path }));
     w.code = code.items;
     const pdir = try std.fs.path.join(a, &.{ stage_dir, "plugins" });
