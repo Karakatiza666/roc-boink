@@ -24,7 +24,7 @@ pub const rows = [_]Row{
     .{ .name = "arm64musl", .os = .linux, .arch = .aarch64, .enabled = true },
     .{ .name = "x64mac", .os = .macos, .arch = .x86_64, .enabled = true },
     .{ .name = "arm64mac", .os = .macos, .arch = .aarch64, .enabled = true },
-    .{ .name = "x64win", .os = .windows, .arch = .x86_64, .exe_suffix = ".exe", .inputs = &.{ "libhost.a", "kernel32.lib" } },
+    .{ .name = "x64win", .os = .windows, .arch = .x86_64, .exe_suffix = ".exe", .inputs = &.{ "libhost.a", "kernel32.lib" }, .enabled = true },
 };
 
 /// The target of the export program (platforms/web/export.roc), until static export has the
@@ -94,7 +94,7 @@ test "rows: each name, system, suffix and inputs" {
     try std.testing.expectEqualStrings("x64musl", export_target);
 }
 
-test "find: the enabled rows, on Linux and macOS" {
+test "find: the enabled rows" {
     try std.testing.expectEqualStrings("x64musl", find(.linux, .x86_64).?.name);
     const arm = find(.linux, .aarch64) orelse return error.NoArm64Row;
     try std.testing.expectEqualStrings("arm64musl", arm.name);
@@ -102,7 +102,9 @@ test "find: the enabled rows, on Linux and macOS" {
     try std.testing.expectEqualStrings("x64mac", mac.name);
     const arm_mac = find(.macos, .aarch64) orelse return error.NoArm64MacRow;
     try std.testing.expectEqualStrings("arm64mac", arm_mac.name);
-    try std.testing.expect(find(.windows, .x86_64) == null);
+    const win = find(.windows, .x86_64) orelse return error.NoX64WinRow;
+    try std.testing.expectEqualStrings("x64win", win.name);
+    try std.testing.expect(find(.windows, .aarch64) == null);
     try std.testing.expect(find(.freebsd, .x86_64) == null);
     try std.testing.expect(find(.linux, .riscv64) == null);
 }

@@ -1,6 +1,7 @@
 //! The system layer of the plugin host: the only calls of the operating system that
 //! main.zig makes. One file for each system, with the same functions.
 
+const std = @import("std");
 const builtin = @import("builtin");
 
 /// An output stream of the runner; the value is its POSIX file descriptor.
@@ -9,7 +10,7 @@ pub const Stream = enum(u8) { stdout = 1, stderr = 2 };
 const sys = switch (builtin.os.tag) {
     .linux => @import("sys_linux.zig"),
     .macos => @import("sys_macos.zig"),
-    // .windows => @import("sys_windows.zig"), (step P6 of docs/design/plugin-hosts-design.md)
+    .windows => @import("sys_windows.zig"),
     else => @compileError("the plugin host has no system layer for this system"),
 };
 
@@ -26,3 +27,13 @@ pub const exit = sys.exit;
 /// The soft stack limit of the process (`ulimit -s`) in bytes; null when it has none or the
 /// system has no such limit.
 pub const stackLimit = sys.stackLimit;
+/// Runs `f` on a new thread with a stack of `size` bytes and waits; `f` ends the process.
+/// False when the thread cannot start.
+pub const runThread = if (@hasDecl(sys, "runThread")) sys.runThread else stdThread;
+
+/// Linux (an `mmap` stack with a guard page) and macOS (`pthread_create` of libSystem).
+fn stdThread(size: usize, comptime f: fn () noreturn) bool {
+    const t = std.Thread.spawn(.{ .stack_size = size }, f, .{}) catch return false;
+    t.join();
+    return true;
+}

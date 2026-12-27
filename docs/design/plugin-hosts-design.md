@@ -85,10 +85,10 @@ x64win or x64mingw: the boink tool uses x64win, and its host links with no C lib
 | File | Content |
 |---|---|
 | `platforms/plugin/host/main.zig` | The Roc ABI (`roc_alloc`, `roc_dealloc`, `roc_realloc`, `roc_dbg`, `roc_expect_failed`, `roc_crashed`), the line buffer, `roc_read_line`, `roc_write_line`, `fail`, the allocator over pages. No OS call. `pub fn main` for Zig's start code |
-| `platforms/plugin/host/sys.zig` | `read(buf) isize`, `write(fd, bytes)`, `pages(len) ?[*]u8`, `unpages(p, len)`, `exit(code) noreturn`. A `switch (builtin.os.tag)` to one of the three files below |
+| `platforms/plugin/host/sys.zig` | `read(buf) isize`, `write(stream, bytes)`, `pages(len) ?[*]u8`, `unpages(p, len)`, `exit(code) noreturn`, `stackLimit() ?usize`, `runThread(size, f) bool`. A `switch (builtin.os.tag)` to one of the three files below. `runThread` is `std.Thread` on Linux and macOS; Windows has its own |
 | `platforms/plugin/host/sys_linux.zig` | `std.os.linux` syscalls, as today |
 | `platforms/plugin/host/sys_macos.zig` | `extern "c"` `read`, `write`, `mmap`, `munmap`, `_exit`, `getrlimit` from libSystem (roc links `libSystem.tbd`). Zig links libc on macOS in all cases, so these are the declarations of `std.c` |
-| `platforms/plugin/host/sys_windows.zig` | kernel32: `GetStdHandle`, `ReadFile`, `WriteFile`, `VirtualAlloc`, `VirtualFree`, `ExitProcess`. `ERROR_BROKEN_PIPE` from `ReadFile` is the end of the input |
+| `platforms/plugin/host/sys_windows.zig` | kernel32: `GetStdHandle`, `ReadFile`, `WriteFile`, `GetLastError`, `VirtualAlloc`, `VirtualFree`, `ExitProcess`, `CreateThread`, `WaitForSingleObject`. `ERROR_BROKEN_PIPE` from `ReadFile` is the end of the input |
 
 The protocol, the memory cap (1 GiB) and the exit codes (0, 3 crash, 4 memory) stay the same on every target.
 
@@ -99,9 +99,11 @@ Today the host has its own `_start` in x86_64 asm and applies its own relocation
 | Option | Per target work | Risk | Proposal |
 |---|---|---|---|
 | A: keep own entry | asm `_start` for aarch64; `main` for macOS; `mainCRTStartup` for Windows | Three hand-written entries, no TLS set up, so no thread | no |
-| B: Zig's start code, as `platforms/boink-tool/host/main.zig` | `pub fn main` in the library root; `pie = true` on Linux; export `mainCRTStartup` on Windows (copy of the boink tool's) | Proven on all five targets by the boink tool with the same pin | yes |
+| B: Zig's start code, as `platforms/boink-tool/host/main.zig` | `pub fn main` in the library root; `pie = true` on Linux; on Windows an own `mainCRTStartup` (P6: see below) | Proven on all five targets by the boink tool with the same pin | yes |
 
 With B the host does not need `relocate` and the naked `entry`. The comptime check for x86_64 Linux goes away. A test binary still has the test runner's entry.
+
+Windows (found in P6): Zig's Windows start code (`WinStartup` in `std/start.zig`) ends with `ntdll.RtlExitUserProcess`, and `std.Thread` on Windows calls `NtCreateThreadEx`. The boink tool imports ntdll, so it can use them; the runner must import kernel32 only. So on Windows the host exports its own `mainCRTStartup`, which starts the Roc thread with kernel32 `CreateThread`. A root declaration `wWinMainCRTStartup` stops `std/start.zig` from exporting its entry. The host has no `threadlocal` variable, so it does not need Zig's TLS directory (`os/windows/tls.zig`).
 
 ### 4.3 The stack
 
@@ -109,7 +111,7 @@ With B the host does not need `relocate` and the naked `entry`. The comptime che
 |---|---|
 | Linux | the soft `ulimit -s`, usually 8 MiB |
 | macOS | 8 MiB |
-| Windows | 1 MiB (lld-link default; roc gives no `/stack:`) |
+| Windows | 64 MiB reserved (`SizeOfStackReserve` 0x4000000 in the runners that roc links; found in P6) |
 
 A plugin with deep recursion (the markdown parser, mermaid) can overflow on Windows where it passes on Linux. Decided (Q3): the host runs `roc_plugin_main` on one thread with a stack of at least 8 MiB on every target, so all OSes have the same lower limit. 8 MiB keeps today's Linux limit. Zig's start code sets up TLS, so `std.Thread` works with no C library on Linux. A stack overflow ends the runner with no reply; boink already reports that as PLUGIN CRASH with the exit status.
 
@@ -126,9 +128,9 @@ A plugin with deep recursion (the markdown parser, mermaid) can overflow on Wind
 
 | Point | Rule |
 |---|---|
-| Entry | `mainCRTStartup`, as the boink tool host |
-| Imports | `kernel32.dll` only. `kernel32.lib` is made by `scripts/boink-tool-win-libs.sh platforms/plugin/targets/x64win` (it makes `ntdll.lib` too; the plugin target lists only `kernel32.lib`) |
-| Symbols that MSVC-ABI code can need | `__chkstk` (big stack frames) comes from compiler_rt. `_fltused` (any float code) is not in compiler_rt: the host exports it (`export var _fltused: c_int = 0`). The boink tool app has no float code, so this was never tested. A link check of a plugin with `F64` (mermaid) proves it |
+| Entry | `mainCRTStartup` of the host (section 4.2), not Zig's start code. The runner is a console program (Subsystem CUI) |
+| Imports | `kernel32.dll` only. `zig build plugin-host` makes `platforms/plugin/targets/x64win/kernel32.lib` with `scripts/boink-tool-win-libs.sh <dir> kernel32` (P6 added the list of libraries; with no list it makes kernel32 and ntdll, as before). build.zig makes one for each `.lib` input of an enabled row |
+| Symbols that MSVC-ABI code can need | `__chkstk` (big stack frames) and `_fltused` (float code) come from the compiler_rt that the host bundles. compiler_rt exports a weak `_fltused` for Windows with no C library (`lib/compiler_rt.zig`), so the host does not export one. P6: `examples/docs_md` (markdown and mermaid, with `F64`) links for x64win at `--opt=dev` and at `--opt=speed`, and imports kernel32.dll only |
 | Line ends | The host calls `ReadFile` and `WriteFile`, no C runtime, so no text mode and no CR is added. A line ends at `\n`. boink writes `\n` only |
 | A `Build.roc` with CRLF | `headerLocations`, `pinSites`, `useAt`, `webAt` split on `\n`. Each must ignore a `\r` at the end of a line. Unit tests with CRLF text |
 | Paths to roc | Plain absolute or relative paths, never `\\?\`. A path from `realPathFileAlloc` is not given to roc |
@@ -248,7 +250,7 @@ macOS runners are scarce: the `plugin` job runs only when `ci/macos-jobs` names 
 | `roc-boink-plugin` | `targets/{x64musl,arm64musl,x64mac,arm64mac,x64win}/libhost.a`, `targets/x64win/kernel32.lib`. `release-plugin.sh` already reads the targets from `main.roc`; it must also copy the extra inputs of a target (the `.lib` files) |
 | Normalization | `release-normalize.py` handles ELF archives today. Mach-O and COFF members of a static library: as for the boink tool hosts (`release-boink-tool.sh` stages and normalizes all five) |
 | Notices | `kernel32.lib` comes from mingw-w64 `.def` files: the notice that `roc-boink-tool` has for it. The host has no musl: the `musl` notice of `release-plugin.sh` can stay or go (Zig's compiler_rt ports) |
-| Size | `libhost.a` with Zig's start code (local build, before normalization): x64musl 449,476 B and arm64musl 458,370 B at P3; 449,532 B and 458,418 B after the stack fix; x64mac 301,000 B and arm64mac 305,408 B at P5. Before P2 x64musl was 432,548 B. Estimate: the bundle grows about four times in raw size. Not measured. The growth is accepted (Q7). P9 adds a `perf/sizes.tsv` row for the bundle with no budget. The roc per-package default limit is 10 MB decompressed; the estimate is far under it |
+| Size | `libhost.a` with Zig's start code (local build, before normalization): x64musl 449,476 B and arm64musl 458,370 B at P3; 449,532 B and 458,418 B after the stack fix; x64mac 301,000 B and arm64mac 305,408 B at P5. At P6: x64musl 449,644 B, arm64musl 458,458 B, x64mac 301,472 B, arm64mac 305,464 B, x64win 623,964 B, `kernel32.lib` 376,510 B. Before P2 x64musl was 432,548 B. Estimate: the bundle grows about four times in raw size. Not measured. The growth is accepted (Q7). P9 adds a `perf/sizes.tsv` row for the bundle with no budget. The roc per-package default limit is 10 MB decompressed; the estimate is far under it |
 | `package.toml` | tags: drop `linux`; add `macos`, `windows` |
 | URLs and manifest | No change of form: one platform bundle for all targets, as `roc-boink-tool` |
 | Build steps | `release-platforms.sh` `plugin_steps` stays `tools/zig/zig build plugin-host` (it builds all targets) |
@@ -377,8 +379,8 @@ P1 and P2 can land before or after these designs. When `styles` lands, `plugin-s
 
 ## 14. Not verified
 
-- No host was built for a new target, and no runner was linked for one. The claims rest on the boink tool, which links with the same pin and the same roc linkers.
-- `_fltused` and other MSVC symbols in plugin code: not tried.
+- No runner of a new target was run (P8 does it). P3, P5 and P6 built each host and linked each runner on Linux.
+- `_fltused` and other MSVC symbols in plugin code: tried at link time only (P6). Not run.
 - `Io.File.MultiReader` with a deadline on Windows pipes: read in Zig 0.17's source only.
 - Whether roc's default target on macOS and Windows is the one we want: not tried. boink passes `--target=` so it does not matter.
-- Sizes of the four new hosts: estimated from the x64musl host only.
+- The size of the bundle: not measured (P9).

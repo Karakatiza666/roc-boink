@@ -20,6 +20,7 @@
 //! The web's export platform (platforms/web/export.roc) has this host too, through
 //! platforms/web/host/export.zig.
 const std = @import("std");
+const builtin = @import("builtin");
 const abi = @import("roc_platform_abi.zig");
 const sys = @import("sys.zig");
 
@@ -248,14 +249,34 @@ extern fn roc_plugin_main(version: u32) callconv(.c) i32;
 /// The protocol version that boink and this host speak (zig/boink/src/plugin.zig).
 const protocol = 1;
 
-/// The entry of Zig's start code. (A test binary has the test runner's entry.)
+/// The entry of Zig's start code on Linux and macOS. (A test binary has the test runner's
+/// entry.)
 pub fn main() void {
-    const t = std.Thread.spawn(.{ .stack_size = stackSize(sys.stackLimit()) }, run, .{}) catch fail("crash", "the runner cannot start its thread", 3);
-    // `run` ends the process.
-    t.join();
+    start();
 }
 
-fn run() void {
+/// The entry on Windows. roc links an x64win program with lld-link `/subsystem:console` and
+/// no `/entry`, so lld-link looks for `mainCRTStartup`. Zig's Windows start code is not used:
+/// it calls ntdll, and the runner imports kernel32 only.
+fn mainCRTStartup() callconv(.withStackAlign(.c, 1)) noreturn {
+    start();
+}
+
+/// A `wWinMainCRTStartup` in the root stops std/start.zig from exporting its own Windows entry
+/// (see `mainCRTStartup`). Nothing exports or calls it.
+pub const wWinMainCRTStartup = mainCRTStartup;
+
+comptime {
+    if (builtin.os.tag == .windows) @export(&mainCRTStartup, .{ .name = "mainCRTStartup" });
+}
+
+fn start() noreturn {
+    if (!sys.runThread(stackSize(sys.stackLimit()), run)) fail("crash", "the runner cannot start its thread", 3);
+    // `run` ends the process.
+    sys.exit(3);
+}
+
+fn run() noreturn {
     const code = roc_plugin_main(protocol);
     sys.exit(@intCast(code & 0xff));
 }

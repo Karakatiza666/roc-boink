@@ -12,7 +12,7 @@ muts = [
     ("rows: arm64musl is not enabled", ".arch = .aarch64, .enabled = true },\n    .{ .name = \"x64mac\"", ".arch = .aarch64 },\n    .{ .name = \"x64mac\""),
     ("rows: x64mac is not enabled", ".os = .macos, .arch = .x86_64, .enabled = true },", ".os = .macos, .arch = .x86_64 },"),
     ("rows: arm64mac is not enabled", ".os = .macos, .arch = .aarch64, .enabled = true },", ".os = .macos, .arch = .aarch64 },"),
-    ("rows: x64win is enabled", '.inputs = &.{ "libhost.a", "kernel32.lib" } },', '.inputs = &.{ "libhost.a", "kernel32.lib" }, .enabled = true },'),
+    ("rows: x64win is not enabled", '.inputs = &.{ "libhost.a", "kernel32.lib" }, .enabled = true },', '.inputs = &.{ "libhost.a", "kernel32.lib" } },'),
     ("rows: a wrong arch", '"arm64mac", .os = .macos, .arch = .aarch64', '"arm64mac", .os = .macos, .arch = .x86_64'),
     ("inputs: no kernel32.lib", '&.{ "libhost.a", "kernel32.lib" }', '&.{"libhost.a"}'),
     ("find: every system gets x64musl", "    for (rows) |row| if (row.enabled and", "    if (rows.len > 0) return rows[0];\n    for (rows) |row| if (row.enabled and"),

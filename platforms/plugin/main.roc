@@ -38,6 +38,12 @@ platform ""
 			inputs: ["libhost.a", app],
 			output: Exe,
 		},
+		# x64win links with lld-link /nodefaultlib: the import library of kernel32.dll, the
+		# one DLL that the host calls, comes after the app.
+		x64win: {
+			inputs: ["libhost.a", app, "kernel32.lib"],
+			output: Exe,
+		},
 	}
 
 import plugin.BoinkPlugin exposing [Diag, Env, Input, Opt, Output, Started, Use]

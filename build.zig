@@ -204,10 +204,22 @@ pub fn build(b: *std.Build) void {
                 .pic = true,
                 .strip = true,
             }) });
-            // A static PIE (the Linux targets): the start code applies its relocations.
+            // A static PIE (the Linux targets): the start code applies its relocations. On
+            // Windows the host has its own `mainCRTStartup` (platforms/plugin/host/main.zig).
             plugin_host.pie = row.os == .linux;
             plugin_host.bundle_compiler_rt = true;
             place_plugin.addCopyFileToSource(plugin_host.getEmittedBin(), b.fmt("platforms/plugin/targets/{s}/libhost.a", .{row.name}));
+            // The import libraries of the row (x64win: kernel32.lib), from Zig's mingw-w64 .def
+            // files, as the boink tool platform makes its own.
+            for (row.inputs) |input| {
+                if (!std.mem.endsWith(u8, input, ".lib")) continue;
+                const libs = b.addSystemCommand(&.{"scripts/boink-tool-win-libs.sh"});
+                libs.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+                const dir = libs.addOutputDirectoryArg("libs");
+                libs.addArg(input[0 .. input.len - ".lib".len]);
+                libs.addFileInput(b.path("scripts/boink-tool-win-libs.sh"));
+                place_plugin.addCopyFileToSource(dir.path(b, input), b.fmt("platforms/plugin/targets/{s}/{s}", .{ row.name, input }));
+            }
         }
         plugin_host_step.dependOn(&place_plugin.step);
         const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host }) });
