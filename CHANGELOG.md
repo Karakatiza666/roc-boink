@@ -14,6 +14,7 @@
 
 ### New
 
+- DVUI: `boink dev` on an app of a checkout (`platforms/dvui/main.roc`) works on Linux: it builds the window host first. Before, it ended with `AccessDenied`, because that platform builds only an archive. On other systems it now says what to do.
 - Blitz: `Desktop.open!` and links work on macOS (`open`) and Windows (`ShellExecuteW`), and `Desktop.notify!` on macOS (`osascript`). On Windows `notify!` is `OpenFailed` with that reason. Before, all of them started `xdg-open` or `notify-send`. Built from Linux and never run on macOS or Windows.
 - A phone app sets its own icon and launch image: `APP_ICON` and `LAUNCH_IMAGE` (PNG files) for `apk.sh`, `--icon` and `--launch-image` for `ios.sh link`. The iOS options have not been run on a Mac.
 - `apk.sh` uses the NDK toolchain of the machine, not only the Linux one. Only Linux has been tried.

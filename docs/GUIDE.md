@@ -2989,7 +2989,7 @@ boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Em
 
 ## Run a DVUI app in dev mode
 
-`boink dev` builds a DVUI app, opens its window, watches its files and sends each change to the running app. The header of `app.roc` names the release bundle of the platform, as `boink new --platform=dvui` writes it, so it needs only `roc` and `boink`.
+`boink dev` builds a DVUI app, opens its window, watches its files and sends each change to the running app. The header of `app.roc` names the release bundle of the platform, as `boink new --platform=dvui` writes it, so it needs only `roc` and `boink`. An app of a checkout of the repository (header `platforms/dvui/main.roc`) also runs, on Linux: boink builds the window host first ([docs/dvui](dvui/README.md#develop-with-boink-dev)).
 
 ```sh
 boink new my-app --platform=dvui

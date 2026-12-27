@@ -4079,6 +4079,20 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
     }
     for (runs) |run| addWindowInputs(b, run);
     test_step.dependOn(&runs[1].step);
+
+    // `boink dev` on an app of this checkout (no window): after the window runs.
+    const checkout = b.addSystemCommand(&.{ "scripts/dev-dvui-checkout.sh", roc });
+    checkout.has_side_effects = true;
+    checkout.stdio = .inherit;
+    useBoink(checkout);
+    checkout.step.dependOn(&runs[1].step);
+    if (target.result.os.tag == .linux) test_step.dependOn(&checkout.step);
+    const checkout_step = b.step("dvui-dev-checkout", "boink dev on a DVUI app of this checkout: the window host is built and the dev build starts (scripts/dev-dvui-checkout.sh)");
+    const alone = b.addSystemCommand(&.{ "scripts/dev-dvui-checkout.sh", roc });
+    alone.has_side_effects = true;
+    alone.stdio = .inherit;
+    useBoink(alone);
+    checkout_step.dependOn(&alone.step);
 }
 
 fn addWindowInputs(b: *std.Build, run: *std.Build.Step.Run) void {

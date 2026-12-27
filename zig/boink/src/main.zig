@@ -4278,6 +4278,7 @@ test {
     _ = @import("urlscheme.zig");
     _ = @import("macosgpu.zig");
     _ = @import("dvuigpu.zig");
+    _ = @import("dvuidev.zig");
     _ = @import("known.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
