@@ -2,6 +2,7 @@
 import Drawer
 import Logo
 import Menu
+import Menus
 import Nav
 import Search
 import SearchField
@@ -11,48 +12,74 @@ import Site
 # The header: the logo and the two menus on the page, the tools on the poster. The pointer goes
 # through it where it has nothing, so that a disc under it can be held.
 #
-# Below 800px the header is one line: the logo, the search field, one menu and the button of the
-# drawer. The field covers the logo while it is in use (`searching:` in app.css). Escape sets
-# `search.shut`, because the field keeps the focus. The next key, a click or a blur clears it.
+# Below 800px the header is one line: the logo, the search field, both menu buttons and the button of
+# the drawer. While the field has the focus it covers the logo, and the menu buttons go, so that it
+# reaches the burger (`searching:` in app.css). Escape sets `search.shut`, because the field keeps the
+# focus. The next key, a click or a blur clears it.
+#
+# A menu and the list of the search are never both open: the field closes the menus, and what opens
+# a menu closes the list.
+#
+# A mouse or a pen over a button opens its menu (Menus.roc). The blocks with `<boink:every>` are its
+# timers: each starts when its block comes, and goes with it.
 Props : { group : Str, track : Str }
-Binds : { menu : [Closed, Docs, Tutorial], drawer : [Closed, Open, ToSearch], search : Search.State }
+Binds : { menus : Menus.State, drawer : [Closed, Open, Closing, ToSearch], search : Search.State }
 
-flip : [Closed, Docs, Tutorial], [Closed, Docs, Tutorial] -> [Closed, Docs, Tutorial]
-flip = |now, one| if (now == one) Closed else one
+## A button of a menu. The open one joins the field of its menu.
+menu_button : Bool -> Str
+menu_button = |open| "h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small -outline-offset-6 hover:no-underline ${if open "bg-field text-on" else ""}"
 </script>
 
-<header class="pointer-events-none relative z-20 flex h-16 mid:h-[72px]">
-	<a class="pointer-events-auto ml-[22px] flex w-[116px] items-center gap-4 text-[19px] leading-6 font-extrabold tracking-[-.02em] mid:ml-6 mid:w-[100px] desk:ml-12 full:w-[116px]" href={Site.url("/")}><Logo /><span>Boink</span></a>
+<header class="pointer-events-none relative z-20 flex h-16 mid:h-[72px] mid:px-(--side)">
+	<a class="pointer-events-auto ml-2.5 flex w-11 items-center justify-center gap-4 text-[19px] leading-6 font-extrabold tracking-[-.02em] mid:ml-6 mid:w-[100px] mid:justify-start desk:ml-12 full:w-[116px]" href={Site.url("/")}><Logo /><span class="max-mid:sr-only">Boink</span></a>
 	<div class={"search pointer-events-auto relative min-w-0 flex-1 mid:hidden noscript:invisible ${if search.shut "shut" else ""}"}>
-		<label class="absolute inset-0 z-10 flex items-center bg-bg px-1 motion-safe:transition-[left,padding] motion-safe:duration-200 searching:-left-[138px] searching:pl-(--m)">
+		<label class="absolute inset-0 z-10 flex items-center bg-bg px-1 motion-safe:transition-[left,padding] motion-safe:duration-200 searching:-left-[54px] searching:pl-(--m)">
 			<span class="sp sp-search flex h-11 w-full items-center gap-2 border-b border-rule before:shrink-0 before:text-[20px] focus-within:border-b-2">
-				<SearchField id="search" class="h-full w-full min-w-0 appearance-none rounded-none bg-transparent outline-none placeholder:text-soft placeholder:opacity-100 [@container_page_(width<375px)]:not-searching:placeholder:text-transparent [&::-webkit-search-cancel-button]:hidden" bind:search={search} bind:menu={menu} />
+				<SearchField id="search" class="h-full w-full min-w-0 appearance-none rounded-none bg-transparent outline-none placeholder:text-soft placeholder:opacity-100 [@container_page_(width<375px)]:not-searching:placeholder:text-transparent [&::-webkit-search-cancel-button]:hidden" bind:search={search} bind:menus={menus} />
 			</span>
 		</label>
 	</div>
-	<nav class="pointer-events-auto flex" aria-label="Main">
-		<button type="button" id="docs-button" aria-expanded={menu == Docs} aria-controls="docs-menu"
-			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small -outline-offset-6 hover:no-underline ${if menu == Docs "bg-field text-on" else ""} ${if group == "" "" else "max-mid:hidden"}"}
-			onclick={|_| menu = flip(menu, Docs)}>Docs</button>
-		<Menu id="docs-menu" name="Docs" unit="Pages" rows={Nav.docs_rows} group={group} open={menu == Docs} bind:menu={menu} />
-		<button type="button" id="tutorial-button" aria-expanded={menu == Tutorial} aria-controls="tutorial-menu"
-			class={"h-16 px-2.5 text-body font-semibold mid:h-[72px] mid:px-1.5 mid:text-small -outline-offset-6 hover:no-underline ${if menu == Tutorial "bg-field text-on" else ""} ${if group == "" "max-mid:hidden" else ""}"}
-			onclick={|_| menu = flip(menu, Tutorial)}>Tutorial</button>
-		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group={track} open={menu == Tutorial} bind:menu={menu} />
+	<nav class="pointer-events-auto flex max-mid:beside-search:hidden" aria-label="Main">
+		<button type="button" id="docs-button" aria-expanded={menus.shown == Docs} aria-controls="docs-menu"
+			class={menu_button(menus.shown == Docs)}
+			onhover={|over| {
+				menus = Menus.hover_button(menus, Docs, over)
+				if menus.shown != Closed { search = Search.hide(search) }
+			}}
+			onclick={|e| {
+				menus = Menus.click(menus, Docs, e.kind)
+				search = Search.hide(search)
+			}}>Docs</button>
+		<Menu id="docs-menu" name="Docs" unit="Pages" rows={Nav.docs_rows} group={group} open={menus.shown == Docs} bind:menus={menus} />
+		<button type="button" id="tutorial-button" aria-expanded={menus.shown == Tutorial} aria-controls="tutorial-menu"
+			class={menu_button(menus.shown == Tutorial)}
+			onhover={|over| {
+				menus = Menus.hover_button(menus, Tutorial, over)
+				if menus.shown != Closed { search = Search.hide(search) }
+			}}
+			onclick={|e| {
+				menus = Menus.click(menus, Tutorial, e.kind)
+				search = Search.hide(search)
+			}}>Tutorial</button>
+		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group={track} open={menus.shown == Tutorial} bind:menus={menus} />
+		{#if menus.pending == Leaving}<boink:every ms="150" on={|_| menus = Menus.elapse(menus)} />{:else if menus.pending != Idle}<boink:every ms="80" on={|_| {
+			menus = Menus.elapse(menus)
+			if menus.shown != Closed { search = Search.hide(search) }
+		}} />{/if}
 	</nav>
 	<button type="button" id="drawer-button" aria-label="Menu" aria-haspopup="dialog" aria-expanded={drawer == Open} aria-controls="drawer" class="sp sp-burger pointer-events-auto mr-3.5 flex h-16 w-11 items-center justify-center text-[24px] leading-none -outline-offset-6 hover:no-underline mid:hidden noscript:hidden"
 		onclick={|_| {
-			menu = Closed
+			menus = Menus.closed
 			drawer = Open
 		}}></button>
 	<a href="#drawer" aria-label="Menu" class="sp sp-burger pointer-events-auto mr-3.5 hidden h-16 w-11 items-center justify-center text-[24px] leading-none -outline-offset-6 hover:no-underline max-mid:noscript:flex"></a>
-	<div class="absolute inset-x-0 top-6 hidden max-w-[1632px] grid-cols-12 gap-x-(--g) px-(--m) text-small text-on mid:grid">
+	<div class="absolute inset-x-0 top-6 hidden grid-cols-12 gap-x-(--g) px-[calc(var(--side)+var(--m))] text-small text-on mid:grid">
 		<div class="col-[8/11] -my-1 w-full max-w-44 justify-self-end noscript:invisible wide:col-[9/11]">
-			<SearchField id="search-wide" class="pointer-events-auto block h-8 w-full appearance-none rounded-none border-b border-onsoft bg-field shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] placeholder:text-onsoft placeholder:opacity-100 focus:border-b-2" bind:search={search} bind:menu={menu} />
+			<SearchField id="search-wide" class="pointer-events-auto block h-8 w-full appearance-none rounded-none border-b border-onsoft bg-field shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] placeholder:text-onsoft placeholder:opacity-100 focus:border-b-2" bind:search={search} bind:menus={menus} />
 		</div>
 		<button type="button" data-theme-switch class="pointer-events-auto col-[11] min-w-11 justify-self-start bg-field text-left shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)]"><span class="when-light">Dark</span><span class="when-dark">Light</span><span class="sr-only"> theme</span></button>
 		<a class="pointer-events-auto col-[12] min-w-11 justify-self-end bg-field shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] wide:justify-self-start" href={Site.repo}>GitHub</a>
 	</div>
 	<SearchResults bind:search={search} />
-	<Drawer group={group} track={track} bind:drawer={drawer} />
+	<Drawer bind:drawer={drawer} />
 </header>

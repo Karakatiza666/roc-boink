@@ -24,6 +24,10 @@ Search :: {}.{
 	chosen : State -> Str
 	chosen = |s| if (shown(s) and s.status == Done and !s.hits.is_empty()) "search-hit-${s.at.to_str()}" else ""
 
+	## A menu of the header opens: the list goes.
+	hide : State -> State
+	hide = |s| { ..s, open: Bool.False }
+
 	## The field has another text.
 	typed : State -> State
 	typed = |s| { ..s, open: Bool.True, shut: Bool.False, at: 0 }

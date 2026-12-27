@@ -111,6 +111,51 @@ try {
     (context) => context.route('**/search-index.json', (r) => (fail ? r.abort() : r.continue())),
   );
 
+  await on(wide, '/docs/boink/model', async (page) => {
+    const open = async () => [
+      (await look(page)).shown,
+      await page.locator('#docs-menu').isVisible(),
+      await page.locator('#tutorial-menu').isVisible(),
+    ];
+    await page.click('#search-wide');
+    await page.keyboard.type('each');
+    await settle(page);
+    await page.hover('#docs-button');
+    await settle(page);
+    equal('a menu that hover opens closes the list', await open(), [false, true, false]);
+    await page.keyboard.type('s');
+    await settle(page);
+    equal('typing closes the menu', await open(), [true, false, false]);
+    await page.click('#tutorial-button');
+    await settle(page);
+    equal('a clicked menu closes the list', await open(), [false, false, true]);
+    await page.click('#search-wide');
+    await settle(page);
+    equal('the field closes the menu', await open(), [true, false, false]);
+  });
+
+  for (const width of [320, 390]) {
+    await on({ viewport: { width, height: 700 }, hasTouch: true }, '/docs/boink/model', async (page) => {
+      const header = async () => [
+        await page.locator('#docs-button').isVisible(),
+        await page.locator('#tutorial-button').isVisible(),
+        Math.round((await page.locator('.search label').boundingBox()).width),
+      ];
+      const closed = await header();
+      equal(`both menu buttons, ${width}px`, closed.slice(0, 2), [true, true]);
+      await page.tap('#search');
+      await settle(page);
+      const burger = await page.locator('#drawer-button').boundingBox();
+      equal(`the field in use reaches the burger, ${width}px`, await header(), [false, false, Math.round(burger.x)]);
+      await page.keyboard.type('each');
+      await settle(page);
+      await page.touchscreen.tap(width / 2, 690);
+      await page.evaluate(() => document.activeElement.blur());
+      await settle(page);
+      equal(`the buttons come back with the focus gone, ${width}px`, (await header()).slice(0, 2), [true, true]);
+    });
+  }
+
   // Typed before the app has mounted: the app's message of the query reaches nobody.
   const early = await browser.newContext(wide);
   await early.route('**/*.wasm', async (r) => {
