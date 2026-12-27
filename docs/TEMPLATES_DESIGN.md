@@ -503,7 +503,9 @@ Which form a `{@render}` takes is decided before the types are known, in this or
 | The snippet's number of parameters is not the slot's number of arguments; content between the tags for a `children` slot that takes arguments | at the use |
 | More than one root for a slot that is the whole body of a block, or that the component forwards into such a slot | at the second root |
 | A write of a slot argument or of a part of one; `select=` on an `{#each}` over a slot argument | in content |
-| Two renders of one slot with different numbers of arguments; a slot render that is not a call (`{@render name}`); a slot in a part of an `{#await}` | in the component |
+| Two renders of one slot with different numbers of arguments; a slot in a part of an `{#await}` | in the component |
+
+A slot render without the parentheses (`{@render name}`) reads `name` as a value. A slot is not a value, so the error is `NOT IN SCOPE`, not `SLOT`.
 
 | Target | How a slot is built | Test |
 |---|---|---|
