@@ -85,6 +85,9 @@ pub const Merge = gen.Static.Merge;
 pub const FileResult = struct {
     /// False: no live part of the app uses the template, so nothing of it is in the wasm.
     in_wasm: bool,
+    /// The browser's version of the module needs no content: only static content uses the template, and
+    /// no Roc code names its `view` or `ops`.
+    gone: bool = false,
     /// The whole file is live for this one reason (R3, R4); `parts` has that one row.
     whole: ?Reason,
     parts: []const Part,
@@ -98,7 +101,7 @@ pub const FileResult = struct {
     pub fn forGen(r: FileResult, a: Allocator, titles: bool) E!gen.Static {
         var parts: std.ArrayList(u32) = .empty;
         for (r.parts) |p| if (r.isStatic(p.open)) try parts.append(a, p.open);
-        return .{ .parts = parts.items, .merges = r.merges, .titles = titles };
+        return .{ .parts = parts.items, .merges = r.merges, .titles = titles, .gone = r.gone };
     }
 
     /// The browser's version of the element at `open` has no children.
@@ -1308,6 +1311,11 @@ const Pass = struct {
 
     fn done(p: *Pass) E!Result {
         const out = try p.a.alloc(FileResult, p.files.len);
+        // `roots` read the uses of a `view`.
+        var ops: std.StringHashMapUnmanaged(void) = .empty;
+        try opsIn(p.a, p.app.app_roc, &ops);
+        for (p.app.modules) |m| try opsIn(p.a, m, &ops);
+        for (p.files) |*f| try opsIn(p.a, f.in.src, &ops);
         for (p.files, out) |*f, *o| {
             const whole = p.wholeWhy(f);
             if (f.used) if (whole) |w| {
@@ -1321,7 +1329,7 @@ const Pass = struct {
                     return x.open < y.open;
                 }
             }.lt);
-            o.* = .{ .in_wasm = f.used, .whole = if (f.used) whole else null, .parts = f.parts.items, .merges = &.{} };
+            o.* = .{ .in_wasm = f.used, .gone = !f.used and !f.broken and f.role == .component and !ops.contains(f.in.module), .whole = if (f.used) whole else null, .parts = f.parts.items, .merges = &.{} };
         }
         for (p.files, out) |*f, *o| {
             // A merged case is an empty element, so each of its components has to be one too.
@@ -1406,6 +1414,20 @@ fn viewsIn(a: Allocator, src: []const u8, out: *std.ArrayList([]const u8)) E!voi
         var it = std.mem.tokenizeAny(u8, l["import ".len..], " \t\r[,]");
         const m = it.next() orelse continue;
         while (it.next()) |w| if (eql(u8, w, "as") or eql(u8, w, "view")) try out.append(a, m);
+    }
+}
+
+/// Each `Module` of a `Module.ops` in a text.
+fn opsIn(a: Allocator, src: []const u8, out: *std.StringHashMapUnmanaged(void)) E!void {
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, src, at, "ops")) |k| {
+        at = k + 3;
+        const b = std.mem.trimEnd(u8, src[0..k], " \t\r\n");
+        if (b.len == 0 or b[b.len - 1] != '.') continue;
+        const m = std.mem.trimEnd(u8, b[0 .. b.len - 1], " \t\r\n");
+        var s = m.len;
+        while (s > 0 and isWord(m[s - 1])) s -= 1;
+        if (s < m.len) try out.put(a, m[s..], {});
     }
 }
 

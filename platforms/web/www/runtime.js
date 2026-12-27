@@ -3355,6 +3355,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     sendPort,
     onPort: (name, f) => outPorts.set(name, f),
     onPortCall: (name, f) => portCalls.set(name, f),
+    // `boink dev` of an exported site (dev-client.js).
+    site,
     // `boink dev` level 2 (dev-client.js): `f(exports)` calls `dev_specs`, then its ops are
     // applied. The static render is the build's markup after it, so the law check stops.
     devApply: (f) => {

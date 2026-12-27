@@ -179,6 +179,8 @@ pub const Parts = struct {
     mark: []const u8 = first_mark,
     /// Not "": there are no parts, for this source prints views itself (`printsViews`).
     why: []const u8 = "",
+    /// The program has all of the text (`--whole`): there is no file of parts.
+    whole: bool = false,
     map: std.StringArrayHashMapUnmanaged(Part) = .empty,
     /// The template that adds, and how many it has.
     module: []const u8 = "",
@@ -225,8 +227,12 @@ pub const Parts = struct {
         return o.items;
     }
 
-    /// The page `body` of the program with the parts in their places.
-    pub fn expand(p: *const Parts, a: Allocator, body: []const u8) E![]const u8 {
+    /// The page `body` of the program with the parts in their places. Null: the mark is left in it, a
+    /// placeholder that has no part. No source of the app has the word, so it is a fault, of boink or of
+    /// a part file of another build, and the page would lack that text.
+    pub fn expand(p: *const Parts, a: Allocator, body: []const u8) E!?[]const u8 {
+        // No parts: all of the text is in the program, and may have the word.
+        if (p.whole) return body;
         const open = try std.fmt.allocPrint(a, "<" ++ holder ++ " {s}=\"", .{p.mark});
         const end = "</" ++ holder ++ ">";
         var o: std.ArrayList(u8) = .empty;
@@ -237,6 +243,7 @@ pub const Parts = struct {
             const q = std.mem.indexOfScalarPos(u8, body, from, '"') orelse break;
             const part = p.map.get(body[from..q]) orelse continue;
             if (!std.mem.startsWith(u8, body[q..], "\">")) continue;
+            if (p.marked(body[at..i])) return null;
             try o.appendSlice(a, body[at..i]);
             at = q + 2;
             if (std.mem.startsWith(u8, body[at..], end)) {
@@ -245,9 +252,14 @@ pub const Parts = struct {
             } else try o.appendSlice(a, part.html);
             from = at;
         }
+        if (p.marked(body[at..])) return null;
         if (at == 0) return body;
         try o.appendSlice(a, body[at..]);
         return o.items;
+    }
+
+    fn marked(p: *const Parts, html: []const u8) bool {
+        return std.mem.indexOf(u8, html, p.mark) != null;
     }
 
     /// The file: a line with the mark (and `why`), then for each part a line `NAME BYTES BYTES` (`-`: no
@@ -372,16 +384,17 @@ fn prose(src: []const u8, ns: []const parse.Node, word: []const u8) usize {
 }
 
 /// A hash of the code of a generated module: its text without the lines that are only a comment, which
-/// have the hash of the source and the places in it. With the same hash for each module of the copy
-/// (and the same other files), the program is the same: `boink dev` (E9) need not build it again.
+/// have the hash of the source and the places in it. Such a line counts, so the lines that roc names in
+/// a warning are the same too. With the same hash for each module of the copy (and the same other
+/// files), the program is the same and need not be built again (rebuild.zig).
 pub fn codeHash(module: []const u8) u64 {
     var h = std.hash.Wyhash.init(0);
     var lines = std.mem.splitScalar(u8, module, '\n');
     // A line of a string that goes over lines starts with `\\`.
-    while (lines.next()) |l| if (!std.mem.startsWith(u8, std.mem.trimStart(u8, l, " \t"), "#")) {
-        h.update(l);
+    while (lines.next()) |l| {
+        if (!std.mem.startsWith(u8, std.mem.trimStart(u8, l, " \t"), "#")) h.update(l);
         h.update("\n");
-    };
+    }
     return h.final();
 }
 
@@ -523,11 +536,18 @@ test "parts: names, namespaces, what stays; the file; expand" {
     for ([_][]const u8{ "", "x", file[0 .. file.len - 2] }) |bad| try testing.expectEqual(null, try Parts.read(a, bad));
 
     try testing.expectEqualStrings(
-        "<i>1</i><p>a\n&lt;b<br></p>-<p>a\n&lt;b<br></br></p>-a\n&lt;b<b>a\n&lt;b</b>&lt;wbr boink-part=\"Intro.0\"&gt;<wbr boink-part=\"Intro.9\"><wbr boink-part=\"Intro.0\" id=\"k\">",
-        try q.expand(a, "<i>1</i><wbr boink-part=\"Intro.0\">-<wbr boink-part=\"Intro.0\"></wbr>-<wbr boink-part=\"Intro.1\">&lt;wbr boink-part=\"Intro.0\"&gt;<wbr boink-part=\"Intro.9\"><wbr boink-part=\"Intro.0\" id=\"k\">"),
+        "<i>1</i><p>a\n&lt;b<br></p>-<p>a\n&lt;b<br></br></p>-a\n&lt;b<b>a\n&lt;b</b>-",
+        (try q.expand(a, "<i>1</i><wbr boink-part=\"Intro.0\">-<wbr boink-part=\"Intro.0\"></wbr>-<wbr boink-part=\"Intro.1\">-")).?,
     );
+    // The mark is left: as text, an unknown name, another attribute; before a part and after it.
+    for ([_][]const u8{ "&lt;wbr boink-part=\"Intro.0\"&gt;", "<wbr boink-part=\"Intro.9\">", "<wbr boink-part=\"Intro.0\" id=\"k\">" }) |left| {
+        try testing.expectEqual(null, try q.expand(a, left));
+        try testing.expectEqual(null, try q.expand(a, try std.mem.concat(a, u8, &.{ left, "<wbr boink-part=\"Intro.0\">" })));
+        try testing.expectEqual(null, try q.expand(a, try std.mem.concat(a, u8, &.{ "<wbr boink-part=\"Intro.0\">", left })));
+        try testing.expectEqualStrings(left, (try (Parts{ .whole = true }).expand(a, left)).?);
+    }
     // Not once more in what came in.
-    try testing.expectEqualStrings("<g>a\n&lt;b<br></br></g>", try q.expand(a, "<wbr boink-part=\"Intro.2\"></wbr>"));
+    try testing.expectEqualStrings("<g>a\n&lt;b<br></br></g>", (try q.expand(a, "<wbr boink-part=\"Intro.2\"></wbr>")).?);
 
     // A second compile of the template, and of no other.
     p.begin("Int");
@@ -562,6 +582,8 @@ test "the mark is in no source; an app that prints views" {
 test "codeHash: comments are no code" {
     const m = "## a\nx = \"# b\"\n\t# c\ny =\n\t\\\\# d\n";
     try testing.expectEqual(codeHash(m), codeHash("## z\nx = \"# b\"\n\t# zz\ny =\n\t\\\\# d\n"));
+    // A line more moves the lines of a warning.
+    try testing.expect(codeHash(m) != codeHash("## a\n## b\nx = \"# b\"\n\t# c\ny =\n\t\\\\# d\n"));
     try testing.expect(codeHash(m) != codeHash("## a\nx = \"# z\"\n\t# c\ny =\n\t\\\\# d\n"));
     try testing.expect(codeHash(m) != codeHash("## a\nx = \"# b\"\n\t# c\ny =\n\t\\\\# z\n"));
 }

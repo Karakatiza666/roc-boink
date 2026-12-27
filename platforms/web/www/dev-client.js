@@ -9,6 +9,10 @@
 //   specs  {build, seq, data}      level 2: new markup with no build. The dev host (`dev_specs`)
 //                                  builds the new op list and mounts the view again with its
 //                                  model, so the state stays
+//   pages  {pages}                 static export (`.export`): only pages have new files, the app is the
+//                                  same. The page takes its text from its own file (`fresh` of
+//                                  pages.js), with no load, so all of its state stays. `hello` has the
+//                                  number too, and so has the URL of this file (none: 0)
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
 // a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
 // next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
@@ -21,6 +25,7 @@
 // (`app.lazy(box, place)`, the runtime's hook of the spec runner).
 // The overlay and the notice are children of <html>, after <body>, so not in the app's DOM.
 const build = Number(new URL(import.meta.url).searchParams.get('build'));
+let pages = Number(new URL(import.meta.url).searchParams.get('pages'));
 const events = new EventSource('/__boink/events');
 let seq = 0;
 const KEY = 'boink-dev-keep';
@@ -165,6 +170,22 @@ async function applySpecs(s) {
   }
 }
 
+// The files of the pages are those of build step `n`.
+async function newPages(n) {
+  if ((n ?? pages) === pages) return;
+  pages = n;
+  show('');
+  const site = (await app(4000))?.site;
+  // pages.js is beside the wasm, and the same module as the app's.
+  const wasm = document.querySelector('link[as=fetch][href$=".wasm"]')?.href;
+  try {
+    if (!site || !wasm || !(await (await import(new URL('pages.js', wasm).href)).fresh(site))) return location.reload();
+  } catch {
+    return location.reload();
+  }
+  console.info(`boink dev: pages ${n}: new text, the same app`);
+}
+
 events.addEventListener('hello', (e) => {
   const s = JSON.parse(e.data);
   if (s.build !== build) location.reload();
@@ -174,6 +195,7 @@ events.addEventListener('hello', (e) => {
       report();
       restoreLazy();
     }
+    newPages(s.pages);
     show(s.error);
     applySpecs(s.specs);
   }
@@ -188,4 +210,5 @@ events.addEventListener('fail', (e) => {
   console.error(`boink dev: build failed\n${text}`);
   show(text);
 });
+events.addEventListener('pages', (e) => newPages(JSON.parse(e.data).pages));
 events.addEventListener('specs', (e) => applySpecs(JSON.parse(e.data)));
