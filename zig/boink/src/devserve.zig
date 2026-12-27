@@ -113,6 +113,21 @@ pub const Server = struct {
         return s;
     }
 
+    /// `start` on `opts.port`, else on the next port that is free: `tries` ports in all.
+    /// `error.AddressInUse` when each one is in use. `opts.port` is not 0.
+    pub fn startRange(gpa: std.mem.Allocator, io: Io, opts: Options, tries: u16) !*Server {
+        var o = opts;
+        var left = tries;
+        while (true) {
+            return start(gpa, io, o) catch |e| {
+                left -|= 1;
+                if (e != error.AddressInUse or left == 0 or o.port == std.math.maxInt(u16)) return e;
+                o.port += 1;
+                continue;
+            };
+        }
+    }
+
     pub fn port(s: *const Server) u16 {
         return s.listener.socket.address.getPort();
     }
@@ -1344,6 +1359,19 @@ test "at most 64 connections, a head of at most 16 KiB, and stop with open pages
     var r = extra.reader(tio, &buf);
     try testing.expectEqualStrings("HTTP/1.1 503 Service Unavailable\r\n", try r.interface.takeDelimiterInclusive('\n'));
     // `deinit` stops the server with these still open.
+}
+
+test "a range of ports: the next free one, and an error at its end" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    const taken = f.s.port();
+    // `taken` is a port the system picked: the ports after it are free, or the range skips them.
+    const opts: Options = .{ .port = taken, .www = "w", .out = "o" };
+    try testing.expectError(error.AddressInUse, Server.startRange(testing.allocator, tio, opts, 1));
+    const next = try Server.startRange(testing.allocator, tio, opts, 20);
+    defer next.stop();
+    try testing.expect(next.port() > taken and next.port() - taken < 20);
 }
 
 test "a port in use is refused; a stopped server's port is free again" {
