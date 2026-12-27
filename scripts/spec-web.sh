@@ -1077,7 +1077,7 @@ EOF
 	# JF4: the handler modifiers dropped: a `|prevent` handler that does not call preventDefault
 	# (the checkbox's `change` comes), a `|stop` handler that is not the last on the path.
 	served_mutant 'a |prevent handler does not prevent' tests/parity/specs/mods_plain.scm expect-text platforms/web/www/runtime.js '    if (flags & 8) e?.preventDefault();' ''
-	served_mutant 'a |stop handler is not the last' tests/parity/specs/mods_plain.scm expect-text platforms/web/www/runtime.js 'const h = flags & 16 ? null : n[HANDLERS]?.[type];' 'const h = n[HANDLERS]?.[type];'
+	served_mutant 'a |stop handler is not the last' tests/parity/specs/mods_plain.scm expect-text platforms/web/www/runtime.js 'const hs = flags & 16 ? null : n[HANDLERS];' 'const hs = n[HANDLERS];'
 	# FM10: the number field's bad-input marker dropped (bad text reads as empty, `Bind.entry`'s
 	# `Empty`), and a `select multiple` that sends its first chosen value only.
 	served_mutant 'the runtime drops the bad-input marker' tests/parity/specs/typed_binds.scm expect-text platforms/web/www/runtime.js "t?.validity?.badInput ? '\\x15' : " ''
