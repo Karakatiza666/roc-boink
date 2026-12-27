@@ -35,12 +35,14 @@
 #   KEYSTORE          your key store file; signs the release APK and the AAB
 #   KEY_ALIAS, KEYSTORE_PASSWORD, KEY_PASSWORD (default KEYSTORE_PASSWORD): the key in KEYSTORE
 # `release` and `bundle` need the first four.
-# ABI: arm64-v8a or x86_64. Needs the NDK (ANDROID_NDK_HOME), the SDK (ANDROID_HOME), Java 21, Gradle.
+# ABI: arm64-v8a or x86_64. Needs the NDK (ANDROID_NDK_HOME, of Linux, macOS or Windows with a POSIX shell), the SDK (ANDROID_HOME), Java 21, Gradle.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 export ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
 NDK=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}
-BIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+# An NDK has one prebuilt toolchain, the one of the machine it was downloaded for: linux-x86_64,
+# darwin-x86_64 (also on Apple silicon) or windows-x86_64.
+for BIN in "$NDK"/toolchains/llvm/prebuilt/*/bin; do break; done
 GRADLE=${GRADLE:-gradle}
 # minSdk of host/app/build.gradle.kts.
 API=29
@@ -51,6 +53,7 @@ triple() { case $1 in arm64-v8a) echo aarch64-linux-android ;; x86_64) echo x86_
 # JNI_OnLoad the only export (engine/libboink_app.map), unreached code dropped (A0-REPORT.md).
 # An app that uses core GpuDevice: libboink_gpu.a, pulled in by its table (the engine's reference is weak).
 link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
+	[ -d "$BIN" ] || die "no NDK toolchain in $NDK (set ANDROID_NDK_HOME)"
 	mkdir -p "$5/stripped"
 	set --  "$@" ""
 	gpu=""
