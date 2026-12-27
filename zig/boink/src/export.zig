@@ -22,6 +22,7 @@ const hostsm = @import("hosts.zig");
 const pluginm = @import("plugin.zig");
 const statichtml = @import("statichtml.zig");
 const routesm = @import("routes.zig");
+const app_pathm = @import("app_path.zig");
 
 /// A page as the program lists it (core `App.export`): its URL without the base, the directory
 /// of its route, its value of `pages` as text, and the directory of the page that the URL opens.
@@ -116,7 +117,7 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
     defer p.mr.deinit();
     const say = struct {
         fn f(al: Allocator, ioo: Io, e: *std.ArrayList(u8), opt: Options, page: []const u8, title: []const u8, text: []const u8) !void {
-            const file = if (page.len == 0) "app.roc" else try std.fmt.allocPrint(al, "{s}/Page.boink", .{page});
+            const file = if (page.len == 0) app_pathm.name else try std.fmt.allocPrint(al, "{s}/Page.boink", .{page});
             const src = Io.Dir.cwd().readFileAlloc(ioo, try std.fs.path.join(al, &.{ opt.app_dir, file }), al, .limited(16 << 20)) catch "";
             var d: diagm.Diag = .{ .gpa = al, .file = try routesm.shown(al, opt.app_dir, file), .src = src };
             // The values come from `pages`; a crash has no place.
