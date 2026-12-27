@@ -46,7 +46,8 @@
     .group = .{ .tag = "column" },
     // Each element of the host. `attrs`: its live state attributes, besides `attributes`.
     .elements = .{
-        .{ .name = "window" },
+        // `latency`: of the main window, read at start (`Dvui.latency`).
+        .{ .name = "window", .attrs = .{"latency"} },
         .{ .name = "column" },
         // A column that holds a form's fields: Enter in its text input, or a click of its
         // `submit` button, sends it `submit`.
@@ -463,6 +464,7 @@
         .{ .name = "motion", .value = "Style.motion_wire({value})", .module = "dvui.Style", .words = .{ "fade", "vertical", "horizontal" }, .doc = "Style.Motion: Fade, Vertical, Horizontal" },
         .{ .name = "placement", .value = "Style.placement_wire({value})", .module = "dvui.Style", .words = .{ "below", "above", "start", "end" }, .doc = "Style.Placement: Above, Below, Start, End" },
         .{ .name = "layout", .value = "Style.layout_engine_wire({value})", .module = "dvui.Style", .words = .{ "auto", "css", "dvui" }, .doc = "Style.LayoutEngine: Css, Dvui (the static word auto: the default)" },
+        .{ .name = "latency", .tag = "window", .value = "Style.latency_wire({value})", .module = "dvui.Style", .words = .{ "low", "smooth" }, .doc = "Style.Latency: Low (the default), Smooth; of the main window" },
         .{ .name = "branch", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "open", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         // The invalid look: the error border, and the invalid flag for screen readers. The form

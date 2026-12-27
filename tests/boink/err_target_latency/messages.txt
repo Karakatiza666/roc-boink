@@ -1,0 +1,7 @@
+── ● UNKNOWN ATTRIBUTE ── B.boink:4:17
+
+4 | <window><column latency="smooth"><label>a</label></column></window>
+                    ^
+
+`latency` is not an attribute of `<column>` in the dvui target.
+
