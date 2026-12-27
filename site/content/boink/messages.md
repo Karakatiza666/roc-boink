@@ -37,7 +37,7 @@ boink reports each message under a title, with the file, line and column and a s
 | `SELECT` | `select` without `select={field}` on the `{#each}` |
 | `LAZY TARGET`, `LAZY PLACE`, `LAZY OPTION`, `LAZY HANDLER`, `WINDOW GONE` | A lazy list where it cannot be, a wrong option, or the old `window=`. Follow the message |
 | `MATCH`, `MATCH ELSE`, `MATCH BRANCH`, `MATCH WRITE`, `MATCH EACH` | Parts of `{#match}`. Use `{:case _}`, put braces on a branch that writes, and do not write a read-only payload |
-| `AWAIT`, `AWAIT KEY`, `AWAIT TASK`, `AWAIT EACH`, `AWAIT TARGET` | Parts of `{#await}`: no task, a key that cannot be compared, a write in a read-only value, or a platform without it |
+| `AWAIT`, `AWAIT KEY`, `AWAIT TASK`, `AWAIT EACH` | Parts of `{#await}`: no task, a key that cannot be compared, or a write in a read-only value |
 | `VIEW KEY`, `RENDER TYPE` | `{@render e}` cannot compare its value, or got a view with state. Add `key=`, or render at the root |
 | `SNIPPET`, `SNIPPET TYPE`, `ARGUMENT TYPE`, `RENDER` | Two snippets with one name, a missing type, or wrong arguments |
 | `REC ARG`, `REC EDGE`, `REC PLACE` | A recursive part breaks a rule. Render the next level from an `{#each}`, and pass shared parameters unchanged |

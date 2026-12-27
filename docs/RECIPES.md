@@ -646,7 +646,7 @@ Guide: [docs/dvui/README.md](dvui/README.md) (setup, the window host, headless t
 
 ## 7. macOS
 
-`packages/macos` (the `Mac` vocabulary of AppKit views and its template schema), `platforms/macos` (the Roc platform, the Zig engine adapter and the Swift AppKit host). Examples: `examples/macos/` (`counter`, `counter`, `todos`, `contacts`). An app is one `App` value as on the other platforms, and gives its view as template ops: `main = App.{ init!, view, ops }`. Templates use the macOS schema from the app's platform line, so the same `boink` compiles them; `{#await}` is an error on macOS (`AWAIT TARGET`).
+`packages/macos` (the `Mac` vocabulary of AppKit views and its template schema), `platforms/macos` (the Roc platform, the Zig engine adapter and the Swift AppKit host). Examples: `examples/macos/` (`counter`, `todos`, `contacts`). An app is one `App` value as on the other platforms, and gives its view as template ops: `main = App.{ init!, view, ops }`. Templates use the macOS schema from the app's platform line, so the same `boink` compiles them; `{#await}` works there too (`examples/macos/search`).
 
 On any machine you can check the templates and build the engine library for Apple silicon:
 
