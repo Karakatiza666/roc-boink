@@ -56,4 +56,4 @@ A dialog can close without your code, by Escape or by a button in `<form method=
 
 ## Closing the window
 
-A [`<boink:leave>`](/docs/boink/boink-leave) element is active while it is mounted and its condition is true. Closing the window or quitting then opens a dialog that asks "Discard unsaved changes?" with Discard and Cancel.
+A [`<boink:leave>`](/docs/boink/boink-leave) element is active while it is mounted and its condition is true. Closing the window or quitting then opens a dialog that asks "Discard unsaved changes?" with Discard and Cancel. A window with its own `on_close` handler runs that handler instead of opening the dialog.

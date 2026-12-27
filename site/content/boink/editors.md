@@ -2,7 +2,7 @@
 description: "Set up VS Code, Zed or another editor for .boink files with the Boink language server."
 ---
 
-`boink lsp` is the language server of `.boink` files. Each release of Boink has a plugin for VS Code and one for Zed, and another editor can start the server itself.
+`boink lsp` is the language server of `.boink` files. Each release of Boink has an extension for VS Code. The extension for Zed is in the repository. Another editor can start the server itself.
 
 ## What you get
 
