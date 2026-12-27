@@ -337,7 +337,6 @@ Nav :: {}.{
 						("keys", "Keys"),
 						("server-rendering", "Server rendering"),
 						("deploy", "Deploy"),
-						("static-export", "Static export"),
 					],
 				},
 				{
