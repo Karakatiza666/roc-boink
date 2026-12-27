@@ -28,36 +28,36 @@
 # note: web/game.js.raw 22528 and web/game.js.br 6592 (record 22286 / 6510), web/render.js.raw 13184 and web/render.js.br 4288 (record 13012 / 4245): the indirect dispatch and draw ops (P7A), measured by hand; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-25 for P7.
 # note: web/game.js.raw 25024 and web/game.js.br 7424 (record 24734 / 7331), web/gpu.js.raw 16256 and web/gpu.js.br 5056 (record 16045 / 4950): Gpu.send! and Gpu.wait! on the web (SB3) and GPU timestamps (SB6), measured by hand; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-25.
 # note: W11 (Worker fork-join, perf-010, by hand, no systemd-run, 2026-12-26, on perf-w11w 15568e54): every web wasm row grows by 2313 to 2385 B over the record (web/speed/jsbench.wasm 2742 B, web/size/tree.wasm.br 1126 B): roc_fork_join, roc_kernel and the HostTurn glue of steps 1 to 3 (counter 93029 to 95181), and the web fork code of step 5 (fork_run, lane_run, the join in `service`; counter 95181 to 95360, +179 B). The 16 rows over budget get the measurement as the record and measured + 1 %, rounded up to 64 B, as the budget, approved by the user on 2026-12-26 (perf/feature-costs.tsv, W11).
-# commit: 073bbf0f dirty
-# date: 2026-12-27T08:39:15Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 7.95 14.28 17.73
+# commit: 91c08581 dirty
+# date: 2026-12-27T09:22:07Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 9.55 9.64 12.75
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.15.1, boink 0.0.9
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter_l3.wasm	95460	96320
-web/size/jsbench_l3.wasm	119691	120832
-web/size/todomvc_l3.wasm	139357	140672
-web/size/stress_l3.wasm	183889	185664
-web/size/api_l3.wasm	521397	522688
-web/size/form.wasm	269890	272512
-web/size/storage_l3.wasm	168599	170176
-web/size/shared_l3.wasm	119251	120384
-web/size/outer.wasm	94433	95296
-web/size/widgets_l3.wasm	260601	263168
-web/size/jsbench.wasm	111800	112832
-web/size/todomvc.wasm	118582	119680
-web/size/contacts.wasm	112239	113280
-web/size/routes.wasm	316931	320000
-web/speed/jsbench.wasm	129638	130816
-web/size/parts.wasm	123737	-
-web/size/slots_nested.wasm	124479	-
-web/size/render_value.wasm	108373	-
-web/size/tree.wasm	110172	111168
-web/size/tree.wasm.br	41681	42112
-web/runtime.js.raw	97244	97280
-web/runtime.js.br	25128	25152
+web/size/counter_l3.wasm	95484	96320
+web/size/jsbench_l3.wasm	119715	120832
+web/size/todomvc_l3.wasm	139381	140672
+web/size/stress_l3.wasm	183913	185664
+web/size/api_l3.wasm	521421	522688
+web/size/form.wasm	269914	272512
+web/size/storage_l3.wasm	168623	170176
+web/size/shared_l3.wasm	119275	120384
+web/size/outer.wasm	94457	95296
+web/size/widgets_l3.wasm	260625	263168
+web/size/jsbench.wasm	111824	112832
+web/size/todomvc.wasm	118606	119680
+web/size/contacts.wasm	112263	113280
+web/size/routes.wasm	316955	320000
+web/speed/jsbench.wasm	129668	130816
+web/size/parts.wasm	123761	-
+web/size/slots_nested.wasm	124503	-
+web/size/render_value.wasm	108397	-
+web/size/tree.wasm	110196	111168
+web/size/tree.wasm.br	41716	42112
+web/runtime.js.raw	97272	97280
+web/runtime.js.br	25149	25152
 web/router.js.raw	8331	8384
 web/router.js.br	2638	2688
 web/stream.js.raw	4731	4800
@@ -74,7 +74,7 @@ web/render.js.raw	13179	13184
 web/render.js.br	4321	4416
 web/controls.js.raw	3211	3264
 web/controls.js.br	1292	1344
-tool/boink.x86_64-linux	5705192	5762176
+tool/boink.x86_64-linux	5714408	5762176
 dvui/headless/libhost.a	4315504	-
 dvui/window/libhost.a	9872858	-
 dvui/arm64glibc/headless/libhost.a	3829712	-
