@@ -11,6 +11,7 @@
 #   wave 4: releases, outside, axprobe
 #   wave 5: keysprobe, probe
 # stubprobe (MSP1), boinktool (TL1), macrepro (RB1) and gpu (GPU15) need only select: each starts at once, on its own runner.
+# plugin needs select and the Linux job plugin-pages (its reference pages).
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
 name: macos
@@ -43,6 +44,7 @@ jobs:
       probe: ${{ steps.pick.outputs.probe }}
       stubprobe: ${{ steps.pick.outputs.stubprobe }}
       boinktool: ${{ steps.pick.outputs.boinktool }}
+      plugin: ${{ steps.pick.outputs.plugin }}
       devmode: ${{ steps.pick.outputs.devmode }}
       apps: ${{ steps.pick.outputs.apps }}
       checks: ${{ steps.pick.outputs.checks }}
@@ -86,6 +88,7 @@ jobs:
             out probe has probe
             out stubprobe has stubprobe
             out boinktool has boinktool
+            out plugin has plugin
             out devmode has devmode
             out apps list app
             out checks lines edit edit-mutant ax ax-mutant shot window keys tab tab-mutant pin-mutant fade-in-mutant reduce-motion-mutant swap-reduce-mutant swap-edge-mutant disclose-layout-mutant spring-mutant play-reduce-mutant
@@ -1166,6 +1169,64 @@ jobs:
             .tmp/macos/*.err
           retention-days: 7
 
+  # The reference of the job `plugin`: scripts/plugin-smoke.sh on Linux x64, whose pages of
+  # examples/docs_md the Mac must make byte for byte.
+  plugin-pages:
+    needs: select
+    if: needs.select.outputs.plugin == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: plugin-smoke
+        shell: bash
+        run: scripts/plugin-smoke.sh 2>&1 | tee plugin-pages.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin-pages
+          path: build/plugin-smoke/pages.txt
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-plugin-pages
+          path: |
+            *.log
+            build/plugin-smoke/*.log
+          retention-days: 7
+
+  # The plugin runner on macOS (docs/design/plugin-hosts-design.md 7.2): real Build.roc builds
+  # for arm64mac (scripts/plugin-smoke.sh builds boink and the hosts here); the x64mac runner
+  # runs under Rosetta when the runner has it, else it only links.
+  plugin:
+    needs: [select, plugin-pages]
+    if: needs.select.outputs.plugin == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-pages
+          path: .tmp/pages-x64musl/
+      - name: plugin-smoke
+        shell: bash
+        env:
+          SMOKE_REF: .tmp/pages-x64musl/pages.txt
+        run: scripts/plugin-smoke.sh 2>&1 | tee plugin-smoke.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-plugin
+          path: |
+            *.log
+            build/plugin-smoke/*.log
+            build/plugin-smoke/pages.txt
+          retention-days: 7
+
   # TL1, the Talon install of boink on macOS (scripts/boink-tool-mac.sh ci): the boink tool hosts, then
   # roc build --opt=speed of the stub app for arm64mac with no SDK (roc's lld and libSystem.tbd), otool -L,
   # codesign -v and its unsigned mutant, boink --version, and boink check of a todomvc copy compared with
@@ -1409,7 +1470,7 @@ jobs:
   # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, gpu, stubprobe, boinktool, devmode, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, gpu, stubprobe, boinktool, devmode, outside, safari, plugin-pages, plugin]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

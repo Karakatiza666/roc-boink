@@ -1,0 +1,169 @@
+# The plugin runner (Build.roc) on the targets that the development machine cannot run
+# (docs/design/plugin-hosts-design.md 7.2). Runs only by hand (workflow_dispatch), on free
+# runners only. Each job runs scripts/plugin-smoke.sh.
+#   hosts       ubuntu-latest: what the Windows job cannot build: the web host, the plugin
+#               hosts, the archived boink.exe (scripts/release-tools.sh build-one) and the
+#               Exe test plugin banner.exe.
+#   x64musl     ubuntu-latest, the control: it builds all itself. Its pages of
+#               examples/docs_md are the reference of the other two.
+#   arm64musl   ubuntu-24.04-arm: it builds all itself.
+#   x64win      windows-latest (Git Bash): the pinned roc, and the files of `hosts`.
+# The macOS job is `plugin` of macos.yml (ci/macos-jobs).
+name: plugin-targets
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: plugin-targets-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.tmp/zig-global-cache
+jobs:
+  hosts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: The web host, the plugin hosts, boink.exe and banner.exe
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/ci-logs dist/platforms/web dist/platforms/plugin
+          tools/zig/zig build host plugin-host 2>&1 | tee .tmp/ci-logs/host.log
+          bash scripts/release-tools.sh build-one x86_64-windows 2>&1 | tee .tmp/ci-logs/tools.log
+          cp .tmp/release-tools/build/x86_64-windows/bin/boink.exe dist/
+          tools/zig/zig build-exe -target x86_64-windows-gnu -O ReleaseSafe -femit-bin=dist/banner.exe tests/plugin/exe/banner.zig
+          cp -r platforms/web/targets dist/platforms/web/
+          cp -r platforms/plugin/targets dist/platforms/plugin/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin-windows
+          path: dist/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-hosts
+          include-hidden-files: true
+          path: '.tmp/ci-logs/*.log'
+          retention-days: 7
+
+  x64musl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: plugin-smoke
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          scripts/plugin-smoke.sh 2>&1 | tee .tmp/ci-logs/smoke.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin-pages
+          path: build/plugin-smoke/pages.txt
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-x64musl
+          include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            build/plugin-smoke/*.log
+            build/plugin-smoke/pages.txt
+          retention-days: 7
+
+  arm64musl:
+    needs: [x64musl]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-pages
+          path: .tmp/pages-x64musl/
+      - name: plugin-smoke
+        env:
+          SMOKE_REF: .tmp/pages-x64musl/pages.txt
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          scripts/plugin-smoke.sh 2>&1 | tee .tmp/ci-logs/smoke.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-arm64musl
+          include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            build/plugin-smoke/*.log
+            build/plugin-smoke/pages.txt
+          retention-days: 7
+
+  x64win:
+    needs: [hosts, x64musl]
+    if: ${{ !cancelled() && needs.hosts.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The pages are compared byte for byte: no CRLF in the checkout.
+      - name: LF line ends
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      # The pinned nightly (.roc-version), its Windows asset, as blitz-targets.yml x64mingw.
+      - name: Fetch Roc
+        run: |
+          set -euo pipefail
+          nightly=$(sed 's/^nightly-//' .roc-version)
+          mkdir -p .tmp/dl/roc-unzip
+          curl -sSfL -o .tmp/dl/roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
+          mkdir -p tools/roc
+          # 7-Zip, not unzip: the runner image 20261207.648 has no unzip in Git Bash (run 48596908083).
+          7z x -y -o.tmp/dl/roc-unzip .tmp/dl/roc.zip > /dev/null
+          cp "$(find .tmp/dl/roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
+          tools/roc/roc.exe version
+      - name: python3 on PATH
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/shim"
+          printf '#!/bin/sh\nexec python "$@"\n' > "$HOME/shim/python3"
+          chmod +x "$HOME/shim/python3"
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-windows
+          path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-pages
+          path: .tmp/pages-x64musl/
+      - name: plugin-smoke
+        env:
+          SMOKE_REF: .tmp/pages-x64musl/pages.txt
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          cp -r dist/platforms/. platforms/
+          BOINK=dist/boink.exe BANNER=dist/banner.exe scripts/plugin-smoke.sh 2>&1 | tee .tmp/ci-logs/smoke.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-x64win
+          include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            build/plugin-smoke/*.log
+            build/plugin-smoke/pages.txt
+          retention-days: 7

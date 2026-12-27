@@ -261,6 +261,16 @@ An app names its platform by the URL of the bundle, in its header, and Roc downl
 
 `roc-boink-plugin-api` (the package of `packages/plugin`) and `roc-boink-plugin` (the platform of `platforms/plugin`, `"kind": "platform"`) are made by `scripts/release-plugin.sh`. The platform's `main.roc` names the API by its release URL, and the host is in `targets/TARGET/libhost.a` for each target of `main.roc`. A plugin's `Build.roc` names both URLs: `pf: platform "<roc-boink-plugin URL>"` and `plugin: "<roc-boink-plugin-api URL>"`. The host is built by `tools/zig/zig build plugin-host`. `check` builds a copy of `examples/plugin` on the plugin URLs from an empty Roc cache.
 
+Native runs of the plugin runner. `scripts/plugin-smoke.sh` builds real `Build.roc` apps on the machine it runs on: a Roc plugin, `examples/docs_md`, an `Exe` plugin, refused plugin paths, a crash, the time, memory and stack limits. The pages of `examples/docs_md` must be equal to the pages of Linux x64.
+
+| Runs | How to start it | When |
+|---|---|---|
+| Linux x64 and arm64, Windows: workflow `plugin-targets` (no inputs) | `gh workflow run plugin-targets.yml --ref <branch>` | Before a release that changes `platforms/plugin`, `zig/boink/src/runner.zig`, `roc_target.zig`, `plugin_path.zig` or the Roc pin |
+| macOS arm64 (x64mac under Rosetta): jobs `plugin-pages` and `plugin` of `macos.yml` | name `plugin` in `ci/macos-jobs`, then push to a `macos-ci-*` branch | The same |
+| This machine | `scripts/plugin-smoke.sh` | While you work on the plugin runner |
+
+GitHub starts a `workflow_dispatch` workflow only when its file is also on the default branch.
+
 ### DVUI
 
 The DVUI platform is one bundle, `roc-boink-dvui-platform`, with the vocabulary package `roc-boink-dvui` (`packages/dvui`). The window platform is at the root of the bundle, so `roc build app.roc` makes the window app. `headless/` holds the headless platform as a whole directory, with its own `main.roc`, its modules and the headless `libhost.a` (no window, no SDL). Both name core by the release URL, and so does `gpu.roc`. `boink build --headless app.roc` makes a command-line tool on `headless/`: boink passes `roc --replace-dep <URL> <roc cache>/<hash>/headless/main.roc`. `gpu.roc`, beside `main.roc`, is the window platform with the GPU host (`targets/T/libhost-gpu.a`, same SDL3, AccessKit and C runtime files), and `gpu/T/` holds wgpu-native of each target with `gpu/wgpu-native.md` (every license text in full). `boink build` and `boink dev` build a program that uses `core.GpuDevice` again on `gpu.roc` (`roc --replace-dep`) and put the library and the license list beside it. Both bundles have rows in `manifest.json` (`"kind": "platform"` and `"package"`) and in `urls.txt`, and `header-dvui.roc` names them with core.
