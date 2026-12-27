@@ -1,6 +1,6 @@
 # The kernel generator of packages/mandelbrot (scripts/mandelbrot-kernels.sh), built with the
 # reify compiler: it translates each kernel function of `mandelbrot.Math` and `mandelbrot.Samples` and prints its WGSL.
-app [main!] { fe: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.0/8yVNMuuoj3VSNyNDjXiH52wUxgRGJL7BxSQFZeLo1pcE.tar.zst", mandelbrot: "../../packages/mandelbrot/main.roc", wgsl: "../../packages/wgsl/main.roc" }
+app [main!] { fe: "https://github.com/Karakatiza666/roc-floatexp/releases/download/0.1.1/A8bKnpcZ6uxcRnyEDW9kecojKZVj9k24k4KpfaWsEdqm.tar.zst", mandelbrot: "../../packages/mandelbrot/main.roc", wgsl: "../../packages/wgsl/main.roc" }
 
 import wgsl.Wgsl
 import mandelbrot.Math

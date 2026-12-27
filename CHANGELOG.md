@@ -19,6 +19,7 @@
 - `examples/mandelbrot` and `examples/blitz/mandelbrot`: after a short drag, the task that draws the levels could begin beside the render and use the same buffers, and the part that the drag uncovered kept wrong pixels.
 - `examples/mandelbrot` and `examples/blitz/mandelbrot`: a zoom in no longer has a frame of 90 to 170 ms where the kernel changes: the first bands of another kernel are small.
 - `examples/mandelbrot` and `examples/blitz/mandelbrot`: views with a pixel between `2^-52` and `2^-58` are drawn by the F32 perturbation kernel, 3 to 4 times faster a pixel. Single pixels in chaotic parts look different there than before, and are no less exact.
+- `mandelbrot` and the apps name roc-bigfloat 0.1.2 and roc-floatexp 0.1.1.
 - `mandelbrot`: `Math.look` reads the pixels about a pixel one after the other and not in a loop. `colour` takes 40 to 60% less time and `lay` up to 70% less, with the same output. `Math.tint` is the part of `Math.colour` after the look.
 - `mandelbrot`: `Paint` has the smooth count and the colours, `Series` the series of an orbit, and `Rest` the limit at rest. The word of a pixel that left the disk is its smooth count in 1/65536, `Math.colour` takes a `Render.Look`, and `Camera.Reference` and `Render.Bytes` have the series too.
 - `mandelbrot`: `Check`, the self-check.
