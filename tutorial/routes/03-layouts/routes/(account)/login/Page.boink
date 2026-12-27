@@ -1,0 +1,3 @@
+<p>
+	<button onclick={|_| root.user = "ann"}>Log in as ann</button>
+</p>

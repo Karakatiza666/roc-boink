@@ -1,0 +1,14 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { likes : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { likes: 0 }
+</script>
+
+<main>
+	<h1>Static files</h1>
+	<button onclick={|_| likes = likes + 1}>Like ({likes})</button>
+	<p><a href="notes.txt">Read the notes</a></p>
+</main>

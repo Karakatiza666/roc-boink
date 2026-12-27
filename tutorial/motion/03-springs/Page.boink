@@ -1,0 +1,32 @@
+<script lang="roc">
+import core.Ctx
+import core.Motion
+
+Model : { x : Motion.Spring, y : Motion.Tween, right : Bool }
+
+move : Model -> Model
+move = |m| {
+	to = if m.right 0.0 else 300.0
+	{ x: m.x.to(to), y: m.y.to(to), right: !m.right }
+}
+
+shift : F64 -> Str
+shift = |px| "width: 40px; height: 40px; background: #46c; transform: translateX(${px.to_str()}px)"
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	x: Motion.spring({ stiffness: 100.0, damping: 8.0 }),
+	y: Motion.tween({ duration: 1000 }),
+	right: Bool.False,
+}
+</script>
+
+<main>
+	{#if x.moving() or y.moving()}<boink:frame on={|t| { x = x.step(t); y = y.step(t) }} />{/if}
+
+	<button onclick={|_| model = move(model)}>Move</button>
+	<p>Spring</p>
+	<div style={shift(x.value())}></div>
+	<p>Tween</p>
+	<div style={shift(y.value())}></div>
+</main>

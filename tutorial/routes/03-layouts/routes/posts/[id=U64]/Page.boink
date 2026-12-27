@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { likes : U64 }
+
+init : { id : U64 } -> Model
+init = |params| { likes: params.id * 10 }
+</script>
+
+<article>
+	<h1>Post {params.id} by {root.user}</h1>
+	<button onclick={|_| likes = likes + 1}>Like ({likes})</button>
+	<a href={Route.href(PostsId({ id: params.id + 1 }))}>Next post</a>
+</article>

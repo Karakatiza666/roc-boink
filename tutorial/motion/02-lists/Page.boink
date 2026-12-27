@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { rows : List(U64), next : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: [1, 2, 3], next: 4 }
+</script>
+
+<main>
+	<button onclick={|_| { rows = rows.prepend(next); next = next + 1 }}>Add</button>
+	<button onclick={|_| rows = rows.rev()}>Reverse</button>
+
+	<ul>
+		{#each rows as row (row)}
+			<li animate:flip={{ duration: 600 }} in:fly={{ x: -100 }} out:fade>
+				Row {row}
+				<button onclick={|_| rows = rows.keep_if(|r| r != row)}>x</button>
+			</li>
+		{/each}
+	</ul>
+</main>

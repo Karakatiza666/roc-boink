@@ -21,10 +21,12 @@ import html.Html exposing [attr, el, on_click_with, text, text_of]
 import bigfloat.BigFloat
 import floatexp.FloatExp
 import mandelbrot.Bla
+import mandelbrot.Camera
 import mandelbrot.Cpu
 import mandelbrot.Math
 import mandelbrot.Orbit
 import mandelbrot.Render
+import mandelbrot.Series
 
 # The GPU readback test of packages/mandelbrot (tests/spec/specs/gpu_mandelbrot.scm): a button
 # per view draws it with `render!` on the device's `Gpu` handle into a 48 by 32 canvas, reads the
@@ -74,19 +76,23 @@ Quiet(s) := { gpu : Gpu(s) }.{
 }
 
 # A view of the test: its name, its center, the size of a pixel, the method and the bound.
-Shot : { name : Str, re : F64, im : F64, step : F64, limit : U32, perturb : Bool, table : Bool, bound : U64 }
+Shot : { name : Str, re : F64, im : F64, step : F64, limit : U32, perturb : Bool, series : Bool, table : Bool, bound : U64 }
 
 direct : Shot
-direct = { name: "direct", re: -0.5, im: 0.0, step: 0.06, limit: 200, perturb: Bool.False, table: Bool.False, bound: 0 }
+direct = { name: "direct", re: -0.5, im: 0.0, step: 0.06, limit: 200, perturb: Bool.False, series: Bool.False, table: Bool.False, bound: 0 }
 
 shallow : Shot
-shallow = { name: "perturb", re: -0.75, im: 0.1, step: 0.004, limit: 300, perturb: Bool.True, table: Bool.False, bound: 0 }
+shallow = { name: "perturb", re: -0.75, im: 0.1, step: 0.004, limit: 300, perturb: Bool.True, series: Bool.False, table: Bool.False, bound: 0 }
 
 deep : Shot
-deep = { name: "deep", re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, perturb: Bool.True, table: Bool.False, bound: 0 }
+deep = { name: "deep", re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, perturb: Bool.True, series: Bool.False, table: Bool.False, bound: 0 }
 
 bla : Shot
-bla = { name: "bla", re: 0.001643721971153, im: -0.822467633298876, step: 1.0e-11, limit: 3000, perturb: Bool.True, table: Bool.True, bound: 0 }
+bla = { name: "bla", re: 0.001643721971153, im: -0.822467633298876, step: 1.0e-11, limit: 3000, perturb: Bool.True, series: Bool.False, table: Bool.True, bound: 0 }
+
+# A spiral at a pixel of `2^-46`: the kernel of `shallow`, whose pixels start after the series (`Series`).
+series : Shot
+series = { name: "series", re: -0.7766105925997018, im: 0.13460896167502816, step: 1.4210854715202004e-14, limit: 2200, perturb: Bool.True, series: Bool.True, table: Bool.False, bound: 0 }
 
 number : F64 -> BigFloat
 number = |x| BigFloat.from_f64(x, 5) ?? BigFloat.zero(5)
@@ -109,8 +115,10 @@ shoot! = |io, shot| {
 		} else {
 			[]
 		}
+	list = if (shot.series) Series.bytes(Series.entries(Cpu.orbit_points(orbit))) else []
+	first = Series.start(list, { limit: shot.limit, reach: Camera.reach(area.scale, surface.width, surface.height, { x: 0, y: 0 }), step: area.scale })
 	starts = if (shot.table) Bla.starts(orbit.len() // 12).to_u32_wrap() else 0
-	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, method, offset: { x: 0, y: 0 }, table })?
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, look: Full, method, offset: { x: 0, y: 0 }, series: list, table })?
 	count = surface.width.to_u64() * surface.height.to_u64()
 	stride = if (shot.perturb) 6 else 4
 	got =
@@ -121,12 +129,18 @@ shoot! = |io, shot| {
 	zeros = List.repeat(0, count * stride * 4)
 	want =
 		if shot.perturb {
-			params = Cpu.perturb_params_bytes({ bla: starts, block: 1, chunk: shot.limit, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
+			params = Cpu.perturb_params_bytes({ ..Cpu.perturb_view, bla: starts, block: 1, chunk: shot.limit, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), s1i: first.s1i, s1r: first.s1r, s2i: first.s2i, s2r: first.s2r, s3i: first.s3i, s3r: first.s3r, shrink: first.shrink, skip: first.skip, step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
 			# The kernel that `render!` takes: F32 alone where that is enough.
 			if (!shot.table and area.scale.e >= -60) Cpu.shallow(params, Orbit.plain(orbit), zeros, count) else Cpu.perturb(orbit, params, zeros, table, count)
 		} else {
-			params = Cpu.direct_params_bytes({ block: 1, chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, step: shot.step.to_f32_wrap(), width: surface.width })
-			Cpu.direct(params, zeros, count)
+			# In the passes of `render!`: `Math.direct` looks for a `z` that comes back within one
+			# pass, so which pixels it proves inside depends on them.
+			params = Cpu.direct_params_bytes({ block: 1, chunk: 60, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), fresh: 0, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, step: shot.step.to_f32_wrap(), width: surface.width })
+			var $state = zeros
+			for _ in 0.U32..<(shot.limit + 59) // 60 {
+				$state = Cpu.direct(params, $state, count)
+			}
+			$state
 		}
 	counts = |bytes|
 		if shot.perturb {
@@ -161,7 +175,7 @@ shoot! = |io, shot| {
 			$words = $words + 1
 		}
 	}
-	verdict = if ($differ <= shot.bound and $unfinished == 0 and a.len() == count) "ok" else "FAIL"
+	verdict = if ($differ <= shot.bound and $unfinished == 0 and a.len() == count and (first.skip > 0) == shot.series) "ok" else "FAIL"
 	Ok("${shot.name} ${verdict}: ${surface.width.to_str()}x${surface.height.to_str()}, ${$differ.to_str()} counts differ, ${$words.to_str()} of ${words_want.len().to_str()} state words differ, ${$unfinished.to_str()} unfinished, ${detail}")
 }
 
@@ -180,9 +194,10 @@ four_k! = |io| {
 	gpu = Gpu.on(device)
 	area = { center_re: number(-0.75), center_im: number(0.1), limit: 40, scale: FloatExp.from_f64(0.0008) }
 	orbit = Orbit.reference(area)
-	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 40, coarse: 4, method: Perturb, offset: { x: 0, y: 0 }, table: [] })?
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 40, coarse: 4, look: Full, method: Perturb, offset: { x: 0, y: 0 }, series: [], table: [] })?
 	params : Math.PerturbParams
 	params = {
+		..Cpu.perturb_view,
 		bla: 0,
 		block: 1,
 		chunk: 40,
@@ -293,6 +308,7 @@ view =
 			button(shallow),
 			button(deep),
 			button(bla),
+			button(series),
 			el(
 				"button",
 				[

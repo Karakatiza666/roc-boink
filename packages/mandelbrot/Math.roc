@@ -1,5 +1,6 @@
 import floatexp.FloatExp
 import floatexp.Complex
+import Paint
 
 ## The kernel functions. The generator app (tests/mandelbrot) translates each of them to the
 ## `.wgsl` text in `Kernels`, and `Cpu` calls the same function on the CPU. Each takes the
@@ -10,25 +11,28 @@ import floatexp.Complex
 Math :: [].{
 
 	## The state of one pixel of the F32 kernel: `z` and the iterations done. `done`: 0 runs, 1
-	## left the disk `|z| <= 2`, 2 reached the limit (a higher limit resumes it from this state),
-	## 3 as 2, but its `z` is lost, so a higher limit starts it again.
+	## left the disk `|z| <= 16` (then `n` is the field word, `Paint.field`, not the count), 2 reached the limit (a higher limit resumes it from this state),
+	## 3 as 2, but its `z` is lost, so a higher limit starts it again. A pixel that a kernel proves to be
+	## inside (`interior`, or a `z` that came back) is `done` 2 with `n` `inside`: no limit resumes it.
 	DirectState : { done : U32, n : U32, zi : F32, zr : F32 }
 
 	## The view of the F32 kernel: a grid of `width` by `height` pixels, `step` apart, whose
 	## center is `off_x` pixels right of and `off_y` pixels above `c`. One dispatch runs at most
 	## `chunk` iterations for a pixel, and only for the first pixel of each `block` by `block`
-	## block (1: every pixel).
-	DirectParams : { block : U32, chunk : U32, ci : F32, cr : F32, height : U32, limit : U32, off_x : F32, off_y : F32, step : F32, width : U32 }
+	## block (1: every pixel). `fresh` 1: every pixel starts at nothing, whatever its state says.
+	DirectParams : { block : U32, chunk : U32, ci : F32, cr : F32, fresh : U32, height : U32, limit : U32, off_x : F32, off_y : F32, step : F32, width : U32 }
 
 	## The state of one pixel of the perturbation kernel: `dz = (dzr + i dzi) * 2^dze`, the
-	## iterations done `n` and the reference orbit index `k`. `done` as in `DirectState`.
+	## iterations done `n` and the reference orbit index `k`. `done` and `n` as in `DirectState`.
 	PerturbState : { done : U32, dze : I32, dzi : F32, dzr : F32, k : U32, n : U32 }
 
 	## The view of the perturbation kernel: the pixel step is `step_m * 2^step_e`, the
 	## grid center is `off_x` pixels right of and `off_y` pixels above the center of the reference
 	## orbit of `orbit_len` points (0 when the orbit is of this view). `bla` is the number of
-	## iterations that the table starts at (`Bla.starts`), 0 for no table. `block` as in `DirectParams`.
-	PerturbParams : { bla : U32, block : U32, chunk : U32, height : U32, limit : U32, off_x : F32, off_y : F32, orbit_len : U32, step_e : I32, step_m : F32, width : U32 }
+	## iterations that the table starts at (`Bla.starts`), 0 for no table. `block` and `fresh` as in `DirectParams`.
+	## The series of `shallow` (`Series.Start`): a pixel starts at iteration `skip` (0: none) with
+	## `s1 u + s2 u^2 + s3 u^3`, `u` its `dc` in units of `2^step_e` times `shrink`.
+	PerturbParams : { bla : U32, block : U32, chunk : U32, fresh : U32, height : U32, limit : U32, off_x : F32, off_y : F32, orbit_len : U32, s1i : F32, s1r : F32, s2i : F32, s2r : F32, s3i : F32, s3r : F32, shrink : F32, skip : U32, step_e : I32, step_m : F32, width : U32 }
 
 	## A point of the reference orbit in F32 (`Orbit.plain`); a part below `2^-126` is 0.
 	PlainPoint : { im : F32, re : F32 }
@@ -37,27 +41,48 @@ Math :: [].{
 	## likewise, and `r^2 = r2m * 2^r2e`.
 	BlaEntry : { ae : I32, aim : F32, are : F32, be : I32, bim : F32, bre : F32, r2e : I32, r2m : F32 }
 
-	## Where the pixels of a surface or of a new grid (`width` wide) are in the kept grid of
-	## `grid_width` by `grid_height` states: pixel `x` is at `x * ratio + shift_x`, `y` likewise.
-	## A state is `stride` words, its iteration count the word `n_word`. `block` above 1: a pixel
-	## that shows nothing takes the first pixel of its block. `reuse` (`carry_direct`,
-	## `carry_perturb`): 0 no state, 1 the finished ones, 2 all.
-	GridParams : { block : U32, grid_height : U32, grid_width : U32, limit : U32, n_word : U32, ratio : F32, reuse : U32, shift_x : F32, shift_y : F32, stride : U32, width : U32 }
+	## Where the pixels of a surface or of a new grid (`width` wide) are in a kept grid of
+	## `grid_width` by `grid_height` pixels: pixel `x` is at `x * ratio + shift_x`, `y` likewise.
+	## The grid holds states of `stride` words, the iteration count the word `n_word`, or it is a
+	## layer of field words (`stride` 1). `block` above 1: a pixel of states with no outcome
+	## takes the first pixel of its block. `look` (`colour`, `lay`): 0 the plain picture, each
+	## word on its own; 1 the full look (`Paint.lit`, and the count between two pixels of a
+	## stretched grid). `reuse` (`carry_direct`, `carry_perturb`): 0 no state, 1 the finished
+	## ones, 2 all; for the layer there, 1 when its pixels inside the set count as finished.
+	GridParams : { block : U32, grid_height : U32, grid_width : U32, limit : U32, look : U32, n_word : U32, ratio : F32, reuse : U32, shift_x : F32, shift_y : F32, stride : U32, width : U32 }
 
 	## One level of the count of unfinished pixels: `len` items `stride` words apart, `mode`
 	## 0 counts the zero words (of the first pixel of each `block` by `block` block of a grid
 	## `width` wide), `mode` 1 adds them.
 	ReduceParams : { block : U32, len : U32, mode : U32, stride : U32, width : U32 }
 
+	## What a surface pixel shows of the kept grids (`look`).
+	Shown : { around : Paint.Around, word : U32 }
+
 	## A colour, each channel in [0, 1].
 	Colour : { a : F32, b : F32, g : F32, r : F32 }
 
-	## `z' = z^2 + c` in F32, at most `chunk` turns, until `|z|^2 > 4` or `limit`.
+	## Whether `c` is well inside the main cardioid or the disk of period 2 about -1, where no `z`
+	## leaves. The margin is over what `c` and the two tests lose in F32.
+	interior : F32, F32 -> Bool
+	interior = |cr, ci| {
+		x = cr - 0.25
+		y2 = ci * ci
+		q = x * x + y2
+		d = cr + 1
+		q * (q + x) < 0.25 * y2 - 0.000001 or d * d + y2 < 0.062499
+	}
+
+	## `z' = z^2 + c` in F32, at most `chunk` turns, until `|z|^2 > 256` or `limit`. A new pixel
+	## that is `interior` ends at once, and so does one whose `z` comes back to a value it had in
+	## this dispatch: in F32 it repeats from there, so no limit would end it another way (Brent: the
+	## kept value is renewed after 1, 2, 4 and so on turns).
 	direct : U32, { params : q, state : p } -> Math.DirectState
 		where [q.at : q, U32 -> Math.DirectParams, p.at : p, U32 -> Math.DirectState]
 	direct = |index, inputs| {
 		params = inputs.params.at(0)
-		start = inputs.state.at(index)
+		kept = inputs.state.at(index)
+		start = if (params.fresh == 1) { done: 0, n: 0, zi: 0, zr: 0 } else kept
 		x = index.rem_by(params.width)
 		y = index.div_trunc_by(params.width)
 		if start.done != 0 or x.rem_by(params.block) != 0 or y.rem_by(params.block) != 0 {
@@ -65,10 +90,18 @@ Math :: [].{
 		}
 		cr = params.cr + (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step
 		ci = params.ci + (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step
+		if start.n == 0 and Math.interior(cr, ci) {
+			return { done: 2, n: Math.inside, zi: 0, zr: 0 }
+		}
+		var $sr = start.zr
+		var $si = start.zi
+		var $lap = 0.U32
+		var $span = 1.U32
 		var $zr = start.zr
 		var $zi = start.zi
 		var $n = start.n
 		var $done = 0
+		var $size = 0.F32
 		var $turn = 0
 		while $turn < params.chunk {
 			if $n >= params.limit {
@@ -79,43 +112,81 @@ Math :: [].{
 			$zi = 2 * $zr * $zi + ci
 			$zr = r
 			$n = $n.plus_wrap(1)
-			if $zr * $zr + $zi * $zi > 4 {
+			size = $zr * $zr + $zi * $zi
+			if size > 256 {
+				$size = size
 				$done = 1
 				break
+			}
+			if $zr == $sr and $zi == $si {
+				$done = 2
+				$n = Math.inside
+				$zr = 0
+				$zi = 0
+				break
+			}
+			$lap = $lap.plus_wrap(1)
+			if $lap == $span {
+				$sr = $zr
+				$si = $zi
+				$span = $span.plus_wrap($span)
+				$lap = 0
 			}
 			$turn = $turn.plus_wrap(1)
 		}
 		if $n >= params.limit and $done == 0 {
 			$done = 2
 		}
-		{ done: $done, n: $n, zi: $zi, zr: $zr }
+		{ done: $done, n: if ($done == 1) Paint.field($n, $size) else $n, zi: $zi, zr: $zr }
 	}
 
 	## Perturbation against the reference orbit `Z`: `dz' = (2 Z + dz) dz + dc`, with
 	## Zhuoran rebasing (restart at `Z_0` when `|Z + dz| < |dz|` or the orbit ends), all in F32:
 	## for a pixel of `2^-60` and more (`Camera.method` takes it down to `2^-52`), where no value
-	## leaves the range of F32. `plain` is the orbit in F32 (`Orbit.plain`). No table. The states
-	## are those of `perturb`.
+	## leaves the range of F32. `plain` is the orbit in F32 (`Orbit.plain`). No table: a new pixel
+	## starts after the iterations of the series (`params.skip`). The states are those of `perturb`.
 	shallow : U32, { params : q, plain : r, state : p } -> Math.PerturbState
 		where [q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint, p.at : p, U32 -> Math.PerturbState]
 	shallow = |index, inputs| {
 		params = inputs.params.at(0)
-		start = inputs.state.at(index)
+		kept = inputs.state.at(index)
+		start = if (params.fresh == 1) { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 } else kept
 		x = index.rem_by(params.width)
 		y = index.div_trunc_by(params.width)
 		if start.done != 0 or x.rem_by(params.block) != 0 or y.rem_by(params.block) != 0 {
 			return start
 		}
-		dcr = Math.plain((x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m, params.step_e)
-		dci = Math.plain((params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m, params.step_e)
-		end = params.limit.min(start.n.plus_wrap(params.chunk))
+		right = (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m
+		up = (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m
+		dcr = Math.plain(right, params.step_e)
+		dci = Math.plain(up, params.step_e)
+		# The second point of the orbit is its `c`.
+		center = inputs.plain.at(1)
+		if start.n == 0 and params.orbit_len > 1 and Math.interior(center.re + dcr, center.im + dci) {
+			return { done: 2, dze: 0, dzi: 0, dzr: 0, k: 0, n: Math.inside }
+		}
 		last = params.orbit_len.minus_wrap(1)
 		var $x = Math.plain(start.dzr, start.dze)
 		var $y = Math.plain(start.dzi, start.dze)
 		var $n = start.n
 		var $k = start.k
-		var $z = inputs.plain.at(start.k)
+		if start.n == 0 and params.skip > 0 {
+			ur = right * params.shrink
+			ui = up * params.shrink
+			# ((s3 u + s2) u + s1) u
+			ar = params.s3r * ur - params.s3i * ui + params.s2r
+			ai = params.s3r * ui + params.s3i * ur + params.s2i
+			br = ar * ur - ai * ui + params.s1r
+			bi = ar * ui + ai * ur + params.s1i
+			$x = br * ur - bi * ui
+			$y = br * ui + bi * ur
+			$n = params.skip
+			$k = params.skip
+		}
+		end = params.limit.min($n.plus_wrap(params.chunk))
+		var $z = inputs.plain.at($k)
 		var $done = 0
+		var $size = 0.F32
 		while $n < end {
 			r = $z.re + $z.re + $x
 			i = $z.im + $z.im + $y
@@ -127,9 +198,10 @@ Math :: [].{
 			fr = $z.re + nx
 			fi = $z.im + ny
 			size = fr * fr + fi * fi
-			if size > 4 {
+			if size > 256 {
 				$x = nx
 				$y = ny
+				$size = size
 				$done = 1
 				break
 			}
@@ -146,7 +218,7 @@ Math :: [].{
 		if $done == 0 and $n >= params.limit {
 			$done = 2
 		}
-		{ done: $done, dze: 0, dzi: $y, dzr: $x, k: $k, n: $n }
+		{ done: $done, dze: 0, dzi: $y, dzr: $x, k: $k, n: if ($done == 1) Paint.field($n, $size) else $n }
 	}
 
 	## `shallow` for every depth. `dz` may be far below the range of F32, so it is a floatexp;
@@ -159,7 +231,8 @@ Math :: [].{
 		where [o.at : o, U32 -> Complex, q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint, p.at : p, U32 -> Math.PerturbState, t.at : t, U32 -> Math.BlaEntry]
 	perturb = |index, inputs| {
 		params = inputs.params.at(0)
-		start = inputs.state.at(index)
+		kept = inputs.state.at(index)
+		start = if (params.fresh == 1) { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 } else kept
 		x = index.rem_by(params.width)
 		y = index.div_trunc_by(params.width)
 		if start.done != 0 or x.rem_by(params.block) != 0 or y.rem_by(params.block) != 0 {
@@ -179,6 +252,7 @@ Math :: [].{
 		var $n = start.n
 		var $k = start.k
 		var $done = 0
+		var $size = 0.F32
 		var $turn = 0
 		while $done == 0 and $turn < params.chunk and $n < params.limit {
 			# The longest entry from `k`: up the levels while the next one still holds. No entry
@@ -228,9 +302,10 @@ Math :: [].{
 					fr = $z.re + nx
 					fi = $z.im + ny
 					size = fr * fr + fi * fi
-					if size > 4 {
+					if size > 256 {
 						$x = nx
 						$y = ny
+						$size = size
 						$done = 1
 						break
 					}
@@ -266,7 +341,8 @@ Math :: [].{
 				}
 				full = inputs.orbit.at($k).plus($dz)
 				size = full.norm_sq()
-				if size.e > 2 or (size.e == 2 and size.m > 1) {
+				if size.e > 8 or (size.e == 8 and size.m > 1) {
+					$size = Math.plain(size.m, size.e)
 					$done = 1
 				} else {
 					if Math.below(size, $dz.norm_sq()) or $k >= last {
@@ -280,7 +356,45 @@ Math :: [].{
 		if $done == 0 and $n >= params.limit {
 			$done = 2
 		}
-		{ done: $done, dze: $dz.e, dzi: $dz.im, dzr: $dz.re, k: $k, n: $n }
+		{ done: $done, dze: $dz.e, dzi: $dz.im, dzr: $dz.re, k: $k, n: if ($done == 1) Paint.field($n, $size) else $n }
+	}
+
+	## The states of a new grid: a buffer of nothing, for the kernels that take a pixel from its start to
+	## its end in one dispatch.
+	NoDirect := {}.{
+		at : NoDirect, U32 -> Math.DirectState
+		at = |_, _| { done: 0, n: 0, zi: 0, zr: 0 }
+	}
+
+	NoPerturb := {}.{
+		at : NoPerturb, U32 -> Math.PerturbState
+		at = |_, _| { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 }
+	}
+
+	## `direct` from the first iteration to the last (`params.chunk` past the limit): the field word of
+	## the pixel (`outcome`) and no state. `params.fresh`: the pixel of invocation 0, so that a band has all else of
+	## `params` from its picture, and each pixel the same bits whatever the bands are.
+	whole_direct : U32, { params : q } -> U32
+		where [q.at : q, U32 -> Math.DirectParams]
+	whole_direct = |index, inputs| {
+		s = Math.direct(index.plus_wrap(inputs.params.at(0).fresh), { params: inputs.params, state: Math.NoDirect.({}) })
+		Math.outcome(s.done, s.n)
+	}
+
+	## `shallow` from the first iteration to the last.
+	whole_shallow : U32, { params : q, plain : r } -> U32
+		where [q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint]
+	whole_shallow = |index, inputs| {
+		s = Math.shallow(index.plus_wrap(inputs.params.at(0).fresh), { params: inputs.params, plain: inputs.plain, state: Math.NoPerturb.({}) })
+		Math.outcome(s.done, s.n)
+	}
+
+	## `perturb` from the first iteration to the last.
+	whole_perturb : U32, { orbit : o, params : q, plain : r, table : t } -> U32
+		where [o.at : o, U32 -> Complex, q.at : q, U32 -> Math.PerturbParams, r.at : r, U32 -> Math.PlainPoint, t.at : t, U32 -> Math.BlaEntry]
+	whole_perturb = |index, inputs| {
+		s = Math.perturb(index.plus_wrap(inputs.params.at(0).fresh), { orbit: inputs.orbit, params: inputs.params, plain: inputs.plain, state: Math.NoPerturb.({}), table: inputs.table })
+		Math.outcome(s.done, s.n)
 	}
 
 	## The smallest `dz` of an F32 turn of `perturb`, `2^-50`, and the bound of the table, `2^-22`.
@@ -315,7 +429,7 @@ Math :: [].{
 		}
 	}
 
-	## What a finished state shows: its iteration count, `inside` for a pixel that reached the
+	## What a finished state shows: the field word of a pixel that left the disk, `inside` for a pixel that reached the
 	## limit, 0 for an unfinished one.
 	outcome : U32, U32 -> U32
 	outcome = |done, n| if (done == 0) 0 else if (done == 1) n else Math.inside
@@ -323,63 +437,246 @@ Math :: [].{
 	inside : U32
 	inside = 0xFFFF_FFFF
 
-	## What pixel `index` shows of two kept grids, as `outcome`. The first one (`params` 0): its
-	## state, else the picture under it, else the first pixel of its block. Where that has
-	## nothing, the finished states of the second (`rest`, at `params` 1), a coarse one of the
-	## whole view for example. A second grid of no width shows nothing.
-	lay : U32, { params : q, rest : r, under : u, words : w } -> U32
-		where [q.at : q, U32 -> Math.GridParams, r.at : r, U32 -> U32, u.at : u, U32 -> U32, w.at : w, U32 -> U32]
-	lay = |index, inputs| {
-		params = inputs.params.at(0)
-		place = Math.source(index, params)
-		var $n = 0
-		if place.hit != 0 {
-			base = place.at * params.stride
-			$n = Math.outcome(inputs.words.at(base), inputs.words.at(base + params.n_word))
-			if $n == 0 {
-				$n = inputs.under.at(place.at)
+	## Whether a word is that of a pixel that left the disk, within `limit`.
+	escaped : U32, U32 -> Bool
+	escaped = |word, limit| word != 0 and word != Math.inside and word.div_trunc_by(65536) <= limit
+
+	## `b - a` of two field words, in iterations.
+	rise : U32, U32 -> F32
+	rise = |a, b| b.to_i32_wrap().minus_wrap(a.to_i32_wrap()).to_f32() * (1.0 / 65536.0)
+
+	## What pixel `index` shows of the kept grids, `word`, and with `slope` how the count changes
+	## about it (`Paint.Around`).
+	##
+	## The grids are the picture (`params` 0, its states in `words`) and up to five layers of
+	## field words (`params` 1 to 5). The first one with something at the pixel nearest to the
+	## place wins, the picture with the first pixel of the block too. A grid of no width shows
+	## nothing. With `look` 1, where the grid is stretched over the surface (`ratio` below 1),
+	## the word is the one between the four grid pixels about the place, while they are finished
+	## and within 16 iterations of each other.
+	##
+	## The slope is that of the four neighbours in the same grid, one grid pixel away (a block
+	## where the pixel shows the first one of its block, and about one pixel of the surface in a finer
+	## grid, so that it looks as the picture of this view does), over one pixel of the surface. A
+	## neighbour that is inside the set, not finished or not there counts as the pixel itself.
+	##
+	## All the reads are here, in one loop over the grid pixels that are needed: the reify
+	## compiler cannot follow a buffer read three calls below the kernel.
+	look : U32, { layer1 : a, layer2 : b, layer3 : c, layer4 : d, layer5 : e, params : q, words : w }, Bool -> Math.Shown
+		where [a.at : a, U32 -> U32, b.at : b, U32 -> U32, c.at : c, U32 -> U32, d.at : d, U32 -> U32, e.at : e, U32 -> U32, q.at : q, U32 -> Math.GridParams, w.at : w, U32 -> U32]
+	look = |index, inputs, slope| {
+		head = inputs.params.at(0)
+		var $params = head
+		# The grid that the pixel is from: 0 the picture, else a layer.
+		var $grid = 0.U32
+		var $word = 0
+		# The nearest grid pixel, and how many grid pixels apart its neighbours are.
+		var $column = 0.I32
+		var $row = 0.I32
+		var $step = 1
+		# Between grid pixels: the corner above left, and the parts of the way to the others.
+		var $stretched = Bool.False
+		var $left = 0.I32
+		var $top = 0.I32
+		var $fx = 0.F32
+		var $fy = 0.F32
+		var $sum = 0.F32
+		var $low = 0.F32
+		var $high = 0.F32
+		var $all = Bool.True
+		var $cx = 0.F32
+		var $cy = 0.F32
+		var $sx = 0.F32
+		var $sy = 0.F32
+		# 0 to 5 the pixel in each grid, until one has it; 6 to 9 the corners, 10 to 13 the neighbours.
+		# The plain look needs the pixel only, `lay` no neighbours.
+		end = if (head.look == 0) 6.U32 else if (slope) 14 else 10
+		var $k = 0.U32
+		while $k < end {
+			var $wanted = Bool.False
+			var $x = 0.I32
+			var $y = 0.I32
+			if $k < 6 {
+				if $k > 0 {
+					$params = inputs.params.at($k)
+					$grid = $k
+				}
+				place = Math.source(index, $params)
+				if place.hit != 0 {
+					$x = place.at.rem_by($params.grid_width).to_i32_wrap()
+					$y = place.at.div_trunc_by($params.grid_width).to_i32_wrap()
+					$column = $x
+					$row = $y
+					$wanted = Bool.True
+				}
 			}
-			if $n == 0 and params.block > 1 {
-				x = place.at.rem_by(params.grid_width)
-				y = place.at.div_trunc_by(params.grid_width)
-				first = ((y - y.rem_by(params.block)) * params.grid_width + x - x.rem_by(params.block)) * params.stride
-				$n = Math.outcome(inputs.words.at(first), inputs.words.at(first + params.n_word))
+			if $k >= 6 and $k < 10 and $stretched {
+				$x = if ($k == 7 or $k == 9) $left.plus_wrap($step.to_i32_wrap()) else $left
+				$y = if ($k >= 8) $top.plus_wrap($step.to_i32_wrap()) else $top
+				$wanted = Bool.True
 			}
+			if $k >= 10 and slope and Math.escaped($word, head.limit) {
+				away = $step.to_i32_wrap()
+				move = if ($k == 10 or $k == 12) (0.I32).minus_wrap(away) else away
+				$x = if ($k < 12) $column.plus_wrap(move) else $column
+				$y = if ($k < 12) $row else $row.plus_wrap(move)
+				$wanted = Bool.True
+			}
+			var $n = 0
+			if $wanted and $x >= 0 and $y >= 0 and $x < $params.grid_width.to_i32_wrap() and $y < $params.grid_height.to_i32_wrap() {
+				across = $x.to_u32_wrap()
+				down = $y.to_u32_wrap()
+				at = down * $params.grid_width + across
+				if $grid == 0 {
+					base = at * $params.stride
+					$n = Math.outcome(inputs.words.at(base), inputs.words.at(base + $params.n_word))
+					if $n == 0 and $params.block > 1 {
+						first = ((down - down.rem_by($params.block)) * $params.grid_width + across - across.rem_by($params.block)) * $params.stride
+						$n = Math.outcome(inputs.words.at(first), inputs.words.at(first + $params.n_word))
+						if $k == 0 {
+							$step = $params.block
+							# The neighbours of the block are counted from that first pixel.
+							$column = $x.minus_wrap($x.rem_by($params.block.to_i32_wrap()))
+							$row = $y.minus_wrap($y.rem_by($params.block.to_i32_wrap()))
+						}
+					}
+				}
+				if $grid == 1 {
+					$n = inputs.layer1.at(at)
+				}
+				if $grid == 2 {
+					$n = inputs.layer2.at(at)
+				}
+				if $grid == 3 {
+					$n = inputs.layer3.at(at)
+				}
+				if $grid == 4 {
+					$n = inputs.layer4.at(at)
+				}
+				if $grid == 5 {
+					$n = inputs.layer5.at(at)
+				}
+			}
+			if $k < 6 and $wanted {
+				$word = $n
+			}
+			if $k == 0 and $word == 0 {
+				$step = 1
+			}
+			# The pixel is known: whether the word is between four of them.
+			if $k < 6 and $params.ratio < 0.999 and Math.escaped($word, head.limit) {
+				scale = 1 / $step.to_f32()
+				# The place in grid pixels of `step`, which is above -1.
+				gx = (index.rem_by(head.width).to_f32() * $params.ratio + $params.shift_x) * scale + 2
+				gy = (index.div_trunc_by(head.width).to_f32() * $params.ratio + $params.shift_y) * scale + 2
+				gc = gx.to_u32_wrap()
+				gr = gy.to_u32_wrap()
+				$fx = gx - gc.to_f32()
+				$fy = gy - gr.to_f32()
+				$left = gc.to_i32_wrap().minus_wrap(2).times_wrap($step.to_i32_wrap())
+				$top = gr.to_i32_wrap().minus_wrap(2).times_wrap($step.to_i32_wrap())
+				$stretched = Bool.True
+			}
+			if $k >= 6 and $k < 10 and $wanted {
+				if Math.escaped($n, head.limit) {
+					d = Math.rise($word, $n)
+					$sum = $sum + d * (if ($k == 7 or $k == 9) $fx else 1 - $fx) * (if ($k >= 8) $fy else 1 - $fy)
+					$low = $low.min(d)
+					$high = $high.max(d)
+				} else {
+					$all = Bool.False
+				}
+			}
+			if $k >= 10 and Math.escaped($n, head.limit) and $wanted {
+				d = Math.rise($word, $n)
+				signed = if ($k == 10 or $k == 12) 0 - d else d
+				if $k < 12 {
+					$cx = $cx + signed
+					$sx = $sx.max(d.abs())
+				} else {
+					$cy = $cy + signed
+					$sy = $sy.max(d.abs())
+				}
+			}
+			if $k < 6 and $word != 0 and $step == 1 and $params.ratio >= 1.5 {
+				$step = ($params.ratio + 0.5).to_u32_wrap()
+			}
+			# Once a grid has the pixel: its corners when it is stretched, else its neighbours.
+			$k = if ($k < 6 and $word != 0) (if ($stretched) 6 else 10) else if ($k == 5) end else $k.plus_wrap(1)
 		}
-		if $n == 0 {
-			second = inputs.params.at(1)
-			spot = Math.source(index, second)
-			if spot.hit != 0 {
-				from = spot.at * second.stride
-				$n = Math.outcome(inputs.rest.at(from), inputs.rest.at(from + second.n_word))
-			}
+		if $stretched and $all and $high - $low < 16 {
+			# Rounded to 1/65536, by way of a number that is not negative.
+			$word = $word.plus_wrap(($sum * 65536 + 2097152.5).to_u32_wrap()).minus_wrap(2097152)
 		}
-		$n
+		# Per grid pixel, then per pixel of the surface.
+		grain = $params.ratio / $step.to_f32()
+		{ around: { cx: $cx * 0.5 * grain, cy: $cy * 0.5 * grain, steep: ($sx * $sx + $sy * $sy).sqrt() * grain }, word: $word }
 	}
+
+	## What pixel `index` shows of the kept grids (`look`): a layer of field words on another grid.
+	lay : U32, { layer1 : a, layer2 : b, layer3 : c, layer4 : d, layer5 : e, params : q, words : w } -> U32
+		where [a.at : a, U32 -> U32, b.at : b, U32 -> U32, c.at : c, U32 -> U32, d.at : d, U32 -> U32, e.at : e, U32 -> U32, q.at : q, U32 -> Math.GridParams, w.at : w, U32 -> U32]
+	lay = |index, inputs| Math.look(index, inputs, Bool.False).word
 
 	## The state that a pixel of a new grid takes from the kept one: only on exactly the same
 	## point. An unfinished state goes on where it was, and so does one that reached a lower
 	## limit. With `reuse` 1 (another reference orbit, so `dz` and `k` mean nothing) only the
-	## outcome of a finished pixel stays.
-	carry_direct : U32, { params : q, state : p } -> Math.DirectState
-		where [q.at : q, U32 -> Math.GridParams, p.at : p, U32 -> Math.DirectState]
+	## outcome of a finished pixel stays. A pixel that is not finished by that takes the outcome
+	## of the layer (`words`, at `params` 1) on the same point, if that has one.
+	carry_direct : U32, { params : q, state : p, words : w } -> Math.DirectState
+		where [q.at : q, U32 -> Math.GridParams, p.at : p, U32 -> Math.DirectState, w.at : w, U32 -> U32]
 	carry_direct = |index, inputs| {
 		params = inputs.params.at(0)
 		place = Math.source(index, params)
 		old = inputs.state.at(place.at)
 		kept = if (place.hit == 2) Math.carried(old.done, old.n, params) else 4
-		if (kept == 4) { done: 0, n: 0, zi: 0, zr: 0 } else { ..old, done: kept }
+		level = inputs.params.at(1)
+		there = Math.source(index, level)
+		word = inputs.words.at(there.at)
+		taken = if (there.hit == 2 and (kept == 0 or kept == 4)) Math.given(word, level) else 0
+		if taken != 0 {
+			{ done: taken, n: if (taken == 1) word else params.limit, zi: 0, zr: 0 }
+		} else if kept == 4 {
+			{ done: 0, n: 0, zi: 0, zr: 0 }
+		} else {
+			{ ..old, done: kept }
+		}
 	}
 
-	carry_perturb : U32, { params : q, state : p } -> Math.PerturbState
-		where [q.at : q, U32 -> Math.GridParams, p.at : p, U32 -> Math.PerturbState]
+	carry_perturb : U32, { params : q, state : p, words : w } -> Math.PerturbState
+		where [q.at : q, U32 -> Math.GridParams, p.at : p, U32 -> Math.PerturbState, w.at : w, U32 -> U32]
 	carry_perturb = |index, inputs| {
 		params = inputs.params.at(0)
 		place = Math.source(index, params)
 		old = inputs.state.at(place.at)
 		kept = if (place.hit == 2) Math.carried(old.done, old.n, params) else 4
-		if (kept == 4) { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 } else { ..old, done: kept }
+		level = inputs.params.at(1)
+		there = Math.source(index, level)
+		word = inputs.words.at(there.at)
+		taken = if (there.hit == 2 and (kept == 0 or kept == 4)) Math.given(word, level) else 0
+		if taken != 0 {
+			{ done: taken, dze: 0, dzi: 0, dzr: 0, k: 0, n: if (taken == 1) word else params.limit }
+		} else if kept == 4 {
+			{ done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 }
+		} else {
+			{ ..old, done: kept }
+		}
 	}
+
+	## The `done` that a field word of a layer gives a new state: 1 for a pixel that left the
+	## disk, 3 for one inside the set where the layer has the limit of the new grid (`reuse` 1),
+	## 0 for nothing.
+	given : U32, Math.GridParams -> U32
+	given = |word, level|
+		if word == 0 {
+			0
+		} else if word != Math.inside {
+			1
+		} else if level.reuse == 1 {
+			3
+		} else {
+			0
+		}
 
 	## The `done` of a state in the new grid; 4 when the pixel starts again.
 	carried : U32, U32, Math.GridParams -> U32
@@ -397,37 +694,40 @@ Math :: [].{
 		}
 
 	## The colour of one surface pixel: black for a pixel inside the set or with nothing to
-	## show (`lay`), else a smooth ramp over the iteration count.
-	colour : U32, { params : q, rest : r, under : u, words : w } -> Math.Colour
-		where [q.at : q, U32 -> Math.GridParams, r.at : r, U32 -> U32, u.at : u, U32 -> U32, w.at : w, U32 -> U32]
+	## show (`lay`), else that of its field word: on its own (`look` 0, `Paint.shade`), or with
+	## what its neighbours in the same grid say (`Paint.lit`). Black too for a count past the
+	## limit of the view: a pixel that a zoom out keeps, which a new picture finds inside. (The
+	## whole part of a word is at most the iteration where it left the disk.)
+	colour : U32, { layer1 : a, layer2 : b, layer3 : c, layer4 : d, layer5 : e, params : q, words : w } -> Math.Colour
+		where [a.at : a, U32 -> U32, b.at : b, U32 -> U32, c.at : c, U32 -> U32, d.at : d, U32 -> U32, e.at : e, U32 -> U32, q.at : q, U32 -> Math.GridParams, w.at : w, U32 -> U32]
 	colour = |index, inputs| {
-		params = inputs.params.at(0)
-		n = Math.lay(index, inputs)
-		if n == 0 or n >= params.limit {
-			{ a: 1, b: 0, g: 0, r: 0 }
-		} else {
-			t = (n.to_f32() / params.limit.to_f32()).sqrt()
-			{
-				a: 1,
-				b: 0.5 - 0.5 * (t * 9.424778).cos(),
-				g: 0.5 - 0.5 * (t * 6.2831855).cos(),
-				r: 0.5 - 0.5 * (t * 3.1415927).cos(),
-			}
+		head = inputs.params.at(0)
+		shown = Math.look(index, inputs, head.look == 1)
+		if !Math.escaped(shown.word, head.limit) {
+			return { a: 1, b: 0, g: 0, r: 0 }
 		}
+		if head.look == 0 {
+			return Paint.shade(shown.word)
+		}
+		Paint.lit(shown.word, index, shown.around)
 	}
 
-	## One block of 16 items of a sum: the count of the zero words (`mode` 0), or their sum.
+	## A sum of 16 items: the count of the zero words (`mode` 0), their sum (1), or the count of the
+	## words that are 1 (2). The items are as far apart as there are sums, so invocations that are
+	## neighbours read words that are: with 16 words in a row each, every read of the states missed the
+	## cache of the GPU, and the count took 2.5 times as long.
 	reduce : U32, { params : q, words : w } -> U32
 		where [q.at : q, U32 -> Math.ReduceParams, w.at : w, U32 -> U32]
 	reduce = |index, inputs| {
 		params = inputs.params.at(0)
+		sums = params.len.plus_wrap(15).div_trunc_by(16)
 		var $total = 0
 		for j in 0.U32..<16 {
-			item = index * 16 + j
+			item = index + j * sums
 			if item < params.len {
 				v = inputs.words.at(item * params.stride)
 				first = params.block <= 1 or (item.rem_by(params.width).rem_by(params.block) == 0 and item.div_trunc_by(params.width).rem_by(params.block) == 0)
-				add = if (params.mode == 1) v else if (v == 0 and first) 1 else 0
+				add = if (params.mode == 1) v else if (v == params.mode.shr_zf_wrap(1) and first) 1 else 0
 				$total = $total.plus_wrap(add)
 			}
 		}

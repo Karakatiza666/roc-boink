@@ -15,9 +15,9 @@ H = G + "run.mjs"
 S = "tests/wgsl/expected/scan.wgsl"
 # name, file, old text, new text. Each old text occurs once in its file.
 muts = [
-    ("expected: one nibble of mandelbrot_reduce_count's output 0", E + "mandelbrot_reduce_count.2.hex", "0600000005000000", "0700000005000000"),
-    ("expected: one nibble of mandelbrot_reduce_sum's output 0", E + "mandelbrot_reduce_sum.2.hex", "5a00000063000000", "5b00000063000000"),
-    ("expected: one nibble of mandelbrot_direct's state n of pixel 0", E + "mandelbrot_direct.2.hex", "140000001a8222be", "150000001a8222be"),
+    ("expected: one nibble of mandelbrot_reduce_count's output 0", E + "mandelbrot_reduce_count.2.hex", "0e00000000000000", "0f00000000000000"),
+    ("expected: one nibble of mandelbrot_reduce_sum's output 0", E + "mandelbrot_reduce_sum.2.hex", "5500000048000000", "5600000048000000"),
+    ("expected: one nibble of mandelbrot_direct's state n of pixel 0", E + "mandelbrot_direct.2.hex", "8efb0600fe1b62c0", "8ffb0600fe1b62c0"),
     ("expected: one nibble of wgsl_double's output 1", E + "wgsl_double.1.hex", "0000000000004040", "1000000000004040"),
     ("expected: one nibble of wgsl_escape's output i of item 0", E + "wgsl_escape.2.hex", "3200000035d2f63e", "3300000035d2f63e"),
     ("expected: one nibble of wgsl_flags's first count", E + "wgsl_flags.2.hex", "0500000001000000", "0600000001000000"),

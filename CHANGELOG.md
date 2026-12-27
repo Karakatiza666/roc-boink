@@ -46,6 +46,42 @@
 - DVUI: the four lists of `Frame.Raw` (`fixed`, `readbacks`, `events`, `mail`) are kept in blocks that are Roc list allocations and lent to `roc_frame` with no copy; a block is used again when Roc did not keep it. A turn makes no new list for them, and readbacks and mail have one copy less on the way to Roc.
 - `tests/gpu/mutants.py` skips only on the line of a test with no adapter (`SKIP: no GPU adapter here`), not on any skip; before, the skip line of the start test on a hardware adapter skipped all mutants. `BOINK_GPU_MUTANTS=A:B` runs a part of the list. New mutants for the staging ring and the held lists.
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
+### Mandelbrot
+
+- `examples/mandelbrot` and `examples/blitz/mandelbrot` name the released bundles of 0.0.9, and so does `packages/mandelbrot` its `core`, so `boink dev app.roc` of the released boink runs them. The tests build them on the source tree: `scripts/source-deps.sh` also reads the headers of the local packages of an app.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: while a drag or a wheel turn moves the view, each frame shows what is drawn already at its new place: the last picture, and up to 6 octave levels, grids of finished pixels at steps a power of 2 apart. The levels ahead of the motion are drawn beside the frames, in short pieces: no frame waits for them. A zoom in draws the view that the glide ends on, coarse first and with the finished pixels of the tile that is being drawn, so it gets sharper while the view still moves. A zoom out draws only what the view comes to soon, and while it is fast one octave coarser, for less than half of the pixels. They stay while there is a buffer for them, so a zoom back shows the old pixels again. The wheel zooms in a smooth glide, by the square root of 2 a notch (it was a jump by 2). When the view rests, the picture is drawn in short passes; after a pan every pixel on the same point goes on from its state, also when the gesture stopped a render, and the reference orbit stays while it serves the view.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: new colours from a smooth iteration count, so there are no bands, and they stay the same when the limit changes. The full look also has a relief light, a glow close to the set, damping where the bands are too fine and a dither. The button **Plain picture** turns all of that and the samples off.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: a drag that is let go while it moves goes on for a while.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: less work for the same picture. Pixels well inside the two largest parts of the set end at once; views down to a pixel of `2^-60` outside the F32 kernel skip their first iterations with a series; a new approximation table serves up to 20 octaves of zoom out, so a long zoom out does not wait for a new one.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: at rest the iteration limit rises while that frees pixels, up to 16 times the limit of the depth and 20000.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: a picture at rest gets smooth edges. In the full look, up to 16 samples of each pixel are drawn after it, in short pieces, and their mean is shown after 2, 4, 8 and 16. Any gesture stops them. They take 0.5 to 1.3 s at 1864 by 910 (measured on one integrated GPU), and 10 bytes a pixel.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: a resting picture that skipped iterations (the approximation table, or the series) checks itself: three of its rows are solved again with every iteration. When they differ, the table and the series are off for that reference orbit, the view is drawn anew, and the status line says so.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: a gesture that stopped a render before all its pixels were done could leave coarse pixels in the next picture for good, until the self-check found them and the app went on without the skips. A picture now gives its pixels to the levels only once all of them are done.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: finer pixels come sooner, during a gesture and at rest. Each pixel of a level runs to its end in one dispatch and only its word is written, in bands of rows that go to the GPU with `Gpu.send!`, so it does not wait for the app between them; a frame shows each band.
+- `mandelbrot`: `Render.band_list` solves rows of a picture with no states (kernels `whole_direct`, `whole_shallow`, `whole_perturb`), `Render.Slots` has a buffer `tile` for them, `Render.lay!` does not wait for the GPU, `Levels.exact_work` is the level with the pixels of a view, and `Levels.Budget` has `tiles`. `Camera.notch` is the zoom of a wheel notch.
+- `mandelbrot`: a level that took pixels from one with a lower iteration limit kept its own limit, so a picture could take a pixel as inside that was not solved that far.
+- `examples/mandelbrot` and `examples/blitz/mandelbrot`: after a short drag, the task that draws the levels could begin beside the render and use the same buffers, and the part that the drag uncovered kept wrong pixels.
+- `mandelbrot`: `Paint` has the smooth count and the colours, `Series` the series of an orbit, and `Rest` the limit at rest. The word of a pixel that left the disk is its smooth count in 1/65536, `Math.colour` takes a `Render.Look`, and `Camera.Reference` and `Render.Bytes` have the series too.
+- `mandelbrot`: `Check`, the self-check.
+- `mandelbrot`: `Sampler` draws the samples, `Samples` has their kernels `flat`, `gather` and `resolve`, and `Paint.lit` is `Paint.screen` of `Paint.light`.
+- `mandelbrot`: `Levels` plans the octave levels (which part to draw next, what a frame shows), `Render.piece!` draws a tile of one in pieces, `Render.lay!` puts it into the buffer of its level, `Render.paint!` is `Render.show!` without the present; `piece_list`, `lay_list!` and `paint_list!` put the same work at the end of a command list, `Camera.pack` and `Camera.unpack` are the bytes of an orbit answer, and `Kernels.colour` and `Kernels.lay` take a picture and up to 5 layers.
+- `mandelbrot`: `Render.move!` and `Render.escaped!` are one command list each. A GPU handle for the package needs `read!` too (for `Check`).
+- `zig build spec-web-gpu` has 14 parts: 11 to 14 are the mutants of `examples/mandelbrot`.
+
+### Fixed
+
+- `boink dev`: the page loads again when a file in `www/` changes, also in a subdirectory. It keeps the model and the markup edits since the last build.
+- `boink dev` serves the Boink logo as `favicon.svg` and `favicon.ico` for an app with no icon of its own. They were 404.
+- `import "file"` works in the script of a `.boink` file. The path starts at the directory of that file. It was `file not found`.
+- `Web.single` keeps a stylesheet of a subdirectory of `www/` that the app's `www/index.html` links: it becomes a `<style>` in its place, and its `url()` files go into the page.
+- Web: an eased transition that turns round half way starts where it is. It jumped, except with linear easing.
+- `{#each [1, 2, 3] as id (id)}` with a handler that writes `id` to a `U64` field shows `1`. It showed `1.0`.
+- Web, check host: no false `model capture` line when unused bytes of a tag union in the model hold an old address of a host block.
+
+### Docs
+
+- [GUIDE](docs/GUIDE.md): the state of a layout lasts as long as the app, not as long as the layout is mounted.
+- The tutorial has six new tracks, 34 lessons: routes (the file router, params, layouts, search, guards), assets (`www/`, your own `index.html`, images and SVG, bundled files, `Build.roc`, markdown pages), data (loads, effects, forms, persist, workers), templates, motion and phone. The lessons for the web and the desktop are corrected where they were out of date, and `desktop/05-pages` is a routed app. `scripts/tutorial-check.sh` checks the new tracks, and `scripts/ci.sh` has the step `tutorial-phone`.
 
 ## 0.0.9 (2026-12-26)
 

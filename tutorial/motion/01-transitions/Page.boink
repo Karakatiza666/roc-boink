@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { open : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False }
+</script>
+
+<main>
+	<button onclick={|_| open = !open}>Details</button>
+
+	{#if open}
+		<p transition:fade>This one fades both ways.</p>
+		<p transition:slide={{ duration: 800 }}>This one slides open and shut.</p>
+		<p in:fly={{ x: -200 }} out:scale={{ duration: 800 }}>This one flies in and shrinks away.</p>
+	{/if}
+
+	<p>This line makes room.</p>
+</main>

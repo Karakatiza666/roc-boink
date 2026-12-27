@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { filter : Str }
+
+init : {} -> Model
+init = |_| { filter: "" }
+</script>
+
+<section>
+	<input placeholder="Filter" bind:value={filter} />
+	{@render children()}
+</section>

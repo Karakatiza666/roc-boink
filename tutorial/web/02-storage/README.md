@@ -37,6 +37,8 @@ Notice that `init!` takes the context too. That is the place to start things whe
 
 Type something, press Save and reload the page. Your note is back.
 
+Boink can also keep a value of the model for you, with no `load!` and `store!` in your handlers: [Data, 5. Persist](../../data/05-persist).
+
 ## Try it
 
 - Save on every change: add `onchange` to the textarea that calls `ctx.store!`.

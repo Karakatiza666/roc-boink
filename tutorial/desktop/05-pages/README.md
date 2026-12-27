@@ -1,40 +1,50 @@
-# 5. Pages without a URL
+# 5. Pages
 
-A web page has an address, and links change it. A desktop app has no address bar, so `Router.push!` and `<a href="/about">` do nothing here. Keep the place in the model instead:
+A desktop app with several screens can use the same file router as a web app. The folders under `routes/` are the pages. A window has no address bar and no Back button, so the app draws its own.
+
+`routes/Layout.boink` is around every page:
 
 ```html
 <script lang="roc">
-import core.Ctx
-
-Route : [Home, About]
-
-Model : { page : Route }
-
-init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { page: Home }
+import core.Router
 </script>
 
-<main>
+<div>
+	<style>
+		nav { display: flex; gap: 12px; align-items: center; }
+		.active { font-weight: bold; }
+	</style>
 	<nav>
-		<button onclick={|_| page = Home}>Home</button>
-		<button onclick={|_| page = About}>About</button>
+		<button disabled={!Router.can_back(nav)} onclick={|_, ctx| Router.go!(ctx, -1)}>Back</button>
+		<a href={Route.href(Index)} class:active={route == Index}>Home</a>
+		<a href={Route.href(About)} class:active={route == About}>About</a>
 	</nav>
-	{#match page}
-		{:case Home}
-			<h1>Welcome</h1>
-		{:case About}
-			<h1>About this app</h1>
-	{/match}
-</main>
+	<main>{@render children()}</main>
+</div>
 ```
 
-`{#match}` shows the one case that fits the value, and a click on a button changes the value. A tag union is a good model of "which screen is showing": the compiler tells you when a screen is missing.
+`routes/Page.boink` is the first page, and `routes/about/Page.boink` is the page `/about`:
 
-For things outside the window, Blitz apps call the system. In a component written in Roc, `pf.Desktop.open!` opens a file or an address in the right program, and `pf.File` and `pf.Process` read files and run programs. Links to `http`, `https` and `mailto` addresses open in the user's own browser or mail program.
+```html
+<section>
+	<h1>Welcome</h1>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(About))}>About this app</button>
+</section>
+```
+
+boink reads the folders and writes two modules: `Route`, the list of your pages, and `Routes`, the app that shows the right one. So `app.roc` imports `Routes` in place of a `Page`.
+
+A link to `Route.href(About)` opens that page in the same window. `Router.push!` does the same from a handler. In the layout, `route` is the current page and `nav` is the history: `Router.can_back(nav)` says whether there is a page to go back to, and `Router.go!(ctx, -1)` goes there.
+
+`routes/[...path]/Page.boink` is shown for an address that has no page.
+
+A link to an `http`, `https` or `mailto` address, as in the About page, opens in the user's own browser or mail program.
+
+The routes track starts from the web and goes further, with parameters, layouts and guards: [Routes, 1. Pages](../../routes/01-pages).
 
 ## Try it
 
-- Add a third route, `Settings`, and read the error until you add its case.
-- Put a link, `<a href="https://roc-lang.org">`, in the About page. Click it.
+- Add a link with `Route.href(Settings)` to the layout and read the error. Then add `routes/settings/Page.boink`.
+- Use `Router.replace!` in place of `Router.push!` on the first page. What does Back do now?
 
 Next: [6. A release build](../06-release)

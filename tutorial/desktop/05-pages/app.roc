@@ -8,17 +8,17 @@ import core.App
 import core.View
 import core.Ctx
 import core.Template
-import Page
+import Routes
 
-Model : Page.Model
+Model : Routes.Model
 
 main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
-init! = |args, ctx| Page.init!(args, ctx)
+init! = |flags, ctx| Routes.init!(flags, ctx)
 
 view : View(Model)
-view = Page.view
+view = Routes.view
 
 ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
-ops = Page.ops
+ops = Routes.ops

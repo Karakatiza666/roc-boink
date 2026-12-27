@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { ids : List(U64) }
+
+init : {} -> Model
+init = |_| { ids: [1, 2, 3, 11, 12] }
+</script>
+
+<ul>
+	{#each ids.keep_if(|n| n.to_str().contains(posts.filter)) as id (id)}
+		<li><a href={Route.href(PostsId({ id: id }))}>Post {id}</a></li>
+	{/each}
+</ul>

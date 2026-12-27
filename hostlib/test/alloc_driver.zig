@@ -267,6 +267,8 @@ export fn realloc_counts() u32 {
     if (q == 0) return 3;
     if (q == p) return 4;
     if (alloc.ROC_ALLOCS != calls + 1 or alloc.ROC_BYTES != bytes + 8 * k) return 9;
+    // The header tells a block of Roc from one of the host (the capture check of the web host).
+    if (HDR and (!alloc.spanIsRoc(alloc.spanOf(q)) or alloc.spanIsRoc(alloc.spanOf(c)))) return 10;
     alloc.hostDealloc(q);
     alloc.hostDealloc(c);
     const t = alloc.checkTables();

@@ -75,8 +75,11 @@ boink_item_5 = |boink_v0, boink_env, boink_d| List.get(boink_v0, boink_env.get(b
 # ---- {#each sorts as s (s)}, Parent.boink:49:2, depth 0 ----
 boink_item_6 = |_boink_m, boink_env, boink_d| List.from_iter((sorts).iter()).get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Parent.boink:49:2)"
 
+# ---- the list of {#each [1, 2] as k (k)}, Parent.boink:50:2: one constant, so one type ----
+boink_lit_7 = [1, 2]
+
 # ---- {#each [1, 2] as k (k)}, Parent.boink:50:2, depth 0 ----
-boink_item_7 = |_boink_m, boink_env, boink_d| List.from_iter(([1, 2]).iter()).get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Parent.boink:50:2)"
+boink_item_7 = |_boink_m, boink_env, boink_d| List.from_iter((boink_lit_7).iter()).get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Parent.boink:50:2)"
 
 # ---- components ----
 # Parent.boink:47:7 <Kid> label
@@ -190,7 +193,7 @@ boink_keys = |boink_i, boink_m, boink_env, boink_d|
 		# Parent.boink:49:2 {#each sorts as s (s)}
 		6 => List.from_iter((sorts).iter()).map(|s| boink_str(s))
 		# Parent.boink:50:2 {#each [1, 2] as k (k)}
-		7 => List.from_iter(([1, 2]).iter()).map(|k| boink_str(k))
+		7 => List.from_iter((boink_lit_7).iter()).map(|k| boink_str(k))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Parent.boink"
 	}
 
@@ -432,7 +435,7 @@ boink_dk_4 = |boink_j, boink_l, _boink_m, _boink_env, _boink_d|
 	}
 
 boink_dl_4 : Model, List(U64), U64 -> List(_)
-boink_dl_4 = |_boink_m, _boink_env, _boink_d| List.from_iter(([1, 2]).iter())
+boink_dl_4 = |_boink_m, _boink_env, _boink_d| List.from_iter((boink_lit_7).iter())
 
 boink_di_3 = |boink_l, boink_m, boink_env, boink_d| boink_di_2(boink_l, boink_m, boink_env, boink_d).cells.get(boink_env.get(boink_d + 1) ?? 0) ?? crash "boink: stale each index (Parent.boink:32:34)"
 

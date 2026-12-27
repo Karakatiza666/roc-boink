@@ -1,0 +1,3 @@
+<column padding={All(16)}>
+	<text>Not found</text>
+</column>

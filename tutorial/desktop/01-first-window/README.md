@@ -25,6 +25,8 @@ cd tutorial/desktop/01-first-window
 boink dev --host=blitz app.roc
 ```
 
+In a checkout of this repository, the first start builds the Blitz host. That needs Rust (`cargo`) and takes a few minutes.
+
 A window opens. Edit `Page.boink` and save: the window updates and keeps its model, as in the browser.
 
 A window is drawn on the GPU. On Linux you need a Vulkan driver (`vulkaninfo --summary` lists one). If there is none, install `mesa-vulkan-drivers`, which can also draw on the CPU.

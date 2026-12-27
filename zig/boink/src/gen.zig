@@ -1169,6 +1169,10 @@ const EachInfo = struct {
     /// bindings of its reads (`iter_b`), and the pattern after `as` with the names it binds.
     iter: ?Code = null,
     iter_b: []const Gen.Bound = &.{},
+    /// The source, when it is a literal with numbers (`isNumbers`): `iter` is then the name of a
+    /// constant that has it. A literal in each function of the each would get a type in each,
+    /// and with nothing there to say which, Roc takes Dec: `1.0` on the page for a U64.
+    iter_lit: ?Code = null,
     pat: ?parse.Expr = null,
     pat_names: []const PatName = &.{},
     /// IT2: the keys hole of an iterated each as a reader of its derive: the bindings of the
@@ -1612,6 +1616,9 @@ pub const Options = struct {
     /// and `upstream.source` (`Post.md`) its source. Each map line and each `# file:line:col`
     /// comment then names the plugin's source. Null: the template is the source.
     upstream: ?*const srcmap.Map = null,
+    /// The copy of the app that roc compiles is elsewhere: what goes before each relative path
+    /// of an `import "file"` line, from the module's place to the template's directory.
+    file_prefix: []const u8 = "",
     /// A route file (docs/TEMPLATES_DESIGN.md 4.6, "Pages and layouts", RT2): `routes/.../Page.boink` or
     /// `Layout.boink`, as the route scan gives it. Null: a template or a component.
     route: ?Route = null,
@@ -2739,6 +2746,22 @@ pub const Gen = struct {
 
     fn exprCode(g: *Gen, e: parse.Expr) Code {
         return .{ .buf = g.src, .start = e.span.start, .end = e.span.end, .toks = e.toks, .mapped = true };
+    }
+
+    /// A list literal with a number in it, and with no name, call or operator but `-`.
+    fn isNumbers(c: Code) bool {
+        if (c.toks.len == 0 or c.toks[0].kind != .lbrack) return false;
+        var num = false;
+        for (c.toks, 0..) |t, k| switch (t.kind) {
+            .num => num = true,
+            .str, .chr, .lbrack, .rbrack, .lparen, .rparen, .lbrace, .rbrace, .comma, .colon => if (t.virtual) return false,
+            // A tag, not a module; the field of a record.
+            .upper => if (k + 1 < c.toks.len and c.toks[k + 1].kind == .dot) return false,
+            .lower => if (t.effect or k + 1 >= c.toks.len or c.toks[k + 1].kind != .colon) return false,
+            .op => if (!std.mem.eql(u8, c.buf[t.start..t.end], "-")) return false,
+            else => return false,
+        };
+        return num;
     }
 
     fn synth(g: *Gen, text: []const u8) !Code {
@@ -4664,6 +4687,10 @@ pub const Gen = struct {
             }
         } else try g.templateName(item_name, ea.item.start, "item");
         var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep, .iter = iter_code, .pat = ea.pat, .pat_names = pat_names };
+        if (iter_code) |ic| if (isNumbers(ic)) {
+            info.iter_lit = ic;
+            info.iter = try g.synth(try g.print("boink_lit_{d}", .{id}));
+        };
         if (iter_code) |ic| {
             // The names the source reads, bound where the each is (outside its item).
             info.iter_b = try g.bindings(&.{ic}, null);
@@ -16098,9 +16125,31 @@ pub const Gen = struct {
         };
     }
 
+    /// The start of the next relative path of an `import "file"` line of `src` from `from`.
+    fn importPath(src: []const u8, from: u32) ?u32 {
+        var ls: usize = from;
+        while (ls < src.len) {
+            const le = std.mem.indexOfScalarPos(u8, src, ls, '\n') orelse src.len;
+            const line = src[ls..le];
+            const word = std.mem.trimStart(u8, line, " \t");
+            if (std.mem.startsWith(u8, word, "import")) {
+                const s = std.mem.trimStart(u8, word["import".len..], " \t");
+                if (s.len > 1 and s[0] == '"' and s[1] != '/' and s[1] != '"' and std.mem.indexOf(u8, s, "://") == null) return @intCast(le - s.len + 1);
+            }
+            ls = le + 1;
+        }
+        return null;
+    }
+
     fn emitCopy(g: *Gen, o: *Out, span: parse.Span, indent: usize) !void {
         var b: Buf = .{};
-        try b.copy(g.a, g.src, span.start, span.end, true);
+        var p = span.start;
+        if (g.opts.file_prefix.len > 0) while (importPath(g.src[0..span.end], p)) |at| {
+            try b.copy(g.a, g.src, p, at, true);
+            try b.s(g.a, g.opts.file_prefix);
+            p = at;
+        };
+        try b.copy(g.a, g.src, p, span.end, true);
         try o.lines(g.a, indent, b);
     }
 
@@ -16320,7 +16369,13 @@ pub const Gen = struct {
         for (g.imports.items) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
         if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
-        for (imports.items) |im| try o.ln(a, 0, im);
+        for (imports.items) |im| {
+            // `import "file"`: with its place in the map, for roc's report of a missing file.
+            const at = @intFromPtr(im.ptr) -% @intFromPtr(g.src.ptr);
+            if (at < g.src.len and importPath(im, 0) != null) {
+                try g.emitCopy(&o, .{ .start = @intCast(at), .end = @intCast(at + im.len) }, 0);
+            } else try o.ln(a, 0, im);
+        }
         try g.emitPublicTypes(&o, scripts, infos);
         var private: ?usize = null;
         var module: ?usize = null;
@@ -16497,6 +16552,14 @@ pub const Gen = struct {
             if (info.iter != null and (info.used_item or (g.it_of.len > 0 and g.it_of[k] != null))) g.markBoundItems(info.iter_b);
         }
         for (g.eaches.items, 0..) |info, id| {
+            if (info.iter_lit) |c| {
+                try o.ln(a, 0, "");
+                try o.ln(a, 0, try g.print("# ---- the list of {s}, {s}: one constant, so one type ----", .{ try g.tagText(info.node), try g.locStr(info.node.open) }));
+                var b: Buf = .{};
+                try b.f(a, "boink_lit_{d} = ", .{id});
+                try b.code(a, c, c.start, c.end);
+                try o.lines(a, 0, b);
+            }
             if (!(info.used_item or info.used_over or info.used_drop)) continue;
             // In content for a dynamic slot (C4) the accessors take `boink_cn`; an annotation
             // leaves its type to Roc (`_`).
@@ -21187,6 +21250,57 @@ test "IT1: an each over a Dict, a Set, a range or a call makes its list from the
     }
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "List.from_iter((xs)") == null);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_over_") == null);
+}
+
+test "IT1: a list literal with numbers is one constant that every function of its each names; other sources stay where they are" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { picked : U64, n : U64 }\n</script>\n";
+    const src = head ++ "<ul>{#each [1, -2] as id (id)}<li onclick={|_| picked = id}>{id}</li>{:else}<p>none</p>{/each}" ++
+        "{#each [(1, \"a\"), (2, \"b\")] as (k, t) (k)}<b>{t}</b>{/each}{#each [{ id: 1, t: Red }] as r (r.id)}<b>{r.id}</b>{/each}" ++
+        "{#each [\"a\", \"b\"] as s (s)}<i>{s}</i>{/each}{#each [1, n] as x (x)}<p>{x}</p>{/each}</ul>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_]struct { []const u8, usize }{
+        .{ "\nboink_lit_0 = [1, -2]\n", 1 },
+        .{ "([1, -2])", 0 },
+        .{ "\nboink_lit_1 = [(1, \"a\"), (2, \"b\")]\n", 1 },
+        .{ "\nboink_lit_2 = [{ id: 1, t: Red }]\n", 1 },
+        .{ "boink_lit_3", 0 },
+        .{ "boink_lit_4", 0 },
+    }) |c| {
+        const n = std.mem.count(u8, out.roc, c[0]);
+        if (n != c[1]) {
+            std.debug.print("{d} of {s} in:\n{s}\n", .{ n, c[0], out.roc });
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expect(std.mem.count(u8, out.roc, "List.from_iter((boink_lit_0).iter())") >= 3);
+}
+
+test "file_prefix: before a relative path of an import line of the script, with the columns of the map kept" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport \"a.txt\" as a : Str\nimport \"/b.txt\" as b : Str\nimport \"../c.txt\" as c : Str\nModel : { n : U64 }\nd = \"import\"\n</script>\n<p>{a}{b}{c}{d}</p>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const plain = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .file_prefix = "../../" }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, plain.roc, "\nimport \"a.txt\" as a : Str\nimport \"/b.txt\" as b : Str\nimport \"../c.txt\" as c : Str\n") != null);
+    const want = "\nimport \"../../a.txt\" as a : Str\nimport \"/b.txt\" as b : Str\nimport \"../../../c.txt\" as c : Str\n";
+    if (std.mem.indexOf(u8, out.roc, want) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ want, out.roc });
+        return error.TestUnexpectedResult;
+    }
+    // `a :` of line 2, column 18: 6 further right in the module.
+    const m = (try srcmap.parse(a, out.map)).?;
+    var line: u32 = 1;
+    const at = std.mem.indexOf(u8, out.roc, "import \"../../a.txt\"").?;
+    for (out.roc[0..at]) |c| line += @intFromBool(c == '\n');
+    const pos = m.run(line, 18 + 6).?;
+    try std.testing.expectEqual(@as(u32, 2), pos.line);
+    try std.testing.expectEqual(@as(u32, 18), pos.col);
 }
 
 test "IT1: the items of an each that is not a List field with a plain name are read-only, with the fix; a pattern that can fail is an error" {

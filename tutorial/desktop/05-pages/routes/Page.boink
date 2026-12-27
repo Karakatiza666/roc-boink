@@ -1,0 +1,8 @@
+<script lang="roc">
+import core.Router
+</script>
+
+<section>
+	<h1>Welcome</h1>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(About))}>About this app</button>
+</section>

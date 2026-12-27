@@ -233,9 +233,15 @@ build_app() {
 		fi
 		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc" --opt="$opt")
 		# An app on released bundles (examples/blitz/mandelbrot): on this tree's packages too.
-		local deps=(--replace-dep "$dep" "$with") source_deps
-		source_deps=$("$root/scripts/source-deps.sh" "$dir/$src" "$(cd "$dir" && abs "$with")") || return 1
-		[ -z "$source_deps" ] || mapfile -t deps <<<"$source_deps"
+		local deps=(--replace-dep "$dep" "$with") source_deps source_pf words
+		source_pf=$(cd "$dir" && abs "$with")
+		source_deps=$("$root/scripts/source-deps.sh" "$dir/$src" "$source_pf") || return 1
+		if [ -n "$source_deps" ]; then
+			mapfile -t words <<<"$source_deps"
+			# An app that names a released platform has no path of one to replace.
+			case $source_deps in *"$source_pf"*) deps=() ;; esac
+			deps+=("${words[@]}")
+		fi
 		(cd "$dir" && "${cmd[@]}" "${deps[@]}" --output="$exe" "$src") >"$log" 2>&1
 	else
 		local cmd=("$roc" build $ROC_LOWER)

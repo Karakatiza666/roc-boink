@@ -1,0 +1,28 @@
+<script lang="roc">
+Model : { text : Str }
+
+init : {} -> Model
+init = |_| { text: "" }
+
+guard : {}, { root : RoutesLayout.Model } -> [Show, Redirect(Route)]
+guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Show
+
+held : Router.Nav -> Bool
+held = |nav|
+	match nav.held {
+		Held(_) => Bool.True
+		None => Bool.False
+	}
+</script>
+
+<div>
+	<boink:leave when={text != ""} />
+	<textarea aria-label="Diary" bind:value={text}></textarea>
+	{#if held(nav)}
+		<p>
+			Throw away what you wrote?
+			<button onclick={|_, ctx| Router.proceed!(ctx, nav)}>Discard</button>
+			<button onclick={|_, ctx| Router.stay!(ctx, nav)}>Stay</button>
+		</p>
+	{/if}
+</div>

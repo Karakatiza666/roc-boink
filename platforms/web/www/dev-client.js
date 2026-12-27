@@ -179,7 +179,9 @@ events.addEventListener('hello', (e) => {
   }
 });
 events.addEventListener('reload', (e) => {
-  if (JSON.parse(e.data).build !== build) location.reload();
+  // A new build, or a file of www/ (the same build). The stream starts with `hello`, so this
+  // page did not load what the event tells of.
+  location.reload();
 });
 events.addEventListener('fail', (e) => {
   const { text } = JSON.parse(e.data);

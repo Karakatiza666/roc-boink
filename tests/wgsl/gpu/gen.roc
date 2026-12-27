@@ -219,14 +219,16 @@ mandelbrot_reduce_sum = {
 
 mandelbrot_direct : List(Str)
 mandelbrot_direct = {
+	# Outside the two parts that `Math.interior` proves: pixels that leave, and pixels that run to the limit.
 	name = "mandelbrot_direct"
 	compiled = Wgsl.compile(direct)
 	params = [
 		Value.Fields([
 			field("block", Value.U32(1)),
 			field("chunk", Value.U32(20)),
-			field("ci", Value.F32(0.0)),
+			field("ci", Value.F32(0.5)),
 			field("cr", Value.F32(-0.5)),
+			field("fresh", Value.U32(0)),
 			field("height", Value.U32(2)),
 			field("limit", Value.U32(20)),
 			field("off_x", Value.F32(0.0)),

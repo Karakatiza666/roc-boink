@@ -7,7 +7,9 @@ ok 5 click css "#deep"
 ok 6 until 30000 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail | perturb ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | deep ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail"
 ok 7 click css "#bla"
 ok 8 until 30000 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail | perturb ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | deep ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | bla ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail"
-ok 9 click css "#four-k"
-ok 10 until 40000 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail | perturb ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | deep ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | bla ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | 4k ok: 3840x2160, 0 of 7 states differ, detail"
-ok 11 expect-law
-passed 11 of 11
+ok 9 click css "#series"
+ok 10 until 30000 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail | perturb ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | deep ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | bla ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | series ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail"
+ok 11 click css "#four-k"
+ok 12 until 40000 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail | perturb ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | deep ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | bla ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | series ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | 4k ok: 3840x2160, 0 of 7 states differ, detail"
+ok 13 expect-law
+passed 13 of 13

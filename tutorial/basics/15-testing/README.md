@@ -29,9 +29,9 @@ boink test app.roc
 
 `TestHost` is a pretend page. `TestHost.start(view, model)` mounts your `view` on a model. `.fire_on("button", 0, "click", "")` clicks the first element that matches `button`, and `.html()` gives the page as text. An `expect` passes when its last line is true.
 
-Only pure handlers can be fired this way. That is one reason to keep most of your logic in them. A handler that takes a `ctx` needs a test program that can run effects.
+Only pure handlers can be fired this way. That is one reason to keep most of your logic in them. An `expect` cannot run effects, so a handler that takes a `ctx` cannot be fired here.
 
-The test also checks Boink's own rule: the page you get by updating must equal the page you get by drawing again from the model.
+Boink has a rule of its own: the page you get by updating must equal the page you get by drawing again from the model. `page.lawful()` is `Bool.True` when that holds, so you can add it to an `expect`.
 
 ## Try it
 

@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Worker
+import core.Writer
+import Primes
+
+Model : { limit : U64, answer : Str, ticks : U64 }
+
+count! : U64, Io({}), Writer(Str) => Try({}, [Canceled])
+count! = |limit, io, w| {
+	match Worker.ask!(io, {}, Primes.job, limit) {
+		Ok(count) => w.write!(|_| "${count.to_str()} primes")
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => w.write!(|_| Worker.message(e))
+	}
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { limit: 3_000_000, answer: "", ticks: 0 }
+</script>
+
+<main>
+	<boink:every ms="100" on={|_| ticks = ticks + 1} />
+	<p>Still alive: {ticks}</p>
+	<button onclick={|_, ctx| {
+		answer = "Counting..."
+		ctx.at(answer).latest!("count", |io, w| count!(limit, io, w))
+	}}>Count on a worker</button>
+	<button onclick={|_| answer = "${Primes.count(limit).to_str()} primes"}>Count right here</button>
+	<p>{answer}</p>
+</main>

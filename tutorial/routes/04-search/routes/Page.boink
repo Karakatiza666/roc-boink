@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Codec
+
+Search : { q : Try(Str, [Missing]), page : Try(U64, [Missing]) }
+
+search_of : Router.Nav -> Try(Search, [Invalid(Str)])
+search_of = |nav| Router.search(nav, Codec.form({}))
+
+q_of : Router.Nav -> Str
+q_of = |nav|
+	match search_of(nav) {
+		Ok(s) => s.q ?? ""
+		Err(_) => ""
+	}
+
+page_of : Router.Nav -> U64
+page_of = |nav|
+	match search_of(nav) {
+		Ok(s) => s.page ?? 1
+		Err(_) => 1
+	}
+
+## The address of this page with the search `q` and `page`.
+address : Str, U64 -> Str
+address = |q, page| {
+	s : Search
+	s = { q: if (q == "") Err(Missing) else Ok(q), page: Ok(page) }
+	Router.with_search(Route.href(Index), Codec.form({}), s) ?? Route.href(Index)
+}
+</script>
+
+<main>
+	<boink:title>{q_of(nav)}, page {page_of(nav)}</boink:title>
+	<input value={q_of(nav)} oninput={|e, ctx| Router.replace!(ctx, address(e, 1))} />
+	<button onclick={|_, ctx| Router.push!(ctx, address(q_of(nav), page_of(nav) + 1))}>Next page</button>
+	<p>Searching for "{q_of(nav)}", page {page_of(nav)}.</p>
+</main>

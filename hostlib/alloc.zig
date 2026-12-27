@@ -20,7 +20,7 @@
 //! Live data never moves: Roc values hold raw addresses.
 //!
 //! `block_header` (build option): each block starts with a 16-byte header
-//! [capacity @0][0 @4][capacity ^ magic @8][requested end @12], for the hosts that
+//! [capacity @0][1 when Roc made it, else 0 @4][capacity ^ magic @8][requested end @12], for the hosts that
 //! read it (the capture check of the Boink check host).
 //! The release block host has no header.
 //! Its exports and the header are adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/), ported to Zig, changed.
@@ -775,11 +775,15 @@ pub inline fn reallocOrTrap(ptr: usize, new_length: usize, alignment: usize) usi
     return p;
 }
 
-export fn roc_alloc(length: usize, alignment: usize) callconv(.c) ?*anyopaque {
+/// An allocation by Roc, counted. 0: out of memory.
+pub inline fn rocAlloc(length: usize, alignment: usize) usize {
     ROC_BYTES += length;
     ROC_ALLOCS += 1;
     framestats.note(length);
-    return @ptrFromInt(hostAlloc(length, alignment));
+    return ofRoc(hostAlloc(length, alignment));
+}
+export fn roc_alloc(length: usize, alignment: usize) callconv(.c) ?*anyopaque {
+    return @ptrFromInt(rocAlloc(length, alignment));
 }
 export fn roc_dealloc(ptr: ?*anyopaque, alignment: usize) callconv(.c) void {
     _ = alignment;
@@ -791,7 +795,7 @@ pub inline fn rocRealloc(ptr: usize, new_length: usize, alignment: usize) usize 
     ROC_BYTES += new_length;
     ROC_ALLOCS += 1;
     framestats.note(new_length);
-    return hostRealloc(ptr, new_length, alignment);
+    return ofRoc(hostRealloc(ptr, new_length, alignment));
 }
 export fn roc_realloc(ptr: ?*anyopaque, new_length: usize, alignment: usize) callconv(.c) ?*anyopaque {
     return @ptrFromInt(rocRealloc(@intFromPtr(ptr), new_length, alignment));
@@ -823,6 +827,17 @@ pub inline fn spanIsSealed(span: usize) bool {
     if (!HDR) @compileError("spanIsSealed needs the build option block_header");
     const capacity = rdUsize(span);
     return capacity != 0 and capacity % 16 == 0 and rdUsize(span + 8) == capacity ^ SPAN_MAGIC;
+}
+
+/// Mark the block of data pointer `p` as Roc's (`block_header`; 0 stays 0).
+inline fn ofRoc(p: usize) usize {
+    if (HDR and p != 0) wrUsize(p - HEADER_SIZE + 4, 1);
+    return p;
+}
+
+/// True when Roc made the live block at `span`, false for a block of the host.
+pub inline fn spanIsRoc(span: usize) bool {
+    return rdUsize(span + 4) == 1;
 }
 
 /// The block for any pointer `roc_dealloc` receives, or 0 when none is sealed.

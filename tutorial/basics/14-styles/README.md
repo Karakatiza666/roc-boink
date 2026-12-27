@@ -25,6 +25,8 @@ A `<style>` element works as it does in HTML. Put it inside your root element, b
 
 Use `class:` when the look comes from a stylesheet, and `style:` when the value is a number or colour that the model computes.
 
+Rules can also live in a `.css` file of their own: [Assets, 2. Your own shell](../../assets/02-shell).
+
 ## Try it
 
 - Add a field `color : Str` and a text input bound to it, then use `style:color={color}`.

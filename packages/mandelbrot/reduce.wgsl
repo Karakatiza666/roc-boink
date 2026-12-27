@@ -26,79 +26,84 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 	let n1 = 16u;
 	let n2 = p0;
 	let n3 = n2.index;
-	let n7 = in_params[n0];
-	let n8 = n7.len;
-	let n10 = n7.mode;
-	let n12 = n7.stride;
-	let n16 = n7.block;
-	let n17 = 1u;
-	let n18 = (n16 <= n17);
-	let n19 = n7.width;
-	var a33_0 : u32 = n0;
-	var a33_1 : u32 = n0;
-	var n33_0 : u32;
+	let n5 = in_params[n0];
+	let n6 = n5.len;
+	let n7 = 15u;
+	let n8 = (n6 + n7);
+	let n9 = (n8 / n1);
+	let n13 = n5.mode;
+	let n15 = n5.stride;
+	let n18 = 1u;
+	let n21 = n5.block;
+	let n22 = 1u;
+	let n23 = (n21 <= n22);
+	let n24 = n5.width;
+	var a38_0 : u32 = n0;
+	var a38_1 : u32 = n0;
+	var n38_0 : u32;
 	loop {
-		if (!(a33_0 < n1)) {
-			n33_0 = a33_1;
+		if (!(a38_0 < n1)) {
+			n38_0 = a38_1;
 			break;
 		}
-		let n4 = (n3 * n1);
-		let n5 = (n4 + a33_0);
-		let n9 = (n5 < n8);
-		var n32_0 : u32;
-		if (n9) {
-			let n13 = (n5 * n12);
-			let n14 = in_words[n13];
-			var n30_0 : u32;
-			if (n10 == 1u) {
-				let n30_t0 = n14;
-				n30_0 = n30_t0;
+		let n10 = (a38_0 * n9);
+		let n11 = (n3 + n10);
+		let n12 = (n11 < n6);
+		var n37_0 : u32;
+		if (n12) {
+			let n16 = (n11 * n15);
+			let n17 = in_words[n16];
+			var n35_0 : u32;
+			if (n13 == 1u) {
+				let n35_t0 = n17;
+				n35_0 = n35_t0;
 			} else {
-				let n15 = (n14 == n0);
-				var n28_0 : bool = n15;
-				if (n28_0) {
-					var n27_0 : bool = n18;
-					if (!n27_0) {
-						let n20 = (n5 % n19);
-						let n21 = (n20 % n16);
-						let n22 = (n21 == n0);
-						var n26_0 : bool = n22;
-						if (n26_0) {
-							let n23 = (n5 / n19);
-							let n24 = (n23 % n16);
-							let n25 = (n24 == n0);
-							let n26_t0 = n25;
-							n26_0 = n26_t0;
+				let n19 = (n13 >> u32(n18));
+				let n20 = (n17 == n19);
+				var n33_0 : bool = n20;
+				if (n33_0) {
+					var n32_0 : bool = n23;
+					if (!n32_0) {
+						let n25 = (n11 % n24);
+						let n26 = (n25 % n21);
+						let n27 = (n26 == n0);
+						var n31_0 : bool = n27;
+						if (n31_0) {
+							let n28 = (n11 / n24);
+							let n29 = (n28 % n21);
+							let n30 = (n29 == n0);
+							let n31_t0 = n30;
+							n31_0 = n31_t0;
 						}
-						let n27_t0 = n26_0;
-						n27_0 = n27_t0;
+						let n32_t0 = n31_0;
+						n32_0 = n32_t0;
 					}
-					let n28_t0 = n27_0;
-					n28_0 = n28_t0;
+					let n33_t0 = n32_0;
+					n33_0 = n33_t0;
 				}
-				var n29_0 : u32;
-				if (n28_0) {
-					let n29_t0 = n17;
-					n29_0 = n29_t0;
+				var n34_0 : u32;
+				if (n33_0) {
+					let n34_t0 = n22;
+					n34_0 = n34_t0;
 				} else {
-					let n29_t0 = n0;
-					n29_0 = n29_t0;
+					let n34_t0 = n0;
+					n34_0 = n34_t0;
 				}
-				let n30_t0 = n29_0;
-				n30_0 = n30_t0;
+				let n35_t0 = n34_0;
+				n35_0 = n35_t0;
 			}
-			let n31 = (a33_1 + n30_0);
-			let n32_t0 = n31;
-			n32_0 = n32_t0;
+			let n36 = (a38_1 + n35_0);
+			let n37_t0 = n36;
+			n37_0 = n37_t0;
 		} else {
-			let n32_t0 = a33_1;
-			n32_0 = n32_t0;
+			let n37_t0 = a38_1;
+			n37_0 = n37_t0;
 		}
-		let a33_t0 = n32_0;
-		a33_1 = a33_t0;
-		a33_0 = a33_0 + 1;
+		let a38_t0 = n37_0;
+		a38_1 = a38_t0;
+		a38_0 = a38_0 + 1;
 		continue;
 	}
-	result[item] = n33_0;
+	result[item] = n38_0;
 	return;
 }

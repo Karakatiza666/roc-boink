@@ -10,23 +10,24 @@
 # Last, the spec of examples/mandelbrot (tests/e2e/mandelbrot_web.mjs): on www, on a built site,
 # and its mutants, each a copy of the app with one change (zig build boink first).
 # Usage: spec-web-gpu.sh <roc> <opt> <port> [part]. Work files: .tmp/spec-web-gpu/ (with a part,
-# .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts (zig build spec-web-gpu-1 to -10):
+# .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts (zig build spec-web-gpu-1 to -14):
 # 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5, 3 the mutants 6 to 10,
 # 4 the mutants 11 to 14, 5 to 7 the frame loop and command list mutants 1 to 8, 9 to 16, 17 on,
 # 8 the cube spike, the bind group cache and the controls in the browser (tests/e2e/cube_web.mjs,
 # binds_web.mjs, controls_web.mjs) and the render mutants 1 to 9,
-# 9 the render mutants 10 on, 10 the mutants of the cube spike, the bind group cache and the controls. Parts share build/$opt, so they
+# 9 the render mutants 10 on, 10 the mutants of the cube spike, the bind group cache and the controls,
+# 11 to 14 the mutants of the Mandelbrot app (app_mutant_here). Parts share build/$opt, so they
 # hold .tmp/spec-web-gpu.lock: one runs at a time.
-# No part (zig build spec-web-gpu runs the ten parts) runs all of them in one process.
+# No part (zig build spec-web-gpu runs the fourteen parts) runs all of them in one process.
 # BLESS=1 writes the goldens from the lines (no mutant).
 . "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 base_port=$3 part=${4:-}
-case $part in '' | [1-9] | 10) ;; *) echo "spec-web-gpu: no part $part (1 to 10)" >&2; exit 2 ;; esac
+case $part in '' | [1-9] | 1[0-4]) ;; *) echo "spec-web-gpu: no part $part (1 to 14)" >&2; exit 2 ;; esac
 cd "$root" || exit 2
-# Parts 2 to 4 under BLESS write no goldens: they have nothing to do.
+# Parts 2 to 14 under BLESS write no goldens: they have nothing to do.
 [ -n "${BLESS:-}" ] && [ -n "$part" ] && [ "$part" != 1 ] && exit 0
 export TMPDIR=$root/.tmp/tmp
 work=$root/.tmp/spec-web-gpu${part:+-$part}
@@ -39,7 +40,8 @@ pw="$root/tools/playwright/node_modules/.bin"
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_send_results.scm tests/spec/specs/gpu_send_clock.scm tests/spec/specs/gpu_send_limit.scm tests/spec/specs/gpu_send_scope.scm tests/spec/specs/gpu_send_place.scm tests/spec/specs/gpu_send_cancel.scm tests/spec/specs/gpu_send_freed.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm)
 
-# The spec apps and the web runner: the specs and the mutants need them (the Mandelbrot app does not).
+# The spec apps and the web runner: the specs and the gpu.js mutants need them (the Mandelbrot app does not).
+if [ "${part:-1}" -le 10 ]; then
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu_frame.roc "build/$opt/gpu_frame.wasm" > "$work/frame.log" 2>&1 ||
@@ -53,6 +55,7 @@ scripts/roc-build-app.sh "$roc" "$opt" tests/spec/mandelbrot_gpu.roc "build/$opt
 # roc exits 2 on a warning (roc-playwright 0.15.1 has one), so the binary decides.
 "$roc" build $ROC_LOWER --output="$work/web.bin" tests/spec/web.roc > "$work/web.build" 2>&1
 [ -x "$work/web.bin" ] || { cat "$work/web.build" >&2; echo "spec-web-gpu: the web runner did not build" >&2; exit 1; }
+fi
 
 # serve DIR LOG: serve.mjs in DIR on a free port from base_port; sets srv and url.
 serve() {
@@ -382,25 +385,29 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 	done
 fi
 
-# The Mandelbrot app: the page's pixels against the CPU twin of its kernels (part 1).
-if [ -z "$part" ] || [ "$part" = 1 ]; then
+# The Mandelbrot app: the page's pixels against the CPU twin of its kernels (part 1), and its mutants (parts 11 to 14).
+case $part in [2-9] | 10) exit $bad ;; esac
 # The Blitz app (tests/blitz/mandelbrot) has a copy of the page, byte for byte.
 cmp examples/mandelbrot/Mandelbrot.boink examples/blitz/mandelbrot/Mandelbrot.boink || bad=1
 export PW="$root/tools/playwright/node_modules/playwright/index.mjs"
 "$roc" build $ROC_LOWER --opt=speed --output="$work/twin" tests/mandelbrot/twin.roc > "$work/twin.build" 2>&1
 [ -x "$work/twin" ] || { cat "$work/twin.build" >&2; echo "spec-web-gpu: tests/mandelbrot/twin.roc did not build" >&2; exit 1; }
 mandelbrot() { timeout 400 node tests/e2e/mandelbrot_web.mjs "$@" "$work/twin"; }
+if [ -z "$part" ] || [ "$part" = 1 ]; then
 scripts/roc-build-app.sh "$roc" "$opt" examples/mandelbrot/app.roc "build/$opt/mandelbrot.wasm" > "$work/explorer.log" 2>&1 ||
 	{ cat "$work/explorer.log" >&2; echo "spec-web-gpu: examples/mandelbrot did not build" >&2; exit 1; }
 mandelbrot www platforms/web/www "build/$opt/mandelbrot.wasm" || bad=1
-# A built site: gpu.js, game.js and jobs.js come with it. The copy is as deep as the app. The released bundles that the
-# headers name have no `Gpu.send!` yet, so the copy names this tree's core, html and web platform.
+# A built site: gpu.js, game.js and jobs.js come with it. The headers name released bundles,
+# so the copy, with the package mandelbrot in it, names this tree's core, html and web platform.
 rm -rf .tmp/mandelbrot-site
 cp -r examples/mandelbrot .tmp/mandelbrot-site
 rm -rf .tmp/mandelbrot-site/.boink .tmp/mandelbrot-site/dist
+cp -r packages/mandelbrot .tmp/mandelbrot-site/mandelbrot
+sed -i 's|"\.\./\.\./packages/mandelbrot/|"mandelbrot/|' .tmp/mandelbrot-site/app.roc
+sed -i 's|"\.\./\.\./\.\./packages/mandelbrot/|"../mandelbrot/|' .tmp/mandelbrot-site/explorer/main.roc
 boink=$root/zig-out/bin/boink
 while read -r _ && read -r old && read -r new; do
-	for f in .tmp/mandelbrot-site/app.roc .tmp/mandelbrot-site/explorer/main.roc; do
+	for f in .tmp/mandelbrot-site/app.roc .tmp/mandelbrot-site/explorer/main.roc .tmp/mandelbrot-site/mandelbrot/main.roc; do
 		sed -i "s|$old|$(realpath --relative-to="$(dirname "$f")" "$new")|" "$f"
 	done
 done < <(scripts/source-deps.sh examples/mandelbrot/app.roc)
@@ -411,21 +418,62 @@ else
 	echo "spec-web-gpu: boink build made no Mandelbrot site" >&2
 	bad=1
 fi
-# Mutants: name, the file of the app, its text, its replacement.
+fi
+[ "$part" = 1 ] && exit $bad
+# app_mutant_here K: whether this part runs mutant K of the app.
+app_mutant_here() {
+	case $part in
+	'') return 0 ;;
+	*) [ $((($1 - 1) % 4 + 11)) = "$part" ] ;;
+	esac
+}
+# Mutants: name, the file of the app, its text, its replacement, and the checks of mandelbrot_web.mjs
+# that it is aimed at (a regular expression on their text). Only the failure of one of these kills it.
 mutants=(
-	'a new view does not cancel the old render' Mandelbrot.boink 'ctx.latest!("render", Explorer.render!)' 'ctx.run!(Explorer.render!)'
-	'the orbit is not reused' explorer/Explorer.roc 'Some(r) if Camera.fits(' 'Some(r) if Bool.False and Camera.fits('
-	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }'
-	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)'
-	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, p, seen, next)' 'Render.move!(gpu, { ..p, anchor: { im: p.anchor.re, re: p.anchor.im } }, seen, next)'
-	'a drag shows no sketch' explorer/Explorer.roc 'if rough and $held >= 3 {' 'if rough and $held >= 3 and m.drag == Idle {'
-	'a frame waits for the sketch' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'if rough { io.when!(|n| if (sketch_id(n) != sketch_id(m)) Ok({}) else Err({}))? }
-			gpu.frame!(surface).map_err(gpu_error)?'
-	'a click ends the render' Mandelbrot.boink 'drawn = moves + 1' 'drawn = moves'
+	'a new view does not cancel the old render' Mandelbrot.boink 'view = Camera.home
+			glide = 0
+			fling = Camera.still
+			moves = moves + 1
+			ctx.latest!("render", Explorer.render!)' 'view = Camera.home
+			glide = 0
+			fling = Camera.still
+			moves = moves + 1
+			ctx.run!(Explorer.render!)' 'the old buffers are freed at once|no pass of the old view comes after'
+	'the orbit is not reused' explorer/Explorer.roc 'Some(r) if Camera.fits(' 'Some(r) if Bool.False and Camera.fits(' 'a pan reuses the orbit'
+	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '{ x: -0.5, y: 0.5 }' '^pan with the orbit.* equal the same view drawn from nothing'
+	'a drag renders before it ends' Mandelbrot.boink 'ctx.cancel!("render")' 'ctx.latest!("render", Explorer.render!)' 'no pass runs before the drag ends'
+	'a stopped render starts again' explorer/Explorer.roc 'Render.move!(gpu, from, seen, level, next, spare)' 'Render.move!(gpu, { ..from, anchor: { im: from.anchor.re, re: from.anchor.im } }, seen, level, next, spare)' 'after a drag there and back every pixel goes on'
+	'a drag draws no level' explorer/Explorer.roc 'if busy {' 'if busy and m.drag == Idle {' 'the strip it uncovers shows a level|a tile of a level is on its way'
+	'a busy machine gets no level' explorer/Explorer.roc 'if busy {' 'if busy and between < 10 {' 'finer pixels come during a zoom in on a busy machine'
+	'a zoom in draws nothing until it ends' explorer/Explorer.roc 'if busy {' 'if busy and m.glide >= 0 {' 'finer pixels come during a zoom in on a busy machine'
+	'a frame waits for the levels' explorer/Explorer.roc 'gpu.frame!(surface).map_err(gpu_error)?' 'while busy and io.read!(|n| n.filled == m.filled and n.planned != n.moves) and io.now!() - time < 4000 {
+				io.write!(|n| { ..n, ticket: n.ticket + 1 })
+				io.sleep!(10)?
+			}
+			gpu.frame!(surface).map_err(gpu_error)?' 'the frames of a drag do not wait for the levels'
+	'a click ends the render' Mandelbrot.boink 'drawn = moves + 1' 'drawn = moves' 'the render goes on after a click'
+	'a release has no inertia' Mandelbrot.boink 'fling = next' 'fling = Camera.still' 'the view goes on after the release'
+	'a press does not stop the inertia' Mandelbrot.boink 'fling = Camera.still
+			trail = [' 'trail = [' 'a press stops the inertia'
+	'the frames show the last level only' explorer/Explorer.roc 'Levels.order(Explorer.shown(m), Explorer.screen(m)).fold' 'Levels.order(Explorer.shown(m).take_last(1), Explorer.screen(m)).fold' 'the canvas shows the old picture moved|the strip it uncovers shows a level'
+	'a glide ends between the pixels of the levels' explorer/Explorer.roc 'if (step.left == 0) Explorer.landed(m, view) else view' 'view' 'the glide ends on the pixels of the old view'
+	'the plain switch changes nothing' explorer/Explorer.roc 'if (m.plain) Plain else Full' 'if (m.plain) Full else Full' 'the plain picture is another one'
+	'the plain picture gets more samples' explorer/Explorer.roc 'if look == Full {' 'if look != Full or look != Plain {' 'the plain picture has one sample'
+	'the picture at rest has one sample' explorer/Explorer.roc 'if look == Full {' 'if look == Full and io.read!(|now| now.moves) > 1000000 {' 'the picture gets more samples'
+	'a wheel turn does not stop the samples' Mandelbrot.boink 'fling = Camera.still
+			ctx.cancel!("render")
+			ctx.first!("live"' 'fling = Camera.still
+			ctx.first!("live"' 'the turn frees the buffers of the samples|no sample is shown after the turn began'
+	'the samples stop at the limit of the depth' explorer/Explorer.roc 'Sampler.run!(gpu, target, picture, use.sources' 'Sampler.run!(gpu, target, { ..picture, view: { ..picture.view, limit: Camera.limit(picture.view.scale) } }, use.sources' '^open, samples.* equal the same view drawn from nothing'
+	'the picture is a 64th of a pixel off' explorer/Explorer.roc '		offset: Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height)' '		offset: (|at| { x: at.x + 0.015625, y: at.y })(Camera.grid_offset(Camera.offset(anchor, view, pixel), width, height))' ' equal the CPU twin| equal the same view drawn from nothing'
+	'a tile shows only when it is whole' explorer/Explorer.roc 'Some(t) if Levels.finest_there(' 'Some(t) if Bool.False and Levels.finest_there(' 'a frame shows what is finished of a tile that is being drawn'
+	'the picture at rest is not checked' explorer/Explorer.roc 'if Check.skips(picture, bytes) => {' 'if Check.skips(picture, bytes) and io.read!(|now| now.moves) > 1000000 => {' 'the check of the deep view finds the table sound'
+	'a picture that is not finished feeds the levels' explorer/Explorer.roc '(m.whole and Levels.aligned(lattice, l.at))' 'Levels.aligned(lattice, l.at)' '^stopped at the start.* equal the same view drawn from nothing|the app finds no wrong pixel in its pictures'
 )
-for ((i = 0; i < ${#mutants[@]}; i += 4)); do
-	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
-	dir=.tmp/mandelbrot-mutant-$((i / 4 + 1))
+for ((i = 0; i < ${#mutants[@]}; i += 5)); do
+	app_mutant_here $((i / 5 + 1)) || continue
+	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]} aim=${mutants[i + 4]}
+	dir=.tmp/mandelbrot-mutant-$((i / 5 + 1))
 	rm -rf "$dir"
 	cp -r examples/mandelbrot "$dir"
 	rm -rf "$dir/.boink" "$dir/dist"
@@ -433,12 +481,16 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 		{ echo "spec-web-gpu: mutant '$name': its text is not in $f" >&2; bad=1; continue; }
 	scripts/roc-build-app.sh "$roc" "$opt" "$dir/app.roc" "$dir/app.wasm" > "$dir/build.log" 2>&1 ||
 		{ cat "$dir/build.log" >&2; echo "spec-web-gpu: mutant '$name' did not build" >&2; bad=1; continue; }
-	if GPU_FAST=1 mandelbrot www platforms/web/www "$dir/app.wasm" > "$dir/log" 2>&1; then
-		echo "spec-web-gpu: mutant '$name' survived (log $dir/log)" >&2
-		bad=1
-	else
-		echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$dir/log")"
-	fi
+	since=$SECONDS
+	MUTANT_AIM=$aim mandelbrot www platforms/web/www "$dir/app.wasm" > "$dir/log" 2>&1
+	code=$?
+	took=$((SECONDS - since))
+	# The checks that failed and say nothing of this mutant.
+	others=$(grep -c '^FAIL' "$dir/log")
+	case $code in
+	3) echo "spec-web-gpu: mutant '$name' killed after $took s ($((others - 1)) other checks failed): $(grep '^FAIL' "$dir/log" | tail -n 1)" ;;
+	0) echo "spec-web-gpu: mutant '$name' survived after $took s: no check aimed at it failed, $others others did (log $dir/log)" >&2; bad=1 ;;
+	*) echo "spec-web-gpu: mutant '$name' not killed: its run ended with exit $code after $took s (log $dir/log)" >&2; tail -n 5 "$dir/log" >&2; bad=1 ;;
+	esac
 done
-fi
 exit $bad
