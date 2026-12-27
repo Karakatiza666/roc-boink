@@ -99,6 +99,9 @@ const Ctx = struct {
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
+    /// The stage is the app that a browser runs: gen leaves out what only a static render
+    /// has (`gen.Options.output`).
+    browser: bool = false,
     /// `boink emit --app=` and `--roc=`: the app whose plugins claim the file.
     emit_app: ?[]const u8 = null,
     emit_roc: ?[]const u8 = null,
@@ -665,7 +668,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer for (d.items.items) |m| {
         if (std.mem.eql(u8, m.title, near.title)) ctx.near_name = true;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1482,6 +1485,11 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
     setApp(ctx, app);
+    // `build` of a web app (`boink dev` too) makes the app that the browser runs; `check` and
+    // `test` compile the whole template, and a server is an app of another platform.
+    if (std.mem.eql(u8, sub, "build")) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
+        ctx.browser = sitem.isWeb(app_src);
+    } else |_| {};
 
     // The labels of hand-written L3 (labels.zig): a label that is not a path of the
     // model stops the check before roc; a label it cannot read is a note.

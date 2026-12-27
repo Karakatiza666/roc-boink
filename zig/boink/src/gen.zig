@@ -1622,6 +1622,10 @@ pub const Options = struct {
     /// A route file (docs/TEMPLATES_DESIGN.md 4.6, "Pages and layouts", RT2): `routes/.../Page.boink` or
     /// `Layout.boink`, as the route scan gives it. Null: a template or a component.
     route: ?Route = null,
+    /// What the module is for. `browser`: the app that a browser runs (`boink build` and
+    /// `boink dev` of a web app), which has no `<boink:head>`. `whole`: all of the template,
+    /// for `check`, `test`, `emit`, a server's render and the export.
+    output: enum { whole, browser } = .whole,
     /// Tests of report notes (D9): a note on the first line of the generated module.
     probe_note: bool = false,
     /// Tests of SR1: the recursive parts of the analysis go here.
@@ -2022,6 +2026,8 @@ pub const Gen = struct {
     e_counter: u32 = 0,
     used_flag: bool = false,
     used_join: bool = false,
+    /// A `<boink:head>` was left out of the module (`lowerHead`).
+    dropped_head: bool = false,
     /// FM14: a form's check note (`boink_orphans`) is in the view.
     used_orphans: bool = false,
     /// `boink_static_spec`: a static directive in the op list.
@@ -8790,6 +8796,43 @@ pub const Gen = struct {
         return g.fail(pos, "QUERY", "{s}", .{query_gone});
     }
 
+    const head_tag = "boink:head";
+
+    fn isHead(n: VNode) bool {
+        return n == .el and std.mem.eql(u8, n.el.tag, head_tag);
+    }
+
+    /// `View.head(kids)`, written as its element.
+    fn headNode(g: *Gen, kids: []const VNode, pos: u32) E!VNode {
+        return .{ .el = .{ .tag = head_tag, .attrs = &.{}, .kids = try g.a.dupe(VNode, kids), .pos = pos } };
+    }
+
+    /// `<boink:head><meta ... /><link ... /></boink:head>` (docs/design/static-export-design.md
+    /// 4.7): the tags for the `<head>` of a static render (`Html.head_of`). Null, with the
+    /// holes not read, so that no code of it is in the module: in the app of a browser, and on
+    /// a target whose pages have no HTML head. The elements are checked in every build.
+    fn lowerHead(g: *Gen, el: *const parse.Element, pre: bool) E!?VNode {
+        const only = "`<boink:head>` takes `<meta>` and `<link>`. Put a script in `www/index.html`.";
+        if (el.attrs.len > 0)
+            return g.fail(el.attrs[0].name.start, "HEAD ELEMENT", "`<boink:head>` takes no attributes: write `<boink:head><meta ... /></boink:head>`.", .{});
+        const kept = g.opts.output == .whole and std.mem.eql(u8, g.opts.schema.name, "html");
+        var kids: std.ArrayList(VNode) = .empty;
+        for (el.kids, 0..) |*k, i| switch (k.*) {
+            .text => |t| if (!isWs(t.text(g.src))) return g.fail(t.start, "HEAD ELEMENT", only, .{}),
+            .element => |*m| {
+                const tag = m.tag.text(g.src);
+                if (!(std.mem.eql(u8, tag, "meta") or std.mem.eql(u8, tag, "link")) or m.load != null)
+                    return g.fail(m.open, "HEAD ELEMENT", only, .{});
+                for (m.attrs) |at| if (g.attrKind(at) != .plain)
+                    return g.fail(at.name.start, "HEAD ELEMENT", "`{s}` on `<{s}>` in `<boink:head>`: its attributes are text and `{{holes}}` only. The tags are in the HTML, where nothing runs.", .{ at.name.text(g.src), tag });
+                if (kept) try kids.appendSlice(g.a, try g.lower(el.kids[i..][0..1], pre));
+            },
+            else => return g.fail(scopem.nodeStart(k.*), "HEAD ELEMENT", only, .{}),
+        };
+        if (!kept) g.dropped_head = true;
+        return if (kept) try g.headNode(kids.items, el.open) else null;
+    }
+
     /// `<boink:port name="ping" on={...} />` and the other kinds of the schema: a `Sub`.
     fn lowerSub(g: *Gen, el: *const parse.Element) E!VNode {
         const sc = g.opts.schema;
@@ -14858,6 +14901,10 @@ pub const Gen = struct {
                     try out.append(g.a, try g.lowerLoad(el, l));
                     continue;
                 }
+                if (std.mem.eql(u8, tag, head_tag)) {
+                    if (try g.lowerHead(el, pre)) |node| try out.append(g.a, node);
+                    continue;
+                }
                 if (std.mem.startsWith(u8, tag, "boink:")) {
                     try out.append(g.a, try g.lowerSub(el));
                     continue;
@@ -14915,7 +14962,10 @@ pub const Gen = struct {
                     for (try g.lower(x.arms[0].body, pre)) |kid| {
                         const p = try g.a.create(VNode);
                         p.* = kid;
-                        try out.append(g.a, .{ .show = .{ .hole = h, .kid = p } });
+                        const show: VNode = .{ .show = .{ .hole = h, .kid = p } };
+                        // A `Show` around head tags is in a head of its own, so a page has no
+                        // markers of it: the browser's view has no node there (`View.head`).
+                        try out.append(g.a, if (isHead(kid)) try g.headNode(&.{show}, x.open) else show);
                     }
                 } else {
                     // Switch on "0", "1", ...: one key hole.
@@ -18713,7 +18763,13 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
         try g.srBody(b, true, false);
         try g.srRootFns(0);
         break :blk try a.dupe(VNode, &.{g.sr_bodies.items[b].tree});
-    } else try g.lower(root_nodes, false);
+    } else blk: {
+        const nodes = try g.lower(root_nodes, false);
+        // A template of head tags only, in a build that leaves them out: an empty text, as an
+        // empty `{:else}`, which a page renders as nothing.
+        if (nodes.len == 0 and g.dropped_head) break :blk try a.dupe(VNode, &.{.{ .text = "\"\"" }});
+        break :blk nodes;
+    };
     if (lowered.len != 1) return diag.report(nodeStart(root_nodes[0]), "ONE ROOT", "The markup must have one root element (version 1).", .{});
     try g.formChecks(file.nodes);
     // A template name (item, index, constant, key, snippet parameter) that a script also defines.
@@ -24082,4 +24138,57 @@ test "LD6 (LOAD_DESIGN 5.5 M1): a load with a known name of its file is NAME CLA
             return e;
         };
     }
+}
+
+test "`<boink:head>`: the tags in a whole module, nothing of them in a browser's or a native app" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { c : Bool, t : Str }\n</script>\n";
+    const src = head ++ "<main><boink:head>\n\t<meta name=\"description\" content=\"MARK {t}\" />\n\t<link rel=\"icon\" href=\"/i.png\" />\n</boink:head>{#if c}<boink:head><meta name=\"x\" content=\"MARK\" /></boink:head>{/if}<p>x</p></main>";
+    const Case = struct { output: @FieldType(Options, "output"), schema: *const Schema, kept: bool };
+    for ([_]Case{
+        .{ .output = .whole, .schema = &schemam.html, .kept = true },
+        .{ .output = .browser, .schema = &schemam.html, .kept = false },
+        .{ .output = .whole, .schema = &schemam.blitz, .kept = false },
+    }) |c| {
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .output = c.output, .schema = c.schema }, &d);
+        for ([_][]const u8{ "boink:head", "meta", "MARK", "/i.png" }) |s|
+            try std.testing.expectEqual(c.kept, std.mem.indexOf(u8, out.roc, s) != null);
+        // The `Show` of the `{#if}` is in a head of its own, which a page does not print.
+        try std.testing.expectEqual(c.kept, std.mem.indexOf(u8, out.roc, "View.el(\"boink:head\", [], [Show(") != null);
+    }
+    // A template of head tags only keeps one root, an empty text.
+    const only = head ++ "<boink:head><meta name=\"a\" content={t} /></boink:head>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = only };
+    const out = try compile(a, only, .{ .file = "M.boink", .module = "M", .output = .browser }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "View.text(\"\")") != null);
+}
+
+test "HEAD ELEMENT: what `<boink:head>` does not take, in every build" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { c : Bool }\n</script>\n";
+    const only = "`<boink:head>` takes `<meta>` and `<link>`. Put a script in `www/index.html`.";
+    const Case = struct { body: []const u8, text: []const u8 = only, at: []const u8 };
+    const cases = [_]Case{
+        .{ .body = "<main><boink:head><script src=\"a.js\"></script></boink:head></main>", .at = "<script src" },
+        .{ .body = "<main><boink:head><title>T</title></boink:head></main>", .at = "<title" },
+        .{ .body = "<main><boink:head>text</boink:head></main>", .at = "text" },
+        .{ .body = "<main><boink:head>{c}</boink:head></main>", .at = "c}" },
+        .{ .body = "<main><boink:head>{#if c}<meta name=\"a\" />{/if}</boink:head></main>", .at = "{#if" },
+        .{ .body = "<main><boink:head name=\"a\"></boink:head></main>", .text = "`<boink:head>` takes no attributes", .at = "name=" },
+        .{ .body = "<main><boink:head><meta onclick={|_| c = Bool.True} /></boink:head></main>", .text = "`onclick` on `<meta>` in `<boink:head>`: its attributes are text and `{holes}` only.", .at = "onclick" },
+    };
+    for ([_]@FieldType(Options, "output"){ .whole, .browser }) |output| for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .output = output }, &d));
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("HEAD ELEMENT", m.title);
+        try std.testing.expect(std.mem.startsWith(u8, m.body, c.text));
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    };
 }
