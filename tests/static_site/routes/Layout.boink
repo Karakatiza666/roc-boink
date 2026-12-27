@@ -1,7 +1,8 @@
 <script lang="roc">
 import core.Ctx
 
-# The header is live. The sidebar is static, the same on each page but the one with no file.
+# The header is live. The sidebar (with a live attribute) and the line
+# that names the page are static, on each page but the one with no file.
 Model : { count : I64 }
 
 init : Str -> Model
@@ -29,6 +30,9 @@ doc = |slug| Route.href(DocsSlug({ slug: slug }))
 		<a id="to-part" href={"${doc("b")}#part"}>Part of b</a>
 		<a id="to-form" href={Route.href(Form)}>Form</a>
 		<a id="to-fade" href={Route.href(Fade)}>Fade</a>
+		<a id="to-one" href={Route.href(GuideSlug({ slug: "one" }))}>Guide one</a>
+		<a id="to-two" href={Route.href(GuideSlug({ slug: "two" }))}>Guide two</a>
+		<a id="to-manual" href={Route.href(Manual)}>Manual</a>
 		<a id="to-live" href={Route.href(Live)}>Live</a>
 		<button id="inc" onclick={|_| count = count + 1}>{count}</button>
 		<button id="query" onclick={|_, ctx| Router.replace!(ctx, "?n=${count.to_str()}")}>Query</button>
@@ -40,6 +44,6 @@ doc = |slug| Route.href(DocsSlug({ slug: slug }))
 		<button id="stay" onclick={|_, ctx| Router.stay!(ctx, nav)}>Stay</button>
 		<span id="where">{nav.url} at {nav.at.to_str()}</span>
 	</header>
-	{#if route != Live}<aside id="side" data-boink-static style="height: 100px; overflow: auto"></aside>{/if}
+	{#if route != Live}<aside id="side" data-boink-static data-count={count.to_str()} style="height: 100px; overflow: auto"></aside><div id="crumb" data-boink-static></div>{/if}
 	<main>{@render children()}</main>
 </div>

@@ -1,5 +1,5 @@
 // The exported pages in the browser (docs/design/static-export-design.md 5.3, 5.4, 7.5; the add-on
-// router.js and hydration in runtime.js), run by scripts/static-web.sh: node static_site.mjs
+// pages.js, and hydration in runtime.js), run by scripts/static-web.sh: node static_site.mjs
 // <the dist of tests/static_site>. The app writes `data-boink-static` on empty elements by hand. This
 // script does what the export will: it renders each page with the check wasm (`render_page`), puts the
 // content into the static elements, and gives the boot the options `pages` and `title`. Its server can
@@ -27,8 +27,8 @@ const wasmName = readdirSync(path.join(dist, '_boink')).find((f) => /^app\..*\.w
 const module = await WebAssembly.compile(readFileSync(path.join(dist, '_boink', wasmName)));
 const boot = readFileSync(path.join(dist, '_boink', 'boot.js'), 'utf8').replace(
   'hydrate: !!f,',
-  "hydrate: !!document.getElementById('app').firstElementChild,\n  pages: /^\\/site(\\/form|\\/fade|\\/docs\\/[^/]+)?$/,\n  title: 'Site',",
-);
+  "hydrate: !!document.getElementById('app').firstElementChild,\n  pages: /^\\/site(\\/form|\\/fade|\\/manual|\\/(docs|guide)\\/[^/]+)?$/,\n  title: 'Site',",
+).replace('addons: { ', "addons: { pages: () => import('/site/_boink/pages.js'), ");
 if (!boot.includes('pages:')) throw new Error('boot.js has no `hydrate: !!f,` to change');
 
 // The page render of `url` (the first model), as scripts/prerender.mjs.
@@ -44,18 +44,28 @@ async function render(url) {
 }
 
 const tall = (name) => Array.from({ length: 60 }, (_, i) => `<p>${name} ${i}</p>`).join('');
-const side = `<details><summary>Menu</summary><p>Inside</p></details>${tall('side')}`;
+// A static part in a static part, as a component in another one gives it.
+const nested = (t) => `<div data-boink-static class="nested"><p data-boink-static>${t}</p></div>`;
+const side = `${nested('side')}<details><summary>Menu</summary><p>Inside</p></details>${tall('side')}`;
 const text = (slug) =>
-  `<h1>Doc ${slug}</h1><pre>\n\nfirst\n  second</pre><a id="in-b" href="/site/docs/b">b</a>${/^n\d+$/.test(slug) ? `<a id="next" href="/site/docs/n${+slug.slice(1) + 1}">next</a>` : ''}${tall(slug)}<h2 id="part">Part of ${slug}</h2>${tall(slug)}`;
+  `<h1>Doc ${slug}</h1>${nested(slug)}<pre>\n\nfirst\n  second</pre><a id="in-b" href="/site/docs/b">b</a>${/^n\d+$/.test(slug) ? `<a id="next" href="/site/docs/n${+slug.slice(1) + 1}">next</a>` : ''}${tall(slug)}<h2 id="part">Part of ${slug}</h2>${tall(slug)}`;
 const more = '<x-note><pre>code &amp; more</pre></x-note>';
-// The static parts of each page, in order.
-function partsOf(p) {
+// The outermost static parts of each page, in order: the layout's, then the page's.
+const partsOf = (p) => [side, `Page ${p}${nested(`crumb ${p}`)}`, ...ownParts(p)];
+function ownParts(p) {
   const slug = /^\/docs\/(.+)$/.exec(p)?.[1];
-  if (p === '/') return [side, '<h1>Home</h1><p>Welcome</p>'];
-  if (p === '/form') return [side, '<p>Help for the form</p>'];
-  if (p === '/fade') return [side, '<p>Slow text</p>'];
-  if (slug === 'mixed') return [side, text(slug), more];
-  return [side, text(slug)];
+  if (p === '/') return ['<h1>Home</h1><p>Welcome</p>'];
+  if (p === '/form') return ['<p>Help for the form</p>'];
+  if (p === '/fade') return ['<p>Slow text</p>'];
+  const guide = /^\/(manual|guide\/(.+))$/.exec(p);
+  if (guide) {
+    // The active link differs in each page.
+    const links = Array.from({ length: 40 }, (_, i) => ['one', 'two', 'manual'][i] ?? `link ${i}`).map((t) => `<li><a href="#"${t === (guide[2] ?? 'manual') ? ' class="here"' : ''}>${t}</a></li>`).join('');
+    const code = (t) => `<pre class="code" style="width: 200px; overflow: auto">${`${t} `.repeat(200)}</pre>`;
+    return [links, links, `<nav class="inner" style="height: 80px; overflow: auto">${links}</nav>${code(p)}${code('same')}${code('same')}`, tall(p)];
+  }
+  if (slug === 'mixed') return [text(slug), more];
+  return [text(slug)];
 }
 const titleOf = (p) => (p === '/' ? 'Home' : `Title ${p.slice(p.lastIndexOf('/') + 1)}`);
 
@@ -82,10 +92,12 @@ addEventListener('DOMContentLoaded', () => { const i = document.createElement('i
 // for), `store` (false: the browser keeps no copy).
 let rules = {};
 let log = [];
+const pagesJs = readFileSync(new URL('../../platforms/web/www/pages.js', import.meta.url));
 const mime = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x').pathname;
   if (u === '/site/early.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(early);
+  if (u === '/site/_boink/pages.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(pagesJs);
   if (u === '/site/_boink/boot.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(boot);
   if (/\.\w+$/.test(u)) {
     try {
@@ -234,6 +246,42 @@ await test('Back and Forward', '/docs/a', async (s, ok) => {
   ok(log.length === before, `no request (${log.slice(before)})`);
 });
 
+// The scroll offsets of the guide's boxes. `set` gives them first.
+const boxes = (s, set) =>
+  s.page.evaluate((set) => {
+    const code = [...document.querySelectorAll('.code')];
+    const all = { own: document.querySelector('#own'), wrap: document.querySelector('#wrap'), inner: document.querySelector('.inner'), story: document.querySelector('#story') };
+    if (set) for (const [k, v] of Object.entries(set)) k === 'code' ? code.forEach((e, i) => (e.scrollLeft = v[i])) : (all[k].scrollTop = v);
+    return JSON.stringify({ ...Object.fromEntries(Object.entries(all).map(([k, e]) => [k, e.scrollTop])), code: code.map((e) => e.scrollLeft) });
+  }, set);
+const at = (s, p) => until(async () => { const n = await s.now(); return n.url === p && !n.busy && !n.empty; });
+await test('scroll boxes', '/guide/one', async (s, ok) => {
+  await boxes(s, { own: 120, wrap: 60, inner: 90, story: 300, code: [70, 0, 50] });
+  await s.click('to-two');
+  await at(s, '/guide/two');
+  let b = await boxes(s);
+  ok(b === '{"own":120,"wrap":60,"inner":90,"story":0,"code":[0,0,50]}', `a sidebar keeps its place when only its active link differs, another article and code block start at zero (${b})`);
+  ok((await s.page.evaluate(() => document.querySelector('#own .here').textContent)) === 'two', 'with the link of the new page');
+  await boxes(s, { own: 200, wrap: 150, inner: 130, story: 80, code: [40, 0, 0] });
+  await s.click('to-manual');
+  await at(s, '/manual');
+  b = await boxes(s);
+  ok(b === '{"own":200,"wrap":150,"inner":130,"story":0,"code":[0,0,0]}', `also when the app makes the boxes new (${b})`);
+  await boxes(s, { own: 30, wrap: 20, inner: 10 });
+  await s.page.goBack();
+  await at(s, '/guide/two');
+  b = await boxes(s);
+  ok(b === '{"own":30,"wrap":150,"inner":10,"story":0,"code":[0,0,0]}', `Back: the offsets saved for the entry win (${b})`);
+});
+await test('scroll boxes, page to page with a view transition', '/guide/one', async (s, ok) => {
+  await s.click('transitions');
+  await boxes(s, { own: 120, inner: 90, story: 300, code: [70, 0, 0] });
+  await s.click('to-manual');
+  await at(s, '/manual');
+  const b = await boxes(s);
+  ok(b === '{"own":120,"wrap":0,"inner":90,"story":0,"code":[0,0,0]}', `the same (${b})`);
+});
+
 await test('query and fragment', '/docs/a', async (s, ok) => {
   await s.click('query');
   await until(async () => (await s.now()).url === '/docs/a?n=0');
@@ -246,6 +294,33 @@ await test('query and fragment', '/docs/a', async (s, ok) => {
   await s.doc('b');
   const top = await s.page.evaluate(() => part.getBoundingClientRect().top);
   ok(Math.abs(top) < 2 && s.url() === '/docs/b#part', `a link to a part of another page scrolls to it (${top})`);
+});
+
+// The outermost static parts of the page against those of its file, and the inner marks.
+const whole = async (s, p) => {
+  const [have, inner] = await s.page.evaluate(() => {
+    const all = [...document.querySelectorAll('#app [data-boink-static]')], outer = all.filter((e) => !e.parentElement.closest('[data-boink-static]'));
+    return [outer.map((e) => e.innerHTML), all.length - outer.length];
+  });
+  // As the browser prints them.
+  const want = await s.page.evaluate((parts) => parts.map((h) => { const t = document.createElement('template'); t.innerHTML = h; return t.innerHTML; }), partsOf(p));
+  return inner >= 6 && JSON.stringify(have) === JSON.stringify(want);
+};
+await test('static parts in static parts', '/docs/one', async (s, ok) => {
+  await s.click('inc');
+  await s.click('to-mixed');
+  await s.doc('mixed');
+  ok(await whole(s, '/docs/mixed'), 'a link fills the outermost parts, each with its own content');
+  ok((await s.page.getAttribute('#side', 'data-count')) === '1', 'the attributes of a static part stay the app\'s');
+  await s.click('to-b');
+  await s.doc('b');
+  ok((await whole(s, '/docs/b')) && (await s.page.textContent('#crumb')).startsWith('Page /docs/b'), 'a second link too, in the layout that stays');
+  await s.page.goBack();
+  await s.doc('mixed');
+  ok(await whole(s, '/docs/mixed'), 'and Back');
+  await s.page.goBack();
+  await s.doc('one');
+  ok((await whole(s, '/docs/one')) && (await s.now()).same && s.seen.loads === 1, 'and Back to the first page, with no page load');
 });
 
 await test('two quick clicks', '/docs/a', async (s, ok) => {

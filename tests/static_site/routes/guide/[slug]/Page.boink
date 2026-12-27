@@ -1,0 +1,7 @@
+<!-- Scroll boxes: a static element, a live one around a static one, one in a static element (the test), and an article. -->
+<div id="guide">
+	<nav id="own" data-boink-static style="height: 80px; overflow: auto"></nav>
+	<div id="wrap" data-boink-scroll="wrap" style="height: 80px; overflow: auto"><ul data-boink-static></ul></div>
+	<div id="whole" data-boink-static></div>
+	<article id="story" data-boink-static style="height: 80px; overflow: auto"></article>
+</div>
