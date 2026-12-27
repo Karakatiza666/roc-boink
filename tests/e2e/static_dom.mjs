@@ -58,7 +58,7 @@ const serve = async (dir) => {
 const sites = { exported: await serve(dist), live: await serve(live) };
 const browser = await chromium.launch({ env: browserEnv() });
 
-// In the page: `dom(root)`, the nodes as text, a line each. Without comments and the marks; texts side
+// In the page: `dom(root)`, the nodes as text, a line each. Without comments and the marks of the runtime; texts side
 // by side are one, and an empty text is none. `state`: with what the user can change of a control.
 const inPage = () => {
   window.gone = [];
@@ -72,7 +72,7 @@ const inPage = () => {
         if (c.nodeType === 3) text += c.data;
         if (c.nodeType !== 1) continue;
         flush();
-        const attrs = [...c.attributes].filter((a) => a.name !== 'data-boink-static').map((a) => `${a.name}=${JSON.stringify(a.value)}`).sort();
+        const attrs = [...c.attributes].filter((a) => !['data-boink-static', 'data-boink-pointer'].includes(a.name)).map((a) => `${a.name}=${JSON.stringify(a.value)}`).sort();
         if (state && 'value' in c) attrs.push(`.value=${c.value}`);
         if (state && 'checked' in c) attrs.push(`.checked=${c.checked}`);
         out.push(`${pad}<${[c.namespaceURI.slice(-4) === 'html' ? c.localName : `${c.namespaceURI}:${c.localName}`, ...attrs].join(' ')}>`);
