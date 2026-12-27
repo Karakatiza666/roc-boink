@@ -45,9 +45,9 @@ pub fn build(b: *std.Build) void {
 
 /// The modules that boink's sources import by name: the frontend schemas (src/schema.zig,
 /// docs/BOINK_SCHEMA.md 4), each `.zon` a module so `@import("html_boink")` reads it at build
-/// time, the URL rule of the web hosts, hostlib/urls.zig, as `urls` (JU1), and their rule of names. `root` is the
-/// repository root, relative to the build root of `b` ("" for the root build.zig). `version` is
-/// the `.version` of build.zig.zon. `new_files` is the templates of `boink new` (newFiles).
+/// time, the URL rule of the web hosts, hostlib/urls.zig, as `urls` (JU1), and their rule of names,
+/// hostlib/engine/names.zig, as `names`. `root` is the repository root, relative to the build root
+/// of `b` ("" for the root build.zig). `version` is the `.version` of build.zig.zon. `new_files` is the templates of `boink new` (newFiles).
 /// This is the one list: add a new module here only.
 pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version: []const u8) void {
     const modules = [_][2][]const u8{

@@ -372,8 +372,8 @@ fn prose(src: []const u8, ns: []const parse.Node, word: []const u8) usize {
 }
 
 /// A hash of the code of a generated module: its text without the lines that are only a comment, which
-/// have the hash of the source and the places in it. The modules of the app with the same hashes make
-/// the same program (`boink dev`, E9).
+/// have the hash of the source and the places in it. With the same hash for each module of the copy
+/// (and the same other files), the program is the same: `boink dev` (E9) need not build it again.
 pub fn codeHash(module: []const u8) u64 {
     var h = std.hash.Wyhash.init(0);
     var lines = std.mem.splitScalar(u8, module, '\n');

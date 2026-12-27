@@ -172,8 +172,8 @@ const Ctx = struct {
     /// is kept out of it, for the speed of its build (statichtml.zig). For the check that both give
     /// the same files (tests/boink/static_html).
     whole: bool = false,
-    /// `boink build --export --static-html=FILE`: the static text goes to FILE. `parts_html`: that text,
-    /// while the templates of the app compile.
+    /// `boink build --export --static-html=FILE`: the static text goes to FILE. `parts_html`: that
+    /// text, while the templates of the app compile.
     static_html: []const u8 = "",
     parts_html: ?*statichtml.Parts = null,
     /// The static parts of the app that a build of a site or its export program compiles.
@@ -1625,8 +1625,14 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     };
     if (ctx.web.exports) {
         const done = try endExport(ctx, true) orelse return 1;
-        const text = Io.Dir.cwd().readFileAlloc(ctx.io, done.parts, ctx.a, .limited(1 << 30)) catch "";
-        const parts = try statichtml.Parts.read(ctx.a, text) orelse statichtml.Parts{};
+        const parts = if (ctx.whole) statichtml.Parts{} else blk: {
+            const text = Io.Dir.cwd().readFileAlloc(ctx.io, done.parts, ctx.a, .limited(1 << 30)) catch "";
+            // Without them the pages have holes.
+            break :blk try statichtml.Parts.read(ctx.a, text) orelse {
+                try ctx.err.print(ctx.a, "boink: cannot read the static text of the pages ({s}); the site is as it was\n", .{done.parts});
+                return 1;
+            };
+        };
         if (parts.why.len > 0) try ctx.err.print(ctx.a, "note: {s} prints views itself (`.render`), so the export program has all of the text of the pages and its build takes longer\n", .{parts.why});
         const has_params = for (dynamics) |p| {
             if (!p.exported) break true;
@@ -2457,7 +2463,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     defer if (at == null) {
         ctx.parts_html = null;
     };
-    const apart = at == null and ctx.export_build and ctx.static_html.len > 0;
+    // With `.export` only: `findStatics` reads the sources of the app.
+    const apart = at == null and ctx.export_build and ctx.web.exports and ctx.static_html.len > 0;
     const exported = at == null and ctx.web.exports and (!ctx.live or apart) and (ctx.site != null or ctx.export_build);
     if (exported) {
         if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) failed = true;
