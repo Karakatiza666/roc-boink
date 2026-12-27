@@ -1,37 +1,21 @@
 # JavaScript components in a Boink app
 
-Status: a design for the owner to decide. Nothing is built. Date: 2026-12-27. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository, [inferred] reasoning only.
+Status: a design for the owner to decide. Nothing is built. Date: 2026-12-27. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository, [inferred] reasoning only, [plan] decided here and not tried.
 
 ## 1. The decision
 
-A new element, `<boink:js>`, runs a glue file. The developer writes the glue file, about 10 to 20 lines, and wraps the element once in a `.boink` component with typed props. boink generates the code between the two: JSON in both directions, checks, loading, start, update and end. `bun` installs the packages that `Build.roc` names, and bundles the glue files.
+A JavaScript file beside the templates is a component. A template uses `Chart.js` as `<Chart ... />`, as if it were `Chart.boink`. The file has a function that starts the library, and returns `update`, `destroy` and any named functions that Roc may call. No wrapper and no type declaration is needed, because the types come from the values at the use.
 
 ### Example 1: a chart (uPlot, a function API)
 
 ```roc
-# Build.roc
+# Build.roc, only because the chart uses a package of npm
 build : Build
-build = Build.{
-	web: Web.site("dist"),
-	npm: [{ name: "uplot", version: "1.6.32" }],
-}
-```
-
-```html
-<!-- Chart.boink -->
-<script lang="roc" component>
-Event : [None, Pick(U64)]
-Binds : { picked : Event }
-Props : { points : List({ x : I64, y : I64 }) }
-</script>
-
-<boink:js src="./chart.js" props={{ points: points }} on={|e| picked = e}>
-	<p>A chart of {points.len().to_str()} points</p>
-</boink:js>
+build = Build.{ web: Web.site("dist"), npm: [{ name: "uplot", version: "1.6.32" }] }
 ```
 
 ```js
-// chart.js
+// Chart.js
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 
@@ -40,39 +24,39 @@ const table = (points) => [points.map((p) => p.x), points.map((p) => p.y)];
 export default (node, props, send) => {
   const options = { width: 600, height: 200, scales: { x: { time: false } }, series: [{}, { stroke: 'teal' }] };
   const plot = new uPlot(options, table(props.points), node);
-  plot.over.addEventListener('click', () => send(plot.cursor.idx == null ? 'None' : { Pick: plot.cursor.idx }));
+  plot.over.addEventListener('click', () => {
+    if (plot.cursor.idx != null) send({ picked: { Point: plot.cursor.idx } });
+  });
   return { update: (props) => plot.setData(table(props.points)), destroy: () => plot.destroy() };
 };
 ```
 
-A page writes `<Chart points={points} bind:picked={picked} />`. A page without JavaScript shows the paragraph.
+```html
+<!-- Page.boink -->
+<script lang="roc">
+Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)] }
+</script>
+
+<Chart points={points} bind:picked={picked}>
+	<p>A chart of {points.len().to_str()} points</p>
+</Chart>
+```
+
+The children are the fallback: a page without JavaScript shows the paragraph.
 
 ### Example 2: an editor (CodeMirror 6, 18 packages, text in both directions)
 
 `npm` in `Build.roc` gets `codemirror` 6.0.2 and `@codemirror/lang-javascript` 6.2.5.
 
-```html
-<!-- Code.boink -->
-<script lang="roc" component>
-Event : Str
-Binds : { text : Str }
-Props : { label : Str }
-</script>
-
-<boink:js src="./code.js" props={{ text: text, label: label }} on={|new| text = new}>
-	<pre>{text}</pre>
-</boink:js>
-```
-
 ```js
-// code.js
+// Code.js
 import { basicSetup, EditorView } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 
 export default (node, props, send) => {
   let fromRoc = false;
   const changed = EditorView.updateListener.of((u) => {
-    if (u.docChanged && !fromRoc) send(u.state.doc.toString());
+    if (u.docChanged && !fromRoc) send({ text: u.state.doc.toString() });
   });
   const label = EditorView.contentAttributes.of({ 'aria-label': props.label });
   const view = new EditorView({ doc: props.text, parent: node, extensions: [basicSetup, javascript(), label, changed] });
@@ -84,274 +68,284 @@ export default (node, props, send) => {
       fromRoc = false;
     },
     destroy: () => view.destroy(),
+    focus: () => view.focus(),
   };
 };
 ```
 
-A page writes `<Code label="Source" bind:text={doc.text} />`.
+```html
+<Code id="source" label="Source" bind:text={doc.text}><pre>{doc.text}</pre></Code>
+<button onclick={|_, ctx| ctx.call!("#source", "focus", {})}>Edit</button>
+```
 
 ### Example 3: web components (Shoelace)
 
-`npm` gets `@shoelace-style/shoelace` 2.20.1. A web component needs no wrapper and no contract, because Boink already writes its attributes and hears its events. The glue file only imports.
+`npm` gets `@shoelace-style/shoelace` 2.20.1. The file has no default export, so it is no tag. A template imports it, and the page loads it.
 
 ```js
-// shoelace.js
+// Shoelace.js
 import '@shoelace-style/shoelace/dist/themes/light.css';
 import '@shoelace-style/shoelace/dist/components/input/input.js';
 import '@shoelace-style/shoelace/dist/components/switch/switch.js';
 ```
 
 ```html
-<!-- App.boink -->
-<boink:js src="./shoelace.js" />
+<script lang="roc">
+import Shoelace
+</script>
+
 <sl-input label="Name" value={name} onsl-input={|v| name = v}></sl-input>
 <sl-switch checked={dark} onsl-change|checked={|on| dark = on}>Dark</sl-switch>
 ```
 
-All but two parts of the last block work today. The new parts are `<boink:js>` and the modifier `|checked`, which reads a property other than `value` ([section 3](#events-of-web-components)).
+The tags work today without a contract. The modifier `|checked` is new ([section 6](#6-web-components)).
 
 ### What was tried
 
-The three examples ran in Chromium with a small custom element in place of `<boink:js>`, and with the JSON code written by hand. The site had Boink's CSP.
+boink cannot read `Chart.js` yet. The trials used the Roc and the elements that boink would write for such a use, with a small custom element as host, in Chromium under Boink's CSP.
 
 | Trial | Result [measured] |
 |---|---|
-| Start, a click on a point, typing, text set from Roc | Work |
-| New props with 1,000 points (17 kB of JSON) | 2 ms from the click on a button until `update` has returned |
-| The same with 10,000 points (178 kB) | 3 ms |
-| Two editors in a keyed `{#each}` change places | Both keep running, with no `destroy` and no new start |
+| One generic Roc module encodes and decodes for all uses, with no type written | Works with the present compiler, also in an `{#each}` item. In a component it was only built |
+| The three examples: start, click, typing, text set from Roc, input, dialog | Work. `focus` was not tried |
+| New props with 10,000 points (178 kB of JSON) | 3 ms from the click on a button until `update` has returned |
+| Two editors in a keyed `{#each}` change places | Both keep running, with no `destroy` |
 | `{#if}` hides the chart and shows it again | One `destroy`, then a new start |
-| The glue file is missing | The paragraph stays, the rest of the page works |
-| A bad event | The decoder gives an error. The app goes on |
-| Static export | The page has the paragraph and the `<pre>`. Hydration has no error |
-| Shoelace: input, select and dialog | Work. The switch gives an empty text, because its state is in `checked` |
+| The file is missing on the server | The fallback stays, the rest of the page works |
+| Static export | The page has the fallback. Hydration has no error |
 
-## 2. What exists today
+## 2. The file and its use
 
-| Mechanism | What it gives | What is missing for a component [source] |
+| Point | Rule [plan] |
+|---|---|
+| Which files count | A `.js` or `.ts` file whose name is a tag or an `import` in a template. boink does not open other files |
+| Name | The module name: `Chart.js` for `<Chart>`. `Chart.js` and `Chart.boink` together stop the build, as `Post.md` and `Post.boink` do today |
+| A file elsewhere, or in a package | One line in `Chart.js`: `export { default } from '@acme/chart/boink.js';`. An `import` with a path would need a second form in templates |
+| `.ts` | bun removes the types and does not check them |
+| `.jsx`, `.tsx` | Not as a component file. `Chart.js` can import one, and the app then names React in `npm` |
+| Props and binds | One object: `{ points, picked }`. A bind of a name that is also a prop is an error |
+| `id`, `class`, `style` | They go to the host element and not to the glue |
+| Children | The fallback. Without children the static page has an empty place, so boink warns when the app has a static export |
+
+The contract is `(node, props, send) => ({ update, destroy, ...named })`. All parts of the result are optional. `node` is an empty `<div>` that belongs to the glue.
+
+`send({ picked: ... })` writes binds by name. One call can write several, and they make one change of the model [measured]. A name with no bind at the use does nothing, because a page need not use each event.
+
+### How boink compiles a use
+
+boink writes this at the place of the tag, so the types of the model apply directly:
+
+```html
+<boink-js data-src="..." data-props={JsGlue.props({ points: points, picked: picked })}
+	onjs={|e| picked = JsGlue.read(e, "picked", picked)}>...</boink-js>
+```
+
+`JsGlue.props` needs `a.Json.Encodable`, and `JsGlue.read` needs `a.Json.Parseable`. Roc finds both from the values. The file is no Roc module, so boink removes `import Shoelace` from the generated code.
+
+### An optional declaration
+
+With no declaration, some mistakes appear late:
+
+| Mistake or need | With no declaration | With the comment below |
 |---|---|---|
-| `ctx.port_send!`, `app.onPort` | A `Str` to the page | One function per name for the page, not per instance. A value sent before `onPort` is lost |
-| `<boink:port>`, `app.sendPort` | A `Str` from the page | The name is static and belongs to the page. Two charts would both get the event |
-| `Await.port_call!` | A question to the page with an answer | Per page. It is a task, so it needs JSPI |
-| `<boink:effect do>` | Runs when values change | Good for sending. It has no element and no end |
-| Custom elements | Attributes, events, a lifetime | The handler gets `value` only. `detail` and other properties are not read. Objects cannot be set |
-| A script in `www/` | Any JavaScript | No bare imports, no hash in the name, no link to a template |
+| A misspelled or missing prop | The glue reads `undefined` | COMPONENT PROP at the tag, in `boink check` |
+| A prop of a wrong type | The glue gets another value | A type error at the value |
+| A value that has no JSON form | A type error at the tag | The same |
+| Completion of props in the editor | None | Names and types |
+| Default values | JavaScript: `({ width = 600 })` | The same. Mark the prop with `?:` |
 
-The documentation site has such an editor made by hand (`site/www/site.js`, `site/editor.mjs`, `site/build.mjs` on branch `docs-site`). `<boink:js>` replaces its custom element and its build script. The glue stays.
+```js
+/* boink
+Props : { points : List({ x : I64, y : F64 }), width ?: U64 }
+Binds : { picked : [None, Point(U64)] }
+*/
+```
 
-## 3. The element and its contract
+The comment has the same Roc text as the script of a component. boink checks it as it checks typed parameters of snippets, which adds no code to a release. It is for shared components. For a component with one use, leave it out.
 
-| Attribute | Meaning |
+| Other place for the types | Why not |
 |---|---|
-| `src` | The glue file, a static path from the template |
-| `props` (optional) | A record. boink encodes it with `Encoding.Json` |
-| `on` (optional) | A handler. Its parameter has the type `Event` of the script |
-| `start="visible"` (optional) | Load and start when the element comes near the visible area. Without it, start after the page mounts |
-| `class`, `id`, `style` | Go to the host element |
-| Children | What the page shows before the start, without JavaScript, and after an error |
+| `export const props = ...` | boink would have to run or parse JavaScript |
+| `Chart.roc` or `Chart.d.ts` beside the file | A second file to keep in step. A `.d.ts` does not name U64 or a Roc tag |
+| Generated from the `.d.ts` of the package | uPlot has 38 kB of types and Chart.js 128 kB, with generics and callbacks. They describe the library, not the props that the app chooses |
 
-The default export is `(node, props, send) => ({ update, destroy })`. Both functions are optional, and so is the default export. `node` is an empty `<div>` that belongs to the glue.
+### A part of boink, not a plugin
 
-| Point | Rule |
+A plugin turns one file into `.boink` text and does not see the uses. It would have to know `Props`, so the declaration would be required. boink also needs the list of files for the bundle, the host element in the runtime, and reloads in `boink dev`. So `.js` and `.ts` join the extensions that no plugin can claim.
+
+| Where | Behaviour [plan] |
 |---|---|
-| When `update` runs | When the JSON of `props` changes. boink sends the whole record, not a difference |
-| Order | boink calls `update` after `send` returns. CodeMirror refuses a change during its own update, and Roc can change the text in the handler |
-| Echo | After `send(text)`, `update` comes with the same text. The glue compares, as `code.js` does |
-| Tags | `Pick(3)` is `{"Pick":3}` and `None` is `"None"` [measured] |
-| A bad event | The handler does not run. The console and the `boink dev` overlay show the glue file and the decoder's message |
-| `NaN` and infinity | JSON has no form for them. boink reports the error and keeps the last props |
-| Size of the code | The JSON code of the two wrappers adds 14 kB after gzip to the wasm file [measured] |
+| `boink check` | Checks that the file exists, and the declaration. With bun present it also bundles, which finds a wrong `import` |
+| `boink dev` | A change of the file makes a new bundle and reloads the page. A change of markup mounts the view again, so the glue ends and starts |
+| Language server | Goes to `Chart.js` from the tag, completes declared props. It never runs bun |
+| Content hash, base path | `_boink/Chart.<hash>.js`, as for the other files of `_boink/` |
+| `Web.single` | The error JS SINGLE, because its CSP allows one script. A later version can put the bundle into that script |
 
-A wrapper is a normal component. It has no `onpick`, because a component takes props and binds, and no handlers [source]. A bind does the same work: `bind:picked={picked}`.
+## 3. The values that cross
 
-### How Roc calls a method
+Roc passes only values that JSON can hold. The glue gets plain objects from `JSON.parse`.
 
-Use data, not a call. A zoom is state, so it is a prop: `zoom: { min: 10, max: 40 }`. The glue compares it with the last value and calls the library. For an action with no state, such as `focus`, use a counter:
+| Roc value | JavaScript value [measured] |
+|---|---|
+| `Str`, `Bool` | String, boolean |
+| `U8` to `U32`, `I8` to `I32`, `F64` | Number |
+| `U64`, `I64`, `U128`, `Dec` | Number. The JSON has all digits, but JavaScript rounds above 2^53 |
+| A number literal at the use: `zoom={3}` | `3` |
+| Record, `{}` | Object |
+| Tuple, `List`, `Set` | Array |
+| `List(U8)` | Array of numbers, so up to 4 characters for each byte |
+| `Dict` with `Str` keys | Object |
+| Tag with no payload: `None` | `"None"` |
+| Tag with one payload: `Point(3)` | `{ Point: 3 }` |
+| Tag with more: `Rgb(1, 2, 3)` | `{ Rgb: [1, 2, 3] }` |
+| `Try(a, [Missing])` as a field | The value, or no field |
+| `Try(a, [Null])` as a field | The value, or `null` |
+| A nominal type | Only with `encoder_for : _` in its declaration |
+| Function | Type error |
+| `NaN`, infinity | None. boink keeps the last props and reports an error in the console |
 
-`if (props.focus !== last) { last = props.focus; view.focus(); }`
+Send large integers, such as database keys, as `Str`. With `U64` the glue got 18446744073709552000 for 18446744073709551615. For bytes, use a URL (`ctx.file_url!`).
 
-The page increases the counter to ask for the focus. This works in each instance and needs no new feature. A question with an answer, such as "export the chart as PNG", goes through an event or `Await.port_call!`.
+A function in the props gives this report, at the tag of the use [measured, shortened]:
 
-### Events of web components
+```
+── ✗ missing method ─────────────────────── Page.boink:21:31
+A where clause requires the encoder_for method here, but the type being used
+doesn't have that method.
+The value's type, which does not have a method named encoder_for, is:
+    { points: List(Point), title: f -> f, ... }
+```
 
-Two modifiers join `|stop` and `|prevent`, on custom element events only:
+The report names the record and not the prop. boink can add the line "A JavaScript component takes values that JSON can hold" [plan].
 
-| Form | Parameter |
+In the other direction, the type of the bind decides. For a `U64`, the values `3.5`, `-1`, `1e21` and `"5"` do not decode, and the model stays as it is [measured]. `NaN` arrives as `null` and does not decode either. The console and the `boink dev` overlay then name the file, the bind and the decoder's message [plan].
+
+JSON in both directions added 39 kB after gzip to a wasm file of 57 kB that had no JSON before [measured]. An app that already reads JSON pays less [inferred].
+
+## 4. When `update` runs
+
+| Event | Result |
+|---|---|
+| A handler changes something that a prop or a bind reads | One `update` with the whole new object [measured] |
+| A handler changes several props | One `update`, after the handler has returned [measured] |
+| A handler writes an equal value, or changes a field that no prop reads | No `update`, because the JSON is the same [measured for an equal value] |
+| Two handlers, such as two clicks | Two calls of `update`. boink does not join them |
+| The glue sends a value | The model changes, and `update` comes back with that value [measured]. The glue compares, as `Code.js` does |
+| A bad value from the glue | No change and no `update` [measured] |
+
+- Each `update` gets a new object. The glue may keep the last one and compare, for example `if (props.width !== last.width)`. Lists and records in it are new objects too, so `===` works for text, numbers and booleans only.
+- The object is a copy. If the glue changes it, the model does not change, and the next `update` has the values of the model. Only `send` writes to the model.
+- boink calls `update` after `send` has returned [plan]. CodeMirror refuses a change during its own update, and Roc can change the text in the handler.
+- A change of one prop encodes all props of that use. A chart with 10,000 points and a prop `hover` pays 3 ms for each change of `hover`. Two components avoid this.
+
+## 5. Named functions
+
+A prop is right for state, such as `zoom: { min, max }`. An action such as `focus` or `exportPng` is not state. The two forms:
+
+| | A counter as a prop | A call by name (chosen) |
+|---|---|---|
+| In Roc | A field `focus : U64` in the model, and `focus = focus + 1` | `ctx.call!("#source", "focus", {})` |
+| In the glue | Compares with the last counter | `focus: () => view.focus()` |
+| `{#if}` shows the component again | The new instance sees an old counter and cannot know whether to act | Nothing happens |
+| Arguments | More fields in the model | The last parameter, any value that JSON can hold |
+| New in boink | Nothing | One effect |
+
+Decision: `ctx.call! : Ctx(s), Str, Str, a => {}`, with a selector as in `ctx.focus!` [plan]. It runs after the DOM and the props have changed, as each effect does [source: `apply` in `runtime.js`]. It works in handlers of a page and in `<boink:effect do>`. A handler of a component has no `Ctx`, so a component uses the effect.
+
+| Case | Behaviour [plan] |
+|---|---|
+| The glue still loads | The call waits for the start |
+| No element, or no such function | An error in the console that lists the functions of the glue |
+| `update`, `destroy` | Cannot be called by name |
+| A result, such as the PNG | The glue sends it to a bind: `exportPng: () => send({ png: plot.ctx.canvas.toDataURL() })`. A call that waits for an answer can come later, with the JSPI rules of `Await.port_call!` |
+
+A call that Roc makes without `ctx` is not possible, because handlers without `ctx` are pure.
+
+## 6. Web components
+
+A template that imports a `.js` file and does not use it as a tag loads the file once, after the mount. This is the only form. `import Shoelace` in a layout serves all pages below it.
+
+| Event form | Parameter |
 |---|---|
 | `onsl-change={\|v\| ...}` | `value` as `Str`, as today |
-| `onsl-change\|checked={\|on\| ...}` | The property `checked` as `Bool` |
+| `onsl-change\|checked={\|on\| ...}` | The property `checked` as `Bool`. In the trial the switch gave an empty `value` |
 | `onsl-select\|detail={\|json\| ...}` | `detail` as JSON in a `Str` |
 
-A property that takes an object or a function (the `data` of a table) needs `<boink:js>` with a glue file that creates the element.
+An element that needs an object as a property, such as the rows of a table, gets a component file that creates it. boink makes nothing from `custom-elements.json`. The tags work without it, and the file of `@material/web` lists no attributes. A check of tag names against it can come later.
 
-## 4. What boink can generate
+## 7. Who owns the DOM
 
-| Part | Who writes it |
-|---|---|
-| JSON in both directions, the error for a bad event | boink, from `props` and `Event` |
-| Loading, start, update, end, the fallback | boink |
-| The bundle, its CSS, names with a hash, licences | boink with bun |
-| The call of the library, its options, which event means what | A person |
-| The wrapper with `Props`, `Binds` and `Event` | A person |
-
-From `custom-elements.json`: no wrapper. A wrapper could not pass events on, because components take no handlers, and `<sl-input>` works without one. A check of names is possible as a later step: "`<sl-swich>` is not in shoelace". The files differ in quality [measured]:
-
-| Package | Elements | Attributes with a simple type | Events | Events with a type for `detail` |
-|---|---|---|---|---|
-| Shoelace 2.20.1 | 58 | 342 of 357 | 113 | 11 |
-| Web Awesome 3.16.0 | 81 | 814 of 916 | 174 | 20 |
-| `@material/web` 2.5.0 | 54 | None listed | None listed | 0 |
-
-From `.d.ts`: no. The types of uPlot are 38 kB and those of Chart.js 128 kB. They have generics, callbacks and options that depend on other options. Roc has no equal type for many of them, and a type does not say which event the app needs.
-
-The other direction is realistic, as a later step: boink writes a `.d.ts` file from `Props` and `Event`. The editor then checks the glue file against the Roc types.
-
-## 5. Who owns the DOM
-
-The host element has two children: a box with the fallback, and `node`. boink changes only the first, the glue only the second. After the start boink hides the fallback.
+The host element has a box with the fallback, which boink updates, and `node`, which only the glue changes. After the start boink hides the fallback.
 
 | Case | Behaviour |
 |---|---|
-| Hydration | Glue starts after the page has mounted. In a trial without this rule, hydration replaced the elements and the charts were lost [measured] |
+| Hydration | The glue starts after the mount. In a trial without this rule, hydration removed the charts [measured] |
 | `{#if}` | `destroy` when the element goes. If the file is still loading, the glue never starts |
-| `{#each}` with moves | The browser reports a move as "removed" and "added". The host waits one microtask, and ends the glue only if the element is still outside the page [measured] |
-| Each without a key | The instance stays at its place and gets the props of another item. Use a key |
-| `boink dev`, a change of markup | boink mounts the view again, so the glue ends and starts. State that must survive belongs in the model |
-| `boink dev`, a change of a glue file | A new bundle, then a reload of the page [inferred] |
-| Static export, server render | The fallback and the JSON of the props are in the page. 10,000 points add 178 kB, so load large data after the start |
-| An error in the default export or in `update` | The host logs it with the file name, calls `destroy` and shows the fallback |
+| `{#each}` with moves | The host waits one microtask after a removal. It ends the glue only if the element is still outside the page [measured] |
+| `{#each}` without a key | The instance stays at its place and gets the props of another item. Use a key |
+| Static export | The JSON of the props is in the page too. 10,000 points add 178 kB, so load large data after the start |
+| Loading only when in view | The glue does it: an `IntersectionObserver` and `import('./editor.js')`. bun makes a file of its own for that import |
+| An error in the start or in `update` | The host logs it with the file name, calls `destroy` and shows the fallback [plan] |
 
-The fallback is required when `on` or `props` is present. The error JS FALLBACK says so. Without it the static page has an empty place.
+Only the web platform runs JavaScript. On Blitz, DVUI, macOS and the phones boink renders the fallback and prints the warning JS PLATFORM. Without a fallback it is an error.
 
-## 6. Bundling and bun
+## 8. The bundle
 
-Browsers cannot load `import 'codemirror'`. Something must turn the name into a file.
+A file with no `import` needs no bun, because boink can copy it. For all others boink runs `bun build --production --splitting` on the files in use, with `NODE_PATH=.boink/node_modules`. How bun and the packages get there is in [`npm-packages-design.md`](npm-packages-design.md).
 
-| Way | Extra tool | Result |
-|---|---|---|
-| Files that a browser can load as they are | None | Works for a file with no bare imports. Even Chart.js imports `@kurkle/color`. Shoelace has a `cdn/` directory for this, most packages do not |
-| Import map | None | CodeMirror: about 18 files and 333 kB after gzip, against 172 kB in one bundle [measured]. The map is an inline script, so the CSP needs its hash. boink would need Node's rules for `exports` |
-| The developer's own bundler | Any | Works today, as in our site. Each app has its own build script and watch process |
-| boink runs esbuild | An npm package, so a package manager too | Like bun |
-| boink runs `bun build` | bun, one program of 93 MB | One tool installs and bundles |
-
-Decision: bun. The two glue files with 19 installed packages were bundled in 25 ms [measured]:
-
-| Bundle | Size | After gzip |
-|---|---|---|
-| uPlot | 53 kB | 23 kB |
-| Chart.js, all parts | 225 kB | 77 kB |
-| CodeMirror with JavaScript | 516 kB | 172 kB |
-| Shoelace, 2 elements | 90 kB | 25 kB |
-| Web Awesome, 2 elements | 192 kB | 48 kB |
-| `@material/web`, 2 elements | 79 kB | 22 kB |
-
-A glue file with no `import` needs no bun, because boink can copy it.
-
-### What boink runs
-
-1. boink writes `.boink/package.json` from the field `npm` of `Build.roc`.
-2. If `npm.lock` stands beside `Build.roc`, boink copies it to `.boink/bun.lock` and runs `bun install --frozen-lockfile --ignore-scripts` in `.boink/`.
-3. If there is no `npm.lock`, or `Build.roc` changed, boink runs `bun install --ignore-scripts --minimum-release-age=172800` and copies the lock back. `boink build --locked` stops with an error instead, for CI.
-4. boink runs `bun build --production --splitting` with all glue files, and with `NODE_PATH=.boink/node_modules`. The files go to `_boink/` with a hash in the name.
-5. The metafile of bun names the packages in the bundle. boink writes their licences to `npm-licenses.txt`.
-
-The developer adds one line to `Build.roc` and commits `npm.lock`. There is no command to run. If bun is absent, the error JS TOOL gives the install command. `NODE_PATH` works in bun and in esbuild [measured]. An app with its own `node_modules`, filled by any manager, skips steps 1 to 3.
-
-### Where the hash is
-
-| Trial | Result [measured] |
+| Way | Why not, or why |
 |---|---|
-| Lock of bun and of npm | sha512 of each package, dependencies included |
-| A wrong hash in the lock, empty cache | bun: "Integrity check failed", exit 1. `npm ci`: exit 1 |
-| A wrong hash in the lock, package in bun's cache | bun installs it and reports nothing |
-| Another version in `package.json`, frozen lock | bun and `npm ci` both stop |
+| Files that a browser loads as they are | Even Chart.js imports `@kurkle/color` |
+| Import map | CodeMirror has 18 packages and 333 kB after gzip, against 172 kB in a bundle [measured]. The CSP needs a hash of the map |
+| The developer's own bundler | Works today, as in our site, with a build script in each app |
+| bun | One program installs and bundles. 19 packages took 25 ms [measured] |
 
-Because of the third row, boink gives bun a cache of its own in `.boink/` and empties it when `npm.lock` changes. A hash in `Build.roc` covers the named package only. For CodeMirror that is 2 of 18 packages. The lock covers all, so the hash leaves `Build.roc` and only the version stays.
+After gzip [measured]: uPlot 23 kB, Chart.js 77 kB, CodeMirror 172 kB, two elements of Shoelace 25 kB, of Web Awesome 48 kB, of `@material/web` 22 kB.
 
-npm can do steps 2 and 3 too, but it has no bundler, and it has another lock format. The first version supports bun only.
+## 9. Security
 
-## 7. Security
-
-Glue and packages run in the page with all rights of the app: they read the DOM, the cookies that scripts can read, and the storage, and they send requests as the user. No option of boink changes this. An SVG file from a package is data, but this is code.
+The file and its packages run in the page with all rights of the app: the DOM, the storage, the cookies that scripts can read, and requests as the user. An SVG file from a package is data, but this is code.
 
 | Risk | Protection | What remains |
 |---|---|---|
-| A package runs code at install | `--ignore-scripts` | Packages that need a script do not work. None of the six tried has one |
-| A package runs code in the bundler | bun refuses macros from `node_modules` [measured]. boink passes no plugins | A macro in the developer's own glue runs at build time |
-| A new, bad version | Exact versions, `npm.lock`, a minimum age of 2 days | A bad version that nobody finds in 2 days |
-| A changed archive | sha512 in `npm.lock` | The first install trusts the registry |
-| A bad dependency | `npm.lock` pins it | For CodeMirror the developer sees 16 names that nobody asked for in the diff |
-| Code from another server at run time | The CSP allows scripts from the own site only | The CSP does not limit `connect-src` and `img-src`, so a bad package can send data out |
+| A package runs code in the bundler | bun refuses macros from `node_modules` [measured]. boink passes no plugins | A macro in the developer's own file runs |
+| A bad dependency | `npm.lock` pins each one | For CodeMirror, 16 names in the lock that the developer did not choose |
+| Scripts from another server | Boink's CSP refuses them | The CSP does not limit `connect-src` and `img-src`, so a bad package can send data out |
 
-What the developer must do: read the diff of `npm.lock`, choose packages with few dependencies, and set `connect-src` in the page if the app has secrets. RECIPES gets these three points.
+The developer reads the diff of `npm.lock`, chooses packages with few dependencies, and sets `connect-src` if the app has secrets. RECIPES says so. CodeMirror, uPlot and Shoelace work with Boink's CSP as it is [measured].
 
-The CSP needs no change: CodeMirror, uPlot and Shoelace work with it [measured].
+## 10. What is built first
 
-| Topic | Rule |
-|---|---|
-| Base path | As for each file in `_boink/` |
-| `Web.single` | The error JS SINGLE. Its CSP allows one script by its hash. A later version can put the bundle into that script |
-| Licences | All packages of the six trials have permissive licences (MIT, BSD, Apache-2.0, 0BSD, BlueOak) [measured]. bun removes some comments, so `npm-licenses.txt` is needed |
+Lines are guesses from like parts of boink, with tests. Steps 1 to 3 are in the other two documents.
 
-## 8. Platforms
+| Step | Content | Usable after it | Lines |
+|---|---|---|---|
+| 1 | npm: code names a file by its path | Our site, with its own `node_modules` | 700 |
+| 2 | npm: `npm` in `Build.roc`, bun installs | Files of packages in an app without Node | 370 |
+| 3 | The plugin `icons` | `<button class="sp sp-sun">` | See `icons-design.md` |
+| 4 | `Chart.js` as a component, with no `import` in it | Components in plain JavaScript, without bun | 750 |
+| 5 | `bun build`, `.ts`, CSS, licences from the metafile | Examples 1 and 3. Our site drops its own editor element and esbuild | 350 |
+| 6 | `ctx.call!`, `\|checked`, `\|detail` | All of examples 2 and 3 | 300 |
+| 7 | The comment with `Props` and `Binds`, completion | Checked props for shared components | 250 |
 
-Only the web platform runs JavaScript. Blitz has HTML but no JavaScript, and DVUI, macOS and the phones have neither [source].
+GUIDE, RECIPES and an example app come with each step, about 300 lines in total. Step 4 depends on nothing before it.
 
-There boink renders the fallback and prints the warning JS PLATFORM. A shared app can then have a table of numbers as the fallback of a chart, and still build. For elements such as `<sl-input>` there is no fallback. They stay web only, as today.
-
-## 9. Steps and size
-
-Lines are guesses from like parts of boink, with tests.
-
-| Step | Content | Lines |
-|---|---|---|
-| 1 | `<boink:js>` for a file with no imports: parser, JSON code, host element, errors, `boink dev`, export | 650 |
-| 2 | `bun build`: entries, `NODE_PATH`, hashes, CSS, licences from the metafile | 350 |
-| 3 | The field `npm`: `.boink/package.json`, `bun install`, `npm.lock`, cache, `--locked` | 300 |
-| 4 | `\|checked` and `\|detail` | 150 |
-| 5 | GUIDE, RECIPES, one example app, browser tests | 300 |
-
-Together about 1750 lines. Step 1 is of use alone. After step 2 our site can drop its custom element and its esbuild script, because it has its own `node_modules`. Left out: the check of names from `custom-elements.json`, the `.d.ts` for glue, and `Web.single`.
-
-## 10. Questions for the owner
+## 11. Questions for the owner
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | Shall a person write the glue file? | Yes. No source of types says which options and events the app needs |
-| 2 | Is bun a requirement for an app that names npm packages? | Yes. Apps without packages need `boink` and `roc` alone, as now |
-| 3 | One rule for assets and JavaScript, both through bun? | Yes ([section 12](#12-what-this-changes-in-the-npm-design)) |
-| 4 | Shall the hash move from `Build.roc` to a committed `npm.lock`? | Yes. It covers dependencies, and boink writes it without a command |
-| 5 | Methods as data (a prop, a counter), with no call feature? | Yes. Add a call later if a real case needs it |
-| 6 | The fallback on other platforms with a warning, or an error? | The fallback with a warning |
+| 1 | No declaration by default, and an optional comment with Roc types? | Yes |
+| 2 | `ctx.call!` with a selector for named functions? | Yes. A counter goes wrong when the component is shown again |
+| 3 | `import Shoelace` without a tag loads the file? | Yes |
+| 4 | The fallback on other platforms with a warning? | Yes, so one app can build for each platform |
 
-## 11. Not verified
+## 12. Not verified
 
-- `<boink:js>` itself. The trial used a custom element, `data-props` and hand-written decoders.
-- The rule that `update` waits for `send`. In the trial Roc never changed the text during the handler.
-- `|checked`, `|detail`, `start="visible"`, `boink dev` with a glue file, `Event : Str` as JSON, and `NaN` in props.
-- The effect of `--minimum-release-age` on a young package. The option was only accepted.
-- Web Awesome, Chart.js and `@material/web` in a page (they were only bundled), bun on Windows and macOS, and browsers other than Chromium.
+- boink's own part: reading the file name, removing the import, the declaration, `ctx.call!`, `|checked`, `|detail`, messages for bad values, `boink dev` and the language server. A handler of a component is pure, so the report of a bad value needs a way out of the generated code.
+- `update` after `send`. In the trials Roc never changed the text during the handler.
+- `Dict` with keys other than `Str`, and `Dec` or `U128` in a bind.
+- Chart.js, Web Awesome and `@material/web` in a page (only bundled), bun on Windows and macOS, and browsers other than Chromium.
 
-## 12. What this changes in the npm design
+## 13. The npm design
 
-Recommendation: replace the download by bun, and keep the rest of `npm-packages-design.md`.
-
-| Part of the npm design | Now |
-|---|---|
-| Part 1: code names a file by path, boink ships only that file | Stays, about 700 lines |
-| The directory `.boink/node_modules/<name>/` | Stays. All paths in the examples stay valid |
-| An app's own `node_modules` | Stays |
-| Part 2: curl, sha512, unpacking, `boink npm pin` (about 830 lines) | Goes. Step 3 above replaces it (about 300 lines) |
-| `integrity` in `Build.roc` | Goes. `npm.lock` has it |
-| `dependencies` are not installed | They are installed. In a sample of 106 asset packages, 24 had some |
-
-| | boink downloads | bun |
-|---|---|---|
-| To add a package | Two empty fields, then `boink npm pin` | One line |
-| Tools | None | bun, once per machine and in CI |
-| `@swisspost/design-system-icons` on disk | 1 package, 54 MB | 27 packages, 78 MB, 1.2 s |
-| JavaScript with dependencies | Not possible | Works |
-| Unpacking of hostile archives on three systems | Our code | bun's code |
-
-JavaScript components need a resolver, a lock for dependencies and a bundler. With bun for these, a second download path only saves the install of bun for apps that use icons alone. That does not justify 830 lines and two rules. If the owner refuses bun as a requirement, the npm design stays as it is, and JavaScript components stop after step 2 with the app's own `node_modules`.
+`npm-packages-design.md` describes the packages, bun, `npm.lock` and the hash for both files and JavaScript.
