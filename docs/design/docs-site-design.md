@@ -85,11 +85,27 @@ Escape closes a menu and gives the focus back to its button. A click outside and
 
 The header is one line: logo, search field, one menu button, burger. The menu button is `Tutorial` on the start page and on the pages under `/docs`, and `Docs` on all others. The crumb and the section stay on the poster, in one line over the title.
 
-The search field covers the logo while it has the focus or text. Escape empties and closes it. A line under the header says that search is not ready. The field is in the page colour with a rule under it, 2px while it has the focus. Below 375px the closed field is only its icon.
+The search field covers the logo while it has the focus or text. Escape empties and closes it. The field is in the page colour with a rule under it, 2px while it has the focus. Below 375px the closed field is only its icon.
 
-The drawer is a modal `<dialog>` on the right, at most 360px wide, with at least 56px of the page beside it under a veil in the page colour. It lists the groups of Docs and Tutorial with no further step. Its search row closes the drawer and opens the field of the header, so there is one field. The close button stands where the burger is. With reduced motion the drawer and the field do not move. Without JavaScript the burger is a link to `#drawer`, and the theme switch is not shown.
+The drawer is a modal `<dialog>` on the right, at most 360px wide, with at least 56px of the page beside it under a veil in the page colour. It lists the groups of Docs and Tutorial with no further step. Its search row closes the drawer and opens the field of the header. The close button stands where the burger is. With reduced motion the drawer and the field do not move. Without JavaScript the burger is a link to `#drawer`, and the theme switch and the search field are not shown.
 
 Icons are from `@swisspost/design-system-icons`, in the text colour, 24px (20px in the search field).
+
+## Search
+
+The header has one field for each width, with one state and one list. The list is a counter-field under the header, as a menu is: a row for each result, with group and page, the heading, and a part of the text with the matches in bold and underlined. The chosen row is a filled bar. From 800px the three stand on the columns of the page; below, they stack. The list scrolls by itself, so the page behind does not move.
+
+`/` and Ctrl+K (Cmd+K) move to the field, except from another field; the arrows choose, Enter opens, Escape closes and goes back to where the reader was. It is a combobox with a listbox: the focus stays in the field. A list that loses the focus closes.
+
+The state is in the app (`Search.roc`), the matching in a JavaScript module behind a port:
+
+| | In JavaScript (chosen) | In Roc |
+|---|---|---|
+| Wasm, gzip | only the list and its state | a plain matcher was 12 kB more, for each visitor |
+| A key | 1 to 5 ms | 2 to 5 ms |
+| Loading the index | `fetch` | `Http` in a task, which makes the whole site need JSPI |
+
+The index is one JSON file made from the built pages (`searchindex.mjs`), about 410 kB, 135 kB with gzip.
 
 ## Structure
 
@@ -125,6 +141,5 @@ Colours: the build makes them with Shiki, from the TextMate grammars of the edit
 
 ## Open
 
-- Search: it needs an index. From 800px on the field is disabled and says "Search (soon)". Below 800px a reader can type in it, and a line says that search is not ready.
 - Icons: `site/icons.mjs` is a stand-in for a plugin that makes a webfont.
 - The colours of the lines (a colour for each platform) are not used.

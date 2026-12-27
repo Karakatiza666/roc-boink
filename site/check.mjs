@@ -2,6 +2,7 @@
 // dist/, each `#part` to an element of its page, and each `.md` file and each lesson has a page.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lessons } from './lessons.mjs';
+import { indexFile, indexedFiles, pathOf } from './searchindex.mjs';
 
 const base = readFileSync('Site.roc', 'utf8').match(/^\tbase = "(.*)"$/m)[1];
 const files = readdirSync('dist', { recursive: true }).filter((f) => f.endsWith('.html') && !f.startsWith('_boink') && !f.endsWith('/index.html'));
@@ -37,5 +38,18 @@ const all = lessons();
 for (const { id, dir } of all) if (!existsSync(`dist/tutorial/${id}.html`)) fail(`${dir} has no page: is its line in Nav.roc in the form of the others?`);
 const tutorial = files.filter((f) => f.startsWith('tutorial/')).length;
 if (tutorial !== all.length) fail(`the site has ${tutorial} lessons, and build.mjs found ${all.length} in Nav.roc`);
+// The index of the search (searchindex.mjs) has each page of the docs and each lesson, with its text,
+// and no other.
+const indexed = new Map(JSON.parse(readFileSync(`dist/${indexFile}`, 'utf8')).map(([path, , , sections]) => [path, sections]));
+const wanted = [
+  ...[...readFileSync('Written.roc', 'utf8').matchAll(/id: "(.*?)"/g)].map(([, id]) => (id === 'boink/overview' ? '/' : `/docs/${id}`)),
+  ...all.map(({ id }) => `/tutorial/${id}`),
+];
+for (const path of wanted) if (!indexed.get(path)?.some(([, , text]) => text)) fail(`the search index has no text of ${path}`);
+if (indexed.size !== wanted.length || indexedFiles().map(pathOf).some((p) => !indexed.has(p))) fail(`the search index has ${indexed.size} pages, and the site has ${wanted.length}`);
+for (const [path, sections] of indexed) {
+  const file = path === '/' ? 'index.html' : `${path.slice(1)}.html`;
+  for (const [id] of sections) if (id && !ids[file]?.has(id)) fail(`the search index links to ${path}#${id}, which is nowhere`);
+}
 console.log(`check: ${files.length} pages, ${links} links, ${later} links to pages that are not written, ${bad} faults`);
 process.exit(bad ? 1 : 0);
