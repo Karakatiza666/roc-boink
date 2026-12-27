@@ -21,7 +21,7 @@ pub const Row = struct {
 
 pub const rows = [_]Row{
     .{ .name = "x64musl", .os = .linux, .arch = .x86_64, .enabled = true },
-    .{ .name = "arm64musl", .os = .linux, .arch = .aarch64 },
+    .{ .name = "arm64musl", .os = .linux, .arch = .aarch64, .enabled = true },
     .{ .name = "x64mac", .os = .macos, .arch = .x86_64 },
     .{ .name = "arm64mac", .os = .macos, .arch = .aarch64 },
     .{ .name = "x64win", .os = .windows, .arch = .x86_64, .exe_suffix = ".exe", .inputs = &.{ "libhost.a", "kernel32.lib" } },
@@ -94,13 +94,15 @@ test "rows: each name, system, suffix and inputs" {
     try std.testing.expectEqualStrings("x64musl", export_target);
 }
 
-test "find: x64musl only, on x86_64 Linux only" {
+test "find: the enabled rows, on Linux only" {
     try std.testing.expectEqualStrings("x64musl", find(.linux, .x86_64).?.name);
-    try std.testing.expect(find(.linux, .aarch64) == null);
+    const arm = find(.linux, .aarch64) orelse return error.NoArm64Row;
+    try std.testing.expectEqualStrings("arm64musl", arm.name);
     try std.testing.expect(find(.macos, .x86_64) == null);
     try std.testing.expect(find(.macos, .aarch64) == null);
     try std.testing.expect(find(.windows, .x86_64) == null);
     try std.testing.expect(find(.freebsd, .x86_64) == null);
+    try std.testing.expect(find(.linux, .riscv64) == null);
 }
 
 test "runnerName, hostPath and targetArg" {

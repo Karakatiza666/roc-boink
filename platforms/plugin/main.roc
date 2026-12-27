@@ -17,10 +17,14 @@ platform ""
 	}
 	targets: {
 		inputs_dir: "targets/",
-		# The host (`libhost.a`, `zig build plugin-host`): no C library, its own start code,
-		# so the runner is one static executable (a static PIE). x64musl is roc's default
-		# target on Linux x64.
+		# The host (`libhost.a`, `zig build plugin-host`): no C library, Zig's start code,
+		# so the runner is one static executable (a static PIE). boink names the target of
+		# its system with `--target=` (zig/boink/src/roc_target.zig).
 		x64musl: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+		arm64musl: {
 			inputs: ["libhost.a", app],
 			output: Exe,
 		},

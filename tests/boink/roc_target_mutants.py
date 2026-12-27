@@ -9,6 +9,7 @@ import os, re, shutil, subprocess, sys
 muts = [
     ("suffix: Windows programs have none", '.exe_suffix = ".exe", ', ""),
     ("rows: a row is left out", '    .{ .name = "x64mac", .os = .macos, .arch = .x86_64 },\n', ""),
+    ("rows: arm64musl is not enabled", ".arch = .aarch64, .enabled = true },\n    .{ .name = \"x64mac\"", ".arch = .aarch64 },\n    .{ .name = \"x64mac\""),
     ("rows: x64mac is enabled", ".os = .macos, .arch = .x86_64 },", ".os = .macos, .arch = .x86_64, .enabled = true },"),
     ("rows: a wrong arch", '"arm64mac", .os = .macos, .arch = .aarch64', '"arm64mac", .os = .macos, .arch = .x86_64'),
     ("inputs: no kernel32.lib", '&.{ "libhost.a", "kernel32.lib" }', '&.{"libhost.a"}'),
