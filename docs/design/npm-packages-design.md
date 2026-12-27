@@ -4,9 +4,7 @@ Status: a design for the owner to decide. Nothing is built. Date: 2026-12-27.
 
 ## 1. The decision
 
-**`boink` fetches the package itself. `Build.roc` names it by name, version and npm's own sha512, and lists the files that the app takes.** This is how Roc names its packages: an exact address and a hash in the source, and no second lock file.
-
-Only the listed files leave the archive. No code of a package ever runs. Its `dependencies` are not read. No Node, npm or `node_modules`.
+An app names the package once in `Build.roc`, with its exact version and npm's sha512. `boink` downloads it and unpacks all of it into `.boink/node_modules/`. Code then names a file by its path, as it names any other file. boink reads a file there only because a template, a script, a stylesheet or a plugin names it.
 
 ```roc
 # Build.roc
@@ -18,335 +16,299 @@ build = Build.{
 			name: "@swisspost/design-system-icons",
 			version: "10.12.0",
 			integrity: "sha512-48iSauhMXNfhiY4Tjpcacd3GKkZpjuIZghXhwpcjNDWfkItLBX/Opvg+kE+rdkCNUZC/GRc0IA7ZTVU0lkS/uw==",
-			files: ["public/post-icons/sun.svg"],
-			www: [{ from: "public/post-icons/github.svg", to: "icons/github.svg" }],
 		},
 	],
 }
 ```
 
-| You want | You write | You get |
-|---|---|---|
-| The hash | `integrity: ""`, then `boink npm pin` | boink asks npm, checks the archive, and writes the hash into `Build.roc` |
-| A URL (web) | `www: [{ from, to }]` | `/docs/icons/github.svg`, as if the file were `www/icons/github.svg` |
-| A value in Roc (any platform) | `files: [...]` | A file for `import ".boink/app/npm/@swisspost/design-system-icons/public/post-icons/sun.svg" as sun : Str` |
-| Icons as a web font | `from: "npm:@swisspost/design-system-icons/public/post-icons"` in the options of the icon plugin, and `class="sp sp-sun"` in a template | The plugin asks boink for the SVG files of the icons in use. You list no file ([section 6](#6-what-a-plugin-gets)) |
+```html
+<!-- Header.boink -->
+<img src=".boink/node_modules/@swisspost/design-system-icons/public/post-icons/github.svg" alt="GitHub">
+<!-- in the site: <img src="/docs/_boink/github.3fa9c12e.svg" alt="GitHub"> -->
+```
 
-For our site, the third row is not needed and the last row is the main one: the entry has `name`, `version` and `integrity` only, and the icon plugin does the rest.
+| Point | Decision |
+|---|---|
+| To add a package | Write the name with `version: ""` and `integrity: ""`, then run `boink npm pin`. It writes both values |
+| The name of a file | One form everywhere: the relative path from the file in which it stands |
+| What ships | Only the files that the code names. The other 6099 stay on the developer's disk |
+| Code of the package | boink never runs it. There is no option to do so |
+| `dependencies` | Not installed ([section 4](#4-dependencies-and-the-lock)) |
+| An app with its own `node_modules` | Works the same: `node_modules/<package>/...`. boink does not care who filled the directory |
 
-Why, in four lines:
+The last row lets us build this in two parts. Part 1 ships a file that code names. Our site can use it at once, because its `site/package.json` already has the icon package. Part 2 is the download by boink, for apps that have no Node.
 
-1. The job is small: download one file, check one hash, copy a few files out. Most of it is in Zig's standard library.
-2. boink must know the files anyway: for plugins, for `boink dev`, for the site and for the licence texts.
-3. GUIDE promises that a web app needs `boink` and `roc` alone, with no Node.js. This keeps it.
-4. Talon can join later with no change of the format: it would write the same entry ([section 2](#2-the-comparison)).
-
-What was tried (this machine, this package):
+Trials on this machine with this package (8.2 MB packed, 6100 files, 54 MB on disk):
 
 | Trial | Result |
 |---|---|
-| Check the sha512, unzip all 41 MB in memory, take 4 of 6100 files (Zig, `std.tar`, `std.compress.flate`) | 0.08 to 0.14 s. Same bytes as the unpacked copy |
-| Code size of that program over one that only copies a file | 73 kB |
-| Four hostile archives: `../../`, a symbolic link, a file below a linked directory, a hard link | Nothing was written outside the target |
-| Download of the 8.2 MB archive with `curl` | 0.2 s (a fast line) |
-| roc: npm's `.tgz` address as a package in a Roc header | Refused (`package download failed`). So the header cannot hold it |
+| Unpack all files | 0.16 s |
+| Compute the sha512 of all unpacked files | 0.11 s |
+| Check the archive's sha512 and read the archive once in Zig (`std.tar`, `std.compress.flate`) | 0.08 to 0.14 s, 73 kB of program code |
 | roc: `import` of a file below `.boink/`, with `@` in the path | Works |
-| roc: a list of records where some leave out `files` or `www` (`?:` fields) | Works |
-| A change of `Build.roc`, then `boink check` (`examples/plugin`) | 2.9 s, because the runner is built again. With no change: 0.1 s |
+| Tailwind: `@import` and `@source` with a path into `.boink/node_modules` | Both work |
+| Tailwind: `@import "@acme/x/x.css"`, without a path | Not found, because Node's rules do not look into `.boink/`. Found with `NODE_PATH` |
+| Tailwind: its automatic search for classes | Did not read `.boink/`, because git ignores that directory |
+| `bun add` of the same package | 27 packages, 7797 files, 78 MB, 1.2 s |
 
-## 2. The comparison
+## 2. Who downloads
 
-| | A. boink fetches | B. Talon fetches | C. The user's npm, pnpm or bun | D. URL and hash | E. Repack as a Roc package |
-|---|---|---|---|---|---|
-| What the app writes | Name, version, sha512, files | An entry in `talon.toml` | `package.json`, a lock file, and paths into `node_modules` | A full URL, sha512, files | A package in the header |
-| Works today | No | No | Yes, by a script (our `site/build.mjs`) | No | Yes, with roc and Talon as they are |
-| New tools for the user | None | None for most (Talon installs boink); one for who builds boink from source | Node or bun, and a package manager | None | None |
-| Files on disk per app | The taken ones | Depends on the design | All 6100, and the dependencies' (svgo, prettier, undici ...) | The taken ones | One archive |
-| Install scripts | Never | Never (its rule today) | npm runs them by default | Never | Never |
-| Lock | The entry | A new kind of lock for Talon | The tool's own | The entry | The header |
-| Finds newer versions | No | Could: it is its trade | Yes | No | Yes, after someone repacks |
-| Work for us | About 1200 lines with tests and docs (section 10) | More, in two repositories | Little, but each user writes the glue | As A, less 50 lines | A release job per npm package, for ever |
+| | boink | Talon (`tln`) | The user's npm, pnpm or bun |
+|---|---|---|---|
+| Works today | No | No | Yes |
+| Extra tools | None | None for most users, because Talon installs boink. One more in CI, and for who builds boink from source | A package manager, and Node for npm and pnpm |
+| A fresh clone | `boink dev` fetches what is missing | `tln install`, then `boink dev` | `npm ci`, then `boink dev` |
+| What it installs here | 1 package | 1 package | 27 packages |
+| Ranges, updates, audits | No | Could have them | Yes |
+| Install scripts | Never | Never, by its own rule | npm 12 and pnpm block them unless allowed. bun does too, but it has a built-in list of allowed packages. npm 11 and older run them |
+| Work for us | About 830 lines | More: a registry client, sha512, unpacking on three systems, a new kind of entry and lock, and a contract with boink | None |
 
-### A against D: the same machine, two ways to name
+Decision: boink downloads, and an existing `node_modules` works too. Two reasons decide for boink. GUIDE promises that a web app needs `boink` and `roc` alone. And a download that starts by itself in `boink check`, as roc's own downloads do, leaves no step to forget.
 
-A is D with a shorter name. The registry's address of an archive is a rule (`<registry>/<name>/-/<last part of the name>-<version>.tgz`), so the name and the version are enough. The short form reads better, a mirror is one environment variable and not an edit, and the version can be compared. The URL form would also take archives that are not on npm. Nobody has asked for that; it can be a second kind of entry later.
+### Talon
 
-### B: why not Talon
+The facts are from its source (github.com/roc-talon/talon at `424bc6cf`, after release 0.0.9).
 
-Checked in the source of Talon (github.com/roc-talon/talon at `424bc6cf`, after release 0.0.9), not guessed.
+- GitHub lists one contributor, `Karakatiza666`, so the owner of this repository can decide what Talon does.
+- Talon installs Roc packages (`.tar.zst`, named by a BLAKE3 hash) from releases of code hosts. It has no npm client and no sha512.
+- Its first goal is that the header of the app is the lock file. An npm package cannot stand in that header: roc refuses npm's `.tgz` address.
+- It would add a second program to each build and give the app nothing that boink cannot do in one step.
 
-| Question | Finding |
+Talon has one strong side here, which is versions. `tln outdated` and `tln update` could later read and write the `npm` entries of `Build.roc`. The format needs no change for that.
+
+### The user's package manager
+
+It is the right tool when code of a package must run. Our site needs it for Tailwind, esbuild and Shiki. For an app that needs one font or one icon set, it brings Node, a second lock file and 26 packages that nobody uses.
+
+A full URL with a hash, as in a Roc header, would be the same machine as boink's. Name and version give the same address, read better, and let one variable point to a mirror.
+
+## 3. Where the files stand
+
+| Place | Content |
 |---|---|
-| Who controls it | The GitHub organisation `roc-talon`. GitHub lists one contributor, `Karakatiza666`, the owner of this repository too. So "Talon will not take it" is not a reason; you can decide it |
-| Can it do this today | No. It has no npm client, no sha512 and no notion of a package that is not Roc. `npm` stands in its documents only for comparison |
-| What it installs | Roc packages, `.tar.zst` files with a BLAKE3 hash in the name, from releases on GitHub and some other forges; and compilers and tools |
-| How it locks | "The app header is the lockfile" (goal G1). roc accepts only Roc packages there, so an npm entry needs a new place |
-| What fits | It downloads with `curl` as a child process, checks hashes, has a cache, `--offline`, `outdated` and `update`, and never runs code of a package |
-| What it would need | An entry kind, the registry's API and version ranges, sha512, unzip and safe unpacking on three systems, a store, and an agreement with boink on where the files are |
+| `.boink/node_modules/<name>/` | The unpacked package: real files, all of them. One directory for one `Build.roc`, so apps in the same directory share it |
+| `.boink/node_modules/.boink-npm` | Name, version and hash of each package that boink put there |
+| `~/.cache/boink/npm/<sha512 in hex>.tgz` | The archive as npm sent it, for all apps of the user. Honours `XDG_CACHE_HOME`. On Windows `%LOCALAPPDATA%\boink\npm` |
 
-The hard part is not the fetch. It is the use: which files, for which plugin, under which URL, with which licence. Only boink knows that. If Talon fetched, boink would still need the list, the unpacking and all of sections 5 to 7, plus a contract between two programs and their versions. And `boink check` in a fresh clone would first need `tln install`.
+- boink unpacks into a temporary directory and renames it when all is done. Two builds at once take turns by the lock that boink already has for `.boink/`.
+- When an entry leaves `Build.roc` or its hash changes, boink deletes that package directory. It deletes only what `.boink-npm` lists.
+- The files are not hard links into a shared store. With hard links, an edit in one app would change the file in all apps. Unpacking takes 0.16 s, so links would save disk space only.
+- `.boink/` is better than the project root for three reasons. boink never mixes its files with those of npm. git already ignores the directory by the `.gitignore` in it. And tools that follow Node's rules do not find it by themselves.
 
-roc and Talon already divide the work well: Talon chooses versions and writes the header; roc fetches what the header says. The same division fits here. Later, `tln outdated` and `tln update` can read and write the `npm` entries of `Build.roc`, and boink fetches what they say. The entry is the contract.
+### An app's own `node_modules`
 
-### C: why not `node_modules`
+A path may point there, and boink then treats the file in the same way. boink writes nothing there and checks no hash there. The lock file of npm, pnpm or bun does that. pnpm makes `node_modules/<name>` a link into its store. boink follows that one link, and the file must be in the real directory of the package.
 
-It is the best choice for a package whose *code* runs. Our site keeps it for Tailwind, esbuild with CodeMirror, and Shiki. For files alone it costs a second toolchain, a second lock and thousands of files, and boink would have to follow the layouts of npm, pnpm (links into a store) and bun. Nothing stops an app from using a path into `node_modules` in its own `import`. boink gives it no special support.
+## 4. Dependencies and the lock
 
-### E: why not a repacked Roc package
+`dependencies` are not installed. Those of our package are `dotenv`, `node-html-parser`, `prettier`, `svgo` and `undici`: tools of its build scripts. An icon or a font needs none. Dependencies exist for code, and with them come ranges, a solver, a lock file and most of the risk of npm. Who needs them needs a real package manager, and the paths into its `node_modules` work.
 
-It needs no change in boink: a Roc package with one constant for each icon. But somebody must publish it again for each version of each npm package, the user must trust that person as well as the author, and 3035 `import` lines are slow to check or need a tool that cuts the set down. For one small set of icons it is a fair way today.
+When a stylesheet of a package imports one of another package, the app names that package in `npm` too. NPM FILE says so.
 
-## 3. The entry
-
-`Build` gets one field with a default, so each `Build.roc` of today stays valid:
+So no lock file is needed. Each entry has an exact version and a hash, and there is nothing else to resolve. The entry is the lock.
 
 ```roc
-npm : List({
-	name : Str,
-	version : Str,
-	integrity : Str,
-	files ?: List(Str),
-	www ?: List({ from : Str, to : Str }),
-}) ?? [],
+npm : List({ name : Str, version : Str, integrity : Str }) ?? [],
 ```
 
 | Field | Rule |
 |---|---|
-| `name` | An npm name, with or without a scope. One entry per name |
-| `version` | Exact, such as `10.12.0`. No `^`, no `latest`: a range needs a lock |
-| `integrity` | npm's `dist.integrity`, `sha512-` and base64. `""` means "not pinned": boink stops and names the command. A package that has only npm's old sha1 is refused |
-| `files` | Paths in the package that the app imports. A path that ends with `/` takes the folder below it |
-| `www` | `from` as in `files`. `to` is a path in the site. When `from` ends with `/`, so must `to` |
+| `name` | An npm name, with or without a scope. One entry for a name |
+| `version` | Exact. No `^` and no `latest` |
+| `integrity` | npm's `dist.integrity`, `sha512-` and base64. A package with only the old sha1 is refused |
 
-There are no patterns (`*`). A list in Roc can be computed: `["sun", "moon"].map(|n| "public/post-icons/${n}.svg")`.
+### `boink npm pin [name]`
 
-The entry stands in `Build.roc` and not in a new file, because the plugins and the web output are there and roc checks the types. The cost: boink must run `Build.roc` to read it, and today the plugin platform runs on **Linux x64 only**. So this feature works only there at first, like every plugin. See question 1.
+1. It gets the document of the package from the registry (539 kB for ours).
+2. It takes the version of the entry. For `""` it takes the newest stable one that is at least 2 days old.
+3. It downloads the archive, computes the sha512 and compares it with `dist.integrity`.
+4. It writes version and hash into `Build.roc`, as `boink plugin pin` does for Exe plugins, and prints what it found:
 
-### `boink npm pin [app.roc]`
-
-For each entry with a literal `name` and `version`, in this order:
-
-1. Get `<registry>/<name>/<version>`: 3 kB for our package. (The document of all versions is 539 kB and is not needed.)
-2. Download the archive and compute its sha512. It must equal `dist.integrity`.
-3. Write the hash into `Build.roc`, as `boink plugin pin` does for an Exe plugin.
-4. Print one line: `@swisspost/design-system-icons 10.12.0  Apache-2.0  8.2 MB  5 dependencies, not fetched`.
-
-It changes an entry only when the hash is `""` or when you give the name: `boink npm pin @swisspost/design-system-icons`. So after a change of `version` alone, a build fails with NPM INTEGRITY and says so. A silent new hash for an old version would hide an attack.
-
-The first pin trusts npm and TLS, as `npm install` does. Every later build trusts only the hash.
-
-### A second example: the fonts of our site
-
-This replaces the font part of `site/build.mjs`:
-
-```roc
-{
-	name: "@fontsource-variable/archivo",
-	version: "6.0.1",
-	integrity: "sha512-...",
-	www: [
-		{ from: "files/archivo-latin-wdth-normal.woff2", to: "fonts/archivo.woff2" },
-		{ from: "files/archivo-latin-wght-italic.woff2", to: "fonts/archivo-italic.woff2" },
-	],
-},
+```
+@swisspost/design-system-icons 10.12.0, 6 days old, Apache-2.0
+  A collection of Swiss Post icons intended for use with the Design System.
+  8.2 MB, 6100 files, 5 dependencies (not installed), no install scripts
 ```
 
-## 4. Fetch, store, unpack
+It fills only empty hashes, unless you give the name. A build with a hash that does not fit stops with NPM INTEGRITY. boink never writes a new hash by itself.
 
-| Place | What is there |
+Because the entries are values of `Build.roc`, boink must run it before it can fetch. So `Build.roc` itself cannot `import` a file of `.boink/node_modules` in a fresh clone. This works on each system on which the plugin runner works. `docs/design/plugin-hosts-design.md` adds macOS, Windows and arm64 Linux.
+
+## 5. How code names a file
+
+The rule: a relative path that has a part `node_modules` names a file on disk, relative to the file in which it stands. No such path can be a page or a file of the site, so it has one meaning only. In `routes/Page.boink` the path starts with `../.boink/`.
+
+| Where | Example | Who reads it | What becomes of it |
+|---|---|---|---|
+| A Roc `import`, on each platform | `import ".boink/node_modules/.../sun.svg" as sun : Str` (or `List(U8)`) | roc | A value in the program. No change in boink |
+| `src`, `href`, `poster`, `srcset` in a template | `src=".boink/node_modules/.../github.svg"` | boink | The URL of the shipped file |
+| The same in a hole | `src={if dark ".boink/node_modules/.../moon.svg" else "..."}` | boink | Each whole string literal is replaced. A path that is put together at run time is the error NPM PATH |
+| Markdown | `![GitHub](.boink/node_modules/.../github.svg)` | The markdown plugin, then boink | As in a template |
+| `www/index.html` | `<link rel="stylesheet" href="../.boink/node_modules/katex/dist/katex.min.css">` | boink | The URL of the shipped file |
+| `url()` and `@import` in a `.css` file of `www/` | `url("../.boink/node_modules/@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2")` | boink | The URL of the shipped file |
+| Tailwind's `@import`, `@source`, `@plugin` | `@source "./.boink/node_modules/x/dist/*.html";` | Tailwind, which the user runs | Tailwind's business. `@plugin` runs code of the package in Node |
+| A file that a plugin claims, such as `sp.icons.css` | `from: ".boink/node_modules/@swisspost/design-system-icons/public/post-icons";` | boink, for the plugin | Bytes for the plugin ([section 6](#6-how-a-plugin-reads-a-file)) |
+
+A path in a string of a script or of a `.roc` module is not replaced, because boink cannot know that the string is a URL. Write the path in the attribute. A file with no reference, such as one that a script loads by a fixed URL, must be copied into `www/`.
+
+### A stylesheet of a package
+
+When the app names a stylesheet, boink ships it and follows the `url()` and `@import` in it. These may name files of the same package only. KaTeX is an example: one named file, and its fonts come with it.
+
+### Tailwind and `url()`
+
+Tailwind's command line tool copies `url()` from an imported stylesheet as it is (tried with 4.3.5). So `@import` of a package stylesheet that has `url("./files/x.woff2")` gives a broken path. Link such a stylesheet in `www/index.html`. In your own Tailwind source, write `url()` relative to the output file in `www/`.
+
+| Build | What happens with a named file |
 |---|---|
-| `~/.cache/boink/npm/<sha512 in hex>.tgz` | The archive as npm sent it. Shared by all apps of the user. `XDG_CACHE_HOME` is honoured; on Windows `%LOCALAPPDATA%\boink\npm` |
-| `.boink/<app>/npm/<name>/<path>` | The taken files, as real copies (no links, so Windows works too). Not in git, as all of `.boink/` |
-| `.boink/<app>/npm/taken` | A hash of the entries and of the wanted paths. When it is the same and the files are there, boink does nothing |
+| Site | Copied to `_boink/<file name>.<hash>.<ext>`, with the first 8 hex digits of its SHA-256. The reference gets the base path. It is cached for ever, as all of `_boink/` |
+| `boink dev` | The same URLs. The server knows only named files. It does not serve `node_modules` |
+| `Web.single` | A `data:` URL, also for a path in a template |
+| Static export | The same URL in the HTML file and in the program |
+| `boink check` | The file must exist, else NPM FILE with near names |
+| Blitz, DVUI, macOS, phones | Use `import`. For DVUI, `Desktop.add_assets!` takes the bytes. A path in `src` is the error NPM PATH there. How Blitz shows an imported SVG was not tried |
 
-The archive stays packed in the store. Reading it takes 0.1 s, so an unpacked copy of 6100 files has no use.
+### What boink reads without being told
 
-Steps, when `taken` differs: look in the store; download if the archive is not there; check the hash (also of a stored archive, on each use); take the files; write `taken` last. Downloads go to a temporary name and are then renamed, so two builds at once do no harm. A file that is no longer listed is removed.
+To look for a named file, boink opens that path and nothing else. There are two exceptions. When a file is missing, it lists the one directory of that path for the near names. When a file ships, it reads `package.json` and the licence files at the top of that package.
 
-The download uses `curl`, HTTPS only, as `boink new` does. (`std.http.Client` was measured there: 640 to 750 kB more.) `curl` reads the usual proxy variables by itself.
+### Licences
 
-### Safe unpacking
+boink writes `npm-licenses.txt` at the root of the site, with name, version, the `license` field and the full texts of `LICENSE*`, `LICENCE*`, `COPYING*` and `NOTICE*`. It lists each package of which a file was shipped, imported or given to a plugin. For a plugin it adds the line `Changed: made into other files by the plugin <name>.` A native build gets the file beside the program.
 
-The main rule: **boink writes paths that the app asked for, not paths that the archive offers.** It reads the archive from start to end, cuts the first part of each path (`package/`, as npm does), and compares the rest with the wanted paths.
+Our icons are Apache-2.0: the licence text, the copyright line and a note of changes must go with the site. The fonts are OFL-1.1: copyright line and licence text. Apache-2.0 gives no right to trade marks, and some icons may show marks. This is a reading of the texts, not legal advice.
 
-| Danger | Rule |
+## 6. How a plugin reads a file
+
+This section and `docs/design/icon-font-design.md` (branch `icon-font-design`) describe the same rule. It serves every plugin.
+
+A Roc plugin cannot open files. `transform` returns the paths that it needs in `deps`, and boink gives it their content in `Input.deps`. Today that content comes in the next build only. Two additions make it usable:
+
+| Addition | Rule |
 |---|---|
-| `..`, an absolute path, `\`, a drive letter, a control character | Refused in `Build.roc`. In a folder that is taken, such an entry of the archive stops the build |
-| Links | Only plain files are taken. A wanted path that is a link is an error. npm drops links as well |
-| A zip bomb | At most 64 MB packed, 512 MB unpacked, counted while reading |
-| Too much | At most 32 MB for one file; 2000 files and 64 MB taken for each package |
-| Two names that differ only in case | An error when both are taken, on every system |
-| Modes | Not kept. No file is executable |
-| Scripts, `bin` | Never read, never run. There is no option |
+| A second run | When `deps` names a file that was not in `Input.deps`, boink reads it and runs `transform` again in the same build. After five runs it stops with PLUGIN LIMIT |
+| `missing ?: List({ path : Str, near : List(Str) })` in `Input` | A file that is not there comes back with near names. The plugin reports it at the line where the user wrote the name |
 
-The limits are constants. Our package needs 8 MB, 41 MB, and 16 MB for its largest file.
+The plugin gets files by name only. It cannot ask for a list of a directory. The icon plugin does not need one, because its input names the icons. A list would also let a plugin read all of a package that the user knows one file of. If a plugin needs a list later, it can get one for a directory that the options name.
 
-### Offline and CI
+`deps` holds text, which is enough for SVG, CSS and JSON. Fonts and images as bytes are left out until a plugin needs them.
 
-| Situation | What happens |
+Today boink joins and reads any path that a plugin names, also `../../.ssh/id_ed25519` (`claimInput` in `main.zig`). These limits must hold for all plugins, because what a plugin returns becomes public with the site:
+
+| A path that a plugin asks for | Rule |
 |---|---|
-| The files are taken already | No network |
-| `.boink/` is gone, the archive is in the store | No network |
-| Neither, and no network | NPM FETCH, exit 1. roc does the same for its packages |
-| CI | Cache `~/.cache/boink/npm` with the hash of `Build.roc` as the key. Without a cache, one download for each package |
-| A sealed build | Fill the store first, by a run of `boink check` with network |
+| Form | From the app directory. The plugin joins it with the directory of its input file |
+| Outside the app directory, or absolute | Refused, NPM PATH |
+| A name that starts with a dot (`.env`, `.git`) | Refused. The one exception is `.boink/node_modules/` |
+| A link | The real file must be in the app directory. Below `node_modules/<package>` it must be in the real directory of that package |
 
-### Mirrors and private packages
+## 7. Security
 
-`BOINK_NPM_REGISTRY=https://npm.example.com/` changes the registry. It need not be trusted when the hash is pinned. boink sends no token, and does not read `.npmrc`. So private packages are left out; a user can put one in the store under its hash.
+### What the hash gives, and what it does not
 
-### `dependencies`
+The hash proves that you get the same bytes as at the time of `boink npm pin`. It does not prove that those bytes are good, or that the named author made them. The first pin trusts npm and TLS, as each package manager does.
 
-Not fetched. An icon or a font needs none; those of our package (`dotenv`, `node-html-parser`, `prettier`, `svgo`, `undici`) serve its build scripts. When a file refers to another package, such as a CSS file with `@import`, the app adds an entry for that package. boink does not search for this.
+The strongest protection here is that no code of a package runs on the developer's machine or in CI. Most attacks through npm need an install script or an `import` in Node. The rest of the risk is in the files that the app ships, and in other tools that read the directory.
 
-## 5. Use of a file
-
-### On the web: `www`
-
-A `www` file acts in each way as a file of the folder `www/`: `boink dev` serves it, `boink build` copies it, `Web.single` treats it the same, and a clash of two paths is WEB CLASH.
-
-| Question | Answer |
-|---|---|
-| The URL | `<base>/<to>`. In `www/app.css` a relative URL works under any base: `url("fonts/archivo.woff2")`. In a template write the base as for any other `www/` file |
-| A content hash in the name | No, because no `www/` file has one today. If `www/` gets hashes, these files get them too. It must not be a feature of npm files alone |
-| `import "x.svg" as x` | Works in app code, and puts the text into the wasm. Good for a small file that code must read. For a picture use `www` |
-| SVG files | An SVG can hold a script. In `<img>` and in CSS it does not run. Opened by its own URL it does, with the rights of the site. Look at an SVG before you serve it |
-
-`sun.svg` of our package holds six drawings for six sizes and picks one by the width of its own box. As an `<img>` it works by itself and cannot take the text colour. That is why the icon font is a job of its own.
-
-### On the other platforms: `files`
-
-| Platform | What it gains |
-|---|---|
-| DVUI | Images and fonts: `import ... as logo : List(U8)`, then `Desktop.add_assets!`. The documents show PNG and TTF. SVG is not described there |
-| Blitz | The engine is built with SVG and WOFF support. How an app hands it an imported file was not tried |
-| macOS, iOS, Android | Little at first. `<image asset>` takes files of the app bundle, and boink does not put npm files there. Also, `Build.roc` does not run on a Mac today |
-
-`www` is ignored on these platforms, as `web` is.
-
-The import path is long, but it is a real path. roc and its editor tools understand it without boink. An invented form such as `import "npm:..."` would work only in files that boink rewrites. A small module of the app can hold the imports, so that the path stands in one place.
-
-## 6. What a plugin gets
-
-**One way for every plugin: a hook answers `Need(paths)`, and boink calls it again, in the same build, with an `Asked` for each path.** The types are those of `docs/design/icon-font-design.md` (branch `icon-font-design`), whose hook `style` is the first to use them:
-
-```roc
-Asked : { path : Str, file : [Found(List(U8)), Missing(List(Str))] }
-```
-
-The first draft of this section had a hook `files` and let a plugin name its files in `configure`. That is dropped. The icons in use are known only after boink has compiled the templates, and a wrong name must be told at the template, not in `Build.roc`. Both points of the icon design are right.
-
-| Step | Who | What |
+| Threat | What happens here | What the user must still do |
 |---|---|---|
-| 1 | Plugin | Answers `style` with `Need(["npm:@swisspost/design-system-icons/public/post-icons/sun.svg"])`. After `npm:` come the package name and the path in it |
-| 2 | boink | Finds the entry of the package in `npm` of `Build.roc`, gets the archive (store, else download), checks the hash, and takes the file by the rules of section 4 |
-| 3 | boink | Calls `style` again with `{ path, file: Found(bytes) }`, or `Missing(near)` with the near names in that folder |
-| 4 | Plugin | Answers with CSS, or with an error at the line of the template |
+| Install scripts, `bin` | Never run. No option. `bin` is not linked | Nothing. With an own `node_modules`: use npm 12, pnpm or bun |
+| A maintainer or a package is taken over | A new version reaches nobody by itself. A pinned one cannot change | Read what changed before a new pin |
+| A new version with bad content, very young | `boink npm pin` takes no version younger than 2 days, unless `--young` is given. Many bad versions are found in that time, not all | Do not hurry with updates |
+| A typing error in a name | `boink npm pin` prints description, age and licence. It does not know what you meant | Read these lines. Copy names from the project's own page |
+| Private and public names mixed up | boink asks one registry only and never falls back to another. After the pin, another package under the same name has another hash | Use a scope that you own for private packages |
+| The archive writes outside its directory | Each path is checked before the first file is written: no `..`, no absolute path, no `\`, no drive letter, no control character. Else NPM ARCHIVE | Nothing |
+| Links and special files in the archive | NPM ARCHIVE, nothing is unpacked. npm leaves links out too | Nothing |
+| Two names that differ only in case, or names that Windows cannot have | The first is an error on all systems, the second on Windows | Nothing |
+| A very large archive | At most 64 MB packed, 512 MB unpacked, 50000 files. boink counts while it unpacks | Nothing |
+| The registry or a mirror lies, or the archive changes | After the pin: NPM INTEGRITY. At the pin: not detected, because hash and archive come from the same place | Pin with the registry of npm, then use the mirror |
+| Dependencies of dependencies | None are installed | With an own `node_modules`: look after its lock file |
+| An SVG with a script | In `<img>` and in CSS it does not run. When a reader opens its URL, it runs with the rights of the site | Look at an SVG before you ship it, or send `Content-Security-Policy: script-src 'none'` for `*.svg` |
+| CSS that loads from another host | boink warns, NPM REMOTE, for a stylesheet that it ships. boink's own policy limits scripts only, so the browser would load it. CSS can also hide or cover parts of a page | Remove the address, or take another package |
+| A bad font or image | boink does not read its content. Browsers check fonts, and decoders have had faults | Take known packages |
+| JavaScript of a package in the page | Ships only when `www/index.html` names it. Then it can do all that the site can: storage, cookies, requests | Name it only when you would run it |
+| Text of a package in the program | Shown as text. boink escapes it | Do not put it into `srcdoc` |
+| A Roc plugin | Gets only files that it names, inside the app directory, and no dot files. It has no network. But what it returns goes into the site | Keep secrets out of the app directory, or in dot files |
+| An Exe plugin | Can read and send all that the user can. The pin of its own hash is the only guard | Trust it as you trust boink |
+| A template or a module of the app | Can name any path that roc or boink can open, also with `..`. This is your own code. For a path with `node_modules`, boink checks that the file is in the package | Review code from others |
+| Editors, language servers, search indexes | They may read any file on disk. Tools that respect `.gitignore` leave `.boink/` out, and Node's rules do not find it. An own `node_modules` has less protection | Do not open package files in tools that run them |
+| Coding agents | A README of a package can hold instructions for them | Keep `.boink/` out of what the agent reads |
+| git and backups | git ignores `.boink/`. A backup takes 54 MB for this package and app | Exclude `.boink/` |
+| An unpacked file changes later | Not detected. boink checks the hash when it unpacks, not in each build | See below |
 
-| Point | Rule |
-|---|---|
-| Which package | The user declares it, with version and hash. A plugin cannot add a package or choose a version. With no entry: NPM PLUGIN |
-| A missing file | Not an error of boink. The plugin gets `Missing` and tells it where the user wrote the name: `There is no icon "burgr"` |
-| Bytes | `List(U8)`, base64 between boink and the runner, because a file need not be text |
-| `taken` | Holds the paths that plugins asked for too. A new icon reads the stored archive again (0.1 s). If the store was cleared, boink downloads it again |
-| A list of a folder, or a search | Not offered. The plugin knows the names from the class names |
-| Licences | A package that gave a file to a plugin counts as used ([section 8](#8-licences)) |
-| What the plugin makes | Enters the site by the same list of files as `www`, so dev, build and WEB CLASH treat both alike |
-| A path with no `npm:` | A file of the app. Same answer, and `boink dev` watches it |
-| A failure that is not the plugin's | No network, a wrong hash, a bad archive: boink reports it (NPM FETCH and so on) and does not call the plugin again |
+### Why the unpacked files are not checked again
 
-**Other hooks.** `load` and `transform` run before the templates. A plugin that makes a module from a table in a package needs its file there. Today `load` gets only a module name, and the `deps` of `transform` come one build late. When a plugin needs it, these two hooks get the same `Need` and `Asked`, not a third form. That is not in the steps below, because no plugin asks for it now.
+A program that can write into `.boink/` can also write into `app.roc` or `Build.roc`. A check in each build would stop none of them. An edit by accident is possible. To undo it, delete `.boink/node_modules`, and boink unpacks the archive again after a new check of its hash. A build in CI starts from a fresh clone, so it always unpacks checked bytes. Build what you publish there.
 
-## 7. dev, check and the language server
+### Protections of npm, pnpm and bun
 
-| Command | Fetches | With no network, and files missing |
+| Protection | There | Here |
 |---|---|---|
-| `boink check`, `build`, `test`, `run` | When a wanted file is missing | NPM FETCH, exit 1 |
-| `boink dev` | At the start, after a change of `Build.roc`, and when a plugin asks for a new file and the store is empty | At the start: stops, as for any error. Later: shows the error and keeps the last good page |
+| No install scripts by default | npm 12, pnpm, bun | Yes, with no way to allow them |
+| A minimum age | pnpm: 1 day by default. npm and bun: off by default. Talon: 2 days | Yes, 2 days, at the pin only. A pinned version is not checked again |
+| No packages from git or a URL below a dependency | npm 12 and pnpm by default | Not possible |
+| Provenance: which repository and workflow built it | npm shows it. pnpm can refuse a step down (off by default) | Not in the first version. A real check needs the Sigstore keys and formats. `boink npm pin` must not print an unchecked claim as a fact |
+| Signatures of the registry | `npm audit signatures` | Not in the first version. It would find a lying mirror at the pin |
+| Known bad versions | `npm audit` | No. For files that never run, it says little |
+
+## 8. Fetch, offline, errors
+
+| Command | Fetches | With no network, and the package missing |
+|---|---|---|
+| `boink check`, `build`, `test`, `run` | A package that is not unpacked | Uses the stored archive. Else NPM FETCH, exit 1 |
+| `boink dev` | At the start, and after a change of `Build.roc` | At the start it stops. Later it shows the error and keeps the last good page |
 | `boink npm pin` | Always | NPM FETCH |
-| `boink lsp` | Never. Its `boink check` on save gets a flag for that | One note: NPM MISSING |
-| `boink build --no-plugins` | For `files` and `www` only | NPM FETCH |
+| `boink lsp` | Never | One note, NPM MISSING |
 
-A fetch is never silent: `npm: @swisspost/design-system-icons 10.12.0 (8.2 MB)` on stderr. A later run prints nothing.
-
-A new path in `files` or `www` is a change of `Build.roc`, so it costs about 3 s. A new icon in a template does not: `Build.roc` stays the same.
-
-The order in a build: run `Build.roc` (`configure`, `web`, and the new request `npm`), fetch and take `files` and `www`, then the plugins and the templates, then `style` and what it asks for. So `Build.roc` cannot itself `import` a file of `.boink/<app>/npm/` in a fresh clone: it is compiled before the fetch.
-
-## 8. Licences
-
-This is a reading of the licence texts, not legal advice.
-
-| Package | Licence | What must ship with the site |
-|---|---|---|
-| `@swisspost/design-system-icons` | Apache-2.0 | The licence text (4a). A note that files were changed, when they are, as in a font made from them (4b). The copyright lines (4c). The text of a `NOTICE` file, when there is one (4d); this package has none |
-| `@fontsource-variable/*` | OFL-1.1 | The copyright line and the licence text |
-
-Apache-2.0 gives no right to trade marks (section 6). Some Swiss Post icons may show marks of the company. `sun`, `moon` and `burger` are plain signs. Look before you use another.
-
-boink does this by itself:
-
-- It writes `npm-licenses.txt` at the root of the site when a file of a package is used by `www`, by `files` or by a plugin. For each package: name, version, the `license` field, and the full text of each `LICENSE*`, `LICENCE*`, `COPYING*` and `NOTICE*` at the root of the package. For a package that a plugin read, it adds: `Changed: made into other files by the plugin <name>.`
-- A native build gets the same file beside the program. For the phones it is in `.boink/<app>/` and the user puts it into the app.
-- A package with no such file gives the warning NPM LICENSE. The build goes on.
-
-boink does not judge licences and has no list of allowed ones.
-
-## 9. Errors
-
-All stand at the line of the entry in `Build.roc`, in the form of the other boink errors.
+The download uses `curl` over HTTPS, as `boink new` does, and `curl` reads the usual proxy variables. `BOINK_NPM_REGISTRY` names a mirror. boink sends no token and does not read `.npmrc`. For a private package, use a package manager and its `node_modules`. In CI, cache `~/.cache/boink/npm`.
 
 | Title | Text |
 |---|---|
-| NPM PIN | `The package {name} {version} has no hash yet. Run "boink npm pin": it asks npm for the hash and writes it here.` |
-| NPM ENTRY | `"^10.12.0" is not an exact version. Write one version, such as "10.12.0".` Also for a wrong name, a wrong path, a hash that is not sha512, and two entries with one name |
-| NPM FETCH | `boink cannot download {name} {version} from {url}: {the message of curl}. Check the network. A build that has the package in {store} needs no network.` |
-| NPM NOT FOUND | `The registry has no {name} {version} (404). Check the name and the version.` |
-| NPM INTEGRITY | `The archive of {name} {version} is not the pinned one. pinned {hash}, got {hash}. boink does not use it. If you changed the version, run "boink npm pin {name}". If you did not, the archive changed after you pinned it: find out why first.` |
-| NPM FILE | For `files` and `www` only: `{name} {version} has no file "public/post-icons/burgr.svg". Did you mean "public/post-icons/burger.svg"?` |
-| NPM ARCHIVE | `boink does not unpack {name} {version}: {reason}.` The reasons: over a limit (with the limit), a wanted path is a link, a path leaves the package, two paths differ only in case, a damaged archive |
-| NPM PLUGIN | `The plugin "{plugin}" asks for files of {package}, and "npm" has no entry for it. Add one with its name and version, then run "boink npm pin".` |
+| NPM PIN | `The package {name} has no version or no hash yet. Run "boink npm pin": it asks npm and writes both here.` |
+| NPM ENTRY | `"^10.12.0" is not an exact version. Write one version, such as "10.12.0".` Also for a wrong name, a wrong hash and a name that stands twice |
+| NPM YOUNG | `{name} {version} is {hours} hours old. boink pins versions that are at least 2 days old, because bad versions are often found in that time. Wait, or add --young.` |
+| NPM FETCH | `boink cannot download {name} {version} from {url}: {the message of curl}.` For a 404: `The registry has no {name} {version}. Check the name and the version.` |
+| NPM INTEGRITY | `The archive of {name} {version} does not have the pinned hash. pinned {hash}, got {hash}. boink does not unpack it. If you changed the version, run "boink npm pin {name}". If not, find out why the archive changed.` |
+| NPM ARCHIVE | `boink does not unpack {name} {version}: {reason, with the path or the limit}.` |
+| NPM FILE | `Header.boink:3:11`: `The package {name} has no file "public/post-icons/gihub.svg". Did you mean "github.svg"?` For a package that is not there: `Add it to "npm" in Build.roc, or install it with your package manager.` |
+| NPM PATH | `This path is put together at run time, so boink cannot find the file. Write the whole path in one string.` Also for a path that leaves the package, and for a plugin that asks outside the app |
+| NPM REMOTE (warning) | `{file} loads {url} from another host. A reader's browser will ask that host.` |
 | NPM LICENSE (warning) | `{name} {version} has no licence file. Its package.json says "{license}". Find out what you must ship.` |
-| NPM UNUSED (warning) | `Nothing uses {name}: it has no "files" and no "www", and no plugin asks for it.` |
-| NPM MISSING (note, editor only) | `The files of {name} are not here yet. Run "boink check".` |
+| NPM MISSING (note in the editor) | `The package {name} is not here yet. Run "boink check".` |
 
-## 10. Steps and size
+## 9. Steps and size
 
-Lines are a guess from like parts of boink, tests included.
+Lines are guesses from like parts of boink, with tests.
 
-| Step | What | Lines |
+| Part | Step | Lines |
 |---|---|---|
-| 1 | The field `npm` of `Build`; the request `npm` of the runner; the checks of an entry | 200 |
-| 2 | `npm.zig`: store, `curl`, sha512, the tar reader, the limits, `taken`; tests with hostile archives and a local registry | 450 |
-| 3 | `boink npm pin` | 120 |
-| 4 | `www` entries in the site, in `boink dev` and in `Web.single` | 150 |
-| 5 | `npm-licenses.txt` | 80 |
-| 6 | The seam: `npm:` paths in `Need`, near names. (The hook itself is counted in the icon design) | 60 |
-| 7 | The note of the language server; GUIDE, RECIPES, CHANGELOG; our site's fonts moved to it | 150 |
+| 1. Ship named files | Paths in templates and in literals of holes, with source places | 250 |
+| | Paths in `www/index.html` and CSS, stylesheets of a package | 200 |
+| | `_boink/`, `boink dev`, `Web.single`, export | 150 |
+| | `npm-licenses.txt` | 100 |
+| 2. Download | The field `npm`, its checks, the request to the runner | 150 |
+| | Store, `curl`, sha512, unpacking, limits, hostile archives in tests | 500 |
+| | `boink npm pin` | 180 |
+| Both | Language server, GUIDE, RECIPES, CHANGELOG, our site | 200 |
 
-Together about 1200 lines. Steps 1, 2, 3 and 6 are what the icon plugin needs. Steps 4 and 5 must be there before the site is published.
+Together about 1730 lines. Part 1 is of use without part 2. The rules of section 6 are counted in step 2 of the icon design. The icon plugin needs only that step and a directory with the package, so it does not wait for this design.
 
-## 11. Left out on purpose
+Left out on purpose: running code of packages, ranges and updates, private registries, packages from other places than an npm registry, and an automatic cleaning of the store.
 
-| Left out | Why |
-|---|---|
-| Version ranges, `outdated`, `update` | The trade of a package manager. Talon can do it on the same entries |
-| Code from npm: bundling, `bin`, scripts | Another problem, with another level of trust. Tailwind, Shiki and CodeMirror stay with npm in `site/` |
-| `dependencies` | Files need none |
-| Private registries, tokens, `.npmrc` | No user yet |
-| Signatures and provenance of npm | The hash protects each build after the first pin. A check at `boink npm pin` can come later |
-| Archives from other places | Can be a second kind of entry |
-| Content hashes in names | Belongs to all of `www/` |
-| Clearing the store | It is safe to delete the folder. A few MB for each package |
-
-## 12. Questions for the owner
+## 10. Questions for the owner
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | `Build.roc` runs only on Linux x64 today, so npm files work only there. Is that enough for the first version? | Yes. The site is built on Linux. The right cure is a plugin platform for macOS and Windows, which helps every plugin. A second file only for npm would be a detour |
-| 2 | Should Talon do the fetch? You control both, so this is a real choice | No. boink fetches. Later add `tln outdated` and `tln update` for `npm` entries |
-| 3 | Is the short name (`name`, `version`) right, or do you want the full URL, as in a Roc header? | The short name |
-| 4 | May a plugin ask for files by itself (`npm:...`), with only the package declared by the user? | Yes. Else the user must list each icon that a template already names |
-| 5 | Is a third-party licence file at the root of the site, written without a question, right? | Yes, with no option to turn it off |
-| 6 | Build this before or after the icon plugin? | After it. The plugin works with a plain folder of SVG files first, and only its `from` changes. Then steps 1, 2, 3, 6 and 5 |
-| 7 | Version 10.12.0 is six days old. Talon waits two days by default before it takes a new release. Should `boink npm pin` warn about a young release? | Not in the first version. The date is only in the 539 kB document |
+| 1 | Build part 1 first, with our site on its `package.json`, and part 2 after it? | Yes. The site needs npm for Tailwind in any case. Part 2 is for apps without Node |
+| 2 | Shall boink do the download, and not Talon? You control both | Yes. Talon may later update the versions in the entries |
+| 3 | Plain paths (`.boink/node_modules/...`) and no short form such as `npm:...`? | Yes. roc, Tailwind and editors understand a path. A short form would work only where boink reads |
+| 4 | Is it right that boink follows `url()` inside a stylesheet that the app names? | Yes, inside the same package only. Without it, a package such as KaTeX is of no use |
+| 5 | A minimum age of 2 days at the pin? | Yes, the same as Talon |
+| 6 | Shall boink always write `npm-licenses.txt`? | Yes, with no option |
+
+## 11. Not verified
+
+- Unpacking on Windows and macOS, also its speed there. The rules for names come from general knowledge.
+- That editors and language servers leave `.boink/` alone. Only Tailwind was tried.
+- The URL rules with a base path and the export are a plan from the source, not a trial.
+- pnpm's links were not tried with a real pnpm project.
