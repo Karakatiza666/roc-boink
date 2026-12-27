@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { count : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+</script>
+
+<window title="Keys" size="320 180">
+	<boink:key event="shortcut" keys="ctrl+up" on={|_| count = count + 1} />
+	<boink:key event="shortcut" keys="ctrl+down" on={|_| count = count - 1} />
+	<boink:key event="shortcut" keys="escape" on={|_| count = 0} />
+	<column pad="16" gap="8">
+		<label>Count: {count}</label>
+		<label>Ctrl+Up adds one.</label>
+		<label>Ctrl+Down takes one away.</label>
+		<label>Escape starts at zero.</label>
+	</column>
+</window>

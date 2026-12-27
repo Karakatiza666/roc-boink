@@ -61,6 +61,7 @@ const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const jsstripm = @import("jsstrip.zig");
+const helpm = @import("help.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -221,6 +222,11 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         try Io.File.stdout().writeStreamingAll(ctx.io, "boink " ++ build_info.version ++ "\n");
         return 0;
     }
+    if (std.mem.eql(u8, cmd, "--help") or std.mem.eql(u8, cmd, "-h")) {
+        try Io.File.stdout().writeStreamingAll(ctx.io, usage);
+        return 0;
+    }
+    if (helpm.isCommand(cmd) and helpm.wanted(cmd, args[2..])) return helpCmd(ctx, cmd, args[2..]);
     if (std.mem.eql(u8, cmd, "gen")) {
         try ctx.err.appendSlice(ctx.a, "boink: unknown command `gen`: use boink check or boink build (the generated modules are in .boink/)\n");
         return 2;
@@ -313,6 +319,21 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "strip-js")) return stripJsCmd(ctx, args[2..]);
     try ctx.err.appendSlice(ctx.a, usage);
     return 2;
+}
+
+/// `boink <cmd> --help`: boink's usage of the command, and for the four that run roc also
+/// roc's help, when roc can run. Exit 0.
+fn helpCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
+    try Io.File.stdout().writeStreamingAll(ctx.io, try helpm.of(ctx.a, usage, cmd));
+    for ([_][]const u8{ "check", "build", "test", "run" }) |sub| if (std.mem.eql(u8, cmd, sub)) {
+        var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+        for (args) |x| if (std.mem.startsWith(u8, x, "--roc=")) {
+            roc = x["--roc=".len..];
+        };
+        var child = std.process.spawn(ctx.io, .{ .argv = &.{ roc, sub, "--help" } }) catch return 0;
+        _ = try child.wait(ctx.io);
+    };
+    return 0;
 }
 
 /// `boink strip-js IN OUT`: exit 1 with the reason when the file cannot be stripped.
@@ -1301,10 +1322,6 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
         try ctx.err.print(ctx.a, "boink: --url-scheme={s}: {s}\n", .{ s, why });
         return 2;
     };
-    // `roc <sub> --help` needs no app.
-    if (appArg(kept.items) == null) for (kept.items) |x| {
-        if (std.mem.eql(u8, x, "--help") or std.mem.eql(u8, x, "-h")) return rocHelp(ctx, sub, kept.items);
-    };
     const args = try withApp(ctx, sub, kept.items) orelse return 2;
     const url_scheme = scheme orelse return rocCmdBuild(ctx, sub, args);
     const app_path = appOf(args);
@@ -1346,18 +1363,6 @@ fn withApp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !?[]const [:0
     if (found.line.len == 0) return args;
     flushErr(ctx);
     return try app_pathm.add(ctx.a, sub, args);
-}
-
-/// `boink <sub> --help` with no app file: roc's help.
-fn rocHelp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
-    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
-    var rest: std.ArrayList([]const u8) = .empty;
-    for (args) |x| {
-        if (std.mem.startsWith(u8, x, "--roc=")) roc = x["--roc=".len..] else try rest.append(ctx.a, x);
-    }
-    var argv = try rocArgv(ctx, roc, sub);
-    try argv.appendSlice(ctx.a, rest.items);
-    return spawnInherit(ctx, argv.items);
 }
 
 /// The app file of the arguments of a command after `withApp`.

@@ -10,6 +10,8 @@
 //   www/index.html            shell.html with the base path of Site.roc
 //   icons.css                 the icons that the components use (icons.mjs)
 //   www/app.css, www/fonts/   Tailwind, and the two font families from npm
+//
+// After `boink build`, searchindex.mjs writes the index of the search from the built pages.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -18,6 +20,7 @@ import { build } from 'esbuild';
 import { highlighter } from './highlight.mjs';
 import { iconLicence, iconStyles } from './icons.mjs';
 import { makeLessons } from './lessons.mjs';
+import { writeIndex } from './searchindex.mjs';
 
 const site = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(site);
@@ -110,4 +113,6 @@ if (args.includes('--prepare')) process.exit(0);
 const boink = process.env.BOINK ?? path.join(root, 'zig-out/bin/boink');
 const roc = process.env.ROC ?? path.join(root, 'tools/roc/roc');
 run(boink, ['build', `--roc=${roc}`, ...args, 'app.roc']);
+writeIndex();
 run(process.execPath, ['check.mjs']);
+run(process.execPath, ['search-test.mjs']);

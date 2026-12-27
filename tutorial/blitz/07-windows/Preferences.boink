@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { note : Str, big : Bool, prefs : Bool }
+</script>
+
+<main>
+	<label><input type="checkbox" bind:checked={big} /> Big text</label>
+	<p>Your note has {note.count_utf8_bytes()} bytes.</p>
+	<style>
+		main { font-family: sans-serif; margin: 12px; }
+	</style>
+</main>

@@ -26,13 +26,16 @@ Desktop :: [].{
 		}
 	}
 
-	## Open `target` (a URL, or a file path) in its default app (`xdg-open`).
+	## Open `target` (a URL, or a file path) in its default app: `xdg-open` on Linux, `open` on
+	## macOS, `rundll32 url.dll,FileProtocolHandler` on Windows.
 	## Waits until the opener has handed it over. A target that starts with `-` is not opened:
 	## `OpenFailed`, as `xdg-open` would read it as an option (write `./-name` for such a file).
 	open! : Io(s), Str => Try({}, [OpenFailed(Str), Canceled])
 	open! = |io, target| launched(io.op!(45, 0, target, []))
 
-	## Show a desktop notification (`notify-send`).
+	## Show a desktop notification: `notify-send` on Linux, `osascript` on macOS. Windows has no
+	## notifications here: the call is
+	## `OpenFailed("desktop notifications are not supported on Windows")`.
 	notify! : Io(s), Str, Str => Try({}, [OpenFailed(Str), Canceled])
 	notify! = |io, title, body| launched(io.op!(46, 0, "${title}\u(0)${body}", []))
 

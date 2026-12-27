@@ -1,6 +1,6 @@
 // The exported pages in the browser (docs/design/static-export-design.md 5.3, 5.4, 7.5; the add-on
 // pages.js, and hydration in runtime.js), run by scripts/static-web.sh: node static_site.mjs
-// <the dist of tests/static_site>. The app writes `data-boink-static` on empty elements by hand. This
+// <the dist of tests/static_site> <the dist of tests/static_flags>. The app writes `data-boink-static` on empty elements by hand. This
 // script does what the export will: it renders each page with the check wasm (`render_page`), puts the
 // content into the static elements, and gives the boot the options `pages` and `title`. Its server can
 // hold, change or refuse a page, and counts the requests. In headless Chromium: hydration, links, Back
@@ -14,6 +14,7 @@ import { browserEnv } from '../../scripts/browser-env.mjs';
 
 const { chromium } = await import(process.env.PW);
 const dist = path.resolve(process.argv[2]);
+const flagsDist = path.resolve(process.argv[3]);
 let fails = 0;
 function check(ok, what) {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
@@ -25,11 +26,23 @@ function check(ok, what) {
 const shell = readFileSync(path.join(dist, 'index.html'), 'utf8');
 const wasmName = readdirSync(path.join(dist, '_boink')).find((f) => /^app\..*\.wasm$/.test(f));
 const module = await WebAssembly.compile(readFileSync(path.join(dist, '_boink', wasmName)));
-const boot = readFileSync(path.join(dist, '_boink', 'boot.js'), 'utf8').replace(
+// The boot as `boink build` wrote it: a routed app that is not exported.
+const built = readFileSync(path.join(dist, '_boink', 'boot.js'), 'utf8');
+const boot = built.replace(
   'hydrate: !!f,',
   "hydrate: !!document.getElementById('app').firstElementChild,\n  pages: /^\\/site(\\/form|\\/fade|\\/manual|\\/(docs|guide)\\/[^/]+)?$/,\n  title: 'Site',",
 ).replace('addons: { ', "addons: { pages: () => import('/site/_boink/pages.js'), ");
 if (!boot.includes('pages:')) throw new Error('boot.js has no `hydrate: !!f,` to change');
+
+// The site of the app with no routes, at /flags/: its boot gives a text of its own for `flags`.
+const OWN_FLAGS = '/not a URL\n7\nits own';
+function flagsFile(name) {
+  const data = readFileSync(path.join(flagsDist, name));
+  if (name !== '_boink/boot.js') return data;
+  const own = data.toString().replace("flags: '',", () => `flags: ${JSON.stringify(OWN_FLAGS)},`);
+  if (own === data.toString()) throw new Error("boot.js of static_flags has no `flags: '',` to change");
+  return own;
+}
 
 // The page render of `url` (the first model), as scripts/prerender.mjs.
 async function render(url) {
@@ -96,9 +109,18 @@ const pagesJs = readFileSync(new URL('../../platforms/web/www/pages.js', import.
 const mime = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x').pathname;
+  if (u.startsWith('/flags/')) {
+    const name = u.slice('/flags/'.length) || 'index.html';
+    try {
+      res.writeHead(200, { 'content-type': mime[path.extname(name)] ?? 'text/plain' }).end(flagsFile(name));
+    } catch {
+      res.writeHead(404).end();
+    }
+    return;
+  }
   if (u === '/site/early.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(early);
   if (u === '/site/_boink/pages.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(pagesJs);
-  if (u === '/site/_boink/boot.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(boot);
+  if (u === '/site/_boink/boot.js') return void res.writeHead(200, { 'content-type': mime['.js'] }).end(rules.built ? built : boot);
   if (/\.\w+$/.test(u)) {
     try {
       const data = readFileSync(path.join(dist, u.slice('/site/'.length).replace(/app\.other\.wasm$/, wasmName)));
@@ -116,7 +138,7 @@ const server = http.createServer(async (req, res) => {
   if (r.drop) return void req.socket.destroy();
   if (r.location) return void res.writeHead(302, { location: r.location }).end();
   const status = r.status ?? 200;
-  const body = r.body ?? (status === 404 ? '<!DOCTYPE html><title>404</title><h1 id="host">No such page</h1>' : p === '/live' ? shell : await fileOf(p));
+  const body = r.body ?? (status === 404 ? '<!DOCTYPE html><title>404</title><h1 id="host">No such page</h1>' : p === '/live' || rules.built ? shell.replace('<div id="app">', () => `${rules.flags ?? ''}<div id="app">`) : await fileOf(p));
   res.writeHead(status, { 'content-type': mime['.html'], 'cache-control': r.store === false ? 'no-store' : 'max-age=600' }).end(body);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -475,6 +497,106 @@ await test('a restart after a trap', '/docs/a', async (s, ok) => {
   await s.click('to-b');
   ok(await s.doc('b'), 'links work');
 }, { errors: ['trap', 'unreachable', 'RuntimeError'] });
+
+// With no `pages`, only the boot's flags give a fresh instance its URL. `flags`: the page is one that
+// a server rendered, with a `boink-flags` element of its first URL (the app mounts, as `#app` is empty).
+for (const [kind, flags] of [['a routed app', ''], ['a server-rendered app', `<script type="application/json" id="boink-flags">${JSON.stringify('/docs/a\n0')}</script>`]])
+  await test(`${kind}, restarts after traps`, '/docs/a', async (s, ok) => {
+    const at = async (what, url, index) => {
+      const want = JSON.stringify({ url, where: `${url} at ${index}` });
+      let got;
+      const all = await until(async () => { const n = await s.now(); return (got = JSON.stringify({ url: n.url, where: n.where })) === want; });
+      ok(all, `${what}${all ? '' : ` (${got}, not ${want})`}`);
+    };
+    // Until the fresh instance has mounted: its nodes are new ones.
+    const trap = async () => {
+      await s.page.evaluate(() => (document.querySelector('#trap').old = true));
+      await s.click('trap');
+      await until(() => s.page.evaluate(() => document.querySelector('#trap')?.old === undefined));
+      // Its router takes over from the old one just after that.
+      await pause(100);
+    };
+    await s.click('to-mixed');
+    await s.click('to-b');
+    await s.page.evaluate(() => history.replaceState(history.state, '', '/site/docs/b?q=1#part'));
+    await trap();
+    await at('the fresh instance is at the address', '/docs/b?q=1#part', 2);
+    await s.click('to-other');
+    await at('a link works', '/docs/other', 3);
+    await trap();
+    await at('a second restart is at the new address', '/docs/other', 3);
+    await s.page.goBack();
+    await at('Back works', '/docs/b?q=1#part', 2);
+    await s.page.goForward();
+    await at('Forward works', '/docs/other', 3);
+    ok(s.seen.loads === 1, `with no page load (${log})`);
+  }, { init: () => { rules.built = true; rules.flags = flags; }, errors: ['trap', 'unreachable', 'RuntimeError'] });
+
+// A guard that is mounted at a trap goes with its instance: the fresh one (with an empty draft, so no
+// guard) is not held, and a new guard counts from zero, so it lets go when the draft is cleared.
+for (const built of [false, true])
+  await test(`a trap with a guard mounted${built ? ', with no pages' : ''}`, '/form', async (s, ok) => {
+    const at = async (what, url, held = 'none') => {
+      const want = JSON.stringify({ url, where: url, held });
+      let got;
+      const all = await until(async () => { const n = await s.now(); return (got = JSON.stringify({ url: n.url, where: n.where?.split(' at ')[0], held: n.held?.replace('/site', '') })) === want; });
+      ok(all, `${what}${all ? '' : ` (${got}, not ${want})`}`);
+    };
+    await s.click('to-b');
+    await at('a link', '/docs/b');
+    await s.click('to-form');
+    await at('the form', '/form');
+    await s.page.fill('#draft', 'x');
+    await s.click('to-b');
+    await at('the guard holds', '/form', 'push /docs/b');
+    await s.click('stay');
+    await at('stay', '/form');
+    await s.page.evaluate(() => (document.querySelector('#trap').old = true));
+    await s.click('trap');
+    await until(() => s.page.evaluate(() => document.querySelector('#trap')?.old === undefined));
+    // Its router takes over from the old one just after that.
+    await pause(100);
+    await at('the fresh instance', '/form');
+    await s.click('to-b');
+    await at('a link is not held', '/docs/b');
+    await s.page.goBack();
+    await at('Back is not held', '/form');
+    await s.page.goForward();
+    await at('Forward is not held', '/docs/b');
+    await s.page.goBack();
+    await at('Back again', '/form');
+    await s.page.fill('#draft', 'y');
+    await s.click('to-b');
+    await at('a new guard holds', '/form', 'push /docs/b');
+    await s.click('stay');
+    await at('stay', '/form');
+    await s.page.fill('#draft', '');
+    await s.click('to-b');
+    await at('with the draft cleared, a link is not held', '/docs/b');
+    ok(await s.page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'and the browser does not ask before an unload');
+    ok(s.seen.loads === 1, `no page load (${log})`);
+  }, { init: () => { rules.built = built; }, errors: ['trap', 'unreachable', 'RuntimeError'] });
+
+// An app with no routes has its own `flags`, the same at each mount.
+{
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${origin}/flags/`);
+  const shown = () => page.evaluate(() => document.querySelector('#flags')?.textContent);
+  await until(async () => (await shown()) === OWN_FLAGS);
+  check((await shown()) === OWN_FLAGS, 'an app with no routes: the flags of the mount');
+  for (let n = 1; n <= 2; n++) {
+    await page.evaluate((n) => {
+      history.pushState(null, '', `/flags/?n=${n}`);
+      document.querySelector('#flags').old = true;
+      app.devApply(() => { throw Error('test trap'); });
+    }, n);
+    await until(() => page.evaluate(() => document.querySelector('#flags')?.old === undefined));
+    const got = await shown();
+    check(got === OWN_FLAGS && (await page.evaluate(() => app.restarts)) === n, `an app with no routes: its own flags after restart ${n} (${JSON.stringify(got)})`);
+  }
+  await context.close();
+}
 
 // ---- a page load of the browser ----
 

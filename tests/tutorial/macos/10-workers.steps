@@ -1,0 +1,9 @@
+# Lesson 10: the count runs in a worker, and a click is handled before its answer.
+test "10 workers"
+click role button "Count primes"
+expect-visible text "Counting…"
+click role button "Clicked 0 times"
+expect-visible role button "Clicked 1 times"
+await-work
+expect-visible text "664579 primes below 10000000"
+expect-law

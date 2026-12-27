@@ -46,7 +46,7 @@ The released platform has no macOS target.
 
 Without a usable driver the app ends with an error message. See [No usable GPU](/docs/blitz/no-gpu).
 
-`Desktop.open!` and `Desktop.notify!` call `xdg-open` and `notify-send`, so a Linux computer needs these programs for these features.
+On Linux, `Desktop.open!` and `Desktop.notify!` call `xdg-open` and `notify-send`, so the computer needs these programs for these features. Windows has no notifications: see [Open and notify](/docs/blitz/system#open-and-notify).
 
 ## Data of the app
 
@@ -54,3 +54,5 @@ The model starts from `init!` at each start. Keep data that must last in [storag
 
 > [!NOTE]
 > If you rename the executable, the app looks for its data in another directory.
+
+To practice this in a small app, do the lesson [A release build](/tutorial/blitz/release).

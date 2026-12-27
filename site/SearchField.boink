@@ -1,0 +1,31 @@
+<script lang="roc" component>
+import Menus
+import Search
+
+# A field of the search, a combobox of the list of SearchResults.boink. The header has one for each
+# width. www/search.js knows it by `data-search` and does what a template cannot: the keys `/` and
+# Ctrl+K, Enter on the chosen result, and to keep the arrows from the text.
+Props : { id : Str, class : Str }
+Binds : { search : Search.State, menus : Menus.State }
+</script>
+
+<input id={id} data-search="" type="search" role="combobox" aria-autocomplete="list" aria-controls="search-list"
+	aria-expanded={Search.shown(search)} aria-activedescendant={Search.chosen(search)}
+	placeholder="Search" aria-label="Search" autocomplete="off" spellcheck="false" bind:value={search.query} class={class}
+	oninput={|_| {
+		menus = Menus.closed
+		search = Search.typed(search)
+	}}
+	onfocus={|_| {
+		menus = Menus.closed
+		search = { ..search, open: Bool.True }
+	}}
+	onclick={|_| {
+		menus = Menus.closed
+		search = { ..search, open: Bool.True, shut: Bool.False }
+	}}
+	onblur={|_| search = { ..search, shut: Bool.False }}
+	onkeydown={|e| {
+		if (e.key == "ArrowDown" or e.key == "ArrowUp") { menus = Menus.closed }
+		search = Search.key(search, e.key)
+	}}>

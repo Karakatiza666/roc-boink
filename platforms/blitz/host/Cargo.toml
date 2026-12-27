@@ -94,9 +94,9 @@ accesskit_consumer = "0.39"
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 # Milestone M7: the wakeups of the IO threads on Windows (hostio/os.rs: a loopback socket
-# and WSAPoll).
+# and WSAPoll), and `ShellExecuteW` of `Desktop.open!` (hostio/desktop.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Milestone M7: the application delegate on macOS (quit.rs: Cmd+Q is the main window's
 # close), with the objc2 versions winit 0.31 uses.

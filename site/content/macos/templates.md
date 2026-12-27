@@ -63,3 +63,5 @@ There is no `bind:group`. For one choice of several, use `segmented` or `dropdow
 ## Not on macOS
 
 There is no CSS: no `class`, no `style` and no `<style>`. The look comes from the attributes and from the system, so light and dark mode work with system colors. There are no custom elements. A [form](/docs/boink/forms) works as on the web. For pages with URLs, see [routing](/docs/boink/routing). On macOS, Cmd+[ and Cmd+] go back and forward. `boink new --routes` does not write a macOS app, so add the `routes/` directory yourself.
+
+To practice this in a small app, do the lesson [Controls](/tutorial/macos/controls).

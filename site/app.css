@@ -18,10 +18,12 @@
 @custom-variant desk { @container page (min-width: 900px) { @slot; } }
 @custom-variant wide { @container page (min-width: 1360px) { @slot; } }
 @custom-variant full { @container page (min-width: 1420px) { @slot; } }
-/* A menu is open: the poster under it hides its discs. */
+/* A menu is open: the poster under it hides its discs, when the menu has slid over it. */
 @custom-variant covered (&:where(.menu-open *));
-/* The search field of the narrow header has the focus or text, and Escape did not close it. */
-@custom-variant searching (&:where(.search:not(.shut):is(:focus-within, :has(input:not(:placeholder-shown))), .search:not(.shut):is(:focus-within, :has(input:not(:placeholder-shown))) *));
+/* The search field of the narrow header has the focus, and Escape did not close it. `beside-search`:
+   the parts of the header that stand beside it then. */
+@custom-variant searching (&:where(.search:not(.shut):focus-within, .search:not(.shut):focus-within *));
+@custom-variant beside-search (&:where(header:has(.search:not(.shut):focus-within) *));
 @custom-variant noscript { @media (scripting: none) { @slot; } }
 
 @theme {
@@ -66,17 +68,20 @@
     :root:not([data-theme="light"]) { @apply theme-dark; }
   }
   html { background: var(--bg); }
-  /* The menus without JavaScript: open while their button or one of their links has the focus. In this
-     layer, as `[hidden]` of Tailwind is `!important` here. */
+  /* The menus without JavaScript: open while their button or one of their links has the focus. An
+     `!important` of this layer is stronger than the classes that keep a menu closed. */
   @media (scripting: none) {
-    button:focus + .menu[hidden], .menu[hidden]:is(:focus-within, :hover) { display: block !important; }
+    button:focus + .menu, .menu:is(:focus-within, :hover) { visibility: visible !important; translate: none !important; clip-path: none !important; pointer-events: auto !important; }
   }
   button { cursor: pointer; }
-  /* The page does not scroll behind the open drawer. The gutter keeps the width of the page, and it
-     has the colour of the drawer beside it. */
-  html:has(#drawer[open]) { overflow: hidden; scrollbar-gutter: stable; background: var(--field); }
+  /* The page does not scroll behind the open drawer. The gutter keeps the width of the page; beside
+     the drawer it has the colour of the page, as the drawer has. */
+  html:has(#drawer[open]) { overflow: hidden; scrollbar-gutter: stable; }
   :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
-  a:hover, button:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  /* A finger does not hover: a tapped button would keep the line. */
+  @media (hover: hover) {
+    a:hover, button:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  }
 }
 
 @utility theme-dark {
@@ -86,20 +91,21 @@
   color-scheme: dark;
 }
 
-/* ---- the grid: 12 columns from 800px, 4 below. They are lengths, so that an element with its own
+/* ---- the grid: 12 columns from 800px, 4 below, at most 1632px wide and centred. They are lengths, so that an element with its own
    container (the poster) reads the numbers of the page. ---- */
 @property --w { syntax: "<length>"; inherits: true; initial-value: 0px; } /* the page */
 @property --m { syntax: "<length>"; inherits: true; initial-value: 0px; } /* the margin */
 @property --g { syntax: "<length>"; inherits: true; initial-value: 0px; } /* the gutter */
 @property --p { syntax: "<length>"; inherits: true; initial-value: 0px; } /* a column and its gutter */
 @property --edge { syntax: "<length>"; inherits: true; initial-value: 0px; } /* where the poster starts */
+@property --side { syntax: "<length>"; inherits: true; initial-value: 0px; } /* what is left on each side of the grid */
 
 @layer components {
   .page { container: page / inline-size; word-spacing: .05em; }
   .frame {
-    --w: 100cqw; --m: 24px; --g: 16px;
-    @variant mid { --m: 48px; --g: 24px; --p: calc((min(100cqw, 1632px) - 2 * var(--m) + var(--g)) / 12); --edge: calc(var(--m) + 3 * var(--p)); }
-    @variant wide { --edge: calc(var(--m) + 2 * var(--p)); }
+    --w: 100cqw; --m: 24px; --g: 16px; --side: max(0px, (100cqw - 1632px) / 2);
+    @variant mid { --m: 48px; --g: 24px; --p: calc((min(100cqw, 1632px) - 2 * var(--m) + var(--g)) / 12); --edge: calc(var(--side) + var(--m) + 3 * var(--p)); }
+    @variant wide { --edge: calc(var(--side) + var(--m) + 2 * var(--p)); }
   }
 
   /* ---- the poster ---- */
@@ -143,9 +149,10 @@ html::-webkit-scrollbar { width: 16px; height: 16px; }
 html::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat; }
 html::-webkit-scrollbar-thumb { background: var(--ink) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
 html::-webkit-scrollbar-thumb:hover { background-color: var(--here); }
-.scroll-x::-webkit-scrollbar { height: 8px; }
+.scroll-x::-webkit-scrollbar { width: 8px; height: 8px; }
 .scroll-x::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
-.scroll-x::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; }
+.scroll-x::-webkit-scrollbar-track:vertical { background-size: 1px 100%; }
+.scroll-x::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; min-height: 48px; }
 .scroll-x::-webkit-scrollbar-thumb:hover { background: var(--here); }
 @supports not selector(::-webkit-scrollbar) {
   html { scrollbar-color: var(--ink) transparent; scrollbar-width: thin; }

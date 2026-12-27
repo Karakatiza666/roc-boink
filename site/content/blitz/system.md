@@ -73,8 +73,18 @@ A program that ends with an exit code other than 0 is still an `Ok`. Read `out.c
 
 `Desktop.open!(io, target)` opens a URL or a file in its default program. It takes any target that your code gives, so never pass it a value from data that you do not trust. The program that it starts continues to run after your app quits.
 
-`Desktop.open!` uses `xdg-open` and `Desktop.notify!` uses `notify-send`, which are Linux programs.
+The two calls use a tool of the system:
+
+| System | `open!` | `notify!` |
+|---|---|---|
+| Linux | `xdg-open` | `notify-send` |
+| macOS | `open` | `osascript`. macOS shows the notification as one of Script Editor, and only when the user allows its notifications |
+| Windows | `ShellExecuteW` | No notifications: `Err(OpenFailed("desktop notifications are not supported on Windows"))` |
+
+On Linux the computer needs `xdg-open` and `notify-send`.
 
 ## The clipboard
 
 `Clipboard.set_text!(io, text)` puts text on the clipboard, and `Clipboard.text!(io)` reads it. Text fields handle copy and paste keys on their own.
+
+To practice this in a small app, do the lesson [Files](/tutorial/blitz/files).

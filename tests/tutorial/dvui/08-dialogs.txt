@@ -1,0 +1,19 @@
+# The first Delete, then Cancel: the note stays. Delete again and confirm: a toast, gone after 3 s.
+sim
+click text "Delete" @0
+click #cancel
+expect count row 3
+click text "Delete" @0
+click #confirm
+expect model "notes: [\"Call Ada\", \"Water the plants\"]"
+expect model "message: \"Deleted Buy milk\""
+advance 3000
+expect model "message: \"\""
+# A new message starts the 3 s again.
+click text "Delete" @0
+click #confirm
+advance 2000
+click text "Delete" @0
+click #confirm
+advance 2000
+expect model "message: \"Deleted Water the plants\""

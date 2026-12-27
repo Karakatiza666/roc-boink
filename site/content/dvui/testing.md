@@ -64,3 +64,5 @@ With `real`, the clock and the network are real, and `until 3000 expect ...` wai
 | `--boink-check` | Checks a running app after every turn, and for leaks at exit |
 | `--boink-run` | Runs the app with no window |
 | `--boink-help` | Lists all flags |
+
+To practice this in a small app, do the lesson [Testing](/tutorial/dvui/testing).

@@ -1,0 +1,10 @@
+# Lesson 5: the headless host has no layout, so the lazy each mounts its first 50 rows: 52 labels.
+expect count label 52
+type text_input "999"
+# 999, 1999, ... 8999 and 9990 to 9999 are 19 rows.
+expect text label "19 rows match" @0
+expect count label 21
+type text_input "abc"
+expect text label "No rows match." @1
+type text_input ""
+expect count label 52

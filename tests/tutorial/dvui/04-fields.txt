@@ -1,0 +1,10 @@
+# Lesson 4: each field writes the model.
+expect text label "Nobody, en, free" @1
+type text_input "Ada"
+toggle checkbox
+slide slider 8
+pick select "de"
+pick radio_group "pro"
+expect text label "Volume: 8" @0
+expect text label "Ada, de, pro" @1
+expect model "news: True"

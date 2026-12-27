@@ -1,0 +1,3 @@
+expect count img 1
+expect ink img 100
+expect law

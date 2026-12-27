@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { s : Str }
+</script>
+
+<main>
+	<div bind:value={s}>{s}</div>
+</main>

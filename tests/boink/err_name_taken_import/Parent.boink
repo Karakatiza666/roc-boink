@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { id : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { id: 0 }
+</script>
+
+<main>
+	<Io />
+	{#await |io| io.sleep!(id)}
+		<p>Waiting</p>
+	{:then _done}
+		<p>Done</p>
+	{:catch _err}
+		<p>Canceled</p>
+	{/await}
+</main>

@@ -754,11 +754,37 @@ fn checkHoleName(d: *const schemam.Directive, src: []const u8, at: parse.Attr, d
         .any => {},
         .css_property => {
             const arg = at.arg.text(src);
-            if (schemam.isCssProperty(arg)) return;
+            if (schemam.isCssProperty(arg)) {
+                // A custom property and a vendor's are the author's and the browser's names.
+                if (arg[0] == '-') return;
+                if (typoOf(d.known, arg)) |meant| try diag.warn(at.arg.start, "STYLE", "`{s}:{s}`: `{s}` is no CSS property that boink knows, and the browser ignores a misspelled one. Did you mean `{s}:{s}`?", .{ at.prefix, arg, arg, at.prefix, meant });
+                return;
+            }
             if (arg.len == 0) return diag.report(at.name.start, "STYLE", "`{s}:` names no CSS property: write the property after `{s}:`, `{s}:color={{v}}`.", .{ at.prefix, at.prefix, at.prefix });
             return diag.report(at.arg.start, "STYLE", "`{s}:{s}`: `{s}` is not a CSS property name. A `{s}:` name is one property, in letters, digits and `-` (`{s}:background-color={{v}}`), or a custom property (`{s}:--gap={{v}}`).", .{ at.prefix, arg, arg, at.prefix, at.prefix, at.prefix });
         },
     }
+}
+
+/// The name of `names` that `word` is one typo from: one letter more, less or other, or two
+/// letters side by side exchanged. Null: `word` is one of them (in any case of letters), or
+/// none is that near. Words under 4 letters have too many neighbors.
+fn typoOf(names: []const []const u8, word: []const u8) ?[]const u8 {
+    if (word.len < 4) return null;
+    for (names) |n| if (std.ascii.eqlIgnoreCase(n, word)) return null;
+    var lower_buf: [64]u8 = undefined;
+    if (word.len > lower_buf.len) return null;
+    const lower = std.ascii.lowerString(&lower_buf, word);
+    for (names) |n| if (editDistance(n, lower) == 1 or isSwap(n, lower)) return n;
+    return null;
+}
+
+/// `x` is `y` with two letters that are side by side exchanged.
+fn isSwap(x: []const u8, y: []const u8) bool {
+    if (x.len != y.len) return false;
+    var k: usize = 0;
+    while (k < x.len and x[k] == y[k]) k += 1;
+    return k + 1 < x.len and x[k] == y[k + 1] and x[k + 1] == y[k] and std.mem.eql(u8, x[k + 2 ..], y[k + 2 ..]);
 }
 
 /// The name of a plain attribute for its schema entries: the arg of a pass prefix (`bg` of
@@ -4290,6 +4316,26 @@ pub const Gen = struct {
         return false;
     }
 
+    /// The binds that `tag` has only with some static attribute (`bind:group` with
+    /// `type="radio"`), which are not in `names`, the binds of the element as it is: a
+    /// sentence for each. `asked` is the name of the message, told of already.
+    fn otherBinds(g: *Gen, prefix: []const u8, asked: []const u8, tag: []const u8, names: []const []const u8) ![]const u8 {
+        const binds = g.opts.schema.bind;
+        var out: std.ArrayList(u8) = .empty;
+        for (binds, 0..) |b, k| {
+            if (b.refuse.len > 0 or b.when.attr.len == 0 or !std.mem.eql(u8, b.tag, tag) or std.mem.eql(u8, b.name, asked) or inList(names, b.name)) continue;
+            // One sentence for a name, at its first entry.
+            for (binds[0..k]) |c| {
+                if (c.refuse.len == 0 and c.when.attr.len > 0 and std.mem.eql(u8, c.tag, tag) and std.mem.eql(u8, c.name, b.name)) break;
+            } else {
+                var on: std.ArrayList([]const u8) = .empty;
+                for (binds) |c| if (c.refuse.len == 0 and c.when.attr.len > 0 and std.mem.eql(u8, c.tag, tag) and std.mem.eql(u8, c.name, b.name)) try on.append(g.a, try g.whenText(tag, c.when));
+                try out.print(g.a, " `{s}:{s}` is on {s}.", .{ prefix, b.name, try schemam.listText(g.a, on.items, "<", ">") });
+            }
+        }
+        return out.items;
+    }
+
     /// No entry for `bind:name` on `el`, whose static attributes are `st`.
     fn noBind(g: *Gen, at: *const parse.Attr, el: *const parse.Element, st: []const schemam.Match) E {
         const tag = el.tag.text(g.src);
@@ -4313,7 +4359,18 @@ pub const Gen = struct {
         }
         // The elements that have this name.
         var tags: std.ArrayList([]const u8) = .empty;
-        for (sc.bind) |b| if (b.refuse.len == 0 and std.mem.eql(u8, b.name, arg)) try tags.append(g.a, try g.whenText(b.tag, b.when));
+        // An element that has the name with no condition is not listed with one too.
+        var plain: std.ArrayList([]const u8) = .empty;
+        for ([_]bool{ false, true }) |with_when| for (sc.bind) |*b| {
+            if (b.refuse.len > 0 or !std.mem.eql(u8, b.name, arg) or (b.when.attr.len > 0) != with_when) continue;
+            const own = [_][]const u8{b.tag};
+            for (if (b.tags.len > 0) b.tags else &own) |t| {
+                if (with_when and inList(plain.items, t)) continue;
+                if (!with_when) try plain.append(g.a, t);
+                const one = try g.whenText(t, b.when);
+                if (!inList(tags.items, one)) try tags.append(g.a, one);
+            }
+        };
         // The names this element has.
         var names: std.ArrayList([]const u8) = .empty;
         for (sc.bind) |b| if (b.tag.len == 0 or std.mem.eql(u8, b.tag, tag)) {
@@ -4333,7 +4390,7 @@ pub const Gen = struct {
             return g.fail(at.name.start, title, "`{s}:{s}`: `<{s}>` has no `{s}:` entry in the {s} target. {s}{s}", .{ at.prefix, arg, tag, at.prefix, sc.name, where, web_only });
         }
         const elsewhere = if (tags.items.len == 0) "" else try g.print(" `{s}:{s}` is on {s}.", .{ at.prefix, arg, try schemam.listText(g.a, tags.items, "<", ">") });
-        return g.fail(at.name.start, title, "`{s}:{s}`: version 1 has {s}.{s}{s}", .{ at.prefix, arg, try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), ""), elsewhere, web_only });
+        return g.fail(at.name.start, title, "`{s}:{s}`: version 1 has {s}.{s}{s}{s}", .{ at.prefix, arg, try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), ""), try g.otherBinds(at.prefix, arg, tag, names.items), elsewhere, web_only });
     }
 
     /// A handler with no `|name|` before its statements (4.5): the message, at the attribute,
@@ -8074,6 +8131,7 @@ pub const Gen = struct {
             if (std.mem.eql(u8, from, d.module) or std.mem.eql(u8, from, "schema"))
                 return g.fail(at.arg.start, "REFUSED KIND", "`{s}`: the {s} target refuses `{s}`: {s}", .{ what, g.opts.schema.name, at.arg.text(g.src), r.doc });
         }
+        if (d.closed) try g.checkBuiltinKind(d, at);
         switch (at.value) {
             .none => {},
             .expr => |e| {
@@ -8085,6 +8143,19 @@ pub const Gen = struct {
             },
             else => return g.fail(at.name.start, "DIRECTIVE", "`{s}` takes its options in braces: `{s}={{{{ ... }}}}`.", .{ dn, dn }),
         }
+    }
+
+    /// A directive with a closed set of built-in kinds (`animate:flip`): another built-in,
+    /// such as `fade` of `transition:`, is no kind of it.
+    fn checkBuiltinKind(g: *Gen, d: *const schemam.Directive, at: *const parse.Attr) E!void {
+        const arg = at.arg.text(g.src);
+        const from = resolveArg(d, arg, g.arg_names).from;
+        if (!(std.mem.eql(u8, from, d.module) or std.mem.eql(u8, from, "schema"))) return;
+        if (g.opts.schema.argOf(d, arg) != null) return;
+        var kinds: std.ArrayList([]const u8) = .empty;
+        for (g.opts.schema.argsOf(d)) |x| try kinds.append(g.a, x.name);
+        const module = d.call[0 .. std.mem.indexOfScalar(u8, d.call, '.') orelse d.call.len];
+        return g.fail(at.arg.start, "DIRECTIVE", "`{s}:{s}`: `{s}:` has the built-in {s} {s} only. A kind of your own is a function of the `<script>`, such as `glide = |{{}}| {s}.{s}({{ duration: 300 }})`, used as `{s}:glide`.", .{ at.prefix, arg, at.prefix, if (kinds.items.len == 1) "kind" else "kinds", try schemam.listText(g.a, kinds.items, "", ""), module, kinds.items[0], at.prefix });
     }
 
     /// The Roc call of a static directive, `Anim.intro(Anim.css({}).global())`: the
@@ -16852,6 +16923,7 @@ pub const Gen = struct {
         for (g.imports.items) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
         if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
+        try checkImportNames(g.opts.module, imports.items, g.src, g.diag);
         for (imports.items) |im| {
             // `import "file"`: with its place in the map, for roc's report of a missing file.
             const at = @intFromPtr(im.ptr) -% @intFromPtr(g.src.ptr);
@@ -19007,6 +19079,7 @@ fn componentCycle(g: *Gen, uses: []const scopem.CycleUse) E {
 /// or the file does not compile, the file compiles again with it off; the messages of the
 /// first run are dropped.
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
+    try checkModuleName(opts.module, diag);
     if (!opts.infer_writes or opts.infer_probe != null) return compileOnce(a, src, opts, diag);
     var probe: InferProbe = .{};
     var first = opts;
@@ -19027,6 +19100,49 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     again.infer_writes = false;
     again.infer_off_why = if (failed) "the file does not compile with it" else "the 64 path labels of the file are full";
     return compileOnce(a, src, again, diag);
+}
+
+/// The types that Roc declares for every module: a module of one of these names is a second
+/// declaration of it.
+const builtin_types = [_][]const u8{ "Bool", "Box", "Crypto", "Dec", "Dict", "Encoding", "F32", "F64", "Hasher", "I128", "I16", "I32", "I64", "I8", "Iter", "Json", "List", "Range", "Set", "Str", "Stream", "Try", "U128", "U16", "U32", "U64", "U8" };
+
+/// What has the name `module` in every template, so no template can; null: nothing does.
+fn takenBy(module: []const u8) ?[]const u8 {
+    if (inList(&builtin_types, module)) return "a Roc builtin";
+    if (inList(&.{ "Attr", "Ctx", "Template", "View" }, module)) return "a module of `core` that generated modules import";
+    if (std.mem.eql(u8, module, "Model")) return "the type of a template's state";
+    if (std.mem.eql(u8, module, "Binds")) return "a type of every component";
+    return null;
+}
+
+/// A module name that no template can have, whatever it does: a Roc builtin, a module that
+/// every generated module imports, or a type that every template has. The other modules of the
+/// packages are imported only where a template needs them: `checkImportNames`.
+fn checkModuleName(module: []const u8, diag: *Diag) E!void {
+    const what = takenBy(module) orelse return;
+    return diag.report(0, "NAME TAKEN", "The name `{s}` is taken: it is {s}, so no template can be `{s}.boink`. Rename the file, for example to `{s}View.boink`.", .{ module, what, module, module });
+}
+
+/// A generated module cannot import two modules of one name: the template's own or one beside
+/// it (`import Form`), and the one of a package that the module needs (`import core.Form`).
+fn checkImportNames(module: []const u8, imports: []const []const u8, src: []const u8, diag: *Diag) E!void {
+    for (imports) |im| {
+        if (!std.mem.startsWith(u8, im, "import ")) continue;
+        var words = std.mem.tokenizeScalar(u8, im["import ".len..], ' ');
+        const path = words.next() orelse continue;
+        const dot = std.mem.lastIndexOfScalar(u8, path, '.') orelse continue;
+        const name = path[dot + 1 ..];
+        const own = std.mem.eql(u8, name, module);
+        // A template of a name that is always taken says so itself (`checkModuleName`).
+        const beside = takenBy(name) == null and for (imports) |other| {
+            if (std.mem.startsWith(u8, other, "import ") and std.mem.eql(u8, other["import ".len..], name)) break true;
+        } else false;
+        if (!own and !beside) continue;
+        var tag: [256]u8 = undefined;
+        const use = std.fmt.bufPrint(&tag, "<{s}", .{name}) catch "<";
+        const at: u32 = if (own) 0 else @intCast(std.mem.indexOf(u8, src, use) orelse 0);
+        return diag.report(at, "NAME TAKEN", "The name `{s}` is taken: this template needs `{s}`, so no template beside it, and not itself, can be `{s}`. Rename your file, for example to `{s}View.boink`.", .{ name, path, name, name });
+    }
 }
 
 /// LD5: `pos` is in the text that the load pass wrote (5.3 9): a `boink_` name there that the
@@ -21092,7 +21208,7 @@ test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{
         .{ .body = "<input value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`: this `<input>` has no static `type`.", .at = "bind:group" },
         .{ .body = "<input type={size} value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`: this `<input>` has no static `type`.", .at = "bind:group" },
         .{ .body = "<input type=\"text\" value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`, not on `type=\"text\"`.", .at = "bind:group" },
-        .{ .body = "<select bind:group={size}></select>", .text = "`bind:group`: version 1 has `bind:value` and `bind:checked`. `bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`.", .at = "bind:group" },
+        .{ .body = "<select bind:group={size}></select>", .text = "`bind:group`: version 1 has `bind:value`. `bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`.", .at = "bind:group" },
         .{ .body = "<window><checkbox bind:group={size}>s</checkbox></window>", .text = "`bind:group`: the dvui target has no radio or checkbox inputs with a `value`. For one choice of several, use `<radio_group bind:selected={p}>` or `<select bind:selected={p}>`; for each flag, `<checkbox bind:checked={p}>`.", .at = "bind:group", .schema = &schemam.dvui },
         .{ .body = "<vstack><checkbox bind:group={size} /></vstack>", .text = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`.", .at = "bind:group", .schema = &schemam.macos },
     };

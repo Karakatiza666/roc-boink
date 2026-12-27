@@ -14,7 +14,7 @@ node build.mjs     # writes dist/
 node serve.mjs     # http://127.0.0.1:8790/roc-boink/
 ```
 
-`build.mjs` makes the generated files (its top comment lists them), runs `boink build`, then `check.mjs`: links, anchors and missing pages. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs. While you write, run `node build.mjs --prepare` once and then `boink dev app.roc`: an edit of a page shows in the browser by itself. After a new page, a new code sample or a new Tailwind class, run `--prepare` again.
+`build.mjs` makes the generated files (its top comment lists them), runs `boink build`, writes the index of the search, then runs `check.mjs` (links, anchors, missing pages, a page that the index lacks) and `search-test.mjs`. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs. While you write, run `node build.mjs --prepare` once and then `boink dev app.roc`: an edit of a page shows in the browser by itself. After a new page, a new code sample or a new Tailwind class, run `--prepare` again.
 
 The base path `/roc-boink`, the origin and the repository are in `Site.roc` only.
 
@@ -100,6 +100,22 @@ These are the slug, the title and the directory. The URL is `/tutorial/basics/bi
 | The first sentences | Also the description for search engines |
 
 A lesson for the web with an `app.roc` gets "Run it". `##` is a label beside the text, so keep it short. From a page of the docs, link to a lesson with `[Each](/tutorial/basics/each)`.
+
+## Search
+
+The search finds pages and headings of the docs and the lessons. It needs no service.
+
+| File | What |
+|---|---|
+| `searchindex.mjs` | After `boink build`, reads the text of `dist/`, parted at `h2` and `h3`, and writes `search-index.json` into `dist/` and `www/` |
+| `www/search.js` | Loads the index at the first use of a field; answers the app on the port `search`; the keys that a template cannot handle |
+| `www/search-match.js` | Matching and ranking, with no DOM |
+| `Search.roc` | The state: the query, the results, the chosen one |
+| `SearchField.boink`, `SearchResults.boink` | The two fields of the header and the list |
+
+A result is the start of a page or a heading. Each word of the query must be in it: in the title, the heading, the text or the name of its group. The title counts more than a heading, a heading more than the text; a whole word more than the start of one, that more than the inside of one. A name of code is one word, so `{#each}` and `ctx.focus!` are found.
+
+The index has the text of the last build: with `boink dev`, build once before. When you change the ranking, run `node search-test.mjs`; it has queries with the page that each should get. `node search-browser-test.mjs` tries the fields, the keys and the states in Chromium. It needs Playwright of `scripts/fetch-tools.sh`; `CHROMIUM` names a browser of your own.
 
 ## How to write
 

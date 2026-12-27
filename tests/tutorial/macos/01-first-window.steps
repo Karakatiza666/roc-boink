@@ -1,0 +1,10 @@
+# Lesson 1: the title, three clicks and Reset.
+test "01 first window"
+expect-document-title "Counter"
+click role button "+"
+click role button "+"
+click role button "-"
+expect-visible text "1"
+click role button "Reset"
+expect-visible text "0"
+expect-law

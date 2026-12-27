@@ -49,3 +49,5 @@ init! = |_args, _ctx| { open: False, busy: True, items: ["a", "b", "c"] }
 ## Reduced motion
 
 When the system setting "Reduce motion" is on, transitions and animations do not run, and the table and swap kinds that move become fades. With `|always`, they run anyway. [`<boink:media>`](/docs/boink/boink-media) gives your app the value of the setting.
+
+To practice this in a small app, do the lesson [Motion](/tutorial/macos/motion).

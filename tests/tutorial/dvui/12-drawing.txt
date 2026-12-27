@@ -1,0 +1,7 @@
+# Two presses on the canvas (the data is the pointer event: x, y, local x, local y, in hundredths of a pixel), then Clear.
+fire canvas pointerdown "0 0 5000 6000 "
+fire canvas pointerdown "0 0 12000 9000 "
+expect text #count "Dots: 2"
+expect attr canvas shapes "C 50 60 8 @primary\nC 120 90 8 @primary"
+click #clear
+expect text #count "Dots: 0"

@@ -1,0 +1,4 @@
+<script lang="roc">
+Model : {}
+</script>
+<window><column latency="smooth"><label>a</label></column></window>

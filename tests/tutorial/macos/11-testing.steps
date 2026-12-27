@@ -1,0 +1,6 @@
+# Lesson 11: the counter of the expect.
+test "11 testing"
+click role button "+"
+click role button "+"
+expect-visible text "2"
+expect-law

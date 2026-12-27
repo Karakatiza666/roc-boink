@@ -46,3 +46,5 @@ A Blitz window does not do everything that a browser does with keys. Test the ke
 | Other | The Menu key does nothing. `details` sends no `toggle` event. Tab does not leave an `<iframe srcdoc>` |
 
 Escape closes the top [modal dialog](/docs/blitz/dialogs), as in a browser.
+
+To practice this in a small app, do the lesson [Keyboard](/tutorial/blitz/keyboard).

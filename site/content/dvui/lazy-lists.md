@@ -50,3 +50,5 @@ init! = |_args, _ctx| {
 `ctx.scroll_to!(selector, target, align)` scrolls from a handler. The target is `Key(k)` or `Index(i)`, and `align` is `Start`, `Center`, `End` or `Nearest`.
 
 A [test without a window](/docs/dvui/testing) has no layout, so it keeps the first `initial` rows.
+
+To practice this in a small app, do the lesson [Long lists](/tutorial/dvui/long-lists).

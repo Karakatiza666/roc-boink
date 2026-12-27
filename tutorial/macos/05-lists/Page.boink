@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { picked : Str }
+
+cities : List(Str)
+cities = ["Amsterdam", "Athens", "Berlin", "Bern", "Dublin", "Lisbon", "London", "Madrid", "Oslo", "Paris", "Prague", "Riga", "Rome", "Sofia", "Tallinn", "Vienna", "Vilnius", "Warsaw"]
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { picked: "" }
+</script>
+
+<vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(320)}>
+	<text>{if picked == "" "Pick a city" else "You picked ${picked}"}</text>
+	<list opening-height={240} width={Fill} height={Fill}>
+		{#each cities as city (city)}
+			<row spacing={8} onselect={|_| picked = city}>
+				<image symbol="mappin" />
+				<text>{city}</text>
+			</row>
+		{/each}
+	</list>
+</vstack>

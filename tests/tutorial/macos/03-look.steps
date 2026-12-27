@@ -1,0 +1,10 @@
+# Lesson 3: Switch changes the symbol, its color and the words.
+test "03 look"
+expect-visible text "Online"
+expect-attr css "image" "symbol" "checkmark.circle.fill"
+expect-attr css "image" "color" "green"
+click role button "Switch"
+expect-visible text "Offline"
+expect-attr css "image" "symbol" "xmark.circle.fill"
+expect-attr css "image" "color" "red"
+expect-law

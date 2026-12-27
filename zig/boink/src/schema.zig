@@ -19,6 +19,9 @@ pub const Bind = struct {
     name: []const u8,
     /// The element; empty: any element.
     tag: []const u8 = "",
+    /// An entry without `tag` is for these elements only, and for custom elements (a `-` in
+    /// the name), whose properties boink does not know; empty: any element.
+    tags: []const []const u8 = &.{},
     /// A static attribute and its decoded text that the element must have (`type="radio"`;
     /// no text: the attribute with any text, `multiple`); empty: no condition.
     when: Match = .{},
@@ -78,6 +81,11 @@ pub const Bind = struct {
     /// The attribute that the hole writes.
     pub fn propName(b: *const Bind) []const u8 {
         return if (b.prop.len > 0) b.prop else b.name;
+    }
+
+    fn isOn(b: *const Bind, tag: []const u8) bool {
+        if (b.tag.len > 0) return eql(b.tag, tag);
+        return b.tags.len == 0 or has(b.tags, tag) or std.mem.indexOfScalar(u8, tag, '-') != null;
     }
 
     fn takes(b: *const Bind, ty: ?Ty) bool {
@@ -241,6 +249,8 @@ pub const Directive = struct {
     /// digits and `-` that start with a letter or one `-` and a letter (`background-color`,
     /// `-webkit-mask`), or a custom property `--` and letters, digits, `-`, `_` and non-ASCII bytes.
     names: Names = .any,
+    /// hole form: names that the arg is compared with: one typo from one of them is a warning.
+    known: []const []const u8 = &.{},
     /// static form: the Roc function `T -> Attr(s)` (`Anim.intro`); it must give `Static`.
     call: []const u8 = "",
     /// static form: the Roc expression of `T`, `{arg}` the arg of the attribute name
@@ -254,6 +264,9 @@ pub const Directive = struct {
     attr: []const u8 = "",
     /// static form: the name of the `arg_sets` entry the language server completes.
     arg_set: []const u8 = "",
+    /// static form: the kinds of `arg_set` are all the built-in ones; another arg is a
+    /// function of the app.
+    closed: bool = false,
     mods: []const Mod = &.{},
     place: Place = .any,
     doc: []const u8 = "",
@@ -925,7 +938,7 @@ pub const Schema = struct {
         var best: ?*const Bind = null;
         var rank: u8 = 0;
         for (s.bind) |*b| if (eql(b.name, name)) {
-            if (b.tag.len > 0 and !eql(b.tag, tag)) continue;
+            if (!b.isOn(tag)) continue;
             if (!b.when.in(statics)) continue;
             if (!b.takes(ty)) continue;
             const r: u8 = 1 + @as(u8, if (b.tag.len > 0) 4 else 0) + @as(u8, if (b.types.len > 0) 2 else 0) + @as(u8, if (b.when.attr.len > 0) 1 else 0);
@@ -1544,11 +1557,13 @@ test "schema: html includes core; the lookups" {
     const k = s.bindOf("input", "group", &box).?;
     try std.testing.expectEqualStrings("boink_flag({value}.contains({attr}))", k.value);
     try std.testing.expect(k.peers and std.mem.indexOf(u8, k.decode, "{options}.keep_if(|boink_x| (boink_x == {attr} and {ev} == \"true\") or (boink_x != {attr} and {value}.contains(boink_x)))") != null);
-    // On a radio, `bind:value` and `bind:checked` are refuse rows; on a checkbox, the rows for
-    // any element.
+    // On a radio, `bind:value` and `bind:checked` are refuse rows; on a checkbox, the rows with
+    // no `when`.
     try std.testing.expect(s.bindOf("input", "value", &radio).?.refuse.len > 0 and s.bindOf("input", "checked", &radio).?.refuse.len > 0);
     try std.testing.expect(s.bindOf("input", "value", &box) == v and s.bindOf("input", "checked", &box) == c and s.bindOf("input", "value", &text) == v);
-    try std.testing.expect(s.bindOf("div", "checked", &radio) == c);
+    // The rows with `tags` are for those elements and for custom elements.
+    try std.testing.expect(s.bindOf("textarea", "value", &.{}) == v and s.bindOf("select", "value", &.{}) == v and s.bindOf("my-input", "value", &.{}) == v);
+    try std.testing.expect(s.bindOf("div", "value", &.{}) == null and s.bindOf("div", "checked", &radio) == null and s.bindOf("textarea", "checked", &.{}) == null);
     try std.testing.expectEqual(@as(usize, 87), s.events.len);
 }
 

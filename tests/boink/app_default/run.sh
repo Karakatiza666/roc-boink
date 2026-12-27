@@ -55,9 +55,9 @@ for cmd in check build test run "site --wasm=none.wasm" "dev --port=0 --max-seco
 done
 [ ! -e "$work/empty/.boink" ] || bad "with no app.roc a command made .boink/"
 
-# An app file of the arguments: no note. `--help` needs no app.
+# An app file of the arguments: no note. `--help` needs no app, and roc's help follows boink's.
 run native check app.roc
 case $got in *"of the working directory"*) bad "check app.roc: a note: $got" ;; esac
 run empty build --help
-case $got in "roc build --specialize=yes --help") ;; *) bad "build --help: got: $got" ;; esac
+case $got in "usage: boink check|build|test|run "*"roc build --help") ;; *) bad "build --help: got: $got" ;; esac
 exit $fail

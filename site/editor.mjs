@@ -9,7 +9,8 @@ import { Compartment, EditorState, StateField } from '@codemirror/state';
 import { Decoration, EditorView, lineNumbers } from '@codemirror/view';
 
 const looks = EditorView.theme({
-  '&': { flex: '1 1 0', minWidth: '0' },
+  // Where the panel has a height (lessons.mjs), the editor shrinks to it and scrolls.
+  '&': { flex: '0 1 auto', minWidth: '0', minHeight: '0' },
   '&.cm-focused': { outline: 'none' },
   '&:has(.cm-content:focus-visible)': { outline: '2px solid currentColor', outlineOffset: '4px' },
   '.cm-content:focus-visible': { outline: 'none' },
@@ -59,14 +60,14 @@ export function edit(host, { readOnly }) {
         EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': `Source of ${pane.dataset.name}` }),
       ],
     });
-    files.set(pane, { state, source: pane.querySelector('[data-source]'), left: 0 });
+    files.set(pane, { state, source: pane.querySelector('[data-source]'), left: 0, top: 0 });
   }
   const view = new EditorView();
   view.scrollDOM.classList.add('scroll-x');
   let now = null;
-  // A pane that is hidden has lost its offset, so it is kept here while it is shown.
+  // A pane that is hidden has lost its offsets, so they are kept here while it is shown.
   view.scrollDOM.addEventListener('scroll', () => {
-    if (now && view.dom.offsetWidth) files.get(now).left = view.scrollDOM.scrollLeft;
+    if (now && view.dom.offsetWidth) ({ scrollLeft: files.get(now).left, scrollTop: files.get(now).top } = view.scrollDOM);
   });
   // The coloured code comes back in the pane that the editor leaves.
   const leave = () => {
@@ -83,9 +84,13 @@ export function edit(host, { readOnly }) {
     const f = files.get(pane);
     view.setState(f.state);
     f.left ||= f.source.scrollLeft;
+    f.top ||= f.source.scrollTop;
     f.source.after(view.dom);
     f.source.hidden = true;
-    view.scrollDOM.scrollLeft = f.left;
+    // CodeMirror only estimates the height of the new lines until it has measured them, and an
+    // estimate that is too low would cut the offset.
+    const { left, top } = f;
+    view.requestMeasure({ read: () => {}, write: () => view.scrollDOM.scrollTo(left, top) });
   };
   show();
   return {

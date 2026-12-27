@@ -1,0 +1,13 @@
+<script lang="roc">
+Model : { note : Str, big : Bool, prefs : Bool }
+</script>
+
+<main>
+	<button onclick={|_| prefs = Bool.True}>Preferences</button>
+	<textarea class:big={big} bind:value={note}></textarea>
+	<style>
+		main { font-family: sans-serif; margin: 12px; }
+		textarea { display: block; width: 340px; height: 180px; margin-top: 8px; }
+		.big { font-size: 24px; }
+	</style>
+</main>

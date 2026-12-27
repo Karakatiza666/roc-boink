@@ -26,7 +26,7 @@ boink dev app.roc
 
 Each lesson directory contains a `README.md` (the lesson), an `app.roc` and the files that you read and change. The `app.roc` is the entry file, which connects the pages to a platform. Open `Page.boink` first. A lesson with several pages has a `routes/` directory instead. Start with its `Page.boink` and `Layout.boink`.
 
-The desktop and phone lessons need more tools than the web lessons. The first desktop lesson and the first phone lesson name these tools.
+The Blitz, DVUI, macOS and phone lessons need other tools than the web lessons. The first lesson of each of these parts names the tools and shows how to run its lessons.
 
 ## In your own project
 
@@ -117,16 +117,60 @@ These lessons show more of the `.boink` language.
 4. [Loops](motion/04-loops): motion that repeats
 5. [Time line](motion/05-timeline): several things on one clock
 
-### Desktop
+### Blitz
 
-These lessons run the same apps in a native window, with Blitz.
+These lessons show pages in a native window, with Blitz. They come after the Basics and the Web lessons.
 
-1. [First window](desktop/01-first-window): a page in a native window
-2. [Same view](desktop/02-same-view): markup and CSS as on the web
-3. [Dialogs](desktop/03-dialogs): a modal `<dialog>`
-4. [Keyboard](desktop/04-keyboard): keys of the whole window
-5. [Pages](desktop/05-pages): the file router in a window
-6. [Release](desktop/06-release): one program that you can distribute
+1. [Your first window](blitz/01-first-window): a page in a native window
+2. [The same view](blitz/02-same-view): markup and CSS as on the web
+3. [From the web](blitz/03-from-the-web): what to use for the features of a browser
+4. [Dialogs](blitz/04-dialogs): a modal `<dialog>`
+5. [Keyboard](blitz/05-keyboard): keys of the whole window
+6. [Menus](blitz/06-menus): a menu bar in HTML
+7. [More windows](blitz/07-windows): two windows on one model
+8. [Files](blitz/08-files): open and save with the choosers of the system
+9. [Clipboard and programs](blitz/09-clipboard): copy, paste, open a link
+10. [Keep settings](blitz/10-settings): values that survive a restart
+11. [Images](blitz/11-images): pictures inside the program
+12. [Pages](blitz/12-pages): the file router in a window
+13. [Testing](blitz/13-testing): `expect` and a script
+14. [A release build](blitz/14-release): one program that you can distribute
+
+### DVUI
+
+These lessons use the elements of DVUI, which the GPU draws. They come after the Basics.
+
+1. [Your first window](dvui/01-first-window): a `<window>` with native widgets
+2. [Rows and columns](dvui/02-layout): `<row>` and `<column>`
+3. [Style with CSS](dvui/03-style): a stylesheet and classes
+4. [Fields](dvui/04-fields): text fields, checkboxes, sliders and choices
+5. [Long lists](dvui/05-long-lists): draw only the rows in view
+6. [Keyboard shortcuts](dvui/06-keys): `<boink:key>`
+7. [Menus](dvui/07-menus): a menu bar and a context menu
+8. [Dialogs and toasts](dvui/08-dialogs): overlays that the model shows
+9. [A second window](dvui/09-windows): a child `<window>`
+10. [Files](dvui/10-files): open and save in a task
+11. [Images](dvui/11-images): pictures inside the program
+12. [Draw on a canvas](dvui/12-drawing): shapes from the model
+13. [Testing](dvui/13-testing): a script that drives the app
+14. [A release build](dvui/14-release): one program per system
+
+### macOS
+
+These lessons use the controls of AppKit. They come after the Basics, and the apps run on a Mac with Apple silicon.
+
+1. [Your first window](macos/01-first-window): AppKit controls from a template
+2. [Stacks](macos/02-layout): spacing, padding and what grows
+3. [The look of the system](macos/03-look): fonts, colors and symbols of the system
+4. [Controls](macos/04-controls): text fields, checkboxes and choices
+5. [Lists](macos/05-lists): a table that you can select in
+6. [Keyboard shortcuts](macos/06-shortcuts): `<shortcut>` with typed keys
+7. [Files](macos/07-files): a file button and a drop zone
+8. [Keep settings](macos/08-settings): values in the user defaults
+9. [Motion](macos/09-motion): transitions and moves
+10. [Work in the background](macos/10-workers): heavy work in a worker
+11. [Testing](macos/11-testing): `boink test` on every system
+12. [A release build](macos/12-app-bundle): a program and an `.app`
 
 ### Phone
 

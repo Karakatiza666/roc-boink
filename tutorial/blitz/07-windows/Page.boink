@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+import pf.Window
+import Notes
+import Preferences
+
+Model : { note : Str, big : Bool, prefs : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { note: "Buy milk", big: Bool.False, prefs: Bool.False }
+</script>
+
+<div>
+	{@render Window.window([Window.title("Notes"), Window.size(400, 300)], Notes.view)}
+	{#if prefs}
+		{@render Window.window([Window.title("Preferences"), Window.size(300, 160), Window.on_close(|m| { ..m, prefs: Bool.False })], Preferences.view)}
+	{/if}
+</div>

@@ -178,6 +178,55 @@ await test('a guarded page', '/site/members', async (t) => {
   t.ok(!(await t.page.content()).includes('Wait'), "the shell's text goes");
 });
 
+// The app traps and restarts: the fresh instance's `init!` gets the address, not the URL of the load.
+// It returns when the fresh instance has mounted: its nodes are new ones.
+const trap = async (page) => {
+  await page.evaluate(() => {
+    document.querySelector('#page').old = true;
+    app.devApply(() => { throw Error('test trap'); });
+  });
+  await until(() => page.evaluate(() => document.querySelector('#page')?.old === undefined));
+  // Its router takes over from the old one just after that.
+  await new Promise((r) => setTimeout(r, 100));
+};
+
+await test('restarts after traps', '/site/docs/intro', async ({ page, is, ok }) => {
+  await page.click('text=Loads');
+  await is('a link', loads);
+  await trap(page);
+  await is('the fresh instance shows the page at the address', loads);
+  await page.click('#home');
+  await is('a link works', home);
+  await trap(page);
+  await is('a second restart is at the new address', home);
+  await page.goBack();
+  await is('Back works', loads);
+  await page.goForward();
+  await is('Forward works', home);
+  ok(log.filter((l) => l.startsWith('load')).length === 1, `one page load (${log})`);
+}, { errors: ['test trap'] });
+
+// A guard of the first URL would redirect from a fresh instance that started there.
+await test('a restart after a guarded first page', '/site/members', async ({ page, is }) => {
+  await is('the log-in page', { url: '/site/login' });
+  await page.click('#home');
+  await is('a link', home);
+  await trap(page);
+  await is('the page at the address', home);
+}, { errors: ['test trap'] });
+
+// `404.html` marks its flags; the mark is of that URL only.
+await test('a restart after an unknown first URL', '/site/docs/typo', async ({ page, is }) => {
+  await page.click('text=Loads');
+  await is('a link', loads);
+  await trap(page);
+  await is('the page at the address is found', loads);
+  await page.goBack();
+  await is('Back to the unknown URL', { url: '/site/docs/typo', title: 'Not found', h1: ['Not found'] });
+  await trap(page);
+  await is('which stays not found after a restart there', { url: '/site/docs/typo', title: 'Not found', h1: ['Not found'] });
+}, { errors: [missing, 'test trap'] });
+
 await browser.close();
 server.close();
 console.log(fails ? `${fails} failed` : 'site_export: all passed');

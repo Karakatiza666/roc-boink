@@ -1,0 +1,5 @@
+expect text p "A new file"
+type textarea "Hello"
+click button @1
+until 5000 expect text p "Cannot show the file dialog"
+expect law

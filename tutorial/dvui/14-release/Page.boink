@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { count : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+</script>
+
+<window title="Counter" size="320 160">
+	<row pad="16" gap="8" align="center">
+		<button id="dec" onclick={|_| count = count - 1}>-</button>
+		<label id="count">{count}</label>
+		<button id="inc" onclick={|_| count = count + 1}>+</button>
+	</row>
+</window>

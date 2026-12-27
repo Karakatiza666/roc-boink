@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import pf.File
+
+Model : { text : Str, status : Str }
+
+open! : Io(Model) => Try({}, [Canceled])
+open! = |io| {
+	match File.pick_open!(io, "Open", []) {
+		Ok(Picked(path)) =>
+			match File.read_text!(io, path) {
+				Ok(text) => io.write!(|_| { text, status: "Opened ${path}" })
+				Err(_) => io.write!(|m| { ..m, status: "Could not read ${path}" })
+			}
+		Ok(Dismissed) => {}
+		Err(_) => io.write!(|m| { ..m, status: "No file chooser" })
+	}
+	Ok({})
+}
+
+save! : Io(Model) => Try({}, [Canceled])
+save! = |io| {
+	match File.pick_save!(io, "Save", "note.txt", []) {
+		Ok(Picked(path)) => {
+			text = io.read!(|m| m.text)
+			match File.write_text!(io, path, text) {
+				Ok({}) => io.write!(|m| { ..m, status: "Saved ${path}" })
+				Err(_) => io.write!(|m| { ..m, status: "Could not write ${path}" })
+			}
+		}
+		Ok(Dismissed) => {}
+		Err(_) => io.write!(|m| { ..m, status: "No file chooser" })
+	}
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { text: "", status: "" }
+</script>
+
+<window title="Editor" size="480 360">
+	<column width="fill" height="fill" pad="16" gap="8">
+		<row gap="8">
+			<button id="open" onclick={|_, ctx| ctx.first!("file", open!)}>Open</button>
+			<button id="save" onclick={|_, ctx| ctx.first!("file", save!)}>Save as</button>
+		</row>
+		<text_area id="text" width="fill" height="fill" bind:value={text} a11y="Text" />
+		<label id="status" wrap="words">{status}</label>
+	</column>
+</window>

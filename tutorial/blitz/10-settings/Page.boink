@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Codec
+import core.Ctx
+import core.Stored
+
+Model : { size : U64, problem : Str }
+
+size_key : Stored(U64)
+size_key = Stored.local("size", Codec.json({}))
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { size: 16, problem: "" }
+</script>
+
+<main>
+	<boink:persist stored={size_key} bind:value={size} onproblem={|p| problem = Stored.describe(p)} />
+	<button disabled={size <= 10} onclick={|_| size = size - 2}>Smaller</button>
+	<button disabled={size >= 40} onclick={|_| size = size + 2}>Bigger</button>
+	<p style:font-size={"${size.to_str()}px"}>Text of {size} px</p>
+	<p>{problem}</p>
+	<style>
+		main { font-family: sans-serif; margin: 16px; }
+	</style>
+</main>

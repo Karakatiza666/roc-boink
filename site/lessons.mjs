@@ -75,6 +75,9 @@ function link(to, lesson, all, repo, root, written, pages) {
   const other = all.find((l) => l.dir === target.replace(/\/(README\.md)?$/, ''));
   if (other) return [`/tutorial/${other.id}`, other.title];
   if (!existsSync(path.join(root, target))) throw new Error(`${lesson.dir}/README.md: nothing is at ${to}`);
+  // A page of the docs, by its file: `../../../site/content/dvui/styling.md`.
+  const docs = target.match(/^site\/content\/(.+)\.md$/)?.[1];
+  if (docs) return [`${docs === 'boink/overview' ? '/' : `/docs/${docs}`}${part ? `#${part}` : ''}`, null];
   const page = covered[target]?.[part];
   if (page && written.includes(page)) return [page === 'boink/overview' ? '/' : `/docs/${page}`, pages.get(page)];
   return [`${repo}/${path.extname(target) ? 'blob' : 'tree'}/master/${target}${part ? `#${part}` : ''}`, null];
@@ -177,23 +180,25 @@ function viewer(lesson, files, colour) {
   if (new Set(ids).size !== ids.length) throw new Error(`${lesson.dir}: two files have one id`);
   const pane = (f) => {
     const lines = f.text.split('\n').map((_, i) => i + 1).join('\n');
-    return `<section id="${idOf(f.name)}" data-name="${escape(f.name)}"${f === open ? ' data-open=""' : ''} class="not-data-open:hidden noscript:block! noscript:not-first:mt-8"><h2 class="mb-2 pr-6 text-small font-bold wrap-anywhere">${escape(f.name)}</h2><div data-source="" class="code scroll-x relative flex overflow-x-auto font-mono text-small" tabindex="0" role="group" aria-label="Source of ${escape(f.name)}"><pre aria-hidden="true" class="sticky left-0 w-(--numbers) shrink-0 bg-panel pr-(--air) text-right text-(--syn-mark) select-none">${lines}</pre><pre class="grow"><code>${coloured(f, colour)}</code></pre></div></section>`;
+    return `<section id="${idOf(f.name)}" data-name="${escape(f.name)}"${f === open ? ' data-open=""' : ''} class="not-data-open:hidden noscript:block! noscript:not-first:mt-8 wide:data-open:flex wide:data-open:min-h-0 wide:data-open:flex-col"><h2 class="mb-2 pr-6 text-small font-bold wrap-anywhere">${escape(f.name)}</h2><div data-source="" class="code scroll-x relative flex items-start overflow-x-auto font-mono text-small wide:min-h-0 wide:overflow-y-auto" tabindex="0" role="group" aria-label="Source of ${escape(f.name)}"><pre aria-hidden="true" class="sticky left-0 w-(--numbers) shrink-0 bg-panel pr-(--air) text-right text-(--syn-mark) select-none">${lines}</pre><pre class="grow"><code>${coloured(f, colour)}</code></pre></div></section>`;
   };
-  // From 1360px the files stay beside a longer text, when no file is higher than the pane.
-  const sticky = shown.every((f) => f.text.split('\n').length <= 24) ? ' class="wide:sticky wide:top-6"' : '';
-  return `<section aria-label="Files of the lesson"${sticky}><lesson-files class="grid grid-cols-[minmax(0,1fr)] bg-panel [--air:18px] [--numbers:38px] mid:grid-cols-[calc(3*var(--p)-var(--g))_minmax(0,1fr)] mid:[--air:28px] mid:[--numbers:48px] wide:grid-cols-[calc(2*var(--p)-var(--g))_minmax(0,1fr)]"><nav aria-label="Files" class="border-b-2 border-bg px-6 py-2.5 text-small mid:border-b-0 mid:pt-[18px] mid:pr-2 mid:pb-6"><p class="text-soft">${escape(path.basename(lesson.dir))}</p>${tree(files.map((f) => ({ ...f, path: f.name.split('/') })), open)}</nav><div class="min-w-0 py-[18px] pl-6 mid:min-h-[658px] mid:border-l-2 mid:border-bg mid:pr-6 mid:pb-6 mid:pl-[22px]">${shown.map(pane).join('')}</div></lesson-files></section>`;
+  // From 1360px the files stand beside the text and stay in view: the panel is at most as high as the
+  // window, and the tree and the code scroll in it.
+  return `<section aria-label="Files of the lesson" class="wide:sticky wide:top-6"><lesson-files class="grid grid-cols-[minmax(0,1fr)] bg-panel [--air:18px] [--numbers:38px] mid:grid-cols-[calc(3*var(--p)-var(--g))_minmax(0,1fr)] mid:[--air:28px] mid:[--numbers:48px] wide:max-h-[calc(100dvh-48px)] wide:grid-cols-[calc(2*var(--p)-var(--g))_minmax(0,1fr)] wide:grid-rows-[minmax(0,1fr)]"><nav aria-label="Files" class="border-b-2 border-bg px-6 py-2.5 text-small mid:border-b-0 mid:pt-[18px] mid:pr-2 mid:pb-6 wide:min-h-0 wide:overflow-y-auto"><p class="text-soft">${escape(path.basename(lesson.dir))}</p>${tree(files.map((f) => ({ ...f, path: f.name.split('/') })), open)}</nav><div class="min-w-0 py-[18px] pl-6 mid:min-h-[658px] mid:border-l-2 mid:border-bg mid:pr-6 mid:pb-6 mid:pl-[22px] wide:flex wide:min-h-[min(658px,100dvh-48px)] wide:flex-col wide:overflow-y-auto wide:noscript:block">${shown.map(pane).join('')}</div></lesson-files></section>`;
 }
 
 // ---- all of it ----
 
 // The elements of the docs (`Md*.boink`) on the columns of a lesson: a heading is a label in the first
-// column, text stands beside it, code and tables take both.
+// column, text stands beside it, code and tables take both. From 1360px a lesson with files has one column.
 const article = [
   '[&_article]:grid [&_article]:grid-cols-[minmax(0,1fr)] [&_article]:content-start [&_article]:gap-x-(--g) [&_article]:gap-y-4',
   'mid:[&_article]:grid-cols-[calc(var(--p)-var(--g))_minmax(0,1fr)] mid:[&_article]:gap-y-6 mid:[&_article]:border-t mid:[&_article]:border-rule mid:[&_article]:pt-[7px]',
   '[&_h2]:m-0 [&_h2]:border-0 [&_h2]:p-0 [&_h2]:text-body [&_h2]:tracking-normal mid:[&_h2]:col-[1]',
   'mid:[&_article>:not(h2,div)]:col-[2] mid:[&_article>div]:col-[1/-1]',
   '[&_:is(p,li)_code]:whitespace-normal [&_:is(p,li)_code]:wrap-anywhere',
+  // Beside the files the column is narrow: a heading stands over its text, and the text takes it all.
+  'wide:group-has-[lesson-files]/lesson:[&_article]:grid-cols-[minmax(0,1fr)] wide:group-has-[lesson-files]/lesson:[&_article>*]:col-[1]! wide:group-has-[lesson-files]/lesson:[&_h2]:-mb-3',
 ].join(' ');
 
 // `written`: the ids of the pages of the docs that have a file. Gives the texts, for the colours of their samples.

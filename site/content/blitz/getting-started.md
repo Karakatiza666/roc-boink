@@ -58,12 +58,13 @@ init! = |_args, _ctx| { count: 0 }
 | An address bar and history | None. A [routed app](/docs/boink/routing) works, and draws its own Back button |
 | A link inside the app, `href="/about"`, opens a page | In a routed app it opens the page. With no routes it opens nothing, so keep the current place in the model |
 | A link to another site | `http`, `https` and `mailto` open in the user's browser or mail program. Other schemes open nothing |
-| [`<boink:port>`](/docs/boink/boink-port) connects to JavaScript | The compile error `SUBSCRIPTION` |
+| [`<boink:port>`](/docs/boink/boink-port) connects to JavaScript | Only the router's port `boink.nav`. Another name is the compile error `SUBSCRIPTION` |
 | A page has no access to files and programs | The app can [use them](/docs/blitz/system) |
 | Images load from a URL | Images are [compiled into the app](/docs/blitz/html-css#images-and-fonts) |
 
 ## Next steps
 
+- [The Blitz lessons](/tutorial/blitz/first-window) teach one idea at a time, from the first window to a release.
 - [HTML and CSS in a window](/docs/blitz/html-css)
 - [Form fields](/docs/blitz/form-fields), [Modal dialogs](/docs/blitz/dialogs) and [Keyboard](/docs/blitz/keyboard)
 - [Release bundle](/docs/blitz/release), to give the app to other people

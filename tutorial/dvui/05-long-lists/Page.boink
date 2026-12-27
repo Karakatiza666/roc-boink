@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Ctx
+import core.Lazy
+
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row), found : List(Row), query : Str, shown : Lazy.Shown }
+
+row : U64 -> Row
+row = |i| { id: i, name: "Row ${i.to_str()}" }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	rows = (0.U64..<10000).iter().map(row).collect()
+	{ rows, found: rows, query: "", shown: { start: 0, end: 0, len: 0, pinned: Err(None) } }
+}
+</script>
+
+<window title="10,000 rows" size="360 420">
+	<column width="fill" height="fill" min_height="0" pad="12" gap="8">
+		<text_input value={query} placeholder="Filter" a11y="Filter" width="fill" oninput={|text| {
+			query = text
+			found = rows.keep_if(|r| r.name.contains(text))
+		}} />
+		<label>{found.len()} rows match</label>
+		{#if !(found.is_empty())}
+			<label>{shown.end - shown.start} rows are in view</label>
+		{/if}
+		<scroll width="fill" height="fill" min_height="0">
+			{#each found as r (r.id) lazy onrange={|range| shown = range}}
+				<label>{r.name}</label>
+			{:else}
+				<label>No rows match.</label>
+			{/each}
+		</scroll>
+	</column>
+</window>

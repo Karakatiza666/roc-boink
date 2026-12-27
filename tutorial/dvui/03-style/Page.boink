@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+import dvui.Theme
+
+Model : { done : Bool }
+
+sheet : Str
+sheet =
+	\\.card { gap: 8px; padding: 12px; border-radius: 8px; background: var(--boink-surface) }
+	\\.card:hover { background: var(--boink-primary-weak) }
+	\\.task { font-weight: 700 }
+	\\.done { color: var(--boink-text-muted) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { done: Bool.False }
+</script>
+
+<window title="Task" size="340 180" stylesheet={sheet} theme={Theme.light.to_wire()}>
+	<column pad="16" gap="8">
+		<row class="card" align="center">
+			<checkbox bind:checked={done} a11y="Done" />
+			<label class="task" class:done={done}>Water the plants</label>
+		</row>
+		<label css="font-size: 12px">{if done "Done" else "Not done yet"}</label>
+	</column>
+</window>

@@ -1,0 +1,11 @@
+click button
+expect count .problem 0
+type input "2027-13-01"
+expect count .problem 1
+key ctrl+a
+type input "2027-01-31"
+expect count .problem 0
+click "input[value=breakfast]"
+click button
+expect text "main > p:last-of-type" "Booked 2027-01-31 breakfast"
+expect law

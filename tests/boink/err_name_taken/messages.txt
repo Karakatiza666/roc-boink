@@ -1,0 +1,7 @@
+── ● NAME TAKEN ── List.boink:1:1
+
+1 | <script lang="roc" component>
+    ^
+
+The name `List` is taken: it is a Roc builtin, so no template can be `List.boink`. Rename the file, for example to `ListView.boink`.
+

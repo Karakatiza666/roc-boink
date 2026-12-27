@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str, news : Bool, volume : F64, language : Str, plan : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "", news: Bool.False, volume: 5, language: "en", plan: "free" }
+</script>
+
+<window title="Settings" size="360 400">
+	<column width="fill" pad="16" gap="8">
+		<text_input bind:value={name} placeholder="Your name" a11y="Name" width="fill" />
+		<checkbox bind:checked={news}>Send me news</checkbox>
+		<label>Volume: {volume}</label>
+		<slider bind:value={volume} min="0" max="10" step="1" width="fill" />
+		<select bind:selected={language} a11y="Language">
+			<option key="en">English</option>
+			<option key="de">German</option>
+		</select>
+		<radio_group bind:selected={plan} a11y="Plan">
+			<option key="free">Free plan</option>
+			<option key="pro">Pro plan</option>
+		</radio_group>
+		<separator />
+		<label>{if name == "" "Nobody" else name}, {language}, {plan}</label>
+	</column>
+</window>

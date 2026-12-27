@@ -14,8 +14,11 @@
 
 ### New
 
+- Blitz: `Desktop.open!` and links work on macOS (`open`) and Windows (`ShellExecuteW`), and `Desktop.notify!` on macOS (`osascript`). On Windows `notify!` is `OpenFailed` with that reason. Before, all of them started `xdg-open` or `notify-send`. Built from Linux and never run on macOS or Windows.
+- A phone app sets its own icon and launch image: `APP_ICON` and `LAUNCH_IMAGE` (PNG files) for `apk.sh`, `--icon` and `--launch-image` for `ios.sh link`. The iOS options have not been run on a Mac.
+- `apk.sh` uses the NDK toolchain of the machine, not only the Linux one. Only Linux has been tried.
 - `boink dev` without `--port` takes the next free port when 8788 is in use, up to 8807, and prints the port it took. A busy port of `--port=N` is still an error.
-- DVUI: `Dvui.latency(Low)` or `Dvui.latency(Smooth)` on the main window sets the frame latency of a GPU window app. `Low` (the default) queues 1 frame. `Smooth` queues 2: fewer dropped frames under a high GPU load, about one refresh more input lag. Builds with no GPU host ignore it.
+- DVUI: `Dvui.latency(Low)` or `Dvui.latency(Smooth)` on the main window sets the frame latency of a GPU window app. In a template it is `<window latency="smooth">` or `latency={...}`. `Low` (the default) queues 1 frame. `Smooth` queues 2: fewer dropped frames under a high GPU load, about one refresh more input lag. Builds with no GPU host ignore it.
 - `core.Worker`: a service step can fork (docs/design/perf/worker-fork-join.md, W11). `Worker.forking` makes a service whose step gives a `Worker.Turn`: `Done(state, answer)`, or `Fork` with chunks of bytes, the name of a kernel and a join. `Worker.kernel` makes a kernel (`setup` from constant bytes, `run` for one chunk). The join gets the results in chunk order and can fork again. `Worker.run_turn` runs a turn in Roc with no host (the sequential path).
 - Every host with services (the web, DVUI, Blitz, macOS, iOS, Android) runs a fork: the platforms provide two new entries, `roc_fork_join` and `roc_kernel`, and `roc_service` gives a turn record (`Worker.HostTurn`) in place of a pair. The glue files are made again; the wire version does not change. Until the pools take chunks, the service thread (on the web, the service's worker) runs all chunks of a fork itself, in order.
 - DVUI, macOS, iOS and Android (hostlib/jobs): the chunks of a fork run on the job pool in parallel. One FIFO queue holds jobs and forks; idle threads take work from it; the service thread runs chunks too. The results go to the join in chunk order. `BOINK_FORK_SHUFFLE=SEED` runs each fork on its service thread in a seeded random order (a test of order independence). The default pool limit is now the cores less one, 1 to 16 (was 1 to 8).
@@ -111,6 +114,7 @@
 
 ### Fixed
 
+- Web: after a trap, a routed app restarts at the current address. It showed the page of the URL that the document was loaded with; on an exported site, `init!` ran on that URL, so its guard could change the address. `boink build` writes the fix into the boot. A page of your own that makes `flags` from the URL has to give them as a getter (`get flags() { ... }`).
 - Security: a plugin could make boink read a file outside the app directory, and put its bytes into the app. A Roc plugin, which only computes, could do this with a path in `deps` (`../../.ssh/id_ed25519`) or with an `import "file"` in the text that it gave. Such a path must now be inside the app directory, also after links are followed (PLUGIN PATH). A file that a plugin claims beside the app file must not be a link that leaves the app directory, as in a plugin folder. A plugin name must be one directory name. [GUIDE](docs/GUIDE.md#plugins).
 - `boink dev`: the page loads again when a file in `www/` changes, also in a subdirectory. It keeps the model and the markup edits since the last build.
 - `boink dev` serves the Boink logo as `favicon.svg` and `favicon.ico` for an app with no icon of its own. They were 404.
@@ -123,6 +127,13 @@
 - A plugin does not get the `README.md` of the app directory. The markdown plugin made it a component, so a brace in it stopped the build.
 - `boink build`: when the output path in `Build.roc` changes, the build no longer removes files in the new directory that have the name of a file of the last build. It names the old output in a note. `Web.single` removes the file of the last build in the same directory.
 - `boink explain` and `boink emit` of a file that is not a template, such as `app.roc`, say so and name the template. They told about capital letters, or crashed on a short name.
+- `boink <command> --help` and `-h` print the usage of the command and exit 0, for every command. Before, `check` without roc said "cannot run roc", `emit` and `explain` took `--help` for a module name, and `lsp` started the server. `check`, `build`, `test` and `run` print roc's help after their own; `boink run app.roc --help` still gives `--help` to the app.
+- A template with a taken file name, such as `List.boink`, `Str.boink` or `View.boink`, is one error, NAME TAKEN. It was many errors of roc about the generated modules.
+- In the html target `bind:value` on an element with no value, such as `<div bind:value={s}>`, is the error BIND; so is `bind:checked` on an element that is no `<input>`. They compiled and did nothing. Custom elements take both as before.
+- `style:widht={x}` is the warning STYLE, which names `width`: a CSS property one typo from a common one. The list has the common properties only, so another name is taken as it is.
+- `animate:fade`, and any other built-in kind of `animate:` but `flip`, is the error DIRECTIVE, which names `flip`. It compiled. An animation of your own function still works.
+- The error for an unknown `bind:` on an `<input>` (`bind:this`) names `bind:group` too, with the `type`s that have it.
+- The templates of `boink new` for DVUI style their headings with `css="..."`. They used `font_size` and `weight`, which are deprecated.
 
 ### Docs
 

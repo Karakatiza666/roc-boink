@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { following : Bool, note : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { following: Bool.False, note: "" }
+</script>
+
+<vstack spacing={16} padding={All(20)} align={Fill} width={AtLeast(360)}>
+	<hstack spacing={12}>
+		<vstack spacing={2}>
+			<text text-style={Title2}>Ada Lovelace</text>
+			<text>Writes programs</text>
+		</vstack>
+		<spacer />
+		<button onclick={|_| following = !following}>{if following "Following" else "Follow"}</button>
+	</hstack>
+	<divider />
+	<hstack spacing={8} distribution={FillEqually}>
+		<button onclick={|_| note = "Message sent"}>Message</button>
+		<button onclick={|_| note = "Profile shared"}>Share</button>
+	</hstack>
+	<text text-align={Center} width={Fill}>{note}</text>
+</vstack>

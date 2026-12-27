@@ -105,7 +105,15 @@ Each window is a document of its own, so put the styles that a window needs insi
 | `contenteditable` | Cannot be edited |
 | `popover`, `popovertarget` | Show nothing |
 | An unknown `type` of `<input>` | Is not a text field |
+| `<input type="number">` without a size | A box of a few pixels. Give it a `width` and a `height` in CSS |
+| `<progress>`, `<meter>` | Draw nothing |
+| `filter`, `backdrop-filter`, `column-count`, `writing-mode` | No effect |
+| `text-overflow: ellipsis`, `-webkit-line-clamp` | The text is cut with no dots, or not cut |
+| `float` | The text runs under the floating box |
+| An SVG file as a repeated `background-image` | Shows one time. A PNG file repeats |
 
 Use text fields or controls of your own. A table keeps the nesting that you write, and boink warns with `TABLE CONTENT` about text or elements directly in a table.
 
 See also [Keyboard](/docs/blitz/keyboard) and [Form fields](/docs/blitz/form-fields).
+
+To practice this in a small app, do the lesson [From the web](/tutorial/blitz/from-the-web).

@@ -28,7 +28,7 @@ const files = process.argv.length > 2 ? process.argv.slice(2) : readdirSync('con
 const headers = {
   boink: 'site/app.roc',
   web: 'site/app.roc',
-  blitz: 'tutorial/desktop/01-first-window/app.roc',
+  blitz: 'tutorial/blitz/01-first-window/app.roc',
   dvui: 'examples/dvui/counter/app.roc',
   macos: 'examples/macos/counter/app.roc',
   mobile: 'tutorial/phone/01-first-app/app.roc',

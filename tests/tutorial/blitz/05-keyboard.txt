@@ -1,0 +1,4 @@
+key ArrowRight 2
+key ArrowDown
+expect text p "Use the arrow keys. Position: 2, 1"
+expect law

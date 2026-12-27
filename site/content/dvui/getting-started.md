@@ -44,7 +44,7 @@ init! = |_args, _ctx| { count: 0 }
 <window title="Counter" size="320 200">
 	<row pad="16" gap="8" align="center">
 		<button id="dec" onclick={|_| count = count - 1}>-</button>
-		<label font_size="24" weight="700">{count}</label>
+		<label css="font-size: 24px; font-weight: 700">{count}</label>
 		<button id="inc" onclick={|_| count = count + 1}>+</button>
 	</row>
 </window>
@@ -71,6 +71,7 @@ For pages with URLs, add `--routes` to `boink new`. See [Routes in a window](/do
 
 ## Next steps
 
+- [The DVUI lessons](/tutorial/dvui/first-window) teach one idea at a time, from the first window to a release.
 - [Your first hour](/docs/dvui/first-hour) builds a todo app in five steps.
 - [Templates on DVUI](/docs/dvui/templates) lists the elements.
 - [Release](/docs/dvui/release) makes the program that you give to others.

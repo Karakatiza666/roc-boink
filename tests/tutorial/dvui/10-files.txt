@@ -1,0 +1,15 @@
+# Open a file, change the text, save it under another name. Then dismiss a chooser: nothing changes.
+sim
+file /notes/milk.txt "Buy milk"
+chooser "/notes/milk.txt"
+click #open
+expect attr #text value "Buy milk"
+expect text #status "Opened /notes/milk.txt"
+type #text "Buy oat milk"
+chooser "/notes/new.txt"
+click #save
+expect file /notes/new.txt "Buy oat milk"
+expect text #status "Saved /notes/new.txt"
+chooser dismiss
+click #open
+expect text #status "Saved /notes/new.txt"

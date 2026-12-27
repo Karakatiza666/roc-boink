@@ -19,7 +19,7 @@ entries = |page, section| Nav.entries(group(page)).keep_if(|e| e.section == sect
 			<h2 class="font-bold mid:mb-2">{s.name}</h2>
 			<ul class="columns-2 gap-4 mid:columns-1">
 				{#each entries(page, s.name) as e (e.slug)}
-					{#if e.path == ""}<li class="break-inside-avoid py-2 text-soft mid:py-0">{e.title}</li>{:else if "${e.group}/${e.slug}" == page}<li class="[column-span:all]"><a href={Site.url(e.path)} aria-current="page" class="-mx-(--m) block bg-[linear-gradient(var(--ink),var(--ink))] bg-[length:100%_24px] bg-center bg-no-repeat px-(--m) py-2 font-bold text-bg hover:no-underline focus-visible:-outline-offset-3 focus-visible:outline-bg mid:-mr-(--g) mid:py-0">{e.title}</a></li>{:else}<li class="break-inside-avoid"><a href={Site.url(e.path)} class="block py-2 mid:py-0">{e.title}</a></li>{/if}
+					{#if e.path == ""}<li class="break-inside-avoid py-2 text-soft mid:py-0">{e.title}</li>{:else if "${e.group}/${e.slug}" == page}<li class="[column-span:all]"><a href={Site.url(e.path)} aria-current="page" class="-mr-(--m) -ml-[calc(var(--m)+var(--side))] block bg-[linear-gradient(var(--ink),var(--ink))] bg-[length:100%_24px] bg-center bg-no-repeat pr-(--m) pl-[calc(var(--m)+var(--side))] py-2 font-bold text-bg hover:no-underline focus-visible:-outline-offset-3 focus-visible:outline-bg mid:-mr-(--g) mid:py-0">{e.title}</a></li>{:else}<li class="break-inside-avoid"><a href={Site.url(e.path)} class="block py-2 mid:py-0">{e.title}</a></li>{/if}
 				{/each}
 			</ul>
 		</section>

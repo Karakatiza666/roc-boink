@@ -47,6 +47,8 @@ android {
             else if (providers.gradleProperty("releaseDebugSign").isPresent) signingConfig = signingConfigs.getByName("debug")
         }
     }
+    // apk.sh with APP_ICON or LAUNCH_IMAGE: resources of a build type replace those of src/main.
+    providers.gradleProperty("appRes").orNull?.let { dir -> listOf("debug", "release").forEach { sourceSets[it].res.directories += dir } }
     buildFeatures { compose = true }
     // One source of the applier: the JVM-tested core is the app's own code.
     sourceSets["main"].kotlin.directories += "../core/src/main/kotlin"

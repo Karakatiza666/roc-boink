@@ -605,6 +605,18 @@ pub fn gzipSize(a: Allocator, data: []const u8) !usize {
     return out.written().len;
 }
 
+/// The `flags` of a routed app's boot are a getter: runtime.js reads `flags` again at a restart
+/// after a trap, and the fresh instance has to get the address that the browser shows then.
+const flags_note = "  // Read at each mount: a restart after a trap gets the address of now.\n";
+/// The URL of an app with `urls(Hash)`, in a JavaScript template string.
+const hash_url = "${location.hash.slice(1) || '/'}";
+
+/// The URL of an app with path URLs (`base`, then the path, query and fragment), likewise.
+fn pathUrl(a: Allocator, base: []const u8) ![]const u8 {
+    const cut = if (std.mem.eql(u8, base, "/")) 0 else base.len;
+    return std.fmt.allocPrint(a, "${{location.pathname.slice({d}) || '/'}}${{location.search}}${{location.hash}}", .{cut});
+}
+
 /// `title`: the shell's own, for the pages of a static export that have none.
 fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name: []const u8, wasm_name: []const u8, addons: []const Addon, title: []const u8) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
@@ -613,33 +625,44 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     const routed = in.statics != null;
     const hash = in.web.urls == .hash;
     try o.print(a, "import {{ mount }} from '{s}{s}';\n", .{ here, runtime_name });
-    if (in.exported != null) {
+    if (in.exported) |x| {
         try o.appendSlice(a, "const root = document.getElementById('app');\n");
-    } else if (routed) try o.appendSlice(a, "const f = document.getElementById('boink-flags');\n");
-    if (routed and !hash) {
-        const cut = if (std.mem.eql(u8, in.web.base, "/")) 0 else in.web.base.len;
-        try o.print(a, "const at = location.pathname.slice({d}) || '/';\n", .{cut});
-    }
+        // ` 404` after the history index: the host has no file for this URL (`exportm.lost_mark`,
+        // routes.zig `pinned`). The mark is of the URL that the page was loaded with.
+        if (routed and x.pinned) try o.appendSlice(a, "const lost = document.querySelector('meta[name=\"boink-404\"]') && location.pathname.replace(/\\/$/, '');\n");
+    } else if (routed) try o.appendSlice(a,
+        \\const f = document.getElementById('boink-flags');
+        \\const served = f ? JSON.parse(f.textContent) : '';
+        \\let booted = false;
+        \\
+    );
     try o.appendSlice(a, "window.app = await mount({\n");
     if (rel) {
         try o.print(a, "  wasm: new URL('{s}{s}', import.meta.url).href,\n", .{ here, wasm_name });
     } else try o.print(a, "  wasm: '{s}{s}',\n", .{ here, wasm_name });
     try o.appendSlice(a, if (in.exported != null) "  root,\n" else "  root: document.getElementById('app'),\n");
+    const url = if (!routed) "" else if (hash) hash_url else try pathUrl(a, in.web.base);
     if (in.exported) |x| {
         // The page is in the file. In the empty shell there is nothing, or what the author wrote there:
-        // hydration takes that out. ` 404` after the history index: the
-        // host has no file for this URL (`exportm.lost_mark`, routes.zig `pinned`).
-        const mark = if (x.pinned) "${document.querySelector('meta[name=\"boink-404\"]') ? ' 404' : ''}" else "";
-        if (routed) try o.print(a, "  flags: `${{at}}${{location.search}}${{location.hash}}\\n${{history.state?.i ?? 0}}{s}`,\n", .{mark}) else try o.appendSlice(a, "  flags: '',\n");
+        // hydration takes that out.
+        const mark = if (x.pinned) "${location.pathname.replace(/\\/$/, '') === lost ? ' 404' : ''}" else "";
+        if (routed) try o.print(a, flags_note ++ "  get flags() {{\n    return `{s}\\n${{history.state?.i ?? 0}}{s}`;\n  }},\n", .{ url, mark }) else try o.appendSlice(a, "  flags: '',\n");
         try o.appendSlice(a, "  hydrate: root.hasChildNodes(),\n");
         if (try pagesOf(a, in)) |re| try o.print(a, "  pages: {s},\n", .{re});
         try o.print(a, "  title: {s},\n", .{try std.json.Stringify.valueAlloc(a, title, .{})});
     } else if (!routed) {
         try o.appendSlice(a, "  flags: '',\n");
-    } else if (hash) {
-        try o.appendSlice(a, "  flags: f ? JSON.parse(f.textContent) : `${location.hash.slice(1) || '/'}\\n${history.state?.i ?? 0}`,\n  hydrate: !!f,\n");
     } else {
-        try o.appendSlice(a, "  flags: f ? JSON.parse(f.textContent) : `${at}${location.search}${location.hash}\\n${history.state?.i ?? 0}`,\n  hydrate: !!f,\n");
+        // A server's flags (the URL, the index, then the root layout's text) are the first mount's.
+        // After a restart the URL and the index are those of now, and the server's text stays.
+        try o.print(a, flags_note ++
+            \\  get flags() {{
+            \\    if (f && !booted) return (booted = true), served;
+            \\    return [`{s}`, history.state?.i ?? 0, ...served.split('\n').slice(2)].join('\n');
+            \\  }},
+            \\  hydrate: !!f,
+            \\
+        , .{url});
     }
     try o.print(a, "  check: {s},\n", .{if (in.check) "true" else "false"});
     // `<base>:`; the same for every build of the app, whatever the hashes of the files.
@@ -963,19 +986,16 @@ fn bootSingle(a: Allocator, in: Input) ![]const u8 {
     const routed = in.statics != null;
     const urls_hash = in.web.urls == .hash;
     try o.appendSlice(a, "const b64 = document.getElementById('boink-wasm').textContent;\n");
-    if (routed and !urls_hash) {
-        const cut = if (std.mem.eql(u8, in.web.base, "/")) 0 else in.web.base.len;
-        // A page opened from disk keeps its route in the fragment (router.js says so once).
-        try o.print(a, "const at = location.protocol === 'file:' ? location.hash.slice(1) || '/' : (location.pathname.slice({d}) || '/') + location.search + location.hash;\n", .{cut});
-    }
     try o.appendSlice(a, "window.app = await mount({\n");
     try o.appendSlice(a, "  wasm: Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),\n");
     try o.appendSlice(a, "  root: document.getElementById('app'),\n");
     if (!routed) {
         try o.appendSlice(a, "  flags: '',\n");
-    } else if (urls_hash) {
-        try o.appendSlice(a, "  flags: `${location.hash.slice(1) || '/'}\\n${history.state?.i ?? 0}`,\n");
-    } else try o.appendSlice(a, "  flags: `${at}\\n${history.state?.i ?? 0}`,\n");
+    } else {
+        // A page opened from disk keeps its route in the fragment (router.js says so once).
+        const url = if (urls_hash) hash_url else try std.fmt.allocPrint(a, "${{location.protocol === 'file:' ? location.hash.slice(1) || '/' : `{s}`}}", .{try pathUrl(a, in.web.base)});
+        try o.print(a, flags_note ++ "  get flags() {{\n    return `{s}\\n${{history.state?.i ?? 0}}`;\n  }},\n", .{url});
+    }
     try o.print(a, "  check: {s},\n", .{if (in.check) "true" else "false"});
     // The file's name: Chromium gives every `file:` page one storage, so two files need two prefixes.
     try o.print(a, "  storagePrefix: '{s}:',\n", .{std.fs.path.stem(in.web.path)});
