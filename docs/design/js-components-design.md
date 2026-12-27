@@ -56,7 +56,7 @@ One file for each component is the normal case, here and for component files suc
 ```roc
 # Build.roc, only because the chart uses a package of npm
 build : Build
-build = Build.{ web: Web.site("dist"), npm: [{ name: "uplot", version: "1.6.32" }] }
+build = Build.{ web: Web.site("dist"), npm: Pnpm([{ name: "uplot", version: "1.6.32" }]) }
 ```
 
 ```js
