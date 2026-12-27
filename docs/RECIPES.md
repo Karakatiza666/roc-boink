@@ -86,7 +86,17 @@ A chart, an editor or a web component goes into a `.js` file beside the template
 | A library that draws into an element | `Chart.js` with `export default (node, props, send) => ({ update, destroy })` |
 | A web component, such as Shoelace or Web Awesome | `Switch.js` with `export default 'sl-switch';` |
 
-Boink does not bundle packages yet, so the file cannot import one. Copy the script of the package to `www/` and load it in `www/index.html`:
+Install the package and esbuild (`npm install @shoelace-style/shoelace`, `npm install --save-dev esbuild`), and import it in the file. Boink bundles it ([GUIDE](GUIDE.md#packages-in-a-component-file)):
+
+```js
+// Input.js
+import '@shoelace-style/shoelace/dist/themes/light.css';
+import '@shoelace-style/shoelace/dist/components/input/input.js';
+
+export default 'sl-input';
+```
+
+An app without npm copies the script of the library to `www/` and loads it in `www/index.html`:
 
 ```html
 <head>

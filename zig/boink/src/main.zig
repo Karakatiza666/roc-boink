@@ -53,6 +53,7 @@ const runnerm = @import("runner.zig");
 const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
+const bundlem = @import("bundle.zig");
 const sitem = @import("site.zig");
 const exportm = @import("export.zig");
 const rebuild = @import("rebuild.zig");
@@ -150,6 +151,8 @@ const Ctx = struct {
     app_dir: ?[]const u8 = null,
     /// A compile printed NEAR NAME: `boink check` exits 2.
     near_name: bool = false,
+    /// The component files that the templates use (jsfile.zig), for `boink check`.
+    js_files: std.ArrayList([]const u8) = .empty,
     /// The module and source name of the next `compileText`, when not its file's (RT3).
     compile_as: ?struct { module: []const u8, file: []const u8 } = null,
     /// `stageAt`: from the copy to the app (`../../`), for the `import "file"` lines of templates.
@@ -908,7 +911,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer for (d.items.items) |m| {
         if (std.mem.eql(u8, m.title, near.title)) ctx.near_name = true;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1869,6 +1872,7 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
         .dev = true,
     });
     try ctx.err.appendSlice(ctx.a, made.messages);
+    try devm.writeSources(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ plan.app_dir, ".boink", std.fs.path.stem(plan.app) }), made.sources, made.errors > 0);
     if (made.errors > 0) return 1;
     const site = try std.fs.path.join(ctx.a, &.{ dir, "site" });
     const cwd = Io.Dir.cwd();
@@ -2159,6 +2163,11 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir)) {
+        const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check });
+        try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
+        if (b.errors > 0) return 1;
+    }
     if (!std.mem.eql(u8, sub, "run")) return code;
     // roc check exits 2 for warnings only; roc run runs the app then too.
     if (code != 0 and code != 2) return code;

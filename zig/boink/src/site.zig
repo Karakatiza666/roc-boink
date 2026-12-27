@@ -41,6 +41,7 @@
 //! exactly those and no file of the user's.
 
 const std = @import("std");
+const bundlem = @import("bundle.zig");
 const jsfilem = @import("jsfile.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -102,7 +103,7 @@ fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     return out;
 }
 
-/// The `.js` files of the app directory that are components of the app: their mark is in the wasm.
+/// The `.js` and `.ts` files of the app directory that are components of the app: their mark is in the wasm.
 fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
     var out: std.ArrayList(Component) = .empty;
     if (std.mem.indexOf(u8, in.wasm, "boink:js/") == null) return out.items;
@@ -113,7 +114,7 @@ fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
         const name = jsfilem.componentName(e.name) orelse continue;
         const mark = try jsfilem.mark(a, name);
         if (std.mem.indexOf(u8, in.wasm, mark) == null) continue;
-        try out.append(a, .{ .name = try a.dupe(u8, name), .mark = mark, .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
+        try out.append(a, .{ .name = try a.dupe(u8, name), .mark = mark, .file = try a.dupe(u8, e.name), .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
     }
     std.mem.sort(Component, out.items, {}, struct {
         fn lt(_: void, x: Component, y: Component) bool {
@@ -126,12 +127,78 @@ fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
 /// The directory of the component files in the site of `boink dev`.
 pub const dev_js_dir = boink_dir ++ "/js";
 
-/// A component of a `.js` file (jsfile.zig): `Chart`, the value of `data-js` on its elements, its text.
-pub const Component = struct { name: []const u8, mark: []const u8, text: []const u8 };
+/// A component of a `.js` file (jsfile.zig).
+pub const Component = struct {
+    /// `Chart` for the file `Chart.js`.
+    name: []const u8,
+    file: []const u8,
+    /// The value of `data-js` on its elements.
+    mark: []const u8,
+    text: []const u8,
+    /// The URLs below `_boink/`, with a version in `boink dev` (`placeComponents`).
+    js: []const u8 = "",
+    css: ?[]const u8 = null,
+};
 
-/// The path of a component file below `_boink/`.
-fn componentPath(a: Allocator, in: Input, c: Component) ![]const u8 {
-    return if (in.dev) try std.fmt.allocPrint(a, "js/{s}.js", .{c.name}) else try hashed(a, c.name, c.text, "js");
+fn needsBundle(a: Allocator, components: []const Component) !bool {
+    for (components) |c| if (try jsfilem.needsBundle(a, c.file, c.text)) return true;
+    return false;
+}
+
+/// Run esbuild on the component files (bundle.zig), all of them, so that a file that two of them import is
+/// in the site one time. Null after an error, which `m` has.
+fn bundled(m: *Maker, mode: bundlem.Mode) !?bundlem.Made {
+    const names = try m.a.alloc([]const u8, m.in.components.len);
+    for (m.in.components, names) |c, *n| n.* = c.file;
+    const b = try bundlem.run(m.a, m.io, .{ .app_dir = m.in.app_dir, .name = m.in.name, .files = names, .mode = mode });
+    try m.out.appendSlice(m.a, b.messages);
+    m.errors += b.errors;
+    m.sources = b.sources;
+    return if (b.errors > 0) null else b;
+}
+
+/// The text of `npm-licenses.txt`; null when the bundle has no package.
+fn licensesOf(m: *Maker, b: bundlem.Made) !?[]const u8 {
+    if (b.packages.len == 0) return null;
+    const l = try bundlem.licenses(m.a, m.io, m.in.app_dir, b.packages);
+    try m.out.appendSlice(m.a, l.messages);
+    return l.text;
+}
+
+/// Put the component files into the site and set their URLs. A file that imports nothing goes in as it is,
+/// so an app with only such files needs no esbuild.
+fn placeComponents(m: *Maker) !void {
+    const a = m.a;
+    const dir = if (m.in.dev) dev_js_dir else boink_dir;
+    const components = try a.dupe(Component, m.in.components);
+    m.in.components = components;
+    if (!try needsBundle(a, components)) {
+        for (components) |*c| {
+            const name = if (m.in.dev) try std.fmt.allocPrint(a, "{s}.js", .{c.name}) else try hashed(a, c.name, c.text, "js");
+            c.js = try componentUrl(m, name, c.text);
+            try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, name }), c.text, "");
+        }
+        return;
+    }
+    const b = try bundled(m, if (m.in.dev) .dev else .site) orelse return;
+    for (b.files) |f| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, f.path }), f.data, "");
+    for (components, b.entries) |*c, e| {
+        c.js = try componentUrl(m, e.js, dataOf(b.files, e.js));
+        if (e.css) |css| c.css = try componentUrl(m, css, dataOf(b.files, css));
+    }
+    if (!m.in.dev) if (try licensesOf(m, b)) |text| try m.put(licenses_file, text, "");
+}
+
+const licenses_file = "npm-licenses.txt";
+
+fn dataOf(files: []const bundlem.File, path: []const u8) []const u8 {
+    for (files) |f| if (std.mem.eql(u8, f.path, path)) return f.data;
+    unreachable;
+}
+
+/// `boink dev`: the text of the boot tells a new version of a file, which has no hash in its name.
+fn componentUrl(m: *Maker, name: []const u8, data: []const u8) ![]const u8 {
+    return if (m.in.dev) try std.fmt.allocPrint(m.a, "js/{s}?v={s}", .{ name, try hash8(m.a, data) }) else name;
 }
 
 fn addonOf(platform: Platform, name: []const u8) ?usize {
@@ -141,9 +208,22 @@ fn addonOf(platform: Platform, name: []const u8) ?usize {
 
 /// The start of js.js, which loads a component file when an element of it is in the page.
 fn startJs(a: Allocator, o: *std.ArrayList(u8), in: Input, here: []const u8, js_name: []const u8) !void {
+    const has_css = for (in.components) |c| {
+        if (c.css != null) break true;
+    } else false;
+    // The stylesheet comes first, because a library may measure its element at the start.
+    if (has_css) try o.appendSlice(a,
+        \\const css = (path) => new Promise((done) => {
+        \\  const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL(path, import.meta.url), onload: done, onerror: done });
+        \\  document.head.append(link);
+        \\});
+        \\
+    );
     try o.print(a, "(await import('{s}{s}')).start(document.getElementById('app'), {{\n", .{ here, js_name });
-    // `boink dev`: the text of the boot tells a new version of a file, which has no hash in its name.
-    for (in.components) |c| try o.print(a, "  '{s}': () => import('{s}{s}{s}'),\n", .{ c.mark, here, try componentPath(a, in, c), if (in.dev) try std.fmt.allocPrint(a, "?v={s}", .{try hash8(a, c.text)}) else "" });
+    for (in.components) |c| {
+        try o.print(a, "  '{s}': ", .{c.mark});
+        if (c.css) |css| try o.print(a, "async () => (await css('{s}{s}'), import('{s}{s}')),\n", .{ here, css, here, c.js }) else try o.print(a, "() => import('{s}{s}'),\n", .{ here, c.js });
+    }
     try o.appendSlice(a, "});\n");
 }
 
@@ -184,6 +264,8 @@ pub const Made = struct {
     /// The messages of the site (Roc's format), and how many are errors.
     messages: []const u8 = "",
     errors: u32 = 0,
+    /// The files of the app in the bundle of its components (`bundle.Made.sources`), for `boink dev`.
+    sources: []const []const u8 = &.{},
     /// The static pages written, `/` not among them.
     pages: usize = 0,
     /// The host configs of `.boink/<app>/hosts/` (paths from that directory), the routes that
@@ -213,6 +295,7 @@ const Maker = struct {
     app_hosts: hostsm.AppRules = .{},
     /// A `Web.single` file: no host configs, so `www/hosts/` and the names of host configs are files like any.
     single: bool = false,
+    sources: []const []const u8 = &.{},
 
     fn fail(m: *Maker, file: []const u8, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
         var d: diagm.Diag = .{ .gpa = m.a, .file = file, .src = "" };
@@ -263,8 +346,9 @@ fn prefixOf(a: Allocator, in: Input) ![]const u8 {
 
 /// The site of `in`: the files and the messages. `.errors > 0` writes nothing.
 pub fn make(a: Allocator, io: Io, all: Input) !Made {
-    const in = try usedAddons(a, io, all);
-    var m: Maker = .{ .a = a, .io = io, .in = in };
+    var m: Maker = .{ .a = a, .io = io, .in = try usedAddons(a, io, all) };
+    try placeComponents(&m);
+    const in = m.in;
     const rel = in.statics == null and std.mem.eql(u8, in.web.base, "/");
     const prefix = try prefixOf(a, in);
 
@@ -311,7 +395,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
             \\
         , .{ tags.csp, in.name, tags.links, try std.mem.concat(a, u8, &.{ css.items, tags.script }) });
     };
-    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors };
+    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = m.sources };
 
     // A route whose `pages` a static export writes has no rewrite: another value is a 404.
     var dynamics: std.ArrayList(hostsm.Pattern) = .empty;
@@ -371,7 +455,6 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, runtime_name }), in.platform.runtime, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, wasm_name }), in.wasm, "");
     for (in.platform.addons, addon_files.items) |ad, name| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name.text }), ad.text, "");
-    for (in.components) |c| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, try componentPath(a, in, c) }), c.text, "");
     var hosts_made: hostsm.Out = .{};
     {
         var hashed_files: std.ArrayList([]const u8) = .empty;
@@ -391,7 +474,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         for (hosts_made.site) |f| try m.put(f.path, f.data, "");
     }
     for (www.items) |f| try m.put(f.path, f.data, try std.fs.path.join(a, &.{ www_dir, f.path }));
-    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors };
+    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = m.sources };
     std.mem.sort(File, m.files.items, {}, struct {
         fn lt(_: void, x: File, y: File) bool {
             return std.mem.lessThan(u8, x.path, y.path);
@@ -405,6 +488,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     return .{
         .files = m.files.items,
         .messages = m.out.items,
+        .sources = m.sources,
         .exported = in.exported != null,
         .unrendered = unrendered.items,
         .empty_404 = if (in.exported) |x| x.lost == null else true,
@@ -883,13 +967,16 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
         if (try stripExports(&m, file, ad.text)) |s| try adds.append(a, s);
     }
     var bodies: std.ArrayList([]const u8) = .empty;
-    for (in.components) |c| {
-        const file = try std.fmt.allocPrint(a, "{s}.js", .{c.name});
+    var bundle: ?bundlem.Made = null;
+    if (try needsBundle(a, in.components)) {
+        bundle = try bundled(&m, .single);
+        for (in.components) |c| try bodies.append(a, try std.fmt.allocPrint(a, "return " ++ bundlem.single_name ++ ".{s}();\n", .{c.name}));
+    } else for (in.components) |c| {
         var why: []const u8 = "";
-        if (try jsfilem.asBody(a, c.text, &why)) |body| try bodies.append(a, body) else try m.fail(file, "WEB SINGLE", "`{s}` cannot go into the one file: {s}.", .{ file, why });
+        if (try jsfilem.asBody(a, c.text, &why)) |body| try bodies.append(a, body) else try m.fail(c.file, "WEB SINGLE", "`{s}` cannot go into the one file: {s}.", .{ c.file, why });
     }
     if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail("js.js", "WEB SINGLE", "The web platform of this app has no js.js, which starts the components of `.js` files. Use a newer release of the platform.", .{});
-    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors };
+    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = m.sources };
 
     // The CSS of `www/`, in name order, and the files that it and the template name.
     const used = try a.alloc(bool, www.items.len);
@@ -900,6 +987,11 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
         try css.appendSlice(a, try inlineCss(a, f.data, "", www.items, used));
         if (!std.mem.endsWith(u8, css.items, "\n")) try css.append(a, '\n');
     };
+    var licenses: []const u8 = "";
+    if (bundle) |x| {
+        for (x.files) |f| if (std.mem.eql(u8, f.path, bundlem.single_css)) try css.appendSlice(a, f.data);
+        if (try licensesOf(&m, x)) |text| licenses = try std.fmt.allocPrint(a, "<script type=\"text/plain\" id=\"npm-licenses\">\n{s}</script>\n", .{try replaceAll(a, text, "</script", "<\\/script")});
+    }
     const style = if (css.items.len == 0) "" else try std.fmt.allocPrint(a, "<style>\n{s}</style>\n", .{try replaceAll(a, css.items, "</style", "<\\/style")});
     const page: ?[]const u8 = if (template) |t| try inlineTemplate(a, t, www.items, used) else null;
 
@@ -921,6 +1013,7 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     try js.appendSlice(a, "};\n");
     try js.appendSlice(a, try bootSingle(a, in));
     if (in.components.len > 0) {
+        if (bundle) |x| try js.appendSlice(a, dataOf(x.files, bundlem.single_js));
         try js.appendSlice(a, "(await addons.js()).start(document.getElementById('app'), {\n");
         for (in.components, bodies.items) |c, body| try js.print(a, "  '{s}': async () => {{\n{s}  }},\n", .{ c.mark, body });
         try js.appendSlice(a, "});\n");
@@ -936,7 +1029,7 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     const own_csp = if (template) |t| hasCsp(t) else false;
     const csp: []const u8 = if (own_csp) "" else try std.fmt.allocPrint(a, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'sha256-{s}' 'wasm-unsafe-eval';{s} object-src 'none'; base-uri 'none'\">\n", .{ enc.encode(&hb, &sum), workerSrc(in.platform) });
     const wb = try a.alloc(u8, enc.calcSize(in.wasm.len));
-    const scripts = try std.fmt.allocPrint(a, "<script type=\"application/octet-stream\" id=\"boink-wasm\">{s}</script>\n<script type=\"module\">{s}</script>\n", .{ enc.encode(wb, in.wasm), module });
+    const scripts = try std.fmt.allocPrint(a, "<script type=\"application/octet-stream\" id=\"boink-wasm\">{s}</script>\n<script type=\"module\">{s}</script>\n{s}", .{ enc.encode(wb, in.wasm), module, licenses });
 
     const html: []const u8 = if (page) |t| blk: {
         const head = ifind(t, "</head>", 0).?;

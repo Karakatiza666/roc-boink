@@ -7,6 +7,24 @@
 `Chart.js` and `Chart.boink` are both here, and `<Chart>` can be one of them only. Rename one.
 
 exit 1
+== Chart.js beside Chart.ts
+── ● JS NAME ── Page.boink:2:1
+
+2 | import Chart
+    ^
+
+`Chart.js` and `Chart.ts` are both here, and `<Chart>` can be one of them only. Rename one.
+
+exit 1
+== no import of a .ts file
+── ● JS IMPORT ── Page.boink:7:2
+
+7 | <Chart n={n} />
+     ^
+
+`<Chart>` is the file `Chart.ts`. Add `import Chart` to the `<script>`.
+
+exit 1
 == Chart.js beside Chart.roc: the import is the Roc module
 exit 0
 == no import
@@ -82,32 +100,11 @@ exit 1
 
 exit 1
 == a package
-── ● JS IMPORT ── Page.boink:7:2
-
-7 | <Chart />
-     ^
-
-`Chart.js` imports the package `uplot`. boink does not bundle packages yet: a later version does. Until then `Chart.js` has all of its code, or `www/index.html` loads a script that gives the library a global name.
-
-exit 1
+exit 0
 == a package, by a call
-── ● JS IMPORT ── Page.boink:7:2
-
-7 | <Chart />
-     ^
-
-`Chart.js` imports the package `@acme/lib`. boink does not bundle packages yet: a later version does. Until then `Chart.js` has all of its code, or `www/index.html` loads a script that gives the library a global name.
-
-exit 1
+exit 0
 == another file
-── ● JS IMPORT ── Page.boink:7:2
-
-7 | <Chart />
-     ^
-
-`Chart.js` imports `./other.js`. boink puts a component file into the site as it is, so it cannot import another file yet: a later version bundles the files. Write the code in `Chart.js`.
-
-exit 1
+exit 0
 == a package of templates
 ── ● JS PACKAGE ── Page.boink:7:2
 

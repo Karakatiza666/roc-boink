@@ -2901,17 +2901,50 @@ The type of the bind decides what `send` can write. A value of another type chan
 
 ### Files
 
-- The file has all of its code. An `import` in it is the error JS IMPORT: Boink does not bundle packages yet.
+- A file that imports nothing goes into the site as it is, and needs no other tool. A file that imports a package, another file or CSS is bundled: see [Packages](#packages-in-a-component-file).
 - The page loads a file when the first element of it is in the page. `boink build` writes it as `_boink/Chart.<hash>.js`. `Web.single` puts it into the one file. There, `export` can only be before a declaration or `default`.
 - `boink dev` builds again and reloads the page when you save the file.
 - In a static export the page has the content between the tags of a function component. The function starts in the browser.
 - Only the web runs JavaScript. Blitz, DVUI, macOS and the phones show the content between the tags, with the warning JS PLATFORM. Without content it is an error.
 - A component file of a package does not work yet (JS PACKAGE). Put the file into the app.
 
+### Packages in a component file
+
+A component file can import npm packages, files of the app, and CSS. It can also be TypeScript, as `Chart.ts`.
+
+```sh
+npm install uplot
+npm install --save-dev esbuild
+```
+
+```js
+// Chart.js
+import uPlot from 'uplot';
+import 'uplot/dist/uPlot.min.css';
+
+export default (node, { data }) => {
+  const plot = new uPlot({ width: 600, height: 300, series: [{}, { stroke: 'teal' }] }, data, node);
+  return { update: ({ data }) => plot.setData(data), destroy: () => plot.destroy() };
+};
+```
+
+- Boink bundles with the esbuild in the `node_modules/` beside `app.roc`. It installs nothing and does not run Node.js. The esbuild must be inside the directory of the app.
+- As soon as one file in use imports something, all component files in use are bundled together. Code that two of them import is in the site one time.
+- `boink build` minifies the files and writes them to `_boink/` with a hash in each name. A stylesheet that a file imports loads before the component starts, and its fonts and pictures are files of the site too.
+- `Web.single` puts the scripts, the stylesheets and their pictures into the one file. All stylesheets apply from the start.
+- `boink dev` builds again when you save a file that a component imports, and when you install a package.
+- `boink check` finds a wrong import when the app has esbuild.
+- esbuild removes the types of a `.ts` file and does not check them.
+- A stylesheet that comes only through `import()` inside a component file does not load. Import it at the top of the file.
+- The site has `npm-licenses.txt` with the licences of the packages in the bundle. In `Web.single` they are in the element `#npm-licenses`.
+
 | Message | Cause |
 |---|---|
-| JS NAME | `Chart.js` and `Chart.boink` are both there |
-| JS IMPORT | A tag without its `import`, an `import` with another name, or an `import` in the file |
+| JS NAME | Two of `Chart.js`, `Chart.ts` and `Chart.boink` are there |
+| JS IMPORT | A tag without its `import`, or an `import` with another name. In a component file, a package that is not installed, or a file that is not there |
+| NPM TOOL | A component file needs esbuild, and the app has none for this system. The message has the command |
+| JS BUNDLE | Another error of esbuild, such as wrong syntax |
+| NPM LICENSE (warning) | A package in the bundle has no licence file |
 | JS DEFAULT | No default export, or one that is no function and no name of a web component |
 | JS TAG (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded |
 | JS EVENT, JS PROP | An `on<event>` on a function component. A prop that is no field name, or a name that is there two times |

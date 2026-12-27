@@ -1,0 +1,93 @@
+== no esbuild
+── ● NPM TOOL ── Late.js:1:1
+1 | import bare from 'bare';
+    ^
+A component file of this app has an `import` or is TypeScript, so boink bundles these files with esbuild, and the app has no esbuild. Run `npm install --save-dev esbuild` in the directory of the app.
+exit 1
+== no esbuild, with the lock file of pnpm
+── ● NPM TOOL ── Late.js:1:1
+1 | import bare from 'bare';
+    ^
+A component file of this app has an `import` or is TypeScript, so boink bundles these files with esbuild, and the app has no esbuild. Run `pnpm add --save-dev esbuild` in the directory of the app.
+exit 1
+== package.json has esbuild, and it is not installed
+── ● NPM TOOL ── Late.js:1:1
+1 | import bare from 'bare';
+    ^
+A component file of this app has an `import` or is TypeScript, so boink bundles these files with esbuild, and the app has no esbuild. Run `npm install` in the directory of the app.
+exit 1
+== esbuild without its program
+── ● NPM TOOL ── Late.js:1:1
+1 | import bare from 'bare';
+    ^
+`node_modules/esbuild` has no program for this system (`@esbuild/<system>/bin/esbuild`). Install the packages again on this system, with the optional ones: `npm install`.
+exit 1
+== esbuild is a link that leaves the app
+── ● NPM TOOL ── Late.js:1:1
+1 | import bare from 'bare';
+    ^
+The esbuild in `node_modules/` is a link that leaves the directory of the app, and boink starts only a program inside it. Run `npm install --save-dev esbuild` in the directory of the app.
+exit 1
+== check without esbuild
+No errors found in 95ms for .tmp/js-bundle/messages/x/app/app.roc
+exit 0
+== no import: no esbuild
+exit 0
+== a package that is not installed
+── ● JS IMPORT ── Lines.js:1:15
+1 | import x from '@acme/none/x.js';
+                  ^
+The package `@acme/none` is not installed. Run `npm install @acme/none` in the directory of the app.
+exit 1
+== check finds it too
+No errors found in 105ms for .tmp/js-bundle/wrong/x/app/app.roc
+── ● JS IMPORT ── Lines.js:1:15
+1 | import x from '@acme/none/x.js';
+                  ^
+The package `@acme/none` is not installed. Run `npm install @acme/none` in the directory of the app.
+exit 1
+== a path that the package does not have
+── ● JS IMPORT ── Lines.js:1:8
+1 | import '@acme/lines/none.css';
+           ^
+The package `@acme/lines` is installed, and it has no `@acme/lines/none.css` that a file can import.
+exit 1
+== a file that is not there
+── ● JS IMPORT ── Lines.js:1:8
+1 | import './lib/none.js';
+           ^
+There is no file `./lib/none.js`.
+exit 1
+== a module of Node.js
+── ● JS IMPORT ── Lines.js:1:8
+1 | import 'node:fs';
+           ^
+`node:fs` is a module of Node.js, and a browser does not have it.
+exit 1
+== a name that the package does not export
+── ● JS BUNDLE ── Lines.js:1:10
+1 | import { none } from '@acme/lines'; none();
+             ^
+esbuild: No matching export in "node_modules/@acme/lines/index.js" for import "none"
+exit 1
+== a syntax error
+── ● JS BUNDLE ── Lines.js:1:11
+1 | const a = ;
+              ^
+esbuild: Unexpected ";"
+exit 1
+== the package without a licence file
+── ○ NPM LICENSE ── node_modules/bare/package.json:1:1
+1 | 
+    ^
+bare 0.1.0 has no licence file, and the licence in its package.json is: not given. Find out what you must publish with the site.
+exit 0
+== check of a good app
+No errors found in 112ms for .tmp/js-bundle/wrong/x/app/app.roc
+exit 0
+== the program of esbuild is a link that leaves the app
+── ● NPM TOOL ── Late.js:1:1
+1 | import bare from 'bare';
+    ^
+The esbuild in `node_modules/` is a link that leaves the directory of the app, and boink starts only a program inside it. Run `npm install --save-dev esbuild` in the directory of the app.
+exit 1

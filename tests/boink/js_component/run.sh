@@ -19,6 +19,10 @@ good='export default (node, props, send) => ({});'
 
 file Chart.js "$good"; file Chart.boink '<p></p>'
 case_ 'Chart.js beside Chart.boink' '<Chart n={n} />'
+file Chart.js "$good"; file Chart.ts "$good"
+case_ 'Chart.js beside Chart.ts' '<Chart n={n} />'
+file Chart.ts "$good"
+imports='' case_ 'no import of a .ts file' '<Chart n={n} />'
 file Chart.js "$good"; file Chart.roc 'Chart :: [].{}'
 case_ 'Chart.js beside Chart.roc: the import is the Roc module' '<p>{n}</p>'
 file Chart.js "$good"
