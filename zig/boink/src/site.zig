@@ -971,6 +971,48 @@ pub fn write(a: Allocator, io: Io, out_dir: []const u8, manifest: []const u8, fi
     try cwd.writeFile(io, .{ .sub_path = manifest, .data = list.items });
 }
 
+/// The files `names` of `files` in the directory `dir`, which has nothing else: a file that is as it was
+/// is not written, and one that is not in `names` goes.
+pub fn writeChanged(a: Allocator, io: Io, dir: []const u8, files: []const File, names: []const []const u8) !void {
+    const cwd = Io.Dir.cwd();
+    var want: std.StringHashMapUnmanaged([]const u8) = .empty;
+    for (files) |f| try want.put(a, f.path, f.data);
+    var keep: std.StringHashMapUnmanaged(void) = .empty;
+    try cwd.createDirPath(io, dir);
+    for (names) |n| {
+        const data = want.get(n) orelse continue;
+        if ((try keep.getOrPut(a, n)).found_existing) continue;
+        const p = try std.fs.path.join(a, &.{ dir, n });
+        if (cwd.readFileAlloc(io, p, a, .limited(1 << 30))) |old| {
+            if (std.mem.eql(u8, old, data)) continue;
+        } else |_| if (std.fs.path.dirname(p)) |d| try cwd.createDirPath(io, d);
+        // Whole or not at all, for a request that comes now.
+        const tmp = try std.fmt.allocPrint(a, "{s}.tmp", .{p});
+        try cwd.writeFile(io, .{ .sub_path = tmp, .data = data });
+        try cwd.rename(tmp, cwd, p, io);
+    }
+    try sweep(a, io, dir, "", &keep);
+}
+
+fn sweep(a: Allocator, io: Io, dir: []const u8, rel: []const u8, keep: *const std.StringHashMapUnmanaged(void)) !void {
+    var gone: std.ArrayList([]const u8) = .empty;
+    var d = try Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ dir, rel }), .{ .iterate = true });
+    defer d.close(io);
+    var it = d.iterate();
+    while (try it.next(io)) |e| {
+        const name = if (rel.len == 0) try a.dupe(u8, e.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ rel, e.name });
+        if (e.kind == .directory) {
+            try sweep(a, io, dir, name, keep);
+            // Only an empty one goes.
+            try gone.append(a, name);
+        } else if (!keep.contains(name)) try gone.append(a, name);
+    }
+    for (gone.items) |n| {
+        const p = try std.fs.path.join(a, &.{ dir, n });
+        Io.Dir.cwd().deleteFile(io, p) catch Io.Dir.cwd().deleteDir(io, p) catch {};
+    }
+}
+
 /// The build summary: `site: dist/ (index.html, 3 static pages, 404.html; 200 rewrites for
 /// posts/[id=U64])`, with `.export` `site: dist/ (168 pages rendered, 404.html)` and a line for each
 /// page that is not rendered; the host configs written, the files to merge and what a host cannot do.
@@ -1401,6 +1443,26 @@ test "site write: the manifest removes what boink wrote, never a user's file or 
     for ([_][]const u8{ "dist/old.css", "dist/a..b.js", "dist/_boink/app.1.wasm", "dist/_boink" }) |f|
         try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, f, .{}));
     for ([_][]const u8{ "dist/mine.txt", "outside.txt", "dist/index.html" }) |f| _ = try tmp.dir.statFile(io, f, .{});
+}
+
+test "writeChanged: a changed page is written, an equal one is not, a page that is gone goes" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/pages", .{tmp.sub_path});
+    const one = [_]File{ .{ .path = "a.html", .data = "a" }, .{ .path = "docs/b.html", .data = "b" }, .{ .path = "x.js", .data = "x" } };
+    try writeChanged(a, io, dir, &one, &.{ "a.html", "docs/b.html", "none.html" });
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "pages/x.js", .{}));
+    try std.testing.expectEqualStrings("b", try tmp.dir.readFileAlloc(io, "pages/docs/b.html", a, .limited(9)));
+    const inode = (try tmp.dir.statFile(io, "pages/a.html", .{})).inode;
+    const two = [_]File{ .{ .path = "a.html", .data = "a" }, .{ .path = "c.html", .data = "c" } };
+    try writeChanged(a, io, dir, &two, &.{ "a.html", "c.html" });
+    try std.testing.expectEqual(inode, (try tmp.dir.statFile(io, "pages/a.html", .{})).inode);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "pages/docs", .{}));
+    try std.testing.expectEqualStrings("c", try tmp.dir.readFileAlloc(io, "pages/c.html", a, .limited(9)));
 }
 
 test "site: the origin of an export: canonical links, sitemap.xml, and the app's own sitemap.xml" {

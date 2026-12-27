@@ -8,6 +8,7 @@ const diagm = @import("diag.zig");
 const srcmap = @import("srcmap.zig");
 const scopem = @import("scope.zig");
 const urls = @import("urls");
+const statichtml = @import("statichtml.zig");
 const schemam = @import("schema.zig");
 const knownm = @import("known.zig");
 const loadsm = @import("loads.zig");
@@ -1629,6 +1630,9 @@ pub const Options = struct {
     /// The app exports its pages: what static.zig found in this template. `browser`: a static
     /// element is empty, `whole` (the export): it has its content; both have the mark.
     static: ?Static = null,
+    /// The export program: each largest subtree with no hole goes here as HTML, and the module has a
+    /// placeholder in its place (statichtml.zig).
+    static_html: ?*statichtml.Parts = null,
     /// Tests of report notes (D9): a note on the first line of the generated module.
     probe_note: bool = false,
     /// Tests of SR1: the recursive parts of the analysis go here.
@@ -1652,6 +1656,9 @@ pub const Static = struct {
     merges: []const Merge = &.{},
     /// Every title of the app is static, so none is in the wasm.
     titles: bool = false,
+    /// Only static content uses this component, so nothing of its markup is in the wasm. Its module has
+    /// an empty element: it is the same after an edit of the text, and roc need not run (`boink dev`).
+    gone: bool = false,
 
     /// Cases `from..to` (`to` not included) of the `{#match}` at `match`: each body is a component
     /// that is only a static `<tag>` with no attributes, so they are one case in the browser.
@@ -15152,6 +15159,132 @@ pub const Gen = struct {
         return out.toOwnedSlice(g.a);
     }
 
+    // ---- static text kept out of Roc (Options.static_html) ----
+
+    /// Takes the static parts out of `n`, in a place of namespace `ns`. `rows`: a `<tr>` can be a
+    /// part here. `View.el` looks for the rows among the children of a `<table>`, also in blocks and
+    /// at the root of a component.
+    fn partsOut(g: *Gen, n: *VNode, ns: statichtml.Ns, rows: bool) E!void {
+        switch (n.*) {
+            .el => |*el| {
+                if (rows or !std.mem.eql(u8, el.tag, "tr")) if (try g.staticNode(n.*)) |x|
+                    if (try g.partFor(&.{x}, ns, el.pos)) |p| {
+                        n.* = p;
+                        return;
+                    };
+                if (statichtml.stays(el.tag) or statichtml.isRawText(el.tag)) return;
+                const at = ns.of(el.tag).kids(el.tag);
+                if (std.mem.eql(u8, el.tag, "table")) {
+                    for (el.kids) |*k| try g.partsOut(k, at, false);
+                    return;
+                }
+                // Neighbours with no hole are one part: the text around a live component.
+                var out: std.ArrayList(VNode) = .empty;
+                var i: usize = 0;
+                while (i < el.kids.len) {
+                    var run: std.ArrayList(statichtml.Node) = .empty;
+                    var e = i;
+                    var pos: ?u32 = null;
+                    while (e < el.kids.len) : (e += 1) {
+                        try run.append(g.a, try g.staticNode(el.kids[e]) orelse break);
+                        if (el.kids[e] == .el and pos == null) pos = el.kids[e].el.pos;
+                    }
+                    // A text alone costs no more than a placeholder.
+                    if (pos != null and e - i > 1) if (try g.partFor(run.items, at, pos.?)) |p| {
+                        try out.append(g.a, p);
+                        i = e;
+                        continue;
+                    };
+                    for (el.kids[i..@max(e, i + 1)]) |*k| {
+                        try g.partsOut(k, at, true);
+                        try out.append(g.a, k.*);
+                    }
+                    i = @max(e, i + 1);
+                }
+                el.kids = out.items;
+            },
+            .show => |x| try g.partsOut(x.kid, ns, rows),
+            // The kid of a lazy each is the record of its options (`lowerLazy`).
+            .each => |x| if (x.by == null or x.by.?.kind != 3) try g.partsOut(x.kid, ns, rows),
+            .switch_ => |x| for (x.branches) |*b| try g.partsOut(b, ns, rows),
+            .key => |x| try g.partsOut(x.kid, ns, rows),
+            .await_ => |x| try g.partsOut(x.pending, ns, rows),
+            .slot => |x| if (x.fallback) |f| {
+                for (f) |*k| try g.partsOut(k, ns, rows);
+            },
+            .comp => |x| if (x.give) |give| for (give) |gv| if (gv.roots) |roots| {
+                // The component says where they go.
+                for (roots) |*k| try g.partsOut(k, .any, false);
+            },
+            .text, .text_of, .raw, .sub, .value, .rec, .note => {},
+        }
+    }
+
+    /// The placeholder of `nodes`; null when they stay.
+    fn partFor(g: *Gen, nodes: []const statichtml.Node, ns: statichtml.Ns, pos: u32) E!?VNode {
+        const ps = g.opts.static_html.?;
+        const name = try ps.add(g.a, nodes, ns) orelse return null;
+        const attrs = try g.a.dupe(AttrIR, &.{.{ .static = .{ .name = ps.mark, .lit = try g.strLit(name) } }});
+        return .{ .el = .{ .tag = statichtml.holder, .attrs = attrs, .kids = &.{}, .pos = pos } };
+    }
+
+    /// `n` with the texts as they are, when it has no hole, handler, block or component.
+    fn staticNode(g: *Gen, n: VNode) E!?statichtml.Node {
+        switch (n) {
+            .text => |t| return .{ .text = try strOf(g.a, t) orelse return null },
+            .el => |el| {
+                if (statichtml.stays(el.tag)) return null;
+                const attrs = try g.a.alloc(statichtml.Attr, el.attrs.len);
+                for (el.attrs, attrs) |at, *x| switch (at) {
+                    .static => |s| x.* = .{ .name = s.name, .value = try strOf(g.a, s.lit) orelse return null },
+                    .hole, .on, .call => return null,
+                };
+                if (std.mem.eql(u8, el.tag, "table")) for (el.kids) |k| if (k == .text and !plainBlank(k.text)) return null;
+                const own = try g.builtKids(el);
+                const kids = try g.a.alloc(statichtml.Node, own.len);
+                for (own, kids) |k, *x| x.* = try g.staticNode(k) orelse return null;
+                return .{ .el = .{ .tag = el.tag, .attrs = attrs, .kids = kids } };
+            },
+            else => return null,
+        }
+    }
+
+    /// Whether the literal of a text in a `<table>` is spaces, or has a letter of ASCII: then
+    /// `isBlankNode` and Roc's `Str.trim` agree about it.
+    fn plainBlank(lit: []const u8) bool {
+        const t = lit[1 .. lit.len - 1];
+        if (std.mem.trim(u8, t, " ").len == 0) return true;
+        for (t) |c| {
+            if (c == '\\') return false;
+            if (c > ' ' and c < 0x7f) return true;
+        }
+        return false;
+    }
+
+    /// The text of a Roc string literal as `strLit` writes it. Null: another one.
+    fn strOf(a: Allocator, lit: []const u8) E!?[]const u8 {
+        if (lit.len < 2 or lit[0] != '"' or lit[lit.len - 1] != '"') return null;
+        const t = lit[1 .. lit.len - 1];
+        var o: std.ArrayList(u8) = .empty;
+        var i: usize = 0;
+        while (i < t.len) : (i += 1) switch (t[i]) {
+            '"', '$' => return null,
+            '\\' => {
+                i += 1;
+                if (i == t.len) return null;
+                try o.append(a, switch (t[i]) {
+                    '\\', '"', '$' => t[i],
+                    'n' => '\n',
+                    't' => '\t',
+                    'r' => '\r',
+                    else => return null,
+                });
+            },
+            else => try o.append(a, t[i]),
+        };
+        return o.items;
+    }
+
     /// The browser's version: the cases that `ci` is one with (`Static.Merge`).
     fn mergedCase(g: *const Gen, m: *const parse.Match, ci: usize) ?Static.Merge {
         const st = g.opts.static orelse return null;
@@ -18800,7 +18933,9 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     if (opts.rec_out) |o| o.* = g.rec_parts;
     try selfed;
     try planned;
-    if (opts.static) |st| if (opts.output == .browser) emptyStatic(st, file.nodes);
+    if (opts.static) |st| if (opts.output == .browser) {
+        if (st.gone) emptyAll(src, file.nodes) else emptyStatic(st, file.nodes);
+    };
     // One root node (snippet definitions aside).
     var roots: std.ArrayList(*const parse.Node) = .empty;
     for (file.nodes) |*n| {
@@ -18857,7 +18992,16 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
         }
     }
     try g.nearNames();
-    var out = try g.emit(lowered[0], file.scripts, infos.items);
+    var root = lowered[0];
+    if (opts.static_html) |out_of| {
+        out_of.begin(opts.module);
+        // A part does not know how deep in the page it is, and a page has a limit (View.render_at).
+        if (g.rec_parts.items.len == 0) {
+            try g.partsOut(&root, .any, false);
+            for (g.parts.items) |*x| try g.partsOut(&x.tree, .any, false);
+        }
+    }
+    var out = try g.emit(root, file.scripts, infos.items);
     out.route = route_fns;
     return out;
 }
@@ -18888,6 +19032,28 @@ fn emptyStatic(st: Static, ns: []parse.Node) void {
             for ([_]?parse.AwaitPart{ x.then_, x.catch_ }) |part| if (part) |t| emptyStatic(st, t.body);
         },
         .text, .expr, .const_ => {},
+    };
+}
+
+/// The outermost elements lose their content and their attributes (`Static.gone`). A component's use
+/// stays: it can need its props and content.
+fn emptyAll(src: []const u8, ns: []parse.Node) void {
+    for (ns) |*n| switch (n.*) {
+        .element => |*el| if (el.load == null and std.ascii.isLower(src[el.tag.start]) and !std.mem.startsWith(u8, el.tag.text(src), "boink:")) {
+            el.kids = &.{};
+            el.attrs = &.{};
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| emptyAll(src, arm.body);
+            if (x.else_) |e| emptyAll(src, e);
+        },
+        .each => |x| {
+            emptyAll(src, x.body);
+            if (x.else_) |e| emptyAll(src, e);
+        },
+        .key => |x| emptyAll(src, x.body),
+        .match_ => |x| for (x.cases) |c| emptyAll(src, c.body),
+        .snippet, .render, .await_, .text, .expr, .const_ => {},
     };
 }
 
@@ -24338,4 +24504,60 @@ test "static export: a static element is empty in the browser's version and mark
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = one };
     const out = try compile(a, one, .{ .file = "M.boink", .module = "M", .output = .browser, .static = .{ .titles = true } }, &d);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "View.text(\"\")") != null);
+}
+
+test "static text kept out of Roc: what is a part, what stays, the rows of a table; an edit of it changes no code" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { c : Bool, t : Str, xs : List(Str) }\n</script>\n";
+    const Case = struct { body: []const u8, parts: []const []const u8 = &.{}, roc: []const []const u8 = &.{} };
+    const cases = [_]Case{
+        // The whole template; the literals of Roc are read back.
+        .{ .body = "<main id=\"a\">x &lt; $y \\ &quot;z&quot;<br></main>", .parts = &.{"<main id=\"a\">x &lt; $y \\ \"z\"<br></main>"}, .roc = &.{"View.el(\"wbr\", [Static(\"boink-part\", \"M.0\")], [])"} },
+        // Neighbours are one part, with the texts beside them; a text alone stays.
+        .{ .body = "<main>a <b>c</b> d {t} e<p>{t}</p><i>f</i><br></main>", .parts = &.{ "a <b>c</b> d ", "<i>f</i><br>" }, .roc = &.{ "View.text(\" e\")", "View.el(\"p\", [], [TextOf(" } },
+        // A handler, a directive, a hole in an attribute: the element stays, its content does not.
+        .{ .body = "<main><p onclick={|_| t = \"\"}><b>x</b></p><p class={t}><b>y</b></p><p in:css><b>z</b></p></main>", .parts = &.{ "<b>x</b>", "<b>y</b>", "<b>z</b>" } },
+        // Blocks.
+        .{ .body = "<main>{#if c}<b>1</b>{/if}{#if c}<b>2</b>{:else}<b>3</b>{/if}{#each xs as x (x)}<b>4</b>{:else}<b>5</b>{/each}{#key t}<b>6</b>{/key}{#match t}{:case \"a\"}<b>7</b>{:case _}<b>8</b>{/match}</main>", .parts = &.{ "<b>1</b>", "<b>2</b>", "<b>3</b>", "<b>4</b>", "<b>5</b>", "<b>6</b>", "<b>7</b>", "<b>8</b>" } },
+        // `View.el` looks for a `<tr>` in a table that stays, also in a block, and for the blank text after it.
+        .{ .body = "<main><table><thead><tr><th>h</th></tr></thead><tr><td>1</td></tr>{#if c}<tr><td>2</td></tr>{/if}</table></main>", .parts = &.{ "<thead><tr><th>h</th></tr></thead>", "<td>1</td>", "<td>2</td>" }, .roc = &.{"View.el(\"tr\""} },
+        .{ .body = "<main><table><tr><td>1</td></tr></table>{t}<table><tbody><tr><td>1</td></tr><tr><td>{t}</td></tr></tbody></table></main>", .parts = &.{ "<table><tbody><tr><td>1</td></tr></tbody></table>", "<tr><td>1</td></tr>" } },
+        // A form field and a script stay, with their content; a style is a part where it is HTML.
+        .{ .body = "<main><select bind:value={t}><option><b>x</b></option></select><p><textarea>x</textarea></p><p><script>x</script></p><style>a > b</style></main>", .parts = &.{"<style>a > b</style>"}, .roc = &.{ "\"option\"", "\"textarea\"", "\"script\"" } },
+        // The namespace of the place, when the file has it.
+        .{ .body = "<main><svg id={t}><g>x<br></g><foreignObject id={t}><p>x<br></p></foreignObject></svg></main>", .parts = &.{ "<g>x<br></br></g>", "<p>x<br></p>" } },
+        // The titles are for `View.title_of`, the head for `View.head_of`.
+        .{ .body = "<main><boink:title>T</boink:title><boink:head><meta name=\"a\" content=\"b\" /></boink:head><b>x</b></main>", .parts = &.{"<b>x</b>"}, .roc = &.{ "\"boink:head\"", "\"title\"", "\"T\"" } },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        errdefer std.debug.print("{s}\n", .{c.body});
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        var ps: statichtml.Parts = .{};
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .static_html = &ps }, &d);
+        for (c.parts, 0..) |want, i| {
+            const got = ps.map.get(try std.fmt.allocPrint(a, "M.{d}", .{i})) orelse return error.NoPart;
+            try std.testing.expectEqualStrings(want, got.html);
+        }
+        try std.testing.expectEqual(c.parts.len, ps.map.count());
+        for (c.roc) |w| if (std.mem.indexOf(u8, out.roc, w) == null) {
+            std.debug.print("no `{s}` in\n{s}\n", .{ w, out.roc });
+            return error.TestExpectedEqual;
+        };
+        // Without the option, as before.
+        const whole = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+        try std.testing.expect(std.mem.indexOf(u8, whole.roc, "boink-part") == null);
+    }
+    // E9: the places of the holes change, and no code.
+    var code: [3]u64 = undefined;
+    for ([_][]const u8{ "<b>x</b>\n{t}", "<b>other</b>\n\n<i>more</i>\n{t}", "<b>x</b>\n{t} y" }, &code) |body, *h| {
+        const src = try std.mem.concat(a, u8, &.{ head, "<main>", body, "</main>" });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        var ps: statichtml.Parts = .{};
+        h.* = statichtml.codeHash((try compile(a, src, .{ .file = "M.boink", .module = "M", .static_html = &ps }, &d)).roc);
+    }
+    try std.testing.expectEqual(code[0], code[1]);
+    try std.testing.expect(code[0] != code[2]);
 }

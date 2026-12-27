@@ -1,0 +1,5 @@
+<script component lang="roc">
+Binds : {}
+</script>
+
+<tr class="row"><td>A static row of a component</td><td><hr></td></tr>

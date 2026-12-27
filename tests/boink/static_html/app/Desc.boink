@@ -1,0 +1,5 @@
+<script component lang="roc">
+Binds : {}
+</script>
+
+<div>SVG and MathML print this in two ways: <desc>a<br></desc> <mi>b<br></mi> and <em>this in one</em></div>

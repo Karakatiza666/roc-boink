@@ -228,6 +228,30 @@ expect {
 		and Rules.made({ holes: Bool.True, link }, "a\n\nb [c](d)\n") == "3:3 LINK: No page `d`."
 }
 
+# An `{#if}` of a static element sees the destination that the attribute gets: after `link`,
+# percent-encoded, for a link, a reference link, an image and an autolink. A hole is not known,
+# so it is not `""`.
+expect {
+	link = |to| if (to == "/gone" or to == "/{x}") Ok("") else if (to == "/old") Ok("/new page") else Ok(to)
+	of = |prop, props| Static("X", "<script lang=\"roc\" component>\nProps : { ${prop} : Str }\n</script>\n{#if ${prop} == \"\"}<i>${props}</i>{:else if ${prop} == \"/new%20page\"}<b>${props}</b>{:else}<u t={${prop}}>${props}</u>{/if}\n")
+	opts : Markdown.Options
+	opts = { holes: Bool.True, link, elements: { a: of("href", "{@render children()}"), img: of("src", "") } }
+	cases = [
+		("[a](/gone)", "<i>a</i>"),
+		("[a](/old)", "<b>a</b>"),
+		("[a](/b)", "<u t=\"/b\">a</u>"),
+		("[a]()", "<i>a</i>"),
+		("[a][r]\n\n[r]: /gone", "<i>a</i>"),
+		("[r]\n\n[r]: /old", "<b>r</b>"),
+		("![a](/gone)", "<i></i>"),
+		("![a][r]\n\n[r]: /old", "<b></b>"),
+		("[a]({x})", "<u t=\"{x}\">a</u>"),
+		("[a](/{x})", "<u t=\"/{x}\">a</u>"),
+		("<http://g>", "<u t=\"http://g\">http://g</u>"),
+	]
+	cases.all(|(text, want)| Rules.made(opts, "${text}\n") == "<p>${want}</p>")
+}
+
 # `highlight`: tokens as spans, neighbours of one kind joined, the rest as text.
 expect {
 	highlight = |c|

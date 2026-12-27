@@ -1,0 +1,5 @@
+<script component lang="roc">
+Binds : {}
+</script>
+
+<svg viewBox="0 0 2 2"><rect width="1" height="1" />{@render children()}</svg>

@@ -3,7 +3,7 @@
 //!
 //! | Request                              | Answer                                                     |
 //! |--------------------------------------|------------------------------------------------------------|
-//! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs` |
+//! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs`, `pages` |
 //! | `POST /__boink/keep`                 | the page's keep line, printed on the log; 204              |
 //! | `GET /__boink/dev.js`                | `dev-client.js` of the server directory                    |
 //! | `/`, when the base is not `/`        | 302 to the base                                            |
@@ -12,6 +12,10 @@
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
+//!
+//! With `.export` (`<out>/site/pages/404.html` is there) a page is a file, as on a host: `<base>/docs/intro`,
+//! also with a slash at the end, is `pages/docs/intro.html`, and any other URL gets `404.html` with the
+//! status 404. All have the dev client.
 //!
 //! Every answer has `cache-control: no-store`. A request whose `Host` is not a loopback name (with
 //! any port or none, so a forwarded port works) gets 403 (DNS rebinding). The files of www/ and app.wasm answer one byte range.
@@ -34,6 +38,8 @@ pub const Msg = union(enum) {
     fail: []const u8,
     /// Level 2: the new root spec of build `build`, number `seq`.
     specs: Specs,
+    /// Static export: the pages of the last build have new files, the app is the same.
+    pages,
 };
 
 pub const Specs = struct { build: u32, seq: u32, data: []const u8 };
@@ -75,6 +81,8 @@ const State = struct {
     @"error": []const u8 = "",
     specs: ?Specs = null,
     nokeep: []const u8 = "",
+    /// How many times only the pages changed: a page got its file at one of these.
+    pages: u32 = 0,
 };
 
 pub const Server = struct {
@@ -159,6 +167,12 @@ pub const Server = struct {
                 const f = try event(gpa, "specs", specs);
                 s.clearSpecs();
                 s.state.specs = specs;
+                s.clearError();
+                break :blk f;
+            },
+            .pages => blk: {
+                const f = try event(gpa, "pages", .{ .pages = s.state.pages + 1 });
+                s.state.pages += 1;
                 s.clearError();
                 break :blk f;
             },
@@ -324,7 +338,10 @@ const Exchange = struct {
             return x.send(.found, "text/plain", "", &.{.{ .name = "location", .value = try std.fmt.allocPrint(x.a, "{s}/", .{base}) }})
         else
             return x.notFound();
-        if (eql(rest, "/") or eql(rest, "/index.html")) return x.page();
+        const exported = if (Io.Dir.cwd().access(x.s.io, try x.join(&.{ x.s.opts.out, "site", "pages", "404.html" }), .{})) |_| true else |_| false;
+        if (exported) {
+            if (try pageFile(x.a, rest)) |names| for (names) |name| if (try x.exportedPage(name, .ok)) return;
+        } else if (eql(rest, "/") or eql(rest, "/index.html")) return x.page();
         if (std.mem.startsWith(u8, rest, "/_boink/")) {
             const name = rest["/_boink/".len..];
             if (eql(name, "runtime.js")) return x.runtime(dir);
@@ -344,6 +361,7 @@ const Exchange = struct {
         for (sitem.icon_names) |icon| {
             if (eql(rest[1..], icon)) return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", icon }), mimeType(icon), false);
         }
+        if (exported and try x.exportedPage("404.html", .not_found)) return;
         // A path with no file extension is a route of the page.
         if (!hasExtension(rest)) return x.page();
         return x.notFound();
@@ -383,19 +401,39 @@ const Exchange = struct {
 
     /// The shell of boink's site, with the dev client added.
     fn page(x: *Exchange) !void {
-        const n = blk: {
-            x.s.mutex.lockUncancelable(x.s.io);
-            defer x.s.mutex.unlock(x.s.io);
-            break :blk x.s.state.build;
-        };
+        const n = x.state();
         const html = try x.read(try x.join(&.{ x.s.opts.out, "site", "index.html" })) orelse
-            if (n == 0) building else return x.notFound();
-        const tag = try std.fmt.allocPrint(x.a, "<script type=\"module\" src=\"/__boink/dev.js?build={d}\"></script>", .{n});
-        const body = if (std.mem.indexOf(u8, html, "</body>")) |at|
-            try std.mem.concat(x.a, u8, &.{ html[0..at], tag, "\n", html[at..] })
+            if (n.build == 0) building else return x.notFound();
+        return x.withClient(html, std.mem.indexOf(u8, html, "</body>"), n, .ok);
+    }
+
+    /// The file `name` of the exported pages, with the dev client. False, with no answer: there is none.
+    fn exportedPage(x: *Exchange, name: []const u8, status: std.http.Status) !bool {
+        // Before the file: a page that is older than it says gets its text once more, no harm.
+        const n = x.state();
+        const html = try x.read(try x.join(&.{ x.s.opts.out, "site", "pages", name })) orelse return false;
+        if (std.mem.endsWith(u8, name, ".xml")) try x.send(status, mimeType(name), html, &.{}) else
+        // The page is before the end of the shell, and its raw text can have the word.
+        try x.withClient(html, std.mem.lastIndexOf(u8, html, "</body>"), n, status);
+        return true;
+    }
+
+    const Numbers = struct { build: u32, pages: u32 };
+
+    fn state(x: *Exchange) Numbers {
+        x.s.mutex.lockUncancelable(x.s.io);
+        defer x.s.mutex.unlock(x.s.io);
+        return .{ .build = x.s.state.build, .pages = x.s.state.pages };
+    }
+
+    fn withClient(x: *Exchange, html: []const u8, at: ?usize, n: Numbers, status: std.http.Status) !void {
+        const pages = if (n.pages > 0) try std.fmt.allocPrint(x.a, "&pages={d}", .{n.pages}) else "";
+        const tag = try std.fmt.allocPrint(x.a, "<script type=\"module\" src=\"/__boink/dev.js?build={d}{s}\"></script>", .{ n.build, pages });
+        const body = if (at) |k|
+            try std.mem.concat(x.a, u8, &.{ html[0..k], tag, "\n", html[k..] })
         else
             try std.mem.concat(x.a, u8, &.{ html, tag });
-        return x.send(.ok, "text/html", body, &.{});
+        return x.send(status, "text/html", body, &.{});
     }
 
     /// runtime.js with the saved model put before `start` (a dev page only).
@@ -660,6 +698,24 @@ fn wwwPath(a: std.mem.Allocator, rest: []const u8, windows: bool) !?[]const u8 {
         try parts.append(a, seg);
     }
     return try std.fs.path.join(a, parts.items);
+}
+
+/// The files of `pages/` that can answer the URL path `rest`, as static hosts look for them. Null: no name
+/// of a page (export.zig `filePath`).
+fn pageFile(a: std.mem.Allocator, rest: []const u8) !?[]const []const u8 {
+    const path = std.mem.trimEnd(u8, rest[1..], "/");
+    if (path.len == 0) return if (rest.len == 1) try a.dupe([]const u8, &.{"index.html"}) else null;
+    // The two files that `boink build` writes for a page are one here.
+    if (rest.len > path.len + 2) return null;
+    var it = std.mem.splitScalar(u8, path, '/');
+    while (it.next()) |seg| {
+        if (seg.len == 0 or eql(seg, ".") or eql(seg, "..")) return null;
+        for (seg) |c| if (c < 0x20 or c == 0x7f or c == '\\') return null;
+    }
+    const page = try std.fmt.allocPrint(a, "{s}.html", .{path});
+    if (rest[rest.len - 1] == '/') return try a.dupe([]const u8, &.{page});
+    if (std.mem.endsWith(u8, path, "/index.html")) return try a.dupe([]const u8, &.{ page, try std.fmt.allocPrint(a, "{s}.html", .{path[0 .. path.len - "/index.html".len]}) });
+    return try a.dupe([]const u8, &.{ page, path });
 }
 
 fn hasExtension(path: []const u8) bool {
@@ -968,6 +1024,45 @@ test "files of www/, with their types, and the history fallback" {
     try testing.expectEqualStrings("own", (try f.get("/favicon.svg")).body);
 }
 
+test "exported pages: a file for each URL, else 404.html with 404" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    try f.write("out/site/base", "/site\n");
+    try f.write("out/site/index.html", "shell");
+    try f.write("out/site/pages/index.html", "<p>home</p><xmp></body></xmp></body>");
+    try f.write("out/site/pages/docs/a b.html", "doc</body>");
+    try f.write("out/site/pages/404.html", "lost</body>");
+    try f.write("out/site/pages/sitemap.xml", "<map/>");
+    try f.write("out/site/secret.html", "secret");
+    try f.write("www/style.css", "a{}");
+    try f.s.post(.{ .reload = .{ .build = 3, .nokeep = "" } });
+    const tag = "<script type=\"module\" src=\"/__boink/dev.js?build=3\"></script>\n</body>";
+    for ([_][]const u8{ "/site", "/site/", "/site/index.html" }) |p| {
+        const r = try f.get(p);
+        try testing.expectEqual(200, r.status);
+        // At the end of the shell, not at the raw text of the page.
+        try testing.expectEqualStrings("<p>home</p><xmp></body></xmp>" ++ tag, r.body);
+    }
+    for ([_][]const u8{ "/site/docs/a%20b", "/site/docs/a%20b/", "/site/docs/a%20b.html", "/site/docs/a%20b/index.html" }) |p| {
+        const r = try f.get(p);
+        try testing.expectEqual(200, r.status);
+        try testing.expectEqualStrings("doc" ++ tag, r.body);
+        try testing.expect(r.has("content-type: text/html"));
+    }
+    for ([_][]const u8{ "/site/docs", "/site/nope", "/site/nope.css", "/site/docs/../../secret", "/site/%2e%2e/secret", "/site/docs//a%20b" }) |p| {
+        const r = try f.get(p);
+        try testing.expectEqual(404, r.status);
+        try testing.expectEqualStrings("lost" ++ tag, r.body);
+    }
+    const map = try f.get("/site/sitemap.xml");
+    try testing.expectEqualStrings("<map/>", map.body);
+    try testing.expectEqualStrings("a{}", (try f.get("/site/style.css")).body);
+    // The page says how new it is.
+    try f.s.post(.pages);
+    try testing.expect(contains((try f.get("/site/docs/a%20b")).body, "dev.js?build=3&pages=1\""));
+}
+
 test "no path leaves www/ or names a hidden file" {
     var f: Fixture = undefined;
     try f.init(15_000);
@@ -1121,19 +1216,24 @@ test "hello holds the current state" {
             try testing.expectEqualStrings(want, try e.next());
         }
     }.check;
-    try hello(&f, "event: hello\ndata: {\"build\":0,\"error\":\"\",\"specs\":null,\"nokeep\":\"\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":0,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}");
     try f.s.post(.{ .reload = .{ .build = 5, .nokeep = "why" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":null,\"nokeep\":\"why\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":null,\"nokeep\":\"why\",\"pages\":0}");
     try f.s.post(.{ .fail = "\x1b[1;31mbad\x1b[0m\nline" });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"bad\\nline\",\"specs\":null,\"nokeep\":\"why\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"bad\\nline\",\"specs\":null,\"nokeep\":\"why\",\"pages\":0}");
     try f.s.post(.{ .specs = .{ .build = 5, .seq = 1, .data = "d" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\",\"pages\":0}");
     // A file of www/ changed: the page loads the same build again and keeps its markup.
     try f.s.post(.{ .reload = .{ .build = 5, .nokeep = "why" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\",\"pages\":0}");
     try f.s.post(.{ .fail = "again" });
     try f.s.post(.{ .reload = .{ .build = 6, .nokeep = "" } });
-    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\"}");
+    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}");
+    // Static export: new pages of the same app end an error and keep the build.
+    try f.s.post(.{ .fail = "again" });
+    try f.s.post(.pages);
+    try f.s.post(.pages);
+    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":2}");
 }
 
 test "events reach every page, in order" {
@@ -1152,10 +1252,12 @@ test "events reach every page, in order" {
     try f.s.post(.{ .fail = "no" });
     const big: [20000]u8 = @splat('s');
     try f.s.post(.{ .specs = .{ .build = 1, .seq = 2, .data = &big } });
+    try f.s.post(.pages);
     for ([_]*Events{ &a, &b }) |e| {
         try testing.expectEqualStrings("event: reload\ndata: {\"build\":1,\"nokeep\":\"\"}", try e.next());
         try testing.expectEqualStrings("event: fail\ndata: {\"text\":\"no\"}", try e.next());
         try testing.expectEqualStrings("event: specs\ndata: {\"build\":1,\"seq\":2,\"data\":\"" ++ big ++ "\"}", try e.next());
+        try testing.expectEqualStrings("event: pages\ndata: {\"pages\":1}", try e.next());
     }
 }
 
@@ -1172,7 +1274,7 @@ test "a page too far behind gets hello again" {
         defer f.s.mutex.unlock(tio);
         for (1..ring_len + 2) |n| try f.s.postLocked(.{ .reload = .{ .build = @intCast(n), .nokeep = "" } });
     }
-    try testing.expectEqualStrings("event: hello\ndata: {\"build\":65,\"error\":\"\",\"specs\":null,\"nokeep\":\"\"}", try e.next());
+    try testing.expectEqualStrings("event: hello\ndata: {\"build\":65,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}", try e.next());
 }
 
 test "the ping, and a page that goes frees its connection" {

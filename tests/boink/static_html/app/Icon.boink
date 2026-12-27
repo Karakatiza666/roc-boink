@@ -1,0 +1,5 @@
+<script component lang="roc">
+Binds : {}
+</script>
+
+<g class="icon"><title>An icon</title><path d="M0 0h1" /><style>.icon &gt; a { x: 1 }</style><br></g>

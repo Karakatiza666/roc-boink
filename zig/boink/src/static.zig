@@ -85,6 +85,9 @@ pub const Merge = gen.Static.Merge;
 pub const FileResult = struct {
     /// False: no live part of the app uses the template, so nothing of it is in the wasm.
     in_wasm: bool,
+    /// The browser's version of the module needs no content: only static content uses the template, and
+    /// no Roc code names its `view` or `ops`.
+    gone: bool = false,
     /// The whole file is live for this one reason (R3, R4); `parts` has that one row.
     whole: ?Reason,
     parts: []const Part,
@@ -98,7 +101,7 @@ pub const FileResult = struct {
     pub fn forGen(r: FileResult, a: Allocator, titles: bool) E!gen.Static {
         var parts: std.ArrayList(u32) = .empty;
         for (r.parts) |p| if (r.isStatic(p.open)) try parts.append(a, p.open);
-        return .{ .parts = parts.items, .merges = r.merges, .titles = titles };
+        return .{ .parts = parts.items, .merges = r.merges, .titles = titles, .gone = r.gone };
     }
 
     /// The browser's version of the element at `open` has no children.
@@ -1308,6 +1311,11 @@ const Pass = struct {
 
     fn done(p: *Pass) E!Result {
         const out = try p.a.alloc(FileResult, p.files.len);
+        // `roots` read the uses of a `view`.
+        var ops: std.StringHashMapUnmanaged(void) = .empty;
+        try opsIn(p.a, p.app.app_roc, &ops);
+        for (p.app.modules) |m| try opsIn(p.a, m, &ops);
+        for (p.files) |*f| try opsIn(p.a, f.in.src, &ops);
         for (p.files, out) |*f, *o| {
             const whole = p.wholeWhy(f);
             if (f.used) if (whole) |w| {
@@ -1321,7 +1329,7 @@ const Pass = struct {
                     return x.open < y.open;
                 }
             }.lt);
-            o.* = .{ .in_wasm = f.used, .whole = if (f.used) whole else null, .parts = f.parts.items, .merges = &.{} };
+            o.* = .{ .in_wasm = f.used, .gone = !f.used and !f.broken and f.role == .component and !ops.contains(f.in.module), .whole = if (f.used) whole else null, .parts = f.parts.items, .merges = &.{} };
         }
         for (p.files, out) |*f, *o| {
             // A merged case is an empty element, so each of its components has to be one too.
@@ -1406,6 +1414,20 @@ fn viewsIn(a: Allocator, src: []const u8, out: *std.ArrayList([]const u8)) E!voi
         var it = std.mem.tokenizeAny(u8, l["import ".len..], " \t\r[,]");
         const m = it.next() orelse continue;
         while (it.next()) |w| if (eql(u8, w, "as") or eql(u8, w, "view")) try out.append(a, m);
+    }
+}
+
+/// Each `Module` of a `Module.ops` in a text.
+fn opsIn(a: Allocator, src: []const u8, out: *std.StringHashMapUnmanaged(void)) E!void {
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, src, at, "ops")) |k| {
+        at = k + 3;
+        const b = std.mem.trimEnd(u8, src[0..k], " \t\r\n");
+        if (b.len == 0 or b[b.len - 1] != '.') continue;
+        const m = std.mem.trimEnd(u8, b[0 .. b.len - 1], " \t\r\n");
+        var s = m.len;
+        while (s > 0 and isWord(m[s - 1])) s -= 1;
+        if (s < m.len) try out.put(a, m[s..], {});
     }
 }
 
@@ -1691,6 +1713,12 @@ fn rowsOf(a: Allocator, ts: []const TestFile, app_roc: []const u8) ![]const u8 {
     return std.mem.replaceOwned(u8, a, text, try std.fmt.allocPrint(a, "{s}:", .{ts[0][0]}), "");
 }
 
+/// `gone` of the first file of `ts`.
+fn goneOf(a: Allocator, ts: []const TestFile, app_roc: []const u8) !bool {
+    const r = try find(a, try testApp(a, ts, app_roc));
+    return (try r.files[0].forGen(a, r.titles == null)).gone;
+}
+
 fn expectRow(rows: []const u8, want: []const u8) !void {
     var it = std.mem.splitScalar(u8, rows, '\n');
     while (it.next()) |l| if (std.mem.indexOf(u8, l, want) != null) return;
@@ -1913,6 +1941,11 @@ test "R7: the meet over the uses, and the content of a use" {
     try testing.expectEqualStrings("1:1  live  the whole file  it is in `{#if open}`: `open` is state (Page.boink:4:28)\n", try rowsOf(a, &.{ note, page("<Note label=\"a\" />{#if open}<Note label=\"b\" />{/if}") }, plain_app));
     // Only static content uses it.
     try testing.expectEqualStrings("1:1  html  the whole file  not in the wasm: only static content uses it, or nothing does\n", try rowsOf(a, &.{ note, page("<section><Note label=\"a\" /></section>") }, plain_app));
+    // Then the browser's copy has nothing of it, unless Roc code of the app names it.
+    for ([_]bool{ true, false }, [_][]const u8{ plain_app, plain_app ++ "\nnote = Note.ops\n" }) |gone, app| {
+        const files = [_]TestFile{ note, page("<section><Note label=\"a\" /></section>") };
+        try testing.expectEqual(gone, try goneOf(a, &files, app));
+    }
     // The content of a use whose component is live: where the component renders it decides.
     const card = "<script lang=\"roc\" component>\nBinds : { c : U64 }\n</script>\n<div>{c}{@render children()}</div>";
     const shut = "<script lang=\"roc\" component>\nBinds : { c : U64 }\n</script>\n<div>{#if c > 1}{@render children()}{/if}</div>";
