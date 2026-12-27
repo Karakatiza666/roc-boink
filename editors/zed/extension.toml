@@ -3,16 +3,17 @@ name = "Boink templates (.boink)"
 version = "0.0.9"
 schema_version = 1
 description = "boink .boink templates: HTML with Roc holes, blocks and directives; highlighting with Roc injected, and `boink lsp`"
-repository = "https://github.com/Karakatiza666/roc-shpadoinkle"
-authors = ["roc-shpadoinkle"]
+repository = "https://github.com/Karakatiza666/roc-boink"
+authors = ["roc-boink"]
 
 [grammars.boink]
-# The grammar is editors/tree-sitter-boink of this repository, at `rev`, a pushed commit
-# that holds it (Zed builds src/parser.c from there). For a local `zed: install dev
-# extension`, `repository` may be a `file://` URL of this checkout.
-repository = "https://github.com/Karakatiza666/roc-shpadoinkle"
+# The grammar is editors/tree-sitter-boink of this repository, at `rev`, a commit of the
+# public repository that holds it (Zed builds src/parser.c from there). The person who
+# makes a release sets `rev` (docs/RELEASING.md section 1). To try a grammar change that
+# is not pushed, set `repository` to a `file://` URL of this checkout.
+repository = "https://github.com/Karakatiza666/roc-boink"
 path = "editors/tree-sitter-boink"
-rev = "0000000000000000000000000000000000000000"
+rev = "68634c94343800e50f74d9f25436524b99b344ca"
 
 # Diagnostics as you type, the save check (roc, mapped to the .boink lines), completion
 # and go to definition: `boink lsp`.

@@ -116,6 +116,7 @@ Set the version in every file that holds it, and date the CHANGELOG.
 - `build.zig.zon`: `.version`.
 - `editors/vscode/package.json`: `"version"`. Then run `npm install --package-lock-only` in `editors/vscode`, which rewrites `editors/vscode/package-lock.json` (the top-level `"version"` and `packages[""].version`).
 - `editors/zed/Cargo.toml` and `editors/zed/extension.toml`: `version`. Then run `cargo update -p zed-boink --offline` in `editors/zed`, which rewrites `editors/zed/Cargo.lock` (without it, `--locked` builds fail).
+- `editors/zed/extension.toml`: `rev` under `[grammars.boink]` is the last commit of `master` on GitHub that changed the grammar (`git log origin/master -1 --format=%H -- editors/tree-sitter-boink`). If the release changes the grammar, push that commit before you set `rev`.
 - `perf/jfb/boink-keyed/package.json` and `perf/jfb/boink-keyed/package-lock.json`: `"version"` (top level, and `packages[""]` in the lock) and `frameworkVersion`; `scripts/jfb.sh` refuses an entry whose `frameworkVersion` differs from `build.zig.zon`.
 - `editors/vscode/CHANGELOG.md`: a new `## VERSION` heading.
 - The goldens in `tests/boink`: each has the version in its first line. Run `scripts/golden-version.sh` after the change of `build.zig.zon`; the step `boink-test` fails without it.

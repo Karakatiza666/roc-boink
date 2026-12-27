@@ -38,7 +38,7 @@ The extension adds highlighting, folding and an outline, and starts the server. 
 
 The Zed extension is in the directory `editors/zed` of the repository. It is a development extension: run `zed: install dev extension` and choose that folder.
 
-Zed builds the grammar from the repository and commit that `editors/zed/extension.toml` names. Before you install, set `repository` there to a `file://` URL of your checkout, and `rev` to the id of its commit.
+Zed builds the grammar from the repository and commit that `editors/zed/extension.toml` names. To use a grammar change of your own, set `repository` there to a `file://` URL of your checkout, and `rev` to the id of your commit.
 
 The Zed extension chooses a `boink` in this order:
 
