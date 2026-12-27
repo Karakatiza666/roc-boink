@@ -1,0 +1,202 @@
+== Chart.js beside Chart.boink
+── ● JS NAME ── Page.boink:2:1
+
+2 | import Chart
+    ^
+
+`Chart.js` and `Chart.boink` are both here, and `<Chart>` can be one of them only. Rename one.
+
+exit 1
+== Chart.js beside Chart.roc: the import is the Roc module
+exit 0
+== no import
+── ● JS IMPORT ── Page.boink:7:2
+
+7 | <Chart n={n} />
+     ^
+
+`<Chart>` is the file `Chart.js`. Add `import Chart` to the `<script>`.
+
+exit 1
+== an import with another name
+── ● JS IMPORT ── Page.boink:2:1
+
+2 | import Chart as C
+    ^
+
+`Chart.js` is a component, and its import is only `import Chart`: the name is the tag.
+
+exit 1
+== an import that nothing uses
+── ○ JS UNUSED ── Page.boink:2:1
+
+2 | import Chart
+    ^
+
+Nothing in this file uses `<Chart>`, so the page does not load `Chart.js`. Remove the import.
+
+exit 0
+== no default export
+── ● JS DEFAULT ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+`Chart.js` has no default export. A component file has `export default` with a function `(node, props, send) => ({ update, destroy })`, or with the name of a web component as a text: `export default 'my-switch';`.
+
+exit 1
+== a class
+── ● JS DEFAULT ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+The default export of `Chart.js` is no function and no text. Define the class with `customElements.define('my-switch', MySwitch)` and export its name. A component file has `export default` with a function `(node, props, send) => ({ update, destroy })`, or with the name of a web component as a text: `export default 'my-switch';`.
+
+exit 1
+== an object
+── ● JS DEFAULT ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+The default export of `Chart.js` is no function and no text. A component file has `export default` with a function `(node, props, send) => ({ update, destroy })`, or with the name of a web component as a text: `export default 'my-switch';`.
+
+exit 1
+== a tag without a hyphen
+── ● JS DEFAULT ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+`Chart.js` exports the text `chart`, which is no name of a web component: a name has small letters and a hyphen, as `sl-switch`.
+
+exit 1
+== a tag with a capital letter
+── ● JS DEFAULT ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+`Chart.js` exports the text `My-Chart`, which is no name of a web component: a name has small letters and a hyphen, as `sl-switch`.
+
+exit 1
+== a package
+── ● JS IMPORT ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+`Chart.js` imports the package `uplot`. boink does not bundle packages yet: a later version does. Until then `Chart.js` has all of its code, or `www/index.html` loads a script that gives the library a global name.
+
+exit 1
+== a package, by a call
+── ● JS IMPORT ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+`Chart.js` imports the package `@acme/lib`. boink does not bundle packages yet: a later version does. Until then `Chart.js` has all of its code, or `www/index.html` loads a script that gives the library a global name.
+
+exit 1
+== another file
+── ● JS IMPORT ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+`Chart.js` imports `./other.js`. boink puts a component file into the site as it is, so it cannot import another file yet: a later version bundles the files. Write the code in `Chart.js`.
+
+exit 1
+== a package of templates
+── ● JS PACKAGE ── Page.boink:7:2
+
+7 | <Chart />
+     ^
+
+`<Chart>` is the file `Chart.js` of a package. boink puts only the component files of the app into a site: move the file and this use to the app.
+
+exit 1
+== an event of a function
+── ● JS EVENT ── Page.boink:7:8
+
+7 | <Chart onclick={|_| n = 1} />
+           ^
+
+`onclick`: `Chart.js` is a function, and a function component has no events. It calls `send({ picked: value })`, and `bind:picked={...}` takes the value.
+
+exit 1
+== a bind that is a prop too
+── ● JS PROP ── Page.boink:7:14
+
+7 | <Chart n={n} bind:n={n} />
+                 ^
+
+`n` is on this `<Chart>` two times. A `bind:n` gives the value to `Chart.js` too.
+
+exit 1
+== a name that is no field
+── ● JS PROP ── Page.boink:7:8
+
+7 | <Chart help-text="a" />
+           ^
+
+`help-text`: `Chart.js` gets its props as one object, and `help-text` is no name of a field. Write small letters, digits and `_`, as `help_text`.
+
+exit 1
+== a text with a hole
+── ● JS PROP ── Page.boink:7:8
+
+7 | <Chart s="a {s}" />
+           ^
+
+A prop is `name="text"` or `name={expr}`.
+
+exit 1
+== a bind of a value
+── ● STATEMENT ── Page.boink:7:16
+
+7 | <Chart bind:n={n + 1} />
+                   ^
+
+The left side of `=` must be a path: `todo.done = ...`.
+
+exit 1
+== a bind with no path
+── ● JS PROP ── Page.boink:7:8
+
+7 | <Chart bind:n />
+           ^
+
+`bind:n` needs a path in braces: `bind:n={picked}`.
+
+exit 1
+== a name that the template does not have
+── ● RESERVED NAME ── Page.boink:7:11
+
+7 | <Chart n={m} />
+              ^
+
+`m` is not bound here: the model is `model`, and a field is read by its name.
+
+exit 1
+== Blitz: the content
+── ○ JS PLATFORM ── Page.boink:7:2
+
+7 | <Chart><p>{n}</p></Chart>
+     ^
+
+`<Chart>` is a JavaScript component, and only the web runs JavaScript: this platform shows the content between its tags.
+
+exit 0
+== Blitz: no content
+── ● JS PLATFORM ── Page.boink:7:2
+
+7 | <Chart n={n}> </Chart>
+     ^
+
+`<Chart>` is a JavaScript component, and only the web runs JavaScript. Write content between its tags for this platform.
+
+exit 1
+== the text is found, and nothing else (no message)
+exit 0

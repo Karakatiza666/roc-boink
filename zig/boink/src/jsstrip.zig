@@ -17,9 +17,9 @@ const startsWith = std.mem.startsWith;
 
 pub const Error = error{ Strip, OutOfMemory };
 
-const Type = enum { name, num, str, regex, template, punct, comment };
+pub const Type = enum { name, num, str, regex, template, punct, comment };
 
-const Token = struct {
+pub const Token = struct {
     type: Type,
     start: usize,
     value: []const u8,
@@ -317,7 +317,8 @@ const Lexer = struct {
     }
 };
 
-fn tokenize(a: Allocator, src: []const u8, why: *[]const u8) Error![]const Token {
+/// The tokens of `src`, which is valid UTF-8, with its comments.
+pub fn tokenize(a: Allocator, src: []const u8, why: *[]const u8) Error![]const Token {
     var l: Lexer = .{ .a = a, .src = src, .why = why };
     try l.run();
     return l.out.items;

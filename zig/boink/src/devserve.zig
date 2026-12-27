@@ -10,6 +10,7 @@
 //! | `<base>/`, `<base>/index.html`       | the shell of `<out>/site/` with the dev client, or "building" |
 //! | `<base>/_boink/runtime.js`           | the server directory's runtime.js with the keep line       |
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
+//! | `<base>/_boink/js/<Name>.js`         | `<out>/site/_boink/js/<Name>.js`, a component of the app   |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
 //!
@@ -28,6 +29,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
+const jsfilem = @import("jsfile.zig");
 const sitem = @import("site.zig");
 
 /// What boink tells the pages.
@@ -362,6 +364,8 @@ const Exchange = struct {
             if (eql(name, "runtime.js")) return x.runtime(dir);
             if (eql(name, "boot.js")) return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", "_boink", "boot.js" }), "text/javascript", false);
             if (eql(name, "app.wasm")) return x.fileOr404(try x.join(&.{ x.s.opts.out, "app.wasm" }), "application/wasm", true);
+            if (std.mem.startsWith(u8, name, "js/") and jsfilem.componentName(name["js/".len..]) != null)
+                return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", sitem.dev_js_dir, name["js/".len..] }), "text/javascript", false);
             for (sitem.addon_names) |addon| {
                 if (name.len == addon.len + 3 and std.mem.startsWith(u8, name, addon) and std.mem.endsWith(u8, name, ".js"))
                     return x.serverFile(dir, name);
@@ -1132,6 +1136,10 @@ test "runtime.js gets the keep line; the add-ons, the boot and dev.js" {
     try testing.expectEqualStrings("a\n" ++ keep_put ++ start_line ++ "z\n", r.body);
     try testing.expect(r.has("content-type: text/javascript"));
     try testing.expectEqualStrings("router", (try f.get("/_boink/router.js")).body);
+    // A component of the app, by its name and a version.
+    try f.write("out/site/_boink/js/Chart.js", "chart");
+    try testing.expectEqualStrings("chart", (try f.get("/_boink/js/Chart.js?v=12ab34cd")).body);
+    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
     try testing.expectEqualStrings("client", (try f.get("/__boink/dev.js?build=0")).body);
     try testing.expectEqualStrings("boot", (try f.get("/_boink/boot.js")).body);
     for ([_][]const u8{ "/_boink/other.js", "/_boink/gpu.js", "/_boink/nope" }) |p| try testing.expectEqual(404, (try f.get(p)).status);

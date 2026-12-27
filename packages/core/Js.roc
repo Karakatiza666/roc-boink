@@ -25,6 +25,19 @@ Js :: [].{
 	read : Str -> Try(a, [InvalidJson(Str)]) where [a.Json.Parseable([InvalidJson(Str)])]
 	read = |json_text| Json.parse(json_text)
 
+	## The value that `send({ picked: v })` of a `.js` component gives for `name`. `wire` is a line `name JSON`
+	## for each value.
+	sent : Str, Str -> Try(a, [InvalidJson(Str), NotSent]) where [a.Json.Parseable([InvalidJson(Str)])]
+	sent = |wire, name|
+		match wire.split_on("\n").find_first(|l| l.starts_with("${name} ")) {
+			Ok(l) =>
+				match Json.parse(l.drop_prefix("${name} ")) {
+					Ok(v) => Ok(v)
+					Err(InvalidJson(why)) => Err(InvalidJson(why))
+				}
+			Err(_) => Err(NotSent)
+		}
+
 	read_flag : Str -> Try(Bool, [InvalidJson(Str)])
 	read_flag = |json_text|
 		match json_text {
@@ -71,3 +84,15 @@ expect {
 	n.is_err()
 }
 expect Js.read("[{\"name\":\"a\",\"extra\":1}]") == Ok([{ name: "a" }])
+expect Js.sent("zoom 2\npicked {\"Point\":3}", "picked") == Ok(Point(3.U64))
+expect Js.sent("zoom 2\npicked 3", "zoom") == Ok(2.U8)
+expect {
+	n : Try(U8, [InvalidJson(Str), NotSent])
+	n = Js.sent("zoom 2.5", "zoom")
+	n != Err(NotSent) and n.is_err()
+}
+expect {
+	n : Try(U8, [InvalidJson(Str), NotSent])
+	n = Js.sent("zoomed 2", "zoom")
+	n == Err(NotSent)
+}

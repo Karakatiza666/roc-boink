@@ -12,6 +12,7 @@ const statichtml = @import("statichtml.zig");
 const schemam = @import("schema.zig");
 const knownm = @import("known.zig");
 const loadsm = @import("loads.zig");
+const jsfilem = @import("jsfile.zig");
 const near = @import("near.zig");
 const Schema = schemam.Schema;
 const Diag = diagm.Diag;
@@ -1664,6 +1665,8 @@ pub const Options = struct {
     /// The sibling component templates (`Tag.boink` beside this one), for the slots of a
     /// component use (JF7, scope.zig `componentSlots`). Null: the slots are not checked.
     comps: ?scopem.Components = null,
+    /// The files beside this one, for the components of `.js` files (jsfile.zig). Null: there are none.
+    js: ?jsfilem.Files = null,
     /// A plugin's map of this template (PL1, srcmap.zig): the template is the plugin's output
     /// and `upstream.source` (`Post.md`) its source. Each map line and each `# file:line:col`
     /// comment then names the plugin's source. Null: the template is the source.
@@ -3265,8 +3268,41 @@ pub const Gen = struct {
             };
             return g.leafBody(e.span.start, e.span.end, &.{t}, &.{rb});
         }
+        if (el.sends) |x| return g.sendBody(x);
         const e = at.value.expr;
         return g.classify(g.src, e.toks, true, e.span.start, e.span.end);
+    }
+
+    /// The body of `onjs` of a function component (jsfile.zig): `send({ picked: 1, zoom: 2 })` writes each
+    /// bind that it names, in one act. `boink_js_0` is the value for the first bind (`sendAct`).
+    fn sendBody(g: *Gen, x: parse.Element.Sends) E!Body {
+        const targets = try g.a.alloc(Target, x.binds.len);
+        const rhs = try g.a.alloc(Buf, x.binds.len);
+        for (x.binds, targets, rhs, 0..) |b, *t, *r, k| {
+            const e = b.value.expr;
+            t.* = try g.target(g.src, e.toks, true, e.span.start);
+            const c = try g.spliceCode(try g.print("{s}_{d} ?? {{value}}", .{ js_value, k }), &.{.{ .key = "value", .code = g.exprCode(e) }});
+            r.* = .{};
+            try r.code(g.a, c, c.start, c.end);
+        }
+        const first = x.binds[0].value.expr.span;
+        return g.leafBody(first.start, first.end, targets, rhs);
+    }
+
+    /// The act `blk` of `sendBody`, after the values that it reads. One that is no value of the
+    /// bind's type changes nothing, and the console says which.
+    fn sendAct(g: *Gen, blk: Block, x: parse.Element.Sends) E!Block {
+        g.uses_ev[@backingInt(g.table)] = true;
+        try g.addImport(g.opts.schema.custom_elements.?.import);
+        var out: Block = .{ .result = blk.result };
+        for (x.binds, 0..) |b, k| {
+            const name = b.arg.text(g.src);
+            try out.lines.append(g.a, try Buf.of(g.a, try g.print("{s}_{d} = Js.sent(boink_ev, {s})", .{ js_value, k, try g.strLit(name) })));
+            const where = try g.strLit(try g.print("{s}: {s} sends `{s}`: ", .{ try g.lineStr(b.name.start), x.file, name }));
+            try out.lines.append(g.a, try Buf.of(g.a, try g.print("match {s}_{d} {{\n\tErr(InvalidJson(boink_why)) => Ctx.log!(boink_ctx, Str.concat({s}, boink_why))\n\t_ => {{}}\n}}", .{ js_value, k, where })));
+        }
+        try out.lines.appendSlice(g.a, blk.lines.items);
+        return out;
     }
 
     /// A body that boink makes: one write leaf per target, its right side the Roc of `rhs`
@@ -13902,7 +13938,9 @@ pub const Gen = struct {
         g.cur_typed = typed;
         defer g.cur_typed = null;
         // A value of a custom element that may not be of the type: the act runs with `boink_js`.
-        const read: []const u8 = if (at_) |at| try g.readExpr(at, el) else "";
+        const sends = if (at_) |at| (if (g.attrKind(at.*) == .on) el.sends else null) else null;
+        const read: []const u8 = if (sends != null) "" else if (at_) |at| try g.readExpr(at, el) else "";
+        const logs = read.len > 0 or sends != null;
         if (pre) |pa| try g.pushParam(pa, "", false);
         if (at_) |at| try g.pushParam(at, value orelse if (typed) |t| t.value else if (read.len > 0) js_value else "", false);
         // A body boink made with the `Ctx` (the focus effect of a form) names it `boink_c`.
@@ -13961,8 +13999,8 @@ pub const Gen = struct {
         // An act with the `Ctx` (an edit report, an effect, a `Ctx` parameter) is in the table
         // with the `Ctx`, and reports its arms itself. Any other act is pure, so `TestHost` runs
         // it: with arms it returns its mask too, and the op's act reports it (V2, 15.1).
-        const with = edits.len > 0 or (if (at_) |at| g.needsCtx(at, &body) else body.effect or syn.ctx) or read.len > 0;
-        if (edits.len > 0 or read.len > 0 or (arms != null and with)) g.uses_ctx = true;
+        const with = edits.len > 0 or (if (at_) |at| g.needsCtx(at, &body) else body.effect or syn.ctx) or logs;
+        if (edits.len > 0 or logs or (arms != null and with)) g.uses_ctx = true;
         g.table = if (with) .acts_with else .acts;
         g.r_counter = 0;
         g.e_counter = 0;
@@ -13971,7 +14009,7 @@ pub const Gen = struct {
         defer g.act_guard = false;
         const pair = arms != null and !with;
         const act = if (g.act_guard) try g.guardAct(try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with), pair) else try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with);
-        const blk = if (read.len > 0) try g.readAct(act, read, at_.?, el) else act;
+        const blk = if (read.len > 0) try g.readAct(act, read, at_.?, el) else if (sends) |x| try g.sendAct(act, x) else act;
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
         const directive = if (at_) |at| (if (g.attrKind(at.*) == .bind) try g.print("{s}:{s} ({s})", .{ at.prefix, at.arg.text(g.src), event }) else event) else syn.what;
@@ -15103,19 +15141,7 @@ pub const Gen = struct {
     }
 
     fn strLit(g: *Gen, s: []const u8) ![]const u8 {
-        var o: std.ArrayList(u8) = .empty;
-        try o.append(g.a, '"');
-        for (s) |c| switch (c) {
-            '\\' => try o.appendSlice(g.a, "\\\\"),
-            '"' => try o.appendSlice(g.a, "\\\""),
-            '$' => try o.appendSlice(g.a, "\\$"),
-            '\n' => try o.appendSlice(g.a, "\\n"),
-            '\t' => try o.appendSlice(g.a, "\\t"),
-            '\r' => try o.appendSlice(g.a, "\\r"),
-            else => try o.append(g.a, c),
-        };
-        try o.append(g.a, '"');
-        return o.items;
+        return rocStr(g.a, s);
     }
 
     fn isWs(s: []const u8) bool {
@@ -18867,6 +18893,23 @@ fn isFlat(n: VNode) bool {
     };
 }
 
+/// `s` as a Roc string literal.
+pub fn rocStr(a: Allocator, s: []const u8) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    try o.append(a, '"');
+    for (s) |c| switch (c) {
+        '\\' => try o.appendSlice(a, "\\\\"),
+        '"' => try o.appendSlice(a, "\\\""),
+        '$' => try o.appendSlice(a, "\\$"),
+        '\n' => try o.appendSlice(a, "\\n"),
+        '\t' => try o.appendSlice(a, "\\t"),
+        '\r' => try o.appendSlice(a, "\\r"),
+        else => try o.append(a, c),
+    };
+    try o.append(a, '"');
+    return o.items;
+}
+
 /// Decode the HTML entities of static text.
 pub fn decode(a: Allocator, s: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, s, '&') == null) return s;
@@ -19025,7 +19068,8 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     // NEAR NAME reads the user's text: the load pass moves the scripts.
     const user_scripts = try a.dupe(parse.Script, file.scripts);
     const loaded = try lowerLoads(a, src0, &file, opts, diag);
-    const src = loaded.src;
+    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = loaded.src, .file = &file, .files = files, .schema = opts.schema }) else .{ .src = loaded.src };
+    const src = js.src;
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
     try checkConstPlace(src, file.nodes, diag);
@@ -19036,7 +19080,9 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
     for (file.scripts, 0..) |s, k| {
-        try infos.append(a, try parse.scanScript(a, src, s.body));
+        var info = try parse.scanScript(a, src, s.body);
+        info.imports = try js.rocImports(a, info.imports);
+        try infos.append(a, info);
         if (!s.module) {
             private = k;
             g.model = s.model;
