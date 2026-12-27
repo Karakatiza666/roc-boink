@@ -1069,9 +1069,10 @@ The element has no children and takes `stored` (a `Stored` key built once, readi
 | Web | `localStorage` under the prefix `storagePrefix` (the mount option; a site from `boink build` sets `<base>:`), so two apps on one origin do not meet | `sessionStorage` | The `storage` event reaches `persist` |
 | Blitz, DVUI | One file, `boink-storage.json`, in the data directory (`$XDG_DATA_HOME/<app name>`). A store replies when the atomic write is done. The two hosts of one app read the same file | Memory until the app quits | The host looks at the file every 200 ms. When another window or process wrote it, the keys whose value differs reach `persist`; the app's own writes do not |
 | macOS | UserDefaults: the dictionary `boinkStorage` of the app's defaults, or of the suite that `BOINK_STORAGE_SUITE` names | Memory until the app quits | The host observes the key `boinkStorage` (KVO). A key that another process changed, for example with `defaults write`, reaches `persist`; the app's own writes do not |
+| iOS | UserDefaults: the dictionary `boinkStorage` of the app's standard defaults. The host reads it before the app starts and writes each change to the defaults at once | Process memory. iOS can end a suspended app, and the app then starts with an empty session area | None. An app is one process, and the host does not read the defaults again, so a change from outside is not seen |
 | Android | One file, `storage.bin`, in the `boink` directory of the app's files directory (`filesDir/boink/storage.bin`). The host reads it before the app starts, and writes the whole file again, atomically, on a background thread after each change. When the app stops, the host waits for the last write (at most 2 s) | Process memory. Android can end a background process: the app then starts with an empty session area | None. The host has one process for each app and does not look at the file again, so a change of the file from outside is not seen |
 
-Android has no quota: a store never answers `Quota`. A cookie is not in the store (see [HTTP on each platform](RECIPES.md#http-on-each-platform)).
+macOS, iOS and Android have no quota: a store never answers `Quota`. A cookie is not in the store (see [HTTP on each platform](RECIPES.md#http-on-each-platform)).
 
 ## Forms
 
