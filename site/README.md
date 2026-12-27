@@ -18,6 +18,14 @@ node serve.mjs     # http://127.0.0.1:8790/roc-boink/
 
 The base path `/roc-boink`, the origin and the repository are in `Site.roc` only.
 
+## Publish
+
+[`.github/workflows/site.yml`](../.github/workflows/site.yml) builds the site and publishes it at <https://karakatiza666.github.io/roc-boink/> on each push to `master`. A build that fails publishes nothing, so the site stays as it was.
+
+To run it by hand: on GitHub, Actions, `site`, "Run workflow", branch `master`; or `gh workflow run site.yml --ref master`. A run of another branch builds the site and does not publish it.
+
+The settings are on GitHub: Settings, Pages has the source "GitHub Actions", and Settings, Environments, `github-pages` lists the branches that can publish.
+
 ## Add a page
 
 1. Find the page in `Nav.roc`. Its group and slug give the file: `boink/derived-values` is `content/boink/derived-values.md`. Only add an entry if the list has none.

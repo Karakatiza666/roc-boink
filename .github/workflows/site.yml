@@ -1,0 +1,80 @@
+# The documentation website (site/README.md, Publish): built and published to GitHub Pages on each
+# push to master, and by hand. No path filter: the site is made from site/, tutorial/, the compiler,
+# the packages, platforms and plugins, and a filter that misses one of them leaves the site old.
+# Settings, Pages has the source "GitHub Actions"; the environment github-pages admits master only.
+name: site
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions: {}
+# One publication at a time. A run that deploys is not cancelled; of the runs that wait, the newest stays.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+env:
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pins
+        id: pins
+        run: |
+          zig=$(sed -n 's/^ZIG_VERSION=//p' scripts/fetch-tools.sh)
+          roc=$(cat .roc-version)
+          [ -n "$zig" ] && [ -n "$roc" ] || { echo "::error::no Zig or Roc pin"; exit 1; }
+          printf 'zig=%s\nroc=%s\n' "$zig" "$roc" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: tools
+        with:
+          path: |
+            tools/zig
+            tools/roc
+          key: tools-linux-x64-zig${{ steps.pins.outputs.zig }}-${{ steps.pins.outputs.roc }}
+      - uses: actions/cache@v6
+        with:
+          path: .zig-global-cache
+          key: site-zigcache-linux-x64-${{ steps.pins.outputs.zig }}-${{ hashFiles('build.zig', 'build.zig.zon', 'zig/**', 'hostlib/**', 'platforms/**/*.zig') }}
+          restore-keys: site-zigcache-linux-x64-${{ steps.pins.outputs.zig }}-
+      # The script also installs Playwright, which only the browser tests need; it is not cached.
+      - name: Fetch Zig and Roc
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: scripts/fetch-tools.sh
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Build boink and the hosts
+        run: tools/zig/zig build boink host plugin-host export-host
+      - name: Install the build tools of the site
+        working-directory: site
+        run: npm ci --ignore-scripts
+      # build.mjs ends with check.mjs, which fails on a broken link or a missing page.
+      - name: Build the site
+        working-directory: site
+        run: node build.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+  deploy:
+    needs: build
+    # A run by hand of another branch builds the site and stops here.
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
