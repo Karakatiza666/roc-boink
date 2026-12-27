@@ -9,6 +9,7 @@
 //! |--------------|------------------------------------------------------------------------------|
 //! | EXPORT PAGE  | a value of `pages` whose URL is another page's, is there two times, or cannot be a file |
 //! | EXPORT CRASH | the render of a page crashes, or takes longer than `Options.time_ms`           |
+//! | EXPORT TEXT  | a placeholder is left in a page (statichtml.zig `expand`): a fault of boink    |
 //!
 //! After a message no file of the site is written. EXPORT SITE and EXPORT HOST are in main.zig and
 //! runner.zig: they are about `Build.roc`.
@@ -144,7 +145,10 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
             return null;
         }
         g.moved = r.moved;
-        g.html = .{ .title = r.title, .head = r.head, .body = try o.parts.expand(a, r.body) };
+        g.html = .{ .title = r.title, .head = r.head, .body = try o.parts.expand(a, r.body) orelse {
+            try say(a, io, err, o, g.at.page, "EXPORT TEXT", try std.fmt.allocPrint(a, "{s}: {s}", .{ g.at.url, no_text }));
+            return null;
+        } };
     }
     var out: Exported = .{ .pages = pages, .pinned = o.pinned };
     if (o.lost) {
@@ -154,10 +158,15 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
             return null;
         }
         // A guard of the root layout: the empty shell.
-        if (r.moved.len == 0) out.lost = .{ .title = r.title, .head = r.head, .body = try o.parts.expand(a, r.body) };
+        if (r.moved.len == 0) out.lost = .{ .title = r.title, .head = r.head, .body = try o.parts.expand(a, r.body) orelse {
+            try say(a, io, err, o, "", "EXPORT TEXT", "The not-found page, for 404.html: " ++ no_text);
+            return null;
+        } };
     }
     return out;
 }
+
+const no_text = "boink did not find the text of a static part of the page, so it would be published without it. This is a fault of boink: please report it.";
 
 const Problem = struct { page: []const u8, text: []const u8 };
 

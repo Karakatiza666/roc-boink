@@ -10,7 +10,7 @@
 // The last navigation wins: it drops one that waits for its file.
 //
 // `site`, from runtime.js: `{ root, pages, inLeave, title }`. `pages(site)` gives the `extend` of
-// router.js; `refill(site)` fills the static parts that a mount made empty.
+// router.js; `refill(site)` fills the static parts that a mount made empty; `fresh(site)` is for `boink dev`.
 const STATIC = '[data-boink-static]';
 // A static part can hold others (a component in a component): in the file, and in the page once it is
 // filled. The app makes the outermost only, so only those are matched, filled and recorded.
@@ -18,6 +18,8 @@ const OUTER = `${STATIC}:not(${STATIC} *)`;
 // The last 20 pages by path (a promise of the parsed file each), and the HTML that each filled part
 // has from its file: scripts and the reader (`<details>`) may have changed the part since.
 const files = new Map();
+// How many times the files of the site were new (`fresh`).
+let age = 0;
 const filled = new WeakMap();
 const wasmOf = (d) => d.querySelector('link[as=fetch][href$=".wasm"]')?.getAttribute('href');
 const bare = (p) => p.replace(/(.)\/$/, '$1');
@@ -30,10 +32,12 @@ function fileOf(path, own) {
   let p = files.get(path);
   files.delete(path);
   const get = async (cache) => {
+    const n = age;
     const r = await fetch(path, { cache });
     // A redirect to another page: only the browser can show it, under its own URL.
     if (!own && (!r.ok || (r.redirected && bare(new URL(r.url).pathname) !== path))) throw Error(`the answer is ${r.status} from ${r.url}`);
     const d = new DOMParser().parseFromString(await r.text(), 'text/html');
+    if (n !== age) return get(cache);
     if (wasmOf(d) === wasmOf(document)) return d;
     // The browser's cache can have a page of the build before: ask the host once.
     if (cache !== 'reload') return get('reload');
@@ -88,11 +92,38 @@ function offsets(site) {
   };
 }
 
+// The title and the tags with `data-boink-head` of the file `d`.
+function dress(site, d) {
+  const tags = (h) => [...(h?.head.querySelectorAll('[data-boink-head]') ?? [])];
+  const old = tags(document), now = tags(d);
+  for (const e of old) now.some((n) => n.isEqualNode(e)) || e.remove();
+  for (const n of now) old.some((e) => e.isEqualNode(n)) || document.head.append(document.importNode(n, true));
+  site.title(d?.title);
+}
+
+// The one file of an app with no routes: its URL is the app's own matter.
+const oneOf = (site) => typeof site.pages === 'string' && site.pages;
+
+// `boink dev` (dev-client.js): the site has new files, for the same app. Those got before go, and the page
+// shown takes its parts, title and head from its own new one. False when they are not those of the app.
+export async function fresh(site) {
+  age++;
+  files.clear();
+  // Another page is on its way, from a new file.
+  if (site.root.hasAttribute('aria-busy')) return true;
+  const one = oneOf(site);
+  const path = one || bare(location.pathname);
+  const d = await fileOf(path, true);
+  if (!one && bare(location.pathname) !== path) return true;
+  if (!fill(site, d)) return false;
+  dress(site, d);
+  return true;
+}
+
 // The app mounted with empty static parts (a repair of hydration, a restart): fill them from the
 // page's own file. It never loads the page again. After the tasks at hand, so the URL is the app's.
 export function refill(site) {
-  // The one file of an app with no routes: its URL is the app's own matter.
-  const one = typeof site.pages === 'string' && site.pages;
+  const one = oneOf(site);
   const path = one || bare(location.pathname);
   fileOf(path, true)
     .then((d) => setTimeout(() => (!one && bare(location.pathname) !== path) || fill(site, d, true) || lacks(path)))
@@ -180,11 +211,7 @@ export function pages(site) {
         lacks(to, why);
       }
       keep();
-      const tags = (h) => [...(h?.head.querySelectorAll('[data-boink-head]') ?? [])];
-      const old = tags(document), now = tags(d);
-      for (const e of old) now.some((n) => n.isEqualNode(e)) || e.remove();
-      for (const n of now) old.some((e) => e.isEqualNode(n)) || document.head.append(document.importNode(n, true));
-      site.title(d?.title);
+      dress(site, d);
       // The page that the browser loaded is not among the kept ones yet. `404.html` is no file of its URL:
       // on the way back the browser loads it again.
       if (hasFile(from) && !document.querySelector('meta[name="boink-404"]')) fileOf(pathOf(from), true).catch(() => {});

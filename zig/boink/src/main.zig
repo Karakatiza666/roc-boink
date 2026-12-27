@@ -50,6 +50,7 @@ const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const sitem = @import("site.zig");
 const exportm = @import("export.zig");
+const rebuild = @import("rebuild.zig");
 const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
@@ -164,6 +165,8 @@ const Ctx = struct {
     /// The site that this build writes: with `.export` its export program is built beside the wasm.
     site: ?*const SitePlan = null,
     exporting: ?Exporting = null,
+    /// This build made its output, or found that it is as it has to be (rebuild.zig).
+    made: bool = false,
     /// `--live` (boink's own): the pages are exported, and all of their content is in the wasm
     /// too. For the check of the static parts (scripts/static-dom.sh), and `boink site --wasm=`,
     /// whose wasm was built with `--output`.
@@ -1175,19 +1178,29 @@ const Exporting = struct {
     parts: []const u8,
 };
 
+/// The names of the export program and of the static text of the pages, in the directory of a build.
+const export_exe = "export";
+const export_parts = "static.html";
+
+/// Whether this system has the host of the export program. `BOINK_EXPORT=0` (tests only): no.
+fn canExport(ctx: *Ctx) bool {
+    if (ctx.env.get("BOINK_EXPORT")) |x| if (std.mem.eql(u8, x, "0")) return false;
+    return builtin.os.tag == .linux and builtin.cpu.arch == .x86_64;
+}
+
 /// Static export: `boink build --export` of the app in a process of its own, beside the wasm (it
 /// has its own copy of the app). False after a message.
 fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
-    if (builtin.os.tag != .linux or builtin.cpu.arch != .x86_64) {
+    if (!canExport(ctx)) {
         try runnerm.webError(ctx.a, ctx.io, &ctx.err, plan.app_dir, "EXPORT HOST", "boink exports on x86_64 Linux only in this version. Build the site there, for example in CI, or remove `.export`.");
         return false;
     }
     const cwd = Io.Dir.cwd();
-    const dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ".boink", std.fs.path.stem(plan.app), "site-build" });
+    // `boink dev` has its programs in a directory of its own, so a `boink build` beside it takes none away.
+    const dir = if (plan.dev) std.fs.path.dirname(plan.wasm).? else try std.fs.path.join(ctx.a, &.{ plan.app_dir, ".boink", std.fs.path.stem(plan.app), "site-build" });
     try cwd.createDirPath(ctx.io, dir);
-    const exe = try std.fs.path.join(ctx.a, &.{ dir, "export" });
+    const exe = try std.fs.path.join(ctx.a, &.{ dir, export_exe });
     const log = try std.fs.path.join(ctx.a, &.{ dir, "export.log" });
-    cwd.deleteFile(ctx.io, exe) catch {};
     const src = cwd.readFileAlloc(ctx.io, plan.app, ctx.a, .limited(64 << 20)) catch "";
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(ctx.a, &.{
@@ -1198,8 +1211,7 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
         try std.fmt.allocPrint(ctx.a, "--output={s}", .{exe}),
     });
     if (ctx.live) try argv.append(ctx.a, "--live");
-    const parts = try std.fs.path.join(ctx.a, &.{ dir, "static.html" });
-    cwd.deleteFile(ctx.io, parts) catch {};
+    const parts = try std.fs.path.join(ctx.a, &.{ dir, export_parts });
     if (!ctx.whole) try argv.append(ctx.a, try std.fmt.allocPrint(ctx.a, "--static-html={s}", .{parts}));
     // The program runs one time, for less than a second: roc's fast backend. With `speed` LLVM takes
     // most of the build of a large site.
@@ -1209,7 +1221,7 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
     next: while (k < plan.args.len) : (k += 1) {
         const x: []const u8 = plan.args[k];
         for ([_][]const u8{ "--roc=", "--output=", "--target=", "--wasm-stack-size", "--opt" }) |o| if (std.mem.startsWith(u8, x, o)) continue :next;
-        if (std.mem.eql(u8, x, "--check") or std.mem.eql(u8, x, "--live") or std.mem.eql(u8, x, "--whole")) continue;
+        if (std.mem.eql(u8, x, "--check") or std.mem.eql(u8, x, "--live") or std.mem.eql(u8, x, "--whole") or std.mem.eql(u8, x, "--dev-keep")) continue;
         if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < plan.args.len) {
             if (!try isPlatform(ctx, plan.app, src, plan.args[k + 1])) try argv.appendSlice(ctx.a, &.{ x, plan.args[k + 1], plan.args[k + 2] });
             k += 2;
@@ -1351,7 +1363,10 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
         if (try dvuiGpu(ctx, args)) |code| return code;
-        return macosGpu(ctx, args, try rocCmdRun(ctx, sub, args));
+        const code = try rocCmdRun(ctx, sub, args);
+        // 2 is a build with warnings, and here there is none: the program of an earlier build stays.
+        if (ctx.static_html.len > 0 and !ctx.made and code == 2) return 1;
+        return macosGpu(ctx, args, code);
     };
     ctx.site = &plan;
     defer ctx.site = null;
@@ -1360,12 +1375,14 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         return e;
     };
     // roc exits 2 when it only warns; it exits 1 on an error but may leave a file.
-    if (code != 0 and code != 2) {
+    if ((code != 0 and code != 2) or !ctx.made) {
         // The export program has the same error.
         flushErr(ctx);
         _ = try endExport(ctx, false);
-        return code;
+        return if (code == 0 or code == 2) 1 else code;
     }
+    // `boink dev` writes the pages next (`boink site --dev`).
+    if (plan.dev) return if (ctx.exporting == null or try endExport(ctx, true) != null) code else 1;
     return try writeSite(ctx, plan, code);
 }
 
@@ -1437,6 +1454,8 @@ const SitePlan = struct {
     app_dir: []const u8,
     wasm: []const u8,
     check: bool,
+    /// `boink build --dev-keep` of a web app: the wasm of `boink dev`, and the export program beside it.
+    dev: bool = false,
 };
 
 /// The app file among roc's arguments: the first `.roc` word that is neither an option nor
@@ -1564,13 +1583,22 @@ test "appArg: the app after --replace-dep's two .roc values, not one of them (MR
     try t.expect(appArg(&.{"--check"}) == null);
 }
 
-/// The arguments of a site build, or null when the build is not one: a `--output`, `--dev-keep`,
-/// `--headless` or `--export`, or an app of another platform than the web's.
+/// The arguments of a site build, or null when the build is not one: a `--output`,
+/// `--headless` or `--export`, or an app of another platform than the web's. With `--dev-keep` it is
+/// the build of `boink dev`, which gives all of the arguments.
 fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
     var check = false;
     var has: struct { target: bool = false, stack: bool = false, opt: bool = false } = .{};
+    var output: []const u8 = "";
+    const dev = for (args) |x| {
+        if (std.mem.eql(u8, x, "--dev-keep")) break true;
+    } else false;
     for (args) |x| {
-        if (std.mem.startsWith(u8, x, "--output") or std.mem.eql(u8, x, "-o") or std.mem.eql(u8, x, "--dev-keep") or std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--export")) return null;
+        if (dev and std.mem.startsWith(u8, x, "--output=")) {
+            output = x["--output=".len..];
+            continue;
+        }
+        if (std.mem.startsWith(u8, x, "--output") or std.mem.eql(u8, x, "-o") or std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--export")) return null;
         if (std.mem.eql(u8, x, "--check")) check = true;
         if (std.mem.startsWith(u8, x, "--target=")) has.target = true;
         if (std.mem.startsWith(u8, x, "--wasm-stack-size")) has.stack = true;
@@ -1580,10 +1608,10 @@ fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app_path, ctx.a, .limited(64 << 20)) catch return null;
     if (!sitem.isWeb(src)) return null;
     const app_dir = std.fs.path.dirname(app_path) orelse ".";
+    if (dev) return if (std.fs.path.dirname(output) == null) null else .{ .args = args, .app = app_path, .app_dir = app_dir, .wasm = output, .check = true, .dev = true };
     const build_dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", std.fs.path.stem(app_path), "site-build" });
     const wasm = try std.fs.path.join(ctx.a, &.{ build_dir, "app.wasm" });
     try Io.Dir.cwd().createDirPath(ctx.io, build_dir);
-    Io.Dir.cwd().deleteFile(ctx.io, wasm) catch {};
     var all: std.ArrayList([:0]const u8) = .empty;
     try all.appendSlice(ctx.a, args);
     try all.append(ctx.a, try std.fmt.allocPrintSentinel(ctx.a, "--output={s}", .{wasm}, 0));
@@ -1625,27 +1653,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     };
     if (ctx.web.exports) {
         const done = try endExport(ctx, true) orelse return 1;
-        const parts = if (ctx.whole) statichtml.Parts{} else blk: {
-            const text = Io.Dir.cwd().readFileAlloc(ctx.io, done.parts, ctx.a, .limited(1 << 30)) catch "";
-            // Without them the pages have holes.
-            break :blk try statichtml.Parts.read(ctx.a, text) orelse {
-                try ctx.err.print(ctx.a, "boink: cannot read the static text of the pages ({s}); the site is as it was\n", .{done.parts});
-                return 1;
-            };
-        };
-        if (parts.why.len > 0) try ctx.err.print(ctx.a, "note: {s} prints views itself (`.render`), so the export program has all of the text of the pages and its build takes longer\n", .{parts.why});
-        const has_params = for (dynamics) |p| {
-            if (!p.exported) break true;
-        } else false;
-        const pages = try ctx.a.create(exportm.Exported);
-        pages.* = try exportm.run(ctx.a, ctx.io, &ctx.err, .{
-            .exe = done.exe,
-            .parts = parts,
-            .app_dir = plan.app_dir,
-            .lost = statics != null and !has_params,
-            .pinned = if (ctx.routes) |t| t.pinned else false,
-        }) orelse return 1;
-        input.exported = pages;
+        input.exported = try exportedPages(ctx, plan, done.exe, done.parts) orelse return 1;
     }
     if (ctx.web.shape == .single) {
         // `Web.single` (RT16c): one HTML file at the output path.
@@ -1677,6 +1685,32 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     }
     try Io.File.stdout().writeStreamingAll(ctx.io, text);
     return code;
+}
+
+/// The pages of the export program `exe`, with the static text of the file `parts_file`. Null after a
+/// message.
+fn exportedPages(ctx: *Ctx, plan: SitePlan, exe: []const u8, parts_file: []const u8) !?*const exportm.Exported {
+    const parts = if (ctx.whole) statichtml.Parts{ .whole = true } else blk: {
+        const text = Io.Dir.cwd().readFileAlloc(ctx.io, parts_file, ctx.a, .limited(1 << 30)) catch "";
+        // Without them the pages have holes.
+        break :blk try statichtml.Parts.read(ctx.a, text) orelse {
+            try ctx.err.print(ctx.a, "boink: cannot read the static text of the pages ({s}); the site is as it was\n", .{parts_file});
+            return null;
+        };
+    };
+    if (parts.why.len > 0) try ctx.err.print(ctx.a, "note: {s} prints views itself (`.render`), so the export program has all of the text of the pages and its build takes longer\n", .{parts.why});
+    const has_params = if (ctx.routes) |t| for (t.dynamics) |p| {
+        if (!p.exported) break true;
+    } else false else false;
+    const pages = try ctx.a.create(exportm.Exported);
+    pages.* = try exportm.run(ctx.a, ctx.io, &ctx.err, .{
+        .exe = exe,
+        .parts = parts,
+        .app_dir = plan.app_dir,
+        .lost = ctx.routes != null and !has_params,
+        .pinned = if (ctx.routes) |t| t.pinned else false,
+    }) orelse return null;
+    return pages;
 }
 
 /// `boink site --wasm=app.wasm [app.roc]`: the site of a wasm that exists, with the `web` of
@@ -1730,7 +1764,9 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
 
 /// `boink site --dev=DIR`: what `boink dev` serves of the site (RT16d): the shell, the boot
 /// and the base, in `DIR/site/`, from the same writer as `boink build` with unhashed names. The
-/// dev server serves the platform's files, the wasm and `www/` itself.
+/// dev server serves the platform's files, the wasm and `www/` itself. With `.export` also each page, in
+/// `DIR/site/pages/`, from the export program that is in `DIR`. Its 404.html is what tells the dev
+/// server that the pages are exported.
 fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     const wasm = Io.Dir.cwd().readFileAlloc(ctx.io, plan.wasm, ctx.a, .limited(1 << 30)) catch {
         try ctx.err.print(ctx.a, "boink: no wasm file ({s})\n", .{plan.wasm});
@@ -1744,9 +1780,14 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
             return 1;
         },
     };
+    const exports = ctx.web.exports and canExport(ctx);
+    if (ctx.web.exports and !exports) try ctx.err.appendSlice(ctx.a, devm.no_export ++ "\n");
+    const pages = if (exports) try exportedPages(ctx, plan, try std.fs.path.join(ctx.a, &.{ dir, export_exe }), try std.fs.path.join(ctx.a, &.{ dir, export_parts })) orelse return 1 else null;
     const made = try sitem.make(ctx.a, ctx.io, .{
         .app_dir = plan.app_dir,
         .name = std.fs.path.stem(plan.app),
+        .dynamics = if (exports and ctx.routes != null) ctx.routes.?.dynamics else &.{},
+        .exported = pages,
         .web = ctx.web,
         .wasm = wasm,
         .platform = platform,
@@ -1765,6 +1806,15 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
         if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path))
             try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, f.path }), .data = f.data });
     }
+    const pages_dir = try std.fs.path.join(ctx.a, &.{ site, "pages" });
+    if (pages) |x| {
+        var names: std.ArrayList([]const u8) = .empty;
+        // The server finds `docs/intro.html` for each form of its URL.
+        for (x.pages) |p| try names.append(ctx.a, (try exportm.sitePaths(ctx.a, p.path))[0]);
+        try names.appendSlice(ctx.a, &.{ "index.html", "404.html" });
+        if (made.sitemap) try names.append(ctx.a, "sitemap.xml");
+        try sitem.writeChanged(ctx.a, ctx.io, pages_dir, made.files, names.items);
+    } else cwd.deleteTree(ctx.io, pages_dir) catch {};
     // The base last: the dev server reads it with the files of this build.
     try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, "base" }), .data = ctx.web.base });
     return 0;
@@ -1898,7 +1948,19 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
     setWeb(ctx, loaded.web);
-    if (ctx.site) |plan| if (ctx.web.exports and !try startExport(ctx, plan, roc)) return 1;
+    const site = ctx.site != null;
+    if (ctx.site) |plan| if (ctx.web.exports) {
+        // `boink dev` elsewhere shows the app as without `.export`.
+        if (plan.dev and !canExport(ctx)) ctx.site = null else if (!try startExport(ctx, plan, roc)) return 1;
+    };
+    // With `.export` the program of an earlier build stays until roc makes another (rebuild.zig).
+    const output: []const u8 = if (ctx.site) |plan| plan.wasm else for (pass.items) |x| {
+        if (std.mem.startsWith(u8, x, "--output=")) break x["--output=".len..];
+    } else "";
+    const keyed = ctx.web.exports and (ctx.site != null or (ctx.export_build and ctx.static_html.len > 0)) and !(for (pass.items) |x| {
+        if (std.mem.eql(u8, x, "--no-cache")) break true;
+    } else false);
+    if (site and !keyed) try rebuild.forget(ctx.a, ctx.io, output);
     if (!no_plugins) try writeClaims(ctx, claims_path);
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
     const virtuals = for (ctx.plugins) |p| {
@@ -1951,6 +2013,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
     if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !pkgs and !has_routes) {
         // No templates: plain roc, with the terminal.
+        ctx.made = true;
+        if (keyed) try rebuild.forget(ctx.a, ctx.io, output);
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
@@ -1970,7 +2034,14 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
 
     // `run`: check first, so the errors are mapped; then roc runs the app with the terminal.
     const first = if (std.mem.eql(u8, sub, "run")) "check" else sub;
-    var res = try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
+    const path_env = ctx.env.get("PATH") orelse "";
+    // Of what roc is about to read. A file saved while roc runs gives another key the next time, so at
+    // worst roc runs once more; a key made after the run would name the new file for the old program.
+    var key: u64 = if (keyed) try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app)) else 0;
+    const known = if (keyed) try rebuild.stored(ctx.a, ctx.io, output, key) else null;
+    if (keyed and known == null) try rebuild.forget(ctx.a, ctx.io, output);
+    var res = known orelse try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
+    ctx.made = true;
     var keep_line: []const u8 = "";
     if (kp) |*p| if (p.gen and p.on) {
         // The generated lines do not check (a model with no codec): the copy without them,
@@ -1992,10 +2063,22 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
                 p.off = try std.fmt.allocPrint(ctx.a, "no JSON codec for `{s}`", .{v.only});
                 keep_line = try keepm.noCodecLine(ctx.a, v.only);
             } else p.hash = 0;
+            // The copy has lost its `keep`.
+            if (keyed) key = try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app));
             res = try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
         }
     };
     if (kp) |*p| try writeKeepStatus(ctx, p);
+    if (keyed and known == null and res.term == .exited and (res.term.exited == 0 or res.term.exited == 2) and
+        devm.errorsIn(res.stdout) == 0 and devm.errorsIn(res.stderr) == 0)
+    {
+        try rebuild.store(ctx.a, ctx.io, output, key, res);
+    }
+    // Its warnings are true again, its time is not.
+    if (known != null and res.term.exited == 0) {
+        res.stdout = @constCast(if (ctx.site != null and !ctx.site.?.dev) "The code is that of the last build: roc did not run.\n" else "");
+        res.stderr = &.{};
+    }
     try Io.File.stdout().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stdout));
     try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
@@ -3867,6 +3950,7 @@ test {
     _ = @import("static.zig");
     _ = @import("statichtml.zig");
     _ = @import("export.zig");
+    _ = rebuild;
     _ = @import("sitemap.zig");
     _ = @import("site.zig");
     _ = @import("hosts.zig");

@@ -1656,6 +1656,9 @@ pub const Static = struct {
     merges: []const Merge = &.{},
     /// Every title of the app is static, so none is in the wasm.
     titles: bool = false,
+    /// Only static content uses this component, so nothing of its markup is in the wasm. Its module has
+    /// an empty element: it is the same after an edit of the text, and roc need not run (`boink dev`).
+    gone: bool = false,
 
     /// Cases `from..to` (`to` not included) of the `{#match}` at `match`: each body is a component
     /// that is only a static `<tag>` with no attributes, so they are one case in the browser.
@@ -18930,7 +18933,9 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     if (opts.rec_out) |o| o.* = g.rec_parts;
     try selfed;
     try planned;
-    if (opts.static) |st| if (opts.output == .browser) emptyStatic(st, file.nodes);
+    if (opts.static) |st| if (opts.output == .browser) {
+        if (st.gone) emptyAll(src, file.nodes) else emptyStatic(st, file.nodes);
+    };
     // One root node (snippet definitions aside).
     var roots: std.ArrayList(*const parse.Node) = .empty;
     for (file.nodes) |*n| {
@@ -19027,6 +19032,28 @@ fn emptyStatic(st: Static, ns: []parse.Node) void {
             for ([_]?parse.AwaitPart{ x.then_, x.catch_ }) |part| if (part) |t| emptyStatic(st, t.body);
         },
         .text, .expr, .const_ => {},
+    };
+}
+
+/// The outermost elements lose their content and their attributes (`Static.gone`). A component's use
+/// stays: it can need its props and content.
+fn emptyAll(src: []const u8, ns: []parse.Node) void {
+    for (ns) |*n| switch (n.*) {
+        .element => |*el| if (el.load == null and std.ascii.isLower(src[el.tag.start]) and !std.mem.startsWith(u8, el.tag.text(src), "boink:")) {
+            el.kids = &.{};
+            el.attrs = &.{};
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| emptyAll(src, arm.body);
+            if (x.else_) |e| emptyAll(src, e);
+        },
+        .each => |x| {
+            emptyAll(src, x.body);
+            if (x.else_) |e| emptyAll(src, e);
+        },
+        .key => |x| emptyAll(src, x.body),
+        .match_ => |x| for (x.cases) |c| emptyAll(src, c.body),
+        .snippet, .render, .await_, .text, .expr, .const_ => {},
     };
 }
 

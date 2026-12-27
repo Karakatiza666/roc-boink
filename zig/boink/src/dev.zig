@@ -17,6 +17,7 @@
 //! | `fail`   | `fail` `{"text"}`                           | the report in `dev-error` (the overlay)            |
 //! | `specs`  | `specs` `{"build","seq","data"}`            | `dev-specs`: `specs <build> <seq>\n` + the data     |
 //! |          |                                              | after a failed build: empty `dev-error`           |
+//! | `pages`  | `pages` `{"pages"}` (static export)         | -                                                  |
 //!
 //! When roc crashes in a build (a signal, or exit 128 + N: boink build's `crash_prefix` line),
 //! `fail` holds the report of `boink check` on the app, then the crash line (`Dev.checkReport`).
@@ -44,6 +45,13 @@
 //! each good build, and after a change of `www/`, `boink site --dev=<out>` writes the shell, the
 //! boot and the base into `<out>/site/`, which the server serves under `Web.base`. A shell that
 //! boink refuses (WEB SHELL) fails the build like a compile error.
+//! Static export (E9, docs/design/static-export-design.md 7.4): with `.export` the build also makes the
+//! export program (main.zig `startExport`), and `boink site --dev` writes each page as `boink build`
+//! does, with no hash in the names, so the server answers each URL as the published site. The build runs
+//! roc only for a program whose code changed (rebuild.zig). When the wasm and the boot are those that
+//! the page has, only pages changed: the message `pages`, on which the page takes its text from its new
+//! file and nothing is loaded again. There is no level 2: the HTML of a page is not in the page's app.
+//! A build whose export fails (a page that crashes) is a failed build: the last good pages stay.
 //! macOS (`--host=macos`, also the default for an app on `platforms/macos/`): the same files
 //! and restarts as Blitz (the engine adapter's `engine/dev.zig` reads them); the exe is
 //! `<app dir>/.boink/<app>/macos/<app>`, with no host build (the platform's `libhost.a` has
@@ -296,6 +304,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         try env.put("BOINK_DEV_STATE", dev.desk.state);
         try say(io, "boink dev: {s}, level {s} (watching {s}; state {s})\n", .{ @tagName(host), if (level2) "2" else "1", app_dir, dev.desk.state });
     }
+    // The programs of the session before can be those of this one.
+    if (dev.site) dev.exported = try dev.hasPages(a);
     interrupt.install();
     defer dev.end();
 
@@ -338,7 +348,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                 };
                 // The build may name other claims, deps or plugin code.
                 app_stamp = stamp(io, app_dir, &dev.watch);
-                if (dev.good == dev.builds) good_other = app_stamp.other;
+                if (!dev.failed) good_other = app_stamp.other;
             }
         }
         if (host == .web) {
@@ -352,6 +362,11 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     w = w2;
                 }
                 www_stamp = w;
+                // The programs are of a build that failed: the next good one writes the pages.
+                if (dev.exported and dev.failed and !www_failed) {
+                    dev.www_new = true;
+                    continue;
+                }
                 if (dev.good > 0) {
                     // The shell is the app's `www/index.html` (or has its stylesheets).
                     var wa: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
@@ -445,7 +460,14 @@ const Dev = struct {
     level2: bool,
     /// Web: the app is on the web platform, so boink writes its site (`writeSite`).
     site: bool = false,
-    /// Builds started, and the number of the last good one (0: none yet).
+    /// The app exports its pages, and this system can (the last page that `writeSite` wrote).
+    exported: bool = false,
+    /// `www/` changed since the page was loaded: a build that changed only pages loads it again too.
+    www_new: bool = false,
+    /// `no_export` is told.
+    told: bool = false,
+    /// Builds started, and the number of the last good one (0: none yet). With `.export` a build that
+    /// changed only pages is good, and the page keeps the number of the one that made its wasm.
     builds: u32 = 0,
     good: u32 = 0,
     /// The host shows a failed build's report.
@@ -465,7 +487,7 @@ const Dev = struct {
     /// Level 2 (D2): when each changed module has the same code as the running build, send
     /// the new root spec and run no build. False: a build is needed.
     fn markupOnly(d: *Dev) !bool {
-        if (!d.level2 or d.good == 0) return false;
+        if (!d.level2 or d.good == 0 or d.exported) return false;
         const io = d.io;
         var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena_state.deinit();
@@ -557,7 +579,8 @@ const Dev = struct {
         const a = arena_state.allocator();
         d.builds += 1;
         const t0 = now(io);
-        Io.Dir.cwd().deleteFile(io, d.next) catch {};
+        // With `.export` it stays: the build says with its exit code whether it is good (main.zig).
+        if (!d.exported) Io.Dir.cwd().deleteFile(io, d.next) catch {};
         var argv: std.ArrayList([]const u8) = .empty;
         // `boink build`: its roc line starts with the repo's lowering (main.zig `rocArgv`).
         try argv.appendSlice(a, &.{ d.self, "build" });
@@ -576,7 +599,10 @@ const Dev = struct {
         const made = if (Io.Dir.cwd().statFile(io, d.next, .{})) |_| true else |_| false;
         // roc exits 0 even when it reports errors, so its summary line decides (as in
         // scripts/roc-build-app.sh). A build with warnings only is good.
-        if (made and errorsIn(report) == 0) {
+        // With `.export` (its wasm has a key, rebuild.zig) the build is two programs: the exit code is of both.
+        const keyed = if (Io.Dir.cwd().statFile(io, try std.fmt.allocPrint(a, "{s}.key", .{d.next}), .{})) |_| true else |_| false;
+        const good = !keyed or res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
+        if (made and errorsIn(report) == 0 and good) {
             // BOINK_DEV_LINK: the program from the build's output, in its place (a device: in
             // the place of the program it gets).
             if (d.link) |script| {
@@ -591,27 +617,30 @@ const Dev = struct {
                 return d.post(.{ .fail = text });
             };
             // The shell and the boot of the page: a shell that boink refuses fails the build.
+            const boot = try d.bootText(a);
             if (d.site) if (try d.writeSite(a, d.next)) |why| {
                 try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the page keeps the last good build\n", .{ why, d.builds, now(io) - t0 });
                 return d.post(.{ .fail = why });
             };
             // Web: the server serves app.wasm. Desktop: `reload` renames it once the old app ended.
-            if (d.host == .web) try Io.Dir.cwd().rename(d.next, Io.Dir.cwd(), try std.fs.path.join(a, &.{ d.out, "app.wasm" }), io);
+            const wasm = try std.fs.path.join(a, &.{ d.out, "app.wasm" });
+            if (d.exported) {
+                const new = try Io.Dir.cwd().readFileAlloc(io, d.next, a, .limited(1 << 30));
+                const old = Io.Dir.cwd().readFileAlloc(io, wasm, a, .limited(1 << 30)) catch "";
+                if (d.good > 0 and !d.www_new and std.mem.eql(u8, new, old) and std.mem.eql(u8, boot, try d.bootText(a))) {
+                    try d.warn(report);
+                    try say(io, "boink dev: build {d} ok in {d} ms: the pages are new, the app is the same\n", .{ d.builds, now(io) - t0 });
+                    return d.post(.pages);
+                }
+                try writeFileAtomic(io, wasm, &.{new});
+            } else if (d.host == .web) try Io.Dir.cwd().rename(d.next, Io.Dir.cwd(), wasm, io);
             d.good = d.builds;
+            d.www_new = false;
             _ = d.watch_arena.reset(.free_all);
             d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
             try d.loadBase();
-            // The report of a clean build says nothing; one with warnings goes to the terminal.
-            if (std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null and
-                std.mem.trim(u8, report, " \n\r\t").len > 0)
-            {
-                try say(io, "{s}", .{report});
-            } else {
-                // boink build's own lines (a model with no codec) go to the terminal too.
-                var lines = std.mem.splitScalar(u8, report, '\n');
-                while (lines.next()) |l| if (std.mem.startsWith(u8, l, "boink dev: ")) try say(io, "{s}\n", .{l});
-            }
-            try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, ms });
+            try d.warn(report);
+            try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, if (d.exported) now(io) - t0 else ms });
             d.readNokeep();
             return d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
         }
@@ -620,6 +649,27 @@ const Dev = struct {
         if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
         return d.post(.{ .fail = text });
+    }
+
+    /// The report of a good build. A clean one says nothing; one with warnings goes to the terminal.
+    fn warn(d: *Dev, report: []const u8) !void {
+        if ((std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null or std.mem.indexOf(u8, report, "STATIC SCRIPT") != null) and
+            std.mem.trim(u8, report, " \n\r\t").len > 0)
+        {
+            return say(d.io, "{s}", .{report});
+        }
+        // boink build's own lines (a model with no codec) go to the terminal too.
+        var lines = std.mem.splitScalar(u8, report, '\n');
+        while (lines.next()) |l| if (std.mem.startsWith(u8, l, "boink dev: ")) try say(d.io, "{s}\n", .{l});
+    }
+
+    fn hasPages(d: *Dev, a: std.mem.Allocator) !bool {
+        return if (Io.Dir.cwd().access(d.io, try std.fs.path.join(a, &.{ d.out, "site", "pages", "404.html" }), .{})) |_| true else |_| false;
+    }
+
+    /// The boot of the page as `writeSite` wrote it; "" for none. A new one is for a new page only.
+    fn bootText(d: *Dev, a: std.mem.Allocator) ![]const u8 {
+        return Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ d.out, "site", sitem.boink_dir, "boot.js" }), a, .limited(1 << 20)) catch "";
     }
 
     /// `boink site --dev=<out>` for the wasm `wasm`: the shell, the boot and the base of the page
@@ -636,7 +686,14 @@ const Dev = struct {
             },
             .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
         }) catch |e| return try std.fmt.allocPrint(a, "boink dev: cannot write the page: {s}", .{@errorName(e)});
-        if (res.term == .exited and res.term.exited == 0) return null;
+        if (res.term == .exited and res.term.exited == 0) {
+            d.exported = try d.hasPages(a);
+            if (!d.told and std.mem.indexOf(u8, res.stderr, no_export) != null) {
+                d.told = true;
+                try say(d.io, "{s}\n", .{no_export});
+            }
+            return null;
+        }
         const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
         return if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "boink dev: the page could not be written";
     }
@@ -718,6 +775,7 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try writeFileAtomic(d.io, d.desk.specs, &.{ head, x.data });
                 },
+                .pages => {},
             },
             .android, .ios => switch (m) {
                 .reload => |r| try d.rem.?.reload(r.build),
@@ -727,6 +785,7 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try d.rem.?.put("dev-specs", &.{ head, x.data });
                 },
+                .pages => {},
             },
         }
     }
@@ -794,6 +853,9 @@ const Dev = struct {
         if (d.rem) |r| r.end() else if (d.host.desk()) d.stopApp();
     }
 };
+
+/// The line of `boink site --dev` for `.export` on a system without the export program.
+pub const no_export = "boink dev: boink exports on x86_64 Linux only in this version, so the pages here are those of an app without `.export`: each URL gets the empty page, and the wasm has all of the text";
 
 /// The start of boink build's line when roc crashed (main.zig `rocCode`).
 pub const crash_prefix = "boink: roc was killed by signal ";

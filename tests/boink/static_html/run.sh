@@ -10,6 +10,7 @@
 # | text   | other static text in a template and in a document | the generated modules differ in comments only, the file of the parts differs |
 # | hole   | other text beside a hole                  | the code of a module differs                          |
 # | prints | a module that prints a component (`Html.render`) | a note, and the same files as with `--whole`    |
+# | saved  | a file that a module imports is saved while roc runs | the next build has it (rebuild.zig)     |
 # | site   | `boink site --wasm=`                      | the pages have the texts                              |
 set -u
 boink=$1 roc=$2 work=$3
@@ -73,5 +74,17 @@ same prints prints-whole
 
 (cd "$app" && timeout 300 "$boink" site --roc="$roc" --wasm=.boink/app/site-build/app.wasm app.roc) > "$work/site.log" 2>&1 || { bad "site: exit $?"; tail "$work/site.log"; }
 grep -qF '<p>The foot</p>' "$app/dist/index.html" || bad "site: no text"
+# A roc that saves the file at the end of each build, as an editor could.
+printf 'FIRST words' > "$app/words.txt"
+sed -i 's/^import core.Attr$/import core.Attr\nimport "words.txt" as words : Str/; s/^	text = printed$/	text = words/' "$app/Views.roc"
+printf '#!/bin/sh\n"%s" "$@"; rc=$?\n[ "$1" != build ] || printf "SAVED words" > "%s/words.txt"\nexit $rc\n' "$(realpath "$(command -v "$roc")")" "$app" > "$work/roc"
+chmod +x "$work/roc"
+roc=$work/roc
+build saved-first
+grep -qF 'FIRST words' "$work/saved-first/index.html" || bad "saved: the first build did not read the file before it was saved"
+build saved
+grep -qF 'SAVED words' "$work/saved/index.html" || bad "saved: the program of the old file"
+build saved-again
+grep -q 'roc did not run' "$work/saved-again.log" || bad "saved: roc ran for no change"
 [ $fail = 0 ] && echo "static_html ok"
 exit $fail
