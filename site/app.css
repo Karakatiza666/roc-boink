@@ -143,9 +143,10 @@ html::-webkit-scrollbar { width: 16px; height: 16px; }
 html::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat; }
 html::-webkit-scrollbar-thumb { background: var(--ink) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
 html::-webkit-scrollbar-thumb:hover { background-color: var(--here); }
-.scroll-x::-webkit-scrollbar { height: 8px; }
+.scroll-x::-webkit-scrollbar { width: 8px; height: 8px; }
 .scroll-x::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
-.scroll-x::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; }
+.scroll-x::-webkit-scrollbar-track:vertical { background-size: 1px 100%; }
+.scroll-x::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; min-height: 48px; }
 .scroll-x::-webkit-scrollbar-thumb:hover { background: var(--here); }
 @supports not selector(::-webkit-scrollbar) {
   html { scrollbar-color: var(--ink) transparent; scrollbar-width: thin; }
