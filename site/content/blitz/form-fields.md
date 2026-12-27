@@ -1,0 +1,60 @@
+---
+description: "Form fields in a Blitz window: how a field follows the model, undo and redo, range sliders, select boxes and file inputs."
+---
+
+Inputs connect to the model as on the web, with [`bind:`](/docs/boink/bind) or with a handler. [Forms](/docs/boink/forms) work too. This page says how the fields of a Blitz window behave.
+
+```boink Signup.boink
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str, size : Str, volume : U8, news : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "", size: "M", volume: 30, news: Bool.False }
+</script>
+
+<main>
+	<input placeholder="Name" bind:value={name} />
+	<select bind:value={size}>
+		<option value="S">Small</option>
+		<option value="M">Medium</option>
+	</select>
+	<input type="range" min="0" max="100" bind:value={volume} />
+	<label><input type="checkbox" bind:checked={news} /> Send news</label>
+	<p>{name}, {size}, {volume}</p>
+</main>
+```
+
+## A field shows the model
+
+When the user edits a field and a handler of that field runs, the field then shows what the model holds:
+
+| The handler | The field |
+|---|---|
+| Keeps the edit | The text and the caret stay |
+| Refuses it (the model stays as it was) | The edit goes away |
+| Changes it, such as to upper case | Shows the model's text |
+
+A field with no handler keeps what the user typed.
+
+> [!NOTE]
+> The `input` handler of a field must write the field's own value, at once. A handler that stores a number cannot take "-" or "1.", which are no numbers yet. Keep the text in the model and parse it where you use it.
+
+## Undo and redo
+
+In a text input or a textarea, Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redo. Each field has its own history.
+
+## Controls that Blitz draws
+
+| Control | Behavior |
+|---|---|
+| `<input type="range">` | Arrows, Page Up, Page Down, Home and End move it. A change sends `input`; a key or the end of a drag sends `change`. No vertical range and no tick marks |
+| `<select>` | The list opens over the window, with arrow keys and type-ahead. It has its own look, not the system's |
+| `<input type="file">` | A "Choose file" button that opens the system's chooser. A drop on it picks a file |
+
+`<select multiple>` and a `size` over 1 show a list of one choice. Written as a literal in a template, they are the compile error `REFUSED ATTRIBUTE`.
+
+## Checks that differ
+
+Blitz checks only `required`, on a text field, a textarea, a checkbox and a radio button. It does not check `pattern`, `min`, `max`, `step` or the format of an email, and shows no message. `readonly` and `maxlength` are not enforced. Check the values in your code, for example with [a form schema](/docs/boink/forms).
