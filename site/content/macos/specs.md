@@ -1,0 +1,41 @@
+---
+description: "Specs are scripts that click through a macOS app and check what it shows. They run in a checkout of the boink repository."
+---
+
+A **spec** is a script that drives an app and checks it. The files end in `.scm`. They run the real engine, on a Mac against AppKit, and on Linux against a test host that records what AppKit would get.
+
+The spec runner is part of the boink repository, not of the `boink` command. It runs the apps in `examples/macos/`. For your own app, test the Roc code with `expect` and `boink test`, see [Testing](/docs/boink/testing).
+
+```sh
+(test "Counter: two clicks up, one down"
+  (setup
+    (app "examples/macos/counter/app.roc" macos))
+  (steps
+    (expect-text (css "text") "0")
+    (click (role button :name "+"))
+    (click (role button :name "+"))
+    (click (role button :name "-"))
+    (expect-text (css "text") "1")
+    (expect-law)))
+```
+
+## Run them
+
+| Where | Command in the checkout |
+|---|---|
+| Linux | `tools/zig/zig build macos-linux-spec` runs the specs of all macOS examples |
+| Mac | `scripts/macos.sh spec APP NAME` runs one, after `scripts/macos.sh host test` and `scripts/macos.sh build APP` |
+
+Each spec has a golden file `NAME.verdict` beside it, with one line for each step. The run fails when its lines differ.
+
+## Parts of a spec
+
+| Part | Examples |
+|---|---|
+| Locators | `(role button :name "+")`, `(label "Name")`, `(text "2")`, `(css "text")` |
+| Actions | `click`, `fill`, `check`, `press`, `focus`, `blur`, `submit` |
+| Checks | `expect-text`, `expect-value`, `expect-visible`, `expect-absent`, `expect-count`, `expect-checked` |
+| Model and engine | `expect-law`, `expect-calls`, `expect-writes` |
+| Effects | `stub-http`, `run-effect` |
+
+`css` names an element of the template, such as `text` or `vstack`: a macOS tree has no `div`. A spec does not check what a person sees, such as colors or smoothness.

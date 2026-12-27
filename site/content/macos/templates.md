@@ -1,0 +1,65 @@
+---
+description: "The AppKit elements of macOS templates, their attributes and binds, and what differs from HTML."
+---
+
+The [template language](/docs/boink/template-language) is the same on macOS: `{#if}`, `{#each}`, `{#match}`, `{#await}`, snippets and components. The elements are native AppKit views. boink knows the whole list, so a wrong element or attribute is an error at its line.
+
+```boink Settings.boink
+<script lang="roc">
+Model : { name : Str, plan : Str, news : Bool, volume : I64 }
+
+init! = |_args, _ctx| { name: "", plan: "Free", news: False, volume: 40 }
+</script>
+
+<vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(360)}>
+	<text text-style={Title2} weight={Semibold}>Settings</text>
+	<text-field bind:value={name} placeholder="Name" width={Fill} />
+	<segmented choices={["Free", "Pro"]} bind:value={plan} />
+	<checkbox title="Send me news" bind:checked={news} />
+	<hstack spacing={8}>
+		<slider min={0} max={100} bind:value={volume} width={Fill} />
+		<text design={MonospacedDigits}>{volume}</text>
+	</hstack>
+</vstack>
+```
+
+The root is one element, usually a stack. There is no `<window>` element: the app has one window, which takes its size from the content. `<boink:title>` sets its title.
+
+## Elements
+
+| Group | Elements |
+|---|---|
+| Layout | `vstack`, `hstack`, `form`, `box`, `scroll`, `divider`, `spacer`, `overlay` |
+| Lists | `list`, `row` |
+| Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
+| Controls | `button`, `text-field`, `text-area`, `checkbox`, `slider`, `dropdown`, `segmented`, `progress` |
+| Files | `file-button`, `drop-zone` |
+| Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
+
+## Attributes
+
+Attributes with braces take Roc values, and the compiler checks their types. Every element has `width`, `height`, `squeeze` and `id`.
+
+| Attribute | Values |
+|---|---|
+| `width`, `height` | `Auto`, `Fill`, `Fixed(n)`, `AtLeast(n)`, `AtMost(n)`, `FillAtLeast(n)` |
+| `padding` | `All(n)`, `Axes({ horizontal, vertical })` |
+| `spacing`, `radius` | A number of points |
+| `align` | In a `vstack`: `Leading`, `Center`, `Trailing`, `Fill`. In an `hstack`: `Top`, `Center`, `Bottom`, `FirstBaseline`, `Fill` |
+| `text-style` | `LargeTitle`, `Title1`, `Headline`, `Body`, `Caption1` and the others of macOS |
+| `color`, `fill` | System colors such as `Label`, `SecondaryLabel`, `Accent`, or `Adaptive({ light, dark })` |
+
+## Binds
+
+| Bind | Elements | Type of the field |
+|---|---|---|
+| `bind:value` | `text-field`, `text-area` | `Str` |
+| `bind:value` | `slider` | A number type |
+| `bind:value` | `dropdown`, `segmented` | `Str`, the title. With `values={list}` beside `choices`, another type |
+| `bind:checked` | `checkbox` | `Bool` |
+
+There is no `bind:group`: for one choice of several, use `segmented` or `dropdown`.
+
+## Not on macOS
+
+There is no CSS: no `class`, no `style` and no `<style>`. The look comes from the attributes and from the system, so light and dark mode work with system colors. There are no custom elements. A form has [the same wiring](/docs/boink/forms) as on the web. For pages with URLs, see [routing](/docs/boink/routing): Cmd+[ and Cmd+] go back and forward. `boink new --routes` does not write a macOS app, so add the `routes/` folder yourself.
