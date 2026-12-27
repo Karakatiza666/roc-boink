@@ -21,17 +21,15 @@ You write a desktop page exactly like a web page. This one has an input, a list 
 </main>
 ```
 
-Nothing here mentions the desktop. `bind:value`, `{#each}` and `<style>` work as they do in a browser, and the same file runs on the web platform. To do that, change the platform line of `app.roc` back.
+Nothing here mentions the desktop. `bind:value`, `{#each}` and `<style>` work as they do in a browser. To run the same page on the web, point the platform line of `app.roc` at `platforms/web/main.roc`.
 
-Blitz keeps your markup as you write it and lays it out with CSS, so familiar rules apply: flexbox, margins, fonts, colors.
+Blitz keeps the nesting of your markup and lays it out with CSS, so familiar rules apply: flexbox, margins, fonts and colors. Some features of a browser are not available, and [the next lesson](../03-from-the-web) lists them.
 
-A few browser features are not available. Date and color pickers, `contenteditable` and `popover` show nothing, so use plain inputs or controls of your own.
-
-Run it with `boink dev --host=blitz app.roc`.
+Run the app with `boink dev app.roc` in the lesson directory.
 
 ## Try it
 
-- Add a `<h2>` with a CSS rule for its color.
-- Give the list `display: flex; gap: 8px`.
+- Add an `<h2>` with a CSS rule for its color.
+- Add two notes, then give `ul` the rule `display: flex; gap: 8px`.
 
-Next: [3. Dialogs](../03-dialogs)
+Next: [3. What does not carry over](../03-from-the-web)

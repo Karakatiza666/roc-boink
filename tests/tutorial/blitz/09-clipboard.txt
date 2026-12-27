@@ -1,0 +1,5 @@
+click button @0
+until 5000 expect clipboard "Buy milk"
+click button @1
+until 5000 expect value textarea "Buy milkBuy milk"
+expect law

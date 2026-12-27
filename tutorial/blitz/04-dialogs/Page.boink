@@ -1,10 +1,10 @@
 <script lang="roc">
 import core.Ctx
 
-Model : { deleted : Bool }
+Model : { asking : Bool, deleted : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { deleted: Bool.False }
+init! = |_args, _ctx| { asking: Bool.False, deleted: Bool.False }
 </script>
 
 <main>
@@ -13,10 +13,13 @@ init! = |_args, _ctx| { deleted: Bool.False }
 	{:else}
 		<div>
 			<p>Your photos.</p>
-			<button onclick={|_, ctx| ctx.show_modal!("#confirm")}>Delete</button>
+			<button onclick={|_, ctx| {
+				asking = Bool.True
+				ctx.show_modal!("#confirm")
+			}}>Delete</button>
 		</div>
 	{/if}
-	<dialog id="confirm">
+	<dialog id="confirm" open={asking} onclose={|_| asking = Bool.False}>
 		<p>Really delete?</p>
 		<button onclick={|_, ctx| {
 			ctx.close_modal!("#confirm")

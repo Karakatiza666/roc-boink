@@ -1,0 +1,10 @@
+expect windows 1
+click button
+expect windows 2
+click "input[type=checkbox]"
+expect attr textarea class "big"
+close "input[type=checkbox]"
+expect windows 1
+click button
+expect windows 2
+expect law

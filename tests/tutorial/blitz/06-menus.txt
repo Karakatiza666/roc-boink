@@ -1,0 +1,16 @@
+expect count .menu 0
+expect focus textarea
+key ctrl+n
+expect value textarea ""
+click "nav > button"
+expect visible .menu
+key Escape
+expect count .menu 0
+click "nav > button"
+click ".menu button" @1
+expect count .menu 0
+expect value textarea "\n---"
+click "nav > button"
+click ".menu button" @0
+expect value textarea ""
+expect law

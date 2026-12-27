@@ -35,7 +35,7 @@ The order: a window, what is shared, what is different, then the parts that a de
 | 3 | `03-from-the-web`, What does not carry over | Each web feature that Blitz lacks has a replacement | A booking form: a checked text field for the date, checkboxes for a choice of many | `Html` inputs, a script function that reads a date | Bugs of single CSS properties: a short table names those seen in a screenshot |
 | 4 | `04-dialogs`, Dialogs | A modal `<dialog>` (kept) | Delete, confirmed | `ctx.show_modal!`, `ctx.close_modal!` | System file choosers |
 | 5 | `05-keyboard`, Keyboard | Keys of the whole window (kept) | Arrow keys | `<boink:window event="keydown">` | Shortcuts with modifiers (lesson 6) |
-| 6 | `06-menus`, Menus | Blitz has no menu of the system, so a menu is markup | A menu bar with one menu, closed by Escape and by a choice | `{#if}`, `position: absolute`, `onkeydown` with `e.mods.primary` | Context menus: the right button sends no event |
+| 6 | `06-menus`, Menus | Blitz has no menu of the system, so a menu is markup | A menu bar with one menu, closed by Escape and by a choice | `{#if}`, `position: absolute`, `onkeydown` with `e.mods.primary` | A context menu, in "Try it" |
 | 7 | `07-windows`, More windows | A window is a view that is mounted | Notes and a Preferences window on one model | `pf.Window`, `{@render}`, `Window.on_close` | `Window.focus!` in "Try it" |
 | 8 | `08-files`, Files | A task opens and saves a file that the user picks | A text editor | `pf.File` `pick_open!`, `pick_save!`, `read_text!`, `write_text!` | Watching a file |
 | 9 | `09-clipboard`, The clipboard and other programs | Effects of the desktop are calls of the platform | Copy, paste, open a link | `pf.Clipboard`, `pf.Desktop.open!`, `notify!` | `pf.Process` (link) |
@@ -84,7 +84,7 @@ The order: a window, layout, the look of the system, controls, lists, keys, then
 | 6 | `06-shortcuts`, Keyboard shortcuts | A shortcut is an element with typed keys | Add and remove with Cmd | `<shortcut keys onkey>` | Menus: a template cannot add one |
 | 7 | `07-files`, Files | The user picks or drops a file and the app reads it | A line counter | `file-button`, `drop-zone`, `Ctx.picked`, `io.read_file!` | |
 | 8 | `08-settings`, Keep settings | `Stored` writes to the user defaults | A name that survives | `Stored`, `ctx.load!`, `ctx.store!` | |
-| 9 | `09-motion`, Motion | A block that appears can move | A panel and list rows | `transition:`, `animate:flip`, `disclose` | Springs |
+| 9 | `09-motion`, Motion | A block that appears can move | A panel and list rows | `transition:disclose`, `animate:flip` | Springs |
 | 10 | `10-workers`, Work in the background | Heavy work in a worker keeps the window alive | Count primes | `pf.Worker` | |
 | 11 | `11-testing`, Testing | Tests of the view run on every system | The counter | `expect`, `TestHost`, `boink test` | Specs: only in the repository |
 | 12 | `12-app-bundle`, A release build | A program, then an `.app` by hand | The counter | `boink build --opt=size`, `Info.plist`, `codesign` | Notarization (link) |

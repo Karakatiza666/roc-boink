@@ -1,4 +1,4 @@
-# 5. Pages
+# 12. Pages
 
 A desktop app with several screens can use the same file router as a web app. The directories under `routes/` are the pages. A window has no address bar and no Back button, so the app draws its own.
 
@@ -32,7 +32,7 @@ import core.Router
 </section>
 ```
 
-boink reads the directories and generates two modules: `Route`, the list of your pages, and `Routes`, the app that shows the right one. So `app.roc` imports `Routes` instead of a `Page`.
+boink reads the directories and generates two modules. `Route` is the list of your pages, and `Routes` is the app that shows the right one. So `app.roc` imports `Routes` instead of a `Page`.
 
 A link to `Route.href(About)` opens that page in the same window. `Router.push!` does the same from a handler. In the layout, `route` is the current page and `nav` is the history. `Router.can_back(nav)` returns whether there is a page to go back to, and `Router.go!(ctx, -1)` goes there.
 
@@ -40,11 +40,13 @@ A link to `Route.href(About)` opens that page in the same window. `Router.push!`
 
 A link to an `http`, `https` or `mailto` address, as in the About page, opens in the user's own browser or mail program.
 
-The routes lessons start on the web and also cover parameters, layouts and guards. Start with [Routes, 1. Pages](../../routes/01-pages).
+The route lessons use the web platform and also cover parameters, layouts and guards. Start with [Routes, 1. Pages](../../routes/01-pages).
+
+Run the app with `boink dev app.roc` in the lesson directory.
 
 ## Try it
 
 - Add a link with `Route.href(Settings)` to the layout and read the error. Then add `routes/settings/Page.boink`.
-- Use `Router.replace!` instead of `Router.push!` on the first page. What does Back do now?
+- Use `Router.replace!` instead of `Router.push!` on the first page. The Back button then stays disabled.
 
-Next: [6. A release build](../06-release)
+Next: [13. Testing](../13-testing)

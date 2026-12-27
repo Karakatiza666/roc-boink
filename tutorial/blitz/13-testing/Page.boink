@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+import core.TestHost
+
+Model : { count : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+
+expect {
+	page = TestHost.start(view, { count: 0 }).fire_on("button", 0, "click", "")
+	page.html().contains("<p>Count: 1</p>")
+}
+</script>
+
+<main>
+	<boink:title>Counter</boink:title>
+	<p>Count: {count}</p>
+	<button onclick={|_| count = count + 1}>Add one</button>
+</main>

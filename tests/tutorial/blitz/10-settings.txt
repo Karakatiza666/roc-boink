@@ -1,0 +1,5 @@
+expect text p "Text of 16 px"
+click button @1
+click button @1
+expect text p "Text of 20 px"
+expect law

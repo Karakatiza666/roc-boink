@@ -1,0 +1,57 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import pf.Clipboard
+import pf.Desktop
+
+Model : { note : Str, status : Str }
+
+paste! : Io({}), Writer(Str) => Try({}, [Canceled])
+paste! = |io, note| {
+	match Clipboard.text!(io) {
+		Ok(text) => note.write!(|old| old.concat(text))
+		Err(Empty) => {}
+	}
+	Ok({})
+}
+
+open! : Io({}), Writer(Str) => Try({}, [Canceled])
+open! = |io, status| {
+	match Desktop.open!(io, "https://www.roc-lang.org") {
+		Ok({}) => status.write!(|_| "Opened the page")
+		Err(OpenFailed(why)) => status.write!(|_| "Cannot open the page: ${why}")
+		Err(Canceled) => {}
+	}
+	Ok({})
+}
+
+notify! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+notify! = |note, io, status| {
+	match Desktop.notify!(io, "Your note", note) {
+		Ok({}) => status.write!(|_| "Sent a notification")
+		Err(OpenFailed(why)) => status.write!(|_| "Cannot notify: ${why}")
+		Err(Canceled) => {}
+	}
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { note: "Buy milk", status: "" }
+</script>
+
+<main>
+	<textarea bind:value={note}></textarea>
+	<button onclick={|_, ctx| ctx.run!(|io| {
+		Clipboard.set_text!(io, note)
+		Ok({})
+	})}>Copy</button>
+	<button onclick={|_, ctx| ctx.at(note).run!(paste!)}>Paste</button>
+	<button onclick={|_, ctx| ctx.at(status).run!(open!)}>Open roc-lang.org</button>
+	<button onclick={|_, ctx| ctx.at(status).run!(|io, w| notify!(note, io, w))}>Notify me</button>
+	<p>{status}</p>
+	<style>
+		main { font-family: sans-serif; margin: 12px; }
+		textarea { display: block; width: 360px; height: 100px; margin-bottom: 8px; }
+	</style>
+</main>

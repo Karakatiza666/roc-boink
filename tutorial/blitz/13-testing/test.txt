@@ -1,0 +1,5 @@
+expect title "Counter"
+click button
+click button
+expect text p "Count: 2"
+screenshot counter.png

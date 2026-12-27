@@ -1,0 +1,6 @@
+expect text li "Nothing yet."
+type input "Buy milk"
+click button
+expect texts li "Buy milk"
+expect value input ""
+expect law
