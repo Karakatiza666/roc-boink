@@ -10,6 +10,7 @@
 //! any other (`.boink/node_modules/` in the app is inside the app).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 
 /// The real paths of the directories that a plugin may have files of; `app` is the real path
@@ -30,8 +31,19 @@ pub fn allowed(real: []const u8, dirs: []const []const u8) bool {
 /// Whether `real` is below the directory `dir`, at a path boundary (`/a/app2` is not below
 /// `/a/app`). The directory itself is not below itself.
 fn under(real: []const u8, dir: []const u8) bool {
-    const base = std.mem.trimEnd(u8, dir, "/\\");
-    return real.len > base.len + 1 and std.mem.startsWith(u8, real, base) and std.fs.path.isSep(real[base.len]);
+    return underOn(builtin.os.tag == .windows, real, dir);
+}
+
+/// `under` with the separators of Windows (`\` and `/`: a real path there is `C:\a\app`) or
+/// of the other systems (`/` only; `\` is a character of a name). The tests of both run on
+/// every system. Both paths are real paths from the system, so their case is the same.
+fn underOn(windows: bool, real: []const u8, dir: []const u8) bool {
+    const base = std.mem.trimEnd(u8, dir, if (windows) "/\\" else "/");
+    return real.len > base.len + 1 and std.mem.startsWith(u8, real, base) and isSep(windows, real[base.len]);
+}
+
+fn isSep(windows: bool, c: u8) bool {
+    return c == '/' or (windows and c == '\\');
 }
 
 const leaves = "is not inside the app directory";
@@ -161,7 +173,28 @@ test "allowed: below one of the roots" {
     try std.testing.expect(allowed("/store/p/x", &.{ "/a/app", "/store/p" }));
     try std.testing.expect(!allowed("/store/p2/x", &.{ "/a/app", "/store/p" }));
     try std.testing.expect(!allowed("/a/app/x", &.{}));
+    // `\` is a separator on Windows only.
+    try std.testing.expectEqual(builtin.os.tag == .windows, allowed("/a/app\\x", &.{"/a/app"}));
     try std.testing.expect(textProblem(".boink/node_modules/p/x") == null);
+}
+
+test "underOn: the separators of Windows and of the other systems" {
+    // A Windows app directory: a drive, `\`, a `/` from a joined name, a drive root, UNC.
+    try std.testing.expect(underOn(true, "C:\\a\\app\\x", "C:\\a\\app"));
+    try std.testing.expect(underOn(true, "C:\\a\\app\\sub\\x", "C:\\a\\app\\"));
+    try std.testing.expect(underOn(true, "C:\\a\\app/x", "C:\\a\\app"));
+    try std.testing.expect(underOn(true, "C:\\x", "C:\\"));
+    try std.testing.expect(underOn(true, "\\\\host\\share\\app\\x", "\\\\host\\share\\app"));
+    try std.testing.expect(!underOn(true, "C:\\a\\app2\\x", "C:\\a\\app"));
+    try std.testing.expect(!underOn(true, "C:\\a\\app", "C:\\a\\app"));
+    try std.testing.expect(!underOn(true, "C:\\a\\app\\", "C:\\a\\app"));
+    try std.testing.expect(!underOn(true, "D:\\a\\app\\x", "C:\\a\\app"));
+    try std.testing.expect(!underOn(true, "C:\\a\\x", "C:\\a\\app"));
+    // On the other systems `\` is a character of a name: `/a/app\x` is beside `/a/app`.
+    try std.testing.expect(underOn(false, "/a/app/x", "/a/app/"));
+    try std.testing.expect(!underOn(false, "/a/app\\x", "/a/app"));
+    try std.testing.expect(!underOn(false, "/a/app2/x", "/a/app"));
+    try std.testing.expect(underOn(false, "/a/app\\/x", "/a/app\\"));
 }
 
 test "resolve: files of the app, links that stay and links that leave" {

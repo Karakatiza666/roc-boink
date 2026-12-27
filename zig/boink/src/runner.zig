@@ -8,7 +8,8 @@
 //! boink version and the hash of the boink executable (`buildId`), the target, the files of
 //! `sources` (each path package that the build imports, directly or not, the platform host,
 //! `import "file"` files and the app's own modules), and the location of each URL package
-//! (roc checks its hash). Store: `<app dir>/.boink/<app>/runner/<key>/runner`. The key names
+//! (roc checks its hash). Store: `<app dir>/.boink/<app>/runner/<key>/runner` (`runner.exe` on
+//! Windows, roc_target.zig `runnerName`). The key names
 //! the plugin's code in the transform cache (main.zig), so a new key drops its stored outputs.
 //!
 //! Errors (design 3.7), each in the form of diag.zig:
@@ -617,16 +618,37 @@ pub fn sha256Hex(a: std.mem.Allocator, io: Io, path: []const u8) !?[]const u8 {
 }
 
 /// The environment of an Exe plugin (design 7): `PATH` and the `BOINK_*` variables only.
+/// On Windows also the variables that many programs need to start (`windows_env`; the
+/// plugin hosts design, Q4).
 fn exeEnv(a: std.mem.Allocator, from: ?*const std.process.Environ.Map) !*std.process.Environ.Map {
     const m = try a.create(std.process.Environ.Map);
     m.* = .init(a);
     const src = from orelse return m;
     var it = src.iterator();
     while (it.next()) |e| {
-        if (std.mem.eql(u8, e.key_ptr.*, "PATH") or std.mem.startsWith(u8, e.key_ptr.*, "BOINK_"))
-            try m.put(e.key_ptr.*, e.value_ptr.*);
+        if (keepVar(builtin.os.tag, e.key_ptr.*)) try m.put(e.key_ptr.*, e.value_ptr.*);
     }
     return m;
+}
+
+/// The variables of the environment of an Exe plugin on Windows, besides `BOINK_*`.
+const windows_env = [_][]const u8{ "PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "PATHEXT" };
+
+/// Whether an Exe plugin on `os` gets the variable `name`. Windows names have no case
+/// (`Path` is `PATH`).
+fn keepVar(os: std.Target.Os.Tag, name: []const u8) bool {
+    if (os != .windows) return std.mem.eql(u8, name, "PATH") or std.mem.startsWith(u8, name, "BOINK_");
+    if (std.ascii.startsWithIgnoreCase(name, "BOINK_")) return true;
+    for (windows_env) |v| if (std.ascii.eqlIgnoreCase(name, v)) return true;
+    return false;
+}
+
+test "keepVar: PATH and BOINK_* only; on Windows also its five variables, in any case" {
+    for ([_][]const u8{ "PATH", "BOINK_PLUGIN_TIMEOUT_MS", "BOINK_" }) |n| try std.testing.expect(keepVar(.linux, n));
+    for ([_][]const u8{ "HOME", "Path", "SystemRoot", "TEMP", "boink_x", "PATHX", "XPATH" }) |n| try std.testing.expect(!keepVar(.linux, n));
+    for ([_][]const u8{ "PATH", "Path", "BOINK_X", "boink_x", "SystemRoot", "SYSTEMROOT", "windir", "WINDIR", "TEMP", "Tmp", "PATHEXT" }) |n| try std.testing.expect(keepVar(.windows, n));
+    for ([_][]const u8{ "HOME", "USERPROFILE", "APPDATA", "ComSpec", "PATHX", "TEMPDIR" }) |n| try std.testing.expect(!keepVar(.windows, n));
+    try std.testing.expect(!keepVar(.macos, "TEMP"));
 }
 
 /// An Exe plugin of `Build.roc` (P12): its file checked against its pin, started in the
@@ -716,7 +738,7 @@ pub fn pinSites(a: std.mem.Allocator, src: []const u8) ![]const PinSite {
 fn quoted(body: []const u8, name: []const u8) ?[2]usize {
     const k = std.mem.indexOf(u8, body, name) orelse return null;
     const q0 = std.mem.indexOfScalarPos(u8, body, k + name.len, '"') orelse return null;
-    if (std.mem.trim(u8, body[k + name.len .. q0], " \t\n").len != 0) return null;
+    if (std.mem.trim(u8, body[k + name.len .. q0], " \t\r\n").len != 0) return null;
     const q1 = std.mem.indexOfScalarPos(u8, body, q0 + 1, '"') orelse return null;
     return .{ q0 + 1, q1 };
 }
@@ -814,8 +836,9 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     // lock goes with the process (as the stage lock, main.zig `stage`).
     _ = try Io.Dir.cwd().createFile(io, try std.fs.path.join(a, &.{ dir, "lock" }), .{ .lock = .exclusive, .truncate = false });
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
-    const tmp = try std.fs.path.join(a, &.{ dir, "runner.part" });
-    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(locs), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{tmp}), build_path } }) catch |e| {
+    // With the suffix of the target: roc then writes the file with this name on each system.
+    const tmp = try std.fs.path.join(a, &.{ dir, try std.mem.concat(a, u8, &.{ "runner-part", target.exe_suffix }) });
+    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(locs), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{try rocPath(a, tmp)}), try rocPath(a, build_path) } }) catch |e| {
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };
@@ -838,8 +861,64 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
         try err.print(a, "boink: the plugin runner did not build from {s} (roc's report is above)\n", .{build_path});
         return null;
     }
-    try Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), exe, io);
+    renameRetry(io, tmp, exe, if (builtin.os.tag == .windows) 2000 else 0) catch |e| {
+        try err.print(a, "boink: cannot rename the new plugin runner {s} to {s}: {s}\n", .{ tmp, exe, @errorName(e) });
+        return null;
+    };
     return exe;
+}
+
+/// A path as roc takes it: with no `\\?\` prefix, which roc fails on (Windows, Talon 0.0.5).
+/// `\\?\C:\x` is `C:\x`; `\\?\UNC\host\share` is `\\host\share`. Other paths are as they are.
+pub fn rocPath(a: std.mem.Allocator, path: []const u8) ![]const u8 {
+    const nt = "\\\\?\\";
+    if (!std.mem.startsWith(u8, path, nt)) return path;
+    const rest = path[nt.len..];
+    if (std.ascii.startsWithIgnoreCase(rest, "UNC\\")) return std.mem.concat(a, u8, &.{ "\\\\", rest["UNC\\".len..] });
+    return rest;
+}
+
+/// Renames the file `from` to `to`. A virus scanner on Windows can hold a new program for a
+/// short time: an `AccessDenied` or a `FileBusy` (Zig's name of a sharing violation, after
+/// its own short retries) is tried again every 50 ms for up to `wait_ms`.
+fn renameRetry(io: Io, from: []const u8, to: []const u8, wait_ms: u32) !void {
+    var waited: u32 = 0;
+    while (true) {
+        if (Io.Dir.rename(Io.Dir.cwd(), from, Io.Dir.cwd(), to, io)) |_| return else |e| switch (e) {
+            error.AccessDenied, error.FileBusy => if (waited >= wait_ms) return e,
+            else => return e,
+        }
+        try io.sleep(.fromMilliseconds(50), .awake);
+        waited += 50;
+    }
+}
+
+test "rocPath: no \\\\?\\ prefix" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("C:\\app\\Build.roc", try rocPath(a, "\\\\?\\C:\\app\\Build.roc"));
+    try std.testing.expectEqualStrings("\\\\host\\share\\app", try rocPath(a, "\\\\?\\UNC\\host\\share\\app"));
+    try std.testing.expectEqualStrings("\\\\host\\share\\app", try rocPath(a, "\\\\?\\unc\\host\\share\\app"));
+    for ([_][]const u8{ "C:\\app\\Build.roc", "\\\\host\\share", "app/Build.roc", "/a/Build.roc", "\\\\.\\pipe" }) |p|
+        try std.testing.expectEqualStrings(p, try rocPath(a, p));
+}
+
+test "renameRetry: a rename, and an error that does not wait" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(io, .{ .sub_path = "runner-part", .data = "x" });
+    const from = try std.fs.path.join(a, &.{ dir, "runner-part" });
+    const to = try std.fs.path.join(a, &.{ dir, "runner" });
+    try renameRetry(io, from, to, 2000);
+    try std.testing.expectEqualStrings("x", try tmp.dir.readFileAlloc(io, "runner", a, .limited(10)));
+    // A file that is not there is no AccessDenied: no wait, the error.
+    try std.testing.expectError(error.FileNotFound, renameRetry(io, from, to, 2000));
 }
 
 test "headerLocations: the platform and the packages of an app header" {
@@ -883,6 +962,40 @@ test "webAt: the line of the web field, else build =" {
     const src = "app [build] {}\nbuild = Build.{\n\tplugins: [],\n\tweb: Web.site(\"dist\").base(\"docs\"),\n}\n";
     try std.testing.expectEqual(std.mem.indexOf(u8, src, "web:").?, webAt(src));
     const bare = "app [build] {}\nbuild = Build.{}\n";
+    try std.testing.expectEqual(std.mem.indexOf(u8, bare, "build =").?, webAt(bare));
+}
+
+/// `src` with CRLF line ends, as an editor on Windows can write `Build.roc`.
+fn crlf(a: std.mem.Allocator, src: []const u8) ![]const u8 {
+    return std.mem.replaceOwned(u8, a, src, "\n", "\r\n");
+}
+
+test "the Build.roc scanners: CRLF line ends give the same results" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const header = "# A comment \"x\"\napp [plugins] {\n\tpf: platform \"../p/main.roc\",\n\t# \"not this\"\n\tup: \"plugins/up/main.roc\",\n\troc: \"nightly-1\",\n}\nx = \"y\"\n";
+    const pf = "platform \"\"\n\trequires { build : Build }\n\tpackages {\n\t\tplugin: \"../p/main.roc\", # \"no\"\n\t}\n";
+    for ([_][]const u8{ header, pf }) |lf| {
+        const want = try headerLocations(a, lf);
+        const got = try headerLocations(a, try crlf(a, lf));
+        try std.testing.expect(want.len > 0);
+        try std.testing.expectEqual(want.len, got.len);
+        for (want, got) |w, g| try std.testing.expectEqualStrings(w, g);
+    }
+    const pins = try crlf(a, "build = Build.{ plugins: [\n\tExe({ name: \"x\", path: \"tools/x.sh\", sha256: \"old\" }),\n\tExe(\n\t\t{\n\t\t\tname: \"y\",\n\t\t\tpath:\n\t\t\t\t\"y\",\n\t\t\tsha256:\n\t\t\t\t\"abc\",\n\t\t},\n\t),\n]\n");
+    const sites = try pinSites(a, pins);
+    try std.testing.expectEqual(@as(usize, 2), sites.len);
+    try std.testing.expectEqualStrings("tools/x.sh", sites[0].path);
+    try std.testing.expectEqualStrings("old", pins[sites[0].sha_start..sites[0].sha_end]);
+    try std.testing.expectEqualStrings("y", sites[1].path);
+    try std.testing.expectEqualStrings("abc", pins[sites[1].sha_start..sites[1].sha_end]);
+    const src = try crlf(a, "app [build] { up: \"u\" }\nbuild =\n\tBuild.{ plugins: [\n\t\tBoinkPlugin.use(Upper.plugin, {}),\n\t\tExe({\n\t\t\tname: \"icons\",\n\t\t}),\n\t],\n\tweb: Web.site(\"dist\"),\n}\n");
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "BoinkPlugin.use").?, useAt(src, "upper"));
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "name: \"icons\"").?, useAt(src, "icons"));
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "build =").?, useAt(src, "other"));
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "web:").?, webAt(src));
+    const bare = try crlf(a, "app [build] {}\nbuild = Build.{}\n");
     try std.testing.expectEqual(std.mem.indexOf(u8, bare, "build =").?, webAt(bare));
 }
 
