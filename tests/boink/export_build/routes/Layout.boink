@@ -1,0 +1,14 @@
+<script lang="roc">
+Model : { open : Bool, user : Str }
+
+init : Str -> Model
+init = |rest| { open: Bool.False, user: rest }
+</script>
+
+<div>
+	<boink:title>Site</boink:title>
+	<a href={Route.href(DocsSlug({ slug: "intro" }))} class:here={route == DocsSlug({ slug: "intro" })}>Intro</a>
+	<button onclick={|_| open = !open}>Menu {nav.url}</button>
+	{#if open}<p>{user}</p>{/if}
+	{@render children()}
+</div>

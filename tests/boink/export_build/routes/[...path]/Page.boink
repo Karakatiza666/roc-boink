@@ -1,0 +1,1 @@
+<p><boink:title>Not found</boink:title>Nothing at {Str.join_with(params.path, "/")}</p>

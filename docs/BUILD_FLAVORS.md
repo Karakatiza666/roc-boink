@@ -36,6 +36,7 @@ zig build makes every web flavor with flavor.zig, and `scripts/roc-build-app.sh`
 | release.roc | R | release `law`, no debug, stat and keep exports, no keep functions (so `keep` is never read); host in `targets/release/`; `render_for_host` and `page_for_host` give `""` when `main.?ops` is `Ok` (no static render of a template app, so its `view` is not built) | the release stage (below); `scripts/roc-build-app.sh` `release` |
 | nosets-release.roc | R N | the release host without the read and write sets (`targets/nosets-release/`), and `view` lowered at run time also for a template app (the baseline of `scripts/boink-ops-diff.sh` and `l3-sets.sh`), test only | `scripts/roc-build-app.sh` `release-nosets` |
 | dev.roc | D | the dev host in `targets/dev/` and the `dev_specs` export | the dev stage (below) |
+| export.roc | `export` | none: written by hand, not an edit of main.roc. A native platform (x86_64 Linux): the program that renders the app's pages for a static export (`docs/design/static-export-design.md` 7.1). It reads `init!`, `view` and `export`, the field that boink writes into its copy of an app with `routes/`. Its host is the plugin platform's (`zig build export-host`) | the export stage (below) |
 
 Valid points: R excludes D; N needs R. `boink dev` writes `keep` into the `App.{ ... }` literal of its staged copy when the app gives none (`.boink/<app>.keep` says `on main`).
 
@@ -51,6 +52,7 @@ An app names one platform, a path or the URL, at every stage; boink picks the st
 | `boink check`, `boink build --check` | check | main.roc beside the named file | `check/main.roc` |
 | `boink dev`, a template app | dev | dev.roc beside the named file | `dev/main.roc` |
 | `boink dev`, any other app | check | main.roc beside the named file | `check/main.roc` |
+| `boink build --export` | export | export.roc beside the named file | `export/main.roc` |
 
 For a URL, OLD is the URL as the app writes it and NEW is in roc's package cache,
 `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>/`, where the hash is the bundle file's

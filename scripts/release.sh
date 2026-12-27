@@ -94,6 +94,7 @@ die() { echo "release.sh: $*" >&2; exit 1; }
 for h in "" release/ dev/; do
   [ -f "platforms/web/targets/${h}wasm32/host.wasm" ] || die "hosts not built: run tools/zig/zig build"
 done
+[ -f platforms/web/targets/export/x64musl/libhost.a ] || die "the export host is not built: run tools/zig/zig build export-host"
 # boink makes the platform flavors (`boink flavor`) and strips the comments of the release
 # runtime.js (`boink strip-js`); `zig build release` builds it and sets BOINK.
 boink=${BOINK:-zig-out/bin/boink}
@@ -264,6 +265,14 @@ web_dir=$stage/roc-boink-web
 platform "$web_dir" release
 platform "$web_dir/check" ""
 platform "$web_dir/dev" dev
+# export/: the native platform that renders an app's pages (platforms/web/export.roc, `boink
+# build --export`), a whole directory too, with its host for x86_64 Linux.
+mkdir -p "$web_dir/export/targets/x64musl"
+cp platforms/web/{Host,ExportHost,Task,WebSocket}.roc "$web_dir/export/"
+cp platforms/web/export.roc "$web_dir/export/main.roc"
+replace "$web_dir/export/main.roc" 'inputs_dir: "targets/export/"' 'inputs_dir: "targets/"'
+replace "$web_dir/export/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core_url\""
+cp platforms/web/targets/export/x64musl/libhost.a "$web_dir/export/targets/x64musl/"
 # runtime.js: without its comments at the root (SJ1); as it is in dev/www/, with the files of
 # `boink dev` (boink serves that runtime.js).
 mkdir "$web_dir/www" "$web_dir/dev/www"
@@ -336,7 +345,7 @@ ROC
 header_msgpack "$new/header.roc" || die "header.roc"
 # One core: every header of the release (but core's own) names core by its release URL, and no
 # header has a path dependency, which would be a second core.
-for f in "$stage"/{roc-boink-*,rocco}/main.roc "$web_dir"/{check,dev}/main.roc "$new"/header.roc; do
+for f in "$stage"/{roc-boink-*,rocco}/main.roc "$web_dir"/{check,dev,export}/main.roc "$new"/header.roc; do
   [ -f "$f" ] || [ "$f" != "$stage/rocco/main.roc" ] || continue # ROCCONSTEIN_URLS=none
   ! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$f" >&2 || die "$f has a path dependency"
   [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"

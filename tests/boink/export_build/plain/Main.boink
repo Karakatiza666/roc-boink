@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { flags : Str, n : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| {
+	ctx.now!(|_| |m| { ..m, n: 1 })
+	{ flags, n: 0 }
+}
+</script>
+
+<button onclick={|_| n = n + 1}>[{flags}] {n}</button>

@@ -166,7 +166,7 @@ pub fn build(b: *std.Build) void {
         const web_main = b.root.root_dir.handle.readFileAlloc(b.graph.io, "platforms/web/main.roc", b.allocator, .limited(1 << 20)) catch @panic("cannot read platforms/web/main.roc");
         const flavor_files = b.addWriteFiles();
         for (flavor_gen.table) |row| {
-            if (row.platform != .web or row.axes.eql(.{})) continue;
+            if (row.platform != .web or row.axes.eql(.{}) or row.axes.@"export") continue;
             place_boink.addCopyFileToSource(flavor_files.add(row.file, webFlavor(b, web_main, row.axes)), b.fmt("platforms/web/{s}", .{row.file}));
         }
     }
@@ -208,6 +208,29 @@ pub fn build(b: *std.Build) void {
         plugin_host_step.dependOn(&b.addRunArtifact(t).step);
     }
     b.getInstallStep().dependOn(plugin_host_step);
+    // The host of the web's export platform (platforms/web/export.roc): the plugin platform's
+    // host with the names of the web host's functions.
+    const export_target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .none });
+    const export_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/web/host/export.zig"),
+        .target = export_target,
+        .optimize = .ReleaseSafe,
+        .pic = true,
+        .strip = true,
+        .imports = &.{.{ .name = "plugin_host", .module = b.createModule(.{
+            .root_source_file = b.path("platforms/plugin/host/main.zig"),
+            .target = export_target,
+            .optimize = .ReleaseSafe,
+            .pic = true,
+            .strip = true,
+        }) }},
+    }) });
+    export_host.bundle_compiler_rt = true;
+    const place_export = b.addUpdateSourceFiles();
+    place_export.addCopyFileToSource(export_host.getEmittedBin(), "platforms/web/targets/export/x64musl/libhost.a");
+    const export_host_step = b.step("export-host", "Build the host of the web's export platform into platforms/web/targets/export/x64musl/libhost.a");
+    export_host_step.dependOn(&place_export.step);
+    b.getInstallStep().dependOn(export_host_step);
     // The boink tool platform's hosts (TL1, platforms/boink-tool): boink as a static library
     // with Zig's start code, so `roc build` of the app links the boink executable from it.
     // One step per Roc target, `boink-tool-host-<target>`, into
@@ -266,6 +289,8 @@ pub fn build(b: *std.Build) void {
         golden.step.dependOn(host_step);
         // examples/docs_md has a Build.roc (PL1): its plugin runner links the plugin host.
         golden.step.dependOn(plugin_host_step);
+        // tests/boink/export_build links the host of the export platform.
+        golden.step.dependOn(export_host_step);
         const unit_run = b.addRunArtifact(boink_unit);
         golden.step.dependOn(&unit_run.step);
         const devserve_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/devserve_mutants.py", b.graph.zig_exe });
@@ -811,6 +836,7 @@ pub fn build(b: *std.Build) void {
         release.setEnvironmentVariable("ROC", roc);
         release.has_side_effects = true;
         release.step.dependOn(host_step);
+        release.step.dependOn(export_host_step);
         // The platform flavors of the bundles come from `boink flavor`.
         release.step.dependOn(&boink_install.step);
         release.setEnvironmentVariable("BOINK", boink_path);

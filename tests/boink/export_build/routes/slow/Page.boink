@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Io
+import core.Http
+import pf.Task
+
+get! : Io({}) => Try(Str, Http.Error)
+get! = |io| Task.scope!(io, |c| Http.get("/api").send!(c, Http.as_text))
+</script>
+
+<section>
+	{#await |io| get!(io)}
+		<p>Loading</p>
+	{:then t}
+		<p>{t}</p>
+	{:catch _}
+		<p>Failed</p>
+	{/await}
+</section>

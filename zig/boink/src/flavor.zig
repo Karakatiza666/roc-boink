@@ -19,6 +19,7 @@
 //! |         | static render of a template app (`main.?ops` is `Ok`)                     |
 //! | nosets  | the release host without the read and write sets, and the view lowered at |
 //! |         | run time also for a template app (test only, scripts/boink-ops-diff.sh)   |
+//! | export  | none: export.roc is written by hand, a native platform (static export)    |
 //!
 //! Only std here: build.zig imports this file.
 
@@ -31,6 +32,7 @@ pub const Axes = struct {
     dev: bool = false,
     release: bool = false,
     nosets: bool = false,
+    @"export": bool = false,
 
     pub fn eql(x: Axes, y: Axes) bool {
         return std.meta.eql(x, y);
@@ -68,13 +70,14 @@ pub const Axes = struct {
 pub const Row = struct { platform: Platform, axes: Axes, file: []const u8 };
 
 /// Every valid flavor. The empty axes are main.roc itself (the check platform); release
-/// excludes dev. The Blitz, macOS, Android and iOS platforms have none but
+/// excludes dev, and export stands alone. The Blitz, macOS, Android and iOS platforms have none but
 /// main.roc (`appPlatform`).
 pub const table = [_]Row{
     .{ .platform = .web, .axes = .{}, .file = "main.roc" },
     .{ .platform = .web, .axes = .{ .release = true }, .file = "release.roc" },
     .{ .platform = .web, .axes = .{ .release = true, .nosets = true }, .file = "nosets-release.roc" },
     .{ .platform = .web, .axes = .{ .dev = true }, .file = "dev.roc" },
+    .{ .platform = .web, .axes = .{ .@"export" = true }, .file = "export.roc" },
 };
 
 /// The flavor file name of (platform, axes), or null when the platform has no such flavor.
@@ -226,10 +229,11 @@ fn apply(a: std.mem.Allocator, src: []const u8, st: Step, fail: *Fail) ![]const 
 }
 
 /// The flavor (platform `p`, axes `x`) of main.roc text `src`, with a one-line header
-/// that names `from` and the axes. error.NoSuchFlavor: not in `table`; error.Anchor:
+/// that names `from` and the axes. error.NoSuchFlavor: not in `table`, or export.roc, which is
+/// no edit of main.roc; error.Anchor:
 /// main.roc changed (see `fail`).
 pub fn make(a: std.mem.Allocator, p: Platform, src: []const u8, from: []const u8, x: Axes, fail: *Fail) ![]u8 {
-    if (pick(p, x) == null or x.eql(.{})) return error.NoSuchFlavor;
+    if (pick(p, x) == null or x.eql(.{}) or x.@"export") return error.NoSuchFlavor;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const ta = arena.allocator();
@@ -243,7 +247,7 @@ const usage =
     \\usage: boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick --platform=web --axes=release
     \\       boink flavor --list --platform=web
-    \\axes: dev release nosets
+    \\axes: dev release nosets (export: --pick only)
     \\
 ;
 
@@ -396,8 +400,10 @@ const test_main = "platform \"\"\n" ++
     "apply = 1\n";
 
 test "pick: the table and the invalid points" {
-    // Four web rows (FL1 F4): `ops` and `keep` are fields of `main`, not axes.
-    try std.testing.expectEqual(@as(usize, 4), table.len);
+    // Five web rows (FL1 F4, and export.roc): `ops` and `keep` are fields of `main`, not axes.
+    try std.testing.expectEqual(@as(usize, 5), table.len);
+    try std.testing.expectEqualStrings("export.roc", pick(.web, try Axes.parse("export")).?);
+    try std.testing.expect(pick(.web, .{ .@"export" = true, .release = true }) == null);
     try std.testing.expectEqualStrings("dev.roc", pick(.web, .{ .dev = true }).?);
     try std.testing.expectEqualStrings("nosets-release.roc", pick(.web, try Axes.parse("release,nosets")).?);
     try std.testing.expect(pick(.web, .{ .release = true, .dev = true }) == null);
@@ -477,6 +483,8 @@ test "make: the Blitz platform has no flavors" {
     var fail: Fail = .{};
     try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .release = true }, &fail));
     try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .dev = true }, &fail));
+    // export.roc is written by hand.
+    try std.testing.expectError(error.NoSuchFlavor, make(a, .web, test_main, "main.roc", .{ .@"export" = true }, &fail));
 }
 
 test "make: a missing anchor names the axis" {

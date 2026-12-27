@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { left : U64 }
+
+init : { n : U64 } -> Model
+init = |p| { left: if (p.n == 0) crash "no \"zero\" here" else 10 // p.n }
+
+pages : List({ n : U64 })
+pages = [{ n: 5 }, { n: 0 }]
+</script>
+
+<p>{left}</p>

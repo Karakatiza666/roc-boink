@@ -16,6 +16,9 @@
 //! | more live memory than mem_max  | `{"ok":false,"limit":"memory"}`              | 4    |
 //!
 //! boink sets the time and output limits per request and stops the runner by its PID.
+//!
+//! The web's export platform (platforms/web/export.roc) has this host too, through
+//! platforms/web/host/export.zig.
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
@@ -51,7 +54,7 @@ fn exit(code: u8) noreturn {
 }
 
 /// `{"ok":false,"<key>":"<text>"}` and a newline on stdout, then the exit.
-fn fail(key: []const u8, text: []const u8, code: u8) noreturn {
+pub fn fail(key: []const u8, text: []const u8, code: u8) noreturn {
     var buf: [4096]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     w.print("{{\"ok\":false,\"{s}\":", .{key}) catch {};

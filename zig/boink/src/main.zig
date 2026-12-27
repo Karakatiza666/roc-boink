@@ -129,6 +129,9 @@ const Ctx = struct {
     /// null when the app has no `routes/`. `routes_app`: the app directory it was read from.
     routes: ?routesm.Tree = null,
     routes_app: []const u8 = "",
+    /// `boink build --export` (static export): the copy is `.boink/<app>-export/`, and its app has
+    /// `export: Routes.export` when it has routes.
+    export_build: bool = false,
     /// The directory of the app being checked; null: no app was given, or the templates that
     /// compile are a package's. NEAR NAME reads `<script public>` only with it.
     app_dir: ?[]const u8 = null,
@@ -354,7 +357,7 @@ fn loadRoutes(ctx: *Ctx, app_dir: []const u8) !bool {
         return false;
     }
     const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, "app.roc" }));
-    const t = try routesm.scan(ctx.a, entries, .{ .web = ctx.web, .modules = try routesm.appModules(ctx.a, ctx.io, app_dir), .schema = sc });
+    const t = try routesm.scan(ctx.a, entries, .{ .web = ctx.web, .modules = try routesm.appModules(ctx.a, ctx.io, app_dir), .exports = ctx.export_build, .schema = sc });
     try ctx.err.appendSlice(ctx.a, try t.print(ctx.a, app_dir));
     ctx.routes = t;
     ctx.routes_app = app_dir;
@@ -1051,6 +1054,29 @@ fn macosNoOps(ctx: *Ctx, app: []const u8, src: []const u8) !bool {
     return true;
 }
 
+/// `boink build --export`: the `--replace-dep` words that put `app` on the export platform (none
+/// with the user's own `--replace-dep`), or null after a message.
+fn exportStage(ctx: *Ctx, sub: []const u8, roc: []const u8, app: []const u8, user_dep: bool) !?[]const []const u8 {
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
+    if (!std.mem.eql(u8, sub, "build") or !sitem.isWeb(src)) {
+        try ctx.err.print(ctx.a, "boink: --export is an option of boink build for an app of the web platform ({s})\n", .{app});
+        return null;
+    }
+    // boink adds `export` to the literal of its copy.
+    if (keepm.appLiteral(src) == null) {
+        try ctx.err.print(ctx.a, "boink: `main` of {s} is not an `App.{{ ... }}` literal: boink cannot export its pages\n", .{app});
+        return null;
+    }
+    if (user_dep) return &.{};
+    switch (try stagem.pick(ctx.a, ctx.io, ctx.env, roc, app, src, .@"export")) {
+        .own => return &.{},
+        .none => try ctx.err.print(ctx.a, "boink: the web platform of {s} has no export platform\n", .{app}),
+        .fail => |why| try ctx.err.print(ctx.a, "boink: the export platform of {s}: {s}\n", .{ app, why }),
+        .dep => |d| return try ctx.a.dupe([]const u8, &.{ "--replace-dep", d.old, d.new }),
+    }
+    return null;
+}
+
 fn writeKeepStatus(ctx: *Ctx, kp: *const KeepPlan) !void {
     const text = if (kp.on)
         try std.fmt.allocPrint(ctx.a, "on main\n", .{})
@@ -1363,13 +1389,13 @@ test "appArg: the app after --replace-dep's two .roc values, not one of them (MR
     try t.expect(appArg(&.{"--check"}) == null);
 }
 
-/// The arguments of a site build, or null when the build is not one: a `--output`, `--dev-keep`
-/// or `--headless`, or an app of another platform than the web's.
+/// The arguments of a site build, or null when the build is not one: a `--output`, `--dev-keep`,
+/// `--headless` or `--export`, or an app of another platform than the web's.
 fn sitePlan(ctx: *Ctx, args: []const [:0]const u8) !?SitePlan {
     var check = false;
     var has: struct { target: bool = false, stack: bool = false, opt: bool = false } = .{};
     for (args) |x| {
-        if (std.mem.startsWith(u8, x, "--output") or std.mem.eql(u8, x, "-o") or std.mem.eql(u8, x, "--dev-keep") or std.mem.eql(u8, x, "--headless")) return null;
+        if (std.mem.startsWith(u8, x, "--output") or std.mem.eql(u8, x, "-o") or std.mem.eql(u8, x, "--dev-keep") or std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--export")) return null;
         if (std.mem.eql(u8, x, "--check")) check = true;
         if (std.mem.startsWith(u8, x, "--target=")) has.target = true;
         if (std.mem.startsWith(u8, x, "--wasm-stack-size")) has.stack = true;
@@ -1567,6 +1593,12 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             headless = true;
             continue;
         }
+        // `boink build --export` (internal, as `--dev-keep`): the native program that renders a web
+        // app's pages, on the export platform (stage.zig, platforms/web/export.roc).
+        if (std.mem.eql(u8, x, "--export")) {
+            ctx.export_build = true;
+            continue;
+        }
         if (std.mem.eql(u8, x, "--verify-plugins")) {
             ctx.verify_plugins = true;
             continue;
@@ -1658,6 +1690,16 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
                 app_at = app_at.? + 3;
             },
         }
+    } else if (ctx.export_build) {
+        if (try exportStage(ctx, sub, roc, app, user_dep)) |deps| {
+            // roc's default target is this one, but a caller may run on another system.
+            const target = for (pass.items) |x| {
+                if (std.mem.startsWith(u8, x, "--target=")) break true;
+            } else false;
+            try pass.insertSlice(ctx.a, app_at.?, deps);
+            app_at = app_at.? + deps.len;
+            if (!target) try pass.append(ctx.a, "--target=x64musl");
+        } else return 1;
     } else if (!user_dep and (check_stage or dev_keep)) {
         const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
         const which: stagem.Stage = if (dev_keep and template) .dev else .check;
@@ -2150,7 +2192,9 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
 fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, claimed: []const Claimed, kp: ?*KeepPlan, at: ?PkgAt) !?Stage {
     const io = ctx.io;
     const cwd = Io.Dir.cwd();
-    const dir = if (at) |p| p.dir else try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
+    // The export build has a copy of its own, so a wasm build of the app can run beside it.
+    const own = if (ctx.export_build and at == null) try std.fmt.allocPrint(ctx.a, "{s}-export", .{name}) else name;
+    const dir = if (at) |p| p.dir else try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", own });
     try cwd.createDirPath(io, dir);
     if (at == null) {
         const top = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink" });
@@ -2158,7 +2202,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ top, ".gitignore" }), "*\n");
         // One boink at a time per app: a second waits here. The lock goes with the process; a
         // second stage of the app in this process (boink dev, the tests) holds it already.
-        const lock_path = try std.fmt.allocPrint(ctx.a, "{s}/{s}.lock", .{ top, name });
+        const lock_path = try std.fmt.allocPrint(ctx.a, "{s}/{s}.lock", .{ top, own });
         try stageLock(io, lock_path);
     }
     const prefix = if (at) |p| p.prefix else up_two;
@@ -2353,6 +2397,11 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         if (kp == null and ops.len > 0) {
             var unused: u32 = 0;
             text = try keepm.addDev(ctx.a, text, ops, false, &unused);
+        }
+        // Static export: the pages and the verdict of the guards (core `App`).
+        if (is_app and ctx.export_build and ctx.routes != null and !keepm.literalHas(text, "export")) {
+            var unused: u32 = 0;
+            text = try keepm.addDev(ctx.a, text, "export: " ++ routesm.routes_module ++ ".export", false, &unused);
         }
         if (kp) |p| if (std.mem.eql(u8, c.name, p.app_file)) {
             p.app_abs = try std.fs.path.join(ctx.a, &.{ st.abs, c.name });

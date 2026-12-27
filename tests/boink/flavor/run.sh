@@ -3,7 +3,8 @@
 # 1. Golden: for each flavor of `boink flavor --list`, the output from <platform>/main.roc
 #    (a snapshot) without its header line, as a diff against that main.roc, equals
 #    <platform>/<flavor>.diff. Four web rows since FL1 F4 (main, release, nosets-release,
-#    dev): `ops` and `keep` are fields of the app's `main : App(Model)`, not axes.
+#    dev): `ops` and `keep` are fields of the app's `main : App(Model)`, not axes. The fifth,
+#    export, is a file written by hand: `--pick` names it and no edit makes it.
 # 2. Live: every flavor of platforms/<platform>/main.roc is made (each edit finds its text).
 # 3. The Blitz platform has no flavor, and `ops` and `keep` are no axes.
 # To take a new snapshot after a main.roc edit: copy main.roc here, make each diff again
@@ -20,6 +21,11 @@ for p in web; do
     [ -n "$axes" ] || continue
     name=${file%.roc}
     csv=${axes// /,}
+    if [ "$axes" = export ]; then
+      [ "$(timeout 10 "$boink" flavor --pick --platform=$p --axes=export)" = "$file" ] && [ -f "platforms/$p/$file" ] || { echo "FAIL flavor --pick $p export"; fail=1; }
+      ! timeout 10 "$boink" flavor --platform=$p --axes=export "$here/$p/main.roc" > /dev/null 2>&1 || { echo "FAIL flavor $p export: made from main.roc"; fail=1; }
+      continue
+    fi
     got=$work/$p-$name.roc
     if ! timeout 10 "$boink" flavor --platform=$p --axes="$csv" "$here/$p/main.roc" > "$got"; then
       echo "FAIL flavor $p $file: boink failed"; fail=1; continue

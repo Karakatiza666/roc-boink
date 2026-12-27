@@ -1187,6 +1187,7 @@ fn knownType(role: knownm.Role, name: []const u8) []const u8 {
     if (eq(u8, name, "init!")) return "Str, Ctx(Model) => Model";
     if (eq(u8, name, "guard")) return "Params, Layouts -> [Show, Redirect(Route)]";
     if (eq(u8, name, "screen")) return "Mobile.Screen";
+    if (eq(u8, name, "pages")) return "List(Params)";
     if (eq(u8, name, "tabs")) return "List(Mobile.Tab(Route))";
     return switch (role) {
         .page => "Params -> Model",
