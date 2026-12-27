@@ -6,11 +6,14 @@
 //   Model : { count : I64 }
 //   -->
 //
+// A sample may import another file of its page: a `boink` or `roc` block with the name `Card.boink` or
+// `Prices.roc`. A component is checked with the sample that imports it.
+//
 // `<!-- not checked: why -->` leaves a block out. A sample is for the platform of the page's group (the
 // web for `boink`); `<!-- with dvui` or `<!-- with macos` before it names another one. Runs beside each
 // other have directories of their own in .samples/.
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -63,11 +66,26 @@ let left = 0;
 for (const file of files) {
   const text = readFileSync(file, 'utf8');
   let n = 0;
+  // The blocks with a file name, and which of them a sample uses.
+  const named = [...text.matchAll(/^```(?:boink|roc) ([A-Z]\w*)\.(boink|roc)\n([^]*?)\n```$/gm)].map(([, module, ext, code]) => ({ module, name: `${module}.${ext}`, code }));
+  const used = new Set();
+  const components = [];
+  const place = (dir, code) => {
+    for (const [, module] of code.matchAll(/^\s*import ([A-Z]\w*)/gm)) {
+      const f = named.find((x) => x.module === module);
+      if (!f || existsSync(`${dir}/${f.name}`)) continue;
+      used.add(f.name);
+      writeFileSync(`${dir}/${f.name}`, `${f.code}\n`);
+      place(dir, f.code);
+    }
+  };
   for (const m of text.matchAll(/(?:<!-- (with(?: \w+)?\n|not checked)([^]*?)-->\n+)?^```boink\b.*\n([^]*?)\n```$/gm)) {
     const [, kind, context, code] = m;
     const line = text.slice(0, m.index + m[0].indexOf('```')).split('\n').length;
     const at = `${file}:${line}`;
     if (kind === 'not checked') { left++; continue; }
+    const component = /^<script\b[^>]*\bcomponent\b/m.test(code);
+    if (component) { components.push({ at, name: m[0].slice(m[0].indexOf('```')).match(/^```boink (\S+)/)?.[1] }); continue; }
     if (!code.includes('<script') && !kind) { bad++; console.error(`samples: ${at} needs \`<!-- with ... -->\` with its Model before it`); continue; }
     const group = kind?.trim().split(' ')[1] ?? file.split('/').at(-2);
     if (!headers[group]) { bad++; console.error(`samples: ${at}: no platform "${group}"`); continue; }
@@ -75,8 +93,10 @@ for (const file of files) {
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${dir}/app.roc`, appOf(group));
     writeFileSync(`${dir}/Sample.boink`, code.includes('<script') ? code : `<script lang="roc">\nimport core.Ctx\n${context}\ninit! : Str, Ctx(Model) => Model\ninit! = |_args, _ctx| {\n\tcrash "a sample"\n}\n</script>\n\n${wrap(group, code)}\n`);
+    place(dir, code);
     jobs.push({ at, dir });
   }
+  for (const c of components) if (!used.has(c.name)) { bad++; console.error(`samples: ${c.at}: no sample of the page imports this component`); }
 }
 const total = jobs.length;
 function wrap(group, code) {
