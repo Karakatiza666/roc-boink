@@ -203,6 +203,8 @@ pub const Directive = struct {
     /// digits and `-` that start with a letter or one `-` and a letter (`background-color`,
     /// `-webkit-mask`), or a custom property `--` and letters, digits, `-`, `_` and non-ASCII bytes.
     names: Names = .any,
+    /// hole form: names that the arg is compared with: one typo from one of them is a warning.
+    known: []const []const u8 = &.{},
     /// static form: the Roc function `T -> Attr(s)` (`Anim.intro`); it must give `Static`.
     call: []const u8 = "",
     /// static form: the Roc expression of `T`, `{arg}` the arg of the attribute name

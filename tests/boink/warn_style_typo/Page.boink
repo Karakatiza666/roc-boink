@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { x : Str }
+</script>
+
+<main>
+	<p style:widht={x} style:fontSize={x}>a</p>
+	<p style:width={x} style:Color={x} style:--widht={x} style:-moz-widht={x} style:src={x} style:field-sizing={x}>b</p>
+</main>

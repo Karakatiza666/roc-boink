@@ -709,11 +709,37 @@ fn checkHoleName(d: *const schemam.Directive, src: []const u8, at: parse.Attr, d
         .any => {},
         .css_property => {
             const arg = at.arg.text(src);
-            if (schemam.isCssProperty(arg)) return;
+            if (schemam.isCssProperty(arg)) {
+                // A custom property and a vendor's are the author's and the browser's names.
+                if (arg[0] == '-') return;
+                if (typoOf(d.known, arg)) |meant| try diag.warn(at.arg.start, "STYLE", "`{s}:{s}`: `{s}` is no CSS property that boink knows, and the browser ignores a misspelled one. Did you mean `{s}:{s}`?", .{ at.prefix, arg, arg, at.prefix, meant });
+                return;
+            }
             if (arg.len == 0) return diag.report(at.name.start, "STYLE", "`{s}:` names no CSS property: write the property after `{s}:`, `{s}:color={{v}}`.", .{ at.prefix, at.prefix, at.prefix });
             return diag.report(at.arg.start, "STYLE", "`{s}:{s}`: `{s}` is not a CSS property name. A `{s}:` name is one property, in letters, digits and `-` (`{s}:background-color={{v}}`), or a custom property (`{s}:--gap={{v}}`).", .{ at.prefix, arg, arg, at.prefix, at.prefix, at.prefix });
         },
     }
+}
+
+/// The name of `names` that `word` is one typo from: one letter more, less or other, or two
+/// letters side by side exchanged. Null: `word` is one of them (in any case of letters), or
+/// none is that near. Words under 4 letters have too many neighbors.
+fn typoOf(names: []const []const u8, word: []const u8) ?[]const u8 {
+    if (word.len < 4) return null;
+    for (names) |n| if (std.ascii.eqlIgnoreCase(n, word)) return null;
+    var lower_buf: [64]u8 = undefined;
+    if (word.len > lower_buf.len) return null;
+    const lower = std.ascii.lowerString(&lower_buf, word);
+    for (names) |n| if (editDistance(n, lower) == 1 or isSwap(n, lower)) return n;
+    return null;
+}
+
+/// `x` is `y` with two letters that are side by side exchanged.
+fn isSwap(x: []const u8, y: []const u8) bool {
+    if (x.len != y.len) return false;
+    var k: usize = 0;
+    while (k < x.len and x[k] == y[k]) k += 1;
+    return k + 1 < x.len and x[k] == y[k + 1] and x[k + 1] == y[k] and std.mem.eql(u8, x[k + 2 ..], y[k + 2 ..]);
 }
 
 /// The name of a plain attribute for its schema entries: the arg of a pass prefix (`bg` of

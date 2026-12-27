@@ -609,6 +609,7 @@ Rule (replaces the rule of section 3): for each directive, take the cleaner impl
 | `value` | `hole` | `boink_str({value})` | the Roc expression of the hole (one `{value}`; checked at comptime) |
 | `join` | `hole` | false | the parts of this attribute name on one element, with the plain attribute of that name, are one hole: `boink_join([...])` (spaces, empty parts dropped) |
 | `names` | `hole` | `.any` | the rule of the arg (XS1): `.css_property` takes one CSS property name (`color`, `-webkit-mask`, `--gap`), else the error STYLE |
+| `known` | `hole` | `.{}` | names that the arg is compared with: a name of 4 letters or more that is one typo (one letter, or two exchanged) from one of them, and is none of them, is the warning STYLE. html `style:` has the common CSS properties; custom properties and vendor prefixes are not compared |
 | `Bind.tag` | `bind` | `""` (any element) | the element of the entry |
 | `Bind.tags` | `bind` | `.{}` (any element) | the elements of an entry without `tag`, and custom elements: in the html target `value` is for `<input>`, `<textarea>` and `<select>`, `checked` for `<input>` |
 | `Bind.value` | `bind` | `boink_str({value})` | the hole's Roc expression of the bound path |
