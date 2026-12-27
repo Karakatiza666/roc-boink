@@ -1,0 +1,8 @@
+# Two clicks up, one click down.
+expect text #count "0"
+click #inc
+click #inc
+expect text #count "2"
+click #dec
+expect text #count "1"
+expect model = "{ count: 1 }"

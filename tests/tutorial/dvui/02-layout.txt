@@ -1,0 +1,5 @@
+# Lesson 2: the sidebar chooses the folder.
+expect text label "Inbox" @0
+click text "Trash"
+expect text label "Trash" @0
+expect text label "Trash message 20" @20

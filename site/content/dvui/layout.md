@@ -21,8 +21,8 @@ init! = |_args, _ctx| { open: False }
 </script>
 
 <window title="Layout" size="480 320">
-	<column pad="16" gap="8">
-		<row align="center">
+	<column width="fill" height="fill" pad="16" gap="8">
+		<row width="fill" align="center">
 			<label width="fill">Inbox</label>
 			<button onclick={|_| open = !open}>Filter</button>
 		</row>
@@ -60,10 +60,12 @@ init! = |_args, _ctx| { open: False }
 
 A `row` or a `column` puts its children at the start of the cross direction. So a button in a row keeps its own height, and a child of a column keeps its own width. A child stretches when you set `width="fill"` in a column or `height="fill"` in a row. The parent can stretch all of them with `align="stretch"`.
 
-Along the main direction, `fill` takes the free space. In the sample, the label pushes the button to the right edge.
+Along the main direction, `fill` takes the free space. In the sample, the label pushes the button to the right edge, because the column and the row also have `width="fill"`. Without it a box is as wide as its content, and no space is free.
 
 A box that gets `display: flex` or `grid` from [your CSS](/docs/dvui/styling) follows the CSS defaults instead, so its items stretch, as in a browser.
 
 ## Scrolling
 
 A `scroll` needs a size of its own. Give it `height="fill"` in a column, or a number. Long lists belong in a [lazy list](/docs/dvui/lazy-lists).
+
+To practice this in a small app, do the lesson [Rows and columns](/tutorial/dvui/layout).

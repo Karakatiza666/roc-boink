@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+import core.View
+import dvui.Dvui
+
+Model : { dots : List((F64, F64)) }
+
+picture : View(Model)
+picture =
+	Dvui.canvas(
+		[Dvui.width(Fill), Dvui.height(Fill), Dvui.on_pointer(Down, |e, m| { dots: m.dots.append((e.local.x, e.local.y)) })],
+		|m| m.dots.map(|(x, y)| Circle({ x, y, r: 8, fill: Token(Primary) })),
+	)
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { dots: [] }
+</script>
+
+<window title="Dots" size="420 320">
+	<column width="fill" height="fill" pad="16" gap="8">
+		<row gap="8" align="center">
+			<label id="count">Dots: {dots.len()}</label>
+			<button id="clear" onclick={|_| dots = []}>Clear</button>
+		</row>
+		<column width="fill" height="fill" css="background: var(--boink-surface)">
+			{@render picture}
+		</column>
+	</column>
+</window>

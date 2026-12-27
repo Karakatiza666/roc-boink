@@ -1,0 +1,4 @@
+# Lesson 1: the button adds one.
+click text "Click me"
+click text "Click me"
+expect text label "You clicked 2 times."

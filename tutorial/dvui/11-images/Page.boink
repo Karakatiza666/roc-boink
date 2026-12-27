@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import dvui.Asset
+import pf.Desktop
+
+import "day.png" as day_png : List(U8)
+import "night.png" as night_png : List(U8)
+
+Model : { night : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	Desktop.add_assets!([Asset.from_bytes("day", day_png), Asset.from_bytes("night", night_png)])
+	{ night: Bool.False }
+}
+</script>
+
+<window title="Picture" size="320 230">
+	<column width="fill" pad="16" gap="12" align="center">
+		<image src={if night "night" else "day"} width="240" height="150" />
+		<button id="switch" onclick={|_| night = !night}>{if night "Day" else "Night"}</button>
+	</column>
+</window>
