@@ -17,14 +17,24 @@ platform ""
 	}
 	targets: {
 		inputs_dir: "targets/",
-		# The host (`libhost.a`, `zig build plugin-host`): no C library, Zig's start code,
-		# so the runner is one static executable (a static PIE). boink names the target of
+		# The host (`libhost.a`, `zig build plugin-host`): Zig's start code and no C library
+		# (only libSystem on macOS), so the runner is one executable (a static PIE on Linux). boink names the target of
 		# its system with `--target=` (zig/boink/src/roc_target.zig).
 		x64musl: {
 			inputs: ["libhost.a", app],
 			output: Exe,
 		},
 		arm64musl: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+		# macOS: roc links with its own lld and libSystem.tbd (no SDK); arm64mac gets roc's
+		# ad-hoc signature.
+		x64mac: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+		arm64mac: {
 			inputs: ["libhost.a", app],
 			output: Exe,
 		},

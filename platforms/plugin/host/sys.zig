@@ -8,8 +8,8 @@ pub const Stream = enum(u8) { stdout = 1, stderr = 2 };
 
 const sys = switch (builtin.os.tag) {
     .linux => @import("sys_linux.zig"),
-    // .macos => @import("sys_macos.zig"), (step P5 of docs/design/plugin-hosts-design.md)
-    // .windows => @import("sys_windows.zig"), (step P6)
+    .macos => @import("sys_macos.zig"),
+    // .windows => @import("sys_windows.zig"), (step P6 of docs/design/plugin-hosts-design.md)
     else => @compileError("the plugin host has no system layer for this system"),
 };
 

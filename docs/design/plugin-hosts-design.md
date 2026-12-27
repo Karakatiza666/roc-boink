@@ -87,7 +87,7 @@ x64win or x64mingw: the boink tool uses x64win, and its host links with no C lib
 | `platforms/plugin/host/main.zig` | The Roc ABI (`roc_alloc`, `roc_dealloc`, `roc_realloc`, `roc_dbg`, `roc_expect_failed`, `roc_crashed`), the line buffer, `roc_read_line`, `roc_write_line`, `fail`, the allocator over pages. No OS call. `pub fn main` for Zig's start code |
 | `platforms/plugin/host/sys.zig` | `read(buf) isize`, `write(fd, bytes)`, `pages(len) ?[*]u8`, `unpages(p, len)`, `exit(code) noreturn`. A `switch (builtin.os.tag)` to one of the three files below |
 | `platforms/plugin/host/sys_linux.zig` | `std.os.linux` syscalls, as today |
-| `platforms/plugin/host/sys_macos.zig` | `extern "c"` `read`, `write`, `mmap`, `munmap`, `_exit` from libSystem (roc links `libSystem.tbd`) |
+| `platforms/plugin/host/sys_macos.zig` | `extern "c"` `read`, `write`, `mmap`, `munmap`, `_exit`, `getrlimit` from libSystem (roc links `libSystem.tbd`). Zig links libc on macOS in all cases, so these are the declarations of `std.c` |
 | `platforms/plugin/host/sys_windows.zig` | kernel32: `GetStdHandle`, `ReadFile`, `WriteFile`, `VirtualAlloc`, `VirtualFree`, `ExitProcess`. `ERROR_BROKEN_PIPE` from `ReadFile` is the end of the input |
 
 The protocol, the memory cap (1 GiB) and the exit codes (0, 3 crash, 4 memory) stay the same on every target.
@@ -151,6 +151,8 @@ A plugin with deep recursion (the markdown parser, mermaid) can overflow on Wind
 | Notarization | Not needed for a local executable that has no quarantine attribute. No Apple account is needed for the release |
 | x64mac | Runs on an Intel Mac or under Rosetta. Same host source |
 | Minimum macOS | 11.0, as the boink tool host (`os_version_min` in the Zig query, and the `minos` that roc writes) |
+| Entry | Zig's start code exports `main`; roc's lld writes `LC_MAIN`. libSystem calls `main` |
+| Checks of P5 (`plugin-cross.sh`) | Both runners of both apps link. Mach-O cpu type, `MH_EXECUTE`, `LC_MAIN`, and `/usr/lib/libSystem.B.dylib` the only dylib. arm64mac: `macho-adhoc-check.py` passes. The disassembly of the arm64mac `docs_md` runner has the stack probes of section 4.3 |
 
 ### 4.6 Linux arm64
 
@@ -246,7 +248,7 @@ macOS runners are scarce: the `plugin` job runs only when `ci/macos-jobs` names 
 | `roc-boink-plugin` | `targets/{x64musl,arm64musl,x64mac,arm64mac,x64win}/libhost.a`, `targets/x64win/kernel32.lib`. `release-plugin.sh` already reads the targets from `main.roc`; it must also copy the extra inputs of a target (the `.lib` files) |
 | Normalization | `release-normalize.py` handles ELF archives today. Mach-O and COFF members of a static library: as for the boink tool hosts (`release-boink-tool.sh` stages and normalizes all five) |
 | Notices | `kernel32.lib` comes from mingw-w64 `.def` files: the notice that `roc-boink-tool` has for it. The host has no musl: the `musl` notice of `release-plugin.sh` can stay or go (Zig's compiler_rt ports) |
-| Size | `libhost.a` with Zig's start code (P3, local build, before normalization): x64musl 449,476 B, arm64musl 458,370 B. Before P2 x64musl was 432,548 B. The other three should be near that. Estimate: the bundle grows about four times in raw size. Not measured. The growth is accepted (Q7). P9 adds a `perf/sizes.tsv` row for the bundle with no budget. The roc per-package default limit is 10 MB decompressed; the estimate is far under it |
+| Size | `libhost.a` with Zig's start code (local build, before normalization): x64musl 449,476 B and arm64musl 458,370 B at P3; 449,532 B and 458,418 B after the stack fix; x64mac 301,000 B and arm64mac 305,408 B at P5. Before P2 x64musl was 432,548 B. Estimate: the bundle grows about four times in raw size. Not measured. The growth is accepted (Q7). P9 adds a `perf/sizes.tsv` row for the bundle with no budget. The roc per-package default limit is 10 MB decompressed; the estimate is far under it |
 | `package.toml` | tags: drop `linux`; add `macos`, `windows` |
 | URLs and manifest | No change of form: one platform bundle for all targets, as `roc-boink-tool` |
 | Build steps | `release-platforms.sh` `plugin_steps` stays `tools/zig/zig build plugin-host` (it builds all targets) |

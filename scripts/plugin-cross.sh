@@ -11,8 +11,8 @@
 # | Target               | The runner                                                      |
 # |----------------------|-----------------------------------------------------------------|
 # | x64musl, arm64musl   | a static PIE: ELF64 of the machine, no PT_INTERP                |
-# | x64mac               | a Mach-O executable of x86_64                                   |
-# | arm64mac             | a Mach-O executable of arm64 with a valid ad-hoc signature      |
+# | x64mac               | a Mach-O executable of x86_64: LC_MAIN, libSystem the only dylib |
+# | arm64mac             | as x64mac, of arm64, with a valid ad-hoc signature              |
 # | x64win               | a PE32+ of x86_64 that imports kernel32.dll only                |
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -42,6 +42,17 @@ elif target in ("x64mac", "arm64mac"):
     cpu, kind = struct.unpack_from("<I", d, 4)[0], struct.unpack_from("<I", d, 12)[0]
     need(cpu == {"x64mac": 0x01000007, "arm64mac": 0x0100000C}[target], f"cputype {cpu:#x}")
     need(kind == 2, f"filetype {kind}, not MH_EXECUTE")
+    # The load commands: LC_MAIN (Zig's start code exports `main`), and libSystem the only dylib.
+    ncmds, at, dylibs, cmds = struct.unpack_from("<I", d, 16)[0], 32, [], set()
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", d, at)
+        cmds.add(cmd)
+        if cmd in (0xC, 0x80000018):  # LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB
+            off = struct.unpack_from("<I", d, at + 8)[0]
+            dylibs.append(d[at + off:at + size].split(b"\0")[0].decode())
+        at += size
+    need(0x80000028 in cmds, "no LC_MAIN")
+    need(dylibs == ["/usr/lib/libSystem.B.dylib"], f"dylibs {dylibs}, not libSystem only")
 elif target == "x64win":
     need(d[:2] == b"MZ", "not a PE file")
     pe = struct.unpack_from("<I", d, 0x3C)[0]
