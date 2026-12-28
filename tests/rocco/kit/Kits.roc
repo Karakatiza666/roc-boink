@@ -37,6 +37,15 @@ fire = |n| {
 	Frame.decode({ fixed: fixed.set(byte, bit) ?? [], events: [], readbacks: [], mail: [1, 0, 0, 0] })
 }
 
+# The input of turn `n`, with a press of Space.
+press : U64 -> Frame.Input
+press = |n| {
+	fixed = Fake.fixed({ now_ns: Kits.begin_ns + n * 16666667, held: False, arrival: 0 })
+	# The key 58 in the words 0 to 7, the keys that are down, and 8 to 15, those that were pressed.
+	both_words = [56.U64, 88].fold(fixed, |all, at| all.set(at + 58 // 8, 4) ?? [])
+	Frame.decode({ fixed: both_words, events: [], readbacks: [], mail: [1, 0, 0, 0] })
+}
+
 # The game with `Kit` and the one without it give the same bytes in each of 60 turns.
 expect {
 	art = Fake.art({})
@@ -151,10 +160,10 @@ expect {
 	{ stage, models, library, art, cells, .. } = k
 	speakers = Speakers.new({ voices: 4 }).on_port(Fake.port).begin(RoccoSound.clock(input(9), k.game, 20))
 	field = Field({ width: 640, height: 360 })
-	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size }).eye(field).sprites(1, k.game.user.ships).parts()
+	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size, device: KeyboardMouse }).eye(field).sprites(1, k.game.user.ships).parts()
 	drawn = Draw.batch(stage.turn().begin(field, size), art.sprites, Blend(1), k.game.user.ships, 0.25).finish()
 	(_, heard) = seen.speakers.finish(Encoder.new({}))
-	(_, own) = speakers.hear2({ x: 320, y: 180, height: 640 }).finish(Encoder.new({}))
+	(_, own) = speakers.hear_picture({ x: 320, y: 180, width: 640 }).finish(Encoder.new({}))
 	seen.stage.finish().commands() == drawn.commands() and heard.bytes() == own.bytes() and own.bytes().len() > 4
 }
 
@@ -163,6 +172,31 @@ expect {
 	k0 = Kit.mode(dots_after(5, Fake.ready(Dots.spec, Dots.start(64))), Paused)
 	k1 = dots_after(5, k0)
 	Game.tick(k1.game) == Game.tick(k0.game) and Kit.out(k1).commands.len() > 640
+}
+
+# `control` runs in a pause too, so the key that pauses the game also starts it again. The turn of
+# a change sets the bit with no label, for a view that shows a menu.
+expect {
+	spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	spec = {
+		canvas: "board",
+		picture: Dots.spec.picture,
+		keys: Dots.spec.keys,
+		game: Dots.spec.game,
+		start: Dots.spec.start,
+		show: Dots.spec.show,
+		control: |k, acts| if (acts.pressed(Fire)) k.mode(if (k.paused) Run else Paused) else k,
+	}
+	turn = |k, i| {
+		k1 = Kit.turn(spec, k, i)
+		(k1, (Game.tick(k1.game), k1.paused, Kit.out(k1).changed.shr_zf_wrap(63)))
+	}
+	(k1, before) = turn(Kit.turn(spec, Fake.ready(spec, Dots.start(64)), input(1)), input(2))
+	(k2, pressed) = turn(k1, press(3))
+	(k3, waiting) = turn(k2, input(4))
+	(k4, again) = turn(k3, press(5))
+	(_, after) = turn(k4, input(6))
+	[before, pressed, waiting, again, after] == [(1, False, 0), (1, True, 1), (1, True, 0), (2, False, 1), (3, False, 0)]
 }
 
 # The loop has the paths of the stores and of the numbers of the HUD.
