@@ -7,11 +7,12 @@
 //   132 sampler: `text` "FILTER\tWRAP_U\tWRAP_V\tWRAP_W\tCOMPARE\tANISOTROPY\tLOD_MIN\tLOD_MAX\tMARK".
 //   133 Target surface: `text` "NAME\tMARK", of a `<canvas data-gpu=NAME>`; `num` the surface,
 //       `text` "W\tH\tFORMAT". A name is Storage (128) or Target, not both (9).
-//   134 render pipelines: `num` their count, `body` for each one the byte length of its WGSL and
-//       of its shape (U32), then both texts; the shape is the lines of packages/core/Render.roc
-//       (`shape_text`). The answer has a U32 handle for each in `body`. They compile at the same
-//       time. 135 bind group: `num` the pipeline, `text` the group index, `body` one line per
-//       slot. Both App owner, pipelines cached by shape.
+//   134 render pipelines: `num` is their count. `body` has for each one the byte length of its
+//       WGSL (U32), the byte length of its shape (U32), the WGSL and the shape. The shape is the
+//       lines of packages/core/Render.roc (`shape_text`). `body` of the answer has one U32 handle
+//       for each. All of them compile at the same time. Equal shapes give one pipeline.
+//   135 bind group: `num` the pipeline, `text` the group index, `body` one line for each slot.
+//       The owner of pipelines and bind groups is App.
 // MARK is the text that `boink build` finds in the wasm (zig/boink/src/site.zig `render_mark`).
 
 const text8 = new TextDecoder();
@@ -21,8 +22,8 @@ const WRAP = { Clamp: 'clamp-to-edge', Repeat: 'repeat', Mirror: 'mirror-repeat'
 const COMPARE = { Less: 'less', LessEqual: 'less-equal', Equal: 'equal', GreaterEqual: 'greater-equal', Greater: 'greater', NotEqual: 'not-equal', Always: 'always', Never: 'never' };
 const VERTEX = { F32: 'float32', F32x2: 'float32x2', F32x3: 'float32x3', F32x4: 'float32x4', U32: 'uint32', U8x4: 'uint8x4', U8x4Norm: 'unorm8x4', U16x2: 'uint16x2', U16x2Norm: 'unorm16x2', I16x2Norm: 'snorm16x2', I16x4Norm: 'snorm16x4' };
 const TARGET = { Rgba8: 'rgba8unorm', Rgba8Srgb: 'rgba8unorm-srgb', Rgba16Float: 'rgba16float', Rg11b10Float: 'rg11b10ufloat' };
-// The kinds of a slot that are not a buffer: the entry of a bind group layout, and the tag and
-// handle kind of its resource.
+// The slot kinds that take no buffer. Each has the entry of its bind group layout, and the tag and
+// the handle kind of its resource.
 const SLOT = {
   Texture2d: [{ texture: {} }, 'Tex', 'texture'],
   Texture2dArray: [{ texture: { viewDimension: '2d-array' } }, 'Tex', 'texture'],
@@ -40,9 +41,9 @@ const stateOf = (env) => {
   return s;
 };
 
-// Run `f()` in a validation and out-of-memory error scope: its answer, or 9 or 8. The scopes hold
-// the calls that `f` makes before its first wait, so calls that run at the same time do not get
-// the errors of each other.
+// Run `f()` in a validation and out-of-memory error scope: its answer, or 9 or 8. The scopes end
+// before the first `await`, so they have only the errors of the calls that `f` makes at once.
+// Several `scoped` can run at the same time.
 async function scoped(d, f) {
   d.pushErrorScope('out-of-memory');
   d.pushErrorScope('validation');
@@ -142,8 +143,8 @@ async function pipelines(d, env, s, add, count, body) {
   return [200, '', new Uint8Array(new Uint32Array(answers.map((a) => a[3])).buffer)];
 }
 
-// The pipeline of a shape. `s.pipes` keeps the promise of the answer, so equal shapes that are
-// asked for at the same time are one pipeline.
+// The pipeline of a shape. `s.pipes` keeps the promise of the answer, so two calls at the same time
+// with equal shapes give one pipeline.
 async function cached(d, env, s, add, source, layout) {
   const key = `${layout}\0${source}`;
   const old = s.pipes.get(key);
@@ -168,7 +169,7 @@ function pipeline(d, add, source, layout) {
     else if (tag === 'slot') o.groups.at(-1).push(v);
     else o[tag] = v;
   }
-  if (o.target.some(([format]) => format === 'Rg11b10Float') && !d.features.has('rg11b10ufloat-renderable')) return [3, 'a Rg11b10Float target: this device has none'];
+  if (o.target.some(([format]) => format === 'Rg11b10Float') && !d.features.has('rg11b10ufloat-renderable')) return [3, 'a Rg11b10Float target: not on this device'];
   return scoped(d, () => {
     const module = d.createShaderModule({ code: source });
     const stages = { Vertex: GPUShaderStage.VERTEX, Fragment: GPUShaderStage.FRAGMENT, Both: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT };
@@ -183,7 +184,7 @@ function pipeline(d, add, source, layout) {
         entryPoint: o.vertex[0],
         buffers: o.buffer.map(([stride, step, list]) => ({ arrayStride: +stride, stepMode: step === 'PerInstance' ? 'instance' : 'vertex', attributes: (list ? list.split(',') : []).map((a) => a.split(':')).map(([location, format, offset]) => ({ shaderLocation: +location, format: VERTEX[format], offset: +offset })) })),
       },
-      // An empty entry name: a pipeline with depth only.
+      // A pipeline with an empty entry name draws depth only.
       fragment: o.fragment[0] ? { module, entryPoint: o.fragment[0], targets: o.target.map(([format, mode]) => ({ format: TARGET[format] ?? navigator.gpu.getPreferredCanvasFormat(), blend: BLEND[mode] })) } : undefined,
       primitive: { topology: TOPOLOGY[o.topology[0]], cullMode: o.cull[0].toLowerCase() },
       depthStencil: compare === 'NoDepth' ? undefined : { format: 'depth32float', depthCompare: COMPARE[compare], depthWriteEnabled: write === '1', ...bias },
@@ -222,14 +223,15 @@ function group(d, env, add, id, index, body) {
     if (dyn === '1') dynamic++;
     entries.push({ binding: +binding, resource, x });
   }
-  // gpu.js sets `obj` to null when it makes a texture of the group again (`follow!`), and the next
-  // list that binds the group calls `make`.
+  // When gpu.js replaces a texture of the group (`follow!`), it sets `obj` to null. The next list
+  // that binds the group calls `make`.
   const make = () => d.createBindGroup({ layout: p.layouts[index], entries: entries.map(({ binding, resource }) => ({ binding, resource: resource() })) });
   return scoped(d, () => add({ kind: 'group', obj: make(), make, dynamic, uses: entries.map((e) => e.x) }));
 }
 
-// The view of texture `x` for a slot of `kind`. The default view of a texture with one layer is
-// not one of an array, and that of a depth texture with a stencil has both aspects.
+// The view of texture `x` for a slot of `kind`. An array slot and a depth slot of a texture with a
+// stencil do not take the default view: with one layer it has the dimension 2d, and with a stencil
+// it has two aspects.
 function slotView(kind, x, env) {
   if (kind === 'Texture2dArray') return x.obj.createView({ dimension: '2d-array' });
   if (kind === 'TextureDepth' && x.obj.format === 'depth24plus-stencil8') return x.obj.createView({ aspect: 'depth-only' });
@@ -252,9 +254,9 @@ function targetOf(id, env) {
   return { x, w: t.width, h: t.height, format: t.format, samples: t.sampleCount, view: targetView(x, env) };
 }
 
-// The words of `BeginPass`: colour, resolve, flags, clear r, g, b, a, depth, depth clear. Fills the
-// plan entry `r` and gives { skip } (a target of another size: the pass is checked and not run),
-// or a text that says why the record is wrong.
+// The words of `BeginPass` are colour, resolve, flags, clear r, g, b, a, depth and depth clear.
+// Fills the plan entry `r` and gives { skip }, or a text that says why the record is wrong. `skip`
+// is true if two targets have different sizes. The host checks such a pass and does not run it.
 function beginPass({ i, r, arg, env, reports }, float) {
   const [colourId, resolveId, flags, depthId] = [arg(0), arg(1), arg(2), arg(7)];
   if (flags > 15) return `pass flags ${flags}`;
@@ -279,8 +281,8 @@ function beginPass({ i, r, arg, env, reports }, float) {
   return { skip: !!other };
 }
 
-// The view of target `t` in this frame. The canvas of a surface takes the size of the surface
-// here, so the old picture stays until a frame draws.
+// The view of a target for the pass that starts. A new canvas size clears the picture, so the
+// canvas takes the size of its surface here and not in the resize callback.
 function viewNow({ x, view }) {
   if (view) return view;
   if (x.canvas.width !== x.w || x.canvas.height !== x.h) [x.canvas.width, x.canvas.height] = [x.w, x.h];
