@@ -5,9 +5,11 @@
 
 // The keys of core Controls in the order of its bits (the W3C `code` names).
 const digits = (p) => [...'0123456789'].map((d) => p + d);
-const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...digits('Digit'), ...digits('Numpad'), ...Array.from({ length: 12 }, (_, i) => 'F' + (i + 1)), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' ')];
+const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...digits('Digit'), ...digits('Numpad'), ...Array.from({ length: 12 }, (_, i) => 'F' + (i + 1)), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24 IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
 // A text field: its keys are typing, not the game's.
 const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
+// devices.js reads these. A global, because an add-on has no `import`.
+globalThis[Symbol.for('boink.keys')] = { KEYS, typing };
 
 // The keys that scroll a page: the surface keeps them for the game while it has the focus or the
 // pointer lock. A chord with Control, Alt or Meta stays the browser's.
@@ -45,7 +47,7 @@ export function controls(canvas) {
       (x = e.clientX), (y = e.clientY), (seen = true);
     }
     // A button of a press on the surface (or under the lock) counts until its release.
-    const fresh = e.buttons & ~raw & 7;
+    const fresh = e.buttons & ~raw & 31;
     raw = e.buttons;
     if (fresh && (locked || e.composedPath()[0] === canvas())) (held |= fresh), (clicked |= fresh);
     held &= raw;
@@ -54,10 +56,11 @@ export function controls(canvas) {
   };
   for (const type of ['pointerdown', 'pointermove', 'pointerup']) on(type, pointer);
   const release = () => ((held = 0), (raw = 0));
-  on('pointercancel', () => (release(), (seen = false)));
+  on('pointercancel', (e) => e.isPrimary && (release(), (seen = false)));
   on('pointerout', (e) => e.relatedTarget || (seen = false));
   // No capture: the blur of the window, not that of an element.
   on('blur', () => (down.fill(0), release()), false);
+  document.addEventListener('visibilitychange', () => document.hidden && (down.fill(0), release()));
   return (f, vsync, c, width, height) => {
     const r = c?.getBoundingClientRect();
     const [sx, sy, left, top] = r?.width && r.height ? [width / r.width, height / r.height, r.left, r.top] : [devicePixelRatio, devicePixelRatio, 0, 0];
