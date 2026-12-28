@@ -29,7 +29,6 @@ exit 1
 The esbuild in `node_modules/` is a link that leaves the directory of the app, and boink starts only a program inside it. Run `npm install --save-dev esbuild` in the directory of the app.
 exit 1
 == check without esbuild
-No errors found in 95ms for .tmp/js-bundle/messages/x/app/app.roc
 exit 0
 == no import: no esbuild
 exit 0
@@ -40,7 +39,6 @@ exit 0
 The package `@acme/none` is not installed. Run `npm install @acme/none` in the directory of the app.
 exit 1
 == check finds it too
-No errors found in 105ms for .tmp/js-bundle/wrong/x/app/app.roc
 ── ● JS IMPORT ── Lines.js:1:15
 1 | import x from '@acme/none/x.js';
                   ^
@@ -83,7 +81,6 @@ exit 1
 bare 0.1.0 has no licence file, and the licence in its package.json is: not given. Find out what you must publish with the site.
 exit 0
 == check of a good app
-No errors found in 112ms for .tmp/js-bundle/wrong/x/app/app.roc
 exit 0
 == the program of esbuild is a link that leaves the app
 ── ● NPM TOOL ── Late.js:1:1

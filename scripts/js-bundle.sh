@@ -69,7 +69,7 @@ run_boink() { PATH="$root/$work/bin:$PATH" timeout 600 "$boink" "$1" --roc="$roc
 says() {
 	run_boink "$2"
 	local code=$?
-	{ echo "== $1"; grep -v '^site: \|^hosts: \|^merge: \|^$\| found in .* building:$\|/site-build/' "$work/log"; echo "exit $code"; } |
+	{ echo "== $1"; grep -v '^site: \|^hosts: \|^merge: \|^$\| found in \|/site-build/' "$work/log"; echo "exit $code"; } |
 		sed "s|$root/||g; s|@esbuild/[a-z0-9]*-[a-z0-9]*/|@esbuild/<system>/|g" >> "$work/messages.got"
 }
 

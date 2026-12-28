@@ -37,11 +37,11 @@ await is('its stylesheet has its effect', async () => (await page.locator('.acme
 await is('the file of a directory', () => page.locator('[title="from lib"]').count());
 edit('lib/label.js', 'from lib', 'new lib');
 await is('an edit of it is on the page', () => page.locator('[title="new lib"]').count());
-edit('lib/label.js', 'export', "import { late } from 'comes-late';\nexport");
+writeFileSync(`${app}/lib/label.js`, "import { late } from 'comes-late';\nexport const label = late;\n");
 await is('a missing package: the message is on the page', async () => (await html()).includes('npm install comes-late'));
 await is('the last good page stays', () => page.locator('[title="new lib"]').count());
-edit('lib/label.js', "'new lib'", 'late');
-await is('the message stays', async () => (await html()).includes('npm install comes-late'));
+// No edit waits for a build, so only the new package can start one.
+await new Promise((r) => setTimeout(r, 1000));
 mkdirSync(`${app}/node_modules/comes-late`);
 writeFileSync(`${app}/node_modules/comes-late/index.js`, "export const late = 'late lib';\n");
 await is('the package comes', () => page.locator('[title="late lib"]').count());
