@@ -2,6 +2,8 @@
 // Playwright of scripts/fetch-tools.sh, so build.mjs does not run it. It starts serve.mjs itself.
 // No word may come near the right edge of the window, or stand on a line that the poster cuts
 // (a descender may be cut: the title stands on the lower edge). With SIZES=1 it prints the sizes.
+// In the list of the pages of the docs, the title of the current page is on one line inside its bar,
+// nothing covers its end, and from 800px its row is as high as when the page is not current.
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -63,6 +65,36 @@ const measure = () => {
   };
 };
 
+// The current page in the list of pages (SidebarGroup.boink), if the page has one.
+const measureCurrent = () => {
+  const list = document.getElementById('pages');
+  // Below 800px the list is closed until its button opens it.
+  list?.classList.replace('hidden', 'block');
+  const link = [...(list?.querySelectorAll('a[aria-current="page"]') ?? [])].find((a) => a.checkVisibility());
+  if (!link) return null;
+  const range = document.createRange();
+  range.selectNodeContents(link);
+  const [text, ...more] = range.getClientRects();
+  const bar = link.getBoundingClientRect();
+  link.scrollIntoView({ block: 'center' });
+  const seen = range.getBoundingClientRect();
+  const covered = document.elementFromPoint(Math.min(seen.right, innerWidth) - 1, seen.top + seen.height / 2) !== link;
+  scrollTo(0, 0);
+  // Compare with the row of a page that is not current and has the same title. Below 800px the list
+  // has two columns and the current row crosses both, so the heights differ by design.
+  let jump = 0;
+  if (getComputedStyle(link.closest('ul')).columnCount === '1') {
+    const row = link.parentElement;
+    const plain = list.querySelector('li > a:not([aria-current])').parentElement.cloneNode(true);
+    plain.firstElementChild.textContent = link.textContent;
+    const height = row.getBoundingClientRect().height;
+    row.replaceWith(plain);
+    jump = height - plain.getBoundingClientRect().height;
+    plain.replaceWith(row);
+  }
+  return { lines: 1 + more.length, past: Math.ceil(text.right - bar.right), covered, jump };
+};
+
 let faults = 0;
 for (const url of pages) {
   await page.goto(`http://127.0.0.1:${port}/roc-boink/${url}`);
@@ -74,6 +106,11 @@ for (const url of pages) {
     if (m.past > -margin || m.below > 0 || m.above > 0) {
       faults++;
       console.error(`poster-test: ${url} "${m.title}" at ${width}: right edge ${m.past}px, baseline ${m.below}px below, top ${m.above}px above`);
+    }
+    const c = await page.evaluate(measureCurrent);
+    if (c && (c.lines > 1 || c.past > 0 || c.covered || c.jump)) {
+      faults++;
+      console.error(`poster-test: ${url} current page in the list at ${width}: ${c.lines} lines, ${c.past}px past its bar, covered: ${c.covered}, row ${c.jump}px higher`);
     }
   }
 }
