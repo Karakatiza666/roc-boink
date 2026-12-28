@@ -1027,8 +1027,6 @@ impl Run {
                 while self.pump(until) {}
                 self.advance(ms as f64);
             }
-            // `tests/spec/asset/www/test-page.html` has these as scripts of its page: a load that
-            // waits, and files that `boink dev` finds changed.
             #[cfg(feature = "spec")]
             ("tape-play", 1) => {
                 if let Err(e) = crate::tape::play() {
@@ -1042,6 +1040,8 @@ impl Run {
                     return self.fail(&e);
                 }
             }
+            // `tests/spec/asset/www/test-page.html` has these as scripts of its page: a load that
+            // waits, and files that `boink dev` finds changed.
             #[cfg(feature = "spec")]
             ("page-script", 2) => {
                 let Some(m) = crate::media::loaded() else { return self.fail("page-script: libboink_media is not loaded") };
