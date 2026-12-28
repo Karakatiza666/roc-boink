@@ -12,6 +12,11 @@
 //   site. A single web file has none (7).
 // - A downloaded file is a Blob, so the browser keeps its bytes outside of the JS heap and only the
 //   part in use is read. The open files of one path share one download.
+// - `upload!` writes with the queue of gpu.js, whose handle table is `streams['=gpu'].env`. The task
+//   gets its answer when the last write is in the queue, so a later command list sees all of it.
+//   An upload that is canceled or fails can leave a part of its bytes.
+// - The uploads of a page share `FRAME_BYTES` for each display frame with the command lists of
+//   game.js, and get at least `LEAST_BYTES`.
 // - Other add-ons use the kinds below and nothing else of this file: `await streams('assets', 144,
 //   file, slice)` gives [status, text, bytes] for a slice, `streams('assets', 143, 1, '', bytes)`
 //   makes a file. A caller must not change or transfer these bytes, because a file made from bytes
@@ -24,6 +29,13 @@ const inPage = !new URL(import.meta.url).pathname.endsWith('.js');
 const folder = inPage ? null : new URL('../assets/', import.meta.url);
 // No deflate stream makes more bytes than this from one byte.
 const MAX_INFLATE = 1032;
+const FRAME_BYTES = 4 << 20;
+const LEAST_BYTES = 1 << 18;
+// The most bytes of one write.
+const PART_BYTES = 1 << 20;
+// The bytes of a texel, or of a block of 4x4 texels, as in game.js.
+const TEXEL = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, 'bgra8unorm-srgb': 4, rg16float: 4, rgba16float: 8, rg11b10ufloat: 4, r32float: 4, rgba32float: 16, 'bc5-rg-unorm': 16, 'bc7-rgba-unorm': 16, 'bc7-rgba-unorm-srgb': 16, 'astc-4x4-unorm': 16, 'astc-4x4-unorm-srgb': 16 };
+const levelSize = (n, level) => Math.max(1, n >> level);
 
 export function assets(files, prefix, root, module, signal, addon, streams) {
   // The open files by id: { len, bytes } of `of_bytes!`, or { len, blob, download } of `open!`.
@@ -35,6 +47,10 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
   const changed = new Set();
   const watchers = new Set();
   const waiting = new Set();
+
+  const budget = uploadBudget(addon);
+  // The pipelines that make mip levels, by format.
+  const mipPipelines = new Map();
 
   const onChange = (e) => {
     // A file that is open keeps its old bytes. The next `open!` downloads the new ones.
@@ -113,7 +129,28 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
     if (!file) throw [9, `stale or wrong file ${num}`];
     const s = sliceOf(file, head);
     if (k === 144) return s.codec === 'picture' ? pixels(s) : [200, '', await bytesOf(s, abort)];
+    if (k === 145) return upload(s, text.split('\t')[1] ?? '', abort);
     throw [3, `no asset kind ${k}`];
+  }
+
+  async function upload(s, into, abort) {
+    const env = streams['=gpu']?.env;
+    if (!env) throw [6];
+    const device = await env.device();
+    if (Array.isArray(device)) throw device;
+    const target = targetOf(env, into);
+    // The task waited: the handle can be freed, or name another texture after a resize.
+    const check = () => {
+      if (abort.aborted) throw [2];
+      if (env.lost()) throw [11, env.lost()];
+      if (env.get(target.handle.id, target.handle.kind)?.obj !== target.obj) throw [9, `stale or wrong handle ${target.handle.id}`];
+    };
+    check();
+    if (s.codec === 'picture') await writePicture(device, s, target, budget, check);
+    else await writeBytes(device, s, target, budget, check);
+    if (target.mips) await makeMips(device, mipPipelines, target);
+    check();
+    return [200];
   }
 
   return (k, num, text, body, task, ac) => {
@@ -243,6 +280,208 @@ async function pixels(s) {
     // A page can have only a few contexts.
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   }
+}
+
+// Limits the uploads of the page. `take(n, device)` waits until this frame has room, then takes `n`
+// bytes. The last write of a frame can take more than the room, and the next frames give it back.
+function uploadBudget(addon) {
+  let room = 0;
+  let frame = null;
+  let listed = 0;
+  // The counters of game.js: the first is the bytes of the command lists so far.
+  let counters = null;
+  const start = () => {
+    const lists = (counters?.[0] ?? 0) - listed;
+    listed += lists;
+    const most = Math.max(LEAST_BYTES, FRAME_BYTES - lists);
+    room = Math.min(room + most, most);
+  };
+  return async (n, device) => {
+    counters ??= await addon('game').then((m) => m.copies, () => [0]);
+    for (;;) {
+      if (!frame) {
+        start();
+        frame = nextFrame(device).then(() => (frame = null));
+      }
+      if (room > 0) break;
+      await frame;
+    }
+    room -= n;
+  };
+}
+
+// The next display frame. A hidden page has none: there it is the end of the work of the GPU.
+function nextFrame(device) {
+  if (document.hidden) return device.queue.onSubmittedWorkDone().catch(() => {});
+  return new Promise((done) => {
+    const end = () => {
+      cancelAnimationFrame(id);
+      document.removeEventListener('visibilitychange', end);
+      done();
+    };
+    const id = requestAnimationFrame(end);
+    document.addEventListener('visibilitychange', end);
+  });
+}
+
+// Where an upload goes, from its text INTO: `size` bytes in `parts`. A part has `size` bytes in units
+// of `unit`, and `write(device, at, bytes)` writes whole units from byte `at` of the part.
+function targetOf(env, text) {
+  const [kind, ...words] = text.split(' ');
+  const args = words.map(Number);
+  if (args.length !== { range: 2, levels: 4, rect: 7 }[kind] || !args.every((n) => n >= 0)) throw [9, `upload into "${text}"`];
+  const handle = env.get(args[0], kind === 'range' ? 'buffer' : 'texture');
+  if (!handle) throw [9, `stale or wrong handle ${args[0]}`];
+  const { obj } = handle;
+  if (kind === 'range') {
+    const from = args[1];
+    if (from % 4 || from > handle.len) throw [9, `upload at ${from} of ${handle.len} bytes (offset: a multiple of 4)`];
+    return { handle, obj, room: handle.len - from, from };
+  }
+  const { format, width, height, mipLevelCount, depthOrArrayLayers } = obj;
+  const texel = TEXEL[format];
+  const side = /^(bc|astc)/.test(format) ? 4 : 1;
+  if (!texel || !(obj.usage & GPUTextureUsage.COPY_DST) || obj.dimension !== '2d' || obj.sampleCount !== 1) throw [9, `texture ${args[0]}: a 2D colour texture with CopyDst and one sample`];
+  const layer = args[1];
+  if (layer >= depthOrArrayLayers) throw [9, `layer ${layer} of ${depthOrArrayLayers}`];
+  // The last block of a level can go past its edge.
+  const whole = (n, level) => Math.ceil(levelSize(n, level) / side) * side;
+  const part = (level, x, y, w, h) => {
+    const unit = (w / side) * texel;
+    const write = (device, at, bytes) =>
+      device.queue.writeTexture({ texture: obj, mipLevel: level, origin: [x, y + (at / unit) * side, layer] }, bytes, { bytesPerRow: unit }, [w, (bytes.length / unit) * side]);
+    return { unit, size: unit * (h / side), write };
+  };
+  if (kind === 'levels') {
+    const [, , first, count] = args;
+    if (!count || first + count > mipLevelCount) throw [9, `levels ${first}+${count} of ${mipLevelCount}`];
+    return { handle, obj, parts: Array.from({ length: count }, (_, i) => part(first + i, 0, 0, whole(width, first + i), whole(height, first + i))) };
+  }
+  const [, , x, y, w, h, mips] = args;
+  if ([x, y, w, h].some((n) => n % side)) throw [9, `rect ${x},${y} ${w}x${h}: not in blocks of ${side}x${side} texels`];
+  if (!w || !h || x + w > whole(width, 0) || y + h > whole(height, 0)) throw [9, `rect ${x},${y} ${w}x${h} of a ${width}x${height} texture`];
+  if (mips && !(obj.usage & GPUTextureUsage.TEXTURE_BINDING)) throw [9, `texture ${args[0]}: mips need the usage Sampled`];
+  if (mips && !/8unorm/.test(format)) throw [3, `mips of a ${format} texture: not on the web`];
+  return { handle, obj, parts: [part(0, x, y, w, h)], rect: { x, y, w, h, layer }, mips: mips && mipLevelCount > 1 };
+}
+
+async function writeBytes(device, s, target, budget, check) {
+  const { handle, obj, room, from } = target;
+  if (room < s.size) throw [9, `${s.size} bytes at ${from} of ${handle.len}`];
+  // The GPU writes 4 bytes at a time, so another end would change the bytes after it.
+  if (room > s.size && s.size % 4) throw [9, `${s.size} bytes: a multiple of 4, or up to the end of the buffer`];
+  const parts = target.parts ?? [{ unit: 4, size: s.size, write: (d, at, bytes) => d.queue.writeBuffer(obj, from + at, padded(bytes)) }];
+  const size = parts.reduce((sum, part) => sum + part.size, 0);
+  if (size !== s.size) throw [9, `${s.size} bytes for ${size} bytes of a ${obj.format} texture`];
+  const source = reader(s);
+  try {
+    for (const part of parts) {
+      const step = Math.max(1, Math.floor(PART_BYTES / part.unit)) * part.unit;
+      for (let at = 0; at < part.size; at += step) {
+        const bytes = await source.read(Math.min(step, part.size - at));
+        await budget(bytes.length, device);
+        check();
+        part.write(device, at, bytes);
+      }
+    }
+    await source.end();
+  } finally {
+    source.cancel();
+  }
+}
+
+function padded(bytes) {
+  if (bytes.length % 4 === 0) return bytes;
+  const out = new Uint8Array(Math.ceil(bytes.length / 4) * 4);
+  out.set(bytes);
+  return out;
+}
+
+// A picture goes through a texture of its own, because a copy from an image needs the usage Target,
+// and the texture of the app has only CopyDst.
+async function writePicture(device, s, { obj, rect }, budget, check) {
+  if (!rect) throw [9, 'a picture goes into a Rect'];
+  if (!/^(rgba|bgra)8unorm/.test(obj.format)) throw [9, `a picture into a ${obj.format} texture`];
+  const picture = await pictureOf(s);
+  let middle;
+  try {
+    const { width, height } = picture;
+    if (width !== rect.w || height !== rect.h) throw [9, `a picture of ${width}x${height} pixels into ${rect.w}x${rect.h}`];
+    const step = Math.min(height, Math.max(1, Math.floor(PART_BYTES / (4 * width))));
+    middle = await scoped(device, () => device.createTexture({ size: [width, step], format: obj.format.replace('-srgb', ''), usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC }));
+    for (let y = 0; y < height; y += step) {
+      const size = [width, Math.min(step, height - y)];
+      await budget(4 * width * size[1], device);
+      check();
+      device.queue.copyExternalImageToTexture({ source: picture, origin: [0, y] }, { texture: middle, premultipliedAlpha: false }, size);
+      const e = device.createCommandEncoder();
+      e.copyTextureToTexture({ texture: middle }, { texture: obj, origin: [rect.x, rect.y + y, rect.layer] }, size);
+      device.queue.submit([e.finish()]);
+    }
+  } finally {
+    picture.close();
+    middle?.destroy();
+  }
+}
+
+// Each texel is the mean of the 2 by 2 texels under it, clamped at the edge, as `halve` in gpu.js
+// makes it. A view of an sRGB format gives and takes linear light.
+const MIP_SHADER = `
+@group(0) @binding(0) var above : texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) at : vec4f) -> @location(0) vec4f {
+  let a = vec2u(at.xy) * 2u;
+  let b = min(a + 1u, textureDimensions(above) - 1u);
+  return (textureLoad(above, a, 0) + textureLoad(above, vec2u(b.x, a.y), 0) + textureLoad(above, vec2u(a.x, b.y), 0) + textureLoad(above, b, 0)) / 4.0;
+}`;
+
+// Make the levels from 1 of a layer from level 0. They are drawn into a texture of their own, because
+// the texture of the app can lack the usage Target.
+function makeMips(device, pipelines, { obj, rect: { layer } }) {
+  const { format, width, height, mipLevelCount } = obj;
+  return scoped(device, () => {
+    let pipeline = pipelines.get(format);
+    if (!pipeline) {
+      const module = device.createShaderModule({ code: MIP_SHADER });
+      pipeline = device.createRenderPipeline({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] } });
+      pipelines.set(format, pipeline);
+    }
+    const levels = device.createTexture({ size: [levelSize(width, 1), levelSize(height, 1)], mipLevelCount: mipLevelCount - 1, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+    const e = device.createCommandEncoder();
+    let above = obj.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, mipLevelCount: 1 });
+    for (let level = 1; level < mipLevelCount; level++) {
+      const view = levels.createView({ baseMipLevel: level - 1, mipLevelCount: 1 });
+      const pass = e.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: above }] }));
+      pass.draw(3);
+      pass.end();
+      e.copyTextureToTexture({ texture: levels, mipLevel: level - 1 }, { texture: obj, mipLevel: level, origin: [0, 0, layer] }, [levelSize(width, level), levelSize(height, level)]);
+      above = view;
+    }
+    device.queue.submit([e.finish()]);
+    levels.destroy();
+  });
+}
+
+// The result of `f`, which does not wait. Throws 8 or 9 for an error of the device in it.
+async function scoped(device, f) {
+  device.pushErrorScope('out-of-memory');
+  device.pushErrorScope('validation');
+  let result;
+  let thrown;
+  try {
+    result = f();
+  } catch (e) {
+    thrown = e;
+  }
+  const [invalid, memory] = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
+  if (thrown) throw thrown;
+  if (memory) throw [8];
+  if (invalid) throw [9, invalid.message];
+  return result;
 }
 
 // Rejects when `signal` aborts.
