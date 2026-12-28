@@ -43,7 +43,8 @@ Other options go to `roc`.
 |---|---|---|
 | `--roc=PATH` | all | The Roc to use. Else `$ROC`, else `roc` on `PATH` |
 | `--target=NAME` | all | The target |
-| `--no-plugins` | all | Runs no plugin |
+| `--no-plugins` | all | Does not read `Build.roc`: runs no plugin and installs no npm package |
+| `--locked` | all | Stops when the lock file does not fit the [npm packages](/docs/web/assets#packages-from-buildroc) of `Build.roc`. For CI |
 | `--verify-plugins` | all | Runs each plugin twice and fails when the outputs differ |
 | `--output=FILE` | `build` | Writes only the program, native or WebAssembly, not a site |
 | `--check` | `build` | The check build of a web app, for browser tests |

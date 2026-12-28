@@ -11,6 +11,7 @@
 //! | another character (`é`), or a digit at the start of the whole name | an error |
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const Io = std.Io;
 const plugin_pathm = @import("plugin_path.zig");
 
@@ -103,11 +104,7 @@ pub fn list(a: std.mem.Allocator, io: Io, err: ?*std.ArrayList(u8), app_dir: []c
         return false;
     };
     try w.walk(dir, folder);
-    std.mem.sort([]const u8, out.items[from..], {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.lt);
+    sortm.texts(out.items[from..]);
     return !w.failed;
 }
 

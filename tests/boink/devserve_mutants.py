@@ -9,6 +9,8 @@ muts = [
     ("component: a file of a component is not served", 'std.mem.startsWith(u8, name, "js/")', "false"),
     ("component-name: a hidden file of the components is served", "if (!segmentOk(js_file, builtin.os.tag == .windows) or std", "if (std"),
     ("component-dir: a file of a directory below the components is served", " or std.mem.indexOfScalar(u8, js_file, '/') != null) return x.notFound();", ") return x.notFound();"),
+    ("npm: a hidden file of the packages is served", "if (!segmentOk(name, builtin.os.tag == .windows) or std", "if (std"),
+    ("npm-css: a stylesheet of www/ has no URLs of packages", 'if (std.mem.endsWith(u8, sub, ".css") and try', "if (sub.len == 0 and try"),
     ("base: the base is always /", 'const base = try x.siteBase();', 'const base: []const u8 = "/";'),
     ("fallback: a route of the page is 404", "if (!hasExtension(rest)) return x.page();", "if (false) return x.page();"),
     ("lost: a wrong URL of an exported site has status 200", 'x.exportedPage("404.html", .not_found)', 'x.exportedPage("404.html", .ok)'),
@@ -46,7 +48,7 @@ def main():
     with open("zig/boink/src/devserve.zig", encoding="utf-8") as h:
         src = h.read()
     with open("zig/boink/src/site.zig", encoding="utf-8") as h:
-        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir "))]
+        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_npm_dir "))]
     d = os.path.abspath(".tmp/mut/devserve")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)

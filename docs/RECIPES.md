@@ -86,7 +86,7 @@ A chart, an editor or a web component goes into a `.js` file beside the template
 | A library that draws into an element | `Chart.js` with `export default (node, props, send) => ({ update, destroy })` |
 | A web component, such as Shoelace or Web Awesome | `Switch.js` with `export default 'sl-switch';` |
 
-Install the package and esbuild (`npm install @shoelace-style/shoelace`, `npm install --save-dev esbuild`), and import it in the file. Boink bundles it ([GUIDE](GUIDE.md#packages-in-a-component-file)):
+Install the package and esbuild (`npm install @shoelace-style/shoelace`, `npm install --save-dev esbuild`), and import it in the file. An app without `package.json` can name the package in [`Build.roc`](GUIDE.md#npm-packages-from-buildroc) instead. Boink bundles it ([GUIDE](GUIDE.md#packages-in-a-component-file)):
 
 ```js
 // Input.js
@@ -122,6 +122,32 @@ A script that gives the library a global name works the same way for a function:
 | Name | Lower-case letters, digits and `-`. An event name with upper-case letters (`myChange`) cannot be written in a template: use `Html.on("myChange", ...)` in a plain view, placed with `{@render V.view at f}` |
 | The parameter | The property `value` of the element as a `Str`, else "". `onsl-change\|checked={\|on\| ...}` gives another property, and `onx\|detail.value={\|v\| ...}` a value of the event |
 | Delivery | As for a DOM event: a bubbling event reaches the element's handler, then the handlers around it. A non-bubbling event reaches only the element's own handler. `\|stop` and `\|prevent` work. An event from inside a shadow root reaches the host's handler when it is `composed` |
+
+### A font or an icon of an npm package
+
+Install the package, and link its stylesheet in `www/index.html`. Boink copies the stylesheet and its fonts into the site ([GUIDE](GUIDE.md#files-of-npm-packages)):
+
+```html
+<link rel="stylesheet" href="../node_modules/@fontsource/inter/index.css">
+<link rel="stylesheet" href="app.css">
+```
+
+Name a picture in the template: `<img src="node_modules/@acme/icons/sun.svg" alt="">`.
+
+### npm packages without a package.json
+
+Name the packages in `Build.roc`. Boink installs them with your package manager into `.boink/node_modules/` ([GUIDE](GUIDE.md#npm-packages-from-buildroc)):
+
+```roc
+build : Build
+build = Build.{ npm: Npm([{ name: "@fontsource/inter", version: "5.2.8" }]) }
+```
+
+```html
+<link rel="stylesheet" href="../.boink/node_modules/@fontsource/inter/index.css">
+```
+
+Commit the lock file that boink writes beside `Build.roc`. In CI, build with `boink build --locked app.roc`: it stops when the lock file does not fit.
 
 ### Tailwind classes
 

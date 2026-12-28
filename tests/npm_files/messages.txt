@@ -1,0 +1,146 @@
+== a good app
+── ○ NPM FILE ── node_modules/type/css/type.css:6:64
+6 | 	src: url(./files/type.ttf?v=1#iefix) format("truetype"), url("files/type.woff") format("woff");
+    	                                                              ^
+The package `type` has no file `css/files/type.woff`.
+exit 0
+== a file that is not there
+── ● NPM FILE ── Page.boink:1:11
+1 | <img src="node_modules/@acme/icons/son.svg">
+              ^
+The package `@acme/icons` has no file `son.svg`. Did you mean `sun.svg`?
+exit 1
+== a package that is not there
+── ● NPM FILE ── Page.boink:1:11
+1 | <img src="node_modules/@acme/none/sun.svg">
+              ^
+The package `@acme/none` is not installed. Run `npm install @acme/none` in the directory of the app.
+exit 1
+== one that boink would install
+── ● NPM FILE ── Page.boink:1:11
+1 | <img src=".boink/node_modules/none/sun.svg">
+              ^
+The package `none` is not installed. Add it to `npm` in `Build.roc`.
+exit 1
+== a path that is put together
+── ● NPM PATH ── Page.boink:1:11
+1 | <img src="node_modules/@acme/icons/{name}.svg">
+              ^
+boink finds a file only when its whole path is in one string, not when the path is put together at run time.
+exit 1
+== the same in a string
+── ● NPM PATH ── Page.boink:1:11
+1 | <img src={"node_modules/@acme/icons/${name}.svg"}>
+              ^
+boink finds a file only when its whole path is in one string, not when the path is put together at run time.
+exit 1
+== a directory
+── ● NPM PATH ── Page.boink:1:11
+1 | <img src="node_modules/type/css">
+              ^
+`node_modules/type/css` is no file. boink finds a file only when its whole path is in one string, not when the path is put together at run time.
+exit 1
+== a package
+── ● NPM PATH ── Page.boink:1:11
+1 | <img src="node_modules/@acme/icons">
+              ^
+`node_modules/@acme/icons` names no file of a package in `node_modules/` or `.boink/node_modules/` beside `app.roc`.
+exit 1
+== above the app
+── ● NPM PATH ── Page.boink:1:11
+1 | <img src="../node_modules/@acme/icons/sun.svg">
+              ^
+`../node_modules/@acme/icons/sun.svg` is not inside the app directory.
+exit 1
+== out of the package
+── ● NPM PATH ── Page.boink:1:11
+1 | <img src="node_modules/@acme/icons/%2e%2e/%2e%2e/%2e%2e/app.roc">
+              ^
+`node_modules/@acme/icons/%2e%2e/%2e%2e/%2e%2e/app.roc` names no file of a package in `node_modules/` or `.boink/node_modules/` beside `app.roc`.
+exit 1
+== a backslash
+── ● NPM PATH ── Page.boink:1:11
+1 | <img src="node_modules\@acme\icons\sun.svg">
+              ^
+`node_modules\@acme\icons\sun.svg` has a `\`; a path has `/` between its names.
+exit 1
+== a link that leaves the package
+── ● NPM PATH ── Page.boink:1:11
+1 | <img src="node_modules/@acme/icons/link.svg">
+              ^
+`node_modules/@acme/icons/link.svg` is a link, or goes through a link, that leaves its package.
+exit 1
+== a stylesheet of a package
+── ○ NPM REMOTE ── node_modules/type/css/wrong.css:1:13
+1 | @import url(https://example.com/a.css); a { background: url(../../@acme/icons/sun.svg); }
+                ^
+`node_modules/type/css/wrong.css` loads `https://example.com/a.css` from another host. The browser of each reader asks that host.
+── ● NPM PATH ── node_modules/type/css/wrong.css:1:61
+1 | @import url(https://example.com/a.css); a { background: url(../../@acme/icons/sun.svg); }
+                                                                ^
+`../../@acme/icons/sun.svg` leaves the package of this stylesheet, and boink ships only files of the same package for it.
+exit 1
+== the target blitz
+── ● NPM PATH ── Page.boink:1:13
+1 | <image src="node_modules/@acme/icons/sun.svg" />
+                ^
+Only a site has the files of npm packages. On this platform, import the file in the `<script>`: `import "node_modules/..." as picture : List(U8)`.
+exit 1
+== the target dvui
+── ● NPM PATH ── Page.boink:1:13
+1 | <image src="node_modules/@acme/icons/sun.svg" />
+                ^
+Only a site has the files of npm packages. On this platform, import the file in the `<script>`: `import "node_modules/..." as picture : List(U8)`.
+exit 1
+== the target macos
+── ● NPM PATH ── Page.boink:1:13
+1 | <image src="node_modules/@acme/icons/sun.svg" />
+                ^
+Only a site has the files of npm packages. On this platform, import the file in the `<script>`: `import "node_modules/..." as picture : List(U8)`.
+exit 1
+== the target android
+── ● NPM PATH ── Page.boink:1:13
+1 | <image src="node_modules/@acme/icons/sun.svg" />
+                ^
+Only a site has the files of npm packages. On this platform, import the file in the `<script>`: `import "node_modules/..." as picture : List(U8)`.
+exit 1
+== the target ios
+── ● NPM PATH ── Page.boink:1:13
+1 | <image src="node_modules/@acme/icons/sun.svg" />
+                ^
+Only a site has the files of npm packages. On this platform, import the file in the `<script>`: `import "node_modules/..." as picture : List(U8)`.
+exit 1
+== a template of a package
+── ● NPM PATH ── ../kit/Badge.boink:4:11
+4 | <img src="node_modules/@acme/icons/sun.svg" alt="">
+              ^
+This template is of a package with templates, and boink puts only the files that the app names into a site. Give the URL to the component as a prop.
+exit 1
+== check: www/
+── ● NPM FILE ── www/sub/deep.css:1:30
+1 | .own { list-style-image: url(../../.boink/node_modules/bare/dots.svg); }
+                                 ^
+The package `bare` has no file `dots.svg`. Did you mean `dot.svg`?
+── ● NPM FILE ── www/index.html:7:21
+7 | <link rel=icon href=../node_modules/@acme/icons/son.svg>
+                        ^
+The package `@acme/icons` has no file `son.svg`. Did you mean `sun.svg`?
+── ○ NPM FILE ── node_modules/type/css/type.css:6:64
+6 | 	src: url(./files/type.ttf?v=1#iefix) format("truetype"), url("files/type.woff") format("woff");
+    	                                                              ^
+The package `type` has no file `css/files/type.woff`.
+exit 1
+== build: www/
+── ● NPM FILE ── www/sub/deep.css:1:30
+1 | .own { list-style-image: url(../../.boink/node_modules/bare/dots.svg); }
+                                 ^
+The package `bare` has no file `dots.svg`. Did you mean `dot.svg`?
+── ● NPM FILE ── www/index.html:7:21
+7 | <link rel=icon href=../node_modules/@acme/icons/son.svg>
+                        ^
+The package `@acme/icons` has no file `son.svg`. Did you mean `sun.svg`?
+── ○ NPM FILE ── node_modules/type/css/type.css:6:64
+6 | 	src: url(./files/type.ttf?v=1#iefix) format("truetype"), url("files/type.woff") format("woff");
+    	                                                              ^
+The package `type` has no file `css/files/type.woff`.
+exit 1

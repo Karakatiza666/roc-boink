@@ -11,6 +11,7 @@
 //! names.txt, urls.txt and static.txt (tests/unit/StaticHtmlTests.roc).
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 const ascii = std.ascii;
@@ -266,11 +267,7 @@ pub const Parts = struct {
     /// `foreign`) and those bytes. The parts are in the order of their names.
     pub fn write(p: *const Parts, a: Allocator) E![]const u8 {
         const keys = try a.dupe([]const u8, p.map.keys());
-        std.mem.sort([]const u8, keys, {}, struct {
-            fn less(_: void, x: []const u8, y: []const u8) bool {
-                return std.mem.lessThan(u8, x, y);
-            }
-        }.less);
+        sortm.texts(keys);
         var o: std.ArrayList(u8) = .empty;
         try o.print(a, head ++ "{s} {s}\n", .{ p.mark, p.why });
         for (keys) |k| {
