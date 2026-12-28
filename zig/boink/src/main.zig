@@ -24,7 +24,7 @@
 //!   boink bundle [bundle options] [build options] [app.roc]   the .app of a macOS app (macapp.zig)
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
-//!   boink strip-js IN OUT                    IN without its comments to OUT (jsstrip.zig)
+//!   boink strip-js IN OUT                    IN without its comments and indentation to OUT (jsstrip.zig)
 //!   boink dev [dev options] [build options] [app.roc]   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
@@ -100,7 +100,7 @@ const usage =
     \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
     \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
-    \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
+    \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments and indentation to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
     \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] [app.roc] [-- app arguments]

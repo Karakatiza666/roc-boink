@@ -1,9 +1,9 @@
-// Strip the comments of a JavaScript file: the release runtime.js (docs/BOINK_CONSOLIDATE.md SJ1,
-// user decision 2026-12-04). A tokenizer, not a pattern over lines: strings, regular expression
+// Strip the comments and the indentation of a JavaScript file: the release runtime.js and its
+// add-ons (docs/BOINK_CONSOLIDATE.md SJ1, user decision 2026-12-04). A tokenizer, not a pattern over lines: strings, regular expression
 // literals and template literals (with `${...}` nested to any depth) are read as the language
 // reads them, so text in them that looks like a comment stays.
 //
-//   node scripts/strip-js-comments.mjs IN OUT     write IN without its comments to OUT
+//   node scripts/strip-js-comments.mjs IN OUT     write IN without its comments and indentation to OUT
 //
 // A `/` is a regular expression where an expression may start, else division: the token before
 // it decides, and for `)` and `}` the bracket that opened it (`if (...) /re/`, a block's `}`).
@@ -15,6 +15,8 @@
 // lines, and a `#!` line. A line that holds only comments goes whole; a comment after code goes
 // with the blanks before it. A block comment between tokens becomes a line break when it held
 // one (automatic semicolon insertion reads it), a space when the tokens touch it, else nothing.
+// The spaces and tabs at the start of a line go too, but not in a token of several lines (a template,
+// a string with a line continuation, a kept comment). No line break goes with them.
 // Then the output must give the same tokens as the input, less the comments, or the tool fails.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -136,7 +138,21 @@ const kept = (s) => s.startsWith('/*!') || s.startsWith('#!') || /@license|@pres
 // comments SRC: the comments the strip removes, as [start, end] ranges.
 export const comments = (src) => tokenize(src).filter((t) => t.type === 'comment' && !kept(t.value)).map((t) => [t.start, t.end]);
 
-// strip SRC: SRC without its comments (but the kept ones), the other tokens unchanged.
+// dedent SRC (no comments but the kept ones): SRC without the spaces and tabs at the start of each
+// line that is not inside a token.
+function dedent(src) {
+  let out = '', at = 0;
+  for (const t of [...tokenize(src), { start: src.length, end: src.length }]) {
+    // Only white space is between two tokens.
+    const gap = src.slice(at, t.start);
+    out += gap.replace(at ? /([\n\r\u2028\u2029])[ \t]+/g : /(^|[\n\r\u2028\u2029])[ \t]+/g, '$1') + src.slice(t.start, t.end);
+    at = t.end;
+  }
+  return out;
+}
+
+// strip SRC: SRC without its comments (but the kept ones) and its indentation, the other tokens
+// unchanged.
 export function strip(src) {
   const cs = comments(src);
   const blank = (s) => /^[ \t\f\v\ufeff\u00a0]*$/.test(s);
@@ -173,7 +189,7 @@ export function strip(src) {
       }
     }
   }
-  out += src.slice(at);
+  out = dedent(out + src.slice(at));
   // The proof of the output: its tokens are the input's, less the comments that went.
   const sig = (s) => tokenize(s).filter((t) => t.type !== 'comment' || kept(t.value)).map((t) => t.type + ' ' + t.value);
   const a = sig(src), b = sig(out);

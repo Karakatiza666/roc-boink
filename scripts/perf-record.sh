@@ -162,7 +162,7 @@ while read -r key opt src; do
 	fi
 done <<< "$APPS"
 
-# The runtime.js and the add-ons a release ships: without their comments (SJ1, scripts/strip-js-comments.mjs).
+# The runtime.js and the add-ons a release ships: without their comments and indentation (SJ1, scripts/strip-js-comments.mjs).
 for js in runtime.js router.js stream.js pointer.js locks.js gpu.js game.js send.js render.js controls.js devices.js assets.js pictures.js text.js audio.js saves.js js.js; do
 	rt=$WORK/$js
 	if ! node scripts/strip-js-comments.mjs "platforms/web/www/$js" "$rt"; then

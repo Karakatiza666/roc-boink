@@ -1,10 +1,12 @@
-//! Strip the comments of a JavaScript file: the port of scripts/strip-js-comments.mjs, so that
-//! `boink build` and `boink site` need no Node. Same input, same bytes out (scripts/jsstrip.test.mjs).
+//! Strip the comments and the indentation of a JavaScript file: the port of
+//! scripts/strip-js-comments.mjs, so that `boink build` and `boink site` need no Node.
+//! Same input, same bytes out (scripts/jsstrip.test.mjs).
 //!
 //! A tokenizer, not a pattern over lines: strings, regular expressions and template literals
 //! (`${}` nested to any depth) are read as the language reads them. A `/` is a regular expression
 //! or division by the token before it; where that is not known, the strip fails rather than guess.
 //! Kept: `/*!`, `@license`, `@preserve`, `//# sourceMappingURL=`, `//# sourceURL=`, a `#!` line.
+//! The spaces and tabs at the start of a line go too, but not in a token of several lines.
 //! Then the output must give the tokens of the input, less the comments, or the strip fails.
 //!
 //! One difference: any non-ASCII character that is not white space is read as a name character
@@ -354,8 +356,35 @@ fn backBlanks(src: []const u8, at: usize, limit: usize) usize {
     return b;
 }
 
-/// `src` without its comments (but the kept ones). `a` is an arena: the result and the reason
-/// of `error.Strip` (in `why`) are in it, with the work data.
+/// `src` (no comments but the kept ones) without the spaces and tabs at the start of each line that
+/// is not inside a token.
+fn dedent(a: Allocator, src: []const u8, why: *[]const u8) Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    // `at` is at the start of a line, or after its spaces and tabs.
+    var start = true;
+    const tokens = try tokenize(a, src, why);
+    for (0..tokens.len + 1) |k| {
+        const value = if (k < tokens.len) tokens[k].value else "";
+        const end = if (k < tokens.len) tokens[k].start else src.len;
+        // Only white space is between two tokens.
+        while (at < end) {
+            const c = cpAt(src, at);
+            if (!start or (c.c != ' ' and c.c != '\t')) {
+                try out.appendSlice(a, src[at..][0..c.len]);
+                start = isLt(c.c);
+            }
+            at += c.len;
+        }
+        try out.appendSlice(a, value);
+        at += value.len;
+        start = false;
+    }
+    return out.items;
+}
+
+/// `src` without its comments (but the kept ones) and its indentation. `a` is an
+/// arena: the result and the reason of `error.Strip` (in `why`) are in it, with the work data.
 pub fn strip(a: Allocator, src: []const u8, why: *[]const u8) Error![]const u8 {
     why.* = "";
     if (!std.unicode.utf8ValidateSlice(src)) {
@@ -410,8 +439,9 @@ pub fn strip(a: Allocator, src: []const u8, why: *[]const u8) Error![]const u8 {
         }
     }
     try out.appendSlice(a, src[at..]);
+    const text = try dedent(a, out.items, why);
     // The proof of the output: its tokens are the input's, less the comments that went.
-    const got = try tokenize(a, out.items, why);
+    const got = try tokenize(a, text, why);
     var n: usize = 0;
     for (tokens) |t| {
         if (t.type == .comment and !kept(t.value)) continue;
@@ -421,7 +451,7 @@ pub fn strip(a: Allocator, src: []const u8, why: *[]const u8) Error![]const u8 {
     }
     while (n < got.len and got[n].type == .comment and !kept(got[n].value)) n += 1;
     if (n != got.len) return differs(why);
-    return out.items;
+    return text;
 }
 
 fn differs(why: *[]const u8) Error {
