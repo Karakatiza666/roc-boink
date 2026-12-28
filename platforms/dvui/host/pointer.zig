@@ -240,6 +240,8 @@ pub fn begin(w: *Walker) void {
     if (st.focus and !focus) {
         st.cancel_req = true;
         controls.blur();
+    } else if (!st.focus and focus) {
+        controls.regain();
     }
     st.focus = focus;
     if (st.cancel_req) {
@@ -293,6 +295,7 @@ pub fn begin(w: *Walker) void {
     // Escape may have ended the lock. The walk says again whether a text field has the focus.
     controls.locked = st.lock.node != NONE;
     controls.typing = false;
+    controls.dropTimes();
     if (st.long) |*l| if (!l.fired and now - l.ns >= LONG_NS) {
         l.fired = true;
         st.long_now = l.p;
@@ -308,8 +311,16 @@ fn controlsEvent(e: *const dvui.Event) void {
             .up => .up,
         }),
         .mouse => |me| {
-            if (fingerOf(me.button) > 1) return;
             const s = scale();
+            const f = fingerOf(me.button);
+            if (me.button.touch()) switch (me.action) {
+                .press => controls.finger(@intCast(f), .down, me.p.x, me.p.y),
+                .release => controls.finger(@intCast(f), .up, me.p.x, me.p.y),
+                .motion => controls.finger(@intCast(f), .move, me.p.x, me.p.y),
+                else => {},
+            };
+            // The mouse and the first finger are the primary pointer.
+            if (f > 1) return;
             switch (me.action) {
                 .motion => |dp| {
                     controls.raw(dp.x / s, dp.y / s);
@@ -320,6 +331,19 @@ fn controlsEvent(e: *const dvui.Event) void {
                     controls.button(w3cBit(me.button), me.action == .press, me.p.x, me.p.y);
                     if (me.action == .release and me.button.touch()) controls.leave();
                 },
+                // A notch of DVUI's wheel is `dvui.scroll_speed`, and one of a browser is 100 CSS px.
+                .wheel_x => |v| {
+                    const notches = -v / dvui.scroll_speed;
+                    controls.wheel(100 * notches, 0, notches, 0, me.p.x, me.p.y);
+                },
+                .wheel_y => |v| {
+                    const notches = -v / dvui.scroll_speed;
+                    if (me.mod.control()) {
+                        // The web's Control with the wheel: a scale of exp(-dy / 100).
+                        controls.zoom(-notches / std.math.ln2, me.p.x, me.p.y);
+                    } else controls.wheel(0, 100 * notches, 0, notches, me.p.x, me.p.y);
+                },
+                .pinch_update => |v| if (v > 0) controls.zoom(std.math.log2(v), me.p.x, me.p.y),
                 else => {},
             }
         },

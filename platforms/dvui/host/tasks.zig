@@ -122,6 +122,7 @@ const applog = @import("applog.zig");
 const tree_mod = @import("tree.zig");
 const nav = @import("nav.zig");
 const controls = @import("controls.zig");
+const host_frame = @import("host_frame");
 const engine_mod = @import("engine/engine.zig");
 
 const completion = @import("completion.zig");
@@ -391,6 +392,40 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         if (got != want) fail("{s}: expected {d}, got {d}", .{ w[1], want, got });
         return true;
     }
+    if (spec_host and eq(u8, cmd, "upload-room") and w.len == 2) {
+        spec_uploads.setRoom(std.fmt.parseInt(i64, w[1], 10) catch return badUsage("upload-room BYTES"));
+        return true;
+    }
+    // A tape of core `Tape` (tape.zig).
+    if (eq(u8, cmd, "tape-play") and w.len == 1) {
+        if (!tape.play()) fail("no tape (BOINK_TAPE)", .{});
+        return true;
+    }
+    if (eq(u8, cmd, "tape-turns") and w.len == 2) {
+        const want = std.fmt.parseInt(usize, w[1], 10) catch return badUsage("tape-turns N");
+        var buf: [128]u8 = undefined;
+        if (tape.expect(want, &buf)) |why| fail("{s}", .{why});
+        return true;
+    }
+    // The page scripts of tests/spec/specs/asset_files.scm (tests/spec/asset/www/test-page.html).
+    if (eq(u8, cmd, "page-script") and w.len == 2) {
+        pageScript(w[1]);
+        return true;
+    }
+    // `picture-save NAME PATH`: the last picture of the GPU surface NAME as a PPM file.
+    if (eq(u8, cmd, "picture-save") and w.len == 3) {
+        // The turns of a frame loop read no picture back.
+        if (gpu_screen and gpu_svc != null) {
+            gpuShoot(w[1]);
+            awaitWork();
+        }
+        const p = gpuPicture(w[1]) orelse {
+            fail("no picture of {s}", .{w[1]});
+            return true;
+        };
+        savePicture(p, w[2]);
+        return true;
+    }
     // GPU surfaces with no walk: `gpu-surface NAME W H`, `NAME size W H`, `NAME gone`.
     if (eq(u8, cmd, "gpu-surface")) {
         const usage = "gpu-surface NAME W H | NAME size W H | NAME gone";
@@ -505,6 +540,7 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         return true;
     }
     if (eq(u8, cmd, "advance")) {
+        if (spec_host) spec_uploads.frame();
         if (w.len != 2) return badUsage("advance MS");
         const n = std.fmt.parseInt(u64, w[1], 10) catch return badUsage("advance MS");
         if (!needSim()) return true;
@@ -733,7 +769,7 @@ pub fn realStats() RealStats {
 pub fn idle() bool {
     if (sched.runnable() > 0 or sched.yielded() > 0) return false;
     if (sched.nextDeadline() != null) return false;
-    if (pending.count() > 0 or jobs.inFlight() or gpuInFlight()) return false;
+    if (pending.count() > 0 or jobs.inFlight() or gpuInFlight() or mediaInFlight()) return false;
     if (real.queue.head.load(.acquire) != null) return false;
     if (tree) |t| if (events_seen < t.task_events.items.len) return false;
     return true;
@@ -844,6 +880,11 @@ fn drain() void {
             real.queue.destroy(c);
             jobs.deliver();
             gameArrival();
+            continue;
+        }
+        if (c.waiter.task == MEDIA_TASK) {
+            real.queue.destroy(c);
+            mediaDeliver();
             continue;
         }
         if (c.waiter.task == GPU_TASK) {
@@ -2005,6 +2046,11 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         gpuFree(num);
         return answer(200, 0, "", "");
     }
+    // The posts to `libboink_media` with no answer (147 `close!`, 155, 156): no wait.
+    if (kind == 147 or kind == 155 or kind == 156) {
+        if (media_mod.loaded()) |m| m.table.tell(m.svc, kind, num, a.body().ptr, a.body().len);
+        return answer(200, 0, "", "");
+    }
     if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
     if (kind == 16) return digest(a.text(), a.body());
     // Batch 3C: the monotonic clock, the network probe, environment variables.
@@ -2173,13 +2219,21 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         // core `Facts`: what this host can do. A fact that is 0 is left out.
         158 => {
             a.release();
-            var buf: [64]u8 = undefined;
+            var buf: [256]u8 = undefined;
             const cores = std.Thread.getCpuCount() catch 0;
-            // Only a window has a pointer to lock (`oshooks_sdl.zig`).
-            const lock = if (with_window) "\npointer-lock 1" else "";
-            return answer(200, 0, std.fmt.bufPrint(&buf, "cores {d}{s}", .{ cores, lock }) catch unreachable, "");
+            // Only a window has a pointer to lock (`oshooks_sdl.zig`) and gamepads.
+            const window = if (with_window) "\npointer-lock 1\npads 1\nrumble 1" else "";
+            const files = if (media_mod.available()) "\nassets 1\naudio 1\nsaves 1" else "";
+            const glyphs = if (media_mod.available() and text_mod.available()) "\ntext-glyphs 1\ntext-shaping 1" else "";
+            return answer(200, 0, std.fmt.bufPrint(&buf, "cores {d}{s}{s}{s}", .{ cores, window, files, glyphs }) catch unreachable, "");
         },
-        139, 143...149, 153...157, 159 => return answer(3, 0, "not on dvui", ""),
+        143...146, 153, 154, 159 => return mediaCall(i, kind, num, a),
+        149 => return textCall(i, num, a),
+        157 => {
+            a.release();
+            return answer(200, 0, controls.labels(), "");
+        },
+        139, 148 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");
@@ -2287,6 +2341,12 @@ pub fn awaitWork() void {
     if (mode == .sim) gpuFlush();
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
+        if (mediaInFlight()) {
+            if (!mediaWaitReply(20_000)) return fail("await-work: no answer of libboink_media in 20 s", .{});
+            mediaDeliver();
+            if (mode == .real) realSettle() else settle();
+            continue;
+        }
         if (gpuAnswerDue()) {
             // GPU answers first; a job in flight is polled between them.
             const r = gpuWaitReply(if (jobs.inFlight()) 10 else 20_000);
@@ -2332,6 +2392,12 @@ pub fn awaitWork() void {
 // | headless and spec hosts | `libboink_gpu`; after each `frame!` the picture is read back (`screen`) for `expect picture` |
 
 const gpu_api = @import("gpu_api");
+const media_mod = @import("media.zig");
+const text_mod = @import("text.zig");
+const tape = @import("tape.zig");
+const spec_uploads = @import("spec_uploads.zig");
+const media_api = @import("media_api");
+const dl = @import("dl.zig");
 
 /// The completion that the GPU thread posts in real mode: `drain` delivers the GPU answers.
 const GPU_TASK: u64 = std.math.maxInt(u64) - 17;
@@ -2375,26 +2441,6 @@ const gpu_lib_name = switch (builtin.os.tag) {
 /// The text of status 3: the library is not beside the program, or the window host has no GPU. It is
 /// the same on every OS (the specs check it): no file name.
 const gpu_not_in_app = if (gpu_none) "core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)" else "core GpuDevice: the boink_gpu library is not in this app";
-
-const dl = if (builtin.os.tag == .windows) struct {
-    extern "kernel32" fn LoadLibraryA(path: [*:0]const u8) callconv(.winapi) ?*anyopaque;
-    extern "kernel32" fn GetProcAddress(lib: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
-    fn open(path: [*:0]const u8) ?*anyopaque {
-        return LoadLibraryA(path);
-    }
-    fn sym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque {
-        return GetProcAddress(lib, name);
-    }
-} else struct {
-    extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
-    extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
-    fn open(path: [*:0]const u8) ?*anyopaque {
-        return dlopen(path, 2); // RTLD_NOW
-    }
-    fn sym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque {
-        return dlsym(lib, name);
-    }
-};
 
 /// `libboink_gpu` from `$BOINK_GPU_LIB`, else beside the program (on macOS also in the bundle's
 /// Frameworks).
@@ -2454,11 +2500,13 @@ fn gpuService() ?*anyopaque {
     gpu_svc = t.start(&gpuWake, null, "dvui", 4);
     // The surfaces laid out before the service started.
     if (gpu_svc) |g| for (gpu_known.items) |k| t.surface(g, k.name.ptr, k.name.len, null, k.w, k.h, 0);
+    if (media_mod.loaded()) |m| if (mediaGpu()) |service| m.table.gpu(m.svc, &service);
     return gpu_svc;
 }
 
 /// The GPU thread: an answer is ready.
-fn gpuWake(_: ?*anyopaque, _: u64) callconv(.c) void {
+fn gpuWake(_: ?*anyopaque, ticket: u64) callconv(.c) void {
+    if (mediaTookGpu(ticket)) return;
     _ = gpu_ready.fetchAdd(1, .release);
     os.futexWake(&gpu_ready.raw, true);
     job_wake.lock.lock();
@@ -2706,6 +2754,7 @@ fn gpuFree(handle: u64) void {
 }
 
 fn gpuStop() void {
+    mediaStop();
     gameStop();
     if (!gpu_none) if (gpu_svc) |g| {
         const t = gpu_table.?;
@@ -2830,6 +2879,291 @@ pub fn gpuKnownSize(name: []const u8) ?[2]u32 {
     return null;
 }
 
+// ---------------------------------------------------------------- `libboink_media` (media.zig)
+
+// Files, pictures, uploads, sounds and saves (kinds 143 to 147, 153 to 156, 159) and the text of
+// kind 149. The library and the text thread answer on threads of their own: `mediaWake` posts a
+// completion (real mode) and wakes `await-work` (the simulation), `mediaDeliver` takes the answers.
+
+const MEDIA_TASK: u64 = std.math.maxInt(u64) - 18;
+/// The bit of a connection of a scope (`sched.addConn`) that watches changed files (kind 146).
+const TAG_MEDIA: u64 = 1 << 58;
+
+/// A task that waits: for a ticket of the library, or of the text thread (`text`).
+const MediaWait = struct { ticket: u64, text: bool = false, watch: bool = false, task: TaskId, seq: u32 = 0, done: bool = false, answer: media_mod.Answer = .{}, sheet: ?text_mod.Done = null };
+var media_waits: std.ArrayList(MediaWait) = .empty;
+var media_ready = std.atomic.Value(u32).init(0);
+/// The GPU thread and `mediaStop`. No lock that `submit_owned` takes.
+var media_gpu_lock: completion.Lock = .{};
+
+fn mediaWake(_: ?*anyopaque, _: u64) callconv(.c) void {
+    _ = media_ready.fetchAdd(1, .release);
+    os.futexWake(&media_ready.raw, true);
+    job_wake.lock.lock();
+    defer job_wake.lock.unlock();
+    if (job_wake.queue) |q| q.postOrStatus(.{ .task = MEDIA_TASK, .seq = 0 }, completion.status.ready, 0, "", "");
+}
+
+/// The spec host: a part of an upload waits for `spec_uploads.pump`.
+fn mediaPartQueued() void {
+    mediaWake(null, 0);
+}
+
+/// The GPU service for uploads, or null with none.
+fn mediaGpu() ?media_api.Gpu {
+    if (comptime gpu_none) return null;
+    const t = gpu_table orelse return null;
+    const g = gpu_svc orelse return null;
+    const service: media_api.Gpu = .{ .ctx = g, .submit_owned = @ptrCast(t.submit_owned), .take = @ptrCast(t.take), .drop = @ptrCast(t.drop) };
+    return if (spec_host) spec_uploads.wrap(service, &mediaPartQueued) else service;
+}
+
+/// The GPU thread: true when the ticket was a part of an upload of the library.
+fn mediaTookGpu(ticket: u64) bool {
+    media_gpu_lock.lock();
+    defer media_gpu_lock.unlock();
+    const m = media_mod.loaded() orelse return false;
+    return m.table.gpu_answer(m.svc, if (spec_host) spec_uploads.mine(ticket) else ticket) == 1;
+}
+
+fn mediaStart() ?media_mod.Media {
+    var buf: [4096]u8 = undefined;
+    var saves: [4200]u8 = undefined;
+    const dir = userDataDir(&buf, &processEnv) catch null;
+    return media_mod.get(.{
+        .wake = &mediaWake,
+        .saves = if (dir) |d| std.fmt.bufPrint(&saves, "{s}" ++ os.sep ++ "saves", .{d}) catch null else null,
+        .spec = spec_host,
+        .gpu = mediaGpu(),
+    });
+}
+
+fn mediaStop() void {
+    media_gpu_lock.lock();
+    defer media_gpu_lock.unlock();
+    media_mod.stop();
+    for (media_waits.items) |*w| if (w.sheet) |*d| d.deinit();
+    media_waits.clearAndFree(gpa);
+}
+
+fn mediaFind(ticket: u64, text: bool) usize {
+    for (media_waits.items, 0..) |w, n| if (w.ticket == ticket and w.text == text) return n;
+    guard.fatal("tasks: a wait of libboink_media went missing");
+}
+
+/// A request that an answer is still due for. A watch of changed files has no end of its own.
+fn mediaInFlight() bool {
+    if (media_held or (spec_host and spec_uploads.stalled())) return false;
+    for (media_waits.items) |w| if (!w.done and !w.watch) return true;
+    return false;
+}
+
+/// Wait at most `wait_ms` for an answer that is not yet taken.
+fn mediaWaitReply(wait_ms: u64) bool {
+    const end = os.monoNs() + wait_ms * std.time.ns_per_ms;
+    while (true) {
+        const seen = media_ready.load(.acquire);
+        if (spec_host) spec_uploads.pump();
+        if (mediaPoll() or (spec_host and spec_uploads.stalled())) return true;
+        const now = os.monoNs();
+        if (now >= end) return false;
+        os.futexWait(&media_ready.raw, seen, end - now);
+    }
+}
+
+/// Take the answers that are there. True when a wait has one.
+fn mediaPoll() bool {
+    var found = false;
+    for (media_waits.items) |*w| {
+        if (!w.done) {
+            if (w.text) {
+                if (text_mod.take(w.ticket)) |d| {
+                    w.sheet = d;
+                    w.done = true;
+                }
+            } else if (media_mod.loaded()) |m| w.done = m.table.take(m.svc, w.ticket, &w.answer) == 1;
+        }
+        if (w.done) found = true;
+    }
+    return found;
+}
+
+fn mediaDeliver() void {
+    if (spec_host) spec_uploads.pump();
+    _ = mediaPoll();
+    for (media_waits.items) |w| if (w.done) sched.wakeIf(w.task, w.seq);
+}
+
+/// Park until the wait of `ticket` is done. Null: the task was canceled, and the wait is gone.
+fn mediaPark(ticket: u64, text: bool) ?MediaWait {
+    while (true) {
+        const n = mediaFind(ticket, text);
+        if (media_waits.items[n].done) return media_waits.swapRemove(n);
+        const seq = sched.beginWait();
+        if (seq) |s| media_waits.items[n].seq = s;
+        if (seq == null or !sched.endWait()) {
+            var w = media_waits.swapRemove(mediaFind(ticket, text));
+            if (w.sheet) |*d| d.deinit();
+            if (!text) if (media_mod.loaded()) |m| {
+                m.table.cancel(m.svc, ticket);
+                // The answer (status 2, or the one that was there) frees the request.
+                var x: media_mod.Answer = .{};
+                if (w.done) m.table.drop(m.svc, &w.answer) else if (m.table.take(m.svc, ticket, &x) == 1) m.table.drop(m.svc, &x);
+            };
+            return null;
+        }
+    }
+}
+
+fn mediaMissing() Answer {
+    return answer(3, 0, "no libboink_media beside the program", "");
+}
+
+/// A request of the library: its answer, or status 2 for a canceled task.
+fn mediaAsk(i: *Info, m: media_mod.Media, kind: u32, num: u64, text: []const u8, body: []const u8, scope: u64) Answer {
+    const ticket = m.table.submit(m.svc, kind, num, text.ptr, text.len, body.ptr, body.len, scope);
+    if (ticket == 0) return answer(8, 0, "out of memory", "");
+    media_waits.append(gpa, .{ .ticket = ticket, .watch = kind == 146, .task = i.id }) catch oom();
+    const w = mediaPark(ticket, false) orelse return answer(2, 0, "", "");
+    var x = w.answer;
+    defer m.table.drop(m.svc, &x);
+    return answer(x.status, x.num, if (x.text) |p| p[0..x.text_len] else "", if (x.body) |p| p[0..x.body_len] else "");
+}
+
+/// Kinds 143 to 146, 153, 154 and 159. A canceled task starts nothing, also no write of a save.
+fn mediaCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
+    if (i.canceled) {
+        a.release();
+        return answer(2, 0, "", "");
+    }
+    const m = mediaStart() orelse {
+        a.release();
+        return mediaMissing();
+    };
+    // The watch of changed files ends with the scope of the task.
+    var scope: u64 = i.id;
+    if (kind == 146) {
+        scope = TAG_MEDIA | sched.scopeId();
+        sched.addConn(scope);
+    }
+    const text = gpa.dupe(u8, a.text()) catch oom();
+    defer gpa.free(text);
+    const body = gpa.dupe(u8, a.body()) catch oom();
+    defer gpa.free(body);
+    a.release();
+    return mediaAsk(i, m, kind, num, text, body, scope);
+}
+
+/// Kind 149: `num` 0 draws a sheet (`text` "FAMILY TAB WEIGHT PX SPREAD INK TAB MARK", the texts
+/// in `body`), 1 gives a font a name ("FAMILY TAB SLICE TAB MARK"). The pixels of a sheet become a
+/// file of the library.
+fn textCall(i: *Info, num: u64, a: *Args) Answer {
+    const text = gpa.dupe(u8, a.text()) catch oom();
+    defer gpa.free(text);
+    const body = gpa.dupe(u8, a.body()) catch oom();
+    defer gpa.free(body);
+    a.release();
+    if (i.canceled) return answer(2, 0, "", "");
+    const m = mediaStart() orelse return mediaMissing();
+    if (!text_mod.available()) return answer(3, 0, "no text engine (FreeType, HarfBuzz and fontconfig)", "");
+    var fields_it = std.mem.splitScalar(u8, text, '\t');
+    const family = fields_it.next() orelse "";
+    const spec = fields_it.next() orelse "";
+    var font_bytes: []u8 = &.{};
+    defer gpa.free(font_bytes);
+    if (num == 1) {
+        var words = std.mem.splitScalar(u8, spec, ' ');
+        const file = std.fmt.parseInt(u64, words.first(), 10) catch 0;
+        var r = mediaAsk(i, m, 144, file, words.rest(), "", i.id);
+        if (r.status != 200) return r;
+        font_bytes = gpa.dupe(u8, r.body.items()) catch oom();
+        r.text.decref(&roc.host);
+        r.body.decref(&roc.host);
+    }
+    const job = text_mod.Job.parse(num, family, spec, if (num == 1) font_bytes else body) orelse return answer(9, 0, spec, "");
+    const ticket = text_mod.start(job, &mediaWake) orelse return answer(8, 0, "no thread to draw text", "");
+    media_waits.append(gpa, .{ .ticket = ticket, .text = true, .task = i.id }) catch oom();
+    const w = mediaPark(ticket, true) orelse return answer(2, 0, "", "");
+    var done = w.sheet.?;
+    defer done.deinit();
+    if (done.status != 200 or num == 1) return answer(done.status, 0, done.why, "");
+    var file = mediaAsk(i, m, 143, 1, "\tboink:core.TextRaster", done.pixels, i.id);
+    if (file.status != 200) return file;
+    file.text.decref(&roc.host);
+    return answer(200, file.num, "", done.sheet);
+}
+
+/// A post to core `Controls.port`: rumble and the menu focus.
+fn devicePosted(data: []const u8) void {
+    host_frame.input.devicePost(data, DeviceSink{});
+}
+
+const DeviceSink = struct {
+    pub fn rumble(_: DeviceSink, pad: u32, low: f32, high: f32, ms_: u32) void {
+        if (controls.rumble_hook) |f| f(pad, low, high, ms_);
+    }
+    pub fn focus(_: DeviceSink, action: host_frame.input.FocusAction) void {
+        if (controls.focus_hook) |f| f(action);
+    }
+};
+
+/// The files at `paths` (one on each line) changed, as `boink dev` says on the web. True: a task
+/// of the app takes them.
+pub fn assetsChanged(paths: []const u8) bool {
+    const m = media_mod.loaded() orelse return false;
+    var taken = m.table.changed(m.svc, paths.ptr, paths.len) != 0;
+    // The simulation does not wait for a watch (`mediaInFlight`), so the library may not have the
+    // one that a task just asked for.
+    const end = os.monoNs() + std.time.ns_per_s;
+    while (!taken and spec_host and watchAsked() and os.monoNs() < end) {
+        os.futexWait(&media_ready.raw, media_ready.load(.acquire), std.time.ns_per_ms);
+        taken = m.table.changed(m.svc, paths.ptr, paths.len) != 0;
+    }
+    mediaDeliver();
+    if (mode == .real) realSettle() else settle();
+    return taken;
+}
+
+fn watchAsked() bool {
+    for (media_waits.items) |w| if (w.watch and !w.done) return true;
+    return false;
+}
+
+/// The spec host: requests of the library wait and do not start, until `held` is false.
+pub fn assetsHold(held: bool) void {
+    const m = mediaStart() orelse return;
+    m.table.hold(m.svc, @intFromBool(held));
+    media_held = held;
+}
+var media_held = false;
+
+fn pageScript(name: []const u8) void {
+    const eq = std.mem.eql;
+    if (eq(u8, name, "hold-files") or eq(u8, name, "release-files")) return assetsHold(eq(u8, name, "hold-files"));
+    const Change = struct { name: []const u8, paths: []const u8, taken: bool };
+    for ([_]Change{
+        .{ .name = "change-one", .paths = "digits.txt", .taken = true },
+        .{ .name = "change-more", .paths = "pics/four.png\ndigits.txt", .taken = true },
+        .{ .name = "change-for-nobody", .paths = "digits.txt", .taken = false },
+    }) |x| if (eq(u8, name, x.name)) {
+        if (assetsChanged(x.paths) != x.taken) fail("the change of {s} is {s}taken", .{ x.paths, if (x.taken) "not " else "" });
+        return;
+    };
+    fail("no page script {s}", .{name});
+}
+
+fn savePicture(p: GpuPicture, path: []const u8) void {
+    const z = gpa.dupeSentinel(u8, path, 0) catch oom();
+    defer gpa.free(z);
+    const file = std.c.fopen(z, "wb") orelse return fail("cannot write {s}", .{path});
+    defer _ = std.c.fclose(file);
+    var head: [64]u8 = undefined;
+    const h = std.fmt.bufPrint(&head, "P6\n{d} {d}\n255\n", .{ p.w, p.h }) catch unreachable;
+    _ = std.c.fwrite(h.ptr, 1, h.len, file);
+    var i: usize = 0;
+    while (i < p.rgba.len) : (i += 4) _ = std.c.fwrite(p.rgba[i..].ptr, 1, 3, file);
+}
+
 // ---------------------------------------------------------------- the frame loop (`main.game`)
 
 // The decisions are in game.zig; here are the calls: `roc_frame`, and the command list to the
@@ -2927,6 +3261,10 @@ fn gameRunning() bool {
 /// The window of the loop: whether it shows (not occluded, minimized or hidden), the device
 /// pixels of a CSS pixel, and the period of the vsync source.
 pub fn gameWindow(visible: bool, scale: f32, period_ns: u64) void {
+    if (visible != game.vsync.visible) {
+        if (media_mod.loaded()) |m| m.table.hide(m.svc, @intFromBool(!visible));
+        if (!visible) controls.devices.releaseAll(@intCast(clockNs()));
+    }
     game.vsync.visible = visible or gpuMutant("dvui-frame-hidden");
     game.scale = scale;
     game.vsync.period_ns = @max(period_ns, 1);
@@ -3005,6 +3343,8 @@ fn gameArrival() void {
 
 /// One call of `roc_frame`: the model goes in with no extra reference and comes back.
 fn gameTurn(now: u64, arrival: bool) void {
+    // The spec host with a tape: no turn before `host tape-play` or after the last one.
+    const taped = if (spec_host and tape.present()) tape.next() orelse return else null;
     const size = gameSize() orelse return;
     const t = game.begin(now, arrival);
     // The slot source: each vsync turn takes a record slot, also with an empty list.
@@ -3019,7 +3359,22 @@ fn gameTurn(now: u64, arrival: bool) void {
     const words = game_fixed.items[0..n_fixed];
     words[0..56].* = game_mod.fixed(t, size, game.scale);
     std.mem.writeInt(u32, words[4..8], n_fixed / 4, .little);
+    controls.now_ns = t.now_ns;
     controls.put(words[56..], !arrival, size.w, size.h, game.scale);
+    // Words 192 to 196 of the block: the state of the sound, after `put`, which writes them as 0.
+    if (media_mod.loaded()) |m| {
+        var state: [5]u32 = undefined;
+        m.table.audio_state(m.svc, t.now_ns, &state);
+        @memcpy(words[4 * 192 ..][0..20], std.mem.asBytes(&state));
+    }
+    if (taped) |turn| {
+        game_fixed.clearRetainingCapacity();
+        game_fixed.appendSlice(roc_block, std.mem.asBytes(&turn.fixed)) catch oom();
+        for ([_]*std.ArrayList(u8){ &game.events, &game.readbacks, &game.mail }, turn.lists) |list, bytes| {
+            list.clearRetainingCapacity();
+            list.appendSlice(roc_block, bytes) catch oom();
+        }
+    }
     if (spec_host) {
         copies.add(.raw_bytes, game.events.items.len + game.readbacks.items.len + game.mail.items.len);
         frame_stats.given(arrival, game.readbacks.items, game.events.items);
@@ -3057,6 +3412,7 @@ fn gameTurn(now: u64, arrival: bool) void {
         frame_stats.done(roc.frame_allocs - allocs, roc.frame_bytes - bytes, c.len(), @intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr, holders);
         watchModel(@intFromPtr(E.Core.MODEL), if (c.len() > 0) framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) else 0);
     }
+    if (taped) |turn| tape.check(out.commands.items(), turn.hash);
     // The labeled refresh of what the turn wrote (design 4.5): before `end` takes the epoch.
     const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
     if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, t.now_ns, game_spec.?.every_ns, goes_idle)) {
@@ -3174,6 +3530,8 @@ var held_lists: HeldLists = .{};
 fn gameSend(commands_list: Bytes, frame: u64, arrival: bool) void {
     const list = commands_list.items();
     if (spec_host) copies.add(.list_bytes, list.len);
+    // Uploads share the frame's budget with the list.
+    if (media_mod.loaded()) |m| if (!arrival) m.table.frame(m.svc, list.len);
     var posts: PostSink = .{ .frame = frame };
     if (!game_mod.route(list, arrival and !gpuMutant("dvui-service-pass-posts"), &posts)) return;
     const why: []const u8 = blk: {
@@ -3212,6 +3570,11 @@ fn gameSend(commands_list: Bytes, frame: u64, arrival: bool) void {
 
 const PostSink = struct {
     frame: u64,
+    /// A post to a port from 0x80000000: a service of the host.
+    pub fn hostPost(_: *PostSink, port: u32, data: []const u8) void {
+        if (port == host_frame.host_port + 1) return devicePosted(data);
+        if (port == host_frame.host_port) if (media_mod.loaded()) |m| m.table.tell(m.svc, 156, port, data.ptr, data.len);
+    }
     pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
         if (gpuMutant("dvui-service-no-post")) return;
         // The bytes of a post are copied for its service.
@@ -3406,6 +3769,10 @@ fn freeSimConn(c: *SimConn) void {
 /// A scope ended (`sched.release_conn`): Close 1001 (R6, 5.1).
 fn releaseConn(t: *S.Task, id: u64) void {
     // Batch 3C: watches and spawned children are scope-owned the same way.
+    if (id & TAG_MEDIA != 0) {
+        if (media_mod.loaded()) |m| m.table.end_scope(m.svc, id);
+        return;
+    }
     if (id & TAG_MASK != 0) return releaseRes(t, id);
     conns_held -|= 1;
     if (mode == .real) {
@@ -4148,13 +4515,25 @@ fn envValue(name: []const u8) ?[]const u8 {
 /// executable's name.
 fn dataDir(buf: []u8) ![]const u8 {
     if (mode == .sim) return "/sim/data";
+    return userDataDir(buf, &envValue);
+}
+
+fn processEnv(name: []const u8) ?[]const u8 {
+    var buf: [256]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return null;
+    return if (std.c.getenv(z.ptr)) |v| std.mem.span(v) else null;
+}
+
+/// `dataDir` with the variables that `lookup` gives: the saves of `libboink_media` are files of the
+/// user also in the simulation.
+fn userDataDir(buf: []u8, lookup: *const fn ([]const u8) ?[]const u8) ![]const u8 {
     var nbuf: [1024]u8 = undefined;
-    const app = if (envValue("BOINK_APP_NAME")) |n| n else blk: {
+    const app = if (lookup("BOINK_APP_NAME")) |n| n else blk: {
         const full = os.selfExe(&nbuf) orelse break :blk "boink-app";
         break :blk os.baseName(full);
     };
-    const xdg_dir = if (os.xdg) envValue("XDG_DATA_HOME") else null;
-    const dir = if (os.is_windows) os.appDir(buf, app, false) orelse return error.NoHome else if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (envValue("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ os.data_home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
+    const xdg_dir = if (os.xdg) lookup("XDG_DATA_HOME") else null;
+    const dir = if (os.is_windows) os.appDir(buf, app, false) orelse return error.NoHome else if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (lookup("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ os.data_home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
     if (jobs_mod.mkdirAll(dir)) |_| return error.CannotCreate;
     return dir;
 }

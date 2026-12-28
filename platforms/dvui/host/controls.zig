@@ -37,11 +37,54 @@ pub var typing = false;
 /// The time of the turn that `put` writes, on the clock of the times that `devices` gets.
 pub var now_ns: u64 = 0;
 
+/// The times of the key and button events of the frame, oldest first: DVUI's events have none, so
+/// the window host takes them from SDL's (devices_sdl.zig). Without one an event has the age 0.
+pub const Source = enum { key, button };
+var times: [2]Times = .{ .{}, .{} };
+
+const Times = struct {
+    ring: [32]u64 = undefined,
+    first: usize = 0,
+    len: usize = 0,
+};
+
+pub fn stamp(source: Source, time_ns: u64) void {
+    const t = &times[@backingInt(source)];
+    if (t.len == t.ring.len) return;
+    t.ring[(t.first + t.len) % t.ring.len] = time_ns;
+    t.len += 1;
+}
+
+fn stamped(source: Source) u64 {
+    const t = &times[@backingInt(source)];
+    if (t.len == 0) return input.unknown_time;
+    defer {
+        t.first = (t.first + 1) % t.ring.len;
+        t.len -= 1;
+    }
+    return t.ring[t.first];
+}
+
+/// At the end of the events of a frame: times with no event are dropped.
+pub fn dropTimes() void {
+    times = .{ .{}, .{} };
+}
+
 /// Test-only mutants of the walk spec host (`BOINK_SPEC_MUTANT`, scripts/spec-driver.sh).
 const spec_host = @hasDecl(@import("root"), "spec_steps");
 fn mutant(name: []const u8) bool {
     if (!spec_host or builtin.os.tag == .windows) return false;
     return std.mem.eql(u8, std.mem.span(std.c.getenv("BOINK_SPEC_MUTANT") orelse return false), name);
+}
+
+/// The window's part of a post to core `Controls.port` (null headless).
+pub var rumble_hook: ?*const fn (pad: u32, low: f32, high: f32, ms: u32) void = null;
+pub var focus_hook: ?*const fn (action: input.FocusAction) void = null;
+/// The answer of `Controls.labels!` (lines of `code TAB label`), which the window keeps.
+pub var labels_hook: ?*const fn () []const u8 = null;
+
+pub fn labels() []const u8 {
+    return if (labels_hook) |f| f() else "";
 }
 
 /// The index of a key in core `Controls`.
@@ -51,12 +94,18 @@ pub fn bit(name: []const u8) ?u7 {
 
 /// A key went down (`repeat`: held) or up.
 pub fn key(name: []const u8, action: input.Devices.KeyAction) void {
+    const time = stamped(.key);
     const i = bit(name) orelse return;
     if (action != .up) focus();
-    devices.key(i, action, typing and !mutant("dvui-controls-typed-counted"), input.unknown_time);
+    devices.key(i, action, typing and !mutant("dvui-controls-typed-counted"), time);
 }
 
-/// The window lost the focus. It has it again at the next press of a key or a button.
+/// The window has the focus again.
+pub fn regain() void {
+    focus();
+}
+
+/// The window lost the focus.
 pub fn blur() void {
     if (mutant("dvui-controls-blur-kept")) return;
     devices.setFocus(false, input.unknown_time);
@@ -89,10 +138,31 @@ pub fn raw(dx: f32, dy: f32) void {
 /// A button (`b`: its bit of the W3C `buttons`, or 0 for one that has none) of the primary pointer
 /// at `x, y`.
 pub fn button(b: u32, is_down: bool, x: f32, y: f32) void {
+    const time = stamped(.button);
     const which = std.enums.fromInt(input.Button, @ctz(b)) orelse return;
     if (is_down) focus();
     devices.locked = locked;
-    devices.button(which, is_down, on(x, y) or mutant("dvui-controls-button-anywhere"), input.unknown_time);
+    devices.button(which, is_down, on(x, y) or mutant("dvui-controls-button-anywhere"), time);
+}
+
+/// A finger (`id`, from 1) of the window at `x, y`: it counts from a press on the surface.
+pub fn finger(id: u32, phase: enum { down, move, up }, x: f32, y: f32) void {
+    switch (phase) {
+        .down => if (on(x, y)) devices.touchDown(id, x, y, input.unknown_time),
+        .move => devices.touchMove(id, x, y),
+        .up => devices.touchUp(id, x, y),
+    }
+}
+
+/// The wheel at `x, y`, as a move of CSS pixels (right and down are positive) and the notches that
+/// it is. With `zoom` (Control, or a pinch) it is a pinch.
+pub fn wheel(dx: f32, dy: f32, notches_x: f32, notches_y: f32, x: f32, y: f32) void {
+    if (on(x, y)) devices.wheel(dx, dy, notches_x, notches_y);
+}
+
+/// A pinch at `x, y`, as log2 of the change of the scale.
+pub fn zoom(log2: f32, x: f32, y: f32) void {
+    if (on(x, y)) devices.zoom(log2);
 }
 
 /// The pointer left (a finger up): the next move gives no motion.
@@ -186,4 +256,22 @@ test "with no surface a place is in device pixels of the window, and a button do
     try expectEqual(30, @as(f32, @bitCast(b[30])));
     try expectEqual(10, @as(f32, @bitCast(b[31])));
     try expectEqual(0, b[34]);
+}
+
+test "a finger and the wheel count on the surface only" {
+    reset();
+    defer reset();
+    surface = .{ .x = 0, .y = 0, .w = 200, .h = 100 };
+    finger(1, .down, 300, 10);
+    wheel(0, 100, 0, 1, 300, 10);
+    var b = blockAfterPut(true);
+    try expectEqual(0, b[86]);
+    try expectEqual(0, @as(f32, @bitCast(b[43])));
+    finger(1, .down, 20, 10);
+    finger(1, .move, 30, 10);
+    wheel(0, 100, 0, 1, 20, 10);
+    b = blockAfterPut(true);
+    // Touch 1 is there, it began in this turn.
+    try expectEqual(1 | 1 << 1 | 1 << 8, b[86]);
+    try expectEqual(100, @as(f32, @bitCast(b[43])));
 }
