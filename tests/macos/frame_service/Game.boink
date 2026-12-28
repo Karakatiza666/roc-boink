@@ -1,0 +1,55 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Worker
+
+# The world of the frame loop (app.roc) and the buttons that the step list presses. A frame refreshes
+# no part of the view, so `show` copies the log into a label.
+Model : { game : World, shown : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { game: { ports: [], todo: [], eager: Bool.False, stamp: 0, commands: [], log: [] }, shown: "" }
+</script>
+
+<script public lang="roc">
+World : { ports : List(U32), todo : List(U64), eager : Bool, stamp : U64, commands : List(U8), log : List(Str) }
+
+## Answers each message with the sum of the bytes so far. It crashes on the byte 7.
+adder : Worker.Service
+adder = Worker.service(
+	"adder",
+	|_| Ok(0.U64),
+	|n, msg| {
+		if msg == [7] {
+			crash "seven"
+		}
+		next = msg.fold(n, |a, b| a + b.to_u64())
+		(next, [next.to_u8_wrap()])
+	},
+)
+
+open! : Io(Model) => Try({}, [Canceled])
+open! = |io| {
+	match Worker.open!(io, adder, []) {
+		Ok(p) => io.write!(|m| { ..m, shown: "open", game: { ..m.game, ports: [Worker.port_id(p)] } })
+		Err(e) => io.write!(|m| { ..m, shown: Worker.message(e) })
+	}
+	Ok({})
+}
+
+post : World, U64 -> World
+post = |w, what| { ..w, todo: w.todo.append(what) }
+</script>
+
+<vstack spacing={4}>
+	<button onclick={|_, ctx| ctx.run!(open!)}>open</button>
+	<button onclick={|_| game = post(game, 2)}>two</button>
+	<button onclick={|_| game = post(game, 7)}>seven</button>
+	<button onclick={|_| game = post(game, 99)}>unknown</button>
+	<button onclick={|_| game = { ..game, eager: Bool.True }}>eager</button>
+	<button onclick={|_| {
+		shown = Str.join_with(game.log, "; ")
+		game = { ..game, log: [] }
+	}}>show</button>
+	<text id="shown">{shown}</text>
+</vstack>

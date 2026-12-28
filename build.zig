@@ -1091,6 +1091,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
         // R4b: the labeled refresh of the frame loop.
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
+        // The posts of the frame loop to a service of the app.
+        .{ .name = "frame-service", .module = "Game", .dir = "tests/macos/frame_service" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
@@ -3073,7 +3075,12 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         if (engine_last != engine_step) t.step.dependOn(engine_last);
         engine_last = &t.step;
     }
-    // The frame loop's route of posts and its count of answers (game.zig).
+    // The frame loop's times, route of posts and count of answers (game.zig), and its input (controls.zig).
+    const controls_unit = b.addRunArtifact(b.addTest(.{ .name = "dvui-controls", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/controls.zig"),
+        .target = b.graph.host,
+        .imports = &.{.{ .name = "host_frame", .module = hostFrameTest(b) }},
+    }) }));
     const game_unit = b.addRunArtifact(b.addTest(.{ .name = "dvui-game", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/game.zig"),
         .target = b.graph.host,
@@ -3083,8 +3090,9 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         },
     }) }));
     game_unit.has_side_effects = true;
-    engine_step.dependOn(&game_unit.step);
-    b.step("dvui-test-game", "Part of dvui-test-engine: the unit tests of the DVUI frame loop (platforms/dvui/host/game.zig)").dependOn(&game_unit.step);
+    const game_step = b.step("dvui-test-game", "Part of dvui-test-engine: the unit tests of the DVUI frame loop (game.zig, controls.zig in platforms/dvui/host)");
+    for ([_]*std.Build.Step{ &game_unit.step, &controls_unit.step }) |s| game_step.dependOn(s);
+    engine_step.dependOn(game_step);
     const host_obj = b.addObject(.{ .name = "dvui-host", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,

@@ -211,7 +211,7 @@ pub fn runJob(msg: []const u8) jobs.Ran {
 /// The app lists services. Nothing else refers to the hooks, so an app with none links without
 /// them (hostlib/jobs `RocHooks`: `roc_service`, `roc_fork_join`, `roc_kernel`).
 export fn roc_services() callconv(.c) void {
-    jobs.enableServices(JobGlue.hooks(null));
+    jobs.enableServices(JobGlue.hooks(if (frames_on) &frames.serviceEvent else null));
 }
 
 /// The bytes of a Roc string ("" for an empty heap string, whose pointer may be null).

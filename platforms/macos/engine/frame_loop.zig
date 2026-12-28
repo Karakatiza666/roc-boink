@@ -3,21 +3,30 @@
 //! on the GPU thread (`tasks.gpuFrame`, hostlib/gpu). The host runs `vsync` at each
 //! display refresh while `state` says so (FrameLoop.swift; Android: FrameLoop.kt). An arrival turn runs here, inside
 //! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU.
-//! After a turn, `Frame.Out.changed` names what it wrote: the engine shows it with a labeled
-//! refresh, at most once in `ui_every_ns`, at once on `Idle` (`Engine.frameTurn`).
+//! The posts of a turn go to the services of the app (hostlib/jobs), and their answers are the mail
+//! of the next turn. After a turn, `Frame.Out.changed` names what it wrote: the engine shows it with
+//! a labeled refresh, at most once in `ui_every_ns`, at once on `Idle` (`Engine.frameTurn`).
 const std = @import("std");
 const frame = @import("frame.zig");
 const abi = @import("roc_platform_abi.zig");
 const engine = @import("root.zig");
 const tasks = @import("tasks.zig");
 const gpu_api = @import("gpu_api");
+const jobs = @import("jobs");
+const host_frame = @import("host_frame");
+/// The layouts of the answers and of the reports.
+const records = @import("gpu_commands");
 
 const A = engine.A;
 const Bytes = abi.RocListWith(u8, false);
 const gpa = engine.heap;
+/// A test run waits for the answers itself.
+const TRACE = @hasDecl(@import("root"), "boink_test_entries");
 
 /// ns on the clock of `boink_engine_frame_vsync` (Swift: `CACurrentMediaTime`).
 extern fn boink_host_frame_now() u64;
+/// The host calls `boink_engine_work_done` soon.
+extern fn boink_host_work_wake() void;
 
 var m: frame.Machine = .{};
 /// `Frame.Spec.surface`, owned.
@@ -27,6 +36,14 @@ var ui_every_ns: u64 = 0;
 /// The command list of a turn could not be queued (no GPU library): the next turn says so once.
 var unsupported = false;
 var told = false;
+/// The keys, pointers and gamepads. The host gives their events, `readPads` before each vsync turn,
+/// and `surface_rect`.
+pub var devices: host_frame.Devices = .{};
+/// The place of the surface in the window, in the units of the events.
+pub var surface_rect: ?host_frame.input.Rect = null;
+/// `Frame.Raw.mail` and `Frame.Raw.events` of the next turn: the contract word first, or empty.
+var mail: std.ArrayList(u8) = .empty;
+var reports: std.ArrayList(u8) = .empty;
 /// Arrival turns run so far (test runs: `await-frame`).
 pub var arrival_turns: u64 = 0;
 
@@ -53,6 +70,10 @@ pub fn stop() void {
     m = .{};
     unsupported = false;
     told = false;
+    devices = .{};
+    surface_rect = null;
+    mail.clearAndFree(gpa);
+    reports.clearAndFree(gpa);
 }
 
 /// Bit 0: the app has a game; bit 1: the display link runs.
@@ -62,6 +83,8 @@ pub fn state() u32 {
 
 pub fn setVisible(visible: bool) void {
     m.visible = visible;
+    // A key that goes up while the window is hidden can go to another window.
+    if (!visible) devices.releaseAll(host_frame.input.unknown_time);
 }
 
 /// A `gpu-surface` element (as `boink_engine_gpu_surface`).
@@ -86,13 +109,44 @@ fn doVsync(ctx: *anyopaque) void {
     run(turn.*, if (got) &answer else null);
 }
 
-/// The GPU thread woke the host (inside `boink_engine_work_done`).
+/// The GPU thread or a service woke the host (inside `boink_engine_work_done`).
 fn arrived() void {
     if (!m.wantsArrival()) return;
     var answer: gpu_api.Answer = .{};
-    if (!tasks.gpuTakeFrame(&answer)) return;
+    const got = tasks.gpuTakeFrame(&answer);
+    if (!got and mail.items.len == 0) return;
     arrival_turns += 1;
-    run(m.arrival(boink_host_frame_now()).?, &answer);
+    run(m.arrival(boink_host_frame_now()).?, if (got) &answer else null);
+}
+
+/// The answers of posts and the reports of ports, for the next turn (dropped with no `game`:
+/// nothing reads them). Root gives this to hostlib/jobs.
+pub fn serviceEvent(e: jobs.Event) void {
+    if (!m.present) return;
+    (switch (e) {
+        .mail => |x| records.putReadback(&mail, gpa, x.port, x.stamp, x.frame, x.status, x.data),
+        .lost => |x| records.putReport(&reports, gpa, records.service_lost, x.port, x.text),
+        .behind => |x| records.putBehind(&reports, gpa, x.port, x.depth),
+    }) catch outOfMemory();
+}
+
+/// The posts of the list of vsync turn `frame` or of an arrival turn after it. The host has no
+/// service of its own yet, so `route` drops a post to one.
+const Posts = struct {
+    frame: u64,
+
+    pub fn post(p: *Posts, port: u32, stamp: u64, data: []const u8) void {
+        const waiting = mail.items.len;
+        // With no services no port is open.
+        if (jobs.servicesOn()) jobs.post(port, stamp, p.frame, data) else serviceEvent(.{ .mail = .{ .port = port, .stamp = stamp, .frame = p.frame, .status = refused, .data = "" } });
+        // A port that is not open answers at once, and no thread wakes the host for it.
+        if (!TRACE and waiting == 0 and mail.items.len > 0) boink_host_work_wake();
+    }
+};
+const refused = 12;
+
+fn outOfMemory() noreturn {
+    engine.fatalMsg("frame: out of memory");
 }
 
 fn str(s: *const abi.RocStr) []const u8 {
@@ -105,32 +159,40 @@ fn slice(p: ?[*]const u8, len: usize) []const u8 {
 
 /// One call of `roc_frame` with what arrived, then its list to the GPU thread.
 fn run(turn: frame.Turn, answer: ?*gpu_api.Answer) void {
-    var events: std.ArrayList(u8) = .empty;
-    defer events.deinit(gpa);
     var readbacks = Bytes.empty();
     if (answer) |a| {
-        events.appendSlice(gpa, slice(a.text, a.text_len)) catch engine.fatalMsg("frame: out of memory");
+        appendRecords(&reports, slice(a.text, a.text_len));
         readbacks = Bytes.fromSlice(slice(a.body, a.body_len), &engine.HOST);
         tasks.gpuDropFrame(a);
     }
     if (unsupported and !told) {
         told = true;
-        noGpu(&events) catch engine.fatalMsg("frame: out of memory");
+        records.putReport(&reports, gpa, records.unsupported, 0, no_gpu) catch outOfMemory();
     }
-    const fixed = turn.fixed();
+    const block = turn.block(&devices, surface_rect);
+    var fixed: [host_frame.fixed.byte_count]u8 = undefined;
+    host_frame.putBytes(&fixed, &block);
+    const events = Bytes.fromSlice(reports.items, &engine.HOST);
+    reports.clearRetainingCapacity();
+    const answers = Bytes.fromSlice(mail.items, &engine.HOST);
+    mail.clearRetainingCapacity();
     // The box goes in with no other reference, so the step changes the model in place.
     const model = A.E.MODEL;
     A.E.MODEL = null;
     A.E.DBG_EVENT = "frame";
     const r = abi.roc_frame(model, .{
-        .events = Bytes.fromSlice(events.items, &engine.HOST),
+        .events = events,
         .fixed = Bytes.fromSlice(&fixed, &engine.HOST),
-        .mail = Bytes.empty(),
+        .mail = answers,
         .readbacks = readbacks,
     });
     A.E.MODEL = r.model;
     const commands = r.out.commands.items();
-    if (commands.len > 0 and !tasks.gpuFrame(commands, turn.frame, turn.turn != 0)) unsupported = true;
+    if (commands.len > 0) {
+        const arrival = turn.turn != 0;
+        var posts: Posts = .{ .frame = turn.frame };
+        if (host_frame.route(commands, arrival, &posts) and !tasks.gpuFrame(commands, turn.frame, arrival)) unsupported = true;
+    }
     r.out.commands.decref(&engine.HOST);
     const idle = r.out.run == .idle;
     m.done(idle, r.out.on_arrival);
@@ -138,19 +200,10 @@ fn run(turn: frame.Turn, answer: ?*gpu_api.Answer) void {
     _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, idle);
 }
 
-/// The record `Unsupported` of `Frame.Raw.events`.
-fn noGpu(events: *std.ArrayList(u8)) !void {
-    const text = "frame: core GpuDevice is not in this app (libboink_gpu), so no command list runs";
-    const words = 2 + (text.len + 3) / 4;
-    if (events.items.len == 0) try word(events, 1);
-    try word(events, 0x8005 | @as(u32, @intCast(words)) << 16);
-    try word(events, text.len);
-    try events.appendSlice(gpa, text);
-    try events.appendNTimes(gpa, 0, (4 - text.len % 4) % 4);
-}
+const no_gpu = "frame: core GpuDevice is not in this app (libboink_gpu), so no command list runs";
 
-fn word(list: *std.ArrayList(u8), w: u32) !void {
-    var b: [4]u8 = undefined;
-    std.mem.writeInt(u32, &b, w, .little);
-    try list.appendSlice(gpa, &b);
+/// Records onto records, the contract word once.
+fn appendRecords(to: *std.ArrayList(u8), from: []const u8) void {
+    if (from.len <= 4) return;
+    to.appendSlice(gpa, if (to.items.len == 0) from else from[4..]) catch outOfMemory();
 }
