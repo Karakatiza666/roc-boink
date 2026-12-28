@@ -25,6 +25,7 @@
 - An app with a `Build.roc` builds on Linux x64 and arm64, macOS x64 and arm64, and Windows x64, not only on x86_64 Linux. CI on Linux links the runner of each target; see `docs/RELEASING.md` for the runs on the other systems.
 - Windows: boink looks for the plugin packages of a URL in roc's package cache on Windows, `%LOCALAPPDATA%\roc\packages` (or `%XDG_CACHE_HOME%\roc\packages`). Before, it looked in `%HOME%\.cache` and said "roc did not download". The message now names the file that it looked for.
 - Windows: the plugin runner starts also when its path is longer than 260 characters (an app in a deep directory). Before, this failed with FileNotFound.
+- CI runs `npm` of `Build.roc` with npm, pnpm, Yarn and bun on Linux x64 and arm64, macOS arm64 and Windows x64 (`docs/RELEASING.md`).
 
 ### Static export
 

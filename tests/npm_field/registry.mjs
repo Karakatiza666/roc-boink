@@ -33,9 +33,10 @@ function add(manifest, age, make) {
 		writeFileSync(join(top, 'package/package.json'), JSON.stringify({ license: 'MIT', ...manifest }));
 		if (extra) writeFileSync(join(top, 'package/extra.js'), 'evil');
 		// Each start gives the same bytes, so that a lock file fits after it.
-		const files = readdirSync(join(top, 'package'), { recursive: true }).map((x) => join('package', x)).sort();
+		// `ustar` has no time of access, and the names have `/` also on Windows.
+		const files = readdirSync(join(top, 'package'), { recursive: true }).map((x) => `package/${x.replaceAll('\\', '/')}`).sort();
 		for (const f of files) utimesSync(join(top, f), 1, 1);
-		execFileSync('tar', ['-cf', 'a.tar', ...files.filter((f) => statSync(join(top, f)).isFile())], { cwd: top });
+		execFileSync('tar', ['--format=ustar', '-cf', 'a.tar', ...files.filter((f) => statSync(join(top, f)).isFile())], { cwd: top, env: { ...process.env, COPYFILE_DISABLE: '1' } });
 		return gzipSync(readFileSync(join(top, 'a.tar')));
 	});
 	(packages[name] ??= {})[version] = { manifest, archives, time: new Date(Date.now() - age).toISOString() };

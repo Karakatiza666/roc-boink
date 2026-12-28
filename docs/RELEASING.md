@@ -283,6 +283,22 @@ Native runs of the plugin runner and of static export. `scripts/plugin-smoke.sh`
 
 GitHub starts a `workflow_dispatch` workflow only when its file is also on the default branch.
 
+`npm` of `Build.roc`. `scripts/npm-field.sh` installs packages with npm, pnpm, Yarn and bun from a registry of the test. `ci/npm-tools` has the two sets of versions, and `scripts/npm-tools.sh <set> <dir>` installs one set and prints its PATH entry. CI step `npm-field` of `scripts/ci.sh` runs only npm, so run these before a release that changes `zig/boink/src/npm.zig`, `jsfile.zig` or a version in `ci/npm-tools`.
+
+| Runs | Sets and tools | How to start it |
+|---|---|---|
+| Job `npm` of workflow `plugin-targets`: Linux x64 | `new` and `old`, all four tools | As the runs above |
+| The same job: Linux arm64 and Windows x64 | `new`, all four tools | As the runs above |
+| Job `plugin` of `macos.yml`: macOS arm64 | `new`, all four tools | As the runs above |
+| This machine | Any set | The commands below |
+
+```sh
+tools/zig/zig build host boink plugin-host
+(cd site && npm ci --ignore-scripts)    # esbuild, for a component file that imports a package
+dir=$(scripts/npm-tools.sh new .tmp/npm-tools)
+PATH="$dir:$PATH" scripts/npm-field.sh "$PWD/tools/roc/roc" 18340 Npm Pnpm Yarn Bun
+```
+
 ### The export hosts of the web platform
 
 `roc-boink-web` holds the export platform of static export in `export/` (`platforms/web/export.roc`), with the inputs of each enabled row of `zig/boink/src/roc_target.zig` in `export/targets/TARGET/`: `libhost.a`, and for x64win also `kernel32.lib` (license: `licenses/boink/mingw-w64-COPYING`). `tools/zig/zig build export-host` builds all of them on Linux. `release.sh` normalizes them, so it needs rustup's llvm-tools.
