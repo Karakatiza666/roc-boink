@@ -31,6 +31,7 @@
 - A link gets the file of the next page and swaps it in; the running app and the state of its layouts stay. A URL with no file gets `404.html`, which shows the not-found page.
 - `boink dev` serves the pages of such an app as a host does, with real 404s. An edit of static text reaches the open page with no build.
 - `boink build` of such an app does not run roc when the code is that of the last build. `--no-cache` runs it.
+- The export refuses, on every system and before it writes a file of the site, two URLs whose files differ only in upper and lower case, a name that is both a file and a directory, and a name that Windows cannot hold (EXPORT PAGE). [GUIDE](docs/GUIDE.md#which-pages-get-a-file).
 - New messages: EXPORT SITE, EXPORT HOST, EXPORT PAGE, EXPORT CRASH, EXPORT TEXT, WEB ORIGIN, STATIC SCRIPT.
 - `<boink:head>` holds `<meta>` and `<link>` elements for the `<head>` of a page that is rendered to HTML; `Html.head_of` gives them to a server. Other content is HEAD ELEMENT.
 - A web app without `.export` loads a little more JavaScript: about 400 bytes (gzip) for a routed app, about 200 for one without routes.

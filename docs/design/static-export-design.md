@@ -381,7 +381,7 @@ As built, boink does not keep the export program running and does not render a p
 | (note in the summary) | A page with a parameter has no `pages` | `not rendered: docs/[slug] (no `pages`; 404.html answers it)` |
 | (note in the summary) | A guard redirects at export | `not rendered: /members (its guard redirects to /login)` |
 | (line in the summary) | More than 4 kB of a file's text is in the wasm | See 4.5 |
-| EXPORT PAGE | A value's URL opens another page, two pages have one URL or file, or a URL cannot be a file name | ``The value `{ slug: "new" }` of `pages` has the URL /docs/new, which is the page routes/docs/new.`` |
+| EXPORT PAGE | A value's URL opens another page, two pages have one URL or file, two files differ only in case, a name is both a file and a directory, or a URL cannot be a file name (also on Windows) | ``The value `{ slug: "new" }` of `pages` has the URL /docs/new, which is the page routes/docs/new.`` |
 | EXPORT CRASH | The list or a page crashes, or takes longer than 60 s. No file of the site is changed | `/docs/loads: ` and Roc's text |
 | EXPORT TEXT | A placeholder is left in a page: a fault of boink | `boink did not find the text of a static part of the page, ...` |
 | EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | ``A page with a hash URL has no file of its own. Use `Web.site(...)` with path URLs.`` |
@@ -389,6 +389,15 @@ As built, boink does not keep the export program running and does not render a p
 | WEB ORIGIN | `origin` is not a scheme and a host | ``The origin `https://a.b/` of `.export` ends with `/`. ...`` |
 | HEAD ELEMENT | Something else in `<boink:head>` | `` `<boink:head>` takes `<meta>` and `<link>`. Put a script in `www/index.html`.`` |
 | STATIC SCRIPT (warning) | A `<script>` element in static content | ``This script does not run when the reader comes by a link. Use a custom element, or put it in `www/index.html`.`` |
+
+The check of the file names is one in `export.zig` (`check`), in boink and not in the export host: it runs on the list of pages, before the first render and before a file of the site is written. It is the same on each system, so a site that builds on Linux also builds on macOS and Windows.
+
+| Choice | Reason |
+|---|---|
+| Upper case by the NTFS table of Zig's std (`std.os.windows.toUpperWtf16`) | The std has no Unicode lowercase. This table also has the letters that are not ASCII, such as `ü` and `Ü` |
+| Directories are compared too | `Docs/a` and `docs/b` are two directories on Linux and one on macOS |
+| Not checked: Unicode normalization | macOS can take two forms of one letter for one name. No case of it is known in a site |
+| Not checked: files of `www/` and `public/` against pages | The check is of the URLs only |
 
 No message is about static or live content being wrong: there is nothing the author can get wrong. The type of `pages` is checked by Roc, at its line.
 

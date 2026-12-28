@@ -3663,6 +3663,16 @@ The record has the parameters of the page. `pages` is a [name that boink knows](
 
 A file is `docs/intro.html` and also `docs/intro/index.html`, so both kinds of hosts find it.
 
+The names of these files must work on Linux, macOS and Windows. The export checks this on each system and stops with EXPORT PAGE before it writes a file of the site:
+
+| Refused | Examples |
+|---|---|
+| Two URLs whose files or directories differ only in upper and lower case | `/about` and `/About`, `/docs/a` and `/Docs/b` |
+| One name as a file and as a directory | `/a` and `/a.html` |
+| A part with `<` `>` `:` `"` `\|` `?` `*` `\` or a control character | `/a:b`, `/what%3F` |
+| A part that ends with a space or a dot | `/a.`, `/a%20` |
+| A part that is the name of a Windows device (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`), with or without an extension, in any case | `/con`, `/nul.txt` |
+
 | URL or page | What is written |
 |---|---|
 | A value of `pages`, a static route | The page, rendered |
@@ -3750,7 +3760,7 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 | EXPORT HOST | `.export` on a system with no export program (not Linux x64 or arm64, macOS x64 or arm64, Windows x64) | Build on one of these, for example in CI, or remove `.export` |
 | EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | Use `Web.site` with path URLs |
 | WEB ORIGIN | `origin` is not a scheme and a host, for example it has a path or ends with `/` | Write `https://host`. The path is `.base(...)` |
-| EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, or a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes) | Change the values of `pages`, or rename a route |
+| EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes), or a file name is refused by the table in "Which pages get a file" | Change the values of `pages`, or rename a route |
 | ROUTE PAGES (warning) | `pages` in a page whose URL has no parameter. Also without export | Remove it, or rename it if it is a value of your own |
 | EXPORT CRASH | The list of pages or the render of a page crashes, or gives no answer in 60 seconds. The message has the URL. No file of the site changes | Fix the code of that page |
 | EXPORT TEXT | boink did not find the text of a static part. This is a fault of boink | Report it |

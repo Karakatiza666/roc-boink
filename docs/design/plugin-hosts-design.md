@@ -372,7 +372,7 @@ A later option, if the download becomes important: put the export hosts in a bun
 | Native cases | `plugin-smoke.sh`: `export` (the replies are `routes.txt`, a crash ends with 3) and `site` (`boink build` of `tests/boink/site_export/app`); its HTML files go into `pages.txt`, so they are compared with Linux x64 | `export_build/run.sh` itself does not run there (`ldd`, `timeout`) |
 | Release | `release.sh` puts the inputs of each target into `export/targets/`, normalizes them (x64musl too) and runs `export_bundle_check`; `release-platforms.sh check` runs it again. `tests/release/platform_check_test.sh` has its mutants. The bundle has `licenses/boink/mingw-w64-COPYING` | The check is new in two places |
 
-Not checked: no export program of a new target was run. A native run of the workflow and the Mac job does that. On macOS and Windows the file systems usually do not tell upper case from lower case, and `export.zig` compares the files of the URLs with case: two URLs that differ only in case give one file there.
+Not checked: no export program of a new target was run. A native run of the workflow and the Mac job does that. On macOS and Windows the file systems usually do not tell upper case from lower case. `export.zig` refuses, on each system, two URLs whose files differ only in case and a name that Windows cannot hold (EXPORT PAGE, `docs/design/static-export-design.md` section 8).
 
 ## 12. Coordination with open designs
 
