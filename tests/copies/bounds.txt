@@ -1,0 +1,14 @@
+# The most Roc allocations, requested bytes and largest request of one turn after the warm-up,
+# less the new box of the model, on every target (run.sh). One row per case of
+# tests/spec/copies.roc: <name> <allocs> <bytes> <largest>. Both sizes of the state must give the same numbers.
+none 0 0 0
+reads 0 0 0
+held 0 0 0
+chosen 0 0 0
+mapped 0 0 0
+mapped_chosen 0 0 0
+mapped_twice 0 0 0
+cube 0 0 0
+# The words of `Frame.Raw.fixed`, one list for the whole tape.
+taped 1 808 808
+cues 0 0 0
