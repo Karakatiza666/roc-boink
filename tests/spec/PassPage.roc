@@ -20,6 +20,7 @@ import RenderPage
 #             with stride 0
 #   #writes   `write_texture` to one level of one layer, and an array slot
 #   #views    a pass draws into level 0 of layer 0, and a slot reads the depth of `Depth24Stencil8`
+#   #arrays   an array of one layer in a kernel, in a slot and as a target, and a cube in a kernel
 #   #blocks   the compressed formats that the device has, and `Unsupported` for the others
 #   #layout   the packed vertex formats, an empty bind group between two others, premultiplied
 #             blending
@@ -275,6 +276,49 @@ PassPage :: [].{
 			.end_pass()
 		seen = RenderPage.shot!(k, list, [0, 1, 2, 3])?
 		Ok("views ${seen}")
+	}
+
+	# Writes texel (1, 0) of the array `t`, its number of layers, and the width of a cube.
+	array_reader : Gpu.Kernel
+	array_reader = {
+		contract: 1,
+		source: RenderPage.lines([
+			"@group(0) @binding(0) var t : texture_2d_array<f32>;",
+			"@group(0) @binding(1) var c : texture_cube<f32>;",
+			"@group(0) @binding(2) var<storage, read_write> o : array<u32>;",
+			"@compute @workgroup_size(1) fn main() {",
+			"  o[0] = pack4x8unorm(textureLoad(t, vec2<u32>(1u, 0u), 0, 0));",
+			"  o[1] = textureNumLayers(t);",
+			"  o[2] = textureDimensions(c).x;",
+			"}",
+		]),
+		entry: "main",
+		workgroup: 1,
+		bindings: [{ slot: 0, access: Surface, stride: 0 }, { slot: 1, access: Surface, stride: 0 }, { slot: 2, access: ReadWrite, stride: 4 }],
+	}
+
+	# The array has one layer. A kernel and a slot take it as an array, before and after a pass that
+	# draws into it. The numbers are its layers and the width of the cube.
+	arrays! : Io(Model) => Try(Str, GpuDevice.Error)
+	arrays! = |io| {
+		k = RenderPage.kit!(io)?
+		words = RenderPage.u32s(List.repeat(0xFF201000, 16))
+		page = k.device.texture!({ width: 4, height: 4, format: Rgba8, usage: [Target, Sampled], dimension: D2Array, layers: 1, owner: App }, words)?
+		cube = k.device.texture!({ width: 2, height: 2, format: Rgba8, usage: [Sampled], dimension: Cube, owner: App }, RenderPage.u32s(List.repeat(red, 24)))?
+		out = k.gpu.buffer!({ size: 16, usage: [Storage], owner: App })?
+		reader = k.gpu.pipeline!(array_reader)?
+		read : Encoder -> Encoder
+		read = |e| e.dispatch(reader, 1, 3).bind(page.id).bind(cube.id).bind(out.id).read_buffer(out, 0, 12, { tag: 1, stamp: 0 })
+		paint : Encoder -> Encoder
+		paint = |e| e.begin({ colour: Image(page), load: Clear({ r: 1, g: 0, b: 0, a: 1 }) }).end_pass()
+		answers = k.render.submit!(read(paint(read(Encoder.new({})))))?
+		kernel = answers.fold([], |acc, a| acc.append("${RenderPage.hex(answers.u32_at(a.at))} ${answers.u32_at(a.at + 4).to_str()} ${answers.u32_at(a.at + 8).to_str()}"))
+		source = full(["@group(0) @binding(0) var t : texture_2d_array<f32>;", "@group(0) @binding(1) var s : sampler;"], ["  return textureSampleLevel(t, s, p.xy / 4.0, 0, 0.0);"])
+		p = k.render.pipeline!(full_shape(source, [[{ binding: 0, stages: FragmentStage, kind: Texture2dArray }, { binding: 1, stages: FragmentStage, kind: Sampler }]]))?
+		sampler = k.device.sampler!({ filter: Nearest, wrap: Clamp })?
+		group = k.render.bind_group!(p, 0, [Tex(page), Samp(sampler)])?
+		seen = RenderPage.shot!(k, paint(Encoder.new({})).begin_pass(Image(k.target), RenderPage.black, NoDepth).pipeline(p).bind_group(0, group, []).draw({ vertices: 3 }).end_pass(), [5])?
+		Ok("array of 1 layer ${Str.join_with(kernel, " then ")}; sampled ${seen}")
 	}
 
 	# One block of 4 by 4 texels whose red is `v` (an even number) in each format.
@@ -647,6 +691,7 @@ PassPage :: [].{
 		run_button("models", models!),
 		run_button("writes", writes!),
 		run_button("views", views!),
+		run_button("arrays", arrays!),
 		run_button("blocks", blocks!),
 		run_button("layout", layout!),
 		run_button("formats", formats!),
