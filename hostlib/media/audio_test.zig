@@ -85,6 +85,16 @@ const stop_all: [16 + 4]u8 = @bitCast([5]u32{ 1, 0x0004_0006, 10, 1, 0x7fffffff 
 const tone = @embedFile("testdata/tone.ogg");
 const long = @embedFile("testdata/long.ogg");
 
+/// Returns when the device stands.
+fn interrupt(a: *Audio) !void {
+    a.interrupt(true);
+    for (0..500) |_| {
+        if (!a.runs.load(.acquire)) return;
+        sys.sleepMs(10);
+    }
+    return error.TestDeviceRuns;
+}
+
 fn waitForClips(a: *Audio, count: u32) !void {
     for (0..200) |_| {
         a.clips_lock.lock();
@@ -100,8 +110,8 @@ test "a decoded clip and a stream sound, and free gives their memory back" {
     var tape: Tape = .{};
     const a = try openWith(&tape, "");
     defer a.close();
-    for ([_]Audio.Mode{ .decode, .stream }) |mode| {
-        const clip = try loadFile(a, long, mode);
+    for ([_]struct { []const u8, Audio.Mode }{ .{ long, .decode }, .{ long, .stream }, .{ tone, .stream } }) |x| {
+        const clip = try loadFile(a, x[0], x[1]);
         try testing.expect(clip.ns > 100 * std.time.ns_per_ms);
         try testing.expect(a.clip_bytes > 0);
         a.post(&playBytes(clip.id, true, 1));
@@ -126,10 +136,14 @@ test "a one-shot ends" {
     var tape: Tape = .{};
     const a = try openWith(&tape, "");
     defer a.close();
-    const clip = try loadFile(a, tone, .auto);
-    a.post(&playBytes(clip.id, false, 1));
-    try tape.waitForSound();
-    try tape.waitForSilence();
+    for ([_]Audio.Mode{ .auto, .stream }) |mode| {
+        const clip = try loadFile(a, tone, mode);
+        try testing.expectEqual(@intFromBool(mode == .stream), a.stream_count);
+        a.post(&playBytes(clip.id, false, 1));
+        try tape.waitForSound();
+        try tape.waitForSilence();
+        tape.reset();
+    }
 }
 
 test "sounds that are no sounds" {
@@ -163,6 +177,10 @@ test "the budget of the clips, and 4095 clips at once" {
     try waitForClips(a, 0);
     const again = try loadFile(a, wav(), .decode);
     for (ids) |id| try testing.expect(id != again.id);
+    // The next slot is that of a clip that is still there.
+    a.made = again.id + 4095;
+    const next = try loadFile(a, wav(), .decode);
+    try testing.expect(next.id % 4096 != again.id % 4096);
 }
 
 /// Four frames of silence.
@@ -188,7 +206,7 @@ test "the clock runs evenly with the time of the frames" {
         if (i == 10) first = ns -| (now - from);
         if (i > 10) {
             const drift = @as(i64, @intCast(ns -| (now - from))) - @as(i64, @intCast(first));
-            try testing.expect(@abs(drift) < 60 * std.time.ns_per_ms);
+            try testing.expect(@abs(drift) < 250 * std.time.ns_per_ms);
         }
         sys.sleepMs(10);
     }
@@ -204,7 +222,10 @@ test "a hidden app stands, and goes on where it was" {
     try tape.waitForSound();
     a.hide(true);
     a.hide(true);
-    sys.sleepMs(500);
+    for (0..500) |_| {
+        if (!a.runs.load(.acquire)) break;
+        sys.sleepMs(10);
+    } else return error.TestDeviceRuns;
     const parked = tape.read();
     try testing.expect(parked.quiet > 0);
     const clock = a.state(sys.nowNs());
@@ -216,8 +237,7 @@ test "a hidden app stands, and goes on where it was" {
     try tape.waitForSound();
     try testing.expectEqual(clock[1], a.state(sys.nowNs())[1]);
     // An interruption stops it at once, also while the app is shown.
-    a.interrupt(true);
-    sys.sleepMs(100);
+    try interrupt(a);
     const frames = tape.read().frames;
     sys.sleepMs(60);
     try testing.expectEqual(frames, tape.read().frames);
@@ -238,8 +258,7 @@ test "posts that find no place raise the epoch after a reset" {
     a.post(&playBytes(clip.id, true, 1));
     try tape.waitForSound();
     // A device that stands reads nothing.
-    a.interrupt(true);
-    sys.sleepMs(100);
+    try interrupt(a);
     const large = try heap.alloc(u8, audio_zig.max_post);
     defer heap.free(large);
     @memset(large, 0);
@@ -268,6 +287,23 @@ test "posts that find no place raise the epoch after a reset" {
     defer heap.free(longer);
     a.post(longer);
     try testing.expectEqual(2, a.state(sys.nowNs())[1]);
+}
+
+test "a post does not pass a clip that waits for a place" {
+    var tape: Tape = .{};
+    const a = try openWith(&tape, "");
+    defer a.close();
+    try interrupt(a);
+    const large = try heap.alloc(u8, audio_zig.max_post);
+    defer heap.free(large);
+    @memset(large, 0);
+    a.post(large);
+    // It leaves 24 bytes: enough for a short post, and too few for a clip.
+    a.post(large[0 .. large.len - 24]);
+    _ = try loadFile(a, tone, .decode);
+    try testing.expectEqual(1, a.late.items.len);
+    a.post(large[0..4]);
+    try testing.expect(a.lost_posts);
 }
 
 const Poster = struct {

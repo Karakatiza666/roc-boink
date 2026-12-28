@@ -70,6 +70,12 @@ const Host = struct {
         return error.TestNoAnswer;
     }
 
+    fn statusOf(h: *Host, ticket: u64) !u16 {
+        const a = try h.wait(ticket);
+        defer a.deinit();
+        return a.status;
+    }
+
     fn call(h: *Host, kind: u32, num: u64, text: []const u8, body: []const u8) !Answer {
         return h.wait(try h.s.submit(kind, num, text, body, 7));
     }
@@ -234,6 +240,8 @@ test "changed files" {
     try h.expect(200, "", 144, old, "0 100 100 raw", "");
     try h.expect(200, "", 144, new, "0 3 3 raw", "");
     try h.expect(9, "past the end", 144, new, "0 100 100 raw", "");
+    h.s.tell(147, old, "");
+    try testing.expectEqual(1, h.s.paths.count());
 
     const first = try h.s.submit(146, 0, "", "", 7);
     while (!h.s.changed("a.png\nb.png")) sys.sleepMs(1);
@@ -243,7 +251,9 @@ test "changed files" {
     // Between two calls of the task.
     try testing.expect(h.s.changed("c"));
     try testing.expect(h.s.changed("d\nc"));
-    try h.expect(200, "c\nd", 146, 0, "", "");
+    const both = try h.call(146, 0, "", "");
+    defer both.deinit();
+    try testing.expectEqualStrings("c\nd", both.text);
     const canceled = try h.s.submit(146, 0, "", "", 7);
     h.s.cancel(canceled);
     try testing.expectEqual(2, (try h.wait(canceled)).status);
@@ -266,6 +276,13 @@ test "sounds" {
     try h.expect(9, "other buses", 153, 0, "mark", "abcd");
     try testing.expectEqual(2, h.s.audioState(sys.nowNs())[0]);
 
+    const mixer = h.s.audio.raw.?;
+    const posted = mixer.queue.written.raw;
+    h.s.tell(156, 5, "none");
+    try testing.expectEqual(posted, mixer.queue.written.raw);
+    h.s.tell(156, media.audio_port, "\x01\x00\x00\x00");
+    try testing.expect(posted < mixer.queue.written.raw);
+
     const clip = try h.call(154, f, all, "");
     defer clip.deinit();
     try testing.expectEqual(200, clip.status);
@@ -283,11 +300,10 @@ test "sounds" {
     const loaded = try h.s.submit(154, f, all, "", 7);
     while (h.wakes.load(.monotonic) == before) sys.sleepMs(1);
     h.s.cancel(loaded);
-    const a = h.s.audio.raw.?;
     for (0..500) |_| {
-        a.clips_lock.lock();
-        const left = a.clip_count;
-        a.clips_lock.unlock();
+        mixer.clips_lock.lock();
+        const left = mixer.clip_count;
+        mixer.clips_lock.unlock();
         if (left == 0) break;
         sys.sleepMs(5);
     } else return error.TestClipStays;
@@ -350,6 +366,10 @@ const Gpu = struct {
     open: std.atomic.Value(i32) = .init(0),
     fail_at: u64 = 0,
     stands: bool = false,
+    /// The last write that gets an answer.
+    stand_after: u64 = std.math.maxInt(u64),
+    /// `submit` gives no ticket.
+    full: bool = false,
     ending: bool = false,
     strangers: u32 = 0,
     thread: sys.Thread = undefined,
@@ -390,6 +410,7 @@ const Gpu = struct {
         std.debug.assert(kind == 145);
         g.lock.lock();
         defer g.lock.unlock();
+        if (g.full) return 0;
         g.last += 1;
         var w: Write = .{ .ticket = g.last, .text = undefined, .text_len = text_len, .body = body[0..body_len], .release = release, .ctx = ctx, .token = token };
         @memcpy(w.text[0..text_len], text[0..text_len]);
@@ -415,7 +436,7 @@ const Gpu = struct {
     fn run(g: *Gpu) void {
         while (true) {
             g.lock.lock();
-            while (!g.ending and (g.stands or g.queue.items.len == 0)) g.turn.wait(&g.lock);
+            while (!g.ending and (g.stands or g.queue.items.len == 0 or g.queue.items[0].ticket > g.stand_after)) g.turn.wait(&g.lock);
             if (g.ending) return g.lock.unlock();
             const w = g.queue.orderedRemove(0);
             const text = w.text[0..w.text_len];
@@ -572,6 +593,8 @@ test "uploads that do not fit" {
     g.fail_at = g.last + 3;
     const large = try h.give(try zeros(&g, 2_000_000));
     try h.expect(11, "lost", 145, large, "0 2000000 2000000 raw\trange 8 0", "");
+    g.full = true;
+    try h.expect(8, "", 145, large, "0 4 4 raw\trange 8 0", "");
     try testing.expectEqual(0, h.s.picture_bytes);
 }
 
@@ -615,6 +638,8 @@ test "the budget of a frame" {
     try testing.expectEqual(2, (try h.wait(tickets[3])).status);
     // A host that stops drawing does not stop the uploads.
     for (tickets[0..3]) |t| try testing.expectEqual(200, (try h.wait(t)).status);
+    sys.sleepMs(100);
+    try testing.expectEqual(9_000_000, Sent.count(&g));
 }
 
 test "a GPU service that stops, or stands, does not hold the host" {
@@ -634,8 +659,33 @@ test "a GPU service that stops, or stands, does not hold the host" {
     try testing.expectEqual(2, (try h.wait(canceled)).status);
     try testing.expect(h.s.take(waits) == null);
     try testing.expect(!h.s.gpuAnswer(12345));
+    h.s.setGpu(g.door());
+    const large = try h.give(try zeros(&g, 8_000_000));
+    g.texture = "texture 1000 2000 1 1 4 1 17 Rgba8";
+    g.lock.lock();
+    g.stands = false;
+    g.turn.broadcast();
+    g.lock.unlock();
+    // 6 when it had begun with the old service. Else the new one has another texture for it.
+    const second = try h.statusOf(waits);
+    try testing.expect(second == 6 or second == 9);
+    try h.expect(200, "", 145, large, "0 8000000 8000000 raw\trect 7 0 0 0 1000 2000 0", "");
+    g.lock.lock();
+    g.stand_after = g.last + 2;
+    g.lock.unlock();
+    const parts = try h.s.submit(145, large, "0 8000000 8000000 raw\trect 7 0 0 0 1000 2000 0", "", 7);
+    sys.sleepMs(50);
+    g.lock.lock();
+    const sent = g.last;
+    g.lock.unlock();
+    // Another GPU service does not know the handles of the old one, so it gets no more parts.
+    h.s.setGpu(g.door());
+    try testing.expectEqual(6, try h.statusOf(parts));
+    try testing.expectEqual(sent, g.last);
+    const refused = try h.s.submit(145, f, text, "", 7);
+    sys.sleepMs(20);
     g.stop();
-    try testing.expectEqual(6, (try h.wait(waits)).status);
+    try testing.expectEqual(6, try h.statusOf(refused));
     try h.expect(6, "", 145, f, text, "");
 }
 
