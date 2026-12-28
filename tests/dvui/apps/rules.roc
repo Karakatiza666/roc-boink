@@ -93,7 +93,8 @@ compute! = |io| {
 		io.yield!()?
 		$i = $i + 1
 	}
-	io.write!(|m| { ..m, sum: $s })
+	sum = $s
+	io.write!(|m| { ..m, sum })
 	Ok({})
 }
 
