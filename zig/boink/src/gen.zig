@@ -13,6 +13,7 @@ const schemam = @import("schema.zig");
 const knownm = @import("known.zig");
 const loadsm = @import("loads.zig");
 const jsfilem = @import("jsfile.zig");
+const pkgfilem = @import("pkgfile.zig");
 const near = @import("near.zig");
 const Schema = schemam.Schema;
 const Diag = diagm.Diag;
@@ -1737,6 +1738,8 @@ pub const Options = struct {
     comps: ?scopem.Components = null,
     /// The files beside this one, for the components of `.js` files (jsfile.zig). Null: there are none.
     js: ?jsfilem.Files = null,
+    /// For the paths of files of npm packages in the attributes (pkgfile.zig). Null: such a path stays.
+    npm: ?pkgfilem.Files = null,
     /// A plugin's map of this template (PL1, srcmap.zig): the template is the plugin's output
     /// and `upstream.source` (`Post.md`) its source. Each map line and each `# file:line:col`
     /// comment then names the plugin's source. Null: the template is the source.
@@ -19305,7 +19308,9 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     // NEAR NAME reads the user's text: the load pass moves the scripts.
     const user_scripts = try a.dupe(parse.Script, file.scripts);
     const loaded = try lowerLoads(a, src0, &file, opts, diag);
-    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = loaded.src, .file = &file, .files = files, .schema = opts.schema }) else .{ .src = loaded.src };
+    // Before the components of `.js` files, which get their attributes as one record.
+    const named = if (opts.npm) |files| try pkgfilem.lower(.{ .a = a, .diag = diag, .src = loaded.src, .file = &file, .files = files, .schema = opts.schema }) else loaded.src;
+    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema }) else .{ .src = named };
     const src = js.src;
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);

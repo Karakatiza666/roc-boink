@@ -285,16 +285,13 @@ const P = struct {
     /// `t` at the end of the tail, told at the place `src` of the user.
     fn wrote(p: *P, src: u32, t: []const u8) E!Span {
         const at: u32 = @intCast(p.out.items.len);
-        try p.in.diag.tail.append(p.a, .{ .at = at, .src = p.in.diag.origin(src), .len = 1 });
-        try p.out.appendSlice(p.a, t);
+        try p.in.diag.addTail(&p.out, src, t);
         return .{ .start = at, .end = @intCast(p.out.items.len) };
     }
 
     /// The user's text at `s`, at the end of the tail.
     fn copy(p: *P, s: Span) E!void {
-        try p.in.diag.tail.append(p.a, .{ .at = @intCast(p.out.items.len), .src = p.in.diag.origin(s.start), .len = s.end - s.start });
-        try p.out.ensureUnusedCapacity(p.a, s.end - s.start);
-        p.out.appendSliceAssumeCapacity(p.out.items[s.start..s.end]);
+        try p.in.diag.copyTail(&p.out, s.start, s.end);
     }
 
     /// The attribute `name="value"`.

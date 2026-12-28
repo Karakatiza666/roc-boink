@@ -1,0 +1,9 @@
+<script lang="roc">
+import Note
+</script>
+
+<main>
+	<h1>Guide</h1>
+	<img id="sun" src={"../../node_modules/@acme/icons/sun.svg"} alt="">
+	<Note />
+</main>

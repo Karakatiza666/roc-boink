@@ -82,6 +82,7 @@ const foldersm = @import("folders.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const mainm = @import("main.zig");
 const bundlem = @import("bundle.zig");
+const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
@@ -539,6 +540,9 @@ const Dev = struct {
         // A plugin's virtual module (PL1b) is compared as a template: its name, no extension.
         try names.appendSlice(a, d.watch.virtual);
         if (names.items.len != d.base.count()) return false;
+        // The template of a web app needs `Build.roc` for the URL of a file of a package.
+        const app_flag = try std.fmt.allocPrint(a, "--app={s}", .{d.app});
+        const roc_flag = try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()});
         for (names.items) |f| {
             const mod = try moduleOf(a, &d.watch, f) orelse return false;
             const old = d.base.get(mod) orelse return false;
@@ -547,14 +551,15 @@ const Dev = struct {
             // the transform cache), then compiles the output; a virtual module: its `load`,
             // after `update` with the claimed files that changed since the build.
             const argv: []const []const u8 = if (std.mem.endsWith(u8, f, ".boink"))
-                (if (d.host == .dvui) &.{ d.self, "emit", "--target=dvui-dev", file } else &.{ d.self, "emit", file })
+                (if (d.host == .dvui) &.{ d.self, "emit", "--target=dvui-dev", file } else if (d.host == .web) &.{ d.self, "emit", app_flag, roc_flag, file } else &.{ d.self, "emit", file })
             else
-                &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), file };
+                &.{ d.self, "emit", app_flag, roc_flag, file };
             const res = std.process.run(a, io, .{
                 .argv = argv,
                 .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
             }) catch return false;
             if (!(res.term == .exited and res.term.exited == 0)) return false;
+            if (!try d.hasPackageFiles(a, res.stdout)) return false;
             const new = try markup.split(a, res.stdout) orelse return false;
             if (!std.mem.eql(u8, mod, root)) {
                 if (!markup.same(old, new)) {
@@ -577,6 +582,22 @@ const Dev = struct {
         try d.post(.{ .specs = .{ .build = d.good, .seq = d.markups, .data = text } });
         // The source is the running build's code again, so the report goes.
         if (d.failed) try d.clearError();
+        return true;
+    }
+
+    /// Whether the server has each file of an npm package that the module `text` names. A new one comes into
+    /// the site with a build.
+    fn hasPackageFiles(d: *Dev, a: std.mem.Allocator, text: []const u8) !bool {
+        if (d.host != .web) return true;
+        var at: usize = 0;
+        const word = sitem.boink_dir ++ "/";
+        while (std.mem.indexOfPos(u8, text, at, word)) |p| {
+            at = p + word.len;
+            const stop = std.mem.indexOfAnyPos(u8, text, at, "\"\\#?, ") orelse text.len;
+            // Another text with this word is the app's own.
+            if (!pkgfilem.isName(text[at..stop])) continue;
+            Io.Dir.cwd().access(d.io, try std.fs.path.join(a, &.{ d.out, "site", sitem.dev_npm_dir, text[p..stop] }), .{}) catch return false;
+        }
         return true;
     }
 
@@ -1012,6 +1033,9 @@ pub const Watch = struct {
 /// The files in the bundle of the component files (bundle.zig), a line for each: `<stage>/js-files`.
 const sources_file = "js-files";
 
+/// The files of npm packages that the templates name (main.zig `writeNpmList`): `<stage>/npm-files`.
+pub const npm_file = "npm-files";
+
 /// Record `sources` for `watchOf`. After a failed build the files of the last good one stay, because
 /// the messages name only some of the files.
 pub fn writeSources(a: std.mem.Allocator, io: Io, stage_dir: []const u8, sources: []const []const u8, failed: bool) !void {
@@ -1073,6 +1097,12 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
         try code.append(a, try bundlem.packagesDir(a, app_dir));
         var files = std.mem.tokenizeScalar(u8, text, '\n');
         while (files.next()) |f| if (std.mem.indexOfScalar(u8, f, '/') != null) try code.append(a, try std.fs.path.join(a, &.{ app_dir, f }));
+    } else |_| {}
+    // The files of packages that the templates name, and the packages, one of which can be missing.
+    if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, npm_file }), a, .limited(16 << 20))) |text| {
+        try code.append(a, try bundlem.packagesDir(a, app_dir));
+        var lines = std.mem.tokenizeScalar(u8, text, '\n');
+        while (lines.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| try code.append(a, try std.fs.path.join(a, &.{ app_dir, l[tab + 1 ..] }));
     } else |_| {}
     w.code = code.items;
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;

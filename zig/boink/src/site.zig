@@ -43,6 +43,7 @@
 const std = @import("std");
 const bundlem = @import("bundle.zig");
 const jsfilem = @import("jsfile.zig");
+const pkgfilem = @import("pkgfile.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const devserve = @import("devserve.zig");
@@ -127,6 +128,9 @@ fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
 /// The directory of the component files in the site of `boink dev`.
 pub const dev_js_dir = boink_dir ++ "/js";
 
+/// The directory of `Made.npm` in the site of `boink dev`. Not the place of its URLs.
+pub const dev_npm_dir = "npm";
+
 /// A component of a `.js` file (jsfile.zig).
 pub const Component = struct {
     /// `Chart` for the file `Chart.js`.
@@ -154,13 +158,16 @@ fn bundled(m: *Maker, mode: bundlem.Mode) !?bundlem.Made {
     try m.out.appendSlice(m.a, b.messages);
     m.errors += b.errors;
     m.sources = b.sources;
+    m.bundled = b.packages;
     return if (b.errors > 0) null else b;
 }
 
-/// The text of `npm-licenses.txt`; null when the bundle has no package.
-fn licensesOf(m: *Maker, b: bundlem.Made) !?[]const u8 {
-    if (b.packages.len == 0) return null;
-    const l = try bundlem.licenses(m.a, m.io, m.in.app_dir, b.packages);
+/// The text of `npm-licenses.txt`, for the packages in the bundle and those of the files that the app
+/// names; null when there is no package.
+fn licensesOf(m: *Maker) !?[]const u8 {
+    const packages = try m.npm.packages(m.bundled);
+    if (packages.len == 0) return null;
+    const l = try bundlem.licenses(m.a, m.io, m.in.app_dir, packages);
     try m.out.appendSlice(m.a, l.messages);
     return l.text;
 }
@@ -186,7 +193,6 @@ fn placeComponents(m: *Maker) !void {
         c.js = try componentUrl(m, e.js, dataOf(b.files, e.js));
         if (e.css) |css| c.css = try componentUrl(m, css, dataOf(b.files, css));
     }
-    if (!m.in.dev) if (try licensesOf(m, b)) |text| try m.put(licenses_file, text, "");
 }
 
 const licenses_file = "npm-licenses.txt";
@@ -255,6 +261,9 @@ pub const Input = struct {
     exported: ?*const exportm.Exported = null,
     /// The components of `.js` files that the wasm uses (`usedAddons`).
     components: []const Component = &.{},
+    /// The files of npm packages that the templates name (pkgfile.zig). Null: none, or `Web.single`,
+    /// whose templates have the files themselves.
+    npm: ?*pkgfilem.Store = null,
 };
 
 pub const File = struct { path: []const u8, data: []const u8 };
@@ -281,6 +290,8 @@ pub const Made = struct {
     empty_404: bool = false,
     /// boink wrote `sitemap.xml` (the `origin` of `.export`).
     sitemap: bool = false,
+    /// The files of npm packages, and those of `www/` that name one: `boink dev` serves them from here.
+    npm: []const []const u8 = &.{},
 };
 
 const Maker = struct {
@@ -296,6 +307,30 @@ const Maker = struct {
     /// A `Web.single` file: no host configs, so `www/hosts/` and the names of host configs are files like any.
     single: bool = false,
     sources: []const []const u8 = &.{},
+    /// The packages of the bundle.
+    bundled: []const []const u8 = &.{},
+    npm: *pkgfilem.Store,
+
+    /// The Maker of `in`, whose files of packages are `mode`.
+    fn of(a: Allocator, io: Io, in: Input, mode: pkgfilem.Mode) !Maker {
+        const npm = in.npm orelse try a.create(pkgfilem.Store);
+        if (in.npm == null) npm.* = .{ .a = a, .io = io, .app_dir = in.app_dir, .mode = mode };
+        return .{ .a = a, .io = io, .in = in, .npm = npm };
+    }
+
+    fn told(m: *Maker) !void {
+        const said = m.npm.take();
+        try m.out.appendSlice(m.a, said.text);
+        m.errors += said.errors;
+    }
+
+    /// What `boink dev` watches: the files of the bundle and of packages.
+    fn watched(m: *Maker) ![]const []const u8 {
+        var all: std.ArrayList([]const u8) = .empty;
+        try all.appendSlice(m.a, m.sources);
+        for (m.npm.files.items) |f| try all.append(m.a, f.path);
+        return all.items;
+    }
 
     fn fail(m: *Maker, file: []const u8, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
         var d: diagm.Diag = .{ .gpa = m.a, .file = file, .src = "" };
@@ -326,7 +361,7 @@ fn workerSrc(platform: Platform) []const u8 {
 }
 
 /// The first 8 hex digits of the SHA-256 of `data`.
-fn hash8(a: Allocator, data: []const u8) ![]const u8 {
+pub fn hash8(a: Allocator, data: []const u8) ![]const u8 {
     var sum: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(data, &sum, .{});
     return try std.fmt.allocPrint(a, "{x}", .{sum[0..4]});
@@ -338,19 +373,52 @@ fn hashed(a: Allocator, stem: []const u8, data: []const u8, ext: []const u8) ![]
 }
 
 /// Where the URLs of a shell start: `` (relative) or the base with its `/`.
-fn prefixOf(a: Allocator, in: Input) ![]const u8 {
-    if (in.statics == null and std.mem.eql(u8, in.web.base, "/")) return "";
-    if (std.mem.eql(u8, in.web.base, "/")) return "/";
-    return try std.fmt.allocPrint(a, "{s}/", .{in.web.base});
+pub fn prefixOf(a: Allocator, web: pluginm.Web, routed: bool) ![]const u8 {
+    if (std.mem.eql(u8, web.base, "/")) return if (routed) "/" else "";
+    return try std.fmt.allocPrint(a, "{s}/", .{web.base});
+}
+
+/// The files of `www/` with the URLs of the files of packages that a stylesheet or the template names. Gives
+/// the paths of the stylesheets that changed. `prefix`: where the URLs of the shell start.
+fn nameFiles(m: *Maker, prefix: []const u8, template: *?[]const u8, www: []File) ![]const []const u8 {
+    const a = m.a;
+    var changed: std.ArrayList([]const u8) = .empty;
+    for (www) |*f| if (std.mem.endsWith(u8, f.path, ".css") and pkgfilem.mayName(f.data)) {
+        // Relative URLs, which are right under each base.
+        var up: std.ArrayList(u8) = .empty;
+        for (f.path) |c| if (c == '/') try up.appendSlice(a, "../");
+        const css = try m.npm.css(try bundlem.cat(a, &.{ "www/", f.path }), f.data, try bundlem.cat(a, &.{ up.items, boink_dir, "/" }), null);
+        if (css.ptr != f.data.ptr) try changed.append(a, f.path);
+        f.data = css;
+    };
+    if (template.*) |t| if (pkgfilem.mayName(t)) {
+        template.* = try pkgfilem.html(m.npm, "www/index.html", t, try bundlem.cat(a, &.{ prefix, boink_dir, "/" }));
+    };
+    try m.told();
+    return changed.items;
+}
+
+/// `boink check`: the messages about the files of packages that `www/index.html` and the stylesheets of
+/// `www/` name.
+pub fn checkWww(a: Allocator, io: Io, app_dir: []const u8) !pkgfilem.Store.Messages {
+    var m: Maker = try .of(a, io, .{ .app_dir = app_dir, .name = "", .wasm = "", .platform = .{ .runtime = "" } }, .site);
+    var www: std.ArrayList(File) = .empty;
+    var template: ?[]const u8 = null;
+    try walkWww(&m, try std.fs.path.join(a, &.{ app_dir, "www" }), "", &template, &www);
+    // The build tells the messages of the walk.
+    m.out = .empty;
+    m.errors = 0;
+    _ = try nameFiles(&m, "", &template, www.items);
+    return .{ .text = m.out.items, .errors = m.errors };
 }
 
 /// The site of `in`: the files and the messages. `.errors > 0` writes nothing.
 pub fn make(a: Allocator, io: Io, all: Input) !Made {
-    var m: Maker = .{ .a = a, .io = io, .in = try usedAddons(a, io, all) };
+    var m: Maker = try .of(a, io, try usedAddons(a, io, all), .site);
     try placeComponents(&m);
     const in = m.in;
     const rel = in.statics == null and std.mem.eql(u8, in.web.base, "/");
-    const prefix = try prefixOf(a, in);
+    const prefix = try prefixOf(a, in.web, in.statics != null);
 
     // The hashed files of `_boink/`.
     const runtime_name = if (in.dev) "runtime.js" else try hashed(a, "runtime", in.platform.runtime, "js");
@@ -365,6 +433,16 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     var www: std.ArrayList(File) = .empty;
     const www_dir = if (std.mem.eql(u8, in.app_dir, ".")) "www" else try std.fs.path.join(a, &.{ in.app_dir, "www" });
     try walkWww(&m, www_dir, "", &template, &www);
+    var npm: std.ArrayList([]const u8) = .empty;
+    try npm.appendSlice(a, try nameFiles(&m, prefix, &template, www.items));
+    for (m.npm.files.items) |f| {
+        const path = try bundlem.cat(a, &.{ boink_dir, "/", f.name });
+        // Two packages can have the same file.
+        if (f.name.len == 0 or m.names.contains(path)) continue;
+        try m.put(path, f.data, "");
+        try npm.append(a, path);
+    }
+    if (!in.dev and m.errors == 0) if (try licensesOf(&m)) |text| try m.put(licenses_file, text, "");
 
     // The shell.
     const shell: []const u8 = blk: {
@@ -395,7 +473,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
             \\
         , .{ tags.csp, in.name, tags.links, try std.mem.concat(a, u8, &.{ css.items, tags.script }) });
     };
-    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = m.sources };
+    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = try m.watched() };
 
     // A route whose `pages` a static export writes has no rewrite: another value is a 404.
     var dynamics: std.ArrayList(hostsm.Pattern) = .empty;
@@ -474,7 +552,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         for (hosts_made.site) |f| try m.put(f.path, f.data, "");
     }
     for (www.items) |f| try m.put(f.path, f.data, try std.fs.path.join(a, &.{ www_dir, f.path }));
-    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = m.sources };
+    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = try m.watched() };
     std.mem.sort(File, m.files.items, {}, struct {
         fn lt(_: void, x: File, y: File) bool {
             return std.mem.lessThan(u8, x.path, y.path);
@@ -488,7 +566,8 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     return .{
         .files = m.files.items,
         .messages = m.out.items,
-        .sources = m.sources,
+        .sources = try m.watched(),
+        .npm = npm.items,
         .exported = in.exported != null,
         .unrendered = unrendered.items,
         .empty_404 = if (in.exported) |x| x.lost == null else true,
@@ -815,7 +894,7 @@ fn stripExports(m: *Maker, file: []const u8, text: []const u8) !?Stripped {
 }
 
 /// `text` with each `needle` written `with`.
-fn replaceAll(a: Allocator, text: []const u8, needle: []const u8, with: []const u8) ![]const u8 {
+pub fn replaceAll(a: Allocator, text: []const u8, needle: []const u8, with: []const u8) ![]const u8 {
     if (std.mem.indexOf(u8, text, needle) == null) return text;
     var o: std.ArrayList(u8) = .empty;
     var at: usize = 0;
@@ -829,7 +908,7 @@ fn replaceAll(a: Allocator, text: []const u8, needle: []const u8, with: []const 
 }
 
 /// `data:` URL of a file of `www/`.
-fn dataUrl(a: Allocator, f: File) ![]const u8 {
+pub fn dataUrl(a: Allocator, f: File) ![]const u8 {
     const enc = std.base64.standard.Encoder;
     const buf = try a.alloc(u8, enc.calcSize(f.data.len));
     return try std.fmt.allocPrint(a, "data:{s};base64,{s}", .{ devserve.mimeType(f.path), enc.encode(buf, f.data) });
@@ -952,11 +1031,16 @@ fn inlineTemplate(a: Allocator, t: []const u8, files: []const File, used: []bool
 /// functions that run when runtime.js asks for them (the first time an op needs one).
 pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     const in = try usedAddons(a, io, all);
-    var m: Maker = .{ .a = a, .io = io, .in = in, .single = true };
+    var m: Maker = try .of(a, io, in, .single);
+    m.single = true;
     var template: ?[]const u8 = null;
     var www: std.ArrayList(File) = .empty;
     const www_dir = if (std.mem.eql(u8, in.app_dir, ".")) "www" else try std.fs.path.join(a, &.{ in.app_dir, "www" });
     try walkWww(&m, www_dir, "", &template, &www);
+    const own_files = www.items.len;
+    _ = try nameFiles(&m, "", &template, www.items);
+    // A stylesheet that the template names becomes a `<style>` as one of `www/` does.
+    for (m.npm.files.items) |f| if (f.name.len > 0) try www.append(a, .{ .path = try bundlem.cat(a, &.{ boink_dir, "/", f.name }), .data = f.data });
     if (template) |t| _ = try checkTemplate(&m, try std.fs.path.join(a, &.{ www_dir, "index.html" }), t);
     const runtime = try stripExports(&m, "runtime.js", in.platform.runtime);
     if (runtime != null and std.mem.indexOf(u8, runtime.?.text, "async function mount(") == null)
@@ -990,8 +1074,8 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     var licenses: []const u8 = "";
     if (bundle) |x| {
         for (x.files) |f| if (std.mem.eql(u8, f.path, bundlem.single_css)) try css.appendSlice(a, f.data);
-        if (try licensesOf(&m, x)) |text| licenses = try std.fmt.allocPrint(a, "<script type=\"text/plain\" id=\"npm-licenses\">\n{s}</script>\n", .{try replaceAll(a, text, "</script", "<\\/script")});
     }
+    if (try licensesOf(&m)) |text| licenses = try std.fmt.allocPrint(a, "<script type=\"text/plain\" id=\"npm-licenses\">\n{s}</script>\n", .{try replaceAll(a, text, "</script", "<\\/script")});
     const style = if (css.items.len == 0) "" else try std.fmt.allocPrint(a, "<style>\n{s}</style>\n", .{try replaceAll(a, css.items, "</style", "<\\/style")});
     const page: ?[]const u8 = if (template) |t| try inlineTemplate(a, t, www.items, used) else null;
 
@@ -1048,7 +1132,7 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     // What the file does not hold: `www/` files that no CSS or template names.
     var rest: std.ArrayList(u8) = .empty;
     var n_rest: usize = 0;
-    for (www.items, used) |f, u| if (!u) {
+    for (www.items[0..own_files], used[0..own_files]) |f, u| if (!u) {
         try rest.print(a, "{s}`{s}`", .{ if (n_rest == 0) "" else ", ", f.path });
         n_rest += 1;
     };
@@ -1170,8 +1254,9 @@ fn removeOld(a: Allocator, io: Io, out_dir: []const u8, olds: []const []const u8
         var up = std.fs.path.dirname(l);
         while (up) |u| : (up = std.fs.path.dirname(u)) try dirs.append(a, try std.fs.path.join(a, &.{ out_dir, u }));
     }
-    // Deepest first; a directory with a file of the user's stays.
-    std.mem.sort([]const u8, dirs.items, {}, struct {
+    // Deepest first; a directory with a file of the user's stays. (The code of `std.mem.sort` for one more
+    // `lessThan` is 15 KB.)
+    std.sort.heap([]const u8, dirs.items, {}, struct {
         fn lt(_: void, x: []const u8, y: []const u8) bool {
             return x.len > y.len;
         }
@@ -1440,7 +1525,7 @@ test "site: the template gets boink's tags before </head>, its own CSP is kept, 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var m: Maker = .{ .a = a, .io = std.testing.io, .in = testIn(null, .{}) };
+    var m: Maker = try .of(a, std.testing.io, testIn(null, .{}), .site);
     const tags = try tagsOf(a, "", "runtime.x.js", "app.y.wasm", "_boink/boot.js", null, "");
     const ok = (try spliceTemplate(&m, "www/index.html", "<html><head><title>T</title></head><body><div id=\"app\"></div></body></html>", tags)).?;
     try std.testing.expect(std.mem.indexOf(u8, ok, "<title>T</title><meta http-equiv=\"Content-Security-Policy\"") != null);
