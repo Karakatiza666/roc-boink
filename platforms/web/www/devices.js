@@ -6,8 +6,10 @@
 // `(k, num, text, body, task, ac)` of kinds 157 (labels) and 158 (facts): [status, text] or a
 // promise of it.
 //
-// `service(canvas, root)`, for game.js, makes the host service of port 0x80000002 when a frame loop
-// starts: `{ post, fill }` ("Host services" in game.js). `canvas()` is the surface element or null.
+// `service(canvas, root, controls)`, for game.js, makes the host service of port 0x80000002 when a
+// frame loop starts: `{ post, fill }` ("Host services" in game.js). `canvas()` is the surface element
+// or null, and `controls` the module of controls.js. The mark of this file for `Controls` contains
+// the one of controls.js. A game with core Facts alone has no controls.js and needs no service.
 // `post(bytes)` takes the rumble and focus records of `Controls.port`. `fill(fixed, vsync, canvas,
 // width, height)` runs after controls.js filled words 14 to 36 of `fixed`. Its words are 37 to 182
 // (word i of the input block is word 14 + i of `fixed`), and bit 1 and up of word 36.
@@ -27,11 +29,8 @@
 //   finger.
 // - The rotation words (38, 39) are 0.
 
-// A copy of the key codes and of the text field test of controls.js: an add-on has no `import`,
-// and controls.js has a size limit. device_web.mjs checks that both read the same keys.
-const series = (prefix, first, count) => Array.from({ length: count }, (_, i) => prefix + (first + i));
-const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...series('Digit', 0, 10), ...series('Numpad', 0, 10), ...series('F', 1, 12), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' '), ...series('F', 13, 12), ...'IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
-const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
+// `KEYS` and `typing` of controls.js, which `service` gets: an add-on has no `import`.
+let KEYS, typing;
 
 // Word indices in `fixed`, each 14 + the word of the input block.
 const FLAGS = 36, KEYS_RELEASED = 37, BUTTONS_RELEASED = 41, WHEEL = 42, NOTCHES = 45, SURFACE = 46,
@@ -205,7 +204,8 @@ function focusAction(action) {
   to?.focus({ focusVisible: true });
 }
 
-export function service(canvas, root) {
+export function service(canvas, root, controls) {
+  ({ KEYS, typing } = controls);
   // What is held. `down` has key bits, `mouse` button bits, `virtual` maps a pointer id to a
   // control number, and `touches` are the slots. `raw`: the buttons of the last mouse event.
   const down = new Set();

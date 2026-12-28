@@ -67,7 +67,7 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "devices", "assets", "text", "audio", "saves", "pages", "js" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "send", "render", "controls", "devices", "assets", "pictures", "text", "audio", "saves", "pages", "js" };
 
 /// The other files of an add-on in `www/`, `<add-on>.<rest>`. In a site each has the hash of the
 /// `.js` file in its name (`audio.<h>.js`, `audio.<h>.mixer.wasm`), so the add-on can make its URL
@@ -83,6 +83,8 @@ const marked_addons = [_]MarkedAddon{
     // `Gpu.submit!`. So either mark gives both, and a page loads game.js only when it needs it.
     .{ .name = "gpu", .marks = &.{ "boink:core.GpuDevice.open!", "boink:core.Frame.loop" } },
     .{ .name = "game", .marks = &.{ "boink:core.GpuDevice.open!", "boink:core.Frame.loop" } },
+    // game.js loads it at the first `Gpu.send!`.
+    .{ .name = "send", .marks = &.{"boink:core.GpuDevice.open!"} },
     // Core Render, `GpuDevice.sampler!` and `GpuDevice.target!`.
     .{ .name = "render", .marks = &.{"boink:core.Render"} },
     .{ .name = "jobs", .marks = &.{"boink:core.Worker.submit!"} },
@@ -91,6 +93,8 @@ const marked_addons = [_]MarkedAddon{
     .{ .name = "devices", .marks = &.{ "boink:core.Controls+devices", "boink:core.Facts" } },
     // The pixels of `TextRaster` are a file that `Asset.upload!` reads.
     .{ .name = "assets", .marks = &.{ asset_mark, "boink:core.TextRaster" } },
+    // assets.js loads it at the first picture or mip level.
+    .{ .name = "pictures", .marks = &.{ asset_mark, "boink:core.TextRaster" } },
     .{ .name = "text", .marks = &.{"boink:core.TextRaster"} },
     .{ .name = "audio", .marks = &.{"boink:core.Audio.open!"} },
     .{ .name = "saves", .marks = &.{"boink:core.Saves"} },
@@ -1761,6 +1765,7 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
         .addons = &.{
             .{ .name = "devices", .text = "export function devices() {}\n" },
             .{ .name = "assets", .text = "export function assets() {\n  return import.meta.url;\n}\n" },
+            .{ .name = "pictures", .text = "export function pixels() {}\n" },
             .{ .name = "text", .text = "export function text() {}\n" },
             .{ .name = "audio", .text = "export function audio() {}\n", .parts = &.{.{ .path = "mixer.wasm", .data = "mix" }} },
             .{ .name = "saves", .text = "export function saves() {}\n" },
@@ -1773,8 +1778,8 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
         .{ .wasm = "boink:core.Controls", .addons = "" },
         .{ .wasm = "boink:core.Controls+devices", .addons = "devices " },
         .{ .wasm = "boink:core.Facts", .addons = "devices " },
-        .{ .wasm = "boink:core.Asset.open!", .addons = "assets " },
-        .{ .wasm = "boink:core.TextRaster", .addons = "assets text " },
+        .{ .wasm = "boink:core.Asset.open!", .addons = "assets pictures " },
+        .{ .wasm = "boink:core.TextRaster", .addons = "assets pictures text " },
         .{ .wasm = "boink:core.Saves", .addons = "saves " },
         .{ .wasm = "boink:core.Audio.open!", .addons = "audio ", .workers = "worker-src 'self';" },
         .{ .wasm = "boink:core.Audio.open! boink:core.Worker.submit!", .addons = "audio jobs ", .workers = "worker-src 'self' blob:;" },

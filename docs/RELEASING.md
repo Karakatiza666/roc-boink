@@ -56,7 +56,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | File | Made by |
 |---|---|
 | `roc-boink-runtime.js`, the browser runtime a page hosts | `scripts/release.sh` |
-| The 14 add-ons of the runtime (`roc-boink-router.js` to `roc-boink-saves.js`), for a hand-written page: its mount option `addons` names them. All are stripped of comments like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
+| The 16 add-ons of the runtime (`roc-boink-router.js` to `roc-boink-saves.js`), for a hand-written page: its mount option `addons` names them. All are stripped of comments like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
 | `manifest.json`: version, commit, Roc version, base URL, and the name, hash, file, URL, sha256 and size of every bundle, the runtime and the archives | `scripts/release.sh`; the platform and tools steps add their rows |
 | `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
 | `urls.txt`: one line for each bundle that an app header names, the name then the URL | `scripts/release.sh`; the platform steps add their rows |
@@ -82,10 +82,12 @@ These ten files are uploaded beside `roc-boink-runtime.js`. Each add-on is loade
 | `roc-boink-gpu.js` | The runtime, at the first call of a GPU kind (`GpuDevice` and `Gpu`, kinds 120 to 131) | the wasm has `boink:core.GpuDevice.open!` or `boink:core.Frame.loop` |
 | `roc-boink-jobs.js` | The runtime, at the first job (core `Worker`, kinds 140 to 142) | the wasm has `boink:core.Worker.submit!` |
 | `roc-boink-game.js` | `roc-boink-gpu.js`, for the command list (kinds 136 and 137) and the frame loop (core `Frame`) | the wasm has `boink:core.Frame.loop` or `boink:core.GpuDevice.open!` |
+| `roc-boink-send.js` | `roc-boink-game.js`, at the first `Gpu.send!` or `Gpu.wait!` | the wasm has `boink:core.GpuDevice.open!` |
 | `roc-boink-render.js` | `roc-boink-gpu.js`, for the render kinds 132 to 135 (core `Render`, `GpuDevice.sampler!`, `GpuDevice.target!`) | the wasm has `boink:core.Render` |
 | `roc-boink-controls.js` | `roc-boink-game.js`, before the first turn of the frame loop (core `Controls`) | the wasm has `boink:core.Controls` |
 | `roc-boink-devices.js` | `roc-boink-game.js`, before the first turn of the frame loop, and the runtime, at the first call of core `Facts` or `Controls.labels!` (kinds 157 and 158) | the wasm has `boink:core.Controls+devices` or `boink:core.Facts` |
 | `roc-boink-assets.js` | The runtime, at the first call of core `Asset` (kinds 143 to 147) | the wasm has `boink:core.Asset.open!` or `boink:core.TextRaster` |
+| `roc-boink-pictures.js` | `roc-boink-assets.js`, at the first picture (PNG, JPEG, WebP) or mip level of core `Asset` | as `roc-boink-assets.js` |
 | `roc-boink-text.js` | The runtime, at the first call of core `TextRaster` (kind 149) | the wasm has `boink:core.TextRaster` |
 | `roc-boink-audio.js` | The runtime, at the first call of core `Audio` (kinds 153 to 156) | the wasm has `boink:core.Audio.open!` |
 | `roc-boink-saves.js` | The runtime, at the first call of core `Saves` (kind 159) | the wasm has `boink:core.Saves` |
@@ -478,7 +480,7 @@ gh release create VERSION -R Karakatiza666/roc-boink --draft \
   dist/VERSION/*
 ```
 
-`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles (`rocco` too), the four `boink` archives, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js` and its 14 add-ons (`roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`, `roc-boink-locks.js`, `roc-boink-gpu.js`, `roc-boink-jobs.js`, `roc-boink-game.js`, `roc-boink-render.js`, `roc-boink-controls.js`, `roc-boink-devices.js`, `roc-boink-assets.js`, `roc-boink-text.js`, `roc-boink-audio.js`, `roc-boink-saves.js`), `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, the macOS platform bundle and `manifest-macos.json`, and the iOS platform bundle, `manifest-ios.json` and `header-ios.roc` from section 3. The list is in "What a release holds". Do not rename a file.
+`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles (`rocco` too), the four `boink` archives, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js` and its 16 add-ons (`roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`, `roc-boink-locks.js`, `roc-boink-gpu.js`, `roc-boink-jobs.js`, `roc-boink-game.js`, `roc-boink-send.js`, `roc-boink-render.js`, `roc-boink-controls.js`, `roc-boink-devices.js`, `roc-boink-assets.js`, `roc-boink-pictures.js`, `roc-boink-text.js`, `roc-boink-audio.js`, `roc-boink-saves.js`), `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, the macOS platform bundle and `manifest-macos.json`, and the iOS platform bundle, `manifest-ios.json` and `header-ios.roc` from section 3. The list is in "What a release holds". Do not rename a file.
 
 Check that the draft holds every file, and nothing else:
 

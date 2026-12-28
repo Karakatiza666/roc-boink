@@ -5,9 +5,9 @@
 
 // The keys of core Controls in the order of its bits (the W3C `code` names).
 const series = (prefix, first, count) => Array.from({ length: count }, (_, i) => prefix + (first + i));
-const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...series('Digit', 0, 10), ...series('Numpad', 0, 10), ...series('F', 1, 12), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' '), ...series('F', 13, 12), ...'IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
+export const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...series('Digit', 0, 10), ...series('Numpad', 0, 10), ...series('F', 1, 12), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' '), ...series('F', 13, 12), ...'IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
 // A text field: its keys are typing, not the game's.
-const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
+export const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
 
 // The keys that scroll a page: the surface keeps them for the game while it has the focus or the
 // pointer lock. A chord with Control, Alt or Meta stays the browser's.

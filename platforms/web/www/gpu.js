@@ -156,23 +156,6 @@ export function gpu(files, prefix, root, module, signal, addon) {
     return d;
   }
 
-  // Run `f(device)` in a validation and out-of-memory error scope: its answer, or 9 or 8.
-  async function scoped(d, f) {
-    d.pushErrorScope('out-of-memory');
-    d.pushErrorScope('validation');
-    let r;
-    try {
-      r = await f(d);
-    } catch (e) {
-      r = [9, msg(e)];
-    }
-    const v = await d.popErrorScope();
-    const m = await d.popErrorScope();
-    if (m) return [8, m.message];
-    if (v) return [9, v.message];
-    return r;
-  }
-
   // A new handle `x` with owner text `o`; a task owner frees it at the end of the task's scope.
   function add(x, o, task) {
     const id = next++;
@@ -263,29 +246,40 @@ export function gpu(files, prefix, root, module, signal, addon) {
     }
   }
 
-  async function surface(d, name, task, ac) {
+  // Kind 128, and kind 133 of render.js: the surface of the canvas `name`, once it is laid out.
+  // `t` is the format of a Target surface. Its canvas is the target of a pass, so it has no storage
+  // texture. A Storage surface has no `t`.
+  async function surface(d, name, ac, t) {
     if (names.has(name)) {
       const s = h.get(names.get(name));
-      if (s.t) return [9, 'Target surface'];
-      return [200, `${s.w}\t${s.h}`, undefined, names.get(name)];
+      if (s.t && !t) return [9, 'Target surface'];
+      if (t && !s.t) return [9, `"${name}" is a Storage surface`];
+      return shown(s);
     }
     const find = () => root.querySelector(`canvas[data-gpu="${CSS.escape(name)}"]`);
     if (!(await until(() => find()?.clientWidth > 0 && find().clientHeight > 0, ac))) return [2];
-    if (names.has(name)) return surface(d, name, task, ac);
+    if (names.has(name)) return surface(d, name, ac, t);
     const canvas = find();
     const ctx = canvas.getContext('webgpu');
     if (!ctx) return [9, `the canvas "${name}" has another context`];
-    ctx.configure({ device: d, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
+    ctx.configure({ device: d, format: t ?? 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | (t ? 0 : GPUTextureUsage.COPY_DST), alphaMode: 'opaque' });
+    const pixels = (n) => Math.max(1, Math.round(n * devicePixelRatio));
+    const s = { kind: 'surface', name, canvas, ctx, t, obj: null, w: 0, h: 0, waiters: [], owned: [] };
+    const size = (w, hh) => {
+      if (!t) return sizeTexture(d, s, w, hh);
+      [s.w, s.h] = [w, hh];
+      fit(s);
+    };
     const r = canvas.getBoundingClientRect();
-    const s = { kind: 'surface', name, canvas, ctx, obj: null, w: 0, h: 0, waiters: [], owned: [] };
-    sizeTexture(d, s, Math.max(1, Math.round(r.width * devicePixelRatio)), Math.max(1, Math.round(r.height * devicePixelRatio)));
+    size(pixels(r.width), pixels(r.height));
+    if (t) [canvas.width, canvas.height] = [s.w, s.h];
     // The size in device pixels; a new size makes a new texture and wakes `resized!`.
     s.ro = new ResizeObserver(([e]) => {
       const b = e.devicePixelContentBoxSize?.[0];
-      const w = Math.max(1, b ? b.inlineSize : Math.round(e.contentRect.width * devicePixelRatio));
-      const hh = Math.max(1, b ? b.blockSize : Math.round(e.contentRect.height * devicePixelRatio));
-      if (h.get(id) !== s || (w === s.w && hh === s.h)) return;
-      sizeTexture(d, s, w, hh);
+      const w = b ? Math.max(1, b.inlineSize) : pixels(e.contentRect.width);
+      const hh = b ? Math.max(1, b.blockSize) : pixels(e.contentRect.height);
+      if (h.get(s.id) !== s || (w === s.w && hh === s.h)) return;
+      size(w, hh);
       for (const f of s.waiters.splice(0)) f();
     });
     try {
@@ -293,15 +287,15 @@ export function gpu(files, prefix, root, module, signal, addon) {
     } catch {
       s.ro.observe(canvas);
     }
-    const id = add(s, 'app');
-    names.set(name, id);
+    names.set(name, add(s, 'app'));
     // A surface whose element goes is freed, with what it owns.
     watch ??= new MutationObserver(() => {
       for (const [, sid] of names) if (!h.get(sid).canvas.isConnected) free(sid);
     });
     watch.observe(root, { childList: true, subtree: true });
-    return [200, `${s.w}\t${s.h}`, undefined, id];
+    return shown(s);
   }
+  const shown = (s) => [200, [s.w, s.h, s.t].filter(Boolean).join('\t'), undefined, s.id];
 
   async function pipeline(d, contract, source, layout) {
     if (contract !== 1) return [9, `kernel contract ${contract}: not 1`];
@@ -444,13 +438,15 @@ export function gpu(files, prefix, root, module, signal, addon) {
       for (let i = 1; generate && i < mips; i++) levels.push(halve(levels[i - 1], lv(w, i - 1), lv(hh, i - 1), slices(i - 1), dim === 'D3', px, name.endsWith('Srgb')));
       levels.forEach((l, i) => d.queue.writeTexture({ texture: obj, mipLevel: i }, l, { bytesPerRow: units(w, i) * px, rowsPerImage: units(hh, i) }, [units(w, i) * block, units(hh, i) * block, slices(i)]));
     }
-    if (follow) return [200, `${w}\t${hh}`, undefined, add({ kind: 'texture', obj, dim: kernelDim, make, scale: follow[1] }, o, task)];
-    return [200, '', undefined, add({ kind: 'texture', obj, dim: kernelDim }, o, task)];
+    // `px` and `side`: the bytes of a texel or of a block, and its texels on a side.
+    const x = { kind: 'texture', obj, dim: kernelDim, px, side: block };
+    if (follow) return [200, `${w}\t${hh}`, undefined, add({ ...x, make, scale: follow[1] }, o, task)];
+    return [200, '', undefined, add(x, o, task)];
   }
 
   // What the other add-ons of the page use. game.js and render.js get it with the task of the call,
   // assets.js reads it from the handler.
-  const env = { h, get, device, names, free, fit, addon, lost: () => lost, root, cache: bcache, view, errors, staging };
+  const env = { h, get, device, names, add, surface, scoped, addon, lost: () => lost, root, cache: bcache, view, errors, staging };
   // Kind 127 answers at once (no promise): runtime.js calls it from the plain import js_io.
   const handler = (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
   handler.env = env;
@@ -467,7 +463,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     if (Array.isArray(d)) return d;
     if (k === 120) return [200, adapter, undefined, 1];
     if (lost) return [11, lost];
-    if (k === 128) return surface(d, text, task, ac);
+    if (k === 128) return surface(d, text, ac);
     if (k === 129) {
       const s = get(num, 'surface');
       if (!s) return stale(num);
@@ -555,6 +551,25 @@ function halve(src, w, h, n, volume, px, srgb) {
           out[((z * h2 + y) * w2 + x) * px + c] = Math.round(lin ? toSrgb(m) : m);
         }
   return out;
+}
+
+// Run `f()` in a validation and out-of-memory error scope: its answer, or 9 or 8. The scopes end
+// before the first `await`, so they have only the errors of the calls that `f` makes at once.
+// Several `scoped` can run at the same time.
+async function scoped(d, f) {
+  d.pushErrorScope('out-of-memory');
+  d.pushErrorScope('validation');
+  let r;
+  try {
+    r = f();
+  } catch (e) {
+    r = [9, msg(e)];
+  }
+  const scopes = [d.popErrorScope(), d.popErrorScope()];
+  r = await Promise.resolve(r).catch((e) => [9, msg(e)]);
+  const [v, m] = await Promise.all(scopes);
+  if (m) return [8, m.message];
+  return v ? [9, v.message] : r;
 }
 
 const aborted = (ac) => new Promise((r) => (ac.signal.aborted ? r(false) : ac.signal.addEventListener('abort', () => r(false), { once: true })));
