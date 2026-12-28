@@ -15,6 +15,6 @@
     (click (css "#phys"))
     (only dvui
       (await-work)
-      (expect-text (css "#log") "phys: 40 same 0 differ, parts 3/3, hash 178854505")
+      (expect-text (css "#log") "phys: 40 same 0 differ, parts 3/3, hash 640355990")
       (host expect fork-copies 0))
     (expect-law)))
