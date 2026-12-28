@@ -93,12 +93,21 @@ pub(crate) struct Surf {
     frames: Vec<(Waiter, Queue)>,
 }
 
+/// A `follow!` texture: `scale` times the size of the surface `surface`, as `spec` says.
+pub(crate) struct Follow {
+    surface: u64,
+    scale: f32,
+    spec: TextureSpec,
+}
+
 pub(crate) enum Obj {
     Buffer { buf: wgpu::Buffer, len: u64 },
-    Texture { tex: wgpu::Texture },
+    /// `version`: 0, then a new number for each new texture of a `follow!` (the generation of its
+    /// cached views). `follow`: what `follow!` made it from.
+    Texture { tex: wgpu::Texture, version: u32, follow: Option<Box<Follow>> },
     Sampler(wgpu::Sampler),
     Render { p: wgpu::RenderPipeline, layouts: Vec<wgpu::BindGroupLayout>, groups: Vec<Vec<crate::render::Slot>>, key: String },
-    Group { group: wgpu::BindGroup, dynamic: usize },
+    Group { group: wgpu::BindGroup, dynamic: usize, parts: Box<crate::render::Parts> },
     Pipeline { p: wgpu::ComputePipeline, key: String, wg: u32, binds: Vec<(u32, String, u64)> },
     Surface(Box<Surf>),
     /// A read's mapping buffer, dropped on the main stack.
@@ -239,7 +248,9 @@ pub(crate) fn captured<T>(f: impl FnOnce() -> T) -> Result<T, Reply> {
 /// The features a GPU device asks for, where its adapter has them: timestamps, for the GPU time
 /// of a sent list (`game.rs`).
 pub(crate) fn features() -> wgpu::Features {
-    if mutant("game-no-timestamps") { wgpu::Features::empty() } else { wgpu::Features::TIMESTAMP_QUERY }
+    use wgpu::Features as F;
+    let textures = F::TEXTURE_COMPRESSION_BC | F::TEXTURE_COMPRESSION_ASTC | F::RG11B10UFLOAT_RENDERABLE;
+    if mutant("game-no-timestamps") { textures } else { textures | F::TIMESTAMP_QUERY }
 }
 
 /// The limits a GPU device asks for: wgpu's defaults with the adapter's buffer limits (a 4K
@@ -376,13 +387,15 @@ fn texture_usage(bits: u64) -> wgpu::TextureUsages {
     table.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).fold(U::empty(), |u, (_, f)| u | *f)
 }
 
-/// A texture format of kind 131 by its Roc name (6.4): the wgpu format, bytes per texel (0: a
-/// depth format, no initial data), and what WebGPU core gives besides Sampled and Target, as
-/// hostlib/gpu/table.zig `formats` and gpu.js `FORMATS`: storage, 4 samples, mips made on the CPU
-/// (8-bit formats), sRGB colors.
+/// A texture format of kind 131 by its Roc name (6.4): the wgpu format, bytes per texel or per
+/// block (0: a depth format, no initial data), the side of a block in texels, and what WebGPU core
+/// gives besides Sampled and Target, as hostlib/gpu/table.zig `formats` and gpu.js `FORMATS`:
+/// storage, 4 samples, mips made on the CPU (8-bit formats), sRGB colors.
+#[derive(Clone, Copy)]
 struct Format {
     f: wgpu::TextureFormat,
     px: u32,
+    block: u32,
     storage: bool,
     ms4: bool,
     cpu_mips: bool,
@@ -390,7 +403,7 @@ struct Format {
 }
 
 fn format_of(t: &str) -> Option<Format> {
-    use wgpu::TextureFormat as F;
+    use wgpu::{AstcBlock as A, AstcChannel as C, TextureFormat as F};
     let (f, px, storage, ms4, cpu_mips, srgb) = match t {
         "R8" => (F::R8Unorm, 1, false, true, true, false),
         "Rg8" => (F::Rg8Unorm, 2, false, true, true, false),
@@ -404,9 +417,15 @@ fn format_of(t: &str) -> Option<Format> {
         "Rgba32Float" => (F::Rgba32Float, 16, true, false, false, false),
         "Depth32" => (F::Depth32Float, 0, false, true, false, false),
         "Depth24Stencil8" => (F::Depth24PlusStencil8, 0, false, true, false, false),
+        "Rg11b10Float" => (F::Rg11b10Ufloat, 4, false, true, false, false),
+        "Bc5" => (F::Bc5RgUnorm, 16, false, false, false, false),
+        "Bc7" => (F::Bc7RgbaUnorm, 16, false, false, false, false),
+        "Bc7Srgb" => (F::Bc7RgbaUnormSrgb, 16, false, false, false, true),
+        "Astc4x4" => (F::Astc { block: A::B4x4, channel: C::Unorm }, 16, false, false, false, false),
+        "Astc4x4Srgb" => (F::Astc { block: A::B4x4, channel: C::UnormSrgb }, 16, false, false, false, true),
         _ => return None,
     };
-    Some(Format { f, px, storage, ms4, cpu_mips, srgb })
+    Some(Format { f, px, block: f.block_dimensions().0, storage, ms4, cpu_mips, srgb })
 }
 
 /// Size `n` at level `i`: max(1, n >> i).
@@ -415,7 +434,8 @@ fn level(n: u32, i: u32) -> u32 {
 }
 
 /// Kind 131 `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE".
-struct TextureSpec {
+#[derive(Clone)]
+pub(crate) struct TextureSpec {
     w: u32,
     h: u32,
     format: Format,
@@ -463,16 +483,37 @@ impl TextureSpec {
         if self.generate { 1 } else { self.mips }
     }
 
+    /// The blocks (texels with no blocks) of a row and the rows of level `i`.
+    fn blocks(&self, i: u32) -> (u32, u32) {
+        (level(self.w, i).div_ceil(self.format.block), level(self.h, i).div_ceil(self.format.block))
+    }
+
     fn level_len(&self, i: u32) -> usize {
-        level(self.w, i) as usize * level(self.h, i) as usize * self.slices(i) as usize * self.format.px as usize
+        let (x, y) = self.blocks(i);
+        x as usize * y as usize * self.slices(i) as usize * self.format.px as usize
+    }
+
+    /// The size of level `i`, whole blocks.
+    fn extent(&self, i: u32) -> wgpu::Extent3d {
+        let (x, y) = self.blocks(i);
+        wgpu::Extent3d { width: x * self.format.block, height: y * self.format.block, depth_or_array_layers: self.slices(i) }
     }
 
     /// Status 3 (6.4): what this host cannot make.
-    fn unsupported(&self, body_len: usize) -> Option<&'static str> {
+    fn unsupported(&self, body_len: usize, device: wgpu::Features) -> Option<&'static str> {
         let f = &self.format;
-        if body_len > 0 && f.px == 0 {
+        // The usage bits of StorageWrite and Target.
+        let (written, drawn) = (self.usage & 2 != 0, self.usage & 4 != 0);
+        let renderable = f.f != wgpu::TextureFormat::Rg11b10Ufloat || device.contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE);
+        if !device.contains(f.f.required_features()) {
+            Some("this compressed format is not on this device")
+        } else if f.block > 1 && (drawn || self.dim == "D3") {
+            Some("a compressed format as a render target or a volume")
+        } else if !renderable && (drawn || self.samples > 1) {
+            Some("Rg11b10Float as a render target is not on this device")
+        } else if body_len > 0 && f.px == 0 {
             Some("a depth format takes no initial data")
-        } else if self.usage & 2 != 0 && !f.storage {
+        } else if written && !f.storage {
             Some("this format as a storage texture is not in WebGPU core")
         } else if self.samples > 1 && (self.samples != 4 || !f.ms4) {
             Some("this sample count of this format: WebGPU core has 1 or 4")
@@ -659,7 +700,8 @@ pub fn end_turn() {
     drop(dead);
 }
 
-/// Before a command list: a `Target` surface takes the size of its canvas, with the old picture.
+/// Before a command list: a `Target` surface takes the size of its canvas, with the old picture,
+/// and the `follow!` textures take their surface's.
 pub(crate) fn sync_targets() {
     let targets: Vec<(u64, usize, NodeId, String)> = with(|g| g.surfaces().filter(|(_, s)| s.target).map(|(id, s)| (id, s.win, s.node, s.name.clone())).collect());
     for (id, k, node, name) in targets {
@@ -680,6 +722,7 @@ pub(crate) fn sync_targets() {
             g.evict(id);
         });
     }
+    sync_follows();
 }
 
 /// The canvas is still in its window's document with its name.
@@ -799,7 +842,7 @@ pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -
         128 => surface(text, false, io),
         132 => on_main(|| with(|g| crate::render::sampler(g, text))),
         133 => surface(text.split('\t').next().unwrap_or(""), true, io),
-        134 => on_main(|| with(|g| crate::render::pipeline(g, num, text, body))),
+        134 => on_main(|| with(|g| crate::render::pipelines(g, num, body))),
         135 => on_main(|| with(|g| crate::render::group(g, num, text, body))),
         129 => resized(num, text, io),
         130 => frame(num, io),
@@ -948,31 +991,42 @@ fn write(g: &mut Gpu, id: u64, text: &str, body: &[u8]) -> Reply {
     }
 }
 
+/// The descriptor of the texture of `t`, with `COPY_DST` for its bytes (`filled`).
+fn create_texture(d: &wgpu::Device, t: &TextureSpec, filled: bool) -> wgpu::Texture {
+    d.create_texture(&wgpu::TextureDescriptor {
+        label: Some("boink texture"),
+        size: wgpu::Extent3d { width: t.w, height: t.h, depth_or_array_layers: t.slices(0) },
+        mip_level_count: t.mips,
+        sample_count: t.samples,
+        dimension: if t.dim == "D3" { wgpu::TextureDimension::D3 } else { wgpu::TextureDimension::D2 },
+        format: t.format.f,
+        usage: texture_usage(t.usage) | if filled { wgpu::TextureUsages::COPY_DST } else { wgpu::TextureUsages::empty() },
+        view_formats: &[],
+    })
+}
+
 /// Kind 131: `num` WIDTH * 2^32 + HEIGHT, `body` the bytes of 6.4 (levels, slices, tight rows).
+/// With a tenth field "SURFACE SCALE" it is `follow!`.
 fn texture(g: &mut Gpu, num: u64, text: &str, body: &[u8]) -> Reply {
+    if let Some(of) = text.split('\t').nth(9) {
+        return follow(g, of, text);
+    }
     let Some(t) = TextureSpec::parse(num, text) else { return fail(9, format!("texture {text:?}")) };
     let owner = owner_of(text.split('\t').nth(3).unwrap_or(""));
     let name = text.split('\t').next().unwrap_or("");
-    if let Some(why) = t.unsupported(body.len()) {
+    let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+    if let Some(why) = t.unsupported(body.len(), d.features()) {
         return fail(3, format!("{name}: {why} on blitz"));
+    }
+    if t.format.block > 1 && (t.w % t.format.block != 0 || t.h % t.format.block != 0) {
+        return fail(9, format!("a {}x{} texture of blocks of {block}x{block}", t.w, t.h, block = t.format.block));
     }
     let len: usize = (0..t.sent()).map(|i| t.level_len(i)).sum();
     if !body.is_empty() && body.len() != len {
         return fail(9, format!("{} bytes for a {name} texture of {len} bytes", body.len()));
     }
-    let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
-    let extent = |i: u32| wgpu::Extent3d { width: level(t.w, i), height: level(t.h, i), depth_or_array_layers: t.slices(i) };
     let made = scoped(&d, || {
-        let tex = d.create_texture(&wgpu::TextureDescriptor {
-            label: Some("boink texture"),
-            size: extent(0),
-            mip_level_count: t.mips,
-            sample_count: t.samples,
-            dimension: if t.dim == "D3" { wgpu::TextureDimension::D3 } else { wgpu::TextureDimension::D2 },
-            format: t.format.f,
-            usage: texture_usage(t.usage) | if body.is_empty() { wgpu::TextureUsages::empty() } else { wgpu::TextureUsages::COPY_DST },
-            view_formats: &[],
-        });
+        let tex = create_texture(&d, &t, !body.is_empty());
         // write_texture takes tight rows: the 256-byte row alignment is for buffer copies only.
         let (mut off, mut made) = (0, Vec::new());
         for i in 0..if body.is_empty() { 0 } else { t.mips } {
@@ -985,15 +1039,94 @@ fn texture(g: &mut Gpu, num: u64, text: &str, body: &[u8]) -> Reply {
             };
             off += bytes.len();
             let at = wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: i, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All };
-            let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(level(t.w, i) * t.format.px), rows_per_image: Some(level(t.h, i)) };
-            q.write_texture(at, bytes, rows, extent(i));
+            let (x, y) = t.blocks(i);
+            let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(x * t.format.px), rows_per_image: Some(y) };
+            q.write_texture(at, bytes, rows, t.extent(i));
         }
         tex
     });
     match made {
-        Ok(tex) => done(g.add(Obj::Texture { tex }, owner), ""),
+        Ok(tex) => done(g.add(Obj::Texture { tex, version: 0, follow: None }, owner), ""),
         Err(r) => r,
     }
+}
+
+/// The side of a `follow!` texture of a surface side of `n` pixels: rounded down, at least 1.
+fn scaled(n: u32, scale: f32) -> u32 {
+    ((f64::from(n) * f64::from(scale)).floor() as u32).max(1)
+}
+
+/// The levels of a full mip chain of a `w` by `h` texture.
+fn full_mips(w: u32, h: u32) -> u32 {
+    w.max(h).max(1).ilog2() + 1
+}
+
+/// Kind 131 of `follow!`: `of` is "SURFACE SCALE". The answer's text is the size, "W\tH".
+fn follow(g: &mut Gpu, of: &str, text: &str) -> Reply {
+    let w: Vec<&str> = text.split('\t').collect();
+    let mut of = of.split(' ');
+    let surface = of.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let scale = of.next().and_then(|v| v.parse::<f32>().ok()).filter(|s| *s > 0.0 && s.is_finite());
+    let Some(scale) = scale else { return fail(9, format!("texture {text:?}")) };
+    let Some((Obj::Surface(sf), _)) = g.h.get(&surface) else { return stale(surface) };
+    let (tw, th) = (scaled(sf.w, scale), scaled(sf.h, scale));
+    // The format of the surface is the format of every surface texture here.
+    let screen = w[0] == "Screen";
+    let plain = if screen { text.replacen("Screen", "Rgba8", 1) } else { text.to_string() };
+    let Some(spec) = TextureSpec::parse(u64::from(tw) << 32 | u64::from(th), &plain) else { return fail(9, format!("texture {text:?}")) };
+    let d = g.dev().map(|d| d.device.clone()).expect("open");
+    if let Some(why) = spec.unsupported(0, d.features()) {
+        return fail(3, format!("{}: {why} on blitz", w[0]));
+    }
+    if spec.format.block > 1 {
+        return fail(3, format!("{}: a compressed format does not follow a surface on blitz", w[0]));
+    }
+    if spec.mips > full_mips(tw, th) {
+        return fail(9, format!("{} mips, the full chain is {}", spec.mips, full_mips(tw, th)));
+    }
+    match scoped(&d, || create_texture(&d, &spec, false)) {
+        Ok(tex) => {
+            let follow = Some(Box::new(Follow { surface, scale, spec }));
+            done(g.add(Obj::Texture { tex, version: 0, follow }, Owner::Surface(surface)), format!("{tw}\t{th}"))
+        }
+        Err(r) => r,
+    }
+}
+
+/// Before a command list: each `follow!` texture whose surface has another size is made again,
+/// and so are the bind groups that name it.
+fn sync_follows() {
+    with(|g| {
+        let Some(d) = g.dev().map(|d| d.device.clone()) else { return };
+        let stale: Vec<(u64, u32, u32)> = g
+            .h
+            .iter()
+            .filter_map(|(id, (o, _))| {
+                let Obj::Texture { tex, follow: Some(f), .. } = o else { return None };
+                let Some((Obj::Surface(s), _)) = g.h.get(&f.surface) else { return None };
+                let (w, h) = (scaled(s.w, f.scale), scaled(s.h, f.scale));
+                ((w, h) != (tex.width(), tex.height())).then_some((*id, w, h))
+            })
+            .collect();
+        for (id, w, h) in stale {
+            let version = g.version + 1;
+            let Some((Obj::Texture { tex, version: held, follow: Some(f) }, _)) = g.h.get_mut(&id) else { continue };
+            let spec = TextureSpec { w, h, mips: f.spec.mips.min(full_mips(w, h)), ..f.spec.clone() };
+            // A size the device cannot make keeps the old texture: the pass then reports it.
+            let Ok(new) = scoped(&d, || create_texture(&d, &spec, false)) else { continue };
+            (*tex, *held) = (new, version as u32);
+            let tex = tex.clone();
+            g.version = version;
+            g.evict(id);
+            for (o, _) in g.h.values_mut() {
+                if let Obj::Group { group, parts, .. } = o {
+                    if let Some(new) = parts.retexture(&d, id, &tex) {
+                        *group = new;
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Kind 125: check the bindings, record and submit the pass, then wait for the GPU.
@@ -1015,7 +1148,7 @@ fn dispatch(pid: u64, text: &str, io: &mut dyn TaskIo) -> Reply {
                         return Err(fail(9, format!("binding {slot}: {len} bytes is not a multiple of the stride {stride}")));
                     }
                     (Obj::Buffer { .. }, "r" | "rw") => views.push(None),
-                    (Obj::Texture { tex: t }, "s") => views.push(Some(t.create_view(&Default::default()))),
+                    (Obj::Texture { tex: t, .. }, "s") => views.push(Some(t.create_view(&Default::default()))),
                     (Obj::Surface(s), "s") if !s.target => views.push(Some(s.tex.create_view(&Default::default()))),
                     (Obj::Buffer { .. } | Obj::Texture { .. } | Obj::Surface(_), _) => return Err(fail(9, format!("binding {slot}: a resource of the wrong kind for access {access}"))),
                     _ => return Err(stale(*id)),
@@ -1356,7 +1489,7 @@ mod tests {
         assert!(t((2 << 32) | 2, "R8\t1\t0\tapp\tD2\t1\t1\t1\t0").is_none());
         assert!(t((2 << 32) | 2, "R8\t1\t1\tapp\tD4\t1\t1\t1\t0").is_none());
         assert!(t(2, "R8\t1\t1\tapp\tD2\t1\t1\t1\t0").is_none());
-        let un = |num: u64, text: &str, len: usize| t(num, text).unwrap().unsupported(len).is_some();
+        let un = |num: u64, text: &str, len: usize| t(num, text).unwrap().unsupported(len, wgpu::Features::empty()).is_some();
         assert!(!un((1 << 32) | 1, "Depth32\t5\t1\ttask\tD2\t1\t1\t1\t0", 0));
         assert!(un((1 << 32) | 1, "Depth32\t1\t1\ttask\tD2\t1\t1\t1\t0", 4));
         assert!(un((2 << 32) | 2, "R8\t2\t1\ttask\tD2\t1\t1\t1\t0", 0));
@@ -1366,6 +1499,30 @@ mod tests {
         assert!(un((2 << 32) | 2, "Rgba32Float\t4\t1\ttask\tD2\t1\t1\t4\t0", 0));
         assert!(un((2 << 32) | 2, "R32Float\t1\t2\ttask\tD2\t1\t1\t1\t1", 16));
         assert!(!un((2 << 32) | 2, "R8\t1\t2\ttask\tD2\t1\t1\t1\t1", 4));
+    }
+
+    #[test]
+    fn compressed_formats_count_blocks_and_need_their_feature() {
+        use wgpu::Features as F;
+        let t = |num: u64, text: &str| TextureSpec::parse(num, text).unwrap();
+        let bc = t((8 << 32) | 8, "Bc7\t1\t3\tapp\tD2\t1\t1\t1\t0");
+        // Levels of 8, 4 and 2 texels: 4, 1 and 1 blocks of 16 bytes.
+        assert_eq!((bc.level_len(0), bc.level_len(1), bc.level_len(2)), (64, 16, 16));
+        assert_eq!((bc.extent(2).width, bc.extent(2).height), (4, 4));
+        assert!(bc.unsupported(96, F::empty()).is_some());
+        assert!(bc.unsupported(96, F::TEXTURE_COMPRESSION_BC).is_none());
+        let drawn = t((8 << 32) | 8, "Astc4x4\t4\t1\tapp\tD2\t1\t1\t1\t0");
+        assert!(drawn.unsupported(0, F::TEXTURE_COMPRESSION_ASTC).is_some());
+        let small = t((4 << 32) | 4, "Rg11b10Float\t4\t1\tapp\tD2\t1\t1\t4\t0");
+        assert!(small.unsupported(0, F::empty()).is_some());
+        assert!(small.unsupported(0, F::RG11B10UFLOAT_RENDERABLE).is_none());
+        assert!(t((4 << 32) | 4, "Rg11b10Float\t1\t1\tapp\tD2\t1\t1\t1\t0").unsupported(64, F::empty()).is_none());
+    }
+
+    #[test]
+    fn a_follow_size_is_rounded_down_and_at_least_1() {
+        assert_eq!([scaled(64, 0.5), scaled(65, 0.5), scaled(64, 0.001), scaled(48, 1.0)], [32, 32, 1, 48]);
+        assert_eq!([full_mips(1, 1), full_mips(64, 48), full_mips(3, 2)], [1, 7, 2]);
     }
 
     #[test]
