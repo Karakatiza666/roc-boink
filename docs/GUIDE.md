@@ -3889,7 +3889,7 @@ Recipe: [docs/RECIPES.md](RECIPES.md) "Your own headings and links in a page".
 
 #### Mermaid diagrams
 
-`plugins/markdown-mermaid` is the markdown plugin with diagrams: a fenced code block with the language `mermaid` becomes an inline SVG, drawn when the app builds. Name it in `Build.roc` in place of `plugins/markdown`:
+`plugins/markdown-mermaid` is the markdown plugin with diagrams: a fenced code block with the language `mermaid` becomes an inline SVG, drawn when the app builds. The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) draws the diagrams. Name the plugin in `Build.roc` in place of `plugins/markdown`:
 
 ```roc
 md: "../../plugins/markdown-mermaid/main.roc",
@@ -3903,8 +3903,8 @@ build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.
 
 | Item | Rule |
 |---|---|
-| Kinds | `flowchart` (`graph`), `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`. The syntax is what the [`mermaid` package of roc-graph-layout](https://github.com/lukewilliamboswell/roc-graph-layout) reads |
-| Not supported | Other kinds (`pie`, `gantt`, ...), `click` and links, HTML in labels, `%%{...}%%` directives, braces as holes |
+| Kinds | `flowchart` (`graph`), `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram` and `stateDiagram-v2`, with the syntax that the [`mermaid` package of roc-graph-layout](https://github.com/lukewilliamboswell/roc-graph-layout) reads. Bar and line charts (`xychart`, `xychart-beta`), `pie`, `gantt` and `timeline`, with the syntax and the limits of [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram#readme) |
+| Not supported | Other kinds, such as `mindmap`. Front matter in a diagram, `%%{...}%%` directives, `click` and links, braces as holes. HTML in labels, except `<br>` in charts |
 | Errors | MERMAID at the line in the `.md` file. When no one line is the cause (two faults), it is at the first line of the block, and the message says so. To show the source, give the block another language, such as `text` |
 | Name | `accTitle:` is the name of the diagram (`role="img"`), else its kind. `accDescr:` is its description |
 | Colors | A white background with the default Mermaid colors, also on a dark page, until the page sets [its own](#colors-of-a-diagram) |
@@ -3931,18 +3931,25 @@ figure.mermaid {
 
 | Property | What it colors |
 |---|---|
-| `--mermaid-background` | The background, hollow arrow heads, the numbers of the messages of `autonumber`, shadows |
+| `--mermaid-background` | The background, hollow arrow heads, the numbers of the messages of `autonumber`, shadows, thin borders between the shapes of a chart |
 | `--mermaid-node` | The inside of boxes: nodes, participants, entities, classes and states |
 | `--mermaid-border` | The outlines of boxes, subgraphs and notes, and the lifelines of a sequence diagram |
 | `--mermaid-text` | All text |
-| `--mermaid-line` | Edges, messages and relations, with their arrow heads, and the frames of `loop` and `alt` |
+| `--mermaid-line` | Edges, messages and relations, with their arrow heads, the frames of `loop` and `alt`, the axes and grid lines of a chart, the line of a timeline |
 | `--mermaid-label` | The box behind the text of an edge, and the tab of a `loop` or `alt` frame |
-| `--mermaid-group` | The inside of a subgraph |
+| `--mermaid-group` | The inside of a subgraph, the sections and events of charts, the days off of a `gantt` |
 | `--mermaid-note` | The inside of a note |
+| `--mermaid-series-1` to `--mermaid-series-8` | The series of an `xychart`, the slices of a pie, the tasks of a `gantt`, the sections and periods of a `timeline` |
 
 - A property that is not set keeps the default color of each part. Some default colors differ from box to box.
 - Set the text color together with the inside colors, so that text stays readable.
 - A color that the diagram sets (`style`, `classDef`, `linkStyle`) stays as written, in both themes. If you set `fill` there, set `color` too.
 - A renderer that does not know `var()`, such as the SVG renderer of Blitz, shows the default colors. So does a page whose Content Security Policy blocks `style` attributes.
 
-The package `packages/diagram` gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. An element with a color of the theme also has a `style` attribute with its `var()`, and `Diagram.theme_names` lists the names. It adds about 2.4 MB (900 KB gzip) to a web app. Known fault: with the pinned compiler, an app built with `--opt=speed` or `--opt=size` that calls `Diagram.draw` can crash on a flowchart that joins the same nodes more than once. The plugin does not have this fault. Do not use `Diagram.draw` on text from strangers: the crash ends the program, and a very long word or deep `loop` blocks take much time or memory.
+The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. An element with a color of the theme also has a `style` attribute with its `var()`, and `Diagram.theme_names` lists the names. An app names the package by its URL:
+
+```roc
+mermaid_diagram: "https://github.com/Karakatiza666/mermaid-diagram/releases/download/0.1.0/4RQWjKSuKd72zm5oDcRgzjdtP1n1aZjM5f6ggGHtQVj9.tar.zst",
+```
+
+It adds about 2.4 MB (900 KB gzip) to a web app, measured with the five diagrams without the charts. Known fault: with the pinned compiler, an app built with `--opt=speed` or `--opt=size` that calls `Diagram.draw` can crash on a flowchart that joins the same nodes more than once. The plugin does not have this fault. Do not use `Diagram.draw` on text from strangers: the crash ends the program, and in a flowchart or one of the four other diagrams of roc-graph-layout a very long word or deep `loop` blocks take much time or memory.

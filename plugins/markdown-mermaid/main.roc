@@ -4,7 +4,7 @@
 package
 	[MarkdownMermaid]
 	{
-		diagram: "../../packages/diagram/main.roc",
+		diagram: "https://github.com/Karakatiza666/mermaid-diagram/releases/download/0.1.0/4RQWjKSuKd72zm5oDcRgzjdtP1n1aZjM5f6ggGHtQVj9.tar.zst",
 		md: "../markdown/main.roc",
 		plugin: "../../packages/plugin/main.roc",
 	}
