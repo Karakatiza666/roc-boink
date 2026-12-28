@@ -36,6 +36,10 @@
 #       `gpu` adds the GPU host of an app that uses core GpuDevice to the window platform in
 #       DIR: gpu.roc (main.roc with libhost-gpu.a), targets/TARGET/libhost-gpu.a, gpu/TARGET/
 #       with wgpu-native and gpu/wgpu-native.md (dvui-release -Ddvui -Dgpu).
+#   scripts/package-dvui.sh dev-platform
+#       For `boink dev` of an app on the checkout's platforms/dvui (Linux): the window host
+#       (zig build dvui-release -Ddvui) and a platform with it in zig-out/dvui-dev-platform/.
+#       No GPU host.
 #   scripts/package-dvui.sh license-files DIR
 #       LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (the code inside an
 #       executable: the host's parts, the C runtime files and the Rust crates of
@@ -450,6 +454,24 @@ open(d + "/gpu.roc", "w").write(s.replace('"libhost.a"', '"libhost-gpu.a"'))
 EOF
 }
 
+# The platform that `boink dev` builds a checkout's DVUI app on (zig/boink/src/dvuidev.zig).
+dev_platform() {
+	local target flags=() dir=zig-out/dvui-dev-platform
+	case $(uname -m) in
+	x86_64) target=x64glibc ;;
+	aarch64) target=arm64glibc flags=(-Ddvui-target=aarch64-linux-gnu) ;;
+	*) echo "package-dvui: dev-platform: Linux x86_64 or aarch64" >&2; exit 2 ;;
+	esac
+	echo "[package-dvui] zig build dvui-release -Ddvui (the first build takes some minutes)" >&2
+	timeout "${CAP_TIMEOUT:-900}" "$zig" build dvui-release -Ddvui "${flags[@]}" >&2
+	# Also where no user scope can be made (a container has systemd-run and no user bus).
+	small() { timeout "${CAP_TIMEOUT:-900}" "$@"; }
+	# Nothing is shipped, so the archives keep their debug info (stripping them needs Rust's LLVM).
+	normalize() { :; }
+	rm -rf "$dir"
+	platform_dir "$dir" window ../../packages/core/main.roc "$target"
+}
+
 sdk() {
 	local version=${1:-$(scripts/zon-version.sh)} out=${2:-dist/dvui-${1:-$(scripts/zon-version.sh)}}
 	local name="boink-dvui-sdk-$version"
@@ -724,6 +746,7 @@ case $cmd in
 sdk) sdk "$@" ;;
 smoke) smoke "$@" ;;
 app) app "$@" ;;
+dev-platform) dev_platform ;;
 platform)
 	[ $# -ge 3 ] || { echo "usage: package-dvui.sh platform DIR window|headless|gpu CORE [TARGET...]" >&2; exit 2; }
 	# Default: both Linux architectures. release-dvui.sh names the release's targets; the SDK archive is x86_64 only.
@@ -741,7 +764,7 @@ license-files)
 	license_files "$1"
 	;;
 *)
-	sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac

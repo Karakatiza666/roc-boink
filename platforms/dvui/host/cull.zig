@@ -456,7 +456,7 @@ fn walkList(w: *Walker, h: u32, cc: Ctx) void {
             l.first = 0;
             l.last = 0;
             l.walked = 0;
-            if (z.len > 0) queueMove(w, z, 0, @min(z.len, z.initial), 0);
+            if (z.len > 0) queueMove(w, z, 0, @min(z.len, z.initial), 0) else reportShown(w, l, z, NONE_SHOWN);
         }
         return;
     }
@@ -566,15 +566,23 @@ fn lazyStep(w: *Walker, l: *List, z: *const LazyRec, start: f32, len: f32, gap: 
         const p = l.places.items[fi];
         if (z.pin != p) if (rowBlock(w, l.items.items[fi])) |b| queuePin(w, z, b);
     } else if (z.pin != NONE) queuePin(w, z, NONE);
+    // An empty list beside other content (`{:else}`): no places are in view.
+    if (z.len == 0) return reportShown(w, l, z, NONE_SHOWN);
     // The viewport is not known yet (the first frame): the engine's first places stay.
-    if (len <= 0 or z.len == 0) return;
+    if (len <= 0) return;
     const fvp = placeAt(l, z, gap, start);
     const lvp = @max(fvp, placeAt(l, z, gap, start + len - 0.01));
     const s = fvp -| z.overscan;
     const e = @min(z.len, lvp + 1 + z.overscan);
     if (s != z.start or e != z.end) queueMove(w, z, s, e, fvp);
-    // The range event: the places in view, when they changed since the last one.
-    const shown: [4]u32 = .{ fvp, lvp + 1, z.len, z.pin };
+    reportShown(w, l, z, .{ fvp, lvp + 1, z.len, z.pin });
+}
+
+/// What the range event says of an empty list, as the web host does: "0 0 0 -".
+const NONE_SHOWN: [4]u32 = .{ 0, 0, 0, NONE };
+
+/// The range event (`onrange`): the places in view, when they changed since the last one.
+fn reportShown(w: *Walker, l: *List, z: *const LazyRec, shown: [4]u32) void {
     if (z.range != NONE and (!l.heard or !std.mem.eql(u32, &shown, &l.shown))) queueFire(w, z, shown);
     l.shown = shown;
     l.heard = true;

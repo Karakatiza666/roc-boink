@@ -1,4 +1,4 @@
-# 9. A second window
+# 10. A second window
 
 A second window is a `<window>` element inside the first one. Put it in an `{#if}`: the window of the system opens when the block is mounted and closes when the block is removed.
 
@@ -28,4 +28,4 @@ Run it in your project as in [lesson 1](../01-first-window).
 - Remove `onclose` and close Preferences with its title bar. The window stays open, and the terminal shows why.
 - Open Preferences and close the main window. The app ends.
 
-Next: [10. Files](../10-files)
+Next: [11. Files](../11-files)

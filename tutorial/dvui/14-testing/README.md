@@ -1,4 +1,4 @@
-# 13. Testing
+# 14. Testing
 
 `expect` and `boink test` test your Roc functions, as in [Basics, 15. Testing](../../basics/15-testing). A test script tests the app itself: it clicks, types and checks what the elements show. The test runner is inside every DVUI program, so you need no other tool.
 
@@ -53,4 +53,4 @@ For more steps, such as tests with time and HTTP, see [Testing](../../../site/co
 - Add the two lines of `screenshot` and `close` at the end, then open `counter.png`.
 - Add `expect title "Counter"` before `screenshot`.
 
-Next: [14. Release](../14-release)
+Next: [15. Release](../15-release)

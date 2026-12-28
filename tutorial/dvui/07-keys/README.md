@@ -1,4 +1,4 @@
-# 6. Keyboard shortcuts
+# 7. Keyboard shortcuts
 
 A desktop user expects shortcuts that work wherever the focus is. The `<boink:key>` element adds a shortcut to the window.
 
@@ -26,4 +26,4 @@ For all key names and for single key presses, see [Keys](../../../site/content/d
 - Add a shortcut for `ctrl+shift+up` that adds 10.
 - Put `{#if count < 5}` and `{/if}` around the `ctrl+up` element. The shortcut stops at 5.
 
-Next: [7. Menus](../07-menus)
+Next: [8. Menus](../08-menus)

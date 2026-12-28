@@ -59,8 +59,9 @@
 //! `<app dir>/.boink/<app>/macos/<app>`, with no host build (the platform's `libhost.a` has
 //! dev mode, reached only through `roc_dev`). The dev build has level 2 (its `ops`).
 //! DVUI (`--host=dvui`, also the default for an app on `platforms/dvui/`): the same, with the
-//! host's `dev.zig`; the exe is `<app dir>/.boink/<app>/dvui/<app>`, no host build. Its dev
-//! build has `ops`, as every DVUI build, so level 2 swaps them.
+//! host's `dev.zig`; the exe is `<app dir>/.boink/<app>/dvui/<app>`. An app on a checkout's
+//! `platforms/dvui/` gets its host built first (dvuidev.zig; `--no-host-build`: the host of the
+//! run before). Its dev build has `ops`, as every DVUI build, so level 2 swaps them.
 //! Android (`--host=android`, also the default for an app on `platforms/android/`) and the iOS
 //! simulator (`--host=ios`): the same messages and files, on the device (devremote.zig `Remote`).
 //! The build is the app archive (`--target=` from the device, `--opt=dev` by default); the
@@ -84,6 +85,7 @@ const bundlem = @import("bundle.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
+const dvuidevm = @import("dvuidev.zig");
 const app_pathm = @import("app_path.zig");
 
 /// The web server's port without `--port`, and how many ports from it `dev` tries.
@@ -100,7 +102,8 @@ const Opts = struct {
     /// End at the first change that needs a build after this many builds (0: no limit; tests).
     max_builds: u32 = 0,
     host: ?Host = null,
-    /// Blitz: do not run `scripts/blitz.sh host` first. Android, iOS: no host libraries, no host APK.
+    /// Blitz: do not run `scripts/blitz.sh host` first. DVUI on a checkout's platform: no host
+    /// build. Android, iOS: no host libraries, no host APK.
     no_host_build: bool = false,
     /// Android: the adb serial; iOS: the simulator's UDID or name.
     device: ?[]const u8 = null,
@@ -316,6 +319,17 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                 return 1;
             }
         }
+        // A test's link script (`dev.link`) makes its own program from the archive.
+        if (host == .dvui and !url and !has_dep and dev.link == null) switch (try dvuidevm.platform(a, io, app_dir, stage.platformString(app_src).?, !o.no_host_build)) {
+            .fail => |why| {
+                try say(io, "boink dev: {s}\n", .{why});
+                return 2;
+            },
+            .dep => |d| {
+                try pass.appendSlice(a, &.{ "--replace-dep", d.old, d.new });
+                dev.pass = pass.items;
+            },
+        };
         const sdir = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, top, name });
         dev.desk = .{
             .env = env,

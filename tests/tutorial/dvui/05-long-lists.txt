@@ -5,6 +5,7 @@ type text_input "999"
 expect text label "19 rows match" @0
 expect count label 21
 type text_input "abc"
-expect text label "No rows match." @1
+expect text label "0 rows are in view" @1
+expect text label "No rows match." @2
 type text_input ""
 expect count label 52

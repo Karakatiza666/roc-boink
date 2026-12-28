@@ -49,7 +49,7 @@ The order: a window, what is shared, what is different, then the parts that a de
 
 The order: a window, layout and looks, input, then the strengths of DVUI (long lists, keys, menus, overlays, windows), then files and drawing, then test and release.
 
-A lesson directory in the checkout cannot be run with `boink dev`: the platform of the checkout builds only an archive. Lesson 1 says so and shows how to run every lesson: make one project with `boink new my-app --platform=dvui` and copy the lesson's `Page.boink` into it.
+The platform of the checkout builds only an archive, so `boink dev` on a lesson directory of the checkout builds the window host first (Linux only). Lesson 1 shows a way that works everywhere: make one project with `boink new my-app --platform=dvui` and copy the lesson's `Page.boink` into it.
 
 | # | Slug and title | The idea | The app | APIs | Left out |
 |---|---|---|---|---|---|
@@ -58,17 +58,18 @@ A lesson directory in the checkout cannot be run with `boink dev`: the platform 
 | 3 | `03-style`, Style with CSS | A stylesheet in the program, classes on elements | A card with a state class and hover | `stylesheet`, `class`, `class:`, `css=` | Tailwind |
 | 4 | `04-fields`, Fields | One binding per kind of input | A settings form | `text_input`, `checkbox`, `slider`, `select`, `radio_group` | Typed fields |
 | 5 | `05-long-lists`, Long lists | Only the rows in view are mounted | 10,000 rows with a filter | a lazy `{#each}` | Tables |
-| 6 | `06-keys`, Keyboard shortcuts | A shortcut belongs to the window | A counter with ctrl+up, ctrl+down and Escape | `<boink:key event="shortcut">` | Raw `keydown` |
-| 7 | `07-menus`, Menus | Menus are elements | File and View menus, and a context menu | `menu_bar`, `menu`, `menu_item`, `context_menu` | Submenus in "Try it" |
-| 8 | `08-dialogs`, Dialogs and toasts | An overlay is mounted by the model | Delete with a question, then a toast | `dialog`, `toasts` | `popover`, `tooltip` in "Try it" |
-| 9 | `09-windows`, A second window | A child `<window>` in an `{#if}` | Notes and Preferences | `window onclose` | |
-| 10 | `10-files`, Files | Tasks keep the window alive while the disk works | Open and save a text | `pf.File`, `ctx.run!` | Dropped files in "Try it" |
-| 11 | `11-images`, Images | Pictures are in the program | A picture | `dvui.Asset`, `Desktop.add_assets!`, `image` | Icons as fonts |
-| 12 | `12-drawing`, Draw on a canvas | Shapes are a function of the model | Dots where the user clicks | `Dvui.canvas`, `{@render}`, `Dvui.on_pointer` | `render` and shaders |
-| 13 | `13-testing`, Testing | A script drives the real window or a headless host | The counter and a script | `--boink-test`, `screenshot` | Simulated time |
-| 14 | `14-release`, A release build | One executable per system | The counter | `boink build --opt=size`, `--target` | Packages of a distribution |
+| 6 | `06-tables`, Tables | A click on a header sorts the list | 30 rows of numbers, sorted by any column | `table`, `table_head`, `th`, `tr`, `onsort` | `resizable`, `col_align` in "Try it" |
+| 7 | `07-keys`, Keyboard shortcuts | A shortcut belongs to the window | A counter with ctrl+up, ctrl+down and Escape | `<boink:key event="shortcut">` | Raw `keydown` |
+| 8 | `08-menus`, Menus | Menus are elements | File and View menus, and a context menu | `menu_bar`, `menu`, `menu_item`, `context_menu` | Submenus in "Try it" |
+| 9 | `09-dialogs`, Dialogs and toasts | An overlay is mounted by the model | Delete with a question, then a toast | `dialog`, `toasts` | `popover`, `tooltip` in "Try it" |
+| 10 | `10-windows`, A second window | A child `<window>` in an `{#if}` | Notes and Preferences | `window onclose` | |
+| 11 | `11-files`, Files | Tasks keep the window alive while the disk works | Open and save a text | `pf.File`, `ctx.run!` | Dropped files in "Try it" |
+| 12 | `12-images`, Images | Pictures are in the program | A picture | `dvui.Asset`, `Desktop.add_assets!`, `image` | Icons as fonts |
+| 13 | `13-drawing`, Draw on a canvas | Shapes are a function of the model | Dots where the user clicks | `Dvui.canvas`, `{@render}`, `Dvui.on_pointer` | `render` and shaders |
+| 14 | `14-testing`, Testing | A script drives the real window or a headless host | The counter and a script | `--boink-test`, `screenshot` | Simulated time |
+| 15 | `15-release`, A release build | One executable per system | The counter | `boink build --opt=size`, `--target` | Packages of a distribution |
 
-A table is left out: the template schema has no `sort` event, so a header cannot sort. Animation is left out: the docs cover it and the Motion lessons teach the directives.
+Animation is left out: the docs cover it and the Motion lessons teach the directives.
 
 ## MacOS
 

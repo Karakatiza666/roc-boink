@@ -118,6 +118,10 @@
         "layout",      "disabled",   "style",      "invalid",    "maxlength",  "submit",
         "gpu",
     },
+    // `title` on another element draws nothing (widgets.zig).
+    .attrs_on = .{
+        .{ .name = "title", .on = .{ "window", "expander", "menu" }, .doc = "Only `<window>`, `<expander>` and `<menu>` show a title. In a `<dialog>`, write it as a `<label>`." },
+    },
     // Hole kinds of a plain attribute with an expression, as in `Dvui.roc`: any prop 11, a
     // live value 12 (`value_of`, `selected_of`), a flag 13 (`checked_of`, `disabled_of`).
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
@@ -135,7 +139,7 @@
         .{ .tag = "tabs", .attr = "selected" },
     },
     // `on<event>`: the events that the host sends to an element (`Dvui.on_*`).
-    .events = .{ "click", "input", "change", "submit", "focus", "blur", "hover", "close", "dismiss", "open", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
+    .events = .{ "click", "input", "change", "submit", "focus", "blur", "hover", "close", "dismiss", "open", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "sort" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -281,6 +285,17 @@
             .value = "{ev} == \"true\"",
             .value_type = "Bool",
             .doc = "true when the pointer lock of `onpointerdown|lock` starts, false when it ends (Escape, `ctx.unlock_pointer!()`)",
+        },
+        // `onsort` of a `<table>`: a click on a `<th>` of its `<table_head>`.
+        .{
+            .events = .{"sort"},
+            .value = "Dvui.sort_data({ev})",
+            .value_type = "Dvui.SortEvent",
+            .doc = "a click on a header cell of the `<table>`: the `column`, from 0, and the `direction`",
+            .fields = .{
+                .{ .name = "column", .ty = "U64", .doc = "the column of the header cell, from 0" },
+                .{ .name = "direction", .ty = "Dvui.SortDir", .doc = "`Asc`, or `Desc` on the second click of the same header" },
+            },
         },
     },
     // `bind:<name>={path}` (docs/BOINK_SCHEMA.md 16): one entry per element, so a bind on an
@@ -434,11 +449,12 @@
     // an encoder of packages/dvui (`Style.*_wire`, `Color.to_wire`) or a number type of
     // Prop.roc, so `roc check` types `e` at its `.boink` line. `words`: the static values that
     // the host parses (platforms/dvui/host/props.zig `apply`); another word is a boink error.
+    // `numbers`: the counts of numbers that the host takes.
     // A pass prefix takes its arg's entry (`hover:bg={c}` is a Color).
     .typed = .{
         .{ .name = "width", .value = "Style.size_wire({value})", .module = "dvui.Style", .doc = "Style.Size: Px(n), Fill, Fit, Pct(n)" },
         .{ .name = "height", .value = "Style.size_wire({value})", .module = "dvui.Style", .doc = "Style.Size: Px(n), Fill, Fit, Pct(n)" },
-        .{ .name = "pad", .value = "Style.edges_wire({value})", .module = "dvui.Style", .doc = "Style.Edges: Same(n), Xy(x, y), Each(l, t, r, b)" },
+        .{ .name = "pad", .value = "Style.edges_wire({value})", .module = "dvui.Style", .numbers = .{ 1, 4 }, .doc = "Style.Edges: Same(n), Xy(x, y), Each(l, t, r, b)" },
         .{ .name = "align", .value = "Style.align_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "stretch" }, .doc = "Style.Align: Start, Center, End, Stretch" },
         .{ .name = "align_self", .value = "Style.align_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "stretch" }, .doc = "Style.Align: Start, Center, End, Stretch" },
         .{ .name = "justify", .value = "Style.justify_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "between", "evenly" }, .doc = "Style.Justify: Start, Center, End, Between, Evenly" },

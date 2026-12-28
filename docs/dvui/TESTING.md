@@ -296,13 +296,29 @@ must match, unless `@n` is given.
 | `click SEL [@n]` | fires `click` |
 | `type SEL "text" [@n]` | sets the input's text and fires `input`; focuses it |
 | `submit SEL [@n]` | fires `submit` |
-| `key enter` | `submit` on the focused input (DVUI and window builds: any key, with `ctrl+`, `shift+`, `alt+`) |
+| `key NAME` | a key, with `ctrl+`, `shift+`, `alt+` or `cmd+`: it goes to the focused widget and to the `<boink:key>` shortcuts and `keydown` handlers. See below |
 | `toggle SEL [@n]` | fires `change` with the opposite of `checked` |
 | `slide SEL NUMBER [@n]`, `pick SEL KEY [@n]` | fire `change` with the value |
 | `fire SEL EVENT "data" [@n]` | any handler event (`fire task task ""` starts a task node) |
 | `write "text"` | (DVUI, window) types into the focused widget at its caret |
 | `click_at SEL DX DY [@n]` | (DVUI) a click at an offset in the node's rect (its border box, without the gap before it) |
 | `focus SEL [@n]` | (window) clicks the node unless it has the focus |
+
+**Keys.** `NAME` is a key name of `dvui.enums.Key` (`a`, `one` or `1`, `up`, `escape` or `esc`,
+`f5`, `page_down`, ...). The shortcuts that match take the key, and if none matches, the `keydown`
+handlers get it. A key that nothing takes does nothing. The DVUI and window builds give the key to
+DVUI, so it does all that a real key press does. The headless host has no widgets and does less:
+
+- A focused `text_input` or `text_area` keeps a key with no Ctrl, Alt or Cmd, other than Escape and
+  F1 to F25. No shortcut runs for it, and the key types nothing (use `type`).
+- `enter` submits the focused node, or the `form` around it, when it has a `submit` handler.
+- It does not know the keys that DVUI keeps for itself, such as copy and paste.
+- Tab does not move the focus, and Alt+Left does not go back (use `back`).
+
+```
+key ctrl+s
+expect text label "saved"
+```
 
 ### Expectations
 

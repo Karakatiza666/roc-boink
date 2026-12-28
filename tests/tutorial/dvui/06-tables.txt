@@ -1,0 +1,15 @@
+# Lesson 6: 30 rows of three labels. A header click sends `sort` to the table with the column
+# and the direction; `fire` sends it on the headless host.
+expect count label 90
+expect text label "9919" @1
+fire table sort "1\tasc"
+expect text label "8" @0
+expect text label "2352" @1
+fire table sort "1\tdesc"
+expect text label "25" @0
+expect text label "10975" @1
+fire table sort "2\tasc"
+expect text label "22" @0
+fire table sort "0\tdesc"
+expect text label "30" @0
+expect count label 90

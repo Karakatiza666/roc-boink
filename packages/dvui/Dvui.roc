@@ -392,6 +392,10 @@ Dvui :: [].{
 	## Batch 3B. The direction of a `table` sort (`on_sort`).
 	SortDir : [Asc, Desc]
 
+	## What `onsort` of a `<table>` gives its handler: the column of the clicked header,
+	## from 0, and the direction (the host flips it on a second click).
+	SortEvent : { column : U64, direction : Dvui.SortDir }
+
 	## Batch 3B. A column of a `table`: its header, its width (`Px`, `Fill`, `Fit`,
 	## `Pct`) and the view of its cell (of a row's item).
 	Column(a) : { title : Str, width : Style.Size, cell : View(a) }
@@ -1172,7 +1176,8 @@ Dvui :: [].{
 	menu_item : List(Prop(s, Dvui.MenuItem)), List(View(s)) -> View(s)
 	menu_item = |props, children| View.node("menu_item", flat(props), children)
 
-	## The key hint drawn at the end of a `menu_item` ("Ctrl+S"); pair it with a `shortcut`.
+	## The key hint drawn at the end of a `menu_item` ("Ctrl+S"). It is only text and binds no
+	## key: add a `shortcut` with the same keys, outside the menu.
 	accel : Str -> Prop(s, w) where [w.accepts_menu : w -> {}]
 	accel = |t| Prop.static("accel", t)
 
@@ -1291,14 +1296,17 @@ Dvui :: [].{
 				"sort",
 				0,
 				Pure(
-					|s, _, _, ev|
-						match ev.split_on("\t") {
-							[i, d] => k(U64.from_str(i) ?? 0, if (d == "desc") Desc else Asc, s)
-							_ => s
-						},
+					|s, _, _, ev| {
+						e = sort_event(ev)
+						k(e.column, e.direction, s)
+					},
 				),
 			),
 		)
+
+	## The sort of the event text of the host: what `onsort` of a `<table>` gives its handler.
+	sort_data : Str -> Dvui.SortEvent
+	sort_data = |ev| sort_event(ev)
 
 	## Retained drawing: the shapes of the model, drawn every frame from the hole's
 	## last value (the hole runs only when the model changes).
@@ -2073,6 +2081,13 @@ anchor_str = |a|
 	}
 
 # Event data of a key: key, code and flags, split by tabs (as `Html`).
+sort_event : Str -> Dvui.SortEvent
+sort_event = |ev|
+	match ev.split_on("\t") {
+		[i, d] => { column: U64.from_str(i) ?? 0, direction: if (d == "desc") Desc else Asc }
+		_ => { column: 0, direction: Asc }
+	}
+
 key_event : Str -> Dvui.KeyEvent
 key_event = |ev| {
 	parts = ev.split_on("\t")
@@ -2211,6 +2226,9 @@ expect View.render(Dvui.color_picker([Dvui.color_of(|m| m), Dvui.with_alpha({})]
 expect View.render(Dvui.range_slider(0, 10, [Dvui.range_of(|m| m), Dvui.range_step(1)]), (2, 7)) == "<range min=\"0\" max=\"10\" value=\"2 7\" step=\"1\"></range>"
 expect View.render(Dvui.toggle_switch([Dvui.checked_of(|m| m)], [Dvui.text("on")]), Bool.True) == "<toggle checked>on</toggle>"
 expect View.render(Dvui.table([Dvui.col_align([Start, End]), Dvui.resizable({})], Lens.new(|m| m, |m, f| f(m)), |r| r, [{ title: "A", width: Fill, cell: Dvui.text_of(|r| r) }]), ["x"]).starts_with("<table col_sizes=\"fill\" col_align=\"start end\" resizable=\"\">")
+
+expect Dvui.sort_data("2\tdesc") == { column: 2, direction: Desc }
+expect Dvui.sort_data("0\tasc") == { column: 0, direction: Asc }
 expect {
 	m : { l : List(Str), open : List(Str) }
 	m = { l: ["a", "a/b"], open: ["a"] }

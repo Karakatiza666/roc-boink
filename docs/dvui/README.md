@@ -198,7 +198,9 @@ Only a window app that draws with the GPU (`boink build`, `boink dev`) has this 
 
 ## Develop with boink dev
 
-`boink dev app.roc` opens the window, watches the files and sends each change to the app, for an app whose header names the release bundle (as `boink new --platform=dvui` writes it). A markup change needs no build, and the model is kept over a build. The full table is in [GUIDE](../GUIDE.md#run-a-dvui-app-in-dev-mode).
+`boink dev app.roc` opens the window, watches the files and sends each change to the app, for an app whose header names the release bundle (as `boink new --platform=dvui` writes it). A markup change needs no build, and the model is kept over a build.
+
+In a checkout of this repository, an app whose header names `platforms/dvui/main.roc` runs the same way, on Linux only. That platform builds only an archive, so boink first builds the window host (`scripts/package-dvui.sh dev-platform`, into `zig-out/dvui-dev-platform/`; the first build takes some minutes) and builds the app on it. `--no-host-build` takes the host of the last run. This host has no GPU. The full table is in [GUIDE](../GUIDE.md#run-a-dvui-app-in-dev-mode).
 
 ## Routes
 

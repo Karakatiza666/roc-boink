@@ -665,7 +665,11 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
             .plain => at.name.text(src),
             .directive => if (sc.isPass(at.prefix)) at.arg.text(src) else continue,
         };
-        if (sc.isAttr(tag, name)) continue;
+        if (sc.isAttr(tag, name)) {
+            for (sc.attrs_on) |x| if (std.mem.eql(u8, x.name, name) and !has(x.on, tag))
+                return diag.report(at.name.start, "UNKNOWN ATTRIBUTE", "`{s}` is not an attribute of `<{s}>` in the {s} target. {s}", .{ name, tag, sc.name, x.doc });
+            continue;
+        }
         // A2: an attribute that the target took out (the other mobile host's extension) gives its reason, literal or hole.
         for (sc.refused_attrs) |r| if (r.over == null and (std.mem.eql(u8, r.tag, tag) or std.mem.eql(u8, r.tag, "*")) and std.mem.eql(u8, r.attr, name))
             return diag.report(at.name.start, "REFUSED ATTRIBUTE", "`<{s} {s}>`: {s}", .{ tag, r.attr, r.doc });
@@ -816,6 +820,7 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
             return diag.report(at.name.start, "TYPED ATTRIBUTE", "`{s}` takes a `{s}` in braces, not text: write `{s}={{{s}}}`{s}.", .{ at.name.text(src), t.doc, at.name.text(src), if (lit) (if (std.mem.eql(u8, text, "true")) "Bool.True" else "Bool.False") else "cond", if (lit) "" else " with a `Bool` `cond`, so the value is never a string the browser reads wrong" });
         },
     };
+    if (t.numbers.len > 0) return checkNumbers(a, src, t, at, diag);
     if (t.words.len == 0) return;
     var word: []const u8 = "";
     var pos: u32 = at.name.start;
@@ -831,6 +836,41 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
     const hint = try didYouMean(a, t.words, word, "", "");
     const tail = if (hint.len > 0) hint else try std.fmt.allocPrint(a, " The values are {s}.", .{try schemam.listText(a, t.words, "", "")});
     return diag.report(pos, "UNKNOWN VALUE", "`{s}=\"{s}\"`: the {s} target has no `{s}` value `{s}`.{s}{s}", .{ at.name.text(src), word, sc.name, name, word, tail, if (std.mem.eql(u8, t.value, "boink_str({value})")) "" else try std.fmt.allocPrint(a, " Or a typed value in braces: `{s}={{...}}` ({s}).", .{ at.name.text(src), t.doc }) });
+}
+
+/// Digits, with an optional `.` part (`std.fmt.parseFloat` adds some KB to boink).
+fn isPixels(word: []const u8) bool {
+    var digits: usize = 0;
+    var dots: usize = 0;
+    for (word) |c| {
+        if (std.ascii.isDigit(c)) digits += 1 else if (c == '.') dots += 1 else return false;
+    }
+    return digits > 0 and dots <= 1;
+}
+
+/// The static value of a typed attribute with `numbers`: that many numbers with spaces between.
+fn checkNumbers(a: Allocator, src: []const u8, t: *const schemam.Typed, at: parse.Attr, diag: *Diag) E!void {
+    const text = switch (at.value) {
+        .none => "",
+        .text => |x| try decode(a, x.text(src)),
+        .expr, .mixed => return,
+    };
+    var count: usize = 0;
+    var all_numbers = true;
+    var words = std.mem.tokenizeScalar(u8, text, ' ');
+    while (words.next()) |w| {
+        if (!isPixels(w)) all_numbers = false;
+        count += 1;
+    }
+    if (all_numbers and std.mem.indexOfScalar(u8, t.numbers, @intCast(@min(count, 255))) != null) return;
+    var counts: std.ArrayList(u8) = .empty;
+    for (t.numbers, 0..) |n, k| try counts.print(a, "{s}{d}", .{ if (k == 0) "" else " or ", n });
+    const name = at.name.text(src);
+    const pos = switch (at.value) {
+        .text => |x| x.start,
+        else => at.name.start,
+    };
+    return diag.report(pos, "UNKNOWN VALUE", "`{s}=\"{s}\"`: `{s}` takes {s} numbers of pixels, as in `{s}=\"8\"` or `{s}=\"8 4 8 4\"` (left, top, right, bottom). Or a typed value in braces: `{s}={{...}}` ({s}).", .{ name, text, name, counts.items, name, name, name, t.doc });
 }
 
 /// ` Did you mean `x`?`: the name of `names` nearest to `word` (at most 2 edits, and fewer
@@ -21743,6 +21783,8 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
         .{ .body = "<window><colum pad=\"1\"></colum></window>", .title = "UNKNOWN ELEMENT", .text = "`<colum>`: the dvui target has no element `colum`. Did you mean `<column>`?", .at = "colum pad" },
         .{ .body = "<window><div></div></window>", .title = "UNKNOWN ELEMENT", .text = "`<div>`: the dvui target has no element `div`.", .at = "div>" },
         .{ .body = "<window><label font_siz=\"24\">{n}</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`font_siz` is not an attribute of `<label>` in the dvui target. Did you mean `font_size`?", .at = "font_siz" },
+        .{ .body = "<window><dialog title=\"Sure?\"></dialog></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`title` is not an attribute of `<dialog>` in the dvui target. Only `<window>`, `<expander>` and `<menu>` show a title. In a `<dialog>`, write it as a `<label>`.", .at = "title" },
+        .{ .body = "<window><column pad=\"0 16\"></column></window>", .title = "UNKNOWN VALUE", .text = "`pad=\"0 16\"`: `pad` takes 1 or 4 numbers of pixels, as in `pad=\"8\"` or `pad=\"8 4 8 4\"` (left, top, right, bottom). Or a typed value in braces: `pad={...}` (Style.Edges: Same(n), Xy(x, y), Each(l, t, r, b)).", .at = "0 16", .html = false },
         .{ .body = "<window><label value={s}>x</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`value` is not an attribute of `<label>` in the dvui target.", .at = "value" },
         .{ .body = "<window><button hover:bgg=\"#fff\">x</button></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`hover:bgg` is not an attribute of `<button>` in the dvui target. Did you mean `bg`?", .at = "hover:", .html = false },
         .{ .body = "<window><button onkeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are the `events` list of the dvui schema.", .at = "onkeyup" },

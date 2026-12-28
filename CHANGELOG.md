@@ -24,6 +24,11 @@
 ### New
 
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and never run on a Mac. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
+- DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
+- DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.
+- DVUI: an `every` tick, a delayed await and a storage change of another process no longer render the whole view in a normal run. Only test scripts and `--boink-check` do that now. With a list of 10,000 rows made by a function call, each tick took about 17 s in a `boink dev` build.
+- DVUI: `onsort` of a `<table>` in a template: a click on a header gives a `Dvui.SortEvent` (`column`, `direction`). `Dvui.sort_data` reads it from the event text. New tutorial lesson DVUI, 6. Tables; the lessons after it have new numbers.
+- DVUI: `boink dev` on an app of a checkout (`platforms/dvui/main.roc`) works on Linux: it builds the window host first. Before, it ended with `AccessDenied`, because that platform builds only an archive. On other systems it now says what to do.
 - Blitz: `Desktop.open!` and links work on macOS (`open`) and Windows (`ShellExecuteW`), and `Desktop.notify!` on macOS (`osascript`). On Windows `notify!` is `OpenFailed` with that reason. Before, all of them started `xdg-open` or `notify-send`. Built from Linux and never run on macOS or Windows.
 - A phone app sets its own icon and launch image: `APP_ICON` and `LAUNCH_IMAGE` (PNG files) for `apk.sh`, `--icon` and `--launch-image` for `ios.sh link`. The iOS options have not been run on a Mac.
 - `apk.sh` uses the NDK toolchain of the machine, not only the Linux one. Only Linux has been tried.
@@ -47,6 +52,8 @@
 ### Breaking
 
 - Web: on a tag with a hyphen, `name={expr}` sets the property of the element if its class has one, and then writes no attribute. CSS that selects on such an attribute needs another selector. A call that gives a type with `to_str` and no JSON form needs `.to_str()`: `color={pick(user).to_str()}`. The handlers of such an element run after its own listeners, and not at all for an event that a listener stops before it comes to the element.
+- DVUI templates: a `pad` text that is not 1 or 4 numbers is a boink error. Before, `boink check` accepted `pad="0 16"` and the app failed when it started. The order of 4 numbers is left, top, right, bottom, which is not the order of CSS, so the CSS short forms stay refused.
+- DVUI templates: `title` on an element other than `<window>`, `<expander>` and `<menu>` is UNKNOWN ATTRIBUTE. It drew nothing there. In a `<dialog>`, write the title as a `<label>`.
 - `boink check`, `build`, `test`, `run` and `site` without an app file take `app.roc`, not `main.roc`. For an app in `main.roc`, give the file: `boink build main.roc`, or rename it to `app.roc`.
 - `core.Worker`: `Worker.Service` has a third field `kernels`. A service record that an app writes by hand needs `kernels: []`; `Worker.service` gives it.
 

@@ -21,7 +21,7 @@ init! = |_args, _ctx| { open: False }
 </script>
 
 <window title="Layout" size="480 320">
-	<column width="fill" height="fill" pad="16" gap="8">
+	<column width="fill" height="fill" min_height="0" pad="16" gap="8">
 		<row width="fill" align="center">
 			<label width="fill">Inbox</label>
 			<button onclick={|_| open = !open}>Filter</button>
@@ -33,7 +33,7 @@ init! = |_args, _ctx| { open: False }
 				<button>Sent</button>
 			</grid>
 		{/if}
-		<scroll axis="y" height="fill">
+		<scroll axis="y" height="fill" min_height="0">
 			<column gap="4">
 				<label>First message</label>
 				<label>Second message</label>
@@ -66,6 +66,10 @@ A box that gets `display: flex` or `grid` from [your CSS](/docs/dvui/styling) fo
 
 ## Scrolling
 
-A `scroll` needs a size of its own. Give it `height="fill"` in a column, or a number. Long lists belong in a [lazy list](/docs/dvui/lazy-lists).
+A `scroll` needs a size of its own. Give it `height="fill"` in a column, or a number.
+
+A box is normally at least as tall as its content, so a filled `scroll` grows with its rows and does not scroll. Set `min_height="0"` on the `scroll` and on each box around it that has `height="fill"`.
+
+Long lists belong in a [lazy list](/docs/dvui/lazy-lists).
 
 To practice this in a small app, do the lesson [Rows and columns](/tutorial/dvui/layout).

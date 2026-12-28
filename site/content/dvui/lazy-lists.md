@@ -37,7 +37,7 @@ init! = |_args, _ctx| {
 ## The rules on DVUI
 
 - Put the `{#each}` in a `<scroll>`, or in the only `<column>` or `<row>` of a `<scroll>`. Any other place is the error `LAZY PLACE`.
-- Give the `scroll` a height.
+- Give the `scroll` a height. With `height="fill"`, also set `min_height="0"` on the `scroll` and on each box around it that has `height="fill"`. Without it the `scroll` is as tall as all its rows.
 - The host measures the rows that it draws. For the others it uses the mean height, so rows may differ in height.
 - The row with the focus stays mounted while it is out of sight.
 - A scroll changes nothing in your model. `onrange` reports which rows are in view: `start`, `end` (not included) and `len`.

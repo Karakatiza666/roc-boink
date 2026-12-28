@@ -146,15 +146,16 @@ These lessons use the elements of DVUI, which the GPU draws. They come after the
 3. [Style with CSS](dvui/03-style): a stylesheet and classes
 4. [Fields](dvui/04-fields): text fields, checkboxes, sliders and choices
 5. [Long lists](dvui/05-long-lists): draw only the rows in view
-6. [Keyboard shortcuts](dvui/06-keys): `<boink:key>`
-7. [Menus](dvui/07-menus): a menu bar and a context menu
-8. [Dialogs and toasts](dvui/08-dialogs): overlays that the model shows
-9. [A second window](dvui/09-windows): a child `<window>`
-10. [Files](dvui/10-files): open and save in a task
-11. [Images](dvui/11-images): pictures inside the program
-12. [Draw on a canvas](dvui/12-drawing): shapes from the model
-13. [Testing](dvui/13-testing): a script that drives the app
-14. [A release build](dvui/14-release): one program per system
+6. [Tables](dvui/06-tables): click a header to sort
+7. [Keyboard shortcuts](dvui/07-keys): `<boink:key>`
+8. [Menus](dvui/08-menus): a menu bar and a context menu
+9. [Dialogs and toasts](dvui/09-dialogs): overlays that the model shows
+10. [A second window](dvui/10-windows): a child `<window>`
+11. [Files](dvui/11-files): open and save in a task
+12. [Images](dvui/12-images): pictures inside the program
+13. [Draw on a canvas](dvui/13-drawing): shapes from the model
+14. [Testing](dvui/14-testing): a script that drives the app
+15. [A release build](dvui/15-release): one program per system
 
 ### macOS
 

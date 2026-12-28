@@ -23,9 +23,7 @@ init! = |_args, _ctx| {
 			found = rows.keep_if(|r| r.name.contains(text))
 		}} />
 		<label>{found.len()} rows match</label>
-		{#if !(found.is_empty())}
-			<label>{shown.end - shown.start} rows are in view</label>
-		{/if}
+		<label>{shown.end - shown.start} rows are in view</label>
 		<scroll width="fill" height="fill" min_height="0">
 			{#each found as r (r.id) lazy onrange={|range| shown = range}}
 				<label>{r.name}</label>

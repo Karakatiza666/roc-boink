@@ -16,7 +16,7 @@ Run it in your project as in [lesson 1](../01-first-window).
 
 A lazy `{#each}` must be in a `<scroll>` that has a height. When the user scrolls, Boink mounts the rows that come into view.
 
-`onrange` runs when the rows in view change. It gets `start`, `end` and `len`, and this app stores them in `shown`, a `Lazy.Shown` from `core.Lazy`. The label `{shown.end - shown.start} rows are in view` uses them. The app hides that label when the list is empty, because `onrange` does not run then.
+`onrange` runs when the rows in view change. It gets `start`, `end` and `len`, and this app stores them in `shown`, a `Lazy.Shown` from `core.Lazy`. The label `{shown.end - shown.start} rows are in view` uses them. When the list becomes empty, `onrange` gets `0` for all three.
 
 The filter writes the matching rows to the model:
 
@@ -27,7 +27,7 @@ The filter writes the matching rows to the model:
 }} />
 ```
 
-`oninput` runs for each change of the text. Keep the list of a lazy `{#each}` in a field of the model, as `found` here. If the `{#each}` calls a function to filter 10,000 rows, a `boink dev` build is very slow.
+`oninput` runs for each change of the text. Keep the list of a lazy `{#each}` in a field of the model, as `found` here. If the `{#each}` calls a function to filter the list, each row that the window draws calls the function again. With 10,000 rows, a `boink dev` build then takes about 0.4 s to fill the window. A test script also renders every row after each step, so it takes about 20 s for each step.
 
 See [Lazy lists](../../../site/content/dvui/lazy-lists.md) for row heights and options.
 
@@ -40,4 +40,4 @@ See [Lazy lists](../../../site/content/dvui/lazy-lists.md) for row heights and o
 <button onclick={|_, ctx| ctx.scroll_to!("#rows", Index(5000), Start)}>Go to row 5000</button>
 ```
 
-Next: [6. Keyboard shortcuts](../06-keys)
+Next: [6. Tables](../06-tables)

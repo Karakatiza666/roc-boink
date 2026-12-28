@@ -3892,6 +3892,30 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
             }
         }
     }
+    // The range handler of an empty lazy list, with both layouts.
+    if (only == null or std.mem.eql(u8, only.?, "lazy-empty")) {
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", "dvui-lazy-empty.a");
+        build_app.addFileArg(b.path("tests/dvui/apps/lazy_empty.roc"));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
+        build_app.has_side_effects = true;
+        build_app.step.dependOn(last);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        const exe = link.addOutputFileArg("lazy-empty");
+        link.addFileArg(host_lib.getEmittedBin());
+        link.addFileArg(app_a);
+        link.addArg("-lm");
+        for ([_][]const u8{ "BOINK_NONE=", "BOINK_LAYOUT=dvui" }) |env| {
+            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] lazy-empty $3\"; env $3 timeout 120 \"$1\" --boink-test \"$2\"", "sh" });
+            run.addFileArg(exe);
+            run.addFileArg(b.path("tests/dvui/apps/lazy_empty.txt"));
+            run.addArg(env);
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            run.step.dependOn(last);
+            last = &run.step;
+        }
+    }
     // Dev mode's overlay and "Model not kept" line (platforms/dvui/host/dev.zig).
     if (only == null or std.mem.eql(u8, only.?, "devoverlay")) {
         const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
@@ -4019,10 +4043,12 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
     };
     const ak_lib = accessKitLib(dvui_dep, accesskit, target);
 
-    const App = struct { name: []const u8, src: []const u8 };
+    const App = struct { name: []const u8, src: []const u8, warns: bool = false };
     const link = struct {
         fn app(bb: *std.Build, r: []const u8, tag: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, ft: ?*std.Build.Step.Compile, ak: ?std.Build.LazyPath, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
-            const build_app = bb.addSystemCommand(&.{ r, "build", roc_lower, "--no-cache", bb.fmt("--target={s}", .{dvuiRocTarget(lib.root_module.resolved_target.?)}), "--opt=speed" });
+            // `roc build` exits 2 after warnings only (a `dbg`).
+            const build_app = bb.addSystemCommand(if (a.warns) &.{ "sh", "-c", "\"$@\" || [ $? = 2 ]", "sh", r } else &.{r});
+            build_app.addArgs(&.{ "build", roc_lower, "--no-cache", bb.fmt("--target={s}", .{dvuiRocTarget(lib.root_module.resolved_target.?)}), "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
             for (dvui_platform_files) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/dvui/{s}", .{f})));
@@ -4073,6 +4099,15 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         run.has_side_effects = true;
         run.stdio = .inherit;
         walk_step.dependOn(&run.step);
+
+        // A run with no check renders no whole view after an `every` tick.
+        const ticks = link.app(b, roc, "offscreen", .{ .name = "every_law", .src = "tests/dvui/apps/every_law.roc", .warns = true }, host_lib, sdl, ft_lib, ak_lib, l.build);
+        const no_law = b.addSystemCommand(&.{ "sh", "tests/dvui/window/every-law.sh" });
+        no_law.addFileArg(ticks.exe);
+        no_law.addFileInput(b.path("tests/dvui/window/every-law.sh"));
+        no_law.has_side_effects = true;
+        no_law.stdio = .inherit;
+        walk_step.dependOn(&no_law.step);
     }
 
     // dvui-test-window: tests/dvui/window/run.sh with the linked apps.
@@ -4109,6 +4144,20 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
     }
     for (runs) |run| addWindowInputs(b, run);
     test_step.dependOn(&runs[1].step);
+
+    // `boink dev` on an app of this checkout (no window): after the window runs.
+    const checkout = b.addSystemCommand(&.{ "scripts/dev-dvui-checkout.sh", roc });
+    checkout.has_side_effects = true;
+    checkout.stdio = .inherit;
+    useBoink(checkout);
+    checkout.step.dependOn(&runs[1].step);
+    if (target.result.os.tag == .linux) test_step.dependOn(&checkout.step);
+    const checkout_step = b.step("dvui-dev-checkout", "boink dev on a DVUI app of this checkout: the window host is built and the dev build starts (scripts/dev-dvui-checkout.sh)");
+    const alone = b.addSystemCommand(&.{ "scripts/dev-dvui-checkout.sh", roc });
+    alone.has_side_effects = true;
+    alone.stdio = .inherit;
+    useBoink(alone);
+    checkout_step.dependOn(&alone.step);
 }
 
 fn addWindowInputs(b: *std.Build, run: *std.Build.Step.Run) void {

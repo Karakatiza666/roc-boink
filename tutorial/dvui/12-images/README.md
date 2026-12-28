@@ -1,4 +1,4 @@
-# 11. Images
+# 12. Images
 
 A DVUI app loads no picture from your directories at run time. The pictures are inside the program, as **assets**. An asset is bytes with a name, and the view names the asset that it draws.
 
@@ -38,4 +38,4 @@ Run it in your project as in [lesson 1](../01-first-window). Copy the two pictur
 - Put a PNG or JPEG file of your own next to `Page.boink` and import it in place of `day.png`.
 - Remove the `"night"` asset from the list and click Night. No picture is drawn, and the terminal names the missing asset.
 
-Next: [12. Draw on a canvas](../12-drawing)
+Next: [13. Draw on a canvas](../13-drawing)

@@ -1,4 +1,4 @@
-# 7. Menus
+# 8. Menus
 
 Menus are elements, so a handler of a menu item writes the model like a button handler. This app has a menu bar and a menu for the right mouse button.
 
@@ -19,7 +19,7 @@ Run it in your project as in [lesson 1](../01-first-window).
 
 A `<menu_bar>` contains one `<menu>` for each title. Each `<menu_item>` runs its handler, and then the menu closes. The text of an item can read the model, as in the View menu.
 
-`accel` only shows a key next to the item. It does not add the shortcut, so the app also has one, as in [lesson 6](../06-keys):
+`accel` only shows a key next to the item. It does not add the shortcut, so the app also has one, as in [lesson 7](../07-keys):
 
 ```html
 <boink:key event="shortcut" keys="ctrl+n" on={|_| notes = notes + 1} />
@@ -41,4 +41,4 @@ A `<context_menu>` opens when the user right-clicks its first child. The items a
 - Add a submenu to File: `<menu title="More">` with a `<menu_item>` that adds 10 notes.
 - Add `disabled={notes == 0}` to "Delete all". The item is gray when there are no notes.
 
-Next: [8. Dialogs and toasts](../08-dialogs)
+Next: [9. Dialogs and toasts](../09-dialogs)

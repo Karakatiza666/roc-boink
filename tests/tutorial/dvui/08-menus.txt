@@ -1,4 +1,4 @@
-# Lesson 7: the menu items write the model.
+# Lesson 8: the menu items write the model.
 expect text label "Notes: 1" @0
 click text "New note"
 expect text label "Notes: 2" @0

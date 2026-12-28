@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+import dvui.Dvui
+
+Day : { day : U64, steps : U64, minutes : U64 }
+
+Model : { rows : List(Day) }
+
+day : U64 -> Day
+day = |i| { day: i, steps: 2000 + (i * 7919) % 9000, minutes: (i * 37) % 90 }
+
+value : Day, U64 -> U64
+value = |d, column| if column == 0 d.day else if column == 1 d.steps else d.minutes
+
+sorted : List(Day), Dvui.SortEvent -> List(Day)
+sorted = |rows, e| {
+	up = rows.sort_with(|a, b| {
+		x = value(a, e.column)
+		y = value(b, e.column)
+		if x < y Before else if x > y After else Same
+	})
+	match e.direction {
+		Asc => up
+		Desc => up.rev()
+	}
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: (1.U64..<31).iter().map(day).collect() }
+</script>
+
+<window title="Activity" size="360 420">
+	<table col_sizes="fit fill fill" onsort={|e| rows = sorted(rows, e)}>
+		<table_head>
+			<th>Day</th>
+			<th>Steps</th>
+			<th>Minutes</th>
+		</table_head>
+		<scroll width="fill" height="fill" min_height="0">
+			<column>
+				{#each rows as d (d.day)}
+					<tr>
+						<label>{d.day}</label>
+						<label>{d.steps}</label>
+						<label>{d.minutes}</label>
+					</tr>
+				{/each}
+			</column>
+		</scroll>
+	</table>
+</window>

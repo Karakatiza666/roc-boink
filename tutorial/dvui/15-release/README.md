@@ -1,4 +1,4 @@
-# 14. A release build
+# 15. A release build
 
 While you work, `boink dev` runs the app. To give the app to someone, build one program file with `boink build`. The app is the counter, and nothing in its code changes:
 

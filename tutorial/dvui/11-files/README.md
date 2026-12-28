@@ -1,4 +1,4 @@
-# 10. Files
+# 11. Files
 
 A desktop app reads and writes files that the user picks. The disk and the dialog take time, so both belong in a **task**, which is a function that can wait. The window continues to work while the task waits.
 
@@ -44,4 +44,4 @@ On Linux the dialog needs a desktop portal or `zenity`. Run the app in your proj
 - Replace the `[]` of `pick_open!` with `[{ label: "Text", extensions: ["txt", "md"] }]`. The dialog offers only these files.
 - Add `onfiles={|paths| status = paths}` to the `<column>`. Drop files on the window: the status shows their paths, one on each line.
 
-Next: [11. Images](../11-images)
+Next: [12. Images](../12-images)

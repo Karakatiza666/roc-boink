@@ -1,0 +1,8 @@
+# The range handler hears the length 0 (app lazy_empty.roc).
+expect text label#a "100"
+expect text label#b "100"
+expect text label#c "0"
+click #clear
+expect text label#a "0"
+expect text label#b "0"
+expect law
