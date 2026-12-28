@@ -82,11 +82,13 @@ The swap is not a second copy of the content. Two layers over the poster take no
 
 ## Header and menus
 
-The header scrolls away; "On this page" stays. A menu covers what lies under it, and nothing else on the page changes. It moves inside a box that stands at the header's lower edge and clips it, so that the edge is still while the menu slides. A menu has the page's columns: name, what it covers, number of pages. The Docs menu has the platforms, the Tutorial menu its tracks. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
+The header scrolls away; "On this page" stays. A menu covers what lies under it, and nothing else on the page changes. It moves inside a box that stands at the header's lower edge and clips it, so that the edge is still while the menu slides. A menu has the page's columns: name, what it covers, number of pages. A platform's number counts its own pages, without the shared ones. The Docs menu has the platforms, the Tutorial menu its tracks. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
 
 Escape closes a menu and gives the focus back to its button. A click outside and a link close it too. Without JavaScript a menu is open while it has the focus or the pointer. The theme is the system's until the reader switches it; `site.js` sets it before the first paint.
 
 A mouse or a pen that hovers opens a menu; a finger taps, and the keyboard presses Enter or Space. The times are in `SiteHeader.boink`, the rules in `Menus.roc`: the pointer has to rest 80 ms on a button, so one that crosses the header opens nothing; from one button to the other it changes after the same 80 ms, with no slide, and a pointer that passes over the other button into the open menu changes nothing; it closes 150 ms after the pointer has left the button and the menu, so the way between them does not close it. The first click of a mouse on a menu that hover opened keeps it open. The menu slides out from under the header and back in 200 ms; a change from one menu to the other does not slide, and neither does anything with reduced motion. The page does not move.
+
+The name of the platform over the list of pages is a second button of the Docs menu (`PlatformButton.boink`). It is an `<h2>` with a button in it. Hover, leave, click and Escape work as on "Docs", with the same times. The list is not sticky, so while the name is in view, the menu under the header is in view too, except for at most a part of its edge. The name lies over the open menu, so it stays under the pointer. A menu that the name opens with a click or a key moves the focus to its first row, because the menu stands far before the name in the tab order. That also scrolls the menu into view. Below 800px the menu covers the name, so hover does nothing there, and a tap opens the menu.
 
 ### Below 800px
 
@@ -100,13 +102,15 @@ Icons are from `@swisspost/design-system-icons`, in the text colour, 24px (20px 
 
 ## Platforms
 
-The docs are read for a platform: Web, Blitz, DVUI, MacOS or Mobile. The group `boink`, the language, is no choice of its own. The sidebar, the "All pages on" panel, previous and next, and the page counts of the Docs menu have the platform's pages and the shared ones as one list, the platform's first, each part under its name.
+The docs are read for a platform: Web, Blitz, DVUI, MacOS or Mobile. The sidebar, the "All pages on" panel, and previous and next have one list, with the platform's pages and the shared ones in the same sections. Its only heading is the name of the platform. The sections have one order for all platforms: Introduction, Model and handlers, Template syntax, the platform's elements (App on the web, Interface elsewhere, Navigation on Mobile), Styling, Special elements, Runtime, the platform's system (Server on the web, System elsewhere), Ship, Misc, Reference. A section with no page for the platform is not shown. A title stands once in a list.
 
-A shared page has one address, `/docs/boink/<page>`. A page of a platform chooses the platform, and a shared page shows the last choice, web when there is none or no JavaScript. `www/site.js` puts it on `<html>` before the first paint, as it does the theme, and CSS shows what is there for it (`data-for`): the list of the platform, the crumb, the mark in the Docs menu, the link across the seam of the two lists. So the HTML of a shared page has the shared list once and the short list of each platform, and nothing changes after the load. A tab keeps its choice; another tab does not change it before a new load. `/docs` and `/docs/boink` go to the overview.
+What each platform does in its own way has a page for each platform, such as Getting started and Dev mode. What is the same everywhere is one shared page, and a page of a platform beside it has only the differences and a title that says so.
+
+A shared page has one address, `/docs/boink/<page>`. A page of a platform chooses the platform, and a shared page shows the last choice, web when there is none or no JavaScript. `www/site.js` puts it on `<html>` before the first paint, as it does the theme, and CSS shows what is there for it (`data-for`): the pages of the platform in the list, the crumb, the mark in the Docs menu, previous and next. So the HTML of a shared page has each page of the docs once, and nothing changes after the load. A tab keeps its choice; another tab does not change it before a new load. `/docs` and `/docs/boink` go to the overview. A page that moved leaves a small page at its old address (`site/redirects.mjs`), which goes to the page of the chosen platform when each platform has one.
 
 ## Search
 
-The header has one field for each width, with one state and one list. The list is a counter-field under the header, as a menu is: a row for each result, with group and page, the heading, and a part of the text with the matches in bold and underlined. The chosen row is a filled bar. From 800px the three stand on the columns of the page; below, they stack. The list scrolls by itself, so the page behind does not move.
+The header has one field for each width, with one state and one list. The list is a counter-field under the header, as a menu is: a row for each result, with platform and page ("All platforms" for a shared page), the heading, and a part of the text with the matches in bold and underlined. The chosen row is a filled bar. From 800px the three stand on the columns of the page; below, they stack. The list scrolls by itself, so the page behind does not move.
 
 `/` and Ctrl+K (Cmd+K) move to the field, except from another field; the arrows choose, Enter opens, Escape closes and goes back to where the reader was. It is a combobox with a listbox: the focus stays in the field. A list that loses the focus closes. A menu and the list are never both open: opening one closes the other.
 
@@ -122,10 +126,10 @@ The index is one JSON file made from the built pages (`searchindex.mjs`), about 
 
 ## Structure
 
-- One list, `Nav.roc`, has every group, section, page and lesson. Pages that are not written stay in it, in the soft colour and with no link, so a reader sees what will come and an author does not touch the menus.
-- The start page is Boink's Overview. There is no landing page.
+- One list, `Nav.roc`, has every platform, section, page and lesson. Pages that are not written stay in it, in the soft colour and with no link, so a reader sees what will come and an author does not touch the menus.
+- The start page is the Overview. There is no landing page.
 - Pages are Markdown. Each element is a component, `Md*.boink`, copied into the page when it builds.
-- Header, sidebar and poster are one app; a link swaps the page in place. Text, sidebar and code samples are not in the wasm. Keep it so: live markup that reads `Nav.docs` puts every title into the wasm. `Nav.docs_rows` is a constant with only what the menus show.
+- Header, sidebar and poster are one app; a link swaps the page in place. Text, sidebar and code samples are not in the wasm. Keep it so: live markup that reads `Nav.sections` puts every title into the wasm. `Nav.docs_rows` is a constant with only what the menus show.
 
 ## Lessons
 

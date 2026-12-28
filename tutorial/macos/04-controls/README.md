@@ -31,7 +31,7 @@ A `<form>` is a vertical stack that sends `submit`. It does so when the user pre
 
 In a handler, `model` is the whole model. `model = place(model)` replaces it with the result of the script function `place`.
 
-A control sends its own events, and only a button sends `click`. `onclick` on a checkbox is an error. See [Events and shortcuts](../../../site/content/macos/events.md).
+A control sends its own events, and only a button sends `click`. `onclick` on a checkbox is an error. See [AppKit events](../../../site/content/macos/events.md).
 
 ## Try it
 
