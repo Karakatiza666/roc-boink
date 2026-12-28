@@ -1,0 +1,5 @@
+test "GPU numbers: in the order of the shapes, not of the compiles"
+ok 1 click css "#make"
+ok 2 until 30000 expect-text css "#log" "numbers from the first: 0 1 2"
+ok 3 expect-law
+passed 3 of 3

@@ -43,7 +43,7 @@ export async function game(k, num, text, body, ac, env) {
   if (Array.isArray(d)) return d;
   if (env.lost()) return [11, env.lost()];
   if (k === 133) return env.surface(d, text.split('\t')[0], ac, navigator.gpu.getPreferredCanvasFormat());
-  const add = (x) => [200, '', undefined, env.add(x, 'app')];
+  const add = (x, id) => [200, '', undefined, env.add(x, 'app', undefined, id)];
   if (k === 134) return pipelines(d, env, add, num, body);
   if (k === 135) return group(d, env, add, num, Number(text), body);
   const [filter, u, v, w, compare, aniso, lo, hi] = text.split('\t');
@@ -96,6 +96,8 @@ function pipeline(d, env, add, source, layout) {
     else o[tag] = v;
   }
   if (o.target.some(([format]) => format === 'Rg11b10Float') && !d.features.has('rg11b10ufloat-renderable')) return [3, 'a Rg11b10Float target: not on this device'];
+  // The shapes of one call compile at once and end in any order.
+  const id = env.reserve();
   return env.scoped(d, () => {
     const module = d.createShaderModule({ code: source });
     const stages = { Vertex: GPUShaderStage.VERTEX, Fragment: GPUShaderStage.FRAGMENT, Both: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT };
@@ -118,7 +120,7 @@ function pipeline(d, env, add, source, layout) {
     });
     // The messages of the WGSL compiler say more than the error of the pipeline.
     const messages = module.getCompilationInfo().then((i) => i.messages.filter((m) => m.type === 'error').map((m) => `${m.lineNum}:${m.linePos}: ${m.message}`));
-    return Promise.allSettled([made, messages]).then(([p, m]) => (m.value?.length ? [9, m.value.join('\n')] : p.value ? add({ kind: 'render', obj: p.value, layouts, groups: o.groups }) : [9, p.reason?.message || String(p.reason)]));
+    return Promise.allSettled([made, messages]).then(([p, m]) => (m.value?.length ? [9, m.value.join('\n')] : p.value ? add({ kind: 'render', obj: p.value, layouts, groups: o.groups }, id) : [9, p.reason?.message || String(p.reason)]));
   });
 }
 

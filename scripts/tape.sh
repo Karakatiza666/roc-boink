@@ -27,5 +27,6 @@ else
 	fail "no tape was saved"
 fi
 node tests/spec/specs/tape_parse.test.mjs || fail "the parser test failed"
+node --test tests/spec/specs/gpu_ids.test.mjs || fail "the GPU numbers do not follow the order of the calls"
 [ $bad = 0 ] && echo "tape: ok" || echo "tape: FAIL" >&2
 exit $bad

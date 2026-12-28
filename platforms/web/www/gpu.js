@@ -157,8 +157,10 @@ export function gpu(files, prefix, root, module, signal, addon) {
   }
 
   // A new handle `x` with owner text `o`; a task owner frees it at the end of the task's scope.
-  function add(x, o, task) {
-    const id = next++;
+  // A pipeline that compiles takes its number with `reserve` before the first wait, so the
+  // numbers follow the order of the calls and not that of the compiles: a tape needs that.
+  const reserve = () => next++;
+  function add(x, o, task, id = reserve()) {
     h.set(id, x);
     x.id = id;
     x.owner = o.split(' ')[0];
@@ -304,13 +306,14 @@ export function gpu(files, prefix, root, module, signal, addon) {
     // The key is the whole layout (entry, workgroup, bindings) and the source.
     const key = `${text}\0${source}`;
     if (cache.has(key)) return [200, '', undefined, cache.get(key)];
+    const id = reserve();
     return scoped(d, async () => {
       const module = d.createShaderModule({ code: source });
       const errs = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
       if (errs.length) return [9, errs.map((m) => `${m.lineNum}:${m.linePos}: ${m.message}`).join('\n')];
       const obj = await d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: entry } });
       const binds = lines.filter(Boolean).map((l) => l.split(' ')).map(([slot, access, stride]) => ({ slot: +slot, access, stride: +stride }));
-      const id = add({ kind: 'pipeline', obj, key, wg: +wg || 1, binds }, 'app');
+      add({ kind: 'pipeline', obj, key, wg: +wg || 1, binds }, 'app', undefined, id);
       cache.set(key, id);
       return [200, '', undefined, id];
     });
@@ -446,7 +449,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
 
   // What the other add-ons of the page use. game.js and render.js get it with the task of the call,
   // assets.js reads it from the handler.
-  const env = { h, get, device, names, add, surface, scoped, addon, lost: () => lost, root, cache: bcache, view, errors, staging };
+  const env = { h, get, device, names, add, reserve, surface, scoped, addon, lost: () => lost, root, cache: bcache, view, errors, staging };
   // Kind 127 answers at once (no promise): runtime.js calls it from the plain import js_io.
   const handler = (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
   handler.env = env;
