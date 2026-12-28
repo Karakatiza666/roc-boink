@@ -67,6 +67,7 @@ const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
+const mediam = @import("media.zig");
 const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const jsstripm = @import("jsstrip.zig");
@@ -1595,11 +1596,11 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
-        if (try dvuiGpu(ctx, args)) |code| return code;
+        if (try dvuiGpu(ctx, args)) |code| return nativeFiles(ctx, args, code);
         const code = try rocCmdRun(ctx, sub, args);
         // 2 is a build with warnings, and here there is none: the program of an earlier build stays.
         if (ctx.static_html.len > 0 and !ctx.made and code == 2) return 1;
-        return macosGpu(ctx, args, code);
+        return nativeFiles(ctx, args, try macosGpu(ctx, args, code));
     };
     ctx.site = &plan;
     defer ctx.site = null;
@@ -1677,6 +1678,35 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         return if (src.bundle) 1 else code;
     }
     try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib, libwgpu_native.dylib and {s} are beside it; ship them with it\n", .{ exe, macosgpum.notices }));
+    return code;
+}
+
+/// After `boink build` (`code`: roc's exit): a Blitz or DVUI program gets beside it what its host
+/// reads there (media.zig).
+fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    if (code != 0 and code != 2) return code;
+    const app = appOf(args);
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
+    const which = schemam.forApp(src);
+    if (which != &schemam.blitz and which != &schemam.dvui) return code;
+    var spec = stagem.platformString(src) orelse return code;
+    // The platform of the build, when `--replace-dep` names another one.
+    for (args, 0..) |x, k| if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len and std.mem.eql(u8, args[k + 1], spec)) {
+        spec = args[k + 2];
+    };
+    var exe = outputArg(args) orelse std.fs.path.stem(app);
+    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    const r = try mediam.ship(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = dvuigpum.target(args), .www = which == &schemam.blitz });
+    if (r.missing) |m| {
+        try ctx.err.print(ctx.a, "boink: {s} uses core Asset, TextRaster, Audio or Saves, but there is no {s}{s}\n", .{ app, m, if (r.bundle) " in the platform bundle" else " (zig build media-libs, or MEDIA_DIR); without it these calls fail" });
+        flushErr(ctx);
+        return if (r.bundle) 1 else code;
+    }
+    if (r.split_assets) {
+        try ctx.err.print(ctx.a, "boink: {s} has assets/ and assets of its plugins, and a program reads one folder: build with --output into another folder\n", .{app});
+        flushErr(ctx);
+    }
+    if (r.library) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libboink_media: it, {s} and the assets are beside it; ship them with it\n", .{ p, mediam.notices }));
     return code;
 }
 
@@ -4647,6 +4677,7 @@ test {
     _ = npmm;
     _ = sortm;
     _ = @import("macosgpu.zig");
+    _ = @import("media.zig");
     _ = @import("dvuigpu.zig");
     _ = @import("dvuidev.zig");
     _ = @import("known.zig");

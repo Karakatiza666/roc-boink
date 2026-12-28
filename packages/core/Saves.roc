@@ -77,7 +77,7 @@ Saves :: [].{
 
 # `boink build` (zig/boink/src/site.zig) puts saves.js in the web site of an app whose wasm holds it.
 mark : Str
-mark = "boink:core.Saves"
+mark = "boink:core.Saves.libmedia"
 
 entries_of : Str -> List(Saves.Entry)
 entries_of = |t|
