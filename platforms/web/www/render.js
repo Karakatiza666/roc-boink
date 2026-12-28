@@ -213,7 +213,7 @@ function group(d, env, add, id, index, body) {
     const x = env.get(+handle, type);
     if (tag !== want || !x) return [9, `entry ${i}: ${kind} needs a live ${type}`];
     let resource = () => x.obj;
-    if (type === 'texture') resource = () => slotView(kind, x, env);
+    if (type === 'texture') resource = () => slotView(kind, x);
     else if (type === 'buffer') {
       const n = +size || x.len - +offset;
       if (n <= 0 || +offset + n > x.len) return [9, `entry ${i}: ${offset}+${size} of ${x.len} bytes`];
@@ -232,17 +232,17 @@ function group(d, env, add, id, index, body) {
 // The view of texture `x` for a slot of `kind`. An array slot and a depth slot of a texture with a
 // stencil do not take the default view: with one layer it has the dimension 2d, and with a stencil
 // it has two aspects.
-function slotView(kind, x, env) {
+function slotView(kind, x) {
   if (kind === 'Texture2dArray') return x.obj.createView({ dimension: '2d-array' });
   if (kind === 'TextureDepth' && x.obj.format === 'depth24plus-stencil8') return x.obj.createView({ aspect: 'depth-only' });
-  return env.view(x);
+  return x.obj.createView();
 }
 
 // Flags of `BeginPass`.
 const [KEEP_COLOUR, KEEP_DEPTH, DROP_COLOUR, DROP_DEPTH] = [1, 2, 4, 8];
 
-// The view of texture `x` that a pass draws into: level 0 of layer 0.
-const targetView = (x, env) => (x.obj.mipLevelCount * x.obj.depthOrArrayLayers === 1 ? env.view(x) : x.obj.createView({ dimension: '2d', mipLevelCount: 1, arrayLayerCount: 1 }));
+// The view of texture `x` that a pass draws into, made once for its texture: level 0 of layer 0.
+const targetView = (x) => (x.drawn ??= x.obj.createView({ dimension: '2d', mipLevelCount: 1, arrayLayerCount: 1 }));
 
 // What a pass can draw or resolve into, by its handle `id`: { x, w, h, format, samples, view }, or
 // null. `view` is null for a surface, whose texture is a new one in each frame.
@@ -250,8 +250,8 @@ function targetOf(id, env) {
   const x = env.h.get(id);
   if (x?.kind === 'surface' && x.t) return { x, w: x.w, h: x.h, format: x.t, samples: 1, view: null };
   const t = x?.kind === 'texture' && x.obj;
-  if (!t || !(t.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return null;
-  return { x, w: t.width, h: t.height, format: t.format, samples: t.sampleCount, view: targetView(x, env) };
+  if (!t || t.dimension !== '2d' || !(t.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return null;
+  return { x, w: t.width, h: t.height, format: t.format, samples: t.sampleCount, view: targetView(x) };
 }
 
 // The words of `BeginPass` are colour, resolve, flags, clear r, g, b, a, depth and depth clear.
