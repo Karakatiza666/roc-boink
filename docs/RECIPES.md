@@ -1625,12 +1625,60 @@ configure = |opts, _env|
 | Copy text in runs (`Run`: output line and column, source line and column, length) | boink's messages and roc's errors in a hole then point at the line of the plugin's file |
 | Name the other files you read in `deps` | A path from the app directory, to a file inside it ([GUIDE](GUIDE.md#plugins)). boink gives their bytes in `Input.deps` next time, and a change of one runs the plugin again (and in `boink dev`, a markup swap when the code is the same) |
 | Add `folders: ["content"]` to the record of `configure` to claim the files of a directory too | Without it, the plugin gets the files beside `app.roc` only. `Input.file` is then the path from the app directory, and the module name is made from the path in the folder ([GUIDE.md](GUIDE.md#pages-in-folders)) |
-| Return `Err([{ line, col, title, text }])` for an error in the file | boink tells it at that place of the file |
+| Return `Err([{ line, col, title, text }])` for an error in the file | boink tells it at that place of the file. With `file: "data/a.txt"` it tells it at another file of the app |
+| Give `severity: Warning` in the `diags` of an output for a warning | boink tells it, also when the output comes from the cache, and the build goes on. A message with no `severity` is an error and stops the build |
+| Annotate a function that makes a `Diag`, as `problem : Str -> Diag` | `severity` and `file` are optional fields. With no annotation, roc gives a record without them another type |
+| Give `kind: Roc` for the text of a Roc module | boink does not compile it as a template. roc's errors are told at the plugin's file through the runs |
 | A module with no file: list it in `virtual` and give `load` | boink calls `load` with the name and compiles the text as `<Name>.boink`. `update` gets the changed files and names the modules to make again. An Exe plugin whose `load` reads files names them in `deps`: a change of one loads the module again, and in `boink dev` it is a markup swap when the code is the same |
+
+### A plugin for assets
+
+`emit` makes assets and Roc modules from bytes. The complete example is `tests/plugin/art/Art.roc`:
+
+```roc
+import plugin.BoinkPlugin exposing [Batch, Config, Diag, Emitted, Env, Op, Plugin, Tool]
+
+Art :: [].{
+	Options : { encoder : Tool }
+
+	plugin : Plugin(Options, Options)
+	plugin = { name: "art", version: "1", configure: configure, needs: needs, emit: emit }
+}
+
+configure : Art.Options, Env -> Try((Config, Art.Options), Str)
+configure = |opts, _env|
+	Ok(({ claims: [], virtual: [], sources: { folders: ["art"], extensions: [".png"], split: Folders }, tools: [opts.encoder] }, opts))
+
+needs : Art.Options, Batch -> Try(List(Op), List(Diag))
+needs = |opts, batch| Ok(batch.files.map(|f| { tool: opts.encoder.name, args: ["-q"], input: f.bytes }))
+
+emit : Art.Options, Batch, List(List(U8)) -> Try(Emitted, List(Diag))
+emit = |_opts, batch, encoded|
+	Ok({
+		files: [{ path: "packs/${batch.name}.pack", bytes: encoded.fold([], |all, one| all.concat(one)) }],
+		modules: [],
+	})
+```
+
+| Rule | Why |
+|---|---|
+| Choose `split` | `Folders` gives one batch for each directory of `art/`, so a change in `art/yard/` makes only that batch again. `Files` gives one for each file, and `Whole` one for all |
+| Give `facts` from `emit` and write `join` for a module about all batches | `join` runs only when the facts of a batch change |
+| Take the path and the `sha256` of a tool from the options | boink runs a program only when `Build.roc` has its hash |
+| Write the tool as `PROGRAM ARGS.. IN OUT` | It reads the file `IN` and writes the file `OUT`. It runs in `.boink/<app>/` with only `PATH` and `BOINK_*` set. An exit code other than 0 is the error PLUGIN TOOL with the text of its stderr |
+| Use `env.host` to choose a program for the system | It is the Roc target of the system that boink runs on, as `x64musl` or `arm64mac` |
+
+In `Build.roc`:
+
+```roc
+BoinkPlugin.use(Art.plugin, { encoder: { name: "bc7", path: "tools/bc7", sha256: "" } })
+```
+
+`boink plugin pin app.roc` writes the `sha256` of the tool too.
 
 ### An Exe plugin
 
-An Exe plugin is any program. It reads one JSON object per line on stdin and writes one reply line to stdout for each: `configure` (with the options as a JSON object), `transform`, `load`, `update` and `finish`. The message forms are in TEMPLATES_DESIGN.md 5.9a; a complete plugin in POSIX shell and awk is `tests/plugin/exe/banner`. It runs in `.boink/<app>/` with only `PATH` and `BOINK_*` set, and has 10 s to answer each request.
+An Exe plugin is any program. It reads one JSON object per line on stdin and writes one reply line to stdout for each: `configure` (with the options as a JSON object), `transform`, `load`, `update` and `finish`; and `needs`, `emit` and `join` when its `hooks` name them. The message forms are in TEMPLATES_DESIGN.md 5.9a; a complete plugin in POSIX shell and awk is `tests/plugin/exe/banner`. It runs in `.boink/<app>/` with only `PATH` and `BOINK_*` set, and has 10 s to answer each request (120 s for `needs`, `emit` and `join`).
 
 ### The app
 

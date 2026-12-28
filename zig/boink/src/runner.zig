@@ -49,6 +49,9 @@ const stagem = @import("stage.zig");
 pub const Limits = struct {
     time_ms: i64 = 10_000,
     out_max: usize = 64 << 20,
+    /// Those of a hook for a batch of files (`needs`, `emit`, `join`), and the time of one run of a tool.
+    batch_time_ms: i64 = 120_000,
+    batch_out_max: usize = 512 << 20,
 };
 
 /// The file of an app that declares its plugins.
@@ -501,26 +504,55 @@ pub const Runner = struct {
     /// Send one request line; the reply line, or null after a message (the runner is then
     /// stopped). `plugin` names the plugin in the messages.
     pub fn request(r: *Runner, line: []const u8, plugin: []const u8, what: What) !?[]const u8 {
+        const reply = try r.exchange(r.a, line, &.{}, .{ .time_ms = r.limits.time_ms, .out_max = r.limits.out_max }, plugin, what) orelse return null;
+        return reply.line;
+    }
+
+    const Reply = struct { line: []const u8, blobs: []const []const u8 };
+
+    /// `request` with raw bytes after the line, in both directions. The reply is in `a`.
+    fn exchange(r: *Runner, a: std.mem.Allocator, line: []const u8, blobs: []const []const u8, limits: struct { time_ms: i64, out_max: usize }, plugin: []const u8, what: What) !?Reply {
         if (r.dead) return null;
         r.child.stdin.?.writeStreamingAll(r.io, line) catch {};
-        const deadline: Io.Timeout = (Io.Timeout{ .duration = .{ .raw = .fromMilliseconds(r.limits.time_ms), .clock = .awake } }).toDeadline(r.io);
+        for (blobs) |b| r.child.stdin.?.writeStreamingAll(r.io, b) catch {};
+        const deadline: Io.Timeout = (Io.Timeout{ .duration = .{ .raw = .fromMilliseconds(limits.time_ms), .clock = .awake } }).toDeadline(r.io);
         const out = r.mr.reader(0);
+        var scanned: usize = 0;
+        // Of the line, its newline and the blobs. Null until the line is there.
+        var total: ?usize = null;
+        var line_len: usize = 0;
+        var lengths: []const usize = &.{};
         while (true) {
             const have = out.buffered();
-            if (std.mem.indexOfScalar(u8, have, '\n')) |nl| {
-                const reply = try r.a.dupe(u8, have[0..nl]);
-                out.toss(nl + 1);
+            if (total == null) if (std.mem.indexOfScalarPos(u8, have, scanned, '\n')) |nl| {
+                line_len = nl;
+                // A line that is no reply has no blobs: the caller tells it.
+                lengths = if (pluginm.decode(pluginm.Blobs, a, have[0..nl])) |b| b.blobs else |_| &.{};
+                var sum = nl + 1;
+                for (lengths) |n| sum +|= n;
+                total = sum;
+            };
+            scanned = have.len;
+            if (total) |n| if (have.len >= n) {
+                const reply_blobs = try a.alloc([]const u8, lengths.len);
+                var at = line_len + 1;
+                for (lengths, reply_blobs) |len, *b| {
+                    b.* = try a.dupe(u8, have[at..][0..len]);
+                    at += len;
+                }
+                const reply: Reply = .{ .line = try a.dupe(u8, have[0..line_len]), .blobs = reply_blobs };
+                out.toss(n);
                 return reply;
-            }
-            if (have.len > r.limits.out_max) {
+            };
+            if (@max(have.len, total orelse 0) > limits.out_max) {
                 r.stop();
-                try r.tell(what, "PLUGIN LIMIT", "{s} gave more than {d} MiB for `{s}`, the output limit of one request. boink stopped the {s}.", .{ try r.subject(plugin), r.limits.out_max >> 20, what.hook, r.who });
+                try r.tell(what, "PLUGIN LIMIT", "{s} gave more than {d} MiB for `{s}`, the output limit of one request. boink stopped the {s}.", .{ try r.subject(plugin), limits.out_max >> 20, what.hook, r.who });
                 return null;
             }
             r.mr.fill(64 << 10, deadline) catch |e| switch (e) {
                 error.Timeout => {
                     r.stop();
-                    try r.tell(what, "PLUGIN LIMIT", "{s} did not answer `{s}` within {d} ms, the time limit of one request. boink stopped the {s}.", .{ try r.subject(plugin), what.hook, r.limits.time_ms, r.who });
+                    try r.tell(what, "PLUGIN LIMIT", "{s} did not answer `{s}` within {d} ms, the time limit of one request. boink stopped the {s}.", .{ try r.subject(plugin), what.hook, limits.time_ms, r.who });
                     return null;
                 },
                 error.EndOfStream => {
@@ -629,6 +661,73 @@ fn boundUpdate(p: *anyopaque, a: std.mem.Allocator, paths: []const []const u8) a
     return u.modules;
 }
 
+/// One request about a batch: the reply of type `T` with its blobs, of which it has `count(reply)`.
+fn boundBatch(comptime T: type, count: fn (T) usize, p: *anyopaque, a: std.mem.Allocator, hook: []const u8, line: []const u8, blobs: []const []const u8) anyerror!pluginm.WithBlobs(T) {
+    const b: *Bound = @ptrCast(@alignCast(p));
+    const r = b.runner;
+    const what: What = .{ .hook = hook, .file = try std.fs.path.join(a, &.{ r.app_dir, build_file }) };
+    const got = try r.exchange(a, line, blobs, .{ .time_ms = r.limits.batch_time_ms, .out_max = r.limits.batch_out_max }, b.name, what) orelse return error.PluginReported;
+    if (try r.failure(got.line, b.name, what)) return error.PluginReported;
+    if (pluginm.decode(T, a, got.line)) |reply| {
+        if (count(reply) == got.blobs.len) return .{ .reply = reply, .blobs = got.blobs };
+    } else |_| {}
+    try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `{s}` that is not a reply to it:\n\n    {s}", .{ r.who, hook, got.line[0..@min(got.line.len, 200)] });
+    return error.PluginReported;
+}
+
+fn opCount(n: pluginm.Needed) usize {
+    return n.ops.len;
+}
+
+fn fileCount(e: pluginm.Emitted) usize {
+    return e.files.len;
+}
+
+/// The line of `needs` or `emit`, and the blobs after it: the files, then `results`.
+fn batchLine(p: *anyopaque, a: std.mem.Allocator, op: []const u8, batch: pluginm.Batch, results: []const []const u8) !struct { []const u8, []const []const u8 } {
+    const b: *Bound = @ptrCast(@alignCast(p));
+    const paths = try a.alloc([]const u8, batch.files.len);
+    const blobs = try a.alloc([]const u8, batch.files.len + results.len);
+    for (batch.files, paths, blobs[0..paths.len]) |f, *path, *blob| {
+        path.* = f.path;
+        blob.* = f.bytes;
+    }
+    @memcpy(blobs[paths.len..], results);
+    const lengths = try a.alloc(usize, blobs.len);
+    for (blobs, lengths) |blob, *n| n.* = blob.len;
+    const line = try pluginm.encode(a, pluginm.BatchRequest{ .op = op, .plugin = b.name, .name = batch.name, .files = paths, .blobs = lengths });
+    return .{ line, blobs };
+}
+
+fn boundNeeds(p: *anyopaque, a: std.mem.Allocator, batch: pluginm.Batch) anyerror!pluginm.WithBlobs(pluginm.Needed) {
+    const line, const blobs = try batchLine(p, a, "needs", batch, &.{});
+    return boundBatch(pluginm.Needed, opCount, p, a, "needs", line, blobs);
+}
+
+fn boundEmit(p: *anyopaque, a: std.mem.Allocator, batch: pluginm.Batch, results: []const []const u8) anyerror!pluginm.WithBlobs(pluginm.Emitted) {
+    const line, const blobs = try batchLine(p, a, "emit", batch, results);
+    return boundBatch(pluginm.Emitted, fileCount, p, a, "emit", line, blobs);
+}
+
+fn boundJoin(p: *anyopaque, a: std.mem.Allocator, facts: []const pluginm.Facts) anyerror!pluginm.WithBlobs(pluginm.Emitted) {
+    const b: *Bound = @ptrCast(@alignCast(p));
+    return boundBatch(pluginm.Emitted, fileCount, p, a, "join", try pluginm.encode(a, pluginm.JoinRequest{ .plugin = b.name, .facts = facts }), &.{});
+}
+
+/// The plugin `info` of `Build.roc` as boink calls it.
+fn transformer(b: *Bound, entry: pluginm.Entry, hooks: pluginm.Hooks) pluginm.Transformer {
+    return .{
+        .entry = entry,
+        .ctx = b,
+        .transform = Bound.transform,
+        .load = boundLoad,
+        .update = boundUpdate,
+        .needs = if (hooks.needs) boundNeeds else null,
+        .emit = if (hooks.emit) boundEmit else null,
+        .join = if (hooks.join) boundJoin else null,
+    };
+}
+
 pub const Loaded = struct {
     /// Null: the app has no `Build.roc`.
     runner: ?*Runner,
@@ -660,6 +759,11 @@ pub const Options = struct {
     build: bool = true,
 };
 
+/// `Env.host` of a plugin.
+fn hostName() []const u8 {
+    return if (roc_targetm.host()) |row| row.name else "";
+}
+
 /// The plugins of the app in `o.app_dir`: none when it has no `Build.roc`; null after a
 /// message (the runner did not build, `configure` failed, or an Exe plugin cannot start).
 /// `error.RunnerNotBuilt`: `o.build` is false and the store has no runner for the key.
@@ -680,7 +784,7 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         return null;
     };
     const what: What = .{ .hook = "configure", .file = build_path, .src = build_src };
-    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema });
+    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema, .host = hostName() });
     const reply = try r.request(line, "", what) orelse return null;
     const c = pluginm.decode(pluginm.Configured, a, reply) catch {
         _ = try r.failure(reply, "", what);
@@ -722,15 +826,10 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         }
         const b = try a.create(Bound);
         b.* = .{ .runner = r, .name = info.name };
-        try list.append(a, .{
-            // The runner key (the store directory's name) covers Build.roc, its options and
-            // every plugin's code.
-            .entry = .{ .name = info.name, .version = info.version, .kind = .roc, .claims = info.claims, .virtual = info.virtual, .folders = info.folders, .ident = std.fs.path.basename(std.fs.path.dirname(exe) orelse "") },
-            .ctx = b,
-            .transform = Bound.transform,
-            .load = boundLoad,
-            .update = boundUpdate,
-        });
+        // The runner key (the store directory's name) covers Build.roc, its options and
+        // every plugin's code.
+        const ident = std.fs.path.basename(std.fs.path.dirname(exe) orelse "");
+        try list.append(a, transformer(b, .{ .name = info.name, .version = info.version, .kind = .roc, .claims = info.claims, .virtual = info.virtual, .folders = info.folders, .sources = info.sources, .tools = info.tools, .ident = ident }, info.hooks));
     }
     loaded.exes = exes.items;
     loaded.plugins = list.items;
@@ -823,7 +922,7 @@ pub fn sha256Hex(a: std.mem.Allocator, io: Io, path: []const u8) !?[]const u8 {
 /// The environment of an Exe plugin (design 7): `PATH` and the `BOINK_*` variables only.
 /// On Windows also the variables that many programs need to start (`windows_env`; the
 /// plugin hosts design, Q4).
-fn exeEnv(a: std.mem.Allocator, from: ?*const std.process.Environ.Map) !*std.process.Environ.Map {
+pub fn exeEnv(a: std.mem.Allocator, from: ?*const std.process.Environ.Map) !*std.process.Environ.Map {
     const m = try a.create(std.process.Environ.Map);
     m.* = .init(a);
     const src = from orelse return m;
@@ -883,7 +982,7 @@ fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, b
         return null;
     };
     const what: What = .{ .hook = "configure", .file = build_path, .src = build_src };
-    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema, .options = info.options });
+    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema, .host = hostName(), .options = info.options });
     const reply = try r.request(line, info.name, what) orelse return null;
     const c = pluginm.decode(pluginm.Configured, a, reply) catch {
         if (!try r.failure(reply, info.name, what)) try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `configure` that is not a configure reply:\n\n    {s}", .{ r.who, reply[0..@min(reply.len, 200)] });
@@ -901,21 +1000,17 @@ fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, b
     const b = try a.create(Bound);
     // Requests name the plugin of `Build.roc`; the program's own name is not used.
     b.* = .{ .runner = r, .name = info.name };
-    return .{ .runner = r, .plugin = .{
-        .entry = .{ .name = info.name, .version = me.version, .kind = .exe, .claims = me.claims, .virtual = me.virtual, .folders = me.folders, .ident = try std.fmt.allocPrint(a, "{s} {s} {x}", .{ got, info.options, boink }) },
-        .ctx = b,
-        .transform = Bound.transform,
-        .load = boundLoad,
-        .update = boundUpdate,
-    } };
+    const ident = try std.fmt.allocPrint(a, "{s} {s} {x}", .{ got, info.options, boink });
+    return .{ .runner = r, .plugin = transformer(b, .{ .name = info.name, .version = me.version, .kind = .exe, .claims = me.claims, .virtual = me.virtual, .folders = me.folders, .sources = me.sources, .tools = me.tools, .ident = ident }, me.hooks) };
 }
 
-/// An `Exe` entry of `Build.roc` as text: its `path` value, and the place of its `sha256`
-/// value (between the quotes).
+/// An `Exe` entry or a tool of `Build.roc` as text: its `path` value, and the place of its
+/// `sha256` value (between the quotes).
 pub const PinSite = struct { path: []const u8, sha_start: usize, sha_end: usize };
 
-/// The `Exe` entries of `Build.roc` text (`boink plugin pin`): each `Exe(` up to the next
-/// entry, with its `path: "..."` and `sha256: "..."`. An entry without both is skipped.
+/// The pins of `Build.roc` text (`boink plugin pin`), in order. An `Exe` entry: each `Exe(` up to
+/// the next entry, with its `path: "..."` and `sha256: "..."`. A tool in the options of a plugin:
+/// `toolSites`. One without both is skipped.
 pub fn pinSites(a: std.mem.Allocator, src: []const u8) ![]const PinSite {
     var out: std.ArrayList(PinSite) = .empty;
     var p: usize = 0;
@@ -934,7 +1029,45 @@ pub fn pinSites(a: std.mem.Allocator, src: []const u8) ![]const PinSite {
         const sha = quoted(body, "sha256:") orelse continue;
         try out.append(a, .{ .path = body[path[0]..path[1]], .sha_start = at + sha[0], .sha_end = at + sha[1] });
     }
+    try toolSites(a, src, &out);
+    std.mem.sort(PinSite, out.items, {}, struct {
+        fn less(_: void, x: PinSite, y: PinSite) bool {
+            return x.sha_start < y.sha_start;
+        }
+    }.less);
     return out.items;
+}
+
+/// Each record of `src` with a `path: "..."` and a `sha256: "..."` of its own: a tool
+/// (packages/plugin/BoinkPlugin.roc `Tool`), as an option of a plugin gives it. The record of a
+/// tag, as `Exe({ .. })`, is none.
+fn toolSites(a: std.mem.Allocator, src: []const u8, out: *std.ArrayList(PinSite)) !void {
+    const Record = struct { of_tag: bool, path: ?[2]usize = null, sha: ?[2]usize = null };
+    var open: std.ArrayList(Record) = .empty;
+    var before: u8 = 0; // the last byte that is no space
+    var p: usize = 0;
+    while (p < src.len) : (p += 1) {
+        const c = src[p];
+        switch (c) {
+            ' ', '\t', '\r', '\n' => continue,
+            '#' => {
+                p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse return;
+                continue;
+            },
+            '"' => p = std.mem.indexOfScalarPos(u8, src, p + 1, '"') orelse return,
+            '{' => try open.append(a, .{ .of_tag = before == '(' }),
+            '}' => if (open.pop()) |r| if (!r.of_tag) if (r.path) |path| if (r.sha) |sha|
+                try out.append(a, .{ .path = src[path[0]..path[1]], .sha_start = sha[0], .sha_end = sha[1] }),
+            else => if (open.items.len > 0 and !std.ascii.isAlphanumeric(before) and before != '_') {
+                const top = &open.items[open.items.len - 1];
+                for ([_][]const u8{ "path:", "sha256:" }, [_]*?[2]usize{ &top.path, &top.sha }) |name, place| {
+                    if (!std.mem.startsWith(u8, src[p..], name)) continue;
+                    if (quoted(src[p..], name)) |q| place.* = .{ p + q[0], p + q[1] };
+                }
+            },
+        }
+        before = c;
+    }
 }
 
 /// The span between the quotes of `key "value"` in `body`.
@@ -960,7 +1093,7 @@ pub fn pin(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), out: *std.Arra
     for (sites) |site| {
         const file = try std.fs.path.join(a, &.{ app_dir, site.path });
         const h = try sha256Hex(a, io, file) orelse {
-            try err.print(a, "boink plugin pin: {s}: no file {s} for an Exe plugin\n", .{ build_path, file });
+            try err.print(a, "boink plugin pin: {s}: no file {s} for a `sha256`\n", .{ build_path, file });
             return 1;
         };
         try text.appendSlice(a, src[from..site.sha_start]);
@@ -969,14 +1102,14 @@ pub fn pin(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), out: *std.Arra
         try out.print(a, "{s}  {s}\n", .{ h, site.path });
     }
     try text.appendSlice(a, src[from..]);
-    if (sites.len == 0) try out.print(a, "boink plugin pin: {s} has no Exe plugin\n", .{build_path});
+    if (sites.len == 0) try out.print(a, "boink plugin pin: {s} has no Exe plugin and no tool\n", .{build_path});
     if (!std.mem.eql(u8, text.items, src)) try Io.Dir.cwd().writeFile(io, .{ .sub_path = build_path, .data = text.items });
     return 0;
 }
 
 /// The place of plugin `name` in `Build.roc`: the first line that has `use(` and the name
 /// (in any case, as `Upper.plugin` for `upper`), else the line of `build =`, else the start.
-fn useAt(src: []const u8, name: []const u8) usize {
+pub fn useAt(src: []const u8, name: []const u8) usize {
     var at: usize = 0;
     var fallback: usize = 0;
     var lines = std.mem.splitScalar(u8, src, '\n');
@@ -1091,7 +1224,7 @@ pub fn rocPath(a: std.mem.Allocator, path: []const u8) ![]const u8 {
 /// A program path as Windows' CreateProcessW takes it past MAX_PATH (260): an absolute
 /// `C:\x` is `\\?\C:\x` and `\\host\share` is `\\?\UNC\host\share`. Other paths (relative,
 /// with a prefix already) are as they are. Never for roc (`rocPath`).
-fn spawnPath(a: std.mem.Allocator, path: []const u8) ![]const u8 {
+pub fn spawnPath(a: std.mem.Allocator, path: []const u8) ![]const u8 {
     const is_drive = path.len >= 3 and std.ascii.isAlphabetic(path[0]) and path[1] == ':' and path[2] == '\\';
     if (is_drive) return std.mem.concat(a, u8, &.{ "\\\\?\\", path });
     const is_unc = std.mem.startsWith(u8, path, "\\\\") and path.len > 2 and path[2] != '?' and path[2] != '.';
@@ -1178,6 +1311,19 @@ test "pinSites: the path and the sha256 place of each Exe entry" {
     try std.testing.expectEqualStrings("old", src[got[0].sha_start..got[0].sha_end]);
     try std.testing.expectEqualStrings("y", got[1].path);
     try std.testing.expectEqual(got[1].sha_start, got[1].sha_end);
+}
+
+test "pinSites: a tool in the options of a plugin, between Exe entries" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const src = "plugins: [\n\tExe({ name: \"x\", path: \"x.sh\", sha256: \"1\" }),\n\t# { path: \"no\", sha256: \"no\" }\n\tBoinkPlugin.use(Art.plugin, { path: \"art\", bc7: { path: \"tools/bc7\", sha256: \"\" }, others: [{ sha256: \"3\", my_path: \"no\", path: \"b\" }] }),\n\tExe({ name: \"y\", path: \"y.sh\", sha256: \"4\" }),\n]\n";
+    const got = try pinSites(arena.allocator(), src);
+    const want = [_][2][]const u8{ .{ "x.sh", "1" }, .{ "tools/bc7", "" }, .{ "b", "3" }, .{ "y.sh", "4" } };
+    try std.testing.expectEqual(want.len, got.len);
+    for (want, got) |w, g| {
+        try std.testing.expectEqualStrings(w[0], g.path);
+        try std.testing.expectEqualStrings(w[1], src[g.sha_start..g.sha_end]);
+    }
 }
 
 test "useAt: an Exe entry at its name line" {
@@ -1404,6 +1550,26 @@ fn testRunner(a: std.mem.Allocator, err: *std.ArrayList(u8), script: []const u8,
     r.* = .{ .a = a, .io = std.testing.io, .err = err, .child = undefined, .limits = .{ .time_ms = time_ms }, .app_dir = "app" };
     try r.start(&.{ "/bin/sh", "-c", script });
     return r;
+}
+
+test "exchange: raw bytes after the line in both directions, two replies in one read, the output limit" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var err: std.ArrayList(u8) = .empty;
+    const what: What = .{ .hook = "emit", .file = "app/Build.roc" };
+    // The first reply has the 5 bytes of the request, one of them a newline, and an empty blob.
+    const r = try testRunner(a, &err, "read l; printf '{\"blobs\":[5,0]}\\n'; head -c 5; printf '{\"ok\":true}\\n{\"blobs\":[4096]}\\n'; exec sleep 30", 10_000);
+    const first = (try r.exchange(a, "{}\n", &.{ "ab\n", "cd" }, .{ .time_ms = 10_000, .out_max = 1024 }, "art", what)).?;
+    try std.testing.expectEqualStrings("{\"blobs\":[5,0]}", first.line);
+    try std.testing.expectEqual(@as(usize, 2), first.blobs.len);
+    try std.testing.expectEqualStrings("ab\ncd", first.blobs[0]);
+    try std.testing.expectEqualStrings("{\"ok\":true}", (try r.request("{}\n", "art", what)).?);
+    // A length over the limit ends the runner before the bytes come.
+    try std.testing.expect(try r.exchange(a, "{}\n", &.{}, .{ .time_ms = 10_000, .out_max = 1024 }, "art", what) == null);
+    try std.testing.expect(r.dead);
+    try std.testing.expect(std.mem.indexOf(u8, err.items, "the output limit of one request") != null);
 }
 
 test "runner errors (P9): a crash reply, an end with no reply, the time limit, a bad reply" {

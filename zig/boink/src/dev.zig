@@ -555,7 +555,7 @@ const Dev = struct {
                 .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
             }) catch return false;
             if (!(res.term == .exited and res.term.exited == 0)) return false;
-            const new = try markup.split(a, res.stdout) orelse return false;
+            const new = try markup.split(a, res.stdout) orelse markup.allCode(res.stdout);
             if (!std.mem.eql(u8, mod, root)) {
                 if (!markup.same(old, new)) {
                     try say(io, "boink dev: {s} changed outside the root template: level 1\n", .{f});
@@ -563,6 +563,7 @@ const Dev = struct {
                 }
                 continue;
             }
+            if (new.lists.len == 0) return false;
             switch (try markup.compare(a, old, new)) {
                 .build => |why| {
                     try say(io, "boink dev: {s}: {s}: level 1\n", .{ f, why });
@@ -593,7 +594,8 @@ const Dev = struct {
             const mod = try moduleOf(a, &d.watch, f) orelse continue;
             const text = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ d.stage, try std.fmt.allocPrint(a, "{s}.roc", .{mod}) }), a, .limited(16 << 20)) catch continue;
             // `boink emit` names the files of `import "file"` from the app's directory.
-            const s = try markup.split(a, try std.mem.replaceOwned(u8, a, text, "\nimport \"" ++ mainm.up_two, "\nimport \"")) orelse continue;
+            const code = try std.mem.replaceOwned(u8, a, text, "\nimport \"" ++ mainm.up_two, "\nimport \"");
+            const s = try markup.split(a, code) orelse markup.allCode(code);
             try d.base.put(a, mod, s);
         }
     }
@@ -998,12 +1000,14 @@ const Stamp = struct { boink: u64 = 0, other: u64 = 0 };
 
 /// What the plugins of an app (PL1) add to the dev loop's watch, from the records of the
 /// last build in `<stage>`: the extensions they claim, their folders and their virtual modules
-/// (`plugins/claims`), the files their transforms and loads named as deps
+/// and sources (`plugins/claims`), the files their transforms and loads named as deps
 /// (`plugins/<name>/*.deps`), and their code (the files that the build of `Build.roc` reads,
 /// runner.zig `sources`, and each `Exe` file).
 pub const Watch = struct {
     claims: []const []const u8 = &.{},
     folders: []const foldersm.Folder = &.{},
+    /// The directories whose files a plugin makes modules and assets from.
+    sources: []const []const u8 = &.{},
     virtual: []const []const u8 = &.{},
     deps: []const []const u8 = &.{},
     code: []const []const u8 = &.{},
@@ -1083,11 +1087,13 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     var claims: std.ArrayList([]const u8) = .empty;
     var folders: std.ArrayList(foldersm.Folder) = .empty;
     var virtual: std.ArrayList([]const u8) = .empty;
+    var source_dirs: std.ArrayList([]const u8) = .empty;
     var lines = std.mem.splitScalar(u8, cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ pdir, "claims" }), a, .limited(1 << 20)) catch "", '\n');
     while (lines.next()) |l| {
         const sp = std.mem.indexOfScalar(u8, l, ' ') orelse continue;
         if (l[0] == '.') try claims.append(a, l[0..sp]);
         if (foldersm.recorded(l)) |f| try folders.append(a, f);
+        if (foldersm.recordedSources(l)) |f| try source_dirs.append(a, f);
         // `virtual Hello vpage`: the module, then the plugin.
         if (std.mem.startsWith(u8, l, "virtual ")) {
             var parts = std.mem.splitScalar(u8, l["virtual ".len..], ' ');
@@ -1098,6 +1104,7 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     w.claims = claims.items;
     w.folders = folders.items;
     w.virtual = virtual.items;
+    w.sources = source_dirs.items;
     var deps: std.ArrayList([]const u8) = .empty;
     var top = cwd.openDir(io, pdir, .{ .iterate = true }) catch return w;
     defer top.close(io);
@@ -1153,6 +1160,7 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
     stampTree(io, dir, "routes", &sum.other, 0);
+    for (w.sources) |f| stampTree(io, dir, f, &sum.other, 0);
     stampFolders(io, dir, dir_path, w, &sum.boink) catch {};
     return sum;
 }
@@ -1437,9 +1445,11 @@ test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app di
     try tmp.dir.writeFile(io, .{ .sub_path = "deep/main.roc", .data = "package [] {}\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "hello.txt", .data = "<p>1</p>\n" });
     try tmp.dir.createDirPath(io, ".boink/app/plugins/vpage");
-    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/plugins/claims", .data = ".up upper\nvirtual Hello vpage\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/plugins/claims", .data = ".up upper\nvirtual Hello vpage\nsources art\nsources ../out\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/plugins/vpage/Hello.virtual.deps", .data = "hello.txt" });
     const w = try watchOf(a, io, app_dir, try std.fs.path.join(a, &.{ app_dir, ".boink/app" }));
+    try std.testing.expectEqual(@as(usize, 1), w.sources.len);
+    try std.testing.expectEqualStrings("art", w.sources[0]);
     try std.testing.expectEqual(@as(usize, 1), w.claims.len);
     try std.testing.expectEqualStrings("Hello", w.virtual[0]);
     try std.testing.expectEqual(@as(usize, 1), w.deps.len);

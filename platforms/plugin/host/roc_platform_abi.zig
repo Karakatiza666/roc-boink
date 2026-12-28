@@ -792,8 +792,23 @@ pub const HostWrite_lineArgs = extern struct {
     arg0: RocStr,
 };
 
+/// Arguments for Host.read_bytes!
+/// Roc signature: U64 => List(U8)
+/// Refcounted fields are owned by the hosted function.
+pub const HostRead_bytesArgs = extern struct {
+    arg0: u64,
+};
+
+/// Arguments for Host.write_bytes!
+/// Roc signature: List(U8) => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostWrite_bytesArgs = extern struct {
+    arg0: RocListWith(u8, false),
+};
+
 fn rocReleasePolicy(comptime T: type) type {
     if (T == RocStr) return RocStrRelease;
+    if (T == RocListWith(u8, false)) return RocListSpineRelease(RocListWith(u8, false));
     @compileError("generated glue has no recursive release policy for " ++ @typeName(T));
 }
 
@@ -830,6 +845,18 @@ pub extern fn roc_read_line() callconv(.c) RocStr;
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
 pub extern fn roc_write_line(arg0: RocStr) callconv(.c) void;
+
+/// Hosted symbol for Host.read_bytes!
+/// Roc signature: U64 => List(U8)
+/// The result is owned by Roc: return exactly one owned reference.
+pub extern fn roc_read_bytes(arg0: u64) callconv(.c) RocListWith(u8, false);
+
+/// Hosted symbol for Host.write_bytes!
+/// Roc signature: List(U8) => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg0.decref(roc_host);
+pub extern fn roc_write_bytes(arg0: RocListWith(u8, false)) callconv(.c) void;
 
 /// Default memory management functions for Roc platforms.
 ///

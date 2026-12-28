@@ -48,6 +48,8 @@ const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
 const srcmap = @import("srcmap.zig");
 const pluginm = @import("plugin.zig");
+const plugin_diagm = @import("plugin_diag.zig");
+const plugin_emitm = @import("plugin_emit.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const foldersm = @import("folders.zig");
 const runnerm = @import("runner.zig");
@@ -130,7 +132,8 @@ const Ctx = struct {
     /// boink exits 3.
     no_build: bool = false,
     /// `--parts` (emit with `--app=`, the language server): stdout is the JSON object
-    /// `{"boink": <the plugin's text>, "map": <its map>}` in place of the module (PL1c).
+    /// `{"boink": <the plugin's text>, "kind": "boink" or "roc", "map": <its map>}` in place of the
+    /// module (PL1c).
     parts: bool = false,
     /// `--out=<dir>` (emit): write `<dir>/Foo.roc` and `<dir>/Foo.roc.map` for each
     /// `Foo.boink` instead of printing one module (test fixtures, tools).
@@ -164,6 +167,10 @@ const Ctx = struct {
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
+    /// What that text is.
+    claimed_kind: OutputKind = .boink,
+    /// The Roc modules that plugins made from their sources in this run (plugin_emit.zig).
+    emitted: []const plugin_emitm.Made = &.{},
     /// The text of the claimed file that it read.
     claimed_src: []const u8 = "",
     /// The claimed file's text when it is not the file's (`--stdin`).
@@ -616,7 +623,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
                 const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
                 if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) return 1;
                 const r = try loadVirtual(ctx, dir, app_dir, t, mod, explain) orelse return 1;
-                try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
+                try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else if (ctx.claimed_kind == .roc) r.explain else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
                 return 0;
             };
             try ctx.err.print(ctx.a, "boink: no plugin of {s} claims {s}\n", .{ app, file });
@@ -625,11 +632,11 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     };
     const r = try transformClaimed(ctx, dir, app_dir, c, explain) orelse return 1;
     if (ctx.parts) {
-        const json = try std.json.Stringify.valueAlloc(ctx.a, .{ .boink = ctx.claimed_boink, .map = ctx.claimed_map, .module = c.module }, .{});
+        const json = try std.json.Stringify.valueAlloc(ctx.a, .{ .boink = ctx.claimed_boink, .kind = @tagName(ctx.claimed_kind), .map = ctx.claimed_map, .module = c.module }, .{});
         try Io.File.stdout().writeStreamingAll(ctx.io, json);
         return 0;
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
+    try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else if (ctx.claimed_kind == .roc) r.explain else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
     return 0;
 }
 
@@ -702,6 +709,8 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
     defer ctx.text_only = false;
     ctx.text_only = true;
     var files: std.ArrayList(staticm.Source) = .empty;
+    var modules: std.ArrayList([]const u8) = .empty;
+    for (ctx.emitted) |m| try modules.append(a, m.text);
     for ((try boinkFiles(ctx, app_dir) orelse return null).items) |f| {
         const src = cwd.readFileAlloc(ctx.io, f, a, .limited(16 << 20)) catch |e| {
             try ctx.err.print(a, "boink: cannot read {s}: {s}\n", .{ f, @errorName(e) });
@@ -724,6 +733,10 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
             const said = ctx.err.items.len;
             _ = try transformClaimed(ctx, dir, app_dir, c, .none) orelse return null;
             ctx.err.shrinkRetainingCapacity(said);
+            if (ctx.claimed_kind == .roc) {
+                try modules.append(a, ctx.claimed_boink);
+                continue;
+            }
             const map = try a.create(srcmap.Map);
             map.* = (try srcmap.parse(a, ctx.claimed_map)).?;
             map.source = c.rel;
@@ -741,10 +754,13 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
             const said = ctx.err.items.len;
             _ = try loadVirtual(ctx, dir, app_dir, t, mod, .none) orelse return null;
             ctx.err.shrinkRetainingCapacity(said);
+            if (ctx.claimed_kind == .roc) {
+                try modules.append(a, ctx.claimed_boink);
+                continue;
+            }
             try files.append(a, .{ .file = try std.fmt.allocPrint(a, "{s}.boink", .{mod}), .module = mod, .src = ctx.claimed_boink, .path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, mod }) });
         };
     }
-    var modules: std.ArrayList([]const u8) = .empty;
     var d = try cwd.openDir(ctx.io, app_dir, .{ .iterate = true });
     defer d.close(ctx.io);
     var it = d.iterate();
@@ -787,9 +803,11 @@ fn staticsOf(ctx: *Ctx, module: []const u8, src: []const u8) !?gen.Static {
     return null;
 }
 
-/// The time limit of one plugin request: `BOINK_PLUGIN_TIMEOUT_MS`, else 10 s.
+/// The time limits of the plugin requests: `BOINK_PLUGIN_TIMEOUT_MS` for all, else those of `Limits`.
 fn pluginLimits(ctx: *Ctx) runnerm.Limits {
-    return .{ .time_ms = if (ctx.env.get("BOINK_PLUGIN_TIMEOUT_MS")) |t| std.fmt.parseInt(i64, t, 10) catch 10_000 else 10_000 };
+    const text = ctx.env.get("BOINK_PLUGIN_TIMEOUT_MS") orelse return .{};
+    const ms = std.fmt.parseInt(i64, text, 10) catch return .{};
+    return .{ .time_ms = ms, .batch_time_ms = ms };
 }
 
 /// The claims of `ctx.plugins` as a table; null after a message: two plugins of one name or
@@ -1005,10 +1023,35 @@ const Stage = struct {
     cwd: []const u8,
     /// Generated modules: `Foo.roc` -> the `.boink` path as the user names it.
     boink: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The Roc modules that plugins made: `Foo.roc` -> who made it.
+    made: std.StringHashMapUnmanaged(RocModule) = .empty,
     /// The copies of the local packages with templates that this copy's header names (GM1),
     /// each in `<this copy>/pkg/<key>/`: roc's report names their files too.
     pkgs: []const Stage = &.{},
 };
+
+/// A Roc module that a plugin made as it is, with no template.
+const RocModule = struct {
+    plugin: []const u8,
+    /// The claimed file; "": the plugin made it from its sources, or it is a virtual module.
+    file: []const u8 = "",
+};
+
+/// Who has the module `roc_name` of the copy so far, for a message. Null: nobody.
+fn moduleOwner(ctx: *Ctx, st: *const Stage, roc_name: []const u8) !?[]const u8 {
+    if (st.boink.get(roc_name)) |file| return file;
+    if (st.made.get(roc_name)) |m| return if (m.file.len > 0) m.file else try std.fmt.allocPrint(ctx.a, "a module of the plugin `{s}`", .{m.plugin});
+    // The router's module, which no file has (RT3).
+    if (ctx.routes != null and std.mem.eql(u8, roc_name, routesm.route_module ++ ".roc")) return "routes/";
+    return null;
+}
+
+/// The path of the app's own `Foo.roc`, as messages have it. Null when there is none.
+fn ownModule(ctx: *Ctx, app_dir: []const u8, roc_name: []const u8) !?[]const u8 {
+    const path = try foldersm.shown(ctx.a, app_dir, roc_name);
+    Io.Dir.cwd().access(ctx.io, path, .{}) catch return null;
+    return path;
+}
 
 /// A package of the app header by a relative path whose directory holds `.boink` files
 /// (GM1): boink copies it like the app, and the app copy names the package's copy.
@@ -2049,8 +2092,9 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (site and !keyed) try rebuild.forget(ctx.a, ctx.io, output);
     if (!no_plugins) try writeClaims(ctx, claims_path);
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
-    const virtuals = for (ctx.plugins) |p| {
-        if (p.entry.virtual.len > 0) break true;
+    const plugin_modules = for (ctx.plugins) |p| {
+        // A plugin with sources makes modules and assets of its own.
+        if (p.entry.virtual.len > 0 or p.emit != null or p.entry.sources.split.len > 0) break true;
     } else false;
     // The stage (stage.zig): `boink check` and `boink build --check` build on the check
     // platform; `boink dev` (`--dev-keep`) on the dev platform for a template app, else on the
@@ -2080,7 +2124,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             if (!target) try pass.append(ctx.a, "--target=" ++ roc_targetm.export_target);
         } else return 1;
     } else if (!user_dep and (check_stage or dev_keep)) {
-        const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
+        const template = boinks.items.len > 0 or claimed.len > 0 or plugin_modules or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
         const which: stagem.Stage = if (dev_keep and template) .dev else .check;
         const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
         switch (try stagem.pick(ctx.a, ctx.io, ctx.env, roc, app, app_src, which)) {
@@ -2097,7 +2141,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
     const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
-    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !pkgs and !has_routes) {
+    if (boinks.items.len == 0 and claimed.len == 0 and !plugin_modules and !dev_keep and !pkgs and !has_routes) {
         // No templates: plain roc, with the terminal.
         ctx.made = true;
         if (keyed) try rebuild.forget(ctx.a, ctx.io, output);
@@ -2406,7 +2450,7 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
 
 /// The claims of the last run with plugins, `.boink/<app>/plugins/claims`: one line
 /// `<extension> <plugin>` per claim, and `folder <extension> <path>` for each folder where it
-/// holds too, for `--no-plugins` and for `boink dev` (dev.zig). No file when the app has no plugins.
+/// holds too, and `sources <path>` for each folder of `emit`, for `--no-plugins` and for `boink dev` (dev.zig). No file when the app has no plugins.
 fn writeClaims(ctx: *Ctx, path: []const u8) !void {
     if (ctx.plugins.len == 0) {
         Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
@@ -2417,6 +2461,7 @@ fn writeClaims(ctx: *Ctx, path: []const u8) !void {
         for (p.entry.claims) |x| try text.print(ctx.a, "{s} {s}\n", .{ x, p.entry.name });
         for (p.entry.folders) |f| for (p.entry.claims) |x| try text.print(ctx.a, "folder {s} {s}\n", .{ x, f });
         for (p.entry.virtual) |m| try text.print(ctx.a, "virtual {s} {s}\n", .{ m, p.entry.name });
+        for (p.entry.sources.folders) |f| try text.print(ctx.a, "{s}{s}\n", .{ foldersm.sources_prefix, f });
     }
     try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(path).?);
     try writeIfChanged(ctx, path, text.items);
@@ -2434,8 +2479,14 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
     };
     var table: pluginm.Table = .{};
     var names: std.ArrayList([]const u8) = .empty;
+    var failed = false;
     var lines = std.mem.splitScalar(u8, record, '\n');
     while (lines.next()) |l| {
+        if (foldersm.recordedSources(l)) |folder| {
+            try ctx.err.print(ctx.a, "boink: {s}: a plugin makes modules and assets from this directory, and --no-plugins runs no plugin\n", .{try foldersm.shown(ctx.a, app_dir, folder)});
+            failed = true;
+            continue;
+        }
         if (foldersm.recorded(l)) |f| {
             // A folder that is not there now has no files.
             _ = try foldersm.list(ctx.a, ctx.io, null, app_dir, f.path, &.{f.ext}, &names);
@@ -2449,8 +2500,7 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
         claims[0] = ext;
         _ = try table.add(ctx.a, .{ .name = try std.fmt.allocPrint(ctx.a, "{s} {s}", .{ name, ext }), .claims = claims });
     }
-    var failed = false;
-    var dir = Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true }) catch return false;
+    var dir = Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true }) catch return failed;
     defer dir.close(ctx.io);
     var it = dir.iterate();
     while (try it.next(ctx.io)) |e| {
@@ -2657,6 +2707,26 @@ fn cached(ctx: *Ctx, e: pluginm.Entry, entry_path: []const u8, forced: bool, wha
     return res;
 }
 
+/// What a plugin gives for a claimed file or a virtual module (`Output.kind`).
+const OutputKind = enum { boink, roc };
+
+/// The kind of the output `res` of `plugin` for `what`. Null after a message.
+fn outputKind(ctx: *Ctx, res: pluginm.Transformed, plugin: []const u8, what: []const u8) !?OutputKind {
+    if (std.meta.stringToEnum(OutputKind, res.kind)) |k| return k;
+    try ctx.err.print(ctx.a, "boink: the plugin `{s}` gave `{s}` output for {s}; a plugin gives `boink` or `roc` output\n", .{ plugin, res.kind, what });
+    return null;
+}
+
+/// The Roc module `text` that a plugin made, as it stands in the copy `dir`. `runs`: its map to
+/// `source` (a path from the app directory). Null after a message.
+fn rocModule(ctx: *Ctx, dir: []const u8, app_dir: []const u8, plugin: []const u8, file: struct { path: []const u8, src: []const u8 = "", source: []const u8 = "" }, text: []const u8, runs: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
+    const roc = try deepenBy(ctx.a, text, ctx.file_prefix);
+    if (try refusedImports(ctx, dir, app_dir, file.path, file.src, plugin, roc)) return null;
+    const map = if (file.source.len == 0) "" else try std.fmt.allocPrint(ctx.a, "{s}{s}\n{s}", .{ srcmap.source_prefix, file.source, runs });
+    // It has no template to explain.
+    return .{ .roc = roc, .map = map, .explain = if (explain == .json) "[]\n" else "" };
+}
+
 /// A virtual module of a plugin (design 2): `load` gives its `.boink` text, written to the
 /// copy as `dir/<Name>.boink` and compiled from there (it has no source file, so its
 /// messages name that copy). The deps its last `load` named (`<Name>.virtual.deps` beside
@@ -2665,10 +2735,7 @@ fn cached(ctx: *Ctx, e: pluginm.Entry, entry_path: []const u8, forced: bool, wha
 fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const pluginm.Transformer, name: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
     const a = ctx.a;
     const e = t.entry;
-    const valid = name.len > 0 and std.ascii.isUpper(name[0]) and for (name) |ch| {
-        if (!std.ascii.isAlphanumeric(ch)) break false;
-    } else true;
-    if (!valid) {
+    if (!pluginm.isModuleName(name)) {
         try ctx.err.print(a, "boink: the plugin `{s}` declares the virtual module `{s}`; a module name is a capital letter, then letters and digits\n", .{ e.name, name });
         return null;
     }
@@ -2692,18 +2759,20 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
     };
     if (!res.ok) {
         try ctx.err.print(a, "boink: the plugin `{s}` cannot make the virtual module `{s}`:\n", .{ e.name, name });
-        for (res.diags) |x| try ctx.err.print(a, "    {s}: {s}\n", .{ x.title, x.text });
+        for (res.diags) |x| if (x.file.len == 0) try ctx.err.print(a, "    {s}: {s}\n", .{ x.title, x.text });
+        for (res.diags) |x| if (x.file.len > 0) {
+            _ = try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, e.name, .{ .path = vname, .src = "" }, &.{x});
+        };
         return null;
     }
-    if (!std.mem.eql(u8, res.kind, "boink")) {
-        try ctx.err.print(a, "boink: the plugin `{s}` gave `{s}` output for `{s}`; a plugin gives `boink` output only\n", .{ e.name, res.kind, name });
-        return null;
-    }
+    ctx.claimed_kind = try outputKind(ctx, res, e.name, try std.fmt.allocPrint(a, "`{s}`", .{name})) orelse return null;
+    if (!try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, e.name, .{ .path = vname, .src = "" }, res.diags)) return null;
     if (try refusedDeps(ctx, app_dir, vname, "", e.name, res.deps)) return null;
     if (ctx.record) try writeIfChanged(ctx, deps_path, try std.mem.join(a, "\n", res.deps));
-    const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, name });
-    if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
     ctx.claimed_boink = res.text;
+    if (ctx.claimed_kind == .roc and !ctx.text_only) return rocModule(ctx, dir, app_dir, e.name, .{ .path = vname }, res.text, "", explain);
+    const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, name });
+    if (ctx.record and ctx.claimed_kind == .boink) try writeIfChanged(ctx, out_path, res.text);
     if (ctx.text_only) return .{ .roc = "", .map = "" };
     const made = try compileText(ctx, res.text, out_path, app_dir, explain, null) orelse return null;
     if (try refusedImports(ctx, dir, app_dir, vname, "", e.name, made.roc)) return null;
@@ -2711,7 +2780,8 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
 }
 
 /// A claimed file through its plugin (PL1): the plugin's `.boink` text, written to the copy
-/// as `dir/Post.boink`, compiled with the plugin's map as the upstream map. Null after a
+/// as `dir/Post.boink`, compiled with the plugin's map as the upstream map. Its Roc text is the
+/// module (`rocModule`). Null after a
 /// message: the plugin failed, gave diagnostics (told at the file), or its output does not
 /// compile (told at the file through the map).
 fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
@@ -2728,20 +2798,12 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
         return null;
     };
     if (!res.ok) {
-        // The plugin's own messages, at the file, in the form of boink's.
-        var d: diagm.Diag = .{ .gpa = a, .file = c.path, .src = src };
-        for (res.diags) |x| switch (d.report(diagm.posOf(src, x.line, x.col), x.title, "{s}\n\nThe plugin `{s}` reports this.", .{ x.text, name })) {
-            error.Reported => {},
-            else => |e| return e,
-        };
         if (res.diags.len == 0) try ctx.err.print(a, "boink: the plugin `{s}` failed on {s} and gave no message\n", .{ name, c.path });
-        try ctx.err.appendSlice(a, d.out.items);
+        _ = try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, name, .{ .path = c.path, .rel = c.rel, .src = src }, res.diags);
         return null;
     }
-    if (!std.mem.eql(u8, res.kind, "boink")) {
-        try ctx.err.print(a, "boink: the plugin `{s}` gave `{s}` output for {s}; a plugin gives `boink` output only\n", .{ name, res.kind, c.path });
-        return null;
-    }
+    ctx.claimed_kind = try outputKind(ctx, res, name, c.path) orelse return null;
+    if (!try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, name, .{ .path = c.path, .rel = c.rel, .src = src }, res.diags)) return null;
     var map = try srcmap.parse(a, res.runs) orelse {
         try ctx.err.print(a, "boink: the plugin `{s}` gave a map for {s} that is not a map: each line is a run (`out_line out_col src_line src_col len`), an anchor (`a out_line out_col src_line src_col`) or a `#` comment\n", .{ name, c.path });
         return null;
@@ -2751,6 +2813,7 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     ctx.claimed_boink = res.text;
     ctx.claimed_map = res.runs;
     ctx.claimed_src = src;
+    if (ctx.claimed_kind == .roc and !ctx.text_only) return rocModule(ctx, dir, app_dir, name, .{ .path = c.path, .src = src, .source = c.rel }, res.text, res.runs, explain);
     if (ctx.text_only) return .{ .roc = "", .map = "" };
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, c.module });
     if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
@@ -2812,6 +2875,11 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     var pkg_stages: std.ArrayList(Stage) = .empty;
     var failed = false;
     var unread: []const u8 = "";
+    // The modules and assets of the plugins' sources: before `findStatics`, which reads the modules.
+    if (at == null) {
+        ctx.emitted = &.{};
+        if (try plugin_emitm.run(.{ .a = ctx.a, .io = io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = ctx.verify_plugins }, ctx.plugins)) |made| ctx.emitted = made else failed = true;
+    }
     // The type text of the copy (keep.zig `typesHash`), one sum over its modules.
     var types: u64 = 0;
     // The static parts, before the templates compile. A plugin's `update` comes before its first
@@ -2901,9 +2969,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
         const clash = for (boinks) |f| {
             if (std.mem.eql(u8, std.fs.path.stem(f), mod)) break f;
-        } else st.boink.get(roc_name) orelse
-            // The router's module, which no file has (RT3).
-            if (ctx.routes != null and std.mem.eql(u8, mod, routesm.route_module)) @as(?[]const u8, "routes/") else null;
+        } else try moduleOwner(ctx, &st, roc_name);
         if (clash) |other| {
             try ctx.err.print(ctx.a, "boink: {s} and {s} both make the module `{s}`: rename one of them\n", .{ other, c.path, mod });
             failed = true;
@@ -2914,19 +2980,29 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             failed = true;
             continue;
         };
+        if (ctx.claimed_kind == .roc) {
+            _ = st.boink.remove(roc_name);
+            // boink never wrote this file: for a template, `Foo.roc` can be the output of an older boink.
+            if (try ownModule(ctx, app_dir, roc_name)) |other| {
+                try ctx.err.print(ctx.a, "boink: {s} and {s} both make the module `{s}`: rename one of them\n", .{ other, c.path, mod });
+                failed = true;
+                continue;
+            }
+            try st.made.put(ctx.a, roc_name, .{ .plugin = c.plugin.entry.name, .file = c.path });
+        }
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
         types +%= hashTypes(r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
         try keep.put(ctx.a, map_name, {});
-        try keep.put(ctx.a, try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod}), {});
+        if (ctx.claimed_kind == .boink) try keep.put(ctx.a, try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod}), {});
     }
     // Virtual modules (PL1 P15): no file; `load` gives their text.
     for (ctx.plugins) |*t| for (t.entry.virtual) |mod| {
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
         // A module of a file (a template, a claimed file, or a `.roc` file) of the same name.
-        const clash = st.boink.get(roc_name) orelse if (cwd.access(io, try std.fs.path.join(ctx.a, &.{ app_dir, roc_name }), .{})) |_| roc_name else |_| null;
+        const clash = try moduleOwner(ctx, &st, roc_name) orelse if (try ownModule(ctx, app_dir, roc_name) != null) roc_name else null;
         if (clash) |other| {
             try ctx.err.print(ctx.a, "boink: the virtual module `{s}` of the plugin `{s}` and {s} have one name: rename one of them\n", .{ mod, t.entry.name, other });
             failed = true;
@@ -2944,7 +3020,26 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
         try keep.put(ctx.a, map_name, {});
-        try keep.put(ctx.a, vfile, {});
+        if (ctx.claimed_kind == .roc) {
+            _ = st.boink.remove(roc_name);
+            try st.made.put(ctx.a, roc_name, .{ .plugin = t.entry.name });
+        } else try keep.put(ctx.a, vfile, {});
+    };
+    if (at == null) for (ctx.emitted) |m| {
+        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{m.name});
+        if (try moduleOwner(ctx, &st, roc_name) orelse try ownModule(ctx, app_dir, roc_name)) |other| {
+            try ctx.err.print(ctx.a, "boink: the plugin `{s}` makes the module `{s}`, and so does {s}: rename one of them\n", .{ m.plugin, m.name, other });
+            failed = true;
+            continue;
+        }
+        const r = try rocModule(ctx, dir, app_dir, m.plugin, .{ .path = try std.fmt.allocPrint(ctx.a, "the module `{s}`", .{m.name}) }, m.text, "", .none) orelse {
+            failed = true;
+            continue;
+        };
+        types +%= hashTypes(r.roc);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+        try keep.put(ctx.a, roc_name, {});
+        try st.made.put(ctx.a, roc_name, .{ .plugin = m.plugin });
     };
     if (failed) {
         if (ctx.err.items.len == told) try ctx.err.appendSlice(ctx.a, unread);
@@ -3288,7 +3383,8 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         };
         const base = abs[st.abs.len + 1 ..];
         const orig_abs = try std.fs.path.join(ctx.a, &.{ st.app_abs, base });
-        const boink = st.boink.get(base) orelse {
+        const made = st.made.get(base);
+        const boink = if (made) |m| m.file else st.boink.get(base) orelse {
             // A copied module, or the summary line: the user's file.
             const loc = if (h.line) |l|
                 try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, orig_abs, rel), l, h.col })
@@ -3318,6 +3414,13 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         // comment above it names the template part it was written for.
         var wrote: ?[]const u8 = null;
         const p = map.run(gl, h.col) orelse blk: {
+            if (made) |m| {
+                if (map.anchor(gl, h.col)) |x| break :blk x;
+                const from = if (m.file.len > 0) try std.fmt.allocPrint(ctx.a, " for {s}", .{m.file}) else "";
+                try o.appendSlice(ctx.a, line);
+                try o.print(ctx.a, "\n\nThe plugin `{s}` wrote this module{s}. The error is in the plugin or in its input.", .{ m.plugin, from });
+                continue;
+            }
             const c = wroteFor(gen_src, gl, map.source orelse std.fs.path.basename(boink)) orelse {
                 try o.appendSlice(ctx.a, line);
                 try o.print(ctx.a, "\n\nIn code that boink wrote for {s}, not text of the template: a boink bug, or an error the template caused there. The generated module is {s}.", .{ boink, try shown(ctx, st, abs, rel) });
@@ -4093,6 +4196,91 @@ const VirtPlugin = struct {
     }
 };
 
+/// A plugin whose modules are Roc: `.n` files, the virtual module `Virt`, and `Made` from `art/`.
+const RocPlugin = struct {
+    fn transform(_: *anyopaque, a: std.mem.Allocator, in: pluginm.Input) anyerror!pluginm.Transformed {
+        return .{
+            .ok = true,
+            .kind = if (std.mem.startsWith(u8, in.text, "odd")) "html" else "roc",
+            .text = try std.fmt.allocPrint(a, "import \"data.txt\" as data : Str\nN = {{\n\t{s}}}\n", .{in.text}),
+            .runs = "3 2 1 1 5\na 4 1 2 1\n",
+            .diags = try a.dupe(pluginm.Diag, &.{.{ .title = "ODD NAME", .text = "x", .severity = .warning, .file = "data.txt" }}),
+        };
+    }
+    fn load(_: *anyopaque, _: std.mem.Allocator, _: []const u8) anyerror!pluginm.Transformed {
+        return .{ .ok = true, .kind = "roc", .text = "Virt = 1\n" };
+    }
+    fn emit(_: *anyopaque, a: std.mem.Allocator, _: pluginm.Batch, _: []const []const u8) anyerror!pluginm.WithBlobs(pluginm.Emitted) {
+        return .{ .reply = .{ .ok = true, .modules = try a.dupe(pluginm.Module, &.{.{ .name = "Made", .text = "Made = 1\n" }}) }, .blobs = &.{} };
+    }
+    var dummy: u8 = 0;
+    const plugin: pluginm.Transformer = .{
+        .entry = .{ .name = "rocs", .version = "1", .claims = &.{".n"}, .virtual = &.{"Virt"}, .sources = .{ .folders = &.{"art"}, .extensions = &.{".a"}, .split = "whole" } },
+        .ctx = &dummy,
+        .transform = transform,
+        .load = load,
+        .emit = emit,
+    };
+};
+
+test "Roc modules of a plugin: in the copy with their maps, roc's error at the source, a module of the app with the same name" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.createDirPath(io, "art");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [main] { pf: platform \"p/main.roc\" }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "data.txt", .data = "data\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "N.n", .data = "a = 1\nb = 2\n" });
+    const plugins = [_]pluginm.Transformer{RocPlugin.plugin};
+    var env: std.process.Environ.Map = .init(a);
+    var ctx: Ctx = .{ .a = a, .io = io, .env = &env, .target = &schemam.html, .plugins = &plugins };
+    const claimed = (try claimedFiles(&ctx, app_dir)).?;
+    var st = (try stage(&ctx, app_dir, "app", &.{}, claimed, null)) orelse {
+        std.debug.print("{s}\n", .{ctx.err.items});
+        return error.TestUnexpectedResult;
+    };
+    try expectIn(ctx.err.items, "data.txt:1:1");
+    // The path of an `import "file"` is from the app directory.
+    try expectIn(try tmp.dir.readFileAlloc(io, ".boink/app/N.roc", a, .limited(1 << 16)), "import \"../../data.txt\" as data");
+    try std.testing.expectEqualStrings("Made = 1\n", try tmp.dir.readFileAlloc(io, ".boink/app/Made.roc", a, .limited(1 << 16)));
+    for ([_][]const u8{ "N", "Virt" }) |m| try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, try std.fmt.allocPrint(a, ".boink/app/{s}.boink", .{m}), .{}));
+
+    // A run, an anchor, and a module with no source.
+    const cases = [_][3][]const u8{
+        .{ "N.roc:3:3", "N.n:1:2", "a = 1" },
+        .{ "N.roc:4:1", "N.n:2:1", "b = 2" },
+        .{ "Made.roc:1:1", "Made.roc:1:1", "The plugin `rocs` wrote this module. The error is in the plugin or in its input." },
+    };
+    for (cases) |c| {
+        const report = try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} type mismatch \u{2500}\u{2500}\u{2500}\u{2500} {s}/.boink/app/{s}\n\nThis is wrong.\n", .{ app_dir, c[0] });
+        const got = try translate(&ctx, &st, report);
+        try expectIn(got, c[1]);
+        try expectIn(got, c[2]);
+    }
+
+    // A module of the app with the name of each kind.
+    for ([_][2][]const u8{
+        .{ "N.roc", "both make the module `N`" },
+        .{ "Virt.roc", "the virtual module `Virt` of the plugin `rocs` and Virt.roc have one name" },
+        .{ "Made.roc", "the plugin `rocs` makes the module `Made`, and so does" },
+    }) |c| {
+        ctx.err.clearRetainingCapacity();
+        try tmp.dir.writeFile(io, .{ .sub_path = c[0], .data = "X = 1\n" });
+        try std.testing.expect(try stage(&ctx, app_dir, "app", &.{}, claimed, null) == null);
+        try expectIn(ctx.err.items, c[1]);
+        try tmp.dir.deleteFile(io, c[0]);
+    }
+    // Another kind of output.
+    ctx.err.clearRetainingCapacity();
+    try tmp.dir.writeFile(io, .{ .sub_path = "N.n", .data = "odd\n" });
+    try std.testing.expect(try stage(&ctx, app_dir, "app", &.{}, claimed, null) == null);
+    try expectIn(ctx.err.items, "a plugin gives `boink` or `roc` output");
+}
+
 test "virtual modules and update (PL1 P15): load once, from the store after; update names Hello when A.c changes; clashes and bad names" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -4272,6 +4460,8 @@ test {
     _ = lex;
     _ = app_pathm;
     _ = plugin_pathm;
+    _ = plugin_diagm;
+    _ = plugin_emitm;
     _ = roc_targetm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");

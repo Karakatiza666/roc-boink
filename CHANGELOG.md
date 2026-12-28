@@ -17,6 +17,10 @@
 
 ### Plugins
 
+- A plugin can make assets and Roc modules from the bytes of files: `sources` in `configure`, and the hooks `emit`, `needs` (runs of pinned tools, such as an encoder) and `join`. After a change only the batch of the changed file runs again. [GUIDE](docs/GUIDE.md#files-and-modules-from-bytes), recipe [A plugin for assets](docs/RECIPES.md#a-plugin-for-assets).
+- `transform` and `load` can give a Roc module (`kind: Roc`). Before, boink refused it. roc's errors in it are told at the plugin's file.
+- A message of a plugin can be a warning (`severity: Warning`) and can name another file of the app (`file`). A good output has its warnings in `diags`.
+- `configure` gets `env.host`, the system that boink runs on.
 - An app with a `Build.roc` builds on arm64 Linux too, not only on x86_64 Linux. The runner is cross-linked in CI; it is not yet run on an arm64 machine.
 - Windows: boink looks for the plugin packages of a URL in roc's package cache on Windows, `%LOCALAPPDATA%\roc\packages` (or `%XDG_CACHE_HOME%\roc\packages`). Before, it looked in `%HOME%\.cache` and said "roc did not download". The message now names the file that it looked for.
 - Windows: the plugin runner starts also when its path is longer than 260 characters (an app in a deep directory). Before, this failed with FileNotFound.

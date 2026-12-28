@@ -1,24 +1,36 @@
 //! Plugins (PL1): the plugin table and the protocol between boink and a plugin.
 //!
 //! A plugin claims files by extension (`.md`) and transforms each claimed file into
-//! `.boink` text with a map (srcmap.zig) from that text to the file. boink then compiles
-//! the text as a template, with the map as the upstream map (gen.zig `Options.upstream`),
-//! so every map line, comment and message names the plugin's file. Version 1: one plugin
-//! per extension, and `.boink` output only (no `.roc` output).
+//! `.boink` or `.roc` text with a map (srcmap.zig) from that text to the file. boink compiles
+//! `.boink` text as a template, with the map as the upstream map (gen.zig `Options.upstream`),
+//! so every map line, comment and message names the plugin's file. `.roc` text is a module as it
+//! is. One plugin per extension.
 //!
-//! The protocol is one JSON object per line. A Roc plugin's runner and an Exe plugin speak
+//! A plugin with `sources` also makes files and modules from the bytes of files that it does not
+//! claim (plugin_emit.zig).
+//!
+//! The protocol (version 2) is one JSON object per line. A line with `"blobs":[LEN, ..]` has the
+//! raw bytes of each blob after it, with nothing between them. A Roc plugin's runner and an Exe plugin speak
 //! it over pipes; a plugin in boink gives the same replies in process (`Transformer`).
 //!
-//!   boink to plugin  {"op":"configure","boink":"0.x","schema":"html","options":"..."}
-//!   plugin to boink  {"ok":true,"plugins":[{"name":"upper","version":"0.1.0","claims":[".up"],"virtual":[],"folders":[]}]}
+//!   boink to plugin  {"op":"configure","boink":"0.x","schema":"html","host":"<target>","options":"..."}
+//!   plugin to boink  {"ok":true,"plugins":[{"name":"upper","version":"0.1.0","claims":[".up"],"virtual":[],"folders":[],
+//!                      "sources":{"folders":["art"],"extensions":[".glb"],"split":"folders"},
+//!                      "tools":[{"name":"bc7","path":"tools/bc7","sha256":"..."}],"hooks":{"needs":true,"emit":true,"join":true}}]}
 //!                    {"ok":false,"plugin":"upper","error":"..."}
 //!   boink to plugin  {"op":"transform","plugin":"upper","file":"Post.up","text":"...","deps":[...]}
-//!   plugin to boink  {"ok":true,"kind":"boink","text":"...","runs":"<map lines>","deps":["a.txt"]}
-//!                    {"ok":false,"diags":[{"line":3,"col":5,"title":"...","text":"..."}]}
+//!   plugin to boink  {"ok":true,"kind":"boink","text":"...","runs":"<map lines>","deps":["a.txt"],"diags":[]}
+//!                    {"ok":false,"diags":[{"line":3,"col":5,"title":"...","text":"...","severity":"error","file":""}]}
 //!   boink to plugin  {"op":"load","plugin":"routes","name":"Routes"}
 //!   plugin to boink  the reply of `transform`
 //!   boink to plugin  {"op":"update","plugin":"routes","paths":["Post.md"]}
 //!   plugin to boink  {"ok":true,"modules":["Routes"]}
+//!   boink to plugin  {"op":"needs","plugin":"art","name":"art/yard","files":["art/yard/a.glb"],"blobs":[9]} BYTES
+//!   plugin to boink  {"ok":true,"ops":[{"tool":"bc7","args":["-q"]}],"blobs":[4]} BYTES     (the input of each op)
+//!   boink to plugin  {"op":"emit", as `needs`, "blobs":[9,2]} BYTES     (the files, then the output of each op)
+//!   plugin to boink  {"ok":true,"files":["yard.pack"],"modules":[{"name":"Yard","text":"..."}],"facts":"","diags":[],"blobs":[7]} BYTES
+//!   boink to plugin  {"op":"join","plugin":"art","facts":[{"name":"art/yard","facts":""}]}
+//!   plugin to boink  the reply of `emit`
 //!   boink to plugin  {"op":"finish"}
 
 const std = @import("std");
@@ -38,10 +50,40 @@ pub const Entry = struct {
     virtual: []const []const u8 = &.{},
     /// Directories of the app where the claims hold too, with their subdirectories (folders.zig).
     folders: []const []const u8 = &.{},
+    /// The files that `emit` gets. No folders: the plugin has no `emit`.
+    sources: Sources = .{},
+    /// The programs that `needs` can name.
+    tools: []const Tool = &.{},
     /// What the plugin's code is, for the transform cache (design 6): the runner key of a
     /// Roc plugin, the `sha256` and the options of an Exe plugin.
     ident: []const u8 = "",
 };
+
+/// The files that `emit` gets, and how they are split into batches (packages/plugin/BoinkPlugin.roc
+/// `Sources`).
+pub const Sources = struct {
+    folders: []const []const u8 = &.{},
+    extensions: []const []const u8 = &.{},
+    /// `whole`, `folders` or `files`; "" when there are no sources.
+    split: []const u8 = "",
+};
+
+pub const Split = enum { whole, folders, files };
+
+/// A program with its pin. `path` is from the app directory.
+pub const Tool = struct { name: []const u8, path: []const u8, sha256: []const u8 };
+
+/// Whether `x` is a dot and a name, as `.md`.
+fn isExtension(x: []const u8) bool {
+    return x.len >= 2 and x[0] == '.' and std.mem.indexOfAny(u8, x[1..], "./\\ ") == null;
+}
+
+/// Whether a plugin can make a module of this name: a capital letter, then letters and digits.
+pub fn isModuleName(name: []const u8) bool {
+    if (name.len == 0 or !std.ascii.isUpper(name[0])) return false;
+    for (name) |c| if (!std.ascii.isAlphanumeric(c)) return false;
+    return true;
+}
 
 /// The extensions boink owns itself: no plugin claims them.
 const own = [_][]const u8{ ".boink", ".roc", ".map", ".js", ".ts" };
@@ -59,7 +101,7 @@ pub const Table = struct {
         for (t.entries.items) |o| if (std.mem.eql(u8, o.name, e.name))
             return try std.fmt.allocPrint(a, "Two plugins are named `{s}`. Give each plugin of the list its own name.", .{e.name});
         for (e.claims, 0..) |x, k| {
-            if (x.len < 2 or x[0] != '.' or std.mem.indexOfAny(u8, x[1..], "./\\ ") != null)
+            if (!isExtension(x))
                 return try std.fmt.allocPrint(a, "The plugin `{s}` claims `{s}`. A claim is an extension: a dot and a name, as `.md`.", .{ e.name, x });
             for (own) |b| if (std.mem.eql(u8, x, b))
                 return try std.fmt.allocPrint(a, "The plugin `{s}` claims `{s}`. boink reads `{s}` files itself; a plugin cannot claim them.", .{ e.name, x, x });
@@ -74,7 +116,30 @@ pub const Table = struct {
             for (e.folders[0..k]) |o| if (std.mem.eql(u8, o, f) or foldersm.within(o, f) != null or foldersm.within(f, o) != null)
                 return try std.fmt.allocPrint(a, "The plugin `{s}` names the folders `{s}` and `{s}`, and one is in the other. A file would have two module names.", .{ e.name, o, f });
         }
+        if (try sourcesProblem(a, e)) |msg| return msg;
         try t.entries.append(a, e);
+        return null;
+    }
+
+    /// A message when the `sources` or the `tools` of a plugin cannot be used. Two plugins may
+    /// read the same files.
+    fn sourcesProblem(a: std.mem.Allocator, e: Entry) !?[]const u8 {
+        for (e.tools, 0..) |tool, k| for (e.tools[0..k]) |o| if (std.mem.eql(u8, o.name, tool.name))
+            return try std.fmt.allocPrint(a, "The plugin `{s}` has two tools with the name `{s}`. Give each its own name.", .{ e.name, tool.name });
+        const s = e.sources;
+        if (s.split.len == 0) return null;
+        if (std.meta.stringToEnum(Split, s.split) == null)
+            return try std.fmt.allocPrint(a, "The plugin `{s}` has the split `{s}` in its `sources`. A split is `whole`, `folders` or `files`.", .{ e.name, s.split });
+        if (s.folders.len == 0 or s.extensions.len == 0)
+            return try std.fmt.allocPrint(a, "The `sources` of the plugin `{s}` need a folder and an extension.", .{e.name});
+        for (s.extensions) |x| if (!isExtension(x))
+            return try std.fmt.allocPrint(a, "The plugin `{s}` has `{s}` in the extensions of its `sources`. An extension is a dot and a name, as `.glb`.", .{ e.name, x });
+        for (s.folders, 0..) |f, k| {
+            if (foldersm.problem(f)) |why|
+                return try std.fmt.allocPrint(a, "The plugin `{s}` names the source folder `{s}`, which {s}. Give a directory of the app, as `art`.", .{ e.name, f, why });
+            for (s.folders[0..k]) |o| if (std.mem.eql(u8, o, f) or foldersm.within(o, f) != null or foldersm.within(f, o) != null)
+                return try std.fmt.allocPrint(a, "The plugin `{s}` names the source folders `{s}` and `{s}`, and one is in the other.", .{ e.name, o, f });
+        }
         return null;
     }
 
@@ -104,7 +169,18 @@ pub const Dep = struct { path: []const u8, text: []const u8 };
 /// files the last run of the plugin named as its dependencies.
 pub const Input = struct { file: []const u8, text: []const u8, deps: []const Dep = &.{} };
 
-pub const Diag = struct { line: u32 = 1, col: u32 = 1, title: []const u8 = "", text: []const u8 = "" };
+pub const Diag = struct {
+    line: u32 = 1,
+    col: u32 = 1,
+    title: []const u8 = "",
+    text: []const u8 = "",
+    severity: enum { @"error", warning } = .@"error",
+    /// A path from the app directory; "": the claimed file.
+    file: []const u8 = "",
+};
+
+/// The hooks for batches of files that a plugin has.
+pub const Hooks = struct { needs: bool = false, emit: bool = false, join: bool = false };
 
 pub const Info = struct {
     name: []const u8,
@@ -114,6 +190,9 @@ pub const Info = struct {
     claims: []const []const u8 = &.{},
     virtual: []const []const u8 = &.{},
     folders: []const []const u8 = &.{},
+    sources: Sources = .{},
+    tools: []const Tool = &.{},
+    hooks: Hooks = .{},
     /// An `Exe` entry: its file (from the app directory), its pinned `sha256` (hex), and its
     /// options as a JSON object (text) for its own `configure`.
     path: []const u8 = "",
@@ -129,7 +208,7 @@ pub const Configured = struct {
     @"error": ?[]const u8 = null,
 };
 
-/// The reply to `transform` (and `load`). `runs` is the map as text (srcmap.zig).
+/// The reply to `transform` (and `load`). `diags`: the errors, or the warnings of a good reply. `runs` is the map as text (srcmap.zig).
 pub const Transformed = struct {
     ok: bool,
     kind: []const u8 = "boink",
@@ -143,6 +222,8 @@ pub const ConfigureRequest = struct {
     op: []const u8 = "configure",
     boink: []const u8,
     schema: []const u8,
+    /// The Roc target of this system (roc_target.zig).
+    host: []const u8 = "",
     options: []const u8 = "",
 };
 
@@ -170,6 +251,52 @@ pub const UpdateRequest = struct {
 };
 
 pub const Updated = struct { ok: bool, modules: []const []const u8 = &.{} };
+
+/// A file as bytes: a source file (from the app directory), or one that a plugin made (from the
+/// asset directory).
+pub const File = struct { path: []const u8, bytes: []const u8 };
+
+/// The source files of one `needs` and `emit`, sorted by path.
+pub const Batch = struct { name: []const u8, files: []const File };
+
+/// `needs` and `emit`.
+pub const BatchRequest = struct {
+    op: []const u8,
+    plugin: []const u8,
+    name: []const u8,
+    files: []const []const u8,
+    blobs: []const usize,
+};
+
+/// One run of a tool, its input aside.
+pub const Op = struct { tool: []const u8, args: []const []const u8 = &.{} };
+
+/// The reply to `needs`. The blobs are the inputs of the ops.
+pub const Needed = struct { ok: bool, ops: []const Op = &.{}, diags: []const Diag = &.{} };
+
+pub const Module = struct { name: []const u8, text: []const u8 };
+
+/// What `join` gets of a batch.
+pub const Facts = struct { name: []const u8, facts: []const u8 };
+
+pub const JoinRequest = struct { op: []const u8 = "join", plugin: []const u8, facts: []const Facts };
+
+/// The reply to `emit` and `join`. The blobs are the bytes of the files.
+pub const Emitted = struct {
+    ok: bool,
+    files: []const []const u8 = &.{},
+    modules: []const Module = &.{},
+    facts: []const u8 = "",
+    diags: []const Diag = &.{},
+};
+
+/// The part of a line that says which raw bytes follow it.
+pub const Blobs = struct { blobs: []const usize = &.{} };
+
+/// A reply of a hook with its blobs.
+pub fn WithBlobs(comptime T: type) type {
+    return struct { reply: T, blobs: []const []const u8 };
+}
 
 /// `web` (RT16a): what the app's `Build.roc` says a web build writes.
 pub const WebRequest = struct { op: []const u8 = "web" };
@@ -338,6 +465,10 @@ pub const Transformer = struct {
     load: ?*const fn (ctx: *anyopaque, a: std.mem.Allocator, name: []const u8) anyerror!Transformed = null,
     /// The modules to make again for the changed paths; null: none beyond the changed files.
     update: ?*const fn (ctx: *anyopaque, a: std.mem.Allocator, paths: []const []const u8) anyerror![]const []const u8 = null,
+    /// The hooks for batches (plugin_emit.zig). Their replies have a blob for each op and file.
+    needs: ?*const fn (ctx: *anyopaque, a: std.mem.Allocator, batch: Batch) anyerror!WithBlobs(Needed) = null,
+    emit: ?*const fn (ctx: *anyopaque, a: std.mem.Allocator, batch: Batch, results: []const []const u8) anyerror!WithBlobs(Emitted) = null,
+    join: ?*const fn (ctx: *anyopaque, a: std.mem.Allocator, facts: []const Facts) anyerror!WithBlobs(Emitted) = null,
 };
 
 test "table: claims, one plugin per extension, boink's own extensions" {
@@ -369,8 +500,22 @@ test "table: claims, one plugin per extension, boink's own extensions" {
         try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "f", .folders = bad })).?, "The plugin `f` names the folder") != null);
     for ([_][]const u8{ "", "..", "../../x", "a/b" }) |bad|
         try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = bad })).?, "boink makes a directory") != null);
+    const good: Sources = .{ .folders = &.{"art"}, .extensions = &.{ ".glb", ".png" }, .split = "folders" };
+    for ([_]Sources{
+        .{ .folders = &.{"art"}, .extensions = &.{".glb"}, .split = "each" },
+        .{ .folders = &.{}, .extensions = &.{".glb"}, .split = "whole" },
+        .{ .folders = &.{"art"}, .extensions = &.{}, .split = "whole" },
+        .{ .folders = &.{"art"}, .extensions = &.{"glb"}, .split = "whole" },
+        .{ .folders = &.{"../art"}, .extensions = &.{".glb"}, .split = "whole" },
+        .{ .folders = &.{ "art", "art/yard" }, .extensions = &.{".glb"}, .split = "whole" },
+    }) |bad| try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "g", .sources = bad })).?, "plugin `g`") != null);
+    const tool: Tool = .{ .name = "x", .path = "x", .sha256 = "" };
+    try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "g", .tools = &.{ tool, tool } })).?, "two tools") != null);
     // A refused plugin is not in the table.
     try std.testing.expectEqual(@as(usize, 2), t.entries.items.len);
+    // Two plugins may read the same files.
+    try std.testing.expect(try t.add(a, .{ .name = "g", .sources = good }) == null);
+    try std.testing.expect(try t.add(a, .{ .name = "h", .sources = good }) == null);
     try std.testing.expect(try t.add(a, .{ .name = "f", .folders = &.{ "content", "contents" } }) == null);
 }
 
@@ -379,7 +524,7 @@ test "protocol: requests as lines, replies from lines" {
     defer arena.deinit();
     const a = arena.allocator();
     try std.testing.expectEqualStrings(
-        "{\"op\":\"configure\",\"boink\":\"0.20.0\",\"schema\":\"html\",\"options\":\"\"}\n",
+        "{\"op\":\"configure\",\"boink\":\"0.20.0\",\"schema\":\"html\",\"host\":\"\",\"options\":\"\"}\n",
         try encode(a, ConfigureRequest{ .boink = "0.20.0", .schema = "html" }),
     );
     try std.testing.expectEqualStrings(
@@ -397,6 +542,10 @@ test "protocol: requests as lines, replies from lines" {
     try std.testing.expectEqualStrings("s.txt", t.deps[0]);
     const td = try decode(Transformed, a, "{\"ok\":false,\"diags\":[{\"line\":3,\"col\":5,\"title\":\"EMPTY\",\"text\":\"empty\"}]}");
     try std.testing.expectEqual(@as(u32, 5), td.diags[0].col);
+    // A plugin of protocol 1 gives neither a severity nor a file.
+    try std.testing.expect(td.diags[0].severity == .@"error" and td.diags[0].file.len == 0);
+    const tw = try decode(Transformed, a, "{\"ok\":true,\"diags\":[{\"title\":\"T\",\"text\":\"x\",\"severity\":\"warning\",\"file\":\"a.txt\"}]}");
+    try std.testing.expect(tw.diags[0].severity == .warning);
     try std.testing.expectError(error.BadReply, decode(Transformed, a, "{\"text\":1}"));
     try std.testing.expectError(error.BadReply, decode(Transformed, a, "not json"));
 }

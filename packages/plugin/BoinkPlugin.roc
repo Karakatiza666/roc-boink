@@ -1,10 +1,18 @@
 ## The API of a Roc boink plugin: a plugin module exports one `Plugin(opts, st)` record.
 ## Every hook is pure: input in, `Try` out. A plugin cannot read files, use the network or
 ## start processes; boink gives it the bytes it needs.
+##
+## | Hook | Input | Makes |
+## |---|---|---|
+## | `transform` | the text of one claimed file | the module of that file |
+## | `load` | the name of a virtual module | that module |
+## | `emit` | the bytes of a batch of source files | files and Roc modules |
 BoinkPlugin :: [].{
 
-	## A message at a place of the input file (1-based line and column).
-	Diag : { line : U32, col : U32, title : Str, text : Str }
+	## A message at a place of a file (1-based line and column). `file` is a path from the app
+	## directory. With none or `""`, it is the claimed file. A `Warning` does not stop the build.
+	## A message with no `severity` is an `Error`, which stops it also in the `diags` of an output.
+	Diag : { line : U32, col : U32, title : Str, text : Str, severity ?: [Error, Warning], file ?: Str }
 
 	## One copied run: output position, input position, length (map v2).
 	Run : { out_line : U32, out_col : U32, src_line : U32, src_col : U32, len : U32 }
@@ -14,24 +22,66 @@ BoinkPlugin :: [].{
 	## before it (map v2).
 	Anchor : { out_line : U32, out_col : U32, src_line : U32, src_col : U32 }
 
-	## What `transform` and `load` give. Version 1: boink takes `Boink` output only.
-	Output : { kind : [Boink, Roc], text : Str, runs : List(Run), anchors : List(Anchor), deps : List(Str) }
+	## What `transform` and `load` give: the text of a template (`Boink`) or of a Roc module
+	## (`Roc`). The app directory cannot have a `.roc` file with the name of a `Roc` module.
+	## `diags`: the warnings of a file that is good.
+	Output : { kind : [Boink, Roc], text : Str, runs : List(Run), anchors : List(Anchor), deps : List(Str), diags ?: List(Diag) }
 
 	## What `configure` gives besides the state: the extensions the plugin claims (`.md`)
 	## and the modules with no file that it makes. It gets the files beside the app file with
 	## these extensions. `folders`: also those in these directories of the app (`content`) and
 	## their subdirectories, where the module name is the path in the folder:
-	## `content/web/getting-started.md` is `WebGettingStarted`.
-	Config : { claims : List(Str), virtual : List(Str), folders ?: List(Str) }
+	## `content/web/getting-started.md` is `WebGettingStarted`. `sources`: the files that `emit`
+	## gets. `tools`: the programs that `needs` can name.
+	Config : { claims : List(Str), virtual : List(Str), folders ?: List(Str), sources ?: Sources, tools ?: List(Tool) }
 
-	## Facts boink passes to `configure`: its version and the schema (`html`, `dvui`).
-	Env : { boink : Str, schema : Str }
+	## The files with these extensions (`.glb`) in these directories of the app and their
+	## subdirectories. They make no module of their own. `split` says what one call of `emit`
+	## gets, and only the batches with a change run again:
+	##
+	## | `split` | A batch | Its name |
+	## |---|---|---|
+	## | `Whole` | all files, also when there are none | `""` |
+	## | `Folders` | each directory directly in a folder with all below it, and the files directly in the folder | the path of the directory (`art/yard`) |
+	## | `Files` | each file | its path |
+	Sources : { folders : List(Str), extensions : List(Str), split : [Whole, Folders, Files] }
+
+	## A program that boink runs for the plugin, such as an encoder. `path` is from the app
+	## directory. boink runs it only when its file has this `sha256` and `Build.roc` has the hash
+	## in its text, so the plugin takes both from its options, and the app decides.
+	Tool : { name : Str, path : Str, sha256 : Str }
+
+	## Facts boink passes to `configure`: its version, the schema (`html`, `dvui`) and the
+	## system that it runs on, to choose a `Tool`: `x64musl`, `arm64musl`, `x64mac`, `arm64mac`
+	## or `x64win`. boink always gives `host`.
+	Env : { boink : Str, schema : Str, host ?: Str }
 
 	## A file as boink gives it: its path from the app directory, its bytes, and the bytes of
 	## its deps.
 	Input : { file : Str, text : Str, deps : List({ path : Str, text : Str }) }
 
-	## The plugin object. `opts` is the plugin's own options type; `st` is its state.
+	## A file as bytes. A path that a plugin gets is from the app directory. A path that it gives
+	## is the path at run time, from the asset directory: `packs/yard.pack`.
+	File : { path : Str, bytes : List(U8) }
+
+	## The source files of one call, sorted by path (`Sources`).
+	Batch : { name : Str, files : List(File) }
+
+	## One run of a tool: `PROGRAM ARGS.. IN OUT`. `IN` is a file with `input`, and the program
+	## writes `OUT`. boink keeps the result until the program, `args` or `input` change.
+	Op : { tool : Str, args : List(Str), input : List(U8) }
+
+	## What `emit` and `join` give. `files`: the assets of the app. `modules`: Roc modules, by name
+	## (`Props`). `facts`: what `join` gets of this batch. `diags`: warnings.
+	Emitted : { files : List(File), modules : List({ name : Str, text : Str }), facts ?: Str, diags ?: List(Diag) }
+
+	## The plugin object.
+	##
+	## For each batch of the sources: `needs` names the runs of tools, then `emit` gets the same
+	## batch and the output of each run, in order. Last, `join` gets the facts of all batches,
+	## sorted by name: for a module or an index of all of them. `needs` and `join` are optional.
+	##
+	## `opts` is the plugin's own options type; `st` is its state.
 	Plugin(opts, st) : {
 		name : Str,
 		version : Str,
@@ -39,9 +89,13 @@ BoinkPlugin :: [].{
 		transform ?: st, Input -> Try(Output, List(Diag)),
 		load ?: st, Str -> Try(Output, List(Diag)),
 		update ?: st, List(Str) -> List(Str),
+		needs ?: st, Batch -> Try(List(Op), List(Diag)),
+		emit ?: st, Batch, List(List(U8)) -> Try(Emitted, List(Diag)),
+		join ?: st, List({ name : Str, facts : Str }) -> Try(Emitted, List(Diag)),
 	}
 
 	## A plugin with its state, after `configure`: closures over `st`, one type for all plugins.
+	## `hooks` says which of the optional hooks of `emit` the plugin has.
 	Started : {
 		name : Str,
 		version : Str,
@@ -49,6 +103,10 @@ BoinkPlugin :: [].{
 		transform : Input -> Try(Output, List(Diag)),
 		load : Str -> Try(Output, List(Diag)),
 		update : List(Str) -> List(Str),
+		needs : Batch -> Try(List(Op), List(Diag)),
+		emit : Batch, List(List(U8)) -> Try(Emitted, List(Diag)),
+		join : List({ name : Str, facts : Str }) -> Try(Emitted, List(Diag)),
+		hooks : { needs : Bool, emit : Bool, join : Bool },
 	}
 
 	## A plugin before `configure`, with its options applied. The options are the plugin's
@@ -70,7 +128,8 @@ BoinkPlugin :: [].{
 start : BoinkPlugin.Plugin(opts, st), opts, BoinkPlugin.Env -> Try(BoinkPlugin.Started, Str)
 start = |p, opts, env| {
 	(config, st) = (p.configure)(opts, env)?
-	none = |file| Err([{ line: 1, col: 1, title: "NO HOOK", text: "The plugin `${p.name}` has no hook for `${file}`." }])
+	no_hook : Str -> List(BoinkPlugin.Diag)
+	no_hook = |file| [{ line: 1, col: 1, title: "NO HOOK", text: "The plugin `${p.name}` has no hook for `${file}`." }]
 	Ok({
 		name: p.name,
 		version: p.version,
@@ -78,17 +137,33 @@ start = |p, opts, env| {
 		transform: |input|
 			match p.?transform {
 				Ok(f) => f(st, input)
-				Err(_) => none(input.file)
+				Err(_) => Err(no_hook(input.file))
 			},
 		load: |m|
 			match p.?load {
 				Ok(f) => f(st, m)
-				Err(_) => none(m)
+				Err(_) => Err(no_hook(m))
 			},
 		update: |paths|
 			match p.?update {
 				Ok(f) => f(st, paths)
 				Err(_) => []
 			},
+		needs: |batch|
+			match p.?needs {
+				Ok(f) => f(st, batch)
+				Err(_) => Ok([])
+			},
+		emit: |batch, results|
+			match p.?emit {
+				Ok(f) => f(st, batch, results)
+				Err(_) => Err(no_hook(batch.name))
+			},
+		join: |facts|
+			match p.?join {
+				Ok(f) => f(st, facts)
+				Err(_) => Err(no_hook("join"))
+			},
+		hooks: { needs: p.?needs.is_ok(), emit: p.?emit.is_ok(), join: p.?join.is_ok() },
 	})
 }

@@ -2,7 +2,7 @@
 description: "Declare plugins in Build.roc, and make pages from Markdown files with the markdown plugin."
 ---
 
-A **plugin** lets an app use a source format that boink does not read, such as Markdown or a data file. A plugin can also make a module that has no file. The plugin gives boink template text, and boink compiles it like a `.boink` file. boink reports an error at the line of your source file.
+A **plugin** lets an app use a source format that boink does not read, such as Markdown or a data file. A plugin can also make a module that has no file. The plugin gives boink template text, and boink compiles it like a `.boink` file, or it gives a Roc module. boink reports an error at the line of your source file.
 
 ## Build.roc
 
@@ -33,6 +33,14 @@ The markdown plugin is not in the release bundles. Name it, the plugin platform 
 | Exe plugin | A program of your project | Everything that you can do. boink runs it only when its file has the pinned `sha256` |
 
 An Exe plugin is as trusted as a build dependency. `boink plugin pin app.roc` writes its `sha256` into `Build.roc`. `--no-plugins` runs none, and `--verify-plugins` runs each twice and fails when the outputs differ.
+
+## Assets and modules from files
+
+A plugin can also make asset files and Roc modules from the bytes of files, such as the models and images of a game. The plugin names the source directories. boink gives it the files in batches, and after a change only the batch of the changed file runs again.
+
+A plugin can ask for a tool, such as an image encoder. You give the path and the `sha256` of the tool in the options of the plugin. `boink plugin pin app.roc` writes the `sha256`. boink runs no program that `Build.roc` does not name.
+
+[RECIPES.md](https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#a-plugin-for-assets) shows how to write such a plugin.
 
 ## The markdown plugin
 

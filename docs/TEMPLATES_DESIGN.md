@@ -915,7 +915,7 @@ The golden case `check_map` (section 8) checks one report of each kind.
 
 ### 5.9a Plugins
 
-A plugin gives boink a source format that boink does not read itself (`Post.md`), or a module that has no file (`Routes`). Its output is `.boink` text, which boink compiles as in 5.9. The design is `.tmp/design/pl1-plugins.md`; the code is `zig/boink/src/plugin.zig` (the table and the protocol), `runner.zig` (the runner, Exe plugins, `boink plugin pin`), `main.zig` (stage, cache, virtual modules) and `dev.zig` (the watch).
+A plugin gives boink a source format that boink does not read itself (`Post.md`), or a module that has no file (`Routes`). Its output is `.boink` text, which boink compiles as in 5.9, or the text of a Roc module. It can also make assets and Roc modules from the bytes of files (`emit`). The design is `.tmp/design/pl1-plugins.md`; the code is `zig/boink/src/plugin.zig` (the table and the protocol), `runner.zig` (the runner, Exe plugins, `boink plugin pin`), `main.zig` (stage, cache, virtual modules), `plugin_emit.zig` (batches, assets, tools), `plugin_diag.zig` (messages) and `dev.zig` (the watch).
 
 `Build.roc` in the app directory declares the plugins. It is a Roc app on the boink plugin platform (`platforms/plugin`, API `packages/plugin/BoinkPlugin.roc`) with one export, `plugins : List(Use)`, in hook order:
 
@@ -925,31 +925,37 @@ A plugin gives boink a source format that boink does not read itself (`Post.md`)
 | `Exe({ name, path, sha256, options })` | A program of the project | Its own process. boink checks the file against `sha256` (PLUGIN PIN), starts it in `.boink/<app>/` with an environment of `PATH` and `BOINK_*` only, and sends `options` as a JSON object (text) in `configure` |
 | `Builtin({ name, options })` | A plugin in boink | Refused with PLUGIN KIND: boink has no built-in plugins |
 
-Protocol: one JSON object per line on stdin and stdout, the same for the runner and an Exe plugin.
+Protocol (version 2): one JSON object per line on stdin and stdout, the same for the runner and an Exe plugin. A line with `"blobs":[LEN, ..]` has the raw bytes of each blob after it, with nothing between them.
 
 | Request | Reply |
 |---|---|
-| `{"op":"configure","boink","schema","options"}` | `{"ok":true,"plugins":[{"name","version","claims":[".md"],"virtual":["Routes"],"folders":["content"]}]}` (an Exe plugin lists one), or `{"ok":false,"plugin","error"}` |
-| `{"op":"transform","plugin","file","text","deps":[{"path","text"}]}` | `{"ok":true,"kind":"boink","text","runs":"<map v2>","deps":["a.txt"]}`, or `{"ok":false,"diags":[{"line","col","title","text"}]}` |
+| `{"op":"configure","boink","schema","host","options"}` | `{"ok":true,"plugins":[{"name","version","claims":[".md"],"virtual":["Routes"],"folders":["content"],"sources":{"folders":["art"],"extensions":[".glb"],"split":"folders"},"tools":[{"name","path","sha256"}],"hooks":{"needs":true,"emit":true,"join":true}}]}` (`folders`, `sources`, `tools` and `hooks` are optional; `split` is `whole`, `folders` or `files`; an Exe plugin lists one), or `{"ok":false,"plugin","error"}` |
+| `{"op":"transform","plugin","file","text","deps":[{"path","text"}]}` | `{"ok":true,"kind":"boink","text","runs":"<map v2>","deps":["a.txt"],"diags":[]}` (`kind`: `boink` or `roc`), or `{"ok":false,"diags":[{"line","col","title","text","severity","file"}]}` (`severity`: `error`, also when left out, or `warning`; `file`: a path from the app directory, else the claimed file) |
 | `{"op":"load","plugin","name"}` | As `transform`, for the virtual module `name` |
 | `{"op":"update","plugin","paths":["Post.md"]}` | `{"ok":true,"modules":["Routes"]}` |
+| `{"op":"needs","plugin","name","files":["art/a.glb"],"blobs"}` and the bytes of the files | `{"ok":true,"ops":[{"tool","args"}],"blobs"}` and the input of each run |
+| `{"op":"emit"}` with the fields of `needs`; the blobs are the files, then the output of each run | `{"ok":true,"files":["yard.pack"],"modules":[{"name","text"}],"facts":"","diags":[],"blobs"}` and the bytes of the files |
+| `{"op":"join","plugin","facts":[{"name","facts"}]}` | As `emit` |
 | `{"op":"finish"}` | `{"ok":true}`, then the process ends |
 
-Each request has a time limit (10 s; `BOINK_PLUGIN_TIMEOUT_MS`) and an output limit (64 MiB). At a limit boink stops the process by its PID (PLUGIN LIMIT). The runner also has a memory limit. A crash is PLUGIN CRASH; a reply that is not a reply is PLUGIN RUNNER; `Err(text)` from `configure` is PLUGIN CONFIG at the plugin's line of `Build.roc`; roc's errors in `Build.roc` or a plugin are roc's report as it is.
+Each request has a time limit (10 s; 120 s for `needs`, `emit` and `join`; `BOINK_PLUGIN_TIMEOUT_MS` sets both) and an output limit (64 MiB; 512 MiB for these three). At a limit boink stops the process by its PID (PLUGIN LIMIT). The runner also has a memory limit. A crash is PLUGIN CRASH; a reply that is not a reply is PLUGIN RUNNER; `Err(text)` from `configure` is PLUGIN CONFIG at the plugin's line of `Build.roc`; roc's errors in `Build.roc` or a plugin are roc's report as it is.
 
 | Item | Rule |
 |---|---|
-| Stage order | `update` of each plugin with the claimed files whose input changed since the last run (`.boink/<app>/plugins/<name>/<file>.key`); then `transform` of each claimed file; then `load` of each virtual module |
+| Stage order | The batches of `emit` and `join`; then `update` of each plugin with the claimed files whose input changed since the last run (`.boink/<app>/plugins/<name>/<file>.key`); then `transform` of each claimed file; then `load` of each virtual module |
 | Folders | A plugin claims the files beside `app.roc`. `folders` (optional) names directories of the app where its claims hold too, with their subdirectories (`folders.zig`). The path from the app directory is the name of such a file in requests, maps, messages and `update`; the module name is the path in the folder in PascalCase. In the names of the records its `/` is `%2F` |
 | Virtual module | `load` gives its text; boink writes `.boink/<app>/<Name>.boink` and compiles it. Its messages name that file (it has no source). A virtual module with the name of a file module stops the build |
+| Roc output | The text is the module, with `../../` before the paths of its `import "file"` lines. Roc's errors go through the map, a run first and then an anchor. A place with no source stays at the staged file, with the name of the plugin. A module name that the app or another plugin has stops the build |
+| Batches (`plugin_emit.zig`) | The key of a batch has the plugin's name, version and code and the path and hash of each file. A hash is read from the store while size, times and inode of the file are the same. The record of a batch holds its modules, facts, warnings and the hash of each asset; an asset that is not as boink wrote it makes the batch run again |
+| Tools | `PROGRAM ARGS.. IN OUT` in the staged directory, with the environment of an Exe plugin, one for each processor at a time. The output is kept in `.boink/plugin-ops/<key>` (the tool's `sha256`, the arguments, the input), shared by the copies of the app |
 | Transform cache | `.boink/<app>/plugins/<name>/<key>` holds the reply. Key: the plugin's name, version and code (runner key, or `sha256` and options), the schema, the file name and bytes, and the bytes of each dependency that the last run named (`<file>.deps`). The plugin gets these bytes in `Input.deps`. A plugin with no version is never cached; a module that `update` named is made again |
 | Plugin paths | The file imports of each package of the plugin runner stay in that package's directory (docs/design/plugin-imports-design.md). Dependencies, the file imports of the module that the plugin's text makes, claimed files and the plugin's name stay in the app directory, also after links are followed. A plugin names no hidden file or directory, `.boink/node_modules/` in the app aside (`zig/boink/src/plugin_path.zig`; `roots` there is the one place for other roots, as npm package directories) |
 | `--no-plugins` | No plugin runs. A file that a plugin claims (by `.boink/<app>/plugins/claims`, the claims of the last run with plugins) fails |
-| `--verify-plugins` | Each transform and load runs two times with no cache; different outputs fail the build |
-| `boink plugin pin [app.roc]` | Writes the `sha256` of each `Exe` file into `Build.roc` |
+| `--verify-plugins` | Each transform, load, batch and join runs two times with no cache; different outputs fail the build |
+| `boink plugin pin [app.roc]` | Writes the `sha256` of each `Exe` file and each tool (a record with `path` and `sha256`) into `Build.roc` |
 | `boink emit --app=app.roc Post.md` | The module of a claimed file, made as `boink build` makes it |
 
-Dev mode (12.1): a claimed file and each file in a `.deps` record count as templates. A change there is level 2 when the code of the new module is the same (`boink emit --app=`), else a build. `Build.roc`, the `.roc` files of a path plugin and an `Exe` file count as code: a change there is a build, which makes a new runner (level 1).
+Dev mode (12.1): a claimed file and each file in a `.deps` record count as templates. A change there is level 2 when the code of the new module is the same (`boink emit --app=`), else a build. `Build.roc`, the `.roc` files of a path plugin an `Exe` file and a tool count as code, and so do the files of the source directories: a change there is a build, which makes a new runner (level 1).
 
 The markdown plugin (`plugins/markdown`, design `.tmp/design/pl2-markdown.md`) is a Roc plugin that claims `.md` files. It writes `.boink` text, so boink makes the read and write sets, runs all the template checks and tells errors at the `.md` file:
 

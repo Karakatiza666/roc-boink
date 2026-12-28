@@ -45,6 +45,15 @@ pub fn recorded(line: []const u8) ?Folder {
     return .{ .ext = rest[0..sp], .path = rest[sp + 1 ..] };
 }
 
+/// The record of a folder of `Config.sources`: a line `sources art`.
+pub const sources_prefix = "sources ";
+
+pub fn recordedSources(line: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, line, sources_prefix)) return null;
+    const path = line[sources_prefix.len..];
+    return if (problem(path) == null) path else null;
+}
+
 /// The path of the file `rel` (from the app directory) in `folder`; null when it is not there.
 pub fn within(rel: []const u8, folder: []const u8) ?[]const u8 {
     if (rel.len <= folder.len + 1 or rel[folder.len] != '/' or !std.mem.startsWith(u8, rel, folder)) return null;

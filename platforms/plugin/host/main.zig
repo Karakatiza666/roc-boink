@@ -1,5 +1,5 @@
 //! The boink plugin platform's host (PL1): the runner that boink builds from an app's
-//! `Build.roc`. It moves protocol lines (zig/boink/src/plugin.zig) between boink and the
+//! `Build.roc`. It moves protocol lines and raw bytes (zig/boink/src/plugin.zig) between boink and the
 //! Roc side (platforms/plugin/main.roc), gives Roc its memory, and ends the runner with
 //! one reply line when Roc crashes or when the memory limit is reached.
 //!
@@ -201,7 +201,7 @@ var host: abi.RocHost = .{
     .roc_crashed = hCrashed,
 };
 
-// ---- the lines ----
+// ---- the lines and the bytes ----
 
 /// Bytes read from stdin and not yet given to Roc; lives in `alloc`'s memory.
 var in_buf: [*]u8 = undefined;
@@ -213,8 +213,7 @@ export fn roc_read_line() callconv(.c) abi.RocStr {
     while (true) {
         if (std.mem.indexOfScalar(u8, in_buf[0..in_len], '\n')) |nl| {
             const line = abi.RocStr.fromSlice(in_buf[0..nl], &host);
-            std.mem.copyForwards(u8, in_buf[0 .. in_len - nl - 1], in_buf[nl + 1 .. in_len]);
-            in_len -= nl + 1;
+            dropInput(nl + 1);
             return line;
         }
         if (in_eof) {
@@ -238,6 +237,36 @@ export fn roc_read_line() callconv(.c) abi.RocStr {
     }
 }
 
+/// Removes the first `n` bytes of `in_buf`.
+fn dropInput(n: usize) void {
+    std.mem.copyForwards(u8, in_buf[0 .. in_len - n], in_buf[n..in_len]);
+    in_len -= n;
+}
+
+const Bytes = abi.RocListWith(u8, false);
+
+export fn roc_read_bytes(len: u64) callconv(.c) Bytes {
+    if (len > mem_max) fail("limit", "memory", 4);
+    var list = Bytes.allocate(@intCast(len), &host);
+    if (len == 0) return list;
+    const out = list.elements_ptr.?[0..@intCast(len)];
+    // What came with the line, then the rest with no copy.
+    var have = @min(in_len, out.len);
+    @memcpy(out[0..have], in_buf[0..have]);
+    dropInput(have);
+    while (have < out.len and !in_eof) {
+        const n = sys.read(out[have..]);
+        if (n <= 0) in_eof = true else have += @intCast(n);
+    }
+    list.length = have;
+    return list;
+}
+
+export fn roc_write_bytes(bytes: Bytes) callconv(.c) void {
+    sys.write(.stdout, bytes.items());
+    bytes.decref(&host);
+}
+
 export fn roc_write_line(s: abi.RocStr) callconv(.c) void {
     sys.write(.stdout, s.asSlice());
     sys.write(.stdout, "\n");
@@ -247,7 +276,7 @@ export fn roc_write_line(s: abi.RocStr) callconv(.c) void {
 extern fn roc_plugin_main(version: u32) callconv(.c) i32;
 
 /// The protocol version that boink and this host speak (zig/boink/src/plugin.zig).
-const protocol = 1;
+const protocol = 2;
 
 /// The entry of Zig's start code on Linux and macOS. (A test binary has the test runner's
 /// entry.)
