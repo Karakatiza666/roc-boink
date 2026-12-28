@@ -2,6 +2,7 @@
 //! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e). Steps:
 //!   zig build           build the Zig web hosts into platforms/web/targets/, and the audio wasm of
 //!                       the web platform into platforms/web/www/
+//!   zig build frame-test  hostlib/frame and game.js on the shared vectors of a frame loop (tests/unit)
 //!   zig build media-test  the unit tests of hostlib/media; -Dmedia-fuzz=N for longer fuzz runs
 //!   zig build media-libs  libboink_media (files, pictures, sounds and saves of the native hosts) for each target, into zig-out/media/
 //!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
@@ -595,6 +596,7 @@ pub fn build(b: *std.Build) void {
     const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
     test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
     addMediaTest(b, test_native);
+    addFrameTest(b, test_native);
     addMediaLibs(b);
     // The native hosts' store (hostlib/store.zig; not in hostlib/root.zig): keys order, the
     // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
@@ -986,6 +988,7 @@ fn addMacosEngine(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) },
                 .{ .name = "anim_spec", .module = animSpec(b) },
+                .{ .name = "host_frame", .module = hostFrameTest(b) },
             },
         });
         const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("macos-engine-{s}", .{std.fs.path.stem(f)}), .root_module = mod }));
@@ -2471,9 +2474,12 @@ fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 
 /// The GPU kinds of the Android or macOS engine module `m` (GPU14, GPU15): only the C table of hostlib/gpu/api.zig.
 /// The engine reaches `libboink_gpu.a` (androidGpuLib) through a weak reference, so the engine
-/// needs no wgpu-native file and an app that does not call core GpuDevice has no GPU code.
+/// needs no wgpu-native file and an app that does not call core GpuDevice has no GPU code. Also the
+/// modules of its frame loop.
 fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = m.resolved_target, .optimize = m.optimize }));
+    m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
+    m.addImport("host_frame", hostFrame(b));
 }
 
 fn wgpuAndroidEntry(abi: []const u8) []const u8 {
@@ -2548,6 +2554,29 @@ fn addDecoders(b: *std.Build, module: *std.Build.Module) void {
     module.addIncludePath(b.dependency("stb", .{}).path("."));
     module.addIncludePath(b.dependency("dr_libs", .{}).path("."));
     module.addCSourceFile(.{ .file = b.path("hostlib/media/decode.c"), .flags = &.{"-Os"} });
+}
+
+/// What the hosts in Zig share of the frame loop (hostlib/frame).
+fn hostFrame(b: *std.Build) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/frame/root.zig") });
+}
+
+/// `hostFrame` for a test, with the shared vectors.
+fn hostFrameTest(b: *std.Build) *std.Build.Module {
+    const m = hostFrame(b);
+    m.resolved_target = b.graph.host;
+    for ([_][]const u8{ "input_block", "frame_time", "frame_route" }) |name| m.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("tests/unit/{s}.txt", .{name})) });
+    return m;
+}
+
+// The frame loop of the hosts in Zig and of the web on the shared vectors of tests/unit.
+fn addFrameTest(b: *std.Build, parent: *std.Build.Step) void {
+    const step = b.step("frame-test", "Part of test-native: hostlib/frame (time, input block, lists of a frame loop), and platforms/web/www/game.js on the same vectors");
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "hostlib-frame", .root_module = hostFrameTest(b) })).step);
+    const web = b.addSystemCommand(&.{ "node", "tests/unit/frame_vectors_web.mjs" });
+    web.has_side_effects = true;
+    step.dependOn(&web.step);
+    parent.dependOn(step);
 }
 
 // The unit tests of hostlib/media on the build machine.
@@ -3048,7 +3077,10 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     const game_unit = b.addRunArtifact(b.addTest(.{ .name = "dvui-game", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/game.zig"),
         .target = b.graph.host,
-        .imports = &.{.{ .name = "gpu_commands", .module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }) }},
+        .imports = &.{
+            .{ .name = "gpu_commands", .module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }) },
+            .{ .name = "host_frame", .module = hostFrameTest(b) },
+        },
     }) }));
     game_unit.has_side_effects = true;
     engine_step.dependOn(&game_unit.step);
@@ -3685,6 +3717,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("boink_nav", b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }));
     // The GPU kinds: the C table of libboink_gpu (hostlib/gpu/api.zig), loaded at run time.
     m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig") }));
+    m.addImport("host_frame", hostFrame(b));
     // The command list of a frame loop (game.zig counts its reads).
     m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
     // The frame counters of the spec hosts.

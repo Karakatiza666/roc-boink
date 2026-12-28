@@ -1,0 +1,35 @@
+# Where the records of the command list of a turn go: the shared vector of the web
+# (frame_vectors_web.mjs), the hosts in Zig (hostlib/frame/vectors_test.zig) and Blitz. The web is the
+# reference:
+#   node tests/unit/frame_vectors_web.mjs --update
+#
+# Fields are split by tabs: the case, the kind of the turn, `gpu` when the list goes to the GPU, the
+# posts in their order, and the words of the list in hex. A post is PORT:STAMP:BYTES, the port and the
+# bytes in hex and the stamp in decimal. A post to a service of the host has `-` for the stamp.
+posts to the services of the app and of the host	vsync	-	1:7:01020304 80000001:-:aabbccddee 7fffffff:4294967298: ffffffff:-: 1:0:	1 60601 1 7 0 4 4030201 70601 80000001 0 0 5 ddccbbaa ee 50601 7fffffff 2 1 0 50601 ffffffff 0 0 0 50601 1 0 0 0
+a post with 3 bytes	vsync	-	9:0:aabbcc	1 60601 9 0 0 3 ccbbaa
+a mark is not for the GPU	vsync	-	2:0:	1 30401 2 6968 50601 2 0 0 0
+a dispatch between two posts	vsync	gpu	3:0: 4:0:	1 50601 3 0 0 0 40203 1 40 0 50601 4 0 0 0
+a GPU record with a wrong length: the GPU service reports it	vsync	gpu	3:0:	1 50601 3 0 0 0 20203 1
+a render pass	vsync	gpu	5:0:	1 a0101 1 0 0 0 0 0 3f800000 0 0 10102 50601 5 0 0 0
+a render pass in an arrival turn	arrival	gpu	-	1 50601 5 0 0 0 a0101 1 0 0 0 0 0 3f800000 0 0 10102
+posts and a dispatch in an arrival turn	arrival	gpu	5:0: 80000002:-:01000000	1 50601 5 0 0 0 40203 1 40 0 60601 80000002 0 0 4 1
+a draw with no pass in an arrival turn	arrival	gpu	6:0:	1 50107 3 1 0 0 50601 6 0 0 0
+the last render op	vsync	gpu	6:0:	1 4010c 1 0 0 50601 6 0 0 0
+one op past the render ops	vsync	gpu	-	1 50601 6 0 0 0 1010d
+one op before the compute ops	vsync	gpu	-	1 50601 6 0 0 0 10200
+the first compute op	vsync	gpu	6:0:	1 50601 6 0 0 0 50201 1 0 0 0
+the last compute op	vsync	gpu	6:0:	1 50601 6 0 0 0 60209 1 1 0 0 0
+one op past the compute ops	vsync	gpu	-	1 50601 6 0 0 0 1020a
+time sections	vsync	gpu	6:0:	1 40402 1 0 0 50601 6 0 0 0
+one op past the time sections	vsync	gpu	-	1 50601 6 0 0 0 40403 1 0 0
+the long form	vsync	-	8:0:01020304 9:0:	1 601 7 8 0 0 4 4030201 50601 9 0 0 0
+the long form with no length	vsync	gpu	-	1 50601 8 0 0 0 601
+the long form with a length of 1	vsync	gpu	-	1 50601 8 0 0 0 601 1
+a record past the end	vsync	gpu	-	1 50601 8 0 0 0 90601 1 0 0 0
+a post with 3 arguments	vsync	gpu	-	1 50601 8 0 0 0 40601 1 0 0
+a post with fewer words than its bytes	vsync	gpu	-	1 50601 8 0 0 0 60601 8 0 0 5 1
+a post with more words than its bytes	vsync	gpu	-	1 50601 8 0 0 0 70601 8 0 0 4 1 2
+a post with a byte count of 32 bits	vsync	gpu	-	1 50601 8 0 0 0 60601 8 0 0 ffffffff 1
+another contract	vsync	gpu	-	2 50601 8 0 0 0
+33 posts	vsync	-	1:0: 2:0: 3:0: 4:0: 5:0: 6:0: 7:0: 8:0: 9:0: a:0: b:0: c:0: d:0: e:0: f:0: 10:0: 11:0: 12:0: 13:0: 14:0: 15:0: 16:0: 17:0: 18:0: 19:0: 1a:0: 1b:0: 1c:0: 1d:0: 1e:0: 1f:0: 20:0: 21:0:	1 50601 1 0 0 0 50601 2 0 0 0 50601 3 0 0 0 50601 4 0 0 0 50601 5 0 0 0 50601 6 0 0 0 50601 7 0 0 0 50601 8 0 0 0 50601 9 0 0 0 50601 a 0 0 0 50601 b 0 0 0 50601 c 0 0 0 50601 d 0 0 0 50601 e 0 0 0 50601 f 0 0 0 50601 10 0 0 0 50601 11 0 0 0 50601 12 0 0 0 50601 13 0 0 0 50601 14 0 0 0 50601 15 0 0 0 50601 16 0 0 0 50601 17 0 0 0 50601 18 0 0 0 50601 19 0 0 0 50601 1a 0 0 0 50601 1b 0 0 0 50601 1c 0 0 0 50601 1d 0 0 0 50601 1e 0 0 0 50601 1f 0 0 0 50601 20 0 0 0 50601 21 0 0 0
