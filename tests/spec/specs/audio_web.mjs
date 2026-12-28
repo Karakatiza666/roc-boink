@@ -378,12 +378,13 @@ const alone = await t.page.evaluate(async () => {
   // app itself is silent there.
   const F = (v) => new Uint32Array(new Float32Array([v]).buffer)[0];
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const playOf = (id) => new Uint8Array(Uint32Array.of(1, 0x00140001, 0, id, 0, 2, 0, 0, 0, F(1), F(1), 0, 0, 0, 0, 0, 128, F(1), 0, 0, 0).buffer);
   const playBefore = async (ms) => {
     const ctx = contexts.at(-1);
     await ctx.suspend();
     await pause(100);
     const from = heard.length;
-    h(156, 0x80000001, '', new Uint8Array(Uint32Array.of(1, 0x00140001, 0, clip, 0, 2, 0, 0, 0, F(1), F(1), 0, 0, 0, 0, 0, 128, F(1), 0, 0, 0).buffer));
+    h(156, 0x80000001, '', playOf(clip));
     await pause(ms);
     await ctx.resume();
     await pause(600);
@@ -391,16 +392,30 @@ const alone = await t.page.evaluate(async () => {
   };
   const soon = await playBefore(20);
   const late = await playBefore(600);
+  // The samples of a clip reach the worklet before the page tells of the clip: they wait for it.
+  const { postMessage } = MessagePort.prototype;
+  MessagePort.prototype.postMessage = function (m, ...rest) {
+    if (m?.clip) setTimeout(() => postMessage.call(this, m, ...rest), 300);
+    else postMessage.call(this, m, ...rest);
+  };
+  const [, , , slow] = await h(154, 4, '0 1 1 raw\t1', new Uint8Array(), null, new AbortController());
+  MessagePort.prototype.postMessage = postMessage;
+  await pause(500);
+  const from = heard.length;
+  h(156, 0x80000001, '', playOf(slow));
+  await pause(800);
+  const ahead = heard.slice(from).reduce((n, [, b]) => n + b.subarray(2400).filter((v) => Math.abs(v) > 0.01).length, 0) / contexts.at(-1).sampleRate;
   const { ports } = root[Symbol.for('boink.services')];
   const had = ports.has(0x80000001);
   end.abort();
   await new Promise((r) => setTimeout(r, 200));
-  return { soon, late, inlined, early: early[0], opened, again, had, has: ports.has(0x80000001), state: contexts.at(-1).state };
+  return { soon, late, ahead, inlined, early: early[0], opened, again, had, has: ports.has(0x80000001), state: contexts.at(-1).state };
 });
 check(alone.inlined[0] === 3, `a single web file has no audio (${alone.inlined})`);
 check(alone.early === 3, `load! before open! is refused (${alone.early})`);
 check(alone.opened[0] === 200 && alone.opened[3] === 0x80000001 && alone.again[3] === 0x80000001, `open! gives the port, also a second time (${alone.opened[3]})`);
 check(alone.soon > 0.4 && alone.late < 1e-6, `a play just before the start is heard, and one of 600 ms before is not (${f3(alone.soon)}, ${f3(alone.late)})`);
+check(alone.ahead > 0.38 && alone.ahead < 0.4, `a clip whose samples come before the message of the page plays whole (${f3(alone.ahead)} s of 0.4 s are over 0.01)`);
 check(alone.had && !alone.has && alone.state === 'closed', `the end of the app closes the context and the port (${alone.state})`);
 check(errors.length === 0, `no error in the console (${errors.join('; ')})`);
 await browser.close();
