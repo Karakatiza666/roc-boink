@@ -1465,7 +1465,30 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
         }
         try ads.append(a, .{ .name = name, .text = text, .parts = parts.items });
     }
+    // A boink that is older than the files leaves a new add-on out of the site, and the page then fails.
+    for (0..ads.items.len + 1) |k| if (newAddon(if (k == 0) runtime else ads.items[k - 1].text)) |name|
+        return .{ .fail = try std.fmt.allocPrint(a, "this boink is older than the web files in {s}: it does not know their add-on {s}.js. Build boink again (`zig build boink`), or use the boink of that release", .{ www, name }) };
     return .{ .ok = .{ .runtime = runtime, .addons = ads.items } };
+}
+
+/// The first add-on that the script `text` asks for (`addon('NAME')`) and `addon_names` lacks.
+fn newAddon(text: []const u8) ?[]const u8 {
+    const ask = "addon('";
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, text, at, ask)) |k| {
+        at = k + ask.len;
+        const name = text[at .. std.mem.indexOfScalarPos(u8, text, at, '\'') orelse return null];
+        for (addon_names) |known| {
+            if (std.mem.eql(u8, known, name)) break;
+        } else return name;
+    }
+    return null;
+}
+
+test "newAddon: a script that asks for an add-on this boink does not know" {
+    try std.testing.expectEqual(@as(?[]const u8, null), newAddon("await addon('router'); env.addon('pictures')"));
+    try std.testing.expectEqualStrings("later", newAddon("await addon('router'); (await env.addon('later')).x('y')").?);
+    try std.testing.expectEqual(@as(?[]const u8, null), newAddon("const addon = (name) => addons[name]; addon('"));
 }
 
 /// `www/<file>`; in this repository (`repo`) without its comments (jsstrip.zig; the release
