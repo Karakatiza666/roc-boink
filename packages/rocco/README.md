@@ -1,19 +1,72 @@
 # rocco
 
-The adapter from the [rocconstein](https://github.com/Karakatiza666/rocconstein) game packages to the Boink APIs `Frame`, `GpuDevice`, `Render` and `Worker`. The release artifact is `rocco` (bundle `rocco-<hash>.tar.zst`; `roc-boink/rocco` in a Talon registry). Apps import it as `rocco`.
+The adapter from the [rocconstein](https://github.com/Karakatiza666/rocconstein) game packages to Boink. A game writes its world, its keys and what it shows, and `Kit` runs it on a canvas. The release artifact is `rocco` (bundle `rocco-<hash>.tar.zst`; `roc-boink/rocco` in a Talon registry). Apps import it as `rocco`.
+
+## A game
+
+```roc
+spec : Kit.Spec(W, Act, Ev, Cue)
+spec = { canvas: "board", picture: Stage.flat, keys, game, start, show }
+
+show : W, Show -> Show
+show = |w, s|
+	s.eye(Field({ width: 640, height: 360 }))
+		.sprites(1, w.rocks)
+		.sprites(0, w.ships)
+		.hud(w.score, score)
+
+Model : { kit : Kit(W, Act, Ev, Cue) }
+
+kit : Lens(Model, Kit(W, Act, Ev, Cue))
+kit = Lens.new(|m| m.kit, |m, f| { ..m, kit: f(m.kit) })
+
+loop : Frame.Loop(Model)
+loop = Kit.loop(spec, "kit", kit)
+
+main = App.{ init!, view, game: loop }
+
+init! = |_, ctx| { kit: Kit.start!(ctx, spec, kit) }
+```
+
+`game` is the `Game.Spec` of the engine: the stores, the phases of a step and the events. The page has the canvas `<canvas data-gpu="board">`. [tests/rocco/kit](../../tests/rocco/kit) has a whole 2D game (`Dots.roc`, `app.roc`) and a 3D game with physics, models and sounds (`Cove.roc`, `cove_app.roc`).
+
+Give `loop` a name and a type, as above. A call of `Kit.loop` inside `App.{ .. }` runs in each turn and makes 7 more allocations.
+
+`Kit.status` is `Loading(part)`, `Ready` or `Failed(why)`. The game stands still until it is `Ready`. A file that fails to load is in `why` with its path. `Kit.restart!` tries again.
+
+## Without a part of Kit
+
+| The game wants | It writes |
+| --- | --- |
+| its own draws or passes | `show.stage(c, \|stage, c, alpha\| ..)` |
+| another order in the frame, or code between the parts | its own `turn` from `Kit.step`, `Kit.show`, `Kit.quiet` and `Kit.idle`, for `Frame.loop`. `Kit.turn` is the example |
+| no `Kit` | `Game.step`, `Stage`, `Models` and `Speakers` with the modules below. `Cove.Bare` in the tests is the same game in this form, and a test compares the bytes of both |
+
+The world, the spec of the game and the function `show` stay the same in the first two.
+
+## Modules
 
 | Module | Content |
 | --- | --- |
-| `RoccoFrame` | the `Frame.Spec` of a loop, the labels of a game, the `Frame.Out` of a turn, and the copy of draw commands into the frame's command list |
-| `RoccoGpu` | the device and surface, the GPU objects of `Solid` and `Sprites` scenes, the resize loops, and the error line of a load task |
-| `RoccoWorker` | the physics service of `phys-worker` and how a load task opens it |
-| `RoccoInput` | `Mapper.eval` of the controls of a frame |
+| `Kit` | the loop, the turn and the load task of a game |
+| `Show` | what a frame shows and sounds like |
+| `RoccoFrame` | what a frame lends to the steps, the `Frame.Spec` and the `Frame.Out` |
+| `RoccoInput` | the actions of a frame |
+| `RoccoSound` | the clock of the sounds |
+| `RoccoGpu` | the device and the canvas, and the GPU objects of a `Gfx.Kit` |
+| `RoccoAssets` | the loads of an asset `Library` |
+| `RoccoText` | the pictures and texts of a `Book` |
+| `RoccoWorker` | the physics service of `phys-worker` |
+
+## Cost
+
+A turn of `Kit` makes 3 allocations of together less than 1 KB, the same for 1,000 and 10,000 entities. They are the lists in the `Game.Spec`. A game with no `Kit` makes none.
 
 ## One copy of each package
 
-The package imports the rocconstein `core`, `draw`, `input` and `phys-worker` packages. An app that imports one of them, or a package below them (`math`, `phys`, `phys-cpu`), must name it by the same path or URL as this package does. With two names the app has two copies of each type, and the compiler refuses the mix.
+An app must name the rocconstein packages by the same path or URL as this package does. With two names the app has two copies of each type, and the compiler refuses the mix.
 
-## Before rocconstein 0.1.0
+## Before the release
 
 The header names the rocconstein packages by relative path into `.tmp/rocconstein`, the checkout of `.rocconstein-version`. Get it before a check or a test:
 
@@ -22,19 +75,19 @@ scripts/fetch-rocconstein.sh
 tools/roc/roc test packages/rocco/main.roc
 ```
 
-In an app inside this repository, name the same paths, for example `draw: "../../.tmp/rocconstein/packages/draw/main.roc"`.
-
 ## Tests
 
 The `ci.sh` step `rocco` runs the checks of this package and those of `tests/rocco`:
 
 | Folder | Check |
 | --- | --- |
-| `encoder` | the draw words are the words of `core.Encoder` ("GPU words v1") |
+| `kit` | the games on `Kit` with no host, and in a browser with packs. `SUITE=kit tests/copies/run.sh` counts the allocations |
+| `encoder` | the commands of `stage` are those of `core.Encoder` |
 | `particles` | the compute words of `gpu` in `core.Encoder` give on WebGPU the buffers of the CPU executor |
 | `types` | the Boink values fit the `where` clauses of `gpu`, `input` and `phys-worker` |
-| `rocks` | a game on this package in a browser (`tests/rocco/web.sh`, after `zig build host`) |
+| `rocks` | 10,000 rocks in a browser |
+| `phys` | the physics service in a browser and on DVUI |
 
 ## Release
 
-`scripts/release.sh` makes the bundle `rocco`: it turns the `core` path into the core URL of the release, and each `.tmp/rocconstein` path into the URL of that bundle in the rocconstein release that `ROCCONSTEIN_URLS` names (docs/RELEASING.md "rocconstein and roc-boink"). At the rocconstein 0.1.0 release, `.rocconstein-version` moves to its tag commit.
+`scripts/release.sh` makes the bundle `rocco`: it turns the `core` path into the core URL of the release, and each `.tmp/rocconstein` path into the URL of that bundle in the rocconstein release that `ROCCONSTEIN_URLS` names (docs/RELEASING.md "rocconstein and roc-boink").
