@@ -1370,8 +1370,11 @@ fn realEveryBound() ?u64 {
     return d -| (roc.sched.now() -| real.t0);
 }
 
-/// The render law after a turn: the tree's dump equals `View.render` of the model.
+/// The render law after a turn: the tree's dump equals `View.render` of the model. It renders
+/// the whole view (every row of a list), so a real run does it only when it checks
+/// (`check_law`); the record and sim hosts are test hosts and always do.
 fn law() void {
+    if (mode == .real and !real.check_law) return;
     const t = tree orelse return;
     var dump: std.ArrayList(u8) = .empty;
     defer dump.deinit(gpa);

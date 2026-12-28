@@ -27,7 +27,7 @@ The filter writes the matching rows to the model:
 }} />
 ```
 
-`oninput` runs for each change of the text. Keep the list of a lazy `{#each}` in a field of the model, as `found` here. If the `{#each}` calls a function to filter 10,000 rows, a `boink dev` build is very slow.
+`oninput` runs for each change of the text. Keep the list of a lazy `{#each}` in a field of the model, as `found` here. If the `{#each}` calls a function to filter the list, each row that the window draws calls the function again. With 10,000 rows, a `boink dev` build then takes about 0.4 s to fill the window. A test script also renders every row after each step, so it takes about 20 s for each step.
 
 See [Lazy lists](../../../site/content/dvui/lazy-lists.md) for row heights and options.
 
