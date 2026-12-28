@@ -52,6 +52,18 @@
             .hash = "N-V-__8AAKZgKARMtJmCthVNy6bZfH7BQSXQ3x6Oh7fyHMY8",
             .lazy = true,
         },
+        // sha256 41fe9b8a375252e26427d98512499e28e9da8f163d45f28d359c19864a71ce74
+        .wgpu_ios_aarch64 = .{
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-ios-aarch64-release.zip",
+            .hash = "N-V-__8AAPa-igNGRbXcDniL_IPEnJV4ouLu0ooIe-NMiKgy",
+            .lazy = true,
+        },
+        // sha256 fd3c607168571dd059b56b9c644f9746a75d975701babfcb746f28546a74ca2f
+        .wgpu_ios_aarch64_simulator = .{
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-ios-aarch64-simulator-release.zip",
+            .hash = "N-V-__8AAAodiQOTJvlUXTW_tQNqbejnzu2Aa3rBCTZzcnVi",
+            .lazy = true,
+        },
         // The source at the tag (commit 7c7558d93869a28edadf507c32cd3304a0b29dc9): its Cargo.lock is the
         // crate list of the license text (scripts/wgpu-licenses.py, zig build wgpu-licenses).
         .wgpu_native_src = .{
