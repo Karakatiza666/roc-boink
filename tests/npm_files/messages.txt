@@ -20,7 +20,7 @@ exit 1
 ── ● NPM FILE ── Page.boink:1:11
 1 | <img src=".boink/node_modules/none/sun.svg">
               ^
-The package `none` is not in `.boink/node_modules/`.
+The package `none` is not installed. Add it to `npm` in `Build.roc`.
 exit 1
 == a path that is put together
 ── ● NPM PATH ── Page.boink:1:11

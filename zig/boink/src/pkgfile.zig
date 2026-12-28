@@ -17,6 +17,7 @@
 //! |-------------|---------------------------------------------------------------------------|
 //! | NPM FILE    | the package or the file is not there                                      |
 //! | NPM PATH    | the path is no file of a package, or it is not whole in one string        |
+//! | NPM MISSING | the editor: the package is not in `.boink/node_modules/` (a warning)      |
 //! | NPM REMOTE  | a stylesheet of a package loads a file from another host (a warning)       |
 
 const std = @import("std");
@@ -65,6 +66,8 @@ pub const File = struct {
 const Fault = struct { title: []const u8, text: []const u8 };
 const no_file = "NPM FILE";
 const no_path = "NPM PATH";
+/// In the editor, which installs nothing.
+const not_yet = "NPM MISSING";
 
 /// boink reads a named file whole.
 const max_size: u64 = 256 << 20;
@@ -114,8 +117,8 @@ pub const Store = struct {
             .no_package => |dir| {
                 try s.missing(path);
                 const name = plugin_pathm.packageName(dir[std.mem.lastIndexOf(u8, dir, part ++ "/").? + part.len + 1 ..]);
-                if (dir[0] == '.') return s.bad(no_file, &.{ "The package `", name, "` is not in `.boink/node_modules/`." });
-                return s.bad(no_file, &.{ "The package `", name, "` is not installed. Run `", try bundlem.installCommand(s.a, s.io, s.app_dir, name), bundlem.in_app });
+                if (s.mode == .look and dir[0] == '.') return s.bad(not_yet, &.{ "The package `", name, "` is not here yet. Run `boink check`." });
+                return s.bad(no_file, &.{try bundlem.notInstalled(s.a, s.io, s.app_dir, name, dir[0] == '.')});
             },
             .no_file => |dir| {
                 try s.missing(path);
@@ -680,7 +683,10 @@ const P = struct {
         if (p.in.schema != &schemam.html and !eql(u8, p.in.schema.name, schemam.html.name)) return p.fail(at, no_path, "Only a site has the files of npm packages. On this platform, import the file in the `<script>`: `import \"node_modules/...\" as picture : List(U8)`.");
         return switch (try attrText(p.in.files.store, .{ .dir = p.in.files.dir, .prefix = p.in.files.prefix }, value, list)) {
             .same => null,
-            .bad => |f| p.fail(at, f.title, f.text),
+            .bad => |f| if (f.title.ptr == not_yet.ptr) {
+                try p.in.diag.warn(at, f.title, "{s}", .{f.text});
+                return null;
+            } else p.fail(at, f.title, f.text),
             .text => |new| new,
         };
     }
@@ -921,7 +927,7 @@ test "the messages about a file that is not there" {
         .{ "node_modules/@a/i/dist/clouds.svg", "The package `@a/i` has no file `dist/clouds.svg`." },
         .{ "node_modules/@a/i/src/sun.svg", "The package `@a/i` has no file `src/sun.svg`." },
         .{ "node_modules/@a/j/sun.svg", "The package `@a/j` is not installed. Run `npm install @a/j` in the directory of the app." },
-        .{ ".boink/node_modules/@a/j/sun.svg", "The package `@a/j` is not in `.boink/node_modules/`." },
+        .{ ".boink/node_modules/@a/j/sun.svg", "The package `@a/j` is not installed. Add it to `npm` in `Build.roc`." },
     }) |c| {
         var s = testStore(a, t.app, .site);
         try std.testing.expectEqualStrings(c[1], (try s.takeFile(c[0], c[0])).bad.text);

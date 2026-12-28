@@ -155,7 +155,7 @@ fn needsBundle(a: Allocator, components: []const Component) !bool {
 fn bundled(m: *Maker, mode: bundlem.Mode) !?bundlem.Made {
     const names = try m.a.alloc([]const u8, m.in.components.len);
     for (m.in.components, names) |c, *n| n.* = c.file;
-    const b = try bundlem.run(m.a, m.io, .{ .app_dir = m.in.app_dir, .name = m.in.name, .files = names, .mode = mode });
+    const b = try bundlem.run(m.a, m.io, .{ .app_dir = m.in.app_dir, .name = m.in.name, .files = names, .mode = mode, .npm = m.in.build_npm });
     try m.out.appendSlice(m.a, b.messages);
     m.errors += b.errors;
     m.sources = b.sources;
@@ -265,6 +265,8 @@ pub const Input = struct {
     /// The files of npm packages that the templates name (pkgfile.zig). Null: none, or `Web.single`,
     /// whose templates have the files themselves.
     npm: ?*pkgfilem.Store = null,
+    /// boink installs the packages of the app (`npm` in `Build.roc`).
+    build_npm: bool = false,
 };
 
 pub const File = struct { path: []const u8, data: []const u8 };

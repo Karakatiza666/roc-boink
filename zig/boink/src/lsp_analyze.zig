@@ -3149,20 +3149,26 @@ test "lsp_analyze: a file of an npm package that is not there, for a page of an 
     var t: @import("plugin_path.zig").TestTree = try .make(a, &.{ "app/app.roc", "app/routes/a/Page.boink", "app/node_modules/icons/sun.svg" }, &.{});
     defer t.tmp.cleanup();
     const script = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n";
-    for ([_]struct { []const u8, []const u8, usize }{
-        .{ "Page.boink", "node_modules/icons/sun.svg", 0 },
-        .{ "Page.boink", "node_modules/icons/son.svg", 1 },
-        .{ "routes/a/Page.boink", "../../node_modules/icons/sun.svg", 0 },
-        .{ "routes/a/Page.boink", "../../node_modules/icons/son.svg", 1 },
+    // The code of the message, "" for none.
+    for ([_][3][]const u8{
+        .{ "Page.boink", "node_modules/icons/sun.svg", "" },
+        .{ "Page.boink", "node_modules/icons/son.svg", "NPM FILE" },
+        .{ "routes/a/Page.boink", "../../node_modules/icons/sun.svg", "" },
+        .{ "routes/a/Page.boink", "../../node_modules/icons/son.svg", "NPM FILE" },
+        .{ "Page.boink", "node_modules/none/a.svg", "NPM FILE" },
+        // `boink check` installs these.
+        .{ "Page.boink", ".boink/node_modules/none/a.svg", "NPM MISSING" },
+        .{ "routes/a/Page.boink", "../../.boink/node_modules/none/a.svg", "NPM MISSING" },
     }) |c| {
         const path = try std.fs.path.join(a, &.{ t.app, c[0] });
         const text = try std.mem.concat(a, u8, &.{ script, "<img src=\"", c[1], "\" alt=\"\">\n" });
-        var found: usize = 0;
-        for ((try diagnoseUses(a, testing.io, .{ .op = "diagnose", .path = path, .text = text })).diagnostics) |d| if (std.mem.eql(u8, d.code, "NPM FILE")) {
+        var found: []const u8 = "";
+        for ((try diagnoseUses(a, testing.io, .{ .op = "diagnose", .path = path, .text = text })).diagnostics) |d| if (std.mem.startsWith(u8, d.code, "NPM ")) {
             try testing.expectEqual(@as(u32, 4), d.range.start.line);
-            found += 1;
+            try testing.expectEqual(!std.mem.eql(u8, d.code, "NPM MISSING"), d.severity == 1);
+            found = d.code;
         };
-        try testing.expectEqual(c[2], found);
+        try testing.expectEqualStrings(c[2], found);
     }
 }
 
