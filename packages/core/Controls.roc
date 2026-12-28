@@ -343,8 +343,10 @@ Controls :: { g0 : Eight, g1 : Eight, g2 : Eight, g3 : Eight, g4 : Eight, g5 : E
 	##
 	## A new rumble replaces the last one of its gamepad, and 0 ms stops it. Focus moves among the
 	## elements of the page or window that can have the focus, outside of text input. `press`
-	## acts on the focused element before any move of the same post. A press by a post is not an
-	## action of the user for a browser, so it cannot start audio or open a file dialog.
+	## acts on the focused element before any move of the same post. With no focus, or with the
+	## focus on the surface of the game, it only gives the focus to the first element. A press by a
+	## post is not an action of the user for a browser, so it cannot start audio or open a file
+	## dialog.
 	port : U32
 	port = 0x80000002
 }
