@@ -63,6 +63,12 @@ for t in blitz dvui macos android ios; do
 	timeout 60 "$boink" emit "--target=$t" "$dir/Page.boink" > "$work/log" 2>&1
 	said "the target $t" $?
 done
+app package
+mkdir "$work/kit"
+printf 'package [Badge] {\n\tcore: "../../../packages/core/main.roc",\n\thtml: "../../../packages/html/main.roc",\n}\n' > "$work/kit/main.roc"
+printf '<script lang="roc" component>\n</script>\n\n<img src="node_modules/@acme/icons/sun.svg" alt="">\n' > "$work/kit/Badge.boink"
+sed -i 's|^	core: |	kit: "../kit/main.roc",\n&|' "$dir/app.roc"
+run_boink check; said 'a template of a package' $?
 app www
 sed -i 's|icons/sun.svg|icons/son.svg|' "$dir/www/index.html"
 sed -i 's|dot.svg|dots.svg|' "$dir/www/sub/deep.css"
