@@ -21,7 +21,7 @@ A Roc plugin is a Roc package. A module of that package can have `import "file" 
 |---|---|---|
 | A local plugin package (path) | `md: "../../plugins/markdown-mermaid/main.roc"` (examples/docs_md/Build.roc) | The directory of that `main.roc`. In this repository every plugin of an example is outside the app directory |
 | A plugin package inside the app | `probe: "plugins/probe/main.roc"` (tests/boink/plugin_path/run.sh) | Below the app directory |
-| A URL plugin package | `md: "https://x.org/h.tar.zst"` (runner.zig test of `headerLocations`) | `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>/`, where the hash is the file name less `.tar.zst` and less the text up to the last `-` (stage.zig `urlHash`, `cacheDir`) |
+| A URL plugin package | `md: "https://x.org/h.tar.zst"` (runner.zig test of `headerLocations`) | `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>/` (on Windows `%LOCALAPPDATA%\roc\packages\<hash>` when `XDG_CACHE_HOME` is not set), where the hash is the file name less `.tar.zst` and less the text up to the last `-` (stage.zig `urlHash`, `cacheDir`) |
 | The plugin API package | `plugin: "../../packages/plugin/main.roc"`, or the release URL of `roc-boink-plugin-api` (GUIDE, Plugins) | As above, by kind |
 | The plugin platform | `pf: platform "../../platforms/plugin/main.roc"`, or the release URL of `roc-boink-plugin` | As above. Its host `targets/x64musl/libhost.a` is no `import` |
 | A package of a package | `plugin: "../../$up/packages/plugin/main.roc"` in the header of the plugin package | Relative to the directory of the package that names it |
