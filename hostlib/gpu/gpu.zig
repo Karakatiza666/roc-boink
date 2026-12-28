@@ -1227,6 +1227,22 @@ const Texture = struct {
     fn isDepth(t: Texture) bool {
         return t.info().px == 0;
     }
+
+    /// The view that a kernel binds, with the declared dimension. The default dimension of
+    /// wgpu-native depends on the count of layers: it is 2D for an array of one layer. WGSL has no
+    /// storage cube, so a cube that a kernel writes is an array of its faces.
+    fn kernelView(t: Texture) c.WGPUTextureViewDescriptor {
+        var d = std.mem.zeroes(c.WGPUTextureViewDescriptor);
+        d.mipLevelCount = c.WGPU_MIP_LEVEL_COUNT_UNDEFINED;
+        d.arrayLayerCount = c.WGPU_ARRAY_LAYER_COUNT_UNDEFINED;
+        d.dimension = switch (t.dim) {
+            .D2 => c.WGPUTextureViewDimension_2D,
+            .D2Array => c.WGPUTextureViewDimension_2DArray,
+            .D3 => c.WGPUTextureViewDimension_3D,
+            .Cube => if (t.usage & 2 != 0) c.WGPUTextureViewDimension_2DArray else if (t.layers > 1) c.WGPUTextureViewDimension_CubeArray else c.WGPUTextureViewDimension_Cube,
+        };
+        return d;
+    }
 };
 
 const Obj = union(enum) {
@@ -2238,7 +2254,7 @@ const Gpu = struct {
                     entries[i].size = table.pad4(x.len);
                 },
                 .texture => |t| {
-                    views[i] = lib.wgpuTextureCreateView(t.t, null);
+                    views[i] = lib.wgpuTextureCreateView(t.t, &t.kernelView());
                     entries[i].textureView = views[i];
                 },
                 .surface => |sf| {
@@ -2773,7 +2789,7 @@ const Gpu = struct {
                     entries[k].offset = en.offset;
                     entries[k].size = g.entrySize(d, x.len, en, b);
                 },
-                .texture => |t| entries[k].textureView = g.viewOf(en.id, t.gen, t.t, &own),
+                .texture => |t| entries[k].textureView = g.viewWith(en.id, t.gen, t.t, &t.kernelView(), &own),
                 .surface => |sf| entries[k].textureView = g.viewOf(en.id, sf.gen, sf.storage, &own),
                 else => unreachable,
             }
@@ -4269,7 +4285,7 @@ const Gpu = struct {
 
     fn attached(id: u32, t: Texture) ?Attached {
         if (t.usage & 4 == 0 or t.dim == .D3) return null;
-        return .{ .tex = t.t, .w = t.w, .h = t.h, .format = t.format, .samples = t.samples, .id = id, .gen = t.gen, .part = t.mips > 1 or t.layers > 1 };
+        return .{ .tex = t.t, .w = t.w, .h = t.h, .format = t.format, .samples = t.samples, .id = id, .gen = t.gen, .part = t.mips > 1 or t.dim != .D2 };
     }
 
     /// The views of the textures come from the cache (P14).
