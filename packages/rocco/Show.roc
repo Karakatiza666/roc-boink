@@ -1,0 +1,120 @@
+import anim.Anim
+import assets.Library
+import assets.Look
+import draw.Draw
+import draw.Models
+import draw.Pen
+import rb.Store
+import sound.Sound
+import sound.Speakers
+import stage.Stage
+import stream.Cells
+import text.Book
+
+## What a frame shows and what it sounds like. `Kit` gives a `Show` to the function `show` of the
+## game, which passes it through these methods. `eye` comes first.
+##
+## Each method is one call of an engine package. The functions `stage`, `models_with` and
+## `speakers` reach the packages for the rest of what they can do. Pass them the values that the
+## function needs as `c`: a function that captures nothing makes no allocation.
+Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library, art : Show.Art, cells : Cells, alpha : F32, size : Stage.Size }.{
+
+	## The GPU objects of the models and of the book.
+	Art : { models : Models.Handles, sprites : Draw.Handles }
+
+	Parts : { stage : Stage, models : Models, speakers : Speakers, library : Library, art : Show.Art, cells : Cells, alpha : F32, size : Stage.Size }
+
+	## Where the frame is between the last two steps, 0 to 1.
+	alpha : Show -> F32
+	alpha = |s| s.alpha
+
+	## The size of the canvas.
+	size : Show -> Stage.Size
+	size = |s| s.size
+
+	## The camera of the picture, and the ear. In `Deep` the ear is at the camera. In the plane it
+	## is above the middle of the picture, as high as the picture is wide.
+	eye : Show, Stage.Eye -> Show
+	eye = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, at| {
+		a2 = a.begin(at, f)
+		b2 = b.begin(library, a2.eye_of())
+		d2 = match at {
+			Deep(camera) => d.hear3(camera)
+			Plane({ x, y, zoom }) => d.hear2({ x, y, height: f.width.to_f32() / f.scale.max(0.01) / zoom.max(0.000001) })
+			Field({ width, height }) => d.hear2({ x: width / 2, y: height / 2, height: width })
+		}
+		{ stage: a2, models: b2, speakers: d2, library, art, cells, alpha: e, size: f }
+	}
+
+	light : Show, Stage.Light -> Show
+	light = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, l| { stage: a.light(l), models: b, speakers: d, library, art, cells, alpha: e, size: f }
+
+	## The models of a store, between the last two steps.
+	models : Show, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.look : e -> Look]
+	models = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, all| { stage: a, models: b.batch(all, e), speakers: d, library, art, cells, alpha: e, size: f }
+
+	## The animated models of a store.
+	actors : Show, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.look : e -> Look, e.anim : e -> Anim]
+	actors = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, all| { stage: a, models: b.actors(all, e), speakers: d, library, art, cells, alpha: e, size: f }
+
+	## One model that is in no store.
+	model : Show, Look, Store.Pose3 -> Show
+	model = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, look, at| { stage: a, models: b.one(look, at), speakers: d, library, art, cells, alpha: e, size: f }
+
+	## The sprites of a store. `depth` orders the stores: a store with a larger one lies behind.
+	sprites : Show, F32, Store(e) -> Show where [e.pose : e -> Store.Pose, e.draw : e, Pen, Store.Pose -> Pen]
+	sprites = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, depth, all| { stage: Draw.batch(a, art.sprites, Blend(depth), all, e), models: b, speakers: d, library, art, cells, alpha: e, size: f }
+
+	## The sprites and texts of a store in 3D, such as names above heads. They face the camera.
+	sprites3 : Show, F32, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.draw3 : e, Pen, Store.Pose3 -> Pen]
+	sprites3 = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, depth, all| { stage: Draw.batch3(a, art.sprites, Blend(depth), all, e), models: b, speakers: d, library, art, cells, alpha: e, size: f }
+
+	## Texts, numbers and images on the screen, in CSS pixels from the top left corner. `c` has the
+	## values that `f` shows.
+	hud : Show, c, (Pen, c -> Pen) -> Show
+	hud = |s, c, f| s.paint(Screen, c, f)
+
+	## `hud` for any phase of the picture, such as `Over` for marks in the world.
+	paint : Show, Stage.Phase, c, (Pen, c -> Pen) -> Show
+	paint = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, phase, c, go| { stage: Draw.paint(a, art.sprites, phase, c, go), models: b, speakers: d, library, art, cells, alpha: e, size: f }
+
+	## Show the picture of the second image in the place of the first, such as another button.
+	show_as : Show, Book.Image, Book.Image -> Show
+	show_as = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, first, second| { stage: Draw.show_as(a, art.sprites, first, second), models: b, speakers: d, library, art, cells, alpha: e, size: f }
+
+	## What the entities of a store sound like in this frame. `tag`, below 63, tells stores apart.
+	voices : Show, U64, Store(e) -> Show where [e.pose : e -> Store.Pose, e.voice : e -> Speakers.Voice]
+	voices = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, tag, all| { stage: a, models: b, speakers: d.batch(library, tag, all, e), library, art, cells, alpha: e, size: f }
+
+	voices3 : Show, U64, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.voice : e -> Speakers.Voice]
+	voices3 = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, tag, all| { stage: a, models: b, speakers: d.batch3(library, tag, all, e), library, art, cells, alpha: e, size: f }
+
+	## The music. Another track fades over one second.
+	music : Show, Sound -> Show
+	music = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, song| { stage: a, models: b, speakers: d.music(library, 0, Track(song, { fade_ns: 1000000000, start: Now })), library, art, cells, alpha: e, size: f }
+
+	## Any call of `Stage`, `Draw`, `Particles` or another package that draws. `f` gets `alpha`.
+	stage : Show, c, (Stage, c, F32 -> Stage) -> Show
+	stage = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, c, go| { stage: go(a, c, e), models: b, speakers: d, library, art, cells, alpha: e, size: f }
+
+	models_with : Show, c, (Models, c, F32 -> Models) -> Show
+	models_with = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, c, go| { stage: a, models: go(b, c, e), speakers: d, library, art, cells, alpha: e, size: f }
+
+	speakers : Show, c, (Speakers, Library, c, F32 -> Speakers) -> Show
+	speakers = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, c, go| { stage: a, models: b, speakers: go(d, library, c, e), library, art, cells, alpha: e, size: f }
+
+	## The cells of a streamed world, for `stage`: `s.stage_cells(c, |stage, cells, c, alpha| ..)`.
+	stage_cells : Show, c, (Stage, Cells, c, F32 -> Stage) -> Show
+	stage_cells = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }, c, go| { stage: go(a, cells, c, e), models: b, speakers: d, library, art, cells, alpha: e, size: f }
+
+	## For a loop with no `Kit`.
+	make : Show.Parts -> Show
+	make = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }| { stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }
+
+	## The parts after the last draw. The models go to the stage here.
+	parts : Show -> Show.Parts
+	parts = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f }| {
+		(b2, a2) = b.draw(a, art.models)
+		{ stage: a2, models: b2, speakers: d, library, art, cells, alpha: e, size: f }
+	}
+}
