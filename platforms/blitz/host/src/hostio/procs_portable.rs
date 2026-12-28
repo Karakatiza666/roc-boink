@@ -98,6 +98,8 @@ pub fn run(cwd: &str, argv: &[String], stdin: Vec<u8>, max: u64, c: &Cancel) -> 
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, crate::console::child_flags());
     let mut child = match cmd.spawn() {
         Ok(ch) => ch,
         Err(e) => return spawn_err(&argv[0], &e),
@@ -219,6 +221,8 @@ pub fn spawn(cwd: &str, argv: &[String]) -> Result<u64, Answer> {
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, crate::console::child_flags());
     let mut child = cmd.spawn().map_err(|e| spawn_err(&argv[0], &e))?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let p = Arc::new(Proc { sh: Mutex::new(PShared::default()), cv: Condvar::new(), q: super::queue() });

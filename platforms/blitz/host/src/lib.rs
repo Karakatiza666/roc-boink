@@ -54,6 +54,8 @@ pub mod roc_platform_abi;
 pub mod a11y;
 pub mod anim;
 pub mod blitzview;
+#[cfg(windows)]
+pub mod console;
 pub mod completion;
 pub mod controls;
 pub mod deeplink;
@@ -123,11 +125,19 @@ pub mod window;
 #[cfg(not(test))]
 use std::ffi::{CStr, c_char, c_int};
 
+// The executable is a GUI program, so Windows opens no console window for it (`console.rs`).
+// roc links with `/subsystem:console`, and lld-link takes this directive over that option. It
+// is in this module so that the linker loads it with `main`.
+#[cfg(all(windows, not(test)))]
+std::arch::global_asm!(".section .drectve,\"yn\"", ".ascii \" -subsystem:windows\"", ".text");
+
 /// The process entry (the platform's `Scrt1.o` calls it): the command-line arguments
 /// go to the headless driver. Not in the unit test binary, which has its own.
 #[cfg(not(test))]
 #[unsafe(no_mangle)]
 pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
+    #[cfg(windows)]
+    console::attach_parent();
     let mut args = Vec::new();
     for i in 0..argc.max(0) as usize {
         let p = unsafe { *argv.add(i) };

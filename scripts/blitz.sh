@@ -488,7 +488,10 @@ exe_kind() { # file target
 		d = open(sys.argv[1], 'rb').read(4096)
 		t = sys.argv[2]
 		if t.endswith('windows-gnullvm'):
-		    ok = d[:2] == b'MZ' and d[struct.unpack_from('<I', d, 0x3c)[0]:][:6] == b'PE\0\0\x64\x86'
+		    # A PE32+ x86_64 file of the GUI subsystem (2, at 68 in the optional header), so
+		    # that no console window opens (platforms/blitz/host/src/console.rs).
+		    pe = struct.unpack_from('<I', d, 0x3c)[0] if d[:2] == b'MZ' else 0
+		    ok = d[pe:pe + 6] == b'PE\0\0\x64\x86' and struct.unpack_from('<H', d, pe + 24 + 68)[0] == 2
 		elif t.startswith('aarch64-unknown-linux'):
 		    ok = d[:4] == b'\x7fELF' and struct.unpack_from('<H', d, 18)[0] == 183
 		else:

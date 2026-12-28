@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: boink <boink@localhost>
+Date: Mon, 28 Dec 2026 00:15:21 +0000
+Subject: [PATCH] Rebuild an inline svg whose colour changed
+
+Since patch 0016 the traversal that constructs boxes skips a subtree
+whose damage says nothing below needs construction. propagate_damage_flags
+gave an inline <svg> with any damage CONSTRUCT_BOX, after it took the
+damage for the parent, so the traversal did not reach the svg: it kept the
+snapshot with the old currentColor when a class or an inherited colour
+changed. The parent now gets CONSTRUCT_DESCENDENT.
+---
+ packages/blitz-dom/src/layout/damage.rs | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/packages/blitz-dom/src/layout/damage.rs b/packages/blitz-dom/src/layout/damage.rs
+index 86adabffc..2b696b6bf 100644
+--- a/packages/blitz-dom/src/layout/damage.rs
++++ b/packages/blitz-dom/src/layout/damage.rs
+@@ -128,6 +128,8 @@ impl BaseDocument {
+                 .is_element_with_tag_name(&local_name!("svg"))
+         {
+             damage.insert(CONSTRUCT_BOX);
++            // The traversal that constructs boxes visits only subtrees that say they need it
++            damage_for_parent.insert(CONSTRUCT_DESCENDENT);
+         }
+ 
+         // Reconstruction replaces the anonymous boxes with freshly styled ones.
+-- 
+2.47.3
+

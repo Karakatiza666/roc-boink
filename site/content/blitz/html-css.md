@@ -101,16 +101,11 @@ Each window is a document of its own, so put the styles that a window needs insi
 
 | Feature | In a Blitz window |
 |---|---|
-| `<input>` of type `date`, `time`, `datetime-local`, `color` | No editor and no picker, so typing changes nothing |
+| `<input>` of type `date`, `time`, `datetime-local`, `month`, `week`, `color` | A text field with no picker. The value is what the user types, such as `2026-12-27` or `#ff0000`, and it is not checked |
 | `contenteditable` | Cannot be edited |
 | `popover`, `popovertarget` | Show nothing |
-| An unknown `type` of `<input>` | Is not a text field |
-| `<input type="number">` without a size | A box of a few pixels. Give it a `width` and a `height` in CSS |
-| `<progress>`, `<meter>` | Draw nothing |
 | `filter`, `backdrop-filter`, `column-count`, `writing-mode` | No effect |
 | `text-overflow: ellipsis`, `-webkit-line-clamp` | The text is cut with no dots, or not cut |
-| `float` | The text runs under the floating box |
-| An SVG file as a repeated `background-image` | Shows one time. A PNG file repeats |
 
 Use text fields or controls of your own. A table keeps the nesting that you write, and boink warns with `TABLE CONTENT` about text or elements directly in a table.
 

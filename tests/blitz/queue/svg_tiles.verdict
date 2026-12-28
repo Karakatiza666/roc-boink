@@ -1,0 +1,6 @@
+test "Blitz queue/svg_tiles"
+ok 1 size 160 460 1
+ok 2 wait 100
+ok 3 host "expect" "pixels" "tests/blitz/queue/goldens/svg_tiles.png" "32" "1"
+ok 4 expect-law
+passed 4 of 4

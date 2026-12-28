@@ -46,6 +46,8 @@ The released platform has no macOS target.
 
 Without a usable driver the app ends with an error message. See [No usable GPU](/docs/blitz/no-gpu).
 
+A Windows app opens no console window. Its standard output and standard error go where you redirect them. Without a redirect they go to the console that started the app, but cmd and PowerShell do not wait for the app, so run it as `start /wait app.exe` in cmd to get the exit code.
+
 On Linux, `Desktop.open!` and `Desktop.notify!` call `xdg-open` and `notify-send`, so the computer needs these programs for these features. Windows has no notifications: see [Open and notify](/docs/blitz/system#open-and-notify).
 
 ## Data of the app

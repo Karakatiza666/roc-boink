@@ -1,6 +1,7 @@
 expect hidden "#confirm"
 click button
 expect visible "#confirm"
+expect law
 key Escape
 expect hidden "#confirm"
 click button

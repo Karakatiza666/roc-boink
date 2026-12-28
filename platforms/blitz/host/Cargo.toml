@@ -36,7 +36,8 @@ boink-sched = { path = "../sched" }
 # viewport's from our patch 0051; docs/gpu/blitz-design.md 12).
 # KB10: `autofocus` (off in Blitz's defaults): the first element with an `autofocus`
 # attribute takes the focus when it is inserted, as HTML's autofocus candidates (patch 0062).
-blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", default-features = false, features = ["accessibility", "system-fonts", "svg", "woff", "resolve-stats", "autofocus", "custom-widget"] }
+# `floats` (off in Blitz's defaults, on in its own apps): text wraps around a `float`.
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", default-features = false, features = ["accessibility", "system-fonts", "svg", "woff", "resolve-stats", "autofocus", "custom-widget", "floats"] }
 blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }
 blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", features = ["scrollbars", "custom-widget"] }
 blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }
@@ -96,7 +97,7 @@ zbus = { version = "5.19", default-features = false, features = ["async-io", "bl
 # Milestone M7: the wakeups of the IO threads on Windows (hostio/os.rs: a loopback socket
 # and WSAPoll), and `ShellExecuteW` of `Desktop.open!` (hostio/desktop.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Milestone M7: the application delegate on macOS (quit.rs: Cmd+Q is the main window's
 # close), with the objc2 versions winit 0.31 uses.

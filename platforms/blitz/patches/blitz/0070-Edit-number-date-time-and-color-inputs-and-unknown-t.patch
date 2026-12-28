@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: boink <boink@localhost>
+Date: Sun, 27 Dec 2026 23:27:44 +0000
+Subject: [PATCH] Edit number, date, time and color inputs, and unknown types,
+ as text fields
+
+An input of type number with no CSS size was a box of a few pixels: layout
+gave a text field's size to text, password, email, tel, url and search only.
+Inputs of type date, month, week, time, datetime-local, color and of an
+unknown type had no editor at all. HTML lets a user agent with no picker show
+these states as a text field, and an unknown type is the Text state. One
+list, is_text_field_state, says for construction and layout which inputs
+are lines of text; the type is matched without case. Enter in a color field does not implicitly submit its form, as with a
+chooser.
+---
+ packages/blitz-dom/src/events/keyboard.rs  | 8 +++++++-
+ packages/blitz-dom/src/form.rs             | 7 +++++++
+ packages/blitz-dom/src/layout/construct.rs | 5 +----
+ packages/blitz-dom/src/layout/mod.rs       | 5 ++++-
+ 4 files changed, 19 insertions(+), 6 deletions(-)
+
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index d1f08727c..060e3d08e 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -239,7 +239,13 @@ impl BaseDocument {
+             GeneratedTextInputEvent::Submit => {
+                 // Enter commits the value (`change`) before the form is submitted
+                 self.commit_text_input_value(node_id);
+-                self.submit_implicitly(node_id);
++                // Enter in a color field does not submit, as in a color input with a chooser
++                let is_color = self.nodes[node_id]
++                    .element_data()
++                    .is_some_and(|el| input_type_state(el) == "color");
++                if !is_color {
++                    self.submit_implicitly(node_id);
++                }
+             }
+         }
+     }
+diff --git a/packages/blitz-dom/src/form.rs b/packages/blitz-dom/src/form.rs
+index 38cf904b5..e81a02927 100644
+--- a/packages/blitz-dom/src/form.rs
++++ b/packages/blitz-dom/src/form.rs
+@@ -616,6 +616,13 @@ const BLOCKS_IMPLICIT_SUBMISSION: &[&str] = &[
+     "number",
+ ];
+ 
++/// Whether an `input` in this state is edited as one line of text. HTML lets a user agent that
++/// has no picker show the date, time and color states as a text field, and an unknown `type` is
++/// the Text state.
++pub(crate) fn is_text_field_state(state: &str) -> bool {
++    state == "color" || BLOCKS_IMPLICIT_SUBMISSION.contains(&state)
++}
++
+ /// The state of an `input`'s `type` attribute, by its keyword in lower case: an ASCII
+ /// case-insensitive match of a keyword, else (missing or invalid) the Text state.
+ ///
+diff --git a/packages/blitz-dom/src/layout/construct.rs b/packages/blitz-dom/src/layout/construct.rs
+index 8095d3168..0031ce7e8 100644
+--- a/packages/blitz-dom/src/layout/construct.rs
++++ b/packages/blitz-dom/src/layout/construct.rs
+@@ -443,10 +443,7 @@ fn collect_layout_children_with_wrap(
+             if tag_name == "textarea" {
+                 create_text_editor(doc, container_node_id, true);
+                 return;
+-            } else if matches!(
+-                type_attr,
+-                None | Some("text" | "password" | "email" | "number" | "search" | "tel" | "url")
+-            ) {
++            } else if crate::form::is_text_field_state(crate::form::input_type_state(el)) {
+                 create_text_editor(doc, container_node_id, false);
+                 return;
+             } else if matches!(type_attr, Some("checkbox" | "radio")) {
+diff --git a/packages/blitz-dom/src/layout/mod.rs b/packages/blitz-dom/src/layout/mod.rs
+index a7ec9ac82..3362c4e67 100644
+--- a/packages/blitz-dom/src/layout/mod.rs
++++ b/packages/blitz-dom/src/layout/mod.rs
+@@ -387,7 +387,10 @@ impl LayoutPassState<'_> {
+                                 },
+                             );
+                         }
+-                        None | Some("text" | "password" | "email" | "tel" | "url" | "search") => {
++                        _ if crate::form::is_text_field_state(crate::form::input_type_state(
++                            element_data,
++                        )) =>
++                        {
+                             return compute_leaf_layout(
+                                 inputs,
+                                 &node.layout_style(),
+-- 
+2.47.3
+

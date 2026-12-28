@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: boink <boink@localhost>
+Date: Sun, 27 Dec 2026 23:16:18 +0000
+Subject: [PATCH] Repeat an SVG background and mask image
+
+An SVG image as a background or mask layer was drawn once, whatever
+background-repeat said. It is now tiled as a gradient is, in one layer, up
+to 10000 tiles.
+---
+ packages/blitz-paint/src/render.rs            | 17 +++-
+ packages/blitz-paint/src/render/background.rs | 77 +++++++++++++------
+ 2 files changed, 68 insertions(+), 26 deletions(-)
+
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index 3d8567eb4..4da46d2cd 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -719,6 +719,17 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         scene: &mut impl PaintScene,
+         tree: &anyrender_svg::usvg::Tree,
+         transform: Affine,
++    ) {
++        self.draw_svg_tiles(scene, tree, std::iter::once(transform));
++    }
++
++    /// Draw `tree` once at each of `transforms`, all in one layer.
++    #[cfg(feature = "svg")]
++    pub(crate) fn draw_svg_tiles(
++        &self,
++        scene: &mut impl PaintScene,
++        tree: &anyrender_svg::usvg::Tree,
++        transforms: impl Iterator<Item = Affine>,
+     ) {
+         // `1.0 - EPSILON` stops the layer from being demoted to a non-isolating clip layer.
+         self.layer_manager.maybe_with_layer(
+@@ -735,7 +746,11 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             ),
+             None,
+             None,
+-            |scene| anyrender_svg::render_svg_tree(scene, tree, transform),
++            |scene| {
++                for transform in transforms {
++                    anyrender_svg::render_svg_tree(scene, tree, transform);
++                }
++            },
+         );
+     }
+ 
+diff --git a/packages/blitz-paint/src/render/background.rs b/packages/blitz-paint/src/render/background.rs
+index 616a7cffe..e97f99e88 100644
+--- a/packages/blitz-paint/src/render/background.rs
++++ b/packages/blitz-paint/src/render/background.rs
+@@ -30,6 +30,10 @@ use style::{
+ #[cfg(feature = "tracing")]
+ use tracing::warn;
+ 
++/// The most tiles that one SVG background or mask layer draws.
++#[cfg(feature = "svg")]
++const MAX_SVG_TILES: u64 = 10_000;
++
+ /// A box from the CSS box model. Abstracts over the (structurally identical)
+ /// computed value types of the `background-clip`/`background-origin` and
+ /// `mask-clip`/`mask-origin` properties.
+@@ -456,15 +460,17 @@ impl ElementCx<'_, '_> {
+             return;
+         }
+ 
+-        let (origin_rect, base_transform) = if self.layer_is_fixed(layer) {
+-            self.fixed_positioning_area()
++        let (origin_rect, base_transform, clip_rect) = if self.layer_is_fixed(layer) {
++            let (viewport_rect, transform) = self.fixed_positioning_area();
++            (viewport_rect, transform, viewport_rect)
+         } else {
+-            (self.box_rect(layer.origin), self.transform)
++            (
++                self.box_rect(layer.origin),
++                self.transform,
++                self.box_rect(layer.clip),
++            )
+         };
+ 
+-        let frame_w = (origin_rect.width() / self.scale) as f32;
+-        let frame_h = (origin_rect.height() / self.scale) as f32;
+-
+         // Size the SVG per the CSS default sizing algorithm
+         // (https://drafts.csswg.org/css-images/#default-sizing). An SVG image
+         // may lack an intrinsic width, height, and/or aspect ratio, so each is
+@@ -478,10 +484,10 @@ impl ElementCx<'_, '_> {
+         }
+         .filter(|r| r.is_finite() && *r > 0.0);
+ 
+-        let bg_size = compute_layer_size(
++        let (bg_pos, bg_size) = compute_layer_position_and_size(
+             layer,
+-            frame_w,
+-            frame_h,
++            origin_rect.width() / self.scale,
++            origin_rect.height() / self.scale,
+             BackgroundSizeComputeMode::Intrinsic {
+                 width: intrinsic_width,
+                 height: intrinsic_height,
+@@ -493,26 +499,47 @@ impl ElementCx<'_, '_> {
+             return;
+         }
+ 
+-        let viewport = super::svg_viewport_affine(
+-            svg,
+-            (bg_size.width * self.scale) as f32,
+-            (bg_size.height * self.scale) as f32,
+-        );
++        let bg_pos = (bg_pos.to_vec2() * self.scale).to_point();
++        let bg_size = bg_size * self.scale;
+ 
+-        let bg_pos = compute_layer_position(
+-            layer,
+-            frame_w - bg_size.width as f32,
+-            frame_h - bg_size.height as f32,
++        let BackgroundRepeat(repeat_x, repeat_y) = layer.repeat;
++        let x = gradient_axis_tiling(
++            *repeat_x,
++            origin_rect.x0,
++            origin_rect.width(),
++            clip_rect.x0,
++            clip_rect.width(),
++            bg_pos.x,
++            bg_size.width,
++        );
++        let y = gradient_axis_tiling(
++            *repeat_y,
++            origin_rect.y0,
++            origin_rect.height(),
++            clip_rect.y0,
++            clip_rect.height(),
++            bg_pos.y,
++            bg_size.height,
+         );
+ 
+-        let transform = base_transform
+-            * kurbo::Affine::translate((
+-                origin_rect.x0 + bg_pos.x * self.scale,
+-                origin_rect.y0 + bg_pos.y * self.scale,
+-            ))
+-            * viewport;
++        // Each tile draws the whole tree: a tiny tile in a large box is left out, as a
++        // gradient with too many tiles is.
++        if x.count as u64 * y.count as u64 > MAX_SVG_TILES {
++            return;
++        }
++
++        let viewport = super::svg_viewport_affine(svg, bg_size.width as f32, bg_size.height as f32);
++        let transforms = (0..y.count).flat_map(|hc| {
++            (0..x.count).map(move |wc| {
++                let offset = Vec2 {
++                    x: x.translate + wc as f64 * x.stride,
++                    y: y.translate + hc as f64 * y.stride,
++                };
++                base_transform * kurbo::Affine::translate(offset) * viewport
++            })
++        });
+ 
+-        self.context.draw_svg_image(scene, &svg.tree, transform);
++        self.context.draw_svg_tiles(scene, &svg.tree, transforms);
+     }
+ 
+     fn draw_raster_image_layer(&self, scene: &mut impl PaintScene, layer: &ImageLayerStyles) {
+-- 
+2.47.3
+

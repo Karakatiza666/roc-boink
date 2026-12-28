@@ -199,6 +199,10 @@ without 0068, measured 2026-12-09); `cargo test -p blitz-dom --no-default-featur
 svg,woff,accessibility --lib` 161 passed and the same 1 failed, with 22 of `text_history` (one new).
 Not checked with `rustfmt` (not installed here).
 0069 (BOINK_CONSOLIDATE LK2): not run as a Blitz suite (a default method and one call); the host's `links::tests::every_other_scheme_is_refused` and `tests/blitz/links/links.scm` fail without it.
+0070 to 0075: `cargo test -p blitz-tests --test all` 664 passed, none failed (the 2
+`inline_svg_restyle` failures that earlier notes name are fixed by 0075). The checkout has no `[patch]` for our Stylo and no fontconfig headers, so
+the run adds, for its time only, the `stylo` and `stylo_atoms` paths to the workspace and
+`fontique`'s `fontconfig-dlopen` to `blitz-tests`.
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
 with the series as commits; step 2 of "Updating the pin" makes one), then `git format-patch --zero-commit --no-signature -o
@@ -350,6 +354,12 @@ context, edits 0056's tests and the caps test of `text_history.rs` and adds one 
 | 0067 | a table, row group or row child that is not a table part (text, an inline or block box) gets an anonymous cell (and row), CSS 2.1 17.2.1 rule 2 | DF8 | blitz-tests `anonymous_table_cell` (measured); `parity/misplaced`, `parity/misplaced_tpl` step 10 (measured) | medium |
 | 0068 | a text input's history by differences (no copy of the text at each key); an edit through `with_text_input` is an undo step | KT7b | blitz-dom `text_history` (`a_set_value_is_a_step`), blitz-tests `text_undo` `a_set_value_through_with_text_input_is_a_step` (measured); `m3/undo`, `edits/` | medium |
 | 0069 | `NavigationProvider::unparsable_link(href)`, called when a clicked link's `href` does not parse as a URL | LK2 | host `links::tests::every_other_scheme_is_refused`; `links/links` | low |
+| 0070 | number, date, month, week, time, datetime-local, color and unknown `input` types are text fields | Blitz bugs | `queue/fields` | low |
+| 0071 | `progress` and `meter` are drawn, with their accessible values | Blitz bugs | `queue/gauges` | low |
+| 0072 | an SVG background or mask image repeats | Blitz bugs | `queue/svg_tiles` | low |
+| 0073 | a password field paints bullets | Blitz bugs | `queue/password` | medium |
+| 0074 | the shell learns that the focused field is a password | Blitz bugs | host build, `queue/password` | low |
+| 0075 | an inline svg follows a change of its colour | Blitz bugs | `queue/svg_color`, blitz-tests | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2793,6 +2803,88 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   text field goes through `with_text_input` (`platforms/blitz/host/src/a11y.rs`), so an
   assistive technology's set-value is one undo step too (covered by `tests/blitz/a11y/check.py`
   `check_keys`: SetTextContents, then Ctrl+Z restores the text).
+
+### 0070 Edit number, date, time and color inputs, and unknown types, as text fields
+
+- **File:** `0070-Edit-number-date-time-and-color-inputs-and-unknown-t.patch`.
+- **Patch rule:** actual bug and missing feature (HTML, the `input` element: an unknown `type`
+  is the Text state; a number input is a text field).
+- **What / why:** `is_text_field_state` lists the states that are one line of text, for box
+  construction and for layout, and both match the `type` without case. A number input had an
+  editor but no intrinsic size. The date, month, week, time, datetime-local, color and unknown
+  types had neither. There is no picker: the value is the typed text, and nothing checks it.
+- **Without it:** a number input with no CSS size is a box of a few pixels that shows no text.
+- **Touches:** `form.rs`, `layout/construct.rs`, `layout/mod.rs`, `events/keyboard.rs`
+  (Enter in a color field does not implicitly submit).
+- **Covered by:** `tests/blitz/queue/fields.scm` (fails without it), blitz-tests
+  `implicit_submission` (the color rule).
+
+### 0071 Draw progress and meter elements
+
+- **File:** `0071-Draw-progress-and-meter-elements.patch`.
+- **Patch rule:** missing feature (HTML, the `progress` and `meter` elements).
+- **What / why:** `gauge.rs` derives the values from the attributes as HTML says. The UA sheet
+  gives both elements Chromium's size, construction gives their fallback children no box, and
+  blitz-paint draws the track and the bar. The accessibility node gets the value (none for an
+  indeterminate progress), the minimum and the maximum. An indeterminate bar does not move, so
+  an idle window draws no frames for it.
+- **Without it:** both are inline elements that show their fallback text.
+- **Touches:** `gauge.rs`, `lib.rs`, `range.rs`, `accessibility.rs`, `layout/construct.rs`,
+  `assets/default.css`, `blitz-paint/src/render/form_controls.rs`.
+- **Covered by:** `tests/blitz/queue/gauges.scm` (fails without it).
+
+### 0072 Repeat an SVG background and mask image
+
+- **File:** `0072-Repeat-an-SVG-background-and-mask-image.patch`.
+- **Patch rule:** actual bug (CSS Backgrounds 3, `background-repeat`; CSS Masking 1,
+  `mask-repeat`).
+- **What / why:** `draw_svg_image_layer` places its tiles as the gradient layer does
+  (`gradient_axis_tiling`) and draws the tree at each, in one layer (`draw_svg_tiles`). A layer
+  of more than 10000 tiles is not drawn (`MAX_SVG_TILES`).
+- **Without it:** an SVG layer is drawn once. A PNG layer repeats.
+- **Touches:** `blitz-paint/src/render/background.rs`, `render.rs`.
+- **Covered by:** `tests/blitz/queue/svg_tiles.scm` (fails without it).
+
+### 0073 Mask a password field
+
+- **File:** `0073-Mask-a-password-field.patch`.
+- **Patch rule:** actual bug (HTML: the Password state obscures the value).
+- **What / why:** Parley's `PlainEditor` lays out its own buffer and has no display transform.
+  The editor of an `input` of type password keeps the value and takes a font family built in
+  the engine (`mask_font.rs`): a cmap of format 13 maps every code point to one bullet glyph.
+  Caret, selection, hit testing, scrolling and preedit are those of that layout. Copy and cut
+  do nothing, the text is one word, and the accessibility tree gets bullets
+  (`accessible_text`). A combining mark that does not compose with its base gets a bullet of
+  its own, above or on the base's.
+- **Without it:** a password field shows its characters.
+- **Touches:** `mask_font.rs` (new), `lib.rs`, `document.rs`, `node/text.rs`,
+  `events/pointer.rs`, `layout/construct.rs`, `accessibility.rs`.
+- **Covered by:** `tests/blitz/queue/password.scm` (fails without it).
+
+### 0074 Tell the shell that the focused field is a password
+
+- **File:** `0074-Tell-the-shell-when-the-focused-text-field-holds-a-p.patch`.
+- **Patch rule:** missing feature (the input method's purpose).
+- **What / why:** `ShellProvider::set_ime_password`, sent when a text field gets the focus and
+  when the focused field's `type` changes. The host gives winit the `Password` purpose with the
+  hints for hidden and sensitive text (`shell.rs`, `ime_content`). In winit 0.31.0-beta.4 only
+  the Wayland backend sends them to the system.
+- **Without it:** an input method may show or learn what is typed in a password field.
+- **Touches:** `blitz-traits/src/shell.rs`, `node/node.rs`, `layout/construct.rs`.
+- **Covered by:** the host build, `tests/blitz/queue/password.scm` (`expect ime-purpose`).
+
+### 0075 Rebuild an inline svg whose colour changed
+
+- **File:** `0075-Rebuild-an-inline-svg-whose-colour-changed.patch`.
+- **Patch rule:** actual bug, of our patch 0016.
+- **What / why:** `propagate_damage_flags` marks a damaged inline `<svg>` `CONSTRUCT_BOX`, so
+  that it is parsed again with its computed `currentColor`. It gives the parent
+  `CONSTRUCT_DESCENDENT` too, without which 0016's traversal does not reach the `<svg>`.
+- **Without it:** an inline `<svg>` keeps its old colour when a class or an inherited colour
+  changes.
+- **Touches:** `layout/damage.rs`.
+- **Covered by:** `tests/blitz/queue/svg_color.scm` and blitz-tests `inline_svg_restyle` (both
+  fail without it).
 
 ## Not patched
 
