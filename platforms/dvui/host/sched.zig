@@ -306,6 +306,12 @@ pub fn Sched(comptime R: type) type {
             return &t.scopes.items[t.scopes.items.len - 1];
         }
 
+        /// The id of the innermost scope of the running task.
+        pub fn scopeId(s: *Self) u64 {
+            const me = s.current orelse guard.fatal("scopeId on the main stack");
+            return s.innermost(me).id;
+        }
+
         /// From a task: open a scope; its id for `scopeClose`.
         pub fn scopeOpen(s: *Self) u64 {
             const me = s.current orelse guard.fatal("scope_open! on the main stack");

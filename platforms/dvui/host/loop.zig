@@ -127,6 +127,8 @@ const widgets3 = @import("widgets3.zig");
 const motion_os = @import("motion.zig");
 /// Window decorations: the video choice, the app-drawn title bar (Wayland decorations).
 const decor = @import("decor.zig");
+/// Gamepads, key labels and event times (core `Controls`).
+const devices_sdl = @import("devices_sdl.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
@@ -482,6 +484,7 @@ fn frame() u32 {
     // so it wakes the loop): `theme_auto` and the base theme follow it live.
     st.walker.dark = st.scheme orelse windows.schemeFromEnv() orelse if (st.back.preferredColorScheme()) |p| p == .dark else null;
     syncWindowState();
+    devices_sdl.applyFocus();
     // DVUI's window draws no background of its own (the SDL backend clears to
     // transparent black): the theme's window fill under everything (a window's
     // `surface` token, or DVUI's base theme).
@@ -767,6 +770,7 @@ pub fn run(args_in: []const []const u8) u8 {
     st.win.open_flag = &st.open;
     // Batch 3B: file drops (DVUI's SDL backend ignores them).
     _ = c.SDL_AddEventWatch(&dropWatch, null);
+    devices_sdl.install();
     // A scripted run takes no keyboard input from the desktop: its keys and text come from
     // the script (DVUI's event API, never SDL's queue), and a key typed elsewhere on a live
     // desktop reached the newly focused test window and its dispatch log (2026-11-21:
@@ -842,6 +846,7 @@ pub fn run(args_in: []const []const u8) u8 {
             if (Sdl.takeExposed()) tasks.gameExposed();
             if (Sdl.takeThrottled()) tasks.gameThrottled();
         }
+        devices_sdl.poll();
         tasks.gameTick();
         // While the frame loop runs the display paces the frames, not DVUI's cap.
         const looping = gpu_host and tasks.gameLoops();
@@ -918,6 +923,7 @@ pub fn run(args_in: []const []const u8) u8 {
     tasks.deinit();
     hosted.dropStarted();
     st.walker.deinit();
+    devices_sdl.uninstall();
     c.SDL_RemoveEventWatch(&dropWatch, null);
     for (drops_ready.items) |*d| d.paths.deinit(gpa);
     drops_ready.deinit(gpa);

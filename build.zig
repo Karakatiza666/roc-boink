@@ -3767,6 +3767,8 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("boink_nav", b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }));
     // The GPU kinds: the C table of libboink_gpu (hostlib/gpu/api.zig), loaded at run time.
     m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig") }));
+    // The C table of libboink_media (hostlib/media/api.zig), loaded at run time.
+    m.addImport("media_api", b.createModule(.{ .root_source_file = b.path("hostlib/media/api.zig") }));
     m.addImport("host_frame", hostFrame(b));
     // The command list of a frame loop (game.zig counts its reads).
     m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
