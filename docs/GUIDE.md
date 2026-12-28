@@ -37,6 +37,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
+- [A macOS app bundle](#a-macos-app-bundle)
 - [An iOS app](#an-ios-app)
 - [Ship a phone app to a store](#ship-a-phone-app-to-a-store)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
@@ -590,7 +591,7 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | Host | What the app ships | Where it comes from |
 |---|---|---|
 | Web | Nothing for the GPU. WebGPU is in the browser | Not needed |
-| macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `scripts/macos.sh bundle` does it for a bundle |
+| macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
 | Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
 | DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
@@ -3176,6 +3177,41 @@ boink finds `adb` in `ANDROID_HOME/platform-tools`, else on the `PATH`. It runs 
 | More than one booted simulator | Give the UDID or the name with `--device=ID` |
 
 The simulator app has the bundle id `dev.boink.host`.
+
+## A macOS app bundle
+
+`boink build` writes one program. `boink bundle` builds an app on the macOS platform and writes it as `NAME.app` in the working directory, which you can open from Finder. It runs on macOS only, because it uses `codesign`, `sips` and `iconutil`.
+
+```sh
+boink bundle --id=com.example.notes --version=1.0 --opt=size app.roc
+```
+
+| Option | Sets | Without it |
+|---|---|---|
+| `--name=NAME` | The name of the `.app`, of the program and in the menu bar | The name of the app file, or of its directory for `app.roc`, with a capital first letter |
+| `--id=ID` | The bundle identifier, a reverse DNS name. macOS keeps the app's storage under it | `dev.boink.NAME` |
+| `--icon=PNG` | The icon, a PNG of 1024 x 1024 pixels | `assets/icon.png` of the app, else no icon |
+| `--version=V` | The version that users see, one to three numbers with dots | `1.0` |
+| `--build=N` | The build number, in the same form | `1` |
+| `--url-scheme=S` | The scheme of the app's [deep links](RECIPES.md#deep-links) | No scheme |
+| `--sign=IDENTITY` | The identity of `codesign` | An ad-hoc signature |
+
+The other options are those of `boink build`, without `--output`: the output is always `NAME.app`.
+
+The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
+
+### Sign and notarize
+
+An ad-hoc signature is good for your own Mac. A Mac blocks a copy that arrives through a browser, mail or AirDrop. To give the app to others, you need a Developer ID certificate from Apple, and Apple must notarize the app. `boink bundle` signs with your identity, the hardened runtime and a secure timestamp, which notarization requires. It does not notarize.
+
+```sh
+boink bundle --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" app.roc
+ditto -c -k --keepParent Notes.app Notes.zip
+xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
+xcrun stapler staple Notes.app
+```
+
+`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. `boink bundle` and these steps have not been run on a Mac yet.
 
 ## An iOS app
 

@@ -9,7 +9,7 @@ mkdir -p "$work"
 fail=0
 bad() { printf '%s\n' "$1"; fail=1; }
 
-for cmd in new check build test run dev emit explain site lsp migrate plugin ios-retag strip-js flavor; do
+for cmd in new check build test run dev emit explain site lsp migrate plugin ios-retag strip-js flavor bundle; do
 	for flag in --help -h; do
 		got=$(cd "$work" && ROC=/no/roc timeout 20 "$boink" "$cmd" "$flag" </dev/null 2>&1)
 		status=$?

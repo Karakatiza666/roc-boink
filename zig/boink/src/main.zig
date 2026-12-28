@@ -21,6 +21,7 @@
 //!       (`html`, `dvui`); without it, the platform line of the app picks it (schema.zig
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
+//!   boink bundle [bundle options] [build options] [app.roc]   the .app of a macOS app (macapp.zig)
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
 //!   boink strip-js IN OUT                    IN without its comments to OUT (jsstrip.zig)
@@ -61,6 +62,7 @@ const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
+const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const jsstripm = @import("jsstrip.zig");
 const helpm = @import("help.zig");
@@ -89,6 +91,8 @@ const usage =
     \\       boink lsp
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
+    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
+    \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
     \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
@@ -301,6 +305,11 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     }
     for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
+    }
+    if (std.mem.eql(u8, cmd, "bundle")) {
+        const rest = try withApp(ctx, cmd, args[2..]) orelse return 2;
+        flushErr(ctx);
+        return macappm.main(ctx.a, ctx.io, ctx.env, appOf(rest), rest);
     }
     // `boink plugin pin [app.roc]`: the sha256 of each Exe plugin into Build.roc (PL1 P12).
     if (std.mem.eql(u8, cmd, "plugin") and args.len >= 3 and std.mem.eql(u8, args[2], "pin") and args.len <= 4) {
@@ -4277,6 +4286,7 @@ test {
     _ = @import("scope.zig");
     _ = @import("schema.zig");
     _ = @import("dev.zig");
+    _ = @import("macapp.zig");
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
     _ = @import("static.zig");

@@ -15,6 +15,8 @@
 #   scripts/macos-release.sh quarantine   About.app with a quarantine flag: spctl, open
 #   scripts/macos-release.sh sync         Sync.app: another process's write of UserDefaults (ST9), the flock files (ST10)
 #   scripts/macos-release.sh deeplink     Nav.app with a URL scheme: a cold launch by a link and a link while it runs (RT13)
+#   scripts/macos-release.sh bundle-cli   About.app made by `boink bundle` with the real sips, iconutil and codesign:
+#                                         the files, the plist, the icon, the signature, a launch; then a second run
 #
 # Needs: scripts/macos.sh host (the release build) and zig build boink done first.
 set -u
@@ -198,10 +200,10 @@ prep() { # app
 	echo "prep $app: bundled$note_icon" | tee -a "$REL/prep.log"
 }
 
-smoke() { # app
+smoke() { # app [bundle]
 	local app=$1 name bundle code=0 timing
 	name=$(bundle_name "$app")
-	bundle=$ROOT/$OUT/$name.app
+	bundle=${2:-$ROOT/$OUT/$name.app}
 	[ -d "$bundle" ] || { note "| $app | **FAIL** | no bundle | |"; return 1; }
 	rm -f "${REL:?}/${app:?}.out" "${REL:?}/${app:?}.err"
 	# `open -W` waits for the app, which quits after its first turn (BOINK_TIMING=1); 40 s at most.
@@ -857,7 +859,32 @@ deeplink() {
 	return $bad
 }
 
+# `boink bundle` on the Mac: what tests/boink/macos_bundle checks with stand-ins, with the real tools.
+bundle_cli() {
+	local dir=$ROOT/$REL/bundle-cli src=$ROOT/examples/macos/about b=About.app pass
+	bad=0
+	rm -rf "${dir:?}"
+	mkdir -p "$dir"
+	cd "$dir" || return 1
+	# Twice: the second run replaces the bundle of the first.
+	for pass in 1 2; do
+		"$ROOT/zig-out/bin/boink" bundle --roc="${ROC:-$ROOT/tools/roc/roc}" --url-scheme=about --version=1.2.3 "$src/app.roc" || { wrong "bundle-cli: run $pass failed"; return 1; }
+	done
+	plutil -lint "$b/Contents/Info.plist" || wrong "bundle-cli: Info.plist is no plist"
+	[ "$(plutil -extract CFBundleIdentifier raw "$b/Contents/Info.plist")" = dev.boink.About ] || wrong "bundle-cli: the identifier"
+	[ -x "$b/Contents/MacOS/About" ] || wrong "bundle-cli: no program"
+	diff -r "$src/assets" "$b/Contents/Resources/assets" || wrong "bundle-cli: the assets differ"
+	iconutil -c iconset "$b/Contents/Resources/AppIcon.icns" -o check.iconset && [ -f check.iconset/icon_512x512@2x.png ] || wrong "bundle-cli: the icon has no 1024 px image"
+	codesign --verify --strict --verbose=2 "$b" || wrong "bundle-cli: the signature does not hold"
+	[ -z "$(find . -maxdepth 1 -name '.*.partial-*')" ] || wrong "bundle-cli: a .partial directory is left"
+	cd "$ROOT" || return 1
+	smoke about "$dir/$b" || bad=1
+	[ $bad = 0 ] && note "- bundle-cli: pass"
+	return $bad
+}
+
 case ${1:-} in
+bundle-cli) bundle_cli ;;
 keysprobe) keysprobe ;;
 axprobe) shift; axprobe "$@" ;;
 prep) prep "$2" ;;
