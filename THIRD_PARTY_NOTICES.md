@@ -6,7 +6,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 
 | You use | It contains third-party code from |
 |---|---|
-| A Boink web platform bundle (`roc-boink-web*`: `host.wasm`, `runtime.js`, Roc modules), or a web app built with it | Joy, roc-cloudflare-workers, Roc glue, Zig (with musl and LLVM compiler-rt) |
+| A Boink web platform bundle (`roc-boink-web*`: `host.wasm`, `runtime.js`, Roc modules), or a web app built with it | Joy, roc-cloudflare-workers, Roc glue, Zig (with musl and LLVM compiler-rt), and stb_vorbis, dr_mp3 and dr_wav (in `audio.decode.wasm`, which a web app has only when it uses `core.Audio`) |
 | The `boink` command | Zig (with musl and LLVM compiler-rt); its archive has their texts in `licenses/boink/` |
 | The packages `roc-boink-core` and `roc-boink-html` | Joy |
 | The plugin platform `roc-boink-plugin` (`libhost.a`), or a plugin runner built with it | Zig (with musl and LLVM compiler-rt); the bundle has only these notices |
@@ -138,6 +138,52 @@ have been licensed under extremely permissive terms.
 ## LLVM compiler-rt (Apache License 2.0 with LLVM Exceptions, or MIT for older versions; arithmetic functions in Zig's compiler_rt)
 
 https://llvm.org. Zig ported these functions to Zig. The LLVM Exceptions allow object code that embeds them to be distributed without the notices of the Apache License. License: https://llvm.org/LICENSE.txt.
+
+## stb_vorbis (MIT, or public domain)
+
+https://github.com/nothings/stb. `audio.decode.wasm` of the web platform contains stb_vorbis 1.25, which decodes Ogg Vorbis files. `hostlib/media/LICENSES.md` has the commit.
+
+```
+Copyright (c) 2017 Sean Barrett
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## dr_mp3 and dr_wav (MIT No Attribution, or public domain)
+
+https://github.com/mackron/dr_libs. `audio.decode.wasm` of the web platform contains dr_mp3 0.7.5 and dr_wav 0.14.7, which decode MP3 and WAV files. `hostlib/media/LICENSES.md` has the commit. dr_mp3 is based on minimp3, https://github.com/lieff/minimp3 (CC0 1.0).
+
+```
+Copyright 2023 David Reid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## vscode-languageclient (MIT)
 
