@@ -80,7 +80,10 @@ Kit(w, a, ev, c) := {
 	## none.
 	fault : Str,
 
-	# Engine: whether the last turn changed `fault`, the job of the load task, and whether the
+	## Whether the last mode that `mode` got is `Paused`. The view can read it to show a menu.
+	paused : Bool,
+
+	# Engine: whether the last turn changed `fault` or `paused`, the job of the load task, and whether the
 	# game asked for storage that the browser keeps.
 	told : Bool,
 	job : List(Library.Job),
@@ -88,7 +91,9 @@ Kit(w, a, ev, c) := {
 }.{
 
 	## `Loading` has the loaded part of the packs, 0 to 1.
-	Status := [Loading(F32), Ready, Failed(Str)]
+	Status := [Loading(F32), Ready, Failed(Str)].{
+		is_eq : _
+	}
 
 	## | Field | Content |
 	## | --- | --- |
@@ -102,6 +107,7 @@ Kit(w, a, ev, c) := {
 	## | `sounds` | write `Speakers.take`. It plays the cues, whose type has `sound : c -> Speakers.Say` |
 	## | `mix` | the buses. The default is `Mix.standard`. Audio opens when the spec has `sounds` or `mix` |
 	## | `rumble` | write `Rumble.take`. The cue type has `rumble : c -> Rumble.Say` |
+	## | `control` | runs before the steps of each frame, also in a pause, for a change of `mode` or `input`: a key that pauses the game, or a context of the keys that is on in a menu. The steps of the frame have the new mode, and the actions from before it |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world, its `Zone`, and its seed. `lanes!` opens the workers and gives their ports |
@@ -121,6 +127,7 @@ Kit(w, a, ev, c) := {
 		sounds ?: Speakers, Library, Cues(c) -> Speakers,
 		mix ?: Mix,
 		rumble ?: Rumble, Cues(c) -> Rumble,
+		control ?: Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c),
 		menu ?: List(U8), Actions(a) -> List(U8),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed : w -> U64, lanes! : Io({}) => Try(List(U32), Str) },
@@ -162,7 +169,7 @@ Kit(w, a, ev, c) := {
 
 	## Pause, slow motion and single steps.
 	mode : Kit(w, a, ev, c), Game.Mode -> Kit(w, a, ev, c)
-	mode = |k, m| { ..k, game: Game.set_mode(k.game, m) }
+	mode = |k, m| { ..k, game: Game.set_mode(k.game, m), paused: m == Paused }
 
 	## Change the settings of the input, such as `Mapper.turn_on` of a context.
 	input : Kit(w, a, ev, c), (Mapper(a) -> Mapper(a)) -> Kit(w, a, ev, c)
@@ -213,6 +220,7 @@ Kit(w, a, ev, c) := {
 			events: List.with_capacity(1024),
 			status: Loading(0),
 			fault: "",
+			paused: False,
 			told: False,
 			job: [],
 			kept: False,
@@ -246,20 +254,21 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, told: _, job, kept } = k
-		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), told: !i.reports.is_empty(), job, kept }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept } = k
+		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
 	step : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	step = |spec, k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, told: _, job, kept } = k
-		acts = RoccoInput.actions(mapper, spec.keys, i)
+		acts = RoccoInput.actions(k.mapper, spec.keys, i)
+		before = k.paused
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
 		(cells1, enc1) = streamed(spec, cells, enc.reset(), game.user, stage, i)
 		(game1, x) = Game.step(spec.game, game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
 			game: game1,
-			mapper: acts.mapper,
+			mapper,
 			speakers,
 			rumble,
 			stage: stage.turn(),
@@ -272,7 +281,8 @@ Kit(w, a, ev, c) := {
 			events: x.events,
 			status,
 			fault: fault_of(fault, i.reports),
-			told: !i.reports.is_empty(),
+			paused,
+			told: !i.reports.is_empty() or paused != before,
 			job,
 			kept,
 		}
@@ -281,10 +291,10 @@ Kit(w, a, ev, c) := {
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, told, job, kept } = k
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept } = k
 		alpha = Game.alpha(game)
 		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)
-		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i) })).parts()
+		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device() })).parts()
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
@@ -303,6 +313,7 @@ Kit(w, a, ev, c) := {
 			events,
 			status,
 			fault,
+			paused,
 			told,
 			job,
 			kept,
@@ -312,8 +323,8 @@ Kit(w, a, ev, c) := {
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, told, job, kept } = k
-		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, told, job, kept }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept } = k
+		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept }
 	}
 
 	## The output of a turn, for `Frame.loop`.
@@ -365,6 +376,13 @@ shaken = |spec, rumble, devices, cues, gap_ns|
 			(rumble1, devices1)
 		}
 		Err(MissingField) => (rumble, devices)
+	}
+
+controlled : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c)
+controlled = |spec, k, acts|
+	match spec.?control {
+		Ok(f) => f(k, acts)
+		Err(MissingField) => k
 	}
 
 menu : Kit.Spec(w, a, ev, c), List(U8), Actions(a) -> List(U8)
