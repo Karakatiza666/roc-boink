@@ -92,7 +92,7 @@ For diagrams, see [Diagrams](#diagrams). To read Markdown at run time, use the p
 
 ## Diagrams
 
-The plugin `plugins/markdown-mermaid` is the markdown plugin with [Mermaid](https://mermaid.js.org/) diagrams. A code block with the language `mermaid` becomes a drawing in SVG. The app draws it when it builds, so the browser loads no diagram library.
+The plugin `plugins/markdown-mermaid` is the markdown plugin with [Mermaid](https://mermaid.js.org/) diagrams. A code block with the language `mermaid` becomes a drawing in SVG. The app draws it when it builds, so the browser loads no diagram library. The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) draws the diagrams.
 
 To turn it on, name this plugin in `Build.roc` in place of `plugins/markdown`. It has the same options.
 
@@ -111,7 +111,7 @@ build : Build
 build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.True })] }
 ```
 
-There are five kinds. In each example below, the first block is the text inside a `mermaid` code block, and the drawing follows it.
+There are nine kinds. In each example below, the first block is the text inside a `mermaid` code block, and the drawing follows it.
 
 ### Flowchart
 
@@ -213,13 +213,57 @@ stateDiagram-v2
   Failed --> Loading : retry
 ```
 
+### Bar and line chart
+
+An `xychart-beta` (or `xychart`) shows numbers as bars and lines.
+
+```text
+xychart-beta
+  title "Todos done"
+  x-axis [Mon, Tue, Wed, Thu, Fri]
+  y-axis "Todos" 0 --> 10
+  bar [3, 5, 4, 8, 6]
+```
+
+```mermaid
+xychart-beta
+  title "Todos done"
+  x-axis [Mon, Tue, Wed, Thu, Fri]
+  y-axis "Todos" 0 --> 10
+  bar [3, 5, 4, 8, 6]
+```
+
+### Pie chart
+
+A `pie` shows the parts of a whole.
+
+```text
+pie showData
+  title Requests by method
+  "GET" : 72
+  "POST" : 18
+  "DELETE" : 10
+```
+
+```mermaid
+pie showData
+  title Requests by method
+  "GET" : 72
+  "POST" : 18
+  "DELETE" : 10
+```
+
+### Gantt chart and timeline
+
+A `gantt` shows tasks on an axis of time. A `timeline` shows events in order. [The package page](https://github.com/Karakatiza666/mermaid-diagram#readme) has an example of each.
+
 ### Names and descriptions
 
-A line `accTitle: Sign in` gives the diagram its name for screen readers. Without it, the name is the kind of the diagram. A line `accDescr: How a user signs in.` gives it a description.
+A line `accTitle: Sign in` gives the diagram its name for screen readers. Without it, the name is the kind of the diagram, and the title of a chart. A line `accDescr: How a user signs in.` gives it a description.
 
 ### Colors
 
-A diagram has the default colors of Mermaid on a white background. Your CSS changes them with custom properties. The diagrams on this page get the colors of the site, so they follow its light and dark theme.
+A diagram has default colors for a white background. Your CSS changes them with custom properties. The diagrams on this page get the colors of the site, so they follow its light and dark theme.
 
 ```css
 figure.mermaid {
@@ -236,14 +280,15 @@ figure.mermaid {
 
 | Property | What it colors |
 |---|---|
-| `--mermaid-background` | The background, hollow arrow heads, message numbers, shadows |
+| `--mermaid-background` | The background, hollow arrow heads, message numbers, shadows, thin borders between the shapes of a chart |
 | `--mermaid-node` | The inside of boxes: nodes, participants, entities, classes and states |
 | `--mermaid-border` | The outlines of boxes, subgraphs and notes, and the lifelines |
 | `--mermaid-text` | All text |
-| `--mermaid-line` | Edges, messages and relations, and the frames of `loop` and `alt` |
+| `--mermaid-line` | Edges, messages and relations, the frames of `loop` and `alt`, and the axes and lines of charts |
 | `--mermaid-label` | The box behind the text of an edge |
-| `--mermaid-group` | The inside of a subgraph |
+| `--mermaid-group` | The inside of a subgraph, sections and events of charts, days off in a Gantt chart |
 | `--mermaid-note` | The inside of a note |
+| `--mermaid-series-1` to `--mermaid-series-8` | Bars, lines, slices, tasks and periods of charts |
 
 A property that you do not set keeps the default color. A color that the diagram sets with `style`, `classDef` or `linkStyle` stays as written in both themes. If you set `fill` there, set `color` too.
 
@@ -264,10 +309,13 @@ A diagram that does not draw stops the build with the error `MERMAID` at its lin
 
 These are not supported:
 
-- Other kinds of diagram, such as `pie` and `gantt`
+- Other kinds of diagram, such as `mindmap`
+- Front matter (`---`)
 - `click` and links
-- HTML in labels
+- HTML in labels, except `<br>` in charts
 - `%%{...}%%` directives
 - `rect` in a sequence diagram, and `note` and `namespace` in a class diagram
 - Holes: a brace is plain text
 - The theme colors in a renderer that does not know `var()`, such as the SVG renderer of Blitz. It shows the default colors
+
+Charts have limits, such as 50 slices in a pie. [The package page](https://github.com/Karakatiza666/mermaid-diagram#limits) lists them.
