@@ -236,6 +236,64 @@ plugin_copy() {
   fi
 }
 
+# plugin_targets: one line `TARGET INPUT...` for each enabled row of the table of
+# zig/boink/src/roc_target.zig: the files of targets/TARGET/ that roc links a plugin runner with.
+# Run from the repo root.
+plugin_targets() {
+  python3 -I - zig/boink/src/roc_target.zig <<'PY'
+import re, sys
+rows = 0
+for line in open(sys.argv[1]):
+    m = re.match(r'\s*\.\{ \.name = "([a-z0-9]+)",.*\.enabled = true \},$', line)
+    if m:
+        inputs = re.search(r"\.inputs = &\.\{([^}]*)\}", line)
+        print(m.group(1), *(re.findall(r'"([^"]+)"', inputs.group(1)) if inputs else ["libhost.a"]))
+        rows += 1
+if not rows:
+    sys.exit(f"{sys.argv[1]}: no enabled row")
+PY
+}
+
+# plugin_bundle_check BUNDLE: the roc-boink-plugin bundle names each target of plugin_targets
+# in its main.roc and holds every input of it. Run from the repo root.
+plugin_bundle_check() {
+  local list files main t inputs f rc=0
+  list=$(plugin_targets) && [ -n "$list" ] || { echo "plugin_bundle_check: no target list" >&2; return 1; }
+  files=$(tar --zstd -tvf "$1" | awk '$3 > 0 { print $NF }' | sed 's#^\./##') || { echo "plugin_bundle_check: cannot read $1" >&2; return 1; }
+  main=$(tar --zstd -xOf "$1" main.roc) || { echo "plugin_bundle_check: $1 has no main.roc" >&2; return 1; }
+  while read -r t inputs; do
+    grep -q "^		$t: {\$" <<<"$main" || { echo "plugin_bundle_check: the main.roc of $1 has no target $t" >&2; rc=1; }
+    for f in $inputs; do
+      grep -qxF "targets/$t/$f" <<<"$files" || { echo "plugin_bundle_check: $1 has no targets/$t/$f" >&2; rc=1; }
+    done
+  done <<<"$list"
+  return $rc
+}
+
+# plugin_cross_check HOME APP: `roc build --target=T` of APP/Build.roc for each target of
+# plugin_targets, with the bundles that the Roc cache of HOME holds (check_platform put them
+# there), then the file format of each runner (scripts/plugin-cross.sh). Run from the repo root.
+plugin_cross_check() {
+  local home=$1 app=$2 list t inputs exe log rc=0 root
+  root=$(pwd)
+  list=$(plugin_targets) && [ -n "$list" ] || { echo "plugin_cross_check: no target list" >&2; return 1; }
+  while read -r t inputs; do
+    exe=runner
+    [ "$t" != x64win ] || exe=runner.exe
+    mkdir -p "$app/cross/$t"
+    if ! log=$(cd "$app" && roc_in "$home" build --specialize=yes --opt=speed --target="$t" --output="cross/$t/$exe" Build.roc 2>&1 </dev/null); then
+      printf '%s\n' "$log" >&2
+      echo "plugin_cross_check: $t: roc build of $app/Build.roc failed" >&2
+      rc=1
+    elif ! bash "$root/scripts/plugin-cross.sh" --check "$t" "$app/cross/$t/$exe" </dev/null; then
+      rc=1
+    else
+      echo "plugin_cross_check: $t ok"
+    fi
+  done <<<"$list"
+  return $rc
+}
+
 # url_of NAME DIST: the release URL of a bundle.
 url_of() { sed -n "s/^$1 //p" "$2/urls.txt" | grep .; }
 
