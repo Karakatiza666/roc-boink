@@ -1,0 +1,16 @@
+test "audio: decode, play, free, and the mixer's status in the frame"
+ok 1 host "sim"
+ok 2 advance 16
+ok 3 click css "#ogg"
+ok 4 until 10000 expect-text css "#log" "tone.ogg 400000000 2"
+ok 5 click css "#mp3"
+ok 6 until 10000 expect-text css "#log" "tone.mp3 400000000 2"
+ok 7 advance 100
+ok 8 advance 100
+ok 9 advance 100
+ok 10 click css "#show"
+ok 11 expect-text css "#log" "running moving"
+ok 12 click css "#free"
+ok 13 until 10000 expect-text css "#log" "freed 2"
+ok 14 expect-law
+passed 14 of 14
