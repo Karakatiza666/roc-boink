@@ -1,8 +1,15 @@
-<p align="center">
-  <img src="assets/logo/logo-min.svg" alt="Boink logo: two black holes spiralling together" width="120" height="120">
-</p>
-
-# Boink
+<!-- scripts/gen-readme-header.py generates the pictures of this header. Its first lines have the commands. -->
+<p><a
+  href="https://karakatiza666.github.io/roc-boink/"><picture><source
+  media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="assets/readme/docs-narrow-dark.svg"><source
+  media="(max-width: 1011px)" srcset="assets/readme/docs-narrow-light.svg"><source
+  media="(prefers-color-scheme: dark)" srcset="assets/readme/docs-dark.svg"><img
+  src="assets/readme/docs-light.svg" alt="Boink docs: building web, desktop and mobile apps and games" width="50%" align="top"></picture></a><a
+  href="https://karakatiza666.github.io/roc-boink/tutorial/basics/hello"><picture><source
+  media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="assets/readme/tutorial-narrow-dark.svg"><source
+  media="(max-width: 1011px)" srcset="assets/readme/tutorial-narrow-light.svg"><source
+  media="(prefers-color-scheme: dark)" srcset="assets/readme/tutorial-dark.svg"><img
+  src="assets/readme/tutorial-light.svg" alt="Boink tutorial: short lessons, one by one. An unapologetic fusion of ideas." width="50%" align="top"></picture></a></p>
 
 > /bɔɪŋk/: the sound two colliding black holes make.
 

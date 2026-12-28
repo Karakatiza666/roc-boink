@@ -3444,7 +3444,19 @@ build = Build.{
 
 `Build` has two optional fields: `plugins` (none by default) and `web`, what a web build writes (below).
 
-`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt` (Linux x64). A plugin package then names the same `roc-boink-plugin-api` URL. The plugin platform's target is x64musl: its host has no C library, so roc links the plugin runner as one static executable that runs on any x86_64 Linux.
+`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`. A plugin package then names the same `roc-boink-plugin-api` URL.
+
+An app with a `Build.roc` builds on these systems. boink picks the target of the system that it runs on, and roc links the plugin runner from a host with no C library. No SDK and no C compiler is necessary.
+
+| System | Roc target | The plugin runner |
+|---|---|---|
+| Linux x64 | x64musl | A static executable |
+| Linux arm64 | arm64musl | A static executable |
+| macOS x64 | x64mac | Links `libSystem` only |
+| macOS arm64 | arm64mac | Links `libSystem` only. It has roc's ad-hoc signature |
+| Windows x64 | x64win | `runner.exe`. It imports `kernel32.dll` only |
+
+On Windows, a plugin that is an `Exe` must be a program. Windows cannot start a shell script as a program.
 
 | Kind | What it is | What it can do |
 |---|---|---|
@@ -3634,7 +3646,7 @@ build = Build.{ web: Web.site("dist").base("/docs").export({ origin: "https://me
 
 | Limit | Detail |
 |---|---|
-| The system | `boink build` exports on x86_64 Linux only in this version (EXPORT HOST). Build the site there, for example in CI |
+| The system | `boink build` exports on Linux x64 and arm64, macOS x64 and arm64, and Windows x64. On another system it stops with EXPORT HOST |
 | The shape | `Web.site` with path URLs. Not `Web.single` and not `.urls(Hash)` (EXPORT SITE) |
 | Hosts | The files are tested with a local server and Chromium. No export was run on a real GitHub Pages host yet |
 
@@ -3650,6 +3662,16 @@ pages = Nav.docs.map(|d| { slug: d.slug })
 The record has the parameters of the page. `pages` is a [name that boink knows](#the-names-that-boink-knows) in a page, also without export: do not use it there for a value of your own. In a page with no parameter nothing reads it, and boink warns ROUTE PAGES. An app with no `routes/` has one page, `index.html`.
 
 A file is `docs/intro.html` and also `docs/intro/index.html`, so both kinds of hosts find it.
+
+The names of these files must work on Linux, macOS and Windows. The export checks this on each system and stops with EXPORT PAGE before it writes a file of the site:
+
+| Refused | Examples |
+|---|---|
+| Two URLs whose files or directories differ only in upper and lower case | `/about` and `/About`, `/docs/a` and `/Docs/b` |
+| One name as a file and as a directory | `/a` and `/a.html` |
+| A part with `<` `>` `:` `"` `\|` `?` `*` `\` or a control character | `/a:b`, `/what%3F` |
+| A part that ends with a space or a dot | `/a.`, `/a%20` |
+| A part that is the name of a Windows device (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`), with or without an extension, in any case | `/con`, `/nul.txt` |
 
 | URL or page | What is written |
 |---|---|
@@ -3735,10 +3757,10 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 
 | Message | Cause | Cure |
 |---|---|---|
-| EXPORT HOST | `.export` on a system other than x86_64 Linux | Build there, for example in CI, or remove `.export` |
+| EXPORT HOST | `.export` on a system with no export program (not Linux x64 or arm64, macOS x64 or arm64, Windows x64) | Build on one of these, for example in CI, or remove `.export` |
 | EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | Use `Web.site` with path URLs |
 | WEB ORIGIN | `origin` is not a scheme and a host, for example it has a path or ends with `/` | Write `https://host`. The path is `.base(...)` |
-| EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, or a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes) | Change the values of `pages`, or rename a route |
+| EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes), or a file name is refused by the table in "Which pages get a file" | Change the values of `pages`, or rename a route |
 | ROUTE PAGES (warning) | `pages` in a page whose URL has no parameter. Also without export | Remove it, or rename it if it is a value of your own |
 | EXPORT CRASH | The list of pages or the render of a page crashes, or gives no answer in 60 seconds. The message has the URL. No file of the site changes | Fix the code of that page |
 | EXPORT TEXT | boink did not find the text of a static part. This is a fault of boink | Report it |

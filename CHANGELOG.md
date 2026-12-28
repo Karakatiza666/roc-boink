@@ -4,6 +4,7 @@
 
 - Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
 - DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
+- On Windows, `boink build` of a site with `.export` did not end after the export program gave the pages: boink waited for the reads of the program before it stopped it. boink now stops the program first. `boink lsp` and the device tools of `boink dev` had the same wait after a time limit.
 - A write of a bind from a node below the top of a recursive snippet in a component did not update the levels above it, and the render law failed.
 - An `{#await}` of a task in a recursive snippet or in a component that renders itself showed, below the top level, the values of the root node or other items, with no error. It is now the error REC PLACE: put the `{#await}` in a component of its own. An `{#await}` of a load is not changed.
 - `boink explain` of a component with a recursive snippet failed with `SCOPE CHECK` ("this is a boink bug").
@@ -18,18 +19,20 @@
 ### Plugins
 
 - Mermaid diagrams: a page sets their colors with the CSS custom properties `--mermaid-background`, `-node`, `-border`, `-text`, `-line`, `-label`, `-group` and `-note`, so a diagram can follow a dark theme. With none set, a diagram looks as before. In `Diagram.draw`, an element with a color of the theme has a new `style` attribute. [GUIDE](docs/GUIDE.md#colors-of-a-diagram).
-- An app with a `Build.roc` builds on arm64 Linux too, not only on x86_64 Linux. The runner is cross-linked in CI; it is not yet run on an arm64 machine.
+- The release of `roc-boink-plugin` holds the runner host of each target: x64musl, arm64musl, x64mac, arm64mac and x64win (with `kernel32.lib`). The release check links the runner of each target from the bundle.
+- An app with a `Build.roc` builds on Linux x64 and arm64, macOS x64 and arm64, and Windows x64, not only on x86_64 Linux. CI on Linux links the runner of each target; see `docs/RELEASING.md` for the runs on the other systems.
 - Windows: boink looks for the plugin packages of a URL in roc's package cache on Windows, `%LOCALAPPDATA%\roc\packages` (or `%XDG_CACHE_HOME%\roc\packages`). Before, it looked in `%HOME%\.cache` and said "roc did not download". The message now names the file that it looked for.
 - Windows: the plugin runner starts also when its path is longer than 260 characters (an app in a deep directory). Before, this failed with FileNotFound.
 
 ### Static export
 
-- `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. x86_64 Linux only in this version; not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
+- `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. Export works on Linux x64 and arm64, macOS x64 and arm64, and Windows x64. CI on Linux links the export program of each target; see `docs/RELEASING.md` for the runs on the other systems. Not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
 - A page with a parameter gives the values to export as `pages` in its `<script>`. `pages` is now a name that boink knows in a page, also without export: an app that used it there for its own value must rename it. In a page with no parameter it is the warning ROUTE PAGES.
 - Content that no user action can change is in the HTML files only and not in the wasm. There is nothing to mark, and a live component may stand anywhere. The build summary says how much text is in the wasm, and `boink explain` says why for each element.
 - A link gets the file of the next page and swaps it in; the running app and the state of its layouts stay. A URL with no file gets `404.html`, which shows the not-found page.
 - `boink dev` serves the pages of such an app as a host does, with real 404s. An edit of static text reaches the open page with no build.
 - `boink build` of such an app does not run roc when the code is that of the last build. `--no-cache` runs it.
+- The export refuses, on every system and before it writes a file of the site, two URLs whose files differ only in upper and lower case, a name that is both a file and a directory, and a name that Windows cannot hold (EXPORT PAGE). [GUIDE](docs/GUIDE.md#which-pages-get-a-file).
 - New messages: EXPORT SITE, EXPORT HOST, EXPORT PAGE, EXPORT CRASH, EXPORT TEXT, WEB ORIGIN, STATIC SCRIPT.
 - `<boink:head>` holds `<meta>` and `<link>` elements for the `<head>` of a page that is rendered to HTML; `Html.head_of` gives them to a server. Other content is HEAD ELEMENT.
 - A web app without `.export` loads a little more JavaScript: about 400 bytes (gzip) for a routed app, about 200 for one without routes.

@@ -518,8 +518,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.select.outputs.oses) }}
-    # The sum of the checks' own limits is 35 minutes.
-    timeout-minutes: 40
+    # The sum of the checks' own limits is 40 minutes.
+    timeout-minutes: 45
     env:
       RELEASES: ${{ needs.select.outputs.releases }}
       SHOTS: ${{ needs.select.outputs.shots }}
@@ -605,6 +605,13 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: scripts/macos-release.sh deeplink < /dev/null 2>&1 | tee release-deeplink.log
+      - name: boink bundle (About.app made by the CLI)
+        id: bundle-cli
+        if: ${{ !cancelled() && env.RELEASES != '[]' && contains(env.RELEASES, 'about') }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: scripts/macos-release.sh bundle-cli < /dev/null 2>&1 | tee release-bundle-cli.log
       - name: window captures
         id: shots
         if: ${{ !cancelled() && env.SHOTS != '[]' }}
@@ -649,7 +656,7 @@ jobs:
             "ST9 and ST10=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'sync')) && 'not-asked' || steps.sync.outcome }}" \
             "deep links=${{ env.RELEASES == '[]' && 'not-asked' || steps.deeplink.outcome }}" \
             "window captures=${{ env.SHOTS == '[]' && 'not-asked' || steps.shots.outcome }}"
-      - name: gate (builds, launch smoke, UserDefaults, quarantine)
+      - name: gate (builds, launch smoke, UserDefaults, quarantine, boink bundle)
         if: always()
         shell: bash
         run: |
@@ -660,7 +667,8 @@ jobs:
             "build and bundle=${{ steps.prep.outcome }}" \
             "launch smoke=${{ env.RELEASES == '[]' && 'not-asked' || steps.smoke.outcome }}" \
             "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}" \
-            "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}"
+            "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}" \
+            "boink bundle=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'about')) && 'not-asked' || steps.bundle-cli.outcome }}"
 
   # The boink that users download for macOS, made as the release makes it: on Linux, cross-built by the pinned zig
   # (scripts/release-tools.sh build-one, then archive-one: bin/boink signed ad hoc by zig's linker, the licenses), and

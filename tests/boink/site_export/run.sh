@@ -10,6 +10,7 @@
 # | script    | a `<script>` in static and in live content | STATIC SCRIPT for the static one only           |
 # | crash     | a page crashes                            | EXPORT CRASH with its URL, exit 1, no file of the site changed |
 # | page      | `pages` with a URL two times, and an empty one | EXPORT PAGE, exit 1, no file changed        |
+# | names     | two URLs that differ only in case, and names that Windows cannot hold | EXPORT PAGE for each, exit 1, no file changed; with no site before, no site |
 # | open      | the route has no `pages`                  | 404.html and `_boink_shell/` are the empty page, the hosts rewrite to it, "not rendered" |
 # | explain   | no flag                                   | the static parts are shown                       |
 # | without   | no `.export`                              | no page is rendered, no trace of export in the boot |
@@ -113,6 +114,19 @@ has "$work/page.log" 'has the URL /docs/intro, and so has the value `{ slug: "in
 has "$work/page.log" '| pages : List(' page
 [ "$(grep -c 'EXPORT PAGE' "$work/page.log")" = 2 ] || { bad "page: not two messages"; cat "$work/page.log"; }
 sums | cmp - "$work/before" || bad "page: the site changed"
+
+sed 's/^pages = .*/pages = [{ slug: "intro" }, { slug: "Intro" }, { slug: "con.v2" }, { slug: "a:b" }, { slug: "end." }]/' "$work/doc" > "$doc"
+if build names; then bad "names: exit 0"; fi
+has "$work/names.log" 'whose file docs/Intro.html differs only in case from the file docs/intro.html of /docs/intro.' names
+has "$work/names.log" 'whose part `con.v2` cannot be a file name on Windows: CON is the name of a device.' names
+has "$work/names.log" 'whose part `a%3Ab` cannot be a file name on Windows: it has the character `:`.' names
+has "$work/names.log" 'whose part `end.` cannot be a file name on Windows: it ends with a dot.' names
+[ "$(grep -c 'EXPORT PAGE' "$work/names.log")" = 4 ] || { bad "names: not four messages"; cat "$work/names.log"; }
+sums | cmp - "$work/before" || bad "names: the site changed"
+mv "$dist" "$work/dist.before"
+if build names; then bad "names: exit 0 with no site"; fi
+[ ! -e "$dist" ] || bad "names: a site was written"
+mv "$work/dist.before" "$dist"
 
 sed '/^pages/d' "$work/doc" > "$doc"
 good open

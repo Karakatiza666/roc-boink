@@ -4,11 +4,12 @@
 # platform (platforms/plugin) as roc-boink-plugin, with their urls.txt and manifest.json rows.
 # check_platform fetches the two bundles from a local server into an empty home and builds a
 # copy of examples/plugin whose Build.roc names both release URLs (roc build of Build.roc:
-# the plugin runner). Then `boink check` of the copy's app.roc builds its runner from the URL
+# the plugin runner). The bundle holds the inputs of each target of roc_target.zig, roc links
+# the runner of each from it, and a bundle without one of them fails the check. Then `boink check` of the copy's app.roc builds its runner from the URL
 # platform. Last, fetch_all fetches only the kinds platform and package (it skips tool, editor,
 # app and an unknown kind) and fails on a manifest without a kind.
-# Needs platforms/plugin/targets/x64glibc/libhost.a and boink (tools/zig/zig build plugin-host
-# boink; BOINK names another boink).
+# Needs platforms/plugin/targets/ and boink (tools/zig/zig build plugin-host boink; BOINK
+# names another boink).
 # Run from the repo root: bash tests/release/platform_check_test.sh
 . scripts/roc-env.sh
 set -euo pipefail
@@ -47,6 +48,39 @@ plugin_copy "$app" "$pf_url" "$api_url" || die "plugin_copy failed"
 check_platform "$stage/check-home" "$stage/check" "$new" roc-boink-plugin "$app/Build.roc" \
   || die "check_platform of roc-boink-plugin failed"
 [ -x "$app/Build" ] || die "roc build made no runner $app/Build"
+plugin_cross_check "$stage/check-home" "$app" || die "plugin_cross_check failed"
+pf="$new/${pf_url##*/}"
+plugin_bundle_check "$pf" || die "plugin_bundle_check failed on the bundle"
+# Mutants: the same bundle without one input of one target.
+for lost in targets/arm64mac/libhost.a targets/x64win/kernel32.lib; do
+  rm -rf "$stage/mutant"
+  mkdir -p "$stage/mutant"
+  tar --zstd -xf "$pf" -C "$stage/mutant"
+  rm "$stage/mutant/$lost"
+  (cd "$stage/mutant" && tar --zstd -cf ../mutant.tar.zst *)
+  if log=$(plugin_bundle_check "$stage/mutant.tar.zst" 2>&1); then die "mutant: plugin_bundle_check passed without $lost"; fi
+  grep -qF "has no $lost" <<<"$log" || { printf '%s\n' "$log" >&2; die "mutant: wrong message without $lost"; }
+done
+echo "[platform-check-test] ok: the bundle holds every host, roc links each runner, and a bundle without one fails"
+# export_bundle_check (scripts/release.sh, of roc-boink-web): the export platform and the names
+# of its inputs, then the same without one of them.
+web="$stage/web"
+mkdir -p "$web/export"
+cp platforms/web/export.roc "$web/export/main.roc"
+while read -r t inputs; do
+  mkdir -p "$web/export/targets/$t"
+  for f in $inputs; do echo x >"$web/export/targets/$t/$f"; done
+done <<<"$(plugin_targets)"
+(cd "$web" && tar --zstd -cf ../web.tar.zst *)
+export_bundle_check "$stage/web.tar.zst" || die "export_bundle_check failed on a whole bundle"
+for lost in export/targets/x64mac/libhost.a export/targets/x64win/kernel32.lib; do
+  mv "$web/$lost" "$stage/lost"
+  (cd "$web" && tar --zstd -cf ../web.tar.zst *)
+  if log=$(export_bundle_check "$stage/web.tar.zst" 2>&1); then die "mutant: export_bundle_check passed without $lost"; fi
+  grep -qF "has no $lost" <<<"$log" || { printf '%s\n' "$log" >&2; die "mutant: wrong message without $lost"; }
+  mv "$stage/lost" "$web/$lost"
+done
+echo "[platform-check-test] ok: export_bundle_check fails on a web bundle without one export input"
 echo "[platform-check-test] ok: check_platform builds the plugin runner of a plugin copy on the release URLs"
 
 # boink builds its own runner from the URL platform (in the Roc cache of check-home) and runs
