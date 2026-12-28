@@ -16,6 +16,7 @@
 //! `core.Router` (the router without files).
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const gen = @import("gen.zig");
@@ -147,11 +148,7 @@ pub fn readDisk(a: Allocator, io: Io, app_dir: []const u8) !?[]const Entry {
     d.close(io);
     var out: std.ArrayList(Entry) = .empty;
     try walk(a, io, app_dir, dir_name, &out);
-    std.mem.sort(Entry, out.items, {}, struct {
-        fn lt(_: void, x: Entry, y: Entry) bool {
-            return std.mem.lessThan(u8, x.rel, y.rel);
-        }
-    }.lt);
+    sortm.unique(Entry, "rel", out.items);
     return out.items;
 }
 
@@ -798,11 +795,7 @@ fn staticPaths(a: Allocator, variants: []const Variant) ![]const []const u8 {
         } else false;
         if (!dup) try out.append(a, o.items);
     }
-    std.mem.sort([]const u8, out.items, {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.lt);
+    sortm.texts(out.items);
     return out.items;
 }
 

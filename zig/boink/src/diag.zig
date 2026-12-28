@@ -131,6 +131,19 @@ pub const Diag = struct {
         try d.out.appendSlice(d.gpa, "\n\n");
     }
 
+    /// Add `text` at the end of `out`, the source with its tail. A message about it points at `src`.
+    pub fn addTail(d: *Diag, out: *std.ArrayList(u8), src: u32, text: []const u8) !void {
+        try d.tail.append(d.gpa, .{ .at = @intCast(out.items.len), .src = d.origin(src), .len = 1 });
+        try out.appendSlice(d.gpa, text);
+    }
+
+    /// Add the bytes `start..end` of `out` at its end.
+    pub fn copyTail(d: *Diag, out: *std.ArrayList(u8), start: u32, end: u32) !void {
+        try d.tail.append(d.gpa, .{ .at = @intCast(out.items.len), .src = d.origin(start), .len = end - start });
+        try out.ensureUnusedCapacity(d.gpa, end - start);
+        out.appendSliceAssumeCapacity(out.items[start..end]);
+    }
+
     pub fn report(d: *Diag, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) error{ Reported, OutOfMemory } {
         d.errors += 1;
         try d.write(.err, pos, title, fmt, args);

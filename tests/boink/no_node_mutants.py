@@ -44,6 +44,15 @@ def main():
             print(r.stdout[-3000:])
         return hit
 
+    # Only the npm.zig at the top may name them.
+    for path, want in (("npm.zig", 0), ("sub/npm.zig", 1), ("npm2.zig", 1)):
+        shutil.rmtree(src, ignore_errors=True)
+        os.makedirs(os.path.dirname(os.path.join(src, path)))
+        for name, text in ((path, 'const a = "npm";\n'), ("ok.zig", "")):
+            open(os.path.join(src, name), "w", encoding="utf-8").write(text)
+        if static(src) != want:
+            print(f"no-node mutants: the static check is wrong for {path}")
+            return 1
     if static(SRC) != 0:
         print("no-node mutants: the unedited source fails the static check")
         return 1
