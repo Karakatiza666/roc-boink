@@ -51,6 +51,8 @@ Archivo for all but code, Geist Mono for code, ligatures off. Both come from npm
 
 The poster is at most 400px high from 800px on. Below 800px its height is 130px. The line with the logo is not part of these heights. From a poster width of 1290px on, the type and the discs do not grow.
 
+The length of a title says nothing of its letters, so the size has a limit: the longest word, whose width `TitleWidth.roc` has from the advances of the letters, stays clear of the right edge. `node poster-test.mjs` measures every title at many widths.
+
 A title of punctuation, such as `{#each ...}`, drops its dots, and its first brace hangs in the column before the title, cut by the edge of the field. Below 800 the brace starts 6px from the edge and is whole.
 
 ## Colour
