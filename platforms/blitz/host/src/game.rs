@@ -1292,14 +1292,15 @@ fn now_ns() -> u64 {
 
 /// One turn, `n` 0 a vsync turn, else the n-th arrival turn: `roc_frame`, then its list.
 fn turn(n: u32) {
-    let ns = now_ns();
+    // The time of a turn never goes back, or the next gap would count that time twice.
+    let ns = now_ns().max(with(|l| l.last_ns));
     let surface = with(|l| l.surface.clone());
     let (w, h) = if surface.is_empty() { (0, 0) } else { gpu::canvas_size(&surface).unwrap_or((0, 0)) };
     let scale = crate::ui::win(0).map_or(1.0, |v| v.doc.viewport().scale_f64()) as f32;
     let host = crate::roc::host();
     let list = |b: &[u8]| unsafe { RocListWith::<u8, false>::from_slice(b, host) };
     let raw = with(|l| {
-        let gap = if l.last_ns == 0 { 0 } else { ns.saturating_sub(l.last_ns) };
+        let gap = if l.last_ns == 0 { 0 } else { ns - l.last_ns };
         l.last_ns = ns;
         if n == 0 && gap > 0 {
             l.gap_ns = gap;
