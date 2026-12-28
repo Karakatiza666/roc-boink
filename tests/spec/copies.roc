@@ -211,7 +211,14 @@ taped = loop_of(taped_step)
 taped_step : Game, Frame.Input -> Game
 taped_step = |w, _|
 	match Tape.from_bytes(w.tape) {
-		Ok(t) => t.fold(w, |g, raw, hash| reads_step({ ..g, seen: hash.to_u64() }, Frame.decode(raw)))
+		Ok(t) =>
+			match t.fold(w, |g, raw, hash| reads_step({ ..g, seen: hash.to_u64() }, Frame.decode(raw))) {
+				Ok(g) => g
+				# `?? w` would keep `w`, and the fold would copy its lists.
+				Err(CutTurn(_)) => {
+					crash "taped: the tape is cut"
+				}
+			}
 		Err(_) => w
 	}
 
