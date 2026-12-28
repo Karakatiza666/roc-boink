@@ -19,7 +19,7 @@ node serve.mjs     # http://127.0.0.1:8790/roc-boink/
 
 `build.mjs` makes the generated files (its top comment lists them), runs `boink check` and `boink build`, writes the index of the search, then runs `check.mjs` (links, anchors, missing pages, a page that the index lacks) and `search-test.mjs`. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs.
 
-Four tests need a browser, Playwright of `scripts/fetch-tools.sh`, so `build.mjs` does not run them. Each starts `serve.mjs` itself: `node search-browser-test.mjs`, `node poster-test.mjs` (no title runs out of the poster), `node platform-test.mjs` (the platforms of the docs) and `node discs-test.mjs` (the stored places of the discs).
+Four tests need a browser, Playwright of `scripts/fetch-tools.sh`, so `build.mjs` does not run them. Each starts `serve.mjs` itself: `node search-browser-test.mjs`, `node poster-test.mjs` (no title runs out of the poster, and the titles of the list of pages fit its column, and the one of the current page stays inside its bar), `node platform-test.mjs` (the platforms of the docs) and `node discs-test.mjs` (the stored places of the discs).
 
 The group `boink` of `Nav.roc` is the language, and the other groups are the platforms. A page of `boink` has one address; it shows the platform that the reader chose last (`www/site.js`), with that platform's pages before its own.
 
@@ -48,7 +48,7 @@ The settings are on GitHub: Settings, Pages has the source "GitHub Actions", and
 
 `Written.roc` and `Docs.boink` are made from the file names. Do not edit them, and do not commit them.
 
-A page needs no title: the poster shows the one of `Nav.roc`. Start with a paragraph and use `##` for sections; "On this page" lists them. `###` is not in that list.
+A page needs no title: the poster shows the one of `Nav.roc`. Keep the title short, because it must fit on one line in the list of pages. `poster-test.mjs` checks this. Start with a paragraph and use `##` for sections; "On this page" lists them. `###` is not in that list.
 
 ### Links
 

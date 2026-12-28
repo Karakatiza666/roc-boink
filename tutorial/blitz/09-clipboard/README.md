@@ -30,7 +30,7 @@ paste! = |io, note| {
 
 Both return `Err(OpenFailed(why))` when they fail, and the app shows `why`. On Linux they run `xdg-open` and `notify-send`, so the computer needs these programs. On Windows, `Desktop.notify!` always fails, because it is not supported there.
 
-To run a program and read its output, use `pf.Process`, which [Programs and files](../../../site/content/blitz/system.md) describes.
+To run a program and read its output, use `pf.Process`, which [Files and programs](../../../site/content/blitz/system.md) describes.
 
 ## Try it
 

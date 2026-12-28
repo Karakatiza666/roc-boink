@@ -41,7 +41,7 @@ init! = |_args, _ctx| { name: "" }
 </main>
 ```
 
-Put CSS files, images and your own `index.html` in the directory `www/` beside `app.roc`. See [Assets and your own shell](/docs/web/assets).
+Put CSS files, images and your own `index.html` in the directory `www/` beside `app.roc`. See [Assets and index.html](/docs/web/assets).
 
 ## Build the site
 
