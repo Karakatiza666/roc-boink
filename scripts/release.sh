@@ -94,7 +94,12 @@ die() { echo "release.sh: $*" >&2; exit 1; }
 for h in "" release/ dev/; do
   [ -f "platforms/web/targets/${h}wasm32/host.wasm" ] || die "hosts not built: run tools/zig/zig build"
 done
-[ -f platforms/web/targets/export/x64musl/libhost.a ] || die "the export host is not built: run tools/zig/zig build export-host"
+export_targets=$(plugin_targets) && [ -n "$export_targets" ] || die "zig/boink/src/roc_target.zig names no target"
+while read -r t inputs; do
+  for f in $inputs; do
+    [ -s "platforms/web/targets/export/$t/$f" ] || die "platforms/web/targets/export/$t/$f is missing: run tools/zig/zig build export-host"
+  done
+done <<<"$export_targets"
 # boink makes the platform flavors (`boink flavor`) and strips the comments of the release
 # runtime.js (`boink strip-js`); `zig build release` builds it and sets BOINK.
 boink=${BOINK:-zig-out/bin/boink}
@@ -266,13 +271,21 @@ platform "$web_dir" release
 platform "$web_dir/check" ""
 platform "$web_dir/dev" dev
 # export/: the native platform that renders an app's pages (platforms/web/export.roc, `boink
-# build --export`), a whole directory too, with its host for x86_64 Linux.
-mkdir -p "$web_dir/export/targets/x64musl"
+# build --export`), a whole directory too, with the inputs of each target of roc_target.zig.
+mkdir -p "$web_dir/export"
 cp platforms/web/{Host,ExportHost,Task,WebSocket}.roc "$web_dir/export/"
 cp platforms/web/export.roc "$web_dir/export/main.roc"
 replace "$web_dir/export/main.roc" 'inputs_dir: "targets/export/"' 'inputs_dir: "targets/"'
 replace "$web_dir/export/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core_url\""
-cp platforms/web/targets/export/x64musl/libhost.a "$web_dir/export/targets/x64musl/"
+while read -r t inputs; do
+  mkdir -p "$web_dir/export/targets/$t"
+  for f in $inputs; do
+    cp "platforms/web/targets/export/$t/$f" "$web_dir/export/targets/$t/"
+  done
+  # No debug info, no build path in a member name, a deterministic archive (RB1).
+  chmod -R u+w "$web_dir/export/targets/$t"
+  python3 -I scripts/release-normalize.py "$web_dir/export/targets/$t" </dev/null || die "the export host of $t was not normalized"
+done <<<"$export_targets"
 # runtime.js: without its comments at the root (SJ1); as it is in dev/www/, with the files of
 # `boink dev` (boink serves that runtime.js).
 mkdir "$web_dir/www" "$web_dir/dev/www"
@@ -292,8 +305,12 @@ strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
 cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,render.js,controls.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
+# kernel32.lib (export/targets/x64win) is made from mingw-w64's .def files.
+mkdir -p "$web_dir/licenses/boink"
+cp zig/boink/licenses/mingw-w64-COPYING "$web_dir/licenses/boink/"
 stage_template web "$web_dir"
 web=$(bundle roc-boink-web)
+export_bundle_check "$new/$web" || die "the bundle $web does not hold the export host of each target"
 
 # The runtime a page hosts, the release's: without comments, also for a check build's page.
 strip_runtime "$new/roc-boink-runtime.js"

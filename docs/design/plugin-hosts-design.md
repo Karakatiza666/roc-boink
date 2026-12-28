@@ -1,6 +1,6 @@
 # The plugin runner on macOS, Windows and arm64 Linux
 
-Status: P1 to P10 are built; P11 is not (sections 7.2 and 10 say what differs from the plan). The owner answered the questions of section 13. The two designs of section 12 are not decided.
+Status: P1 to P11 are built (sections 7.2, 10 and 11 say what differs from the plan). The owner answered the questions of section 13. The two designs of section 12 are not decided.
 
 Request: "Build.roc should work on Windows and MacOS, too". Today an app with a `Build.roc` builds only on x86_64 Linux. boink itself is released for five targets, so on four of them `boink build` stops at the plugin runner.
 
@@ -312,7 +312,7 @@ As built (P9):
 | Size | 490,383 B compressed, 2,517,768 B expanded; row `bundle/roc-boink-plugin.tar.zst` of `perf/sizes.tsv`, recorded by hand. `perf-record.sh` keeps `bundle/*` rows | none |
 | Mac job | Job `releases` of `macos.yml` also runs `scripts/macos-release.sh bundle-cli` (step `bundle-cli`, when `about` is selected; its gate step reads it) | Not a part of the plugin plan |
 
-As built (P10): GUIDE (Plugins: the table of systems), RELEASING (plugin platform) and CHANGELOG. P11 (static export) is not built: static export stays x86_64 Linux only.
+As built (P10): GUIDE (Plugins: the table of systems), RELEASING (plugin platform) and CHANGELOG. P11 was built after it (section 11).
 
 Order: P1, P2, P3, P4 in a row. Then P5 and P6 can run in parallel (they touch the same `sys.zig` switch and the `targets` block: a small merge). P7 after P6. P8 needs P5 to P7. P11 after P7; its native cases go in `plugin-smoke.sh` of P8. P9, P10 last. Without arm64musl, P3 only adds the `build.zig` loop.
 
@@ -322,7 +322,7 @@ Total about 1900 lines, most of it tests and scripts. The host itself grows by a
 
 Decided (Q5): static export is in this work, as step P11 after P7. Its hosts are in the normal `roc-boink-web` bundle.
 
-Static export (`.export`) builds the app with `platforms/web/export.roc`, whose host (`platforms/web/host/export.zig`) is the plugin host plus stub names. Today it is x86_64 Linux only: `EXPORT HOST` at `main.zig:1212`, `canExport` at `main.zig:1203`, the export target of `roc_target.zig`, the line `no_export` in `dev.zig:880`, and the `build.zig` step `export-host`.
+Static export (`.export`) builds the app with `platforms/web/export.roc`, whose host (`platforms/web/host/export.zig`) is the plugin host plus stub names. Before P11 it was x86_64 Linux only: `EXPORT HOST` at `main.zig:1212`, `canExport` at `main.zig:1203`, the export target of `roc_target.zig`, the line `no_export` in `dev.zig:880`, and the `build.zig` step `export-host`.
 
 | Part | Work after P2 to P6 | Files | Lines |
 |---|---|---|---|
@@ -358,6 +358,19 @@ The model of the owner: export is like a config option of SvelteKit. It is in th
 So the download grows from about 0.4 MB to about 0.9 MB. The other four hosts are not built yet, so this is an estimate.
 
 A later option, if the download becomes important: put the export hosts in a bundle of their own, and fetch it at the first use of `.export`. That is more release work (about 150 lines). It is not in this work.
+
+### As built (P11)
+
+| Part | As built | Difference from the plan above |
+|---|---|---|
+| Hosts | `build.zig` `export-host` loops over the enabled rows of `roc_target.zig`; `placeImportLibs` makes `kernel32.lib` for both platforms. `export.zig` re-exports `wWinMainCRTStartup`, so the start code, the 8 MiB Roc thread and the system layer are those of the plugin host | none |
+| Platform | `export.roc` has the five targets. `roc_target_mutants.py` checks its targets and inputs against the table | none |
+| boink | `canExport` is `roc_target.host() != null`; `--target=` is that row; the program is `export` or `export.exe`. `export_target` is gone | none |
+| Cross links | `plugin-cross.sh` also links the export program of `tests/boink/export_build/plain` for each target with `boink build --export --target=`, and checks its format | It takes boink as a second argument |
+| Native cases | `plugin-smoke.sh`: `export` (the replies are `routes.txt`, a crash ends with 3) and `site` (`boink build` of `tests/boink/site_export/app`); its HTML files go into `pages.txt`, so they are compared with Linux x64 | `export_build/run.sh` itself does not run there (`ldd`, `timeout`) |
+| Release | `release.sh` puts the inputs of each target into `export/targets/`, normalizes them (x64musl too) and runs `export_bundle_check`; `release-platforms.sh check` runs it again. `tests/release/platform_check_test.sh` has its mutants. The bundle has `licenses/boink/mingw-w64-COPYING` | The check is new in two places |
+
+Not checked: no export program of a new target was run. A native run of the workflow and the Mac job does that. On macOS and Windows the file systems usually do not tell upper case from lower case, and `export.zig` compares the files of the URLs with case: two URLs that differ only in case give one file there.
 
 ## 12. Coordination with open designs
 

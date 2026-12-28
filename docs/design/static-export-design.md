@@ -308,7 +308,7 @@ Two limits:
 | Static titles, `<boink:head>` | Nothing | Given apart from the body, so that the body has exactly the nodes that the browser's view has |
 | Result | `app.<hash>.wasm` | A small program that boink asks for pages |
 
-`platforms/web/export.roc` takes the same `main : App(Model)` and exposes the same modules (`Task`, `WebSocket`), so an app needs no change; `platforms/spec` already runs web apps natively in this way [source]. Its host is the host of the plugin platform: one line in, one line out, a crash becomes a reply [source: `platforms/plugin/host/main.zig`]. As with plugins, that host exists for x86_64 Linux only.
+`platforms/web/export.roc` takes the same `main : App(Model)` and exposes the same modules (`Task`, `WebSocket`), so an app needs no change; `platforms/spec` already runs web apps natively in this way [source]. Its host is the host of the plugin platform: one line in, one line out, a crash becomes a reply [source: `platforms/plugin/host/main.zig`]. As with plugins, that host exists for each target of `zig/boink/src/roc_target.zig` (step P11 of [plugin-hosts-design](plugin-hosts-design.md); at first x86_64 Linux only).
 
 boink writes one more optional field into its copy of `app.roc`, as `boink dev` does with `dev`: `export: Routes.export`. As built, core `App.export` is `{ pages, moved }`: `pages : {} -> List({ url, page, value, opens })` lists the URLs (static routes, and `Route.href` of each value of `pages`), and `moved : model -> Str` is where a guard sends the app, `""` when the page shows.
 
@@ -385,7 +385,7 @@ As built, boink does not keep the export program running and does not render a p
 | EXPORT CRASH | The list or a page crashes, or takes longer than 60 s. No file of the site is changed | `/docs/loads: ` and Roc's text |
 | EXPORT TEXT | A placeholder is left in a page: a fault of boink | `boink did not find the text of a static part of the page, ...` |
 | EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | ``A page with a hash URL has no file of its own. Use `Web.site(...)` with path URLs.`` |
-| EXPORT HOST | `.export` on another system | ``boink exports on x86_64 Linux only in this version. Build the site there, for example in CI, or remove `.export`.`` |
+| EXPORT HOST | `.export` on a system with no export program | ``boink has no export program for this system: ... Build the site on one of them, for example in CI, or remove `.export`.`` |
 | WEB ORIGIN | `origin` is not a scheme and a host | ``The origin `https://a.b/` of `.export` ends with `/`. ...`` |
 | HEAD ELEMENT | Something else in `<boink:head>` | `` `<boink:head>` takes `<meta>` and `<link>`. Put a script in `www/index.html`.`` |
 | STATIC SCRIPT (warning) | A `<script>` element in static content | ``This script does not run when the reader comes by a link. Use a custom element, or put it in `www/index.html`.`` |

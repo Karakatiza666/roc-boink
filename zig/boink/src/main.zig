@@ -1231,20 +1231,20 @@ const Exporting = struct {
 };
 
 /// The names of the export program and of the static text of the pages, in the directory of a build.
-const export_exe = "export";
+const export_exe = "export" ++ (if (roc_targetm.host()) |row| row.exe_suffix else "");
 const export_parts = "static.html";
 
 /// Whether this system has the host of the export program. `BOINK_EXPORT=0` (tests only): no.
 fn canExport(ctx: *Ctx) bool {
     if (ctx.env.get("BOINK_EXPORT")) |x| if (std.mem.eql(u8, x, "0")) return false;
-    return builtin.os.tag == .linux and builtin.cpu.arch == .x86_64;
+    return roc_targetm.host() != null;
 }
 
 /// Static export: `boink build --export` of the app in a process of its own, beside the wasm (it
 /// has its own copy of the app). False after a message.
 fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
     if (!canExport(ctx)) {
-        try runnerm.webError(ctx.a, ctx.io, &ctx.err, plan.app_dir, "EXPORT HOST", "boink exports on x86_64 Linux only in this version. Build the site there, for example in CI, or remove `.export`.");
+        try runnerm.webError(ctx.a, ctx.io, &ctx.err, plan.app_dir, "EXPORT HOST", "boink has no export program for this system: it has one for Linux x64 and arm64, macOS x64 and arm64, and Windows x64. Build the site on one of them, for example in CI, or remove `.export`.");
         return false;
     }
     const cwd = Io.Dir.cwd();
@@ -2077,7 +2077,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             } else false;
             try pass.insertSlice(ctx.a, app_at.?, deps);
             app_at = app_at.? + deps.len;
-            if (!target) try pass.append(ctx.a, "--target=" ++ roc_targetm.export_target);
+            if (!target) if (roc_targetm.host()) |row| try pass.append(ctx.a, try roc_targetm.targetArg(ctx.a, row));
         } else return 1;
     } else if (!user_dep and (check_stage or dev_keep)) {
         const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);

@@ -3562,7 +3562,7 @@ build = Build.{ web: Web.site("dist").base("/docs").export({ origin: "https://me
 
 | Limit | Detail |
 |---|---|
-| The system | `boink build` exports on x86_64 Linux only in this version (EXPORT HOST). Build the site there, for example in CI |
+| The system | `boink build` exports on Linux x64 and arm64, macOS x64 and arm64, and Windows x64. On another system it stops with EXPORT HOST |
 | The shape | `Web.site` with path URLs. Not `Web.single` and not `.urls(Hash)` (EXPORT SITE) |
 | Hosts | The files are tested with a local server and Chromium. No export was run on a real GitHub Pages host yet |
 
@@ -3663,7 +3663,7 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 
 | Message | Cause | Cure |
 |---|---|---|
-| EXPORT HOST | `.export` on a system other than x86_64 Linux | Build there, for example in CI, or remove `.export` |
+| EXPORT HOST | `.export` on a system with no export program (not Linux x64 or arm64, macOS x64 or arm64, Windows x64) | Build on one of these, for example in CI, or remove `.export` |
 | EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | Use `Web.site` with path URLs |
 | WEB ORIGIN | `origin` is not a scheme and a host, for example it has a path or ends with `/` | Write `https://host`. The path is `.base(...)` |
 | EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, or a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes) | Change the values of `pages`, or rename a route |

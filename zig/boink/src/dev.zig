@@ -893,7 +893,7 @@ const Dev = struct {
 };
 
 /// The line of `boink site --dev` for `.export` on a system without the export program.
-pub const no_export = "boink dev: boink exports on x86_64 Linux only in this version, so the pages here are those of an app without `.export`: each URL gets the empty page, and the wasm has all of the text";
+pub const no_export = "boink dev: boink has no export program for this system, so the pages here are those of an app without `.export`: each URL gets the empty page, and the wasm has all of the text";
 
 /// The start of boink build's line when roc crashed (main.zig `rocCode`).
 pub const crash_prefix = "boink: roc was killed by signal ";
