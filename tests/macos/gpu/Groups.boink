@@ -353,7 +353,13 @@ textures! = |io| {
 	}
 	missing = $missing
 	others = if (missing.is_empty()) "132 to 149 unsupported but 136 to 138" else "answered: ${Str.join_with(missing, ",")}"
-	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}")
+	facts =
+		match device.op!(158, 0, "boink:core.Facts", []) {
+			Ok(f) if f.text.starts_with("cores ") and f.text.ends_with("\npointer-lock 1") => "facts ok"
+			Ok(f) => "facts ${f.text}"
+			Err(_) => "no facts"
+		}
+	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}; ${facts}")
 }
 
 stop_long! : Io(Model) => Try({}, [Canceled])

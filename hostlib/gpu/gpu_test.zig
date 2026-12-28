@@ -678,7 +678,7 @@ test "render passes: a bad record in an arrival turn and in a vsync turn" {
     var l = try List.init();
     defer l.deinit();
     try l.read(f.buf, 0, 4, 1);
-    try l.rec(0x0101, &.{ 9999, 0, 0, 0, 0, 0, 0, 0 });
+    try l.rec(0x0101, &.{ 9999, 0, 0, 0, 0, 0, 0, 0, 0 });
     var out: [8]Read = undefined;
     var a: gpu.Answer = .{ .status = 0 };
     defer a.deinit(gpa);
@@ -1240,14 +1240,14 @@ test "no staging ring: WriteTexture first in a list goes straight to the texture
     // First in the list: no record before it uses the GPU.
     var w = try List.init();
     defer w.deinit();
-    try w.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0x01010101, 0x02020202, 0x99999999, 0x03030303, 0x04040404 });
+    try w.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0, 0, 0x01010101, 0x02020202, 0x99999999, 0x03030303, 0x04040404 });
     try std.testing.expectEqual([_]u32{ 0x01010101, 0x02020202, 0x03030303, 0x04040404 }, try x.shot(&w, 4, .{ 5, 6, 9, 10 }));
     // After a pass that clears the target: in order after it.
     var v = try List.init();
     defer v.deinit();
     try x.pass(&v, x.target, 0, black, 0);
     try v.rec(0x0102, &.{});
-    try v.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0x05050505, 0x06060606, 0x99999999, 0x07070707, 0x08080808 });
+    try v.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0, 0, 0x05050505, 0x06060606, 0x99999999, 0x07070707, 0x08080808 });
     try std.testing.expectEqual([_]u32{ 0xFF000000, 0x05050505, 0x06060606, 0x07070707, 0x08080808, 0xFF000000 }, try x.shot(&v, 6, .{ 0, 5, 6, 9, 10, 15 }));
     try std.testing.expectEqual(@as(u64, 0), x.f.s.listStats().ring_chunks_made);
 }
@@ -1578,8 +1578,8 @@ const flat_wgsl =
     \\@fragment fn fs(i : O) -> @location(0) vec4<f32> { return i.c; }
 ;
 const flat_buffer = "buffer\t16\tPerVertex\t0:F32x3:0,1:U8x4Norm:12\n";
-const flat_depth = "mark\nvertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tLess\t1\n" ++ flat_buffer ++ "target\tRgba8\tReplace";
-const flat_plain = "mark\nvertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\n" ++ flat_buffer ++ "target\tRgba8\tReplace";
+const flat_depth = "vertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tLess\t1\n" ++ flat_buffer ++ "target\tRgba8\tReplace";
+const flat_plain = "vertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\n" ++ flat_buffer ++ "target\tRgba8\tReplace";
 
 const tinted_wgsl =
     \\@group(0) @binding(0) var<uniform> tint : vec4<f32>;
@@ -1592,7 +1592,7 @@ const tinted_wgsl =
     \\@fragment fn fs() -> @location(0) vec4<f32> { return textureSample(tex, smp, vec2<f32>(0.5, 0.5)) * tint; }
 ;
 fn tintedShape(comptime blend: []const u8) []const u8 {
-    return "mark\nvertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\n" ++
+    return "vertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\n" ++
         "buffer\t8\tPerVertex\t0:F32x2:0\nbuffer\t4\tPerInstance\t1:F32:0\ntarget\tRgba8\t" ++ blend ++
         "\ngroup\nslot\t0\tFragment\tUniform\t16\t1\nslot\t1\tFragment\tTexture2d\nslot\t2\tFragment\tSampler\ngroup\nslot\t0\tVertex\tStorage\t4";
 }
@@ -1657,19 +1657,54 @@ const Scene = struct {
         return made(call(x.f.s, 122, std.fmt.parseInt(u64, usage, 10) catch unreachable, "app", std.mem.sliceAsBytes(data), 0));
     }
     fn pipeline(x: *Scene, wgsl: []const u8, shape: []const u8) !u64 {
-        return made(call(x.f.s, 134, 1, wgsl, shape, 0));
+        var a = x.pipelines(1, &.{.{ wgsl, shape }});
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
+        try std.testing.expectEqual(@as(usize, 4), a.body.len);
+        return u32At(a.body, 0);
+    }
+    /// Kind 134 with a count of `n`: the source and the shape of each pipeline.
+    fn pipelines(x: *Scene, n: u64, shapes: []const [2][]const u8) gpu.Answer {
+        var body: std.ArrayList(u8) = .empty;
+        defer body.deinit(gpa);
+        for (shapes) |s| {
+            for (s) |part| {
+                var len: [4]u8 = undefined;
+                std.mem.writeInt(u32, &len, @intCast(part.len), .little);
+                body.appendSlice(gpa, &len) catch unreachable;
+            }
+            for (s) |part| body.appendSlice(gpa, part) catch unreachable;
+        }
+        return call(x.f.s, 134, n, "boink:core.Render", body.items, 0);
     }
     fn group(x: *Scene, p: u64, index: []const u8, comptime fmt: []const u8, args: anytype) gpu.Answer {
         var buf: [256]u8 = undefined;
         return call(x.f.s, 135, p, index, std.fmt.bufPrint(&buf, fmt, args) catch unreachable, 0);
     }
-    /// `BeginPass` onto `target`, cleared to `clear`.
-    fn pass(_: *Scene, l: *List, target: u64, keep: u32, clear: [4]u32, depth: u64) !void {
-        try l.rec(0x0101, &.{ id(target), keep, clear[0], clear[1], clear[2], clear[3], id(depth), one });
+    /// `BeginPass` onto `target`, cleared to `clear`, or with `keep` 1 as it was.
+    fn pass(x: *Scene, l: *List, target: u64, keep: u32, clear: [4]u32, depth: u64) !void {
+        try x.passOf(l, .{ .color = target, .flags = 3 * keep, .clear = clear, .depth = depth });
+    }
+    const Pass = struct { color: u64 = 0, resolve: u64 = 0, flags: u32 = 0, clear: [4]u32 = black, depth: u64 = 0, depth_clear: u32 = one };
+    fn passOf(_: *Scene, l: *List, p: Pass) !void {
+        try l.rec(0x0101, &.{ id(p.color), id(p.resolve), p.flags, p.clear[0], p.clear[1], p.clear[2], p.clear[3], id(p.depth), p.depth_clear });
+    }
+    /// A pass that draws three vertices with each of `fills`.
+    fn fill(x: *Scene, l: *List, p: Pass, fills: []const u64) !void {
+        try x.passOf(l, p);
+        for (fills) |f| {
+            try l.rec(0x0103, &.{id(f)});
+            try l.rec(0x0107, &.{ 3, 1, 0, 0 });
+        }
+        try l.rec(0x0102, &.{});
     }
     /// Read the target after `l` and give the pixels of `picks`.
     fn shot(x: *Scene, l: *List, comptime n: usize, picks: [n]usize) ![n]u32 {
-        try l.rec(0x0203, &.{ id(x.reader), 16, 2, id(x.target), id(x.out) });
+        return x.shotOf(l, x.target, n, picks);
+    }
+    /// Read level 0 of the 4 by 4 texture `from`.
+    fn shotOf(x: *Scene, l: *List, from: u64, comptime n: usize, picks: [n]usize) ![n]u32 {
+        try l.rec(0x0203, &.{ id(x.reader), 16, 2, id(from), id(x.out) });
         try l.read(x.out, 0, 64, 1);
         var t = x.f.submit(l);
         defer t.deinit(gpa);
@@ -1718,28 +1753,28 @@ test "render: depth, the pipeline cache, WriteTexture and the errors of a pass" 
     defer w.deinit();
     try x.pass(&w, x.target, 0, black, 0);
     try w.rec(0x0102, &.{});
-    try w.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0x01010101, 0x02020202, 0x99999999, 0x03030303, 0x04040404 });
+    try w.rec(0x0202, &.{ id(x.target), 1, 1, 2, 2, 12, 20, 0, 0, 0x01010101, 0x02020202, 0x99999999, 0x03030303, 0x04040404 });
     try std.testing.expectEqual([_]u32{ 0xFF000000, 0x01010101, 0x02020202, 0x03030303, 0x04040404, 0xFF000000 }, try x.shot(&w, 6, .{ 0, 5, 6, 9, 10, 15 }));
 
     const Bad = struct { records: []const []const u32, part: []const u8 };
     const sampled = try x.texture("Rgba8\t1\t1\tapp", 4);
     const big = try x.texture("Depth32\t4\t1\tapp", 8);
     const t = id(x.target);
-    const begin = [_]u32{ 0x0101, t, 0, 0, 0, 0, one, 0, one };
+    const begin = [_]u32{ 0x0101, t, 0, 0, 0, 0, 0, one, 0, one };
     const end = [_]u32{0x0102};
     const bad = [_]Bad{
-        .{ .records = &.{ &.{ 0x0101, t, 0, 0, 0, 0, one, id(big), one }, &end }, .part = "command 0: a 8x8 depth texture for a 4x4 target" },
+        .{ .records = &.{ &.{ 0x0101, t, 0, 0, 0, 0, 0, one, id(big), one }, &end }, .part = "command 0: a 8x8 depth texture for a 4x4 target" },
         .{ .records = &.{&.{ 0x0107, 3, 1, 0, 0 }}, .part = "command 0: a render record outside a pass" },
         .{ .records = &.{ &begin, &begin }, .part = "command 1: BeginPass inside a pass" },
         .{ .records = &.{&begin}, .part = "command 1: the list ends inside a render pass" },
         .{ .records = &.{ &begin, &.{ 0x0207, id(x.out), 0, 0, 0, 0 }, &end }, .part = "command 1: a compute, write or copy record inside a render pass" },
-        .{ .records = &.{ &.{ 0x0101, id(sampled), 0, 0, 0, 0, one, 0, one }, &end }, .part = "not a Target surface or texture" },
+        .{ .records = &.{ &.{ 0x0101, id(sampled), 0, 0, 0, 0, 0, one, 0, one }, &end }, .part = "not a Target surface or texture" },
         .{ .records = &.{ &begin, &.{ 0x0104, 0, 99999, 0 }, &end }, .part = "command 1: stale or wrong bind group 99999" },
         .{ .records = &.{ &begin, &.{ 0x0103, id(vertices) }, &end }, .part = "command 1: stale or wrong pipeline" },
         .{ .records = &.{ &begin, &.{ 0x0105, 0, id(vertices), 96, 0 }, &end }, .part = "command 1: offset 96 of 96 bytes" },
         .{ .records = &.{ &begin, &.{ 0x0106, id(vertices), 8, 0, 0 }, &end }, .part = "an index of 8 bits" },
-        .{ .records = &.{&.{ 0x0202, t, 0, 0, 2, 2, 8, 8, 0, 0 }}, .part = "8 bytes with 8 bytes a row" },
-        .{ .records = &.{&.{ 0x0202, t, 3, 0, 2, 1, 8, 8, 0, 0 }}, .part = "write 3,0 2x1 of a 4x4 texture" },
+        .{ .records = &.{&.{ 0x0202, t, 0, 0, 2, 2, 8, 8, 0, 0, 0, 0 }}, .part = "8 bytes with 8 bytes a row" },
+        .{ .records = &.{&.{ 0x0202, t, 3, 0, 2, 1, 8, 8, 0, 0, 0, 0 }}, .part = "write 3,0 2x1 of a 4x4 level" },
     };
     for (bad) |case| {
         var l = try List.init();
@@ -1747,9 +1782,8 @@ test "render: depth, the pipeline cache, WriteTexture and the errors of a pass" 
         for (case.records) |r| try l.rec(r[0], r[1..]);
         try refused(x.f.submit(&l), 9, case.part);
     }
-    try refused(call(x.f.s, 134, 1, "fn vs( {", flat_plain, 0), 9, "");
-    try refused(call(x.f.s, 134, 2, flat_wgsl, flat_plain, 0), 9, "shape contract 2: not 1");
-    try refused(call(x.f.s, 134, 1, flat_wgsl, "mark\nnope", 0), 9, "a shape that is not of contract 1");
+    try refused(x.pipelines(1, &.{.{ "fn vs( {", flat_plain }}), 9, "");
+    try refused(x.pipelines(1, &.{.{ flat_wgsl, "nope" }}), 9, "a shape that this host does not know");
 
     // A frame list: the pass with the other depth size is skipped and reported, the rest runs.
     var l = try List.init();
@@ -1891,7 +1925,7 @@ const columns_wgsl =
     \\@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }
 ;
 
-const columns_shape = "mark\nvertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\ntarget\tRgba8\tReplace\ngroup\nslot\t0\tVertex\tStorage\t4";
+const columns_shape = "vertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tNoDepth\ntarget\tRgba8\tReplace\ngroup\nslot\t0\tVertex\tStorage\t4";
 
 test "indirect: a dispatch, a draw and an indexed draw read their arguments from a buffer" {
     var x = try Scene.init() orelse return error.SkipZigTest;
@@ -2045,6 +2079,674 @@ test "render: a Target surface has one mode, is no kernel resource and takes the
         try expectStatus(200, &scr);
         try std.testing.expectEqual(@as(usize, w * 4 * 4), scr.body.len);
         try std.testing.expectEqualSlices(u8, &.{ 0, 0, 255, 255 }, scr.body[scr.body.len - 4 ..]);
+    }
+}
+
+// ------------------------------------------------------------------ passes, shapes and textures of a game
+
+const KEEP_COLOR = 1;
+const KEEP_DEPTH = 2;
+const DROP_COLOR = 4;
+const DROP_DEPTH = 8;
+
+const red_word = 0xFF0000FF;
+const blue_word = 0xFFFF0000;
+const black_pixel = 0xFF000000;
+
+/// A triangle over the whole target, `color` in linear values, at depth `z`.
+fn filler(comptime color: []const u8, comptime z: []const u8) []const u8 {
+    return "@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4<f32> {\n" ++
+        "  return vec4<f32>(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, " ++ z ++ ", 1.0);\n}\n" ++
+        "@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(" ++ color ++ "); }\n";
+}
+
+/// `rest`: the lines after the depth line, one each.
+fn fullShape(comptime depth: []const u8, comptime rest: []const u8) []const u8 {
+    return "vertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\t" ++ depth ++ "\n" ++ rest;
+}
+
+fn capable(s: *gpu.Service, comptime name: []const u8) !bool {
+    var a = call(s, 137, 0, "", "", 0);
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    if (std.mem.indexOf(u8, a.text, "\n" ++ name ++ " 1\n") != null) return true;
+    try std.testing.expect(std.mem.indexOf(u8, a.text, "\n" ++ name ++ " 0\n") != null);
+    return false;
+}
+
+test "pass: a resolve of 4 samples, and color and depth kept and dropped apart" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const many = try made(call(x.f.s, 131, 4 << 32 | 4, "Rgba8\t4\t1\tapp\tD2\t1\t1\t4\t0", "", 0));
+    const depth = try made(call(x.f.s, 131, 4 << 32 | 4, "Depth32\t4\t1\tapp\tD2\t1\t1\t4\t0", "", 0));
+    const Shape = struct {
+        fn f(comptime z: []const u8) []const u8 {
+            return fullShape(z, "samples\t4\ntarget\tRgba8\tReplace");
+        }
+    };
+    const near_red = try x.pipeline(filler("1.0, 0.0, 0.0, 1.0", "0.2"), Shape.f("Less\t1"));
+    const far_blue = try x.pipeline(filler("0.0, 0.0, 1.0, 1.0", "0.8"), Shape.f("Less\t1"));
+    const Case = struct { first: u32 = 0, second: u32, draw: bool = true, want: u32 };
+    for ([_]Case{
+        // The kept depth hides the far triangle; the color is the clear color or the kept one.
+        .{ .second = KEEP_DEPTH, .want = black_pixel },
+        .{ .second = KEEP_COLOR | KEEP_DEPTH, .want = red_word },
+        // A depth that is cleared does not hide it.
+        .{ .second = KEEP_COLOR, .want = blue_word },
+        .{ .second = 0, .want = blue_word },
+        // Dropped contents are zeros for the next pass that keeps them.
+        .{ .first = DROP_COLOR, .second = KEEP_COLOR, .draw = false, .want = 0 },
+        .{ .first = DROP_DEPTH, .second = KEEP_COLOR, .draw = false, .want = red_word },
+    }) |case| {
+        var l = try List.init();
+        defer l.deinit();
+        try x.fill(&l, .{ .color = many, .flags = case.first, .depth = depth }, &.{near_red});
+        try x.fill(&l, .{ .color = many, .resolve = x.target, .flags = case.second, .depth = depth }, if (case.draw) &.{far_blue} else &.{});
+        std.testing.expectEqual([_]u32{case.want}, try x.shot(&l, 1, .{5})) catch |e| {
+            std.debug.print("[gpu-zig-test] flags {d} then {d}\n", .{ case.first, case.second });
+            return e;
+        };
+    }
+}
+
+test "pass: depth only with a bias, then a comparison sampler reads it" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const map = try made(call(x.f.s, 131, 4 << 32 | 4, "Depth32\t5\t1\tapp\tD2\t1\t1\t1\t0", "", 0));
+    const shape = struct {
+        fn f(comptime bias: []const u8) []const u8 {
+            return "vertex\tvs\nfragment\t\ntopology\tTriangles\ncull\tNone\ndepth\tAlways\t1\nbias\t" ++ bias;
+        }
+    }.f;
+    const caster = filler("0.0", "0.5");
+    const compare = try made(call(x.f.s, 132, 0, "Nearest\tClamp\tClamp\tClamp\tLess\t1\t0\t32\tmark", "", 0));
+    const look = try x.pipeline(
+        \\@group(0) @binding(0) var map : texture_depth_2d;
+        \\@group(0) @binding(1) var smp : sampler_comparison;
+        \\@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0); }
+        \\@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(textureSampleCompareLevel(map, smp, vec2<f32>(0.5, 0.5), 0.6), 0.0, 0.0, 1.0); }
+    , fullShape("NoDepth", "target\tRgba8\tReplace\ngroup\nslot\t0\tFragment\tTextureDepth\nslot\t1\tFragment\tCompareSampler"));
+    const set = try made(x.group(look, "0", "Tex\t{d}\nSamp\t{d}", .{ map, compare }));
+    try refused(x.group(look, "0", "Tex\t{d}\nSamp\t{d}", .{ x.target, compare }), 9, "entry 0: Rgba8 is not a depth texture");
+    // 0.6 is less than the stored depth only when the bias moved 0.5 far enough: 2^22 units of
+    // 2^-24 at this depth are 0.25.
+    for ([_]struct { u64, u32 }{ .{ try x.pipeline(caster, shape("0\t0")), black_pixel }, .{ try x.pipeline(caster, shape("4194304\t0")), red_word } }) |case| {
+        var l = try List.init();
+        defer l.deinit();
+        try x.fill(&l, .{ .depth = map }, &.{case[0]});
+        try x.passOf(&l, .{ .color = x.target });
+        try l.rec(0x0103, &.{id(look)});
+        try l.rec(0x0104, &.{ 0, id(set), 0 });
+        try l.rec(0x0107, &.{ 3, 1, 0, 0 });
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual([_]u32{case[1]}, try x.shot(&l, 1, .{5}));
+    }
+}
+
+test "pass: a fragment entry with no color target cuts holes in the depth" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const map = try made(call(x.f.s, 131, 4 << 32 | 4, "Depth32\t5\t1\tapp\tD2\t1\t1\t1\t0", "", 0));
+    const cutout = try x.pipeline(
+        \\@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0); }
+        \\@fragment fn fs(@builtin(position) p : vec4<f32>) { if (p.x < 2.0) { discard; } }
+    , "vertex\tvs\nfragment\tfs\ntopology\tTriangles\ncull\tNone\ndepth\tLess\t1");
+    const look = try x.pipeline(
+        \\@group(0) @binding(0) var map : texture_depth_2d;
+        \\@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0); }
+        \\@fragment fn fs(@builtin(position) p : vec4<f32>) -> @location(0) vec4<f32> { return vec4<f32>(textureLoad(map, vec2<u32>(p.xy), 0), 0.0, 0.0, 1.0); }
+    , fullShape("NoDepth", "target\tRgba8\tReplace\ngroup\nslot\t0\tFragment\tTextureDepth"));
+    const set = try made(x.group(look, "0", "Tex\t{d}", .{map}));
+    var l = try List.init();
+    defer l.deinit();
+    try x.fill(&l, .{ .depth = map }, &.{cutout});
+    try x.passOf(&l, .{ .color = x.target });
+    try l.rec(0x0103, &.{id(look)});
+    try l.rec(0x0104, &.{ 0, id(set), 0 });
+    try l.rec(0x0107, &.{ 3, 1, 0, 0 });
+    try l.rec(0x0102, &.{});
+    // The pass cleared the depth to 1, and the draw wrote 0 where the fragment stayed.
+    try std.testing.expectEqual([_]u32{ red_word, red_word, black_pixel, black_pixel }, try x.shot(&l, 4, .{ 4, 5, 6, 7 }));
+}
+
+test "render: a vertex buffer of stride 0 gives each vertex and each instance its first item" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    // Instance `i` draws column `i` in the color of the buffer.
+    const wgsl =
+        \\struct O { @builtin(position) p : vec4<f32>, @location(0) @interpolate(flat) c : vec4<f32> };
+        \\@vertex fn vs(@builtin(vertex_index) v : u32, @builtin(instance_index) i : u32, @location(0) c : vec4<f32>) -> O {
+        \\  return O(vec4<f32>((f32(i) + f32(v & 1u)) * 0.5 - 1.0, f32(v >> 1u) * 2.0 - 1.0, 0.0, 1.0), c);
+        \\}
+        \\@fragment fn fs(o : O) -> @location(0) vec4<f32> { return o.c; }
+    ;
+    const colors = try x.upload("4", &.{ red_word, blue_word });
+    inline for (.{ "PerInstance", "PerVertex" }) |step| {
+        const p = try x.pipeline(wgsl, "vertex\tvs\nfragment\tfs\ntopology\tTriangleStrip\ncull\tNone\ndepth\tNoDepth\nbuffer\t0\t" ++ step ++ "\t0:U8x4Norm:0\ntarget\tRgba8\tReplace");
+        var l = try List.init();
+        defer l.deinit();
+        try x.passOf(&l, .{ .color = x.target });
+        try l.rec(0x0103, &.{id(p)});
+        try l.rec(0x0105, &.{ 0, id(colors), 0, 0 });
+        try l.rec(0x0107, &.{ 4, 3, 0, 0 });
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual([_]u32{ red_word, red_word, red_word, black_pixel }, try x.shot(&l, 4, .{ 4, 5, 6, 7 }));
+    }
+}
+
+test "pass: what no device can run is a bad record, another size skips the pass" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const s = x.f.s;
+    const size = 4 << 32 | 4;
+    const many = try made(call(s, 131, size, "Rgba8\t4\t1\tapp\tD2\t1\t1\t4\t0", "", 0));
+    const half = try x.texture("Rgba16Float\t4\t1\tapp", 4);
+    const big = try x.texture("Rgba8\t4\t1\tapp", 8);
+    const depth = try x.texture("Depth32\t4\t1\tapp", 4);
+    const sampled = try x.texture("Depth32\t1\t1\tapp", 4);
+    const Case = struct { p: Scene.Pass, part: ?[]const u8 };
+    for ([_]Case{
+        .{ .p = .{}, .part = "a pass with no color and no depth" },
+        .{ .p = .{ .resolve = x.target, .depth = depth }, .part = "a resolve target with no color" },
+        .{ .p = .{ .color = x.target, .flags = 16 }, .part = "unknown flags" },
+        .{ .p = .{ .color = x.target, .flags = 15 }, .part = null },
+        .{ .p = .{ .color = half, .resolve = half }, .part = "a resolve of a target with one sample" },
+        .{ .p = .{ .color = many, .resolve = many }, .part = "has 4 samples" },
+        .{ .p = .{ .color = many, .resolve = half }, .part = "a resolve of Rgba8 into Rgba16Float" },
+        .{ .p = .{ .color = many, .resolve = 99999 }, .part = "resolve target 99999" },
+        .{ .p = .{ .color = many, .depth = depth }, .part = "a depth texture with 1 samples for a target with 4" },
+        .{ .p = .{ .color = depth }, .part = "not a Target surface or texture" },
+        .{ .p = .{ .depth = sampled }, .part = "not a live depth texture with Target usage" },
+        .{ .p = .{ .depth = x.target }, .part = "not a live depth texture" },
+        .{ .p = .{ .color = many, .resolve = big }, .part = "a 8x8 resolve target for a 4x4 target" },
+    }) |case| {
+        var l = try List.init();
+        defer l.deinit();
+        try l.rec(0x0401, &.{0});
+        try x.fill(&l, case.p, &.{});
+        if (case.part) |p| {
+            var a = x.f.submit(&l);
+            try std.testing.expect(std.mem.startsWith(u8, a.text, "command 1: "));
+            refused(a, 9, p) catch |e| {
+                a.status = 0;
+                return e;
+            };
+        } else try ran(x.f.submit(&l));
+    }
+}
+
+test "pass: a target with levels and layers is drawn in level 0 of layer 0" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const deep = try made(call(x.f.s, 131, 4 << 32 | 4, "Rgba8\t21\t3\tapp\tD2Array\t2\t1\t1\t0", "", 0));
+    const p = try x.pipeline(filler("1.0, 0.0, 0.0, 1.0", "0.0"), fullShape("NoDepth", "target\tRgba8\tReplace"));
+    var l = try List.init();
+    defer l.deinit();
+    try x.fill(&l, .{ .color = deep }, &.{p});
+    try ran(x.f.submit(&l));
+}
+
+/// Reads texel (0, 0) of levels 0 and 1 of layers 0 to 2 of an array.
+const array_reader =
+    \\@group(0) @binding(0) var t : texture_2d_array<f32>;
+    \\@group(0) @binding(1) var<storage, read_write> out : array<u32>;
+    \\@compute @workgroup_size(16) fn main(@builtin(global_invocation_id) id : vec3<u32>) {
+    \\  if (id.x < 6u) { out[id.x] = pack4x8unorm(textureLoad(t, vec2<u32>(0u, 0u), id.x % 3u, id.x / 3u)); }
+    \\}
+;
+
+fn layersOf(x: *Scene, reader: u64, texture: u64) ![6]u32 {
+    var l = try List.init();
+    defer l.deinit();
+    try l.rec(0x0203, &.{ id(reader), 16, 2, id(texture), id(x.out) });
+    try l.read(x.out, 0, 24, 1);
+    var a = x.f.submit(&l);
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    var out: [8]Read = undefined;
+    const r = try readsOf(a.body, &out);
+    var got: [6]u32 = undefined;
+    for (&got, 0..) |*g, i| g.* = u32At(r[0].data, i);
+    return got;
+}
+
+test "WriteTexture: one level of one layer, with the staging ring, through the queue, and its limits" {
+    for ([_]bool{ false, true }) |no_ring| {
+        var x = try Scene.initWith(no_ring) orelse return error.SkipZigTest;
+        defer x.f.s.stop();
+        const pages = try made(call(x.f.s, 131, 4 << 32 | 4, "Rgba8\t17\t2\tapp\tD2Array\t3\t1\t1\t0", "", 0));
+        const reader = try x.f.pipeline(array_reader, "main\n16\n0 s 0\n1 rw 4\n");
+        const write = struct {
+            fn f(l: *List, t: u64, at: u32, level: u32, layer: u32, texel: u32) !void {
+                try l.rec(0x0202, &.{ id(t), at, 0, 1, 1, 4, 4, level, layer, texel });
+            }
+        }.f;
+        var l = try List.init();
+        defer l.deinit();
+        // The first goes straight to the texture when there is no ring; the pass makes the others
+        // go through the upload buffer.
+        try write(&l, pages, 0, 1, 2, 0x11111111);
+        try x.fill(&l, .{ .color = x.target }, &.{});
+        try write(&l, pages, 0, 0, 1, 0x22222222);
+        try write(&l, pages, 0, 1, 0, 0x33333333);
+        try ran(x.f.submit(&l));
+        try std.testing.expectEqual([6]u32{ 0, 0x22222222, 0, 0x33333333, 0, 0x11111111 }, try layersOf(&x, reader, pages));
+        for ([_]struct { at: u32 = 0, level: u32 = 0, layer: u32 = 0, part: ?[]const u8 }{
+            .{ .level = 2, .part = "level 2 and layer 0 of a texture with 2 levels and 3 layers" },
+            .{ .layer = 3, .part = "level 0 and layer 3" },
+            .{ .at = 2, .level = 1, .part = "write 2,0 1x1 of a 2x2 level" },
+            .{ .at = 1, .level = 1, .part = null },
+        }) |case| {
+            var bad = try List.init();
+            defer bad.deinit();
+            try write(&bad, pages, case.at, case.level, case.layer, 0);
+            if (case.part) |p| try refused(x.f.submit(&bad), 9, p) else try ran(x.f.submit(&bad));
+        }
+    }
+}
+
+test "compressed formats: made from blocks, written by blocks, and status 3 without the feature" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    // Blocks of one color, opaque red or blue.
+    const Case = struct { cap: []const u8, name: []const u8, red: [4]u32, blue: [4]u32, texels: [2]u32 };
+    const has = [_]bool{ try capable(x.f.s, "bc"), try capable(x.f.s, "astc") };
+    const cases = [_]Case{
+        .{ .cap = "bc", .name = "Bc7", .red = bc7(127, 0), .blue = bc7(0, 127), .texels = .{ 0xFF0101FF, 0xFFFF0101 } },
+        .{ .cap = "astc", .name = "Astc4x4", .red = .{ 0xFFFFFDFC, 0xFFFFFFFF, 0x0000FFFF, 0xFFFF0000 }, .blue = .{ 0xFFFFFDFC, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF }, .texels = .{ red_word, blue_word } },
+    };
+    for (cases, has) |c, there| {
+        var text: [64]u8 = undefined;
+        const spec = try std.fmt.bufPrint(&text, "{s}\t17\t1\tapp\tD2\t1\t1\t1\t0", .{c.name});
+        const size: u64 = 8 << 32 | 4;
+        const blocks = c.red ++ c.red;
+        if (!there) {
+            std.debug.print("[gpu-zig-test] no {s} here\n", .{c.cap});
+            try refused(call(x.f.s, 131, size, spec, std.mem.sliceAsBytes(&blocks), 0), 3, c.name);
+            continue;
+        }
+        const tex = try made(call(x.f.s, 131, size, spec, std.mem.sliceAsBytes(&blocks), 0));
+        try refused(call(x.f.s, 131, size, spec, std.mem.sliceAsBytes(&c.red), 0), 9, "16 bytes for a");
+        // Every second texel of a row. (A kernel reads zeros from BC7 on SwiftShader.)
+        const look = try x.pipeline(
+            \\@group(0) @binding(0) var t : texture_2d<f32>;
+            \\@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0); }
+            \\@fragment fn fs(@builtin(position) p : vec4<f32>) -> @location(0) vec4<f32> { return textureLoad(t, vec2<u32>(u32(p.x) * 2u, 1u), 0); }
+        , fullShape("NoDepth", "target\tRgba8\tReplace\ngroup\nslot\t0\tFragment\tTexture2d"));
+        const set = try made(x.group(look, "0", "Tex\t{d}", .{tex}));
+        var l = try List.init();
+        defer l.deinit();
+        try l.rec(0x0202, &(.{ id(tex), 4, 0, 4, 4, 16, 16, 0, 0 } ++ c.blue));
+        try x.passOf(&l, .{ .color = x.target });
+        try l.rec(0x0103, &.{id(look)});
+        try l.rec(0x0104, &.{ 0, id(set), 0 });
+        try l.rec(0x0107, &.{ 3, 1, 0, 0 });
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual(c.texels, try x.shot(&l, 2, .{ 1, 2 }));
+        for ([_][4]u32{ .{ 2, 0, 4, 4 }, .{ 0, 0, 2, 4 }, .{ 0, 0, 4, 2 } }) |rect| {
+            var bad = try List.init();
+            defer bad.deinit();
+            try bad.rec(0x0202, &(.{id(tex)} ++ rect ++ .{ 16, 16, 0, 0 } ++ c.blue));
+            try refused(x.f.submit(&bad), 9, "not in blocks of 4x4 texels");
+        }
+    }
+}
+
+/// A BC7 block of mode 6 (7 bits a channel and a shared low bit) with one color.
+fn bc7(r: u32, b: u32) [4]u32 {
+    var bits: u128 = 1 << 6;
+    var at: u7 = 7;
+    for ([_]u32{ r, r, 0, 0, b, b, 127, 127 }) |v| {
+        bits |= @as(u128, v) << at;
+        at += 7;
+    }
+    // Both low bits: 255 needs 1, and 0 then reads as 1.
+    bits |= @as(u128, 3) << at;
+    return @bitCast(bits);
+}
+
+test "render: the packed vertex formats, an empty bind group between two others, a batch of shapes" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const source =
+        \\@group(0) @binding(0) var<uniform> a : vec4<f32>;
+        \\@group(2) @binding(0) var<uniform> b : vec4<f32>;
+        \\struct O { @builtin(position) p : vec4<f32>, @location(0) @interpolate(flat) c : vec4<f32> };
+        \\@vertex fn vs(@location(0) p : vec4<f32>, @location(1) m : vec4<u32>, @location(2) n : vec2<u32>, @location(3) u : vec2<f32>, @location(4) s : vec2<f32>) -> O {
+        \\  let ok = all(m == vec4<u32>(1u, 2u, 3u, 4u)) && all(n == vec2<u32>(300u, 5u)) && all(u == vec2<f32>(1.0, 0.0)) && all(s == vec2<f32>(-1.0, 1.0));
+        \\  return O(vec4<f32>(p.xy, 0.0, 1.0), select(vec4<f32>(1.0), a + b, ok));
+        \\}
+        \\@fragment fn fs(i : O) -> @location(0) vec4<f32> { return i.c; }
+    ;
+    const shape = "vertex\tvs\nfragment\tfs\ntopology\tTriangleStrip\ncull\tNone\ndepth\tNoDepth\n" ++
+        "buffer\t24\tPerVertex\t0:I16x4Norm:0,1:U8x4:8,2:U16x2:12,3:U16x2Norm:16,4:I16x2Norm:20\ntarget\tRgba8\tReplace\n" ++
+        "group\nslot\t0\tVertex\tUniform\t16\ngroup\ngroup\nslot\t0\tVertex\tUniform\t16";
+    var strip: [24]u32 = undefined;
+    for ([_][2]u32{ .{ 0x8001, 0x8001 }, .{ 0x7FFF, 0x8001 }, .{ 0x8001, 0x7FFF }, .{ 0x7FFF, 0x7FFF } }, 0..) |p, i| {
+        strip[i * 6 ..][0..6].* = .{ p[0] | p[1] << 16, 0x7FFF0000, 0x04030201, 5 << 16 | 300, 0x0000FFFF, 0x7FFF8001 };
+    }
+    const vertices = try x.upload("4", &strip);
+    const reds = try x.upload("2", &floats(&.{ 1, 0, 0, 1 }));
+    const blues = try x.upload("2", &floats(&.{ 0, 0, 1, 0 }));
+    const p = try x.pipeline(source, shape);
+    const first = try made(x.group(p, "0", "Buf\t{d}\t0\t0", .{reds}));
+    const empty = try made(x.group(p, "1", "", .{}));
+    const last = try made(x.group(p, "2", "Buf\t{d}\t0\t0", .{blues}));
+    // With no group 1, and with the empty one.
+    for ([_]?u64{ null, empty }) |middle| {
+        var l = try List.init();
+        defer l.deinit();
+        try x.passOf(&l, .{ .color = x.target });
+        try l.rec(0x0103, &.{id(p)});
+        try l.rec(0x0104, &.{ 0, id(first), 0 });
+        if (middle) |m| try l.rec(0x0104, &.{ 1, id(m), 0 });
+        try l.rec(0x0104, &.{ 2, id(last), 0 });
+        try l.rec(0x0105, &.{ 0, id(vertices), 0, 0 });
+        try l.rec(0x0107, &.{ 4, 1, 0, 0 });
+        try l.rec(0x0102, &.{});
+        try std.testing.expectEqual([_]u32{ 0xFFFF00FF, 0xFFFF00FF }, try x.shot(&l, 2, .{ 0, 15 }));
+    }
+
+    // Equal shapes give one handle, and a handle has the place of its shape.
+    var a = x.pipelines(3, &.{ .{ flat_wgsl, flat_plain }, .{ source, shape }, .{ flat_wgsl, flat_plain } });
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    try std.testing.expectEqual(@as(usize, 12), a.body.len);
+    try std.testing.expectEqual(id(p), u32At(a.body, 1));
+    try std.testing.expect(u32At(a.body, 0) == u32At(a.body, 2) and u32At(a.body, 0) != u32At(a.body, 1));
+    try refused(x.pipelines(2, &.{ .{ flat_wgsl, flat_plain }, .{ "fn vs( {", shape } }), 9, "");
+    try refused(x.pipelines(3, &.{.{ flat_wgsl, flat_plain }}), 9, "1 shapes for a count of 3");
+    try refused(call(x.f.s, 134, 1, "mark", "\x09\x00\x00\x00\x00\x00\x00\x00abc", 0), 9, "the shapes do not fit");
+    var none = x.pipelines(0, &.{});
+    defer none.deinit(gpa);
+    try expectStatus(200, &none);
+    try std.testing.expectEqual(@as(usize, 0), none.body.len);
+}
+
+test "render: Add over a kept picture and Premultiplied, into Rgba16Float and Rg11b10Float" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const formats = [_][]const u8{ "Rgba16Float", "Rg11b10Float" };
+    const has = try capable(x.f.s, "rg11b10");
+    inline for (formats, 0..) |format, i| {
+        const shape = fullShape("NoDepth", "target\t" ++ format ++ "\tAdd");
+        const over = fullShape("NoDepth", "target\t" ++ format ++ "\tPremultiplied");
+        if (i == 1 and !has) {
+            try refused(call(x.f.s, 131, 4 << 32 | 4, format ++ "\t5\t1\tapp\tD2\t1\t1\t1\t0", "", 0), 3, "cannot draw into this format");
+            try refused(x.pipelines(1, &.{.{ filler("1.0, 0.0, 0.0, 1.0", "0.0"), shape }}), 3, "cannot draw into this format");
+        } else {
+            const target = try x.texture(format ++ "\t5\t1\tapp", 4);
+            // 0.25 and 0.75 are exact in every format here.
+            const add = try x.pipeline(filler("0.25, 0.75, 0.0, 1.0", "0.0"), shape);
+            const pre = try x.pipeline(filler("0.25, 0.0, 0.5, 0.5", "0.0"), over);
+            var l = try List.init();
+            defer l.deinit();
+            try x.fill(&l, .{ .color = target, .clear = .{ @bitCast(@as(f32, 0.5)), 0, 0, one } }, &.{});
+            try x.fill(&l, .{ .color = target, .flags = KEEP_COLOR }, &.{add});
+            // (0.75, 0.75, 0): over it with half of the alpha is (0.625, 0.375, 0.5).
+            const sum = try x.shotOf(&l, target, 1, .{5});
+            try std.testing.expectEqual([_]u32{0xFF00BFBF}, sum);
+            var m = try List.init();
+            defer m.deinit();
+            try x.fill(&m, .{ .color = target, .flags = KEEP_COLOR }, &.{pre});
+            try std.testing.expectEqual([_]u32{0xFF80609F}, try x.shotOf(&m, target, 1, .{5}));
+        }
+    }
+}
+
+test "render: an array slot takes an array of one layer" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const p = try x.pipeline("@group(0) @binding(0) var t : texture_2d_array<f32>;\n" ++ comptime filler("textureLoad(t, vec2<u32>(0u, 0u), 0, 0).rgb, 1.0", "0.0"), fullShape("NoDepth", "target\tRgba8\tReplace\ngroup\nslot\t0\tFragment\tTexture2dArray"));
+    const texel = try made(call(x.f.s, 131, 1 << 32 | 1, "Rgba8\t1\t1\tapp\tD2Array\t1\t1\t1\t0", "\xFF\x00\x00\xFF", 0));
+    const set = try made(x.group(p, "0", "Tex\t{d}", .{texel}));
+    var l = try List.init();
+    defer l.deinit();
+    try x.passOf(&l, .{ .color = x.target });
+    try l.rec(0x0103, &.{id(p)});
+    try l.rec(0x0104, &.{ 0, id(set), 0 });
+    try l.rec(0x0107, &.{ 3, 1, 0, 0 });
+    try l.rec(0x0102, &.{});
+    try std.testing.expectEqual([_]u32{red_word}, try x.shot(&l, 1, .{5}));
+}
+
+/// Two passes, a run of two dispatches that a write cuts, a mark, one more dispatch: 4 sections.
+fn fourSections(x: *Scene, l: *List) !void {
+    try l.rec(0x0402, &.{ 9, 5, 1 });
+    for (0..2) |_| try x.fill(l, .{ .color = x.target }, &.{});
+    const dispatch = [_]u32{ id(x.reader), 16, 2, id(x.target), id(x.out) };
+    try l.rec(0x0203, &dispatch);
+    try l.write(x.f.buf, 0, &.{1});
+    try l.rec(0x0203, &dispatch);
+    try l.rec(0x0401, &.{ 1, 'x' });
+    try l.rec(0x0203, &dispatch);
+    try l.read(x.out, 0, 4, 1);
+}
+
+test "TimeSections: one U64 for each section, after the reads, for a task, a sent list and a frame" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const want: u32 = if (try capable(x.f.s, "timestamps")) 32 else 0;
+    var l = try List.init();
+    defer l.deinit();
+    try fourSections(&x, &l);
+    var frame: gpu.Answer = .{ .status = 0 };
+    var out: [8]Read = undefined;
+    var sent = try x.f.s.submit(136, 1, "", l.b.items, 7);
+    var t = x.f.s.wait(sent);
+    defer t.deinit(gpa);
+    sent = t.num;
+    try x.f.s.frameList(l.b.items, 3, false);
+    var answers = [_]gpu.Answer{ x.f.submit(&l), call(x.f.s, 138, sent, "", "", 7), frame };
+    defer for (&answers) |*a| a.deinit(gpa);
+    _ = try expectReads(x.f.s, &out, 2, &frame);
+    answers[2] = frame;
+    for (&answers) |*a| {
+        const reads = try readsOf(a.body, &out);
+        try std.testing.expectEqual(@as(usize, 2), reads.len);
+        try std.testing.expectEqual(@as(u32, 1), reads[0].tag);
+        try std.testing.expectEqual(@as(u32, 9), reads[1].tag);
+        try std.testing.expectEqual(@as(u64, 0x1_0000_0005), reads[1].stamp);
+        try std.testing.expectEqual(@as(u32, 200), reads[1].status);
+        try std.testing.expectEqual(@as(usize, want), reads[1].data.len);
+    }
+}
+
+test "TimeSections: the time belongs to its section, and no timestamps give no bytes" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const slow = try x.f.pipeline(slow_kernel, "main\n64\n0 rw 4\n");
+    var l = try List.init();
+    defer l.deinit();
+    try l.rec(0x0402, &.{ 9, 0, 0 });
+    try x.fill(&l, .{ .color = x.target }, &.{});
+    try l.dispatch(slow, 4096, x.f.buf);
+    try x.fill(&l, .{ .color = x.target }, &.{});
+    var a = x.f.submit(&l);
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    var out: [8]Read = undefined;
+    const reads = try readsOf(a.body, &out);
+    if (try capable(x.f.s, "timestamps")) {
+        var ns: [3]u64 = undefined;
+        for (&ns, 0..) |*n, i| n.* = std.mem.readInt(u64, reads[0].data[i * 8 ..][0..8], .little);
+        try std.testing.expect(ns[1] > 0 and ns[1] > ns[0] and ns[1] > ns[2]);
+    }
+
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend(), .no_timestamps = true });
+    defer s.stop();
+    var only = try List.init();
+    defer only.deinit();
+    try only.rec(0x0402, &.{ 9, 5, 0 });
+    var b = call(s, 136, 0, "", only.b.items, 0);
+    defer b.deinit(gpa);
+    try expectStatus(200, &b);
+    const none = try readsOf(b.body, &out);
+    try std.testing.expect(none.len == 1 and none[0].status == 200 and none[0].data.len == 0);
+    // A list that does not run answers it too.
+    try only.rec(0x0208, &.{ 99999, 0, 0, 4, 1, 0, 0 });
+    try s.frameList(only.b.items, 1, false);
+    var f: gpu.Answer = .{ .status = 0 };
+    defer f.deinit(gpa);
+    for (try expectReads(s, &out, 2, &f)) |r| try std.testing.expectEqual(@as(u32, 9), r.status);
+}
+
+test "follow!: the size, the handle and a bind group stay right through a resize" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const s = x.f.s;
+    s.surfaceReady("board", .none, 9, 4);
+    const board = try made(call(s, 133, 0, "board\tmark", "", 0));
+    const follow = struct {
+        fn f(svc: *gpu.Service, sf: u64, comptime format: []const u8, comptime samples: []const u8, scale: []const u8) gpu.Answer {
+            var buf: [96]u8 = undefined;
+            const text = std.fmt.bufPrint(&buf, format ++ "\t5\t1\tsurface {d}\tD2\t1\t1\t" ++ samples ++ "\t0\t{d} {s}", .{ sf, sf, scale }) catch unreachable;
+            return call(svc, 131, 0, text, "", 0);
+        }
+    }.f;
+    var half = follow(s, board, "Screen", "1", "0.5");
+    defer half.deinit(gpa);
+    try expectStatus(200, &half);
+    try std.testing.expectEqualStrings("4\t2", half.text);
+    const whole = try made(follow(s, board, "Rgba8", "1", "1"));
+    const many = try made(follow(s, board, "Rgba8", "4", "1"));
+    const depth = try made(follow(s, board, "Depth32", "4", "1"));
+    var tiny = follow(s, board, "Rgba8", "1", "0.001");
+    defer tiny.deinit(gpa);
+    try std.testing.expectEqualStrings("1\t1", tiny.text);
+    try refused(follow(s, 99999, "Rgba8", "1", "1"), 9, "");
+    try refused(follow(s, x.target, "Rgba8", "1", "1"), 9, "");
+    try refused(follow(s, board, "Rgba8", "1", "0"), 9, "texture");
+    try refused(call(s, 131, 4 << 32 | 4, "Screen\t5\t1\tapp\tD2\t1\t1\t1\t0", "", 0), 9, "texture");
+
+    // The size of the texture in red and green, its first texel in blue.
+    const look = try x.pipeline("@group(0) @binding(0) var t : texture_2d<f32>;\n" ++ comptime filler("vec2<f32>(textureDimensions(t)) / 255.0, textureLoad(t, vec2<u32>(0u, 0u), 0).r, 1.0", "0.0"), fullShape("NoDepth", "target\tRgba8\tReplace\ngroup\nslot\t0\tFragment\tTexture2d\nslot\t1\tFragment\tUniform"));
+    const uniform = try x.upload("2", &floats(&.{ 0, 0, 0, 0 }));
+    const set = try made(x.group(look, "0", "Tex\t{d}\nBuf\t{d}\t0\t16", .{ half.num, uniform }));
+    const see = struct {
+        fn f(scene: *Scene, l: *List, p: u64, g: u64) !u32 {
+            try scene.passOf(l, .{ .color = scene.target });
+            try l.rec(0x0103, &.{id(p)});
+            try l.rec(0x0104, &.{ 0, id(g), 0 });
+            try l.rec(0x0107, &.{ 3, 1, 0, 0 });
+            try l.rec(0x0102, &.{});
+            return (try scene.shot(l, 1, .{5}))[0];
+        }
+    }.f;
+    for ([_][2]u32{ .{ 9, 4 }, .{ 33, 6 } }) |size| {
+        s.surfaceResized("board", size[0], size[1]);
+        const dims = size[0] / 2 | (size[1] / 2) << 8 | black_pixel;
+        var fresh = try List.init();
+        defer fresh.deinit();
+        try std.testing.expectEqual(dims, try see(&x, &fresh, look, set));
+        // The textures of one surface still fit in one pass, and the contents come back.
+        var l = try List.init();
+        defer l.deinit();
+        try x.fill(&l, .{ .color = many, .resolve = whole, .depth = depth }, &.{});
+        try x.fill(&l, .{ .color = many, .resolve = board, .depth = depth }, &.{});
+        try x.fill(&l, .{ .color = half.num, .clear = .{ one, 0, 0, one } }, &.{});
+        try std.testing.expectEqual(dims | 0xFF0000, try see(&x, &l, look, set));
+        var reader = try List.init();
+        defer reader.deinit();
+        _ = try x.shotOf(&reader, half.num, 1, .{0});
+    }
+
+    // Another resource of the group is gone when the texture is made again.
+    s.free(uniform);
+    s.surfaceResized("board", 9, 4);
+    var gone = try List.init();
+    defer gone.deinit();
+    try x.passOf(&gone, .{ .color = x.target });
+    try gone.rec(0x0104, &.{ 0, id(set), 0 });
+    try gone.rec(0x0102, &.{});
+    try refused(x.f.submit(&gone), 9, "command 1: bind group");
+    // With its surface, a followed texture goes.
+    s.surfaceGone("board");
+    var stale = try List.init();
+    defer stale.deinit();
+    try x.fill(&stale, .{ .color = whole }, &.{});
+    try refused(x.f.submit(&stale), 9, "not a Target surface or texture");
+    try std.testing.expectEqual(@as(u32, 0), s.uncapturedErrors());
+}
+
+test "submitHeld: the bytes of the host, given back once, also when the request is canceled" {
+    const x = try Scene.init() orelse return error.SkipZigTest;
+    var rel: Releases = .{};
+    const s = x.f.s;
+    const bytes: [16]u8 = @splat(7);
+    var a = s.wait(try s.submitHeld(122, 1, "app", &bytes, 0, rel.held(1)));
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    s.sync();
+    try std.testing.expectEqual(@as(u32, 1), rel.n.load(.acquire));
+    var r = call(s, 126, a.num, "0\t16", "", 0);
+    defer r.deinit(gpa);
+    try std.testing.expectEqualSlices(u8, &bytes, r.body);
+
+    // A full ring of slabs parks the list; its cancel gives the bytes back, and only once.
+    s.testKeepMaps(true);
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(x.f.buf, 0, 4, 1);
+    for (1..9) |i| try s.frameList(l.b.items, i, false);
+    const parked = try s.submitHeld(136, 0, "", l.b.items, 0, rel.held(2));
+    s.sync();
+    try std.testing.expectEqual(@as(u32, 1), rel.n.load(.acquire));
+    s.cancel(parked);
+    var c = s.wait(parked);
+    defer c.deinit(gpa);
+    try expectStatus(2, &c);
+    try std.testing.expectEqual(@as(u32, 2), rel.n.load(.acquire));
+    s.testKeepMaps(false);
+    s.stop();
+    try std.testing.expectEqual(@as(u32, 2), rel.n.load(.acquire));
+}
+
+test "kind 145: bytes into a buffer, levels of a layer and a part with its smaller levels" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const s = x.f.s;
+    const pages = try made(call(s, 131, 4 << 32 | 4, "Rgba8\t17\t3\tapp\tD2Array\t3\t1\t1\t0", "", 0));
+    const reader = try x.f.pipeline(array_reader, "main\n16\n0 s 0\n1 rw 4\n");
+    var buf: [64]u8 = undefined;
+    const text_of = struct {
+        fn f(b: []u8, comptime fmt: []const u8, args: anytype) []const u8 {
+            return std.fmt.bufPrint(b, fmt, args) catch unreachable;
+        }
+    }.f;
+    try ran(call(s, 145, 0, text_of(&buf, "range {d} 4", .{x.out}), "\x01\x02\x03\x04", 0));
+    var l = try List.init();
+    defer l.deinit();
+    try l.read(x.out, 4, 4, 1);
+    var a = x.f.submit(&l);
+    defer a.deinit(gpa);
+    var out: [8]Read = undefined;
+    try std.testing.expectEqual(@as(u32, 0x04030201), u32At((try readsOf(a.body, &out))[0].data, 0));
+
+    // Levels 1 and 2 of layer 2: 4 texels and 1. Then a whole picture into layer 0.
+    try ran(call(s, 145, 0, text_of(&buf, "levels {d} 2 1 2", .{pages}), &(@as([16]u8, @splat(0x22)) ++ @as([4]u8, @splat(0x33))), 0));
+    try ran(call(s, 145, 0, text_of(&buf, "rect {d} 0 0 0 4 4 1", .{pages}), &@as([64]u8, @splat(0x44)), 0));
+    try ran(call(s, 145, 0, text_of(&buf, "rect {d} 1 0 0 1 1 0", .{pages}), &@as([4]u8, @splat(0x55)), 0));
+    try std.testing.expectEqual([6]u32{ 0x44444444, 0x55555555, 0, 0x44444444, 0, 0x22222222 }, try layersOf(&x, reader, pages));
+
+    const four: [4]u8 = @splat(0);
+    for ([_]struct { into: []const u8, status: u16 = 9, part: []const u8 }{
+        .{ .into = "levels # 0 2 2", .part = "levels 2+2 of a texture with 3" },
+        .{ .into = "levels # 0 0 0", .part = "levels 0+0" },
+        .{ .into = "levels # 3 2 1", .part = "layer 3 of 3" },
+        .{ .into = "levels # 0 0 1", .part = "4 bytes for 1 levels of 64 bytes" },
+        .{ .into = "rect # 0 4 0 1 1 0", .part = "a part 4,0 1x1 of a 4x4 texture" },
+        .{ .into = "rect # 0 0 0 2 1 0", .part = "4 bytes for a part of 8 bytes" },
+        .{ .into = "rect # 0 0 0 1 1 1", .status = 3, .part = "smaller levels only from a whole" },
+        .{ .into = "levels 99999 0 0 1", .part = "stale or wrong handle" },
+        .{ .into = "nowhere #", .part = "upload into" },
+    }) |case| {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        for (case.into) |ch| {
+            if (ch == '#') try text.print(gpa, "{d}", .{pages}) else try text.append(gpa, ch);
+        }
+        try refused(call(s, 145, 0, text.items, &four, 0), case.status, case.part);
     }
 }
 

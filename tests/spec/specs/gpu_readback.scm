@@ -166,7 +166,7 @@
       (host expect copies raw_bytes 1140)
       (host expect copies raw_copied 1224))
     (only dvui
-      (host expect copies list_copied 1813)
+      (host expect copies list_copied 1821)
       (host expect copies raw_bytes 1128)
       (host expect copies raw_copied 1092))
     (only blitz

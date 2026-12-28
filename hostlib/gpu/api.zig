@@ -3,8 +3,20 @@
 //! `libboink_gpu.a`, the macOS engine loads `libboink_gpu.dylib`. An app that never calls core
 //! `GpuDevice` gets neither (platforms/android/apk.sh, scripts/macos.sh bundle), so the engine
 //! finds no table and answers status 3; the app has no byte of gpu.zig.
-// 2 added `screen` (DVUI); 3 added `frame_list` and `take_frame`.
-pub const version: u32 = 3;
+//!
+//! What a host does with the table (DVUI, macOS, Android, iOS):
+//! - The kinds 120 to 138 go to `submit` as they came: `kind`, `num`, `text` and `body` are those
+//!   of the wire, `scope` is the task. 127 (free) has its own entry, `free`.
+//! - 145 (an image or a texture file, decoded and uploaded into a layer): the host decodes, then
+//!   gives `text` as it came and the texels as `body` to `submit_owned`, so they are not copied.
+//! - `follow!` needs nothing of the host: after `surface` with a new size, each texture that follows
+//!   it is made again before the next request, with its bind groups. Its handle stays.
+//! - A `Target` surface that has a native window is presented by kind 130 alone, not by a list.
+//! - A frame list has one answer in `take_frame` for each `ReadBuffer` and each `TimeSections`.
+//! - The host answers kind 158 (`Facts`) itself, and drops the posts to ports of its own services
+//!   (from 0x80000000) that it does not have.
+// 2 added `screen` (DVUI); 3 added `frame_list` and `take_frame`; 4 added `submit_owned`.
+pub const version: u32 = 4;
 
 /// An answer (gpu.zig `Answer`); `text` and `body` belong to the service until `drop`.
 pub const Answer = extern struct {
@@ -17,6 +29,9 @@ pub const Answer = extern struct {
 };
 
 pub const Wake = *const fn (ctx: ?*anyopaque, ticket: u64) callconv(.c) void;
+
+/// Gives the bytes of a `submit_owned` back to the host. Called once, on any thread.
+pub const Release = *const fn (ctx: ?*anyopaque, token: u64) callconv(.c) void;
 
 pub const Api = extern struct {
     version: u32,
@@ -44,4 +59,7 @@ pub const Api = extern struct {
     /// 1 and the arrivals since the last take (`body`: `Frame.Raw.readbacks`, `text`: the reports
     /// of `Frame.Raw.events`; either may be empty), else 0. `wake` with ticket 0 says there are some.
     take_frame: *const fn (s: *anyopaque, out: *Answer) callconv(.c) u32,
+    /// Version 4: `submit` with no copy of `body`. The service reads `body` until it calls
+    /// `release(ctx, token)`. 0: nothing was queued, and `release` is not called.
+    submit_owned: *const fn (s: *anyopaque, kind: u32, num: u64, text: [*]const u8, text_len: usize, body: [*]const u8, body_len: usize, scope: u64, release: Release, ctx: ?*anyopaque, token: u64) callconv(.c) u64,
 };
