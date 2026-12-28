@@ -242,6 +242,8 @@ fi
 # names: the export refuses on each system what one of them cannot hold.
 copy names tests/boink/site_export/app
 sed -i.orig 's/^pages = .*/pages = [{ slug: "intro" }, { slug: "Intro" }, { slug: "nul" }]/' "$out/names/routes/docs/[slug]/Page.boink"
+# BSD sed wants a backup name, and `routes/` takes no other file.
+rm "$out/names/routes/docs/[slug]/Page.boink.orig"
 if limit 580 "$boink" build --roc="$roc" "$out/names/app.roc" > "$out/names.log" 2>&1; then
 	bad names "boink build passed"
 elif ! grep -qF 'differs only in case' "$out/names.log" || ! grep -qF 'NUL is the name of a device' "$out/names.log" || [ -e "$out/names/dist" ]; then
