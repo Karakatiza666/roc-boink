@@ -199,8 +199,8 @@ without 0068, measured 2026-12-09); `cargo test -p blitz-dom --no-default-featur
 svg,woff,accessibility --lib` 161 passed and the same 1 failed, with 22 of `text_history` (one new).
 Not checked with `rustfmt` (not installed here).
 0069 (BOINK_CONSOLIDATE LK2): not run as a Blitz suite (a default method and one call); the host's `links::tests::every_other_scheme_is_refused` and `tests/blitz/links/links.scm` fail without it.
-0070 to 0073: `cargo test -p blitz-tests --test all` 662 passed and 2 failed
-(`inline_svg_restyle`), which also fail with the series ending at 0069. The checkout has no `[patch]` for our Stylo and no fontconfig headers, so
+0070 to 0075: `cargo test -p blitz-tests --test all` 664 passed, none failed (the 2
+`inline_svg_restyle` failures that earlier notes name are fixed by 0075). The checkout has no `[patch]` for our Stylo and no fontconfig headers, so
 the run adds, for its time only, the `stylo` and `stylo_atoms` paths to the workspace and
 `fontique`'s `fontconfig-dlopen` to `blitz-tests`.
 
@@ -359,6 +359,7 @@ context, edits 0056's tests and the caps test of `text_history.rs` and adds one 
 | 0072 | an SVG background or mask image repeats | Blitz bugs | `queue/svg_tiles` | low |
 | 0073 | a password field paints bullets | Blitz bugs | `queue/password` | medium |
 | 0074 | the shell learns that the focused field is a password | Blitz bugs | host build, `queue/password` | low |
+| 0075 | an inline svg follows a change of its colour | Blitz bugs | `queue/svg_color`, blitz-tests | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2871,6 +2872,19 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Without it:** an input method may show or learn what is typed in a password field.
 - **Touches:** `blitz-traits/src/shell.rs`, `node/node.rs`, `layout/construct.rs`.
 - **Covered by:** the host build, `tests/blitz/queue/password.scm` (`expect ime-purpose`).
+
+### 0075 Rebuild an inline svg whose colour changed
+
+- **File:** `0075-Rebuild-an-inline-svg-whose-colour-changed.patch`.
+- **Patch rule:** actual bug, of our patch 0016.
+- **What / why:** `propagate_damage_flags` marks a damaged inline `<svg>` `CONSTRUCT_BOX`, so
+  that it is parsed again with its computed `currentColor`. It gives the parent
+  `CONSTRUCT_DESCENDENT` too, without which 0016's traversal does not reach the `<svg>`.
+- **Without it:** an inline `<svg>` keeps its old colour when a class or an inherited colour
+  changes.
+- **Touches:** `layout/damage.rs`.
+- **Covered by:** `tests/blitz/queue/svg_color.scm` and blitz-tests `inline_svg_restyle` (both
+  fail without it).
 
 ## Not patched
 

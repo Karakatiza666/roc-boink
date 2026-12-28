@@ -150,6 +150,7 @@
 - Blitz: an SVG `background-image` or `mask-image` repeats as `background-repeat` or `mask-repeat` says. It was drawn once.
 - Blitz on Windows: the app is a GUI program, so no console window opens beside its window. Output goes to the console that started it, or where it is redirected. A shell does not wait for a GUI program unless it is told to. Built from Linux and never run on Windows.
 - Blitz: text wraps around a `float`. It ran under the floating box.
+- Blitz: an inline `<svg>` that draws with `currentColor` kept its old color when a class or an inherited color changed. It takes the new color.
 
 ### Docs
 

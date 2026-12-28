@@ -1,0 +1,8 @@
+test "Blitz queue/svg_color"
+ok 1 size 160 140 1
+ok 2 host "expect" "pixels" "tests/blitz/queue/goldens/svg_color.png" "32" "1"
+ok 3 click css "#class"
+ok 4 click css "#style"
+ok 5 host "expect" "pixels" "tests/blitz/queue/goldens/svg_color-changed.png" "32" "1"
+ok 6 expect-law
+passed 6 of 6
