@@ -202,6 +202,21 @@ check(still[55] === 0 && still[56] === 0, 'with no focus a gamepad gives nothing
 const back = await page.turn(() => window.dispatchEvent(new Event('focus')));
 check(back[55] === (vector.get(55) | 8) >>> 0 && back[56] === 0, `what is held when the focus comes back is down with no press (${hex(back[55])} ${hex(back[56])})`);
 
+// ---- the two lists of key codes ----
+
+// controls.js gives the keys down, devices.js the releases: each key has the same bit in both.
+const codes_ = await page.evaluate(() => {
+  const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c);
+  const series = (prefix, first, count) => Array.from({ length: count }, (_, i) => prefix + (first + i));
+  return [...letters, ...series('Digit', 0, 10), ...series('Numpad', 0, 10), ...series('F', 1, 24), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
+});
+await page.turn((all) => all.forEach((c) => key('keydown', c)), codes_);
+const held = await page.turn();
+const up = await page.turn((all) => all.forEach((c) => key('keyup', c)), codes_);
+const keyWords = (b, at) => b.slice(at, at + 4).map(hex).join(' ');
+eq(keyWords(held, 14), '0xffffffff 0xffffffff 0xffffffff 0x000fffff', 'all 116 keys are down');
+eq(keyWords(up, 37), keyWords(held, 14), 'each key that is down is released by the same bit');
+
 // ---- gamepad slots, the analog limits, another mapping ----
 
 // A new page: its slots are free.

@@ -11,9 +11,6 @@
 // `post(bytes)` takes the rumble and focus records of `Controls.port`. `fill(fixed, vsync, canvas,
 // width, height)` runs after controls.js filled words 14 to 36 of `fixed`. Its words are 37 to 182
 // (word i of the input block is word 14 + i of `fixed`), and bit 1 and up of word 36.
-// controls.js puts its key codes and its test for a text field on the global object. Without
-// controls.js (an app that reads only `Facts`), the service reads no key.
-//
 // Where the browser lacks something:
 // - Keyboard Map (none in Firefox and Safari; an empty one counts as none): the label of a letter
 //   or writing key is learned from its `keydown`, so `labels!` has only the keys pressed so far.
@@ -30,7 +27,11 @@
 //   finger.
 // - The rotation words (38, 39) are 0.
 
-const KEYS_HOOK = Symbol.for('boink.keys');
+// A copy of the key codes and of the text field test of controls.js: an add-on has no `import`,
+// and controls.js has a size limit. device_web.mjs checks that both read the same keys.
+const series = (prefix, first, count) => Array.from({ length: count }, (_, i) => prefix + (first + i));
+const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...series('Digit', 0, 10), ...series('Numpad', 0, 10), ...series('F', 1, 12), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' '), ...series('F', 13, 12), ...'IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
+const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
 
 // Word indices in `fixed`, each 14 + the word of the input block.
 const FLAGS = 36, KEYS_RELEASED = 37, BUTTONS_RELEASED = 41, WHEEL = 42, NOTCHES = 45, SURFACE = 46,
@@ -141,9 +142,6 @@ function rumblePad(p, low, high, ms) {
   played?.catch(() => {});
 }
 
-// False without controls.js.
-const typing = (t) => !!globalThis[KEYS_HOOK]?.typing(t);
-
 // The element with the focus, through shadow roots.
 function focused() {
   let n = document.activeElement;
@@ -205,7 +203,6 @@ function focusAction(action) {
 }
 
 export function service(canvas, root) {
-  const keys = globalThis[KEYS_HOOK];
   // What is held. `down` has key bits, `mouse` button bits, `virtual` maps a pointer id to a
   // control number, and `touches` are the slots. `raw`: the buttons of the last mouse event.
   const down = new Set();
@@ -269,22 +266,20 @@ export function service(canvas, root) {
     if (layout !== null) layoutLines().then((text) => text !== layout && ((layout = text), labelCount++), () => {});
   }, false);
   document.addEventListener('visibilitychange', (e) => document.hidden && releaseAll(e.timeStamp));
-  if (keys) {
-    on('keydown', (e) => {
-      const bit = keys.KEYS.indexOf(e.code);
-      if (bit < 0 || e.isComposing || e.keyCode === 229 || keys.typing(e.composedPath()[0])) return;
-      const label = e.key.toLowerCase();
-      const plain = !(e.ctrlKey || e.altKey || e.metaKey);
-      if ((emptyMap || !navigator.keyboard?.getLayoutMap) && plain && WRITING_KEY.test(e.code) && [...label].length === 1 && label !== ' ' && (/\p{L}/u.test(label) || !e.shiftKey) && learned.get(e.code) !== label) {
-        learned.set(e.code, label);
-        labelCount++;
-      }
-      if (e.repeat || down.has(bit)) return;
-      down.add(bit);
-      change(bit, true, e.timeStamp);
-    });
-    on('keyup', (e) => releaseKey(keys.KEYS.indexOf(e.code), e.timeStamp));
-  }
+  on('keydown', (e) => {
+    const bit = KEYS.indexOf(e.code);
+    if (bit < 0 || e.isComposing || e.keyCode === 229 || typing(e.composedPath()[0])) return;
+    const label = e.key.toLowerCase();
+    const plain = !(e.ctrlKey || e.altKey || e.metaKey);
+    if ((emptyMap || !navigator.keyboard?.getLayoutMap) && plain && WRITING_KEY.test(e.code) && [...label].length === 1 && label !== ' ' && (/\p{L}/u.test(label) || !e.shiftKey) && learned.get(e.code) !== label) {
+      learned.set(e.code, label);
+      labelCount++;
+    }
+    if (e.repeat || down.has(bit)) return;
+    down.add(bit);
+    change(bit, true, e.timeStamp);
+  });
+  on('keyup', (e) => releaseKey(KEYS.indexOf(e.code), e.timeStamp));
 
   const controlOf = (e) => {
     const value = e.composedPath().find((n) => n.dataset?.control !== undefined)?.dataset.control;

@@ -4,16 +4,14 @@
 // add-on `controls`) before the first turn of the frame loop.
 
 // The keys of core Controls in the order of its bits (the W3C `code` names).
-const digits = (p) => [...'0123456789'].map((d) => p + d);
-const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...digits('Digit'), ...digits('Numpad'), ...Array.from({ length: 12 }, (_, i) => 'F' + (i + 1)), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24 IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
+const series = (prefix, first, count) => Array.from({ length: count }, (_, i) => prefix + (first + i));
+const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...series('Digit', 0, 10), ...series('Numpad', 0, 10), ...series('F', 1, 12), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' '), ...series('F', 13, 12), ...'IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
 // A text field: its keys are typing, not the game's.
 const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
-// devices.js reads these. A global, because an add-on has no `import`.
-globalThis[Symbol.for('boink.keys')] = { KEYS, typing };
 
 // The keys that scroll a page: the surface keeps them for the game while it has the focus or the
 // pointer lock. A chord with Control, Alt or Meta stays the browser's.
-const SCROLL = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']);
+const SCROLL = /^(Space|Home|End|Page(Up|Down)|Arrow\w+)$/;
 
 // The facts of core Controls since the loop started: the keys of the page and the pointer, with
 // `canvas()` the surface element. `put(f, vsync, c, width, height)` writes words 14 to 36 of
@@ -30,7 +28,7 @@ export function controls(canvas) {
     const t = e.composedPath()[0];
     if (i < 0 || e.isComposing || e.keyCode === 229 || typing(t)) return;
     const c = canvas();
-    if (c && SCROLL.has(e.code) && !(e.ctrlKey || e.altKey || e.metaKey) && (t === c || document.pointerLockElement)) e.preventDefault();
+    if (c && SCROLL.test(e.code) && !(e.ctrlKey || e.altKey || e.metaKey) && (t === c || document.pointerLockElement)) e.preventDefault();
     if (!e.repeat) pressed[i >> 5] |= 1 << (i & 31);
     down[i >> 5] |= 1 << (i & 31);
   });
@@ -60,7 +58,7 @@ export function controls(canvas) {
   on('pointerout', (e) => e.relatedTarget || (seen = false));
   // No capture: the blur of the window, not that of an element.
   on('blur', () => (down.fill(0), release()), false);
-  document.addEventListener('visibilitychange', () => document.hidden && (down.fill(0), release()));
+  on('visibilitychange', () => document.hidden && (down.fill(0), release()));
   return (f, vsync, c, width, height) => {
     const r = c?.getBoundingClientRect();
     const [sx, sy, left, top] = r?.width && r.height ? [width / r.width, height / r.height, r.left, r.top] : [devicePixelRatio, devicePixelRatio, 0, 0];
