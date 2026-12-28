@@ -30,10 +30,9 @@
 // ran since the last turn (an `Idle` loop starts again then), x.frame(P) runs one turn with the
 // 10 words at P: [ptr, len] of `fixed`, `events`, `readbacks` and `mail`, js_alloc blocks, then
 // the ns of the last call (a check host reports them). The call takes the last three lists
-// ([0, 0]: empty). `fixed` stays the loop's, unless Roc keeps it (a `Controls` in the model): then
-// the next turn takes a new block. An `Idle` loop asks no animation frame until runtime.js tells it
+// ([0, 0]: empty). `fixed` stays the loop's. An `Idle` loop asks no animation frame until runtime.js tells it
 // of an update. The answer: [commands ptr, len, 1 Continue, on_arrival, 1 when the turn refreshed
-// the view (`changed`), 1 when Roc kept `fixed`].
+// the view (`changed`)].
 //
 // Host services (packages/core/Audio.roc and Controls.roc `port`). `ports` on the object
 // `root[Symbol.for('boink.services')]` is a Map from a port, 0x80000000 or above, to
@@ -713,8 +712,8 @@ function loop(x, guarded, apply, env, s) {
   const [np, nl] = new Uint32Array(mem(), spec, 2);
   const surface = text8.decode(new Uint8Array(mem(), np, nl));
   const desc = x.js_alloc(40);
-  // The block of `Frame.Raw.fixed`; 0 when the next turn takes a new one.
-  let fixedAt = 0;
+  // The block of `Frame.Raw.fixed`.
+  const fixedAt = x.js_alloc(4 * FIXED_WORDS);
   const fixed = new Uint32Array(FIXED_WORDS);
   // A check build (the export `debug_on`) keeps the error scopes on its frame lists.
   const scoped = !!x.debug_on;
@@ -785,7 +784,6 @@ function loop(x, guarded, apply, env, s) {
     new Float32Array(fixed.buffer, 48, 1)[0] = devicePixelRatio;
     facts?.(fixed, !n, c || null, width, height);
     for (const service of ports.values()) service.fill(fixed, !n, c || null, width, height);
-    fixedAt ||= x.js_alloc(4 * FIXED_WORDS);
     new Uint32Array(mem(), fixedAt, words).set(fixed.subarray(0, words));
     const lists = [[fixedAt, 4 * words], put(s.reports.splice(0)), put(s.arrived.splice(0)), put(s.mail.splice(0))];
     // The view is made after the last js_alloc, which may grow the memory.
@@ -794,8 +792,7 @@ function loop(x, guarded, apply, env, s) {
     const r = guarded(() => x.frame(desc));
     if (r === false) return false;
     L.cpu = Math.round((performance.now() - called) * 1e6);
-    const [cp, cl, run, onArrival, drew, kept] = new Uint32Array(mem(), r, 6);
-    if (kept) fixedAt = 0;
+    const [cp, cl, run, onArrival, drew] = new Uint32Array(mem(), r, 5);
     L.idle = !run;
     L.want = !!onArrival;
     if (cl > 4) submit(new Uint8Array(mem(), cp, cl), n > 0);
