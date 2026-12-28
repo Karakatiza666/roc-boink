@@ -44,7 +44,7 @@
 //!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
 //!   Services (150 opens and waits, 151 closes, 152 one message and its answer) run the app's
 //!   `roc_service` on threads of their own; no frame list sends to them yet.
-//! - **GPU kinds** (120 to 131, 136 to 138; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
+//! - **GPU kinds** (120 to 138; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
 //!   and macOS (and their recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
 //!   GPU thread, wgpu-native loaded at the first kind), reached through the table
 //!   `boink_gpu_api`: Android links `libboink_gpu.a` (a weak reference), macOS loads
@@ -753,11 +753,10 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             const id = jobs.askPort(i.id, num, body) orelse return answer(12, 0, "");
             return jobWait(i, id);
         },
-        // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
-        // 136 `Gpu.submit!` and `Gpu.send!`, 137 `Gpu.limits!` and 138 `Gpu.wait!` go with them.
-        120...131, 136...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
+        // The kinds of core `GpuDevice`, `Gpu` and `Render` (hostlib/gpu/api.zig).
+        120...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
         // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
-        132...135, 139, 143...149, 153...157, 159 => return answer(3, 0, not_here),
+        139, 143...149, 153...157, 159 => return answer(3, 0, not_here),
         // core `Facts`: what the host can do. A fact that is 0 is left out.
         158 => {
             var buf: [64]u8 = undefined;
