@@ -168,7 +168,9 @@ const levels = await page.evaluate(async () => {
   const [{ assets }, { gpu }] = await Promise.all([import('/_boink/assets.js'), import('/_boink/gpu.js')]);
   const root = document.createElement('div');
   const streams = { '=gpu': gpu(new Map(), '', root, null, none.signal) };
-  const h = assets(new Map(), '', root, null, none.signal, () => Promise.reject(new Error('none')), streams);
+  // assets.js asks for pictures.js, which has the mip levels, and for game.js, which this page lacks.
+  const addon = (name) => (name === 'pictures' ? import('/_boink/pictures.js') : Promise.reject(new Error('none')));
+  const h = assets(new Map(), '', root, null, none.signal, addon, streams);
   const call = (k, n, text, body) => streams['=gpu'](k, n, text, body, null, none);
   await call(120, 0, '', new Uint8Array());
   const { env } = streams['=gpu'];

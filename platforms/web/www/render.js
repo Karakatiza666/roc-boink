@@ -16,8 +16,6 @@
 // MARK is the text that `boink build` finds in the wasm (zig/boink/src/site.zig `render_mark`).
 
 const text8 = new TextDecoder();
-// Ids of the render kinds: above those of gpu.js (1, 2, ...), in one handle table.
-const IDS = 2 ** 30;
 const WRAP = { Clamp: 'clamp-to-edge', Repeat: 'repeat', Mirror: 'mirror-repeat' };
 const COMPARE = { Less: 'less', LessEqual: 'less-equal', Equal: 'equal', GreaterEqual: 'greater-equal', Greater: 'greater', NotEqual: 'not-equal', Always: 'always', Never: 'never' };
 const VERTEX = { F32: 'float32', F32x2: 'float32x2', F32x3: 'float32x3', F32x4: 'float32x4', U32: 'uint32', U8x4: 'uint8x4', U8x4Norm: 'unorm8x4', U16x2: 'uint16x2', U16x2Norm: 'unorm16x2', I16x2Norm: 'snorm16x2', I16x4Norm: 'snorm16x4' };
@@ -34,99 +32,27 @@ const SLOT = {
 const TOPOLOGY = { Triangles: 'triangle-list', TriangleStrip: 'triangle-strip', Lines: 'line-list', Points: 'point-list' };
 const blend = (srcFactor, dstFactor, alphaSrc) => ({ color: { srcFactor, dstFactor }, alpha: { srcFactor: alphaSrc, dstFactor } });
 const BLEND = { Alpha: blend('src-alpha', 'one-minus-src-alpha', 'one'), Premultiplied: blend('one', 'one-minus-src-alpha', 'one'), Add: blend('one', 'one', 'one') };
-const states = new WeakMap();
-const stateOf = (env) => {
-  let s = states.get(env.h);
-  if (!s) states.set(env.h, (s = { next: IDS, pipes: new Map(), watch: null }));
-  return s;
-};
-
-// Run `f()` in a validation and out-of-memory error scope: its answer, or 9 or 8. The scopes end
-// before the first `await`, so they have only the errors of the calls that `f` makes at once.
-// Several `scoped` can run at the same time.
-async function scoped(d, f) {
-  d.pushErrorScope('out-of-memory');
-  d.pushErrorScope('validation');
-  let r;
-  try {
-    r = f();
-  } catch (e) {
-    r = [9, e?.message || String(e)];
-  }
-  const scopes = [d.popErrorScope(), d.popErrorScope()];
-  r = await Promise.resolve(r).catch((e) => [9, e?.message || String(e)]);
-  const [v, m] = await Promise.all(scopes);
-  if (m) return [8, m.message];
-  return v ? [9, v.message] : r;
-}
+// The pipelines of each handle table: the promise of the answer by shape.
+const pipes = new WeakMap();
 
 // Kinds 132 to 135: the answer [status, text, body, num]. Every object has the owner App. The
 // entry has the name of game.js's, so gpu.js routes to either with one call.
 export async function game(k, num, text, body, ac, env) {
-  const s = stateOf(env);
+  if (!pipes.has(env.h)) pipes.set(env.h, new Map());
   const d = await env.device();
   if (Array.isArray(d)) return d;
   if (env.lost()) return [11, env.lost()];
-  if (k === 133) return target(d, env, s, text.split('\t')[0], ac);
-  const add = (x) => {
-    env.h.set(++s.next, ((x.owner = 'app'), x));
-    return [200, '', undefined, s.next];
-  };
-  if (k === 134) return pipelines(d, env, s, add, num, body);
+  if (k === 133) return env.surface(d, text.split('\t')[0], ac, navigator.gpu.getPreferredCanvasFormat());
+  const add = (x) => [200, '', undefined, env.add(x, 'app')];
+  if (k === 134) return pipelines(d, env, add, num, body);
   if (k === 135) return group(d, env, add, num, Number(text), body);
   const [filter, u, v, w, compare, aniso, lo, hi] = text.split('\t');
   const f = filter.toLowerCase();
-  return scoped(d, () => add({ kind: 'sampler', obj: d.createSampler({ magFilter: f, minFilter: f, mipmapFilter: f, addressModeU: WRAP[u], addressModeV: WRAP[v], addressModeW: WRAP[w], compare: COMPARE[compare], maxAnisotropy: +aniso, lodMinClamp: +lo, lodMaxClamp: +hi }) }));
-}
-
-// Kind 133: the canvas itself is the target, so a pass draws into it with no copy. The record
-// is a surface of gpu.js with `t` (the format) and no storage texture, so 127 frees it and 129
-// waits for a new size. The canvas takes a new size at the next pass that draws into it.
-async function target(d, env, s, name, ac) {
-  const shown = (id, x) => (x.t ? [200, `${x.w}\t${x.h}\t${x.t}`, undefined, id] : [9, `"${name}" is a Storage surface`]);
-  const have = () => env.names.get(name);
-  if (have() !== undefined) return shown(have(), env.h.get(have()));
-  const find = () => env.root.querySelector(`canvas[data-gpu="${CSS.escape(name)}"]`);
-  while (!(find()?.clientWidth > 0 && find().clientHeight > 0)) {
-    if (ac.signal.aborted) return [2];
-    await new Promise((r) => requestAnimationFrame(r));
-  }
-  if (have() !== undefined) return shown(have(), env.h.get(have()));
-  const canvas = find();
-  const ctx = canvas.getContext('webgpu');
-  if (!ctx) return [9, `the canvas "${name}" has another context`];
-  const t = navigator.gpu.getPreferredCanvasFormat();
-  ctx.configure({ device: d, format: t, usage: GPUTextureUsage.RENDER_ATTACHMENT, alphaMode: 'opaque' });
-  const r = canvas.getBoundingClientRect();
-  const x = { kind: 'surface', name, canvas, ctx, t, w: Math.max(1, Math.round(r.width * devicePixelRatio)), h: Math.max(1, Math.round(r.height * devicePixelRatio)), waiters: [], owned: [], owner: 'app' };
-  [canvas.width, canvas.height] = [x.w, x.h];
-  x.ro = new ResizeObserver(([e]) => {
-    const b = e.devicePixelContentBoxSize?.[0];
-    const w = Math.max(1, b ? b.inlineSize : Math.round(e.contentRect.width * devicePixelRatio));
-    const h = Math.max(1, b ? b.blockSize : Math.round(e.contentRect.height * devicePixelRatio));
-    if (w === x.w && h === x.h) return;
-    [x.w, x.h] = [w, h];
-    env.fit(x);
-    for (const f of x.waiters.splice(0)) f();
-  });
-  try {
-    x.ro.observe(canvas, { box: 'device-pixel-content-box' });
-  } catch {
-    x.ro.observe(canvas);
-  }
-  const id = ++s.next;
-  env.h.set(id, x);
-  env.names.set(name, id);
-  // A surface whose element goes is freed, with what it owns.
-  s.watch ??= new MutationObserver(() => {
-    for (const sid of [...env.names.values()]) if (!env.h.get(sid).canvas.isConnected) env.free(sid);
-  });
-  s.watch.observe(env.root, { childList: true, subtree: true });
-  return shown(id, x);
+  return env.scoped(d, () => add({ kind: 'sampler', obj: d.createSampler({ magFilter: f, minFilter: f, mipmapFilter: f, addressModeU: WRAP[u], addressModeV: WRAP[v], addressModeW: WRAP[w], compare: COMPARE[compare], maxAnisotropy: +aniso, lodMinClamp: +lo, lodMaxClamp: +hi }) }));
 }
 
 // Kind 134: every shape of `body`, or the first error in their order.
-async function pipelines(d, env, s, add, count, body) {
+async function pipelines(d, env, add, count, body) {
   const v = new DataView(body.buffer, body.byteOffset, body.byteLength);
   const shapes = [];
   for (let at = 0; at < body.length; ) {
@@ -137,29 +63,29 @@ async function pipelines(d, env, s, add, count, body) {
     at = end;
   }
   if (shapes.length !== count) return [9, `${shapes.length} shapes for ${count}`];
-  const answers = await Promise.all(shapes.map(([source, layout]) => cached(d, env, s, add, source, layout)));
+  const answers = await Promise.all(shapes.map(([source, layout]) => cached(d, env, pipes.get(env.h), add, source, layout)));
   const bad = answers.findIndex((a) => a[0] !== 200);
   if (bad >= 0) return count > 1 ? [answers[bad][0], `shape ${bad}: ${answers[bad][1]}`] : answers[bad];
   return [200, '', new Uint8Array(new Uint32Array(answers.map((a) => a[3])).buffer)];
 }
 
-// The pipeline of a shape. `s.pipes` keeps the promise of the answer, so two calls at the same time
+// The pipeline of a shape. `known` keeps the promise of the answer, so two calls at the same time
 // with equal shapes give one pipeline.
-async function cached(d, env, s, add, source, layout) {
+async function cached(d, env, known, add, source, layout) {
   const key = `${layout}\0${source}`;
-  const old = s.pipes.get(key);
+  const old = known.get(key);
   const have = old && (await old);
   if (have && env.h.has(have[3])) return have;
-  if (s.pipes.get(key) !== old) return cached(d, env, s, add, source, layout);
-  const made = pipeline(d, add, source, layout);
-  s.pipes.set(key, made);
+  if (known.get(key) !== old) return cached(d, env, known, add, source, layout);
+  const made = pipeline(d, env, add, source, layout);
+  known.set(key, made);
   const answer = await made;
-  if (answer[0] !== 200) s.pipes.delete(key);
+  if (answer[0] !== 200) known.delete(key);
   return answer;
 }
 
 // A render pipeline with explicit bind group layouts (for dynamic offsets).
-function pipeline(d, add, source, layout) {
+function pipeline(d, env, add, source, layout) {
   const o = { buffer: [], target: [], groups: [], samples: [1], bias: [0, 0] };
   for (const line of layout.split('\n')) {
     const [tag, ...v] = line.split('\t');
@@ -170,7 +96,7 @@ function pipeline(d, add, source, layout) {
     else o[tag] = v;
   }
   if (o.target.some(([format]) => format === 'Rg11b10Float') && !d.features.has('rg11b10ufloat-renderable')) return [3, 'a Rg11b10Float target: not on this device'];
-  return scoped(d, () => {
+  return env.scoped(d, () => {
     const module = d.createShaderModule({ code: source });
     const stages = { Vertex: GPUShaderStage.VERTEX, Fragment: GPUShaderStage.FRAGMENT, Both: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT };
     const resource = (kind, size, dynamic) => (kind === 'Uniform' ? { buffer: { type: 'uniform', minBindingSize: +size, hasDynamicOffset: dynamic === '1' } } : kind === 'Storage' ? { buffer: { type: 'read-only-storage', minBindingSize: +size } } : SLOT[kind][0]);
@@ -226,7 +152,7 @@ function group(d, env, add, id, index, body) {
   // When gpu.js replaces a texture of the group (`follow!`), it sets `obj` to null. The next list
   // that binds the group calls `make`.
   const make = () => d.createBindGroup({ layout: p.layouts[index], entries: entries.map(({ binding, resource }) => ({ binding, resource: resource() })) });
-  return scoped(d, () => add({ kind: 'group', obj: make(), make, dynamic, uses: entries.map((e) => e.x) }));
+  return env.scoped(d, () => add({ kind: 'group', obj: make(), make, dynamic, uses: entries.map((e) => e.x) }));
 }
 
 // The view of texture `x` for a slot of `kind`. An array slot and a depth slot of a texture with a

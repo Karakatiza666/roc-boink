@@ -3,7 +3,8 @@
 // and 138 (a command list from a task, and the wait for a sent one), kind 137 (the limits) and the
 // frame loop of an app with a `game` (kind 0, from runtime.js), and gives it its handle table:
 // `game(k, num, text, body, ac, env)`, env `{ h, get, device, names, free, addon, task, lost,
-// root }`. An app with neither loads none of it. The
+// root }`. An app with neither loads none of it. A list of `Gpu.send!` and kind 138 go on to
+// send.js, which a page loads at the first one. The
 // render records of a list are checked and encoded by render.js, which only an app that draws has.
 //
 // A list runs whole or not at all (R12): every record is checked before the first is encoded.
@@ -54,9 +55,6 @@ const pad4 = (n) => Math.ceil(n / 4) * 4;
 const pow2 = (n) => 2 ** Math.ceil(Math.log2(Math.max(n, 256)));
 const wide = (n) => [n % 2 ** 32, Math.floor(n / 2 ** 32)];
 const utf8 = new TextEncoder();
-// The bytes of a texel, or of a block of 4x4 texels (`blockSide`).
-const TEXEL = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, 'bgra8unorm-srgb': 4, rg16float: 4, rgba16float: 8, rg11b10ufloat: 4, r32float: 4, rgba32float: 16, 'bc5-rg-unorm': 16, 'bc7-rgba-unorm': 16, 'bc7-rgba-unorm-srgb': 16, 'astc-4x4-unorm': 16, 'astc-4x4-unorm-srgb': 16 };
-const blockSide = (format) => (/^(bc|astc)/.test(format) ? 4 : 1);
 // The words of `Frame.Raw.fixed`, and those that a page without host services sends.
 const FIXED_WORDS = 200;
 const BASE_WORDS = 37;
@@ -70,8 +68,8 @@ const text8 = new TextDecoder();
 // The render records (BeginPass to SetScissor) of the add-on `render` (render.js); null on a page
 // without it: an app with no core Render, `sampler!` or `target!`.
 let renderer = null;
-// The facts of core Controls, of the add-on `controls` (controls.js); null as `renderer` is.
-let reader = null;
+// The add-on `controls` (controls.js), the facts of core Controls; null as `renderer` is.
+let controls = null;
 // Makes the host service of the devices, of the add-on `devices` (devices.js); null as `renderer` is.
 let devices = null;
 const states = new WeakMap();
@@ -92,7 +90,7 @@ const stateOf = (env) => {
 
 export async function game(k, num, text, body, ac, env) {
   renderer ??= await env.addon('render').then((m) => m.records, () => null);
-  reader ??= await env.addon('controls').then((m) => m.controls, () => null);
+  controls ??= await env.addon('controls').catch(() => null);
   devices ??= await env.addon('devices').then((m) => m.service, () => null);
   const s = stateOf(env);
   if (!k) return loop(num, text, body, env, s);
@@ -240,9 +238,10 @@ function check(b, d, env, arrival, memo) {
       const t = tex?.obj;
       if (!t) return bad(`stale or wrong texture ${arg(0)}`);
       const [x, y, w, h, bpr, level, layer] = [arg(1), arg(2), arg(3), arg(4), arg(5), arg(7), arg(8)];
-      const side = blockSide(t.format);
+      // gpu.js keeps the size of a texel, or of a block of 4x4 texels, on the handle.
+      const { side, px } = tex;
       // The bytes of a row of texels, or of a row of blocks, and the rows.
-      const row = (w / side) * TEXEL[t.format];
+      const row = (w / side) * px;
       const rows = h / side;
       if (!row || !(t.usage & GPUTextureUsage.COPY_DST) || t.dimension !== '2d' || t.sampleCount !== 1) return bad(`texture ${arg(0)}: a 2D color texture with CopyDst and one sample`);
       if (level >= t.mipLevelCount || layer >= t.depthOrArrayLayers) return bad(`level ${level} and layer ${layer} of a texture with ${t.mipLevelCount} levels and ${t.depthOrArrayLayers} layers`);
@@ -610,33 +609,7 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
   return jobs;
 }
 
-// The GPU time of a sent list: `mark` puts a timestamp at its start and its end, `ns()` (after
-// the submit) gives the time between them, or 0 when the device wrote none.
-function timer(d) {
-  const q = d.createQuerySet({ type: 'timestamp', count: 2 });
-  // QUERY_RESOLVE | COPY_SRC, and MAP_READ | COPY_DST.
-  const [a, b] = [516, 9].map((usage) => d.createBuffer({ size: 16, usage }));
-  return {
-    mark(e, end) {
-      e.beginComputePass({ timestampWrites: { querySet: q, [end ? 'endOfPassWriteIndex' : 'beginningOfPassWriteIndex']: end } }).end();
-      if (end) e.resolveQuerySet(q, 0, 2, a, 0), e.copyBufferToBuffer(a, 0, b, 0, 16);
-    },
-    ns: () => b.mapAsync(1).then(() => {
-      const [from, to] = new BigUint64Array(b.getMappedRange());
-      b.destroy();
-      return Number(to - from);
-    }, () => 0),
-  };
-}
-
-// Forget the ticket of a list that nobody waits for: its error is still told.
-function drop(m, id) {
-  m.get(id)?.p.then(([status, why]) => status === 200 || console.error(`boink: Gpu list not waited for: ${why}`));
-  m.delete(id);
-}
-
-// Kinds 136 to 138 from a task: the answer [status, text, body, num]. `env.task.sent`: the sent
-// lists of the task by ticket, { p: the answer of kind 138, ok: ended, reads, sc: its scope }.
+// Kinds 136 to 138 from a task: the answer [status, text, body, num].
 async function task(k, num, body, ac, env, s) {
   const d = await env.device();
   if (Array.isArray(d)) return d;
@@ -646,37 +619,30 @@ async function task(k, num, body, ac, env, s) {
     const lines = [['storage_buffers', l.maxStorageBuffersPerShaderStage], ['storage_binding', l.maxStorageBufferBindingSize], ['buffer', l.maxBufferSize], ['storage_offset', 256], ['workgroups', l.maxComputeWorkgroupsPerDimension], ['invocations', l.maxComputeInvocationsPerWorkgroup], ['workgroup_bytes', l.maxComputeWorkgroupStorageSize], ['readback_bytes', READ_BYTES], ['readback_records', READ_RECORDS], ['indirect', 1], ['timestamps', +d.features.has('timestamp-query')], ['bc', +d.features.has('texture-compression-bc')], ['astc', +d.features.has('texture-compression-astc')], ['rg11b10', +d.features.has('rg11b10ufloat-renderable')], ['texture_2d', l.maxTextureDimension2D], ['layers', l.maxTextureArrayLayers]];
     return [200, lines.map((x) => x.join(' ')).join('\n')];
   }
-  const m = (env.task.sent ??= new Map());
-  if (k === 138) {
-    const x = m.get(num);
-    if (!x) return [9, `stale or wrong ticket ${num}`];
-    const a = await x.p;
-    m.delete(num);
-    return a;
-  }
-  // `send!` (`num`: ahead) waits for its place: for the oldest list of `num` unfinished ones.
-  let open;
-  while (num && !ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {
-    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener('abort', r, { once: true }))]);
-  }
-  // A canceled task sends nothing (nothing below waits before the submit).
-  if (ac.signal.aborted) return [2];
-  const c = check(body, d, env, false);
-  if (env.lost()) return [11, env.lost()];
-  if (!c.plan) return [c.status, `command ${c.at}: ${c.why}`];
-  if (c.reports.length) return [9, c.reports[0]];
+  // `num` is 0 for `submit!`.
+  if (k === 138 || num) return (await env.addon('send')).send(k, num, ac, env, s, d, (time) => submitted(d, env, s, body, time));
+  const [answer, sent] = submitted(d, env, s, body);
+  // The runtime ends the wait of a canceled task.
+  return answer ?? sent.p;
+}
+
+// Check and submit list `b` of a task: [the answer of a bad list], or [null, { p, reads }] with `p`
+// the promise of the answer "BUSY_NS\tEXACT" and the reads. `time`: the timer of send.js.
+function submitted(d, env, s, b, time) {
+  const c = check(b, d, env, false);
+  if (env.lost()) return [[11, env.lost()]];
+  if (!c.plan) return [[c.status, `command ${c.at}: ${c.why}`]];
+  if (c.reports.length) return [[9, c.reports[0]]];
   // A task's own slab, not one of the ring: the task waits for it.
   const reads = c.plan.some((r) => r.op === 0x0208 || r.op === 0x0402);
   const slab = reads ? { buf: env.staging.take(d, c.readBytes + 8 * READ_RECORDS), busy: true } : null;
   c.split = -1;
   const sent = performance.now();
-  const time = num && d.features.has('timestamp-query') ? timer(d) : null;
-  const [job] = encode(s, d, env, body, c, 0, () => slab, true, time?.mark);
+  const [job] = encode(s, d, env, b, c, 0, () => slab, true, time?.mark);
   const stamped = time?.ns();
   // No wait may stay open on a lost device.
   s.gone ||= d.lost.then(() => s.open.forEach((end) => end([11, env.lost()])));
-  const x = { reads };
-  x.p = new Promise((end) => {
+  const p = new Promise((end) => {
     s.open.add(end);
     Promise.all([job.done, d.queue.onSubmittedWorkDone(), stamped]).then(([{ err, records }, , gpuNs]) => {
       // With no timestamps, the clock: from the later of the submit and the end of the one before.
@@ -689,18 +655,7 @@ async function task(k, num, body, ac, env, s) {
       end(err ? [err instanceof GPUOutOfMemoryError ? 8 : 9, `command 4294967295: ${err.message}`] : [200, gpuNs > 0 ? `${gpuNs}\t1` : `${ns}\t0`, listOf(records)]);
     }, () => end([11, env.lost()]));
   });
-  // `submit!`: the answer itself. The runtime ends the wait of a canceled task.
-  if (!num) return x.p;
-  x.p.then(() => {
-    x.ok = 1;
-    // At most 64 ended lists are kept: the oldest one with no read goes.
-    const ended = [...m].filter(([, y]) => y.ok);
-    if (ended.length > 64) drop(m, ended.find(([, y]) => !y.reads)?.[0]);
-  });
-  const sc = (x.sc = env.task.scopes.at(-1));
-  m.set(++s.n, x);
-  sc.gpu ||= sc.conns.push(() => m.forEach((y, id) => y.sc === sc && drop(m, id)));
-  return [200, '', undefined, s.n];
+  return [null, { p, reads }];
 }
 
 // The frame loop of instance exports `x`; `guarded` calls into it (false once it ended), `apply`
@@ -724,7 +679,7 @@ function loop(x, guarded, apply, env, s) {
     if (surface && !(node?.isConnected && node.dataset.gpu === surface)) node = env.root.querySelector(`canvas[data-gpu="${CSS.escape(surface)}"]`);
     return node;
   };
-  const facts = reader?.(canvas);
+  const facts = controls?.controls(canvas);
   // frame: the vsync turns so far. t, tp: the last vsync's time stamp and its performance.now().
   // stopped: an idle loop asks no animation frame; `wake` asks again after an update.
   const L = { frame: 0, arrivals: 0, t: 0, tp: 0, last: 0, gap: 0, cpu: 0, idle: false, stopped: false, want: false, soon: false, d: null, chain: null };
@@ -734,7 +689,7 @@ function loop(x, guarded, apply, env, s) {
   hub.lost = (port, why) => report(s, 0x8006, [port], why);
   hub.behind = (port, depth) => s.reports.push(new Uint32Array([0x38007, port, depth]));
   const ports = (hub.ports ??= new Map());
-  if (devices) ports.set(DEVICES_PORT, devices(canvas, env.root));
+  if (devices && controls) ports.set(DEVICES_PORT, devices(canvas, env.root, controls));
   // One Post to its service: the answer is mail. With no open port, it is refused. A host service
   // gives no mail.
   const send = (port, stamp, frame, bytes) => {

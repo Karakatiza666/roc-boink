@@ -47,12 +47,16 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/game.js'], type: 'text/javascript' };
     case '/render.js':
       return { files: ['platforms/web/www/render.js'], type: 'text/javascript' };
+    case '/send.js':
+      return { files: ['platforms/web/www/send.js'], type: 'text/javascript' };
     case '/controls.js':
       return { files: ['platforms/web/www/controls.js'], type: 'text/javascript' };
     case '/devices.js':
       return { files: ['platforms/web/www/devices.js'], type: 'text/javascript' };
     case '/assets.js':
       return { files: ['platforms/web/www/assets.js'], type: 'text/javascript' };
+    case '/pictures.js':
+      return { files: ['platforms/web/www/pictures.js'], type: 'text/javascript' };
     case '/text.js':
       return { files: ['platforms/web/www/text.js'], type: 'text/javascript' };
     case '/audio.js':
