@@ -111,10 +111,13 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
         try err.print(a, "boink: cannot start the export program {s}: {s}\n", .{ o.exe, @errorName(e) });
         return null;
     };
-    // It has nothing to save, so it needs no word to end.
-    defer p.child.kill(io);
     p.mr.init(a, io, p.buf.toStreams(), &.{ p.child.stdout.?, p.child.stderr.? });
-    defer p.mr.deinit();
+    // It has nothing to save, so it needs no word to end. The kill comes first: on Windows
+    // `deinit` waits for the reads of a live program, and they end only when it ends.
+    defer {
+        p.child.kill(io);
+        p.mr.deinit();
+    }
     const say = struct {
         fn f(al: Allocator, ioo: Io, e: *std.ArrayList(u8), opt: Options, page: []const u8, title: []const u8, text: []const u8) !void {
             const file = if (page.len == 0) app_pathm.name else try std.fmt.allocPrint(al, "{s}/Page.boink", .{page});
