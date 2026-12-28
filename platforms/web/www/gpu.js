@@ -86,8 +86,14 @@ function bindCache() {
   return c;
 }
 
-// The default view of the texture of handle `x`, made once for its texture.
-const view = (x) => (x.view ??= x.obj.createView());
+// The view of handle `x` for a kernel, made once for its texture. It has the dimension that the app
+// declared (`x.dim`). The default dimension of WebGPU depends on the count of layers: it is `2d` for
+// an array of one layer.
+const view = (x) => (x.view ??= x.obj.createView({ dimension: x.dim }));
+
+// The dimension of that view. WGSL has no storage cube, so a cube that a kernel writes is an array
+// of its faces.
+const viewDimension = (dim, layers, storage) => ({ D2: '2d', D2Array: '2d-array', D3: '3d' })[dim] ?? (storage ? '2d-array' : layers > 1 ? 'cube-array' : 'cube');
 
 export function gpu(files, prefix, root, module, signal, addon) {
   // The device (a promise of the GPUDevice, or of an answer when there is none), its loss.
@@ -240,7 +246,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
   // a new key, and render.js makes its bind groups again (`obj` null).
   function remade(x) {
     x.gen = (x.gen ?? 0) + 1;
-    x.view = null;
+    x.view = x.drawn = null;
     bcache.drop(x.id);
     for (const g of h.values()) if (g.kind === 'group' && g.uses.includes(x)) g.obj = null;
   }
@@ -427,6 +433,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     if (body.length && body.length !== len) return [9, `${body.length} bytes for a ${name} texture of ${len} bytes`];
     const make = (w, hh) => d.createTexture({ size: [w, hh, slices(0)], dimension: dim === 'D3' ? '3d' : '2d', format, mipLevelCount: mips, sampleCount: samples, usage: bits(+usage, TEX, GPUTextureUsage) | (body.length ? GPUTextureUsage.COPY_DST : 0) });
     const obj = make(w, hh);
+    const kernelDim = viewDimension(dim, layers, +usage & 2);
     const levels = [];
     if (body.length) {
       let off = 0;
@@ -437,8 +444,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
       for (let i = 1; generate && i < mips; i++) levels.push(halve(levels[i - 1], lv(w, i - 1), lv(hh, i - 1), slices(i - 1), dim === 'D3', px, name.endsWith('Srgb')));
       levels.forEach((l, i) => d.queue.writeTexture({ texture: obj, mipLevel: i }, l, { bytesPerRow: units(w, i) * px, rowsPerImage: units(hh, i) }, [units(w, i) * block, units(hh, i) * block, slices(i)]));
     }
-    if (follow) return [200, `${w}\t${hh}`, undefined, add({ kind: 'texture', obj, make, scale: follow[1] }, o, task)];
-    return [200, '', undefined, add({ kind: 'texture', obj }, o, task)];
+    if (follow) return [200, `${w}\t${hh}`, undefined, add({ kind: 'texture', obj, dim: kernelDim, make, scale: follow[1] }, o, task)];
+    return [200, '', undefined, add({ kind: 'texture', obj, dim: kernelDim }, o, task)];
   }
 
   // What the other add-ons of the page use. game.js and render.js get it with the task of the call,
