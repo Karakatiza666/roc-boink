@@ -8,9 +8,9 @@ Run after a change of a label or of the design (a second run writes the same byt
     .tmp/readme-header-venv/bin/pip install --only-binary=:all: fonttools==4.69.1 brotli==1.2.1 uharfbuzz==0.57.0
     .tmp/readme-header-venv/bin/python scripts/gen-readme-header.py
 
-The header has three pictures: `brand` over the full width, and below it `docs` and `tutorial`, each
-half as wide. README.md makes each one a link. A picture has a wide and a narrow drawing, and each
-drawing has the light and the dark colours of the site.
+The header has two pictures side by side, `docs` and `tutorial`. README.md makes each one a link. A
+picture has a wide and a narrow drawing, and each drawing has the light and the dark colours of the
+site. In the narrow drawings, a row with the logo and the name goes over both pictures.
 
 An SVG in an `<img>` cannot load a font, so all text is outlines of the site's font, which
 site/package-lock.json pins.
@@ -38,7 +38,6 @@ THEMES = {
     "light": {"bg": "#eef8fb", "ink": "#162346", "halo": "#fff"},
     "dark": {"bg": "#162346", "ink": "#eef8fb", "halo": "#000"},
 }
-MOTTO = "An unapologetic fusion of ideas"
 TITLE_WEIGHT = 900
 TITLE_TRACKING = -0.055  # em, as the title of the site's poster
 SUBTITLE_WEIGHT = 700
@@ -135,38 +134,30 @@ def document(width, height, body):
             f' viewBox="0 0 {width} {height}" preserveAspectRatio="none">{body}</svg>\n')
 
 
-def background(width, height, color, x=0):
-    return f'<rect x="{x}" width="{width}" height="{height}" fill="{color}"/>'
+def background(width, top, bottom, color):
+    """A band over the full width. It passes the left and right edge of the drawing by 2px. At a
+    fractional pixel ratio, such as 1.25, a browser mixes the page into the last pixel of a picture.
+    A band that ends at the edge makes that line between the two pictures easier to see."""
+    return f'<rect x="-2" y="{top}" width="{width + 4}" height="{bottom - top}" fill="{color}"/>'
 
 
-def brand(theme, narrow):
-    bg, ink, halo = theme["bg"], theme["ink"], theme["halo"]
-    if narrow:
-        width, height = 360, 60
-        return document(width, height, background(width, height, bg) + logo(16, 14, 32, halo)
-                        + line(62, 38, "Boink", 22, 800, ink, -0.02))
-    # The upper part of the two halves below.
-    width, height = 840, 68
-    half = width // 2
-    return document(width, height, background(half, height, ink) + background(half, height, bg, half)
-                    + logo(24, 20, 32, halo) + line(70, 43, "Boink", 21, 800, bg, -0.02)
-                    + line(half + 24, 42, MOTTO, 17, 700, ink))
+# The places in a drawing of one half, in px. `title` is x, y and size, `subtitle` is x, size, the y
+# of the last line and the distance of two lines, `disc` is the centre and the radius, `arrow` is the
+# length and the stroke width.
+WIDE = {"size": (420, 304), "title": (20, 152, 96), "subtitle": (24, 22, 271, 33),
+        "disc": (324, 202, 74), "arrow": (68, 9)}
+NARROW = {"size": (180, 273), "title": (12, 109, 41), "subtitle": (14, 17, 255, 25),
+          "disc": (126, 140, 41), "arrow": (42, 5.5)}
+NARROW_ROW_HEIGHT = 60
 
 
-# The places in a drawing of one half, in px. `title` is x, y and size, `subtitle` is x, size and the
-# y of each line, `disc` is the centre and the radius, `arrow` is the length and the stroke width.
-WIDE = {"size": (420, 236), "title": (20, 84, 96), "subtitle": (24, 22, (170, 203)),
-        "disc": (324, 134, 74), "arrow": (68, 9)}
-NARROW = {"size": (180, 188), "title": (12, 49, 41), "subtitle": (14, 17, (145, 170)),
-          "disc": (126, 80, 41), "arrow": (42, 5.5)}
-
-
-def half(title, subtitle_lines, paper, ink, places):
+def half(title, subtitle_lines, paper, ink, places, top):
     """One link: a title, a subtitle and an arrow in a disc. The title has the colour of the paper
-    where it is in the disc, as on the poster of the site (site/Poster.boink)."""
+    where it is in the disc, as on the poster of the site (site/Poster.boink). `top` is the
+    background and what the drawing has above the title."""
     width, height = places["size"]
     title_x, title_y, title_size = places["title"]
-    subtitle_x, subtitle_size, baselines = places["subtitle"]
+    subtitle_x, subtitle_size, last_baseline, line_height = places["subtitle"]
     cx, cy, radius = places["disc"]
     data, _ = outline(title, title_size, TITLE_WEIGHT, TITLE_TRACKING)
 
@@ -174,27 +165,46 @@ def half(title, subtitle_lines, paper, ink, places):
     title_at = f'href="#title" x="{title_x}" y="{title_y}"'
     body = [
         f'<defs><path id="title" d="{data}"/><clipPath id="disc">{circle}/></clipPath></defs>',
-        background(width, height, paper),
+        top,
         f'<use {title_at} fill="{ink}"/>',
         f'{circle} fill="{ink}"/>',
         f'<g clip-path="url(#disc)"><use {title_at} fill="{paper}"/></g>',
         arrow(cx, cy, *places["arrow"], paper),
     ]
-    body += [underlined(subtitle_x, y, text, subtitle_size, ink) for y, text in zip(baselines, subtitle_lines, strict=True)]
+    for lines_below, text in enumerate(reversed(subtitle_lines)):
+        body.append(underlined(subtitle_x, last_baseline - lines_below * line_height, text, subtitle_size, ink))
     return document(width, height, "".join(body))
 
 
 def docs(theme, narrow):
-    return half("Docs", ("The language,", "each platform"), theme["ink"], theme["bg"], NARROW if narrow else WIDE)
+    paper, ink, halo = theme["ink"], theme["bg"], theme["halo"]
+    places = NARROW if narrow else WIDE
+    width, height = places["size"]
+    if narrow:
+        # The row has the colour of the tutorial half, whose drawing continues it. The two colours do
+        # not overlap, because the lower one would show at the edge of the drawing.
+        top = (background(width, -2, NARROW_ROW_HEIGHT, theme["bg"])
+               + background(width, NARROW_ROW_HEIGHT, height + 2, paper)
+               + logo(16, 14, 32, halo) + line(62, 38, "Boink", 22, 800, theme["ink"], -0.02))
+    else:
+        top = (background(width, -2, height + 2, paper)
+               + logo(24, 20, 32, halo) + line(70, 43, "Boink", 21, 800, ink, -0.02))
+    return half("Docs", ("Building web,", "desktop and mobile", "apps and games"), paper, ink, places, top)
 
 
 def tutorial(theme, narrow):
-    return half("Tutorial", ("Short lessons,", "one by one"), theme["bg"], theme["ink"], NARROW if narrow else WIDE)
+    paper, ink = theme["bg"], theme["ink"]
+    places = NARROW if narrow else WIDE
+    width, height = places["size"]
+    top = background(width, -2, height + 2, paper)
+    if not narrow:
+        top += line(24, 42, "An unapologetic fusion of ideas", 17, 700, ink)
+    return half("Tutorial", ("Short lessons,", "one by one"), paper, ink, places, top)
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for draw in (brand, docs, tutorial):
+    for draw in (docs, tutorial):
         for theme_name, theme in THEMES.items():
             for narrow in (False, True):
                 name = f"{draw.__name__}{'-narrow' if narrow else ''}-{theme_name}.svg"

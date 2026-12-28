@@ -1,19 +1,14 @@
 <p><a
   href="https://karakatiza666.github.io/roc-boink/"><picture><source
-  media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="assets/readme/brand-narrow-dark.svg"><source
-  media="(max-width: 1011px)" srcset="assets/readme/brand-narrow-light.svg"><source
-  media="(prefers-color-scheme: dark)" srcset="assets/readme/brand-dark.svg"><img
-  src="assets/readme/brand-light.svg" alt="Boink, an unapologetic fusion of ideas" width="100%" align="top"></picture></a><a
-  href="https://karakatiza666.github.io/roc-boink/"><picture><source
   media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="assets/readme/docs-narrow-dark.svg"><source
   media="(max-width: 1011px)" srcset="assets/readme/docs-narrow-light.svg"><source
   media="(prefers-color-scheme: dark)" srcset="assets/readme/docs-dark.svg"><img
-  src="assets/readme/docs-light.svg" alt="Docs: the language, each platform" width="50%" align="top"></picture></a><a
+  src="assets/readme/docs-light.svg" alt="Boink docs: building web, desktop and mobile apps and games" width="50%" align="top"></picture></a><a
   href="https://karakatiza666.github.io/roc-boink/tutorial/basics/hello"><picture><source
   media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="assets/readme/tutorial-narrow-dark.svg"><source
   media="(max-width: 1011px)" srcset="assets/readme/tutorial-narrow-light.svg"><source
   media="(prefers-color-scheme: dark)" srcset="assets/readme/tutorial-dark.svg"><img
-  src="assets/readme/tutorial-light.svg" alt="Tutorial: short lessons, one by one" width="50%" align="top"></picture></a></p>
+  src="assets/readme/tutorial-light.svg" alt="Boink tutorial: short lessons, one by one. An unapologetic fusion of ideas." width="50%" align="top"></picture></a></p>
 
 > /bɔɪŋk/: the sound two colliding black holes make.
 
