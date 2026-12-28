@@ -1287,12 +1287,12 @@ fn addMacosGpu(b: *std.Build) void {
 }
 
 /// `zig build macos-media` installs what an app that uses core Asset, Audio, Saves or TextRaster needs beside
-/// it into zig-out/macos-media: libboink_media.dylib (aarch64-macos, cross built from anywhere) and the
+/// it into zig-out/media/aarch64-macos: libboink_media.dylib (cross built from anywhere) and the
 /// licence texts of what is in it.
 fn addMacosMedia(b: *std.Build) void {
-    const step = b.step("macos-media", "Build libboink_media.dylib (aarch64-macos) and install it with its licence texts into zig-out/macos-media/");
+    const step = b.step("macos-media", "Build libboink_media.dylib (aarch64-macos) and install it with its licence texts into zig-out/media/aarch64-macos/");
     const lib = mediaLib(b, b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 15, .minor = 0, .patch = 0 } } }), .dynamic, null) orelse return;
-    const dir: std.Build.InstallDir = .{ .custom = "macos-media" };
+    const dir: std.Build.InstallDir = .{ .custom = "media/aarch64-macos" };
     step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_media.dylib").step);
     step.dependOn(&b.addInstallFileWithDir(b.path("hostlib/media/LICENSES.md"), dir, "LICENSES.md").step);
 }

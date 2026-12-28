@@ -18,7 +18,7 @@ pub const libs = [_][]const u8{ "libboink_gpu.dylib", "libwgpu_native.dylib" };
 pub const notices = "wgpu-native.md";
 
 /// A Mach-O program or universal file (the Linux test target of the platform is an ar archive).
-fn isMachO(data: []const u8) bool {
+pub fn isMachO(data: []const u8) bool {
     if (data.len < 4) return false;
     const magic = std.mem.readInt(u32, data[0..4], .little);
     return magic == 0xfeedfacf or magic == 0xbebafeca;

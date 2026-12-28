@@ -3202,7 +3202,7 @@ boink bundle --id=com.example.notes --version=1.0 --opt=size app.roc
 
 The other options are those of `boink build`, without `--output`: the output is always `NAME.app`.
 
-The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
+The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. An app that uses `Asset`, `TextRaster`, `Audio` or `Saves` gets `libboink_media.dylib` and its license list in the same way. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
 
 ### Sign and notarize
 

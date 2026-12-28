@@ -10,6 +10,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const macosgpu = @import("macosgpu.zig");
+const media = @import("media.zig");
 const schema = @import("schema.zig");
 const urlscheme = @import("urlscheme.zig");
 
@@ -141,6 +142,7 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
     const assets = try c.join(&.{ app_dir, "assets" });
     if (c.exists(assets)) try copyTree(c, assets, try c.join(&.{ resources, "assets" }), 0);
     if (macosgpu.needsLibs(bytes)) try placeGpu(c, o.sign, contents);
+    if (media.needsLibrary(bytes)) try placeMedia(c, o.sign, contents);
     if (icon) |png| try makeIcon(c, png, work, resources);
     try cwd.writeFile(c.io, .{ .sub_path = try c.join(&.{ contents, "Info.plist" }), .data = try infoPlist(c.a, .{
         .name = name,
@@ -335,6 +337,27 @@ fn placeGpu(c: Ctx, identity: []const u8, contents: []const u8) !void {
             return c.fail(&.{ "the app uses core GpuDevice, but boink build gave no ", file, " (see its message above)" });
         if (!is_notices) try sign(c, identity, to);
     }
+}
+
+/// `boink build` puts libboink_media, its license list and the assets beside the program: move
+/// them to their places in the bundle, and sign the library before the bundle.
+fn placeMedia(c: Ctx, identity: []const u8, contents: []const u8) !void {
+    const cwd = Io.Dir.cwd();
+    const frameworks = try c.join(&.{ contents, "Frameworks" });
+    try cwd.createDirPath(c.io, frameworks);
+    const library = media.library("arm64mac").?.name;
+    const to = try c.join(&.{ frameworks, library });
+    for ([_][2][]const u8{
+        .{ library, to },
+        .{ media.notices, try c.join(&.{ contents, "Resources", media.notices }) },
+    }) |file| cwd.rename(try c.join(&.{ contents, "MacOS", file[0] }), cwd, file[1], c.io) catch
+        return c.fail(&.{ "the app uses core Asset, TextRaster, Audio or Saves, but boink build gave no ", file[0], " (see its message above)" });
+    try sign(c, identity, to);
+    // The app's assets and those that its plugins made.
+    const assets = try c.join(&.{ contents, "MacOS", "assets" });
+    if (!c.exists(assets)) return;
+    try copyTree(c, assets, try c.join(&.{ contents, "Resources", "assets" }), 0);
+    try cwd.deleteTree(c.io, assets);
 }
 
 /// The pixels and the file name of each image that `iconutil` takes.
