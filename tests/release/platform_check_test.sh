@@ -57,7 +57,7 @@ for lost in targets/arm64mac/libhost.a targets/x64win/kernel32.lib; do
   mkdir -p "$stage/mutant"
   tar --zstd -xf "$pf" -C "$stage/mutant"
   rm "$stage/mutant/$lost"
-  tar --zstd -cf "$stage/mutant.tar.zst" -C "$stage/mutant" .
+  (cd "$stage/mutant" && tar --zstd -cf ../mutant.tar.zst *)
   if log=$(plugin_bundle_check "$stage/mutant.tar.zst" 2>&1); then die "mutant: plugin_bundle_check passed without $lost"; fi
   grep -qF "has no $lost" <<<"$log" || { printf '%s\n' "$log" >&2; die "mutant: wrong message without $lost"; }
 done
