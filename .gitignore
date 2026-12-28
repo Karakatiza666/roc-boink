@@ -44,3 +44,4 @@ opencode.json
 platforms/android/build/
 
 .claude/skills/
+.pnpm-store/
