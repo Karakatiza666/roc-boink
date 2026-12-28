@@ -3,8 +3,9 @@ import core.Frame
 import core.Gpu
 import core.GpuDevice
 import fx.Particles
+import input.Binding
+import input.Bindings
 import input.Mapper
-import input.Source
 import phys.Phys
 import phys.Sim
 import rbgpu.Rg
@@ -32,18 +33,26 @@ Types :: [].{
 # `Controls` as the controls of `Mapper.eval`, through `RoccoInput`.
 Act := [Jump].{
 	index : Act -> U64
-	index = |_| 0
+	index = |_| 8
 }
 
-jump : List(Source.Context(Act))
-jump = [{ name: "play", priority: 0, on: Bool.True, bindings: [Source.bind(Jump, Key(Space), Pressed)] }]
+keys : Bindings(Act)
+keys = Bindings.new([("jump", Jump)], [{ name: "play", modal: False, bindings: [Binding.on(Jump, Key(KeyD))] }])
 
-frame : Frame.Input
-frame = Frame.decode({ fixed: [1, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], events: [], readbacks: [], mail: [] })
+# A frame with KeyD held and pressed, or an arrival turn with nothing. Byte 52 is the turn, and
+# the keys that are down and pressed start at the bytes 56 and 88.
+frame_of : U8, U8 -> Frame.Input
+frame_of = |arrival, key| {
+	fixed = List.repeat(0.U8, 148).map_with_index(|_, i| if (i == 0) 1 else if (i == 52) arrival else if (i == 56 or i == 88) key else 0)
+	Frame.decode({ fixed, events: [], readbacks: [], mail: [] })
+}
 
-expect !Mapper.eval(Mapper.new({}), jump, frame.controls, frame.now_ns).first.pressed(Jump)
-
-expect !RoccoInput.eval(Mapper.new({}), jump, frame).first.pressed(Jump)
+# A vsync turn has the press. An arrival turn after it has the key held and no press.
+expect {
+	first = RoccoInput.actions(Mapper.new({}), keys, frame_of(0, 8))
+	second = RoccoInput.actions(first.mapper, keys, frame_of(7, 0))
+	first.first.pressed(Jump) and second.first.down(Jump) and !second.first.pressed(Jump) and !second.later.pressed(Jump)
+}
 
 # `Frame.Arrivals` as the mail of `Port.take`: only the answer of the port's own tag.
 mail : Frame.Arrivals
