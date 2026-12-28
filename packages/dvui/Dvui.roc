@@ -1176,7 +1176,8 @@ Dvui :: [].{
 	menu_item : List(Prop(s, Dvui.MenuItem)), List(View(s)) -> View(s)
 	menu_item = |props, children| View.node("menu_item", flat(props), children)
 
-	## The key hint drawn at the end of a `menu_item` ("Ctrl+S"); pair it with a `shortcut`.
+	## The key hint drawn at the end of a `menu_item` ("Ctrl+S"). It is only text and binds no
+	## key: add a `shortcut` with the same keys, outside the menu.
 	accel : Str -> Prop(s, w) where [w.accepts_menu : w -> {}]
 	accel = |t| Prop.static("accel", t)
 

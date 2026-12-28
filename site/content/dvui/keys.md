@@ -41,6 +41,30 @@ init! = |_args, _ctx| { last: "none", saves: 0, bold: 0, editing: True }
 
 A shortcut takes its key, so `keydown` does not get it. A text field with the focus takes the keys that it types, but a shortcut with `ctrl` still runs.
 
+## The key hint of a menu item
+
+`accel` of a `<menu_item>` is only text. The item draws it next to its title and binds no key. For the key to work, add a shortcut with the same keys:
+
+```boink Menu.boink
+<script lang="roc">
+Model : { notes : U64 }
+
+init! = |_args, _ctx| { notes: 1 }
+</script>
+
+<window title="Notes">
+	<boink:key event="shortcut" keys="ctrl+n" on={|_| notes = notes + 1} />
+	<menu_bar>
+		<menu title="File">
+			<menu_item accel="Ctrl+N" onclick={|_| notes = notes + 1}>New note</menu_item>
+		</menu>
+	</menu_bar>
+	<label>Notes: {notes}</label>
+</window>
+```
+
+Put the `<boink:key>` outside the menu. The items of a closed menu are not mounted.
+
 ## Keys that belong to a widget
 
 A text field sends `onsubmit` for Enter. A `<form>` sends `onsubmit` for Enter in a text field that has no `onsubmit` of its own. Use these, not a shortcut, to confirm input. See [forms](/docs/boink/forms).

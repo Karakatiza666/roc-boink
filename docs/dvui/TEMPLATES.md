@@ -151,6 +151,7 @@ An `{#each}` over a part value is read-only: a write to the item, `bind:`, `sele
 | `<boink:title>` | the title of the window | [Search, title, deep links](../GUIDE.md#search-title-deep-links) |
 | `<boink:leave when={...}>` | holds a navigation of the router, and asks "Discard unsaved changes?" at a close of the main window | [Holding a leave](../GUIDE.md#holding-a-leave-boinkleave) |
 | `<form>`, `bind:` into a `Form`, `<button submit>` | form wiring: touch, edit, the error border, focus on the first invalid field, `maxlength`. Example `examples/dvui/form` | [Forms](../GUIDE.md#forms) |
+| `<menu_item accel="Ctrl+N">` | a key hint drawn at the end of the item. It is only text: add a `<boink:key event="shortcut">` for the key | - |
 | `<boink:key event="keydown">`, `event="shortcut" keys="ctrl+s"` | keys that no widget took, and shortcuts. Example `examples/dvui/keys` | [Keys on DVUI](../GUIDE.md#keys-on-dvui) |
 | `<boink:media feature="prefers-color-scheme">`, `"prefers-reduced-motion"` | the system settings, at the mount and on each change | [Reduced motion](../GUIDE.md#reduced-motion-always) |
 | `<boink:frame>` | each frame while mounted, with the time in ms; drives `core.Timeline` | [A time line in the model](../GUIDE.md#a-time-line-in-the-model) |
