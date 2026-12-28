@@ -1,0 +1,177 @@
+import assets.Library
+import core.Encoder
+import core.Frame
+import core.Lens
+import draw.Draw
+import rb.Game
+import rocco.Kit
+import rocco.RoccoFrame
+import rocco.RoccoSound
+import rocco.Show
+import sound.Speakers
+import Cove
+import Dots
+import Fake
+
+## The tests of `Kit` with no host.
+Kits :: [].{
+
+	## The first moment of a test, in nanoseconds.
+	begin_ns : U64
+	begin_ns = 1000000000
+}
+
+Coves : Kit(Cove.W, Cove.Act, Cove.Ev, Cove.Cue)
+
+DotsKit : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+
+# The input of turn `n`, with KeyD held.
+input : U64 -> Frame.Input
+input = |n| Frame.decode(Fake.raw({ now_ns: Kits.begin_ns + n * 16666667, held: True, arrival: 0 }))
+
+# The input of turn `n`, with Space held.
+fire : U64 -> Frame.Input
+fire = |n| {
+	fixed = Fake.fixed({ now_ns: Kits.begin_ns + n * 16666667, held: False, arrival: 0 })
+	{ byte, bit } = { byte: 56 + 58 // 8, bit: (1.U8).shl_wrap(2) }
+	Frame.decode({ fixed: fixed.set(byte, bit) ?? [], events: [], readbacks: [], mail: [1, 0, 0, 0] })
+}
+
+# The game with `Kit` and the one without it give the same bytes in each of 60 turns.
+expect {
+	art = Fake.art({})
+	library = Fake.library({})
+	(kit, same) = both(60, art, library, Fake.ready(Cove.spec, Cove.start(500)), Cove.Bare.new(Cove.start(500), Fake.parts, Fake.port), 0)
+	w = Kit.world(kit)
+	same == 60 and w.loot > 0 and w.near.x > 1
+}
+
+both : U64, Show.Art, Library, Coves, Cove.Bare, U64 -> (Coves, U64)
+both = |n, art, library, kit, bare, same| {
+	if n == 0 {
+		return (kit, same)
+	}
+	kit1 = Kit.turn(Cove.spec, kit, input(100 - n))
+	bare1 = bare.turn(art, library, input(100 - n))
+	equal = kit1.stage.commands() == bare1.commands() and bare1.commands().len() > 500 * 32
+	both(n - 1, art, library, kit1, bare1, same + (if (equal) 1 else 0))
+}
+
+dots_after : U64, DotsKit -> DotsKit
+dots_after = |n, kit| if (n == 0) kit else dots_after(n - 1, Kit.turn(Dots.spec, kit, input(100 - n)))
+
+# The kit steps, draws and gives the bits of the labels.
+expect {
+	k = dots_after(60, Fake.ready(Dots.spec, Dots.start(640)))
+	w = Kit.world(k)
+	Kit.out(k).run == Continue and !Kit.out(k).on_arrival and Game.tick(k.game) >= 58 and w.rocks.len() == 640 and w.ships.fold(0, |_, _, s| s.x) > 400 and Kit.out(k).commands.len() > 640 * 32
+}
+
+# A game that is not `Ready` stands still and draws nothing.
+expect {
+	loading : DotsKit
+	loading = { ..Fake.ready(Dots.spec, Dots.start(64)), status: Loading(0.5) }
+	failed : DotsKit
+	failed = { ..Fake.ready(Dots.spec, Dots.start(64)), status: Failed("x") }
+	[loading, failed].all(
+		|k| {
+			after = dots_after(5, k)
+			Game.tick(after.game) == 0 and Kit.out(after).commands.len() <= 4
+		},
+	)
+}
+
+# An arrival turn posts and draws nothing.
+expect {
+	k0 = dots_after(5, Fake.ready(Dots.spec, Dots.start(640)))
+	arrival = Frame.decode(Fake.raw({ now_ns: Kits.begin_ns + 100 * 16666667, held: True, arrival: 7 }))
+	Kit.out(Kit.turn(Dots.spec, k0, arrival)).commands.len() < 100
+}
+
+# A report of the frame is in `fault`, and only its turn sets the bit with no label.
+expect {
+	k0 = Fake.ready(Dots.spec, Dots.start(64))
+	i = input(1)
+	k1 = Kit.turn(Dots.spec, k0, { ..i, reports: [DeviceLost("gone")] })
+	k2 = Kit.turn(Dots.spec, k1, input(2))
+	bit = |k| Kit.out(k).changed.shr_zf_wrap(63)
+	k1.fault == "the GPU device was lost: gone" and k2.fault == k1.fault and bit(k1) == 1 and bit(k2) == 0 and bit(Kit.idle(k1, input(3))) == 0
+}
+
+# `play` starts a new clock with the new world.
+expect {
+	k0 = dots_after(5, Fake.ready(Dots.spec, Dots.start(64)))
+	k1 = Kit.play(k0, Dots.spec, Dots.start(10))
+	Game.tick(k0.game) > 0 and Game.tick(k1.game) == 0 and Kit.world(k1).rocks.len() == 10
+}
+
+# `reload` takes the game that `read` makes. After an error the game goes on.
+expect {
+	k0 = dots_after(5, Fake.ready(Dots.spec, Dots.start(64)))
+	saved = |game| if (game.user.score < 1000) Ok(Game.load(game, { user: Dots.start(10), events: game.events }, 40)) else Err(Broken)
+	loaded = match Kit.reload(k0, Dots.spec, saved) {
+		Ok(k) => (Game.tick(k.game), Kit.world(k).rocks.len(), k.stage.commands() == k0.stage.commands())
+		Err(Broken) => (0, 0, False)
+	}
+	loaded == (40, 10, True) and Kit.reload(k0, Dots.spec, |_| Err(Broken)).is_err()
+}
+
+# The size of the canvas, and the clock of the sounds.
+expect RoccoFrame.size(input(1)) == { width: 1280, height: 720, scale: 1 }
+
+expect {
+	k = dots_after(5, Fake.ready(Dots.spec, Dots.start(64)))
+	RoccoSound.clock(input(9), k.game, 20) == { now_ns: Kits.begin_ns + 9 * 16666667, audio_ns: 0, epoch: 0, running: True, tick: Game.tick(k.game), alpha: Game.alpha(k.game), step_ns: 20 }
+}
+
+# The bit of the score, the fourth label, is set in the turn of a hit.
+expect {
+	told : U64, DotsKit -> Bool
+	told = |n, k| {
+		k1 = Kit.turn(Dots.spec, k, fire(100 - n))
+		is_hit = Kit.world(k1).score != Kit.world(k).score
+		n > 0 and (if (is_hit) Kit.out(k1).changed.bitwise_and(8) == 8 else told(n - 1, k1))
+	}
+	told(90, Fake.ready(Dots.spec, Dots.start(640)))
+}
+
+# The game hears its hits: with no `sounds`, the lists of commands are other ones.
+expect {
+	silent : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	silent = { canvas: "board", picture: Dots.spec.picture, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show }
+	hit : U64, DotsKit, DotsKit -> Bool
+	hit = |n, a, b| n > 0 and (a.stage.commands() != b.stage.commands() or hit(n - 1, Kit.turn(Dots.spec, a, fire(100 - n)), Kit.turn(silent, b, fire(100 - n))))
+	hit(90, Fake.ready(Dots.spec, Dots.start(640)), Fake.ready(silent, Dots.start(640)))
+}
+
+# `Show` draws a store between the last two steps, and hears from the middle of the field.
+expect {
+	k = dots_after(5, Fake.ready(Dots.spec, Dots.start(64)))
+	size = { width: 640, height: 360, scale: 1 }
+	{ stage, models, library, art, cells, .. } = k
+	speakers = Speakers.new({ voices: 4 }).on_port(Fake.port).begin(RoccoSound.clock(input(9), k.game, 20))
+	field = Field({ width: 640, height: 360 })
+	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size }).eye(field).sprites(1, k.game.user.ships).parts()
+	drawn = Draw.batch(stage.turn().begin(field, size), art.sprites, Blend(1), k.game.user.ships, 0.25).finish()
+	(_, heard) = seen.speakers.finish(Encoder.new({}))
+	(_, own) = speakers.hear2({ x: 320, y: 180, height: 640 }).finish(Encoder.new({}))
+	seen.stage.finish().commands() == drawn.commands() and heard.bytes() == own.bytes() and own.bytes().len() > 4
+}
+
+# A pause stops the steps and not the picture.
+expect {
+	k0 = Kit.mode(dots_after(5, Fake.ready(Dots.spec, Dots.start(64))), Paused)
+	k1 = dots_after(5, k0)
+	Game.tick(k1.game) == Game.tick(k0.game) and Kit.out(k1).commands.len() > 640
+}
+
+# The loop has the paths of the stores and of the numbers of the HUD.
+expect {
+	Model : { kit : DotsKit }
+	lens : Lens(Model, DotsKit)
+	lens = Lens.new(|m| m.kit, |m, f| { ..m, kit: f(m.kit) })
+	loop : Frame.Loop(Model)
+	loop = Kit.loop(Dots.spec, "kit", lens)
+	s = Frame.spec_of(loop)
+	s.surface == "board" and s.at == "kit" and s.labels == ["game.user.ships", "game.user.shots", "game.user.rocks", "game.user.score"]
+}

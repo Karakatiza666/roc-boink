@@ -2,6 +2,7 @@
 # The browser checks of the adapter, in headless Chromium with WebGPU (SwiftShader):
 # - the particle cases (particles/): the compute words in core's `Encoder` give the buffers of
 #   the CPU executor (tests/gpu/run.mjs of the rocconstein checkout);
+# - kit (the games of kit/ on `Kit`): kit/web.mjs, with packs that kit/bake makes,
 # - rocks (rocks/app.roc on packages/rocco): rocks/web.mjs, the B0 pass criteria of rocconstein,
 #   built with --opt=speed (the pass run) and --opt=dev (counts logged only). The pass run counts
 #   2000 frames, so that the script fits the 600 s of a ci.sh job; give 10000 for the bar of B0.
@@ -36,6 +37,12 @@ done
 # A case that crashes, or a module that does not compile, must not pass as fewer cases.
 [ "$status" = 0 ] || { grep -v 'CASE {' "$work/particles.txt" | tail -40 >&2; echo "rocco-web: roc test of particles failed ($status)" >&2; exit 1; }
 timeout 200 "$node" .tmp/rocconstein/tests/gpu/run.mjs "$root" "$work/particles.txt" || bad=1
+
+"$roc" test -j1 $ROC_LOWER --no-cache tests/rocco/kit/bake/main.roc > "$work/packs.txt" 2>&1 || { grep -v 'PACK ' "$work/packs.txt" | tail -40 >&2; echo "rocco-web: the packs did not bake" >&2; exit 1; }
+for app in app cove_app; do
+	scripts/roc-build-app.sh "$roc" speed "tests/rocco/kit/$app.roc" "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc did not build" >&2; exit 1; }
+done
+timeout 300 "$node" tests/rocco/kit/web.mjs "$work/kit-app.wasm" "$work/kit-cove_app.wasm" "$work/packs.txt" || bad=1
 
 for opt in speed dev; do
 	scripts/roc-build-app.sh "$roc" $opt tests/rocco/rocks/app.roc "$work/rocks-$opt.wasm" || { echo "rocco-web: rocks did not build ($opt)" >&2; exit 1; }
