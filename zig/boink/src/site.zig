@@ -6,6 +6,7 @@
 //!     dist/404.html                 the same shell: the answer for a URL no file has
 //!     dist/_boink/boot.js           the boot boink writes (stable name)
 //!     dist/_boink/runtime.<h>.js, app.<h>.wasm, router.<h>.js   hashed, immutable
+//!     dist/assets/...               `assets/` and the assets that plugins made, for an app of core Asset
 //!     dist/...                      `www/` as it is, subdirectories included
 //!
 //! Every shell is the same bytes (no prerender); the router decides in the browser. Only
@@ -29,7 +30,8 @@
 //! |------------|---------------------------------------------------------------------------------------|
 //! | WEB SHELL  | the app's `www/index.html` loads runtime.js or calls `mount`, has no `</head>`, or has not one `id="app"` |
 //! | WEB PATH   | `www/_boink/` (boink's directory)                                                      |
-//! | WEB CLASH  | a `www/` file at the path of a shell, `404.html`, a hashed file or a host config       |
+//! | WEB CLASH  | a `www/` file at the path of a shell, `404.html`, a hashed file, an asset or a host config |
+//! | WEB ASSETS | a file of `assets/` that boink cannot read                                             |
 //! | WEB HOSTS  | a `www/hosts/` file that is not a host config boink reads, or a JSON that is not one   |
 //!
 //! The host configs (RT16g, hosts.zig) are written too: `_redirects`, `_headers`,
@@ -63,38 +65,54 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "pages", "js" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "devices", "assets", "text", "audio", "saves", "pages", "js" };
 
-/// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
-/// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
-/// app with no GPU gets no byte more.
-const gpu_mark = "boink:core.GpuDevice.open!";
+/// The other files of an add-on in `www/`, `<add-on>.<rest>`. In a site each has the hash of the
+/// `.js` file in its name (`audio.<h>.js`, `audio.<h>.mixer.wasm`), so the add-on can make its URL
+/// from its own.
+pub const addon_parts = [_][]const u8{ "audio.mixer.wasm", "audio.decode.wasm" };
 
-/// The same for `jobs` (jobs.js): the text of kind 140 (`submit_mark` in packages/core/Worker.roc).
-const jobs_mark = "boink:core.Worker.submit!";
+/// The add-ons that only some apps need. A site has such an add-on when its wasm holds one of the
+/// marks. A mark is a text that a module of packages/core sends to the host.
+/// tests/unit/core_marks.py checks that the compiler keeps each mark.
+const MarkedAddon = struct { name: []const u8, marks: []const []const u8 };
+const marked_addons = [_]MarkedAddon{
+    // gpu.js runs the frame loop of an app with a `game` with game.js, which also answers
+    // `Gpu.submit!`. So either mark gives both, and a page loads game.js only when it needs it.
+    .{ .name = "gpu", .marks = &.{ "boink:core.GpuDevice.open!", "boink:core.Frame.loop" } },
+    .{ .name = "game", .marks = &.{ "boink:core.GpuDevice.open!", "boink:core.Frame.loop" } },
+    // Core Render, `GpuDevice.sampler!` and `GpuDevice.target!`.
+    .{ .name = "render", .marks = &.{"boink:core.Render"} },
+    .{ .name = "jobs", .marks = &.{"boink:core.Worker.submit!"} },
+    // The mark of `devices` contains this one, so an app that reads a gamepad gets both.
+    .{ .name = "controls", .marks = &.{"boink:core.Controls"} },
+    .{ .name = "devices", .marks = &.{ "boink:core.Controls+devices", "boink:core.Facts" } },
+    // The pixels of `TextRaster` are a file that `Asset.upload!` reads.
+    .{ .name = "assets", .marks = &.{ asset_mark, "boink:core.TextRaster" } },
+    .{ .name = "text", .marks = &.{"boink:core.TextRaster"} },
+    .{ .name = "audio", .marks = &.{"boink:core.Audio.open!"} },
+    .{ .name = "saves", .marks = &.{"boink:core.Saves"} },
+};
 
-/// The text of an app with a `game` (`game_mark` in platforms/web/main.roc). gpu.js runs its
-/// frame loop with game.js, which also answers `Gpu.submit!`. So a wasm with either mark gets
-/// both add-ons, and a page loads game.js only for a game or a `submit!`.
-const game_mark = "boink:core.Frame.loop";
+/// The site of an app with this mark also gets the assets (`assetDirs`).
+const asset_mark = "boink:core.Asset.open!";
 
-/// The same for `render` (render.js): the text that core Render, `GpuDevice.sampler!` and
-/// `GpuDevice.target!` send with their kinds (`render_mark` in packages/core/GpuDevice.roc).
-const render_mark = "boink:core.Render";
+fn hasMark(wasm: []const u8, name: []const u8) bool {
+    for (marked_addons) |m| if (std.mem.eql(u8, m.name, name)) {
+        for (m.marks) |mark| if (std.mem.indexOf(u8, wasm, mark) != null) return true;
+        return false;
+    };
+    return true;
+}
 
-/// The same for `controls` (controls.js): the text that each fact of core Controls holds (`read`
-/// in packages/core/Controls.roc), so only an app that reads one has it.
-const controls_mark = "boink:core.Controls";
-
-/// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs` and `controls` only with their mark in the wasm.
+/// `in` with the add-ons that its wasm can ask for (`marked_addons`).
 /// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`. `js` (js.js) is for an
 /// app that uses a component of a `.js` file, and the boot loads it (`startJs`).
 fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     var keep: std.ArrayList(Addon) = .empty;
     const components = try usedComponents(a, io, in);
-    const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else true;
+        const used = if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else hasMark(in.wasm, ad.name);
         if (used) try keep.append(a, ad);
     }
     var out = in;
@@ -227,7 +245,12 @@ fn startJs(a: Allocator, o: *std.ArrayList(u8), in: Input, here: []const u8, js_
     try o.appendSlice(a, "});\n");
 }
 
-pub const Addon = struct { name: []const u8, text: []const u8 };
+pub const Addon = struct {
+    name: []const u8,
+    text: []const u8,
+    /// Its other files (`addon_parts`); `path` is the name without the add-on's: `mixer.wasm`.
+    parts: []const File = &.{},
+};
 
 /// The files of the platform that a site holds.
 pub const Platform = struct {
@@ -307,7 +330,7 @@ const Maker = struct {
     fn put(m: *Maker, path: []const u8, data: []const u8, from: []const u8) !void {
         if (m.names.contains(path)) {
             var d: diagm.Diag = .{ .gpa = m.a, .file = from, .src = "" };
-            if (d.report(0, "WEB CLASH", "boink writes `{s}` in the site, and so does this file: a file of `www/` cannot have the path of a shell, `404.html` or a hashed file of `_boink/`. Rename it.", .{path}) == error.OutOfMemory) return error.OutOfMemory;
+            if (d.report(0, "WEB CLASH", "boink writes `{s}` in the site, and so does this file: a file of `www/` cannot have the path of a shell, `404.html`, a hashed file of `_boink/` or a file of `assets/`. Rename it.", .{path}) == error.OutOfMemory) return error.OutOfMemory;
             try m.out.appendSlice(m.a, d.out.items);
             m.errors += 1;
             return;
@@ -317,12 +340,14 @@ const Maker = struct {
     }
 };
 
-/// The policy of boink's pages lets jobs.js (core `Worker`) make its workers from a blob URL.
-fn workerSrc(platform: Platform) []const u8 {
-    for (platform.addons) |ad| {
-        if (std.mem.eql(u8, ad.name, "jobs")) return " worker-src blob:;";
-    }
-    return "";
+/// The policy of boink's pages lets jobs.js (core `Worker`) make its workers from a blob URL, and
+/// audio.js make its worker from its own file, which a single file does not have.
+fn workerSrc(platform: Platform, single: bool) []const u8 {
+    const jobs = addonOf(platform, "jobs") != null;
+    const audio = !single and addonOf(platform, "audio") != null;
+    if (jobs and audio) return " worker-src 'self' blob:;";
+    if (audio) return " worker-src 'self';";
+    return if (jobs) " worker-src blob:;" else "";
 }
 
 /// The first 8 hex digits of the SHA-256 of `data`.
@@ -335,6 +360,16 @@ fn hash8(a: Allocator, data: []const u8) ![]const u8 {
 /// `stem.<h>.ext`.
 fn hashed(a: Allocator, stem: []const u8, data: []const u8, ext: []const u8) ![]const u8 {
     return try std.fmt.allocPrint(a, "{s}.{s}.{s}", .{ stem, try hash8(a, data), ext });
+}
+
+/// The name of the `.js` file of an add-on. Its hash covers the text and the parts.
+fn addonFile(a: Allocator, ad: Addon, dev: bool) ![]const u8 {
+    if (dev) return try std.fmt.allocPrint(a, "{s}.js", .{ad.name});
+    if (ad.parts.len == 0) return try hashed(a, ad.name, ad.text, "js");
+    var all: std.ArrayList(u8) = .empty;
+    try all.appendSlice(a, ad.text);
+    for (ad.parts) |p| try all.appendSlice(a, p.data);
+    return try hashed(a, ad.name, all.items, "js");
 }
 
 /// Where the URLs of a shell start: `` (relative) or the base with its `/`.
@@ -356,7 +391,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     const runtime_name = if (in.dev) "runtime.js" else try hashed(a, "runtime", in.platform.runtime, "js");
     const wasm_name = if (in.dev) "app.wasm" else try hashed(a, "app", in.wasm, "wasm");
     var addon_files: std.ArrayList(Addon) = .empty;
-    for (in.platform.addons) |ad| try addon_files.append(a, .{ .name = ad.name, .text = if (in.dev) try std.fmt.allocPrint(a, "{s}.js", .{ad.name}) else try hashed(a, ad.name, ad.text, "js") });
+    for (in.platform.addons) |ad| try addon_files.append(a, .{ .name = ad.name, .text = try addonFile(a, ad, in.dev) });
 
     if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail(try std.fmt.allocPrint(a, "{s}.js", .{in.components[0].name}), "JS PLATFORM", "The web platform of this app has no js.js, which starts the component. Use a newer release of the platform.", .{});
 
@@ -369,7 +404,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     // The shell.
     const shell: []const u8 = blk: {
         const boot_url = try std.fmt.allocPrint(a, "{s}{s}/boot.js", .{ prefix, boink_dir });
-        var tags = try tagsOf(a, prefix, runtime_name, wasm_name, boot_url, template, workerSrc(in.platform));
+        var tags = try tagsOf(a, prefix, runtime_name, wasm_name, boot_url, template, workerSrc(in.platform, false));
         if (!ownIcon(template, www.items)) {
             tags.links = try std.fmt.allocPrint(a, "<link rel=\"icon\" href=\"{s}favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"icon\" href=\"{s}favicon.ico\" sizes=\"any\">\n{s}", .{ prefix, prefix, tags.links });
             try m.put("favicon.svg", default_icons.svg, "");
@@ -454,7 +489,13 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     try m.put(try std.fmt.allocPrint(a, "{s}/boot.js", .{boink_dir}), boot, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, runtime_name }), in.platform.runtime, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, wasm_name }), in.wasm, "");
-    for (in.platform.addons, addon_files.items) |ad, name| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name.text }), ad.text, "");
+    for (in.platform.addons, addon_files.items) |ad, name| {
+        try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name.text }), ad.text, "");
+        const stem = name.text[0 .. name.text.len - ".js".len];
+        for (ad.parts) |p| try m.put(try std.fmt.allocPrint(a, "{s}/{s}.{s}", .{ boink_dir, stem, p.path }), p.data, "");
+    }
+    // devserve.zig serves these folders directly.
+    if (!in.dev and std.mem.indexOf(u8, in.wasm, asset_mark) != null) for (try assetDirs(a, in.app_dir, in.name)) |dir| try putAssets(&m, dir, "");
     var hosts_made: hostsm.Out = .{};
     {
         var hashed_files: std.ArrayList([]const u8) = .empty;
@@ -499,6 +540,44 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         .sitemap = sitemap,
         .host_files = host_files.items,
     };
+}
+
+/// The folder of the assets in a site.
+pub const assets_dir = "assets";
+
+/// Where the assets of the app `name` are: its own folder, and what its plugins made
+/// (plugin_emit.zig).
+fn assetDirs(a: Allocator, app_dir: []const u8, name: []const u8) ![2][]const u8 {
+    return .{ try std.fs.path.join(a, &.{ app_dir, assets_dir }), try std.fs.path.join(a, &.{ app_dir, ".boink", name, assets_dir }) };
+}
+
+/// Put the files of the folder `rel` of `root` into the site, without dot files. A path that the
+/// site already has is WEB CLASH.
+fn putAssets(m: *Maker, root: []const u8, rel: []const u8) !void {
+    const a = m.a;
+    const dir_path = try std.fs.path.join(a, &.{ root, rel });
+    var d = Io.Dir.cwd().openDir(m.io, dir_path, .{ .iterate = true }) catch |e| switch (e) {
+        error.FileNotFound => return,
+        else => return m.fail(dir_path, "WEB ASSETS", "boink cannot read this folder: {s}.", .{@errorName(e)}),
+    };
+    defer d.close(m.io);
+    var it = d.iterate();
+    while (try it.next(m.io)) |e| {
+        if (e.name.len == 0 or e.name[0] == '.') continue;
+        const sub = if (rel.len == 0) try a.dupe(u8, e.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ rel, e.name });
+        const shown = try std.fs.path.join(a, &.{ root, sub });
+        switch (e.kind) {
+            .directory => try putAssets(m, root, sub),
+            .file, .sym_link => {
+                const data = d.readFileAlloc(m.io, e.name, a, .limited(1 << 30)) catch |why| {
+                    try m.fail(shown, "WEB ASSETS", "boink cannot read this file: {s}.", .{@errorName(why)});
+                    continue;
+                };
+                try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ assets_dir, sub }), data, shown);
+            },
+            else => {},
+        }
+    }
 }
 
 fn isHostName(name: []const u8) bool {
@@ -1027,7 +1106,7 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     const enc = std.base64.standard.Encoder;
     var hb: [enc.calcSize(32)]u8 = undefined;
     const own_csp = if (template) |t| hasCsp(t) else false;
-    const csp: []const u8 = if (own_csp) "" else try std.fmt.allocPrint(a, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'sha256-{s}' 'wasm-unsafe-eval';{s} object-src 'none'; base-uri 'none'\">\n", .{ enc.encode(&hb, &sum), workerSrc(in.platform) });
+    const csp: []const u8 = if (own_csp) "" else try std.fmt.allocPrint(a, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'sha256-{s}' 'wasm-unsafe-eval';{s} object-src 'none'; base-uri 'none'\">\n", .{ enc.encode(&hb, &sum), workerSrc(in.platform, true) });
     const wb = try a.alloc(u8, enc.calcSize(in.wasm.len));
     const scripts = try std.fmt.allocPrint(a, "<script type=\"application/octet-stream\" id=\"boink-wasm\">{s}</script>\n<script type=\"module\">{s}</script>\n{s}", .{ enc.encode(wb, in.wasm), module, licenses });
 
@@ -1290,7 +1369,14 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
     var ads: std.ArrayList(Addon) = .empty;
     for (addon_names) |name| {
         const file = try std.fmt.allocPrint(a, "{s}.js", .{name});
-        if (try readJs(a, io, www, file, repo)) |text| try ads.append(a, .{ .name = name, .text = text });
+        const text = try readJs(a, io, www, file, repo) orelse continue;
+        var parts: std.ArrayList(File) = .empty;
+        for (addon_parts) |part| {
+            if (!std.mem.startsWith(u8, part, name) or part[name.len] != '.') continue;
+            const data = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ www, part }), a, .limited(16 << 20)) catch continue;
+            try parts.append(a, .{ .path = part[name.len + 1 ..], .data = data });
+        }
+        try ads.append(a, .{ .name = name, .text = text, .parts = parts.items });
     }
     return .{ .ok = .{ .runtime = runtime, .addons = ads.items } };
 }
@@ -1580,6 +1666,84 @@ test "site: the add-on controls only when the wasm holds the mark of core Contro
     const read = try make(a, std.testing.io, in);
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, read.files), "_boink/controls.") != null);
     try std.testing.expect(std.mem.indexOf(u8, fileOf(read.files, "_boink/boot.js"), "controls: () => import('./controls.") != null);
+}
+
+test "site: the add-ons of assets, text, audio, devices and saves, their files and the policy" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{
+            .{ .name = "devices", .text = "export function devices() {}\n" },
+            .{ .name = "assets", .text = "export function assets() {}\n" },
+            .{ .name = "text", .text = "export function text() {}\n" },
+            .{ .name = "audio", .text = "export function audio() {}\n", .parts = &.{.{ .path = "mixer.wasm", .data = "mix" }} },
+            .{ .name = "saves", .text = "export function saves() {}\n" },
+            .{ .name = "jobs", .text = "export function jobs() {}\n" },
+        },
+    };
+    const Case = struct { wasm: []const u8, addons: []const u8, workers: []const u8 = "" };
+    for ([_]Case{
+        .{ .wasm = "none", .addons = "" },
+        .{ .wasm = "boink:core.Controls", .addons = "" },
+        .{ .wasm = "boink:core.Controls+devices", .addons = "devices " },
+        .{ .wasm = "boink:core.Facts", .addons = "devices " },
+        .{ .wasm = "boink:core.Asset.open!", .addons = "assets " },
+        .{ .wasm = "boink:core.TextRaster", .addons = "assets text " },
+        .{ .wasm = "boink:core.Saves", .addons = "saves " },
+        .{ .wasm = "boink:core.Audio.open!", .addons = "audio ", .workers = "worker-src 'self';" },
+        .{ .wasm = "boink:core.Audio.open! boink:core.Worker.submit!", .addons = "audio jobs ", .workers = "worker-src 'self' blob:;" },
+    }) |case| {
+        in.wasm = case.wasm;
+        const made = try make(a, std.testing.io, in);
+        var have: std.ArrayList(u8) = .empty;
+        for (in.platform.addons) |ad| {
+            const start = try std.fmt.allocPrint(a, "_boink/{s}.", .{ad.name});
+            if (std.mem.indexOf(u8, try listOf(a, made.files), start) != null) try have.print(a, "{s} ", .{ad.name});
+        }
+        try std.testing.expectEqualStrings(case.addons, have.items);
+        const page = fileOf(made.files, "index.html");
+        try std.testing.expect(std.mem.indexOf(u8, page, case.workers) != null);
+        try std.testing.expectEqual(case.workers.len > 0, std.mem.indexOf(u8, page, "worker-src") != null);
+    }
+    // The wasm of audio.js has the name of its file, and the hash covers both.
+    const first = (try make(a, std.testing.io, in)).files;
+    const js = for (first) |f| {
+        if (std.mem.startsWith(u8, f.path, "_boink/audio.") and std.mem.endsWith(u8, f.path, ".js")) break f.path;
+    } else unreachable;
+    try std.testing.expectEqualStrings("mix", fileOf(first, try std.fmt.allocPrint(a, "{s}.mixer.wasm", .{js[0 .. js.len - 3]})));
+    var single = in;
+    single.web = .{ .shape = .single, .path = "app.html" };
+    try std.testing.expect(std.mem.indexOf(u8, (try makeSingle(a, std.testing.io, single)).files[0].data, "worker-src blob:;") != null);
+}
+
+test "site: the folder assets/ and the assets of plugins, for an app of core Asset" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var in = testIn(null, .{});
+    in.app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const made_dir = try std.fmt.allocPrint(a, ".boink/{s}/assets", .{in.name});
+    for ([_][]const u8{ "assets/img", made_dir, "www/assets" }) |d| try tmp.dir.createDirPath(io, d);
+    for ([_][]const u8{ "assets/a.ogg", "assets/img/b.png", "assets/.hidden", try std.fmt.allocPrint(a, "{s}/c.pack", .{made_dir}) }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = f });
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, (try make(a, io, in)).files), "assets/") == null);
+
+    in.wasm = "boink:core.Asset.open!";
+    const made = try make(a, io, in);
+    try std.testing.expectEqualStrings("assets/a.ogg", fileOf(made.files, "assets/a.ogg"));
+    try std.testing.expectEqualStrings("assets/img/b.png", fileOf(made.files, "assets/img/b.png"));
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, made.files), "assets/c.pack\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, made.files), "hidden") == null);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "www/assets/a.ogg", .data = "other" });
+    const clash = try make(a, io, in);
+    try std.testing.expectEqual(@as(u32, 1), clash.errors);
+    try std.testing.expect(std.mem.indexOf(u8, clash.messages, "WEB CLASH") != null);
 }
 
 test "site: js.js and the component files that the wasm uses, and the messages of a platform and a file that cannot" {

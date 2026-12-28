@@ -489,8 +489,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // Files picked in file inputs, by id. The bytes stay in JS.
   const files = new Map();
   let nextFile = 1;
-  // The add-on of an `Io` kind: the names in the order of their kinds, and the first kind of each
-  // name but the first. locks.js has `Io.exclusive!` (ST10: 78 and 79), stream.js core Http's
+  // The add-on of an `Io` kind. The names are in the order of their kinds. The numbers are the first
+  // kind of each name after `locks`. locks.js has `Io.exclusive!` (ST10: 78 and 79), stream.js core Http's
   // transfers (F10: 105 to 109), gpu.js core GpuDevice and Gpu, jobs.js core Worker, assets.js core
   // Asset, text.js core TextRaster, audio.js core Audio, devices.js core Facts and
   // `Controls.labels!`, saves.js core Saves.

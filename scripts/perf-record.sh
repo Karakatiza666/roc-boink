@@ -27,6 +27,8 @@
 #   web/game.js.raw, web/game.js.br       the same of game.js, the add-on of the frame loop and the GPU command list
 #   web/render.js.raw, web/render.js.br   the same of render.js, the add-on of core Render
 #   web/controls.js.raw, web/controls.js.br  the same of controls.js, the add-on of core Controls
+#   web/{devices,assets,text,audio,saves}.js.raw and .br  the same of the add-ons of core Facts,
+#            Asset, TextRaster, Audio and Saves
 #   web/js.js.raw, web/js.js.br              the same of js.js, which starts the components of `.js` files
 #   web/pointer.js.raw, web/pointer.js.br the same of pointer.js, the pointer add-on (EV2)
 #   tool/boink.x86_64-linux  the x86_64 Linux boink of a release, stripped: the build of
@@ -160,7 +162,7 @@ while read -r key opt src; do
 done <<< "$APPS"
 
 # The runtime.js and the add-ons a release ships: without their comments (SJ1, scripts/strip-js-comments.mjs).
-for js in runtime.js router.js stream.js pointer.js locks.js gpu.js game.js render.js controls.js js.js; do
+for js in runtime.js router.js stream.js pointer.js locks.js gpu.js game.js render.js controls.js devices.js assets.js text.js audio.js saves.js js.js; do
 	rt=$WORK/$js
 	if ! node scripts/strip-js-comments.mjs "platforms/web/www/$js" "$rt"; then
 		echo "[perf] FAIL $js: the comments were not stripped" >&2
