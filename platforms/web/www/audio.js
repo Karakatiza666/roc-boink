@@ -17,7 +17,7 @@
 //   port of their own, so a busy page does not stop the music.
 //
 // The wasm files are beside this file: `audio.H.js` has `audio.H.mixer.wasm` and
-// `audio.H.decode.wasm`. scripts/audio-wasm.sh makes them from platforms/web/audio/. A single web
+// `audio.H.decode.wasm`. `zig build host` makes them from platforms/web/audio/. A single web
 // file has none, and `open!` is 3 there.
 //
 // The page does not wait for the worklet: a browser can hold its messages until the first press.
@@ -29,7 +29,7 @@
 // which the mixer began), `gone` (a clip that it has forgotten) and `lost` (a clip with no memory).
 
 const PORT = 0x80000001;
-// The mixer has 288 MB with its own tables, see scripts/audio-wasm.sh.
+// The mixer has 288 MB with its own tables, see `addAudioWasm` in build.zig.
 const CLIP_BYTES = 240 * 2 ** 20;
 const CLIP_SLOTS = 4096;
 // A clip that is longer is a stream in the mode `Auto`.

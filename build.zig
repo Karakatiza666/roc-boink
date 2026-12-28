@@ -1,6 +1,8 @@
 //! Monorepo build. Layout: platforms/web (layer 1), packages/core and
 //! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e). Steps:
-//!   zig build           build the Zig web hosts into platforms/web/targets/
+//!   zig build           build the Zig web hosts into platforms/web/targets/, and the audio wasm of
+//!                       the web platform into platforms/web/www/
+//!   zig build media-test  the unit tests of hostlib/media
 //!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
 //!   zig build web-apps-1..3  a third of them each (ci.sh's steps apps-1..3); web-apps-stamp after them
 //!   zig build release   bundle roc-boink-core (packages/core), roc-boink-html (packages/html) and
@@ -172,6 +174,7 @@ pub fn build(b: *std.Build) void {
             place_boink.addCopyFileToSource(flavor_files.add(row.file, webFlavor(b, web_main, row.axes)), b.fmt("platforms/web/{s}", .{row.file}));
         }
     }
+    addAudioWasm(b, place_boink);
     host_step.dependOn(&place_boink.step);
     b.getInstallStep().dependOn(host_step);
 
@@ -589,6 +592,7 @@ pub fn build(b: *std.Build) void {
     // with both outputs, the keyed plan, the LIS).
     const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
     test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
+    addMediaTest(b, test_native);
     // The native hosts' store (hostlib/store.zig; not in hostlib/root.zig): keys order, the
     // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
     const store_test = b.addTest(.{ .name = "hostlib-store", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = native, .link_libc = true }) });
@@ -2495,6 +2499,55 @@ fn wgpuAndroidDir(b: *std.Build, abi: []const u8) ?std.Build.LazyPath {
 /// of the target (same C layout; Zig has no bionic headers). Null until the entry is fetched (-Dgpu).
 fn androidGpuLib(b: *std.Build, target: std.Build.ResolvedTarget) ?*std.Build.Step.Compile {
     return gpuLib(b, target, .static);
+}
+
+// The wasm files of the web platform's audio.js (platforms/web/www/), from platforms/web/audio/ and
+// hostlib/media. `boink build`, `boink dev` and scripts/release.sh take them from there.
+fn addAudioWasm(b: *std.Build, place: *std.Build.Step.UpdateSourceFiles) void {
+    // audio.js gives a module no imports, so both are ReleaseFast: ReleaseSafe needs imports.
+    const target = b.resolveTargetQuery(.{
+        .cpu_arch = .wasm32,
+        .os_tag = .wasi,
+        .cpu_model = .{ .explicit = &std.Target.wasm.cpu.generic },
+        .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}),
+    });
+    for ([_][]const u8{ "mixer", "decode" }) |name| {
+        const media = b.createModule(.{ .root_source_file = b.path(b.fmt("hostlib/media/{s}.zig", .{name})), .target = target, .optimize = .ReleaseFast });
+        const root = b.createModule(.{ .root_source_file = b.path(b.fmt("platforms/web/audio/{s}.zig", .{name})), .target = target, .optimize = .ReleaseFast, .strip = true, .link_libc = true });
+        root.addImport(name, media);
+        const wasm = b.addExecutable(.{ .name = name, .root_module = root });
+        wasm.entry = .disabled;
+        wasm.rdynamic = true;
+        wasm.wasi_exec_model = .reactor;
+        if (std.mem.eql(u8, name, "mixer")) {
+            wasm.stack_size = 128 << 10;
+            // 288 MB: the clips (audio.js lets them have 240 MB), the rings and the reverbs.
+            wasm.max_memory = 288 << 20;
+        } else {
+            wasm.stack_size = 1 << 20;
+            addDecoders(b, media);
+        }
+        place.addCopyFileToSource(wasm.getEmittedBin(), b.fmt("platforms/web/www/audio.{s}.wasm", .{name}));
+    }
+}
+
+// The C decoders of hostlib/media/decode.zig.
+fn addDecoders(b: *std.Build, module: *std.Build.Module) void {
+    module.link_libc = true;
+    module.addIncludePath(b.dependency("stb", .{}).path("."));
+    module.addIncludePath(b.dependency("dr_libs", .{}).path("."));
+    module.addCSourceFile(.{ .file = b.path("hostlib/media/decode.c"), .flags = &.{"-Os"} });
+}
+
+// The unit tests of hostlib/media on the build machine.
+fn addMediaTest(b: *std.Build, parent: *std.Build.Step) void {
+    const step = b.step("media-test", "Part of test-native: the Zig unit tests of hostlib/media, the sound mixer and decoders");
+    for ([_][]const u8{ "mixer", "decode" }) |name| {
+        const module = b.createModule(.{ .root_source_file = b.path(b.fmt("hostlib/media/{s}.zig", .{name})), .target = b.graph.host });
+        if (std.mem.eql(u8, name, "decode")) addDecoders(b, module);
+        step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
+    }
+    parent.dependOn(step);
 }
 
 /// `.static`: `libboink_gpu.a` (Android). `.dynamic`: the shared library that the macOS engine
