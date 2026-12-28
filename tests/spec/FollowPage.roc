@@ -49,7 +49,10 @@ FollowPage :: [].{
 		g1 = i.readbacks.fold(
 			g0,
 			|g, a|
-				if a.tag == 2 {
+				if a.status != 200 {
+					# A read is refused (12) while the GPU is behind.
+					g
+				} else if a.tag == 2 {
 					{ ..g, times: g.times + 1 }
 				} else {
 					size = size_word(i.readbacks.u32_at(a.at), i.readbacks.u32_at(a.at + 4))
