@@ -685,7 +685,7 @@ var GAME_SPEC: abi.__AnonStruct_7671c1f55cb118a9 = undefined;
 /// The command list of the last turn: JS replays it before the next call, which frees it.
 var GAME_CMDS: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
 /// The words that `gameCall` gives JS, and the refresh number when the loop went idle.
-var GAME_OUT: [6]u32 = undefined;
+var GAME_OUT: [5]u32 = undefined;
 var GAME_EPOCH: u32 = 0;
 /// The frame counters (check host, hostlib/framestats.zig): `stat_all(18 + k)`, `(100)` zeroes them.
 var STATS: lib.framestats.Stats = .{};
@@ -732,9 +732,9 @@ fn appended(old: abi.RocListWith(u8, false), more: []const u8) abi.RocListWith(u
 /// turn (an idle loop starts again). Else p is the address of 10 words, [ptr, len] of the
 /// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`, then the ns that the last call
 /// took (2 words, for the `FrameStats` report): one turn. The call takes the last three lists
-/// ([0, 0]: an empty list). `fixed` stays JS's block, unless Roc keeps it.
+/// ([0, 0]: an empty list). `fixed` stays JS's block.
 /// The answer: [commands ptr, commands len, 1 Continue or 0 Idle, on_arrival, 1 when there are
-/// ops to apply (a labeled refresh) or a report to read, 1 when Roc kept `fixed`].
+/// ops to apply (a labeled refresh) or a report to read].
 fn gameCall(p: usize) callconv(.c) usize {
     if (p == 0) {
         GAME_SPEC = abi.roc_frame_spec();
@@ -749,9 +749,10 @@ fn gameCall(p: usize) callconv(.c) usize {
     const w: [*]const u32 = @ptrFromInt(p);
     GAME_CMDS.decref(ROC_HOST);
     const fixed = bytesFrom(w[0], w[1]);
-    // JS writes the block of `fixed` again before the next turn. So the host holds it too, and Roc
-    // sees a shared list, which it never writes in place.
-    mem.wrUsize(w[0] - 4, 2);
+    // JS keeps the block of `fixed` for the life of the loop and writes it before each turn, so
+    // Roc gets it as constant data (refcount 0): it never writes or frees it. `Frame.decode` takes
+    // numbers out of it, so no app can hold it after the call.
+    mem.wrUsize(w[0] - 4, 0);
     // Words 4 and 5 of `fixed`: `now_ns`. The call takes the list, so read it first.
     const now = mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 16) | @as(u64, mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 20)) << 32;
     var events = bytesFrom(w[2], w[3]);
@@ -771,9 +772,6 @@ fn gameCall(p: usize) callconv(.c) usize {
     const r = abi.roc_frame(@ptrFromInt(E.MODEL), .{ .fixed = fixed, .events = events, .readbacks = readbacks, .mail = mail });
     E.MODEL = @intFromPtr(r.model);
     GAME_CMDS = r.out.commands;
-    // A `Controls` in the model keeps the block: it is Roc's now, and JS takes a new one.
-    const kept = mem.rdUsize(w[0] - 4) != 1;
-    if (kept) fixed.decref(ROC_HOST);
     const c = r.out.commands.items();
     if (counted) {
         const holders = if (c.len > 0) refcount(lib.framestats.allocation(@intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr)) else 0;
@@ -787,7 +785,7 @@ fn gameCall(p: usize) callconv(.c) usize {
     const drew = E.frameTurn(r.out.changed, now, GAME_SPEC.spec.ui_every_ns, r.out.run != .@"continue");
     if (counted and drew) STATS.refreshed();
     GAME_EPOCH = E.EPOCH;
-    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew), @intFromBool(kept) };
+    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew) };
     return @intFromPtr(&GAME_OUT);
 }
 

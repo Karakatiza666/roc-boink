@@ -203,7 +203,7 @@ async function open(at, ...inits) {
         for (let i = 1; i < w.length && w[i] >>> 16; i += w[i] >>> 16) if ((w[i] & 0xffff) === 0x8001) told.push(w[i + 1]);
         const to = x.js_alloc(commands.length);
         new Uint8Array(memory.buffer, to, commands.length).set(commands);
-        new Uint32Array(memory.buffer, 16, 6).set([to, commands.length, 1, 0, 0, 0]);
+        new Uint32Array(memory.buffer, 16, 5).set([to, commands.length, 1, 0, 0]);
         turns++;
         return 16;
       },
