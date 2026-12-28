@@ -3,14 +3,16 @@
 # (zig build web-addons, and web-addons-NAME for one of them). The script finds the tests by their
 # file names, so a new test needs no change here. NAME is device, asset, audio, text or saves:
 #   tests/spec/specs/NAME_*.scm   a spec with web in its `(hosts ...)`, against its golden on the web
-#                                 runner with WebGPU. Its app is that of its `(app "...")`:
+#                                 runner. The browser has WebGPU only for a spec with the comment line
+#                                 `; web-addons: webgpu`. Its app is that of its `(app "...")`:
 #                                 tests/spec/APP.roc or tests/spec/APP/app.roc. A page and files of
 #                                 the app are in tests/spec/APP/www/test-page.html and
 #                                 tests/spec/APP/assets/ (platforms/web/www/serve.mjs).
 #   NAME*_web.mjs                 in tests/spec/specs/ or tests/e2e/: a Node program with Playwright
 #                                 (its path is in PW). It gets the www directory, the app.wasm and an
 #                                 empty work directory, and exits 1 on a failed check. The app of
-#                                 X_web.mjs is X_app.roc beside it, else tests/spec/X.roc.
+#                                 X_web.mjs is X_app.roc beside it, else tests/spec/X.roc, else
+#                                 tests/spec/NAME.roc.
 # Usage: scripts/web-addons.sh <roc> <opt> <port> [NAME...], from the repo root after
 # `zig build host boink`. Work files: .tmp/web-addons/. Apps: build/web-addons/.
 . "$(dirname "$0")/roc-env.sh"
@@ -50,6 +52,7 @@ build() {
 
 shopt -s nullglob
 specs=()
+gpu_specs=()
 for name in "${names[@]}"; do
 	found=0
 	for s in tests/spec/specs/"$name"_*.scm; do
@@ -59,14 +62,16 @@ for name in "${names[@]}"; do
 		[ -n "$src" ] || { fail "$s names no app"; continue; }
 		app=$(basename "$src" .roc)
 		[ "$app" != app ] || app=$(basename "$(dirname "$src")")
-		build "$src" "$app" && specs+=("$s")
+		build "$src" "$app" || continue
+		if grep -qx '; web-addons: webgpu' "$s"; then gpu_specs+=("$s"); else specs+=("$s"); fi
 	done
 	for t in tests/spec/specs/"$name"*_web.mjs tests/e2e/"$name"*_web.mjs; do
 		found=1
 		x=$(basename "$t" _web.mjs)
 		src=$(dirname "$t")/${x}_app.roc
 		[ -f "$src" ] || src=tests/spec/$x.roc
-		[ -f "$src" ] || { fail "$t has no app (${x}_app.roc beside it, or tests/spec/$x.roc)"; continue; }
+		[ -f "$src" ] || src=tests/spec/$name.roc
+		[ -f "$src" ] || { fail "$t has no app (${x}_app.roc beside it, tests/spec/$x.roc or tests/spec/$name.roc)"; continue; }
 		build "$src" "$(basename "$src" .roc)" || continue
 		rm -rf "$work/$x"
 		mkdir -p "$work/$x"
@@ -79,8 +84,11 @@ for name in "${names[@]}"; do
 	done
 	[ $found = 1 ] || echo "web-addons: $name has no test yet"
 done
+if [ ${#gpu_specs[@]} -gt 0 ]; then
+	SPEC_WEBGPU=1 scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "$apps" "${gpu_specs[@]}" || bad=1
+fi
 if [ ${#specs[@]} -gt 0 ]; then
-	SPEC_WEBGPU=1 scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "$apps" "${specs[@]}" || bad=1
+	scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "$apps" "${specs[@]}" || bad=1
 fi
 [ $bad = 0 ] && echo "web-addons: ok ($SECONDS s)" || echo "web-addons: FAIL ($SECONDS s)" >&2
 exit $bad
