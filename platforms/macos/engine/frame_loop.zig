@@ -17,6 +17,10 @@ const host_frame = @import("host_frame");
 /// The layouts of the answers and of the reports.
 const records = @import("gpu_commands");
 
+const controls = @import("controls.zig");
+const media = @import("media.zig");
+const parts = @import("parts.zig");
+
 const A = engine.A;
 const Bytes = abi.RocListWith(u8, false);
 const gpa = engine.heap;
@@ -41,6 +45,10 @@ var told = false;
 pub var devices: host_frame.Devices = .{};
 /// The place of the surface in the window, in the units of the events.
 pub var surface_rect: ?host_frame.input.Rect = null;
+/// The gamepads of the last `boink_engine_pads`.
+var pads: [max_pads]host_frame.input.PadState = undefined;
+var pad_count: usize = 0;
+const max_pads = 16;
 /// `Frame.Raw.mail` and `Frame.Raw.events` of the next turn: the contract word first, or empty.
 var mail: std.ArrayList(u8) = .empty;
 var reports: std.ArrayList(u8) = .empty;
@@ -72,19 +80,44 @@ pub fn stop() void {
     told = false;
     devices = .{};
     surface_rect = null;
+    pad_count = 0;
     mail.clearAndFree(gpa);
     reports.clearAndFree(gpa);
 }
 
-/// Bit 0: the app has a game; bit 1: the display link runs.
+/// Bit 0: the app has a game; bit 1: the display link runs; bit 2: the game draws on a surface.
 pub fn state() u32 {
-    return @as(u32, @intFromBool(m.present)) | (@as(u32, @intFromBool(m.running())) << 1);
+    return @as(u32, @intFromBool(m.present)) | @as(u32, @intFromBool(m.running())) << 1 | @as(u32, @intFromBool(m.needs_surface)) << 2;
 }
 
 pub fn setVisible(visible: bool) void {
     m.visible = visible;
     // A key that goes up while the window is hidden can go to another window.
     if (!visible) devices.releaseAll(host_frame.input.unknown_time);
+}
+
+/// `boink_engine_input`.
+pub fn input(e: controls.Event) void {
+    controls.event(&devices, e, controls.own_system);
+}
+
+/// `boink_engine_surface_place`: true when the element `name` is the surface of the loop.
+pub fn setPlace(name: []const u8, rect: host_frame.input.Rect) bool {
+    if (!m.needs_surface or !std.mem.eql(u8, name, surface_name)) return false;
+    for ([_]f32{ rect.x, rect.y, rect.w, rect.h }) |v| if (!std.math.isFinite(v)) return true;
+    surface_rect = rect;
+    return true;
+}
+
+/// `boink_engine_pads`.
+pub fn setPads(list: []const controls.Pad) void {
+    pad_count = @min(list.len, max_pads);
+    for (list[0..pad_count], pads[0..pad_count]) |p, *s| s.* = controls.padState(p);
+}
+
+/// `boink_engine_key_labels`: the block has a count that says when they are others.
+pub fn labelsChanged() void {
+    devices.labels +%= 1;
 }
 
 /// A `gpu-surface` element (as `boink_engine_gpu_surface`).
@@ -130,8 +163,7 @@ pub fn serviceEvent(e: jobs.Event) void {
     }) catch outOfMemory();
 }
 
-/// The posts of the list of vsync turn `frame` or of an arrival turn after it. The host has no
-/// service of its own yet, so `route` drops a post to one.
+/// The posts of the list of vsync turn `frame` or of an arrival turn after it.
 const Posts = struct {
     frame: u64,
 
@@ -142,8 +174,33 @@ const Posts = struct {
         // A port that is not open answers at once, and no thread wakes the host for it.
         if (!TRACE and waiting == 0 and mail.items.len > 0) boink_host_work_wake();
     }
+
+    pub fn hostPost(_: *Posts, port: u32, data: []const u8) void {
+        switch (port) {
+            sound_port => tasks.soundPost(port, data),
+            device_port => host_frame.input.devicePost(data, Motors{}),
+            else => {},
+        }
+    }
 };
 const refused = 12;
+/// core `Audio.port` and `Controls.port`.
+const sound_port = 0x80000001;
+const device_port = 0x80000002;
+
+/// The motors and the focus of the host.
+const Motors = struct {
+    pub fn rumble(_: Motors, pad: u32, low: f32, high: f32, ms: u32) void {
+        const f = parts.given.rumble orelse return;
+        if (pad == host_frame.input.phone_pad) return f(pad, 0, low, high, ms);
+        const p = &devices.pads[pad];
+        if (p.connected) f(pad, p.device, low, high, ms);
+    }
+
+    pub fn focus(_: Motors, action: host_frame.input.FocusAction) void {
+        if (parts.given.focus) |f| f(@backingInt(action));
+    }
+};
 
 fn outOfMemory() noreturn {
     engine.fatalMsg("frame: out of memory");
@@ -169,7 +226,9 @@ fn run(turn: frame.Turn, answer: ?*gpu_api.Answer) void {
         told = true;
         records.putReport(&reports, gpa, records.unsupported, 0, no_gpu) catch outOfMemory();
     }
-    const block = turn.block(&devices, surface_rect);
+    if (turn.turn == 0) devices.readPads(pads[0..pad_count], turn.now_ns);
+    var block = turn.block(&devices, surface_rect);
+    if (media.running()) |x| x.table.audio_state(x.svc, turn.now_ns, host_frame.audioWords(&block));
     var fixed: [host_frame.fixed.byte_count]u8 = undefined;
     host_frame.putBytes(&fixed, &block);
     const events = Bytes.fromSlice(reports.items, &engine.HOST);
@@ -193,6 +252,8 @@ fn run(turn: frame.Turn, answer: ?*gpu_api.Answer) void {
         var posts: Posts = .{ .frame = turn.frame };
         if (host_frame.route(commands, arrival, &posts) and !tasks.gpuFrame(commands, turn.frame, arrival)) unsupported = true;
     }
+    // Uploads share the budget of a frame with its list.
+    if (turn.turn == 0) if (media.running()) |x| x.table.frame(x.svc, commands.len);
     r.out.commands.decref(&engine.HOST);
     const idle = r.out.run == .idle;
     m.done(idle, r.out.on_arrival);

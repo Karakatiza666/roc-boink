@@ -311,7 +311,8 @@ void boink_engine_gpu_surface(const uint8_t *name, size_t name_len, void *native
                               uint32_t what);
 
 /* The frame loop of `main.game` (core Frame; macOS, Android). All on the main thread, outside the
- * engine. state: bit 0 the app has a game, bit 1 the display link runs; ask after each turn.
+ * engine. state: bit 0 the app has a game, bit 1 the display link runs, bit 2 the game draws on a
+ * surface (without one the whole window is its surface for the input). Ask after each turn.
  * vsync: a display refresh, as a turn of its own (apply its batch); `now_ns` on the clock of
  * boink_host_frame_now, `present_ns` the refresh the step draws for, `scale` the pixels of a
  * point. visible: the window is on screen (1), or occluded or minimized (0). An arrival turn
@@ -320,6 +321,156 @@ void boink_engine_gpu_surface(const uint8_t *name, size_t name_len, void *native
 uint32_t boink_engine_frame_state(void);
 void boink_engine_frame_vsync(uint64_t now_ns, uint64_t present_ns, float scale);
 void boink_engine_frame_visible(uint32_t visible);
+
+/* The parts that a host gives to the engine for the devices, files, sounds, saves, text and GPU of
+ * core Controls, Asset, Audio, Saves, TextRaster and GpuDevice. A part that is NULL is not there: its
+ * calls answer 3 and core Facts does not name it. The functions with no other note are called on the
+ * main thread, maybe inside an entry, so they must not call the engine. */
+
+/* The files of the app where they are not in a folder, as in an APK. Called on several threads at
+ * once. open: the file at a path in the assets and its length, or NULL. read: exactly `n` bytes from
+ * byte `at`, 0 for an error. The layout is that of hostlib/media/api.zig `Opener`. */
+typedef struct boink_opener {
+    void *ctx;
+    void *(*open)(void *ctx, const uint8_t *path, size_t path_len, uint64_t *len);
+    uint32_t (*read)(void *ctx, void *file, uint64_t at, uint8_t *out, size_t n);
+    void (*close)(void *ctx, void *file);
+} boink_opener;
+
+/* The font of a text: `family` is a CSS list of families, `weight` 1 to 1000, `px` the pixels of
+ * one em. */
+typedef struct boink_font {
+    const uint8_t *family;
+    size_t family_len;
+    uint32_t weight;
+    uint32_t px;
+} boink_font;
+
+/* The text engine of the system. All four are called on one thread of the engine. They give 1, or 0
+ * for a failure. add: the bytes of a font file get the name `family` for later calls. metrics: the
+ * height of the font above and below the baseline in pixels, both positive. measure: the way of the
+ * pen over the line `text`. draw: the line with its pen at (`x`, `y`), y down, in white into `rgba`,
+ * which is `w` x `h` pixels of premultiplied RGBA with no gap between rows, all 0. A character with
+ * its own colours keeps them. */
+typedef struct boink_text {
+    uint32_t (*add)(const uint8_t *family, size_t family_len, const uint8_t *bytes, size_t len);
+    uint32_t (*metrics)(const boink_font *font, float *ascent, float *descent);
+    uint32_t (*measure)(const boink_font *font, const uint8_t *text, size_t len, float *advance);
+    uint32_t (*draw)(const boink_font *font, const uint8_t *text, size_t len, float x, float y, uint8_t *rgba,
+                     uint32_t w, uint32_t h);
+} boink_text;
+
+/* boink_host_parts.flags: the host gives gamepads (boink_engine_pads). */
+#define BOINK_HOST_PADS 1u
+
+/* media_api, gpu_api: the tables `boink_media_api` and `boink_gpu_api` of static libraries that the
+ * app is linked with. NULL: macOS loads the shared libraries of the app, Android has weak references,
+ * and iOS has none. assets: the folder of the files of the app, or `opener`. saves: the folder of
+ * the saves of this app, made at the first write. audio_open: before the first sound, to set up the
+ * audio session. rumble: `pad` 0 to 3 is a gamepad and `device` its boink_pad.device, `pad` 4 is the
+ * motor of the phone (`device` 0). `low` and `high` are 0 to 1, and a new rumble replaces the last one
+ * of its pad. focus: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press (core Controls.port). */
+typedef struct boink_host_parts {
+    uint32_t flags;
+    const void *media_api;
+    const void *gpu_api;
+    const uint8_t *assets;
+    size_t assets_len;
+    const uint8_t *saves;
+    size_t saves_len;
+    const boink_opener *opener;
+    const boink_text *text;
+    void (*audio_open)(void);
+    void (*rumble)(uint32_t pad, uint64_t device, float low, float high, uint32_t ms);
+    void (*focus)(uint32_t action);
+} boink_host_parts;
+
+/* Before boink_engine_start, at most once. The engine copies all of it. */
+void boink_engine_host(const boink_host_parts *parts);
+
+/* An event of an input device for the frame loop (core Controls), on the main thread, also inside an
+ * entry: it runs no Roc. `time_ns` is on the clock of boink_host_frame_now, BOINK_NO_TIME when the
+ * event has none. Places are in one length unit of the window, y down. Numbers that `what` does not
+ * name are 0. */
+enum {
+    /* `id` the key code of the system: a virtual key code on macOS, a KeyEvent code on Android, a HID
+     * usage of page 7 on iOS. `x` 0 down, 1 a repeat, 2 up. `y` 1: a text field has the focus. */
+    BOINK_INPUT_KEY = 0,
+    /* The mouse, or the first finger, is at `x`, `y`. */
+    BOINK_INPUT_POINTER = 1,
+    /* It left the window, or its finger the screen. */
+    BOINK_INPUT_POINTER_LEAVE = 2,
+    /* The motion `x`, `y` of the mouse under the lock, in CSS pixels. */
+    BOINK_INPUT_MOTION = 3,
+    /* `id` 0 primary, 1 secondary, 2 middle, 3 back, 4 forward. `x` 1 down, 0 up. `y` 1: the press is
+     * on the surface. */
+    BOINK_INPUT_BUTTON = 4,
+    /* Over the surface: `x`, `y` in CSS pixels (right and down are positive), `z`, `w` in notches. */
+    BOINK_INPUT_WHEEL = 5,
+    /* A pinch: `x` is log2 of the change of the scale. */
+    BOINK_INPUT_ZOOM = 6,
+    /* A finger on the surface: `id` below 2^24, `x`, `y` its place, `z` 0 down, 1 move, 2 up, 3 the
+     * system took it. */
+    BOINK_INPUT_TOUCH = 7,
+    /* Pointer `id` presses the virtual button `x` (0 to 31) with `y` 1, and lets go with `y` 0. */
+    BOINK_INPUT_VIRTUAL = 8,
+    /* The pointer lock: `x` 1 on, 0 off. */
+    BOINK_INPUT_LOCK = 9,
+    /* The window has the focus (`x` 1) or not (0, which releases every key and button). */
+    BOINK_INPUT_FOCUS = 10,
+    /* Yaw `x` and pitch `y` of the phone in radians. */
+    BOINK_INPUT_ROTATION = 11,
+    /* `x`: the length units of one CSS pixel (1 at first). */
+    BOINK_INPUT_UNIT = 12
+};
+#define BOINK_NO_TIME UINT64_MAX
+void boink_engine_input(uint32_t what, uint64_t id, float x, float y, float z, float w, uint64_t time_ns);
+
+/* The place of the element `gpu-surface` with this name in the window, in the units of the events, when it
+ * is laid out, moves or scrolls. 1: it is the surface of the frame loop, so BOINK_INPUT_BUTTON, WHEEL and
+ * TOUCH are about it. 0: it is another one. Main thread, no Roc runs. */
+uint32_t boink_engine_surface_place(const uint8_t *name, size_t name_len, float x, float y, float w, float h);
+
+/* A connected gamepad. `device`: this connection. `model`: a hash of vendor, product and name, so a
+ * gamepad that comes back gets its slot again. `family`: 0 xbox, 1 playstation, 2 nintendo, 3 steam,
+ * 4 other. `rumble`: 1 when it has motors. `buttons`: bits 0 to 21 of a gamepad in core Controls. The
+ * sticks are -1 to 1, right and down are positive. The triggers are 0 to 1. */
+typedef struct boink_pad {
+    uint64_t device;
+    uint64_t model;
+    uint64_t time_ns;
+    uint32_t family;
+    uint32_t rumble;
+    uint32_t buttons;
+    float left[2];
+    float right[2];
+    float l2;
+    float r2;
+} boink_pad;
+
+/* All connected gamepads as they are now (the first 16 count), before each boink_engine_frame_vsync.
+ * The engine copies them, and keeps the last ones when the host gives none. Main thread, no Roc runs. */
+void boink_engine_pads(const boink_pad *pads, uint32_t count);
+
+/* What the keys show on this layout (core Controls.labels!), again when the layout changes: lines of
+ * a key code of the system, as in BOINK_INPUT_KEY, in decimal, a tab and the label. Main thread, no
+ * Roc runs. */
+void boink_engine_key_labels(const uint8_t *text, size_t len);
+
+/* The life of the app for its sounds and saves, on the main thread, also inside an entry: no Roc runs.
+ * Without a sound, a file or a save so far it does nothing. FLUSH waits at most `ms` until the saves are on
+ * the disk: call it before the system can end the app. 1: they are. The others give 1. */
+enum {
+    BOINK_APP_SHOWN = 0,
+    BOINK_APP_HIDDEN = 1,
+    /* The system takes the sound away (a phone call), and gives it back. */
+    BOINK_APP_AUDIO_LOST = 2,
+    BOINK_APP_AUDIO_BACK = 3,
+    /* The system has another sound device, or started its audio service again. */
+    BOINK_APP_AUDIO_DEVICE = 4,
+    BOINK_APP_FLUSH = 5
+};
+uint32_t boink_engine_app(uint32_t what, uint32_t ms);
 
 /* Storage (M11; core Ctx.load! and the rest): an entry of the app's local store (`area`
  * 0) or its session store (1), with no write back. Load the app's defaults dictionary with it

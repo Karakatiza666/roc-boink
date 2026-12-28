@@ -43,7 +43,7 @@
 //!   `jobs.zig`, the same way: 141 waits, the asker's cancel or end cancels its jobs, the
 //!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
 //!   Services (150 opens and waits, 151 closes, 152 one message and its answer) run the app's
-//!   `roc_service` on threads of their own; no frame list sends to them yet.
+//!   `roc_service` on threads of their own.
 //! - **GPU kinds** (120 to 138; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
 //!   and macOS (and their recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
 //!   GPU thread, wgpu-native loaded at the first kind), reached through the table
@@ -52,6 +52,8 @@
 //!   it answers status 3. A kind waits as 141 does: the GPU thread wakes the host
 //!   (`boink_host_work_wake`), `boink_engine_work_done` delivers the answer. A task's `Task`
 //!   resources go at its end. iOS (U7) answers status 3.
+//! - **Files, sounds, saves and text** (kinds 143 to 149, 153 to 156 and 159): `libboink_media`
+//!   (media.zig), loaded or linked as the GPU library, and the text engine of the system (text.zig).
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -84,6 +86,10 @@ const gpu_load = @hasDecl(@import("root"), "boink_gpu_load") and @import("root")
 const gpu_api = if (gpu_on) @import("gpu_api") else struct {
     pub const Answer = void;
 };
+const media_api = @import("media_api");
+const media = @import("media.zig");
+const parts = @import("parts.zig");
+const text_mod = @import("text.zig");
 const nav = @import("nav.zig");
 const Store = @import("store");
 const store = &engine.store;
@@ -233,6 +239,9 @@ pub fn deinit() void {
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
     workers.deinit();
     jobs.deinit();
+    media.stop();
+    text_mod.stop(gpa);
+    lib_waits.clearAndFree(gpa);
     if (gpu_on) gpuStop();
     A.on_free = null;
     A.run_tasks = null;
@@ -367,6 +376,7 @@ fn onEnd(t: *S.Task) void {
     jobs.askerGone(t.id);
     // Its `Task` GPU resources go (design 6.3).
     if (gpu_on) gpuEndScope(t.id);
+    if (media.running()) |m| m.table.end_scope(m.svc, t.id);
     if (locks.releaseTask(i.serial) > 0) note("t{d} locks released (task end)", .{i.serial});
     if (t.state == .crashed and i.canceled and (t.why orelse .crash) == .crash) {
         // R9 as on the web (this host keeps no snapshot of a freed block): a canceled task
@@ -586,6 +596,41 @@ fn answerBytes(status: u16, num: u64, text: []const u8, body: []const u8) Answer
     return a;
 }
 
+/// The labels of the keys, the lines of kind 157. Owned.
+var key_labels: []u8 = &.{};
+
+/// `boink_engine_key_labels`. Takes `lines`.
+pub fn setKeyLabels(lines: []u8) void {
+    gpa.free(key_labels);
+    key_labels = lines;
+}
+
+/// Kind 158, core `Facts`: what the host can do. A fact that is 0 is left out.
+fn facts() Answer {
+    var buf: [256]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    const p = &parts.given;
+    const has_media = media.table() != null;
+    const mobile = builtin.abi.isAndroid() or builtin.os.tag == .ios;
+    w.print("cores {d}", .{@max(sysconf(if (builtin.os.tag.isDarwin()) 58 else 84), 0)}) catch unreachable;
+    for ([_]struct { bool, []const u8 }{
+        .{ mobile, "touch-first" },
+        .{ !mobile, "pointer-lock" },
+        .{ has_media and p.hasFiles(), "assets" },
+        .{ has_media, "audio" },
+        .{ has_media and p.saves != null, "saves" },
+        .{ has_media and p.text != null, "text-glyphs" },
+        .{ has_media and p.text != null, "text-shaping" },
+        .{ p.flags & parts.flag_pads != 0, "pads" },
+        .{ p.rumble != null, "rumble" },
+        .{ key_labels.len > 0, "key-labels" },
+    }) |fact| {
+        const has, const name = fact;
+        if (has) w.print("\n{s} 1", .{name}) catch unreachable;
+    }
+    return answer(200, 0, w.buffered());
+}
+
 /// True when the task making this call was canceled.
 fn canceledTask() bool {
     return if (current()) |i| i.canceled else false;
@@ -679,6 +724,13 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             gpuFree(num);
             return answer(200, 0, "");
         },
+        // `Asset.close!`, `Audio.play!` and a pack: no wait and no answer. A file and the sound device
+        // are there only after a call that started the library.
+        147, 155, 156 => {
+            const m = media.running() orelse return answer(3, 0, no_media);
+            m.table.tell(m.svc, kind, num, body.ptr, body.len);
+            return answer(200, 0, "");
+        },
         // `Ctx.root` (F4): the next `Host.start!` is owned by the root block.
         65 => {
             root_next = true;
@@ -737,8 +789,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             jobs.cancel(num);
             return answer(200, 0, "");
         },
-        // `core.Worker` services (hostlib/jobs), task side only: a frame list's `Post` is not
-        // sent on this host.
+        // `core.Worker` services (hostlib/jobs).
         150 => {
             if (i.canceled) return answer(2, 0, "");
             if (!jobs.servicesOn()) return answer(11, 0, "no services in main");
@@ -755,15 +806,13 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         },
         // The kinds of core `GpuDevice`, `Gpu` and `Render` (hostlib/gpu/api.zig).
         120...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
-        // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
-        139, 143...149, 153...157, 159 => return answer(3, 0, not_here),
-        // core `Facts`: what the host can do. A fact that is 0 is left out.
-        158 => {
-            var buf: [64]u8 = undefined;
-            const mobile = builtin.abi.isAndroid() or builtin.os.tag == .ios;
-            const cores = @max(sysconf(if (builtin.os.tag.isDarwin()) 58 else 84), 0);
-            return answer(200, 0, std.fmt.bufPrint(&buf, "cores {d}\n{s} 1", .{ cores, if (mobile) "touch-first" else "pointer-lock" }) catch unreachable);
-        },
+        143...146, 153, 154, 159 => return mediaCall(i, kind, num, text, body),
+        149 => return textCall(i, num, text, body),
+        // Free numbers.
+        139, 148 => return answer(3, 0, not_here),
+        // `Controls.labels!`.
+        157 => return if (key_labels.len > 0) answer(200, 0, key_labels) else answer(3, 0, not_here),
+        158 => return facts(),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
@@ -1013,7 +1062,7 @@ fn workNote(msg: []const u8) void {
 fn doWorkDone(_: *anyopaque) void {
     workers.deliver();
     jobs.deliver();
-    if (gpu_on) gpuDeliver();
+    deliverLibraries();
     if (after_work) |f| f();
 }
 
@@ -1080,9 +1129,10 @@ const GpuWait = struct { ticket: u64, task: TaskId, seq: u32 = 0, answer: ?gpu_a
 /// The service of `libboink_gpu.a` (null: not started).
 var gpu_svc: ?*anyopaque = null;
 var gpu_waits: std.ArrayList(GpuWait) = .empty;
-/// Main thread: set when a wake went to the host and `boink_engine_work_done` has not run yet.
+/// Set when a wake went to the host and `boink_engine_work_done` has not run yet. For the answers of the
+/// GPU service, of `libboink_media` and of the text thread.
 var gpu_woken = std.atomic.Value(bool).init(false);
-/// Answers the GPU thread posted since the last delivery (`gpu_m`): the wait of a test run.
+/// Their answers since the last delivery (`gpu_m`): the wait of a test run.
 var gpu_ready: u32 = 0;
 var gpu_m: std.c.pthread_mutex_t = .{};
 var gpu_cv: std.c.pthread_cond_t = .{};
@@ -1115,6 +1165,10 @@ fn gpuOpen() ?*anyopaque {
 
 /// The table of `libboink_gpu`: linked (Android, a weak reference) or loaded (macOS).
 fn gpuTable() ?*const gpu_api.Api {
+    if (parts.given.gpu_api) |p| {
+        const t: *const gpu_api.Api = @ptrCast(@alignCast(p));
+        return if (t.version == gpu_api.version) t else null;
+    }
     if (gpu_load) {
         if (gpu_loaded) |t| return t;
         const h = gpuOpen() orelse return null;
@@ -1123,6 +1177,8 @@ fn gpuTable() ?*const gpu_api.Api {
         gpu_loaded = t;
         return t;
     }
+    // iOS has no weak names for a static library: its host gives the table.
+    if (builtin.os.tag.isDarwin()) return null;
     // Hidden: the link resolves it (to null without the archive), so the .so has no dynamic name for it.
     var weak = @extern(?*const gpu_api.Api, .{ .name = "boink_gpu_api", .linkage = .weak, .visibility = .hidden });
     // Volatile: else the optimizer takes the extern for readable and reads it before the null check.
@@ -1137,11 +1193,30 @@ fn gpuService() ?*anyopaque {
     if (gpu_svc) |g| return g;
     const t = gpuTable() orelse return null;
     gpu_svc = t.start(&gpuWake, null, gpu_host, gpu_host.len);
+    media.setGpu(gpuForMedia());
     return gpu_svc;
 }
 
+/// The GPU service for the uploads of `libboink_media`, or null when it does not run.
+fn gpuForMedia() ?media_api.Gpu {
+    if (!gpu_on) return null;
+    const g = gpu_svc orelse return null;
+    const t = gpuTable().?;
+    return .{ .ctx = g, .submit_owned = t.submit_owned, .take = @ptrCast(t.take), .drop = @ptrCast(t.drop) };
+}
+
 /// The GPU thread: an answer is ready. The host gets one wake until the next delivery.
-fn gpuWake(_: ?*anyopaque, _: u64) callconv(.c) void {
+fn gpuWake(_: ?*anyopaque, ticket: u64) callconv(.c) void {
+    if (ticket != 0 and media.tookGpu(ticket)) return;
+    libraryWake();
+}
+
+fn mediaWake(_: ?*anyopaque, _: u64) callconv(.c) void {
+    libraryWake();
+}
+
+/// Any thread: an answer is ready.
+fn libraryWake() void {
     _ = pthread_mutex_lock(&gpu_m);
     gpu_ready += 1;
     _ = pthread_cond_broadcast(&gpu_cv);
@@ -1195,13 +1270,18 @@ fn gpuDrop(t: *const gpu_api.Api, g: *anyopaque, n: usize) Answer {
 }
 
 /// `boink_engine_work_done`: take the answers that are ready and wake their tasks.
-fn gpuDeliver() void {
-    const g = gpu_svc orelse return;
-    const t = gpuTable().?;
+fn deliverLibraries() void {
     gpu_woken.store(false, .release);
     _ = pthread_mutex_lock(&gpu_m);
     gpu_ready = 0;
     _ = pthread_mutex_unlock(&gpu_m);
+    if (gpu_on) gpuDeliver();
+    libraryDeliver();
+}
+
+fn gpuDeliver() void {
+    const g = gpu_svc orelse return;
+    const t = gpuTable().?;
     var n: usize = 0;
     while (n < gpu_waits.items.len) {
         const w = &gpu_waits.items[n];
@@ -1259,17 +1339,16 @@ fn gpuStop() void {
     gpu_waits = .empty;
 }
 
-/// A test run's wait for GPU answers (`await-work`): 0 none in flight, 1 an answer is ready,
+/// A test run's wait for the answers of the libraries (`await-work`): 0 none in flight, 1 an answer is ready,
 /// 2 none came in `ms`.
 pub fn gpuWaitReply(ms: u64) u32 {
-    if (!gpu_on or gpu_waits.items.len == 0) return 0;
+    if ((!gpu_on or gpu_waits.items.len == 0) and !libraryBusy()) return 0;
     return gpuWaitWake(ms);
 }
 
 /// A test run's wait for the next wake of the GPU thread (`await-frame`): 1 it came (or one
 /// is not delivered yet), 2 none in `ms`.
 pub fn gpuWaitWake(ms: u64) u32 {
-    if (!gpu_on) return 2;
     var ts: GpuTimespec = undefined;
     _ = clock_gettime(0, &ts);
     const end_ns = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec)) + ms * std.time.ns_per_ms;
@@ -1291,6 +1370,131 @@ pub fn gpuSurface(name: []const u8, native: ?*anyopaque, w: u32, h: u32, what: u
         const g = (if (gpu_load and what == 2) gpu_svc else gpuService()) orelse return;
         gpuTable().?.surface(g, name.ptr, name.len, native, w, h, what);
     }
+}
+
+// ---------------------------------------------------------------- files, sounds, saves, text
+//
+// Kinds 143 to 146, 153, 154 and 159 go to `libboink_media` (media.zig), and 149 to the text engine
+// (text.zig), whose pixels become a file of the library. A wait is as one of the GPU.
+
+const no_media = "libboink_media is not in this app";
+
+/// A task that waits for `ticket` of the library, or of the text thread.
+const LibWait = struct {
+    ticket: u64,
+    of: enum { media, text },
+    watch: bool = false,
+    task: TaskId,
+    seq: u32 = 0,
+    done: bool = false,
+    answer: media_api.Answer = .{},
+    sheet: text_mod.Done = .{},
+};
+var lib_waits: std.ArrayList(LibWait) = .empty;
+
+/// `boink_engine_work_done`: take the answers that are ready and wake their tasks.
+fn libraryDeliver() void {
+    for (lib_waits.items) |*w| {
+        if (w.done) continue;
+        switch (w.of) {
+            .media => if (media.running()) |m| {
+                w.done = m.table.take(m.svc, w.ticket, &w.answer) == 1;
+            },
+            .text => if (text_mod.take(w.ticket)) |d| {
+                w.sheet = d;
+                w.done = true;
+            },
+        }
+        if (w.done) sched.wakeIf(w.task, w.seq);
+    }
+}
+
+/// A request that gets an answer. A wait for changed files (kind 146) can have none.
+fn libraryBusy() bool {
+    for (lib_waits.items) |w| if (!w.watch) return true;
+    return false;
+}
+
+fn libraryFind(like: LibWait) usize {
+    for (lib_waits.items, 0..) |w, n| if (w.ticket == like.ticket and w.of == like.of) return n;
+    guard.fatal("a wait of libboink_media without its entry");
+}
+
+/// Park the task until `w` is done. Null: it was canceled, and its answer is dropped.
+fn libraryPark(w: LibWait) ?LibWait {
+    lib_waits.append(gpa, w) catch oom();
+    while (true) {
+        const n = libraryFind(w);
+        if (lib_waits.items[n].done) return lib_waits.swapRemove(n);
+        const seq = sched.beginWait();
+        if (seq) |s| lib_waits.items[n].seq = s;
+        if (seq != null and sched.endWait()) continue;
+        var gone = lib_waits.swapRemove(libraryFind(w));
+        gone.sheet.deinit(gpa);
+        if (w.of == .media) if (media.running()) |m| {
+            m.table.cancel(m.svc, w.ticket);
+            // The answer frees the request: that of the cancel, or the one that was there.
+            if (gone.done or m.table.take(m.svc, w.ticket, &gone.answer) == 1) m.table.drop(m.svc, &gone.answer);
+        };
+        return null;
+    }
+}
+
+fn mediaCall(i: *Info, kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    if (media.table() == null) return answer(3, 0, no_media);
+    if (kind == 153) if (parts.given.audio_open) |f| f();
+    const m = media.get(&mediaWake, gpuForMedia()) orelse return answer(8, 0, "libboink_media did not start");
+    const ticket = m.table.submit(m.svc, kind, num, text.ptr, text.len, body.ptr, body.len, i.id);
+    if (ticket == 0) return answer(8, 0, "out of memory");
+    note("t{d} media {d}: asked", .{ i.serial, kind });
+    var w = libraryPark(.{ .ticket = ticket, .of = .media, .watch = kind == 146, .task = i.id }) orelse return answer(2, 0, "");
+    defer m.table.drop(m.svc, &w.answer);
+    const a = w.answer;
+    note("t{d} media {d}: {d}", .{ i.serial, kind, a.status });
+    return answerBytes(a.status, a.num, if (a.text) |p| p[0..a.text_len] else "", if (a.body) |p| p[0..a.body_len] else "");
+}
+
+fn dropAnswer(a: Answer) void {
+    a.text.decref(&engine.HOST);
+    a.body.decref(&engine.HOST);
+}
+
+/// Kind 149, core `TextRaster`.
+fn textCall(i: *Info, num: u64, text: []const u8, body: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    if (media.table() == null) return answer(3, 0, no_media);
+    const host = parts.given.text orelse return answer(3, 0, "no text engine on this host");
+    var fields = std.mem.splitScalar(u8, text, '\t');
+    const family = fields.first();
+    const spec = fields.next() orelse "";
+    // `font!` names a slice of a file: its bytes come first.
+    var bytes: ?Answer = null;
+    defer if (bytes) |b| dropAnswer(b);
+    if (num == 1) {
+        var words = std.mem.splitScalar(u8, spec, ' ');
+        const file = std.fmt.parseInt(u64, words.first(), 10) catch 0;
+        const r = mediaCall(i, 144, file, words.rest(), "");
+        if (r.status != 200) return r;
+        bytes = r;
+    }
+    const job: text_mod.Job = if (bytes) |b|
+        .{ .font = .{ .family = family, .bytes = b.body.items() } }
+    else
+        text_mod.Job.ofRaster(family, spec, body) orelse return answer(9, 0, spec);
+    const ticket = text_mod.start(gpa, host, job, &libraryWake) orelse return answer(8, 0, "no thread to draw text");
+    var w = libraryPark(.{ .ticket = ticket, .of = .text, .task = i.id }) orelse return answer(2, 0, "");
+    defer w.sheet.deinit(gpa);
+    if (w.sheet.status != 200 or num == 1) return answer(w.sheet.status, 0, w.sheet.why);
+    const file = mediaCall(i, 143, 1, "\tboink:core.TextRaster", w.sheet.pixels);
+    if (file.status != 200) return file;
+    defer dropAnswer(file);
+    return answerBytes(200, file.num, "", w.sheet.sheet);
+}
+
+/// A post of a frame loop to core `Audio.port`.
+pub fn soundPost(port: u32, bytes: []const u8) void {
+    if (media.running()) |m| m.table.tell(m.svc, 156, port, bytes.ptr, bytes.len);
 }
 
 // ---------------------------------------------------------------- HTTP (kind 1, M12)

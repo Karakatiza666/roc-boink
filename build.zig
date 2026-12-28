@@ -945,6 +945,7 @@ pub fn build(b: *std.Build) void {
     addIosArchive(b, roc);
     addMacosLinux(b, roc);
     addMacosGpu(b);
+    addMacosMedia(b);
     addIosWgpu(b);
 }
 
@@ -980,20 +981,34 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
             .optimize = .debug,
+            // The thread of text.zig.
+            .link_libc = std.mem.endsWith(u8, f, "/text.zig"),
             .imports = &.{
                 .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) },
                 .{ .name = "anim_spec", .module = animSpec(b) },
                 .{ .name = "host_frame", .module = hostFrameTest(b) },
+                .{ .name = "text_sheet", .module = b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/text_sheet.zig") }) },
             },
         });
         const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("macos-engine-{s}", .{std.fs.path.stem(f)}), .root_module = mod }));
         t.has_side_effects = true;
         if (last) |l| t.step.dependOn(l);
+        last = &t.step;
+    }
+    // The structs of boink_engine.h against those of the engine.
+    {
+        const tc = b.addTranslateC(.{ .root_source_file = b.path("platforms/macos/engine/boink_engine.h"), .target = b.graph.host, .optimize = .debug });
+        const hm = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/header_test.zig"), .target = b.graph.host, .optimize = .debug, .link_libc = true });
+        hm.addImport("c", tc.createModule());
+        addAndroidGpu(b, hm);
+        const t = b.addRunArtifact(b.addTest(.{ .name = "macos-engine-header", .root_module = hm }));
+        t.has_side_effects = true;
+        t.step.dependOn(last.?);
         last = &t.step;
     }
     // The byte jobs of `core.Worker` (hostlib/jobs): a sum, a crash, a timeout and a cancel of a
@@ -1066,7 +1081,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
 
     const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec and loads_box for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
-    const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
+    const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0, media: bool = false }{
         .{ .name = "counter", .module = "Counter" },
         .{ .name = "todos", .module = "Todos" },
         .{ .name = "fade", .module = "Fade" },
@@ -1093,6 +1108,9 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
         // The posts of the frame loop to a service of the app.
         .{ .name = "frame-service", .module = "Game", .dir = "tests/macos/frame_service" },
+        // The devices, files, sounds, saves and text of the engine, without and with libboink_media.
+        .{ .name = "devices-nolib", .module = "Devices", .dir = "tests/macos/devices" },
+        .{ .name = "devices", .module = "Devices", .dir = "tests/macos/devices", .media = true },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
@@ -1112,6 +1130,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     var frame_exe: ?std.Build.LazyPath = null;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
+        // Null until miniaudio is fetched: the build runs again then.
+        const media = if (app.media) mediaLib(b, linux, .dynamic, null) orelse continue else null;
         const dir = if (app.dir.len > 0) app.dir else b.fmt("examples/macos/{s}", .{app.name});
         const build_app = if (app.roc)
             b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" })
@@ -1132,7 +1152,11 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         const run = b.addSystemCommand(&.{
             "sh", "-c",
             \\echo "[macos-linux] $5"
-            \\unset BOINK_GPU_LIB
+            \\unset BOINK_GPU_LIB BOINK_MEDIA_LIB BOINK_MEDIA_REAL
+            \\if [ -n "${8:-}" ]; then
+            \\  BOINK_SAVES_DIR=$(mktemp -d) || exit 1; trap 'rm -rf "$BOINK_SAVES_DIR"' EXIT
+            \\  export BOINK_SAVES_DIR BOINK_MEDIA_LIB="$8" ROC_ASSETS="$9"
+            \\fi
             \\timeout 60 "$1" "$2" > "$4"; c=$?
             \\if [ "$6" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
             \\[ "$c" = "$7" ] && exit 0
@@ -1147,6 +1171,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         run.addArg(app.name);
         run.addArg(if (update) "1" else "0");
         run.addArg(b.fmt("{d}", .{app.code}));
+        if (media) |m| {
+            run.addFileArg(m.getEmittedBin());
+            run.addDirectoryArg(b.path(b.fmt("{s}/assets", .{dir})));
+        }
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;
@@ -1256,6 +1284,17 @@ fn addMacosGpu(b: *std.Build) void {
     step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_gpu.dylib").step);
     step.dependOn(&b.addInstallFileWithDir(dep.path("lib/libwgpu_native.dylib"), dir, "libwgpu_native.dylib").step);
     if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallDirectory(.{ .source_dir = n, .install_dir = dir, .install_subdir = "" }).step);
+}
+
+/// `zig build macos-media` installs what an app that uses core Asset, Audio, Saves or TextRaster needs beside
+/// it into zig-out/macos-media: libboink_media.dylib (aarch64-macos, cross built from anywhere) and the
+/// licence texts of what is in it.
+fn addMacosMedia(b: *std.Build) void {
+    const step = b.step("macos-media", "Build libboink_media.dylib (aarch64-macos) and install it with its licence texts into zig-out/macos-media/");
+    const lib = mediaLib(b, b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 15, .minor = 0, .patch = 0 } } }), .dynamic, null) orelse return;
+    const dir: std.Build.InstallDir = .{ .custom = "macos-media" };
+    step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_media.dylib").step);
+    step.dependOn(&b.addInstallFileWithDir(b.path("hostlib/media/LICENSES.md"), dir, "LICENSES.md").step);
 }
 
 /// `zig build -Dgpu ios-wgpu` installs the static wgpu-native of the pinned iOS zips beside the engine
@@ -2482,6 +2521,9 @@ fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = m.resolved_target, .optimize = m.optimize }));
     m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
     m.addImport("host_frame", hostFrame(b));
+    // The C table of `libboink_media`, reached in the same way, and the sheet of core `TextRaster`.
+    m.addImport("media_api", b.createModule(.{ .root_source_file = b.path("hostlib/media/api.zig") }));
+    m.addImport("text_sheet", b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/text_sheet.zig") }));
 }
 
 fn wgpuAndroidEntry(abi: []const u8) []const u8 {

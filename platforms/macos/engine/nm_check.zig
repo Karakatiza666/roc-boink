@@ -31,7 +31,7 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boi
 /// a picked path (`open`, `pread`, `close`), the lock files of `io.exclusive!` (ST10: `open`, `flock`, `mkdir`, `close`) and a test run's `BOINK_SAVE_DIR` (`fopen`,
 /// `fwrite`, `fclose`); `memset_pattern16`, which LLVM may emit for a fill of a repeated
 /// 16-byte value on Darwin (libsystem_platform, in libSystem.tbd); for the GPU kinds (GPU15):
-/// the loader of `libboink_gpu.dylib` (`dlopen`, `dlsym`) and the answer wait.
+/// the loader of `libboink_gpu.dylib` and `libboink_media.dylib` (`dlopen`, `dlsym`) and the answer wait.
 const LIBSYSTEM = [_][]const u8{
     "malloc",            "free",                 "realloc",                   "memcpy",         "memmove",            "memset",               "bzero",             "__stack_chk_fail",       "__stack_chk_guard",
     "mmap",              "mprotect",             "madvise",                   "munmap",         "__error",            "sigaction",            "sigaltstack",       "write",                  "_exit",
@@ -51,7 +51,9 @@ const DEFINED = [_][]const u8{
     "roc_cancel_key",           "roc_settle",                 "roc_work",                     "roc_work_take",              "boink_engine_work_done",
     "boink_engine_storage_put", "boink_engine_storage_adopt", "boink_engine_storage_changed", "boink_engine_file_add",      "boink_engine_save_done",
     "roc_dev",                  "boink_engine_dev_on",        "boink_engine_dev_poll",        "boink_engine_dev_save",      "boink_engine_dev_place",
-    "boink_engine_dev_error",   "boink_engine_frame_state",   "boink_engine_frame_vsync",     "boink_engine_frame_visible",
+    "boink_engine_dev_error",   "boink_engine_frame_state",   "boink_engine_frame_vsync",     "boink_engine_frame_visible", "boink_engine_host",
+    "boink_engine_input",       "boink_engine_pads",          "boink_engine_key_labels",      "boink_engine_app",           "boink_engine_surface_place",
+    "roc_services",
 };
 
 const Syms = struct {
@@ -145,9 +147,10 @@ test "libboink_engine.a (Darwin): undefined symbols are Roc entry points, host c
         };
         try report.print(gpa, "  {s} ({s})\n", .{ name, group });
     }
-    // GPU15: the macOS library (PLATFORM_MACOS, 1) loads libboink_gpu; iOS has no GPU path.
+    // The macOS library (PLATFORM_MACOS, 1) loads libboink_gpu and libboink_media. On iOS the host
+    // gives the tables of the static libraries that the app is linked with.
     if (syms.undef.contains("dlopen") != (opts.platform == 1)) {
-        try report.print(gpa, "  the GPU loader (dlopen) is {s}\n", .{if (opts.platform == 1) "missing" else "in an iOS library"});
+        try report.print(gpa, "  the loader of the libraries (dlopen) is {s}\n", .{if (opts.platform == 1) "missing" else "in an iOS library"});
         bad += 1;
     }
     for (DEFINED) |name| {

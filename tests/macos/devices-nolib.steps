@@ -1,0 +1,23 @@
+# tests/macos/devices with no library and no parts: each kind answers 3, and the facts name none of them.
+start
+click button "facts"
+await-work
+click button "labels"
+await-work
+dump
+click button "files"
+await-work
+dump
+click button "saves"
+await-work
+dump
+click button "sound"
+await-work
+dump
+click button "text"
+await-work
+dump
+click button "post"
+frame 1000
+app hidden
+app flush 1
