@@ -26,7 +26,9 @@
 //   131 texture: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\t
 //       DEPTH\tSAMPLES\tGENERATE" (tags by their Roc names), `body` the bytes of 6.4: levels, slices,
 //       tight rows. core checks the wrong values (9); 3 for a format, usage or sample count that
-//       WebGPU core does not give, bytes in a depth format, GENERATE on a format with no CPU mips.
+//       the device does not give, bytes in a depth format, GENERATE on a format with no CPU mips.
+//       A tenth field "SURFACE SCALE" makes a texture that follows the surface: `num` is 0 and
+//       `text` of the answer "W\tH". A resize of the surface makes it again under its id.
 //   132 to 135 (sampler, Target surface, render pipeline, bind group): render.js (the page's
 //   add-on `render`); 136 command list, 137 limits and the frame loop of an app with a `game` (0,
 //   from runtime.js), 138 wait for a sent list: game.js (the add-on `game`). Both on this table.
@@ -130,8 +132,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
     if (!a) return [6, 'WebGPU: no adapter'];
     // The adapter's buffer limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
     const { maxBufferSize, maxStorageBufferBindingSize } = a.limits;
-    // Timestamps, where the adapter has them, give `wait!` the GPU time of a list.
-    const requiredFeatures = a.features.has('timestamp-query') ? ['timestamp-query'] : [];
+    // The timestamps give the times of `wait!` and `time_sections`, the others are `Render.caps!`.
+    const requiredFeatures = ['timestamp-query', 'texture-compression-bc', 'texture-compression-astc', 'rg11b10ufloat-renderable'].filter((f) => a.features.has(f));
     const d = await a.requestDevice({ requiredFeatures, requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
     // The adapter for kind 120's `text` (GPUAdapterInfo; native hosts give theirs too).
     const i = a.info || {};
@@ -230,10 +232,28 @@ export function gpu(files, prefix, root, module, signal, addon) {
     }
     s.w = w;
     s.h = hh;
-    // A new texture under the same id: a new generation, and no old view or bind group.
-    s.gen = (s.gen ?? 0) + 1;
-    s.view = null;
-    if (old) bcache.drop(s.id);
+    if (old) remade(s);
+    fit(s);
+  }
+
+  // Handle `x` has a new texture under its id: a new generation, and no old view or bind group.
+  function remade(x) {
+    x.gen = (x.gen ?? 0) + 1;
+    x.view = null;
+    bcache.drop(x.id);
+    for (const g of h.values()) if (g.kind === 'group' && g.uses.includes(x)) g.obj = null;
+  }
+
+  // Surface `s` has a new size: make the textures that follow it again.
+  function fit(s) {
+    for (const x of s.owned.map((id) => h.get(id))) {
+      if (!x?.make) continue;
+      const [w, hh] = followed(s, x.scale);
+      if (w === x.obj.width && hh === x.obj.height) continue;
+      x.obj.destroy();
+      x.obj = x.make(w, hh);
+      remade(x);
+    }
   }
 
   async function surface(d, name, task, ac) {
@@ -377,13 +397,20 @@ export function gpu(files, prefix, root, module, signal, addon) {
   }
 
   function texture(d, num, text, body, task) {
-    const [name, usage, mipText, o, dim, ...counts] = text.split('\t');
-    const [mips, layers, depth, samples, generate] = [mipText, ...counts].map(Number);
-    const w = Math.floor(num / 2 ** 32);
-    const hh = num % 2 ** 32;
-    const f = FORMATS[name];
+    const [name, usage, mipText, o, dim, ...rest] = text.split('\t');
+    const follow = rest[4]?.split(' ').map(Number);
+    const s = follow && get(follow[0], 'surface');
+    if (follow && !s) return stale(follow[0]);
+    if (follow && !(follow[1] > 0)) return [9, `scale ${follow[1]}`];
+    const [mips, layers, depth, samples, generate] = [mipText, ...rest.slice(0, 4)].map(Number);
+    const [w, hh] = follow ? followed(s, follow[1]) : [Math.floor(num / 2 ** 32), num % 2 ** 32];
+    const screen = name === 'Screen' && follow && Object.values(FORMATS).find(([f]) => f === (s.t ?? 'rgba8unorm'));
+    const f = screen || FORMATS[name];
     if (!f || ![mips, layers, depth, samples].every((n) => n >= 1) || !['D2', 'D2Array', 'Cube', 'D3'].includes(dim)) return [9, `texture ${text}`];
-    const [format, px, can] = f;
+    const [format, px, can, feature] = f;
+    const block = feature?.startsWith('texture') ? 4 : 1;
+    if (block > 1 && (!d.features.has(feature) || +usage & 6 || dim === 'D3')) return [3, `a ${name} texture: this device has none`];
+    if (name === 'Rg11b10Float' && (+usage & 4 || samples > 1) && !d.features.has(feature)) return [3, 'a Rg11b10Float target: this device has none'];
     if (body.length && !px) return [3, `${name}: no initial data`];
     if (+usage & 2 && !can.includes('s')) return [3, `a ${name} storage texture: not in WebGPU core`];
     if (samples > 1 && (samples !== 4 || !can.includes('m'))) return [3, `${samples} samples of ${name}: WebGPU core has 1 or 4`];
@@ -391,33 +418,42 @@ export function gpu(files, prefix, root, module, signal, addon) {
     // Slices at level i: the layers, 6 a cube, or the depth of the level (D3).
     const slices = (i) => (dim === 'D3' ? lv(depth, i) : dim === 'D2' ? 1 : dim === 'Cube' ? 6 * layers : layers);
     const sent = generate ? 1 : mips;
+    // Texels, or blocks of a compressed format, on a side of `n` texels at level i.
+    const units = (n, i) => Math.ceil(lv(n, i) / block);
+    const bytes = (i) => units(w, i) * units(hh, i) * slices(i) * px;
     let len = 0;
-    for (let i = 0; i < sent; i++) len += lv(w, i) * lv(hh, i) * slices(i) * px;
+    for (let i = 0; i < sent; i++) len += bytes(i);
     if (body.length && body.length !== len) return [9, `${body.length} bytes for a ${name} texture of ${len} bytes`];
-    const obj = d.createTexture({ size: [w, hh, slices(0)], dimension: dim === 'D3' ? '3d' : '2d', format, mipLevelCount: mips, sampleCount: samples, usage: bits(+usage, TEX, GPUTextureUsage) | (body.length ? GPUTextureUsage.COPY_DST : 0) });
+    const make = (w, hh) => d.createTexture({ size: [w, hh, slices(0)], dimension: dim === 'D3' ? '3d' : '2d', format, mipLevelCount: mips, sampleCount: samples, usage: bits(+usage, TEX, GPUTextureUsage) | (body.length ? GPUTextureUsage.COPY_DST : 0) });
+    const obj = make(w, hh);
     const levels = [];
     if (body.length) {
       let off = 0;
       for (let i = 0; i < sent; i++) {
-        const n = lv(w, i) * lv(hh, i) * slices(i) * px;
-        levels.push(body.subarray(off, off + n));
-        off += n;
+        levels.push(body.subarray(off, off + bytes(i)));
+        off += bytes(i);
       }
       for (let i = 1; generate && i < mips; i++) levels.push(halve(levels[i - 1], lv(w, i - 1), lv(hh, i - 1), slices(i - 1), dim === 'D3', px, name.endsWith('Srgb')));
-      levels.forEach((l, i) => d.queue.writeTexture({ texture: obj, mipLevel: i }, l, { bytesPerRow: lv(w, i) * px, rowsPerImage: lv(hh, i) }, [lv(w, i), lv(hh, i), slices(i)]));
+      levels.forEach((l, i) => d.queue.writeTexture({ texture: obj, mipLevel: i }, l, { bytesPerRow: units(w, i) * px, rowsPerImage: units(hh, i) }, [units(w, i) * block, units(hh, i) * block, slices(i)]));
     }
+    if (follow) return [200, `${w}\t${hh}`, undefined, add({ kind: 'texture', obj, make, scale: follow[1] }, o, task)];
     return [200, '', undefined, add({ kind: 'texture', obj }, o, task)];
   }
 
+  // What the other add-ons of the page get: game.js and render.js with the task of the call, and
+  // assets.js as `env` of the handler.
+  const env = { h, get, device, names, free, fit, addon, lost: () => lost, root, cache: bcache, view, errors, staging };
   // Kind 127 answers at once (no promise): runtime.js calls it from the plain import js_io.
-  return (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
+  const handler = (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
+  handler.env = env;
+  return handler;
 
   function device() {
     return (dev ??= open().catch((e) => [11, msg(e)]));
   }
   async function wait(k, num, text, body, task, ac) {
     if (!k) game = true;
-    if (!k || k > 131 && k < 139) return (await addon(k && k < 136 ? 'render' : 'game')).game(k, num, text, body, ac, { h, get, device, names, free, addon, task, lost: _ => lost, root, cache: bcache, view, errors, staging });
+    if (!k || k > 131 && k < 139) return (await addon(k && k < 136 ? 'render' : 'game')).game(k, num, text, body, ac, Object.create(env, { task: { value: task } }));
     if (k > 131) return [3, `no GPU kind ${k}`];
     const d = await device();
     if (Array.isArray(d)) return d;
@@ -458,8 +494,12 @@ export function gpuStats() {
   return out;
 }
 
-// Kind 131 formats by Roc name: the WebGPU format, bytes per texel (0: depth, no bytes), and what
-// WebGPU core gives besides Sampled and Target (s storage, m 4 samples, g mips made on the CPU).
+// The size of a texture that follows surface `s`.
+const followed = (s, scale) => [s.w, s.h].map((n) => Math.max(1, Math.floor(n * scale)));
+
+// Kind 131 formats by Roc name: the WebGPU format, bytes per texel or block (0: depth, no bytes),
+// what the device gives besides Sampled and Target (s storage, m 4 samples, g mips made on the CPU)
+// and the feature it needs: of a block format always, of Rg11b10Float for a target.
 const FORMATS = {
   R8: ['r8unorm', 1, 'mg'],
   Rg8: ['rg8unorm', 2, 'mg'],
@@ -473,6 +513,12 @@ const FORMATS = {
   Rgba32Float: ['rgba32float', 16, 's'],
   Depth32: ['depth32float', 0, 'm'],
   Depth24Stencil8: ['depth24plus-stencil8', 0, 'm'],
+  Rg11b10Float: ['rg11b10ufloat', 4, 'm', 'rg11b10ufloat-renderable'],
+  Bc5: ['bc5-rg-unorm', 16, '', 'texture-compression-bc'],
+  Bc7: ['bc7-rgba-unorm', 16, '', 'texture-compression-bc'],
+  Bc7Srgb: ['bc7-rgba-unorm-srgb', 16, '', 'texture-compression-bc'],
+  Astc4x4: ['astc-4x4-unorm', 16, '', 'texture-compression-astc'],
+  Astc4x4Srgb: ['astc-4x4-unorm-srgb', 16, '', 'texture-compression-astc'],
 };
 // Size n at level i (6.4).
 const lv = (n, i) => Math.max(1, Math.floor(n / 2 ** i));

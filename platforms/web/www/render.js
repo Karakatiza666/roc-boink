@@ -7,9 +7,11 @@
 //   132 sampler: `text` "FILTER\tWRAP_U\tWRAP_V\tWRAP_W\tCOMPARE\tANISOTROPY\tLOD_MIN\tLOD_MAX\tMARK".
 //   133 Target surface: `text` "NAME\tMARK", of a `<canvas data-gpu=NAME>`; `num` the surface,
 //       `text` "W\tH\tFORMAT". A name is Storage (128) or Target, not both (9).
-//   134 render pipeline: `num` the contract (1), `text` WGSL, `body` the shape as the lines of
-//       packages/core/Render.roc (`shape_bytes`). 135 bind group: `num` the pipeline, `text` the
-//       group index, `body` one line per slot. Both App owner, pipelines cached by shape.
+//   134 render pipelines: `num` their count, `body` for each one the byte length of its WGSL and
+//       of its shape (U32), then both texts; the shape is the lines of packages/core/Render.roc
+//       (`shape_text`). The answer has a U32 handle for each in `body`. They compile at the same
+//       time. 135 bind group: `num` the pipeline, `text` the group index, `body` one line per
+//       slot. Both App owner, pipelines cached by shape.
 // MARK is the text that `boink build` finds in the wasm (zig/boink/src/site.zig `render_mark`).
 
 const text8 = new TextDecoder();
@@ -17,10 +19,20 @@ const text8 = new TextDecoder();
 const IDS = 2 ** 30;
 const WRAP = { Clamp: 'clamp-to-edge', Repeat: 'repeat', Mirror: 'mirror-repeat' };
 const COMPARE = { Less: 'less', LessEqual: 'less-equal', Equal: 'equal', GreaterEqual: 'greater-equal', Greater: 'greater', NotEqual: 'not-equal', Always: 'always', Never: 'never' };
-const VERTEX = { F32: 'float32', F32x2: 'float32x2', F32x3: 'float32x3', F32x4: 'float32x4', U32: 'uint32', U8x4Norm: 'unorm8x4' };
+const VERTEX = { F32: 'float32', F32x2: 'float32x2', F32x3: 'float32x3', F32x4: 'float32x4', U32: 'uint32', U8x4: 'uint8x4', U8x4Norm: 'unorm8x4', U16x2: 'uint16x2', U16x2Norm: 'unorm16x2', I16x2Norm: 'snorm16x2', I16x4Norm: 'snorm16x4' };
+const TARGET = { Rgba8: 'rgba8unorm', Rgba8Srgb: 'rgba8unorm-srgb', Rgba16Float: 'rgba16float', Rg11b10Float: 'rg11b10ufloat' };
+// The kinds of a slot that are not a buffer: the entry of a bind group layout, and the tag and
+// handle kind of its resource.
+const SLOT = {
+  Texture2d: [{ texture: {} }, 'Tex', 'texture'],
+  Texture2dArray: [{ texture: { viewDimension: '2d-array' } }, 'Tex', 'texture'],
+  TextureDepth: [{ texture: { sampleType: 'depth' } }, 'Tex', 'texture'],
+  Sampler: [{ sampler: {} }, 'Samp', 'sampler'],
+  CompareSampler: [{ sampler: { type: 'comparison' } }, 'Samp', 'sampler'],
+};
 const TOPOLOGY = { Triangles: 'triangle-list', TriangleStrip: 'triangle-strip', Lines: 'line-list', Points: 'point-list' };
 const blend = (srcFactor, dstFactor, alphaSrc) => ({ color: { srcFactor, dstFactor }, alpha: { srcFactor: alphaSrc, dstFactor } });
-const BLEND = { Alpha: blend('src-alpha', 'one-minus-src-alpha', 'one'), Add: blend('one', 'one', 'one') };
+const BLEND = { Alpha: blend('src-alpha', 'one-minus-src-alpha', 'one'), Premultiplied: blend('one', 'one-minus-src-alpha', 'one'), Add: blend('one', 'one', 'one') };
 const states = new WeakMap();
 const stateOf = (env) => {
   let s = states.get(env.h);
@@ -28,18 +40,21 @@ const stateOf = (env) => {
   return s;
 };
 
-// Run `f()` in a validation and out-of-memory error scope: its answer, or 9 or 8.
+// Run `f()` in a validation and out-of-memory error scope: its answer, or 9 or 8. The scopes hold
+// the calls that `f` makes before its first wait, so calls that run at the same time do not get
+// the errors of each other.
 async function scoped(d, f) {
   d.pushErrorScope('out-of-memory');
   d.pushErrorScope('validation');
   let r;
   try {
-    r = await f();
+    r = f();
   } catch (e) {
     r = [9, e?.message || String(e)];
   }
-  const v = await d.popErrorScope();
-  const m = await d.popErrorScope();
+  const scopes = [d.popErrorScope(), d.popErrorScope()];
+  r = await Promise.resolve(r).catch((e) => [9, e?.message || String(e)]);
+  const [v, m] = await Promise.all(scopes);
   if (m) return [8, m.message];
   return v ? [9, v.message] : r;
 }
@@ -56,7 +71,7 @@ export async function game(k, num, text, body, ac, env) {
     env.h.set(++s.next, ((x.owner = 'app'), x));
     return [200, '', undefined, s.next];
   };
-  if (k === 134) return pipeline(d, env, s, add, num, text, body);
+  if (k === 134) return pipelines(d, env, s, add, num, body);
   if (k === 135) return group(d, env, add, num, Number(text), body);
   const [filter, u, v, w, compare, aniso, lo, hi] = text.split('\t');
   const f = filter.toLowerCase();
@@ -90,6 +105,7 @@ async function target(d, env, s, name, ac) {
     const h = Math.max(1, b ? b.blockSize : Math.round(e.contentRect.height * devicePixelRatio));
     if (w === x.w && h === x.h) return;
     [x.w, x.h] = [w, h];
+    env.fit(x);
     for (const f of x.waiters.splice(0)) f();
   });
   try {
@@ -108,13 +124,42 @@ async function target(d, env, s, name, ac) {
   return shown(id, x);
 }
 
-// Kind 134: a render pipeline with explicit bind group layouts (for dynamic offsets).
-async function pipeline(d, env, s, add, contract, source, body) {
-  if (contract !== 1) return [9, `shape contract ${contract}: not 1`];
-  const layout = text8.decode(body);
+// Kind 134: every shape of `body`, or the first error in their order.
+async function pipelines(d, env, s, add, count, body) {
+  const v = new DataView(body.buffer, body.byteOffset, body.byteLength);
+  const shapes = [];
+  for (let at = 0; at < body.length; ) {
+    const [source, layout] = at + 8 <= body.length ? [v.getUint32(at, true), v.getUint32(at + 4, true)] : [body.length, 0];
+    const end = at + 8 + source + layout;
+    if (end > body.length) return [9, `shape ${shapes.length}: past the end of the body`];
+    shapes.push([text8.decode(body.subarray(at + 8, end - layout)), text8.decode(body.subarray(end - layout, end))]);
+    at = end;
+  }
+  if (shapes.length !== count) return [9, `${shapes.length} shapes for ${count}`];
+  const answers = await Promise.all(shapes.map(([source, layout]) => cached(d, env, s, add, source, layout)));
+  const bad = answers.findIndex((a) => a[0] !== 200);
+  if (bad >= 0) return count > 1 ? [answers[bad][0], `shape ${bad}: ${answers[bad][1]}`] : answers[bad];
+  return [200, '', new Uint8Array(new Uint32Array(answers.map((a) => a[3])).buffer)];
+}
+
+// The pipeline of a shape. `s.pipes` keeps the promise of the answer, so equal shapes that are
+// asked for at the same time are one pipeline.
+async function cached(d, env, s, add, source, layout) {
   const key = `${layout}\0${source}`;
-  if (env.h.has(s.pipes.get(key))) return [200, '', undefined, s.pipes.get(key)];
-  const o = { buffer: [], target: [], groups: [] };
+  const old = s.pipes.get(key);
+  const have = old && (await old);
+  if (have && env.h.has(have[3])) return have;
+  if (s.pipes.get(key) !== old) return cached(d, env, s, add, source, layout);
+  const made = pipeline(d, add, source, layout);
+  s.pipes.set(key, made);
+  const answer = await made;
+  if (answer[0] !== 200) s.pipes.delete(key);
+  return answer;
+}
+
+// A render pipeline with explicit bind group layouts (for dynamic offsets).
+function pipeline(d, add, source, layout) {
+  const o = { buffer: [], target: [], groups: [], samples: [1], bias: [0, 0] };
   for (const line of layout.split('\n')) {
     const [tag, ...v] = line.split('\t');
     if (tag === 'buffer') o.buffer.push(v);
@@ -123,28 +168,31 @@ async function pipeline(d, env, s, add, contract, source, body) {
     else if (tag === 'slot') o.groups.at(-1).push(v);
     else o[tag] = v;
   }
-  const answer = await scoped(d, async () => {
+  if (o.target.some(([format]) => format === 'Rg11b10Float') && !d.features.has('rg11b10ufloat-renderable')) return [3, 'a Rg11b10Float target: this device has none'];
+  return scoped(d, () => {
     const module = d.createShaderModule({ code: source });
-    const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
-    if (errors.length) return [9, errors.map((m) => `${m.lineNum}:${m.linePos}: ${m.message}`).join('\n')];
     const stages = { Vertex: GPUShaderStage.VERTEX, Fragment: GPUShaderStage.FRAGMENT, Both: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT };
-    const layouts = o.groups.map((slots) => d.createBindGroupLayout({ entries: slots.map(([binding, at, kind, size, dynamic]) => ({ binding: +binding, visibility: stages[at], ...(kind === 'Uniform' ? { buffer: { type: 'uniform', minBindingSize: +size, hasDynamicOffset: dynamic === '1' } } : kind === 'Storage' ? { buffer: { type: 'read-only-storage', minBindingSize: +size } } : kind === 'Texture2d' ? { texture: {} } : { sampler: {} }) })) }));
+    const resource = (kind, size, dynamic) => (kind === 'Uniform' ? { buffer: { type: 'uniform', minBindingSize: +size, hasDynamicOffset: dynamic === '1' } } : kind === 'Storage' ? { buffer: { type: 'read-only-storage', minBindingSize: +size } } : SLOT[kind][0]);
+    const layouts = o.groups.map((slots) => d.createBindGroupLayout({ entries: slots.map(([binding, at, ...kind]) => ({ binding: +binding, visibility: stages[at], ...resource(...kind) })) }));
     const [compare, write] = o.depth;
-    const obj = await d.createRenderPipelineAsync({
+    const bias = o.bias.some(Number) && { depthBias: +o.bias[0], depthBiasSlopeScale: +o.bias[1] };
+    const made = d.createRenderPipelineAsync({
       layout: d.createPipelineLayout({ bindGroupLayouts: layouts }),
       vertex: {
         module,
         entryPoint: o.vertex[0],
         buffers: o.buffer.map(([stride, step, list]) => ({ arrayStride: +stride, stepMode: step === 'PerInstance' ? 'instance' : 'vertex', attributes: (list ? list.split(',') : []).map((a) => a.split(':')).map(([location, format, offset]) => ({ shaderLocation: +location, format: VERTEX[format], offset: +offset })) })),
       },
-      fragment: { module, entryPoint: o.fragment[0], targets: o.target.map(([format, mode]) => ({ format: format === 'Screen' ? navigator.gpu.getPreferredCanvasFormat() : format === 'Rgba8' ? 'rgba8unorm' : 'rgba16float', blend: BLEND[mode] })) },
+      // An empty entry name: a pipeline with depth only.
+      fragment: o.fragment[0] ? { module, entryPoint: o.fragment[0], targets: o.target.map(([format, mode]) => ({ format: TARGET[format] ?? navigator.gpu.getPreferredCanvasFormat(), blend: BLEND[mode] })) } : undefined,
       primitive: { topology: TOPOLOGY[o.topology[0]], cullMode: o.cull[0].toLowerCase() },
-      depthStencil: compare === 'NoDepth' ? undefined : { format: 'depth32float', depthCompare: COMPARE[compare], depthWriteEnabled: write === '1' },
+      depthStencil: compare === 'NoDepth' ? undefined : { format: 'depth32float', depthCompare: COMPARE[compare], depthWriteEnabled: write === '1', ...bias },
+      multisample: { count: +o.samples[0] },
     });
-    return add({ kind: 'render', obj, layouts, groups: o.groups });
+    // The messages of the WGSL compiler say more than the error of the pipeline.
+    const messages = module.getCompilationInfo().then((i) => i.messages.filter((m) => m.type === 'error').map((m) => `${m.lineNum}:${m.linePos}: ${m.message}`));
+    return Promise.allSettled([made, messages]).then(([p, m]) => (m.value?.length ? [9, m.value.join('\n')] : p.value ? add({ kind: 'render', obj: p.value, layouts, groups: o.groups }) : [9, p.reason?.message || String(p.reason)]));
   });
-  if (answer[0] === 200) s.pipes.set(key, answer[3]);
-  return answer;
 }
 
 // Kind 135: group `index` of pipeline `id`, one line "Buf ID OFFSET SIZE", "Tex ID" or
@@ -160,27 +208,89 @@ function group(d, env, add, id, index, body) {
   let dynamic = 0;
   for (const [i, [binding, , kind, , dyn]] of slots.entries()) {
     const [tag, handle, offset, size] = lines[i].split('\t');
-    const [want, type] = kind === 'Texture2d' ? ['Tex', 'texture'] : kind === 'Sampler' ? ['Samp', 'sampler'] : ['Buf', 'buffer'];
+    const [, want, type] = SLOT[kind] ?? [0, 'Buf', 'buffer'];
     const x = env.get(+handle, type);
     if (tag !== want || !x) return [9, `entry ${i}: ${kind} needs a live ${type}`];
-    let resource = x.obj;
-    if (type === 'texture') resource = env.view(x);
+    let resource = () => x.obj;
+    if (type === 'texture') resource = () => slotView(kind, x, env);
     else if (type === 'buffer') {
       const n = +size || x.len - +offset;
       if (n <= 0 || +offset + n > x.len) return [9, `entry ${i}: ${offset}+${size} of ${x.len} bytes`];
-      resource = { buffer: x.obj, offset: +offset, size: n };
+      const range = { buffer: x.obj, offset: +offset, size: n };
+      resource = () => range;
     }
     if (dyn === '1') dynamic++;
-    // `x`: the handle, for the direct writes; WebGPU reads no such member.
     entries.push({ binding: +binding, resource, x });
   }
-  return scoped(d, () => add({ kind: 'group', obj: d.createBindGroup({ layout: p.layouts[index], entries }), dynamic, uses: entries.map((e) => e.x) }));
+  // gpu.js sets `obj` to null when it makes a texture of the group again (`follow!`), and the next
+  // list that binds the group calls `make`.
+  const make = () => d.createBindGroup({ layout: p.layouts[index], entries: entries.map(({ binding, resource }) => ({ binding, resource: resource() })) });
+  return scoped(d, () => add({ kind: 'group', obj: make(), make, dynamic, uses: entries.map((e) => e.x) }));
+}
+
+// The view of texture `x` for a slot of `kind`. The default view of a texture with one layer is
+// not one of an array, and that of a depth texture with a stencil has both aspects.
+function slotView(kind, x, env) {
+  if (kind === 'Texture2dArray') return x.obj.createView({ dimension: '2d-array' });
+  if (kind === 'TextureDepth' && x.obj.format === 'depth24plus-stencil8') return x.obj.createView({ aspect: 'depth-only' });
+  return env.view(x);
+}
+
+// Flags of `BeginPass`.
+const [KEEP_COLOUR, KEEP_DEPTH, DROP_COLOUR, DROP_DEPTH] = [1, 2, 4, 8];
+
+// The view of texture `x` that a pass draws into: level 0 of layer 0.
+const targetView = (x, env) => (x.obj.mipLevelCount * x.obj.depthOrArrayLayers === 1 ? env.view(x) : x.obj.createView({ dimension: '2d', mipLevelCount: 1, arrayLayerCount: 1 }));
+
+// What a pass can draw or resolve into, by its handle `id`: { x, w, h, format, samples, view }, or
+// null. `view` is null for a surface, whose texture is a new one in each frame.
+function targetOf(id, env) {
+  const x = env.h.get(id);
+  if (x?.kind === 'surface' && x.t) return { x, w: x.w, h: x.h, format: x.t, samples: 1, view: null };
+  const t = x?.kind === 'texture' && x.obj;
+  if (!t || !(t.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return null;
+  return { x, w: t.width, h: t.height, format: t.format, samples: t.sampleCount, view: targetView(x, env) };
+}
+
+// The words of `BeginPass`: colour, resolve, flags, clear r, g, b, a, depth, depth clear. Fills the
+// plan entry `r` and gives { skip } (a target of another size: the pass is checked and not run),
+// or a text that says why the record is wrong.
+function beginPass({ i, r, arg, env, reports }, float) {
+  const [colourId, resolveId, flags, depthId] = [arg(0), arg(1), arg(2), arg(7)];
+  if (flags > 15) return `pass flags ${flags}`;
+  if (!colourId && !depthId) return 'a pass with no colour and no depth';
+  if (resolveId && !colourId) return 'a resolve with no colour';
+  const colour = colourId ? targetOf(colourId, env) : null;
+  if (colourId && (!colour || colour.format.startsWith('depth'))) return `target ${colourId}: not a Target surface or colour texture`;
+  const resolve = resolveId ? targetOf(resolveId, env) : null;
+  if (resolveId) {
+    if (!resolve) return `resolve target ${resolveId}: not a Target surface or texture`;
+    if (colour.samples === 1 || resolve.samples !== 1) return `a resolve of ${colour.samples} samples into ${resolve.samples}`;
+    if (colour.format !== resolve.format) return `a resolve of ${colour.format} into ${resolve.format}`;
+  }
+  const depth = depthId ? targetOf(depthId, env) : null;
+  if (depthId) {
+    if (!depth?.format.startsWith('depth')) return `depth texture ${depthId}: not a live depth texture with the Target usage`;
+    if (colour && colour.samples !== depth.samples) return `a depth texture of ${depth.samples} samples for ${colour.samples}`;
+  }
+  Object.assign(r, { colour, resolve, depth, flags, clear: [float(3), float(4), float(5), float(6)], depthClear: float(8), uses: [colour, resolve, depth].filter(Boolean).map((t) => t.x) });
+  const other = colour && [resolve, depth].find((t) => t && (t.w !== colour.w || t.h !== colour.h));
+  if (other) reports.push(`command ${i}: a ${other.w}x${other.h} ${other === depth ? 'depth' : 'resolve'} texture for a ${colour.w}x${colour.h} target`);
+  return { skip: !!other };
+}
+
+// The view of target `t` in this frame. The canvas of a surface takes the size of the surface
+// here, so the old picture stays until a frame draws.
+function viewNow({ x, view }) {
+  if (view) return view;
+  if (x.canvas.width !== x.w || x.canvas.height !== x.h) [x.canvas.width, x.canvas.height] = [x.w, x.h];
+  return x.ctx.getCurrentTexture().createView();
 }
 
 // The records of a render pass, for the check and the encode of game.js.
 export const records = {
   // `c`: the record (`r` is its plan entry) and the helpers of the check of game.js. Gives the
-  // error of `c.bad`, or nothing, and sets `c.pass`: null, or { skip } (checked, not run).
+  // error of `c.bad`, or nothing, and sets `c.pass`: null, or the { skip } of `beginPass`.
   check(c) {
     const { op, i, a, r, v, arg, big2, want, bad, buf, env, reports } = c;
     if (op > 0x010c) return bad(`op 0x${op.toString(16)}: not on this host yet`, 3);
@@ -189,24 +299,9 @@ export const records = {
     const float = (j) => v.getFloat32(a + 4 * j, true);
     let e;
     if (op === 0x0101) {
-      if ((e = want(8))) return e;
-      const x = env.h.get(arg(0));
-      const screen = x?.kind === 'surface' && x.t;
-      if (!screen && !(x?.kind === 'texture' && x.obj.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return bad(`target ${arg(0)}: not a Target surface or texture`);
-      const [w, h] = screen ? [x.w, x.h] : [x.obj.width, x.obj.height];
-      let depth = null;
-      let deep;
-      pass = { skip: false };
-      if (arg(6)) {
-        depth = (deep = env.get(arg(6), 'texture'))?.obj;
-        if (!depth?.format.startsWith('depth')) return bad(`depth texture ${arg(6)}: not a live depth texture`);
-        if (depth.width !== w || depth.height !== h) {
-          pass.skip = true;
-          reports.push(`command ${i}: a ${depth.width}x${depth.height} depth texture for a ${w}x${h} target`);
-        }
-      }
-      // A texture's view is kept; the one of a surface's current texture is new in each frame.
-      Object.assign(r, { x, view: !screen && env.view(x), keep: arg(1) === 1, clear: [float(2), float(3), float(4), float(5)], depth, depthView: deep && env.view(deep), depthClear: float(7), uses: [x, deep || x] });
+      if ((e = want(9))) return e;
+      pass = beginPass(c, float);
+      if (typeof pass === 'string') return bad(pass);
     } else if (op === 0x0102) {
       if ((e = want(0))) return e;
     } else if (op === 0x0103) {
@@ -250,20 +345,21 @@ export const records = {
   // Encode `r` into the command encoder `e`, with the open render pass `draw`: the pass after it.
   encode(e, draw, r) {
     if (r.op === 0x0101) {
-      // The canvas takes the surface's size here, so the old picture stays until a frame draws.
-      const x = r.x;
-      if (x.t && (x.canvas.width !== x.w || x.canvas.height !== x.h)) [x.canvas.width, x.canvas.height] = [x.w, x.h];
-      const loadOp = r.keep ? 'load' : 'clear';
-      const stencil = r.depth?.format === 'depth24plus-stencil8';
+      const { colour, resolve, depth, flags } = r;
+      const store = (drop) => (flags & drop ? 'discard' : 'store');
+      const depthLoadOp = flags & KEEP_DEPTH ? 'load' : 'clear';
+      const stencil = depth?.format === 'depth24plus-stencil8' && { stencilLoadOp: 'clear', stencilStoreOp: 'discard' };
       draw = e.beginRenderPass({
-        colorAttachments: [{ view: r.view || x.ctx.getCurrentTexture().createView(), loadOp, storeOp: 'store', clearValue: r.clear }],
-        depthStencilAttachment: r.depth ? { view: r.depthView, depthLoadOp: loadOp, depthStoreOp: 'store', depthClearValue: r.depthClear, ...(stencil && { stencilLoadOp: 'clear', stencilStoreOp: 'discard' }) } : undefined,
+        colorAttachments: colour ? [{ view: viewNow(colour), resolveTarget: resolve ? viewNow(resolve) : undefined, loadOp: flags & KEEP_COLOUR ? 'load' : 'clear', storeOp: store(DROP_COLOUR), clearValue: r.clear }] : [],
+        depthStencilAttachment: depth ? { view: viewNow(depth), depthLoadOp, depthStoreOp: store(DROP_DEPTH), depthClearValue: r.depthClear, ...stencil } : undefined,
+        // Set by game.js when the list asks for the times of its sections.
+        timestampWrites: r.time,
       });
     } else if (r.op === 0x0102) {
       draw.end();
       return null;
     } else if (r.op === 0x0103) draw.setPipeline(r.p.obj);
-    else if (r.op === 0x0104) draw.setBindGroup(r.index, r.g.obj, r.offsets);
+    else if (r.op === 0x0104) draw.setBindGroup(r.index, (r.g.obj ??= r.g.make()), r.offsets);
     else if (r.op === 0x0105) draw.setVertexBuffer(r.slot, r.t.obj, r.off);
     else if (r.op === 0x0106) draw.setIndexBuffer(r.t.obj, r.bits === 16 ? 'uint16' : 'uint32', r.off);
     else if (r.op === 0x0107) draw.draw(...r.n);

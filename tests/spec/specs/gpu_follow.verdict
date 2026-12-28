@@ -1,0 +1,24 @@
+test "GPU follow: the textures of a frame loop have the size of the surface in each frame"
+ok 1 click css "#start"
+ok 2 wait 500
+ok 3 advance 300
+ok 4 wait 100
+ok 5 advance 300
+ok 6 wait 100
+ok 7 advance 300
+ok 8 wait 100
+ok 9 advance 300
+ok 10 wait 100
+ok 11 until 20 expect-text css "#seen" "sizes 64x48; wrong 0; reports 0; times yes"
+ok 12 click css "#wider"
+ok 13 advance 300
+ok 14 wait 100
+ok 15 advance 300
+ok 16 wait 100
+ok 17 advance 300
+ok 18 wait 100
+ok 19 advance 300
+ok 20 wait 100
+ok 21 until 20 expect-text css "#seen" "sizes 64x48, 128x48; wrong 0; reports 0; times yes"
+ok 22 expect-law
+passed 22 of 22
