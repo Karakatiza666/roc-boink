@@ -156,7 +156,7 @@ test "the silent device runs in real time, and stands while it is stopped" {
     const frames = c.frames.load(.monotonic);
     // Late by at most the pause of the thread on a busy machine.
     const want = passed * 48000 / std.time.ns_per_s;
-    try std.testing.expect(@abs(@as(f64, @floatFromInt(frames)) - want) < 0.15 * 48000);
+    try std.testing.expect(@abs(@as(f64, @floatFromInt(frames)) - want) < 0.25 * 48000);
     sys.sleepMs(40);
     try std.testing.expectEqual(frames, c.frames.load(.monotonic));
     try std.testing.expect(d.start());

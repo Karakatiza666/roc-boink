@@ -241,10 +241,9 @@ pub const Audio = struct {
     fn nextBlock(a: *Audio) void {
         const m = a.mixer;
         const wanted = a.resets_wanted.load(.acquire);
-        const resets = wanted != a.resets_done.raw;
         while (a.queue.first()) |r| {
             switch (r.kind) {
-                .post => if (!resets) m.post(r.bytes),
+                .post => m.post(r.bytes),
                 .clip => {
                     const b = bodyOf(r);
                     m.setClip(b.id, .{ .frames = b.frames, .channels = b.channels, .rate = b.rate, .samples = b.samples });
@@ -256,7 +255,7 @@ pub const Audio = struct {
             }
             a.queue.pop(r);
         }
-        if (resets) {
+        if (wanted != a.resets_done.raw) {
             m.reset();
             a.resets_done.store(wanted, .release);
         }
@@ -662,6 +661,63 @@ const Clock = struct {
         return c.last;
     }
 };
+
+test "the clock is even, never goes back, and follows a device that lost time" {
+    const ms = ns_per_ms;
+    var c: Clock = .{};
+    // The device mixes 10 ms at once. A frame comes each 4 ms.
+    var last: u64 = 0;
+    for (0..1000) |i| {
+        const now = 1000 * ms + i * 4 * ms;
+        const got = c.at((i * 4 / 10 + 1) * 10 * ms, now);
+        if (i > 3) try std.testing.expectEqual(4 * ms, got - last);
+        last = got;
+    }
+    // It lost 200 ms. The clock waits until the mixer is there again.
+    const lost = 200;
+    for (1000..1100) |i| {
+        const now = 1000 * ms + i * 4 * ms;
+        const mixed = ((i * 4 - lost) / 10 + 1) * 10 * ms;
+        const got = c.at(mixed, now);
+        try std.testing.expect(got >= last);
+        last = got;
+        if (i == 1080) try std.testing.expect(got <= mixed + 10 * ms);
+    }
+    // It stands while the device does.
+    try std.testing.expectEqual(last, c.at(null, 9000 * ms));
+}
+
+test "the queue gives what it took, up to its size" {
+    var prng: std.Random.DefaultPrng = .init(5);
+    const r = prng.random();
+    const bytes = try std.testing.allocator.alignedAlloc(u8, .of(u64), Queue.size + 64);
+    defer std.testing.allocator.free(bytes);
+    @memset(bytes, 0xaa);
+    var q: Queue = .{ .bytes = bytes[0..Queue.size] };
+    const text = try std.testing.allocator.alloc(u8, max_post);
+    defer std.testing.allocator.free(text);
+    var sent: u32 = 0;
+    var got: u32 = 0;
+    for (0..20_000) |_| {
+        const len = if (r.uintLessThan(u8, 8) == 0) r.uintAtMost(usize, max_post) else r.uintLessThan(usize, 200);
+        @memset(text[0..len], @truncate(sent));
+        if (q.push(.post, text[0..len])) sent += 1 else try std.testing.expect(sent > got);
+        if (r.uintLessThan(u8, 3) == 0) while (q.first()) |x| {
+            if (x.kind == .post) {
+                for (x.bytes) |b| try std.testing.expectEqual(@as(u8, @truncate(got)), b);
+                got += 1;
+            }
+            q.pop(x);
+        };
+        try std.testing.expect(q.written.raw - q.read.raw <= Queue.size);
+    }
+    while (q.first()) |x| q.pop(x);
+    // From the start of the ring, two of the longest records fill it.
+    q.written.raw = 0;
+    q.read.raw = 0;
+    try std.testing.expect(q.push(.post, text) and q.push(.post, text) and !q.push(.post, ""));
+    try std.testing.expect(got > 1000 and std.mem.allEqual(u8, bytes[Queue.size..], 0xaa));
+}
 
 test {
     _ = @import("audio_test.zig");

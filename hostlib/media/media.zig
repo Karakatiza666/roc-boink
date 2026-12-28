@@ -755,6 +755,29 @@ const Budget = struct {
     }
 };
 
+test "a frame gives back what the last write of the frame before took too much" {
+    const ms = std.time.ns_per_ms;
+    var b: Budget = .{ .frame_at = 0 };
+    try std.testing.expectEqual(null, b.take(frame_bytes + 1000, 1 * ms));
+    // The host draws, so only its next frame has room.
+    try std.testing.expectEqual(drawing_ms, b.take(1, 50 * ms));
+    b.open = false;
+    b.frame_at = 50 * ms;
+    try std.testing.expectEqual(null, b.take(frame_bytes - 1001, 51 * ms));
+    try std.testing.expectEqual(null, b.take(1, 51 * ms));
+    try std.testing.expectEqual(drawing_ms, b.take(1, 51 * ms));
+    // A long list leaves the least, and room that was not used does not add up.
+    b.open = false;
+    b.listed = 1 << 40;
+    try std.testing.expectEqual(null, b.take(1, 60 * ms));
+    try std.testing.expectEqual(least_bytes - 1, b.room);
+    // The host has stopped to draw.
+    b.room = 0;
+    try std.testing.expectEqual(null, b.take(frame_bytes, 151 * ms));
+    try std.testing.expectEqual(idle_frame_ms, b.take(1, 152 * ms));
+    try std.testing.expectEqual(null, b.take(1, 151 * ms + idle_frame_ms * ms));
+}
+
 /// The way to the GPU service of the host.
 const Door = struct {
     /// Not held while the GPU service calls `wake`, but held in each call to it.
