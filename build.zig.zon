@@ -71,6 +71,16 @@
             .hash = "N-V-__8AAHFeDABci6USlFReVHj3bS2vtGKu0_cPf1IHRZvI",
             .lazy = true,
         },
+        // The C sound decoders of hostlib/media/decode.c (hostlib/media/LICENSES.md), for the web
+        // platform's audio.decode.wasm. stb is a commit of its branch `dev`.
+        .stb = .{
+            .url = "https://github.com/nothings/stb/archive/142a31d651b375e93e1c43db82b1c9b49d59c126.tar.gz",
+            .hash = "N-V-__8AAHWSVQBN50M4y88RbCJ3mgp3bOQF-lI35J-VNST7",
+        },
+        .dr_libs = .{
+            .url = "https://github.com/mackron/dr_libs/archive/dfbebc36e7a17a0f9511798c1bd77d96f0e74413.tar.gz",
+            .hash = "N-V-__8AAOM1GwBuN-Hmn39XgJrgp7gWL2F7pQKt-UnM-7OJ",
+        },
         // In this repo (no fetch): the TLS record layer of the desktop host's wss://
         // (docs/gpu/DESIGN.md 6.9). A standalone package: zig/tls-records/README.md.
         .tls_records = .{

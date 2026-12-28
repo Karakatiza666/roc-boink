@@ -1,7 +1,7 @@
 # Licenses of the sound decoders
 
 `decode.c` includes three C files. They are not in this repository. The build downloads them at a
-fixed commit and compares their SHA-256. A web app that uses `core.Audio` has them in
+fixed commit (build.zig.zon) and checks the package hash of each download. A web app that uses `core.Audio` has them in
 `audio.decode.wasm`.
 
 | File | Version | Source | SHA-256 of the file | License |
