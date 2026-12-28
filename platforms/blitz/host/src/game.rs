@@ -1309,7 +1309,7 @@ fn turn(n: u32) {
     #[cfg(feature = "spec")]
     let taped = match crate::tape::next() {
         crate::tape::Next::NoTape => None,
-        crate::tape::Next::Over => return,
+        crate::tape::Next::Still => return,
         crate::tape::Next::Turn(t) => Some(t),
     };
     let source = now_ns();

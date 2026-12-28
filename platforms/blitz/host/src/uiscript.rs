@@ -1030,6 +1030,12 @@ impl Run {
             // `tests/spec/asset/www/test-page.html` has these as scripts of its page: a load that
             // waits, and files that `boink dev` finds changed.
             #[cfg(feature = "spec")]
+            ("tape-play", 1) => {
+                if let Err(e) = crate::tape::play() {
+                    return self.fail(&e);
+                }
+            }
+            #[cfg(feature = "spec")]
             ("tape-turns", 2) => {
                 let Ok(turns) = w[1].parse::<usize>() else { return self.fail("usage: host tape-turns N") };
                 if let Err(e) = crate::tape::expect(turns) {
