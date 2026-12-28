@@ -11,7 +11,7 @@ The field `doomed` holds the note that the user wants to delete. The dialog is m
 			<label>Delete "{doomed}"?</label>
 ```
 
-A `<dialog>` is **modal**: the window behind it turns gray and takes no input. Escape or a click on the gray area sends `ondismiss`, and the handler decides what that means. Here it clears `doomed`, which removes the dialog. The dialog draws no title bar, so a `<label>` states the question.
+A `<dialog>` is **modal**: the window behind it turns gray and takes no input. Escape or a click on the gray area sends `ondismiss`, and the handler decides what that means. Here it clears `doomed`, which removes the dialog. The dialog draws no title bar, so a `<label>` states the question. `boink check` refuses `title` on a `<dialog>`.
 
 The Delete button of the dialog removes the note and sets `message`. The toast shows that text:
 

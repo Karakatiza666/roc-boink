@@ -696,6 +696,9 @@ pub const Schema = struct {
     /// and `|lock` on `onpointerdown`); another event with one is a MODIFIER error. The
     /// frontend's own, as `handler_mods`.
     handler_mods_on: []const ModOn = &.{},
+    /// The attributes of `attributes` that only the elements of `on` show: on another element
+    /// each is an UNKNOWN ATTRIBUTE error that ends with `doc`. The frontend's own.
+    attrs_on: []const ModOn = &.{},
     /// HE1: the elements whose content takes no hole, at any depth: no text hole, attribute
     /// hole, handler, directive, block, `{@render}`, component or `<boink:*>` node. The
     /// element's own attributes may be holes. The frontend's own, as `lazy`.
@@ -1186,6 +1189,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");
         if (f.lazy != null) @compileError("boink schema `" ++ inc ++ "`: `lazy` is for a frontend; an included schema cannot set it");
         if (f.handler_mods.len > 0 or f.handler_mods_doc.len > 0 or f.handler_mods_on.len > 0) @compileError("boink schema `" ++ inc ++ "`: `handler_mods` is for a frontend; an included schema cannot set it");
+        if (f.attrs_on.len > 0) @compileError("boink schema `" ++ inc ++ "`: `attrs_on` is for a frontend; an included schema cannot set it");
         if (f.retired_events.len > 0 or f.value_events.len > 0) @compileError("boink schema `" ++ inc ++ "`: `retired_events` and `value_events` are for a frontend; an included schema cannot set them");
     }
     if (eventsError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
@@ -1308,6 +1312,11 @@ fn eventsError(comptime r: Schema) ?[]const u8 {
         if (!has(r.handler_mods, m.name)) return "`handler_mods_on` names `|" ++ m.name ++ "`, not in `handler_mods`";
         if (m.on.len == 0) return "`|" ++ m.name ++ "` of `handler_mods_on` needs `on`";
         for (m.on) |e| if (!has(r.events, e)) return "`|" ++ m.name ++ "` goes on `" ++ e ++ "`, not in `events`";
+    }
+    for (r.attrs_on) |x| {
+        if (!has(r.attributes, x.name)) return "`attrs_on` names `" ++ x.name ++ "`, not in `attributes`";
+        if (x.doc.len == 0) return "`" ++ x.name ++ "` of `attrs_on` needs `doc`";
+        for (x.on) |tag| if (r.closed and r.element(tag) == null) return "`attrs_on` names `" ++ tag ++ "`, not an element";
     }
     for (r.event_values) |v| if (v.when_read) |w| {
         if (w.fields.len == 0) return "a `when_read` of `" ++ v.value_type ++ "` needs `fields`";

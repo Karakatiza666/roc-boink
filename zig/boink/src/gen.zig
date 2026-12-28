@@ -620,7 +620,11 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
             .plain => at.name.text(src),
             .directive => if (sc.isPass(at.prefix)) at.arg.text(src) else continue,
         };
-        if (sc.isAttr(tag, name)) continue;
+        if (sc.isAttr(tag, name)) {
+            for (sc.attrs_on) |x| if (std.mem.eql(u8, x.name, name) and !has(x.on, tag))
+                return diag.report(at.name.start, "UNKNOWN ATTRIBUTE", "`{s}` is not an attribute of `<{s}>` in the {s} target. {s}", .{ name, tag, sc.name, x.doc });
+            continue;
+        }
         // A2: an attribute that the target took out (the other mobile host's extension) gives its reason, literal or hole.
         for (sc.refused_attrs) |r| if (r.over == null and (std.mem.eql(u8, r.tag, tag) or std.mem.eql(u8, r.tag, "*")) and std.mem.eql(u8, r.attr, name))
             return diag.report(at.name.start, "REFUSED ATTRIBUTE", "`<{s} {s}>`: {s}", .{ tag, r.attr, r.doc });
@@ -21393,6 +21397,7 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
         .{ .body = "<window><colum pad=\"1\"></colum></window>", .title = "UNKNOWN ELEMENT", .text = "`<colum>`: the dvui target has no element `colum`. Did you mean `<column>`?", .at = "colum pad" },
         .{ .body = "<window><div></div></window>", .title = "UNKNOWN ELEMENT", .text = "`<div>`: the dvui target has no element `div`.", .at = "div>" },
         .{ .body = "<window><label font_siz=\"24\">{n}</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`font_siz` is not an attribute of `<label>` in the dvui target. Did you mean `font_size`?", .at = "font_siz" },
+        .{ .body = "<window><dialog title=\"Sure?\"></dialog></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`title` is not an attribute of `<dialog>` in the dvui target. Only `<window>`, `<expander>` and `<menu>` show a title. In a `<dialog>`, write it as a `<label>`.", .at = "title" },
         .{ .body = "<window><label value={s}>x</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`value` is not an attribute of `<label>` in the dvui target.", .at = "value" },
         .{ .body = "<window><button hover:bgg=\"#fff\">x</button></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`hover:bgg` is not an attribute of `<button>` in the dvui target. Did you mean `bg`?", .at = "hover:", .html = false },
         .{ .body = "<window><button onkeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are the `events` list of the dvui schema.", .at = "onkeyup" },

@@ -27,7 +27,7 @@ The DVUI schema is closed. A name that is not in it is a boink error at its `.bo
 | In the template | Rule | Error |
 |---|---|---|
 | element | a tag of the DVUI host: `window`, `row`, `column`, `text_input`, `checkbox`, ... (`_` is a tag character) | `UNKNOWN ELEMENT` |
-| attribute | a prop of the host (`pad`, `gap`, `font_size`, ...) | `UNKNOWN ATTRIBUTE` |
+| attribute | a prop of the host (`pad`, `gap`, `font_size`, ...). `title` only on `<window>`, `<expander>` and `<menu>`, which show it | `UNKNOWN ATTRIBUTE` |
 | `on<event>` | `onclick`, `oninput`, `onchange`, `onsubmit`, ... | `UNKNOWN EVENT` |
 | static word | `align="center"`, `weight="700"`, `wrap="words"`, `axis="y"`: one of the words of the prop | `UNKNOWN VALUE` |
 | typed value | `width={Fill}`, `pad={Xy(8, 4)}`, `fg={Token(TextMuted)}`, `gap={8}`, `wrap={Words}`, `cursor={Pointer}`: the value goes through the encoder of the prop (`Style.size_wire`, `Style.wrap_wire`, `Color.to_wire`, `U32.to_str`; the list is `packages/dvui/boink.zon`, `typed`) | a `roc check` type mismatch at the `.boink` line |

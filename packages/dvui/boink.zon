@@ -118,6 +118,10 @@
         "layout",      "disabled",   "style",      "invalid",    "maxlength",  "submit",
         "gpu",
     },
+    // `title` on another element draws nothing (widgets.zig).
+    .attrs_on = .{
+        .{ .name = "title", .on = .{ "window", "expander", "menu" }, .doc = "Only `<window>`, `<expander>` and `<menu>` show a title. In a `<dialog>`, write it as a `<label>`." },
+    },
     // Hole kinds of a plain attribute with an expression, as in `Dvui.roc`: any prop 11, a
     // live value 12 (`value_of`, `selected_of`), a flag 13 (`checked_of`, `disabled_of`).
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },

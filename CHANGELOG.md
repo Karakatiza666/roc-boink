@@ -35,6 +35,7 @@
 - Copy regression tests (perf-010 T4 to T7, BOINK_SPECS 6.25): host steps `host expect state-lists`, `host expect copies`, `host service-stats reset` and `host expect service-stats`; the Blitz spec host counts frame turns (`host frame-stats reset`, `host expect frame-stats`); `largest` on the web runner. New specs `frame_state` (web, DVUI, Blitz) and `service_steady` (web, DVUI); `gpu_readback` asserts the boundary copies of each host. The web check host has the test export `stat_list` (not in the release flavor). game.js grows by 253 bytes (stripped; Brotli 55), within its budget.
 ### Breaking
 
+- DVUI templates: `title` on an element other than `<window>`, `<expander>` and `<menu>` is UNKNOWN ATTRIBUTE. It drew nothing there. In a `<dialog>`, write the title as a `<label>`.
 - `boink check`, `build`, `test`, `run` and `site` without an app file take `app.roc`, not `main.roc`. For an app in `main.roc`, give the file: `boink build main.roc`, or rename it to `app.roc`.
 - `core.Worker`: `Worker.Service` has a third field `kernels`. A service record that an app writes by hand needs `kernels: []`; `Worker.service` gives it.
 
