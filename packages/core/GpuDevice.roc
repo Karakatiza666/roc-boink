@@ -25,8 +25,12 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]
 	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst]
 
-	## The depth formats `Depth32` and `Depth24Stencil8` take no initial data.
-	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32, R8, Rg8, Rg16Float, Bgra8, Bgra8Srgb, Rgba32Float, Depth24Stencil8]
+	## The depth formats `Depth32` and `Depth24Stencil8` take no initial data. The `Bc` and
+	## `Astc` formats store blocks of 4x4 texels in 16 bytes. They need `Render.Caps.bc` or
+	## `Render.Caps.astc`, and a size that is a multiple of 4. `Rg11b10Float` can be a `Target`
+	## only with `Render.Caps.rg11b10`. `Screen` is the format of the surface, as in
+	## `Render.Shape`. Only `follow!` takes it.
+	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32, R8, Rg8, Rg16Float, Bgra8, Bgra8Srgb, Rgba32Float, Depth24Stencil8, Rg11b10Float, Bc5, Bc7, Bc7Srgb, Astc4x4, Astc4x4Srgb, Screen]
 	Wrap : [Clamp, Repeat, Mirror]
 
 	## `None`: a normal sampler. Else a comparison sampler with this function.
@@ -156,6 +160,29 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	target! : GpuDevice(s), Str => Try(GpuDevice.Surface, GpuDevice.Error)
 	target! = |d, name| surface_of(d.io.op!(133, 0, "${name}\t${render_mark}", []), Target)
 
+	## The `Io` that opened the device, for the modules of core that upload to it.
+	host : GpuDevice(s) -> Io(s)
+	host = |d| d.io
+
+	## A 2D texture whose size is `scale` times the size of the surface, rounded down, and at
+	## least 1. The host makes it again before the first list after a resize. The handle and the
+	## bind groups that name it stay valid, and its contents are lost. The size in the handle is
+	## the one at this call. With the format `Screen` it takes the format of the surface, also
+	## after a resize, so a pass can resolve it into the surface. A pipeline that draws into it
+	## has a colour target `Screen`. The surface owns the texture, and `free!` can free it earlier.
+	follow! : GpuDevice(s), GpuDevice.Surface, { scale : F32, format : GpuDevice.Format, usage : List(GpuDevice.TextureUsage), samples ?: U8, mips ?: U32 } => Try(GpuDevice.Texture, GpuDevice.Error)
+	follow! = |d, sf, o| {
+		bits = o.usage.fold(0.U64, |acc, u| acc.bitwise_or(texture_usage_bit(u)))
+		t = { width: 0, height: 0, format: o.format, dimension: D2, layers: 1, depth: 1, samples: o.?samples ?? 1, mips: o.?mips ?? 1, generate: Bool.False }
+		if o.scale > 0 {
+			a = d.io.op!(131, 0, follow_text(t, bits, sf, o.scale), [])
+			made = surface_of(a, Target)?
+			Ok({ id: made.id, width: made.width, height: made.height, format: o.format })
+		} else {
+			Err(Invalid("scale ${o.scale.to_str()}"))
+		}
+	}
+
 	## The error as one line of text, for a status line of the app.
 	message : GpuDevice.Error -> Str
 	message = |e|
@@ -260,9 +287,16 @@ format_text = |f|
 		Bgra8Srgb => "Bgra8Srgb"
 		Rgba32Float => "Rgba32Float"
 		Depth24Stencil8 => "Depth24Stencil8"
+		Rg11b10Float => "Rg11b10Float"
+		Bc5 => "Bc5"
+		Bc7 => "Bc7"
+		Bc7Srgb => "Bc7Srgb"
+		Astc4x4 => "Astc4x4"
+		Astc4x4Srgb => "Astc4x4Srgb"
+		Screen => "Screen"
 	}
 
-# Bytes per texel; 0 for a depth format (no initial data).
+# Bytes per texel, or per block for a compressed format. 0 for a format with no initial data.
 texel_bytes : GpuDevice.Format -> U64
 texel_bytes = |f|
 	match f {
@@ -271,7 +305,17 @@ texel_bytes = |f|
 		Rgba8 | Rgba8Srgb | Bgra8 | Bgra8Srgb | Rg16Float | R32Float => 4
 		Rgba16Float => 8
 		Rgba32Float => 16
-		Depth32 | Depth24Stencil8 => 0
+		Rg11b10Float => 4
+		Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb => 16
+		Depth32 | Depth24Stencil8 | Screen => 0
+	}
+
+# Texels on one side of a block. 1 for a format without blocks.
+block_side : GpuDevice.Format -> U64
+block_side = |f|
+	match f {
+		Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb => 4
+		_ => 1
 	}
 
 dimension_text : GpuDevice.Dimension -> Str
@@ -311,6 +355,8 @@ full_mips = |t| {
 upload_len : TextureSpec -> U64
 upload_len = |t| {
 	px = texel_bytes(t.format)
+	side = block_side(t.format)
+	blocks = |texels| (texels + side - 1) // side
 	levels = if (t.generate) 1 else t.mips
 	var $sum = 0.U64
 	var $i = 0.U32
@@ -322,7 +368,7 @@ upload_len = |t| {
 				Cube => 6 * t.layers.to_u64()
 				D3 => at_level(t.depth, $i)
 			}
-		$sum = $sum + at_level(t.width, $i) * at_level(t.height, $i) * slices * px
+		$sum = $sum + blocks(at_level(t.width, $i)) * blocks(at_level(t.height, $i)) * slices * px
 		$i = $i + 1
 	}
 	$sum
@@ -332,7 +378,9 @@ upload_len = |t| {
 # and usage pair or a sample count that the device cannot make are for the host (status 3).
 texture_check : TextureSpec, U64 -> Try({}, Str)
 texture_check = |t, len|
-	if t.width == 0 or t.height == 0 {
+	if t.format == Screen {
+		Err("the format Screen is only for follow!")
+	} else if t.width == 0 or t.height == 0 {
 		Err("a ${t.width.to_str()}x${t.height.to_str()} texture")
 	} else if t.layers == 0 or t.depth == 0 or t.samples == 0 or t.mips == 0 {
 		Err("a texture count of 0 (layers, depth, samples or mips)")
@@ -346,6 +394,10 @@ texture_check = |t, len|
 		Err("samples ${t.samples.to_str()} need D2, one mip level and no initial data")
 	} else if t.mips > full_mips(t) {
 		Err("${t.mips.to_str()} mips, the full chain is ${full_mips(t).to_str()}")
+	} else if block_side(t.format) > 1 and (t.width % 4 != 0 or t.height % 4 != 0) {
+		Err("a ${t.width.to_str()}x${t.height.to_str()} texture of blocks of 4x4")
+	} else if t.generate and block_side(t.format) > 1 {
+		Err("generate_mips cannot make levels of ${format_text(t.format)}")
 	} else if t.generate and len == 0 {
 		Err("generate_mips needs the bytes of level 0")
 	} else if len > 0 and texel_bytes(t.format) > 0 and len != upload_len(t) {
@@ -358,6 +410,11 @@ texture_check = |t, len|
 texture_text : TextureSpec, U64, Str -> Str
 texture_text = |t, bits, owner|
 	Str.join_with([format_text(t.format), bits.to_str(), t.mips.to_str(), owner, dimension_text(t.dimension), t.layers.to_str(), t.depth.to_str(), t.samples.to_str(), if (t.generate) "1" else "0"], "\t")
+
+# Kind 131 `text` of `follow!`: the nine fields of `texture_text` and "SURFACE SCALE", with `num`
+# 0 and an empty `body`. The answer has the size in `text`, "W\tH".
+follow_text : TextureSpec, U64, GpuDevice.Surface, F32 -> Str
+follow_text = |t, bits, sf, scale| "${texture_text(t, bits, owner_text(Surface(sf)))}\t${sf.id.to_str()} ${scale.to_str()}"
 
 # The fields of kind 132, the defaults filled in.
 SamplerSpec : { filter : [Nearest, Linear], wrap_u : GpuDevice.Wrap, wrap_v : GpuDevice.Wrap, wrap_w : GpuDevice.Wrap, compare : GpuDevice.Compare, anisotropy : U8, lod_min : F32, lod_max : F32 }
@@ -501,6 +558,23 @@ expect upload_len({ ..tex, format: R8, width: 2, height: 2, depth: 4, dimension:
 expect upload_len({ ..tex, format: Rgba32Float, mips: 3, generate: Bool.True }) == 128
 
 expect texture_text({ ..tex, mips: 3, generate: Bool.True }, 9, "app") == "Rgba8\t9\t3\tapp\tD2\t1\t1\t1\t1"
+
+expect follow_text({ ..tex, format: Depth32, samples: 4 }, 4, { id: 6, width: 9, height: 9, mode: Target }, 0.5) == "Depth32\t4\t1\tsurface 6\tD2\t1\t1\t4\t0\t6 0.5"
+
+expect follow_text({ ..tex, format: Screen, samples: 4 }, 4, { id: 6, width: 9, height: 9, mode: Target }, 1) == "Screen\t4\t1\tsurface 6\tD2\t1\t1\t4\t0\t6 1"
+
+expect texture_check({ ..tex, format: Screen }, 0) == Err("the format Screen is only for follow!")
+
+# A level smaller than a block takes a whole block: 8x4, 4x2, 2x1.
+expect upload_len({ ..tex, format: Bc7, width: 8, height: 4, mips: 3 }) == 32 + 16 + 16
+
+expect texture_check({ ..tex, format: Astc4x4, height: 4 }, 16) == Ok({})
+
+expect texture_check({ ..tex, format: Bc5 }, 0) == Err("a 4x2 texture of blocks of 4x4")
+
+expect texture_check({ ..tex, format: Bc7Srgb, height: 4, generate: Bool.True }, 16).is_err()
+
+expect texture_check({ ..tex, format: Rg11b10Float }, 32) == Ok({})
 
 expect full_mips({ ..tex, width: 1, height: 1 }) == 1
 

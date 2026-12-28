@@ -1,0 +1,133 @@
+# One filled input block and what it reads as: the shared vector of the core (InputBlockTests.roc),
+# the `input` package of rocconstein and the hosts that write the block.
+#
+# Fields are split by tabs. A `word` line: the index in the 200 words of `Frame.Raw.fixed`, the
+# value, and what it means. A word with no line is 0. Word i of the input block (`Controls`) is
+# word 14 + i here. A `read` line: a fact and what the core reads for it. A `source` line: a
+# source of `input` and what an action bound to it gives, after one frame of 16 ms with KeyW,
+# Primary, Secondary, virtual button 5, East and R2 of gamepad 0 and North of gamepad 2 held.
+# `down`: at the end of the frame.
+word	0	0x00000001	contract
+word	1	0x000000C8	length in words
+word	2	0x0000002A	frame
+word	4	0x3B9ACA00	now_ns, low word
+word	6	0x3C8EEE00	present_ns, low word
+word	8	0x00F42400	gap_ns, low word
+word	10	0x00000500	surface width
+word	11	0x000002D0	surface height
+word	12	0x40000000	surface scale 2.0
+word	14	0x00400000	keys down: KeyW
+word	17	0x00000008	keys down: F13 (bit 99)
+word	22	0x00000010	keys pressed: KeyE, a tap between two frames
+word	25	0x00000008	keys pressed: F13
+word	30	0x43A04000	pointer x 320.5
+word	31	0x43704000	pointer y 240.25
+word	32	0x40400000	mouse dx 3
+word	33	0xC0000000	mouse dy -2 (up)
+word	34	0x00000011	mouse buttons held: Primary, Forward
+word	35	0x00000010	mouse buttons pressed: Forward
+word	36	0x00000503	locked, focused, key label count 5
+word	37	0x00000010	keys released: KeyE
+word	41	0x00000002	mouse buttons released: Secondary
+word	42	0x3FC00000	wheel dx 1.5
+word	43	0xC2C80000	wheel dy -100
+word	44	0x3F000000	zoom 0.5
+word	45	0xFFFE0001	wheel notches x 1, y -2
+word	46	0x00000500	surface width (U32)
+word	47	0x000002D0	surface height (U32)
+word	48	0x40000000	surface scale 2.0 (F32)
+word	49	0x00000008	virtual buttons down: 3
+word	50	0x00000008	virtual buttons pressed: 3
+word	51	0x00000020	virtual buttons released: 5
+word	52	0x3E800000	yaw 0.25
+word	53	0xBF000000	pitch -0.5
+word	54	0x00070013	gamepad 0: connected, PlayStation, rumble, generation 7
+word	55	0x02400081	gamepad 0 down: South, R2, left stick up and right
+word	56	0x02400001	gamepad 0 pressed: South, left stick up and right
+word	57	0x00000002	gamepad 0 released: East
+word	58	0x80017FFF	gamepad 0 left stick: x 32767 (right), y -32767 (up)
+word	59	0x20000000	gamepad 0 right stick: x 0, y 8192 (a quarter down)
+word	60	0xFFFF0000	gamepad 0 triggers: left 0, right 65535
+word	70	0x00010005	gamepad 2: connected, Nintendo, no rumble, generation 1
+word	73	0x00000008	gamepad 2 released: North
+word	86	0x00000003	touch slot 0: id 0, began
+word	87	0x42C80000	touch slot 0 x 100
+word	88	0x43480000	touch slot 0 y 200
+word	89	0x00000000	touch slot 0 dx 0
+word	90	0x00000000	touch slot 0 dy 0
+word	91	0x42C80000	touch slot 0 start_x 100
+word	92	0x43480000	touch slot 0 start_y 200
+word	93	0x00000004	touch slot 0 age 4 ms
+word	118	0x00012C07	touch slot 4: id 300, began and ended (a short tap)
+word	119	0x42810000	touch slot 4 x 64.5
+word	120	0x42000000	touch slot 4 y 32
+word	121	0x3F800000	touch slot 4 dx 1
+word	122	0xBF800000	touch slot 4 dy -1
+word	123	0x427E0000	touch slot 4 start_x 63.5
+word	124	0x42040000	touch slot 4 start_y 33
+word	125	0x00000009	touch slot 4 age 9 ms
+word	158	0x00000709	touch slot 9: id 7, canceled
+word	159	0x44610000	touch slot 9 x 900
+word	160	0x42480000	touch slot 9 y 50
+word	161	0xC1000000	touch slot 9 dx -8
+word	162	0x40800000	touch slot 9 dy 4
+word	163	0x447A0000	touch slot 9 start_x 1000
+word	164	0x42200000	touch slot 9 start_y 40
+word	165	0x000000FA	touch slot 9 age 250 ms
+word	166	0x00000005	count of changes
+word	167	0x000A0404	KeyE down, 8 ms ago
+word	168	0x000790A3	gamepad 2 North up, 6 ms ago
+word	169	0x000644A0	gamepad 0 South down, 5 ms ago
+word	170	0x0003C004	KeyE up, 3 ms ago
+word	171	0x00014484	mouse Forward down, 1 ms ago
+word	192	0x00000002	audio Running
+word	193	0x00000003	audio epoch 3
+word	194	0x00001388	audio clock_ns, low word
+word	195	0x00000001	audio clock_ns, high word
+word	196	0x01312D00	audio latency_ns
+read	frame	42 now 1000000000 present 1016000000 gap 16000000 turn vsync
+read	surface	1280 720 2
+read	key KeyW	down
+read	key KeyE	pressed released
+read	key F13	down pressed
+read	key KeyA	-
+read	button Primary	down
+read	button Forward	down pressed
+read	button Secondary	released
+read	button Back	-
+read	pointer	320.5 240.25
+read	mouse_delta	3 -2
+read	locked focused	yes yes
+read	wheel	1.5 -100 0.5
+read	pad 0	PlayStation generation 7 rumble
+read	pad 1	none
+read	pad 2	Nintendo generation 1
+read	touch 0	began 100 200 0 0 100 200 4
+read	touch 300	began ended 64.5 32 1 -1 63.5 33 9
+read	touch 7	canceled 900 50 -8 4 1000 40 250
+read	audio	Running epoch 3 clock 4294972296 latency 20000000
+source	Key KeyW	down
+source	Key KeyE	pressed released
+source	Key F13	down pressed
+source	Button Primary	down
+source	Button Forward	down pressed
+source	Button Secondary	released
+source	Virtual 3	down pressed
+source	Virtual 5	released
+source	Pad South	down pressed
+source	Pad East	released
+source	Pad R2	down
+source	Pad North	released
+source	StickTo Left Up	down pressed
+source	StickTo Left ToRight	down pressed
+source	StickTo Right Down	-
+source	Notch Up	pressed released
+source	Notch ToRight	pressed released
+source	Notch Down	-
+source	Tap KeyE 4 ms	-
+source	Tap KeyE 6 ms	pressed released
+source	MouseDelta	3 2
+source	Wheel	1.5 100
+source	Stick Left without dead zone	0.71 0.71
+source	Stick Right without dead zone	0 -0.25
+source	device	gamepad 0 PlayStation
