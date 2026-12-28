@@ -3,7 +3,7 @@
 const std = @import("std");
 
 /// The commands, as the first word after `boink`.
-const commands = [_][]const u8{ "new", "check", "build", "test", "run", "dev", "emit", "explain", "site", "lsp", "migrate", "plugin", "ios-retag", "strip-js", "flavor" };
+const commands = [_][]const u8{ "new", "check", "build", "test", "run", "dev", "emit", "explain", "site", "lsp", "migrate", "plugin", "ios-retag", "strip-js", "flavor", "bundle" };
 
 pub fn isCommand(cmd: []const u8) bool {
     for (commands) |c| if (std.mem.eql(u8, c, cmd)) return true;

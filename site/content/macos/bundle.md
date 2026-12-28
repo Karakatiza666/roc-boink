@@ -1,67 +1,59 @@
 ---
-description: "Make a .app folder from the program of a macOS app: Info.plist, icon, assets and signature."
+description: "Make a .app folder of a macOS app with boink bundle: Info.plist, icon, assets and signature."
 ---
 
-`boink build` writes a program, not a `.app` folder. A bundle is a folder with a fixed layout, which you can make with the tools of macOS.
+`boink build` writes a program. `boink bundle` builds the same program and puts it in a `.app` folder, which you can open from Finder. It runs on a Mac.
 
 ```sh
-boink build --output=Notes app.roc
+boink bundle --name=Notes --id=com.example.notes app.roc
 ```
 
 ```sh
-mkdir -p Notes.app/Contents/MacOS Notes.app/Contents/Resources
-cp Notes Notes.app/Contents/MacOS/Notes
-cp -R assets Notes.app/Contents/Resources/assets
+open Notes.app
 ```
 
 | In the bundle | What it is |
 |---|---|
 | `Contents/MacOS/Notes` | The program |
-| `Contents/Info.plist` | The name, the identifier and the minimum system |
-| `Contents/Resources/assets/` | The files that the app shows, such as images for `<asset-image>` |
-| `Contents/Resources/AppIcon.icns` | The icon |
+| `Contents/Info.plist` | The name, the identifier, the versions and the minimum system |
+| `Contents/Resources/assets/` | A copy of the app's `assets/`, such as images for `<asset-image>` |
+| `Contents/Resources/AppIcon.icns` | The icon, from `assets/icon.png` or `--icon` |
 | `Contents/Frameworks/` | The GPU libraries, only for an app that uses the GPU |
 
 A program finds its assets in `Contents/Resources/assets`, else in `assets/` beside it. The variable `ROC_ASSETS` names another directory.
 
-## Info.plist
+## Options
 
-Write this as `Notes.app/Contents/Info.plist`, with your names:
+| Option | Sets | Without it |
+|---|---|---|
+| `--name=NAME` | The name of the `.app` and in the menu bar | The name of the app file, or of its directory for `app.roc` |
+| `--id=ID` | The bundle identifier | `dev.boink.NAME` |
+| `--icon=PNG` | The icon, a PNG of 1024 x 1024 pixels | `assets/icon.png`, else no icon |
+| `--version=V`, `--build=N` | The version and the build number | `1.0` and `1` |
+| `--url-scheme=S` | The scheme of the app's links | No scheme |
+| `--sign=IDENTITY` | The identity of `codesign` | An ad-hoc signature |
 
-```sh
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleExecutable</key><string>Notes</string>
-	<key>CFBundleIdentifier</key><string>com.example.Notes</string>
-	<key>CFBundleName</key><string>Notes</string>
-	<key>CFBundleIconFile</key><string>AppIcon</string>
-	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.0</string>
-	<key>CFBundleVersion</key><string>1</string>
-	<key>LSMinimumSystemVersion</key><string>15.0</string>
-	<key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-```
+The options of `boink build` work too, such as `--opt=size`. `--output` does not.
 
-## Icon and signature
+Give your app its own `--id` before you give it to anybody. macOS keeps the app's storage under this name.
 
-Make `AppIcon.icns` from a 1024 pixel PNG with `sips` and `iconutil`, then sign:
+A second run replaces `Notes.app`. If you made a `Notes.app` yourself, the command fails and leaves it as it is.
+
+## Signature and notarization
+
+An ad-hoc signature is good for your own Mac. To give the app to others, you need a Developer ID certificate, and Apple must notarize the app. With `--sign` the command signs for that, with the hardened runtime and a timestamp. You notarize the app yourself:
 
 ```sh
-codesign --force --sign - Notes.app
+boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" app.roc
+ditto -c -k --keepParent Notes.app Notes.zip
+xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
+xcrun stapler staple Notes.app
 ```
 
-`-` makes an ad-hoc signature, which is good for your own Mac. To give the app to others, you need a Developer ID and notarization from Apple. No Boink script does that. Nobody has tried a bundle of a Boink app with them, or opened one from Finder by hand.
-
-## With the repository
-
-For the examples of the repository, `scripts/macos.sh bundle APP` makes the bundle with the icon and checks the files. The script needs a Mac and `assets/icon.png` in the app.
+Store your Apple account once with `xcrun notarytool store-credentials PROFILE`. Nobody has run `boink bundle` or these steps on a Mac yet.
 
 ## GPU apps
 
-For an app that calls [`GpuDevice.open!`](/docs/boink/gpu), `boink build` puts `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md` beside the program. Copy the two libraries to `Contents/Frameworks` and sign each one, and ship the license file.
+For an app that calls [`GpuDevice.open!`](/docs/boink/gpu), the command puts `libboink_gpu.dylib` and `libwgpu_native.dylib` in `Contents/Frameworks`, signs them, and puts the license list `wgpu-native.md` in `Contents/Resources`.
 
 To practice this in a small app, do the lesson [A release build](/tutorial/macos/app-bundle).

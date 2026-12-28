@@ -658,9 +658,10 @@ tools/zig/zig build macos-engine                   # zig-out/lib/libboink_engine
 
 The app links on a Mac with the Swift host and the AppKit frameworks. Brief for the Mac build: [docs/BOINK_MACOS_HANDOVER.md](BOINK_MACOS_HANDOVER.md); targets and schema: [docs/TEMPLATE_TARGETS.md](TEMPLATE_TARGETS.md).
 
-No `boink` command makes a `.app` bundle or runs specs for your own app:
+`boink bundle app.roc`, on a Mac, builds the app and writes it as `NAME.app` ([GUIDE](GUIDE.md#a-macos-app-bundle)).
 
-- **A bundle.** `boink build` writes a program. Make the folder yourself, with `Info.plist`, the icon and `assets/`, and sign it with `codesign`. The steps are on the website page [A .app bundle](../site/content/macos/bundle.md). `scripts/macos.sh bundle APP` of this repository works for the apps in `examples/macos/` only.
+No `boink` command runs specs for your own app:
+
 - **Tests.** Test the Roc code of your app with `expect` and `boink test`. The spec runners (`zig build macos-linux-spec`, `scripts/macos.sh spec`) run the examples of this repository.
 
 ## 8. Tests: TestHost and specs
@@ -1261,7 +1262,7 @@ Next to the executable that makes one file, which registers the scheme with the 
 |---|---|---|
 | Blitz on Linux | `app.desktop` (`MimeType=x-scheme-handler/notes;`, `Exec=/path/app --route=%u`) | the installer copies it to `~/.local/share/applications/` (or `/usr/share/applications/`) and runs `update-desktop-database`; edit `Exec` when the program is installed somewhere else |
 | Blitz on Windows (`--target=x64mingw`) | `app-url-scheme.ps1` | run it next to `app.exe` from the installer: it writes `HKCU\Software\Classes\notes` for the current user (no administrator rights); `-Remove` takes it away |
-| macOS | `URL_SCHEME=notes scripts/macos.sh bundle APP` adds `CFBundleURLTypes` to the bundle's `Info.plist`; `boink build --url-scheme` writes `app-url-types.plist`, the same entry, for your own bundle step | AppKit hands the link to `application(_:open:)`, at the launch and while the app runs |
+| macOS | `boink bundle --url-scheme=notes app.roc` adds `CFBundleURLTypes` to the bundle's `Info.plist`; `boink build --url-scheme` writes `app-url-types.plist`, the same entry, for your own bundle step | AppKit hands the link to `application(_:open:)`, at the launch and while the app runs |
 
 Boink registers nothing by itself: the files are made at build time, and the installer decides. Web apps have URLs of their own and DVUI has no bundle step, so both refuse `--url-scheme`.
 
