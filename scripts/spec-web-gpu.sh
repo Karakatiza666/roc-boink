@@ -369,6 +369,7 @@ mutants=(
 	'the motion under the lock is that of the place' controls.js 'if (locked) (dx' 'if (false) (dx'
 	'the surface does not keep the arrows' controls.js '(t === c || document.pointerLockElement)) e.preventDefault();' '(t === c || document.pointerLockElement)) void 0;'
 	'the arrows are kept off the surface' controls.js '(t === c || document.pointerLockElement)' 'true'
+	'the time of a turn can go back' game.js 'ns = Math.max(ns, L.last);' ''
 	'a chord is kept from the browser' controls.js ' && !(e.ctrlKey || e.altKey || e.metaKey)' ''
 )
 if [ -z "$part" ] || [ "$part" = 10 ]; then
