@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<!-- platforms/web/www/index.html (adapted from Joy, Apache-2.0; licenses/joy/) with a hold of the files. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink</title>
+  <style>body { font: 20px sans-serif; padding: 20px } button { font-size: 20px; margin: 0 8px }</style>
+</head>
+<body>
+  <div id="app"></div>
+  <script>
+    // serve.mjs has assets.js in the folder of the app, not in `_boink/`, so its folder `../assets/`
+    // is one level too high.
+    const fetchFile = window.fetch;
+    // The runner changes the URL of the page later.
+    const page = location.href;
+    let held = null;
+    window.fetch = async (url, init) => {
+      const file = new URL(url, page);
+      if (!file.pathname.startsWith('/assets/')) return fetchFile(url, init);
+      const canceled = new Promise((_, no) => init.signal.addEventListener('abort', () => no(init.signal.reason)));
+      if (held) await Promise.race([held.end, canceled]);
+      return fetchFile(new URL(`.${file.pathname}`, page), init);
+    };
+    // What `boink dev` tells the page about changed files.
+    const change = (taken, ...paths) => {
+      const open = dispatchEvent(new CustomEvent('boink:assets', { detail: paths, cancelable: true }));
+      if (open === taken) throw new Error(`the change of ${paths} is ${open ? 'not ' : ''}taken`);
+    };
+    window.pageScripts = {
+      'hold-files': () => {
+        held = {};
+        held.end = new Promise((done) => (held.release = done));
+      },
+      'release-files': () => (held.release(), (held = null)),
+      'change-one': () => change(true, 'digits.txt'),
+      'change-more': () => change(true, 'pics/four.png', 'digits.txt'),
+      'change-for-nobody': () => change(false, 'digits.txt'),
+    };
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    // Check mode compares the live DOM with the static render after each
+    // update (the render law). Add ?nocheck to the URL to turn it off.
+    // After a trap the app restarts from `init!`, at most 3 times (?restarts=N for another
+    // limit); then `onFatal` (here a test hook of the spec runner, else console.error).
+    const restarts = new URLSearchParams(location.search).get('restarts');
+    window.app = await mount({
+      wasm: './app.wasm',
+      root: document.getElementById('app'),
+      flags: '',
+      addons: { router: () => import('./router.js'), pointer: () => import('./pointer.js'), stream: () => import('./stream.js'), locks: () => import('./locks.js'), gpu: () => import('./gpu.js'), jobs: () => import('./jobs.js'), game: () => import('./game.js'), render: () => import('./render.js'), controls: () => import('./controls.js'), devices: () => import('./devices.js'), assets: () => import('./assets.js'), text: () => import('./text.js'), audio: () => import('./audio.js'), saves: () => import('./saves.js') },
+      check: !location.search.includes('nocheck'),
+      restarts: restarts === null ? undefined : Number(restarts),
+      onFatal: window.testFatal,
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+test "Asset.upload!: buffers, textures, pictures, and changes during an upload"
+ok 1 click css "#ranges"
+ok 2 until 10000 expect-text css "#log" "raw ....2345....; inflated ........0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF; up to the end ....9A"
+ok 3 click css "#clear"
+ok 4 click css "#levels"
+ok 5 until 10000 expect-text css "#log" "level 1 1,2,3,4; level 2 5; other layer 0,0,0,0; rect 0,0,0,0,0,0,0,0,0,1,0,0,0,2,0,0"
+ok 6 click css "#clear"
+ok 7 click css "#pictures"
+ok 8 until 10000 expect-text css "#log" "exact 71114755,28415095,2427115,2157542495,705556691; no mips 0; mips 40,80,120,160 and 100; other layer 0"
+ok 9 click css "#clear"
+ok 10 click css "#wrong"
+ok 11 until 10000 expect-text css "#log" "buffers invalid, invalid, invalid, invalid; slices invalid, invalid, invalid; levels invalid, invalid, invalid, invalid; rects invalid, invalid, invalid, invalid, invalid; right ok, ok, ok"
+ok 12 click css "#clear"
+ok 13 advance 16
+ok 14 click css "#slow"
+ok 15 until 10000 expect-text css "#log" "uploading"
+ok 16 wait 200
+ok 17 expect-text css "#log" "uploading"
+ok 18 click css "#close"
+ok 19 until 10000 expect-text css "#log" "uploading | closed"
+ok 20 advance 16
+ok 21 until 10000 expect-text css "#log" "uploading | closed | uploaded: ok"
+ok 22 click css "#end"
+ok 23 until 10000 expect-text css "#log" "uploading | closed | uploaded: ok | ends with 0,0,0,7"
+ok 24 click css "#clear"
+ok 25 advance 16
+ok 26 click css "#slow"
+ok 27 until 10000 expect-text css "#log" "uploading"
+ok 28 click css "#free"
+ok 29 until 10000 expect-text css "#log" "uploading | freed"
+ok 30 advance 16
+ok 31 until 10000 expect-text css "#log" "uploading | freed | uploaded: invalid"
+ok 32 click css "#clear"
+ok 33 advance 16
+ok 34 click css "#slow"
+ok 35 until 10000 expect-text css "#log" "uploading"
+ok 36 click css "#stop"
+ok 37 advance 16
+ok 38 click css "#end"
+ok 39 until 10000 expect-text css "#log" "uploading | stopped | ends with 0,0,0,0"
+ok 40 expect-law
+passed 40 of 40

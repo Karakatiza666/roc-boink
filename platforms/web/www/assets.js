@@ -9,7 +9,7 @@
 // its answer.
 //
 // - The files of the app are in `../assets/` from this file (`import.meta.url`): `dist/assets/` of a
-//   site. A single web file has none (7).
+//   site. A single web file has no assets, and `open!` answers 7 there.
 // - A downloaded file is a Blob, so the browser keeps its bytes outside of the JS heap and only the
 //   part in use is read. The open files of one path share one download.
 // - `upload!` writes with the queue of gpu.js, whose handle table is `streams['=gpu'].env`. The task
@@ -31,6 +31,10 @@ const folder = inPage ? null : new URL('../assets/', import.meta.url);
 const MAX_INFLATE = 1032;
 const FRAME_BYTES = 4 << 20;
 const LEAST_BYTES = 1 << 18;
+// Inflated bytes count twice, because the browser inflates them on the main thread.
+const INFLATE_COST = 2;
+const INFLATE_BYTES = 1 << 13;
+const READ_BYTES = 1 << 18;
 // The most bytes of one write.
 const PART_BYTES = 1 << 20;
 // The bytes of a texel, or of a block of 4x4 texels, as in game.js.
@@ -122,14 +126,15 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
   }
 
   async function run(k, num, text, body, task, abort) {
-    const [head] = text.split('\t');
-    if (k === 143) return num ? add({ len: body.length, bytes: body }) : openPath(head, abort);
+    // `open!` sends its mark after the last tab. An earlier tab belongs to the path.
+    if (k === 143) return num ? add({ len: body.length, bytes: body }) : openPath(text.slice(0, text.lastIndexOf('\t')), abort);
     if (k === 146) return changes(task, abort);
     const file = open.get(num);
     if (!file) throw [9, `stale or wrong file ${num}`];
-    const s = sliceOf(file, head);
+    const [slice, into = ''] = text.split('\t');
+    const s = sliceOf(file, slice);
     if (k === 144) return s.codec === 'picture' ? pixels(s) : [200, '', await bytesOf(s, abort)];
-    if (k === 145) return upload(s, text.split('\t')[1] ?? '', abort);
+    if (k === 145) return upload(s, into, abort);
     throw [3, `no asset kind ${k}`];
   }
 
@@ -167,11 +172,13 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
 async function download(path, signal) {
   if (inPage) throw [7, `${path}: a single web file has no assets`];
   const r = await fetch(new URL(path.split('/').map(encodeURIComponent).join('/'), folder), { signal });
+  // Also for an error: a body that nobody reads keeps the connection in use.
+  const blob = await r.blob();
   // Some servers answer a missing path with the page of the app.
   const isPage = r.headers.get('content-type')?.startsWith('text/html') && !/\.html?$/i.test(path);
   if (r.status === 404 || r.status === 410 || (r.ok && isPage)) throw [7, path];
   if (!r.ok) throw [0, `${path}: HTTP ${r.status}`];
-  return r.blob();
+  return blob;
 }
 
 // A slice from its text, `AT LEN SIZE CODEC`.
@@ -189,20 +196,40 @@ const blobOf = ({ file, at, len }) => (file.bytes ? new Blob([file.bytes.subarra
 
 // Reads the decoded bytes of a slice in order. `read(n)` gives exactly the next `n` bytes, and
 // `end()` must follow the last one.
-function reader(s) {
-  if (s.codec === 'raw') {
-    let { at } = s;
-    return {
-      async read(n) {
-        const from = at;
-        at += n;
-        return s.file.bytes ? s.file.bytes.subarray(from, at) : new Uint8Array(await s.file.blob.slice(from, at).arrayBuffer());
+const reader = (s) => (s.codec === 'deflate' ? inflated(s) : stored(s));
+
+function stored({ file, at }) {
+  return {
+    async read(n) {
+      const from = at;
+      at += n;
+      return file.bytes ? file.bytes.subarray(from, at) : new Uint8Array(await file.blob.slice(from, at).arrayBuffer());
+    },
+    end: async () => {},
+    cancel() {},
+  };
+}
+
+function inflated(s) {
+  const source = stored(s);
+  let left = s.len;
+  let block = new Uint8Array();
+  // The browser inflates a whole chunk before it draws the next frame, so the chunks are small.
+  const chunks = new ReadableStream(
+    {
+      async pull(to) {
+        if (!block.length) {
+          if (!left) return to.close();
+          block = await source.read(Math.min(READ_BYTES, left));
+          left -= block.length;
+        }
+        to.enqueue(block.subarray(0, INFLATE_BYTES));
+        block = block.subarray(INFLATE_BYTES);
       },
-      end: async () => {},
-      cancel() {},
-    };
-  }
-  const stream = blobOf(s).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    },
+    { highWaterMark: 0 },
+  );
+  const stream = chunks.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
   let rest = new Uint8Array();
   let got = 0;
   // Makes `rest` the next bytes of the stream. False at its end.
@@ -282,8 +309,8 @@ async function pixels(s) {
   }
 }
 
-// Limits the uploads of the page. `take(n, device)` waits until this frame has room, then takes `n`
-// bytes. The last write of a frame can take more than the room, and the next frames give it back.
+// Limits the uploads of the page. The function that it gives waits until this frame has room, then
+// takes `n` bytes. The last write of a frame can take more than the room, and the next frames give it back.
 function uploadBudget(addon) {
   let room = 0;
   let frame = null;
@@ -310,7 +337,7 @@ function uploadBudget(addon) {
   };
 }
 
-// The next display frame. A hidden page has none: there it is the end of the work of the GPU.
+// Waits for the next display frame. A hidden page has no frames, so it waits for the GPU there.
 function nextFrame(device) {
   if (document.hidden) return device.queue.onSubmittedWorkDone().catch(() => {});
   return new Promise((done) => {
@@ -374,12 +401,13 @@ async function writeBytes(device, s, target, budget, check) {
   const size = parts.reduce((sum, part) => sum + part.size, 0);
   if (size !== s.size) throw [9, `${s.size} bytes for ${size} bytes of a ${obj.format} texture`];
   const source = reader(s);
+  const cost = s.codec === 'deflate' ? INFLATE_COST : 1;
   try {
     for (const part of parts) {
       const step = Math.max(1, Math.floor(PART_BYTES / part.unit)) * part.unit;
       for (let at = 0; at < part.size; at += step) {
         const bytes = await source.read(Math.min(step, part.size - at));
-        await budget(bytes.length, device);
+        await budget(cost * bytes.length, device);
         check();
         part.write(device, at, bytes);
       }
