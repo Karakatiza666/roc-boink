@@ -21,6 +21,8 @@
     (until 10000 (expect-text (css "#log") "shadow ff003300,ff00ffff; constant bias ff003b00; slope ff000d00 to ff004000"))
     (click (css "#writes"))
     (until 10000 (expect-text (css "#log") "write 04030201,00000000,00000000,08070605; between passes 04030201,08070605,14131211,00000000,00000000,18171615"))
+    (click (css "#views"))
+    (until 10000 (expect-text (css "#log") "views ff0000ff,00000000,00000000,ff000033"))
     (click (css "#blocks"))
     (until 10000 (expect-text (css "#log") "bc5 ok; bc7 ok, ok; astc ok, ok; limits ok"))
     (click (css "#layout"))
