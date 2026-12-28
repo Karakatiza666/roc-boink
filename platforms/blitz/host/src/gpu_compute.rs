@@ -104,7 +104,7 @@ pub(crate) enum Obj {
     Buffer { buf: wgpu::Buffer, len: u64 },
     /// `version`: 0, then a new number for each new texture of a `follow!` (the generation of its
     /// cached views). `follow`: what `follow!` made it from.
-    Texture { tex: wgpu::Texture, version: u32, follow: Option<Box<Follow>> },
+    Texture { tex: wgpu::Texture, dim: wgpu::TextureViewDimension, version: u32, follow: Option<Box<Follow>> },
     Sampler(wgpu::Sampler),
     Render { p: wgpu::RenderPipeline, layouts: Vec<wgpu::BindGroupLayout>, groups: Vec<Vec<crate::render::Slot>>, key: String },
     Group { group: wgpu::BindGroup, dynamic: usize, parts: Box<crate::render::Parts> },
@@ -475,6 +475,19 @@ impl TextureSpec {
             "D2Array" => self.layers,
             "Cube" => 6 * self.layers,
             _ => level(self.depth, i),
+        }
+    }
+
+    /// The dimension of the view that a kernel binds. WGSL has no storage cube, so a cube that a
+    /// kernel writes is an array of its faces.
+    fn view_dimension(&self) -> wgpu::TextureViewDimension {
+        match self.dim.as_str() {
+            "D2" => wgpu::TextureViewDimension::D2,
+            "D2Array" => wgpu::TextureViewDimension::D2Array,
+            "D3" => wgpu::TextureViewDimension::D3,
+            _ if self.usage & 2 != 0 => wgpu::TextureViewDimension::D2Array,
+            _ if self.layers > 1 => wgpu::TextureViewDimension::CubeArray,
+            _ => wgpu::TextureViewDimension::Cube,
         }
     }
 
@@ -991,6 +1004,12 @@ fn write(g: &mut Gpu, id: u64, text: &str, body: &[u8]) -> Reply {
     }
 }
 
+/// The view of `tex` for a kernel, with the declared dimension. The default dimension of wgpu depends
+/// on the count of layers: it is D2 for an array of one layer.
+pub fn kernel_view(tex: &wgpu::Texture, dim: wgpu::TextureViewDimension) -> wgpu::TextureView {
+    tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dim), ..Default::default() })
+}
+
 /// The descriptor of the texture of `t`, with `COPY_DST` for its bytes (`filled`).
 fn create_texture(d: &wgpu::Device, t: &TextureSpec, filled: bool) -> wgpu::Texture {
     d.create_texture(&wgpu::TextureDescriptor {
@@ -1046,7 +1065,7 @@ fn texture(g: &mut Gpu, num: u64, text: &str, body: &[u8]) -> Reply {
         tex
     });
     match made {
-        Ok(tex) => done(g.add(Obj::Texture { tex, version: 0, follow: None }, owner), ""),
+        Ok(tex) => done(g.add(Obj::Texture { tex, dim: t.view_dimension(), version: 0, follow: None }, owner), ""),
         Err(r) => r,
     }
 }
@@ -1086,8 +1105,9 @@ fn follow(g: &mut Gpu, of: &str, text: &str) -> Reply {
     }
     match scoped(&d, || create_texture(&d, &spec, false)) {
         Ok(tex) => {
+            let dim = spec.view_dimension();
             let follow = Some(Box::new(Follow { surface, scale, spec }));
-            done(g.add(Obj::Texture { tex, version: 0, follow }, Owner::Surface(surface)), format!("{tw}\t{th}"))
+            done(g.add(Obj::Texture { tex, dim, version: 0, follow }, Owner::Surface(surface)), format!("{tw}\t{th}"))
         }
         Err(r) => r,
     }
@@ -1110,7 +1130,7 @@ fn sync_follows() {
             .collect();
         for (id, w, h) in stale {
             let version = g.version + 1;
-            let Some((Obj::Texture { tex, version: held, follow: Some(f) }, _)) = g.h.get_mut(&id) else { continue };
+            let Some((Obj::Texture { tex, version: held, follow: Some(f), .. }, _)) = g.h.get_mut(&id) else { continue };
             let spec = TextureSpec { w, h, mips: f.spec.mips.min(full_mips(w, h)), ..f.spec.clone() };
             // A size the device cannot make keeps the old texture: the pass then reports it.
             let Ok(new) = scoped(&d, || create_texture(&d, &spec, false)) else { continue };
@@ -1148,7 +1168,7 @@ fn dispatch(pid: u64, text: &str, io: &mut dyn TaskIo) -> Reply {
                         return Err(fail(9, format!("binding {slot}: {len} bytes is not a multiple of the stride {stride}")));
                     }
                     (Obj::Buffer { .. }, "r" | "rw") => views.push(None),
-                    (Obj::Texture { tex: t, .. }, "s") => views.push(Some(t.create_view(&Default::default()))),
+                    (Obj::Texture { tex: t, dim, .. }, "s") => views.push(Some(kernel_view(t, *dim))),
                     (Obj::Surface(s), "s") if !s.target => views.push(Some(s.tex.create_view(&Default::default()))),
                     (Obj::Buffer { .. } | Obj::Texture { .. } | Obj::Surface(_), _) => return Err(fail(9, format!("binding {slot}: a resource of the wrong kind for access {access}"))),
                     _ => return Err(stale(*id)),

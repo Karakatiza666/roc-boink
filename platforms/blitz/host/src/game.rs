@@ -474,9 +474,9 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                             bindcache::key_binding(&mut plan.keys, id, 0, off, size);
                             Res::Buffer(buf.clone(), part)
                         }
-                        Some((Obj::Texture { tex: t, version, .. }, _)) if how == "s" && off == 0 && size == 0 => {
+                        Some((Obj::Texture { tex: t, dim, version, .. }, _)) if how == "s" && off == 0 && size == 0 => {
                             bindcache::key_binding(&mut plan.keys, id, *version, 0, 0);
-                            Res::View(g.binds.view(id, *version, || t.create_view(&Default::default())))
+                            Res::View(g.binds.view(id, *version, || gpu::kernel_view(t, *dim)))
                         }
                         Some((Obj::Surface(s), _)) if s.target => return Err(entry("a Target surface is not a kernel resource".into())),
                         Some((Obj::Surface(s), _)) if how == "s" && off == 0 && size == 0 => {
