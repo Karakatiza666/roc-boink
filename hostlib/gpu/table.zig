@@ -622,17 +622,20 @@ pub fn parseBound(line: []const u8) ?Bound {
     return .{ .kind = kind, .id = id, .offset = offset, .size = n.of(&w) };
 }
 
-/// INTO of kind 145 (packages/core/Asset.roc): where the bytes of an upload go.
+/// The text of kind 145: INTO of packages/core/Asset.roc, where the bytes of an upload go. Two forms
+/// are only for hostlib/media, which uploads in parts: `about ID`, and a `rect` with a level at its end.
 pub const Into = union(enum) {
+    /// A buffer or a texture: `gpu.zig` `aboutInto`.
+    about: u32,
     range: struct { buffer: u32, at: u64 },
     levels: struct { texture: u32, layer: u32, first: u32, count: u32 },
-    rect: struct { texture: u32, layer: u32, x: u32, y: u32, w: u32, h: u32, mips: bool },
+    rect: struct { texture: u32, layer: u32, x: u32, y: u32, w: u32, h: u32, mips: bool, level: u32 = 0 },
 };
 
 pub fn parseInto(text: []const u8) error{BadInto}!Into {
     var it = std.mem.splitScalar(u8, text, ' ');
     const head = it.first();
-    var n: [7]u64 = undefined;
+    var n: [8]u64 = undefined;
     var len: usize = 0;
     while (it.next()) |x| : (len += 1) {
         if (len == n.len) return error.BadInto;
@@ -642,8 +645,9 @@ pub fn parseInto(text: []const u8) error{BadInto}!Into {
     const is_range = std.mem.eql(u8, head, "range");
     for (n[0..len], 0..) |x, i| if (x > std.math.maxInt(u32) and !(is_range and i == 1)) return error.BadInto;
     if (is_range and len == 2) return .{ .range = .{ .buffer = @intCast(n[0]), .at = n[1] } };
+    if (std.mem.eql(u8, head, "about") and len == 1) return .{ .about = @intCast(n[0]) };
     if (std.mem.eql(u8, head, "levels") and len == 4) return .{ .levels = .{ .texture = @intCast(n[0]), .layer = @intCast(n[1]), .first = @intCast(n[2]), .count = @intCast(n[3]) } };
-    if (std.mem.eql(u8, head, "rect") and len == 7) return .{ .rect = .{ .texture = @intCast(n[0]), .layer = @intCast(n[1]), .x = @intCast(n[2]), .y = @intCast(n[3]), .w = @intCast(n[4]), .h = @intCast(n[5]), .mips = n[6] == 1 } };
+    if (std.mem.eql(u8, head, "rect") and len >= 7) return .{ .rect = .{ .texture = @intCast(n[0]), .layer = @intCast(n[1]), .x = @intCast(n[2]), .y = @intCast(n[3]), .w = @intCast(n[4]), .h = @intCast(n[5]), .mips = n[6] == 1, .level = if (len == 8) @intCast(n[7]) else 0 } };
     return error.BadInto;
 }
 
@@ -852,7 +856,9 @@ test "kind 145: where an upload goes" {
     try testing.expectEqual(Into{ .range = .{ .buffer = 7, .at = 0x1_0000_0004 } }, try parseInto("range 7 4294967300"));
     try testing.expectEqual(Into{ .levels = .{ .texture = 7, .layer = 1, .first = 2, .count = 3 } }, try parseInto("levels 7 1 2 3"));
     try testing.expectEqual(Into{ .rect = .{ .texture = 7, .layer = 1, .x = 2, .y = 3, .w = 4, .h = 5, .mips = true } }, try parseInto("rect 7 1 2 3 4 5 1"));
-    for ([_][]const u8{ "", "range 7", "levels 7 1 2", "rect 7 1 2 3 4 5", "rect 7 1 2 3 4 5 1 9", "levels 4294967296 1 2 3", "range x 0" }) |bad| try testing.expectError(error.BadInto, parseInto(bad));
+    try testing.expectEqual(Into{ .rect = .{ .texture = 7, .layer = 1, .x = 2, .y = 3, .w = 4, .h = 5, .mips = false, .level = 9 } }, try parseInto("rect 7 1 2 3 4 5 0 9"));
+    try testing.expectEqual(Into{ .about = 7 }, try parseInto("about 7"));
+    for ([_][]const u8{ "", "range 7", "levels 7 1 2", "rect 7 1 2 3 4 5", "rect 7 1 2 3 4 5 0 9 9", "about", "about 7 7", "levels 4294967296 1 2 3", "range x 0" }) |bad| try testing.expectError(error.BadInto, parseInto(bad));
 }
 
 test "kind 134: the shapes of a body and the new words of a shape" {

@@ -2729,6 +2729,16 @@ test "kind 145: bytes into a buffer, levels of a layer and a part with its small
     try ran(call(s, 145, 0, text_of(&buf, "rect {d} 1 0 0 1 1 0", .{pages}), &@as([4]u8, @splat(0x55)), 0));
     try std.testing.expectEqual([6]u32{ 0x44444444, 0x55555555, 0, 0x44444444, 0, 0x22222222 }, try layersOf(&x, reader, pages));
 
+    // A part of level 1, as hostlib/media sends the levels of a picture.
+    try ran(call(s, 145, 0, text_of(&buf, "rect {d} 1 0 0 2 1 0 1", .{pages}), &@as([8]u8, @splat(0x66)), 0));
+    try std.testing.expectEqual([6]u32{ 0x44444444, 0x55555555, 0, 0x44444444, 0x66666666, 0x22222222 }, try layersOf(&x, reader, pages));
+    var about = call(s, 145, 0, text_of(&buf, "about {d}", .{pages}), "", 0);
+    defer about.deinit(gpa);
+    try std.testing.expectEqualStrings("texture 4 4 3 3 4 1 17 Rgba8", about.text);
+    var about_buffer = call(s, 145, 0, text_of(&buf, "about {d}", .{x.out}), "", 0);
+    defer about_buffer.deinit(gpa);
+    try std.testing.expect(about_buffer.status == 200 and std.mem.startsWith(u8, about_buffer.text, "buffer "));
+
     const four: [4]u8 = @splat(0);
     for ([_]struct { into: []const u8, status: u16 = 9, part: []const u8 }{
         .{ .into = "levels # 0 2 2", .part = "levels 2+2 of a texture with 3" },
@@ -2738,6 +2748,10 @@ test "kind 145: bytes into a buffer, levels of a layer and a part with its small
         .{ .into = "rect # 0 4 0 1 1 0", .part = "a part 4,0 1x1 of a 4x4 texture" },
         .{ .into = "rect # 0 0 0 2 1 0", .part = "4 bytes for a part of 8 bytes" },
         .{ .into = "rect # 0 0 0 1 1 1", .status = 3, .part = "smaller levels only from a whole" },
+        .{ .into = "rect # 0 2 0 1 1 0 1", .part = "a part 2,0 1x1 of a 2x2 texture" },
+        .{ .into = "rect # 0 0 0 1 1 0 3", .part = "level 3 of a texture with 3" },
+        .{ .into = "rect # 0 0 0 1 1 1 1", .part = "level 1 of a texture with 3" },
+        .{ .into = "about 99999", .part = "stale or wrong handle" },
         .{ .into = "levels 99999 0 0 1", .part = "stale or wrong handle" },
         .{ .into = "nowhere #", .part = "upload into" },
     }) |case| {
