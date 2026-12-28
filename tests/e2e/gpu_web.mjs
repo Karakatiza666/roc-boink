@@ -5,7 +5,7 @@
 // on examples/gpu_l3, in headless Chromium. Every mode checks, with WebGPU
 // (`--enable-unsafe-webgpu`; SwiftShader when no GPU): the gradient shows (the pixels at the
 // corners, the frame number in blue that changes), and the self check of the app (the buffer
-// kinds, a stale handle, a stage 2 kind, a doubling kernel, one source with two layouts). The www
+// kinds, a stale handle, a draw through a sampler, a doubling kernel, one source with two layouts). The www
 // mode also checks: a resize gives the new size to `resized!` and the loop goes on at that size;
 // a click that restarts the task under `latest!` frees the old task's buffer (the handle table of
 // gpu.js); a surface of more than 4.2 M device pixels (a 2-D grid past the 65535 workgroups of
@@ -90,7 +90,7 @@ async function pixels(page, at) {
   }, [png, at]);
 }
 const init = real ? null : present;
-const SELF_CHECK = 'read 1,2,3,4,9,9,9,9; stale invalid; sampler unsupported; doubled 2,0,0,0,4,0,0,0,6,0,0,0; two pipelines, stride invalid';
+const SELF_CHECK = 'read 1,2,3,4,9,9,9,9; stale invalid; sampled 150,100; doubled 2,0,0,0,4,0,0,0,6,0,0,0; two pipelines, stride invalid';
 const near = (a, b, tol = 12) => Math.abs(a - b) <= tol;
 const stats = (page) => page.evaluate(async () => (await import('/gpu.js')).gpuStats());
 
@@ -100,7 +100,7 @@ const stats = (page) => page.evaluate(async () => (await import('/gpu.js')).gpuS
   const frames = async () => Number(await text('frames'));
   check(await until(async () => (await text('status')) === 'running' && (await frames()) > 3), `the render loop runs (status "${await text('status')}", frames ${await frames()})`);
   check(await until(async () => (await text('check')) !== ''), 'the self check ends');
-  check((await text('check')) === SELF_CHECK, `upload, write, read, texture, a stale handle, a stage 2 kind, a kernel, two layouts: "${await text('check')}"`);
+  check((await text('check')) === SELF_CHECK, `upload, write, read, texture, a stale handle, a sampler, a kernel, two layouts: "${await text('check')}"`);
   const gradient = async (what) => {
     // Some frames apart: the blue channel (the frame number) changes, red and green stay.
     const a = await pixels(page, [[0, 0], [0.999, 0], [0, 0.999], [0.999, 0.999], [0.5, 0.5]]);

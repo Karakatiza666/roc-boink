@@ -277,6 +277,12 @@ await privateWindow.close();
 privateWindow = await browser.newContext();
 p = await open(privateWindow);
 check((await app(p, 'Read', 'slot')) === 'missing', 'and the next one has nothing of it');
+// A free kind must not act: 1 is the number of a write.
+const freeKind = await p.evaluate(async () => {
+  const handler = (await import('/saves.js')).saves(null, '/app.wasm:');
+  return [(await handler(160, 1, 'free\tboink:core.Saves', new Uint8Array(1)))[0], (await handler(159, 0, 'free\tboink:core.Saves'))[0]].join();
+});
+check(freeKind === '3,7', `a free kind answers 3 and writes nothing (${freeKind})`);
 await browser.close();
 
 check(errors.length === 0, `no page errors (${errors.join('; ')})`);

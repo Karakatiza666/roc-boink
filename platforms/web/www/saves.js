@@ -128,7 +128,8 @@ export function saves(_files, prefix) {
       }),
   ];
 
-  return async (_k, num, text, body) => {
+  return async (k, num, text, body) => {
+    if (k !== 159) return [3, `core.Saves: no kind ${k}`];
     // `NAME TAB mark`. NAME is empty for a list.
     const name = text.slice(0, text.lastIndexOf('\t'));
     const call = calls[num];

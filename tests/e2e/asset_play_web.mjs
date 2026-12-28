@@ -150,13 +150,16 @@ const direct = await page.evaluate(async () => {
   await pause();
   window.second = async () => (two.abort(), (await waits[1])[0]);
   const small = (await h(143, 1, '', new Uint8Array(8)))[3];
-  return { first, tooLarge: (await h(144, small, '0 8 4000000000 deflate')).join(), noGpu: (await h(145, (await h(143, 1, '', new Uint8Array(4)))[3], '0 4 4 raw\trange 1 0'))[0] };
+  // With a file that is open, and with none.
+  const free = [(await h(148, small, '0 8 8 raw'))[0], (await h(148, 99, ''))[0], (await h(144, 99, '0 8 8 raw'))[0]].join();
+  return { first, free, tooLarge: (await h(144, small, '0 8 4000000000 deflate')).join(), noGpu: (await h(145, (await h(143, 1, '', new Uint8Array(4)))[3], '0 4 4 raw\trange 1 0'))[0] };
 });
 check(direct.first === 2 && !held.gone && held.requests === 1, `two tasks share a download, and the cancel of one keeps it (status ${direct.first}, ${held.requests} requests)`);
 const second = await page.evaluate(() => second());
 await sleep(200);
 check(second === 2 && held.gone, `the cancel of the last task stops the download (status ${second})`);
 check(direct.tooLarge.startsWith('9,size '), `a size that no deflate stream can have takes no memory (${direct.tooLarge})`);
+check(direct.free === '3,3,9', `a free kind answers 3, and a stale file 9 (${direct.free})`);
 check(direct.noGpu === 6, `an upload with no GPU answers 6 (${direct.noGpu})`);
 
 // The mip levels of an odd size, with the levels that gpu.js makes for the same texels.
