@@ -73,7 +73,7 @@ Audio(s) :: { io : Io(s), port : U32 }.{
 	open! = |io, buses| {
 		# The text is the mark that `boink build` (zig/boink/src/site.zig) finds in the wasm: then
 		# the site gets audio.js.
-		a = io.op!(153, 0, "boink:core.Audio.open!", buses)
+		a = io.op!(153, 0, "boink:core.Audio.open!.media", buses)
 		if (a.status == 200) Ok({ io, port: a.num.to_u32_wrap() }) else Err(Asset.error_of(a))
 	}
 

@@ -203,6 +203,7 @@ blitz_steps() {
 		echo "scripts/package-blitz.sh build cross:$t"
 	done
 	for t in arm64glibc x64mingw; do echo "scripts/package-blitz.sh build crt:$t"; done
+	echo "tools/zig/zig build media-libs"
 }
 
 blitz_host_of() { # roc target -> the built host
@@ -210,6 +211,23 @@ blitz_host_of() { # roc target -> the built host
 	x64glibc) echo "$BLITZ_REL/host/libhost.a" ;;
 	*) echo "$BLITZ_REL/host-$1/libhost.a" ;;
 	esac
+}
+
+# libboink_media of each target in media/T/, where `boink build` takes it from (media.zig).
+blitz_media() { # STAGE TARGET...
+	local st=$1 t lib
+	shift
+	for t in "$@"; do
+		case $t in
+		x64glibc) lib=x86_64-linux/libboink_media.so ;;
+		arm64glibc) lib=aarch64-linux/libboink_media.so ;;
+		x64mingw) lib=x86_64-windows/boink_media.dll ;;
+		*) die "no libboink_media for $t" ;;
+		esac
+		mkdir -p "$st/media/$t"
+		cp "zig-out/media/$lib" "$st/media/$t/" || die "no libboink_media of $t (zig build media-libs)"
+	done
+	cp hostlib/media/LICENSES.md "$st/media/"
 }
 
 blitz_stage() { # STAGE CORE_URL
@@ -232,6 +250,7 @@ blitz_stage() { # STAGE CORE_URL
 		scripts/package-blitz.sh strip-archive "$st/targets/$t" || die "the link inputs of $t were not normalized"
 		echo "[release-platforms] blitz $t: libhost.a $(stat -c %s "$st/targets/$t/libhost.a") B (stripped, $(stat -c %s "$lib") B before), the C runtime files $(du -sb --exclude=libhost.a "$st/targets/$t" | cut -f1) B" >&2
 	done
+	blitz_media "$st" $BLITZ_TARGETS
 	python3 -I scripts/blitz-licenses.py --bundle "$st" || die "the license files of the Blitz bundle"
 	stage_template blitz "$st"
 }

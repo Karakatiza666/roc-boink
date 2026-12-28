@@ -152,7 +152,7 @@ Asset :: [].{
 # In the text of kind 143. `boink build` (zig/boink/src/site.zig) puts assets.js in the web site
 # of an app whose wasm holds it.
 mark : Str
-mark = "boink:core.Asset.open!"
+mark = "boink:core.Asset.open!.media"
 
 file_of : Io.Answer -> Try(Asset.File, Asset.Error)
 file_of = |a| if (a.status == 200) Ok({ id: a.num, len: U64.from_str(a.text) ?? 0 }) else Err(Asset.error_of(a))

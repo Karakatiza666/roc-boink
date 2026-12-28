@@ -58,7 +58,7 @@ TextRaster :: [].{
 
 # `boink build` (zig/boink/src/site.zig) puts text.js in the web site of an app whose wasm holds it.
 mark : Str
-mark = "boink:core.TextRaster"
+mark = "boink:core.TextRaster.media"
 
 font_text : Str, Asset.Slice -> Str
 font_text = |family, s| "${family}\t${s.file.id.to_str()} ${Asset.text(s)}\t${mark}"
@@ -105,14 +105,14 @@ sheet_of = |a, ink| {
 
 # ------------------------------------------------------------ tests
 
-expect font_text("Fira Sans", Asset.whole({ id: 3, len: 90 })) == "Fira Sans\t3 0 90 90 raw\tboink:core.TextRaster"
+expect font_text("Fira Sans", Asset.whole({ id: 3, len: 90 })) == "Fira Sans\t3 0 90 90 raw\tboink:core.TextRaster.media"
 
 request : TextRaster.Request
 request = { family: "Fira Sans, serif", weight: 700, px: 48, spread: 6, ink: Field, texts: [] }
 
-expect request_text(request) == "Fira Sans, serif\t700 48 6 field\tboink:core.TextRaster"
+expect request_text(request) == "Fira Sans, serif\t700 48 6 field\tboink:core.TextRaster.media"
 
-expect request_text({ ..request, ink: Colour }) == "Fira Sans, serif\t700 48 6 colour\tboink:core.TextRaster"
+expect request_text({ ..request, ink: Colour }) == "Fira Sans, serif\t700 48 6 colour\tboink:core.TextRaster.media"
 
 # A sheet of 2x3 pixels, ascent 1, descent 0.5, and the glyphs of two texts.
 answer : Io.Answer

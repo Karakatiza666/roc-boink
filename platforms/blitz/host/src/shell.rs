@@ -231,6 +231,41 @@ pub fn asset(name: &str) -> Option<Vec<u8>> {
     ASSETS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(name).cloned())
 }
 
+/// The stylesheets of the app, in the order of their names: the top-level `*.css` of `www/` beside
+/// the program (`boink build` copies it there), or of `$BOINK_WWW`. Every file of the folder is an
+/// asset too, so that a `url()` or a `<link>` finds it by its path. Empty with no folder.
+pub fn app_css() -> &'static str {
+    static CSS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CSS.get_or_init(|| {
+        let dir = std::env::var_os("BOINK_WWW").map(std::path::PathBuf::from).or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("www")));
+        dir.map(|d| read_www(&d)).unwrap_or_default()
+    })
+}
+
+fn read_www(root: &std::path::Path) -> String {
+    let mut sheets = std::collections::BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let Ok(name) = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if !name.contains('/') && name.ends_with(".css") {
+                sheets.insert(name.clone(), String::from_utf8_lossy(&bytes).into_owned());
+            }
+            add_asset(&name, bytes);
+        }
+    }
+    sheets.into_values().collect::<Vec<_>>().join("\n")
+}
+
 /// The base URL of every document: relative URLs (`href="tw.css"`) become `asset:///tw.css`.
 pub const BASE_URL: &str = "asset:///";
 

@@ -9,13 +9,14 @@
 //!   queues the part and pushes a completion for `GPU_TASK`; `pump` writes it and tells the
 //!   library.
 //!
-//! The library is `$BOINK_MEDIA_LIB` or `libboink_media.so` beside the program. The files of the
-//! app are in `$BOINK_ASSETS` or `assets/` beside the program, the saves in `<data dir>/saves`.
+//! The library is `$BOINK_MEDIA_LIB`, else beside the program (`boink build` puts it there,
+//! zig/boink/src/media.zig). The files of the app are in `$BOINK_ASSETS`, else `assets/` beside
+//! the program, else `.boink/<program>/assets` (a build in the app's folder). The saves are in
+//! `<data dir>/saves`.
 
 use crate::completion::{Completion, Queue, Waiter};
 use std::collections::{HashMap, VecDeque};
-use std::ffi::{CString, c_char, c_void};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -217,8 +218,27 @@ fn beside(var: &str, name: &str) -> Option<PathBuf> {
     Some(exe.parent()?.join(name))
 }
 
+const LIBRARY: &str = if cfg!(windows) {
+    "boink_media.dll"
+} else if cfg!(target_os = "macos") {
+    "libboink_media.dylib"
+} else {
+    "libboink_media.so"
+};
+
 fn library_path() -> Option<PathBuf> {
-    beside("BOINK_MEDIA_LIB", "libboink_media.so")
+    beside("BOINK_MEDIA_LIB", LIBRARY)
+}
+
+fn assets_path() -> Option<PathBuf> {
+    let beside_program = beside("BOINK_ASSETS", "assets")?;
+    if beside_program.is_dir() {
+        return Some(beside_program);
+    }
+    // What the plugins of the app made, for a program that was built into the app's folder.
+    let exe = std::env::current_exe().ok()?;
+    let made = exe.parent()?.join(".boink").join(exe.file_stem()?).join("assets");
+    Some(if made.is_dir() { made } else { beside_program })
 }
 
 /// Whether the library is there, without loading it: the facts `assets`, `audio` and `saves`.
@@ -227,15 +247,10 @@ pub fn available() -> bool {
 }
 
 unsafe fn open_table(path: &std::path::Path) -> Result<&'static Table, String> {
-    let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| "a path with a zero byte".to_string())?;
-    let handle = unsafe { libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-    if handle.is_null() {
-        let e = unsafe { libc::dlerror() };
-        return Err(if e.is_null() { "dlopen failed".into() } else { unsafe { std::ffi::CStr::from_ptr(e) }.to_string_lossy().into_owned() });
-    }
+    let library = unsafe { libloading::Library::new(path) }.map_err(|e| e.to_string())?;
+    let table: *const Table = *unsafe { library.get::<*const Table>(b"boink_media_api\0") }.map_err(|e| e.to_string())?;
     // The library stays loaded for the life of the process.
-    let symbol: *const c_char = c"boink_media_api".as_ptr();
-    let table = unsafe { libc::dlsym(handle, symbol) }.cast::<Table>();
+    std::mem::forget(library);
     let table = unsafe { table.as_ref() }.ok_or("no symbol boink_media_api")?;
     if table.version != VERSION {
         return Err(format!("libboink_media has version {}, this host {VERSION}", table.version));
@@ -252,8 +267,8 @@ fn load() -> Option<Media> {
             return None;
         }
     };
-    let assets = beside("BOINK_ASSETS", "assets").unwrap_or_default();
-    let assets = assets.as_os_str().as_bytes();
+    let assets = assets_path().unwrap_or_default();
+    let assets = assets.as_os_str().as_encoded_bytes();
     let (status, _, data, _) = crate::hostio::files::data_dir();
     let saves = if status == 200 { [&data[..], b"/saves"].concat() } else { Vec::new() };
     let spec = cfg!(feature = "spec");

@@ -79,6 +79,8 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 sha1 = "0.10"
 sha2 = "0.10"
 libc = "0.2"
+# libboink_media, loaded at its first use (media.rs).
+libloading = "0.8"
 # The system clipboard in a window (headless runs use an in-memory one); no image support.
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
 # File dialogs in a window: the xdg-desktop-portal (zenity as rfd's fallback), on an IO
