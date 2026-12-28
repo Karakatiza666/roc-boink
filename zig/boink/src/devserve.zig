@@ -12,6 +12,7 @@
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
 //! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components of the app   |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
+//! | `<base>/assets/<path>`               | a file of the app's assets/, or of the assets that its plugins made |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
 //!
 //! With `.export` (`<out>/site/pages/404.html` is there) a page is a file, as on a host: `<base>/docs/intro`,
@@ -372,11 +373,17 @@ const Exchange = struct {
                 if (name.len == addon.len + 3 and std.mem.startsWith(u8, name, addon) and std.mem.endsWith(u8, name, ".js"))
                     return x.serverFile(dir, name);
             }
+            for (sitem.addon_parts) |part| if (eql(name, part)) return x.serverFile(dir, name);
             return x.notFound();
         }
         if (try wwwPath(x.a, rest, builtin.os.tag == .windows)) |sub| {
             const path = try x.join(&.{ x.s.opts.www, sub });
             if (try x.file(path, mimeType(path), true)) return;
+            // The assets of the app are beside www/. Those of its plugins are beside the build directory.
+            if (std.mem.startsWith(u8, rest, "/" ++ sitem.assets_dir ++ "/")) for ([_][]const u8{ x.s.opts.www, x.s.opts.out }) |beside| {
+                const asset = try x.join(&.{ std.fs.path.dirname(beside) orelse ".", sub });
+                if (try x.file(asset, mimeType(asset), true)) return;
+            };
         }
         // The boink logo, for an app with no icon of its own (`boink site --dev` wrote it).
         for (sitem.icon_names) |icon| {
@@ -1043,6 +1050,27 @@ test "files of www/, with their types, and the history fallback" {
     try testing.expect(icon.has("content-type: image/svg+xml"));
     try f.write("www/favicon.svg", "own");
     try testing.expectEqualStrings("own", (try f.get("/favicon.svg")).body);
+}
+
+test "the assets of the app and of its plugins, and the wasm files of an add-on" {
+    var f: Fixture = undefined;
+    try f.init(1000);
+    defer f.deinit();
+    try f.write("assets/a.ogg", "app");
+    try f.write("assets/.env.txt", "secret");
+    try f.write("secret.txt", "secret");
+    // boink writes the assets of plugins beside the build directory of the host.
+    f.s.stop();
+    f.s = try Server.start(testing.allocator, tio, .{ .port = 0, .www = try f.path("www"), .out = try f.path("built/app/web"), .dir = try f.path("dir"), .ping_ms = 1000, .log = f.log });
+    try f.write("built/app/assets/c.pack", "plugin");
+    try f.write("www/assets/img/b.png", "www");
+    try f.write("dir/audio.mixer.wasm", "mixer");
+    try testing.expectEqualStrings("app", (try f.get("/assets/a.ogg")).body);
+    try testing.expectEqualStrings("www", (try f.get("/assets/img/b.png")).body);
+    try testing.expectEqualStrings("plugin", (try f.get("/assets/c.pack")).body);
+    try testing.expectEqualStrings("mixer", (try f.get("/_boink/audio.mixer.wasm")).body);
+    for ([_][]const u8{ "/assets/.env.txt", "/assets/none.ogg", "/assets/../secret.txt", "/_boink/audio.other.wasm" }) |url|
+        try testing.expectEqual(404, (try f.get(url)).status);
 }
 
 test "exported pages: a file for each URL, else 404.html with 404" {

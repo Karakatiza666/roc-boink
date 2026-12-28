@@ -464,6 +464,13 @@ pub fn build(b: *std.Build) void {
     frame_mutants.has_side_effects = true;
     frame_mutants.step.dependOn(&roc_test_core.step);
     test_roc.dependOn(&frame_mutants.step);
+    // The marks of core that tell `boink build` which add-ons a site needs (site.zig
+    // `marked_addons`): the wasm of an app has the text of a module it uses, and no other.
+    const core_marks = b.addSystemCommand(&.{ "python3", "-I", "tests/unit/core_marks.py", roc });
+    core_marks.has_side_effects = true;
+    core_marks.step.dependOn(host_step);
+    if (boink_step) |s| core_marks.step.dependOn(s);
+    b.step("core-marks", "The marks of core modules in the wasm of small apps (tests/unit/core_marks.py), which `boink build` picks the add-ons of a site by").dependOn(&core_marks.step);
     // The plugin platform (PL1): its reply lines; the example plugin and the test plugins;
     // the markdown plugin (PL2) and its tests, CommonMark spec examples among them.
     // The data of the CommonMark tests: spec.sh downloads the pinned spec once (into
