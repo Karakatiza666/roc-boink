@@ -847,8 +847,10 @@ const Server = struct {
 
     /// The plugin's output of a run that gave a module: `d`'s last good pair.
     fn keepLast(s: *Server, a: Allocator, d: *Document, r: ClaimedRun) void {
-        const Out = struct { boink: []const u8, map: []const u8, module: []const u8 };
+        const Out = struct { boink: []const u8, kind: []const u8 = "boink", map: []const u8, module: []const u8 };
         const o = std.json.parseFromSliceLeaky(Out, a, r.out, .{}) catch return;
+        // Hover and definition analyze a template. The plugin gave a Roc module.
+        if (!std.mem.eql(u8, o.kind, "boink")) return d.setLast(s.gpa, null);
         const text = s.gpa.dupe(u8, r.text) catch return;
         const boink = s.gpa.dupe(u8, o.boink) catch return;
         const map = s.gpa.dupe(u8, o.map) catch return;

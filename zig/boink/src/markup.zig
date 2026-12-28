@@ -43,6 +43,11 @@ pub const Split = struct {
     unread: []const u8 = "",
 };
 
+/// A module that is all code: a Roc module that a plugin made. Any change of it is a build.
+pub fn allCode(text: []const u8) Split {
+    return .{ .code = text, .arms = @splat(&.{}), .lists = &.{}, .spec0 = &.{}, .labels = "", .component = false, .nested = false };
+}
+
 /// Split a generated module. Null when it is not one boink made (no `boink_spec_0`).
 pub fn split(a: std.mem.Allocator, text: []const u8) !?Split {
     var code: std.ArrayList(u8) = .empty;
@@ -625,6 +630,11 @@ const sample =
     "boink_template = |boink_cx| 1\n" ++
     "\n" ++
     "";
+
+test "allCode: the same text only is the same module" {
+    try std.testing.expect(same(allCode("X = 1\n"), allCode("X = 1\n")));
+    try std.testing.expect(!same(allCode("X = 1\n"), allCode("X = 2\n")));
+}
 
 test "split: code, arms, the root spec with its labels" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

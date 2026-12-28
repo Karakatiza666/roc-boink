@@ -43,6 +43,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
 - [The markdown package](#the-markdown-package)
 - [Plugins](#plugins)
+  - [Files and modules from bytes](#files-and-modules-from-bytes)
   - [The markdown plugin](#the-markdown-plugin)
 
 ## Install
@@ -3415,7 +3416,7 @@ A template shows a `Md.parse` tree with the same form: write the recursive rende
 
 ## Plugins
 
-A plugin lets an app use a source format that boink does not read itself (markdown, a data file), or make a module that has no file (a route table). The plugin gives boink template text, and boink compiles it as a `.boink` file. Errors in that text, and roc's errors in its holes, are told at the plugin's source file and line.
+A plugin lets an app use a source format that boink does not read itself (markdown, a data file), or make a module that has no file (a route table). The plugin gives boink template text, and boink compiles it as a `.boink` file, or it gives the text of a Roc module. A plugin can also make asset files and Roc modules from the bytes of files, such as the models and images of a game ([below](#files-and-modules-from-bytes)). Errors in that text, and roc's errors in its holes, are told at the plugin's source file and line.
 
 An app declares its plugins in `Build.roc`, next to `app.roc`. It is a small Roc app on the boink plugin platform, so roc checks the options of each plugin:
 
@@ -3445,7 +3446,7 @@ build = Build.{
 
 | Kind | What it is | What it can do |
 |---|---|---|
-| Roc plugin (`BoinkPlugin.use`) | A Roc package that exports a `Plugin(opts, st)` record: `configure`, and the optional hooks `transform`, `load` and `update` | Only compute. Its hooks are pure, so it cannot read files, use the network or start processes. boink gives it the bytes it needs |
+| Roc plugin (`BoinkPlugin.use`) | A Roc package that exports a `Plugin(opts, st)` record: `configure`, and the optional hooks `transform`, `load`, `update`, `needs`, `emit` and `join` | Only compute. Its hooks are pure, so it cannot read files, use the network or start processes. boink gives it the bytes it needs, and runs for it the programs that `Build.roc` pins |
 | Exe plugin (`Exe`) | Any program of the project that reads and writes one JSON object per line | What the user can do. boink runs it only when its file has the pinned `sha256`, in `.boink/<app>/`, with only `PATH` and `BOINK_*` in its environment. An Exe plugin has the trust of a build dependency |
 
 A path that a plugin names must be inside the app directory, also after boink follows each link. boink does not read a file through a path that breaks this rule. The rule holds for Roc plugins and Exe plugins.
@@ -3454,7 +3455,8 @@ A path that a plugin names must be inside the app directory, also after boink fo
 |---|---|
 | A dependency (`deps`) of `transform` or `load` | PLUGIN PATH: it names the plugin, the file and the path |
 | An `import "file"` in the text that the plugin gives | PLUGIN PATH |
-| A file that the plugin claims | An error that names the file |
+| A file that the plugin claims, or a file of its `sources` | An error that names the file |
+| The path of an asset that `emit` or `join` gives. The root is the asset directory | PLUGIN PATH |
 | An `import "file"` in a module of a plugin package. The root is the package directory, not the app directory | PLUGIN PATH, before boink builds the plugin runner |
 | A package that a URL package names: a URL, or a path inside the URL package | PLUGIN PATH, before boink builds the plugin runner |
 
@@ -3467,8 +3469,8 @@ A plugin cannot name a hidden file or directory: a name that starts with a dot, 
 | Command | Effect |
 |---|---|
 | `boink build app.roc` (also `check`, `test`, `run`, `dev`) | Builds the plugin runner from `Build.roc` when it changed, then runs the plugins before the templates. Outputs are cached under `.boink/<app>/plugins/` |
-| `boink plugin pin app.roc` | Writes the `sha256` of each Exe plugin's file into `Build.roc` |
-| `boink build --no-plugins app.roc` | Runs no plugin; a file that a plugin claims is an error |
+| `boink plugin pin app.roc` | Writes the `sha256` of each Exe plugin and each tool into `Build.roc` |
+| `boink build --no-plugins app.roc` | Runs no plugin; a file that a plugin claims is an error, and so is a directory that a plugin makes modules and assets from |
 | `boink build --verify-plugins app.roc` | Runs each plugin two times and fails when the outputs differ |
 | `boink explain --app=app.roc Post.md` (also `emit`) | The explain report (or the module) of a file that a plugin claims, each row at its line in `Post.md` |
 
@@ -3660,6 +3662,35 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 | EXPORT TEXT | boink did not find the text of a static part. This is a fault of boink | Report it |
 | STATIC SCRIPT (warning) | A `<script>` element in static text | Use a custom element, or put it in `www/index.html` |
 | HEAD ELEMENT | `<boink:head>` has something other than `<meta>` and `<link>` with text and holes. Also without export | Put a script in `www/index.html` |
+
+### Files and modules from bytes
+
+A Roc plugin or an Exe plugin with the hook `emit` gets files as bytes and gives assets and Roc modules. The plugin names the directories and the extensions in `sources`, and boink calls `emit` for one batch of these files at a time:
+
+| Step | What happens |
+|---|---|
+| Batches | `split` of the plugin says what a batch is: all files, each directory of a source directory, or each file |
+| A change of a file | Only its batch runs again. A build with no change reads no source file and calls no hook |
+| `needs` (optional) | The plugin names runs of tools, such as an encoder. boink runs them in parallel and keeps each result |
+| `emit` | The plugin gets the batch and the results, and gives assets, Roc modules and warnings |
+| `join` (optional) | The plugin gets a text from each batch and gives more modules, such as an index |
+
+boink writes the assets to `.boink/<app>/assets/`. The web build of an app that reads assets (core `Asset`) puts them into `assets/` of its output directory, with the files of the app's own `assets/`.
+
+| Name | Rule |
+|---|---|
+| A Roc module of a plugin | It cannot have the name of a `.roc` file, a template or another plugin's module. The error names both |
+| An asset | Two outputs with one path are the error PLUGIN CLASH, and so is a file of the app's `assets/` with that path. Large and small letters are the same here |
+
+A tool is a program with a path and a `sha256` in the options of the plugin. boink runs it only when its file has that hash and `Build.roc` has the hash in its text; else the error is PLUGIN PIN. So a plugin cannot choose by itself what runs on your system. A tool has the trust of a build dependency, as an Exe plugin has.
+
+| Limit | Value |
+|---|---|
+| Time of `emit`, `needs` and `join`, and of one run of a tool | 120 s. `BOINK_PLUGIN_TIMEOUT_MS` sets another limit for the hooks |
+| Output of one call | 512 MiB |
+| Memory of all Roc plugins of an app together | 1 GiB. Split a large source into batches |
+
+In `boink dev`, a change in a source directory is a build. How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
 
 ### The markdown plugin
 
