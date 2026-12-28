@@ -153,6 +153,7 @@
 - Blitz on Windows: the app is a GUI program, so no console window opens beside its window. Output goes to the console that started it, or where it is redirected. A shell does not wait for a GUI program unless it is told to. Built from Linux and never run on Windows.
 - Blitz: text wraps around a `float`. It ran under the floating box.
 - Blitz: an inline `<svg>` that draws with `currentColor` kept its old color when a class or an inherited color changed. It takes the new color.
+- Blitz tests: a `click` or `hover` of a spec or a script on an inline element that wraps failed with "a pointer at the centre of … hits" another element. The pointer now goes to the element's part on its first line, as in a browser driver.
 
 ### Docs
 

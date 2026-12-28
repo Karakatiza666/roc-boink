@@ -660,11 +660,14 @@ impl Run {
         }
     }
 
-    /// The centre of an element (client px), after checking that a pointer there hits it.
+    /// The centre of an element (client px), after checking that a pointer there hits it. An
+    /// inline element has a rect on each of its lines, and the centre of the box around them
+    /// can lie on other content: its first rect with a size is taken, as browser drivers do.
     fn centre(&mut self, sel: &str, n: NodeId) -> Option<(f32, f32)> {
         let bv = b();
         bv.resolve();
-        let Some(r) = bv.doc.get_client_bounding_rect(n) else {
+        let first_fragment = bv.doc.inline_fragment_rects(n).and_then(|mut rects| rects.find(|r| r.width > 0.0 && r.height > 0.0));
+        let Some(r) = first_fragment.or_else(|| bv.doc.get_client_bounding_rect(n)) else {
             self.fail(&format!("{sel} has no box"));
             return None;
         };
