@@ -2760,7 +2760,7 @@ pub const Gen = struct {
     fn eachValues(g: *Gen, id: u32) E![]const u32 {
         var out: std.ArrayList(u32) = .empty;
         try g.placeValues(&out, .{ .root = .{ .item = id }, .path = &.{} });
-        std.mem.sort(u32, out.items, {}, std.sort.asc(u32));
+        std.sort.insertion(u32, out.items, {}, std.sort.asc(u32));
         return out.items;
     }
 
