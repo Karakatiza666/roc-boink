@@ -17,7 +17,7 @@
 //! | Waits | a list is mapped into a slab of a ring of 8 (full: status 12); the poll thread fires the map, the UI thread never waits |
 //! | Sent lists (kinds 136 and 138) | a task's list is submitted at once; the poll thread or the map's callback notes its end; `ahead` and the 64 ended lists kept count per task, a ticket ends with its scope; with timestamps, the slab has them behind the reads and they give the time |
 //! | Answers | in ask order |
-//! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing. A port from 0x80000000 is a host service: there is none here, and its post is dropped |
+//! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing. A port from 0x80000000 is a host service: 0x80000001 is the mixer (`media.rs`), 0x80000002 the devices (`controls.rs`), and a post to another one is dropped |
 //! | Mail | the answers of the services are `mail`, and run an arrival turn; `ServiceLost` and `ServiceBehind` are reports |
 
 use crate::completion::{Completion, Queue, Waiter};
@@ -1290,31 +1290,44 @@ fn now_ns() -> u64 {
     ((crate::anim::now() * 1e9) as u64).max(1)
 }
 
+/// The time words of a turn at `source` ns, by the rule of platforms/web/www/game.js: the time
+/// of the turn, when it is shown, and the time since the last turn. `last` is the time of the last
+/// turn and `interval` the gap of the last vsync turn that had one. The time never goes back, or
+/// the next gap would count that time twice.
+fn tick(last: &mut u64, interval: &mut u64, source: u64, vsync: bool) -> [u64; 3] {
+    let now = source.max(*last).max(1);
+    let gap = if *last == 0 { 0 } else { now - *last };
+    *last = now;
+    if vsync && gap > 0 {
+        *interval = gap;
+    }
+    [now, now + if *interval == 0 { FRAME_NS } else { *interval }, gap]
+}
+
 /// One turn, `n` 0 a vsync turn, else the n-th arrival turn: `roc_frame`, then its list.
 fn turn(n: u32) {
-    // The time of a turn never goes back, or the next gap would count that time twice.
-    let ns = now_ns().max(with(|l| l.last_ns));
+    let source = now_ns();
     let surface = with(|l| l.surface.clone());
     let (w, h) = if surface.is_empty() { (0, 0) } else { gpu::canvas_size(&surface).unwrap_or((0, 0)) };
     let scale = crate::ui::win(0).map_or(1.0, |v| v.doc.viewport().scale_f64()) as f32;
     let host = crate::roc::host();
     let list = |b: &[u8]| unsafe { RocListWith::<u8, false>::from_slice(b, host) };
-    let raw = with(|l| {
-        let gap = if l.last_ns == 0 { 0 } else { ns - l.last_ns };
-        l.last_ns = ns;
-        if n == 0 && gap > 0 {
-            l.gap_ns = gap;
-        }
-        let present_ns = ns + if l.gap_ns == 0 { FRAME_NS } else { l.gap_ns };
+    let (ns, raw) = with(|l| {
+        let [ns, present_ns, gap] = tick(&mut l.last_ns, &mut l.gap_ns, source, n == 0);
         let wide = |v: u64| [v as u32, (v >> 32) as u32];
+        let mut words = [0u32; crate::controls::FIXED_WORDS];
+        words[..2].copy_from_slice(&[1, crate::controls::FIXED_WORDS as u32]);
+        for (k, v) in [l.frame, ns, present_ns, gap].into_iter().enumerate() {
+            words[2 + 2 * k..4 + 2 * k].copy_from_slice(&wide(v));
+        }
+        words[10..14].copy_from_slice(&[w, h, scale.to_bits(), n]);
+        crate::controls::put(&mut words, n == 0, &surface, w, h, scale, ns);
+        if let Some(m) = crate::media::loaded() {
+            words[192..197].copy_from_slice(&m.audio_state(ns));
+        }
         let mut fixed = std::mem::take(&mut l.fixed);
         fixed.clear();
-        put(&mut fixed, &[1, 37]);
-        for v in [l.frame, ns, present_ns, gap] {
-            put(&mut fixed, &wide(v));
-        }
-        put(&mut fixed, &[w, h, scale.to_bits(), n]);
-        crate::controls::put(&mut fixed, n == 0, &surface, w, h, scale);
+        put(&mut fixed, &words);
         // The spec host's counters: what the turn is given, then the last turn's report.
         // The lists are counted before the report, which only the spec host adds.
         #[cfg(feature = "spec")]
@@ -1333,7 +1346,7 @@ fn turn(n: u32) {
             l.arrived.clear();
         }
         l.mail.clear();
-        raw
+        (ns, raw)
     });
     #[cfg(feature = "spec")]
     let counts = [crate::roc::ALLOC_CALLS.load(Ordering::Relaxed), crate::roc::ALLOC_BYTES.load(Ordering::Relaxed)];
@@ -1379,8 +1392,14 @@ fn turn(n: u32) {
         };
         replay(commands, frame, arrival);
     }
+    let listed = commands.len() as u64;
     unsafe { out.commands.decref(host) };
+    // Uploads share their budget with the command list of the frame.
+    if let Some(m) = crate::media::loaded().filter(|_| n == 0) {
+        m.frame(listed);
+    }
     refresh(out.changed, ns, idle);
+    crate::controls::run_moves();
     // After the refresh: its epoch is not a write that wakes an idle loop.
     with(|l| l.epoch = crate::engine::epoch());
 }
@@ -1433,7 +1452,7 @@ fn route(list: &[u8], arrival: bool) -> (Vec<(u32, u64, &[u8])>, bool) {
             }
             0x0401 => {}
             0x0101 if arrival && !mutant("service-pass-posts") => return (Vec::new(), true),
-            0x0101..=0x01ff | 0x0201..=0x0209 | 0x0402 => gpu = true,
+            0x0101..=0x010c | 0x0201..=0x0209 | 0x0402 => gpu = true,
             _ => return (Vec::new(), true),
         }
     }
@@ -1469,8 +1488,13 @@ pub fn service_event(e: crate::jobs::Event) {
 fn replay(list: &[u8], frame: u64, arrival: bool) {
     let (posts, gpu_work) = route(list, arrival);
     for (port, stamp, bytes) in posts {
-        // A host service: this host has none, and it gives no mail.
+        // A host service: the mixer and the devices. Others give no mail.
         if port >= 0x8000_0000 {
+            match (port, crate::media::loaded()) {
+                (0x8000_0001, Some(m)) => m.tell(156, u64::from(port), bytes),
+                (0x8000_0002, _) => crate::controls::post(bytes),
+                _ => {}
+            }
             continue;
         }
         // The bytes of a post are copied for its service.
@@ -2019,6 +2043,45 @@ pub fn task(kind: u32, num: u64, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply
 
 #[cfg(test)]
 mod tests {
+    /// The data lines of a shared vector of tests/unit, as fields.
+    fn vector(text: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
+        text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect())
+    }
+
+    #[test]
+    fn the_times_of_turns_are_those_of_the_shared_vector() {
+        let (mut last, mut interval, mut turns) = (0, 0, 0);
+        for f in vector(include_str!("../../../../tests/unit/frame_time.txt")) {
+            if f[0] == "start" {
+                (last, interval) = (0, 0);
+                continue;
+            }
+            let n = |i: usize| f[i].parse::<u64>().unwrap();
+            assert_eq!(super::tick(&mut last, &mut interval, n(1), f[0] == "vsync"), [n(4), n(5), n(6)], "{f:?}");
+            turns += 1;
+        }
+        assert!(turns > 40);
+    }
+
+    #[test]
+    fn the_routes_of_lists_are_those_of_the_shared_vector() {
+        let mut cases = 0;
+        for f in vector(include_str!("../../../../tests/unit/frame_route.txt")) {
+            let list: Vec<u8> = f[4].split(' ').flat_map(|w| u32::from_str_radix(w, 16).unwrap().to_le_bytes()).collect();
+            let (posts, gpu) = super::route(&list, f[1] == "arrival");
+            let posts: Vec<String> = posts
+                .iter()
+                .map(|&(port, stamp, bytes)| {
+                    let stamp = if port >= 0x8000_0000 { "-".into() } else { stamp.to_string() };
+                    format!("{port:x}:{stamp}:{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+                })
+                .collect();
+            assert_eq!((if posts.is_empty() { "-".into() } else { posts.join(" ") }, gpu), (f[3].to_string(), f[2] == "gpu"), "{f:?}");
+            cases += 1;
+        }
+        assert!(cases > 20);
+    }
+
     use super::*;
 
     fn bytes(words: &[u32]) -> Vec<u8> {

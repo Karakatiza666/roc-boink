@@ -428,6 +428,162 @@ fn format_of(t: &str) -> Option<Format> {
     Some(Format { f, px, block: f.block_dimensions().0, storage, ms4, cpu_mips, srgb })
 }
 
+/// The names that `format_of` knows.
+const FORMATS: [&str; 18] = ["R8", "Rg8", "Rgba8", "Rgba8Srgb", "Bgra8", "Bgra8Srgb", "Rg16Float", "Rgba16Float", "R32Float", "Rgba32Float", "Depth32", "Depth24Stencil8", "Rg11b10Float", "Bc5", "Bc7", "Bc7Srgb", "Astc4x4", "Astc4x4Srgb"];
+
+// ---------------------------------------------------------------- uploads in parts
+
+/// Kind 145 of `hostlib/media` (media.rs), on the main stack: `text` is "about ID", or where the
+/// bytes go: "range ID AT", "levels ID LAYER FIRST COUNT", "rect ID LAYER X Y W H MIPS [LEVEL]".
+/// The answers are those of hostlib/gpu (gpu.zig `uploadInto`).
+pub(crate) fn upload(text: &[u8], body: &[u8]) -> (u16, Vec<u8>) {
+    let r = with(|g| uploaded(g, &String::from_utf8_lossy(text), body));
+    (r.status, r.text)
+}
+
+fn uploaded(g: &mut Gpu, text: &str, body: &[u8]) -> Reply {
+    let bad = || fail(9, format!("upload into {text}"));
+    let mut words = text.split(' ');
+    let head = words.next().unwrap_or("");
+    let Ok(n) = words.map(str::parse::<u64>).collect::<Result<Vec<_>, _>>() else { return bad() };
+    if g.dev().is_none() {
+        return fail(6, "no GPU device");
+    }
+    match (head, &n[..]) {
+        ("about", &[id]) => about(g, id),
+        ("range", &[id, at]) => write(g, id, &at.to_string(), body),
+        ("levels", &[id, layer, first, count]) => {
+            let t = match upload_target(g, id, layer) {
+                Ok(t) => t,
+                Err(r) => return r,
+            };
+            let levels = t.tex.mip_level_count() as u64;
+            if count == 0 || first.saturating_add(count) > levels {
+                return fail(9, format!("levels {first}+{count} of a texture with {levels}"));
+            }
+            let want: u64 = (first..first + count).map(|i| t.level_bytes(i as u32)).sum();
+            if body.len() as u64 != want {
+                return fail(9, format!("{} bytes for {count} levels of {want} bytes", body.len()));
+            }
+            let layer = layer as u32;
+            let mut at = 0;
+            written(g, |g| {
+                for i in first as u32..(first + count) as u32 {
+                    let len = t.level_bytes(i) as usize;
+                    let (w, h) = (level(t.tex.width(), i), level(t.tex.height(), i));
+                    t.put(g, i, layer, [0, 0, w, h], &body[at..at + len]);
+                    at += len;
+                }
+            })
+        }
+        ("rect", &[id, layer, x, y, w, h, mips, ref rest @ ..]) if rest.len() <= 1 => {
+            let t = match upload_target(g, id, layer) {
+                Ok(t) => t,
+                Err(r) => return r,
+            };
+            let mips = mips == 1;
+            let lv = rest.first().copied().unwrap_or(0);
+            if lv >= u64::from(t.tex.mip_level_count()) || (mips && lv > 0) {
+                return fail(9, format!("level {lv} of a texture with {}", t.tex.mip_level_count()));
+            }
+            let (lv, f) = (lv as u32, t.format);
+            let (lw, lh) = (level(t.tex.width(), lv), level(t.tex.height(), lv));
+            let k = u64::from(f.block);
+            if x % k != 0 || y % k != 0 || w % k != 0 || h % k != 0 {
+                return fail(9, format!("a part that is not in blocks of {k} texels"));
+            }
+            let past = |at: u64, size: u64, level: u32| at.saturating_add(size) > u64::from(level).next_multiple_of(k);
+            if w == 0 || h == 0 || past(x, w, lw) || past(y, h, lh) {
+                return fail(9, format!("a part {x},{y} {w}x{h} of a {lw}x{lh} texture"));
+            }
+            let want = (w / k) * (h / k) * u64::from(f.px);
+            if body.len() as u64 != want {
+                return fail(9, format!("{} bytes for a part of {want} bytes", body.len()));
+            }
+            let whole = w == u64::from(t.tex.width()) && h == u64::from(t.tex.height());
+            let smaller = mips && t.tex.mip_level_count() > 1;
+            if smaller && !(whole && f.cpu_mips) {
+                return fail(3, "smaller levels only from a whole 8-bit picture on blitz");
+            }
+            let layer = layer as u32;
+            written(g, |g| {
+                t.put(g, lv, layer, [x as u32, y as u32, w as u32, h as u32], body);
+                if smaller {
+                    let mut prev: Vec<u8> = Vec::new();
+                    for i in 1..t.tex.mip_level_count() {
+                        let from = if i == 1 { body } else { &prev };
+                        prev = halve(from, level(t.tex.width(), i - 1), level(t.tex.height(), i - 1), 1, false, f.px, f.srgb);
+                        t.put(g, i, layer, [0, 0, level(t.tex.width(), i), level(t.tex.height(), i)], &prev);
+                    }
+                }
+            })
+        }
+        _ => bad(),
+    }
+}
+
+/// Run writes with the device's errors caught.
+fn written(g: &mut Gpu, f: impl FnOnce(&Gpu)) -> Reply {
+    let d = g.dev().map(|d| d.device.clone()).expect("open");
+    match scoped(&d, || f(g)) {
+        Ok(()) => done(0, ""),
+        Err(r) => r,
+    }
+}
+
+/// What an upload must know before its first part: "buffer LEN" or
+/// "texture W H LEVELS LAYERS PX BLOCK USAGE FORMAT" (gpu.zig `aboutInto`).
+fn about(g: &mut Gpu, id: u64) -> Reply {
+    if let Some((Obj::Buffer { len, .. }, _)) = g.h.get(&id) {
+        return done(0, format!("buffer {len}"));
+    }
+    let t = match upload_target(g, id, 0) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    let (tex, f) = (&t.tex, t.format);
+    let table = [wgpu::TextureUsages::TEXTURE_BINDING, wgpu::TextureUsages::STORAGE_BINDING, wgpu::TextureUsages::RENDER_ATTACHMENT, wgpu::TextureUsages::COPY_SRC, wgpu::TextureUsages::COPY_DST];
+    let usage: u32 = table.iter().enumerate().filter(|(_, u)| tex.usage().contains(**u)).map(|(i, _)| 1 << i).sum();
+    done(0, format!("texture {} {} {} {} {} {} {usage} {}", tex.width(), tex.height(), tex.mip_level_count(), tex.depth_or_array_layers(), f.px, f.block, t.name))
+}
+
+struct UploadTarget {
+    tex: wgpu::Texture,
+    format: Format,
+    name: &'static str,
+}
+
+impl UploadTarget {
+    fn level_bytes(&self, i: u32) -> u64 {
+        let blocks = |n: u32| u64::from(level(n, i).div_ceil(self.format.block));
+        blocks(self.tex.width()) * blocks(self.tex.height()) * u64::from(self.format.px)
+    }
+
+    /// The texels `[x, y, w, h]` of a level of one layer, whole blocks.
+    fn put(&self, g: &Gpu, mip: u32, layer: u32, [x, y, w, h]: [u32; 4], data: &[u8]) {
+        let block = self.format.block;
+        let (columns, rows) = (w.div_ceil(block), h.div_ceil(block));
+        let at = wgpu::TexelCopyTextureInfo { texture: &self.tex, mip_level: mip, origin: wgpu::Origin3d { x, y, z: layer }, aspect: wgpu::TextureAspect::All };
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(columns * self.format.px), rows_per_image: Some(rows) };
+        let size = wgpu::Extent3d { width: columns * block, height: rows * block, depth_or_array_layers: 1 };
+        g.dev().expect("open").queue.write_texture(at, data, layout, size);
+    }
+}
+
+/// A 2D texture that a write can go into.
+fn upload_target(g: &Gpu, id: u64, layer: u64) -> Result<UploadTarget, Reply> {
+    let Some((Obj::Texture { tex, .. }, _)) = g.h.get(&id) else { return Err(stale(id)) };
+    let found = FORMATS.iter().find_map(|n| format_of(n).filter(|f| f.f == tex.format()).map(|f| (*n, f)));
+    let writable = tex.usage().contains(wgpu::TextureUsages::COPY_DST) && tex.dimension() == wgpu::TextureDimension::D2 && tex.sample_count() == 1;
+    let Some((name, format)) = found.filter(|(_, f)| writable && f.px > 0) else {
+        return Err(fail(9, format!("texture {id}: a 2D color texture with CopyDst and one sample")));
+    };
+    if layer >= u64::from(tex.depth_or_array_layers()) {
+        return Err(fail(9, format!("layer {layer} of {}", tex.depth_or_array_layers())));
+    }
+    Ok(UploadTarget { tex: tex.clone(), format, name })
+}
+
 /// Size `n` at level `i`: max(1, n >> i).
 fn level(n: u32, i: u32) -> u32 {
     n.checked_shr(i).unwrap_or(0).max(1)

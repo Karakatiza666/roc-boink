@@ -299,7 +299,9 @@ const TAG_XFER: u64 = 1 << 60;
 const TAG_LOCK: u64 = 1 << 59;
 /// A GPU handle of owner `Task` (kinds 122, 123, 131; `gpu_compute.rs`).
 const TAG_GPU: u64 = 1 << 58;
-const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER | TAG_LOCK | TAG_GPU;
+/// The watch of changed assets of a scope (kind 146, `media.rs`).
+const TAG_MEDIA: u64 = 1 << 56;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER | TAG_LOCK | TAG_GPU | TAG_MEDIA;
 
 /// The counters of the run (cumulative).
 #[derive(Default, Clone, Copy)]
@@ -360,6 +362,10 @@ struct State {
     /// Prints go through the writer thread (`--boink-run`, the window; R16), not straight
     /// to stdout (the script drivers, whose own output is on stdout).
     async_print: bool,
+    /// A window app: it has a pointer to lock.
+    windowed: bool,
+    /// The scopes that watch for changed assets (kind 146).
+    media_scopes: std::collections::HashSet<u64>,
     // WebSockets (simulation).
     ws_rules: Vec<WsRule>,
     sim_conns: Vec<SimConn>,
@@ -429,6 +435,8 @@ impl State {
             pending: Vec::new(),
             misuse: 0,
             async_print: false,
+            windowed: false,
+            media_scopes: Default::default(),
             ws_rules: Vec::new(),
             sim_conns: Vec::new(),
             sim_next: 1,
@@ -687,6 +695,7 @@ pub fn enable_real_as(waker: completion::Waker, window: bool, async_print: bool)
     s.t0 = sched::now();
     s.real_trace = std::env::var("BOINK_TRACE").is_ok_and(|v| !v.is_empty() && v != "0");
     s.async_print = async_print;
+    s.windowed = window;
     let q = completion::Queue::new(waker);
     hostio::start(q.clone(), window);
     s.queue = Some(q);
@@ -855,6 +864,13 @@ fn drain() {
         }
         if c.task == store::WATCH_TASK {
             store::external_changed();
+            continue;
+        }
+        // Parts of uploads wait for the GPU.
+        if c.task == crate::media::GPU_TASK {
+            if let Some(m) = crate::media::loaded() {
+                m.pump(crate::gpu_compute::upload);
+            }
             continue;
         }
         // A mapped slab of the frame loop: `game::pump` takes it.
@@ -1185,6 +1201,8 @@ pub fn deinit() {
         sched::deinit();
     }
     crate::jobs::deinit();
+    // Before the GPU goes: the saves that were asked for are finished.
+    crate::media::shutdown();
     crate::game::shutdown();
     crate::gpu_compute::shutdown();
     let s = ts();
@@ -2370,17 +2388,165 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         120..=138 => gpu_call(i, kind, num, a),
         150..=152 => service_call(i, kind, num, a),
         // `core.Facts`: a fact that is 0 is left out, and this host has only its processors.
-        158 => {
-            let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
-            answer(200, 0, format!("cores {cores}").as_bytes(), b"")
-        }
-        // `Asset`, `TextRaster`, `Audio`, `Controls.labels!`, `Saves` and the free kinds: not on
-        // this host (status 3).
-        139 | 143..=149 | 153..=157 | 159 => answer(3, 0, b"not on blitz", b""),
+        157 => answer(200, 0, crate::controls::labels().as_bytes(), b""),
+        158 => answer(200, 0, facts().as_bytes(), b""),
+        143..=146 | 153 | 154 | 159 => media_call(i, kind, num, a),
+        147 | 155 | 156 => media_tell(kind, num, a),
+        149 => text_call(i, num, a),
+        // The free kinds.
+        139 | 148 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")
         }
+    }
+}
+
+/// `core.Facts`: a fact that is 0 is left out. The files, sounds and saves are those of
+/// `libboink_media`, and text needs it for its pixels.
+fn facts() -> String {
+    let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+    let mut lines = format!("cores {cores}");
+    let mut add = |name: &str| {
+        lines.push('\n');
+        lines.push_str(name);
+        lines.push_str(" 1");
+    };
+    if mode() == Mode::Real && crate::media::available() {
+        for name in ["assets", "audio", "saves", "text-glyphs", "text-shaping"] {
+            add(name);
+        }
+    }
+    if crate::gamepad::supported() {
+        add("pads");
+        add("rumble");
+    }
+    if ts().windowed {
+        add("pointer-lock");
+    }
+    lines
+}
+
+/// `libboink_media` in the real task layer, or the answer that says why not.
+fn media() -> Result<(&'static crate::media::Media, completion::Queue), Answer> {
+    let q = ts().queue.clone().filter(|_| mode() == Mode::Real);
+    let Some(q) = q else { return Err(answer(3, 0, b"files and sounds need the real task layer (a spec with no seed)", b"")) };
+    let m = crate::gpu_compute::on_main(|| crate::media::get(&q));
+    m.map(|m| (m, q)).ok_or_else(|| answer(3, 0, b"no libboink_media beside the program", b""))
+}
+
+/// Start `kind` in the library and wait for its answer (a cancellation point).
+fn media_wait(i: *mut Info, m: &'static crate::media::Media, q: &completion::Queue, kind: u32, num: u64, text: &[u8], body: &[u8]) -> Option<crate::media::Answer> {
+    inf(i).busy_turns = 0;
+    let scope = inf(i).id;
+    let mut ticket = 0;
+    let done = io_wait(i, |w| {
+        ticket = m.submit(kind, num, text, body, scope, w, q);
+        if ticket == 0 {
+            q.push(Completion::new(w, 8, 0, Vec::new(), Vec::new()));
+        }
+        hostio::Cancel::new()
+    });
+    let Some(done) = done else {
+        m.cancel(ticket);
+        return None;
+    };
+    if ticket == 0 {
+        return Some(crate::media::Answer { status: done.status, num: 0, text: Vec::new(), body: Vec::new() });
+    }
+    m.take(ticket)
+}
+
+fn media_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let (text, body) = (a.text(), a.body());
+    a.release();
+    let (m, q) = match media() {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    // A canceled task starts nothing, also no write of a save.
+    if inf(i).canceled {
+        return answer(2, 0, b"", b"");
+    }
+    // The watch of changed files ends with the scope of the task.
+    if kind == 146 {
+        let scope = sched::scope_id();
+        if ts().media_scopes.insert(scope) {
+            sched::add_conn(TAG_MEDIA | scope);
+        }
+    }
+    match media_wait(i, m, &q, kind, num, text.as_bytes(), &body) {
+        Some(r) => answer(r.status, r.num, &r.text, &r.body),
+        None => answer(2, 0, b"", b""),
+    }
+}
+
+/// Kinds 147, 155 and 156: no answer, no wait.
+fn media_tell(kind: u32, num: u64, a: &mut Args) -> Answer {
+    let body = a.body();
+    a.release();
+    if let Some(m) = crate::media::loaded() {
+        m.tell(kind, num, &body);
+    }
+    answer(200, 0, b"", b"")
+}
+
+/// Kind 149: `num` 0 draws a sheet (`text` "FAMILY TAB WEIGHT PX SPREAD INK TAB MARK", the texts
+/// in `body`), 1 gives a font a name ("FAMILY TAB SLICE TAB MARK").
+fn text_call(i: *mut Info, num: u64, a: &mut Args) -> Answer {
+    let (text, body) = (a.text(), a.body());
+    a.release();
+    let (m, q) = match media() {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let canceled = || answer(2, 0, b"", b"");
+    if inf(i).canceled {
+        return canceled();
+    }
+    let mut fields = text.split('\t');
+    let (family, spec) = (fields.next().unwrap_or("").to_string(), fields.next().unwrap_or(""));
+    let job = if num == 1 {
+        let (file, slice) = spec.split_once(' ').unwrap_or((spec, ""));
+        match media_wait(i, m, &q, 144, file.parse().unwrap_or(0), slice.as_bytes(), b"") {
+            Some(r) if r.status == 200 => crate::text::Job::Font { family, bytes: r.body },
+            Some(r) => return answer(r.status, 0, &r.text, b""),
+            None => return canceled(),
+        }
+    } else {
+        let mut words = spec.split(' ');
+        let mut number = || words.next().and_then(|w| w.parse::<u32>().ok());
+        let (weight, px, spread) = (number(), number(), number());
+        let colour = spec.ends_with(" colour");
+        match (weight, px, spread) {
+            (Some(weight @ 1..=1000), Some(px @ 1..=8192), Some(spread @ 0..=8192)) => {
+                let texts = String::from_utf8_lossy(&body).split('\0').map(str::to_string).collect();
+                crate::text::Job::Raster { family, weight: weight as f32, px, spread, colour, texts }
+            }
+            _ => return answer(9, 0, format!("font {spec}").as_bytes(), b""),
+        }
+    };
+    let task = inf(i).id;
+    let mut started = false;
+    let done = io_wait(i, |w| {
+        started = crate::text::start(job, w, q.clone());
+        if !started {
+            q.push(Completion::new(w, 8, 0, Vec::new(), Vec::new()));
+        }
+        hostio::Cancel::new()
+    });
+    // A canceled request is drawn all the same, and its result is dropped at the task's next one.
+    if done.is_none() {
+        return canceled();
+    }
+    match crate::text::take(task) {
+        Some(crate::text::Done::Status(status, why)) => answer(status, 0, why.as_bytes(), b""),
+        Some(crate::text::Done::Sheet { sheet, pixels }) => match media_wait(i, m, &q, 143, 1, b"\tboink:core.TextRaster", &pixels) {
+            Some(r) if r.status == 200 => answer(200, r.num, b"", &sheet),
+            Some(r) => answer(r.status, 0, &r.text, b""),
+            None => canceled(),
+        },
+        None => answer(8, 0, b"no thread to draw text", b""),
     }
 }
 
@@ -2826,6 +2992,14 @@ fn expect_sent(url: &str, w: &[String]) {
 /// A scope ended (`sched` `release_conn`): Close 1001 (R6, 5.1).
 fn release_conn(t: *mut Task, id: u64) {
     let label = unsafe { (*t).label };
+    if id & TAG_MEDIA != 0 {
+        let scope = id & !TAG_MASK;
+        ts().media_scopes.remove(&scope);
+        if let Some(m) = crate::media::loaded() {
+            m.end_scope(scope);
+        }
+        return;
+    }
     if id & TAG_GPU != 0 {
         let n = id & !TAG_MASK;
         if n & crate::gpu_compute::SENT != 0 {
