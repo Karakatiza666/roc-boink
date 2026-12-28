@@ -54,9 +54,13 @@ def copied(source, target, extra):
     open(main, "w").write(text)
 
 
-r = subprocess.run([roc, "test", os.path.join("tests", "rocco", "kit", "main.roc")], capture_output=True, text=True)
-if r.returncode != 0:
-    sys.exit((r.stdout + r.stderr)[-4000:] + "\nrocco mutants: the tests fail with no mutant")
+def unedited():
+    r = subprocess.run([roc, "test", os.path.join("tests", "rocco", "kit", "main.roc")], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit((r.stdout + r.stderr)[-4000:] + "\nrocco mutants: the tests fail with no mutant")
+
+
+unedited()
 
 for i, (name, f, old, new) in enumerate(muts):
     d = os.path.join(work, str(i))
