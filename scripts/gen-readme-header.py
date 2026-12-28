@@ -10,7 +10,7 @@ Run after a change of a label or of the design (a second run writes the same byt
 
 The header has two pictures side by side, `docs` and `tutorial`. README.md makes each one a link. A
 picture has a wide and a narrow drawing, and each drawing has the light and the dark colours of the
-site. In the narrow drawings, a row with the logo and the name goes over both pictures.
+site.
 
 An SVG in an `<img>` cannot load a font, so all text is outlines of the site's font, which
 site/package-lock.json pins.
@@ -134,13 +134,6 @@ def document(width, height, body):
             f' viewBox="0 0 {width} {height}" preserveAspectRatio="none">{body}</svg>\n')
 
 
-def background(width, top, bottom, color):
-    """A band over the full width. It passes the left and right edge of the drawing by 2px. At a
-    fractional pixel ratio, such as 1.25, a browser mixes the page into the last pixel of a picture.
-    A band that ends at the edge makes that line between the two pictures easier to see."""
-    return f'<rect x="-2" y="{top}" width="{width + 4}" height="{bottom - top}" fill="{color}"/>'
-
-
 # The places in a drawing of one half, in px. `title` is x, y and size, `subtitle` is x, size, the y
 # of the last line and the distance of two lines, `disc` is the centre and the radius, `arrow` is the
 # length and the stroke width.
@@ -148,13 +141,12 @@ WIDE = {"size": (420, 304), "title": (20, 152, 96), "subtitle": (24, 22, 271, 33
         "disc": (324, 202, 74), "arrow": (68, 9)}
 NARROW = {"size": (180, 273), "title": (12, 109, 41), "subtitle": (14, 17, 255, 25),
           "disc": (126, 140, 41), "arrow": (42, 5.5)}
-NARROW_ROW_HEIGHT = 60
 
 
 def half(title, subtitle_lines, paper, ink, places, top):
     """One link: a title, a subtitle and an arrow in a disc. The title has the colour of the paper
-    where it is in the disc, as on the poster of the site (site/Poster.boink). `top` is the
-    background and what the drawing has above the title."""
+    where it is in the disc, as on the poster of the site (site/Poster.boink). `top` is what the
+    drawing has above the title."""
     width, height = places["size"]
     title_x, title_y, title_size = places["title"]
     subtitle_x, subtitle_size, last_baseline, line_height = places["subtitle"]
@@ -165,6 +157,7 @@ def half(title, subtitle_lines, paper, ink, places, top):
     title_at = f'href="#title" x="{title_x}" y="{title_y}"'
     body = [
         f'<defs><path id="title" d="{data}"/><clipPath id="disc">{circle}/></clipPath></defs>',
+        f'<rect width="{width}" height="{height}" fill="{paper}"/>',
         top,
         f'<use {title_at} fill="{ink}"/>',
         f'{circle} fill="{ink}"/>',
@@ -178,27 +171,19 @@ def half(title, subtitle_lines, paper, ink, places, top):
 
 def docs(theme, narrow):
     paper, ink, halo = theme["ink"], theme["bg"], theme["halo"]
-    places = NARROW if narrow else WIDE
-    width, height = places["size"]
     if narrow:
-        # The row has the colour of the tutorial half, whose drawing continues it. The two colours do
-        # not overlap, because the lower one would show at the edge of the drawing.
-        top = (background(width, -2, NARROW_ROW_HEIGHT, theme["bg"])
-               + background(width, NARROW_ROW_HEIGHT, height + 2, paper)
-               + logo(16, 14, 32, halo) + line(62, 38, "Boink", 22, 800, theme["ink"], -0.02))
+        places, top = NARROW, logo(14, 18, 32, halo) + line(60, 42, "Boink", 22, 800, ink, -0.02)
     else:
-        top = (background(width, -2, height + 2, paper)
-               + logo(24, 20, 32, halo) + line(70, 43, "Boink", 21, 800, ink, -0.02))
+        places, top = WIDE, logo(24, 20, 32, halo) + line(70, 43, "Boink", 21, 800, ink, -0.02)
     return half("Docs", ("Building web,", "desktop and mobile", "apps and games"), paper, ink, places, top)
 
 
 def tutorial(theme, narrow):
     paper, ink = theme["bg"], theme["ink"]
-    places = NARROW if narrow else WIDE
-    width, height = places["size"]
-    top = background(width, -2, height + 2, paper)
-    if not narrow:
-        top += line(24, 42, "An unapologetic fusion of ideas", 17, 700, ink)
+    if narrow:
+        places, top = NARROW, ""
+    else:
+        places, top = WIDE, line(24, 42, "An unapologetic fusion of ideas", 17, 700, ink)
     return half("Tutorial", ("Short lessons,", "one by one"), paper, ink, places, top)
 
 
