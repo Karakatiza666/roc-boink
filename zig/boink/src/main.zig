@@ -2274,7 +2274,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, sub, "build") and dev_keep) {
         var replaced: std.ArrayList([]const u8) = .empty;
         for (pass.items, 0..) |x, at| if (std.mem.eql(u8, x, "--replace-dep") and at + 2 < pass.items.len) try replaced.appendSlice(ctx.a, pass.items[at..][0..3]);
-        const words = try stagem.devMode(ctx.a, ctx.io, roc, app, replaced.items);
+        const words = try stagem.devMode(ctx.a, ctx.io, app, replaced.items);
         try pass.insertSlice(ctx.a, app_at.?, words);
         app_at = app_at.? + words.len;
     }
@@ -3320,7 +3320,7 @@ fn hashTypes(text: []const u8) u64 {
 }
 
 /// The header record of an `app` or `package` module: the offsets of its `{` and `}`.
-fn headerRecord(src: []const u8) ?[2]usize {
+pub fn headerRecord(src: []const u8) ?[2]usize {
     var p: usize = 0;
     while (p < src.len) {
         if (src[p] == '#') {

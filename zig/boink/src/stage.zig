@@ -23,6 +23,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
+const headerRecord = @import("main.zig").headerRecord;
 const flavor = @import("flavor.zig");
 
 pub const Stage = enum { check, dev, @"export" };
@@ -206,54 +207,65 @@ pub fn headless(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Ma
     return .{ .dep = .{ .old = spec, .new = new } };
 }
 
-/// The `--replace-dep` words of a `boink dev` build of `app`: each dependency
+/// The `--replace-dep` words of `boink dev` for the packages that do work only there: each
 /// `.../devmode/main.roc` that has an `on/main.roc` beside it is built from that one
 /// (packages/devmode). `replaced` are the `--replace-dep` words that the build has already.
-/// Empty when `roc deps` fails: the build reports why.
-pub fn devMode(a: std.mem.Allocator, io: Io, roc: []const u8, app: []const u8, replaced: []const []const u8) ![]const []const u8 {
-    var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(a, &.{ roc, "deps" });
-    try argv.appendSlice(a, replaced);
-    try argv.append(a, app);
-    const res = std.process.run(a, io, .{ .argv = argv.items }) catch return &.{};
+/// It reads the headers of the app and of its local packages: no roc runs, so a dev build does
+/// not pay for it. A `devmode` that only a URL package names is not found.
+pub fn devMode(a: std.mem.Allocator, io: Io, app: []const u8, replaced: []const []const u8) ![]const []const u8 {
+    const cwd = try std.process.currentPathAlloc(io, a);
+    var files: std.ArrayList([]const u8) = .empty;
+    try files.append(a, try std.fs.path.resolveAlloc(a, &.{ cwd, app }));
     var words: std.ArrayList([]const u8) = .empty;
-    for (try devModeRoots(a, res.stdout)) |old| {
-        const new = try std.fs.path.join(a, &.{ std.fs.path.dirname(old).?, "on", "main.roc" });
-        if (exists(io, new)) try words.appendSlice(a, &.{ "--replace-dep", old, new });
+    var i: usize = 0;
+    while (i < files.items.len) : (i += 1) {
+        const file = files.items[i];
+        const dir = std.fs.path.dirname(file) orelse continue;
+        if (std.mem.eql(u8, std.fs.path.basename(file), "main.roc") and std.mem.eql(u8, std.fs.path.basename(dir), "devmode")) {
+            const new = try std.fs.path.join(a, &.{ dir, "on", "main.roc" });
+            if (exists(io, new)) try words.appendSlice(a, &.{ "--replace-dep", file, new });
+        }
+        const src = Io.Dir.cwd().readFileAlloc(io, file, a, .limited(64 << 20)) catch continue;
+        next: for (try localDeps(a, src)) |declared| {
+            var dep = try std.fs.path.resolveAlloc(a, &.{ dir, declared });
+            var k: usize = 0;
+            while (k + 2 < replaced.len) : (k += 3) {
+                if (std.mem.eql(u8, dep, try std.fs.path.resolveAlloc(a, &.{ cwd, replaced[k + 1] })))
+                    dep = try std.fs.path.resolveAlloc(a, &.{ cwd, replaced[k + 2] });
+            }
+            for (files.items) |f| if (std.mem.eql(u8, f, dep)) continue :next;
+            try files.append(a, dep);
+        }
     }
     return words.items;
 }
 
-/// Each path `.../devmode/main.roc` in the tree that `roc deps` prints, once. A line has the
-/// declared source, then the file in parentheses.
-fn devModeRoots(a: std.mem.Allocator, tree: []const u8) ![]const []const u8 {
-    const end = "devmode" ++ std.fs.path.sep_str ++ "main.roc)";
-    var roots: std.ArrayList([]const u8) = .empty;
-    var lines = std.mem.splitScalar(u8, tree, '\n');
-    next: while (lines.next()) |line| {
-        const at = std.mem.lastIndexOf(u8, line, end) orelse continue;
-        const open = std.mem.lastIndexOfScalar(u8, line[0..at], '(') orelse continue;
-        const path = line[open + 1 .. at + end.len - 1];
-        if (!std.fs.path.isSep(line[at - 1])) continue;
-        for (roots.items) |r| if (std.mem.eql(u8, r, path)) continue :next;
-        try roots.append(a, path);
-    }
-    return roots.items;
+/// The local `.roc` paths in the header of an app or a package.
+fn localDeps(a: std.mem.Allocator, src: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const h = headerRecord(src) orelse return out.items;
+    var p = h[0];
+    while (p < h[1]) : (p += 1) switch (src[p]) {
+        '#' => p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len,
+        '"' => {
+            const end = std.mem.indexOfScalarPos(u8, src, p + 1, '"') orelse break;
+            const path = src[p + 1 .. end];
+            if (std.mem.endsWith(u8, path, ".roc") and std.mem.indexOf(u8, path, "://") == null) try out.append(a, path);
+            p = end;
+        },
+        else => {},
+    };
+    return out.items;
 }
 
-test "devModeRoots: the files of the devmode packages, each once" {
+test "localDeps: the paths of the header, without URLs, comments and the code" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const s = std.fs.path.sep_str;
-    const file = "/r/p" ++ s ++ "devmode" ++ s ++ "main.roc";
-    const tree = "app.roc (/r/app.roc) [app]\n" ++
-        "|   |-- ../devmode/main.roc (" ++ file ++ ")\n" ++
-        "|   |-- ../../devmode/main.roc (" ++ file ++ ") [shared]\n" ++
-        "|   |-- ../x/main.roc (/r" ++ s ++ "mydevmode" ++ s ++ "main.roc)\n" ++
-        "|   `-- https://h/devmode/main.roc\n";
-    const roots = try devModeRoots(arena.allocator(), tree);
-    try std.testing.expectEqual(1, roots.len);
-    try std.testing.expectEqualStrings(file, roots[0]);
+    const src = "## \"c.roc\"\napp [main] {\n\tpf: platform \"../p/main.roc\",\n\t# x: \"no.roc\",\n\tdevmode: \"../devmode/main.roc\",\n\tu: \"https://h/r/x.roc\",\n\troc: \"nightly\",\n}\n\nmain = \"code.roc\"\n";
+    const deps = try localDeps(arena.allocator(), src);
+    try std.testing.expectEqual(2, deps.len);
+    try std.testing.expectEqualStrings("../p/main.roc", deps[0]);
+    try std.testing.expectEqualStrings("../devmode/main.roc", deps[1]);
 }
 
 test "urlHash: the name before the last dash and the extension go" {
