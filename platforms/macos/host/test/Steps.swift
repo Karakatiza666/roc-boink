@@ -621,7 +621,7 @@ final class StepRun {
             host.devices.pads.send()
             out.line("devices-mac: pads read")
             // A row of two boxes over one: right, down, and left from the first.
-            let boxes = [NSRect(x: 0, y: 50, width: 10, height: 10), NSRect(x: 50, y: 50, width: 10, height: 10), NSRect(x: 0, y: 0, width: 10, height: 10)]
+            let boxes = [Host.Center(NSRect(x: 0, y: 50, width: 10, height: 10)), Host.Center(NSRect(x: 50, y: 50, width: 10, height: 10)), Host.Center(NSRect(x: 0, y: 0, width: 10, height: 10))]
             let moves = [5, 3, 4, 0, 1].map { Host.nextFocus(boxes, from: 0, $0).map(String.init) ?? "none" }
             out.line("devices-mac: focus \(moves.joined(separator: " "))")
             let font = FileManager.default.contents(atPath: "/System/Library/Fonts/Supplemental/Georgia.ttf") ?? Data()

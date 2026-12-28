@@ -74,7 +74,7 @@ enum TextEngine {
     /// The first family of the CSS list that is there, else the font of the system.
     static func font(_ f: boink_font) -> NSFont {
         let size = CGFloat(f.px)
-        let weight = NSFont.Weight(weightOf(f.weight))
+        let weight = NSFont.Weight(CGFloat(weightOf(f.weight)))
         for word in string(f.family, f.family_len).split(separator: ",") {
             let name = word.trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'"))
             if let own = added[name.lowercased()], let font = NSFont(descriptor: own, size: size) { return font }
@@ -85,7 +85,7 @@ enum TextEngine {
             case "ui-rounded": return designed(.rounded, size, weight)
             default: break
             }
-            let asked = NSFontDescriptor(fontAttributes: [.family: name, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
+            let asked = NSFontDescriptor(fontAttributes: [.family: name, .traits: [NSFontDescriptor.TraitKey.weight: NSNumber(value: Double(weight.rawValue))]])
             // The system gives another font for a family that it has not.
             if let font = NSFont(descriptor: asked, size: size), font.familyName?.lowercased() == name.lowercased() { return font }
         }
@@ -98,10 +98,10 @@ enum TextEngine {
     }
 
     /// A CSS weight on the scale of AppKit, with straight lines between its nine names.
-    static func weightOf(_ css: UInt32) -> CGFloat {
-        let steps: [CGFloat] = [-0.8, -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62, 0.62]
-        let at = CGFloat(min(css, 1000)) / 100
+    static func weightOf(_ css: UInt32) -> Double {
+        let steps: [Double] = [-0.8, -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62, 0.62]
+        let at = Double(min(css, 1000)) / 100
         let i = min(Int(at), 9)
-        return steps[i] + (steps[i + 1] - steps[i]) * (at - CGFloat(i))
+        return steps[i] + (steps[i + 1] - steps[i]) * (at - Double(i))
     }
 }
