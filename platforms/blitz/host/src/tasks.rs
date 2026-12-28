@@ -2369,8 +2369,14 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         140..=142 => job_call(i, kind, num, a),
         120..=138 => gpu_call(i, kind, num, a),
         150..=152 => service_call(i, kind, num, a),
-        // The other GPU kinds (GPU2) and the other Worker kinds: not on this host yet (status 3).
-        139 | 143..=149 | 153..=159 => answer(3, 0, b"not on blitz", b""),
+        // `core.Facts`: a fact that is 0 is left out, and this host has only its processors.
+        158 => {
+            let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+            answer(200, 0, format!("cores {cores}").as_bytes(), b"")
+        }
+        // `Asset`, `TextRaster`, `Audio`, `Controls.labels!`, `Saves` and the free kinds: not on
+        // this host (status 3).
+        139 | 143..=149 | 153..=157 | 159 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")
