@@ -1,0 +1,7 @@
+test "GPU numbers: in the order of the shapes, not of the compiles"
+ok 1 host "sim"
+ok 2 host "gpu-surface" "board" "64" "48"
+ok 3 click css "#make"
+ok 4 until 30000 expect-text css "#log" "numbers from the first: 0 1 2"
+ok 5 expect-law
+passed 5 of 5

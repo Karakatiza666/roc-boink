@@ -1,0 +1,8 @@
+test "Frame counters: the report has the time of a turn"
+ok 1 host "sim"
+ok 2 advance 16
+ok 3 advance 16
+ok 4 advance 16
+ok 5 click css "#show"
+ok 6 expect-text css "#shown" "timed"
+passed 6 of 6
