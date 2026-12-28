@@ -123,6 +123,7 @@ Kit(w, a, ev, c) := {
 	## | `rumble` | write `Rumble.take`. The cue type has `rumble : c -> Rumble.Say` |
 	## | `control` | runs before the steps of each frame, also in a pause, for a change of `mode` or `input`: a key that pauses the game, or a context of the keys that is on in a menu. The steps of the frame have the new mode, and the actions from before it |
 	## | `debug` | write `Kit.debug(tools, ink)`: the debug panel. Open it with `with_panel`, from `control` or a button of the page |
+	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world, its `Zone`, and its seed. `lanes!` opens the workers and gives their ports |
@@ -145,6 +146,7 @@ Kit(w, a, ev, c) := {
 		rumble ?: Rumble, Cues(c) -> Rumble,
 		control ?: Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c),
 		debug ?: Kit.DebugPart(w, a, ev, c),
+		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed : w -> U64, lanes! : Io({}) => Try(List(U32), Str) },
@@ -210,6 +212,13 @@ Kit(w, a, ev, c) := {
 	## character has a picture, such as the ink "tiny" of `Book.tiny`.
 	debug : Debug.Spec(w), Book.InkId -> Kit.DebugPart(w, a, ev, c)
 	debug = |tools, ink| { tools, ink, new: Debug.new, turn: debug_turn, lines: Debug.lines, paint: Draw.paint, text: Debug.paint }
+
+	## The code for a game with no GPU. Such a game steps as with a GPU and draws nothing, so its
+	## state is the same. It loads no models, packs, texts or audio, and `fault` says why.
+	NoGpuPart(s) : { enter! : Io(s), Stage.Config, Str => {} }
+
+	run_without_gpu : Kit.NoGpuPart(Kit(w, a, ev, c))
+	run_without_gpu = { enter!: enter_without_gpu! }
 
 	## The loop for the field `game` of `App`. `at` is the path of the `Kit` in the model.
 	## Give the loop a name of its own with a type, as above: the compiler makes such a constant
@@ -328,11 +337,11 @@ Kit(w, a, ev, c) := {
 	load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, [Canceled])
 	load! = |io, spec|
 		match first_load!(io, spec) {
-			Ok(to) => {
+			Ok(loaded) => {
 				io.write!(|k| { ..k, status: Ready })
-				match spec.?packs {
-					Ok(part) => (part.later!)(io, to)
-					Err(MissingField) => Ok({})
+				match (spec.?packs, loaded) {
+					(Ok(part), Drawn(to)) => (part.later!)(io, to)
+					_ => Ok({})
 				}
 			}
 			Err(text) => {
@@ -390,7 +399,7 @@ Kit(w, a, ev, c) := {
 			models,
 			library,
 			art,
-			cells: x.cache,
+			cells: x.cache.cells,
 			enc: x.post,
 			devices: menu(spec, devices.clear(), acts.first),
 			events: x.events,
@@ -593,11 +602,41 @@ open_stage! = |io, spec| {
 }
 
 # Everything that the first scene needs.
-first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try(Kit.Loads(w, a, ev, c), Str)
+first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try([Drawn(Kit.Loads(w, a, ev, c)), NoGpu], Str)
 first_load! = |io, spec| {
 	io.write!(|k| { ..k, status: Loading(0), fault: "", job: [] })
 	Kit.complete(spec)?
-	(screen, config, parts) = open_stage!(io, spec)?
+	picture = match open_stage!(io, spec) {
+		Ok(opened) => Drawn(picture!(io, spec, opened)?)
+		Err(why) =>
+			match spec.?no_gpu {
+				Ok(part) => {
+					(part.enter!)(io, spec.picture, why)
+					NoGpu
+				}
+				Err(MissingField) => return Err(why)
+			}
+	}
+	stream!(io, spec)?
+	match spec.?open! {
+		Ok(open!) =>
+			if io.read!(|k| Game.tick(k.game)) == 0 {
+				made = open!(io.effects())?
+				io.write!(|k| Kit.play(k, spec, made))
+			}
+		Err(MissingField) => {}
+	}
+	Ok(picture)
+}
+
+enter_without_gpu! : Io(Kit(w, a, ev, c)), Stage.Config, Str => {}
+enter_without_gpu! = |io, picture, why|
+	# A stage with no parts of an earlier load draws nothing.
+	io.write!(|k| { ..k, stage: Stage.new(picture), fault: "no GPU: ${why}" })
+
+# The GPU objects, the packs, the texts and the audio.
+picture! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), (RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts) => Try(Kit.Loads(w, a, ev, c), Str)
+picture! = |io, spec, (screen, config, parts)| {
 	packs = match spec.?packs {
 		Ok(part) => part.first
 		Err(MissingField) => []
@@ -620,15 +659,6 @@ first_load! = |io, spec| {
 	}
 	sprites = book!(io, screen, config, parts, spec, spec.?text_of ?? |key| key)?
 	io.write!(|k| { ..k, art: ShowArt.make(k.art.models(), sprites) })
-	stream!(io, spec)?
-	match spec.?open! {
-		Ok(open!) =>
-			if io.read!(|k| Game.tick(k.game)) == 0 {
-				made = open!(io.effects())?
-				io.write!(|k| Kit.play(k, spec, made))
-			}
-		Err(MissingField) => {}
-	}
 	Ok(loaded)
 }
 

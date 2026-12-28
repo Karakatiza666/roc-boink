@@ -10,17 +10,22 @@ import stream.Grid
 ## What a frame of Boink and a step of the engine share.
 RoccoFrame :: [].{
 
-	## What a frame lends to the phases of a game: `x` of `Game.Spec`. Its `cache` is the cells of
-	## a streamed world, which a phase reads with `here`.
-	Lent : Loop.Lent(Encoder, Frame.Arrivals, Cells)
+	## What a frame lends to the phases of a game: `x` of `Game.Spec`. Its `cache` has the cells of
+	## a streamed world, which a phase reads with `here`, and the answers of `read_buffer`, which
+	## a physics world on the GPU takes with `Link.turn` and `Link.seal`.
+	Lent : Loop.Lent(Encoder, Frame.Arrivals, { cells : Cells, readbacks : Frame.Arrivals })
 
 	## `events`: those of the last turn, so that no turn makes a new list.
 	lend : Encoder, Frame.Input, Cells, List(Phys.Event) -> RoccoFrame.Lent
-	lend = |enc, i, cells, events| Loop.lend(enc, i.mail, i.turn, cells, events)
+	lend = |enc, i, cells, events| Loop.lend(enc, i.mail, i.turn, { cells, readbacks: i.readbacks }, events)
 
 	## Whether the bytes of a cell have arrived, for `Zone.phase`.
 	here : RoccoFrame.Lent, Grid.Cell -> Bool
-	here = |x, cell| x.cache.here(cell)
+	here = |x, cell| x.cache.cells.here(cell)
+
+	## The answers of `read_buffer` of this turn.
+	readbacks : RoccoFrame.Lent -> Frame.Arrivals
+	readbacks = |x| x.cache.readbacks
 
 	## The cells of a game that streams nothing.
 	no_cells : {} -> Cells

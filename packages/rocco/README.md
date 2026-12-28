@@ -32,6 +32,8 @@ init! = |_, ctx| { kit: Kit.start!(ctx, spec, kit) }
 
 Give `loop` a name and a type, as above. A call of `Kit.loop` inside `App.{ .. }` runs in each turn and makes 7 more allocations.
 
+A phase of the game has the cells of a streamed world (`RoccoFrame.here`) and the answers of `read_buffer` (`RoccoFrame.readbacks`), which a physics world on the GPU needs.
+
 `Kit.status` is `Loading(part)`, `Ready` or `Failed(why)`. The game stands still until it is `Ready`. A file that fails to load is in `why` with its path. `Kit.restart!` tries again.
 
 ## Optional parts
@@ -47,6 +49,7 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `control: \|k, acts\| ..` | pauses the game or turns input contexts on, also in a pause | only the page can pause (`Kit.mode`) |
 | `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
 | `debug: Kit.debug(tools, ink)` | has the panel of the package `debug`: the counters of a turn, numbers of the world, knobs, the phase that allocates. `k.with_panel(Debug.toggle)` opens it, and `show` asks `s.debugs(0)` whether to draw the first group | no panel. `s.debugs` is False |
+| `no_gpu: Kit.run_without_gpu` | also runs with no GPU, for tests and servers: it steps as with a GPU, draws nothing and loads no models, packs, texts or audio. `fault` says why | `Failed` |
 
 In `boink dev`, a game with `packs` loads a changed pack in place, and the game goes on (packages/devmode: a release build has no byte of this). The page loads again, with a new state, when a change makes a build, such as a new or a removed name. A pack with another skeleton or another number of sockets is not taken: the old one stays and `fault` says why. The images that `words` takes from a pack keep their old pixels until the page loads again, and the files of `assets/` that are not in a pack are for the app to watch (`Asset.changed!`).
 
