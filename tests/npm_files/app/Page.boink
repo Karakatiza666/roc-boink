@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+import Card
+
+Model : { dark : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { dark: Bool.False }
+</script>
+
+<main>
+	<img id="sun" src="node_modules/@acme/icons/sun.svg" alt="">
+	<img id="turn" src={if dark "node_modules/@acme/icons/moon.svg" else "node_modules/@acme/icons/sun.svg"} alt="">
+	<img id="set" srcset="node_modules/@acme/icons/sun%202x.svg 2x, node_modules/@acme/icons/moon.svg 1x" alt="">
+	<img id="hidden" src=".boink/node_modules/bare/dot.svg" alt="">
+	<svg id="sprite" width="8" height="8"><use href="node_modules/@acme/icons/sprite.svg#dot"></use></svg>
+	<video id="film" poster="node_modules/@acme/icons/moon.svg"></video>
+	<Card src="node_modules/@acme/icons/moon.svg" />
+	<p id="type" class="acme-type">Type</p>
+	<p id="own" class="own">Own</p>
+	<button onclick={|_| dark = !dark}>Turn</button>
+</main>

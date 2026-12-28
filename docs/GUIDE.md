@@ -2919,6 +2919,8 @@ npm install uplot
 npm install --save-dev esbuild
 ```
 
+Or name `uplot` in `Build.roc`. Boink then installs it with esbuild ([npm packages from Build.roc](#npm-packages-from-buildroc)).
+
 ```js
 // Chart.js
 import uPlot from 'uplot';
@@ -2930,7 +2932,8 @@ export default (node, { data }) => {
 };
 ```
 
-- Boink bundles with the esbuild in the `node_modules/` beside `app.roc`. It installs nothing and does not run Node.js. The esbuild must be inside the directory of the app.
+- Boink bundles with the esbuild in the `node_modules/` beside `app.roc`, or in `.boink/node_modules/` when `Build.roc` has the field `npm`. The esbuild must be inside the directory of the app. Boink starts it without Node.js.
+- A package must be in the directory of the app too. One that is only in a `node_modules/` of a directory above is JS IMPORT.
 - As soon as one file in use imports something, all component files in use are bundled together. Code that two of them import is in the site one time.
 - `boink build` minifies the files and writes them to `_boink/` with a hash in each name. A stylesheet that a file imports loads before the component starts, and its fonts and pictures are files of the site too.
 - `Web.single` puts the scripts, the stylesheets and their pictures into the one file. All stylesheets apply from the start.
@@ -3464,7 +3467,7 @@ A package of the plugin runner, local or from a URL, imports files of its own di
 
 An absolute path, a `\`, a drive letter, a `..` that leaves the app directory, a link that leaves it and a link with no target are all refused.
 
-A plugin cannot name a hidden file or directory: a name that starts with a dot, as `.env` or `.git/config`. A link to a hidden file is refused too. A plugin claims no hidden file. The one exception is `.boink/node_modules/` directly in the app directory; a hidden name below it is refused again. A plugin name is one directory name: no `/`, no `\` and no `:`.
+A plugin cannot name a hidden file or directory: a name that starts with a dot, as `.env` or `.git/config`. A link to a hidden file is refused too. A plugin claims no hidden file. The one exception is `.boink/node_modules/` directly in the app directory; a hidden name below it is refused again. pnpm makes each package a link into `node_modules/.pnpm/`. A path through that link can name the files of the package. A plugin name is one directory name: no `/`, no `\` and no `:`.
 
 | Command | Effect |
 |---|---|
@@ -3536,6 +3539,87 @@ merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RE
 With a base other than `/`, every pattern carries it and the summary adds `note: base /docs: move _redirects and _headers to the published root` (Netlify, Cloudflare and Vercel publish a directory at the domain root). The type of a parameter is not checked by a host: `/posts/abc` gets 200 and the router's not-found page.
 
 A file of `www/` with the name of a host config (`www/_redirects`, `www/.htaccess`, ...) is WEB CLASH: one of the two rule sets would silently win. Put your own rules in `www/hosts/<name>` (`_redirects`, `_headers`, `.htaccess` or `staticwebapp.config.json`): boink writes them before its own rules (the JSON is merged, your `routes` first, your `responseOverrides` winning). Any other file in `www/hosts/`, or a JSON that does not parse, is WEB HOSTS.
+
+### npm packages from Build.roc
+
+Boink installs the npm packages that `Build.roc` names. The app then needs no `package.json`. This needs boink 0.0.10 or later: an older boink installs nothing and does not say it.
+
+```roc
+build : Build
+build = Build.{
+	npm: Pnpm([
+		{ name: "uplot", version: "1.6.32" },
+		{ name: "@fontsource/inter", version: "5.2.8" },
+	]),
+}
+```
+
+The tag is the program that installs: `Npm`, `Pnpm`, `Yarn` or `Bun`. It must be on PATH, and npm, pnpm and Yarn need Node.js. The oldest versions are npm 11.10.0, pnpm 10.16.0, Yarn 4.10.0 and bun 1.3.0.
+
+The packages are in `.boink/node_modules/`. A component file imports them by their names (`import uPlot from 'uplot'`). A template and `www/` name a [file](#files-of-npm-packages) of one by its path (`.boink/node_modules/@acme/icons/sun.svg`). When a component file imports something, boink also installs esbuild. To use another version of it, name `esbuild` in `npm`.
+
+The lock file of the program (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` or `bun.lock`) is beside `Build.roc`. Commit it: it has the version and the hash of each package, also of those that your packages need.
+
+| When you run `boink check`, `build`, `test`, `run` or `dev` | Boink |
+|---|---|
+| Nothing has changed since the last install | Starts no program and uses no network |
+| The lock file fits `Build.roc`, as in a fresh clone | Installs exactly the lock file. An archive with another hash is an error |
+| There is no lock file, or `Build.roc` has changed | Installs, writes the lock file, and prints the new packages with their licences. It takes no version that is younger than 2 days |
+| The same, with `--locked` | Stops with NPM LOCK. Use `--locked` in CI |
+
+- A version is exact: `"1.6.32"`, not `"^1.6.0"`.
+- No script of a package runs. A package that must build something at its install does not work.
+- The registry and its login come from the settings in your home directory (`~/.npmrc`, `~/.yarnrc.yml`, `~/.bunfig.toml`) or from variables such as `NPM_TOKEN`. Settings beside the app or in a directory above it do not count. Boink drops the other settings from variables, such as `npm_config_ignore_scripts` and `NODE_OPTIONS`.
+- `boink dev` installs when you save `Build.roc`, and when a lock file changes, as after `git pull`.
+- An app with its own `package.json` beside `Build.roc` cannot have the field. Install there with your package manager, and name the files as `node_modules/...`.
+- `--no-plugins` does not read `Build.roc`, so it installs nothing.
+- When you remove the field, boink deletes the `.boink/node_modules/` that it made. The lock file stays.
+
+| Message | Cause |
+|---|---|
+| NPM ENTRY | A name that is not one of npm, a version that is not exact, or a package that is in `npm` two times |
+| NPM LOCK | `--locked`, and the lock file is not there or does not fit |
+| NPM TOOL | The program is not on PATH, or it is too old |
+| NPM INSTALL | The program could not install. The message has its main lines |
+| NPM OWN | There is a `package.json` beside `Build.roc` |
+| NPM LEFT | A warning: the lock file of another program is still there |
+| NPM MISSING | A warning in the editor: a package is not in `.boink/node_modules/` yet. `boink check` installs it |
+
+### Files of npm packages
+
+A site can use a picture, a font or a stylesheet of an npm package. Install the package beside `app.roc`, or name it in [`Build.roc`](#npm-packages-from-buildroc), and write the path of the file. Boink copies the file into `_boink/` with a hash in its name and writes its URL in place of the path. No esbuild is needed.
+
+```sh
+npm install @acme/icons
+```
+
+```html
+<img src="node_modules/@acme/icons/sun.svg" alt="">
+<img src={if dark "node_modules/@acme/icons/moon.svg" else "node_modules/@acme/icons/sun.svg"} alt="">
+```
+
+A relative path with a part `node_modules` names a file on disk, from the directory of the file that has the path. In `routes/about/Page.boink` it starts with `../../node_modules/`. The path must lead to `node_modules/` or `.boink/node_modules/` beside `app.roc`.
+
+| Where | What boink reads |
+|---|---|
+| A template, and Markdown | `src`, `href`, `poster` and `srcset`, also as props of a component. In `{...}`, each string that is a whole path |
+| `www/index.html` | The same attributes. The path starts with `../node_modules/` |
+| A `.css` file in `www/` | `url(...)` and `@import` |
+
+- A path in another place stays as it is: in a `<style>` or a `style` attribute, and in a string of the `<script>` or of a `.roc` file.
+- A stylesheet of a package brings the files with it that its `url(...)` and `@import` name. They must be in the same package.
+- A script is copied as one file. A script that imports others goes into a [component file](#packages-in-a-component-file).
+- `Web.single` puts the file into the page as a `data:` URL. Chromium does not load such a URL in `<use href>`.
+- `boink dev` shows a changed file at once. It serves only the files that the app names.
+- The site has `npm-licenses.txt` with the licences of the packages, as for a [component file](#packages-in-a-component-file).
+- A native platform has no URLs of files. There, `import` the file in the `<script>`.
+
+| Message | Cause |
+|---|---|
+| NPM FILE | The package or the file is not there. It is a warning for a file that a stylesheet of the package names |
+| NPM PATH | The path is put together at run time, it is a directory, or it leaves the package, also through a link |
+| NPM REMOTE (warning) | A stylesheet of a package loads a file from another host. The browser of each reader asks that host |
+| NPM LICENSE (warning) | A package has no licence file |
 
 ### Static export
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # No source of boink names a Node program or script: a string literal of zig/boink/src that is
 # "node", "nodejs", "npm", "npx" or "NODE" (also a command line that starts with one) or that ends
-# in ".mjs" fails. Comments do not count. Usage: no-node-check.sh [SRC_DIR] (default zig/boink/src).
+# in ".mjs" fails. Comments do not count. One file may name them: npm.zig starts the package manager that
+# `npm` of a Build.roc names. Usage: no-node-check.sh [SRC_DIR] (default zig/boink/src).
 # The runtime check is tests/boink/no_node/run.sh.
 set -eu
 src=${1:-$(dirname "$0")/../zig/boink/src}
@@ -12,6 +13,8 @@ import os, re, sys
 ALLOW = {("gen.zig", 'return if (g.fields.len > 0) g.fields[0].name else "node";')}
 TOKEN = re.compile(r'//.*|\'(?:\\.|[^\'\\])+\'|"((?:\\.|[^"\\])*)"')
 BAD = re.compile(r'^(?:NODE|(?:\S*/)?(?:node|nodejs|npm|npx)(?:\.exe|\.cmd)?(?: .*)?)$|\.mjs\b')
+# The package managers of `npm` in Build.roc (docs/TEMPLATES_DESIGN.md "Files of npm packages"), and no other file.
+ALLOW_FILE = "npm.zig"
 src = sys.argv[1]
 found, files = [], 0
 for top, _, names in os.walk(src):
@@ -20,6 +23,8 @@ for top, _, names in os.walk(src):
             continue
         files += 1
         path = os.path.join(top, name)
+        if os.path.relpath(path, src) == ALLOW_FILE:
+            continue
         with open(path, encoding="utf-8") as h:
             for n, line in enumerate(h, 1):
                 text = line.strip()

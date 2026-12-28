@@ -34,6 +34,7 @@
 //! | an `origin` of `.export` that is not one    | `WEB ORIGIN` there                              |
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
 const pluginm = @import("plugin.zig");
@@ -43,6 +44,7 @@ const devm = @import("dev.zig");
 const roc_targetm = @import("roc_target.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const stagem = @import("stage.zig");
+const npmm = @import("npm.zig");
 
 /// The limits of one request (design 3.6): the time until the reply line, and its size.
 /// `BOINK_PLUGIN_TIMEOUT_MS` sets the time (the tests use a short one).
@@ -222,11 +224,7 @@ fn walk(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8
 fn packageList(a: std.mem.Allocator, io: Io, dir: []const u8, links: ?*std.ArrayList([]const u8)) ![]const []const u8 {
     var files: std.ArrayList([]const u8) = .empty;
     try listFiles(a, io, dir, "", &files, links);
-    std.mem.sort([]const u8, files.items, {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.order(u8, x, y) == .lt;
-        }
-    }.lt);
+    sortm.texts(files.items);
     return files.items;
 }
 
@@ -737,6 +735,8 @@ pub const Loaded = struct {
     /// What a web build writes (`Build.roc`'s `web`); the default when the app has no
     /// `Build.roc` or no `web` field.
     web: pluginm.Web = .{},
+    /// The npm packages of the app (`Build.roc`'s `npm`).
+    npm: ?npmm.Wanted = null,
 
     /// `finish` to the runner and to each Exe plugin.
     pub fn finish(l: Loaded) void {
@@ -802,9 +802,16 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         r.finish();
         return null;
     };
+    // A platform of an older release has no field `npm`, and lists no requests.
+    const npm = for (c.ops) |known| {
+        if (std.mem.eql(u8, known, npmm.op)) break try loadNpm(a, r, what) orelse {
+            r.finish();
+            return null;
+        };
+    } else null;
     var list: std.ArrayList(pluginm.Transformer) = .empty;
     var exes: std.ArrayList(*Runner) = .empty;
-    var loaded: Loaded = .{ .runner = r, .plugins = &.{}, .web = web };
+    var loaded: Loaded = .{ .runner = r, .plugins = &.{}, .web = web, .npm = npm };
     for (c.plugins) |info| {
         if (std.mem.eql(u8, info.kind, "builtin")) {
             var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
@@ -880,6 +887,19 @@ fn loadWeb(a: std.mem.Allocator, err: *std.ArrayList(u8), r: *Runner, build_path
         w.base = "/";
     }
     return w;
+}
+
+/// The `npm` of `Build.roc`. Null after a message.
+fn loadNpm(a: std.mem.Allocator, r: *Runner, asked: What) !??npmm.Wanted {
+    const what: What = .{ .hook = npmm.op, .file = asked.file, .src = asked.src };
+    const reply = try r.request(try pluginm.encode(a, .{ .op = npmm.op }), "", what) orelse return null;
+    if (try r.failure(reply, "", what)) return null;
+    const v = std.json.parseFromSliceLeaky(std.json.Value, a, reply, .{}) catch .null;
+    return npmm.wantedOf(a, v) catch |e| {
+        if (e == error.OutOfMemory) return error.OutOfMemory;
+        try r.tell(what, "PLUGIN RUNNER", "{s}", .{"The plugin runner gave a reply to `npm` that is not an npm reply."});
+        return null;
+    };
 }
 
 /// The place of the `web` of `Build.roc` for a message: the first line that names `web:` or

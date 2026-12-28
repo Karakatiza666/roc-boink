@@ -1,0 +1,18 @@
+bare 0.1.0
+License: not given
+
+----------------------------------------
+
+@acme/icons 1.2.0
+License: Apache-2.0
+
+The licence of @acme/icons. </script><b id="broken">
+
+The notice of @acme/icons.
+
+----------------------------------------
+
+type 0.4.0
+License: OFL-1.1
+
+The licence of type.
