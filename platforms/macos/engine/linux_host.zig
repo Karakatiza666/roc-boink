@@ -52,6 +52,13 @@
 //!                                `boink_engine_left` for each, which must remove its nodes
 //!     left late                  the same for the blocks that revived since: each call must
 //!                                be a no-op (it returns 0 and makes no record)
+//!     host-parts                 `boink_engine_host`, before `start`: `$ROC_ASSETS`, `$BOINK_SAVES_DIR`, a fake
+//!                                text engine, gamepads, motors and a focus that write `host:` lines
+//!     input WHAT ID [X Y Z W]    `boink_engine_input` (WHAT as `BOINK_INPUT_*`, in small letters)
+//!     place NAME X Y W H         `boink_engine_surface_place`; prints its result
+//!     pads [DEVICE MODEL FAMILY RUMBLE BUTTONS]  the one gamepad, or none
+//!     labels "KEY\tLABEL\n..."   `boink_engine_key_labels`
+//!     app WHAT [MS]              `boink_engine_app`: shown, hidden, audio-lost, audio-back, audio-device, flush
 //!     dump                       the tree, structure only (no sizes; decision O5)
 //!     render                     the static render (`View.render`) of the model
 //!     dev MS                     dev mode (`boink dev`, engine/dev.zig) for at most MS ms: a
@@ -94,6 +101,9 @@ const engine = @import("root.zig");
 const ops = @import("ops.zig");
 const anim = @import("anim_eval.zig");
 const scene = @import("scene_eval.zig");
+const host_parts = @import("parts.zig");
+const controls = @import("controls.zig");
+const text_mod = @import("text.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -203,6 +213,12 @@ extern fn boink_engine_test_workers(out: *[10]u64) void;
 extern fn boink_engine_test_work_wait(ms: u64) u32;
 extern fn boink_engine_work_done() void;
 extern fn boink_engine_frame_state() u32;
+extern fn boink_engine_host(p: *const host_parts.Parts) void;
+extern fn boink_engine_input(what: u32, id: u64, x: f32, y: f32, z: f32, w: f32, time_ns: u64) void;
+extern fn boink_engine_surface_place(name: ?[*]const u8, name_len: usize, x: f32, y: f32, w: f32, h: f32) u32;
+extern fn boink_engine_pads(list: ?[*]const controls.Pad, count: u32) void;
+extern fn boink_engine_key_labels(text: ?[*]const u8, len: usize) void;
+extern fn boink_engine_app(what: u32, ms: u32) u32;
 extern fn boink_engine_frame_vsync(now_ns: u64, present_ns: u64, scale: f32) void;
 extern fn boink_engine_frame_visible(visible: u32) void;
 extern fn boink_engine_test_frame_wait(ms: u64) u32;
@@ -2878,6 +2894,24 @@ fn left(s: *Sink, late: bool) Bad!void {
 fn step(s: *Sink, w: []const []const u8) Bad!void {
     const verb = w[0];
     const eq = std.mem.eql;
+    if (eq(u8, verb, "host-parts")) {
+        // The parts of `boink_engine_host`, before `start`: the folders `$ROC_ASSETS` and
+        // `$BOINK_SAVES_DIR`, the fake text engine of text.zig, motors and a focus that write a line.
+        if (w.len != 1 or STARTED) return error.BadStep;
+        const p: host_parts.Parts = .{
+            .flags = host_parts.flag_pads,
+            .assets = envText("ROC_ASSETS").ptr,
+            .assets_len = envText("ROC_ASSETS").len,
+            .saves = envText("BOINK_SAVES_DIR").ptr,
+            .saves_len = envText("BOINK_SAVES_DIR").len,
+            .text = &text_mod.fake,
+            .audio_open = &partAudioOpen,
+            .rumble = &partRumble,
+            .focus = &partFocus,
+        };
+        boink_engine_host(&p);
+        return;
+    }
     if (eq(u8, verb, "start")) {
         if (STARTED or w.len > 2 or (w.len == 2 and !isQuoted(w[1]))) return error.BadStep;
         const flags = if (w.len == 2) w[1][1..] else "";
@@ -2960,6 +2994,39 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         s.resetCounts();
         boink_engine_frame_vsync(FRAME_NOW, FRAME_NOW + 16 * std.time.ns_per_ms, 1);
         s.sync();
+    } else if (eq(u8, verb, "input")) {
+        // `input WHAT ID [X [Y [Z [W]]]]`: an event of a device at the time of the last frame.
+        if (w.len < 3 or w.len > 7) return error.BadStep;
+        const what = std.meta.stringToEnum(controls.What, w[1]) orelse return error.BadStep;
+        const id = std.fmt.parseInt(u64, w[2], 10) catch return error.BadStep;
+        var v: [4]f32 = @splat(0);
+        for (w[3..], v[0 .. w.len - 3]) |t, *x| x.* = std.fmt.parseFloat(f32, t) catch return error.BadStep;
+        boink_engine_input(@backingInt(what), id, v[0], v[1], v[2], v[3], FRAME_NOW);
+    } else if (eq(u8, verb, "place")) {
+        // `place NAME X Y W H`: where the surface NAME is in the window; prints whether the game has it.
+        if (w.len != 6) return error.BadStep;
+        var v: [4]f32 = undefined;
+        for (w[2..], &v) |t, *x| x.* = std.fmt.parseFloat(f32, t) catch return error.BadStep;
+        print("place: {d}\n", .{boink_engine_surface_place(w[1].ptr, w[1].len, v[0], v[1], v[2], v[3])});
+    } else if (eq(u8, verb, "pads")) {
+        // `pads [DEVICE MODEL FAMILY RUMBLE BUTTONS]`: the one gamepad, or none.
+        if (w.len != 1 and w.len != 6) return error.BadStep;
+        var n: [5]u32 = @splat(0);
+        for (w[1..], n[0 .. w.len - 1]) |t, *x| x.* = std.fmt.parseInt(u32, t, 10) catch return error.BadStep;
+        const pad: controls.Pad = .{ .device = n[0], .model = n[1], .time_ns = FRAME_NOW, .family = n[2], .rumble = n[3], .buttons = n[4], .left = .{ 0, 0 }, .right = .{ 0, 0 }, .l2 = 0, .r2 = 0 };
+        boink_engine_pads((&pad)[0..1].ptr, if (w.len == 1) 0 else 1);
+    } else if (eq(u8, verb, "labels")) {
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        boink_engine_key_labels(w[1][1..].ptr, w[1].len - 1);
+    } else if (eq(u8, verb, "app")) {
+        // `app shown|hidden|audio-lost|audio-back|audio-device|flush [MS]`; prints the result.
+        if (w.len < 2 or w.len > 3) return error.BadStep;
+        const names = [_][]const u8{ "shown", "hidden", "audio-lost", "audio-back", "audio-device", "flush" };
+        const what: u32 = for (names, 0..) |name, i| {
+            if (eq(u8, w[1], name)) break @intCast(i);
+        } else return error.BadStep;
+        const ms = if (w.len == 3) std.fmt.parseInt(u32, w[2], 10) catch return error.BadStep else 0;
+        print("app: {d}\n", .{boink_engine_app(what, ms)});
     } else if (eq(u8, verb, "await-frame")) {
         // Wakes of the GPU thread and their delivery, until an arrival turn ran.
         if (w.len != 1) return error.BadStep;
@@ -3375,6 +3442,21 @@ const WORKER_COUNTS = [10][]const u8{ "limit", "live", "running", "queued", "sta
 
 /// `await-work`: deliver worker answers, one entry each, until no job is in flight (at
 /// most 30 s of real time for each answer).
+fn envText(name: [*:0]const u8) []const u8 {
+    return std.mem.span(std.c.getenv(name) orelse "");
+}
+
+// The parts of `host-parts`.
+fn partAudioOpen() callconv(.c) void {
+    put("host: audio opens\n");
+}
+fn partRumble(pad: u32, device: u64, low: f32, high: f32, ms: u32) callconv(.c) void {
+    print("host: rumble pad {d} device {d} {d} {d} {d} ms\n", .{ pad, device, low, high, ms });
+}
+fn partFocus(action: u32) callconv(.c) void {
+    print("host: focus {d}\n", .{action});
+}
+
 fn awaitWork(s: *Sink) Bad!void {
     var turns: u32 = 0;
     while (true) : (turns += 1) {

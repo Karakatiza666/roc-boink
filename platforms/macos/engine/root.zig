@@ -38,6 +38,9 @@ const storage_sync = @import("storage_sync.zig");
 const workers = @import("workers.zig");
 const jobs = @import("jobs");
 const dev = @import("dev.zig");
+const controls = @import("controls.zig");
+const media = @import("media.zig");
+const parts = @import("parts.zig");
 const guard = tasks.guard;
 
 comptime {
@@ -557,7 +560,7 @@ pub const boink_frames = builtin.os.tag == .macos;
 const frames = if (@hasDecl(@import("root"), "boink_frames") and @import("root").boink_frames) @import("frame_loop.zig") else struct {};
 const frames_on = @hasDecl(frames, "state");
 
-/// Bit 0: the app has a `game`; bit 1: the host's display link runs (ask after each turn).
+/// Bit 0: the app has a `game`; bit 1: the host's display link runs; bit 2: the game draws on a surface.
 export fn boink_engine_frame_state() callconv(.c) u32 {
     return if (frames_on) frames.state() else 0;
 }
@@ -572,6 +575,37 @@ export fn boink_engine_frame_vsync(now_ns: u64, present_ns: u64, scale: f32) cal
 /// The window is on screen (1) or occluded or minimized (0): the loop stops.
 export fn boink_engine_frame_visible(visible: u32) callconv(.c) void {
     if (frames_on) frames.setVisible(visible != 0);
+}
+
+/// The parts of the host for devices, files, sounds, saves and text (parts.zig), before the start.
+export fn boink_engine_host(p: *const parts.Parts) callconv(.c) void {
+    parts.set(heap, p.*) catch fatalMsg("boink_engine_host: out of memory");
+}
+
+/// An event of an input device (controls.zig). No Roc runs, so it may come inside an entry.
+export fn boink_engine_input(what: u32, id: u64, x: f32, y: f32, z: f32, w: f32, time_ns: u64) callconv(.c) void {
+    if (frames_on) frames.input(.{ .what = what, .id = id, .x = x, .y = y, .z = z, .w = w, .time_ns = time_ns });
+}
+
+/// The place of a `gpu-surface` in the window: 1 when it is the surface of the frame loop.
+export fn boink_engine_surface_place(name: ?[*]const u8, name_len: usize, x: f32, y: f32, w: f32, h: f32) callconv(.c) u32 {
+    return if (frames_on) @intFromBool(frames.setPlace(bytes(name, name_len), .{ .x = x, .y = y, .w = w, .h = h })) else 0;
+}
+
+/// The connected gamepads, before each `boink_engine_frame_vsync`.
+export fn boink_engine_pads(list: ?[*]const controls.Pad, count: u32) callconv(.c) void {
+    if (frames_on) frames.setPads(if (list) |p| p[0..count] else &.{});
+}
+
+/// The labels of the keys on the layout of the user.
+export fn boink_engine_key_labels(text: ?[*]const u8, len: usize) callconv(.c) void {
+    tasks.setKeyLabels(controls.labelLines(heap, bytes(text, len), controls.own_system) catch fatalMsg("boink_engine_key_labels: out of memory"));
+    if (frames_on) frames.labelsChanged();
+}
+
+/// The life of the app for its sounds and saves.
+export fn boink_engine_app(what: u32, ms: u32) callconv(.c) u32 {
+    return media.app(what, ms);
 }
 
 /// Storage and picked files (M11, M13; hostlib/store.zig): the maps outlive
