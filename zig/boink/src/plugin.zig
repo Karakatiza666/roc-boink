@@ -97,7 +97,7 @@ pub const Table = struct {
     /// that an earlier plugin claims (version 1: one plugin per extension).
     pub fn add(t: *Table, a: std.mem.Allocator, e: Entry) !?[]const u8 {
         if (plugin_pathm.nameProblem(e.name)) |why|
-            return try std.fmt.allocPrint(a, "A plugin is named `{s}`. That name {s}. boink makes a directory with the name of a plugin.", .{ e.name, why });
+            return try std.fmt.allocPrint(a, "A plugin is named `{s}`. That name {s}. boink makes a directory with the name of a plugin in `.boink/<app>/plugins/`.", .{ e.name, why });
         for (t.entries.items) |o| if (std.mem.eql(u8, o.name, e.name))
             return try std.fmt.allocPrint(a, "Two plugins are named `{s}`. Give each plugin of the list its own name.", .{e.name});
         for (e.claims, 0..) |x, k| {

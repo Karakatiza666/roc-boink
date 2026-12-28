@@ -29,6 +29,8 @@
 # | virt    | tests/plugin/virt: the virtual module Hello in place of Page.up | the wasm; .boink/app/Hello.boink from `load` |
 # | art     | tests/plugin/art beside upper: `A.nums`, art/yard, art/hall, a 20 MB file | the assets, the Roc modules (boink test); the warnings, also of a second run |
 # | art-again | the art copy again; then a change of one directory; then a removed directory | no hook runs; one batch runs; its asset goes |
+# | art-same | art with the plugin name `assets`; check, build and test with no change after a check | no batch runs, and no asset is written |
+# | art-name | the plugin name `claims`            | an error that names it                        |
 # | art-roc | `b = 1 + "x"` in A.nums                | roc's error at A.nums:2 |
 # | art-bad | art/bad, which the plugin refuses; an asset path `../up.pack` | BAD ART at the file; PLUGIN PATH |
 # | art-clash | ArtYARD.roc, A.roc, assets/packs/yard.pack in the app | an error that names both |
@@ -341,6 +343,40 @@ fi
 timeout 60 "$boink" check --roc="$roc" --no-plugins "$d/app.roc" > "$out/art-noplug.log" 2>&1
 expect art-noplug $? "$d/art: a plugin makes modules and assets from this directory"
 rm "$d/art/yard/2.raw" "$assets/packs/yard.pack"
+
+# named_copy CASE NAME: the art copy, where the plugin has the name NAME.
+named_copy() {
+	art_copy "$1"
+	rm -rf "${out:?}/$1-plugin"
+	cp -r tests/plugin/art "$out/$1-plugin"
+	sed -i "s|^\t\tname: \"art\",|\t\tname: \"$2\",|" "$out/$1-plugin/Art.roc"
+	sed -i "s|../../../tests/plugin/art/main.roc|../$1-plugin/main.roc|" "$out/$1/Build.roc"
+}
+
+# art-same: the title of a stored warning is changed. A batch that runs again writes its record
+# again, and then the title is the old one.
+named_copy art-same assets
+d=$out/art-same
+if ! check art-same; then
+	bad "art-same: boink check failed" art-same
+else
+	emit=$d/.boink/app/plugins/assets/emit
+	sed -i 's/EMPTY ART/KEPT ART/' "$emit"/*.batch
+	same=1
+	times() { (cd "$d/.boink/app" && stat -c '%n %y' assets/packs/* plugins/assets/emit/*.batch plugins/assets/emit/join); }
+	before=$(times)
+	for command in check build apptest; do
+		if ! "$command" art-same || ! grep -qF "KEPT ART" "$emit"/*.batch || [ "$(times)" != "$before" ]; then
+			bad "art-same: $command with no change made a batch again" art-same
+			same=0
+		fi
+	done
+	[ $same = 0 ] || say "art-same ok"
+fi
+
+named_copy art-name claims
+check art-name
+expect art-name $? 'A plugin is named `claims`. That name is the name of a file'
 
 art_copy art-roc
 printf 'a = 1\nb = 1 + "x"\nc = 3' > "$out/art-roc/A.nums"

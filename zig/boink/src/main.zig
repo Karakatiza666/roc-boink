@@ -3244,7 +3244,9 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     while (try it2.next(io)) |e| {
         // `dev-*`: the Blitz dev host's files (dev-state, dev-error, dev-specs), not the copy's.
         // The site manifest lists what the last build wrote to the output directory (B6).
-        if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-") and !std.mem.eql(u8, e.name, sitem.manifest_name)) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
+        // The record of `assets/` is of the plugins (plugin_emit.zig).
+        const is_record = std.mem.eql(u8, e.name, sitem.manifest_name) or std.mem.eql(u8, e.name, plugin_emitm.assets_record);
+        if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-") and !is_record) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
     }
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
     st.pkgs = pkg_stages.items;
