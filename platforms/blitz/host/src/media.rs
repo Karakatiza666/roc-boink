@@ -135,6 +135,12 @@ pub fn spec_frame() {
     pump_later();
 }
 
+/// `host upload-room N`: the bytes that the parts of this frame may still take.
+#[cfg(feature = "spec")]
+pub fn spec_room(bytes: i64) {
+    ROOM.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Wake the main loop, which then calls `pump`.
 fn pump_later() {
     if let Some(q) = lock(&LOOP).as_ref() {
