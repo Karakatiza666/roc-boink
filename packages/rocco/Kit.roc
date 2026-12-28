@@ -2,6 +2,7 @@ import assets.Handle
 import assets.Library
 import assets.Pack
 import core.Audio
+import core.Controls
 import core.Ctx
 import core.Encoder
 import core.Frame
@@ -101,6 +102,10 @@ Kit(w, a, ev, c) := {
 
 	# The tiles of a streamed world, or no item for a game with no `ground`.
 	grounds : List(Terrain),
+
+	# Engine: the `game` of the spec. A turn that reads the lists of a spec makes them again;
+	# the lists of this box are not made again.
+	rules : Box(Game.Spec(w, Actions(a), ev, c, RoccoFrame.Lent)),
 }.{
 
 	## `Loading` has the loaded part of the packs, 0 to 1.
@@ -128,6 +133,7 @@ Kit(w, a, ev, c) := {
 	## | `control` | runs before the steps of each frame, also in a pause, for a change of `mode` or `input`: a key that pauses the game, or a context of the keys that is on in a menu. The steps of the frame have the new mode, and the actions from before it |
 	## | `debug` | write `Kit.debug(tools, ink)`: the debug panel. Open it with `with_panel`, from `control` or a button of the page |
 	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
+	## | `contexts` | runs before the actions of each turn, also in a pause, to turn contexts of the keys on and off from the controls, such as the pointer lock: `\|m, c\| m.turn_on(look, Look, c.pointer_locked())` |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world, its `Zone`, and its seed. `lanes!` opens the workers and gives their ports. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
@@ -152,6 +158,7 @@ Kit(w, a, ev, c) := {
 		debug ?: Kit.DebugPart(w, a, ev, c),
 		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
+		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed : w -> U64, lanes! : Io({}) => Try(List(U32), Str), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
 	}
@@ -244,23 +251,32 @@ Kit(w, a, ev, c) := {
 	## Give the loop a name of its own with a type, as above: the compiler makes such a constant
 	## once. A call inside `App.{ .. }` runs in each turn, with 7 more allocations.
 	loop : Kit.Spec(w, a, ev, c), Str, Lens(m, Kit(w, a, ev, c)) -> Frame.Loop(m)
-	loop = |spec, at, lens| Frame.loop(RoccoFrame.spec(spec.canvas, at, spec.game), lens, |k, i| Kit.turn(spec, k, i), Kit.out)
+	loop = |spec, at, lens| {
+		# A constant that holds lists makes them again in each call, so the turn holds none.
+		rest = without_lists(spec)
+		Frame.loop(RoccoFrame.spec(spec.canvas, at, spec.game), lens, |k, i| Kit.turn(rest, k, i), Kit.out)
+	}
 
 	## The kit for the model, in `init!`. It starts the load task.
 	start! : Ctx(m), Kit.Spec(w, a, ev, c), Lens(m, Kit(w, a, ev, c)) => Kit(w, a, ev, c)
 	start! = |ctx, spec, lens| {
-		ctx.latest!(task_key, |io| Kit.load!(io.focus(lens), spec))
+		# A task with the lists of the model would share them, which the check host tells.
+		rest = without_lists(spec)
+		ctx.latest!(task_key, |io| Kit.load!(io.focus(lens), rest))
 		Kit.new(spec)
 	}
 
 	## Load again, after `Failed` or a lost device. The world stays.
 	restart! : Io(m), Kit.Spec(w, a, ev, c), Lens(m, Kit(w, a, ev, c)) => {}
-	restart! = |io, spec, lens| io.latest!(task_key, |io2| Kit.load!(io2.focus(lens), spec))
+	restart! = |io, spec, lens| {
+		rest = without_lists(spec)
+		io.latest!(task_key, |io2| Kit.load!(io2.focus(lens), rest))
+	}
 
 	## Start a new game with this world. The clock starts at 0, and the cells of the old world
 	## are dropped.
 	play : Kit(w, a, ev, c), Kit.Spec(w, a, ev, c), w -> Kit(w, a, ev, c)
-	play = |k, spec, w1| { ..k, game: Game.start(spec.game, w1), cells: cells_for(spec, k.cells, w1) }
+	play = |k, spec, w1| { ..k, game: Game.start(Box.unbox(k.rules), w1), cells: cells_for(spec, k.cells, w1) }
 
 	## Load a save: `read` makes the game from the one that runs, with `Reload.game` of the
 	## package `game` or `Save.read_game` of `save`. After an error the old game goes on. The
@@ -345,6 +361,7 @@ Kit(w, a, ev, c) := {
 			job: [],
 			kept: False,
 			loads: spec.?packs.is_ok(),
+			rules: Box.box(spec.game),
 			panels: match spec.?debug {
 				Ok(part) => [(part.new)(spec.game)]
 				Err(MissingField) => []
@@ -398,19 +415,19 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels, grounds } = k
-		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads, panels, grounds }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels, grounds, rules } = k
+		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads, panels, grounds, rules }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
 	step : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	step = |spec, k, i| {
-		acts = RoccoInput.actions(k.mapper, spec.keys, i)
+		acts = RoccoInput.actions(contexts(spec, k.mapper, i), spec.keys, i)
 		before = k.paused
-		{ game: game0, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0, grounds } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
+		{ game: game0, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0, grounds, rules } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
 		(panels, game) = debugged(spec, panels0, game0, i)
 		(cells1, enc1, stage1) = streamed(spec, cells, enc.reset(), game.user, stage, grounds, i)
-		(game1, x) = Game.step(spec.game, game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
+		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
 			game: game1,
 			mapper,
@@ -432,6 +449,7 @@ Kit(w, a, ev, c) := {
 			kept,
 			loads,
 			panels,
+			rules,
 			grounds,
 		}
 	}
@@ -439,9 +457,9 @@ Kit(w, a, ev, c) := {
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds } = k
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules } = k
 		alpha = Game.alpha(game)
-		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)
+		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
 		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds })).parts()
 		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, seen.stage, art.sprites(), game), art.models())
 		(speakers1, enc1) = seen.speakers.finish(enc)
@@ -468,6 +486,7 @@ Kit(w, a, ev, c) := {
 			kept,
 			loads,
 			panels,
+			rules,
 			grounds: seen.grounds,
 		}
 	}
@@ -475,8 +494,8 @@ Kit(w, a, ev, c) := {
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds } = k
-		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules } = k
+		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules }
 	}
 
 	## The output of a turn, for `Frame.loop`.
@@ -486,6 +505,10 @@ Kit(w, a, ev, c) := {
 		{ ..o, changed: if (k.told) o.changed.bitwise_or(0x8000_0000_0000_0000) else o.changed }
 	}
 }
+
+# The spec without the lists of its `game`, which a kit has in `rules`.
+without_lists : Kit.Spec(w, a, ev, c) -> Kit.Spec(w, a, ev, c)
+without_lists = |spec| { ..spec, game: { ..spec.game, stores: [], phases: [], huds: [] } }
 
 task_key : Str
 task_key = "rocco.Kit"
@@ -554,6 +577,13 @@ modelled = |spec, models, stage, handles|
 	match spec.?models {
 		Ok(part) => (part.draw)(models, stage, handles)
 		Err(MissingField) => (models.skip(), stage)
+	}
+
+contexts : Kit.Spec(w, a, ev, c), Mapper(a), Frame.Input -> Mapper(a)
+contexts = |spec, mapper, i|
+	match spec.?contexts {
+		Ok(f) => f(mapper, i.controls)
+		Err(MissingField) => mapper
 	}
 
 controlled : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c)
