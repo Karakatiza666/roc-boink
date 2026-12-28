@@ -9,7 +9,7 @@
 //! | In the copy of the app (`.boink/<app>/`) | Contents |
 //! |---|---|
 //! | `assets/<path>` | the files of all plugins. Nothing else is in there |
-//! | `plugins/assets` | the hash, size and time of each file of `assets/`, as boink wrote it (JSON) |
+//! | `assets.json` | the hash, size and time of each file of `assets/`, as boink wrote it (JSON) |
 //! | `plugins/<name>/emit/sources` | the hash, size and times of each source file (JSON) |
 //! | `plugins/<name>/emit/<hash>.batch`, `join` | the last result of a batch with its key (JSON). The bytes are in `assets/` |
 //!
@@ -24,6 +24,10 @@ const plugin_diagm = @import("plugin_diag.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const pluginm = @import("plugin.zig");
 const runnerm = @import("runner.zig");
+
+/// The record of the files of `assets/`. It is not in `plugins/`, where each directory has the
+/// name of a plugin. The cleanup of the copy (main.zig) leaves it.
+pub const assets_record = "assets.json";
 
 pub const Options = struct {
     a: std.mem.Allocator,
@@ -156,7 +160,7 @@ const Bake = struct {
     // ---- assets ----
 
     fn assetsRecord(b: *Bake) ![]const u8 {
-        return b.path_(&.{ b.o.dir, "plugins", "assets" });
+        return b.path_(&.{ b.o.dir, assets_record });
     }
 
     fn assetPath(b: *Bake, path: []const u8) ![]const u8 {
@@ -800,6 +804,28 @@ test "run: only a batch with a change is made again; assets, facts, messages, cl
     // No plugin: no assets.
     _ = (try run(o, &.{})).?;
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".boink/app/assets", .{}));
+}
+
+test "run: a plugin with the name `assets`" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var err: std.ArrayList(u8) = .empty;
+    const o: Options = .{ .a = a, .io = io, .err = &err, .dir = try std.fs.path.join(a, &.{ app_dir, ".boink/app" }), .app_dir = app_dir };
+    for ([_][]const u8{ "art/yard", ".boink/app/plugins" }) |d| try tmp.dir.createDirPath(io, d);
+    try tmp.dir.writeFile(io, .{ .sub_path = "art/yard/1.a", .data = "one" });
+    var plugin = ArtPlugin.plugin;
+    plugin.entry.name = "assets";
+    ArtPlugin.emits = 0;
+
+    // The second run reads the records of the first.
+    for (0..2) |_| try std.testing.expectEqual(@as(usize, 2), (try run(o, &.{plugin})).?.len);
+    try std.testing.expectEqual(@as(usize, 1), ArtPlugin.emits);
+    try tmp.dir.access(io, ".boink/app/assets/packs/yard.pack", .{});
 }
 
 test "sources: the hash of an old file is from the record while its times stay" {

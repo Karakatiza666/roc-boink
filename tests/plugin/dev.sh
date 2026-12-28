@@ -21,6 +21,9 @@
 # | then, the Exe plugin tests/plugin/exe/vpage: the virtual module Hello is hello.txt (PL1b): |
 # | markup of hello.txt (the button's text) | level 2: `markup 1 with no build`, no build 2    |
 # | code of hello.txt (`n + 1` to `n + 2`)  | level 1: build 2                                |
+# | then, the plugin tests/plugin/art, after a `boink check`: |
+# | none (the first build)                  | no batch runs, and no asset is written          |
+# | a comment in app.roc                    | build 2, and the same                           |
 set -u
 boink=$1 roc=$2 port=$3
 d=.tmp/dev-plugin
@@ -133,6 +136,34 @@ if wait_for "build 1 ok" 180; then
 	fi
 	sed -i 's/n = n + 1/n = n + 2/' "$d/hello.txt"
 	wait_for "build 2 ok" 120 && say "virtual code ok (level 1)"
+fi
+kill "$pid" 2> /dev/null
+wait "$pid" 2> /dev/null
+
+# Assets (`emit`): the title of a stored warning is changed. A batch that runs again writes its
+# record again, and then the title is the old one.
+rm -rf "$d"
+cp -r examples/plugin "$d"
+rm -rf "$d/.boink"
+mkdir -p "$d/art/yard" "$d/art/hall"
+printf 'yard one' > "$d/art/yard/1.raw"
+: > "$d/art/hall/empty.raw"
+sed -i 's|^\tupper: "plugins/upper/main.roc",|&\n\tart: "../../tests/plugin/art/main.roc",|; s|^import upper.Upper|&\nimport art.Art|; s|^\t\tBoinkPlugin.use(Upper.plugin, .*|&\n\t\tBoinkPlugin.use(Art.plugin, { prefix: "Art" }),|' "$d/Build.roc"
+"$boink" check --roc="$roc" "$d/app.roc" > "$log" 2>&1 || { say "assets: boink check failed"; sed 's/^/    /' "$log"; fail=1; }
+emit=$d/.boink/app/plugins/art/emit
+sed -i 's/EMPTY ART/KEPT ART/' "$emit"/*.batch
+times() { (cd "$d/.boink/app" && stat -c '%n %y' assets/packs/* plugins/art/emit/*.batch plugins/art/emit/join); }
+before=$(times)
+unchanged() { grep -qF "KEPT ART" "$emit"/*.batch && [ "$(times)" = "$before" ]; }
+"$boink" dev --roc="$roc" --port="$port" --max-seconds=200 "$d/app.roc" > "$log" 2>&1 &
+pid=$!
+if wait_for "build 1 ok" 180; then
+	if unchanged; then say "assets ok (the first build runs no batch)"; else say "assets: the first build made a batch again"; fail=1; fi
+	sleep 0.5
+	echo '# a change of the app' >> "$d/app.roc"
+	if wait_for "build 2 ok" 120; then
+		if unchanged; then say "assets ok (build 2 runs no batch)"; else say "assets: build 2 made a batch again"; fail=1; fi
+	fi
 fi
 kill "$pid" 2> /dev/null
 wait "$pid" 2> /dev/null
