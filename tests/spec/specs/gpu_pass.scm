@@ -19,6 +19,8 @@
     (until 10000 (expect-text (css "#log") "kept depth hides ff000000, shows ff0000ff; kept colour ff0000ff,ffff0000; dropped depth ff000000; reversed ff0000ff"))
     (click (css "#shadow"))
     (until 10000 (expect-text (css "#log") "shadow ff003300,ff00ffff; constant bias ff003b00; slope ff000d00 to ff004000"))
+    (click (css "#models"))
+    (until 10000 (expect-text (css "#log") "alpha test ff0000ff,ff000033; stride 0 ff0000ff,ff0000ff"))
     (click (css "#writes"))
     (until 10000 (expect-text (css "#log") "write 04030201,00000000,00000000,08070605; between passes 04030201,08070605,14131211,00000000,00000000,18171615"))
     (click (css "#views"))
