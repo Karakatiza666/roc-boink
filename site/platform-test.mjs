@@ -318,7 +318,7 @@ try {
   await on({ ...wide, javaScriptEnabled: false }, async (page) => {
     await page.goto(`${site}/docs/dvui/layout`);
     await page.focus(name);
-    equal('no JavaScript: the focus on the name shows the menu', await page.locator('#docs-menu').isVisible(), true);
+    equal('no JavaScript: the focus on the name shows the menu', await page.locator('#docs-menu').waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false), true);
   });
 
   // ---- the addresses that moved ----

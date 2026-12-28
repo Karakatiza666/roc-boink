@@ -97,6 +97,13 @@ for (const p of docs.filter((p) => p.group === 'boink' && p.id !== 'boink/overvi
   const said = [...html[`docs/${p.id}.html`].matchAll(/Not available on (?:<!--[^]*?-->)*(\w+)/g)].length;
   if (said !== platformNames().size - platformsOf(p.id).length) fail(`${p.id} says ${said} times that it is not available`);
 }
+// The search names the platforms that have a page.
+const labels = new Map(JSON.parse(readFileSync(`dist/${indexFile}`, 'utf8')).map(([path, group]) => [path, group]));
+for (const p of docs.filter((p) => isWritten(p.id) && p.id !== 'boink/overview')) {
+  const on = [...platformNames()].filter(([slug]) => platformsOf(p.id).includes(slug)).map(([, name]) => name);
+  const label = on.length === platformNames().size ? 'All platforms' : on.join(', ');
+  if (labels.get(pathOfPage(p.id)) !== label) fail(`the search says ${labels.get(pathOfPage(p.id))} for ${p.id}, not ${label}`);
+}
 // ---- the old addresses ----
 const sitemap = readFileSync('dist/sitemap.xml', 'utf8');
 for (const f of redirectFiles) {
