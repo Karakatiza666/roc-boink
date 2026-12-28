@@ -6,8 +6,10 @@
 (test "Asset.upload!: buffers, textures, pictures, and changes during an upload"
   (setup
     (app "tests/spec/asset.roc")
-    (hosts web blitz))
+    (app "tests/spec/asset_dvui.roc" dvui)
+    (hosts web blitz dvui))
   (steps
+    (only dvui (host sim))
     (click (css "#ranges"))
     (until 10000 (expect-text (css "#log") "raw ....2345....; inflated ........0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF; up to the end ....9A"))
     (click (css "#clear"))
@@ -23,7 +25,9 @@
     (advance 16)
     (click (css "#slow"))
     (until 10000 (expect-text (css "#log") "uploading"))
-    (wait 200)
+    (only web blitz (wait 200))
+    ; DVUI's simulation has no time of its own: every answer that needs no frame.
+    (only dvui (host await-work))
     (expect-text (css "#log") "uploading")
     (click (css "#close"))
     (until 10000 (expect-text (css "#log") "uploading | closed"))
@@ -42,6 +46,8 @@
     (click (css "#clear"))
     (advance 16)
     (click (css "#slow"))
+    ; DVUI's `until` waits for the answers first, so no part may be written before the next frame.
+    (only dvui (host upload-room 0))
     (until 10000 (expect-text (css "#log") "uploading"))
     (click (css "#stop"))
     (advance 16)

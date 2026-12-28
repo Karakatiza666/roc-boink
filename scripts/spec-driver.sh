@@ -111,7 +111,7 @@ mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm examples/dvui/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
 # The shared GPU specs on DVUI need libboink_gpu and wgpu-native (spec-dvui-gpu -Dgpu,
 # SPEC_DVUI_GPU=1): that run takes them alone, with the GPU mutants; spec-dvui leaves them out.
-gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_readback.scm tests/blitz/gpu_target/surface.scm tests/spec/specs/gpu_indirect.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_send_dvui.scm tests/spec/specs/gpu_pass.scm tests/spec/specs/gpu_follow.scm"
+gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_readback.scm tests/blitz/gpu_target/surface.scm tests/spec/specs/gpu_indirect.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_send_dvui.scm tests/spec/specs/gpu_pass.scm tests/spec/specs/gpu_follow.scm tests/spec/specs/gpu_ids.scm tests/spec/specs/asset_upload.scm"
 dvui_gpu=0
 if [ "$host" = dvui ] && [ "${SPEC_DVUI_GPU:-}" = 1 ]; then
 	[ -n "${BOINK_GPU_LIB:-}" ] && [ -n "${BOINK_WGPU_LIB:-}" ] || { echo "spec-dvui: SPEC_DVUI_GPU=1 needs --gpu-lib and --wgpu-lib" >&2; exit 2; }
@@ -167,13 +167,13 @@ for d in $(for s in "${specs[@]}"; do dirname "$s"; done | sort -u); do
 done
 
 pf= boink=
-if [ "$host" = blitz ]; then
+if [ "$host" != dvui-walk ] && [ -z "${BOINK_MEDIA_LIB:-}" ]; then
 	# Assets, sounds and saves: the host loads libboink_media at their first use.
-	if [ -z "${BOINK_MEDIA_LIB:-}" ]; then
-		"$zig" build media-libs >"$work/media.build" 2>&1 || { cat "$work/media.build" >&2; echo "spec-blitz: libboink_media did not build" >&2; exit 1; }
-		case $(uname -s) in Darwin) so=dylib sys=macos ;; *) so=so sys=linux ;; esac
-		export BOINK_MEDIA_LIB=$root/zig-out/media/$(uname -m | sed 's/arm64/aarch64/')-$sys/libboink_media.$so
-	fi
+	"$zig" build media-libs >"$work/media.build" 2>&1 || { cat "$work/media.build" >&2; echo "spec-$host: libboink_media did not build" >&2; exit 1; }
+	case $(uname -s) in Darwin) so=dylib sys=macos ;; *) so=so sys=linux ;; esac
+	export BOINK_MEDIA_LIB=$root/zig-out/media/$(uname -m | sed 's/arm64/aarch64/')-$sys/libboink_media.$so
+fi
+if [ "$host" = blitz ]; then
 	pf=$(scripts/blitz.sh spec-host) || { echo "spec-blitz: the spec host did not build" >&2; exit 1; }
 	pf=./${pf#"$root"/}
 	# `(host surface ...)` compares a GPU canvas with the CPU twin of the Mandelbrot kernels.
@@ -382,11 +382,15 @@ run_spec() {
 			built="$built$app.$opt "
 		esac
 		# Each run its own saves. The files of an app are in the directory of its name.
-		if [ "$host" = blitz ]; then
+		if [ "$host" != dvui-walk ]; then
 			rm -rf "$got.data"
 			vars="XDG_DATA_HOME=$got.data${vars:+ $vars}"
-			[ ! -d "${app%.roc}/assets" ] || vars="BOINK_ASSETS=$root/${app%.roc}/assets $vars"
+			# NAME_dvui.roc is NAME.roc in DVUI's tags: the same files.
+			assets=${app%.roc} assets=${assets%_dvui}/assets
+			[ ! -d "$assets" ] || vars="BOINK_ASSETS=$root/$assets $vars"
 		fi
+		# The facts and answers of a program with no libboink_media beside it.
+		[ "$s" != tests/dvui/specs/facts.scm ] || vars="BOINK_MEDIA_LIB=/nonexistent${vars:+ $vars}"
 		# The spec of the app with no GPU: no adapter for wgpu.
 		[ "$s" != tests/blitz/mandelbrot/nogpu.scm ] || vars="WGPU_BACKEND=metal${vars:+ $vars}"
 		# A sched spec's first run is at seed 0 (`BOINK_SIM_SEED` wins over the setup's).
@@ -431,13 +435,16 @@ fi
 loads_media() { # SPEC: a run of the spec's app loads the library
 	local lines=$work/lines/$(key "$1").txt exe
 	exe=$work/bin/$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1 | tr / _ | sed 's/\.roc$//').dev
-	LD_DEBUG=files timeout $limit "$exe" --boink-spec "$lines" --boink-check 2>&1 | grep -a 'file=[^ ]*libboink_media' >/dev/null
+	# The DVUI spec host checks with no flag.
+	LD_DEBUG=files timeout $limit "$exe" --boink-spec "$lines" $([ "$host" = dvui ] || echo --boink-check) 2>&1 | grep -a 'file=[^ ]*libboink_media' >/dev/null
 }
-without=tests/spec/specs/controls.scm with=tests/spec/specs/asset_files.scm
-if [ "$host" = blitz ] && [ "$(uname -s)" = Linux ] && [[ " ${specs[*]} " == *" $without "* && " ${specs[*]} " == *" $with "* ]]; then
-	if ! loads_media "$with"; then echo "spec-blitz: the asset app did not load libboink_media: the check is broken" >&2; bad=1
-	elif loads_media "$without"; then echo "spec-blitz: an app without assets loads libboink_media" >&2; bad=1
-	else echo "spec-blitz: an app without assets does not load libboink_media"; fi
+with=tests/spec/specs/asset_files.scm
+without=tests/spec/specs/controls.scm
+[ "$host" != dvui ] || without=tests/dvui/specs/tasks.scm
+if [ "$host" != dvui-walk ] && [ "$(uname -s)" = Linux ] && [[ " ${specs[*]} " == *" $without "* && " ${specs[*]} " == *" $with "* ]]; then
+	if ! loads_media "$with"; then echo "spec-$host: the asset app did not load libboink_media: the check is broken" >&2; bad=1
+	elif loads_media "$without"; then echo "spec-$host: an app without assets loads libboink_media" >&2; bad=1
+	else echo "spec-$host: an app without assets does not load libboink_media"; fi
 fi
 [ $bad = 0 ] || { echo "spec-$host: FAIL ($SECONDS s)" >&2; exit 1; }
 
