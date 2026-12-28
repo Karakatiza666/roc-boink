@@ -34,6 +34,7 @@ import RoccoInput
 import RoccoSound
 import RoccoText
 import Show
+import ShowArt
 
 ## The frame loop and the load task of a game. The game writes its world, its `Game.Spec`, its
 ## keys, and a function `show`. `Kit` does the rest.
@@ -287,7 +288,7 @@ Kit(w, a, ev, c) := {
 	words! = |io, spec, text_of| {
 		(screen, config, parts) = open_stage!(io, spec)?
 		sprites = book!(io, screen, config, parts, spec, text_of)?
-		io.write!(|k| { ..k, stage: k.stage.install(parts), art: { ..k.art, sprites } })
+		io.write!(|k| { ..k, stage: k.stage.install(parts), art: ShowArt.make(k.art.models(), sprites) })
 		Ok({})
 	}
 
@@ -303,7 +304,7 @@ Kit(w, a, ev, c) := {
 			stage: Stage.new(spec.picture),
 			models: Models.new(room.models),
 			library: Library.new({ ..Library.defaults, sheets: 0 }),
-			art: { models: no_handles, sprites: Draw.no_handles },
+			art: ShowArt.make(no_handles, Draw.no_handles),
 			cells: RoccoFrame.no_cells({}),
 			enc: Encoder.new({}),
 			devices: List.with_capacity(256),
@@ -411,7 +412,7 @@ Kit(w, a, ev, c) := {
 		alpha = Game.alpha(game)
 		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)
 		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)) })).parts()
-		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, seen.stage, seen.art.sprites, game), seen.art.models)
+		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, seen.stage, art.sprites(), game), art.models())
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
@@ -423,7 +424,7 @@ Kit(w, a, ev, c) := {
 			stage: stage1.records(enc2.bytes()).finish(),
 			models: models1,
 			library: seen.library,
-			art: seen.art,
+			art,
 			cells: seen.cells,
 			enc: enc2,
 			devices: devices1,
@@ -611,14 +612,14 @@ first_load! = |io, spec| {
 		Sound(audio) => audio.port()
 		NoSound => 0
 	}
-	io.write!(|k| { ..k, stage: Stage.new(config).install(parts), art: { ..k.art, models: handles }, library, speakers: k.speakers.on_port(port) })
+	io.write!(|k| { ..k, stage: Stage.new(config).install(parts), art: ShowArt.make(handles, k.art.sprites()), library, speakers: k.speakers.on_port(port) })
 	to = { screen, config, sound, handles, sheet_kit: models.sheet_kit }
 	loaded = match spec.?packs {
 		Ok(part) => (part.load!)(io, library, packs, to)?
 		Err(MissingField) => { to, sheets: [] }
 	}
 	sprites = book!(io, screen, config, parts, spec, spec.?text_of ?? |key| key)?
-	io.write!(|k| { ..k, art: { ..k.art, sprites } })
+	io.write!(|k| { ..k, art: ShowArt.make(k.art.models(), sprites) })
 	stream!(io, spec)?
 	match spec.?open! {
 		Ok(open!) =>
@@ -816,7 +817,7 @@ take_job! = |io| {
 job! : Io(Kit(w, a, ev, c)), Kit.Loads(w, a, ev, c), Library.Job => (Kit.Loads(w, a, ev, c), Try({}, Str))
 job! = |io, { to, sheets }, job| {
 	done = RoccoAssets.run!(to, sheets, job)
-	io.write!(|k| { ..k, library: k.library.finish(job, done.loaded), art: { ..k.art, models: done.handles }, job: [] })
+	io.write!(|k| { ..k, library: k.library.finish(job, done.loaded), art: ShowArt.make(done.handles, k.art.sprites()), job: [] })
 	({ to: { ..to, handles: done.handles }, sheets: done.sheets }, done.loaded.map_ok(|_| {}))
 }
 

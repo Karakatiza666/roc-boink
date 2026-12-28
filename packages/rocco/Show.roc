@@ -11,6 +11,7 @@ import sound.Speakers
 import stage.Stage
 import stream.Cells
 import text.Book
+import ShowArt
 
 ## What a frame shows and what it sounds like. `Kit` gives a `Show` to the function `show` of the
 ## game, which passes it through these methods. `eye` comes first.
@@ -20,8 +21,8 @@ import text.Book
 ## function needs as `c`: a function that captures nothing makes no allocation.
 Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library, art : Show.Art, cells : Cells, alpha : F32, size : Stage.Size, device : Mapper.Device, groups : U64 }.{
 
-	## The GPU objects of the models and of the book.
-	Art : { models : Models.Handles, sprites : Draw.Handles }
+	## The GPU objects of the models and of the book. `art.models()` and `art.sprites()` read them.
+	Art : ShowArt
 
 	Parts : { stage : Stage, models : Models, speakers : Speakers, library : Library, art : Show.Art, cells : Cells, alpha : F32, size : Stage.Size, device : Mapper.Device, groups : U64 }
 
@@ -74,11 +75,11 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 
 	## The sprites of a store. `depth` orders the stores: a store with a larger one lies behind.
 	sprites : Show, F32, Store(e) -> Show where [e.pose : e -> Store.Pose, e.draw : e, Pen, Store.Pose -> Pen]
-	sprites = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }, depth, all| { stage: Draw.batch(a, art.sprites, Blend(depth), all, e), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }
+	sprites = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }, depth, all| { stage: Draw.batch(a, art.sprites(), Blend(depth), all, e), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }
 
 	## The sprites and texts of a store in 3D, such as names above heads. They face the camera.
 	sprites3 : Show, F32, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.draw3 : e, Pen, Store.Pose3 -> Pen]
-	sprites3 = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }, depth, all| { stage: Draw.batch3(a, art.sprites, Blend(depth), all, e), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }
+	sprites3 = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }, depth, all| { stage: Draw.batch3(a, art.sprites(), Blend(depth), all, e), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }
 
 	## Texts, numbers and images on the screen, in CSS pixels from the top left corner. `c` has the
 	## values that `f` shows.
@@ -87,11 +88,11 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 
 	## `hud` for any phase of the picture, such as `Over` for marks in the world.
 	paint : Show, Stage.Phase, c, (Pen, c -> Pen) -> Show
-	paint = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }, phase, c, go| { stage: Draw.paint(a, art.sprites, phase, c, go), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }
+	paint = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }, phase, c, go| { stage: Draw.paint(a, art.sprites(), phase, c, go), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }
 
 	## Show the picture of the second image in the place of the first, such as another button.
 	show_as : Show, Book.Image, Book.Image -> Show
-	show_as = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }, first, second| { stage: Draw.show_as(a, art.sprites, first, second), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }
+	show_as = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }, first, second| { stage: Draw.show_as(a, art.sprites(), first, second), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i }
 
 	## What the entities of a store sound like in this frame. `tag`, below 63, tells stores apart.
 	voices : Show, U64, Store(e) -> Show where [e.pose : e -> Store.Pose, e.voice : e -> Speakers.Voice]
