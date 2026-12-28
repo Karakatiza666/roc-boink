@@ -27,8 +27,9 @@
 //!     click SEL [@n]               event `click` ""
 //!     type SEL "text" [@n]         the entry's buffer becomes the text; event `input` "text"; focuses it
 //!     submit SEL [@n]              event `submit` ""
-//!     key enter                    `submit` on the focused text input (DVUI: any key name of
-//!                                  `dvui.enums.Key`, with `ctrl+`/`shift+`/`alt+`, to the focused widget)
+//!     key NAME                     a key name of `dvui.enums.Key`, with `ctrl+`/`shift+`/`alt+`/`cmd+`:
+//!                                  to the focused widget and the `<key>` subscriptions (headless:
+//!                                  the subscriptions, and `enter` submits the focused node)
 //!     write "text"                 (DVUI) text typed into the focused widget at its caret
 //!     click_at SEL DX DY [@n]      (DVUI) a click at the tag rect's corner + (DX, DY); a negative
 //!                                  value counts from the right or bottom edge; no target check
@@ -160,6 +161,57 @@ const checks = @import("checks.zig");
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
 const navhost = @import("nav.zig");
+
+/// A key with its modifiers, as `shortcut` specs and `key` lines write it (`ctrl+shift+s`).
+/// The names are those of `dvui.enums.Key`, which the headless host does not link.
+const KeyCombo = struct {
+    name: []const u8,
+    ctrl: bool = false,
+    shift: bool = false,
+    alt: bool = false,
+    cmd: bool = false,
+
+    const digits = [_][]const u8{ "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine" };
+    const names = digits ++ .{
+        "a",     "b",      "c",         "d",         "e",      "f",     "g",        "h",      "i",     "j",
+        "k",     "l",      "m",         "n",         "o",      "p",     "q",        "r",      "s",     "t",
+        "u",     "v",      "w",         "x",         "y",      "z",     "f1",       "f2",     "f3",    "f4",
+        "f5",    "f6",     "f7",        "f8",        "f9",     "f10",   "f11",      "f12",    "f13",   "f14",
+        "f15",   "f16",    "f17",       "f18",       "f19",    "f20",   "f21",      "f22",    "f23",   "f24",
+        "f25",   "enter",  "escape",    "space",     "delete", "home",  "end",      "insert", "up",    "down",
+        "left",  "right",  "backspace", "page_up",   "minus",  "equal", "page_down", "comma", "slash", "period",
+    };
+
+    fn parse(text: []const u8) ?KeyCombo {
+        var combo: KeyCombo = .{ .name = "" };
+        var parts = std.mem.splitScalar(u8, text, '+');
+        while (parts.next()) |part| {
+            const eq = std.mem.eql;
+            if (parts.peek() != null) {
+                if (eq(u8, part, "ctrl")) combo.ctrl = true else if (eq(u8, part, "shift")) combo.shift = true else if (eq(u8, part, "alt")) combo.alt = true else if (eq(u8, part, "cmd") or eq(u8, part, "meta")) combo.cmd = true else return null;
+                continue;
+            }
+            if (part.len == 1 and std.ascii.isDigit(part[0])) {
+                combo.name = digits[part[0] - '0'];
+            } else {
+                const full = if (eq(u8, part, "esc")) "escape" else if (eq(u8, part, "del")) "delete" else part;
+                combo.name = for (names) |n| {
+                    if (eq(u8, n, full)) break n;
+                } else return null;
+            }
+        }
+        return combo;
+    }
+
+    fn isFunctionKey(k: KeyCombo) bool {
+        return k.name.len > 1 and k.name[0] == 'f' and std.ascii.isDigit(k.name[1]);
+    }
+
+    fn eql(a: KeyCombo, b: KeyCombo) bool {
+        return std.mem.eql(u8, a.name, b.name) and a.ctrl == b.ctrl and a.shift == b.shift and a.alt == b.alt and a.cmd == b.cmd;
+    }
+};
+
 
 /// Built with DVUI: the root module (`main_dvui.zig`) declares `use_dvui`.
 /// Phase 14: only on DVUI's testing backend; the window host (SDL3) runs scripts on the
@@ -340,6 +392,72 @@ pub const Run = struct {
         }
         r.events += 1;
         r.afterStep();
+    }
+
+    /// `key COMBO`, headless (the walk gives the key to DVUI): as `widgets.keySubs`, the
+    /// shortcuts that match take the key, else the `on_key_down` subscriptions. A focused text
+    /// entry keeps a key with no Ctrl, Alt or Cmd, other than Escape and F1 to F25. Enter
+    /// submits the focused node, or its `form`, when it has a `submit` handler.
+    fn key(r: *Run, combo: KeyCombo) void {
+        const enter = std.mem.eql(u8, combo.name, "enter");
+        const modded = combo.ctrl or combo.alt or combo.cmd or combo.isFunctionKey();
+        const focus = if (r.focus != NONE and r.tree.node(r.focus).live) r.focus else NONE;
+        if (enter and !modded and focus != NONE) {
+            const at = r.submitTarget(focus);
+            if (r.tree.handlerOf(at, "submit") != null) return r.fire(at, "submit", "");
+        }
+        const typed = !modded and !std.mem.eql(u8, combo.name, "escape") and focus != NONE and
+            (r.tree.node(focus).kind == .text_input or r.tree.node(focus).kind == .text_area);
+        if (!typed and r.keyFires(combo) > 0) {
+            r.events += 1;
+            return r.afterStep();
+        }
+        if (enter and !modded) {
+            if (focus == NONE) return r.fail("no focused node", .{});
+            return r.fail("the focused node has no submit handler", .{});
+        }
+        r.afterStep();
+    }
+
+    /// Run the key subscriptions that take `combo`, in node order; how many ran.
+    fn keyFires(r: *Run, combo: KeyCombo) usize {
+        // `text`: what the handler of a shortcut gets, its keys.
+        const Hit = struct { node: u32, key: tree_mod.SubKey, text: []const u8 = "" };
+        var shortcuts: std.ArrayList(Hit) = .empty;
+        defer shortcuts.deinit(gpa);
+        var keydowns: std.ArrayList(Hit) = .empty;
+        defer keydowns.deinit(gpa);
+        var it = r.tree.subs.iterator();
+        while (it.next()) |e| {
+            const rec = e.value_ptr.*;
+            if (rec.task) continue;
+            var hit = Hit{ .node = rec.node, .key = e.key_ptr.* };
+            if (std.mem.startsWith(u8, rec.arg, "shortcut\n")) {
+                hit.text = rec.arg["shortcut\n".len..];
+                const spec = KeyCombo.parse(hit.text) orelse continue;
+                if (spec.eql(combo)) shortcuts.append(gpa, hit) catch roc.guard.fatal("out of memory");
+            } else if (std.mem.startsWith(u8, rec.arg, "keydown\n")) {
+                keydowns.append(gpa, hit) catch roc.guard.fatal("out of memory");
+            }
+        }
+        const hits = if (shortcuts.items.len > 0) &shortcuts else &keydowns;
+        std.mem.sort(Hit, hits.items, {}, struct {
+            fn lt(_: void, x: Hit, y: Hit) bool {
+                return x.node < y.node;
+            }
+        }.lt);
+        // The data of `on_key_down` (`Dvui.key_data`): the name two times and the modifiers.
+        const flags = @as(u8, @intFromBool(combo.ctrl)) | @as(u8, @intFromBool(combo.shift)) << 1 |
+            @as(u8, @intFromBool(combo.alt)) << 2 | @as(u8, @intFromBool(combo.cmd)) << 3;
+        var buf: [64]u8 = undefined;
+        const data = std.fmt.bufPrint(&buf, "{s}\t{s}\t{d}", .{ combo.name, combo.name, flags }) catch unreachable;
+        var ran: usize = 0;
+        for (hits.items) |h| {
+            // A handler before may have unmounted this one.
+            if (!r.tree.subs.contains(h.key)) continue;
+            if (E.fire(h.key.block, h.key.index, if (shortcuts.items.len > 0) h.text else data)) ran += 1;
+        }
+        return ran;
     }
 
     /// The node that Enter in `h` submits: `h` with its own handler, else the `form` around it
@@ -614,12 +732,8 @@ pub const Run = struct {
         }
         if (eq(u8, cmd, "key")) {
             if (w.len != 2) return r.fail("usage: key NAME", .{});
-            if (!eq(u8, w[1], "enter")) return r.fail("only `key enter` is supported (phase 8 adds keys)", .{});
-            if (r.focus == NONE or !r.tree.node(r.focus).live) return r.fail("no focused node", .{});
-            // An input with no submit handler submits the `form` around it.
-            const at = r.submitTarget(r.focus);
-            if (r.tree.handlerOf(at, "submit") == null) return r.fail("the focused node has no submit handler", .{});
-            return r.fire(at, "submit", "");
+            const combo = KeyCombo.parse(w[1]) orelse return r.fail("unknown key {s}", .{w[1]});
+            return r.key(combo);
         }
         if (eq(u8, cmd, "toggle")) {
             if (w.len != 2) return r.fail("usage: toggle SEL [@n]", .{});

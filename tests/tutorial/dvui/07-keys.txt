@@ -1,9 +1,8 @@
-# Lesson 7: the shortcuts write the count. The headless host has no keyboard, so it runs only the
-# lines without `dvui`. A window or the DVUI walk presses the keys.
+# Lesson 7: the shortcuts write the count.
 expect text label "Count: 0" @0
-dvui key ctrl+up
-dvui key ctrl+up
-dvui key ctrl+down
-dvui expect text label "Count: 1" @0
-dvui key escape
-dvui expect text label "Count: 0" @0
+key ctrl+up
+key ctrl+up
+key ctrl+down
+expect text label "Count: 1" @0
+key escape
+expect text label "Count: 0" @0
