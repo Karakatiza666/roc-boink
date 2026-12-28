@@ -1,8 +1,8 @@
-# The plugin runner (Build.roc) on the targets that the development machine cannot run
+# The plugin runner (Build.roc) and static export on the targets that the development machine cannot run
 # (docs/design/plugin-hosts-design.md 7.2). Runs by hand (workflow_dispatch) or on a push to
 # plugin-hosts or plugin-ci-*, on free runners only. Each job runs scripts/plugin-smoke.sh.
 #   hosts       ubuntu-latest: what the Windows job cannot build: the web host, the plugin
-#               hosts, the archived boink.exe (scripts/release-tools.sh build-one) and the
+#               and export hosts, the archived boink.exe (scripts/release-tools.sh build-one) and the
 #               Exe test plugin banner.exe.
 #   x64musl     ubuntu-latest, the control: it builds all itself. Its pages of
 #               examples/docs_md are the reference of the other two.
@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .tmp/ci-logs dist/platforms/web dist/platforms/plugin
-          tools/zig/zig build host plugin-host 2>&1 | tee .tmp/ci-logs/host.log
+          tools/zig/zig build host plugin-host export-host 2>&1 | tee .tmp/ci-logs/host.log
           bash scripts/release-tools.sh build-one x86_64-windows 2>&1 | tee .tmp/ci-logs/tools.log
           cp .tmp/release-tools/build/x86_64-windows/bin/boink.exe dist/
           tools/zig/zig build-exe -target x86_64-windows-gnu -O ReleaseSafe -femit-bin=dist/banner.exe tests/plugin/exe/banner.zig

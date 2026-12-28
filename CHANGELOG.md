@@ -25,7 +25,7 @@
 
 ### Static export
 
-- `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. x86_64 Linux only in this version; not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
+- `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. Export works on Linux x64 and arm64, macOS x64 and arm64, and Windows x64. CI on Linux links the export program of each target; see `docs/RELEASING.md` for the runs on the other systems. Not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
 - A page with a parameter gives the values to export as `pages` in its `<script>`. `pages` is now a name that boink knows in a page, also without export: an app that used it there for its own value must rename it. In a page with no parameter it is the warning ROUTE PAGES.
 - Content that no user action can change is in the HTML files only and not in the wasm. There is nothing to mark, and a live component may stand anywhere. The build summary says how much text is in the wasm, and `boink explain` says why for each element.
 - A link gets the file of the next page and swaps it in; the running app and the state of its layouts stay. A URL with no file gets `404.html`, which shows the not-found page.

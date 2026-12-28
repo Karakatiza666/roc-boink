@@ -254,21 +254,27 @@ if not rows:
 PY
 }
 
-# plugin_bundle_check BUNDLE: the roc-boink-plugin bundle names each target of plugin_targets
-# in its main.roc and holds every input of it. Run from the repo root.
-plugin_bundle_check() {
+# hosts_check NAME BUNDLE DIR: the platform BUNDLE (its main.roc in DIR, "" or "export/") names
+# each target of plugin_targets and holds every input of it. Run from the repo root.
+hosts_check() {
   local list files main t inputs f rc=0
-  list=$(plugin_targets) && [ -n "$list" ] || { echo "plugin_bundle_check: no target list" >&2; return 1; }
-  files=$(tar --zstd -tvf "$1" | awk '$3 > 0 { print $NF }' | sed 's#^\./##') || { echo "plugin_bundle_check: cannot read $1" >&2; return 1; }
-  main=$(tar --zstd -xOf "$1" main.roc) || { echo "plugin_bundle_check: $1 has no main.roc" >&2; return 1; }
+  list=$(plugin_targets) && [ -n "$list" ] || { echo "$1: no target list" >&2; return 1; }
+  files=$(tar --zstd -tvf "$2" | awk '$3 > 0 { print $NF }' | sed 's#^\./##') || { echo "$1: cannot read $2" >&2; return 1; }
+  main=$(tar --zstd -xOf "$2" "$(tar --zstd -tf "$2" | grep -xE "(\./)?${3}main\.roc")") || { echo "$1: $2 has no ${3}main.roc" >&2; return 1; }
   while read -r t inputs; do
-    grep -q "^		$t: {\$" <<<"$main" || { echo "plugin_bundle_check: the main.roc of $1 has no target $t" >&2; rc=1; }
+    grep -q "^		$t: {\$" <<<"$main" || { echo "$1: the ${3}main.roc of $2 has no target $t" >&2; rc=1; }
     for f in $inputs; do
-      grep -qxF "targets/$t/$f" <<<"$files" || { echo "plugin_bundle_check: $1 has no targets/$t/$f" >&2; rc=1; }
+      grep -qxF "${3}targets/$t/$f" <<<"$files" || { echo "$1: $2 has no ${3}targets/$t/$f" >&2; rc=1; }
     done
   done <<<"$list"
   return $rc
 }
+
+# plugin_bundle_check BUNDLE: hosts_check of the roc-boink-plugin bundle.
+plugin_bundle_check() { hosts_check plugin_bundle_check "$1" ""; }
+
+# export_bundle_check BUNDLE: hosts_check of the export platform of the roc-boink-web bundle.
+export_bundle_check() { hosts_check export_bundle_check "$1" export/; }
 
 # plugin_cross_check HOME APP: `roc build --target=T` of APP/Build.roc for each target of
 # plugin_targets, with the bundles that the Roc cache of HOME holds (check_platform put them

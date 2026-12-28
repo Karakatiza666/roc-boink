@@ -273,15 +273,27 @@ An app names its platform by the URL of the bundle, in its header, and Roc downl
 
 The check needs rustup's llvm-tools (`release-normalize.py` normalizes the hosts). The bundle of five targets is 490,383 B compressed and 2,517,768 B expanded (`perf/sizes.tsv`, row `bundle/roc-boink-plugin.tar.zst`, no budget).
 
-Native runs of the plugin runner. `scripts/plugin-smoke.sh` builds real `Build.roc` apps on the machine it runs on: a Roc plugin, `examples/docs_md`, an `Exe` plugin, refused plugin paths, a crash, the time, memory and stack limits. The pages of `examples/docs_md` must be equal to the pages of Linux x64.
+Native runs of the plugin runner and of static export. `scripts/plugin-smoke.sh` builds real `Build.roc` apps on the machine it runs on: a Roc plugin, `examples/docs_md`, an `Exe` plugin, refused plugin paths, a crash, the time, memory and stack limits. The pages of `examples/docs_md` must be equal to the pages of Linux x64.
 
 | Runs | How to start it | When |
 |---|---|---|
-| Linux x64 and arm64, Windows: workflow `plugin-targets` (no inputs) | `gh workflow run plugin-targets.yml --ref <branch>`, or push to `plugin-hosts` or a `plugin-ci-*` branch | Before a release that changes `platforms/plugin`, `zig/boink/src/runner.zig`, `roc_target.zig`, `plugin_path.zig` or the Roc pin |
+| Linux x64 and arm64, Windows: workflow `plugin-targets` (no inputs) | `gh workflow run plugin-targets.yml --ref <branch>`, or push to `plugin-hosts` or a `plugin-ci-*` branch | Before a release that changes `platforms/plugin`, `platforms/web/export.roc`, `zig/boink/src/export.zig`, `zig/boink/src/runner.zig`, `roc_target.zig`, `plugin_path.zig` or the Roc pin |
 | macOS arm64 (x64mac under Rosetta): jobs `plugin-pages` and `plugin` of `macos.yml` | name `plugin` in `ci/macos-jobs`, then push to a `macos-ci-*` branch | The same |
 | This machine | `scripts/plugin-smoke.sh` | While you work on the plugin runner |
 
 GitHub starts a `workflow_dispatch` workflow only when its file is also on the default branch.
+
+### The export hosts of the web platform
+
+`roc-boink-web` holds the export platform of static export in `export/` (`platforms/web/export.roc`), with the inputs of each enabled row of `zig/boink/src/roc_target.zig` in `export/targets/TARGET/`: `libhost.a`, and for x64win also `kernel32.lib` (license: `licenses/boink/mingw-w64-COPYING`). `tools/zig/zig build export-host` builds all of them on Linux. `release.sh` normalizes them, so it needs rustup's llvm-tools.
+
+| Check | Where | What it does |
+|---|---|---|
+| Bundle contents | `release.sh`, `release-platforms.sh check` | `export_bundle_check`: `export/main.roc` names each target and the bundle holds each of its files |
+| Cross links | `zig build plugin-cross` (CI) | `boink build --export --target=` of an app for each target, then the file format of each program |
+| Native runs | `scripts/plugin-smoke.sh` (workflow `plugin-targets`, `macos.yml` job `plugin`) | The export program and a site with `.export`; the HTML files must be equal to those of Linux x64 |
+
+The hosts add to the download of `roc-boink-web`. The growth is accepted and has no budget (`perf/sizes.tsv`, row `bundle/roc-boink-web.tar.zst`).
 
 ### DVUI
 

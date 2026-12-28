@@ -106,7 +106,7 @@ grep -h 'boink dev: build' "$l3.log" "$tpl.log"
 kill "${pids[0]}" 2>/dev/null
 wait "${pids[0]}" 2>/dev/null
 tests/plugin/dev.sh "$boink" "$roc" "$port" || bad=1
-# An app with `.export` (x86_64 Linux only, as the export): the pages as they are published, on
+# An app with `.export` (x86_64 Linux only): the pages as they are published, on
 # $port+1 once that session has ended. Its depth is that of tests/boink/site_export/app.
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
   kill "${pids[1]}" 2>/dev/null
