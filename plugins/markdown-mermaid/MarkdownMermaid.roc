@@ -1,5 +1,5 @@
 ## The markdown plugin (plugins/markdown) with `mermaid` code blocks as diagrams
-## (`packages/diagram`). A diagram that does not draw is the error MERMAID at its line.
+## (the package mermaid-diagram). A diagram that does not draw is the error MERMAID at its line.
 import diagram.Diagram
 import md.Markdown
 import plugin.BoinkPlugin exposing [Plugin]
@@ -65,5 +65,19 @@ expect
 expect
 	match MarkdownMermaid.draw("flowchart TD\n subgraph s\n  A --> B\n end\n C[unfinished\n") {
 		Err([e, ..]) => e.line == 5 and !e.text.contains("first line of the block")
+		_ => Bool.False
+	}
+
+## The series of a chart have colors that a page can set.
+expect
+	match MarkdownMermaid.draw("pie\n \"Cats\" : 3\n \"Dogs\" : 1\n") {
+		Ok(m) => m.contains("fill:var(--mermaid-series-1,#1b8eec)") and m.contains("fill:var(--mermaid-series-2,#e55616)")
+		Err(_) => Bool.False
+	}
+
+## A fault in a chart is at its line.
+expect
+	match MarkdownMermaid.draw("pie\n \"Cats\" : 3\n \"Dogs\" : many\n") {
+		Err([e, ..]) => e.line == 3 and e.text.contains("is not a number") and !e.text.contains("first line of the block")
 		_ => Bool.False
 	}

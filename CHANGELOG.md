@@ -19,6 +19,8 @@
 ### Plugins
 
 - Mermaid diagrams: a page sets their colors with the CSS custom properties `--mermaid-background`, `-node`, `-border`, `-text`, `-line`, `-label`, `-group` and `-note`, so a diagram can follow a dark theme. With none set, a diagram looks as before. In `Diagram.draw`, an element with a color of the theme has a new `style` attribute. [GUIDE](docs/GUIDE.md#colors-of-a-diagram).
+- Mermaid diagrams: `plugins/markdown-mermaid` also draws bar and line charts (`xychart`), `pie`, `gantt` and `timeline`, with the series colors `--mermaid-series-1` to `-8`. [GUIDE](docs/GUIDE.md#mermaid-diagrams).
+- The package `packages/diagram` is now the package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram), which an app names by its URL. A header that names `packages/diagram` by path must name the URL. The module `Diagram` has the same API.
 - The release of `roc-boink-plugin` holds the runner host of each target: x64musl, arm64musl, x64mac, arm64mac and x64win (with `kernel32.lib`). The release check links the runner of each target from the bundle.
 - An app with a `Build.roc` builds on Linux x64 and arm64, macOS x64 and arm64, and Windows x64, not only on x86_64 Linux. CI on Linux links the runner of each target; see `docs/RELEASING.md` for the runs on the other systems.
 - Windows: boink looks for the plugin packages of a URL in roc's package cache on Windows, `%LOCALAPPDATA%\roc\packages` (or `%XDG_CACHE_HOME%\roc\packages`). Before, it looked in `%HOME%\.cache` and said "roc did not download". The message now names the file that it looked for.
