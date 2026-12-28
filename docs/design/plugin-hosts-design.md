@@ -59,7 +59,7 @@ The host only moves lines. Every hook is pure Roc. So a port of the host is smal
 | Point | Source | Effect here |
 |---|---|---|
 | roc fails on `\\?\` cache paths on Windows | `docs/RELEASING.md` (Talon 0.0.5) | boink must give roc plain paths: no `\\?\` prefix from a real-path call |
-| `--opt=speed` segfault of the markdown-mermaid runner | `runner.zig` `runnerOpt` | The same work-around on every target. Must be tested on each, because a codegen bug can differ per arch |
+| `--opt=speed` segfault of the runner that draws Mermaid diagrams (plugins/markdown) | `runner.zig` `runnerOpt` | The same work-around on every target. Must be tested on each, because a codegen bug can differ per arch |
 | roc's lld-link makes a console executable | `docs/gpu/blitz-design.md` | Good for us: the runner is a console program with pipes |
 
 ## 3. Targets
@@ -209,7 +209,7 @@ Tests against a local regression:
 | Test | Command (new or changed) | What it proves |
 |---|---|---|
 | Host builds | `zig build plugin-host` builds the five `libhost.a` and `kernel32.lib` | Each target compiles; the host unit test runs on the build machine |
-| Cross links | `scripts/plugin-cross.sh` (new), step `plugin-cross` of `scripts/ci.sh`: `roc build --target=<t>` of the `Build.roc` of `examples/plugin` and of `examples/docs_md` (markdown, with float code) for each target. The opt level is boink's (`runnerOpt`): `--opt=dev` for `examples/docs_md`, which uses `markdown-mermaid` | roc links each runner with the shipped inputs only. Missing symbols (`_fltused`, `__chkstk`) show here |
+| Cross links | `scripts/plugin-cross.sh` (new), step `plugin-cross` of `scripts/ci.sh`: `roc build --target=<t>` of the `Build.roc` of `examples/plugin` and of `examples/docs_md` (markdown, with float code) for each target. The opt level is boink's (`runnerOpt`): `--opt=dev` for `examples/docs_md`, which uses `plugins/markdown` | roc links each runner with the shipped inputs only. Missing symbols (`_fltused`, `__chkstk`) show here |
 | Formats | the same script: ELF machine and no `PT_INTERP` (Linux), Mach-O cpu type and `macho-adhoc-check.py` (arm64mac), PE machine and `pe-imports.py <exe> kernel32.dll` (x64win) | The runner is the right kind of file and has only the imports we ship |
 | x64musl run | `tests/plugin/run.sh` as today | No change on Linux x64 |
 | CRLF and target unit tests | `zig build boink-test` (unit tests of `runner.zig`, `roc_target.zig`, mutants) | Section 4.4 and section 5 |

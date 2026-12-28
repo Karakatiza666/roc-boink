@@ -325,7 +325,7 @@ The base path is then in one place, and a dead link stops the build.
 
 For each fenced or indented block, in this order:
 
-1. A `Fence` for the language (mermaid) draws it as today. `highlight` and `code_block` do not see it.
+1. A block with the language `mermaid` is a diagram (`Mermaid.roc`). `highlight` and `code_block` do not see it.
 2. `highlight({ lang, info, text })` gives tokens. `lang` is the first word after the fence and `info` is the rest (`` ```roc app.roc `` gives `roc` and `app.roc`). `text` is the raw text, with no line end at its end.
 3. The plugin writes each token as `<span class="tok-kind">text</span>`, or as plain text when `kind` is `""`. It joins neighbours of one kind.
 4. The result, in `<pre><code>`, is the children of `code_block`.
