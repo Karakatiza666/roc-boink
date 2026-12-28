@@ -48,4 +48,4 @@ The full rules are in [the markdown plugin](../../../docs/GUIDE.md#the-markdown-
 - Add `tags: [a, b]` to the front matter and show `{Str.join_with(Intro.meta.tags, ", ")}` in `Page.boink`.
 - Write `{oops}` in the text of `Intro.md` and run `boink check app.roc`: the error names the line of the `.md` file.
 
-Next: [7. JavaScript components](../07-js-components)
+Next: [7. JavaScript components](../07-javascript-components)

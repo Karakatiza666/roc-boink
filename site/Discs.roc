@@ -1,5 +1,6 @@
 ## The two discs of the poster: where they are, and a drag of one. A place is the centre in percent of
-## the poster, so it holds when the window changes its size. `Rest` is the place that app.css gives.
+## the poster, so it holds when the window changes its size. `Rest` is the place that app.css gives: the
+## stored one (www/site.js), else that of the design.
 import core.Input
 
 Discs :: {}.{

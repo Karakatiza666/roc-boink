@@ -1,5 +1,6 @@
 <script lang="roc" component>
 import Discs
+import PlatformName
 import TitleWidth
 
 # The head of a page: its title in the largest type, with the two discs over it. A disc swaps the two
@@ -13,6 +14,7 @@ import TitleWidth
 # `container-type`, as a browser may blend only within such a box.
 #
 # A disc is held at a round grip with no colour; the poster takes the moves, as it knows its own size.
+## An empty `crumb` stands for the chosen platform.
 Props : { title : Str, crumb : Str, section : Str }
 Binds : { discs : Discs.State }
 
@@ -81,7 +83,7 @@ broad = |title| {
 <div class="stage relative col-[1/-1] row-start-1 -ml-(--m) w-(--w) overflow-clip bg-field text-on mid:col-[4/-1] mid:ml-0 mid:w-[calc(var(--w)-var(--edge))] wide:col-[3/-1]" style={"--ems: ${TitleWidth.ems(words(title)).to_str()}; --left: ${if starts_with_mark(title) "6px" else "20px"}; ${Discs.style(discs)}"}>
 	<div class="[container-type:inline-size]">
 		<div class="contents">
-			<p class="absolute top-2 left-6 text-small font-bold mid:top-6 mid:left-(--p)">{crumb}</p>
+			<p class="absolute top-2 left-6 text-small font-bold mid:top-6 mid:left-(--p)">{#if crumb == ""}<PlatformName />{:else}{crumb}{/if}</p>
 			<p class="absolute top-2 right-6 text-small mid:top-6 mid:right-auto mid:left-[calc(2*var(--p))]">{section}</p>
 		</div>
 		<div id="poster" class={"relative grid h-[130px] touch-auto mid:h-[clamp(312px,31cqw,400px)] wide:h-[clamp(300px,31cqw,400px)] ${if discs.held == None "" else "cursor-grabbing"}"}

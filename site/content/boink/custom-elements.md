@@ -15,13 +15,13 @@ Model : { name : Str, rows : List({ name : Str }) }
 </main>
 ```
 
-A script must define the element. Use a [web component file](/docs/boink/javascript-components#a-web-component), which can [import the package](/docs/boink/javascript-components#use-a-library) and loads with the page that uses it. You can also load the script from your own [`www/index.html`](/docs/web/assets#your-own-shell). The rules of this page are the same for both.
+A script must define the element. Use a web component file, from the web page [JavaScript components](/docs/web/javascript-components#a-web-component). It can [import the package](/docs/web/javascript-components#use-a-library) and loads with the page that uses it. You can also load the script from your own [`www/index.html`](/docs/web/assets#your-own-shell). The rules of this page are the same for both.
 
 Only the web has custom elements.
 
 ## Values
 
-`name={expr}` gives the element a value of any type that JSON can hold, such as a list. See [the JSON forms](/docs/boink/javascript-components#values-and-bind).
+`name={expr}` gives the element a value of any type that JSON can hold, such as a list. The web page on JavaScript components has [the JSON forms](/docs/web/javascript-components#values-and-bind).
 
 | The element | What Boink does |
 |---|---|

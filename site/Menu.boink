@@ -7,12 +7,15 @@ import Site
 # and invisible: without JavaScript the focus of its button shows it (app.css). It slides out from
 # under the header and back: it moves up by its height, inside a box that stands at the lower edge of
 # the header and cuts what has passed that edge. Only the menu moves, so the edge stands still.
-Props : { id : Str, name : Str, unit : Str, rows : List(Nav.Row), group : Str, open : Bool }
+#
+# The row of `group` is the current one. `remembered`: the page is for each platform, so the current
+# row is the chosen one, which CSS knows (`data-row` and `data-for`, app.css).
+Props : { id : Str, name : Str, unit : Str, rows : List(Nav.Row), group : Str, remembered : Bool, open : Bool }
 Binds : { menus : Menus.State }
 
 ## A group that has no written page is a row with no link.
 row : Str
-row = "group/row -mx-6 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 border-t border-onrule px-6 pt-2.5 pb-[11px] hover:no-underline focus-visible:-outline-offset-4 aria-[current=true]:bg-bg aria-[current=true]:text-ink mid:col-[1/-1] mid:mx-0 mid:h-12 mid:grid-cols-subgrid mid:gap-x-(--g) mid:p-0 mid:aria-[current=true]:-ml-4 mid:aria-[current=true]:pl-4"
+row = "group/row -mx-6 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 border-t border-onrule px-6 pt-2.5 pb-[11px] hover:no-underline focus-visible:-outline-offset-4 current-row:bg-bg current-row:text-ink mid:col-[1/-1] mid:mx-0 mid:h-12 mid:grid-cols-subgrid mid:gap-x-(--g) mid:p-0 mid:current-row:-ml-4 mid:current-row:pl-4"
 
 ## The closed menu takes no pointer, so it cannot come back under one while it leaves.
 place : Bool -> Str
@@ -34,7 +37,7 @@ slide = "motion-safe:transition-[translate,visibility] motion-safe:duration-200 
 				<ul class="mid:col-[1/-1] mid:grid mid:grid-cols-subgrid">
 					{#each rows as g (g.slug)}
 						<li class="mid:col-[1/-1] mid:grid mid:grid-cols-subgrid">
-							{#if g.path == ""}<div class={row}>{@render cells(g)}</div>{:else}<a href={Site.url(g.path)} aria-current={if g.slug == group "true" else "false"} class={row}>{@render cells(g)}</a>{/if}
+							{#if g.path == ""}<div class={row}>{@render cells(g)}</div>{:else}<a href={Site.url(g.path)} aria-current={if g.slug == group "true" else "false"} data-row={if remembered g.slug else ""} class={row}>{@render cells(g)}{#if remembered}<span class="sr-only" data-for={g.slug}>, current</span>{/if}</a>{/if}
 						</li>
 					{/each}
 				</ul>

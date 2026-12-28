@@ -23,6 +23,17 @@
 @custom-variant searching (&:where(.search:not(.shut):focus-within, .search:not(.shut):focus-within *));
 @custom-variant beside-search (&:where(header:has(.search:not(.shut):focus-within) *));
 @custom-variant noscript { @media (scripting: none) { @slot; } }
+/* The current row of a menu: by its attribute, or, on a page for each platform, the row of the
+   chosen one (Menu.boink, www/site.js). With no choice, and with no JavaScript, it is `web`. */
+@custom-variant current-row {
+  &[aria-current="true"],
+  :root:not([data-platform]) &[data-row="web"],
+  :root[data-platform="web"] &[data-row="web"],
+  :root[data-platform="blitz"] &[data-row="blitz"],
+  :root[data-platform="dvui"] &[data-row="dvui"],
+  :root[data-platform="macos"] &[data-row="macos"],
+  :root[data-platform="mobile"] &[data-row="mobile"] { @slot; }
+}
 
 @theme {
   --font-sans: Archivo, "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -113,10 +124,11 @@
   .stage {
     /* `--pw` is the width of the poster. Not `cqw`: the layers of the discs are not in a container. */
     --pw: var(--w);
-    --r: min(calc(.154 * var(--pw)), 62px); --rest-x: calc(.53 * var(--pw)); --rest-y: 62%; --x1: var(--rest-x); --y1: var(--rest-y);
+    --r: min(calc(.154 * var(--pw)), 62px); --rest-x: calc(.53 * var(--pw)); --rest-y: 62%; --x1: var(--stored-x1, var(--rest-x)); --y1: var(--stored-y1, var(--rest-y));
     /* The two holes of the logo: 2.3 radii apart, on its slope of 12 degrees. The second one starts
-       from the first one's place at rest, so it stays when the first is dragged (Discs.roc). */
-    --x2: calc(var(--rest-x) + 2.253 * var(--r)); --y2: calc(var(--rest-y) + .467 * var(--r));
+       from the first one's place at rest, so it stays when the first is dragged (Discs.roc). The
+       `--stored-*` are on <html>: where a drag left the discs (www/site.js). */
+    --x2: var(--stored-x2, calc(var(--rest-x) + 2.253 * var(--r))); --y2: var(--stored-y2, calc(var(--rest-y) + .467 * var(--r)));
     /* `--u` is the unit of the type and the discs. Its limit is the width at which the poster reaches
        its largest height: 31 * 12.9px = 400px. */
     @variant mid { --pw: calc(var(--w) - var(--edge)); --u: min(calc(var(--pw) / 100), 12.9px); --r: calc(15.4 * var(--u)); --rest-x: min(calc(.53 * var(--pw)), 880px); --rest-y: 64%; }
@@ -143,6 +155,13 @@
     -webkit-appearance: none; width: 12px; height: 12px; cursor: pointer;
     background: linear-gradient(45deg, transparent 43%, var(--on) 43% 57%, transparent 57%), linear-gradient(-45deg, transparent 43%, var(--on) 43% 57%, transparent 57%);
   }
+
+  /* ---- what is there for one platform, on a page for each: the chosen one's, else web's ---- */
+  :root[data-platform]:not([data-platform="web"]) [data-for="web"],
+  :root:not([data-platform="blitz"]) [data-for="blitz"],
+  :root:not([data-platform="dvui"]) [data-for="dvui"],
+  :root:not([data-platform="macos"]) [data-for="macos"],
+  :root:not([data-platform="mobile"]) [data-for="mobile"] { display: none !important; }
 
   /* ---- the word or icon on the theme switch: the theme that it gives ---- */
   :root[data-theme="light"] .when-dark, :root[data-theme="dark"] .when-light { display: none; }
