@@ -5,7 +5,6 @@ import core.Audio
 import core.Ctx
 import core.Encoder
 import core.Frame
-import core.Gpu
 import core.GpuDevice
 import core.Io
 import core.Lens
@@ -500,10 +499,8 @@ fault_of = |fault, reports|
 open_stage! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try((RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts), Str)
 open_stage! = |io, spec| {
 	screen = RoccoGpu.open!(io, spec.canvas) ? GpuDevice.message
-	caps = screen.render.caps!() ? GpuDevice.message
-	config = Stage.fit(spec.picture, caps)
-	made = RoccoGpu.make!(screen, Stage.kit(config)) ? GpuDevice.message
-	Ok((screen, config, Stage.parts(config, screen.surface.id, made)))
+	{ config, parts } = RoccoGpu.stage!(screen, spec.picture) ? GpuDevice.message
+	Ok((screen, config, parts))
 }
 
 # Everything that the first scene needs.
@@ -557,14 +554,7 @@ no_packs : Str
 no_packs = "the game loads packs: add `packs: Kit.packs([])` to the spec, with the packs of the first scene in the list"
 
 make_models! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Library.Config => Try(Models.Handles, Str)
-make_models! = |screen, config, parts, room| {
-	pose = Gpu.on(screen.device).pipeline!(Models.pose_kernel) ? GpuDevice.message
-	made = RoccoGpu.make!(screen, Models.kit(config, room)) ? GpuDevice.message
-	handles = Models.handles(parts, made, pose.id)
-	built_in = Models.fill(Stage.new(config).install(parts).turn(), handles).finish()
-	RoccoGpu.submit!(screen, built_in.commands()) ? GpuDevice.message
-	Ok(handles)
-}
+make_models! = |screen, config, parts, room| Ok(RoccoGpu.models!(screen, config, parts, room) ? GpuDevice.message)
 
 audio! : Io(s), Kit.Spec(w, a, ev, c) => Try([NoSound, Sound(Audio(s))], Str)
 audio! = |io, spec| {

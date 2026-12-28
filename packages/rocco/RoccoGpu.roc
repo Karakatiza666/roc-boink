@@ -1,7 +1,11 @@
+import assets.Library
+import core.Gpu
 import core.GpuDevice
 import core.Io
 import core.Render
+import draw.Models
 import gpu.Gfx
+import stage.Stage
 
 ## The GPU objects of the engine packages. Each package describes its objects as a `Gfx.Kit`, and
 ## `make!` makes them.
@@ -55,6 +59,38 @@ RoccoGpu :: [].{
 		}
 		Ok({ pipelines: pipelines.map(|p| p.id), buffers: parts.buffers, textures: parts.textures, samplers: parts.samplers, groups: $groups })
 	}
+
+	## The stage of a canvas for a game that runs its own loop: `picture` fitted to the device,
+	## and the parts for `Stage.install` of `Stage.new(config)`.
+	stage! : RoccoGpu.Screen(s), Stage.Config => Try({ config : Stage.Config, parts : Stage.Parts }, GpuDevice.Error)
+	stage! = |screen, picture| {
+		config = Stage.fit(picture, screen.render.caps!()?)
+		made = RoccoGpu.make!(screen, Stage.kit(config))?
+		Ok({ config, parts: Stage.parts(config, screen.surface.id, made) })
+	}
+
+	## The buffers and pipelines of `Models`, with the meshes of the built-in models in them.
+	## `config` and `parts` are those of `stage!`, and `room` sizes the buffers.
+	models! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Library.Config => Try(Models.Handles, GpuDevice.Error)
+	models! = |screen, config, parts, room| {
+		pose = Gpu.on(screen.device).pipeline!(Models.pose_kernel)?
+		handles = Models.handles(parts, RoccoGpu.make!(screen, Models.kit(config, room))?, pose.id)
+		filled = Models.fill(Stage.new(config).install(parts).turn(), handles).finish()
+		RoccoGpu.submit!(screen, filled.commands())?
+		Ok(handles)
+	}
+
+	## The body of a load task for `ctx.run!`: a GPU error goes to the model through `note`.
+	run! : Io(s), (Io(s) => Try({}, GpuDevice.Error)), (s, Str -> s) => Try({}, [Canceled])
+	run! = |io, body!, note|
+		match body!(io) {
+			Ok({}) => Ok({})
+			Err(Canceled) => Err(Canceled)
+			Err(e) => {
+				io.write!(|m| note(m, GpuDevice.message(e)))
+				Ok({})
+			}
+		}
 
 	## Run a command list from a task. It waits until the GPU has finished.
 	submit! : RoccoGpu.Screen(s), List(U8) => Try({}, GpuDevice.Error)

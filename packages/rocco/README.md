@@ -70,7 +70,7 @@ The world, the spec of the game and the function `show` stay the same in the fir
 | `RoccoFrame` | what a frame lends to the steps, the `Frame.Spec` and the `Frame.Out` |
 | `RoccoInput` | the actions of a frame |
 | `RoccoSound` | the clock of the sounds |
-| `RoccoGpu` | the device and the canvas, and the GPU objects of a `Gfx.Kit` |
+| `RoccoGpu` | the device and the canvas, and the GPU objects of a `Gfx.Kit`. For a load task of a game with no `Kit`: `stage!`, `models!` and `run!` |
 | `RoccoAssets` | the loads of an asset `Library` |
 | `RoccoText` | the pictures and texts of a `Book` |
 | `RoccoWorker` | the physics service of `phys-worker` |
