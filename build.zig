@@ -3089,6 +3089,9 @@ fn dvuiPlainWindowHost(b: *std.Build, target: std.Build.ResolvedTarget) ?DvuiGpu
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
         .accesskit = @as(enum { static, off }, if (accesskit) .static else .off),
+        // u32 vertex indices in every desktop host: with u16, DVUI panics on a run of text of
+        // more than 16383 glyphs (a long value in a single-line entry).
+        .@"vertex-index" = .u32,
     }) orelse return null;
     const lib = b.addLibrary(.{ .linkage = .static, .name = "host-window-plain", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
@@ -3228,6 +3231,7 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
         .accesskit = @as(enum { static, off }, if (accessKitOn(b, target)) .static else .off),
+        .@"vertex-index" = .u32,
     }) orelse return;
     const window = b.addLibrary(.{ .linkage = .static, .name = "host-window", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
@@ -3398,6 +3402,7 @@ fn addSpecDvuiWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
         .accesskit = .off,
+        .@"vertex-index" = .u32,
     }) orelse return;
     const host_lib = b.addLibrary(.{ .linkage = .static, .name = "dvui-host-walk-spec", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_walk_spec.zig"),
@@ -3845,6 +3850,7 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
         .accesskit = .off,
+        .@"vertex-index" = .u32,
     }) orelse return;
     const host_lib = b.addLibrary(.{ .linkage = .static, .name = "dvui-host-walk", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
@@ -4019,6 +4025,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
         .accesskit = @as(enum { static, off }, if (accesskit) .static else .off),
+        .@"vertex-index" = .u32,
     }) orelse return;
     const host_lib = b.addLibrary(.{ .linkage = .static, .name = "dvui-host-window", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),

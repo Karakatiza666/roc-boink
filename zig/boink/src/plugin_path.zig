@@ -331,30 +331,128 @@ pub fn nameProblem(name: []const u8) ?[]const u8 {
 /// A file import: the path as written, and the place of its `import` word in the module.
 pub const FileImport = struct { path: []const u8, at: usize };
 
-/// The file imports (`import "file"`) of the Roc module `src`, into `out`. It
-/// takes each `import` word with a string after it, also across lines and comments: more than
-/// roc reads is safe. A line of a multiline string (`\\`) is text, not code.
+/// The file imports (`import "file"`) of the Roc module `src`, into `out`: each `import`
+/// word in code with a string after it, also across blank lines and comments. More than roc
+/// reads is safe, less is not. So code and text are told apart by the rules of roc's
+/// tokenizer (`src/parse/tokenize.zig` of the pinned nightly), which hold for a source that
+/// roc refuses too: a string, a `'x'` literal and a comment end where roc ends them, and the
+/// inside of `${...}` is code.
 pub fn fileImports(a: std.mem.Allocator, src: []const u8, out: *std.ArrayList(FileImport)) !void {
+    // The holes around `p`: the string each one is in, and its `{` not closed yet.
+    var holes: std.ArrayList(Hole) = .empty;
+    defer holes.deinit(a);
     var p: usize = 0;
-    while (std.mem.indexOfPos(u8, src, p, "import")) |at| {
-        p = at + "import".len;
-        if (at > 0 and (isIdent(src[at - 1]) or src[at - 1] == '.')) continue;
-        if (p < src.len and isIdent(src[p])) continue;
-        const line = if (std.mem.lastIndexOfScalar(u8, src[0..at], '\n')) |n| n + 1 else 0;
-        if (std.mem.startsWith(u8, std.mem.trimStart(u8, src[line..at], " \t"), "\\\\")) continue;
-        var q = p;
-        while (q < src.len) {
-            if (std.ascii.isWhitespace(src[q])) {
-                q += 1;
-            } else if (src[q] == '#') {
-                q = std.mem.indexOfScalarPos(u8, src, q, '\n') orelse src.len;
-            } else break;
+    while (p < src.len) {
+        const c = src[p];
+        switch (c) {
+            '#' => p = commentEnd(src, p),
+            '\'' => p = charEnd(src, p),
+            '"' => {
+                const lines = std.mem.startsWith(u8, src[p..], "\"\"\"");
+                p = try stringEnd(a, &holes, src, p + @as(usize, if (lines) 3 else 1), lines);
+            },
+            // `\\`: the rest of the line is a string, wherever it starts.
+            '\\' => p = if (std.mem.startsWith(u8, src[p..], "\\\\")) try stringEnd(a, &holes, src, p + 2, true) else p + 1,
+            '{' => {
+                if (holes.items.len > 0) holes.items[holes.items.len - 1].open += 1;
+                p += 1;
+            },
+            '}' => {
+                p += 1;
+                if (holes.items.len == 0) continue;
+                const top = &holes.items[holes.items.len - 1];
+                if (top.open > 0) {
+                    top.open -= 1;
+                } else p = try stringEnd(a, &holes, src, p, holes.pop().?.lines);
+            },
+            'i' => {
+                if (isImport(src, p)) if (importPath(src, p + "import".len)) |path| try out.append(a, .{ .path = path, .at = p });
+                p += 1;
+            },
+            else => p += 1,
         }
-        if (q >= src.len or src[q] != '"') continue;
-        var end = q + 1;
-        while (end < src.len and src[end] != '"' and src[end] != '\n') end += if (src[end] == '\\') 2 else 1;
-        try out.append(a, .{ .path = src[q + 1 .. @min(end, src.len)], .at = at });
     }
+}
+
+/// A `${` that is open: whether its string runs to the end of its line (`\\`, `"""`), and the
+/// `{` of its code that are not closed.
+const Hole = struct { lines: bool, open: u32 = 0 };
+
+/// The place after the text of the string that goes on at `p`: after its closing quote, at
+/// the end of its line, or after a `${`, which is put on `holes`.
+fn stringEnd(a: std.mem.Allocator, holes: *std.ArrayList(Hole), src: []const u8, from: usize, lines: bool) !usize {
+    var p = from;
+    while (p < src.len) {
+        const c = src[p];
+        if (c == '$' and p + 1 < src.len and src[p + 1] == '{') {
+            try holes.append(a, .{ .lines = lines });
+            return p + 2;
+        }
+        if (c == '\n') return p;
+        if (c == '"' and !lines) return p + 1;
+        p += 1;
+        if (c == '\\') p = escapeEnd(src, p, '"');
+    }
+    return p;
+}
+
+/// The place after the `'...'` literal at `p`: after the next quote that closes it, or at the
+/// end of its line. A `"` in it starts no string.
+fn charEnd(src: []const u8, start: usize) usize {
+    var p = start + 1;
+    if (p >= src.len or src[p] == '\n') return p;
+    if (src[p] == '\'') return p + 1;
+    p = if (src[p] == '\\') escapeEnd(src, p + 1, '\'') else p + 1;
+    while (p < src.len and src[p] != '\n') : (p += 1) if (src[p] == '\'') return p + 1;
+    return p;
+}
+
+/// The place after the escape whose `\` is before `p`, in a literal closed by `quote`. A byte
+/// that makes no escape is not part of it.
+fn escapeEnd(src: []const u8, start: usize, quote: u8) usize {
+    var p = start;
+    if (p >= src.len) return p;
+    switch (src[p]) {
+        'n', 'r', 't', '\\', '"', '\'', '$' => return p + 1,
+        'u' => p += 1,
+        else => return p,
+    }
+    if (p >= src.len or src[p] != '(') return p;
+    p += 1;
+    while (p < src.len) : (p += 1) {
+        if (src[p] == ')') return p + 1;
+        if (!std.ascii.isHex(src[p])) break;
+    } else return p;
+    while (p < src.len and src[p] != ')' and src[p] != '\n' and src[p] != quote) p += 1;
+    return if (p < src.len and src[p] == ')') p + 1 else p;
+}
+
+/// The end of the comment at `p`: a `\r` ends it, as a `\n` does.
+fn commentEnd(src: []const u8, p: usize) usize {
+    return std.mem.indexOfAnyPos(u8, src, p, "\r\n") orelse src.len;
+}
+
+/// Whether the word `import` is at `p`, not a part of a name and not a field (`a.import`).
+fn isImport(src: []const u8, p: usize) bool {
+    if (!std.mem.startsWith(u8, src[p..], "import")) return false;
+    const end = p + "import".len;
+    if (end < src.len and isIdent(src[end])) return false;
+    if (p == 0) return true;
+    // `..import` is the word after `..`.
+    return !isIdent(src[p - 1]) and (src[p - 1] != '.' or (p > 1 and src[p - 2] == '.'));
+}
+
+/// The path, as written, of the string after an `import` word that ends at `from`; null when
+/// no string follows. To roc each control byte is blank.
+fn importPath(src: []const u8, from: usize) ?[]const u8 {
+    var q = from;
+    while (q < src.len and (src[q] <= ' ' or src[q] == '#')) q = if (src[q] == '#') commentEnd(src, q) else q + 1;
+    if (q >= src.len or src[q] != '"') return null;
+    var end = q + 1;
+    while (end < src.len and src[end] != '"' and src[end] != '\n') {
+        end = if (src[end] == '\\') escapeEnd(src, end + 1, '"') else end + 1;
+    }
+    return src[q + 1 .. end];
 }
 
 fn isIdent(c: u8) bool {
@@ -539,11 +637,7 @@ test "resolve: hidden files, and links to them" {
 }
 
 test "the file imports of a module" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var out: std.ArrayList(FileImport) = .empty;
-    try fileImports(a,
+    try expectImports(
         \\import "a" as a : Str
         \\  import   "../b" as b : Str
         \\import # why
@@ -555,11 +649,110 @@ test "the file imports of a module" {
         \\z = a.import "g"
         \\    \\import "h"
         \\import"i" as i : Str
-    , &out);
-    const want = [_][]const u8{ "a", "../b", "c", "d", "i" };
+    , &.{ "a", "../b", "c", "d", "i" });
+}
+
+test "file imports: text that reads like an import is none" {
+    // A string that ends with the word: the next quote starts no path (the `)]),` of a site).
+    try expectImports(
+        \\x = View.el("p", [], [View.text("import")]), View.text("b")])
+        \\y = ["the word import", "x"]
+        \\z = ("import", "../c")
+    , &.{});
+    try expectImports(
+        \\a = "import \"b\" \\"
+        \\b = "${c} import \"d\""
+        \\c = "${ { d: "}" } } import \"e\""
+        \\d = "${ f("${g} import") } import"
+        \\e = """import "h"
+        \\f = x(\\import "i"
+        \\    )
+        \\    \\ import "j" ${k} import "l"
+        \\# import "m"
+        \\g = 'i' # ' import "n"
+        \\h = "\u(41) import"
+        \\i = "import" # "o"
+    , &.{});
+}
+
+test "file imports: no literal or comment hides an import that roc reads" {
+    // Each source has one import of `x` in code. Some are not Roc that roc accepts: it
+    // still tokenizes them, and the scan follows its tokens.
+    const attacks = [_][]const u8{
+        // A quote in a `'...'` literal, one that is too long, one not closed.
+        "a = '\"'\nimport \"x\" as y : Str",
+        "a = ['\"', 1]\nimport \"x\" as y : Str",
+        "a = '\"' import \"x\" as y : Str",
+        "a = '\\'' import \"x\"",
+        "a = 'ab\"' import \"x\"",
+        "a = '\"\nimport \"x\"",
+        "a = '\\u(22)' import \"x\"",
+        "a = '' import \"x\"",
+        // A `#` in a string starts no comment; a `"` in a comment starts no string.
+        "a = \"#\" import \"x\"",
+        "# \"\nimport \"x\"",
+        "# '\nimport \"x\"",
+        // A comment ends at a `\r`.
+        "#\rimport \"x\"",
+        "# a\r\nimport \"x\"",
+        // A string that is not closed ends with its line.
+        "a = \"\nimport \"x\"",
+        "a = \"\r\nimport \"x\"",
+        "a = \"\\\nimport \"x\"",
+        "a = \"\\u(\nimport \"x\"",
+        // Escapes: a `\` before the closing quote, escapes that are none.
+        "a = \"\\\\\" import \"x\"",
+        "a = \"\\q\" import \"x\"",
+        "a = \"\\u\" import \"x\"",
+        "a = \"\\u(zz\" import \"x\"",
+        "a = \"\\u(41\" import \"x\"",
+        "a = \"\\u()\" import \"x\"",
+        // Holes: braces in a string, a literal or a comment in one; a hole over lines.
+        "a = \"${ \"}\" }\" import \"x\"",
+        "a = \"${ '}' }\" import \"x\"",
+        "a = \"${ # }\n 1 }\" import \"x\"",
+        "a = \"${ { b: { c: 1 } } }\" import \"x\"",
+        "a = \"${ { b: 1 } import \"x\" }\"",
+        "a = \"\\${\" import \"x\"",
+        "a = \"$\" import \"x\"",
+        // Code in a hole, also of a string of whole lines.
+        "a = \"${ import \"x\" }\"",
+        "\\\\ a ${ import \"x\" }",
+        "\"\"\" a ${\nimport \"x\"\n}",
+        "a = \\\\ ${ \"\\\\\" } b\nimport \"x\"",
+        // Strings of whole lines end with their line.
+        "a = \\\\ \"\nimport \"x\"",
+        "a = \"\"\" '\nimport \"x\"",
+        "a = \\\\ # ${\n}\nimport \"x\"",
+        // A `\` alone is no string; `"""` is not `""` and a quote.
+        "a = \\b -> b\nimport \"x\"",
+        "a = \"\"\n import \"x\"",
+        // Before and after the word.
+        "..import \"x\"",
+        "}import \"x\"",
+        "\xEF\xBB\xBFimport \"x\"",
+        "import\t\r\n\x01\x0b\x0c \"x\"",
+        "import#\r\"x\"",
+        "import # \"y\"\n \"x\"",
+        "$a import \"x\"",
+    };
+    for (attacks) |src| expectImports(src, &.{"x"}) catch |e| {
+        std.debug.print("{f}\n", .{std.zig.fmtString(src)});
+        return e;
+    };
+}
+
+fn expectImports(src: []const u8, want: []const []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var out: std.ArrayList(FileImport) = .empty;
+    try fileImports(arena.allocator(), src, &out);
+    errdefer for (out.items) |i| std.debug.print("found: {s}\n", .{i.path});
     try std.testing.expectEqual(want.len, out.items.len);
-    for (want, out.items) |w, g| try std.testing.expectEqualStrings(w, g.path);
-    try std.testing.expectEqual(@as(usize, 0), out.items[0].at);
+    for (want, out.items) |w, g| {
+        try std.testing.expectEqualStrings(w, g.path);
+        try std.testing.expect(std.mem.startsWith(u8, src[g.at..], "import"));
+    }
 }
 
 /// A directory with files and links for the tests below: `app/` is the app.
