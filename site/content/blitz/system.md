@@ -1,5 +1,5 @@
 ---
-description: "A Blitz app can read and write files, run programs, show notifications, use the clipboard and open links with calls that run in a task."
+description: "A Blitz app can read and write files, run programs, use the clipboard and open links with calls that run in a task."
 ---
 
 A desktop app can use files, programs and other services of the computer. The calls for them are in modules of the Blitz platform, which an app imports as `pf`. Most of them wait, so they run in a [task](/docs/boink/tasks) and take its `io`. `pf.Args` and `Desktop.add_assets!` need no task.
@@ -7,7 +7,7 @@ A desktop app can use files, programs and other services of the computer. The ca
 | Module | What it does |
 |---|---|
 | `pf.File` | Read, write, list, delete and watch files, and choose a file or a folder |
-| `pf.Desktop` | Open a URL or a file, show a notification, read an environment variable, register images and fonts |
+| `pf.Desktop` | Open a URL or a file, show a [notification](/docs/blitz/notifications), read an environment variable, register images and fonts |
 | `pf.Process` | Run a program, or start one and read its output line by line |
 | `pf.Clipboard` | Read and set the text of the clipboard |
 | `pf.Args` | Read the arguments of the command line |
@@ -22,7 +22,6 @@ import core.Ctx
 import core.Io
 import core.Writer
 import pf.File
-import pf.Desktop
 
 Model : { text : Str }
 
@@ -34,10 +33,7 @@ open! = |io, text| {
 	match File.pick_open!(io, "Open a text file", [{ label: "Text", extensions: ["txt", "md"] }]) {
 		Ok(Picked(path)) =>
 			match File.read_text!(io, path) {
-				Ok(content) => {
-					text.write!(|_| content)
-					_ = Desktop.notify!(io, "Opened", path)
-				}
+				Ok(content) => text.write!(|_| content)
 				Err(_) => text.write!(|_| "Cannot read the file.")
 			}
 		_ => {}
@@ -69,19 +65,19 @@ line = Process.text(out)
 
 A program that ends with an exit code other than 0 is still an `Ok`. Read `out.code`. When the task is canceled, the program is ended. `Process.spawn!` starts a program whose output you read while it runs.
 
-## Open and notify
+## Open a URL or a file
 
 `Desktop.open!(io, target)` opens a URL or a file in its default program. It takes any target that your code gives, so never pass it a value from data that you do not trust. The program that it starts continues to run after your app quits.
 
-The two calls use a tool of the system:
+The call uses a tool of the system:
 
-| System | `open!` | `notify!` |
-|---|---|---|
-| Linux | `xdg-open` | `notify-send` |
-| macOS | `open` | `osascript`. macOS shows the notification as one of Script Editor, and only when the user allows its notifications |
-| Windows | `ShellExecuteW` | No notifications: `Err(OpenFailed("desktop notifications are not supported on Windows"))` |
+| System | `open!` |
+|---|---|
+| Linux | `xdg-open`, which the computer must have |
+| macOS | `open` |
+| Windows | `ShellExecuteW` |
 
-On Linux the computer needs `xdg-open` and `notify-send`.
+To tell the user that something is done, show a [notification](/docs/blitz/notifications).
 
 ## The clipboard
 

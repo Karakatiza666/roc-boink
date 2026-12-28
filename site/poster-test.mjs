@@ -3,7 +3,8 @@
 // No word may come near the right edge of the window, or stand on a line that the poster cuts
 // (a descender may be cut: the title stands on the lower edge). With SIZES=1 it prints the sizes.
 // In the list of the pages of the docs, the title of the current page is on one line inside its bar,
-// nothing covers its end, and from 800px its row is as high as when the page is not current.
+// nothing covers its end, and from 800px its row is as high as when the page is not current. From
+// 1024px the bar also ends at the poster's edge, and each title of the list is on one line.
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -18,6 +19,10 @@ try {
 }
 
 const widths = [320, 390, 600, ...Array.from({ length: 15 }, (_, i) => 800 + 80 * i)];
+// From this width the titles of the list of pages must fit (SidebarGroup.boink).
+const fitFrom = 1024;
+widths.push(fitFrom);
+widths.sort((a, b) => a - b);
 const margin = 2;
 const pages = readdirSync(new URL('dist/', import.meta.url), { recursive: true })
   .filter((f) => f.endsWith('.html') && !f.startsWith('_boink') && !f.endsWith('index.html'))
@@ -92,7 +97,20 @@ const measureCurrent = () => {
     jump = height - plain.getBoundingClientRect().height;
     plain.replaceWith(row);
   }
-  return { lines: 1 + more.length, past: Math.ceil(text.right - bar.right), covered, jump };
+  const wrapped = [...list.querySelectorAll('li > a, li:not(:has(> a))')].filter((item) => {
+    if (!item.checkVisibility()) return false;
+    const r = document.createRange();
+    r.selectNodeContents(item);
+    return r.getClientRects().length > 1;
+  });
+  return {
+    lines: 1 + more.length,
+    past: Math.ceil(text.right - bar.right),
+    covered,
+    jump,
+    beyondPoster: Math.round(bar.right - document.getElementById('poster').getBoundingClientRect().left),
+    wrapped: wrapped.map((item) => item.textContent),
+  };
 };
 
 let faults = 0;
@@ -111,6 +129,11 @@ for (const url of pages) {
     if (c && (c.lines > 1 || c.past > 0 || c.covered || c.jump)) {
       faults++;
       console.error(`poster-test: ${url} current page in the list at ${width}: ${c.lines} lines, ${c.past}px past its bar, covered: ${c.covered}, row ${c.jump}px higher`);
+    }
+    if (c && width >= fitFrom && (c.beyondPoster > 0 || c.wrapped.length)) {
+      faults++;
+      const found = [c.beyondPoster > 0 && `the bar of "${m.title}" passes the poster's edge by ${c.beyondPoster}px`, c.wrapped.length && `two lines in the list: "${c.wrapped.join('", "')}"`].filter(Boolean);
+      console.error(`poster-test: ${url} at ${width}: ${found.join('; ')}. Give the page a shorter title in Nav.roc.`);
     }
   }
 }

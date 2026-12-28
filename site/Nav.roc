@@ -120,7 +120,7 @@ Nav :: {}.{
 						("testing", "Testing"),
 						("dev-mode", "Dev mode"),
 						("plugins", "Plugins and Markdown"),
-						("gpu", "GPU compute and workers"),
+						("gpu", "Workers and GPU"),
 						("games", "Games with rocconstein"),
 					],
 				},
@@ -144,7 +144,7 @@ Nav :: {}.{
 					name: "Start",
 					pages: [
 						("getting-started", "Getting started"),
-						("spa", "SPA on the web platform"),
+						("spa", "Single-page apps"),
 						("dev-mode", "Dev mode"),
 					],
 				},
@@ -155,15 +155,15 @@ Nav :: {}.{
 						("http", "HTTP"),
 						("storage", "Storage"),
 						("events", "Events and keys"),
-						("assets", "Assets and your own shell"),
+						("assets", "Assets and index.html"),
 						("javascript-components", "JavaScript components"),
 					],
 				},
 				{
 					name: "Server",
 					pages: [
-						("ssr", "Server rendering and hydration"),
-						("basic-webserver", "SPA with basic-webserver"),
+						("ssr", "Server rendering"),
+						("basic-webserver", "basic-webserver"),
 					],
 				},
 				{
@@ -186,13 +186,13 @@ Nav :: {}.{
 				{
 					name: "Behaviour",
 					pages: [
-						("html-css", "HTML and CSS in a window"),
+						("html-css", "HTML and CSS"),
 						("form-fields", "Form fields"),
 						("dialogs", "Modal dialogs"),
 						("keyboard", "Keyboard"),
 					],
 				},
-				{ name: "System", pages: [("system", "Files, programs and notifications"), ("no-gpu", "No usable GPU")] },
+				{ name: "System", pages: [("system", "Files and programs"), ("notifications", "Notifications"), ("no-gpu", "No usable GPU")] },
 				{ name: "Ship", pages: [("release", "Release bundle")] },
 			],
 		},
@@ -223,7 +223,7 @@ Nav :: {}.{
 				{
 					name: "Reference",
 					pages: [
-						("differences", "What is different on DVUI"),
+						("differences", "Differences from web"),
 						("testing", "Testing"),
 						("troubleshooting", "Troubleshooting"),
 					],
@@ -236,7 +236,7 @@ Nav :: {}.{
 			name: "MacOS",
 			covers: "Native AppKit apps written as templates.",
 			sections: [
-				{ name: "Start", pages: [("getting-started", "Getting started"), ("templates", "Templates and AppKit elements")] },
+				{ name: "Start", pages: [("getting-started", "Getting started"), ("templates", "AppKit elements")] },
 				{
 					name: "Building",
 					pages: [
