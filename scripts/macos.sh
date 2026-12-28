@@ -1306,8 +1306,8 @@ gpu_run() { # what exe steps
 	echo "macos: gpu: $what: pass (the transcript equals $3.out)"
 }
 
-# An app that uses core Asset, Audio, Saves or TextRaster holds a mark of the first call of each.
-uses_media() { grep -aqE 'boink:core\.(Asset\.open!|Audio\.open!|Saves|TextRaster)' "$1"; }
+# An app that uses core Asset, Audio, Saves or TextRaster holds a mark of each (as zig/boink/src/media.zig).
+uses_media() { grep -aqE 'boink:core\.((Asset|Audio)\.open!\.media|Saves\.libmedia|TextRaster\.media)' "$1"; }
 
 # The library of `zig build macos-media`, signed, into DIR.
 media_libs() { # dir
