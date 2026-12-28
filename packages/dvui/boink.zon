@@ -449,11 +449,12 @@
     // an encoder of packages/dvui (`Style.*_wire`, `Color.to_wire`) or a number type of
     // Prop.roc, so `roc check` types `e` at its `.boink` line. `words`: the static values that
     // the host parses (platforms/dvui/host/props.zig `apply`); another word is a boink error.
+    // `numbers`: the counts of numbers that the host takes.
     // A pass prefix takes its arg's entry (`hover:bg={c}` is a Color).
     .typed = .{
         .{ .name = "width", .value = "Style.size_wire({value})", .module = "dvui.Style", .doc = "Style.Size: Px(n), Fill, Fit, Pct(n)" },
         .{ .name = "height", .value = "Style.size_wire({value})", .module = "dvui.Style", .doc = "Style.Size: Px(n), Fill, Fit, Pct(n)" },
-        .{ .name = "pad", .value = "Style.edges_wire({value})", .module = "dvui.Style", .doc = "Style.Edges: Same(n), Xy(x, y), Each(l, t, r, b)" },
+        .{ .name = "pad", .value = "Style.edges_wire({value})", .module = "dvui.Style", .numbers = .{ 1, 4 }, .doc = "Style.Edges: Same(n), Xy(x, y), Each(l, t, r, b)" },
         .{ .name = "align", .value = "Style.align_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "stretch" }, .doc = "Style.Align: Start, Center, End, Stretch" },
         .{ .name = "align_self", .value = "Style.align_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "stretch" }, .doc = "Style.Align: Start, Center, End, Stretch" },
         .{ .name = "justify", .value = "Style.justify_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "between", "evenly" }, .doc = "Style.Justify: Start, Center, End, Between, Evenly" },

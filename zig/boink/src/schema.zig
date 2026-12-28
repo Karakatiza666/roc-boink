@@ -431,6 +431,9 @@ pub const Typed = struct {
     module: []const u8 = "",
     /// The allowed static values; empty: any text.
     words: []const []const u8 = &.{},
+    /// How many numbers, with spaces between, a static value may have (`pad`: 1 or 4);
+    /// empty: any text.
+    numbers: []const u8 = &.{},
     /// false: a static value is refused (FM3: the ARIA states that take a `Bool` in braces,
     /// so `aria-invalid="false"` cannot be written as a string).
     static: bool = true,

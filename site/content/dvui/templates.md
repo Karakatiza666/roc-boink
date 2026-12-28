@@ -51,6 +51,8 @@ init! = |_args, _ctx| { name: "", plan: "Free", news: False, volume: 5, tab: "yo
 
 An attribute with a fixed value is a text, as in `pad="8 4 8 4"` or `align="center"`. An attribute with braces takes a Roc expression, and the compiler checks its type:
 
+`pad` takes one number for all sides, or four numbers in the order left, top, right, bottom. That order is not the order of CSS.
+
 ```boink Wide.boink
 <script lang="roc">
 Model : { wide : Bool }
