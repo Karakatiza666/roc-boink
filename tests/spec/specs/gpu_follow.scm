@@ -1,7 +1,8 @@
 ; Textures that follow a surface (`GpuDevice.follow!`) in a frame loop, on tests/spec/gpu_follow.roc.
 ; Each frame draws into 4 samples and a depth texture, resolves them into a texture of the format
 ; of the surface, and reads the size of that texture back. After the canvas is twice as wide, no
-; frame has a texture of another size than `Frame.Input.surface`, and no pass is skipped.
+; frame has a texture of another size than `Frame.Input.surface`, and no pass is skipped. Then a
+; frame resolves into a texture of another size, and its pass is skipped and reported.
 (test "GPU follow: the textures of a frame loop have the size of the surface in each frame"
   (setup
     (app "tests/spec/gpu_follow.roc")
@@ -41,4 +42,12 @@
     (only web blitz (wait 100))
     (only dvui (await-work))
     (until 20 (expect-text (css "#seen") "sizes 64x48, 128x48; wrong 0; reports 0; times yes"))
+    (click (css "#odd"))
+    (advance 300)
+    (only web blitz (wait 100))
+    (only dvui (await-work))
+    (advance 300)
+    (only web blitz (wait 100))
+    (only dvui (await-work))
+    (until 20 (expect-text (css "#seen") "sizes 64x48, 128x48; wrong 0; reports 1; times yes"))
     (expect-law)))

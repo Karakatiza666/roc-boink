@@ -582,7 +582,7 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                         if from.sample_count() == 1 || to.sample_count() != 1 || from.format() != to.format() {
                             return Err(bad(format!("resolve target {id}: it needs 1 sample and the {:?} of a color target with 4 samples", from.format())));
                         }
-                        if from.size() != to.size() {
+                        if from.size() != to.size() && !mutant("game-resolve-unchecked") {
                             skipped = true;
                             plan.reports.push(format!("command {at}: a {}x{} resolve texture for a {}x{} target", to.width(), to.height(), from.width(), from.height()));
                         }
@@ -726,7 +726,7 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                 plan.upload = up + u64::from(pitch) * u64::from(rows);
                 let bytes_per_row = if mutant("render-write-rows") { row } else { bytes_per_row };
                 let (x, y) = if mutant("render-write-origin") { (0, 0) } else { (x, y) };
-                Step::WriteTexture { to: tex.clone(), at: [x, y, w, h], level, layer, rows, bytes_per_row, row, pitch, data, up }
+                Step::WriteTexture { to: tex.clone(), at: [x, y, w, h], level: if mutant("game-write-level-ignored") { 0 } else { level }, layer, rows, bytes_per_row, row, pitch, data, up }
             }
         };
         if skip {
@@ -1509,7 +1509,7 @@ fn replay(list: &[u8], frame: u64, arrival: bool) {
     let (posts, gpu_work) = route(list, arrival);
     for (port, stamp, bytes) in posts {
         // A host service: the mixer and the devices. Others give no mail.
-        if port >= 0x8000_0000 {
+        if port >= 0x8000_0000 && !mutant("game-host-post-mail") {
             match (port, crate::media::loaded()) {
                 (0x8000_0001, Some(m)) => m.tell(156, u64::from(port), bytes),
                 (0x8000_0002, _) => crate::controls::post(bytes),

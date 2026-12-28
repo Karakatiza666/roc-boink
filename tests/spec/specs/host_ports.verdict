@@ -1,0 +1,10 @@
+test "host ports: a post to a host port gives no mail"
+ok 1 advance 16
+ok 2 await-work
+ok 3 advance 16
+ok 4 await-work
+ok 5 advance 16
+ok 6 press css "#show" "Enter"
+ok 7 expect-text css "#other" "other 0"
+ok 8 expect-law
+passed 8 of 8

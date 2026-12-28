@@ -425,6 +425,20 @@ if [ $only_mutants = 0 ] && ! scripts/react.sh check --runner "$host" --out "$wo
 	echo "spec-$host: the counts differ from the records (scripts/react.sh check)" >&2
 	bad=1
 fi
+# An app without assets, sounds, text and saves does not load libboink_media, also when the
+# library is there; the asset app is the control. The loader's log (LD_DEBUG) names each file
+# that it loads.
+loads_media() { # SPEC: a run of the spec's app loads the library
+	local lines=$work/lines/$(key "$1").txt exe
+	exe=$work/bin/$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1 | tr / _ | sed 's/\.roc$//').dev
+	LD_DEBUG=files timeout $limit "$exe" --boink-spec "$lines" --boink-check 2>&1 | grep -a 'file=[^ ]*libboink_media' >/dev/null
+}
+without=tests/spec/specs/controls.scm with=tests/spec/specs/asset_files.scm
+if [ "$host" = blitz ] && [ "$(uname -s)" = Linux ] && [[ " ${specs[*]} " == *" $without "* && " ${specs[*]} " == *" $with "* ]]; then
+	if ! loads_media "$with"; then echo "spec-blitz: the asset app did not load libboink_media: the check is broken" >&2; bad=1
+	elif loads_media "$without"; then echo "spec-blitz: an app without assets loads libboink_media" >&2; bad=1
+	else echo "spec-blitz: an app without assets does not load libboink_media"; fi
+fi
 [ $bad = 0 ] || { echo "spec-$host: FAIL ($SECONDS s)" >&2; exit 1; }
 
 # --mutants K/N: the mutants below are numbered from 1 in their order, and this run takes those
@@ -738,6 +752,9 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-draw-offset "an indirect draw ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-indexed-offset "an indexed indirect draw ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-own "a dispatch writes its own argument buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_pass.scm game-resolve-unchecked "a resolve target of another size is not refused" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_pass.scm game-write-level-ignored "a texture write goes to level 0" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/host_ports.scm game-host-post-mail "a post to a host port gives mail" '^fail [0-9]* expect-text ' "at the other mail" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-limits-no-indirect "the limits report no indirect ops" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		# Sent lists (game.rs, `Gpu.send!` and `Gpu.wait!`).
 		f=tests/spec/specs/gpu_send_results.scm

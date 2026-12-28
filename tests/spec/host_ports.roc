@@ -17,7 +17,8 @@ import html.Html exposing [attr, el, on_click_with, text, text_of]
 # (tests/e2e/ports_web.mjs). Every turn posts one byte to the audio port, 0 on a vsync turn and 1
 # on an arrival turn. A vsync turn also posts to the closed port 99, whose answer makes the
 # arrival turn. The game keeps the controls of the first turn that has the key A down. `#show`
-# writes what the game saw.
+# writes what the game saw. tests/spec/specs/host_ports.scm reads `#other`, the mail that no
+# closed port gave.
 Game : {
 	vsyncs : U64,
 	arrivals : U64,
@@ -29,7 +30,7 @@ Game : {
 	list : List(U8),
 }
 
-Model : { game : Game, shown : Str }
+Model : { game : Game, shown : Str, other : Str }
 
 main = App.{ init!, view, game }
 
@@ -37,6 +38,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	game: { vsyncs: 0, arrivals: 0, refused: 0, other_mail: 0, kept: Nothing, a_down: Bool.False, audio: "", list: [] },
 	shown: "",
+	other: "",
 }
 
 game : Frame.Loop(Model)
@@ -91,7 +93,8 @@ view =
 		[],
 		[
 			el("div", [attr("id", "keys"), attr("tabindex", "0")], [text("keys")]),
-			el("button", [attr("id", "show"), on_click_with(|m, _| { ..m, shown: line(m.game) })], [text("show")]),
+			el("button", [attr("id", "show"), on_click_with(|m, _| { ..m, shown: line(m.game), other: "other ${m.game.other_mail.to_str()}" })], [text("show")]),
 			el("p", [attr("id", "shown")], [text_of(|m| m.shown)]),
+			el("p", [attr("id", "other")], [text_of(|m| m.other)]),
 		],
 	)
