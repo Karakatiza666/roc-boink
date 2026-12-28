@@ -89,6 +89,9 @@ const queries = [
   ['dialog', 3, '/docs/blitz/dialogs'],
   ['install', 3, '/docs/boink/getting-started'],
   ['dvui layout', 1, '/docs/dvui/layout'],
+  ['Chart.js', 1, '/docs/boink/javascript-components'],
+  ['shoelace', 3, '/docs/boink/javascript-components'],
+  ['web component', 1, '/docs/boink/javascript-components'],
 ];
 for (const [query, within, wanted] of queries) {
   const top = search(site, query).slice(0, within).map((h) => h.href.split('#')[0]);

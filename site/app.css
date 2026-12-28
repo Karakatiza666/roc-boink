@@ -18,8 +18,6 @@
 @custom-variant desk { @container page (min-width: 900px) { @slot; } }
 @custom-variant wide { @container page (min-width: 1360px) { @slot; } }
 @custom-variant full { @container page (min-width: 1420px) { @slot; } }
-/* A menu is open: the poster under it hides its discs, when the menu has slid over it. */
-@custom-variant covered (&:where(.menu-open *));
 /* The search field of the narrow header has the focus, and Escape did not close it. `beside-search`:
    the parts of the header that stand beside it then. */
 @custom-variant searching (&:where(.search:not(.shut):focus-within, .search:not(.shut):focus-within *));
@@ -71,7 +69,7 @@
   /* The menus without JavaScript: open while their button or one of their links has the focus. An
      `!important` of this layer is stronger than the classes that keep a menu closed. */
   @media (scripting: none) {
-    button:focus + .menu, .menu:is(:focus-within, :hover) { visibility: visible !important; translate: none !important; clip-path: none !important; pointer-events: auto !important; }
+    button:focus + * > .menu, .menu:is(:focus-within, :hover) { visibility: visible !important; translate: none !important; pointer-events: auto !important; }
   }
   button { cursor: pointer; }
   /* The page does not scroll behind the open drawer. The gutter keeps the width of the page; beside

@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+import Chart
+import Stars
+
+Model : { minutes : List(U32), picked : [None, Bar(U64)], stars : U32 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { minutes: [30, 70, 50], picked: None, stars: 3 }
+
+picked_text : Model -> Str
+picked_text = |model|
+	match model.picked {
+		Bar(i) => "Day ${(i + 1).to_str()}: ${(model.minutes.get(i) ?? 0).to_str()} minutes"
+		None => "Click a bar"
+	}
+</script>
+
+<main>
+	<h1>Exercise</h1>
+	<Chart minutes={minutes} bind:picked={picked}>
+		<p>A chart of {minutes.len().to_str()} days</p>
+	</Chart>
+	<p>{picked_text(model)}</p>
+	<button onclick={|_| minutes = minutes.append(40)}>Add a day</button>
+	<p><Stars bind:value={stars} /> {stars} of 5</p>
+	<button onclick={|_| {
+		picked = None
+		stars = 0
+	}}>Clear</button>
+</main>

@@ -21,7 +21,7 @@ const rules = {
 export async function highlighter(root) {
   const grammar = (name) => JSON.parse(readFileSync(path.join(root, `editors/vscode/syntaxes/${name}.tmLanguage.json`), 'utf8'));
   const shiki = await createHighlighter({
-    langs: ['css', { ...grammar('roc'), name: 'roc' }, { ...grammar('boink'), name: 'boink' }],
+    langs: ['css', 'javascript', { ...grammar('roc'), name: 'roc' }, { ...grammar('boink'), name: 'boink' }],
     themes: [{ name: 'kinds', type: 'light', fg: plain, bg: '#ffffff', settings: Object.entries(rules).map(([k, scope]) => ({ scope, settings: { foreground: kinds[k] ?? plain } })) }],
   });
   const kindOf = Object.fromEntries(Object.entries(kinds).map(([k, c]) => [c, k]));
