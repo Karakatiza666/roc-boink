@@ -17,6 +17,7 @@ import RenderPage
 #   #depth    keep, clear and drop of the depth apart from the colour, and a reversed depth test
 #   #shadow   a pass with depth only, the depth bias, a compare sampler and a depth texture slot
 #   #writes   `write_texture` to one level of one layer, and an array slot
+#   #views    a pass draws into level 0 of layer 0, and a slot reads the depth of `Depth24Stencil8`
 #   #blocks   the compressed formats that the device has, and `Unsupported` for the others
 #   #layout   the packed vertex formats, an empty bind group between two others, premultiplied
 #             blending
@@ -201,6 +202,35 @@ PassPage :: [].{
 		both = look(write(look(Encoder.new({}), RenderPage.black, 0), [0x14131211, 0x18171615]), Keep, 2)
 		two = RenderPage.shot!(k, both, [0, 3, 8, 9, 10, 11])?
 		Ok("write ${one}; between passes ${two}")
+	}
+
+	# Columns 0 to 2 are level 0 of layer 0, level 0 of layer 1 and level 1 of layer 0. Column 3 is a
+	# depth of 0.2 in red.
+	views! : Io(Model) => Try(Str, GpuDevice.Error)
+	views! = |io| {
+		k = RenderPage.kit!(io)?
+		pages = k.device.texture!({ width: 4, height: 4, format: Rgba8, usage: [Target, Sampled], dimension: D2Array, layers: 2, mips: 2, owner: App }, [])?
+		deep = target!(k, Depth24Stencil8, 1)?
+		source = full(
+			["@group(0) @binding(0) var t : texture_2d_array<f32>;", "@group(0) @binding(1) var d : texture_depth_2d;"],
+			[
+				"  let x = u32(p.x);",
+				"  let page = textureLoad(t, vec2<u32>(1u, 0u), select(0u, 1u, x == 1u), select(0u, 1u, x == 2u));",
+				"  return select(page, vec4<f32>(textureLoad(d, vec2<u32>(1u, 0u), 0), 0.0, 0.0, 1.0), x == 3u);",
+			],
+		)
+		p = k.render.pipeline!(full_shape(source, [[{ binding: 0, stages: FragmentStage, kind: Texture2dArray }, { binding: 1, stages: FragmentStage, kind: TextureDepth }]]))?
+		group = k.render.bind_group!(p, 0, [Tex(pages), Tex(deep)])?
+		list = Encoder.new({})
+			.begin({ colour: Image(pages), load: Clear({ r: 1, g: 0, b: 0, a: 1 }), depth: Depth(deep, 0.2) })
+			.end_pass()
+			.begin_pass(Image(k.target), RenderPage.black, NoDepth)
+			.pipeline(p)
+			.bind_group(0, group, [])
+			.draw({ vertices: 3 })
+			.end_pass()
+		seen = RenderPage.shot!(k, list, [0, 1, 2, 3])?
+		Ok("views ${seen}")
 	}
 
 	# One block of 4 by 4 texels whose red is `v` (an even number) in each format.
@@ -564,6 +594,7 @@ PassPage :: [].{
 		run_button("depth", depth!),
 		run_button("shadow", shadow!),
 		run_button("writes", writes!),
+		run_button("views", views!),
 		run_button("blocks", blocks!),
 		run_button("layout", layout!),
 		run_button("formats", formats!),
