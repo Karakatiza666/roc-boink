@@ -246,7 +246,9 @@ run! = |page, base, source, k| {
 					) "&template" else ""
 					# The HTTP stubs need their hook in the page (platforms/web/www/test-http.js).
 					http = if (placed.any(|p| Step.stubbed(p.step))) "&http" else ""
-					hooks = "${resub}${template}${ports}${http}"
+					# The tape steps need their hook in the page (platforms/web/www/test-tape.js).
+					tape = if (placed.any(|p| of_tape(p.step))) "&tape" else ""
+					hooks = "${resub}${template}${ports}${http}${tape}"
 					("${base}/${name}/?manual-time${bare}${hooks}", Ok(location ?? "/"))
 				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
@@ -1028,6 +1030,24 @@ step! = |page, st, s|
 			got = page.evaluate!("window.testResub ? testResub.run(app) : 'the page has no resub hook (serve.mjs gives it to a page URL with resub)'").map_err(Str.inspect)?
 			if (got == "ok") Ok(st) else Err("resub: ${got}")
 		}
+		# Record and play of a tape (core `Tape`, test-tape.js). `save` and `play` name the file
+		# `.tmp/NAME.tape`. `advance` runs N frames MS apart, one turn each.
+		Host({ words: ["tape", "record"], .. }) => {
+			tape!(page, "(async () => { const end = performance.now() + 10000; while (!testTape.started()) { if (performance.now() > end) return 'the loop did not start in 10 s'; testClock.advance(0); await new Promise((r) => testClock.realTimeout(r, 5)) } return testTape.record() })()")?
+			Ok(st)
+		}
+		Host({ words: ["tape", "advance", n, ms], .. }) => tape!(page, "(() => { for (let i = 0; i < ${n}; i++) testClock.advance(${ms}); return '' })()").map_ok(|_| st)
+		Host({ words: ["tape", "save", name], .. }) => {
+			hex = page.evaluate!("window.testTape ? testTape.save() : ''").map_err(Str.inspect)?
+			if (hex.is_empty()) {
+				Err("nothing was recorded")
+			} else {
+				Path.write_bytes!(Path.unix(tape_file(name)), of_hex(hex)).map_err(|e| "cannot write ${tape_file(name)}: ${Str.inspect(e)}").map_ok(|_| st)
+			}
+		}
+		Host({ words: ["tape", "play", name], .. }) => play!(page, st, name, "16")
+		Host({ words: ["tape", "play", name, ms], .. }) => play!(page, st, name, ms)
+		Host({ words: ["expect", "tape-turns", n], .. }) => counted!(page, st, "tape", ["turns"], "turns", |_| "testTape.turns()", n, Bool.False)
 		# The template reader (TR1): markup and ref paths through runtime.js `build` and the ref
 		# walk, by the page's hook (test-template.js); its dump of the clone, or `error: ...`.
 		Host({ words: ["template", markup, refs, want], .. }) => {
@@ -1233,6 +1253,59 @@ step! = |page, st, s|
 		}
 		_ => Err("${Step.name(s)} does not run on web")
 	}
+
+of_tape : Step -> Bool
+of_tape = |step|
+	match step {
+		Host({ words: ["tape", ..], .. }) | Host({ words: ["expect", "tape-turns", _], .. }) => Bool.True
+		_ => Bool.False
+	}
+
+tape_file : Str -> Str
+tape_file = |name| ".tmp/${name}.tape"
+
+## A call of the tape hook that answers '' or why it fails.
+tape! = |page, call| {
+	why = page.evaluate!("window.testTape ? ${call} : 'the page has no tape hook (serve.mjs gives it to a page URL with tape)'").map_err(Str.inspect)?
+	if (why.is_empty()) Ok({}) else Err(why)
+}
+
+## Load the page again, so the app is new, and play the tape: a frame each `ms` until no turn is
+## left. Each turn's command list must have the hash of the tape.
+play! = |page, st, name, ms| {
+	bytes = Path.read_bytes!(Path.unix(tape_file(name))).map_err(|e| "cannot read ${tape_file(name)}: ${Str.inspect(e)}")?
+	step_ms = U64.from_str(ms) ?? 16
+	open!(page, st.url, st.start)?
+	quiet!(page)?
+	tape!(page, "testTape.load('${to_hex(bytes)}')")?
+	# The loop starts after the mount, when the add-on of the game is loaded, so each frame waits
+	# a moment for that. 10 s with no turn: the loop stands still.
+	tape!(page, "(async () => { let left = testTape.left(), since = performance.now(); while (testTape.left() > 0) { testClock.advance(${step_ms.to_str()}); await new Promise((r) => testClock.realTimeout(r, 0)); if (testTape.left() < left) { left = testTape.left(); since = performance.now() } else if (performance.now() - since > 10000) return left + ' turns were not played' } return testTape.result() })()")?
+	Ok(st)
+}
+
+of_hex : Str -> List(U8)
+of_hex = |text| {
+	digit = |c| if (c >= 'a') c - 'a' + 10 else c - '0'
+	bytes = text.to_utf8()
+	var $out = List.with_capacity(bytes.len() // 2)
+	var $i = 0.U64
+	while $i + 1 < bytes.len() {
+		$out = $out.append(digit(bytes.get($i) ?? 0) * 16 + digit(bytes.get($i + 1) ?? 0))
+		$i = $i + 2
+	}
+	$out
+}
+
+to_hex : List(U8) -> Str
+to_hex = |bytes| {
+	digit = |n| if (n < 10) '0' + n else 'a' + n - 10
+	var $out = List.with_capacity(2 * bytes.len())
+	for b in bytes {
+		$out = $out.append(digit(b // 16)).append(digit(b % 16))
+	}
+	Str.from_utf8($out) ?? ""
+}
 
 ## `expect frame-stats NAME [max] N`: counter NAME, in the order of `framestats.Name`, is N (or at most N).
 frames! = |page, st, name, n, at_most| {

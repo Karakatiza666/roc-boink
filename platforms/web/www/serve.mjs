@@ -7,7 +7,7 @@
 // page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare` (a
 // spec with `(setup (bare))`, 6.11), the page comes without its stylesheets (6.5, 6.7). With `resub`, the page also gets the web host
 // line's hook, test-resub.js (6.7). With `template`, the hook of the web host line `template`,
-// test-template.js (TR1). With `ports`, the port hooks, test-ports.js (6.15). With
+// test-template.js (TR1). With `tape`, the tape hook, test-tape.js. With `ports`, the port hooks, test-ports.js (6.15). With
 // `hold`, the boot hold, test-hold.js (6.18). With `nojspi`, a browser without JSPI,
 // test-nojspi.js (RD1a). With `blocked-storage`, blocked site data, test-blocked-storage.js (6.23). With `http`, the HTTP stubs of the spec runner, test-http.js (6.22). Every page gets check-repairs.js, the check
 // flavor's lines of hydration's repairs (JF3 M7). With
@@ -70,6 +70,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/test-resub.js':
       return { files: ['platforms/web/www/test-resub.js'], type: 'text/javascript' };
+    case '/test-tape.js':
+      return { files: ['platforms/web/www/test-tape.js'], type: 'text/javascript' };
     case '/test-http.js':
       return { files: ['platforms/web/www/test-http.js'], type: 'text/javascript' };
     case '/test-ports.js':
@@ -542,6 +544,10 @@ http
         // The `template` hook (a web host line, TR1), before runtime.js instantiates the wasm.
         if (route.type === 'text/html' && url.searchParams.has('template')) {
           body = body.toString().replace('<script', '<script src="test-template.js"></script>\n  <script');
+        }
+        // The tape hook (`(host tape ...)`), before runtime.js instantiates the wasm.
+        if (route.type === 'text/html' && url.searchParams.has('tape')) {
+          body = body.toString().replace('<script', '<script src="test-tape.js"></script>\n  <script');
         }
         // The port hooks (`emit-port`, `answer-port`, `expect-port-sent`), before runtime.js mounts.
         if (route.type === 'text/html' && url.searchParams.has('ports')) {
