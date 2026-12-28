@@ -1308,8 +1308,8 @@ fn addAnim(b: *std.Build) void {
 // docs/design/gpu-worker-design.md 6.8: hostlib/gpu/gpu.zig on wgpu-native (lazy entries wgpu_* of
 // build.zig.zon; only these steps fetch them).
 //   zig build -Dgpu gpu-zig-test   the handle table, owners, pipeline cache and wire forms (table.zig);
-//                            gpu.zig compiled for Linux arm64, both Android ABIs, macOS arm64, iOS arm64
-//                            and Windows x64; on a Linux x64 build host, gpu_test.zig linked with
+//                            gpu.zig compiled for Linux arm64, both Android ABIs, macOS arm64 and
+//                            Windows x64; on a Linux x64 build host, gpu_test.zig linked with
 //                            libwgpu_native.a: a doubling kernel and the other kinds on a Vulkan ICD.
 //                            ICD: VK_ICD_FILENAMES or VK_DRIVER_FILES when set, else the SwiftShader
 //                            ICD of tools/ms-playwright, else the system's (lavapipe on CI). No adapter:
@@ -1320,7 +1320,7 @@ fn addAnim(b: *std.Build) void {
 //   zig build -Dgpu gpu-present-x11 the present thread on an X11 window of an Xvfb (real swapchain)
 //   zig build -Dgpu wgpu-licenses  scripts/wgpu-licenses.py on the wgpu-native source at the tag (cargo)
 fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
-    const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS, iOS and Windows");
+    const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS and Windows");
     const unit = b.addRunArtifact(b.addTest(.{ .name = "gpu-table", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/table.zig"), .target = b.graph.host, .optimize = .debug }) }));
     unit.has_side_effects = true;
     step.dependOn(&unit.step);
@@ -1414,8 +1414,6 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
         .{ "aarch64-linux-android.28", "aarch64-linux-gnu" },
         .{ "x86_64-linux-android.28", "x86_64-linux-gnu" },
         .{ "aarch64-macos.13.0", "aarch64-macos.13.0" },
-        // Zig has no iOS headers.
-        .{ "aarch64-ios.17.0", "aarch64-macos.13.0" },
         .{ "x86_64-windows-gnu", "x86_64-windows-gnu" },
     }) |x| {
         const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x[0] }) catch unreachable);
