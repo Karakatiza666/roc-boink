@@ -206,6 +206,56 @@ pub fn headless(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Ma
     return .{ .dep = .{ .old = spec, .new = new } };
 }
 
+/// The `--replace-dep` words of a `boink dev` build of `app`: each dependency
+/// `.../devmode/main.roc` that has an `on/main.roc` beside it is built from that one
+/// (packages/devmode). `replaced` are the `--replace-dep` words that the build has already.
+/// Empty when `roc deps` fails: the build reports why.
+pub fn devMode(a: std.mem.Allocator, io: Io, roc: []const u8, app: []const u8, replaced: []const []const u8) ![]const []const u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(a, &.{ roc, "deps" });
+    try argv.appendSlice(a, replaced);
+    try argv.append(a, app);
+    const res = std.process.run(a, io, .{ .argv = argv.items }) catch return &.{};
+    var words: std.ArrayList([]const u8) = .empty;
+    for (try devModeRoots(a, res.stdout)) |old| {
+        const new = try std.fs.path.join(a, &.{ std.fs.path.dirname(old).?, "on", "main.roc" });
+        if (exists(io, new)) try words.appendSlice(a, &.{ "--replace-dep", old, new });
+    }
+    return words.items;
+}
+
+/// Each path `.../devmode/main.roc` in the tree that `roc deps` prints, once. A line has the
+/// declared source, then the file in parentheses.
+fn devModeRoots(a: std.mem.Allocator, tree: []const u8) ![]const []const u8 {
+    const end = "devmode" ++ std.fs.path.sep_str ++ "main.roc)";
+    var roots: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, tree, '\n');
+    next: while (lines.next()) |line| {
+        const at = std.mem.lastIndexOf(u8, line, end) orelse continue;
+        const open = std.mem.lastIndexOfScalar(u8, line[0..at], '(') orelse continue;
+        const path = line[open + 1 .. at + end.len - 1];
+        if (!std.fs.path.isSep(line[at - 1])) continue;
+        for (roots.items) |r| if (std.mem.eql(u8, r, path)) continue :next;
+        try roots.append(a, path);
+    }
+    return roots.items;
+}
+
+test "devModeRoots: the files of the devmode packages, each once" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const s = std.fs.path.sep_str;
+    const file = "/r/p" ++ s ++ "devmode" ++ s ++ "main.roc";
+    const tree = "app.roc (/r/app.roc) [app]\n" ++
+        "|   |-- ../devmode/main.roc (" ++ file ++ ")\n" ++
+        "|   |-- ../../devmode/main.roc (" ++ file ++ ") [shared]\n" ++
+        "|   |-- ../x/main.roc (/r" ++ s ++ "mydevmode" ++ s ++ "main.roc)\n" ++
+        "|   `-- https://h/devmode/main.roc\n";
+    const roots = try devModeRoots(arena.allocator(), tree);
+    try std.testing.expectEqual(1, roots.len);
+    try std.testing.expectEqualStrings(file, roots[0]);
+}
+
 test "urlHash: the name before the last dash and the extension go" {
     try std.testing.expectEqualStrings("Ab3", urlHash("https://h/r/download/0.0.2/roc-boink-web-Ab3.tar.zst").?);
     try std.testing.expectEqualStrings("EBNZj", urlHash("https://h/r/download/0.0.7/EBNZj.tar.zst").?);
