@@ -18,7 +18,7 @@ A **block** is a part of the page that can be mounted and removed: the app itsel
 | A [task](/docs/boink/tasks) that a handler started | It is canceled, unless `ctx.root()` started it |
 | [`<boink:effect>`](/docs/boink/boink-effect) | Its task is canceled and its `defer!` writes apply |
 | [`{#await}`](/docs/boink/await) | Its task is canceled and its request aborted |
-| [`<boink:every>`](/docs/boink/boink-every), [`<boink:window>`](/docs/boink/boink-window) | The timer or listener is removed |
+| [`<boink:every>`](/docs/boink/boink-every), [`<boink:window>`](/docs/boink/boink-window) | The timer or listener is removed. macOS and phones have no `<boink:window>` |
 | [`<boink:title>`](/docs/boink/boink-title) | The previous title shows again |
 | A mount of a [load](/docs/boink/loads) | The load continues and fills the cache |
 

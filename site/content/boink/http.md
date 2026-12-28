@@ -70,7 +70,7 @@ ctx.run!(Http.post("/log").json(event).task(Http.empty, |_| |m| m))
 
 ## Streams
 
-`req.open!(io)` gives a transfer at once. `next!` gives its events one at a time (upload progress, the head, each chunk, the end), and `collect!` reads the rest and reports the progress. `open!` is not available on Android.
+`req.open!(io)` gives a transfer at once. `next!` gives its events one at a time (upload progress, the head, each chunk, the end), and `collect!` reads the rest and reports the progress. On macOS, Android and iOS, `open!` gives a `Network` error that says so.
 
 ## Platforms
 

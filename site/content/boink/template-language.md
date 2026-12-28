@@ -91,4 +91,4 @@ Each one works while its block is mounted. Only `<boink:title>` and `<boink:head
 | [`<boink:head>`](/docs/web/boink-head) | `meta` and `link` of the rendered page |
 | [`<boink:leave when={...}>`](/docs/boink/boink-leave) | Asks before the user leaves |
 
-Not every platform has every element: a template that uses a missing one is an [error](/docs/boink/messages) at the tag.
+Not every platform has every element or directive. A template that uses a missing one gets an [error](/docs/boink/messages) at that place. The page of each one lists its platforms.

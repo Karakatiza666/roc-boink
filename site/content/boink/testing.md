@@ -64,7 +64,7 @@ A task is effectful, so call it from a Roc program with a `main!`, not from an `
 |---|---|
 | Web | Playwright or another tool, on the check build |
 | DVUI | [Test scripts](/docs/dvui/testing) that click and type. Every built app can run them |
-| All | Specs, in a checkout of the repository. See [Specs](/docs/macos/specs) for an example on macOS |
+| Web, Blitz, DVUI, macOS | Specs, in a checkout of the repository. See [Specs](/docs/macos/specs) for an example on macOS |
 
 This makes the check build of a web app:
 

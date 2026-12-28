@@ -94,7 +94,7 @@ guard : {}, { root : RoutesLayout.Model } -> [Show, Redirect(Route)]
 guard = |_params, layouts| if layouts.root.user == "" Redirect(Login) else Show
 ```
 
-The first argument is `params`, and the second contains the layouts above. To hold a route change until the user agrees, for example when there is unsaved text, use [`<boink:leave>`](/docs/boink/boink-leave).
+The first argument is `params`, and the second contains the layouts above. To hold a route change until the user agrees, for example when there is unsaved text, use [`<boink:leave>`](/docs/boink/boink-leave). macOS does not have it.
 
 ## Per platform
 
