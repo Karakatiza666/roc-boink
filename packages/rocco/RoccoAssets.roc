@@ -6,6 +6,7 @@ import core.GpuDevice
 import core.Io
 import core.TextRaster
 import draw.Models
+import gpu.Gfx
 import stage.Stage
 import RoccoGpu
 
@@ -14,7 +15,13 @@ RoccoAssets :: [].{
 
 	## Where the loads go. `config` is that of the stage, and `handles` those of `Models`, with
 	## the groups of the sheets that are loaded.
-	To(s) : { screen : RoccoGpu.Screen(s), config : Stage.Config, sound : [NoSound, Sound(Audio(s))], handles : Models.Handles }
+	To(s) : { screen : RoccoGpu.Screen(s), config : Stage.Config, sound : [NoSound, Sound(Audio(s))], handles : Models.Handles, sheet_kit : RoccoAssets.SheetKit }
+
+	## `Models.sheet_kit`, or `no_sheets` in a game that draws no models.
+	SheetKit : Stage.Config, Models.Handles, List({ sheet : Library.NewSheet, texture : U64 }) -> Gfx.Kit
+
+	no_sheets : RoccoAssets.SheetKit
+	no_sheets = |_, _, _| Gfx.no_kit
 
 	## The texture of each sheet slot of the library, 0 for none. Start with `[]`.
 	Sheets : List(U64)
@@ -126,7 +133,7 @@ load! = |to, sheets, made, job, files| {
 	handles = if made.is_empty() {
 		to.handles
 	} else {
-		groups = RoccoGpu.make!(to.screen, Models.sheet_kit(to.config, to.handles, made)) ? GpuDevice.message
+		groups = RoccoGpu.make!(to.screen, (to.sheet_kit)(to.config, to.handles, made)) ? GpuDevice.message
 		Models.with_sheets(to.handles, made, groups)
 	}
 	clips = clips!(to.sound, job, files)?

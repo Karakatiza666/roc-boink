@@ -9,6 +9,7 @@ import rocco.RoccoFrame
 import rocco.RoccoSound
 import rocco.Show
 import sound.Speakers
+import stage.Stage
 import Cove
 import Dots
 import Fake
@@ -197,6 +198,34 @@ expect {
 	(k4, again) = turn(k3, press(5))
 	(_, after) = turn(k4, input(6))
 	[before, pressed, waiting, again, after] == [(1, False, 0), (1, True, 1), (1, True, 0), (2, False, 1), (3, False, 0)]
+}
+
+# A spec that lacks the code of a part names the line to add, before the load asks for the GPU.
+expect {
+	lacks : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue) -> Str
+	lacks = |spec|
+		match Kit.complete(spec) {
+			Ok({}) => ""
+			Err(why) => why
+		}
+	flat : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	flat = { canvas: "board", picture: Dots.spec.picture, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show }
+	deep = { ..flat, picture: Stage.light_solid }
+	lacks(flat) == ""
+		and lacks(deep).contains("`models: Kit.draw_models`")
+		and lacks({ ..deep, models: Kit.draw_models }) == ""
+		and lacks({ ..deep, models: Kit.no_models }) == ""
+		and lacks({ ..flat, models: Kit.no_models }) == ""
+		and lacks({ ..flat, models: Kit.draw_models }).contains("remove `models`")
+		and lacks({ ..flat, library: Library.defaults }).contains("`packs: Kit.packs([])`")
+		and lacks({ ..flat, library: Library.defaults, packs: Kit.packs([]) }) == ""
+}
+
+# A game with no `packs` cannot load one, and says so.
+expect {
+	dots = Kit.new(Dots.spec).want({ owner: 1, pack: Cove.later_pack, priority: 1 })
+	cove = Kit.new(Cove.spec).want({ owner: 1, pack: Cove.later_pack, priority: 1 })
+	dots.fault.contains("`packs: Kit.packs([])`") and cove.fault == ""
 }
 
 # The loop has the paths of the stores and of the numbers of the HUD.

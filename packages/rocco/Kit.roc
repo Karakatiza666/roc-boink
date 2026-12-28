@@ -88,6 +88,9 @@ Kit(w, a, ev, c) := {
 	told : Bool,
 	job : List(Library.Job),
 	kept : Bool,
+
+	# Whether the spec has `packs`.
+	loads : Bool,
 }.{
 
 	## `Loading` has the loaded part of the packs, 0 to 1.
@@ -95,13 +98,18 @@ Kit(w, a, ev, c) := {
 		is_eq : _
 	}
 
+	## An optional part of `Kit` is a field that holds the code of the part, such as
+	## `sounds: Speakers.take`. The wasm of a game without the field does not have that code.
+	##
 	## | Field | Content |
 	## | --- | --- |
 	## | `canvas` | the name of the canvas: `<canvas data-gpu="NAME">` |
 	## | `picture` | `Stage.flat`, `Stage.solid` or `Stage.light_solid`, or one with other fields |
 	## | `start` | the world at the start, with room in its stores |
 	## | `open!` | the world, when it needs a task, such as a physics service. `start` then gives an empty one |
-	## | `packs` | the packs that the first scene needs. `library` sets the room for all packs and lists the ones that load later |
+	## | `models` | write `Kit.draw_models`. A picture other than `Stage.flat` needs this field: a 3D game without models writes `Kit.no_models` |
+	## | `packs` | `Kit.packs` with the packs that the first scene needs, `Kit.packs([])` when packs only load later |
+	## | `library` | the room for all packs, and the list of the packs that load later |
 	## | `words`, `text_of` | the images and texts, and the text of a key. The default is `Book.tiny`, with keys as texts |
 	## | `font_files` | write `Book.file_sheet` when a font of `words` is a `File` |
 	## | `sounds` | write `Speakers.take`. It plays the cues, whose type has `sound : c -> Speakers.Say` |
@@ -119,7 +127,8 @@ Kit(w, a, ev, c) := {
 		start : {} -> w,
 		show : w, Show -> Show,
 		open! ?: Io({}) => Try(w, Str),
-		packs ?: List(Handle.Pack),
+		models ?: Kit.ModelsPart(Kit(w, a, ev, c)),
+		packs ?: Kit.Packs(w, a, ev, c),
 		library ?: Library.Config,
 		words ?: Book.Spec,
 		text_of ?: Str -> Str,
@@ -132,6 +141,51 @@ Kit(w, a, ev, c) := {
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed : w -> U64, lanes! : Io({}) => Try(List(U32), Str) },
 	}
+
+	# The compiler leaves code out only when the functions of a missing field are all that call it.
+	# It keeps both branches of a `match` on a field, so the field holds the code itself.
+
+	## The code that makes the GPU objects of `Models` and draws them: `draw_models` or `no_models`.
+	ModelsPart(s) : {
+		on : Bool,
+		built_in : Library -> Library,
+		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Library.Config => Try(Models.Handles, Str),
+		sheet_kit : RoccoAssets.SheetKit,
+		draw : Models, Stage, Models.Handles -> (Models, Stage),
+	}
+
+	draw_models : Kit.ModelsPart(s)
+	draw_models = {
+		on: Bool.True,
+		built_in: |library| library.builtin(Models.built_in({})),
+		make!: make_models!,
+		sheet_kit: Models.sheet_kit,
+		draw: Models.draw,
+	}
+
+	## For a picture in 3D that shows no models.
+	no_models : Kit.ModelsPart(s)
+	no_models = {
+		on: Bool.False,
+		built_in: |library| library,
+		make!: |_, _, _, _| Ok(no_handles),
+		sheet_kit: RoccoAssets.no_sheets,
+		draw: |all, stage, _| (all.skip(), stage),
+	}
+
+	## The packs of the first scene, and the code that loads packs. Make it with `packs`.
+	Packs(w, a, ev, c) : {
+		first : List(Handle.Pack),
+		index! : Io(Kit(w, a, ev, c)) => Try(Pack.Index, Str),
+		load! : Io(Kit(w, a, ev, c)), Library, List(Handle.Pack), RoccoAssets.To(Kit(w, a, ev, c)) => Try(Kit.Loads(w, a, ev, c), Str),
+		later! : Io(Kit(w, a, ev, c)), Kit.Loads(w, a, ev, c) => Try({}, [Canceled]),
+	}
+
+	## Where the loads go, and the textures that they made.
+	Loads(w, a, ev, c) : { to : RoccoAssets.To(Kit(w, a, ev, c)), sheets : RoccoAssets.Sheets }
+
+	packs : List(Handle.Pack) -> Kit.Packs(w, a, ev, c)
+	packs = |first| { first, index!: pack_index!, load!: load_packs!, later!: later_loads! }
 
 	## The loop for the field `game` of `App`. `at` is the path of the `Kit` in the model.
 	## Give the loop a name of its own with a type, as above: the compiler makes such a constant
@@ -176,10 +230,10 @@ Kit(w, a, ev, c) := {
 	input = |k, f| { ..k, mapper: f(k.mapper) }
 
 	## Load a pack while the game runs. The load task sees a write of a handler or a task, so do
-	## not call it in a frame. `Library.release` with the same owner gives the pack back. Owner 0
-	## has the packs of the spec.
+	## not call it in a frame. The spec needs the field `packs`. `Library.release` with the same
+	## owner gives the pack back. Owner 0 has the packs of the spec.
 	want : Kit(w, a, ev, c), { owner : U32, pack : Handle.Pack, priority : U32 } -> Kit(w, a, ev, c)
-	want = |k, w| { ..k, library: k.library.want(w) }
+	want = |k, w| if (k.loads) { ..k, library: k.library.want(w) } else { ..k, fault: no_packs }
 
 	## Write a saved game. The first call asks the browser to keep the saves of the site, so call
 	## it when the player saves.
@@ -196,7 +250,7 @@ Kit(w, a, ev, c) := {
 	words! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), (Str -> Str) => Try({}, Str)
 	words! = |io, spec, text_of| {
 		(screen, config, parts) = open_stage!(io, spec)?
-		sprites = book!(screen, config, parts, spec, text_of)?
+		sprites = book!(io, screen, config, parts, spec, text_of)?
 		io.write!(|k| { ..k, stage: k.stage.install(parts), art: { ..k.art, sprites } })
 		Ok({})
 	}
@@ -213,7 +267,7 @@ Kit(w, a, ev, c) := {
 			stage: Stage.new(spec.picture),
 			models: Models.new(room.models),
 			library: Library.new({ ..Library.defaults, sheets: 0 }),
-			art: { models: no_models, sprites: Draw.no_handles },
+			art: { models: no_handles, sprites: Draw.no_handles },
 			cells: RoccoFrame.no_cells({}),
 			enc: Encoder.new({}),
 			devices: List.with_capacity(256),
@@ -224,6 +278,7 @@ Kit(w, a, ev, c) := {
 			told: False,
 			job: [],
 			kept: False,
+			loads: spec.?packs.is_ok(),
 		}
 	}
 
@@ -234,13 +289,31 @@ Kit(w, a, ev, c) := {
 		match first_load!(io, spec) {
 			Ok(to) => {
 				io.write!(|k| { ..k, status: Ready })
-				later_loads!(io, to)
+				match spec.?packs {
+					Ok(part) => (part.later!)(io, to)
+					Err(MissingField) => Ok({})
+				}
 			}
 			Err(text) => {
 				io.write!(|k| { ..k, status: Failed(text) })
 				Ok({})
 			}
 		}
+
+	## Whether the spec has the code of each part that the game uses. The error names the line to
+	## add, and `Failed` has it.
+	complete : Kit.Spec(w, a, ev, c) -> Try({}, Str)
+	complete = |spec| {
+		if spec.picture.picture != Flat and !spec.?models.is_ok() {
+			Err("the picture is 3D: add `models: Kit.draw_models` to the spec, or `models: Kit.no_models` for a game that draws no models")
+		} else if spec.picture.picture == Flat and has_models(spec) {
+			Err("`Stage.flat` draws no models: remove `models` from the spec, or use `Stage.solid` or `Stage.light_solid`")
+		} else if spec.?library.is_ok() and !spec.?packs.is_ok() {
+			Err(no_packs)
+		} else {
+			Ok({})
+		}
+	}
 
 	## One turn: `step`, then `show` or `quiet`. A game that is not `Ready` stands still.
 	turn : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
@@ -254,8 +327,8 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept } = k
-		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads } = k
+		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
@@ -263,7 +336,7 @@ Kit(w, a, ev, c) := {
 	step = |spec, k, i| {
 		acts = RoccoInput.actions(k.mapper, spec.keys, i)
 		before = k.paused
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
 		(cells1, enc1) = streamed(spec, cells, enc.reset(), game.user, stage, i)
 		(game1, x) = Game.step(spec.game, game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
@@ -285,16 +358,18 @@ Kit(w, a, ev, c) := {
 			told: !i.reports.is_empty() or paused != before,
 			job,
 			kept,
+			loads,
 		}
 	}
 
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept } = k
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads } = k
 		alpha = Game.alpha(game)
 		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)
 		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device() })).parts()
+		(models1, stage1) = modelled(spec, seen.models, seen.stage, seen.art.models)
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
@@ -303,8 +378,8 @@ Kit(w, a, ev, c) := {
 			mapper,
 			speakers: speakers1,
 			rumble: rumble1,
-			stage: seen.stage.records(enc2.bytes()).finish(),
-			models: seen.models,
+			stage: stage1.records(enc2.bytes()).finish(),
+			models: models1,
 			library: seen.library,
 			art: seen.art,
 			cells: seen.cells,
@@ -317,14 +392,15 @@ Kit(w, a, ev, c) := {
 			told,
 			job,
 			kept,
+			loads,
 		}
 	}
 
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept } = k
-		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads } = k
+		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads }
 	}
 
 	## The output of a turn, for `Frame.loop`.
@@ -338,8 +414,8 @@ Kit(w, a, ev, c) := {
 task_key : Str
 task_key = "rocco.Kit"
 
-no_models : Models.Handles
-no_models = { vertices: 0, skinned: 0, indices: 0, materials: 0, joints: 0, keys: 0, poses: 0, pose: 0, posed: 0, sampler: 0, blank: 0, records: 0, kinds: [], skinned_kinds: [], plain: 0, sheets: [] }
+no_handles : Models.Handles
+no_handles = { vertices: 0, skinned: 0, indices: 0, materials: 0, joints: 0, keys: 0, poses: 0, pose: 0, posed: 0, sampler: 0, blank: 0, records: 0, kinds: [], skinned_kinds: [], plain: 0, sheets: [] }
 
 # ------------------------------------------------------------ the parts of a turn
 
@@ -378,6 +454,13 @@ shaken = |spec, rumble, devices, cues, gap_ns|
 		Err(MissingField) => (rumble, devices)
 	}
 
+modelled : Kit.Spec(w, a, ev, c), Models, Stage, Models.Handles -> (Models, Stage)
+modelled = |spec, models, stage, handles|
+	match spec.?models {
+		Ok(part) => (part.draw)(models, stage, handles)
+		Err(MissingField) => (models.skip(), stage)
+	}
+
 controlled : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c)
 controlled = |spec, k, acts|
 	match spec.?control {
@@ -414,8 +497,6 @@ fault_of = |fault, reports|
 
 # ------------------------------------------------------------ the load task
 
-To(w, a, ev, c) : { to : RoccoAssets.To(Kit(w, a, ev, c)), sheets : RoccoAssets.Sheets }
-
 open_stage! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try((RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts), Str)
 open_stage! = |io, spec| {
 	screen = RoccoGpu.open!(io, spec.canvas) ? GpuDevice.message
@@ -426,32 +507,32 @@ open_stage! = |io, spec| {
 }
 
 # Everything that the first scene needs.
-first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try(To(w, a, ev, c), Str)
+first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try(Kit.Loads(w, a, ev, c), Str)
 first_load! = |io, spec| {
 	io.write!(|k| { ..k, status: Loading(0), fault: "", job: [] })
+	Kit.complete(spec)?
 	(screen, config, parts) = open_stage!(io, spec)?
-	packs = spec.?packs ?? []
+	packs = match spec.?packs {
+		Ok(part) => part.first
+		Err(MissingField) => []
+	}
 	room = spec.?library ?? { ..Library.defaults, packs }
+	models = spec.?models ?? Kit.no_models
 	variant = if (config.caps.bc) Bc else if (config.caps.astc) Astc else Plain
-	library = Library.new({ ..room, variant }).builtin(Models.built_in({}))
-	handles = models!(screen, config, parts, room)?
+	library = Library.new({ ..room, variant }) |> (models.built_in)
+	handles = (models.make!)(screen, config, parts, room)?
 	sound = audio!(io, spec)?
 	port = match sound {
 		Sound(audio) => audio.port()
 		NoSound => 0
 	}
 	io.write!(|k| { ..k, stage: Stage.new(config).install(parts), art: { ..k.art, models: handles }, library, speakers: k.speakers.on_port(port) })
-	to = { to: { screen, config, sound, handles }, sheets: [] }
-	loaded = if packs.is_empty() {
-		to
-	} else {
-		bytes = RoccoAssets.file!(io, index_path)?
-		indexed = library.indexed(bytes) ? index_problem
-		wanted = packs.fold(indexed, |l, pack| l.want({ owner: 0, pack, priority: 1 }))
-		io.write!(|k| { ..k, library: wanted })
-		packs!(io, packs, to)?
+	to = { screen, config, sound, handles, sheet_kit: models.sheet_kit }
+	loaded = match spec.?packs {
+		Ok(part) => (part.load!)(io, library, packs, to)?
+		Err(MissingField) => { to, sheets: [] }
 	}
-	sprites = book!(screen, config, parts, spec, spec.?text_of ?? |key| key)?
+	sprites = book!(io, screen, config, parts, spec, spec.?text_of ?? |key| key)?
 	io.write!(|k| { ..k, art: { ..k.art, sprites } })
 	stream!(io, spec)?
 	match spec.?open! {
@@ -465,19 +546,25 @@ first_load! = |io, spec| {
 	Ok(loaded)
 }
 
-models! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Library.Config => Try(Models.Handles, Str)
-models! = |screen, config, parts, room|
-	match config.picture {
-		Flat => Ok(no_models)
-		_ => {
-			pose = Gpu.on(screen.device).pipeline!(Models.pose_kernel) ? GpuDevice.message
-			made = RoccoGpu.make!(screen, Models.kit(config, room)) ? GpuDevice.message
-			handles = Models.handles(parts, made, pose.id)
-			built_in = Models.fill(Stage.new(config).install(parts).turn(), handles).finish()
-			RoccoGpu.submit!(screen, built_in.commands()) ? GpuDevice.message
-			Ok(handles)
-		}
+has_models : Kit.Spec(w, a, ev, c) -> Bool
+has_models = |spec|
+	match spec.?models {
+		Ok(part) => part.on
+		Err(MissingField) => Bool.False
 	}
+
+no_packs : Str
+no_packs = "the game loads packs: add `packs: Kit.packs([])` to the spec, with the packs of the first scene in the list"
+
+make_models! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Library.Config => Try(Models.Handles, Str)
+make_models! = |screen, config, parts, room| {
+	pose = Gpu.on(screen.device).pipeline!(Models.pose_kernel) ? GpuDevice.message
+	made = RoccoGpu.make!(screen, Models.kit(config, room)) ? GpuDevice.message
+	handles = Models.handles(parts, made, pose.id)
+	built_in = Models.fill(Stage.new(config).install(parts).turn(), handles).finish()
+	RoccoGpu.submit!(screen, built_in.commands()) ? GpuDevice.message
+	Ok(handles)
+}
 
 audio! : Io(s), Kit.Spec(w, a, ev, c) => Try([NoSound, Sound(Audio(s))], Str)
 audio! = |io, spec| {
@@ -505,16 +592,24 @@ stream! = |io, spec|
 		Err(MissingField) => Ok({})
 	}
 
-book! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c), (Str -> Str) => Try(Draw.Handles, Str)
-book! = |screen, config, parts, spec, text_of| {
+book! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c), (Str -> Str) => Try(Draw.Handles, Str)
+book! = |io, screen, config, parts, spec, text_of| {
 	words = spec.?words ?? Book.tiny
 	index = if words.images.any(is_packed) {
-		bytes = RoccoAssets.file!(screen.device.host(), index_path)?
-		Pack.read_index(bytes) ? |BadIndex(why)| "${index_path}: ${why}"
+		match spec.?packs {
+			Ok(part) => (part.index!)(io)?
+			Err(MissingField) => return Err(no_packs)
+		}
 	} else {
 		Book.no_packs
 	}
 	RoccoText.make!(screen, config, parts, words, text_of, index, spec.?font_files ?? RoccoText.no_files)
+}
+
+pack_index! : Io(Kit(w, a, ev, c)) => Try(Pack.Index, Str)
+pack_index! = |io| {
+	bytes = RoccoAssets.file!(io, index_path)?
+	Pack.read_index(bytes).map_err(|BadIndex(why)| "${index_path}: ${why}")
 }
 
 is_packed : Book.Art -> Bool
@@ -534,8 +629,21 @@ index_problem = |e|
 		BadIndex(why) => "${index_path}: ${why}"
 	}
 
+load_packs! : Io(Kit(w, a, ev, c)), Library, List(Handle.Pack), RoccoAssets.To(Kit(w, a, ev, c)) => Try(Kit.Loads(w, a, ev, c), Str)
+load_packs! = |io, library, first, to| {
+	loads = { to, sheets: [] }
+	if first.is_empty() {
+		return Ok(loads)
+	}
+	bytes = RoccoAssets.file!(io, index_path)?
+	indexed = library.indexed(bytes) ? index_problem
+	wanted = first.fold(indexed, |l, pack| l.want({ owner: 0, pack, priority: 1 }))
+	io.write!(|k| { ..k, library: wanted })
+	packs!(io, first, loads)
+}
+
 # Load until owner 0 has its packs.
-packs! : Io(Kit(w, a, ev, c)), List(Handle.Pack), To(w, a, ev, c) => Try(To(w, a, ev, c), Str)
+packs! : Io(Kit(w, a, ev, c)), List(Handle.Pack), Kit.Loads(w, a, ev, c) => Try(Kit.Loads(w, a, ev, c), Str)
 packs! = |io, wanted, t| {
 	if io.read!(|k| k.library.ready(0)) {
 		return Ok(t)
@@ -544,7 +652,7 @@ packs! = |io, wanted, t| {
 		Ok(job) => {
 			(t1, result) = job!(io, t, job)
 			result?
-			io.write!(|k| { ..k, status: Loading(part(k.library.progress(0))) })
+			io.write!(|k| { ..k, status: Loading(done_part(k.library.progress(0))) })
 			packs!(io, wanted, t1)
 		}
 		Err(Nothing) => Err(io.read!(|k| problem_in(k.library, wanted)))
@@ -552,7 +660,7 @@ packs! = |io, wanted, t| {
 }
 
 # The loads of a game that runs.
-later_loads! : Io(Kit(w, a, ev, c)), To(w, a, ev, c) => Try({}, [Canceled])
+later_loads! : Io(Kit(w, a, ev, c)), Kit.Loads(w, a, ev, c) => Try({}, [Canceled])
 later_loads! = |io, t| {
 	_ = io.when!(|k| k.library.next())?
 	match take_job!(io) {
@@ -581,15 +689,15 @@ take_job! = |io| {
 	io.read!(|k| k.job).first().map_err(|_| Nothing)
 }
 
-job! : Io(Kit(w, a, ev, c)), To(w, a, ev, c), Library.Job => (To(w, a, ev, c), Try({}, Str))
+job! : Io(Kit(w, a, ev, c)), Kit.Loads(w, a, ev, c), Library.Job => (Kit.Loads(w, a, ev, c), Try({}, Str))
 job! = |io, { to, sheets }, job| {
 	done = RoccoAssets.run!(to, sheets, job)
 	io.write!(|k| { ..k, library: k.library.finish(job, done.loaded), art: { ..k.art, models: done.handles }, job: [] })
 	({ to: { ..to, handles: done.handles }, sheets: done.sheets }, done.loaded.map_ok(|_| {}))
 }
 
-part : Library.Progress -> F32
-part = |p| if (p.total == 0) 0 else p.done.to_f32() / p.total.to_f32()
+done_part : Library.Progress -> F32
+done_part = |p| if (p.total == 0) 0 else p.done.to_f32() / p.total.to_f32()
 
 # Why no job is left although a pack is missing.
 problem_in : Library, List(Handle.Pack) -> Str
@@ -606,4 +714,4 @@ problem_in = |library, wanted|
 expect fault_of("a", []) == "a"
 expect fault_of("a", [FrameStats({ allocs: 1, bytes: 1, commands_moved: False, largest: 1, cpu_ns: 1 })]) == "a"
 expect fault_of("a", [DeviceLost("gone")]) == "the GPU device was lost: gone"
-expect part({ done: 1, total: 4, failed: 0 }) == 0.25 and part({ done: 0, total: 0, failed: 0 }) == 0
+expect done_part({ done: 1, total: 4, failed: 0 }) == 0.25 and done_part({ done: 0, total: 0, failed: 0 }) == 0

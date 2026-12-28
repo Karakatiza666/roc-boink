@@ -34,6 +34,23 @@ Give `loop` a name and a type, as above. A call of `Kit.loop` inside `App.{ .. }
 
 `Kit.status` is `Loading(part)`, `Ready` or `Failed(why)`. The game stands still until it is `Ready`. A file that fails to load is in `why` with its path. `Kit.restart!` tries again.
 
+## Optional parts
+
+A part of `Kit` that a game can do without is a field of the spec, and the field holds the code of the part. A game that does not write the field does not have that code in its wasm.
+
+| Field | The game | Without the field |
+| --- | --- | --- |
+| `sounds: Speakers.take` | plays sounds for its cues | its cues are silent |
+| `rumble: Rumble.take` | shakes the gamepad | no shaking |
+| `models: Kit.draw_models` | draws models | a 3D picture gives `Failed` with the line to add. A 3D game without models writes `Kit.no_models` |
+| `packs: Kit.packs([Art.pack])` | loads packs, those in the list before it starts | a spec with `library`, or an image of a pack, gives `Failed` with the line to add. `Kit.want` puts it in `fault` |
+| `control: \|k, acts\| ..` | pauses the game or turns input contexts on, also in a pause | only the page can pause (`Kit.mode`) |
+| `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
+
+A new part of `Kit` has this form too. The compiler leaves code out only when the functions of a missing field are all that call it. It keeps both branches of a `match` on a field, and it keeps code that depends on a value, such as the tag of `picture`.
+
+The 2D game of the tests has 456 KB of wasm (188 KB with gzip) without packs and 562 KB (230 KB) with them, built with `--opt=size` for a release.
+
 ## Without a part of Kit
 
 | The game wants | It writes |

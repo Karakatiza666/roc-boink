@@ -39,7 +39,7 @@ init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| { kit: Kit.start!(ctx, if (flags == "pack") packed else Dots.spec, kit) }
 
 packed : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
-packed = { canvas: "board", picture: Stage.flat, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show, packs: [{ id: 7, ids: 1 }] }
+packed = { canvas: "board", picture: Stage.flat, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show, packs: Kit.packs([{ id: 7, ids: 1 }]) }
 
 # Save the score, then add it to the score of the game.
 save! : Io(Model) => Try({}, [Canceled])
