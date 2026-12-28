@@ -2,8 +2,8 @@
 //! packages, the other files and the CSS that they import into files of the site.
 //!
 //! esbuild is the only program that boink starts for JavaScript. It comes from the `node_modules/` of the
-//! app, and boink installs nothing. boink runs it with no shell, with fixed arguments and with an empty
-//! environment, and only when its real path is inside the app directory. The only text of the app in the
+//! app, or from `.boink/node_modules/` when `Build.roc` has the field `npm` (npm.zig). boink runs it with no shell, with fixed arguments and with an
+//! environment that has only `NODE_PATH`, and only when its real path is inside the app directory. The only text of the app in the
 //! arguments is the name of a component file, which has letters and digits only (jsfile.zig).
 //!
 //! | Mode     | esbuild writes                                                                       |
@@ -14,6 +14,7 @@
 //! | `check`  | nothing that boink uses: its messages count                                          |
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const builtin = @import("builtin");
 const diagm = @import("diag.zig");
@@ -30,6 +31,8 @@ pub const In = struct {
     /// The component files, for example `Chart.js`.
     files: []const []const u8,
     mode: Mode,
+    /// The packages are those of `npm` in `Build.roc`.
+    npm: bool = false,
 };
 
 pub const File = struct { path: []const u8, data: []const u8 };
@@ -56,10 +59,12 @@ pub const single_name = "boink_files";
 pub const single_js = "bundle.js";
 pub const single_css = "bundle.css";
 
-/// The directory with the packages of the app.
-pub fn packagesDir(a: Allocator, app_dir: []const u8) ![]const u8 {
-    return std.fs.path.join(a, &.{ app_dir, "node_modules" });
+/// The directory with the packages of the app. `npm`: those that boink installs.
+pub fn packagesDir(a: Allocator, app_dir: []const u8, npm: bool) ![]const u8 {
+    return std.fs.path.join(a, &.{ app_dir, if (npm) npm_dir else "node_modules" });
 }
+
+const npm_dir = ".boink/node_modules";
 
 const Tool = union(enum) {
     /// The real path of the program.
@@ -71,7 +76,8 @@ const Tool = union(enum) {
     outside,
 };
 
-const system = switch (builtin.os.tag) {
+/// This system, as the names of packages have it: `linux-x64`.
+pub const system = switch (builtin.os.tag) {
     .macos => "darwin",
     .windows => "win32",
     else => |t| @tagName(t),
@@ -83,9 +89,9 @@ const system = switch (builtin.os.tag) {
 const program = "@esbuild/" ++ system ++ if (builtin.os.tag == .windows) "/esbuild.exe" else "/bin/esbuild";
 
 /// The program itself and not the script in `node_modules/.bin/`, which needs Node.
-fn findTool(a: Allocator, io: Io, app_dir: []const u8) !Tool {
+fn findTool(a: Allocator, io: Io, app_dir: []const u8, npm: bool) !Tool {
     const app = try realPath(a, io, app_dir) orelse return .missing;
-    const package = try realPath(a, io, try std.fs.path.join(a, &.{ try packagesDir(a, app_dir), "esbuild" })) orelse return .missing;
+    const package = try realPath(a, io, try std.fs.path.join(a, &.{ try packagesDir(a, app_dir, npm), "esbuild" })) orelse return .missing;
     if (!isInside(package, app)) return .outside;
     // pnpm puts the packages that esbuild needs beside its real directory.
     for ([_][]const u8{ std.fs.path.dirname(package).?, try std.fs.path.join(a, &.{ package, "node_modules" }) }) |dir| {
@@ -96,8 +102,8 @@ fn findTool(a: Allocator, io: Io, app_dir: []const u8) !Tool {
 }
 
 /// Whether the app has esbuild. `boink check` bundles only then.
-pub fn hasTool(a: Allocator, io: Io, app_dir: []const u8) !bool {
-    return try findTool(a, io, app_dir) == .ok;
+pub fn hasTool(a: Allocator, io: Io, app_dir: []const u8, npm: bool) !bool {
+    return try findTool(a, io, app_dir, npm) == .ok;
 }
 
 fn realPath(a: Allocator, io: Io, path: []const u8) !?[]const u8 {
@@ -116,8 +122,8 @@ const url_types = [_][]const u8{ ".woff2", ".woff", ".ttf", ".otf", ".eot", ".sv
 
 /// Run esbuild on `in.files`, which are in the app directory.
 pub fn run(a: Allocator, io: Io, in: In) !Made {
-    var said: Said = .{ .a = a, .io = io, .app_dir = in.app_dir };
-    const tool = switch (try findTool(a, io, in.app_dir)) {
+    var said: Said = .{ .a = a, .io = io, .app_dir = in.app_dir, .npm = in.npm };
+    const tool = switch (try findTool(a, io, in.app_dir, in.npm)) {
         .ok => |path| path,
         else => |fault| {
             try said.noTool(in.files[0], fault);
@@ -149,6 +155,8 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
 
     var env: std.process.Environ.Map = .init(a);
     if (builtin.os.tag == .windows) try env.put("SystemRoot", "C:\\Windows");
+    // The rules of Node do not find this directory from the files of the app.
+    if (in.npm) try env.put("NODE_PATH", try std.fs.path.resolveAlloc(a, &.{ try std.process.currentPathAlloc(io, a), try packagesDir(a, in.app_dir, true) }));
     const ran = std.process.run(a, io, .{
         .argv = argv.items,
         .cwd = .{ .path = in.app_dir },
@@ -202,6 +210,11 @@ fn read(a: Allocator, io: Io, in: In, out_dir: []const u8, meta_text: []const u8
         const inputs = fieldOf(out, "inputs") orelse continue;
         for (inputs.object.keys(), inputs.object.values()) |file, part| {
             if (plugin_pathm.packageOf(file)) |dir| {
+                if (in.npm and !std.mem.startsWith(u8, dir, npm_dir)) {
+                    var said: Said = .{ .a = a, .io = io, .app_dir = in.app_dir };
+                    try said.fail(in.files[0], "JS IMPORT", &.{ "esbuild takes a package from `", dir, "` and not from `npm` in `Build.roc`, because that directory is above the app. Remove the package there." });
+                    return said.made();
+                }
                 // A package that the bundle has no text of needs no licence.
                 if (fieldOf(part, "bytesInOutput")) |n| if (n.integer > 0) try packages.add(a, dir);
             } else if (!std.mem.startsWith(u8, file, ".boink/")) try sources.add(a, file);
@@ -210,11 +223,11 @@ fn read(a: Allocator, io: Io, in: In, out_dir: []const u8, meta_text: []const u8
     return .{ .files = files.items, .entries = entries, .sources = sources.sorted(), .packages = packages.sorted() };
 }
 
-fn fieldOf(v: std.json.Value, name: []const u8) ?std.json.Value {
+pub fn fieldOf(v: std.json.Value, name: []const u8) ?std.json.Value {
     return if (v == .object) v.object.get(name) else null;
 }
 
-fn textOf(v: std.json.Value, name: []const u8) ?[]const u8 {
+pub fn textOf(v: std.json.Value, name: []const u8) ?[]const u8 {
     const x = fieldOf(v, name) orelse return null;
     return if (x == .string) x.string else null;
 }
@@ -228,11 +241,7 @@ pub const Names = struct {
     }
 
     pub fn sorted(n: *Names) []const []const u8 {
-        std.mem.sort([]const u8, n.list.items, {}, struct {
-            fn lt(_: void, x: []const u8, y: []const u8) bool {
-                return std.mem.lessThan(u8, x, y);
-            }
-        }.lt);
+        sortm.texts(n.list.items);
         return n.list.items;
     }
 };
@@ -276,9 +285,9 @@ fn isLicenseFile(name: []const u8) bool {
     return false;
 }
 
-const About = struct { name: ?[]const u8 = null, version: []const u8 = "", license: []const u8 = "not given" };
+pub const About = struct { name: ?[]const u8 = null, version: []const u8 = "", license: []const u8 = "not given" };
 
-fn aboutPackage(a: Allocator, io: Io, dir: []const u8) !About {
+pub fn aboutPackage(a: Allocator, io: Io, dir: []const u8) !About {
     var about: About = .{};
     const text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ dir, "package.json" }), a, .limited(16 << 20)) catch return about;
     const v = std.json.parseFromSliceLeaky(std.json.Value, a, text, .{}) catch return about;
@@ -292,19 +301,17 @@ fn aboutPackage(a: Allocator, io: Io, dir: []const u8) !About {
 
 // ---- the messages ----
 
-/// The command that installs the package `name` for the app, for a message.
-pub fn installCommand(a: Allocator, io: Io, app_dir: []const u8, name: []const u8) ![]const u8 {
-    var said: Said = .{ .a = a, .io = io, .app_dir = app_dir };
-    return said.install(name, false);
+/// The message about the package `name`, which is not in the packages of the app (`packagesDir`).
+pub fn notInstalled(a: Allocator, io: Io, app_dir: []const u8, name: []const u8, npm: bool) ![]const u8 {
+    var said: Said = .{ .a = a, .io = io, .app_dir = app_dir, .npm = npm };
+    return cat(a, &.{ "The package `", name, "` is not installed. ", try said.remedy(name, false) });
 }
 
-/// After a command in a message.
-pub const in_app = "` in the directory of the app.";
-
-const Said = struct {
+pub const Said = struct {
     a: Allocator,
     io: Io,
     app_dir: []const u8,
+    npm: bool = false,
     out: std.ArrayList(u8) = .empty,
     sources: Names = .{},
     errors: u32 = 0,
@@ -316,9 +323,9 @@ const Said = struct {
     fn noTool(s: *Said, file: []const u8, fault: Tool) !void {
         return switch (fault) {
             .ok => unreachable,
-            .missing => s.fail(file, "NPM TOOL", &.{ "A component file of this app has an `import` or is TypeScript, so boink bundles these files with esbuild, and the app has no esbuild. Run `", try s.install("esbuild", true), in_app }),
-            .no_program => s.fail(file, "NPM TOOL", &.{ "`node_modules/esbuild` has no program for this system (`" ++ program ++ "`). Install the packages again on this system, with the optional ones: `", try s.installAll(), "`." }),
-            .outside => s.fail(file, "NPM TOOL", &.{ "The esbuild in `node_modules/` is a link that leaves the directory of the app, and boink starts only a program inside it. Run `", try s.install("esbuild", true), in_app }),
+            .missing => s.fail(file, "NPM TOOL", &.{ "A component file of this app has an `import` or is TypeScript, so boink bundles these files with esbuild, and the app has no esbuild. ", try s.remedy("esbuild", true) }),
+            .no_program => s.fail(file, "NPM TOOL", &.{ "`", if (s.npm) npm_dir else "node_modules", "/esbuild` has no program for this system (`" ++ program ++ "`). Install the packages again on this system, with the optional ones: `", try s.installAll(), "`." }),
+            .outside => s.fail(file, "NPM TOOL", &.{ "The esbuild in `node_modules/` is a link that leaves the directory of the app, and boink starts only a program inside it. ", try s.remedy("esbuild", true) }),
         };
     }
 
@@ -328,14 +335,19 @@ const Said = struct {
 
     fn failAt(s: *Said, at: Place, title: []const u8, text: []const []const u8) !void {
         const src = Io.Dir.cwd().readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ s.app_dir, at.file }), s.a, .limited(16 << 20)) catch "";
-        var d: diagm.Diag = .{ .gpa = s.a, .file = at.file, .src = src };
-        if (d.report(diagm.posOf(src, at.line, at.col), title, "{s}", .{try cat(s.a, text)}) == error.OutOfMemory) return error.OutOfMemory;
-        try s.out.appendSlice(s.a, d.out.items);
+        try s.failSrc(at.file, src, diagm.posOf(src, at.line, at.col), title, text);
         if (plugin_pathm.packageOf(at.file) == null) try s.sources.add(s.a, at.file);
+    }
+
+    /// An error at the byte `pos` of `src`, the text of `file`.
+    pub fn failSrc(s: *Said, file: []const u8, src: []const u8, pos: usize, title: []const u8, text: []const []const u8) !void {
+        var d: diagm.Diag = .{ .gpa = s.a, .file = file, .src = src };
+        if (d.report(pos, title, "{s}", .{try cat(s.a, text)}) == error.OutOfMemory) return error.OutOfMemory;
+        try s.out.appendSlice(s.a, d.out.items);
         s.errors += 1;
     }
 
-    fn warn(s: *Said, file: []const u8, title: []const u8, text: []const []const u8) !void {
+    pub fn warn(s: *Said, file: []const u8, title: []const u8, text: []const []const u8) !void {
         var d: diagm.Diag = .{ .gpa = s.a, .file = file, .src = "" };
         try d.warn(0, title, "{s}", .{try cat(s.a, text)});
         try s.out.appendSlice(s.a, d.out.items);
@@ -355,6 +367,12 @@ const Said = struct {
         return true;
     }
 
+    /// How the package `name` gets into the app.
+    fn remedy(s: *Said, name: []const u8, tool: bool) ![]const u8 {
+        if (s.npm) return if (tool) "Run `boink check`, which installs it." else "Add it to `npm` in `Build.roc`.";
+        return cat(s.a, &.{ "Run `", try s.install(name, tool), "` in the directory of the app." });
+    }
+
     /// The command that adds the package `name` to the app. When `package.json` has it, only the
     /// install is missing.
     fn install(s: *Said, name: []const u8, tool: bool) ![]const u8 {
@@ -367,6 +385,7 @@ const Said = struct {
     }
 
     fn installAll(s: *Said) ![]const u8 {
+        if (s.npm) return "boink check";
         return cat(s.a, &.{ @tagName(try s.manager()), " install" });
     }
 
@@ -400,10 +419,10 @@ const Said = struct {
             &.{ "There is no file `", path, "`." }
         else if (std.mem.indexOf(u8, block, "is built into node") != null)
             &.{ "`", path, "` is a module of Node.js, and a browser does not have it." }
-        else if (try realPath(s.a, s.io, try std.fs.path.join(s.a, &.{ try packagesDir(s.a, s.app_dir), name })) != null)
+        else if (try realPath(s.a, s.io, try std.fs.path.join(s.a, &.{ try packagesDir(s.a, s.app_dir, s.npm), name })) != null)
             &.{ "The package `", name, "` is installed, and it has no `", path, "` that a file can import." }
         else
-            &.{ "The package `", name, "` is not installed. Run `", try s.install(name, false), in_app };
+            &.{ "The package `", name, "` is not installed. ", try s.remedy(name, false) };
         return s.failAt(at, "JS IMPORT", text);
     }
 };

@@ -154,6 +154,8 @@ npm install uplot @shoelace-style/shoelace
 npm install --save-dev esbuild
 ```
 
+An app without a `package.json` can name the packages in [`Build.roc`](/docs/web/assets#packages-from-buildroc) instead, and boink adds esbuild.
+
 Then import them in the component file. This function component draws with uPlot:
 
 ```js Plot.js
@@ -202,7 +204,7 @@ It can also import pictures and fonts. A component file can be TypeScript, such 
 
 ## The bundle
 
-boink never installs a package. It does not run Node.js, and it starts only the esbuild in the `node_modules/` beside `app.roc`. A `node_modules/` of a directory above the app has no effect for esbuild.
+boink installs packages only when `Build.roc` names them ([Packages from Build.roc](/docs/web/assets#packages-from-buildroc)). It starts only the esbuild of the app, without Node.js. A `node_modules/` of a directory above the app does not count.
 
 An app whose component files import nothing needs no esbuild, no npm and no Node.js. Its files go into the site as they are.
 

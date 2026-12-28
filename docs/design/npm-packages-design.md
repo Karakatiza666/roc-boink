@@ -272,9 +272,7 @@ Left out: updates of versions and packages from other places than a registry. `t
 
 ## 10. Not verified
 
-- All tools on Windows and macOS. On Windows, `npm`, `pnpm` and `yarn` are `.cmd` files, which need another start than a program.
-- The oldest accepted version of each tool. Its source has the option for the age, but only the newer versions of section 2 were run.
-- `npm: Pnpm([...])` with roc. It is a normal tag, but no `Build.roc` with it was compiled.
-- How the tools treat hostile archives, and the settings of a home directory.
+- All tools on Windows and macOS. On Windows, `npm`, `pnpm` and `yarn` are `.cmd` files. Zig starts them with cmd.exe.
+- How the tools treat hostile archives.
 - The URL rules with a base path and the export are a plan from the source, not a trial.
 - pnpm's links with a real pnpm project, and an imported SVG on Blitz.

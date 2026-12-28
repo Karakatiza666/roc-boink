@@ -28,6 +28,7 @@
 //!   boink dev [dev options] [build options] [app.roc]   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const builtin = @import("builtin");
 const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
@@ -55,6 +56,7 @@ const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const bundlem = @import("bundle.zig");
+const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const exportm = @import("export.zig");
@@ -73,8 +75,9 @@ pub const parse = @import("parse.zig");
 
 const usage =
     "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
-    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
+    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
+    \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
@@ -115,6 +118,8 @@ const Ctx = struct {
     /// What a web build writes: the `web` of the app's `Build.roc` (RT16a), checked; the
     /// default (a site in `dist`, base `/`, Path URLs) when it has none.
     web: pluginm.Web = .{},
+    /// `Build.roc` has the field `npm`: boink installs the packages of the app.
+    build_npm: bool = false,
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
@@ -524,17 +529,18 @@ fn loadWeb(ctx: *Ctx) !bool {
         else => return e,
     }) orelse return false;
     defer loaded.finish();
-    setWeb(ctx, loaded.web);
+    setBuild(ctx, loaded);
     return true;
 }
 
 const Statics = struct { app: staticm.App, found: staticm.Result };
 
-/// What a web build writes, from `Build.roc`.
-fn setWeb(ctx: *Ctx, web: pluginm.Web) void {
-    ctx.web = web;
+/// What `Build.roc` says about the web build and the packages.
+fn setBuild(ctx: *Ctx, loaded: runnerm.Loaded) void {
+    ctx.web = loaded.web;
     ctx.web_known = true;
-    if (web.exports) ctx.exports = true;
+    if (loaded.web.exports) ctx.exports = true;
+    ctx.build_npm = loaded.npm != null;
 }
 
 /// The app being checked, for NEAR NAME (near.zig `belongs`): none when its file is a package.
@@ -611,7 +617,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
-    setWeb(ctx, loaded.web);
+    setBuild(ctx, loaded);
     var table = try pluginTable(ctx) orelse return 1;
     const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
@@ -671,7 +677,7 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
     defer if (loaded) |l| l.finish();
     if (loaded) |l| {
         ctx.plugins = l.plugins;
-        setWeb(ctx, l.web);
+        setBuild(ctx, l);
         if (!ctx.exports) return text;
     }
     const all = try staticApp(ctx, app, file, null) orelse return null;
@@ -860,7 +866,7 @@ fn boinkFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
         if (e.kind == .file or e.kind == .sym_link) if (std.mem.endsWith(u8, e.name, ".boink"))
             try files.append(ctx.a, if (std.mem.eql(u8, dir_path, ".")) try ctx.a.dupe(u8, e.name) else try std.fs.path.join(ctx.a, &.{ dir_path, e.name }));
     }
-    std.mem.sort([]const u8, files.items, {}, lessStr);
+    sortm.texts(files.items);
     return files;
 }
 
@@ -873,10 +879,6 @@ fn sameFile(ctx: *Ctx, path: []const u8, data: []const u8) !bool {
 fn writeIfChanged(ctx: *Ctx, path: []const u8, data: []const u8) !void {
     if (try sameFile(ctx, path, data)) return;
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = data });
-}
-
-fn lessStr(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.lessThan(u8, x, y);
 }
 
 fn compileFile(ctx: *Ctx, path: []const u8) !?gen.Output {
@@ -1439,7 +1441,7 @@ fn withApp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !?[]const [:0
     try ctx.err.appendSlice(ctx.a, found.line);
     if (found.path == null) {
         const tail: []const u8 = if (std.mem.eql(u8, sub, "run")) " [app args]" else "";
-        try ctx.err.print(ctx.a, "usage: boink {s} [--roc=<roc>] [--target=<target>] [roc options] [app.roc]{s}\n", .{ sub, tail });
+        try ctx.err.print(ctx.a, "usage: boink {s} [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc]{s}\n", .{ sub, tail });
         return null;
     }
     if (found.line.len == 0) return args;
@@ -1792,6 +1794,7 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         .dynamics = dynamics,
         .check = plan.check,
         .npm = ctx.npm,
+        .build_npm = ctx.build_npm,
     };
     if (ctx.web.exports) {
         const done = try endExport(ctx, true) orelse return 1;
@@ -1951,6 +1954,7 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
         .check = plan.check,
         .dev = true,
         .npm = if (ctx.web.shape == .single) null else ctx.npm,
+        .build_npm = ctx.build_npm,
     });
     try ctx.err.appendSlice(ctx.a, made.messages);
     try devm.writeSources(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ plan.app_dir, ".boink", std.fs.path.stem(plan.app) }), made.sources, made.errors > 0);
@@ -1987,6 +1991,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var tail: []const []const u8 = &.{};
     var dev_keep = false;
     var no_plugins = false;
+    var locked = false;
     var check_stage = std.mem.eql(u8, sub, "check");
     var user_dep = false;
     var headless = false;
@@ -2003,6 +2008,10 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         }
         if (std.mem.eql(u8, x, "--no-plugins")) {
             no_plugins = true;
+            continue;
+        }
+        if (std.mem.eql(u8, x, "--locked")) {
+            locked = true;
             continue;
         }
         // `boink build --check`: the check stage of a web app (stage.zig).
@@ -2107,7 +2116,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
-    setWeb(ctx, loaded.web);
+    setBuild(ctx, loaded);
+    if (!no_plugins and !try npmm.prepare(ctx.a, ctx.io, &ctx.err, .{ .app_dir = app_dir, .wanted = loaded.npm, .env = ctx.env, .locked = locked, .remind = ctx.site != null and !dev_keep })) return 1;
     const site = ctx.site != null;
     if (ctx.site) |plan| if (ctx.web.exports) {
         // `boink dev` elsewhere shows the app as without `.export`.
@@ -2246,8 +2256,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
-    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir)) {
-        const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check });
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
+        const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
         if (b.errors > 0) return 1;
     }
@@ -4382,6 +4392,8 @@ test {
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("pkgfile.zig");
+    _ = npmm;
+    _ = sortm;
     _ = @import("macosgpu.zig");
     _ = @import("dvuigpu.zig");
     _ = @import("dvuidev.zig");

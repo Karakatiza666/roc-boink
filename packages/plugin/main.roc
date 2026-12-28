@@ -4,7 +4,7 @@
 ## with the `Web` builder. A plugin package and `Build.roc` import it as `plugin`; the boink
 ## plugin platform (platforms/plugin) runs the hooks.
 package
-	[BoinkPlugin, Build, Web]
+	[BoinkPlugin, Build, Npm, Web]
 	{
 		roc: "nightly-2026-12-16-0107675",
 	}

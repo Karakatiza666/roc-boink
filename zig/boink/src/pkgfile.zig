@@ -17,6 +17,7 @@
 //! |-------------|---------------------------------------------------------------------------|
 //! | NPM FILE    | the package or the file is not there                                      |
 //! | NPM PATH    | the path is no file of a package, or it is not whole in one string        |
+//! | NPM MISSING | the editor: the package is not in `.boink/node_modules/` (a warning)      |
 //! | NPM REMOTE  | a stylesheet of a package loads a file from another host (a warning)       |
 
 const std = @import("std");
@@ -65,6 +66,8 @@ pub const File = struct {
 const Fault = struct { title: []const u8, text: []const u8 };
 const no_file = "NPM FILE";
 const no_path = "NPM PATH";
+/// In the editor, which installs nothing.
+const not_yet = "NPM MISSING";
 
 /// boink reads a named file whole.
 const max_size: u64 = 256 << 20;
@@ -114,8 +117,8 @@ pub const Store = struct {
             .no_package => |dir| {
                 try s.missing(path);
                 const name = plugin_pathm.packageName(dir[std.mem.lastIndexOf(u8, dir, part ++ "/").? + part.len + 1 ..]);
-                if (dir[0] == '.') return s.bad(no_file, &.{ "The package `", name, "` is not in `.boink/node_modules/`." });
-                return s.bad(no_file, &.{ "The package `", name, "` is not installed. Run `", try bundlem.installCommand(s.a, s.io, s.app_dir, name), bundlem.in_app });
+                if (s.mode == .look and dir[0] == '.') return s.bad(not_yet, &.{ "The package `", name, "` is not here yet. Run `boink check`." });
+                return s.bad(no_file, &.{try bundlem.notInstalled(s.a, s.io, s.app_dir, name, dir[0] == '.')});
             },
             .no_file => |dir| {
                 try s.missing(path);
@@ -216,7 +219,7 @@ pub const Store = struct {
             try s.takeFile(path, raw);
         switch (taken) {
             .again => return empty_css,
-            .file => |f| return try s.url(f, prefix, r.tail),
+            .file => |f| return try s.url(f, prefix, try cssTail(s.a, r.tail)),
             .bad => |f| {
                 // Nobody but the author of the package can correct its stylesheet, and a browser goes on
                 // without the file.
@@ -319,6 +322,19 @@ fn unescape(a: Allocator, text: []const u8) ![]const u8 {
     if (find(text, 0, "\\") == text.len) return text;
     var out: std.ArrayList(u8) = .empty;
     for (text, 0..) |c, i| if (c != '\\' or i + 1 == text.len or std.ascii.isHex(text[i + 1])) try out.append(a, c);
+    return out.items;
+}
+
+/// The tail `text` of a reference (after `unescape`) for a CSS string between `"`. A `\` before a hex digit is
+/// a code that the string can have too.
+fn cssTail(a: Allocator, text: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (text, 0..) |c, i| try out.appendSlice(a, switch (c) {
+        '"' => "%22",
+        '\n', '\r', 0x0c => "%0A",
+        '\\' => if (i + 1 < text.len and std.ascii.isHex(text[i + 1])) "\\" else "%5C",
+        else => text[i..][0..1],
+    });
     return out.items;
 }
 
@@ -667,7 +683,10 @@ const P = struct {
         if (p.in.schema != &schemam.html and !eql(u8, p.in.schema.name, schemam.html.name)) return p.fail(at, no_path, "Only a site has the files of npm packages. On this platform, import the file in the `<script>`: `import \"node_modules/...\" as picture : List(U8)`.");
         return switch (try attrText(p.in.files.store, .{ .dir = p.in.files.dir, .prefix = p.in.files.prefix }, value, list)) {
             .same => null,
-            .bad => |f| p.fail(at, f.title, f.text),
+            .bad => |f| if (f.title.ptr == not_yet.ptr) {
+                try p.in.diag.warn(at, f.title, "{s}", .{f.text});
+                return null;
+            } else p.fail(at, f.title, f.text),
             .text => |new| new,
         };
     }
@@ -678,11 +697,11 @@ const P = struct {
         var start: ?u32 = null;
         for (e.toks) |t| {
             if (t.kind != .str) continue;
-            const value = try p.literal(t) orelse continue;
+            if (try p.literal(t) == null) continue;
             const s = p.out.items[t.start..t.end];
             // A piece beside a `${...}`, or a line of a multiline string.
             if (s.len < 2 or s[0] != '"' or s[s.len - 1] != '"') return p.apart(t.start);
-            const new = try p.changed(t.start, value, list) orelse continue;
+            const new = try p.changed(t.start, s[1 .. s.len - 1], list) orelse continue;
             if (start == null) start = p.end();
             try p.in.diag.copyTail(&p.out, from, t.start);
             try p.in.diag.addTail(&p.out, t.start, try quoted(p.a, new));
@@ -908,7 +927,7 @@ test "the messages about a file that is not there" {
         .{ "node_modules/@a/i/dist/clouds.svg", "The package `@a/i` has no file `dist/clouds.svg`." },
         .{ "node_modules/@a/i/src/sun.svg", "The package `@a/i` has no file `src/sun.svg`." },
         .{ "node_modules/@a/j/sun.svg", "The package `@a/j` is not installed. Run `npm install @a/j` in the directory of the app." },
-        .{ ".boink/node_modules/@a/j/sun.svg", "The package `@a/j` is not in `.boink/node_modules/`." },
+        .{ ".boink/node_modules/@a/j/sun.svg", "The package `@a/j` is not installed. Add it to `npm` in `Build.roc`." },
     }) |c| {
         var s = testStore(a, t.app, .site);
         try std.testing.expectEqualStrings(c[1], (try s.takeFile(c[0], c[0])).bad.text);
@@ -939,6 +958,16 @@ test "a stylesheet of a package ships with its files" {
     const font = try nameOf(a, "a.woff2", "app/node_modules/f/a.woff2");
     try std.testing.expectEqualStrings(try cat(a, &.{ "a{src:url(\"", font, "\") format('woff2')}" }), try css(a, &t, &s, "a{src:url(../a.woff2) format('woff2')}"));
     try std.testing.expectEqual(@as(usize, 2), s.files.items.len);
+    // The query and the fragment stay inside the string.
+    const pic = try nameOf(a, "b.svg", "app/node_modules/f/css/b.svg");
+    for ([_][2][]const u8{
+        .{ "url('b.svg#a\"b')", "#a%22b" },
+        .{ "url(b.svg?a\\\"b#c)", "?a%22b#c" },
+        .{ "url(b.svg#\\22 b)", "#\\22 b" },
+        .{ "url('b.svg#a\\\\')", "#a%5C" },
+        .{ "url(b.svg#a\nb)", "#a%0Ab" },
+        .{ "url(\"b.svg?a'b c\")", "?a'b c" },
+    }) |c| try std.testing.expectEqualStrings(try cat(a, &.{ "a{b:url(\"", pic, c[1], "\")}" }), try css(a, &t, &s, try cat(a, &.{ "a{b:", c[0], "}" })));
     // The name has the hash of the new text, so a new font gives a new name.
     try std.testing.expectEqualStrings(try nameOf(a, "f.css", s.files.items[1].data), s.files.items[1].name);
     for ([_][]const u8{ "a{}", "a{b:url(data:x,y)}", "a{b:url(#x)}", "a{b:url(/x.svg)}", "a{b:url()}" }) |same| try std.testing.expectEqualStrings(same, try css(a, &t, &s, same));
@@ -978,8 +1007,9 @@ test "www/index.html: the attributes of tags, and no other text" {
         .{ "<LINK HREF = '" ++ p ++ "' >", "<LINK HREF = @ >" },
         .{ "<img alt=\"a > b\" src=" ++ p ++ ">", "<img alt=\"a > b\" src=@>" },
         .{ "<img src=" ++ p, "<img src=@" },
+        .{ "<img src='" ++ p ++ "#a\"b&amp;c\\'>", "<img src=\"_boink/%#a&quot;b&amp;c\\\">" },
         .{ "<title><img src=" ++ p ++ "></title><img src=" ++ p ++ ">", "<title><img src=" ++ p ++ "></title><img src=@>" },
-    }) |c| try std.testing.expectEqualStrings(try sitem.replaceAll(a, c[1], "@", url), try html(&s, "www/index.html", c[0], "_boink/"));
+    }) |c| try std.testing.expectEqualStrings(try sitem.replaceAll(a, try sitem.replaceAll(a, c[1], "@", url), "%", try nameOf(a, "a.svg", "app/node_modules/i/a.svg")), try html(&s, "www/index.html", c[0], "_boink/"));
     for ([_][]const u8{
         "",
         "<",
@@ -1044,6 +1074,8 @@ test "the attributes of a template" {
         .{ "<img src={if dark \"" ++ p ++ "\" else \"x.svg\"}>", "if dark \"@\" else \"x.svg\"" },
         .{ "<img src={[\"" ++ p ++ "\", \"" ++ p ++ "\"].first() ?? \"\"}>", "[\"@\", \"@\"].first() ?? \"\"" },
         .{ "<img srcset=\"" ++ p ++ " 1x\">", "@ 1x" },
+        .{ "<img src='" ++ p ++ "#a\"b\\'>", "@#a&quot;b\\" },
+        .{ "<img src={\"" ++ p ++ "#a\\\"b\\\\\"}>", "\"@#a\\\"b\\\\\"" },
         // The value stays.
         .{ "<img alt=\"" ++ p ++ "\">", p },
         .{ "<img src={icon}>", "icon" },

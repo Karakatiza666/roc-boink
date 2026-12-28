@@ -82,6 +82,7 @@ const foldersm = @import("folders.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const mainm = @import("main.zig");
 const bundlem = @import("bundle.zig");
+const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
@@ -352,6 +353,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         if (e == error.DevStop) return if (interrupt.hit()) 0 else dev.rem.?.code;
         return e;
     };
+    if (dev.stopped) return 1;
     var app_stamp = stamp(io, app_dir, &dev.watch);
     // The other files of the last good build: after a failed build, templates alone do not decide.
     var good_other = app_stamp.other;
@@ -509,6 +511,8 @@ const Dev = struct {
     /// changed only pages is good, and the page keeps the number of the one that made its wasm.
     builds: u32 = 0,
     good: u32 = 0,
+    /// The first build failed at the npm packages (npm.zig `stops`): the session ends.
+    stopped: bool = false,
     /// The host shows a failed build's report.
     failed: bool = false,
     /// Level-2 changes sent.
@@ -707,19 +711,20 @@ const Dev = struct {
         // roc crashed (main.zig `rocCode`): the report of `boink check`, then the crash line.
         if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
+        d.stopped = d.good == 0 and npmm.stops(text);
         return d.post(.{ .fail = text });
     }
 
     /// The report of a good build. A clean one says nothing; one with warnings goes to the terminal.
     fn warn(d: *Dev, report: []const u8) !void {
-        if ((std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null or std.mem.indexOf(u8, report, "STATIC SCRIPT") != null) and
+        if ((std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null or std.mem.indexOf(u8, report, "STATIC SCRIPT") != null or std.mem.indexOf(u8, report, "NPM LEFT") != null) and
             std.mem.trim(u8, report, " \n\r\t").len > 0)
         {
             return say(d.io, "{s}", .{report});
         }
         // boink build's own lines (a model with no codec) go to the terminal too.
         var lines = std.mem.splitScalar(u8, report, '\n');
-        while (lines.next()) |l| if (std.mem.startsWith(u8, l, "boink dev: ")) try say(d.io, "{s}\n", .{l});
+        while (lines.next()) |l| if (std.mem.startsWith(u8, l, "boink dev: ") or std.mem.startsWith(u8, l, npmm.op ++ ": ")) try say(d.io, "{s}\n", .{l});
     }
 
     fn hasPages(d: *Dev, a: std.mem.Allocator) !bool {
@@ -1094,19 +1099,20 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     }
     // The files in directories that a component file imports, and the packages, whose install is a new build.
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, sources_file }), a, .limited(1 << 20))) |text| {
-        try code.append(a, try bundlem.packagesDir(a, app_dir));
+        for ([_]bool{ false, true }) |npm| try code.append(a, try bundlem.packagesDir(a, app_dir, npm));
         var files = std.mem.tokenizeScalar(u8, text, '\n');
         while (files.next()) |f| if (std.mem.indexOfScalar(u8, f, '/') != null) try code.append(a, try std.fs.path.join(a, &.{ app_dir, f }));
     } else |_| {}
     // The files of packages that the templates name, and the packages, one of which can be missing.
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, npm_file }), a, .limited(16 << 20))) |text| {
-        try code.append(a, try bundlem.packagesDir(a, app_dir));
+        for ([_]bool{ false, true }) |npm| try code.append(a, try bundlem.packagesDir(a, app_dir, npm));
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
         while (lines.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| try code.append(a, try std.fs.path.join(a, &.{ app_dir, l[tab + 1 ..] }));
     } else |_| {}
     w.code = code.items;
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;
     for ((try runnerm.sources(a, io, app_dir, build_src)).files) |f| try code.append(a, f.path);
+    if (std.mem.indexOf(u8, build_src, npmm.op ++ ":") != null) try npmm.lockFiles(a, app_dir, &code);
     for (try runnerm.pinSites(a, build_src)) |site| try code.append(a, try std.fs.path.join(a, &.{ app_dir, site.path }));
     w.code = code.items;
     const pdir = try std.fs.path.join(a, &.{ stage_dir, "plugins" });

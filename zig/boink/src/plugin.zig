@@ -125,6 +125,8 @@ pub const Info = struct {
 pub const Configured = struct {
     ok: bool,
     plugins: []const Info = &.{},
+    /// The requests that the runner knows, of those that not each version has.
+    ops: []const []const u8 = &.{},
     plugin: ?[]const u8 = null,
     @"error": ?[]const u8 = null,
 };
