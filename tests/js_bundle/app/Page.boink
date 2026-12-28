@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import Lines
+import Twin
+import Late
+import Plain
+
+Model : { n : U64, late : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 1, late: Bool.False }
+</script>
+
+<main>
+	<Lines id="lines" n={n} />
+	<Twin id="twin" n={n} />
+	<Plain id="plain" n={n} />
+	{#if late}
+		<Late id="late" n={n} />
+	{/if}
+	<button id="add" onclick={|_| n = n + 1}>Add</button>
+	<button id="show" onclick={|_| late = Bool.True}>Show</button>
+</main>

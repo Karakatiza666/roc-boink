@@ -55,6 +55,7 @@ names = |rows| Str.join_with(rows.map(|r| r.name), ",")
 	<x-text id="number" bind:value={level}></x-text>
 	<x-switch id="bound" bind:checked={on} bind:level={level}>Dark</x-switch>
 	<x-switch id="event" checked={on} onx-change|checked={|v| on = v} onx-change|level|stop={|v| level = v}></x-switch>
+	<x-switch id="mixed" checked={on} bind:level={level} onx-change|checked={|v| on = v}></x-switch>
 	<x-grid id="grid" items={rows} bind:selected-items={picked} onactive-item-changed|detail.value={|row| last = row.name}></x-grid>
 	<x-panel id="panel" class="of-view" title="Title" bind:open={open}>
 		<i>Text {name}</i>

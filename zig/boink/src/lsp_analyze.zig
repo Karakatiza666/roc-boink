@@ -1734,8 +1734,10 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
             while (s > 0 and (isWord(src[s - 1]) or src[s - 1] == '.')) s -= 1;
             const name = src[s..we];
             if (name.len > 0 and std.ascii.isUpper(name[0])) if (an.module(name)) |m| try out.append(a, fileStart(m)) else {
-                const path = try std.fmt.allocPrint(a, "{s}/{s}.js", .{ an.dir, name });
-                if (an.read(path)) |text| try out.append(a, .{ .path = path, .range = rangeOf(text, 0, 0) });
+                for (jsfilem.extensions) |ext| {
+                    const path = try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ an.dir, name, ext });
+                    if (an.read(path)) |text| try out.append(a, .{ .path = path, .range = rangeOf(text, 0, 0) });
+                }
             };
         },
         .attr_name => |t| {

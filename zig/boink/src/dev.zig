@@ -80,6 +80,7 @@ const runnerm = @import("runner.zig");
 const foldersm = @import("folders.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const mainm = @import("main.zig");
+const bundlem = @import("bundle.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
@@ -994,6 +995,27 @@ pub const Watch = struct {
     code: []const []const u8 = &.{},
 };
 
+/// The files in the bundle of the component files (bundle.zig), a line for each: `<stage>/js-files`.
+const sources_file = "js-files";
+
+/// Record `sources` for `watchOf`. After a failed build the files of the last good one stay, because
+/// the messages name only some of the files.
+pub fn writeSources(a: std.mem.Allocator, io: Io, stage_dir: []const u8, sources: []const []const u8, failed: bool) !void {
+    const path = try std.fs.path.join(a, &.{ stage_dir, sources_file });
+    const cwd = Io.Dir.cwd();
+    var text: std.ArrayList(u8) = .empty;
+    if (failed) try text.appendSlice(a, cwd.readFileAlloc(io, path, a, .limited(1 << 20)) catch "");
+    // Each line stands between two line breaks, so the search finds a whole line only.
+    if (text.items.len == 0) try text.append(a, '\n');
+    for (sources) |f| {
+        const line = try std.mem.concat(a, u8, &.{ "\n", f, "\n" });
+        if (std.mem.indexOf(u8, text.items, line) == null) try text.appendSlice(a, line[1..]);
+    }
+    if (text.items.len == 1) return cwd.deleteFile(io, path) catch {};
+    try cwd.createDirPath(io, stage_dir);
+    try cwd.writeFile(io, .{ .sub_path = path, .data = text.items });
+}
+
 pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []const u8) !Watch {
     var w: Watch = .{};
     const cwd = Io.Dir.cwd();
@@ -1032,6 +1054,12 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
             }
         }
     }
+    // The files in directories that a component file imports, and the packages, whose install is a new build.
+    if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, sources_file }), a, .limited(1 << 20))) |text| {
+        try code.append(a, try bundlem.packagesDir(a, app_dir));
+        var files = std.mem.tokenizeScalar(u8, text, '\n');
+        while (files.next()) |f| if (std.mem.indexOfScalar(u8, f, '/') != null) try code.append(a, try std.fs.path.join(a, &.{ app_dir, f }));
+    } else |_| {}
     w.code = code.items;
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;
     for ((try runnerm.sources(a, io, app_dir, build_src)).files) |f| try code.append(a, f.path);
@@ -1410,4 +1438,24 @@ test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app di
     // A package of a package of the build is code of the plugins: a build.
     try tmp.dir.writeFile(io, .{ .sub_path = "deep/main.roc", .data = "package [] {} # 2\n" });
     try std.testing.expect(s2.other != stamp(io, app_dir, &w).other);
+}
+
+test "writeSources: a failed build keeps the files of the last good one, each file once" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const record = struct {
+        fn of(d: std.testing.TmpDir, al: std.mem.Allocator) ?[]const u8 {
+            return d.dir.readFileAlloc(std.testing.io, sources_file, al, .limited(1 << 10)) catch null;
+        }
+    }.of;
+    try writeSources(a, io, dir, &.{ "Chart.js", "other/lib/a.js" }, false);
+    for (0..2) |_| try writeSources(a, io, dir, &.{ "Chart.js", "lib/a.js" }, true);
+    try std.testing.expectEqualStrings("\nChart.js\nother/lib/a.js\nlib/a.js\n", record(tmp, a).?);
+    try writeSources(a, io, dir, &.{}, false);
+    try std.testing.expect(record(tmp, a) == null);
 }

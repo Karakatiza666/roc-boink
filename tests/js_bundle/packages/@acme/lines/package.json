@@ -1,0 +1,1 @@
+{ "name": "@acme/lines", "version": "1.2.3", "license": "MIT", "type": "module", "exports": { ".": "./index.js", "./lines.css": "./lines.css" } }

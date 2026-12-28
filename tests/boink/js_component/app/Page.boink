@@ -5,6 +5,7 @@ import Late
 import Later
 import Lost
 import Named
+import Slow
 import Thrower
 import Wrap
 
@@ -57,6 +58,7 @@ init! = |_flags, _ctx| {
 	<Wrap bind:value={text} />
 	<div id="thrower"><Thrower n={n} bind:text={text}><p>fallback {n.to_str()}</p></Thrower></div>
 	<div id="named"><Named><p>named fallback</p></Named></div>
+	<Slow>slow</Slow>
 	{#if late}
 		<div id="late"><Late n={n}>wait</Late><Lost>lost</Lost></div>
 		<div id="later"><Later>later fallback</Later></div>

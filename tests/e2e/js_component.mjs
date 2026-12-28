@@ -32,7 +32,7 @@ page.on('console', (m) => m.type() !== 'info' && errors.push(m.text()));
 let fails = 0;
 async function is(what, probe, want) {
   let got;
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 400; i++) {
     try {
       got = await probe();
     } catch (e) {
@@ -86,6 +86,7 @@ if (app === 'cases') {
   // Roc writes the fields in the order of their names.
   const first = { count: 3, flag: true, label: long, ratio: 0.5, small: 1, tag: { Rgb: [1, 2] }, text: 'a "b"\n<c>' };
 
+  await is('an element that a lazy loader defines after the load is no error', async () => [await page.evaluate(() => !!customElements.get('slow-tag')), errors.filter((e) => e.includes('JS TAG'))], [true, []]);
   await is('the start has all props, each with its value', log(long), [start(first)]);
   await is('its element has the id, the classes and `data-x`', () => page.locator('#echo').evaluate((n) => [n.localName, n.className, n.dataset.x, n.checkVisibility()]), ['boink-js', 'wide', '1', true]);
   await is('a default export that is a variable', text('#named p'), 'named fallback');

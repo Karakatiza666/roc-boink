@@ -394,6 +394,7 @@ JavaScript components (docs/design/js-components-design.md). `import Chart` with
 | `onjs` | The event of `send`. Its data has a line `name JSON` for each value. The act decodes each one and writes the binds in one step (`Js.sent`) |
 | The content between the tags | The children of `<boink-js>`. A shadow root shows them, or `node`, which stands beside them |
 | `boink dev` | The boot names each file with a hash of its text, so an edit is a new boot also where only the pages of an export are new |
+| The bundle | When a component file in use has an import or is `.ts`, site.zig gives all files in use to `bundle.zig`, which runs the esbuild of the app: the native program, by its real path inside the app directory, with no shell, fixed arguments and an empty environment. The boot loads the stylesheet of a file before the file. `.boink/<app>/js-files` has the files of the bundle, which `boink dev` watches together with `node_modules/` |
 
 Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
 
