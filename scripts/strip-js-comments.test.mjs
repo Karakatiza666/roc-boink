@@ -36,15 +36,15 @@ test('runtime.js: no added or changed line, the dev start line kept, valid, a fi
   const src = readFileSync(path.join(www, 'runtime.js'), 'utf8');
   const out = strip(src);
   assert.ok(out.length < src.length);
-  // Every line of the output is a line of the input, in order (runtime.js has no comment after code).
-  const lines = src.split('\n');
+  // Every line of the output is a line of the input less its indentation, in order (runtime.js has no comment after code).
+  const lines = src.split('\n').map((l) => l.trimStart());
   let k = 0;
   for (const l of out.split('\n')) {
     while (k < lines.length && lines[k] !== l) k++;
     assert.ok(k++ < lines.length, `a line not in runtime.js: ${l}`);
   }
-  // devserve.zig puts the kept model before this line (a check bundle's runtime.js, never this file).
-  assert.ok(out.includes('  guarded(() => x.start(fp, fl, hydrating));\n'));
+  // devserve.zig puts the kept model before this line of the source (never of the stripped file).
+  assert.ok(src.includes('  guarded(() => x.start(fp, fl, hydrating));\n'));
   assert.equal(strip(out), out);
   assert.equal(tokenize(out).filter((t) => t.type === 'comment').length, 0);
   const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: out, encoding: 'utf8' });
@@ -63,21 +63,39 @@ function babel() {
   if (!existsSync(BABEL)) throw new Error(`the Babel oracle moved: no ${BABEL} in Playwright ${JSON.parse(readFileSync(path.join(PLAYWRIGHT, 'package.json'), 'utf8')).version}: update BABEL in scripts/strip-js-comments.test.mjs`);
   const { babelParse } = createRequire(import.meta.url)(BABEL);
   if (typeof babelParse !== 'function') throw new Error(`the Babel oracle moved: ${BABEL} has no babelParse: update scripts/strip-js-comments.test.mjs`);
-  return (src) => babelParse(src, 'oracle.mjs', true).comments.map((c) => [c.start, c.end]);
+  return (src) => babelParse(src, 'oracle.mjs', true);
 }
 
-test('the comment ranges are Babel\'s', (t) => {
-  const parse = babel();
+// The texts of a program as Babel reads them: strings, pieces of templates, regular expressions.
+function texts(ast) {
+  const out = [];
+  const walk = (n) => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!n || typeof n.type !== 'string') return;
+    if (n.type === 'StringLiteral' || n.type === 'DirectiveLiteral') out.push(n.value);
+    else if (n.type === 'TemplateElement') out.push(n.value.raw);
+    else if (n.type === 'RegExpLiteral') out.push(`/${n.pattern}/${n.flags}`);
+    for (const k of Object.keys(n)) if (!/Comments$|^loc$|^extra$|^tokens$/.test(k)) walk(n[k]);
+  };
+  walk(ast.program);
+  return out;
+}
+
+test('the comment ranges and the texts are Babel\'s', (t) => {
+  const ast = babel();
+  const parse = ast && ((src) => ast(src).comments.map((c) => [c.start, c.end]));
   if (!parse) {
     console.error('strip-js-comments.test: skipped (not passed): the Babel oracle case, no Playwright in tools/ (scripts/fetch-tools.sh)');
     return t.skip('no Playwright in tools/');
   }
   const ours = (src) => tokenize(src).filter((x) => x.type === 'comment').map((x) => [x.start, x.end]);
   for (const [name, input] of cases) assert.deepEqual(ours(input), parse(input), name);
+  for (const [name, input, output] of cases) assert.deepEqual(texts(ast(output)), texts(ast(input)), name);
   for (const f of files) {
     const src = readFileSync(f, 'utf8');
     assert.deepEqual(ours(src), parse(src), f);
     assert.deepEqual(parse(strip(src)), [], `${f}: Babel finds a comment in the output`);
+    assert.deepEqual(texts(ast(strip(src))), texts(ast(src)), `${f}: a text differs`);
   }
 });
 
@@ -86,6 +104,8 @@ test('the comment ranges are Babel\'s', (t) => {
 const mutants = [
   ['a string ends at // (its text eaten as a comment)', 'for (i++; src[i] !== c; i++) {', "for (i++; src[i] !== c && !src.startsWith('//', i); i++) {"],
   ['a regex class is not read (a / in it ends the regex)', "else if (src[i] === '[') cls = true;", ''],
+  ['the indentation goes in templates and strings too', 'out = dedent(out + src.slice(at));', "out = (out + src.slice(at)).replace(/^[ \\t]+/gm, '');"],
+  ['the indentation stays', 'out = dedent(out + src.slice(at));', 'out += src.slice(at);'],
   ['a template reads no ${', "else if (c === '$' && src[i + 1] === '{')", 'else if (false)'],
 ];
 for (const [what, old, neu] of mutants) {

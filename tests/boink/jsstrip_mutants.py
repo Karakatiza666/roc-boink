@@ -8,6 +8,8 @@ F = "zig/boink/src/jsstrip.zig"
 muts = [
     ("strip-regex: a / after the ) of if (...) is division", 'oneOf(b.value, &.{ "if", "while", "for", "with" })', "oneOf(b.value, &.{})"),
     ("strip-template: ${ does not nest", "try l.stack.append(l.a, .{ .open = .dollar });", ""),
+    ("strip-indent: the indentation after a line break stays", "start = isLt(c.c);", "start = false;"),
+    ("strip-indent: the blanks in a line go", "        at += value.len;\n        start = false;", "        at += value.len;\n        start = true;"),
     ("strip-keep: /*! is stripped", 'startsWith(u8, s, "/*!") or ', ""),
 ]
 DRIVER = """const std = @import("std");
