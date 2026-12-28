@@ -86,7 +86,7 @@ RenderPage :: [].{
 		color_targets: [{ format: Rgba8, blend: Replace }],
 	}
 
-	tinted_shape : [Replace, Alpha, Add] -> Render.Shape
+	tinted_shape : [Replace, Alpha, Premultiplied, Add] -> Render.Shape
 	tinted_shape = |blend| {
 		contract: 1,
 		source: tinted,
