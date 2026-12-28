@@ -1155,7 +1155,7 @@ The web check host and the DVUI spec hosts count each turn of a frame loop (`mai
 | `moved` | turns whose command list has another data pointer or capacity than the list before |
 | `shared` | turns whose command list is not held exactly twice at return (the model and `out`); a list that the compiler made at build time counts |
 
-The next turn gets the counts of the last one as the report `FrameStats({ allocs, bytes, commands_moved })`. The web check host also runs the capture check (`expect-law`) after each turn. The bytes and counts differ between `--opt=speed` and `--opt=dev`, so a limit is better as `max N`.
+The next turn gets the counts of the last one as the report `FrameStats({ allocs, bytes, commands_moved })`. The web check host also runs the capture check (`expect-law`) after each turn. The walk of the model runs only when a reply started or a part of the model has more holders than at the last walk, and every 60 turns. The bytes and counts differ between `--opt=speed` and `--opt=dev`, so a limit is better as `max N`.
 
 The Blitz spec host counts the same turns (platforms/blitz/host/src/framestats.rs) since perf-010 T6. It has no `state-lists`.
 

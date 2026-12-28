@@ -335,7 +335,7 @@ const Web = struct {
         if (DEBUG) updateEnd();
     }
     pub inline fn checked() void {
-        if (DEBUG and E.CHECK) dbgCapture();
+        if (DEBUG and E.CHECK) dbgCapture(true);
     }
 };
 
@@ -457,7 +457,7 @@ export fn start(flags_ptr: usize, flags_len: usize, hydrate: u32) void {
     E.STAT_KEYS = 0;
     _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
     STAT_OPS = ops.count();
-    if (DEBUG and E.CHECK) dbgCapture();
+    if (DEBUG and E.CHECK) dbgCapture(true);
 }
 
 /// The answer of `run_job`, `service` and `lane_run`: [box, bytes ptr, bytes len, more words
@@ -778,7 +778,9 @@ fn gameCall(p: usize) callconv(.c) usize {
         STATS.done(lib.alloc.ROC_ALLOCS - allocs, lib.alloc.ROC_BYTES - bytes, c.len, @intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr, holders);
         watchModel(if (c.len > 0) lib.framestats.allocation(@intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr) else 0);
         // After each frame, as after an action (design 4.7); `GAME_CMDS` is a holder of the host's.
-        dbgCapture();
+        // The walk of a large model takes milliseconds, so most turns have only the quick look.
+        CAPTURE_TURNS +%= 1;
+        dbgCapture(CAPTURE_TURNS % CAPTURE_EVERY == 0);
     }
     // The counters of the update end here: the refresh below is not part of the frame's.
     if (DEBUG) updateEnd();
@@ -1882,6 +1884,7 @@ fn dbgReply(id: u32) void {
         REPLY_TOLD.append(gpa, false) catch trap();
         REPLY_AWAIT.append(gpa, false) catch trap();
     }
+    NEW_REPLY = true;
     REPLY_EVENT.items[id] = E.DBG_EVENT;
     REPLY_TOLD.items[id] = false;
     REPLY_AWAIT.items[id] = IN_START or (CUR_TASK != NONE and REPLY_AWAIT.items[CUR_TASK]);
@@ -2048,10 +2051,34 @@ fn refcount(p: usize) isize {
     return @bitCast(mem.rdUsize(p - 4));
 }
 
-fn dbgCapture() void {
+/// A turn of the frame loop walks the model when something new can hold a part of it (a reply
+/// started, or a top part has more references than at the last walk), and at least every this many turns.
+const CAPTURE_EVERY = 60;
+var CAPTURE_TURNS: u32 = 0;
+/// A reply started after the last deep check.
+var NEW_REPLY: bool = false;
+/// The references to each top part past those of the model box, as the last walk allowed them.
+var TOP_KNOWN: [MAX_TOP]usize = @splat(0);
+
+/// The references to top part `k` that neither the model box nor the host accounts for.
+fn topExtra(k: usize) usize {
+    const p = TOP_PTR[k];
+    const rc = refcount(p);
+    // The command list of the last frame has one holder more: `GAME_CMDS`.
+    const held: usize = if (p == @intFromPtr(GAME_CMDS.elements_ptr)) 1 else 0;
+    const known = TOP_COUNT[k] + held;
+    return if (rc > known and rc < 1 << 16 and !sliceTop(p)) @as(usize, @intCast(rc)) - known else 0;
+}
+
+/// The capture check. `full` false (most turns of the frame loop): no walk when nothing new can
+/// hold a part of the model.
+fn dbgCapture(full: bool) void {
     // A running `Io` task can hold model parts on its saved stack (a `read!` before a wait).
     if (E.REPORT.items.len > 0 or heapSpan(E.MODEL) == 0 or IO_TASKS > 0) return;
-    if (dbgDeep()) return;
+    if (full or NEW_REPLY) {
+        NEW_REPLY = false;
+        if (dbgDeep()) return;
+    }
     TOP_N = 0;
     for (wordsOf(E.MODEL)) |w| {
         const c = pointerOf(w);
@@ -2067,11 +2094,11 @@ fn dbgCapture() void {
         }
     }
     // Most models have no shared block: then there is no need for the deep count.
-    const suspect = for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
-        const rc = refcount(p);
-        if (rc > n and rc < 1 << 16 and !sliceTop(p)) break true;
+    const suspect = for (0..TOP_N) |k| {
+        if (topExtra(k) > if (full) 0 else TOP_KNOWN[k]) break true;
     } else false;
     if (!suspect) return;
+    for (0..TOP_N) |k| TOP_KNOWN[k] = topExtra(k);
     var seen = PtrMap{};
     defer seen.deinit();
     var budget: u32 = 1 << 20;
@@ -2081,12 +2108,10 @@ fn dbgCapture() void {
     var tables: std.ArrayList(usize) = .empty;
     defer tables.deinit(gpa);
     E.valueTables(&tables);
-    for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
-        const rc = refcount(p);
-        // The command list of the last frame has one holder more: `GAME_CMDS`.
-        const held: usize = if (p == @intFromPtr(GAME_CMDS.elements_ptr)) 1 else 0;
-        if (rc > n + held and rc < 1 << 16 and !sliceTop(p) and rc > n + held + derivesHold(tables.items, &seen, p)) {
-            tellCapture(p, @intCast(rc), n);
+    for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N], 0..) |p, n, k| {
+        const extra = topExtra(k);
+        if (extra > 0 and extra > derivesHold(tables.items, &seen, p)) {
+            tellCapture(p, @intCast(refcount(p)), n);
             return;
         }
     }
