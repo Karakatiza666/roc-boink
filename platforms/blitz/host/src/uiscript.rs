@@ -1027,11 +1027,40 @@ impl Run {
                 while self.pump(until) {}
                 self.advance(ms as f64);
             }
+            // `tests/spec/asset/www/test-page.html` has these as scripts of its page: a load that
+            // waits, and files that `boink dev` finds changed.
+            #[cfg(feature = "spec")]
+            ("tape-turns", 2) => {
+                let Ok(turns) = w[1].parse::<usize>() else { return self.fail("usage: host tape-turns N") };
+                if let Err(e) = crate::tape::expect(turns) {
+                    return self.fail(&e);
+                }
+            }
+            #[cfg(feature = "spec")]
+            ("page-script", 2) => {
+                let Some(m) = crate::media::loaded() else { return self.fail("page-script: libboink_media is not loaded") };
+                let change = |taken: bool, paths: &str| (m.changed(paths) == taken).then_some(()).ok_or_else(|| format!("the change of {paths:?} is {}taken", if taken { "not " } else { "" }));
+                let done = match w[1].as_str() {
+                    "hold-files" | "release-files" => {
+                        m.hold(w[1] == "hold-files");
+                        Ok(())
+                    }
+                    "change-one" => change(true, "digits.txt"),
+                    "change-more" => change(true, "pics/four.png\ndigits.txt"),
+                    "change-for-nobody" => change(false, "digits.txt"),
+                    other => Err(format!("no page script {other}")),
+                };
+                if let Err(e) = done {
+                    return self.fail(&e);
+                }
+            }
             ("advance", 2) => {
                 let Ok(ms) = w[1].parse::<f64>() else { return self.fail("usage: advance MS") };
                 if !(0.0..=3_600_000.0).contains(&ms) {
                     return self.fail("advance: 0 to 3600000 ms");
                 }
+                #[cfg(feature = "spec")]
+                crate::media::spec_frame();
                 self.advance(ms);
             }
             ("motion", 2) if w[1] == "reduce" || w[1] == "no-preference" => {

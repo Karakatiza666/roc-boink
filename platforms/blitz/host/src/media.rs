@@ -119,6 +119,28 @@ struct Uploads {
     last: u64,
 }
 
+/// The frames of the spec host are its `advance` steps, as in a web spec. The library does not
+/// pace there (`unpaced`): this host writes `FRAME_BYTES` of parts in one frame.
+#[cfg(feature = "spec")]
+static ROOM: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(FRAME_BYTES);
+#[cfg(feature = "spec")]
+const FRAME_BYTES: i64 = 4 << 20;
+
+/// A frame of the spec host: the parts that wait can go on.
+#[cfg(feature = "spec")]
+pub fn spec_frame() {
+    use std::sync::atomic::Ordering::Relaxed;
+    ROOM.store((ROOM.load(Relaxed) + FRAME_BYTES).min(FRAME_BYTES), Relaxed);
+    pump_later();
+}
+
+/// Wake the main loop, which then calls `pump`.
+fn pump_later() {
+    if let Some(q) = lock(&LOOP).as_ref() {
+        q.push(Completion::new(Waiter { task: GPU_TASK, seq: 0 }, 200, 0, Vec::new(), Vec::new()));
+    }
+}
+
 /// The queue of the main loop; None until the library is loaded and after `shutdown`.
 static LOOP: Mutex<Option<Queue>> = Mutex::new(None);
 static UPLOADS: Mutex<Option<Uploads>> = Mutex::new(None);
@@ -146,9 +168,7 @@ unsafe extern "C" fn submit_owned(_: *mut c_void, _kind: u32, _num: u64, text: *
         ticket
     };
     // Not `wake`: the completion is drained by the main loop, after this call has returned.
-    if let Some(q) = lock(&LOOP).as_ref() {
-        q.push(Completion::new(Waiter { task: GPU_TASK, seq: 0 }, 200, 0, Vec::new(), Vec::new()));
-    }
+    pump_later();
     ticket
 }
 
@@ -333,12 +353,30 @@ impl Media {
         unsafe { (self.table.hide)(self.service, hidden as u32) };
     }
 
+    /// The spec host: jobs wait and do not start, until `held` is false.
+    #[cfg(feature = "spec")]
+    pub fn hold(&self, held: bool) {
+        unsafe { (self.table.hold)(self.service, held as u32) };
+    }
+
+    /// The spec host: files of `assets/` changed, a path on each line. True: a task takes them.
+    #[cfg(feature = "spec")]
+    pub fn changed(&self, paths: &str) -> bool {
+        unsafe { (self.table.changed)(self.service, paths.as_ptr(), paths.len()) != 0 }
+    }
+
     /// The main thread: write the parts that wait, and tell the library.
     pub fn pump(&self, write: impl Fn(&[u8], &[u8]) -> (u16, Vec<u8>)) {
         loop {
+            #[cfg(feature = "spec")]
+            if ROOM.load(std::sync::atomic::Ordering::Relaxed) <= 0 {
+                return;
+            }
             let Some(part) = lock(&UPLOADS).as_mut().and_then(|u| u.parts.pop_front()) else { return };
             // The bytes live until `release`.
             let (status, text) = write(&part.text, unsafe { bytes(part.body as *const u8, part.body_len) });
+            #[cfg(feature = "spec")]
+            ROOM.fetch_sub(part.body_len as i64, std::sync::atomic::Ordering::Relaxed);
             part.release();
             lock(&UPLOADS).get_or_insert_with(Uploads::default).answers.insert(part.ticket, (status, text));
             unsafe { (self.table.gpu_answer)(self.service, part.ticket) };

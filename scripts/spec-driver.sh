@@ -168,6 +168,12 @@ done
 
 pf= boink=
 if [ "$host" = blitz ]; then
+	# Assets, sounds and saves: the host loads libboink_media at their first use.
+	if [ -z "${BOINK_MEDIA_LIB:-}" ]; then
+		"$zig" build media-libs >"$work/media.build" 2>&1 || { cat "$work/media.build" >&2; echo "spec-blitz: libboink_media did not build" >&2; exit 1; }
+		case $(uname -s) in Darwin) so=dylib sys=macos ;; *) so=so sys=linux ;; esac
+		export BOINK_MEDIA_LIB=$root/zig-out/media/$(uname -m | sed 's/arm64/aarch64/')-$sys/libboink_media.$so
+	fi
 	pf=$(scripts/blitz.sh spec-host) || { echo "spec-blitz: the spec host did not build" >&2; exit 1; }
 	pf=./${pf#"$root"/}
 	# `(host surface ...)` compares a GPU canvas with the CPU twin of the Mandelbrot kernels.
@@ -375,6 +381,12 @@ run_spec() {
 			build_app "$root" "$app" "$exe" "$opt" || { bad=1; return; }
 			built="$built$app.$opt "
 		esac
+		# Each run its own saves. The files of an app are in the directory of its name.
+		if [ "$host" = blitz ]; then
+			rm -rf "$got.data"
+			vars="XDG_DATA_HOME=$got.data${vars:+ $vars}"
+			[ ! -d "${app%.roc}/assets" ] || vars="BOINK_ASSETS=$root/${app%.roc}/assets $vars"
+		fi
 		# The spec of the app with no GPU: no adapter for wgpu.
 		[ "$s" != tests/blitz/mandelbrot/nogpu.scm ] || vars="WGPU_BACKEND=metal${vars:+ $vars}"
 		# A sched spec's first run is at seed 0 (`BOINK_SIM_SEED` wins over the setup's).

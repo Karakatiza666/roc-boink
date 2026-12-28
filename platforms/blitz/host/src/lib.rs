@@ -75,6 +75,8 @@ pub mod game;
 pub mod gamepad;
 /// Text as pictures (kind 149).
 pub mod text;
+#[cfg(feature = "spec")]
+pub mod tape;
 /// The frame counters of the spec host (perf-010 T6, T7).
 #[cfg(feature = "spec")]
 pub mod framestats;
