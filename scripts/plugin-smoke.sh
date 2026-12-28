@@ -70,6 +70,10 @@ bad() {
 limit() {
 	if command -v timeout > /dev/null 2>&1; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; fi
 }
+# ended RC: the exit status of a command, and whether the time limit stopped it (timeout(1): 124, alarm: 142).
+ended() {
+	case $1 in 124 | 142) echo "exit $1: the time limit stopped it" ;; *) echo "exit $1" ;; esac
+}
 rm -rf "$out"
 mkdir -p "$out"
 
@@ -221,8 +225,10 @@ fi
 
 # site: `boink build` of an app with `.export` builds the export program and asks it for each page.
 copy site tests/boink/site_export/app
-if ! limit 580 "$boink" build --roc="$roc" "$out/site/app.roc" > "$out/site.log" 2>&1; then
-	bad site "boink build failed"
+limit 580 "$boink" build --roc="$roc" "$out/site/app.roc" > "$out/site.log" 2>&1
+rc=$?
+if [ $rc != 0 ]; then
+	bad site "boink build failed ($(ended $rc))"
 elif ! grep -qF '5 pages rendered' "$out/site.log" || ! grep -qF '<title>Intro &amp; &lt;start&gt;</title>' "$out/site/dist/docs/intro.html"; then
 	bad site "the pages are not rendered"
 else
@@ -244,8 +250,12 @@ copy names tests/boink/site_export/app
 sed -i.orig 's/^pages = .*/pages = [{ slug: "intro" }, { slug: "Intro" }, { slug: "nul" }]/' "$out/names/routes/docs/[slug]/Page.boink"
 # BSD sed wants a backup name, and `routes/` takes no other file.
 rm "$out/names/routes/docs/[slug]/Page.boink.orig"
-if limit 580 "$boink" build --roc="$roc" "$out/names/app.roc" > "$out/names.log" 2>&1; then
+limit 580 "$boink" build --roc="$roc" "$out/names/app.roc" > "$out/names.log" 2>&1
+rc=$?
+if [ $rc = 0 ]; then
 	bad names "boink build passed"
+elif [ $rc != 1 ]; then
+	bad names "boink build did not end with exit 1 ($(ended $rc))"
 elif ! grep -qF 'differs only in case' "$out/names.log" || ! grep -qF 'NUL is the name of a device' "$out/names.log" || [ -e "$out/names/dist" ]; then
 	bad names "not the two messages, or a site was written"
 else
