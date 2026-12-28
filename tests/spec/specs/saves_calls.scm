@@ -5,8 +5,10 @@
 (test "Saves: write, read, list and remove, and a value over a reload"
   (setup
     (app "tests/spec/saves.roc")
-    (hosts web blitz))
+    (app "tests/spec/saves_dvui.roc" dvui)
+    (hosts web blitz dvui))
   (steps
+    (only dvui (host sim))
     (fill (css "#name") "slot")
     (click (role button :name "Read"))
     (until 10000 (expect-text (css "#out") "missing"))
