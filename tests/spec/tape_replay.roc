@@ -33,15 +33,19 @@ main! = |raw_args| {
 		Err(BadTape) => fail!("${file}: not a tape")
 		Err(OtherContract(n)) => fail!("${file}: tape contract ${n.to_str()}")
 		Ok(tape) => {
-			ran = Tape.fold(tape, { world: TapeStep.init, turns: 0.U64, bad: Err(None) }, turn)
-			match ran.bad {
-				Ok(at) => fail!("turn ${at.to_str()}: the command list differs")
-				Err(None) =>
-					if ran.turns == want {
-						Stdout.line!("tape: ${ran.turns.to_str()} turns equal") ?? {}
-						Ok({})
-					} else {
-						fail!("${file}: ${ran.turns.to_str()} turns, not ${want.to_str()}")
+			start = { world: TapeStep.init, turns: 0.U64, bad: Err(None) }
+			match Tape.fold(tape, start, turn) {
+				Err(CutTurn(n)) => fail!("${file}: turn ${n.to_str()} is cut")
+				Ok(ran) =>
+					match ran.bad {
+						Ok(at) => fail!("turn ${at.to_str()}: the command list differs")
+						Err(None) =>
+							if ran.turns == want {
+								Stdout.line!("tape: ${ran.turns.to_str()} turns equal") ?? {}
+								Ok({})
+							} else {
+								fail!("${file}: ${ran.turns.to_str()} turns, not ${want.to_str()}")
+							}
 					}
 			}
 		}

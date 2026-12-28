@@ -143,6 +143,8 @@ muts = [
     ("tape: lists without padding", P, "start: lists + padded(events), len", "start: lists + events, len"),
     ("tape: the words of each turn start at 0", P, "$fixed = set_word($fixed,", "$fixed = set_word(List.repeat(0.U8, fixed_bytes),"),
     ("tape: any contract", P, "word(b, 4) != 1", "word(b, 4) == 99"),
+    ("tape: a cut turn is no error", P, "if ($on) Ok($acc) else Err(CutTurn($turns))", "Ok($acc)"),
+    ("tape: a cut head is no error", P, "while $on and $at < b.len() {", "while $on and $at + head_bytes <= b.len() {"),
 ]
 work = os.path.join(".tmp", "frame-mutants")
 killed = 0

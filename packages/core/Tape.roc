@@ -5,7 +5,7 @@ import Frame
 ## labels, facts) are not in it.
 ##
 ## ```roc
-## model = Tape.fold(tape, model, |m, raw, _| step(m, Frame.decode(raw)))
+## model = Tape.fold(tape, model, |m, raw, _| step(m, Frame.decode(raw)))?
 ## ```
 ##
 ## The layout is words, little-endian. The head:
@@ -50,16 +50,19 @@ Tape :: { bytes : List(U8), body : U64 }.{
 	flags : Tape -> Str
 	flags = |t| Str.from_utf8_lossy(t.bytes.sublist({ start: 16, len: word(t.bytes, 12).to_u64().min(t.body - 16) }))
 
-	## The turns in order: the input of the turn and the hash of its command list. A turn that is
-	## cut or broken ends the fold.
-	fold : Tape, a, (a, Frame.Raw, U32 -> a) -> a
+	## The turns in order: the input of the turn and the hash of its command list. A tape that ends
+	## in a turn that is cut or broken gives `CutTurn` with the number of whole turns before it. A tape
+	## that is cut between two turns is a whole, shorter tape: the head holds no count of turns.
+	fold : Tape, a, (a, Frame.Raw, U32 -> a) -> Try(a, [CutTurn(U64)])
 	fold = |t, init, f| {
 		b = t.bytes
 		var $acc = init
 		var $at = t.body
 		var $fixed = List.repeat(0.U8, fixed_bytes)
+		var $turns = 0.U64
 		var $on = True
-		while $on and $at + head_bytes <= b.len() {
+		# A turn shorter than its head has a size past the end, so the test of the size stops it.
+		while $on and $at < b.len() {
 			# No closure over `$at` here: roc nightly-2026-12-16 compiles one wrongly in a function
 			# that is used with two types of `a` (with --opt=speed or --specialize=yes).
 			changes = count_at(b, $at + 4)
@@ -85,9 +88,10 @@ Tape :: { bytes : List(U8), body : U64 }.{
 				}
 				$acc = f($acc, raw, word(b, $at + 20))
 				$at = $at + size
+				$turns = $turns + 1
 			}
 		}
-		$acc
+		if ($on) Ok($acc) else Err(CutTurn($turns))
 	}
 }
 
@@ -142,39 +146,57 @@ turn1 = [28 + 8 + 4, 1, 0, 4, 0, 78, 1, 2, 6, 8]
 
 Seen : { frame : U64, width : U32, hash : U32, lists : List(List(U8)) }
 
-seen_of : List(U32) -> List(Seen)
-seen_of = |ws|
-	match Tape.from_bytes(le(ws)) {
-		Ok(t) =>
-			t.fold(
+seen_of : List(U32) -> Try(List(Seen), [CutTurn(U64), NotTape])
+seen_of = |ws| seen_in(le(ws))
+
+seen_in : List(U8) -> Try(List(Seen), [CutTurn(U64), NotTape])
+seen_in = |bytes|
+	match Tape.from_bytes(bytes) {
+		Ok(t) => {
+			folded = t.fold(
 				[],
 				|l, raw, hash| {
 					i = Frame.decode(raw)
 					l.append({ frame: i.frame, width: i.surface.width, hash, lists: [raw.events, raw.readbacks, raw.mail] })
 				},
 			)
-		Err(_) => []
+			match folded {
+				Ok(l) => Ok(l)
+				Err(CutTurn(n)) => Err(CutTurn(n))
+			}
+		}
+		Err(_) => Err(NotTape)
 	}
 
 first : Seen
 first = { frame: 5, width: 640, hash: 77, lists: [[1, 2, 3, 4, 5], [], [9, 0, 0, 0]] }
 
-expect seen_of(head_of.concat(turn0).concat(turn1)) == [first, { frame: 6, width: 640, hash: 78, lists: [[], [8, 0, 0, 0], []] }]
+expect seen_of(head_of.concat(turn0).concat(turn1)) == Ok([first, { frame: 6, width: 640, hash: 78, lists: [[], [8, 0, 0, 0], []] }])
 
 # Three lists of one byte, each at the start of its own word.
-expect seen_of(head_of.concat([40, 0, 1, 1, 1, 79, 0, 1, 2, 3])) == [{ frame: 0, width: 0, hash: 79, lists: [[1], [2], [3]] }]
+expect seen_of(head_of.concat([40, 0, 1, 1, 1, 79, 0, 1, 2, 3])) == Ok([{ frame: 0, width: 0, hash: 79, lists: [[1], [2], [3]] }])
 
 # A cut turn, and a turn whose length does not match its counts.
-expect seen_of(head_of.concat(turn0).concat(turn1.drop_last(1))) == [first]
+expect seen_of(head_of.concat(turn0).concat(turn1.drop_last(1))) == Err(CutTurn(1))
 
-expect seen_of(head_of.concat(turn0).concat([32]).concat(turn1.drop_first(1))) == [first]
+expect seen_of(head_of.concat(turn0).concat([32]).concat(turn1.drop_first(1))) == Err(CutTurn(1))
+
+# A cut in the head of a turn, down to one byte.
+expect seen_of(head_of.concat(turn0).concat(turn1.take_first(3))) == Err(CutTurn(1))
+
+expect seen_in(le(head_of.concat(turn0)).append(40)) == Err(CutTurn(1))
+
+expect seen_in(le(head_of).append(0)) == Err(CutTurn(0))
+
+# Cut between two turns: a whole tape.
+expect seen_of(head_of.concat(turn0)) == Ok([first])
 
 # An index past the 200 words changes nothing.
-expect seen_of(head_of.concat([36, 1, 0, 0, 0, 5, 0, 200, 9])) == [{ frame: 0, width: 0, hash: 5, lists: [[], [], []] }]
+expect seen_of(head_of.concat([36, 1, 0, 0, 0, 5, 0, 200, 9])) == Ok([{ frame: 0, width: 0, hash: 5, lists: [[], [], []] }])
 
 expect
 	match Tape.from_bytes(le(head_of)) {
-		Ok(t) => t.flags() == "a/c" and t.fold(0, |n, _, _| n + 1) == 0
+		Ok(t) => t.flags() == "a/c" and t.fold(7, |n, _, _| n + 1) == Ok(7)
 		Err(_) => False
 	}
 
