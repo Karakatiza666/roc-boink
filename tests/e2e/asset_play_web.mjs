@@ -105,9 +105,10 @@ async function framesDuring(end) {
     return { frames: gaps.length, longest: Math.round(Math.max(...gaps)), late: gaps.filter((g) => g > 33.4).length, most: Math.max(...part.map(([, n]) => n)), ms: Math.round(part.at(-1)[0] - part[0][0]) };
   }, from);
 }
-const load = (id, start) => async () => {
+// Clicks the button `id` and waits for a line with `word` in it, also one of an error.
+const load = (id, word) => async () => {
   await page.click(`#${id}`);
-  await page.waitForFunction((start) => document.getElementById('log').textContent.startsWith(start), start, { timeout: 120000 });
+  await page.waitForFunction((word) => document.getElementById('log').textContent.includes(word), word, { timeout: 120000 });
 };
 const memory = () => page.evaluate(() => app.exports.memory.buffer.byteLength);
 const line = (f) => `${f.frames} frames in ${f.ms} ms, longest ${f.longest} ms, ${f.late} over 33 ms, at most ${(f.most / MB).toFixed(1)} MiB of uploads in one`;
@@ -132,7 +133,7 @@ for (const id of ['raw', 'deflate', 'pictures']) {
 const grown = (await memory()) - before;
 check(grown < 2 * MB, `the wasm memory grows by less than 2 MiB during loads of 256 MiB (${grown} bytes)`);
 
-await load('missing', 'not found')();
+await load('missing', 'found')();
 check((await page.textContent('#log')) === 'not found: missing', 'a missing file that the server answers with the page of the app is not found');
 
 // The add-on alone, for what an app cannot see.
