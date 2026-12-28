@@ -1,0 +1,20 @@
+<script lang="roc" component>
+import Tree
+Binds : { rows : List({ name : Str, n : U64 }), tree : Tree }
+Props : { title : Str }
+</script>
+
+{#snippet node(t : Tree, r : { name : Str, n : U64 }, k : U64)}
+	<li>
+		<button class="box" onclick={|_| r.n = r.n + 1}>{title}/{t.name}/{r.name}/{k.to_str()}/{r.n.to_str()}</button>
+		{@const big = r.n > 0}
+		{#if big}<s class:on={r.n > 1}>{r.name}{t.name}</s>{/if}
+		<ul>{#each t.kids as c (c.name)}{@render node(c, r, k)}{/each}</ul>
+	</li>
+{/snippet}
+
+<ul>
+	{#each rows as r, k (r.name)}
+		<li><ul>{@render node(tree, r, k)}</ul></li>
+	{/each}
+</ul>

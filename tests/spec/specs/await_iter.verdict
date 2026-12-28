@@ -1,0 +1,21 @@
+test "each over an await value: every block shows and picks its own items"
+ok 1 advance 100
+ok 2 advance 100
+ok 3 expect-text css "main > section:nth-child(2) ul.rows > li:nth-child(1) > button" "y-a y"
+ok 4 expect-text css "main > section:nth-child(2) ul.rows > li:nth-child(1) > em:nth-of-type(2)" "2y"
+ok 5 expect-text css "main > section:nth-child(2) ul.rows > li:nth-child(2) > ul.more > li:nth-child(1)" "more y-b y"
+ok 6 expect-text css "main > section:nth-child(2) ul.rows > li:nth-child(2) > ul.more > li:nth-child(3)" "y-b y"
+ok 7 expect-text css "main > section:nth-child(2) ol.const > li:nth-child(2)" "3 y"
+ok 8 expect-text css "main > section:nth-child(2) ol.match > li:nth-child(2)" "2 y-a y"
+ok 9 expect-text css "main > section:nth-child(2) ol.snippet > li:nth-child(2)" "y-b y"
+ok 10 expect-text css "main > section:nth-child(3) ol.catch > li:nth-child(2)" "bad bad"
+ok 11 click css "main > section:nth-child(2) ul.rows > li:nth-child(2) > button"
+ok 12 expect-text css "main > b" "y-b y"
+ok 13 click css "main > section:nth-child(2) ul.rows > li:nth-child(1) > em:nth-of-type(2)"
+ok 14 expect-text css "main > b" "y-a:2 y"
+ok 15 click css "main > section:nth-child(3) ol.catch > li:nth-child(2) > button"
+ok 16 expect-text css "main > b" "bad bad"
+ok 17 click css ".card > ul:nth-of-type(2) > li:nth-child(2) > button"
+ok 18 expect-text css "main > b" "c22/c2"
+ok 19 expect-law
+passed 19 of 19

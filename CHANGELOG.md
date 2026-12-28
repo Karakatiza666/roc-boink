@@ -2,6 +2,14 @@
 
 ### Fixed
 
+- A write of a bind from a node below the top of a recursive snippet in a component did not update the levels above it, and the render law failed.
+- An `{#await}` of a task in a recursive snippet or in a component that renders itself showed, below the top level, the values of the root node or other items, with no error. It is now the error REC PLACE: put the `{#await}` in a component of its own. An `{#await}` of a load is not changed.
+- `boink explain` of a component with a recursive snippet failed with `SCOPE CHECK` ("this is a boink bug").
+- An `{#each}` over `v.iter()` or another value made from an `{#await}` value (`{:then v}`, `{:catch e}`), inside an `{#each}` or in a component, emitted Roc that did not compile (`Nothing is named boink_v0`); so did a list of an item of such an each.
+- A recursive snippet rendered inside an `{#each}` and given its item read and wrote the item of another place of the list below the top level of the tree, with no error. Its `Ctx` handlers there now have the `Ctx` of the node, not of the item.
+- A component in a recursive snippet with a `bind:` to a path that is not under the node did not update on the page when that path was written.
+- boink no longer crashes (`index out of bounds`) on an `{#each}` over a snippet parameter that was given an item or another path, as `{#each o.tags.iter() as t (t)}` or `{#each [o.slug] as s (s)}` after `{@render group(g)}` in an `{#each}`.
+- A prop whose name starts with `on`, as `only`, now has a message that says why: such a name is an event handler, and a component has none.
 - Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
 - Security: an `import "file"` in a plugin package could read a file of the developer, as `../../../../.ssh/id_ed25519` from a package of a URL, and put its bytes into the app. A package of the plugin runner now imports files of its own directory only, and a URL package names only URL packages or packages inside itself (PLUGIN PATH, before the runner is built). [GUIDE](docs/GUIDE.md#plugins).
 

@@ -1,0 +1,7 @@
+── ● REC PLACE ── Bad.boink:13:10
+
+13 | 	{#await |io| echo!(name, io) then v}<b>{v}</b>{/await}
+     	        ^
+
+`{#await}` in a recursive part is not supported: below the top level it would read the values of another level. Put the `{#await}` in a component of its own, give the component what it reads as props (`<Member name={n.name} />`), and use it here. A load (`{#await user}`) stays as it is.
+

@@ -1,0 +1,23 @@
+<script lang="roc" component>
+import core.Io
+
+Props : { g : Str }
+
+Binds : { picked : Str }
+
+find! : Str, Io({}) => Try(List(Str), [Canceled])
+find! = |g, io| {
+	io.sleep!(10)?
+	Ok(["${g}1", "${g}2"])
+}
+</script>
+
+<div class="card">
+	{#each [g, "${g}2"] as h (h)}
+		{#await |io| find!(h, io)}
+			<p>wait</p>
+		{:then v}
+			<ul>{#each v.iter() as w (w)}<li><button onclick={|_| picked = "${w}/${h}"}>{w} {h}</button></li>{/each}</ul>
+		{/await}
+	{/each}
+</div>

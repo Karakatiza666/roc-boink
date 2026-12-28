@@ -1,0 +1,65 @@
+# source Groups.boink
+# boink map v2: Groups.roc (generated line col, source line col, length)
+9 1 2 1 67
+10 1 3 1 10
+45 18 16 9 8
+52 3 16 50 7
+56 18 8 9 15
+62 18 9 9 13
+68 18 10 9 8
+75 18 10 37 11
+81 10 23 26 3
+82 3 17 20 4
+86 18 8 9 15
+92 18 9 9 13
+98 18 10 9 8
+105 18 10 37 11
+119 14 8 83 1
+124 14 8 87 6
+129 14 8 96 23
+136 14 9 40 3
+143 14 10 62 1
+148 14 10 65 1
+155 14 8 83 1
+162 14 9 40 3
+169 14 10 62 1
+174 14 10 65 1
+183 127 22 19 6
+187 20 16 9 8
+187 56 16 24 1
+193 5 16 50 7
+197 20 8 9 15
+197 63 8 31 1
+202 20 9 9 13
+202 63 9 31 3
+207 20 10 9 8
+207 56 10 24 1
+213 20 10 37 11
+213 59 10 55 1
+218 12 23 26 3
+219 5 17 20 4
+223 20 8 9 15
+223 63 8 31 1
+228 20 9 9 13
+228 63 9 31 3
+233 20 10 9 8
+233 56 10 24 1
+239 20 10 37 11
+239 59 10 55 1
+249 18 23 23 1
+255 18 23 26 3
+263 18 16 47 1
+271 18 16 50 7
+276 9 23 26 3
+278 18 17 20 4
+290 98 8 75 1
+290 99 8 76 1
+290 107 8 77 3
+297 98 8 75 1
+297 99 8 76 1
+297 107 8 77 3
+n 249 18 249 19 ARGUMENT TYPE	The snippet `outer` declares the parameter `o : { slug : Str, on : Bool, tags : List(Str) }` (Groups.boink:14:17): the argument must have this type.
+n 255 18 255 21 ARGUMENT TYPE	The snippet `outer` declares the parameter `note : Str` (Groups.boink:14:66): the argument must have this type.
+n 263 18 263 19 ARGUMENT TYPE	The snippet `inner` declares the parameter `t : { slug : Str, on : Bool, tags : List(Str) }` (Groups.boink:6:17): the argument must have this type.
+n 271 18 271 25 ARGUMENT TYPE	The snippet `inner` declares the parameter `extra : Str` (Groups.boink:6:66): the argument must have this type.
+n 278 18 278 22 ARGUMENT TYPE	The snippet `inner` declares the parameter `extra : Str` (Groups.boink:6:66): the argument must have this type.

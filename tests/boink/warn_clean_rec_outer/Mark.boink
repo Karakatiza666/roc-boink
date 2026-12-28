@@ -1,0 +1,6 @@
+<script lang="roc" component>
+Binds : { v : Str }
+Props : { at : Str }
+</script>
+
+<span><button class="comp" onclick={|_| v = "${v}+"}>{at}</button><i>{v}</i></span>
