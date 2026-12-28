@@ -1082,6 +1082,10 @@ Step := [
 	web_host = |words|
 		match words {
 			["resub"] => Bool.True
+			["tape", "record"] | ["tape", "save", _] | ["tape", "play", _] => Bool.True
+			["tape", "play", _, ms] => U64.from_str(ms).is_ok()
+			["tape", "advance", n, ms] => U64.from_str(n).is_ok() and U64.from_str(ms).is_ok()
+			["expect", "tape-turns", n] => U64.from_str(n).is_ok()
 			["template", _, _, _] => Bool.True
 			["static", _] | ["expect", "static", _] => Bool.True
 			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
