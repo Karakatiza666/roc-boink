@@ -1,6 +1,6 @@
 # The plugin runner on macOS, Windows and arm64 Linux
 
-Status: design. The owner answered the questions of section 13. The two designs of section 12 are not decided.
+Status: P1 to P10 are built; P11 is not (sections 7.2 and 10 say what differs from the plan). The owner answered the questions of section 13. The two designs of section 12 are not decided.
 
 Request: "Build.roc should work on Windows and MacOS, too". Today an app with a `Build.roc` builds only on x86_64 Linux. boink itself is released for five targets, so on four of them `boink build` stops at the plugin runner.
 
@@ -300,6 +300,20 @@ Each step is one commit on its own branch, sized for one agent. Lines are guesse
 | P11 | Static export on every target (section 11) | section 11 | 270 | P7 | `boink-test`, `plugin-cross` with an export app, export cases of `plugin-smoke.sh` |
 | P10 | Docs: GUIDE (Plugins), RELEASING (plugin section, size), CHANGELOG, doc comments of the host and `main.roc` | `docs/GUIDE.md`, `docs/RELEASING.md`, `CHANGELOG.md`, `platforms/plugin/host/main.zig` (doc comment), `platforms/plugin/main.roc` (comment) | 80 | P9 | none |
 
+As built (P9):
+
+| Item | As built | Difference from the plan above |
+|---|---|---|
+| Inputs | `plugin_targets` of `scripts/release-lib.sh` reads the enabled rows of `roc_target.zig`. `release-plugin.sh` stages the inputs of each row | The source is the table, not `main.roc`. `plugin_bundle_check` also checks that `main.roc` names each row |
+| Normalization | `release-normalize.py` as it was: ELF, Mach-O and COFF members; `kernel32.lib` keeps its size | No change of the script |
+| Notices | The `mingw-w64` section and `licenses/boink/mingw-w64-COPYING`; the musl section stays | none |
+| Tags | `boink`, `plugins`, `build`, `linux`, `macos`, `windows` | `linux` stays, because Linux is a target. `static` is out: a macOS runner links `libSystem` |
+| Release check | `plugin_bundle_check` and `plugin_cross_check` in `release-platforms.sh check` and `tests/release/platform_check_test.sh`, with mutants (a bundle without one file) | Not in `release-stages.sh`: it checks the web bundle only, and the plugin bundle is made after it |
+| Size | 490,383 B compressed, 2,517,768 B expanded; row `bundle/roc-boink-plugin.tar.zst` of `perf/sizes.tsv`, recorded by hand. `perf-record.sh` keeps `bundle/*` rows | none |
+| Mac job | Job `releases` of `macos.yml` also runs `scripts/macos-release.sh bundle-cli` (step `bundle-cli`, when `about` is selected; its gate step reads it) | Not a part of the plugin plan |
+
+As built (P10): GUIDE (Plugins: the table of systems), RELEASING (plugin platform) and CHANGELOG. P11 (static export) is not built: static export stays x86_64 Linux only.
+
 Order: P1, P2, P3, P4 in a row. Then P5 and P6 can run in parallel (they touch the same `sys.zig` switch and the `targets` block: a small merge). P7 after P6. P8 needs P5 to P7. P11 after P7; its native cases go in `plugin-smoke.sh` of P8. P9, P10 last. Without arm64musl, P3 only adds the `build.zig` loop.
 
 Total about 1900 lines, most of it tests and scripts. The host itself grows by about 250 lines.
@@ -396,4 +410,4 @@ P1 and P2 can land before or after these designs. When `styles` lands, `plugin-s
 - `_fltused` and other MSVC symbols in plugin code: tried at link time only (P6). Not run.
 - `Io.File.MultiReader` with a deadline on Windows pipes: read in Zig 0.17's source only.
 - Whether roc's default target on macOS and Windows is the one we want: not tried. boink passes `--target=` so it does not matter.
-- The size of the bundle: not measured (P9).
+- `roc-boink-plugin` from its GitHub release URL: the check uses a local server and the Roc cache.

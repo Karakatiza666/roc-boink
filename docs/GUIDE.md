@@ -3441,7 +3441,19 @@ build = Build.{
 
 `Build` has two optional fields: `plugins` (none by default) and `web`, what a web build writes (below).
 
-`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt` (Linux x64). A plugin package then names the same `roc-boink-plugin-api` URL. The plugin platform's target is x64musl: its host has no C library, so roc links the plugin runner as one static executable that runs on any x86_64 Linux.
+`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`. A plugin package then names the same `roc-boink-plugin-api` URL.
+
+An app with a `Build.roc` builds on these systems. boink picks the target of the system that it runs on, and roc links the plugin runner from a host with no C library. No SDK and no C compiler is necessary.
+
+| System | Roc target | The plugin runner |
+|---|---|---|
+| Linux x64 | x64musl | A static executable |
+| Linux arm64 | arm64musl | A static executable |
+| macOS x64 | x64mac | Links `libSystem` only |
+| macOS arm64 | arm64mac | Links `libSystem` only. It has roc's ad-hoc signature |
+| Windows x64 | x64win | `runner.exe`. It imports `kernel32.dll` only |
+
+On Windows, a plugin that is an `Exe` must be a program. Windows cannot start a shell script as a program.
 
 | Kind | What it is | What it can do |
 |---|---|---|

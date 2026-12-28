@@ -259,13 +259,25 @@ An app names its platform by the URL of the bundle, in its header, and Roc downl
 
 ### The plugin platform
 
-`roc-boink-plugin-api` (the package of `packages/plugin`) and `roc-boink-plugin` (the platform of `platforms/plugin`, `"kind": "platform"`) are made by `scripts/release-plugin.sh`. The platform's `main.roc` names the API by its release URL, and the host is in `targets/TARGET/libhost.a` for each target of `main.roc`. A plugin's `Build.roc` names both URLs: `pf: platform "<roc-boink-plugin URL>"` and `plugin: "<roc-boink-plugin-api URL>"`. The host is built by `tools/zig/zig build plugin-host`. `check` builds a copy of `examples/plugin` on the plugin URLs from an empty Roc cache.
+`roc-boink-plugin-api` (the package of `packages/plugin`) and `roc-boink-plugin` (the platform of `platforms/plugin`, `"kind": "platform"`) are made by `scripts/release-plugin.sh`. The platform's `main.roc` names the API by its release URL. A plugin's `Build.roc` names both URLs: `pf: platform "<roc-boink-plugin URL>"` and `plugin: "<roc-boink-plugin-api URL>"`. The hosts are built by `tools/zig/zig build plugin-host`, all five on Linux. The targets are the enabled rows of `zig/boink/src/roc_target.zig`.
+
+| Target | Files in `targets/TARGET/` of the bundle |
+|---|---|
+| x64musl, arm64musl, x64mac, arm64mac | `libhost.a` |
+| x64win | `libhost.a`, `kernel32.lib` (from the mingw-w64 `.def` files of Zig; its license is `licenses/boink/mingw-w64-COPYING`) |
+
+| Check | Where | What it does |
+|---|---|---|
+| Bundle contents | `release-plugin.sh`, `release-platforms.sh check` | `plugin_bundle_check`: the bundle names each target and holds each of its files |
+| Cross links | `release-platforms.sh check`, `tests/release/platform_check_test.sh` | `plugin_cross_check`: `roc build --target=` of a copy of `examples/plugin` on the plugin URLs, for each target, from an empty Roc cache, then the file format of each runner |
+
+The check needs rustup's llvm-tools (`release-normalize.py` normalizes the hosts). The bundle of five targets is 490,383 B compressed and 2,517,768 B expanded (`perf/sizes.tsv`, row `bundle/roc-boink-plugin.tar.zst`, no budget).
 
 Native runs of the plugin runner. `scripts/plugin-smoke.sh` builds real `Build.roc` apps on the machine it runs on: a Roc plugin, `examples/docs_md`, an `Exe` plugin, refused plugin paths, a crash, the time, memory and stack limits. The pages of `examples/docs_md` must be equal to the pages of Linux x64.
 
 | Runs | How to start it | When |
 |---|---|---|
-| Linux x64 and arm64, Windows: workflow `plugin-targets` (no inputs) | `gh workflow run plugin-targets.yml --ref <branch>` | Before a release that changes `platforms/plugin`, `zig/boink/src/runner.zig`, `roc_target.zig`, `plugin_path.zig` or the Roc pin |
+| Linux x64 and arm64, Windows: workflow `plugin-targets` (no inputs) | `gh workflow run plugin-targets.yml --ref <branch>`, or push to `plugin-hosts` or a `plugin-ci-*` branch | Before a release that changes `platforms/plugin`, `zig/boink/src/runner.zig`, `roc_target.zig`, `plugin_path.zig` or the Roc pin |
 | macOS arm64 (x64mac under Rosetta): jobs `plugin-pages` and `plugin` of `macos.yml` | name `plugin` in `ci/macos-jobs`, then push to a `macos-ci-*` branch | The same |
 | This machine | `scripts/plugin-smoke.sh` | While you work on the plugin runner |
 
