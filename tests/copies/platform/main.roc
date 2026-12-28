@@ -3,15 +3,12 @@ platform ""
 		[Model : model] for main : App(model)
 	}
 	exposes [App]
-	packages {
-	}
+	packages {}
 	provides {
 		"roc_copies_cases": cases_for_host,
 		"roc_copies_drop": drop_for_host,
 		"roc_copies_init": init_for_host,
 		"roc_copies_turn": turn_for_host,
-	}
-	hosted {
 	}
 	targets: {
 		inputs_dir: "targets/",
