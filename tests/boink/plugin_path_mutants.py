@@ -32,7 +32,18 @@ muts = [
     ("resolveIn: the text check is not done for a package root", "depthProblem(root, path)) |why| return", "depthProblem(root, path)) |why| if (app) return"),
     ("resolveIn: the message names the app directory", "return if (r.kind == .app) app_leaves else package_leaves;", "return if (r.kind == .app) app_leaves else app_leaves;"),
     ("resolveIn: a link message names the app directory", "return if (r.kind == .app) app_link_leaves else package_link_leaves;", "return if (r.kind == .app) app_link_leaves else app_link_leaves;"),
-    ("imports: a comment before the path", "} else if (src[q] == '#') {", "} else if (src[q] == 0) {"),
+    ("imports: a comment before the path", "q = if (src[q] == '#') commentEnd(src, q) else q + 1;", "q = q + 1;"),
+    ("imports: a comment is read as code", "'#' => p = commentEnd(src, p),", "'#' => p += 1,"),
+    ("imports: a `\\r` does not end a comment", "src, p, \"\\r\\n\")", "src, p, \"\\n\")"),
+    ("imports: a `'` literal is read as code", "'\\'' => p = charEnd(src, p),", "'\\'' => p += 1,"),
+    ("imports: a `'` literal goes over its line", "while (p < src.len and src[p] != '\\n') : (p += 1) if (src[p] == '\\'')", "while (p < src.len) : (p += 1) if (src[p] == '\\'')"),
+    ("imports: a string goes over its line", "if (c == '\\n') return p;", ""),
+    ("imports: an escape is not read", "if (c == '\\\\') p = escapeEnd(src, p, '\"');", ""),
+    ("imports: a hole is text", "if (c == '$' and p + 1", "if (c == 0 and p + 1"),
+    ("imports: the braces in a hole are not counted", "holes.items[holes.items.len - 1].open += 1;", "{}"),
+    ("imports: a string of whole lines is read as code", "std.mem.startsWith(u8, src[p..], \"\\\\\\\\\"))", "std.mem.startsWith(u8, src[p..], \"\\x00\"))"),
+    ("imports: a control byte before the path", "src[q] <= ' ' or", "std.ascii.isWhitespace(src[q]) or"),
+    ("imports: `..import`", "and (src[p - 1] != '.' or (p > 1 and src[p - 2] == '.'));", "and src[p - 1] != '.';"),
 ]
 
 

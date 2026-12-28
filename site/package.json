@@ -5,6 +5,7 @@
   "description": "The build tools of the documentation site (site/README.md)",
   "scripts": {
     "build": "node build.mjs",
+    "dev": "node build.mjs --dev",
     "serve": "node serve.mjs"
   },
   "devDependencies": {
