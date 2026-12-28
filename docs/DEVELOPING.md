@@ -54,6 +54,7 @@ The steps of a release (bundles, platforms, boink archives, tag, GitHub release,
 | `examples/` | Apps on the block platform. A file (`counter.roc`) or a directory with `app.roc`, optional `www/` and `tests/` (`todomvc/`, `shared/`) |
 | `tests/unit/` | Expects that need both packages (TestHost checks of `Html` views, TodoMVC, shared state). Not released |
 | `tests/e2e/` | Browser tests of the examples (`run.roc`, `Browser.roc`, `*_test.roc`) |
+| `assets/readme/` | The pictures of the header of `README.md`. `scripts/gen-readme-header.py` generates them, and its first lines have the commands to run it |
 | `hostlib/` | Host code of the block host, and the engine the hosts share (`hostlib/engine/`). See [hostlib/README.md](../hostlib/README.md) |
 | `experiments/` | Design prototypes |
 | `licenses/` | Licences of code taken from other projects: [Joy](../licenses/joy/README.md) |
