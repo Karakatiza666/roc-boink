@@ -210,6 +210,23 @@ await sleep(11500);
 const after = { at: Date.now(), ...(await t.state()) };
 const drift = after.clock - before.clock - (after.at - before.at) / 1000;
 check(Math.abs(drift) < 0.1, `the clock of the mixer keeps time (off by ${f3(drift)} s in 12 s)`);
+const moves = await t.page.evaluate(async () => {
+  const { fill } = document.getElementById('app')[Symbol.for('boink.services')].ports.get(0x80000001);
+  const fixed = new Uint32Array(200);
+  const off = [];
+  let back = 0;
+  for (let i = 0, last = 0; i < 120; i++) {
+    const now = (await new Promise(requestAnimationFrame)) * 1e6;
+    fixed.set([now % 2 ** 32, now / 2 ** 32], 4);
+    fill(fixed);
+    const clock = fixed[194] + fixed[195] * 2 ** 32;
+    if (clock < last) back++;
+    last = clock;
+    off.push((clock - now) / 1e6);
+  }
+  return { back, spread: Math.max(...off) - Math.min(...off) };
+});
+check(moves.back === 0 && moves.spread < 25, `the clock moves with the frames (${moves.spread.toFixed(1)} ms apart at most, ${moves.back} steps back)`);
 check(after.latency > 0 && after.latency < 0.5, `the latency is ${f3(after.latency)} s`);
 let h = await t.since(0);
 const all = sounding(h.left);
@@ -304,7 +321,7 @@ check(line === 'freed 7' && bend(h.left) < 0.003 && peak(h.left.subarray(-4800))
 
 // ---- loads that fail
 
-for (const [id, want] of [['cut', 'cut off'], ['cutmp3', 'cut off'], ['cutwav', 'cut off'], ['text', 'not an Ogg'], ['other', 'other buses'], ['huge', 'memory']]) {
+for (const [id, want] of [['cut', 'cut off'], ['cutmp3', 'cut off'], ['cutwav', 'cut off'], ['text', 'not an Ogg'], ['other', 'the mixer is open with other buses'], ['huge', 'memory']]) {
   line = await t.run(id);
   check(line.includes(want), `${id} is refused (${line})`);
 }
@@ -351,19 +368,39 @@ const alone = await t.page.evaluate(async () => {
   const end = new AbortController();
   const make = async (url, signal) => (await import(url)).audio(new Map(), '', root, null, signal, none, none);
   const inlined = await (await make('/_boink/inlined', end.signal))(153, 0, '', new Uint8Array(), null, new AbortController());
-  const h = await make('/_boink/audio.js', end.signal);
+  const tone = new Uint8Array(await (await fetch('/assets/tone.wav')).arrayBuffer());
+  const h = (await import('/_boink/audio.js')).audio(new Map(), '', root, null, end.signal, none, async () => [200, '', tone]);
   const early = await h(154, 4, '0 1 1 raw\t0', new Uint8Array(), null, new AbortController());
   const opened = await h(153, 0, '', new Uint8Array(), null, new AbortController());
   const again = await h(153, 0, '', new Uint8Array(), null, new AbortController());
+  const [, , , clip] = await h(154, 4, '0 1 1 raw\t1', new Uint8Array(), null, new AbortController());
+  // The loudest sample on the right side after a play that comes `ms` before the context runs. The
+  // app itself is silent there.
+  const F = (v) => new Uint32Array(new Float32Array([v]).buffer)[0];
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const playBefore = async (ms) => {
+    const ctx = contexts.at(-1);
+    await ctx.suspend();
+    await pause(100);
+    const from = heard.length;
+    h(156, 0x80000001, '', new Uint8Array(Uint32Array.of(1, 0x00140001, 0, clip, 0, 2, 0, 0, 0, F(1), F(1), 0, 0, 0, 0, 0, 128, F(1), 0, 0, 0).buffer));
+    await pause(ms);
+    await ctx.resume();
+    await pause(600);
+    return Math.max(...heard.slice(from).map(([, b]) => b.subarray(2400).reduce((m, v) => Math.max(m, v), 0)));
+  };
+  const soon = await playBefore(20);
+  const late = await playBefore(600);
   const { ports } = root[Symbol.for('boink.services')];
   const had = ports.has(0x80000001);
   end.abort();
   await new Promise((r) => setTimeout(r, 200));
-  return { inlined, early: early[0], opened, again, had, has: ports.has(0x80000001), state: contexts.at(-1).state };
+  return { soon, late, inlined, early: early[0], opened, again, had, has: ports.has(0x80000001), state: contexts.at(-1).state };
 });
 check(alone.inlined[0] === 3, `a single web file has no audio (${alone.inlined})`);
 check(alone.early === 3, `load! before open! is refused (${alone.early})`);
 check(alone.opened[0] === 200 && alone.opened[3] === 0x80000001 && alone.again[3] === 0x80000001, `open! gives the port, also a second time (${alone.opened[3]})`);
+check(alone.soon > 0.4 && alone.late < 1e-6, `a play just before the start is heard, and one of 600 ms before is not (${f3(alone.soon)}, ${f3(alone.late)})`);
 check(alone.had && !alone.has && alone.state === 'closed', `the end of the app closes the context and the port (${alone.state})`);
 check(errors.length === 0, `no error in the console (${errors.join('; ')})`);
 await browser.close();
