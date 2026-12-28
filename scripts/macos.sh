@@ -143,6 +143,14 @@
 #   An app that uses core GpuDevice gets libboink_gpu.dylib and libwgpu_native.dylib (GPU_DIR) into
 #   Contents/Frameworks at `bundle`, and wgpu-native's notices (GPU_LICENSES, default
 #   GPU_DIR/THIRD_PARTY_LICENSES.md; both of zig build -Dgpu macos-gpu)
+#   scripts/macos.sh media             the app of tests/macos/devices on the test host with the library of `zig
+#                                      build macos-media` (MEDIA_DIR, default zig-out/macos-media): without it
+#                                      (devices-nolib.steps), beside the program and in a Frameworks folder
+#                                      (devices.steps), what AppKit gives (devices-mac.steps), and, reported,
+#                                      a sound on the real device; and counter, which has no use for the library
+#   scripts/macos.sh media-check       `media` with stubs (no Mac needed), with a built-in mutant
+#   An app that uses core Asset, Audio, Saves or TextRaster gets libboink_media.dylib (MEDIA_DIR) into
+#   Contents/Frameworks at `bundle`, and its licence texts into Resources/boink-media.md
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
 #   scripts/macos.sh info-plist-check  the goldens of tests/macos/info/ (no Mac needed)
 #   scripts/macos.sh src-check         each app built by name is an app of platforms/macos, and the
@@ -373,6 +381,7 @@ assets_of() { # app exe
 	case $2 in
 	*.app/Contents/MacOS/*) return 0 ;;
 	esac
+	[ -z "${TEST_ASSETS:-}" ] || { echo "ROC_ASSETS=$TEST_ASSETS"; return 0; }
 	[ -d "examples/macos/$1/assets" ] && echo "ROC_ASSETS=$ROOT/examples/macos/$1/assets"
 	return 0
 }
@@ -1145,6 +1154,12 @@ bundle() { # app
 		gpu_libs "$dir/Contents/Frameworks"
 		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
 	fi
+	if uses_media "$exe"; then
+		local texts=${MEDIA_DIR:-zig-out/macos-media}/LICENSES.md
+		[ -f "$texts" ] || { echo "macos: $app uses the media library: no $texts (zig build macos-media, or MEDIA_DIR)" >&2; return 1; }
+		media_libs "$dir/Contents/Frameworks"
+		cp "$texts" "$dir/Contents/Resources/boink-media.md"
+	fi
 	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
 	iconset=$ROOT/$OUT/$name.iconset
 	rm -rf "${iconset:?}"
@@ -1291,6 +1306,100 @@ gpu_run() { # what exe steps
 	echo "macos: gpu: $what: pass (the transcript equals $3.out)"
 }
 
+# An app that uses core Asset, Audio, Saves or TextRaster holds a mark of the first call of each.
+uses_media() { grep -aqE 'boink:core\.(Asset\.open!|Audio\.open!|Saves|TextRaster)' "$1"; }
+
+# The library of `zig build macos-media`, signed, into DIR.
+media_libs() { # dir
+	local from=${MEDIA_DIR:-zig-out/macos-media} f=libboink_media.dylib
+	mkdir -p "$1"
+	[ -f "$from/$f" ] || { echo "macos: no $from/$f (zig build macos-media, or MEDIA_DIR)" >&2; return 1; }
+	cp "$from/$f" "$1/"
+	codesign --force --sign - "$1/$f"
+}
+
+# Files, sounds, saves, text and devices of a game (core Asset, Audio, Saves, TextRaster, Controls).
+media() {
+	local exe=$ROOT/$OUT/devices app=$ROOT/$OUT/media-bundle code=0 line
+	build devices
+	uses_media "$exe" || { echo "macos: FAIL media: $exe has no mark of the media library"; return 1; }
+	build counter
+	if uses_media "$ROOT/$OUT/counter"; then echo "macos: FAIL media: counter has a mark of the media library"; return 1; fi
+	# After both builds: `boink build` may put the library beside its program.
+	rm -f "$OUT"/libboink_media.dylib
+	media_run nolib "$exe" devices-nolib
+	media_libs "$ROOT/$OUT"
+	media_run beside "$exe" devices
+	media_run mac "$exe" devices-mac
+	# A real sound device. Reported, not gated: a runner can have none.
+	printf 'host-parts\nstart\nclick button "sound"\nawait-work\ndump\n' > "$OUT/media-sound.steps"
+	BOINK_MEDIA_REAL=1 media_steps "$exe" "$ROOT/$OUT/media-sound.steps" "$OUT/media-sound.out" || code=$?
+	line=$(grep -o 'sound [0-9]* on port [0-9]*' "$OUT/media-sound.out" || echo 'no sound')
+	echo "macos: media: real device (reported): exit $code, $line"
+	show_err "$OUT/media-sound.err" "media sound"
+	rm -f "$OUT"/libboink_media.dylib
+	# In Contents/Frameworks, as in a bundle.
+	rm -rf "${app:?}"
+	mkdir -p "$app/Contents/MacOS"
+	cp "$exe" "$app/Contents/MacOS/devices"
+	media_libs "$app/Contents/Frameworks"
+	media_run frameworks "$app/Contents/MacOS/devices" devices
+	echo "macos: media: pass"
+}
+
+# EXE on STEPS with the assets of the test app and a new folder for its saves.
+media_steps() { # exe steps out
+	local saves code=0
+	saves=$(mktemp -d)
+	BOINK_EXE=$1 BOINK_SAVES_DIR=$saves TEST_ASSETS=$ROOT/tests/macos/devices/assets run_steps devices "$2" "$3" || code=$?
+	rm -rf "${saves:?}"
+	return $code
+}
+
+media_run() { # what exe steps
+	local what=$1 code=0 out=$OUT/media-$1.out has=no want=no
+	[ ! -e "$(dirname "$2")/libboink_media.dylib" ] || has=yes
+	case $what in beside | mac) want=yes ;; esac
+	[ "$has" = "$want" ] || { echo "macos: FAIL media $what: libboink_media.dylib beside the program: $has, want $want"; return 1; }
+	media_steps "$2" "$ROOT/tests/macos/$3.steps" "$out" || code=$?
+	show_err "$OUT/media-$what.err" "media $what"
+	diff -u "tests/macos/$3.out" "$out" || { echo "macos: FAIL media $what: the transcript differs from tests/macos/$3.out"; return 1; }
+	[ "$code" -eq 0 ] || { echo "macos: FAIL media $what: exit $code"; return 1; }
+	echo "macos: media: $what: pass (the transcript equals tests/macos/$3.out)"
+}
+
+# `media` with stubs for what needs a Mac, as `gpu_stubbed`.
+media_stubbed() (
+	OUT=$OUT/media-check
+	rm -rf "$OUT"
+	mkdir -p "$OUT"
+	media_libs() { mkdir -p "$1"; : > "$1/libboink_media.dylib"; }
+	build() { : > "$OUT/$1"; media_libs "$OUT"; }
+	uses_media() { [ "$(basename "$1")" = devices ]; }
+	run_steps() { cp "${2%.steps}.out" "$3" 2> /dev/null || : > "$3"; }
+	media
+)
+
+media_check() {
+	local log body mutant
+	log=$(media_stubbed 2>&1 || true)
+	case $log in
+	*"macos: FAIL"*) echo "$log"; echo "macos: FAIL media-check"; return 1 ;;
+	*"macos: media: pass"*) ;;
+	*) echo "$log"; echo "macos: FAIL media-check: media did not reach its end"; return 1 ;;
+	esac
+	# The built-in mutant: the library is put back before the run without it.
+	body=$(declare -f media)
+	mutant=${body/media_run nolib/build counter; media_run nolib}
+	[ "$mutant" != "$body" ] || { echo "macos: FAIL media-check: its mutant changes nothing"; return 1; }
+	log=$(eval "$mutant"; media_stubbed 2>&1 || true)
+	case $log in
+	*"macos: FAIL media nolib: libboink_media.dylib"*) ;;
+	*) echo "$log"; echo "macos: FAIL media-check: its mutant passed"; return 1 ;;
+	esac
+	echo "macos: media-check: pass (each case of media runs with or without the library as its name says)"
+}
+
 bundle_check() { # app
 	local app=$1 name dir src=examples/macos/$1/assets bad=0 f min files
 	name=$(bundle_name "$app")
@@ -1361,6 +1470,8 @@ src-check)
 	;;
 gpu) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh gpu" >&2; exit 2; }; gpu ;;
 gpu-check) gpu_check ;;
+media) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh media" >&2; exit 2; }; media ;;
+media-check) media_check ;;
 deeplink) deeplink_test ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;
