@@ -17,12 +17,13 @@ import PassPage
 # after a resize. No list draws into the canvas (PassPage.roc says why).
 #   #start  makes the textures and starts to draw
 #   #wider  makes the canvas twice as wide
+#   #odd    in one frame, a pass resolves into a texture of half the size: the host skips it and reports it
 FollowPage :: [].{
-	Scene : { shown : GpuDevice.Texture, many : GpuDevice.Texture, deep : GpuDevice.Texture, out : GpuDevice.Buffer, reader : Gpu.Pipeline }
+	Scene : { shown : GpuDevice.Texture, odd : GpuDevice.Texture, many : GpuDevice.Texture, deep : GpuDevice.Texture, out : GpuDevice.Buffer, reader : Gpu.Pipeline }
 
 	# `sizes`: each new size that came back. `wrong`: the frames whose texture had another size.
 	# `reports`: the skipped passes and the refused lists. `times`: the answers of `time_sections`.
-	Game : { scene : [Waiting, Ready(Scene)], enc : Encoder, sizes : List(U32), wrong : U64, reports : U64, times : U64 }
+	Game : { scene : [Waiting, Ready(Scene)], odd : Bool, enc : Encoder, sizes : List(U32), wrong : U64, reports : U64, times : U64 }
 
 	Model : { game : Game, wide : Bool, note : Str }
 
@@ -30,14 +31,17 @@ FollowPage :: [].{
 	game = Frame.loop({ surface: "board", at: "game", labels: [], ui_every_ns: 0 }, Lens.new(|m| m.game, |m, f| { ..m, game: f(m.game) }), step, out)
 
 	init! : Str, Ctx(Model) => Model
-	init! = |_flags, _ctx| { game: { scene: Waiting, enc: Encoder.new({}), sizes: [], wrong: 0, reports: 0, times: 0 }, wide: Bool.False, note: "" }
+	init! = |_flags, _ctx| { game: { scene: Waiting, odd: Bool.False, enc: Encoder.new({}), sizes: [], wrong: 0, reports: 0, times: 0 }, wide: Bool.False, note: "" }
 
 	step : Game, Frame.Input -> Game
 	step = |g0, i| {
 		g = take(g0, i)
 		match g.scene {
 			Waiting => g
-			Ready(s) => { ..g, enc: draw(g.enc.reset(), s, size_word(i.surface.width, i.surface.height)) }
+			Ready(s) => {
+				enc = draw(g.enc.reset(), s, size_word(i.surface.width, i.surface.height))
+				{ ..g, odd: Bool.False, enc: if (g.odd) mismatch(enc, s) else enc }
+			}
 		}
 	}
 
@@ -86,6 +90,10 @@ FollowPage :: [].{
 			.bind(s.out.id)
 			.read_buffer(s.out, 0, 8, { tag: 1, stamp: size.to_u64() })
 
+	mismatch : Encoder, Scene -> Encoder
+	mismatch = |e, s|
+		e.begin({ colour: Image(s.many), resolve: Image(s.odd), load: Clear({ r: 0, g: 0, b: 0, a: 1 }), depth: Depth(s.deep, 1), drop: Both }).end_pass()
+
 	out : Game -> Frame.Out
 	out = |g| {
 		commands: match g.scene {
@@ -106,7 +114,8 @@ FollowPage :: [].{
 		deep = d.follow!(board, { scale: 1, format: Depth32, usage: [Target], samples: 4 })?
 		result = d.buffer!({ size: 16, usage: [Storage], owner: App })?
 		reader = Gpu.on(d).pipeline!(PassPage.size_reader)?
-		Ok({ shown, many, deep, out: result, reader })
+		odd = d.follow!(board, { scale: 0.5, format: Screen, usage: [Target] })?
+		Ok({ shown, odd, many, deep, out: result, reader })
 	}
 
 	start! : Io(Model) => Try({}, [Canceled])
@@ -136,6 +145,7 @@ FollowPage :: [].{
 			},
 		),
 		button("wider", |m, _| { ..m, wide: Bool.True }),
+		button("odd", |m, _| { ..m, game: { ..m.game, odd: Bool.True } }),
 	]
 
 	# The answers of times come in each frame, so only whether there are any is shown.

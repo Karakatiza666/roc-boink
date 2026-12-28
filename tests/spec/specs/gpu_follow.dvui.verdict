@@ -23,5 +23,11 @@ ok 21 await-work
 ok 22 advance 300
 ok 23 await-work
 ok 24 until 20 expect-text css "#seen" "sizes 64x48, 128x48; wrong 0; reports 0; times yes"
-ok 25 expect-law
-passed 25 of 25
+ok 25 click css "#odd"
+ok 26 advance 300
+ok 27 await-work
+ok 28 advance 300
+ok 29 await-work
+ok 30 until 20 expect-text css "#seen" "sizes 64x48, 128x48; wrong 0; reports 1; times yes"
+ok 31 expect-law
+passed 31 of 31
