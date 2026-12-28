@@ -55,7 +55,7 @@ pub const Mode = enum {
 pub const File = struct {
     /// From the app directory, with no `.` and `..`.
     path: []const u8,
-    /// `sun.3fa9c12e.svg`; "" for a file that boink could not take.
+    /// `sun.3fa9c12e.svg`, or "" for a file that is not there.
     name: []const u8 = "",
     data: []const u8 = "",
     /// The directory of its package (`plugin_path.PackageFile`).
@@ -76,7 +76,7 @@ pub const Store = struct {
     mode: Mode,
     /// Each file one time. A file that is not there is here too: `boink dev` waits for it.
     files: std.ArrayList(File) = .empty,
-    /// The stylesheets that boink is reading: one that imports itself again gets nothing.
+    /// The stylesheets that boink is reading, to find one that imports itself.
     open: std.ArrayList([]const u8) = .empty,
     /// The messages about stylesheets and `www/index.html`, and how many are errors.
     out: std.ArrayList(u8) = .empty,
@@ -137,7 +137,7 @@ pub const Store = struct {
         return .{ .file = f };
     }
 
-    /// Take the file `path` of an earlier build again. False: it is not the file of the name `name` now.
+    /// Take the file `path`, which an earlier build named `name`. False when its bytes have changed.
     pub fn again(s: *Store, path: []const u8, name: []const u8) !bool {
         const f = try s.takeFile(path, path);
         return f == .file and eql(u8, f.file.name, name);
@@ -148,6 +148,7 @@ pub const Store = struct {
         try s.files.append(s.a, .{ .path = path });
     }
 
+    /// The message for the missing file `path`. `dir`: the real directory that would have it.
     fn noFile(s: *Store, path: []const u8, dir: ?[]const u8) ![]const u8 {
         const package = bundlem.packageOf(path).?;
         const rest = path[package.len + 1 ..];
@@ -163,7 +164,7 @@ pub const Store = struct {
         return cat(s.a, &.{ "The package `", bundlem.packageName(package[std.mem.lastIndexOf(u8, package, part ++ "/").? + part.len + 1 ..]), "` has no file `", rest, "`.", near });
     }
 
-    /// The URL of `f` for a text whose URLs of `_boink/` start with `prefix`; `tail`: the `?query` and
+    /// The URL of `f` for a text whose URLs of `_boink/` start with `prefix`. `tail`: the `?query` and
     /// `#fragment` of the reference.
     fn url(s: *Store, f: File, prefix: []const u8, tail: []const u8) ![]const u8 {
         if (s.mode == .site) return cat(s.a, &.{ prefix, f.name, tail });
@@ -199,7 +200,7 @@ pub const Store = struct {
         return out.done();
     }
 
-    /// The URL for the reference `raw` at `at` of a stylesheet; null: it stays.
+    /// The URL for the reference `raw` at `at` of a stylesheet. Null: the reference stays.
     fn cssUrl(s: *Store, file: []const u8, text: []const u8, at: usize, raw: []const u8, prefix: []const u8, package: ?[]const u8) !?[]const u8 {
         const r = try Ref.of(s.a, raw);
         if (package != null and isRemote(raw)) {
@@ -229,8 +230,8 @@ pub const Store = struct {
 const whole_path = "boink finds a file only when its whole path is in one string, not when the path is put together at run time.";
 const empty_css = "data:text/css,";
 
-/// `<prefix><name>` for the file names of `_boink/`: letters, digits, `.`, `_` and `-`, so the name is the same
-/// in a URL, in a Roc string and on each file system.
+/// The name in `_boink/` of a file with the bytes `data`. It has only letters, digits, `.`, `_` and `-`, so it
+/// is the same in a URL, in a Roc string and on each file system.
 fn nameOf(a: Allocator, path: []const u8, data: []const u8) ![]const u8 {
     const ext = std.fs.path.extension(path);
     const stem = std.fs.path.stem(path);
@@ -238,12 +239,12 @@ fn nameOf(a: Allocator, path: []const u8, data: []const u8) ![]const u8 {
     for (name) |*c| if (!std.ascii.isAlphanumeric(c.*) and find("._-", 0, &.{c.*}) == 3) {
         c.* = '_';
     };
-    // A dot file is hidden for some hosts.
+    // Some hosts do not serve a file whose name starts with a dot.
     if (name[0] == '.') name[0] = '_';
     return name;
 }
 
-/// Whether `name` is a name of `nameOf`: it has 8 hex digits between dots or at its end.
+/// Whether `name` looks like one of `nameOf`: a part after a dot is 8 hex digits.
 pub fn isName(name: []const u8) bool {
     var parts = std.mem.splitScalar(u8, name, '.');
     _ = parts.first();
@@ -326,7 +327,7 @@ const CssRefs = struct {
     text: []const u8,
     at: usize = 0,
 
-    /// `start..end` is the reference, and `from..to` what a string in quotes can replace.
+    /// `start..end` is the reference. A string in quotes can replace `from..to`.
     const At = struct { start: usize, end: usize, from: usize, to: usize };
 
     fn next(r: *CssRefs) ?At {

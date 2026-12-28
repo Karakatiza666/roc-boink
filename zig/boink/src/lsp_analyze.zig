@@ -3145,6 +3145,30 @@ test "lsp_analyze: a use of a component checked against its Props and Binds, fro
     try testing.expectEqual(@as(usize, 2), berrs);
 }
 
+test "lsp_analyze: a file of an npm package that is not there, for a page of an app and for a route" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t: @import("plugin_path.zig").TestTree = try .make(a, &.{ "app/app.roc", "app/routes/a/Page.boink", "app/node_modules/icons/sun.svg" }, &.{});
+    defer t.tmp.cleanup();
+    const script = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n";
+    for ([_]struct { []const u8, []const u8, usize }{
+        .{ "Page.boink", "node_modules/icons/sun.svg", 0 },
+        .{ "Page.boink", "node_modules/icons/son.svg", 1 },
+        .{ "routes/a/Page.boink", "../../node_modules/icons/sun.svg", 0 },
+        .{ "routes/a/Page.boink", "../../node_modules/icons/son.svg", 1 },
+    }) |c| {
+        const path = try std.fs.path.join(a, &.{ t.app, c[0] });
+        const text = try std.mem.concat(a, u8, &.{ script, "<img src=\"", c[1], "\" alt=\"\">\n" });
+        var found: usize = 0;
+        for ((try diagnoseUses(a, testing.io, .{ .op = "diagnose", .path = path, .text = text })).diagnostics) |d| if (std.mem.eql(u8, d.code, "NPM FILE")) {
+            try testing.expectEqual(@as(u32, 4), d.range.start.line);
+            found += 1;
+        };
+        try testing.expectEqual(c[2], found);
+    }
+}
+
 test "lsp_analyze: a focus call's unknown literal id (KT4), the ids of a component from its open buffer" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

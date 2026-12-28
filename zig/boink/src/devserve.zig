@@ -1049,6 +1049,23 @@ test "files of www/, with their types, and the history fallback" {
     try testing.expectEqualStrings("own", (try f.get("/favicon.svg")).body);
 }
 
+test "the files of npm packages, and the stylesheets of www/ that name one" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    try f.write("www/app.css", "as written");
+    try f.write("www/own.css", "own");
+    try f.write("out/site/npm/app.css", "with URLs");
+    try f.write("out/site/npm/_boink/sun.12345678.svg", "sun");
+    try f.write("out/site/npm/_boink/.hidden", "no");
+    const sun = try f.get("/_boink/sun.12345678.svg");
+    try testing.expectEqualStrings("sun", sun.body);
+    try testing.expect(sun.has("content-type: image/svg+xml"));
+    try testing.expectEqualStrings("with URLs", (try f.get("/app.css")).body);
+    try testing.expectEqualStrings("own", (try f.get("/own.css")).body);
+    for ([_][]const u8{ "/_boink/none.svg", "/_boink/.hidden", "/_boink/..%2fapp.css", "/_boink/../npm/app.css", "/_boink/x/sun.12345678.svg", "/npm/app.css" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
+}
+
 test "exported pages: a file for each URL, else 404.html with 404" {
     var f: Fixture = undefined;
     try f.init(15_000);
