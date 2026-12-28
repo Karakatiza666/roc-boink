@@ -45,9 +45,18 @@ Specs are `.scm` files in the canonical step lines of `packages/spec` (`docs/BOI
 | `scripts/macos.sh spec APP NAME` | a spec in the spec mode, the verdict lines diffed with `NAME.verdict` (the Linux host's golden); the dumps and the log in `.tmp/macos/APP.NAME.err` |
 | `scripts/macos.sh live APP` | live HTTP of the app against a `python3 -m http.server` on 127.0.0.1 |
 | `scripts/macos.sh timing APP FLAGS` | a timed launch with `BOINK_TIMING=1` (the benchmark, `tests/macos/bench.md`) |
+| `scripts/macos.sh media` | `tests/macos/devices` on the test host: files, sounds, saves, text and the devices of a game, with `libboink_media.dylib` of `zig build macos-media` |
 | `scripts/macos.sh bundle APP` | `.tmp/macos/NAME.app`: `Info.plist`, the icon, `assets/`; ad-hoc signed and file-checked (`bundle-check`) |
 
 The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counters; the release build has none of it (0 B). Environment of the test build: `BOINK_APPEARANCE=dark`, `BOINK_SHOT=FILE` (a PNG of the window), `BOINK_NO_COUNTERS=1`, `BOINK_SPLIT`. Any build: `BOINK_TIMING=1` (each turn's engine, apply and layout times on stderr), `BOINK_WORKERS=N` (the worker pool limit). `ROC_ASSETS` names the assets folder of an app outside a bundle.
+
+## Games: devices, files, sounds, saves and text
+
+An app with a `main.game` gets the keyboard, the mouse, gamepads and the names of the keys (core `Controls`): `host/Devices.swift` and `host/Pads.swift` give them to the engine through `boink_engine_input` and `boink_engine_pads`. `host/Parts.swift` gives the engine the folders of the assets and of the saves, and the text engine of `host/TextEngine.swift` (core `TextRaster`). `engine/boink_engine.h` has the contract, which the iOS and Android hosts share.
+
+Core `Asset`, `Audio`, `Saves` and `TextRaster` need `libboink_media.dylib` in `Contents/Frameworks` or beside the program. `scripts/macos.sh bundle` puts it there for an app that uses one of them, with the licence texts of `hostlib/media/LICENSES.md`. No other app has it. Without the library the calls answer `unsupported`. The saves are in `~/Library/Application Support/BUNDLE_ID/saves`.
+
+GameController and CoreHaptics are loaded when a game starts, so the link inputs of an app do not name them.
 
 ## Build an app from the release URL
 

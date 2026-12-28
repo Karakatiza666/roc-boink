@@ -22,6 +22,8 @@ final class GpuSurface: NSView {
     private(set) var name = ""
     /// The name and size last sent to the engine; nil when the engine does not know the view.
     private var sent: (name: String, width: UInt32, height: UInt32)?
+    /// Whether the frame loop of the app draws on this surface.
+    private(set) var ofFrameLoop = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -90,6 +92,20 @@ final class GpuSurface: NSView {
         GpuSurface.owners[name] = self
         sent = (name, width, height)
         send(name, Unmanaged.passUnretained(layer).toOpaque(), width, height, what)
+    }
+
+    /// Tell the engine where each surface is in the window, for the input of the frame loop. Before each
+    /// frame, because a view gets no call when a scroll view around it moves.
+    static func reportPlaces(_ host: Host) {
+        guard let content = host.window.contentView else { return }
+        for (name, view) in owners where view.window === host.window {
+            let r = content.convert(view.bounds, from: view)
+            let top = content.isFlipped ? r.minY : content.bounds.height - r.maxY
+            var name = name
+            view.ofFrameLoop = name.withUTF8 {
+                boink_engine_surface_place($0.baseAddress, $0.count, Float(r.minX), Float(top), Float(r.width), Float(r.height)) == 1
+            }
+        }
     }
 
     /// The surface goes: returns when the GPU thread has let go of the layer.

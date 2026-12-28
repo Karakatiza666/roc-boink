@@ -281,6 +281,9 @@ final class StepRun {
         return (out, cut)
     }
 
+    /// A number as Zig prints it: no point for a whole one.
+    static func number(_ v: Float) -> String { v == v.rounded() ? String(Int(v)) : "\(v)" }
+
     static func isQuoted(_ w: String) -> Bool { w.hasPrefix("\"") }
     static func unquoted(_ w: String) -> String { String(w.dropFirst()) }
 
@@ -500,6 +503,23 @@ final class StepRun {
 
     func step(_ w: [String]) throws {
         let verb = w[0]
+        if verb == "host-parts" {
+            // The parts of Parts.swift, with a line for each call of a motor or of the focus (as
+            // linux_host.zig). A font whose bytes start with `font` is the one of its fake text engine.
+            guard !started, w.count == 1 else { throw Stop.bad }
+            HostParts.give(host) { parts, text in
+                parts.audio_open = { Transcript.current?.line("host: audio opens") }
+                parts.rumble = { pad, device, low, high, ms in
+                    Transcript.current?.line("host: rumble pad \(pad) device \(device) \(StepRun.number(low)) \(StepRun.number(high)) \(ms) ms")
+                }
+                parts.focus = { Transcript.current?.line("host: focus \($0)") }
+                text.add = { family, familyLen, bytes, len in
+                    let data = Data(UnsafeBufferPointer(start: bytes, count: len))
+                    return data.starts(with: Array("font".utf8)) || TextEngine.add("test", data) ? 1 : 0
+                }
+            }
+            return
+        }
         if verb == "start" {
             if started || w.count > 2 || (w.count == 2 && !StepRun.isQuoted(w[1])) { throw Stop.bad }
             started = true
@@ -583,6 +603,71 @@ final class StepRun {
                 (width, height, what) = (pw, ph, w.count == 5 ? 1 : 0)
             }
             name.withUnsafeBufferPointer { boink_engine_gpu_surface($0.baseAddress, $0.count, nil, width, height, what) }
+        case "devices-mac":
+            // Mac only: what the other steps give by hand comes from AppKit here. The key W and the
+            // primary button go down as events of the window, and each line says what a part of the host gave.
+            guard w.count == 1 else { throw Stop.bad }
+            host.devices.begin(steps: true)
+            guard let content = host.window.contentView else { throw Stop.bad }
+            let at = content.convert(NSPoint(x: 5, y: content.isFlipped ? 7 : content.bounds.height - 7), to: nil)
+            let number = host.window.windowNumber
+            if let key = NSEvent.keyEvent(with: .keyDown, location: at, modifierFlags: [], timestamp: 1, windowNumber: number, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13),
+                let press = NSEvent.mouseEvent(with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 1, windowNumber: number, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            {
+                host.devices.key(key)
+                host.devices.mouse(press)
+                out.line("devices-mac: a key and a press")
+            }
+            host.devices.pads.send()
+            out.line("devices-mac: pads read")
+            // A row of two boxes over one: right, down, and left from the first.
+            let boxes = [NSRect(x: 0, y: 50, width: 10, height: 10), NSRect(x: 50, y: 50, width: 10, height: 10), NSRect(x: 0, y: 0, width: 10, height: 10)]
+            let moves = [5, 3, 4, 0, 1].map { Host.nextFocus(boxes, from: 0, $0).map(String.init) ?? "none" }
+            out.line("devices-mac: focus \(moves.joined(separator: " "))")
+            let font = FileManager.default.contents(atPath: "/System/Library/Fonts/Supplemental/Georgia.ttf") ?? Data()
+            let added = TextEngine.add("Own Font", font)
+            let family = Array("own font, serif".utf8).withUnsafeBufferPointer {
+                TextEngine.font(boink_font(family: $0.baseAddress, family_len: $0.count, weight: 400, px: 32)).familyName ?? ""
+            }
+            out.line("devices-mac: font \(added) \(family)")
+        case "input":
+            // `input WHAT ID [X [Y [Z [W]]]]` (as linux_host.zig): an event at the time of the last frame.
+            let names = [
+                "key", "pointer", "pointer_leave", "motion", "button", "wheel", "zoom", "touch", "virtual", "lock", "focus",
+                "rotation", "unit",
+            ]
+            guard w.count >= 3, w.count <= 7, let what = names.firstIndex(of: w[1]), let id = UInt64(w[2]) else { throw Stop.bad }
+            var v = try w[3...].map { t in
+                guard let x = Float(t) else { throw Stop.bad }
+                return x
+            }
+            while v.count < 4 { v.append(0) }
+            boink_engine_input(UInt32(what), id, v[0], v[1], v[2], v[3], FrameDriver.stepNow ?? 0)
+        case "place":
+            // `place NAME X Y W H`: where the surface NAME is; prints whether the game has it.
+            let name = Array(w.count == 6 ? w[1].utf8 : "".utf8), v = w.dropFirst(2).compactMap { Float($0) }
+            guard w.count == 6, v.count == 4 else { throw Stop.bad }
+            out.line("place: \(name.withUnsafeBufferPointer { boink_engine_surface_place($0.baseAddress, $0.count, v[0], v[1], v[2], v[3]) })")
+        case "pads":
+            // `pads [DEVICE MODEL FAMILY RUMBLE BUTTONS]`: the one gamepad, or none.
+            let n = w.dropFirst().compactMap { UInt32($0) }
+            guard w.count == 1 || w.count == 6, n.count == w.count - 1 else { throw Stop.bad }
+            var pads: [boink_pad] = []
+            if n.count == 5 {
+                var pad = boink_pad()
+                (pad.device, pad.model, pad.time_ns) = (UInt64(n[0]), UInt64(n[1]), FrameDriver.stepNow ?? 0)
+                (pad.family, pad.rumble, pad.buttons) = (n[2], n[3], n[4])
+                pads = [pad]
+            }
+            pads.withUnsafeBufferPointer { boink_engine_pads($0.baseAddress, UInt32($0.count)) }
+        case "labels":
+            guard w.count == 2, StepRun.isQuoted(w[1]) else { throw Stop.bad }
+            Array(StepRun.unquoted(w[1]).utf8).withUnsafeBufferPointer { boink_engine_key_labels($0.baseAddress, $0.count) }
+        case "app":
+            // `app shown|hidden|audio-lost|audio-back|audio-device|flush [MS]`; prints the result.
+            let names = ["shown", "hidden", "audio-lost", "audio-back", "audio-device", "flush"]
+            guard w.count == 2 || w.count == 3, let what = names.firstIndex(of: w[1]), let ms = w.count == 3 ? UInt32(w[2]) : 0 else { throw Stop.bad }
+            out.line("app: \(boink_engine_app(UInt32(what), ms))")
         case "reply":
             // `reply ID STATUS "BODY"` (as linux_host.zig): the step is the answer of request ID, so the real one is dropped.
             guard w.count == 4, let id = UInt32(w[1]), let status = UInt16(w[2]), StepRun.isQuoted(w[3]) else { throw Stop.bad }

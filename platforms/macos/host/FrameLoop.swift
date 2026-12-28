@@ -44,6 +44,7 @@ final class FrameDriver: NSObject {
         let state = boink_engine_frame_state()
         if state & 1 == 0 { stop(); return }
         watch(host.window)
+        host.devices.begin()
         var on = state & 2 != 0
         #if BOINK_TEST
         // A step run drives the loop with its `frame` steps, so that its transcript is stable.
@@ -95,6 +96,7 @@ final class FrameDriver: NSObject {
         #if BOINK_TEST
         refreshes += 1
         #endif
+        host.devices.refresh()
         let now = FrameDriver.nanoseconds(CACurrentMediaTime())
         let present = FrameDriver.nanoseconds(link.targetTimestamp)
         let scale = Float(host.window.backingScaleFactor)

@@ -342,6 +342,9 @@ final class Host: NSObject, NSTextFieldDelegate {
     var appearanceObserver: NSKeyValueObservation?
     /// The display link of the frame loop (`main.game`; FrameLoop.swift).
     lazy var frames = FrameDriver(self)
+    /// The devices of the frame loop (Devices.swift), and the life of the app for its sounds (Parts.swift).
+    lazy var devices = DeviceInput(self)
+    private var life: AppLife?
     /// The animation player (Anim.swift).
     lazy var anim = AnimPlayer(self)
     /// The drawing surfaces whose shader attributes the batch wrote (Drawing.swift).
@@ -475,6 +478,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         let bytes = Array(flags.utf8)
         let startFlags: UInt32 = check ? UInt32(BOINK_START_CHECK) : 0
         started = true
+        life = AppLife(window)
         turn(.mount) {
             bytes.withUnsafeBufferPointer { boink_engine_start($0.baseAddress, $0.count, startFlags) }
             return 1
@@ -516,6 +520,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         storageObserved = false
         endLock()
         frames.stop()
+        devices.stop()
+        life?.stop()
         http.cancelAll()
         for timer in timers.values { timer.invalidate() }
         for source in sources.values { source.invalidate() }

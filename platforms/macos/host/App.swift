@@ -8,6 +8,7 @@
 // (`BOINK_STEPS`, test/Steps.swift); a dev build polls `boink dev`'s files (Dev.swift).
 
 import AppKit
+import BoinkEngine
 
 // MARK: - The application
 
@@ -19,6 +20,12 @@ import AppKit
 final class HostWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         driven ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
+    /// A key that no view takes makes no sound in an app with a game, which reads the keys itself.
+    override func noResponder(for eventSelector: Selector) {
+        if eventSelector == #selector(NSResponder.keyDown(with:)), boink_engine_frame_state() & 1 != 0 { return }
+        super.noResponder(for: eventSelector)
     }
 }
 
@@ -79,6 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let route {
             flags = "\(route)\n0\n" + args.joined(separator: " ")
         }
+        // A spec run has no parts, as on the Linux test host: its dumps are the same on both.
+        if !driven { HostParts.give(host) }
         host.start(flags: flags, check: driven)
         // A dev build (`boink dev`) takes the frame of the build before it (Dev.swift).
         if !host.devStart() { window.center() }
