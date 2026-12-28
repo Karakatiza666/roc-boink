@@ -1,0 +1,67 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+Row : { id : Str, cells : List(Str) }
+
+Model : { groups : List(Str), picked : Str }
+
+find! : Str, Io({}) => Try(List(Row), [Nope(List(Str)), Canceled])
+find! = |q, io| {
+	io.sleep!(10)?
+	if q == "bad" Err(Nope(["no", q])) else Ok([{ id: "${q}-a", cells: ["1", "2"] }, { id: "${q}-b", cells: ["3"] }])
+}
+
+more! : Str, Io({}) => Try(List(Str), [Canceled])
+more! = |q, io| {
+	io.sleep!(10)?
+	Ok(["more ${q}"])
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { groups: ["x", "y", "bad"], picked: "" }
+</script>
+
+{#snippet line(all : List(Str), g : Str)}
+	<ol class="snippet">{#each all.iter() as s (s)}<li>{s} {g}</li>{/each}</ol>
+{/snippet}
+
+<main>
+	{#each groups as g (g)}
+		<section>
+			{#await |io| find!(g, io)}
+				<p>wait</p>
+			{:then v}
+				<div>
+					<ul class="rows">
+						{#each v.iter() as row (row.id)}
+							<li>
+								<button onclick={|_| picked = "${row.id} ${g}"}>{row.id} {g}</button>
+								{#each row.cells as c (c)}<em onclick={|_| picked = "${row.id}:${c} ${g}"}>{c}{g}</em>{/each}
+								{#await |io| more!(row.id, io) then u}
+									<ul class="more">{#each u.concat(v.map(|r| r.id)).iter() as z (z)}<li>{z} {g}</li>{/each}</ul>
+								{/await}
+							</li>
+						{/each}
+					</ul>
+					{@const n = v.len()}
+					<ol class="const">{#each [n, v.len() + 1].iter() as k (k)}<li>{k.to_str()} {g}</li>{/each}</ol>
+					{#match v.first()}
+						{:case Ok(f)}<ol class="match">{#each f.cells.iter() as m (m)}<li>{m} {f.id} {g}</li>{/each}</ol>
+						{:case Err(_)}<i>none</i>
+					{/match}
+					{@render line(v.map(|r| r.id), g)}
+				</div>
+			{:catch e}
+				<div>
+					{#match e}
+						{:case Nope(msgs)}<ol class="catch">{#each msgs.iter() as m (m)}<li><button onclick={|_| picked = "${m} ${g}"}>{m} {g}</button></li>{/each}</ol>
+						{:case Canceled}<i>canceled</i>
+					{/match}
+				</div>
+			{/await}
+		</section>
+	{/each}
+	<b>{picked}</b>
+	<Card g="c" bind:picked={picked} />
+</main>

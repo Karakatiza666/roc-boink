@@ -2754,6 +2754,47 @@ pub const Gen = struct {
         return g.placePart(g.eaches.items[id].src);
     }
 
+    /// The `{#await}` parts whose values the item accessor of each `id` reads, in order: that
+    /// of its list, or those that the source of an iterated list reads, its own or that of the
+    /// list around it.
+    fn eachValues(g: *Gen, id: u32) E![]const u32 {
+        var out: std.ArrayList(u32) = .empty;
+        try g.placeValues(&out, .{ .root = .{ .item = id }, .path = &.{} });
+        std.mem.sort(u32, out.items, {}, std.sort.asc(u32));
+        return out.items;
+    }
+
+    fn placeValues(g: *Gen, out: *std.ArrayList(u32), p: Place) E!void {
+        switch (p.root) {
+            .part => |k| if (std.mem.indexOfScalar(u32, out.items, k) == null) try out.append(g.a, k),
+            .item => |k| if (g.eaches.items[k].iter != null)
+                try g.boundValues(out, g.eaches.items[k].iter_b)
+            else
+                try g.placeValues(out, g.eaches.items[k].src),
+            .payload => |k| if (g.pays.items[k].place) |of| try g.placeValues(out, of),
+            .field, .model, .arg, .iter, .rec => {},
+        }
+    }
+
+    fn boundValues(g: *Gen, out: *std.ArrayList(u32), bs: []const Bound) E!void {
+        for (bs) |b| {
+            if (b.own) |own| try g.boundValues(out, own);
+            switch (b.kind) {
+                .part => |k| try g.placeValues(out, .{ .root = .{ .part = k }, .path = &.{} }),
+                .item => |k| try g.placeValues(out, .{ .root = .{ .item = k }, .path = &.{} }),
+                .alias => |al| try g.placeValues(out, try g.placeOf(al.of.*, al.path) orelse unreachable),
+                else => {},
+            }
+        }
+    }
+
+    /// `boink_v0, boink_v1, `: the parameters and arguments of `eachValues`.
+    fn valueList(g: *Gen, ids: []const u32) E![]const u8 {
+        var o: std.ArrayList(u8) = .empty;
+        for (ids) |k| try o.print(g.a, "boink_v{d}, ", .{k});
+        return o.items;
+    }
+
     /// AW6.4: a write to place `p` (`what`: the form) at `pos` is an error when `p` is in a
     /// part value: the list of an each over it is constant in its part.
     fn partWrite(g: *Gen, p: ?Place, pos: u32, what: []const u8) E!void {
@@ -11401,7 +11442,7 @@ pub const Gen = struct {
         g.markEnv();
         // An item of a part value reads the value, a parameter of the part's tables (AW6.4).
         if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, boink_env, {s})", .{ id, try g.itemSa(id), p, g.depthArg(id) });
-        return g.print("boink_item_{d}({s}{s}, boink_env, {s})", .{ id, try g.itemSa(id), mv, g.depthArg(id) });
+        return g.print("boink_item_{d}({s}{s}{s}, boink_env, {s})", .{ id, try g.itemSa(id), try g.valueList(try g.eachValues(id)), mv, g.depthArg(id) });
     }
 
     /// The lines that bind `bs`. The blocks of the constants with names of their own come first:
@@ -17165,10 +17206,11 @@ pub const Gen = struct {
                 // No annotation when the list reads no model field: roc crashes on `-> _` with a constant of the script.
                 if (!g.component and !ecn and usesWord(body.text.items, "boink_m")) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> _", .{ id, g.model }));
                 var hb: Buf = .{};
-                try hb.f(g.a, "boink_item_{d} = |{s}{s}, boink_env, boink_d| ", .{ id, try g.accHead(body.text.items, ecn), if (usesWord(body.text.items, "boink_m")) "boink_m" else "_boink_m" });
+                const vals = try g.valueList(try g.eachValues(@intCast(id)));
+                try hb.f(g.a, "boink_item_{d} = |{s}{s}{s}, boink_env, boink_d| ", .{ id, try g.accHead(body.text.items, ecn), vals, if (usesWord(body.text.items, "boink_m")) "boink_m" else "_boink_m" });
                 try hb.buf(g.a, body);
                 try o.lines(a, 0, hb);
-                if (g.it_acc.len > 0 and !ecn) g.it_acc[id] = body;
+                if (g.it_acc.len > 0 and !ecn and vals.len == 0) g.it_acc[id] = body;
                 sep = true;
             } else if (g.eachPart(@intCast(id))) |p| {
                 // An each over a part value (AW6.4): the item is read from the value by its env index.
@@ -17179,8 +17221,10 @@ pub const Gen = struct {
             } else {
                 if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
                 const body = try g.print("{s}.get({s}) ?? {s}", .{ try g.listExpr(@intCast(id), "boink_m"), idx, crash_ });
-                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_m, boink_env, boink_d| {s}", .{ id, if (g.placeArg(info.src)) "boink_cn, " else try g.accHead(body, ecn), body }));
-                if (g.it_acc.len > 0 and !ecn and !g.placeArg(info.src)) g.it_acc[id] = try Buf.of(g.a, body);
+                // An inner list of an item of an iterated each over a part value takes the value.
+                const vals = try g.valueList(try g.eachValues(@intCast(id)));
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}{s}boink_m, boink_env, boink_d| {s}", .{ id, if (g.placeArg(info.src)) "boink_cn, " else try g.accHead(body, ecn), vals, body }));
+                if (g.it_acc.len > 0 and !ecn and !g.placeArg(info.src) and vals.len == 0) g.it_acc[id] = try Buf.of(g.a, body);
                 sep = true;
             };
             if (info.used_over) {
