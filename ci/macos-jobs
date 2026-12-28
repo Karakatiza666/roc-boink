@@ -112,3 +112,5 @@
 # The full list; at most 3 Mac runners at once (the waves of the workflow).
 plugin
 release about
+release stopwatch
+release http_fetch
