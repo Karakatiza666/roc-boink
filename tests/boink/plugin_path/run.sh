@@ -15,12 +15,21 @@
 # | dep-out   | `dep: ../secret.txt`                       | PLUGIN PATH                          |
 # | dep-abs   | `dep: <absolute path of secret.txt>`       | PLUGIN PATH                          |
 # | dep-link  | `dep: link.txt`, a link to ../secret.txt   | PLUGIN PATH                          |
+# | dep-dot   | `dep: .env`, `imp: .env`                   | PLUGIN PATH                          |
+# | dot-link  | `dep: notes.txt`, a link to .env           | PLUGIN PATH                          |
+# | claim-dot | Other.up, a link to .env                   | an error                             |
+# | pkg-out   | the package `probe` imports ../../../secret.txt | PLUGIN PATH, no runner           |
+# | pkg-link  | the package imports its link to secret.txt | PLUGIN PATH, no runner               |
+# | pkg-sub   | sub/X.roc of the package imports ../data.txt | passes                             |
+# | url-out   | a URL package in roc's cache imports ../../../../secret.txt | PLUGIN PATH, no runner |
+# | url-path  | the URL package names a path package out of it | PLUGIN PATH, no runner           |
 # | dep-old   | a stored `.deps` that names ../secret.txt  | PLUGIN PATH, then the next run passes |
 # | imp-out   | `imp: ../secret.txt`                       | PLUGIN PATH                          |
 # | imp-link  | `imp: link.txt`                            | PLUGIN PATH                          |
 # | claim-out | Other.up, a link to a file outside the app | an error                             |
 #
-# No case but `inside` leaves the text of secret.txt in a file of the app.
+# .env has the text of secret.txt too.
+# No case but `inside` leaves that text in a file of the app (.env aside).
 set -u
 boink=$1 roc=$2 work=$3
 fail=0
@@ -31,6 +40,8 @@ echo TOPSECRET-7f3a > "$work/secret.txt"
 echo INSIDE-DEP > "$app/ok.txt"
 echo INSIDE-IMPORT > "$app/text.txt"
 ln -s ../secret.txt "$app/link.txt"
+cp "$work/secret.txt" "$app/.env"
+ln -s .env "$app/notes.txt"
 
 cat > "$app/Build.roc" <<EOF_ROC
 app [build] {
@@ -127,7 +138,7 @@ say_bad() {
 }
 # The text of the secret in no file of the app and in no message (grep -r follows no link).
 no_leak() {
-	if grep -rqa TOPSECRET "$app" "$work/$1.log"; then say_bad "$1" "the bytes of secret.txt are in the app or the log"; return 1; fi
+	if grep -rqa --exclude=.env TOPSECRET "$app" "$work/$1.log"; then say_bad "$1" "the bytes of secret.txt are in the app or the log"; return 1; fi
 }
 # refused CASE TEXT...: the check fails, with each TEXT, and nothing leaks.
 refused() {
@@ -160,6 +171,15 @@ refused dep-abs 'PLUGIN PATH' 'is an absolute path'
 echo 'dep: link.txt' > "$app/Page.up"
 refused dep-link 'PLUGIN PATH' '`link.txt`' 'leaves the app directory'
 
+echo 'dep: .env' > "$app/Page.up"
+refused dep-dot 'PLUGIN PATH' '`.env`' 'names a hidden file or directory'
+echo 'imp: .env' > "$app/Page.up"
+refused dep-dot 'PLUGIN PATH' 'imports the file `.env`' 'names a hidden file or directory'
+echo 'dep: notes.txt' > "$app/Page.up"
+refused dot-link 'PLUGIN PATH' '`notes.txt`' 'to a hidden file or directory'
+echo 'imp: notes.txt' > "$app/Page.up"
+refused dot-link 'PLUGIN PATH' 'imports the file `notes.txt`' 'to a hidden file or directory'
+
 echo 'dep: ok.txt' > "$app/Page.up"
 if ! check dep-old; then
 	say_bad dep-old "boink check failed"
@@ -174,9 +194,49 @@ refused imp-out 'PLUGIN PATH' 'makes a module that imports the file `../secret.t
 echo 'imp: link.txt' > "$app/Page.up"
 refused imp-link 'PLUGIN PATH' 'imports the file `link.txt`' 'leaves the app directory'
 
+# The file imports of the packages of the runner (moduleImport). A refusal stops the build
+# before roc: there is no runner.
 echo 'dep: ok.txt' > "$app/Page.up"
+pkg=$app/plugins/probe
+no_runner() {
+	if [ -n "$(find "$app/.boink/app/runner" -name 'runner*' -type f 2>/dev/null)" ]; then say_bad "$1" "a runner was built"; fi
+}
+rm -rf "$app/.boink/app/runner"
+echo 'import "../../../secret.txt" as s : Str' > "$pkg/Extra.roc"
+refused pkg-out 'PLUGIN PATH' 'imports the file `../../../secret.txt` in Extra.roc' 'is not inside the package directory'
+no_runner pkg-out
+ln -s ../../../secret.txt "$pkg/link.txt"
+echo 'import "link.txt" as s : Str' > "$pkg/Extra.roc"
+refused pkg-link 'PLUGIN PATH' 'imports the file `link.txt` in Extra.roc' 'leaves the package directory'
+no_runner pkg-link
+rm "$pkg/link.txt" "$pkg/Extra.roc"
+mkdir -p "$pkg/sub"
+echo DATA > "$pkg/data.txt"
+printf 'import "../data.txt" as d : Str\n\nX :: [].{}\n' > "$pkg/sub/X.roc"
+if ! check pkg-sub; then say_bad pkg-sub "boink check failed"; else echo "ok pkg-sub"; fi
+rm -rf "$pkg/sub" "$pkg/data.txt"
+
+# A URL package is taken from roc's cache: a fake one there needs no download.
+fake=$work/cache/roc/packages/FakeHash
+mkdir -p "$fake"
+cp "$app/Build.roc" "$work/Build.roc.had"
+sed -i 's|^\tprobe: .*|&\n\tfake: "https://example.invalid/FakeHash.tar.zst",|' "$app/Build.roc"
+rm -rf "$app/.boink/app/runner"
+printf 'package\n\t[Fake]\n\t{}\n' > "$fake/main.roc"
+echo 'import "../../../../secret.txt" as s : Str' > "$fake/Fake.roc"
+XDG_CACHE_HOME=$(realpath "$work/cache") refused url-out 'PLUGIN PATH' 'imports the file `../../../../secret.txt` in Fake.roc' 'is not inside the package directory'
+no_runner url-out
+rm "$fake/Fake.roc"
+printf 'package\n\t[]\n\t{\n\t\tother: "../../../../app/plugins/probe/main.roc",\n\t}\n' > "$fake/main.roc"
+XDG_CACHE_HOME=$(realpath "$work/cache") refused url-path 'PLUGIN PATH' 'names the package `../../../../app/plugins/probe/main.roc`' 'is not inside the package directory'
+no_runner url-path
+cp "$work/Build.roc.had" "$app/Build.roc"
+
 echo 'TOPSECRET-7f3a' > "$work/Other.up"
 ln -s ../Other.up "$app/Other.up"
 refused claim-out 'Other.up is a link that leaves the app directory'
+rm "$app/Other.up"
+ln -s .env "$app/Other.up"
+refused claim-dot 'Other.up is a link to a hidden file or directory'
 
 exit "$fail"

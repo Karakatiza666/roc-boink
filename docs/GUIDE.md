@@ -3386,8 +3386,14 @@ A path that a plugin names must be inside the app directory, also after boink fo
 | A dependency (`deps`) of `transform` or `load` | PLUGIN PATH: it names the plugin, the file and the path |
 | An `import "file"` in the text that the plugin gives | PLUGIN PATH |
 | A file that the plugin claims | An error that names the file |
+| An `import "file"` in a module of a plugin package. The root is the package directory, not the app directory | PLUGIN PATH, before boink builds the plugin runner |
+| A package that a URL package names: a URL, or a path inside the URL package | PLUGIN PATH, before boink builds the plugin runner |
 
-An absolute path, a `\`, a drive letter, a `..` that leaves the app directory, a link that leaves it and a link with no target are all refused. A plugin name is one directory name: no `/`, no `\` and no `:`.
+A package of the plugin runner, local or from a URL, imports files of its own directory only, as `roc bundle` requires. `Build.roc` and the app's own modules have no such limit. So an app gives one of its files to a plugin with an `import` in `Build.roc` and an option of the plugin. A link to a directory in a package, with a name that starts with a capital letter, is refused: a module path can go through it.
+
+An absolute path, a `\`, a drive letter, a `..` that leaves the app directory, a link that leaves it and a link with no target are all refused.
+
+A plugin cannot name a hidden file or directory: a name that starts with a dot, as `.env` or `.git/config`. A link to a hidden file is refused too. A plugin claims no hidden file. The one exception is `.boink/node_modules/` directly in the app directory; a hidden name below it is refused again. A plugin name is one directory name: no `/`, no `\` and no `:`.
 
 | Command | Effect |
 |---|---|

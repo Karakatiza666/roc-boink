@@ -131,7 +131,7 @@ pub fn listener_flags(word: u32) -> u8 {
     (word >> 30) as u8 | (((word >> 27) & 7) as u8) << 2
 }
 
-const TEXT_TYPES: [&str; 7] = ["text", "search", "email", "url", "tel", "password", "number"];
+const TEXT_TYPES: [&str; 13] = ["text", "search", "email", "url", "tel", "password", "number", "date", "month", "week", "time", "datetime-local", "color"];
 
 fn is_check(d: &BaseDocument, n: NodeId) -> bool {
     d.get_node(n).unwrap().element_data().is_some_and(|e| &*e.name.local == "input" && matches!(e.attr(local_name!("type")), Some("checkbox" | "radio")))

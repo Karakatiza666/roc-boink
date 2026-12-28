@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: boink <boink@localhost>
+Date: Mon, 28 Dec 2026 00:11:29 +0000
+Subject: [PATCH] Tell the shell when the focused text field holds a password
+
+ShellProvider::set_ime_password, sent when a text field gets the focus,
+before the IME is enabled, and when the type of the focused field changes,
+so that the embedder can give the input method the Password purpose.
+---
+ packages/blitz-dom/src/layout/construct.rs | 8 +++++++-
+ packages/blitz-dom/src/node/node.rs        | 8 +++-----
+ packages/blitz-traits/src/shell.rs         | 5 +++++
+ 3 files changed, 15 insertions(+), 6 deletions(-)
+
+diff --git a/packages/blitz-dom/src/layout/construct.rs b/packages/blitz-dom/src/layout/construct.rs
+index 0177f7332..1bea295f6 100644
+--- a/packages/blitz-dom/src/layout/construct.rs
++++ b/packages/blitz-dom/src/layout/construct.rs
+@@ -960,7 +960,8 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+             .element_data()
+             .is_some_and(|el| crate::form::input_type_state(el) == "password");
+     let element = &mut node.data.downcast_element_mut().unwrap();
+-    if !matches!(element.special_data, SpecialElementData::TextInput(_)) {
++    let is_new = !matches!(element.special_data, SpecialElementData::TextInput(_));
++    if is_new {
+         let mut text_input_data = TextInputData::new(is_multiline);
+         let editor = &mut text_input_data.editor;
+         editor.set_text(&initial_text);
+@@ -969,6 +970,7 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+         // An input focused before its editor existed (e.g. focused before the first layout)
+         // could not enable IME when it was focused, so enable it now.
+         if is_focussed {
++            doc.shell_provider.set_ime_password(is_password);
+             doc.shell_provider.set_ime_enabled(true);
+         }
+     }
+@@ -979,6 +981,10 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+ 
+     text_input_data.placeholder = placeholder;
+     text_input_data.is_number = is_number;
++    // A change of the focused field's `type`
++    if is_focussed && !is_new && text_input_data.is_password != is_password {
++        doc.shell_provider.set_ime_password(is_password);
++    }
+     text_input_data.is_password = is_password;
+     let editor = &mut text_input_data.editor;
+     editor.set_scale(doc.viewport.scale_f64() as f32);
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 56936a6a0..0a33f58d7 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -871,11 +871,9 @@ impl Node {
+         self.mark_ancestors_dirty();
+ 
+         // If focussing a text input, enable IME and set IME area
+-        if self
+-            .element_data()
+-            .and_then(|elem| elem.text_input_data())
+-            .is_some()
+-        {
++        if let Some(input) = self.element_data().and_then(|elem| elem.text_input_data()) {
++            // Before the IME is enabled, so that it is enabled with the field's purpose
++            shell_provider.set_ime_password(input.is_password);
+             shell_provider.set_ime_enabled(true);
+             let mut pos = self.absolute_position(0.0, 0.0);
+             pos.x += self.final_layout().content_box_x();
+diff --git a/packages/blitz-traits/src/shell.rs b/packages/blitz-traits/src/shell.rs
+index c04a49248..bfbbde9a0 100644
+--- a/packages/blitz-traits/src/shell.rs
++++ b/packages/blitz-traits/src/shell.rs
+@@ -49,6 +49,11 @@ pub trait ShellProvider: Send + Sync + 'static {
+     fn set_ime_enabled(&self, is_enabled: bool) {
+         let _ = is_enabled;
+     }
++    /// Whether the focused text field holds a password, for the input method's purpose.
++    /// Sent when a text field gets the focus and when the focused field's `type` changes.
++    fn set_ime_password(&self, is_password: bool) {
++        let _ = is_password;
++    }
+     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
+         let _ = x;
+         let _ = y;
+-- 
+2.47.3
+

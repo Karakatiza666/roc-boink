@@ -437,6 +437,7 @@ module (7.1). Each OS window has its own `BaseDocument` (Blitz node ids are per 
 `boink-window` element's only child in its template is the slot anchor; the applier creates the
 window and its document when it clones a `boink-window`, and moves the anchor (a comment node) into
 the new document's `<body>`. Every block cloned before that anchor lands in that document. Content
+written directly in a `boink-window` element moves there too, as a copy of its nodes. Content
 outside any `boink-window` goes to the main window (the first `boink-window`, else a default window).
 `close` on a `boink-window` dispatches its `on_close` handler; with none, closing the main window
 exits (R17). On the web, `boink-window` is an unknown element rendered in place.
@@ -1376,9 +1377,10 @@ isolated from the user's session, the macOS and Windows accessibility checks
   `___chkstk_darwin` alias on macOS. (6) No CI runners per OS (the milestone's exit criteria
   "suite passes on each OS" are open): cross builds in CI instead, per-OS runs documented. (7)
   Wayland window creation stays at about 170 ms per window (sctk-adwaita). (8) roc's lld-link
-  line makes console-subsystem executables, so a Windows app opens a console next to its window
-  (what the test bundle needs for stdout; a shipped GUI app wants `/subsystem:windows`, which
-  `main.roc` cannot ask roc for yet).
+  line says `/subsystem:console`. The host's `.drectve` directive `-subsystem:windows`
+  (`host/src/lib.rs`) takes over, so a Windows app opens no console window, in a release and
+  in `boink dev`. `host/src/console.rs` writes to the parent's console when output is not
+  redirected, and starts child processes with no window.
 - **Also found** (outside the platform, not changed): since ba7bdff the engine's `splitKey`
   (`hostlib/engine/engine.zig`) reads any key starting with `\x01` as an indexed key, but
   `packages/core/Lift.roc`'s culled-list keys (`"\u(1)gap N"`, `"\u(1)fill J"`) start with it

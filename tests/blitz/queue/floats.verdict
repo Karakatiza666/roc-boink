@@ -1,0 +1,5 @@
+test "Blitz queue/floats"
+ok 1 size 260 340 1
+ok 2 host "expect" "pixels" "tests/blitz/queue/goldens/floats.png" "32" "1"
+ok 3 expect-law
+passed 3 of 3

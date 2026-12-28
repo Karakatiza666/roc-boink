@@ -67,3 +67,9 @@
 0067-Wrap-table-children-that-are-not-table-parts-in-anon.patch
 0068-Keep-a-text-input-s-history-by-differences-and-recor.patch
 0069-Tell-the-navigation-provider-of-a-link-whose-href-can.patch
+0070-Edit-number-date-time-and-color-inputs-and-unknown-t.patch
+0071-Draw-progress-and-meter-elements.patch
+0072-Repeat-an-SVG-background-and-mask-image.patch
+0073-Mask-a-password-field.patch
+0074-Tell-the-shell-when-the-focused-text-field-holds-a-p.patch
+0075-Rebuild-an-inline-svg-whose-colour-changed.patch

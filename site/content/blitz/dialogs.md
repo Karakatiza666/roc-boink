@@ -8,19 +8,22 @@ A `<dialog>` opens as a modal with `ctx.show_modal!` and closes with `ctx.close_
 <script lang="roc">
 import core.Ctx
 
-Model : { deleted : Bool }
+Model : { asking : Bool, deleted : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { deleted: Bool.False }
+init! = |_args, _ctx| { asking: Bool.False, deleted: Bool.False }
 </script>
 
 <main>
 	{#if deleted}
 		<p>Gone.</p>
 	{:else}
-		<button onclick={|_, ctx| ctx.show_modal!("#confirm")}>Delete</button>
+		<button onclick={|_, ctx| {
+			asking = Bool.True
+			ctx.show_modal!("#confirm")
+		}}>Delete</button>
 	{/if}
-	<dialog id="confirm">
+	<dialog id="confirm" open={asking} onclose={|_| asking = Bool.False}>
 		<p>Really delete?</p>
 		<button onclick={|_, ctx| {
 			ctx.close_modal!("#confirm")
@@ -46,7 +49,7 @@ When the dialog closes, the focus returns to where it was, and the dialog gets t
 
 ## Keep the model synchronized
 
-A dialog can close without your code, by Escape or by a button in `<form method="dialog">`. If a field of the model records whether the dialog is open, set that field in the dialog's `onclose` handler.
+Record in the model whether the dialog is open, as `asking` does above, and bind it to the dialog's `open`. A dialog can close without your code, by Escape or by a button in `<form method="dialog">`, so set the field to false in the dialog's `onclose` handler. Without these, the model differs from the window while the dialog is open, and the check of a test or of `boink dev` fails.
 
 ## Limits of Blitz
 

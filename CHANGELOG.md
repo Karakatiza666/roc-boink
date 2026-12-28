@@ -1,5 +1,14 @@
 ## Unreleased
 
+### Fixed
+
+- Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
+- Security: an `import "file"` in a plugin package could read a file of the developer, as `../../../../.ssh/id_ed25519` from a package of a URL, and put its bytes into the app. A package of the plugin runner now imports files of its own directory only, and a URL package names only URL packages or packages inside itself (PLUGIN PATH, before the runner is built). [GUIDE](docs/GUIDE.md#plugins).
+
+### Plugins
+
+- An app with a `Build.roc` builds on arm64 Linux too, not only on x86_64 Linux. The runner is cross-linked in CI; it is not yet run on an arm64 machine.
+
 ### Static export
 
 - `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. x86_64 Linux only in this version; not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
@@ -134,6 +143,14 @@
 - `animate:fade`, and any other built-in kind of `animate:` but `flip`, is the error DIRECTIVE, which names `flip`. It compiled. An animation of your own function still works.
 - The error for an unknown `bind:` on an `<input>` (`bind:this`) names `bind:group` too, with the `type`s that have it.
 - The templates of `boink new` for DVUI style their headings with `css="..."`. They used `font_size` and `weight`, which are deprecated.
+- Blitz: an `<input type="number">` with no CSS size was a box of a few pixels that showed no text. It has the size of a text input. Inputs of type `date`, `month`, `week`, `time`, `datetime-local`, `color` and of an unknown type are text fields (they had no editor).
+- Blitz: a `password` field showed its characters. It shows one bullet for each, and assistive technology gets the bullets. The value, `bind:value`, `oninput` and form data keep the text. The field copies and cuts nothing, and word movement, word deletion and a double click take the whole text. On Wayland the input method is told that the field is a password, so that it does not learn or suggest the text. The window library tells it nothing on X11, Windows and macOS.
+- Blitz: `<progress>` and `<meter>` draw a track and a bar, and assistive technology gets their value. They showed their fallback text.
+- Blitz: content written directly in a second `<boink-window>` is shown in that window. Only the content of `Window.window` was; the rest was not painted, and the render law failed.
+- Blitz: an SVG `background-image` or `mask-image` repeats as `background-repeat` or `mask-repeat` says. It was drawn once.
+- Blitz on Windows: the app is a GUI program, so no console window opens beside its window. Output goes to the console that started it, or where it is redirected. A shell does not wait for a GUI program unless it is told to. Built from Linux and never run on Windows.
+- Blitz: text wraps around a `float`. It ran under the floating box.
+- Blitz: an inline `<svg>` that draws with `currentColor` kept its old color when a class or an inherited color changed. It takes the new color.
 
 ### Docs
 

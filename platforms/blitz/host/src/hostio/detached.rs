@@ -124,7 +124,7 @@ fn command(argv: &[String]) -> Command {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x200); // CREATE_NEW_PROCESS_GROUP
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x200 | crate::console::child_flags()); // CREATE_NEW_PROCESS_GROUP
     cmd
 }
 

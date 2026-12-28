@@ -20,7 +20,7 @@ pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []
     const src = try cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ dir, app }), a, .limited(64 << 20));
     number(&h, statichtml.codeHash(src));
     var files: std.ArrayList(runnerm.Source) = .empty;
-    try files.appendSlice(a, try runnerm.sources(a, io, dir, src));
+    try files.appendSlice(a, try runnerm.allSources(a, io, dir, src));
     // All modules of the copy, however they are imported: one too many costs a build, one too few
     // would be an old program.
     var own: std.ArrayList([]const u8) = .empty;
@@ -38,7 +38,7 @@ pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []
     // `--replace-dep OLD NEW`: the header has OLD.
     for (args, 0..) |x, i| if (std.mem.eql(u8, x, "--replace-dep") and i + 2 < args.len and !runnerm.isUrl(args[i + 2])) {
         const header = try std.fmt.allocPrint(a, "app [] {{ x: \"{s}\" }}", .{std.fs.path.basename(args[i + 2])});
-        try files.appendSlice(a, try runnerm.sources(a, io, std.fs.path.dirname(args[i + 2]) orelse ".", header));
+        try files.appendSlice(a, try runnerm.allSources(a, io, std.fs.path.dirname(args[i + 2]) orelse ".", header));
     };
     const copy = try std.mem.concat(a, u8, &.{ try std.fs.path.resolve(a, &.{dir}), std.fs.path.sep_str });
     var seen: std.StringHashMapUnmanaged(void) = .empty;

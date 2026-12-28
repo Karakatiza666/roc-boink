@@ -78,9 +78,11 @@ pub const Table = struct {
         return null;
     }
 
-    /// The plugin that claims `file` by its extension; none for a README (`isReadme`).
+    /// The plugin that claims `file` by its extension; none for a README (`isReadme`) and none
+    /// for a hidden file.
     pub fn claimant(t: *const Table, file: []const u8) ?*const Entry {
-        if (isReadme(file)) return null;
+        // A hidden file is claimed by no plugin, as in a plugin folder.
+        if (isReadme(file) or std.mem.startsWith(u8, std.fs.path.basename(file), ".")) return null;
         const ext = std.fs.path.extension(file);
         if (ext.len < 2) return null;
         for (t.entries.items) |*e| for (e.claims) |x| if (std.mem.eql(u8, x, ext)) return e;
@@ -350,6 +352,8 @@ test "table: claims, one plugin per extension, boink's own extensions" {
     try std.testing.expectEqualStrings("upper", t.claimant("X.up").?.name);
     try std.testing.expect(t.claimant("Post.boink") == null);
     try std.testing.expect(t.claimant("README") == null);
+    try std.testing.expect(t.claimant(".Post.md") == null);
+    try std.testing.expect(t.claimant("dir/.#Post.md") == null);
     try std.testing.expect(t.claimant("README.md") == null);
     try std.testing.expect(t.claimant("docs/readme.markdown") == null);
     try std.testing.expectEqualStrings("md", t.claimant("ReadmeFirst.md").?.name);
