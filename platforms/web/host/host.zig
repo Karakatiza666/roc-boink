@@ -778,16 +778,17 @@ fn gameCall(p: usize) callconv(.c) usize {
         STATS.done(lib.alloc.ROC_ALLOCS - allocs, lib.alloc.ROC_BYTES - bytes, c.len, @intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr, holders);
         watchModel(if (c.len > 0) lib.framestats.allocation(@intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr) else 0);
         // After each frame, as after an action (design 4.7); `GAME_CMDS` is a holder of the host's.
-        // The walk of a large model takes milliseconds, so most turns have only the quick look.
-        CAPTURE_TURNS +%= 1;
-        dbgCapture(CAPTURE_TURNS % CAPTURE_EVERY == 0);
+        // The walk of a large model takes milliseconds, so a turn has only the quick look. A refresh
+        // walks, and so does every 60th turn with nothing to show (engine.zig `frameCheck`).
+        dbgCapture(false);
     }
     // The counters of the update end here: the refresh below is not part of the frame's.
     if (DEBUG) updateEnd();
     const drew = E.frameTurn(r.out.changed, now, GAME_SPEC.spec.ui_every_ns, r.out.run != .@"continue");
     if (counted and drew) STATS.refreshed();
+    const told = counted and E.REPORT.items.len > 0;
     GAME_EPOCH = E.EPOCH;
-    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew) };
+    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew or told) };
     return @intFromPtr(&GAME_OUT);
 }
 
@@ -2051,13 +2052,9 @@ fn refcount(p: usize) isize {
     return @bitCast(mem.rdUsize(p - 4));
 }
 
-/// A turn of the frame loop walks the model when something new can hold a part of it (a reply
-/// started, or a top part has more references than at the last walk), and at least every this many turns.
-const CAPTURE_EVERY = 60;
-var CAPTURE_TURNS: u32 = 0;
 /// A reply started after the last deep check.
 var NEW_REPLY: bool = false;
-/// The references to each top part past those of the model box, as the last walk allowed them.
+/// The references to each top part past those of the model box: what the last walk allowed, or fewer since.
 var TOP_KNOWN: [MAX_TOP]usize = @splat(0);
 
 /// The references to top part `k` that neither the model box nor the host accounts for.
@@ -2070,8 +2067,8 @@ fn topExtra(k: usize) usize {
     return if (rc > known and rc < 1 << 16 and !sliceTop(p)) @as(usize, @intCast(rc)) - known else 0;
 }
 
-/// The capture check. `full` false (most turns of the frame loop): no walk when nothing new can
-/// hold a part of the model.
+/// The capture check. `full` false (a turn of the frame loop): it walks the model only when
+/// something new can hold a part of it, a new reply or one more reference to a top part.
 fn dbgCapture(full: bool) void {
     // A running `Io` task can hold model parts on its saved stack (a `read!` before a wait).
     if (E.REPORT.items.len > 0 or heapSpan(E.MODEL) == 0 or IO_TASKS > 0) return;
@@ -2097,8 +2094,8 @@ fn dbgCapture(full: bool) void {
     const suspect = for (0..TOP_N) |k| {
         if (topExtra(k) > if (full) 0 else TOP_KNOWN[k]) break true;
     } else false;
-    if (!suspect) return;
     for (0..TOP_N) |k| TOP_KNOWN[k] = topExtra(k);
+    if (!suspect) return;
     var seen = PtrMap{};
     defer seen.deinit();
     var budget: u32 = 1 << 20;
