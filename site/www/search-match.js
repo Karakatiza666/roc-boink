@@ -10,6 +10,10 @@ const BODY = [6, 12, 16];
 // What the page and its group add to a section that is not the start of the page.
 const TITLE_OF_SECTION = 22;
 const GROUP = 15;
+const PLATFORMS = ['Web', 'Blitz', 'DVUI', 'MacOS', 'Mobile'];
+// What a page of a platform that is not the reader's loses. It is more than what the text adds among
+// pages of one title (the phrase 15, its first word 5), so the reader's own "Dev mode" comes first.
+const OTHER_PLATFORM = 21;
 // The part of the text around a match, in characters.
 const BEFORE = 45;
 const TEXT = 150;
@@ -51,7 +55,7 @@ const score = (weights, kind) => (kind < 0 ? 0 : weights[kind]);
 /** The index as the list of its sections. `base` is the path of the site with no `/` at its end. */
 export function prepare(index, base) {
   // A tie goes to the docs before the tutorial, and in each to the order of the groups here.
-  const groups = ['Boink', 'Web', 'Blitz', 'DVUI', 'MacOS', 'Mobile', 'Tutorial: Basics', 'Tutorial: Web', 'Tutorial: DVUI', 'Tutorial: MacOS', 'Tutorial: Mobile'];
+  const groups = ['All platforms', ...PLATFORMS, 'Tutorial: Basics', 'Tutorial: Web', 'Tutorial: Blitz', 'Tutorial: DVUI', 'Tutorial: MacOS', 'Tutorial: Mobile'];
   return index.flatMap(([path, group, title, sections]) =>
     sections.map(([id, heading, text]) => ({
       path,
@@ -137,15 +141,16 @@ function excerpt({ text, low }, words, phrase) {
   return `${from ? '… ' : ''}${marked(text.slice(from, to), words)}${to < text.length ? ' …' : ''}`;
 }
 
-/** The sections of `sections` (of `prepare`) for `query`, the best first. */
-export function search(sections, query) {
+/** The sections of `sections` (of `prepare`) for `query`, the best first. `chosen` is the name of the platform of the reader, in lower case. */
+export function search(sections, query, chosen = '') {
   const words = wordsOf(query);
   if (!words.length) return [];
   const phrase = words.join(' ');
   const hits = [];
   for (const section of sections) {
     const points = rank(section, words, phrase);
-    if (points) hits.push({ section, points });
+    const isOther = chosen !== '' && PLATFORMS.includes(section.group) && section.low.group !== chosen;
+    if (points) hits.push({ section, points: points - (isOther ? OTHER_PLATFORM : 0) });
   }
   hits.sort((a, b) => b.points - a.points || a.section.order - b.section.order || a.section.title.length - b.section.title.length);
   const of = new Map();

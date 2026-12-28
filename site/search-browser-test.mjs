@@ -65,7 +65,7 @@ try {
     await page.keyboard.press('/');
     await page.keyboard.type('{#each}');
     await settle(page);
-    equal('/ and a query', await look(page), { url: '/docs/boink/model', shown: true, results: 20, chosen: 'search-hit-0', focus: 'search-wide', text: 'Boink' });
+    equal('/ and a query', await look(page), { url: '/docs/boink/model', shown: true, results: 20, chosen: 'search-hit-0', focus: 'search-wide', text: 'All platforms' });
     await page.keyboard.press('ArrowUp');
     equal('up from the first is the last', (await look(page)).chosen, 'search-hit-19');
     await page.keyboard.press('ArrowDown');
@@ -103,7 +103,7 @@ try {
       fail = false;
       await page.tap('#search-retry');
       await settle(page);
-      equal('a retry', await look(page), { url: '', shown: true, results: 20, chosen: 'search-hit-0', focus: 'search', text: 'Boink' });
+      equal('a retry', await look(page), { url: '', shown: true, results: 20, chosen: 'search-hit-0', focus: 'search', text: 'All platforms' });
       await page.tap('#search-hit-0');
       await settle(page);
       equal('a tap opens', (await look(page)).url, '/docs/boink/http');
