@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
 - Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
 - DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
 - On Windows, `boink build` of a site with `.export` did not end after the export program gave the pages: boink waited for the reads of the program before it stopped it. boink now stops the program first. `boink lsp` and the device tools of `boink dev` had the same wait after a time limit.
@@ -25,6 +26,7 @@
 - An app with a `Build.roc` builds on Linux x64 and arm64, macOS x64 and arm64, and Windows x64, not only on x86_64 Linux. CI on Linux links the runner of each target; see `docs/RELEASING.md` for the runs on the other systems.
 - Windows: boink looks for the plugin packages of a URL in roc's package cache on Windows, `%LOCALAPPDATA%\roc\packages` (or `%XDG_CACHE_HOME%\roc\packages`). Before, it looked in `%HOME%\.cache` and said "roc did not download". The message now names the file that it looked for.
 - Windows: the plugin runner starts also when its path is longer than 260 characters (an app in a deep directory). Before, this failed with FileNotFound.
+- CI runs `npm` of `Build.roc` with npm, pnpm, Yarn and bun on Linux x64 and arm64, macOS arm64 and Windows x64 (`docs/RELEASING.md`).
 
 ### Static export
 

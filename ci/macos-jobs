@@ -11,7 +11,8 @@
 #              present); then tln-arm64mac (sha256 checked) installs boink through the fake GitHub API
 #              (scripts/boink-tool-mac.sh ci); the summary and logs in log-boinktool
 #   plugin     real Build.roc builds for arm64mac, x64mac under Rosetta if present (scripts/plugin-smoke.sh);
-#              also selects the Linux job plugin-pages, whose pages of examples/docs_md must be equal
+#              also selects the Linux job plugin-pages, whose pages of examples/docs_md must be equal. Then
+#              `npm` of Build.roc with npm, pnpm, Yarn and bun (scripts/npm-field.sh, ci/npm-tools)
 #   devmode    D3: boink dev on a copy of counter with the release host in a window (scripts/dev-macos.sh mac):
 #              a markup swap, a handler edit with the model kept, a swap against build 2; the log in log-devmode
 #   host       libhost.a (scripts/macos.sh host), counter linked, its symbol check
