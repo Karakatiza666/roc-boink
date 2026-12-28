@@ -108,13 +108,14 @@ for (const [what, old, neu] of mutants) {
 // platforms/web/www into code of one inline module: the `export` keywords go and an add-on
 // becomes a function that returns what it exported. That works for a file of this shape only,
 // and boink answers any other with WEB SINGLE, so a release file of another shape fails here
-// first: no `import` (a name token `import`, which also covers `import(` and `import.meta`),
+// first: no `import` (a name token `import`, which also covers `import(`) but `import.meta`,
 // each `export` at the start of a line and `export [async] function|const|let|class NAME`, and no
 // script tag in the text.
 const exportsOf = (src) => {
   const text = strip(src);
   const toks = tokenize(text).filter((t) => t.type !== 'comment');
-  assert.equal(toks.filter((t) => t.type === 'name' && t.value === 'import').length, 0, 'an import');
+  const isMeta = (k) => toks[k + 1]?.value === '.' && toks[k + 2]?.value === 'meta';
+  assert.equal(toks.filter((t, k) => t.type === 'name' && t.value === 'import' && !isMeta(k)).length, 0, 'an import');
   const found = [];
   toks.forEach((t, k) => {
     if (t.type !== 'name' || t.value !== 'export') return;
@@ -145,7 +146,13 @@ test('the add-ons (router.js, pointer.js, stream.js, locks.js, gpu.js, jobs.js) 
   for (const f of readdirSync(www).filter((f) => /^(router|pointer|stream)\.js$/.test(f))) assert.ok(exportsOf(readFileSync(path.join(www, f), 'utf8')).length > 0, f);
 });
 
+test('the shape check takes import.meta', () => {
+  assert.deepEqual(exportsOf('export function f() {\n  return import.meta.url;\n}\n'), ['f']);
+});
+
 test('the shape check refuses another shape', () => {
+  assert.throws(() => exportsOf('export const f = () => import("./x.js");\n'), /an import/);
+  assert.throws(() => exportsOf('import { meta } from "./x.js";\nexport function f() {}\n'), /an import/);
   assert.throws(() => exportsOf('import x from "./x.js";\nexport function f() {}\n'), /an import/);
   assert.throws(() => exportsOf('const a = 1;\nexport { a };\n'), /not a declaration/);
   assert.throws(() => exportsOf('export default function f() {}\n'), /not a declaration/);

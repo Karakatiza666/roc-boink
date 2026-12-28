@@ -1677,7 +1677,7 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
         .runtime = "export async function mount(o) {\n  return o;\n}\n",
         .addons = &.{
             .{ .name = "devices", .text = "export function devices() {}\n" },
-            .{ .name = "assets", .text = "export function assets() {}\n" },
+            .{ .name = "assets", .text = "export function assets() {\n  return import.meta.url;\n}\n" },
             .{ .name = "text", .text = "export function text() {}\n" },
             .{ .name = "audio", .text = "export function audio() {}\n", .parts = &.{.{ .path = "mixer.wasm", .data = "mix" }} },
             .{ .name = "saves", .text = "export function saves() {}\n" },
@@ -1717,6 +1717,11 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
     var single = in;
     single.web = .{ .shape = .single, .path = "app.html" };
     try std.testing.expect(std.mem.indexOf(u8, (try makeSingle(a, std.testing.io, single)).files[0].data, "worker-src blob:;") != null);
+    // An add-on that reads its own URL can go into a single file.
+    single.wasm = "boink:core.Asset.open!";
+    const one = try makeSingle(a, std.testing.io, single);
+    try std.testing.expectEqual(@as(u32, 0), one.errors);
+    try std.testing.expect(std.mem.indexOf(u8, one.files[0].data, "return import.meta.url;") != null);
 }
 
 test "site: the folder assets/ and the assets of plugins, for an app of core Asset" {
