@@ -1,6 +1,7 @@
-//! The player of a tape of core `Tape` in the spec host, for `BOINK_TAPE=FILE`: each turn takes
-//! the input of the next turn of the tape, and the hash of its command list must be that of the
-//! tape. platforms/web/www/test-tape.js records a tape and documents what it does not hold.
+//! The player of a tape of core `Tape` in the spec host, for `BOINK_TAPE=FILE`. The app takes no
+//! turn until `host tape-play`, so that the tasks of its start end first. Then each turn takes the
+//! input of the next turn of the tape, and the hash of its command list must be that of the tape.
+//! platforms/web/www/test-tape.js records a tape and documents what it does not hold.
 
 use crate::controls::FIXED_WORDS;
 use std::cell::RefCell;
@@ -18,6 +19,7 @@ pub struct Turn {
 #[derive(Default)]
 struct Player {
     turns: Vec<Turn>,
+    playing: bool,
     given: usize,
     played: usize,
     /// The first turn whose command list differs.
@@ -88,18 +90,18 @@ fn with<T>(f: impl FnOnce(&mut Player) -> T) -> Option<T> {
 /// What the tape says of the next turn.
 pub enum Next {
     NoTape,
-    /// The tape is at its end: the app takes no turn.
-    Over,
+    /// The tape does not play yet, or is at its end: the app takes no turn.
+    Still,
     Turn(Box<Turn>),
 }
 
 pub fn next() -> Next {
-    with(|p| match p.turns.get_mut(p.given) {
+    with(|p| match p.turns.get_mut(p.given).filter(|_| p.playing) {
         Some(t) => {
             p.given += 1;
             Next::Turn(Box::new(Turn { fixed: t.fixed, lists: std::mem::take(&mut t.lists), hash: t.hash }))
         }
-        None => Next::Over,
+        None => Next::Still,
     })
     .unwrap_or(Next::NoTape)
 }
@@ -109,15 +111,24 @@ fn fnv(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811c_9dc5, |h, &b| (h ^ u32::from(b)).wrapping_mul(16_777_619))
 }
 
-/// The command list of a turn that the tape gave.
+/// The command list of a turn that the tape gave. `BOINK_TAPE_DUMP=DIR` also writes each list to
+/// a file of the number of its turn, to compare with the lists of another host.
 pub fn check(commands: &[u8], hash: u32) {
     with(|p| {
+        if let Some(d) = std::env::var_os("BOINK_TAPE_DUMP") {
+            let _ = std::fs::write(std::path::Path::new(&d).join(p.played.to_string()), commands);
+        }
         if fnv(commands) != hash && p.differs.is_none() {
             eprintln!("[tape] turn {}: the command list differs", p.played);
             p.differs = Some(p.played);
         }
         p.played += 1;
     });
+}
+
+/// `host tape-play`: the next turn takes the first turn of the tape.
+pub fn play() -> Result<(), String> {
+    with(|p| p.playing = true).ok_or_else(|| "no tape (BOINK_TAPE)".into())
 }
 
 /// `host tape-turns N`: N turns of the tape were played, each with its hash.
