@@ -34,12 +34,16 @@ muts = [
     ("kit: play keeps the clock", K, "game: Game.start(spec.game, w1)", "game: { ..k.game, user: w1 }"),
     ("kit: reload keeps the old game", K, "Ok({ ..k, game, cells", "Ok({ ..k, cells"),
     ("kit: no cue has a sound", K, "heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)", "heard = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
-    ("kit: the posts do not reach the list", K, "stage: seen.stage.records(enc2.bytes()).finish()", "stage: seen.stage.finish()"),
+    ("kit: the posts do not reach the list", K, "stage: stage1.records(enc2.bytes()).finish()", "stage: stage1.finish()"),
     ("kit: the cues go out in each frame", K, "game: Game.sent(game)", "game"),
     ("kit: the part of an empty pack", K, "if (p.total == 0) 0", "if (p.total == 0) 1"),
     ("show: the picture is at the last step", H, "stage: Draw.batch(a, art.sprites, Blend(depth), all, e)", "stage: Draw.batch(a, art.sprites, Blend(depth), all, 1)"),
     ("show: the ear is in the corner of the field", H, "x: width / 2, y: height / 2", "x: 0, y: height / 2"),
-    ("show: the models are not drawn", H, "(b2, a2) = b.draw(a, art.models)", "(b2, a2) = (b, a)"),
+    ("kit: the models are not drawn", K, "Ok(part) => (part.draw)(models, stage, handles)", "Ok(_) if handles.records > 0 => (models.skip(), stage)\n\t\tOk(part) => (part.draw)(models, stage, handles)"),
+    ("kit: a 3D game without `models` starts", K, "if spec.picture.picture != Flat and !spec.?models.is_ok() {", "if spec.picture.picture != Flat and !spec.?models.is_ok() and spec.canvas == \"\" {"),
+    ("kit: a flat game with models starts", K, "Ok(part) => part.on\n", "Ok(part) => part.on and !part.on\n"),
+    ("kit: a game with `library` and no `packs` starts", K, "spec.?library.is_ok() and !spec.?packs.is_ok()", "spec.?library.is_ok() and spec.?packs.is_ok()"),
+    ("kit: a pack that no code loads is wanted in silence", K, "if (k.loads) {", "if (k.loads or !k.loads) {"),
 ]
 work = os.path.join(".tmp", "rocco-mutants")
 killed = 0

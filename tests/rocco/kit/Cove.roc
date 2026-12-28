@@ -62,7 +62,7 @@ Cove :: [].{
 	In : Actions(Cove.Act)
 
 	spec : Kit.Spec(Cove.W, Cove.Act, Cove.Ev, Cove.Cue)
-	spec = { canvas: "board", picture, keys, game, start: |_| Cove.start(500), show, packs: [Cove.cove_pack], sounds: Speakers.take, rumble: Rumble.take, room: { models: 12000, voices: 64 } }
+	spec = { canvas: "board", picture, keys, game, start: |_| Cove.start(500), show, models: Kit.draw_models, packs: Kit.packs([Cove.cove_pack]), sounds: Speakers.take, rumble: Rumble.take, room: { models: 12000, voices: 64 } }
 
 	## The pack `cove` of CovePacks.roc.
 	cove_pack : Handle.Pack

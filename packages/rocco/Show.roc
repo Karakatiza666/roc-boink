@@ -117,10 +117,7 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	make : Show.Parts -> Show
 	make = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h }| { stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h }
 
-	## The parts after the last draw. The models go to the stage here.
+	## The parts after the last draw. Pass the models and the stage to `Models.draw`.
 	parts : Show -> Show.Parts
-	parts = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h }| {
-		(b2, a2) = b.draw(a, art.models)
-		{ stage: a2, models: b2, speakers: d, library, art, cells, alpha: e, size: f, device: h }
-	}
+	parts = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h }| { stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h }
 }
