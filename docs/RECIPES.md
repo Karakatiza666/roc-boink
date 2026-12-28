@@ -123,6 +123,17 @@ A script that gives the library a global name works the same way for a function:
 | The parameter | The property `value` of the element as a `Str`, else "". `onsl-change\|checked={\|on\| ...}` gives another property, and `onx\|detail.value={\|v\| ...}` a value of the event |
 | Delivery | As for a DOM event: a bubbling event reaches the element's handler, then the handlers around it. A non-bubbling event reaches only the element's own handler. `\|stop` and `\|prevent` work. An event from inside a shadow root reaches the host's handler when it is `composed` |
 
+### A font or an icon of an npm package
+
+Install the package, and link its stylesheet in `www/index.html`. Boink copies the stylesheet and its fonts into the site ([GUIDE](GUIDE.md#files-of-npm-packages)):
+
+```html
+<link rel="stylesheet" href="../node_modules/@fontsource/inter/index.css">
+<link rel="stylesheet" href="app.css">
+```
+
+Name a picture in the template: `<img src="node_modules/@acme/icons/sun.svg" alt="">`.
+
 ### Tailwind classes
 
 Tailwind finds a class by scanning the text of the source files. It does not run the template. The class names must be whole words in the text of the `.boink` files, and the scan must include those files:
