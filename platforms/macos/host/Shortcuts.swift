@@ -56,6 +56,8 @@ extension Host {
     func listenForShortcuts() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            // A game reads each key, also one that a shortcut takes (Devices.swift).
+            self.devices.key(event)
             return self.hear(event) ? nil : event
         }
     }

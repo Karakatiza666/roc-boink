@@ -410,6 +410,7 @@ extension Host {
             CGAssociateMouseAndMouseCursorPosition(0)
             NSCursor.hide()
         }
+        devices.lock(true)
         tellLock(n, true)
     }
 
@@ -417,6 +418,7 @@ extension Host {
     func endLock() {
         guard let n = pointers.lock else { return }
         pointers.lock = nil
+        devices.lock(false)
         if !Host.scripted {
             CGAssociateMouseAndMouseCursorPosition(1)
             NSCursor.unhide()
@@ -467,6 +469,7 @@ extension Host {
         }
         if pointers.lock === d {
             pointers.lock = nil
+            devices.lock(false)
             if !Host.scripted {
                 CGAssociateMouseAndMouseCursorPosition(1)
                 NSCursor.unhide()
@@ -576,6 +579,8 @@ extension Host {
             pointers.penNear = event.isEnteringProximity && (event.pointingDeviceType == .pen || event.pointingDeviceType == .eraser)
             return event
         }
+        // A game reads the mouse, with or without a handler on the page (Devices.swift).
+        devices.mouse(event)
         if !pointers.used || event.window !== window { return event }
         let path = hitPath(event.locationInWindow)
         switch event.type {

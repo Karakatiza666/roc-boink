@@ -1,0 +1,9 @@
+# tests/macos/devices on a Mac: an event of the window reaches the game, and what AppKit gives for the
+# focus and the fonts (scripts/macos.sh media).
+host-parts
+start
+devices-mac
+input focus 0 1
+frame 1000
+click button "show"
+dump
