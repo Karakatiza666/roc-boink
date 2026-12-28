@@ -8,6 +8,9 @@
 #
 #   tests/copies/run.sh [ROC] [x64|wasm32]...    (no target: both)
 #
+# SUITE=kit runs the turns of `Kit` of packages/rocco in place of these cases: the app is
+# tests/rocco/kit/copies.roc with 1,000 and 10,000 entities, and its bounds are beside it. It needs
+# scripts/fetch-rocconstein.sh. CASES names the cases to run (default: all of the bounds).
 # ZIG and NODE name the tools (default: tools/zig/zig, tools/node/bin/node).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -19,7 +22,14 @@ targets=("$@")
 zig=${ZIG:-tools/zig/zig}
 node=${NODE:-tools/node/bin/node}
 here=tests/copies
-work=.tmp/copies
+case ${SUITE:-core} in
+core) source=tests/spec/copies.roc bounds=$here/bounds.txt line=game work=.tmp/copies ;;
+kit) source=tests/rocco/kit/copies.roc bounds=tests/rocco/kit/bounds.txt line=chosen work=.tmp/copies-kit ;;
+*)
+	echo "copies: no suite $SUITE (core, kit)" >&2
+	exit 2
+	;;
+esac
 mkdir -p "$work"
 
 host() { # <zig command> <triple> <output> [flags]
@@ -28,14 +38,14 @@ host() { # <zig command> <triple> <output> [flags]
 		--cache-dir "$work/zig-cache" -femit-bin="$3"
 }
 
-# The app of a case is beside copies.roc, because it imports CubePage.roc.
-app=tests/spec/copies_case.roc
+# The app of a case is beside its source, because it imports the modules there.
+app=${source%.roc}_case.roc
 trap 'rm -f "$app"' EXIT
 
 # roc exits with a non-zero code on warnings, so the error count and the file decide.
 build() { # <roc target> <output> <case>
 	rm -f "$2"
-	sed "s/^game = none$/game = $3/" tests/spec/copies.roc >"$app"
+	sed "s/^$line = none$/$line = $3/" "$source" >"$app"
 	"$roc" build -j1 --opt=speed $ROC_LOWER --target="$1" --output="$2" "$app" >"$work/build.log" 2>&1 || true
 	if [ ! -f "$2" ] || grep -qE '[1-9][0-9]* errors?\b' "$work/build.log"; then
 		cat "$work/build.log" >&2
@@ -43,7 +53,11 @@ build() { # <roc target> <output> <case>
 	fi
 }
 
-mapfile -t cases < <(sed 's/#.*//' "$here/bounds.txt" | awk 'NF { print $1 }')
+if [ -n "${CASES:-}" ]; then
+	grep -wE "^(${CASES// /|})" "$bounds" >"$work/bounds.txt"
+	bounds=$work/bounds.txt
+fi
+mapfile -t cases < <(sed 's/#.*//' "$bounds" | awk 'NF { print $1 }')
 status=0
 for target in "${targets[@]}"; do
 	case $target in
@@ -65,6 +79,6 @@ for target in "${targets[@]}"; do
 		# The number of the case in bounds.txt in place of the 0 of the program.
 		sed "s/^0 /$i /" "$out.txt" >>"$work/$target.txt"
 	done
-	python3 -I "$here/compare.py" "$target" "$here/bounds.txt" "$work/$target.txt" || status=1
+	python3 -I "$here/compare.py" "$target" "$bounds" "$work/$target.txt" || status=1
 done
 exit $status
