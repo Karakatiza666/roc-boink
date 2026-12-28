@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use winit::cursor::{Cursor, CursorIcon};
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeRequestData, Window};
+use winit::window::{ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose, ImeRequest, ImeRequestData, Window};
 
 /// The title of a window the view gives none.
 const DEFAULT_TITLE: &str = "Boink";
@@ -27,6 +27,8 @@ const DEFAULT_TITLE: &str = "Boink";
 #[derive(Default, Debug, Clone)]
 pub struct ShellState {
     pub ime_enabled: bool,
+    /// Whether the text field that last got the focus holds a password.
+    pub ime_password: bool,
     /// The last IME cursor area (logical px): x, y, width, height.
     pub ime_area: Option<(f32, f32, f32, f32)>,
     pub title: Option<String>,
@@ -36,6 +38,15 @@ pub struct ShellState {
 /// `BOINK_LOG_IME=1`: log the IME requests Blitz makes and the IME events the window gets
 /// (the manual check `tests/blitz/manual/ime.sh` reads them).
 pub static LOG_IME: AtomicBool = AtomicBool::new(false);
+
+/// The hint and purpose of a text field for the input method. Of winit's backends, Wayland's
+/// sends them to the system; those of X11, Windows and macOS ignore them.
+fn ime_content(is_password: bool) -> (ImeHint, ImePurpose) {
+    match is_password {
+        true => (ImeHint::HIDDEN_TEXT | ImeHint::SENSITIVE_DATA, ImePurpose::Password),
+        false => (ImeHint::NONE, ImePurpose::Normal),
+    }
+}
 
 fn log_ime(line: &str) {
     if LOG_IME.load(Ordering::Relaxed) {
@@ -141,17 +152,20 @@ impl ShellProvider for HostShell {
 
     fn set_ime_enabled(&self, is_enabled: bool) {
         log_ime(&format!("request enabled={is_enabled}"));
-        let area = {
+        let (area, is_password) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.ime_enabled = is_enabled;
-            st.ime_area.unwrap_or((0.0, 0.0, 1.0, 1.0))
+            (st.ime_area.unwrap_or((0.0, 0.0, 1.0, 1.0)), st.ime_password)
         };
         if let Some(w) = self.window() {
             if is_enabled {
-                // The cursor area is a capability: enabled with an initial area (winit refuses
-                // later updates of a capability that was not enabled).
-                let data = ImeRequestData::default().with_cursor_area(LogicalPosition::new(area.0, area.1).into(), LogicalSize::new(area.2, area.3).into());
-                if let Some(req) = ImeEnableRequest::new(ImeCapabilities::new().with_cursor_area(), data) {
+                // The cursor area and the purpose are capabilities: enabled with initial
+                // values (winit refuses later updates of a capability that was not enabled).
+                let (hint, purpose) = ime_content(is_password);
+                let data = ImeRequestData::default()
+                    .with_cursor_area(LogicalPosition::new(area.0, area.1).into(), LogicalSize::new(area.2, area.3).into())
+                    .with_hint_and_purpose(hint, purpose);
+                if let Some(req) = ImeEnableRequest::new(ImeCapabilities::new().with_cursor_area().with_hint_and_purpose(), data) {
                     let _ = w.request_ime_update(ImeRequest::Enable(req));
                 }
             } else {
@@ -181,6 +195,16 @@ impl ShellProvider for HostShell {
     fn set_clipboard_text(&self, text: String) -> Result<(), ClipboardError> {
         crate::hostio::desktop::set_clipboard_text(&text);
         Ok(())
+    }
+
+    fn set_ime_password(&self, is_password: bool) {
+        log_ime(&format!("request password={is_password}"));
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).ime_password = is_password;
+        // winit refuses this while the IME is disabled; `set_ime_enabled` sends it then
+        if let Some(w) = self.window() {
+            let (hint, purpose) = ime_content(is_password);
+            let _ = w.request_ime_update(ImeRequest::Update(ImeRequestData::default().with_hint_and_purpose(hint, purpose)));
+        }
     }
 
     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {

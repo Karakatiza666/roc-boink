@@ -358,6 +358,7 @@ context, edits 0056's tests and the caps test of `text_history.rs` and adds one 
 | 0071 | `progress` and `meter` are drawn, with their accessible values | Blitz bugs | `queue/gauges` | low |
 | 0072 | an SVG background or mask image repeats | Blitz bugs | `queue/svg_tiles` | low |
 | 0073 | a password field paints bullets | Blitz bugs | `queue/password` | medium |
+| 0074 | the shell learns that the focused field is a password | Blitz bugs | host build, `queue/password` | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2858,6 +2859,18 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `mask_font.rs` (new), `lib.rs`, `document.rs`, `node/text.rs`,
   `events/pointer.rs`, `layout/construct.rs`, `accessibility.rs`.
 - **Covered by:** `tests/blitz/queue/password.scm` (fails without it).
+
+### 0074 Tell the shell that the focused field is a password
+
+- **File:** `0074-Tell-the-shell-when-the-focused-text-field-holds-a-p.patch`.
+- **Patch rule:** missing feature (the input method's purpose).
+- **What / why:** `ShellProvider::set_ime_password`, sent when a text field gets the focus and
+  when the focused field's `type` changes. The host gives winit the `Password` purpose with the
+  hints for hidden and sensitive text (`shell.rs`, `ime_content`). In winit 0.31.0-beta.4 only
+  the Wayland backend sends them to the system.
+- **Without it:** an input method may show or learn what is typed in a password field.
+- **Touches:** `blitz-traits/src/shell.rs`, `node/node.rs`, `layout/construct.rs`.
+- **Covered by:** the host build, `tests/blitz/queue/password.scm` (`expect ime-purpose`).
 
 ## Not patched
 

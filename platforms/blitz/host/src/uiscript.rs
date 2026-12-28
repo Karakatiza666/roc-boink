@@ -87,6 +87,7 @@
 //! expect refused URL        the asset provider refused URL (not embedded; never fetched)
 //! expect clipboard "t" | running N | conns N   the task layer's (M4); `clipboard "t"`
 //!                            sets the in-memory clipboard Ctrl+V pastes from
+//! expect ime-purpose password|normal   the purpose Blitz gave the input method
 //! expect a11y-value SEL ROLE "v"   the accessibility node's role (AccessKit's name) and value
 //! expect a11y-lacks "t"      no node of the accessibility tree has "t" in its value or label
 //! expect numeric SEL VALUE MIN MAX   the accessibility node's numbers (`none` without one)
@@ -1473,6 +1474,12 @@ impl Run {
                 let on = b().shell.state().ime_enabled;
                 if (w[1] == "on") != on {
                     return Err(format!("IME enabled: {on}, expected {}", w[1]));
+                }
+            }
+            ("ime-purpose", 2) => {
+                let got = if b().shell.state().ime_password { "password" } else { "normal" };
+                if got != w[1] {
+                    return Err(format!("IME purpose: {got}, expected {}", w[1]));
                 }
             }
             ("ime-area", 1) => match b().shell.state().ime_area {

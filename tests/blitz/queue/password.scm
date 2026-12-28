@@ -6,7 +6,7 @@
     (app "tests/blitz/queue/password.roc")
     (hosts blitz))
   (steps
-    (size 340 200)
+    (size 340 240)
     ; As high as a text field, to half a pixel
     (expect-rect (css "#narrow") 8 2 306 25.2)
     (expect-rect (css "#wide") 8 34.2 306 25.2)
@@ -18,6 +18,13 @@
       (host expect a11y-lacks "WW")
       (host expect a11y-lacks "hunter2"))
     ; A click lands between the same two characters in both, whatever their widths.
+    (click (css "#narrow"))
+    ; The input method is told that the focused field is a password.
+    (only blitz
+      (host expect ime on)
+      (host expect ime-purpose password)
+      (host focus "#plain")
+      (host expect ime-purpose normal))
     (click (css "#narrow"))
     (only blitz (host expect selection "#narrow" 16 16))
     (click (css "#wide"))
@@ -73,4 +80,12 @@
       (host expect a11y-value "#toggled" "PasswordInput" "•••••••")
       (host expect a11y-lacks "hunter2")
       (host expect pixels "tests/blitz/queue/goldens/password-hidden.png" 32 1))
+    ; A change of `type` while the field has the focus changes the purpose.
+    (only blitz
+      (host focus "#reveal")
+      (host expect ime-purpose password))
+    (press "Enter")
+    (only blitz (host expect ime-purpose normal))
+    (press "Enter")
+    (only blitz (host expect ime-purpose password))
     (expect-law)))

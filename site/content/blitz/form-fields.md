@@ -49,7 +49,7 @@ In a text input or a textarea, Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redo. E
 
 | Control | Behavior |
 |---|---|
-| `<input type="password">` | One bullet for each character. The value is the text. Nothing copies or cuts from the field, and word keys and a double click take the whole text |
+| `<input type="password">` | One bullet for each character. The value is the text. Nothing copies or cuts from the field, and word keys and a double click take the whole text. On Wayland the input method is told that the field is a password. On X11, Windows and macOS it is not |
 | `<input type="range">` | Arrows, Page Up, Page Down, Home and End move it. A change sends `input`, and a key or the end of a drag sends `change`. There is no vertical range and there are no tick marks |
 | `<select>` | The list opens over the window and supports arrow keys and type-ahead. It has its own look, not the system's |
 | `<progress>` | A bar in the `accent-color`. With no `value` it shows a short bar in the middle that does not move |

@@ -31,5 +31,7 @@ view =
 		el("p", [], [el("input", [attr("id", "wide"), attr("type", "PassWord"), Html.prop_of("value", |m| m.wide), Html.on_input(|v, m| { ..m, wide: v })], [])]),
 		el("p", [], [el("input", [attr("id", "plain"), attr("value", "text")], [])]),
 		el("p", [], [el("input", [attr("id", "toggled"), Html.attr_of("type", |m| if m.shown "text" else "password"), attr("value", "hunter2")], [])]),
+		# Its `type` changes on Enter in it, so while it has the focus
+		el("p", [], [el("input", [attr("id", "reveal"), Html.attr_of("type", |m| if m.shown "text" else "password"), attr("value", "secret"), Html.on_key(|e, m| if e.key == "Enter" { { ..m, shown: !m.shown } } else { m })], [])]),
 		el("p", [], [el("button", [attr("id", "show"), Html.on_click(|m| { ..m, shown: !m.shown })], [text("show")])]),
 	])
