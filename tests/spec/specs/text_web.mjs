@@ -80,9 +80,9 @@ await page.evaluate(async () => {
   const handler = text(null, '', null, null, signal, null, streams);
   window.freeKind = async () => (await handler(148, 0, 'Arial\t400 16 0 mask', new TextEncoder().encode('a')))[0];
   // A sheet as `TextRaster.raster!` asks for it, with the pixels of its file.
-  window.raster = async (family, weight, px, spread, ink, texts, ac, boxesOnly) => {
+  window.raster = async (family, weight, px, spread, ink, texts, ac, boxesOnly, pairs) => {
     const body = new TextEncoder().encode(texts.join('\0'));
-    const [status, message, sheet, file] = await handler(149, 0, `${family}\t${weight} ${px} ${spread} ${ink}\tboink:core.TextRaster`, body, null, ac);
+    const [status, message, sheet, file] = await handler(149, 0, `${family}\t${weight} ${px} ${spread} ${ink}\tboink:core.TextRaster${pairs ? `\t${pairs.join('\u0001')}` : ''}`, body, null, ac);
     if (status !== 200) return { status, message };
     const view = new DataView(sheet.buffer);
     const u = (i) => view.getUint32(4 * i, true);
@@ -91,10 +91,11 @@ await page.evaluate(async () => {
       const at = 5 + 7 * i;
       return { x: u(at), y: u(at + 1), w: u(at + 2), h: u(at + 3), left: f(at + 4), top: f(at + 5), advance: f(at + 6) };
     });
-    if (boxesOnly) return { status, width: u(0), height: u(1), glyphs };
+    const kerns = Array.from({ length: sheet.length / 4 - 5 - 7 * u(4) }, (_, i) => f(5 + 7 * u(4) + i));
+    if (boxesOnly) return { status, width: u(0), height: u(1), glyphs, kerns };
     const size = (ink === 'colour' ? 4 : 1) * u(0) * u(1);
     const [, , pixels] = await loaded(144, file, `0 ${size} ${size} raw`);
-    return { status, width: u(0), height: u(1), ascent: f(2), descent: f(3), glyphs, pixels: Array.from(pixels), sheetBytes: sheet.length };
+    return { status, width: u(0), height: u(1), ascent: f(2), descent: f(3), glyphs, kerns, pixels: Array.from(pixels), sheetBytes: sheet.length };
   };
 });
 const raster = (...args) => page.evaluate((a) => window.raster(...a), args);
@@ -171,6 +172,28 @@ for (const [family, texts, want] of widths) {
   const s = await raster(family, 400, 64, 6, 'field', texts);
   const got = s.glyphs.map((g) => Math.round((g.advance / 64) * 100000));
   check(want.every((w, i) => Math.abs(got[i] - w) <= 2), `${family}: the advances of ${texts.join(' ')} (${got})`);
+}
+
+// Kerning. A whole text is shaped with it, and a pair gives its width with it less its width
+// without it, both as the canvas measures them.
+const measured = (family, texts, kerning) =>
+  page.evaluate(([family, texts, kerning]) => {
+    const c = document.createElement('canvas').getContext('2d');
+    Object.assign(c, { font: `400 64px ${family}`, fontKerning: kerning });
+    return texts.map((t) => ((c.direction = /[\u0590-\u08ff]/.test(t) ? 'rtl' : 'ltr'), c.measureText(t).width));
+  }, [family, texts, kerning]);
+for (const [family, words, pairs] of [
+  ['Liberation Sans', ['AVATAR', 'To. Wa, LT', 'fjord'], [['A', 'V'], ['T', 'o'], ['L', 'T'], ['W', 'a'], ['o', 'o'], [' ', 'T']]],
+  ['FreeSans', ['नमस्ते', 'रवि', 'प्रिया', 'विक्रम'], []],
+  ['DejaVu Sans, FreeSans', ['مرحبا', 'وائل', 'رؤى', 'لَوْن'], []],
+]) {
+  const s = await raster(family, 400, 64, 6, 'field', words, undefined, true, pairs.flat());
+  const want = await measured(family, words, 'normal');
+  check(s.glyphs.every((g, i) => Math.abs(g.advance - want[i]) < 0.01), `${family}: whole words have the kerned advances (${s.glyphs.map((g) => g.advance.toFixed(2))} and ${want.map((w) => w.toFixed(2))})`);
+  const on = await measured(family, pairs.map((p) => p.join('')), 'normal');
+  const off = await measured(family, pairs.map((p) => p.join('')), 'none');
+  check(s.kerns.length === pairs.length && s.kerns.every((k, i) => Math.abs(k - (on[i] - off[i])) < 0.01), `${family}: ${pairs.length} pairs (${s.kerns.map((k) => k.toFixed(2))})`);
+  if (pairs.length) check(s.kerns[0] < -2 && s.kerns[1] < -2 && s.kerns[4] === 0, `${family}: "AV" and "To" are closer, "oo" is not (${s.kerns.map((k) => k.toFixed(2))})`);
 }
 
 // Emoji keep their colours, and a sheet of colours has 4 bytes for each pixel.

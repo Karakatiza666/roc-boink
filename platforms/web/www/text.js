@@ -43,7 +43,7 @@ export function text(files, prefix, root, module, signal, addon, streams) {
     return [200];
   }
 
-  async function raster(family, spec, texts, abort) {
+  async function raster(family, spec, pairs, texts, abort) {
     const [weight, px, spread] = spec.split(' ', 3).map(Number);
     const colour = spec.endsWith(' colour');
     if (!(weight >= 1 && weight <= 1000 && px >= 1 && px <= MAX_SIDE && spread <= MAX_SIDE)) throw [9, `font ${weight} ${px}px, spread ${spread}`];
@@ -59,14 +59,15 @@ export function text(files, prefix, root, module, signal, addon, streams) {
     // Draw with the web fonts, not with the fallback that shows while they load.
     await document.fonts.load(font, texts.join(''));
 
-    const set = () => Object.assign(context, { font, fontKerning: 'none', textAlign: 'left', textBaseline: 'alphabetic', fillStyle: '#fff' });
+    const set = () => Object.assign(context, { font, fontKerning: 'normal', textAlign: 'left', textBaseline: 'alphabetic', fillStyle: '#fff' });
     const pause = pacer(abort);
     set();
     const height = context.measureText('x');
+    // The first letter gives the direction of the whole text.
+    const directionOf = (t) => (RIGHT_TO_LEFT.test(t.match(/\p{L}/u)?.[0] ?? '') ? 'rtl' : 'ltr');
     const glyphs = [];
     for (const t of texts) {
-      // The first letter gives the direction of the whole text.
-      const direction = RIGHT_TO_LEFT.test(t.match(/\p{L}/u)?.[0] ?? '') ? 'rtl' : 'ltr';
+      const direction = directionOf(t);
       context.direction = direction;
       const m = context.measureText(t);
       const left = Math.floor(-m.actualBoundingBoxLeft);
@@ -76,6 +77,18 @@ export function text(files, prefix, root, module, signal, addon, streams) {
       const inked = inkWidth > 0 && inkHeight > 0;
       // `left` and `top`: from the pen to the sides of the box, y up.
       glyphs.push({ t, direction, advance: m.width, x: 0, y: 0, w: inked ? inkWidth + 2 * spread : 0, h: inked ? inkHeight + 2 * spread : 0, left: inked ? left - spread : 0, top: inked ? top + spread : 0 });
+      await pause();
+    }
+
+    // The kerning of a pair: its width with kerning, less its width without it.
+    const kerns = [];
+    for (let i = 0; i + 1 < pairs.length; i += 2) {
+      const t = pairs[i] + pairs[i + 1];
+      context.direction = directionOf(t);
+      const kerned = context.measureText(t).width;
+      context.fontKerning = 'none';
+      kerns.push(kerned - context.measureText(t).width);
+      context.fontKerning = 'normal';
       await pause();
     }
 
@@ -104,16 +117,16 @@ export function text(files, prefix, root, module, signal, addon, streams) {
     const close = () => streams('assets', 147, file);
     if (abort.aborted) return close(), [2];
     abort.addEventListener('abort', close);
-    return [200, '', sheetBytes(width, rows, height, glyphs), file];
+    return [200, '', sheetBytes(width, rows, height, glyphs, kerns), file];
   }
 
   return async (k, num, text, body, task, ac) => {
     if (k !== 149) return [3, `no text kind ${k}`];
     const abort = ac?.signal ?? new AbortController().signal;
     // The last field is the mark of the wasm.
-    const [family, spec] = text.split('\t');
+    const [family, spec, , pairs] = text.split('\t');
     // `body` is a view of the wasm memory, so it is read before the first wait.
-    const run = num ? addFont(family, spec, abort) : raster(family, spec, new TextDecoder().decode(body).split('\0'), abort);
+    const run = num ? addFont(family, spec, abort) : raster(family, spec, pairs?.split('\u0001') ?? [], new TextDecoder().decode(body).split('\0'), abort);
     return run.catch((e) => (abort.aborted ? [2] : Array.isArray(e) ? e : e instanceof RangeError ? [8] : [0, msg(e)]));
   };
 }
@@ -207,9 +220,9 @@ function distances(grid, width, height) {
   for (let y = 0; y < height; y++) pass(y * width, 1, width);
 }
 
-// The sheet of the wire: 5 words, then 7 for each glyph.
-function sheetBytes(width, height, metrics, glyphs) {
-  const view = new DataView(new ArrayBuffer(4 * (5 + 7 * glyphs.length)));
+// The sheet of the wire: 5 words, 7 for each glyph, and 1 for each pair.
+function sheetBytes(width, height, metrics, glyphs, kerns) {
+  const view = new DataView(new ArrayBuffer(4 * (5 + 7 * glyphs.length + kerns.length)));
   let at = 0;
   const word = (n) => (view.setUint32(at, n, true), (at += 4));
   const real = (n) => (view.setFloat32(at, n, true), (at += 4));
@@ -222,6 +235,7 @@ function sheetBytes(width, height, metrics, glyphs) {
     [g.x, g.y, g.w, g.h].forEach(word);
     [g.left, g.top, g.advance].forEach(real);
   }
+  kerns.forEach(real);
   return new Uint8Array(view.buffer);
 }
 

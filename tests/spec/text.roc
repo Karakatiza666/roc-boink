@@ -95,7 +95,7 @@ sheet! = |io, request| {
 
 draw! : Io(Model) => Try(Str, Str)
 draw! = |io| {
-	base = { family: "Liberation Sans, sans-serif", weight: 400, px: 48, spread: 6, ink: Field, texts: ["Ag", " ", "مرحبا بالعالم", "नमस्ते", "x"] }
+	base = { family: "Liberation Sans, sans-serif", weight: 400, px: 48, spread: 6, ink: Field, texts: ["Ag", " ", "مرحبا بالعالم", "नमस्ते", "x"], pairs: [] }
 	fields = sheet!(io, base)?
 	note!(io, fields)
 	sheet!(io, { ..base, ink: Colour, texts: ["⭐", "👍🏽", "👩‍🚀"] })
@@ -106,7 +106,7 @@ font! = |io| {
 	file = Asset.open!(io, "font.ttf").map_err(Asset.message)?
 	TextRaster.font!(io, "asset-font-7", Asset.whole(file)).map_err(Asset.message)?
 	Asset.close!(io, file)
-	s = TextRaster.raster!(io, { family: "asset-font-7", weight: 400, px: 100, spread: 4, ink: Field, texts: ["i", "W"] }).map_err(Asset.message)?
+	s = TextRaster.raster!(io, { family: "asset-font-7", weight: 400, px: 100, spread: 4, ink: Field, texts: ["i", "W"], pairs: [] }).map_err(Asset.message)?
 	Asset.close!(io, s.pixels.file)
 	Ok("advances ${Str.join_with(s.glyphs.map(|g| g.advance.to_str()), " ")}")
 }
@@ -121,7 +121,7 @@ bad! = |io| {
 		}
 	junk = Asset.of_bytes!(io, "no font".to_utf8()).map_err(Asset.message)?
 	font = tag(TextRaster.font!(io, "junk", Asset.whole(junk)))
-	request = { family: "serif", weight: 400, px: 32, spread: 4, ink: Field, texts: ["a"] }
+	request = { family: "serif", weight: 400, px: 32, spread: 4, ink: Field, texts: ["a"], pairs: [] }
 	family = tag(TextRaster.raster!(io, { ..request, family: "a, , b" }))
 	size = tag(TextRaster.raster!(io, { ..request, px: 0 }))
 	large = tag(TextRaster.raster!(io, { ..request, px: 8000, texts: ["WWWW"] }))

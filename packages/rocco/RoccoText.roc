@@ -65,7 +65,7 @@ sheet! = |device, sheet_of, job|
 	match job {
 		Host(request) =>
 			match TextRaster.raster!(device.host(), request) {
-				Ok(s) => Ok(({ width: s.width, height: s.height, ascent: s.ascent, descent: s.descent, glyphs: s.glyphs, kerns: [] }, s.pixels))
+				Ok(s) => Ok(({ width: s.width, height: s.height, ascent: s.ascent, descent: s.descent, glyphs: s.glyphs, kerns: s.kerns }, s.pixels))
 				Err(Unsupported(_)) => tiny!(device, request)
 				Err(e) => Err("text: ${Asset.message(e)}")
 			}
