@@ -1057,6 +1057,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(on) => {
+                if on && k == 0 {
+                    crate::controls::focus();
+                }
                 if !on {
                     let p = crate::select::dismiss(k);
                     self.push(k, p);
@@ -1067,6 +1070,14 @@ impl ApplicationHandler for App {
                 }
                 let p = ui::window_event(k, if on { "focus" } else { "blur" }, "");
                 self.push(k, p);
+            }
+            WindowEvent::Occluded(hidden) if k == 0 => {
+                if let Some(m) = crate::media::loaded() {
+                    m.hide(hidden);
+                }
+                if !hidden && let Some(w) = self.wins.get(&k) {
+                    w.window.request_redraw();
+                }
             }
             WindowEvent::Occluded(false) => {
                 if let Some(w) = self.wins.get(&k) {
