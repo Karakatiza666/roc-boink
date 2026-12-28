@@ -100,9 +100,9 @@ pub fn isUrl(loc: []const u8) bool {
     return std.mem.indexOf(u8, loc, "://") != null;
 }
 
-/// The runner's cache key (module doc). `roc_version` is roc's `version` line; `files` are
-/// those of `sources`; `boink` is `buildId`.
-pub fn key(a: std.mem.Allocator, io: Io, build_src: []const u8, files: []const Source, roc_version: []const u8, boink: u64) !u64 {
+/// The runner's cache key (module doc). `roc_version` is roc's `version` line; `got` is
+/// `sources` of `build_src`; `boink` is `buildId`.
+pub fn key(a: std.mem.Allocator, io: Io, build_src: []const u8, got: Sources, roc_version: []const u8, boink: u64) !u64 {
     var h = std.hash.Wyhash.init(0x504c31);
     const part = struct {
         fn f(hh: *std.hash.Wyhash, bytes: []const u8) void {
@@ -114,7 +114,7 @@ pub fn key(a: std.mem.Allocator, io: Io, build_src: []const u8, files: []const S
     }.f;
     part(&h, build_src);
     // Only a runner that is not built with speed has another key, so no other runner changes.
-    const opt = runnerOpt(try headerLocations(a, build_src));
+    const opt = runnerOpt(got.urls);
     if (!std.mem.eql(u8, opt, "--opt=speed")) part(&h, opt);
     part(&h, roc_version);
     part(&h, gen.version);
@@ -123,7 +123,7 @@ pub fn key(a: std.mem.Allocator, io: Io, build_src: []const u8, files: []const S
     part(&h, @tagName(builtin.os.tag));
     if (roc_targetm.host()) |t| part(&h, t.name);
     for (try headerLocations(a, build_src)) |loc| part(&h, loc);
-    for (files) |f| {
+    for (got.files) |f| {
         part(&h, f.name);
         part(&h, Io.Dir.cwd().readFileAlloc(io, f.path, a, .limited(256 << 20)) catch "");
     }
@@ -1011,19 +1011,39 @@ fn useAt(src: []const u8, name: []const u8) usize {
     return fallback;
 }
 
-/// The `--opt` of the runner of a `Build.roc` whose header names `locs`; `speed` is roc's default.
+/// The `--opt` of a runner; `speed` is roc's default. `urls` are the URL packages that
+/// `Build.roc` and its path packages name (`Sources.urls`).
 ///
-/// Workaround for Roc nightly 12-16: the optimized runner of plugins/markdown-mermaid ends in a
-/// segfault on a flowchart with parallel edges. It can go with a Roc pin on which the case
-/// `mmd-edges` of tests/plugin/run.sh passes with `speed`.
-fn runnerOpt(locs: []const []const u8) []const u8 {
-    for (locs) |loc| if (std.mem.endsWith(u8, loc, "markdown-mermaid/main.roc")) return "--opt=dev";
+/// Workaround for Roc nightly 12-16: the optimized runner of a plugin that draws Mermaid
+/// diagrams (plugins/markdown) ends in a segfault on a flowchart with parallel edges. The rule
+/// goes by the diagram package, so it also holds for a plugin that uses plugins/markdown, or
+/// a copy of it, under any path. It can go with a Roc pin on which the case `mmd-edges` of
+/// tests/plugin/run.sh passes with `speed`.
+fn runnerOpt(urls: []const []const u8) []const u8 {
+    for (urls) |url| if (std.mem.indexOf(u8, url, "/mermaid-diagram/") != null) return "--opt=dev";
     return "--opt=speed";
 }
 
-test "runnerOpt: dev only for a Build.roc that names plugins/markdown-mermaid" {
-    try std.testing.expectEqualStrings("--opt=dev", runnerOpt(&.{ "../p/main.roc", "../../plugins/markdown-mermaid/main.roc" }));
-    try std.testing.expectEqualStrings("--opt=speed", runnerOpt(&.{"../../plugins/markdown/main.roc"}));
+test "runnerOpt: dev for the runner of plugins/markdown, under any path, speed for another" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const diagram = "https://example.com/mermaid-diagram/releases/download/0.1.0/x.tar.zst";
+    // A plugin of the app that uses the markdown plugin in another directory.
+    try tmp.dir.createDirPath(io, "app");
+    try tmp.dir.createDirPath(io, "wrap");
+    try tmp.dir.createDirPath(io, "vendor/md");
+    try tmp.dir.writeFile(io, .{ .sub_path = "wrap/main.roc", .data = "package [Wrap] { md: \"../vendor/md/main.roc\" }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "vendor/md/main.roc", .data = "package [Markdown] { diagram: \"" ++ diagram ++ "\" }\n" });
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
+
+    const wrapped = try sources(a, io, app_dir, "app [build] { w: \"../wrap/main.roc\" }\n");
+    try std.testing.expectEqualStrings("--opt=dev", runnerOpt(wrapped.urls));
+    const other = try sources(a, io, app_dir, "app [build] { p: \"https://example.com/plugin/releases/download/1/y.tar.zst\" }\n");
+    try std.testing.expectEqualStrings("--opt=speed", runnerOpt(other.urls));
 }
 
 /// The runner of `Build.roc` from the store, built when its key is new. Null after a message.
@@ -1051,7 +1071,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
         try r.write(a, err);
         return null;
     }
-    const k = try key(a, io, build_src, got.files, ver.stdout, boink);
+    const k = try key(a, io, build_src, got, ver.stdout, boink);
     const dir = try std.fmt.allocPrint(a, "{s}/.boink/{s}/runner/{x:0>16}", .{ o.app_dir, o.name, k });
     const exe = try std.fs.path.join(a, &.{ dir, try roc_targetm.runnerName(a, target) });
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
@@ -1068,7 +1088,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
     // With the suffix of the target: roc then writes the file with this name on each system.
     const tmp = try std.fs.path.join(a, &.{ dir, try std.mem.concat(a, u8, &.{ "runner-part", target.exe_suffix }) });
-    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(locs), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{try rocPath(a, tmp)}), try rocPath(a, build_path) } }) catch |e| {
+    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(got.urls), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{try rocPath(a, tmp)}), try rocPath(a, build_path) } }) catch |e| {
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };
@@ -1289,7 +1309,7 @@ test "key: changes with Build.roc, roc, boink, and each file that the build read
         fn f(al: std.mem.Allocator, at: []const u8, b: []const u8, roc: []const u8, boink: u64) !u64 {
             const got = try sources(al, std.testing.io, at, b);
             try std.testing.expect(got.refusal == null);
-            return key(al, std.testing.io, b, got.files, roc, boink);
+            return key(al, std.testing.io, b, got, roc, boink);
         }
     }.f;
     const k0 = try keyOf(a, dir, src, "roc 1", 1);

@@ -47,8 +47,7 @@
 # | md-folder-cmd | `explain`, `emit --parts` and `check --no-plugins` of md-folder | rows at content/boink/page.md:25:18; the module; each claimed file is told |
 # | md-folder-clash | two files of the folder, a component, a Roc module and a file beside the app with one module name | an error that names both files |
 # | md-folder-bad | `folder: "../x"`, a folder that is not there, a file with no module name, a link out of the app | an error of each |
-# | mmd     | plugins/markdown-mermaid; Diagrams.md after Page.md | 9 SVG diagrams with names, labels as text, theme and series colors, no `id`; other code blocks as before |
-# | mmd-off | as mmd with the markdown plugin     | the `mermaid` block stays a code block        |
+# | mmd     | plugins/markdown; Diagrams.md after Page.md | 9 SVG diagrams with names, labels as text, theme and series colors, no `id`; other code blocks as before |
 # | mmd-edges | a flowchart with parallel edges    | it draws (the runner is built with --opt=dev) |
 # | mmd-syntax, mmd-chart, mmd-kind | a flowchart and a pie that do not parse; a `mindmap` | MERMAID at its line in Page.md |
 # | md-parts | `emit --stdin --no-build --parts` of md's Page.md | one JSON object: the plugin's `.boink` text (the stage's Page.boink) and its map |
@@ -488,11 +487,11 @@ sed -i 's|folder: "../x"|folder: "none"|' "$d/Build.roc"
 check md-folder-bad
 expect md-folder-bad $? "$d/none is not a directory"
 
-# mmd: plugins/markdown-mermaid draws the `mermaid` blocks of Diagrams.md, one of each
-# kind, as inline SVG; labels with `{`, `<`, `"` and `&` are text; other blocks stay code.
-mmd_copy() { # CASE: the md case with plugins/markdown-mermaid, Diagrams.md after Page.md
+# mmd: plugins/markdown draws the `mermaid` blocks of Diagrams.md, one of each kind, as
+# inline SVG; labels with `{`, `<`, `"` and `&` are text; other blocks stay code, among them
+# a `text` block with Mermaid source.
+mmd_copy() { # CASE: the md case with Diagrams.md after Page.md
 	md_copy "$1"
-	sed -i 's|^\tmd: "../../../plugins/markdown/main.roc",|\tmd: "../../../plugins/markdown-mermaid/main.roc",|; s|^import md.Markdown|import md.MarkdownMermaid|; s|BoinkPlugin.use(Markdown.plugin, |BoinkPlugin.use(MarkdownMermaid.plugin, |' "$out/$1/Build.roc"
 	cat tests/plugin/markdown/Diagrams.md >> "$out/$1/Page.md"
 }
 mmd_copy mmd
@@ -520,16 +519,8 @@ elif ! grep -qF '<pre><code class="language-text">flowchart LR' "$page" || ! gre
 else
 	say "mmd ok (9 diagrams, escaped labels, theme and series colors, other code blocks as before)"
 fi
-# The plugin without diagrams leaves a mermaid block as code.
-md_copy mmd-off
-cat tests/plugin/markdown/Diagrams.md >> "$out/mmd-off/Page.md"
-if ! check mmd-off || ! grep -qF '<pre><code class="language-mermaid">' "$out/mmd-off/.boink/app/Page.boink"; then
-	bad "mmd-off: the markdown plugin did not keep the mermaid block as code" mmd-off
-else
-	say "mmd-off ok"
-fi
 # Parallel edges: with an optimized runner the draw of this flowchart ends in a segfault on
-# Roc nightly 12-16, so boink builds this plugin's runner with --opt=dev (runner.zig `runnerOpt`).
+# Roc nightly 12-16, so boink builds the plugin's runner with --opt=dev (runner.zig `runnerOpt`).
 mmd_copy mmd-edges
 {
 	printf '\n```mermaid\nflowchart TD\n'

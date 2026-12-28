@@ -1,5 +1,5 @@
 app [build] {
-	md: "../plugins/markdown-mermaid/main.roc",
+	md: "../plugins/markdown/main.roc",
 	pf: platform "../platforms/plugin/main.roc",
 	plugin: "../packages/plugin/main.roc",
 }
@@ -7,7 +7,7 @@ app [build] {
 import plugin.BoinkPlugin
 import plugin.Build
 import plugin.Web
-import md.MarkdownMermaid
+import md.Markdown
 import Links
 import Site
 import Tokens
@@ -33,7 +33,7 @@ build = Build.{
 	web: Web.site("dist").base(Site.base).export({ origin: Site.origin }),
 	plugins: [
 		BoinkPlugin.use(
-			MarkdownMermaid.plugin,
+			Markdown.plugin,
 			{
 				holes: Bool.True,
 				folder: "content",
