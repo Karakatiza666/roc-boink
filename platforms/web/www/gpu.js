@@ -27,8 +27,8 @@
 //       DEPTH\tSAMPLES\tGENERATE" (tags by their Roc names), `body` the bytes of 6.4: levels, slices,
 //       tight rows. core checks the wrong values (9); 3 for a format, usage or sample count that
 //       the device does not give, bytes in a depth format, GENERATE on a format with no CPU mips.
-//       A tenth field "SURFACE SCALE" makes a texture that follows the surface: `num` is 0 and
-//       `text` of the answer "W\tH". A resize of the surface makes it again under its id.
+//       With a tenth field "SURFACE SCALE" the texture follows the surface. Then `num` is 0 and
+//       `text` of the answer is "W\tH". A resize of the surface replaces the texture and keeps its id.
 //   132 to 135 (sampler, Target surface, render pipeline, bind group): render.js (the page's
 //   add-on `render`); 136 command list, 137 limits and the frame loop of an app with a `game` (0,
 //   from runtime.js), 138 wait for a sent list: game.js (the add-on `game`). Both on this table.
@@ -132,7 +132,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     if (!a) return [6, 'WebGPU: no adapter'];
     // The adapter's buffer limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
     const { maxBufferSize, maxStorageBufferBindingSize } = a.limits;
-    // The timestamps give the times of `wait!` and `time_sections`, the others are `Render.caps!`.
+    // `wait!` and `time_sections` need the timestamps. `Render.caps!` tells the app of the others.
     const requiredFeatures = ['timestamp-query', 'texture-compression-bc', 'texture-compression-astc', 'rg11b10ufloat-renderable'].filter((f) => a.features.has(f));
     const d = await a.requestDevice({ requiredFeatures, requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
     // The adapter for kind 120's `text` (GPUAdapterInfo; native hosts give theirs too).
@@ -236,7 +236,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
     fit(s);
   }
 
-  // Handle `x` has a new texture under its id: a new generation, and no old view or bind group.
+  // Handle `x` has a new texture and the same id. A new generation gives the bind groups of game.js
+  // a new key, and render.js makes its bind groups again (`obj` null).
   function remade(x) {
     x.gen = (x.gen ?? 0) + 1;
     x.view = null;
@@ -244,7 +245,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     for (const g of h.values()) if (g.kind === 'group' && g.uses.includes(x)) g.obj = null;
   }
 
-  // Surface `s` has a new size: make the textures that follow it again.
+  // Replace the textures that follow surface `s`, which has a new size.
   function fit(s) {
     for (const x of s.owned.map((id) => h.get(id))) {
       if (!x?.make) continue;
@@ -409,8 +410,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
     if (!f || ![mips, layers, depth, samples].every((n) => n >= 1) || !['D2', 'D2Array', 'Cube', 'D3'].includes(dim)) return [9, `texture ${text}`];
     const [format, px, can, feature] = f;
     const block = feature?.startsWith('texture') ? 4 : 1;
-    if (block > 1 && (!d.features.has(feature) || +usage & 6 || dim === 'D3')) return [3, `a ${name} texture: this device has none`];
-    if (name === 'Rg11b10Float' && (+usage & 4 || samples > 1) && !d.features.has(feature)) return [3, 'a Rg11b10Float target: this device has none'];
+    if (block > 1 && (!d.features.has(feature) || +usage & 6 || dim === 'D3')) return [3, `a ${name} texture: not on this device`];
+    if (name === 'Rg11b10Float' && (+usage & 4 || samples > 1) && !d.features.has(feature)) return [3, 'a Rg11b10Float target: not on this device'];
     if (body.length && !px) return [3, `${name}: no initial data`];
     if (+usage & 2 && !can.includes('s')) return [3, `a ${name} storage texture: not in WebGPU core`];
     if (samples > 1 && (samples !== 4 || !can.includes('m'))) return [3, `${samples} samples of ${name}: WebGPU core has 1 or 4`];
@@ -418,7 +419,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     // Slices at level i: the layers, 6 a cube, or the depth of the level (D3).
     const slices = (i) => (dim === 'D3' ? lv(depth, i) : dim === 'D2' ? 1 : dim === 'Cube' ? 6 * layers : layers);
     const sent = generate ? 1 : mips;
-    // Texels, or blocks of a compressed format, on a side of `n` texels at level i.
+    // The texels (or the blocks of a compressed format) on a side of `n` texels at level i.
     const units = (n, i) => Math.ceil(lv(n, i) / block);
     const bytes = (i) => units(w, i) * units(hh, i) * slices(i) * px;
     let len = 0;
@@ -440,8 +441,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
     return [200, '', undefined, add({ kind: 'texture', obj }, o, task)];
   }
 
-  // What the other add-ons of the page get: game.js and render.js with the task of the call, and
-  // assets.js as `env` of the handler.
+  // What the other add-ons of the page use. game.js and render.js get it with the task of the call,
+  // assets.js reads it from the handler.
   const env = { h, get, device, names, free, fit, addon, lost: () => lost, root, cache: bcache, view, errors, staging };
   // Kind 127 answers at once (no promise): runtime.js calls it from the plain import js_io.
   const handler = (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
@@ -498,8 +499,8 @@ export function gpuStats() {
 const followed = (s, scale) => [s.w, s.h].map((n) => Math.max(1, Math.floor(n * scale)));
 
 // Kind 131 formats by Roc name: the WebGPU format, bytes per texel or block (0: depth, no bytes),
-// what the device gives besides Sampled and Target (s storage, m 4 samples, g mips made on the CPU)
-// and the feature it needs: of a block format always, of Rg11b10Float for a target.
+// what the device gives besides Sampled and Target (s storage, m 4 samples, g mips made on the CPU),
+// and a device feature. A block format always needs its feature, Rg11b10Float only as a target.
 const FORMATS = {
   R8: ['r8unorm', 1, 'mg'],
   Rg8: ['rg8unorm', 2, 'mg'],
