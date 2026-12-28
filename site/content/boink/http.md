@@ -70,13 +70,13 @@ ctx.run!(Http.post("/log").json(event).task(Http.empty, |_| |m| m))
 
 ## Streams
 
-`req.open!(io)` gives a transfer at once. `next!` gives its events one at a time (upload progress, the head, each chunk, the end), and `collect!` reads the rest and reports the progress. `open!` is not available on Android.
+`req.open!(io)` gives a transfer at once. `next!` gives its events one at a time (upload progress, the head, each chunk, the end), and `collect!` reads the rest and reports the progress. On macOS, Android and iOS, `open!` gives a `Network` error that says so.
 
 ## Platforms
 
 | Subject | Differs on |
 |---|---|
-| Cookies, redirects, `fetch` options | The web and the native hosts, see [HTTP on the web](/docs/web/http) |
+| Cookies, redirects, `fetch` options | The web and the native hosts, see [fetch and CORS](/docs/web/http) |
 | Picked files as a body | Work on the web and macOS. DVUI, Blitz and Android refuse them |
 | Android release APK | HTTPS only. A debug APK also allows `127.0.0.1` |
 

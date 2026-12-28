@@ -1,56 +1,88 @@
 ---
-description: See what boink new, dev and build make for a WebAssembly web app of Boink, and what the browser needs.
+description: "Install boink and Roc, make a web app, see an edit appear in the browser, and build the site."
 ---
 
-A web app of Boink is one WebAssembly program and a directory of static files. boink makes both. There is no JavaScript to write and no bundler to set up.
+A web app of Boink is one WebAssembly program and a directory of static files. `boink` makes both. You need two programs: `boink`, which compiles templates and runs the tools, and `roc`, the compiler of the language. You do not need Node.js or a bundler, and there is no JavaScript to write.
 
-If you do not have boink, [install it first](/docs/boink/getting-started#install).
+## Install
 
-## A page or a site
-
-`boink new` makes a web app when you name no platform. Choose one of two forms:
-
-| Command | What you get |
-|---|---|
-| `boink new my-app` | One page, `Counter.boink` |
-| `boink new my-site --routes` | An app with URLs: each directory in `routes/` with a `Page.boink` is a page |
-
-Both have an `app.roc`, which names the web platform. Start either with the dev server:
+On Linux (x64 and arm64), macOS on Apple silicon and Windows (x64), install `boink` with Talon 0.0.5 or later:
 
 ```sh
+tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
+```
+
+Write `/boink` after the name of the repository, because without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
+
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`.
+
+## Make an app
+
+```sh
+boink new my-app
+cd my-app
 boink dev app.roc
 ```
 
-It builds the app, serves it on `http://127.0.0.1:8788/` (or the next free port, which it prints) and updates the page after each save. Choose another port with `--port=9000`.
+Open the address that `boink dev` prints. It is `http://127.0.0.1:8788/` when that port is free. You see a counter with two buttons.
 
-## HTML in a template
+For an app with URLs, write `boink new my-site --routes`. Then each directory in `routes/` with a `Page.boink` is a page. See [Routing](/docs/boink/routing).
 
-The elements are the HTML elements, with their usual attributes. A handler is `on` and the name of the event, and gets a typed event. `bind:value` keeps a field of the model and an input the same:
+## Look inside
 
-```boink Greeting.boink
+| File | What it is |
+|---|---|
+| `Counter.boink` | The view and its data. You work here |
+| `app.roc` | Names the web platform and the packages, and connects the view to them |
+| `.gitignore` | Leaves out `.boink/`, where boink keeps its generated files, and `dist/` |
+
+`Counter.boink` has a script and one root element:
+
+```boink Counter.boink
 <script lang="roc">
-Model : { name : Str }
+import core.Ctx
 
-init! = |_args, _ctx| { name: "" }
+Model : { count : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
 </script>
 
-<main>
-	<label>Your name <input bind:value={name} /></label>
-	{#if name != ""}<p>Hello, {name}!</p>{/if}
-	<button onclick={|_| name = ""}>Clear</button>
-</main>
+<div class="counter">
+	<button class="dec" onclick={|_| count = count - 1}>-</button>
+	<b>{count}</b>
+	<button class="inc" onclick={|_| count = count + 1}>+</button>
+</div>
 ```
 
-Put CSS files, images and your own `index.html` in the directory `www/` beside `app.roc`. See [Assets and index.html](/docs/web/assets).
+The elements are the HTML elements, with their usual attributes. A handler is `on` and the name of the event. Put CSS files, images and your own `index.html` in the directory `www/` beside `app.roc`. See [Assets and index.html](/docs/web/assets).
+
+## Change something
+
+Leave `boink dev` running. Press the plus button a few times, then edit `Counter.boink`:
+
+1. Write `<p>Clicks so far</p>` before the first button, and save. The page changes at once, because markup needs no build.
+2. Change `count + 1` to `count + 10`, and save. This is code, so boink builds the app again. Your number is still there.
+
+When you make a mistake, boink shows the error with its line in the `.boink` file. See [Dev mode](/docs/web/dev-mode).
+
+## Check, test and build
+
+```sh
+boink check app.roc
+boink test app.roc
+boink build app.roc
+```
+
+`check` finds type errors. `test` runs the `expect` lines of your modules. `build` writes a site.
 
 ## Build the site
 
+`boink build` writes the directory `dist/`, which any static host can serve. To try it:
+
 ```sh
-boink build app.roc
 python3 -m http.server -d dist 8080
 ```
-
-`boink build` writes the directory `dist/`:
 
 | Path | What it is |
 |---|---|
@@ -65,7 +97,7 @@ The names in `_boink/` carry a hash of the content, except `boot.js`. So a brows
 
 ## What the browser needs
 
-Every current browser can run an app that has no [tasks](/docs/boink/tasks). An app that sends HTTP or waits in a task needs JSPI, a way for WebAssembly to wait for JavaScript:
+Every current browser can run an app that has no [tasks](/docs/boink/tasks), such as the counter. An app that sends HTTP or waits in a task needs JSPI (JavaScript Promise Integration), a way for WebAssembly to wait for JavaScript:
 
 - Chrome and Edge 137 or later
 - Firefox 153 or later
@@ -73,10 +105,10 @@ Every current browser can run an app that has no [tasks](/docs/boink/tasks). An 
 
 In an older browser such an app does not start.
 
-## Other ways to deliver it
+## Next steps
 
-The page that `boink build` writes starts empty, and the program draws it in the browser. If the text must be there before the program runs, choose another way:
-
-- [Server rendering](/docs/web/ssr): a server writes each page, and the program in the browser reuses its elements.
-- [Release build](/docs/web/release): the options of a build and the headers of a host.
-- [One HTML file](/docs/web/single-file): the whole app in a file that you can send.
+- [`.boink` files](/docs/boink/boink-files) describes what a script contains and what other files can use.
+- [Editors](/docs/boink/editors) sets up VS Code or Zed.
+- [The tutorial](/tutorial/basics/hello) teaches one idea at a time.
+- The page that `boink build` writes starts empty, and the program draws it in the browser. To have the text there before the program runs, use [static export](/docs/web/static-export) or [server rendering](/docs/web/ssr).
+- [Release build](/docs/web/release) has the options of a build and the headers of a host, and [One HTML file](/docs/web/single-file) puts the whole app in a file that you can send.

@@ -1,21 +1,25 @@
-## The groups, sections and pages of the site, in order. The menus, the sidebars, previous and
+## The platforms, sections and pages of the site, in order. The menus, the sidebar, previous and
 ## next, the exported URLs and the check of links come from this list.
 ##
-## The group `boink` is the language, which each platform has: the other groups are the platforms. A
-## reader chooses a platform, and reads its pages and those of `boink` as one list, its own first.
-## A page of `boink` has one address for all platforms. Which one is chosen is an attribute of
-## `<html>` (www/site.js), and CSS shows what is there for it (`data-for`, app.css).
+## A page is `(id, title)`. The id is its group and its slug, `web/ssr`. The group is a platform, or
+## `boink` for a page that all platforms share. A reader chooses a platform, and reads its pages and
+## the shared ones as one list. A shared page has one address for all platforms. Which one is chosen
+## is an attribute of `<html>` (www/site.js), and CSS shows what is there for it (`data-for`, app.css).
 ##
-## A page is `(slug, title)`. It is in the list before it is written: it has no link and no URL
-## until its file is there. `Written.pages` has the files; build.mjs makes it.
+## A page is in the list before it is written: it has no link and no URL until its file is there.
+## `Written.pages` has the files; build.mjs makes it. When a page moves, add its old address to
+## redirects.mjs.
 import Written
 
 Nav :: {}.{
-	Group : { slug : Str, name : Str, covers : Str, sections : List(Section) }
+	## `without`: the shared pages about a feature that the platform does not have at all. They are not in its
+	## list, and say so to its reader. A page about a feature that works in part stays in the list.
+	Platform : { slug : Str, name : Str, covers : Str, without : List(Str) }
 	Section : { name : Str, pages : List((Str, Str)) }
 
-	## A page, its group and its section. `path` is `""` for a page that is not written.
-	Entry : { group : Str, section : Str, slug : Str, title : Str, path : Str }
+	## A page, its group and its section. `path` is `""` for a page that is not written. `on` has the
+	## platforms whose list has the page, and `of` is `on` as `data-for` wants it: `""` for all platforms.
+	Entry : { id : Str, group : Str, section : Str, title : Str, path : Str, on : List(Str), of : Str }
 
 	## A track of the tutorial.
 	Track : { slug : Str, name : Str, covers : Str, sections : List({ name : Str, lessons : List((Str, Str, Str)) }) }
@@ -26,269 +30,211 @@ Nav :: {}.{
 	## A row of a menu of the header.
 	Row : { slug : Str, name : Str, covers : Str, path : Str, pages : U64 }
 
-	docs : List(Group)
-	docs = [
+	## The platforms, in the order of the Docs menu. The scripts read the lines too (nav.mjs), so keep each
+	## on one line. An id in `without` that is no shared page stops the build.
+	platforms : List(Platform)
+	platforms = [
+		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: [] },
+		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: [] },
+		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/style"] },
+		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/boink-leave", "boink/games"] },
+		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games"] },
+	]
+
+	## The sections of the docs with the pages of all platforms, in the order of the sidebar. A reader
+	## sees those of one platform and the shared ones that it has, so a title may come back on another platform
+	## only (check.mjs). The scripts read the lines of the pages too, so keep each in this form.
+	sections : List(Section)
+	sections = [
 		{
-			slug: "boink",
-			name: "Boink",
-			covers: "The language: model, handlers and templates.",
-			sections: [
-				{
-					name: "Introduction",
-					pages: [
-						("overview", "Overview"),
-						("getting-started", "Getting started"),
-						("boink-files", ".boink files"),
-						("editors", "Editors"),
-					],
-				},
-				{
-					name: "Model and handlers",
-					pages: [
-						("model", "The model"),
-						("handlers", "Handlers"),
-						("ctx", "ctx"),
-						("derived-values", "Derived values"),
-						("props", "Props"),
-						("bindable-props", "Bindable props"),
-						("reducers", "Reducers"),
-						("list-edits", "List edits"),
-					],
-				},
-				{
-					name: "Template syntax",
-					pages: [
-						("basic-markup", "Basic markup"),
-						("if", "{#if ...}"),
-						("each", "{#each ...}"),
-						("key", "{#key ...}"),
-						("match", "{#match ...}"),
-						("await", "{#await ...}"),
-						("snippet", "{#snippet ...}"),
-						("render-view", "{@render ...}"),
-						("render-slot", "{#render ...}"),
-						("const", "{@const ...}"),
-						("bind", "bind:"),
-						("events", "on events"),
-						("transition", "transition:"),
-						("in-out", "in: and out:"),
-						("animate", "animate:"),
-						("class", "class:"),
-						("style", "style:"),
-					],
-				},
-				{
-					name: "Styling",
-					pages: [
-						("css", "<style> and CSS files"),
-						("tailwind", "Tailwind classes"),
-						("custom-elements", "Custom elements"),
-					],
-				},
-				{
-					name: "Special elements",
-					pages: [
-						("boink-effect", "<boink:effect>"),
-						("boink-window", "<boink:window>"),
-						("boink-every", "<boink:every>"),
-						("boink-frame", "<boink:frame>"),
-						("boink-media", "<boink:media>"),
-						("boink-title", "<boink:title>"),
-						("boink-head", "<boink:head>"),
-						("boink-leave", "<boink:leave>"),
-						("boink-persist", "<boink:persist>"),
-						("boink-port", "<boink:port>"),
-						("boink-key", "<boink:key>"),
-					],
-				},
-				{
-					name: "Runtime",
-					pages: [
-						("shared-state", "Shared state"),
-						("tasks", "Context: ctx and tasks"),
-						("effects", "Effects and lifetime"),
-						("loads", "Loads and the cache"),
-						("http", "HTTP"),
-						("storage", "Storage"),
-						("forms", "Forms"),
-						("routing", "Routing"),
-					],
-				},
-				{
-					name: "Misc",
-					pages: [
-						("testing", "Testing"),
-						("dev-mode", "Dev mode"),
-						("plugins", "Plugins and Markdown"),
-						("gpu", "Workers and GPU"),
-						("games", "Games with rocconstein"),
-					],
-				},
-				{
-					name: "Reference",
-					pages: [
-						("command", "The boink command"),
-						("template-language", "Template language"),
-						("messages", "Compiler messages"),
-						("limits", "Engine limits"),
-					],
-				},
+			name: "Introduction",
+			pages: [
+				("boink/overview", "Overview"),
+				("web/getting-started", "Getting started"),
+				("web/dev-mode", "Dev mode"),
+				("blitz/getting-started", "Getting started"),
+				("blitz/dev-mode", "Dev mode"),
+				("dvui/getting-started", "Getting started"),
+				("dvui/first-hour", "Your first hour"),
+				("dvui/dev-mode", "Dev mode"),
+				("macos/getting-started", "Getting started"),
+				("macos/dev-mode", "Dev mode"),
+				("mobile/getting-started", "Getting started"),
+				("mobile/dev-mode", "Dev mode"),
+				("mobile/android-device", "Android device"),
+				("mobile/ios-simulator", "iOS simulator"),
+				("boink/boink-files", ".boink files"),
+				("boink/editors", "Editors"),
 			],
 		},
 		{
-			slug: "web",
-			name: "Web",
-			covers: "WASM apps, server rendering and static hosting.",
-			sections: [
-				{
-					name: "Start",
-					pages: [
-						("getting-started", "Getting started"),
-						("spa", "Single-page apps"),
-						("dev-mode", "Dev mode"),
-					],
-				},
-				{
-					name: "App",
-					pages: [
-						("routing", "Routing"),
-						("http", "HTTP"),
-						("storage", "Storage"),
-						("events", "Events and keys"),
-						("assets", "Assets and index.html"),
-						("javascript-components", "JavaScript components"),
-					],
-				},
-				{
-					name: "Server",
-					pages: [
-						("ssr", "Server rendering"),
-						("basic-webserver", "basic-webserver"),
-					],
-				},
-				{
-					name: "Ship",
-					pages: [
-						("release", "Release build"),
-						("static-export", "Static export"),
-						("deploy", "Deploying routes"),
-						("single-file", "One HTML file"),
-					],
-				},
+			name: "Model and handlers",
+			pages: [
+				("boink/model", "The model"),
+				("boink/handlers", "Handlers"),
+				("boink/ctx", "ctx"),
+				("boink/derived-values", "Derived values"),
+				("boink/props", "Props"),
+				("boink/bindable-props", "Bindable props"),
+				("boink/reducers", "Reducers"),
+				("boink/list-edits", "List edits"),
 			],
 		},
 		{
-			slug: "blitz",
-			name: "Blitz",
-			covers: "HTML and CSS views in native windows.",
-			sections: [
-				{ name: "Start", pages: [("getting-started", "Desktop on Blitz"), ("dev-mode", "Dev mode")] },
-				{
-					name: "Behaviour",
-					pages: [
-						("html-css", "HTML and CSS"),
-						("form-fields", "Form fields"),
-						("dialogs", "Modal dialogs"),
-						("keyboard", "Keyboard"),
-					],
-				},
-				{ name: "System", pages: [("system", "Files and programs"), ("notifications", "Notifications"), ("no-gpu", "No usable GPU")] },
-				{ name: "Ship", pages: [("release", "Release bundle")] },
+			name: "Template syntax",
+			pages: [
+				("boink/basic-markup", "Basic markup"),
+				("boink/if", "{#if ...}"),
+				("boink/each", "{#each ...}"),
+				("boink/key", "{#key ...}"),
+				("boink/match", "{#match ...}"),
+				("boink/await", "{#await ...}"),
+				("boink/snippet", "{#snippet ...}"),
+				("boink/render-view", "{@render ...}"),
+				("boink/render-slot", "{#render ...}"),
+				("boink/const", "{@const ...}"),
+				("boink/bind", "bind:"),
+				("boink/events", "on events"),
+				("boink/transition", "transition:"),
+				("boink/in-out", "in: and out:"),
+				("boink/animate", "animate:"),
+				("boink/class", "class:"),
+				("boink/style", "style:"),
 			],
 		},
 		{
-			slug: "dvui",
-			name: "DVUI",
-			covers: "GPU-drawn desktop apps with native widgets.",
-			sections: [
-				{
-					name: "Start",
-					pages: [
-						("getting-started", "Getting started"),
-						("first-hour", "Your first hour"),
-						("templates", "Templates on DVUI"),
-					],
-				},
-				{
-					name: "Concepts",
-					pages: [
-						("tasks", "Tasks and owners"),
-						("layout", "Layout"),
-						("styling", "Styling"),
-						("routes", "Routes in a window"),
-						("keys", "Keys"),
-						("lazy-lists", "Lazy lists"),
-					],
-				},
-				{
-					name: "Reference",
-					pages: [
-						("differences", "Differences from web"),
-						("testing", "Testing"),
-						("troubleshooting", "Troubleshooting"),
-					],
-				},
-				{ name: "Ship", pages: [("release", "Release")] },
+			name: "App",
+			pages: [
+				("web/spa", "Single-page apps"),
+				("web/assets", "Assets and index.html"),
+				("web/routing", "URLs and history"),
+				("web/events", "Keys and pointer"),
+				("web/http", "fetch and CORS"),
+				("web/storage", "localStorage and tabs"),
+				("web/javascript-components", "JavaScript components"),
+				("web/custom-elements", "Custom elements"),
 			],
 		},
 		{
-			slug: "macos",
-			name: "MacOS",
-			covers: "Native AppKit apps written as templates.",
-			sections: [
-				{ name: "Start", pages: [("getting-started", "Getting started"), ("templates", "AppKit elements")] },
-				{
-					name: "Building",
-					pages: [
-						("events", "Events and shortcuts"),
-						("lazy-lists", "Lazy lists"),
-						("animation", "Animation"),
-						("workers", "Workers"),
-					],
-				},
-				{ name: "Tools", pages: [("dev-mode", "Dev mode"), ("specs", "Specs"), ("bundle", "Build a .app bundle")] },
+			name: "Interface",
+			pages: [
+				("blitz/html-css", "HTML elements"),
+				("blitz/form-fields", "Form fields"),
+				("blitz/dialogs", "Modal dialogs"),
+				("blitz/keyboard", "Keyboard"),
+				("dvui/templates", "DVUI elements"),
+				("dvui/layout", "Layout"),
+				("dvui/routes", "Routes in a window"),
+				("dvui/keys", "Keys and shortcuts"),
+				("dvui/lazy-lists", "Lazy lists"),
+				("macos/templates", "AppKit elements"),
+				("macos/events", "AppKit events"),
+				("macos/lazy-lists", "Lazy lists"),
+				("macos/animation", "Core Animation"),
+				("mobile/elements", "Phone elements"),
+				("mobile/controls", "Controls"),
+				("mobile/progress", "Busy and progress"),
+				("mobile/animation", "Phone animation"),
 			],
 		},
 		{
-			slug: "mobile",
-			name: "Mobile",
-			covers: "Android and iOS apps with native elements.",
-			sections: [
-				{
-					name: "Start",
-					pages: [
-						("getting-started", "First app"),
-						("dev-mode", "Run in dev mode"),
-						("android-device", "Android device"),
-						("ios-simulator", "iOS simulator"),
-					],
-				},
-				{
-					name: "Interface",
-					pages: [
-						("elements", "Phone elements"),
-						("controls", "Controls"),
-						("progress", "Busy and progress"),
-						("animation", "Animation"),
-					],
-				},
-				{
-					name: "Navigation",
-					pages: [
-						("stack", "Native stack and Back"),
-						("tabs", "Tabs"),
-						("sheets", "Sheets and covers"),
-						("links", "Links into the app"),
-					],
-				},
-				{
-					name: "Ship",
-					pages: [
-						("share", "Share, copy, haptics"),
-						("icon", "Launch screen and icon"),
-						("store", "Ship to a store"),
-					],
-				},
+			name: "Navigation",
+			pages: [
+				("mobile/stack", "Native stack and Back"),
+				("mobile/tabs", "Tabs"),
+				("mobile/sheets", "Sheets and covers"),
+				("mobile/links", "Links into the app"),
+			],
+		},
+		{
+			name: "Styling",
+			pages: [
+				("web/css", "<style> and CSS files"),
+				("web/tailwind", "Tailwind classes"),
+				("blitz/css", "<style> and CSS"),
+				("dvui/styling", "CSS and themes"),
+			],
+		},
+		{
+			name: "Special elements",
+			pages: [
+				("boink/boink-effect", "<boink:effect>"),
+				("boink/boink-window", "<boink:window>"),
+				("boink/boink-every", "<boink:every>"),
+				("boink/boink-frame", "<boink:frame>"),
+				("boink/boink-media", "<boink:media>"),
+				("boink/boink-title", "<boink:title>"),
+				("web/boink-head", "<boink:head>"),
+				("boink/boink-leave", "<boink:leave>"),
+				("boink/boink-persist", "<boink:persist>"),
+				("web/boink-port", "<boink:port>"),
+			],
+		},
+		{
+			name: "Runtime",
+			pages: [
+				("boink/shared-state", "Shared state"),
+				("boink/tasks", "Tasks"),
+				("boink/effects", "Effects and lifetime"),
+				("boink/loads", "Loads and the cache"),
+				("boink/http", "HTTP"),
+				("boink/storage", "Storage"),
+				("boink/forms", "Forms"),
+				("boink/routing", "Routing"),
+			],
+		},
+		{
+			name: "Server",
+			pages: [
+				("web/ssr", "Server rendering"),
+				("web/basic-webserver", "basic-webserver"),
+			],
+		},
+		{
+			name: "System",
+			pages: [
+				("blitz/system", "Files and programs"),
+				("blitz/notifications", "Notifications"),
+				("blitz/no-gpu", "No usable GPU"),
+				("dvui/system", "Files and programs"),
+				("macos/workers", "pf.Worker"),
+				("mobile/share", "Share, copy, haptics"),
+			],
+		},
+		{
+			name: "Ship",
+			pages: [
+				("web/release", "Release build"),
+				("web/static-export", "Static export"),
+				("web/deploy", "Deploying routes"),
+				("web/single-file", "One HTML file"),
+				("blitz/release", "Release bundle"),
+				("dvui/release", "Release"),
+				("macos/bundle", "Build a .app bundle"),
+				("mobile/icon", "Launch screen and icon"),
+				("mobile/store", "Ship to a store"),
+			],
+		},
+		{
+			name: "Misc",
+			pages: [
+				("boink/testing", "Testing"),
+				("dvui/testing", "Test scripts"),
+				("macos/specs", "Specs"),
+				("dvui/troubleshooting", "Troubleshooting"),
+				("boink/plugins", "Plugins and Markdown"),
+				("boink/gpu", "Workers and GPU"),
+				("boink/games", "Games with rocconstein"),
+			],
+		},
+		{
+			name: "Reference",
+			pages: [
+				("dvui/differences", "Differences from web"),
+				("boink/command", "The boink command"),
+				("boink/template-language", "Template language"),
+				("boink/messages", "Compiler messages"),
+				("boink/limits", "Engine limits"),
 			],
 		},
 	]
@@ -544,41 +490,44 @@ Nav :: {}.{
 			"/docs/${id}"
 		}
 
-	## The pages of a group, in order.
-	entries : Group -> List(Entry)
-	entries = |g|
-		g.sections.join_map(
-			|s| s.pages.map(|(slug, title)| { group: g.slug, section: s.name, slug, title, path: Nav.path("${g.slug}/${slug}") }),
-		)
-
-	group : Str -> Group
-	group = |slug| Nav.docs.find_first(|g| g.slug == slug) ?? { slug, name: slug, covers: "", sections: [] }
+	## The pages of all platforms, in order.
+	entries : List(Entry)
+	entries = Nav.sections.join_map(
+		|s| s.pages.map(
+			|(id, title)| {
+				group = id.split_on("/").first() ?? ""
+				on = Nav.platforms.keep_if(|p| group == p.slug or (group == Nav.shared and !p.without.contains(id))).map(|p| p.slug)
+				of = if (on.len() == Nav.platforms.len()) "" else Str.join_with(on, " ")
+				{ id, group, section: s.name, title, path: Nav.path(id), on, of }
+			},
+		),
+	)
 
 	## The page of an id, `boink/each`.
 	page : Str -> Entry
-	page = |id|
-		Nav.docs.join_map(Nav.entries).find_first(|e| "${e.group}/${e.slug}" == id) ?? { group: "", section: "", slug: "", title: "", path: "" }
+	page = |id| Nav.entries.find_first(|e| e.id == id) ?? { id: "", group: "", section: "", title: "", path: "", on: [], of: "" }
+
+	platform_name : Str -> Str
+	platform_name = |slug| Nav.platforms.find_first(|p| p.slug == slug).map_ok(|p| p.name) ?? ""
 
 	## The file of a written page.
 	file : Str -> Str
 	file = |id| Written.pages.find_first(|w| w.id == id).map_ok(|w| w.file) ?? ""
 
-	## The path of the first written page of a group, or `""`.
-	start : Group -> Str
-	start = |g| (Nav.entries(g).find_first(|e| e.path != "")).map_ok(|e| e.path) ?? ""
-
-	## The group of the pages that each platform has.
+	## The group of the pages that all platforms share.
 	shared : Str
 	shared = "boink"
 
-	platforms : List(Group)
-	platforms = Nav.docs.keep_if(|g| g.slug != Nav.shared)
-
 	## The rows of the two menus. The menus are live, so what they read is in the wasm: these are
-	## constants, which Roc makes when it compiles, so the pages of the groups stay out. A platform
-	## of the docs counts its pages and the shared ones.
+	## constants, which Roc makes when it compiles, so the pages stay out. A platform counts its own
+	## pages, and its link goes to the first one that is written.
 	docs_rows : List(Row)
-	docs_rows = Nav.platforms.map(to_row).map(|r| { ..r, pages: r.pages + Nav.entries(Nav.group(Nav.shared)).len() })
+	docs_rows = Nav.platforms.map(
+		|p| {
+			own = Nav.entries.keep_if(|e| e.group == p.slug)
+			{ slug: p.slug, name: p.name, covers: p.covers, path: own.find_first(|e| e.path != "").map_ok(|e| e.path) ?? "", pages: own.len() }
+		},
+	)
 
 	tutorial_rows : List(Row)
 	tutorial_rows = Nav.tutorial.map(
@@ -617,18 +566,26 @@ Nav :: {}.{
 
 	## The parameters of the exported pages. The start page has its own route.
 	params : List({ group : Str, slug : Str })
-	params = Nav.docs.join_map(Nav.entries).keep_if(|e| e.path != "" and e.path != "/").map(|e| { group: e.group, slug: e.slug })
+	params = Nav.entries.keep_if(|e| e.path != "" and e.path != "/").map(|e| { group: e.group, slug: e.id.drop_prefix("${e.group}/") })
 
-	## The written pages before and after a page, for a reader of the platform `chosen`: its pages, then the shared ones. A page of another platform has no neighbors.
+	## The platforms that a shared page is not for.
+	missing_on : Str -> List(Platform)
+	missing_on = |id| Nav.platforms.keep_if(|p| p.without.contains(id))
+
+	## The written pages before and after a page in the list of the platform `chosen`. A page that is not in
+	## it has no neighbors.
 	beside : Str, Str -> { before : List(Entry), after : List(Entry) }
 	beside = |id, chosen| {
-		all = Nav.entries(Nav.group(chosen)).concat(Nav.entries(Nav.group(Nav.shared))).keep_if(|x| x.path != "")
-		match all.find_first_index(|x| "${x.group}/${x.slug}" == id) {
+		all = Nav.entries.keep_if(|e| e.path != "" and e.on.contains(chosen))
+		match all.find_first_index(|e| e.id == id) {
 			Ok(at) => { before: all.take_first(at).take_last(1), after: all.drop_first(at + 1).take_first(1) }
 			Err(_) => { before: [], after: [] }
 		}
 	}
 }
 
-to_row : Nav.Group -> Nav.Row
-to_row = |g| { slug: g.slug, name: g.name, covers: g.covers, path: Nav.start(g), pages: Nav.entries(g).len() }
+expect Nav.page("boink/each").of == ""
+expect Nav.page("web/ssr").of == "web"
+expect Nav.page("boink/boink-leave").of == "web blitz dvui mobile"
+expect Nav.missing_on("boink/style").map(|p| p.slug) == ["dvui", "macos", "mobile"]
+expect Nav.beside("boink/boink-leave", "macos") == { before: [], after: [] }

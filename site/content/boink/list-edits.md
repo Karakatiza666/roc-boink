@@ -73,4 +73,4 @@ boink explain Page.boink
 
 For each such statement, the report states whether the statement reports the changed rows, or why it is a full write. The report also shows a full write that a `map` could replace.
 
-The web, Blitz, DVUI and macOS update single rows in this way. For a list with thousands of rows, see also [lazy lists](/docs/boink/each#lazy-lists).
+Every platform updates single rows in this way. For a list with thousands of rows, see also [lazy lists](/docs/boink/each#lazy-lists).

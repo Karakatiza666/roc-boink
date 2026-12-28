@@ -4,16 +4,19 @@
 //
 //   [[path, group, title, [[id, heading, text], ...]], ...]
 //
-// `path` is from the base of the site, `group` is "Boink" or "Tutorial: Web". The first section of a
-// page is what stands before its first heading: its `id` and `heading` are "".
+// `path` is from the base of the site, `group` is "Web", "All platforms" for a shared page,
+// "Web, Blitz" for a shared page that only these platforms have, or "Tutorial: Web". The first
+// section of a page is what stands before its first heading: its `id` and `heading` are "".
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { platformNames, platformsOf } from './nav.mjs';
+import { redirectFiles } from './redirects.mjs';
 
 export const indexFile = 'search-index.json';
 
 /** The files of dist/ with a page of the docs or a lesson. */
 export const indexedFiles = () =>
   readdirSync('dist', { recursive: true })
-    .filter((f) => f === 'index.html' || (/^(docs|tutorial)\/.*\.html$/.test(f) && !f.endsWith('/index.html')))
+    .filter((f) => f === 'index.html' || (/^(docs|tutorial)\/.*\.html$/.test(f) && !f.endsWith('/index.html') && !redirectFiles.includes(f)))
     .sort();
 
 /** The path of the page in such a file, as a link of the site writes it. */
@@ -30,7 +33,8 @@ const inline = new Set(['a', 'b', 'code', 'em', 'i', 'kbd', 'span', 'strong', 's
 
 // The sections of the one `<article>` of a page: `[id, heading, text]`, parted at its `h2` and `h3`.
 function sectionsOf(html, file) {
-  const article = html.match(/<article[^>]*>([^]*)<\/article>/)?.[1];
+  // A link with one copy for each platform (PlatformLink.boink) is there once in the text.
+  const article = html.match(/<article[^>]*>([^]*)<\/article>/)?.[1].replace(/<a data-for="(?!web")[^"]+"[^]*?<\/a>/g, '');
   if (article === undefined) throw new Error(`searchindex.mjs: ${file} has no <article>`);
   const sections = [['', '', '']];
   let into = 2; // of the last section: 1 in a heading, 2 in its text
@@ -59,21 +63,31 @@ function sectionsOf(html, file) {
 
 // The names of the groups of the docs and of the tracks of the tutorial, from Nav.roc.
 function groupNames() {
-  const [docs, tutorial] = readFileSync('Nav.roc', 'utf8').split(/^\ttutorial : /m);
-  const names = (list) => new Map([...list.matchAll(/slug: "([^"]+)",\s*name: "([^"]+)"/g)].map((m) => [m[1], m[2]]));
-  return { docs: names(docs), tutorial: names(tutorial) };
+  const tutorial = readFileSync('Nav.roc', 'utf8').split(/^\ttutorial : /m)[1];
+  return {
+    docs: new Map([['boink', 'All platforms'], ...platformNames()]),
+    tutorial: new Map([...tutorial.matchAll(/slug: "([^"]+)",\s*name: "([^"]+)"/g)].map((m) => [m[1], m[2]])),
+  };
+}
+
+// The label of a page of the docs.
+function groupOf(file, slug, name) {
+  if (slug !== 'boink' || file === 'index.html') return name;
+  const names = platformNames();
+  const on = platformsOf(file.slice('docs/'.length, -'.html'.length));
+  return on.length === names.size ? name : on.map((p) => names.get(p)).join(', ');
 }
 
 export function buildIndex() {
   const names = groupNames();
   return indexedFiles().map((file) => {
     const html = readFileSync(`dist/${file}`, 'utf8');
-    // The start page is Boink's Overview.
+    // The start page is the overview, a shared page.
     const [kind, slug] = file === 'index.html' ? ['docs', 'boink'] : file.split('/');
     const name = names[kind].get(slug);
     if (!name) throw new Error(`searchindex.mjs: Nav.roc has no name for the group of ${file}`);
     const title = decode(html.match(/<title>([^]*?)<\/title>/)[1]).replace(/ - Boink( tutorial)?$/, '');
-    return [pathOf(file), kind === 'docs' ? name : `Tutorial: ${name}`, title, sectionsOf(html, file)];
+    return [pathOf(file), kind === 'docs' ? groupOf(file, slug, name) : `Tutorial: ${name}`, title, sectionsOf(html, file)];
   });
 }
 

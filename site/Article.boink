@@ -4,7 +4,7 @@
 Props : { headings : List({ level : U64, id : Str, text : Str }), about : Str }
 </script>
 
-<div class="col-[1/-1] row-start-4 mt-8 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-y-4 mid:col-[4/-1] mid:row-start-2 mid:mt-10 mid:border-t mid:border-rule mid:pt-[7px] wide:col-[3/-1] wide:grid-cols-subgrid wide:border-t-0 wide:pt-0 [&_h2]:order-2 [&_h2~*]:order-2">
+<div class="col-[1/-1] row-start-5 mt-8 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-y-4 mid:col-[4/-1] mid:row-start-3 mid:mt-10 mid:border-t mid:border-rule mid:pt-[7px] wide:col-[3/-1] wide:grid-cols-subgrid wide:border-t-0 wide:pt-0 [&_h2]:order-2 [&_h2~*]:order-2">
 	<boink:head><meta name="description" content={about} /></boink:head>
 	{#if headings.len() > 0}<nav id="contents" class="order-1 mt-4 border-t border-rule pt-[7px] text-small wide:col-[9/-1] wide:row-start-1 wide:mt-0" aria-label="On this page">
 		<div class="wide:sticky wide:top-6">

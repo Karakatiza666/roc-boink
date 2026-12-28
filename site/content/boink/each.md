@@ -69,7 +69,7 @@ A `Dict` or `Set` iterates in insertion order until a `remove`, which may reorde
 
 ## Lazy lists
 
-If you write `lazy` after the key, only the rows in view are mounted. Use `lazy` from about a thousand rows. The box around the list needs a height and `overflow-y: auto`.
+If you write `lazy` after the key, only the rows in view are mounted. Use `lazy` from about a thousand rows. iOS has no lazy lists, so there it is the error `LAZY TARGET`. The box around the list needs a height and `overflow-y: auto`.
 
 <!-- with
 import core.Lazy

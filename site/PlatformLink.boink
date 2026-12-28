@@ -1,0 +1,11 @@
+<script lang="roc" component>
+import Nav
+import Site
+
+# A link of a shared page to a page that each platform has: `page` is the slug and maybe a part of the page,
+# `getting-started#install`. The link of each platform is there, and CSS shows the chosen one
+# (`data-for`, app.css). check.mjs reports a platform without the page.
+Props : { page : Str, text : Str }
+</script>
+
+{#each Nav.docs_rows as p (p.slug)}<a data-for={p.slug} href={Site.url("/docs/${p.slug}/${page}")} class="text-here underline decoration-1 underline-offset-4 hover:decoration-2">{text}</a>{/each}

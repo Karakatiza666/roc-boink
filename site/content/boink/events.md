@@ -41,7 +41,7 @@ The form is `on<event>={|data| statements}`, or `{|data, ctx| ...}` for a handle
 
 A double click is a `click` with `e.clicks == 2`. There are no `mouse...` and `touch...` events, because a touch screen would send both and run a handler twice. The error states which pointer event to write. Use `onhover` instead of `mouseover`.
 
-Keys, the whole window, pointer capture and custom element events are in [events in the browser](/docs/web/events).
+Keys, the whole window, pointer capture and custom element events of the web are in [Keys and pointer](/docs/web/events).
 
 ## Modifiers
 
@@ -75,6 +75,6 @@ On a checkbox, radio button, range or `select`, a click is the change of value. 
 | Platform | Events |
 |---|---|
 | Web, Blitz | The DOM events, and `hover` and `lock` |
-| [DVUI](/docs/dvui/templates) | `click`, `input`, `change`, `submit`, `focus`, `blur`, `hover`, the pointer events, `wheel` and events of its widgets. No `keydown`: use [`<boink:key>`](/docs/boink/boink-key) |
+| [DVUI](/docs/dvui/templates) | `click`, `input`, `change`, `submit`, `focus`, `blur`, `hover`, the pointer events, `wheel` and events of its widgets. No `keydown`: use [`<boink:key>`](/docs/dvui/keys) |
 | [macOS](/docs/macos/events) | `click`, `input`, `change`, `blur`, `submit`, `select`, `hover`, `key`, the pointer events and others |
 | [Phones](/docs/mobile/elements) | `click`, `input`, `change`, `submit`, `close` only |

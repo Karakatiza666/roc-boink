@@ -4,16 +4,26 @@ description: "Make a native macOS app from .boink templates with AppKit windows 
 
 A Boink app for macOS uses the views and controls of AppKit. You write it as `.boink` templates, with the same [model and handlers](/docs/boink/model) as a web app. The elements are `vstack`, `hstack`, `text`, `button` and so on. They are not HTML elements. There is no web view.
 
-## What you need
+## Install
+
+You need two programs: `boink`, which compiles templates and runs the tools, and `roc`, the compiler of the language. On a Mac with Apple silicon, install `boink` with Talon 0.0.5 or later:
+
+```sh
+tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
+```
+
+Write `/boink` after the name of the repository, because without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
+
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`. `boink new` downloads the list of the release files with `curl`.
 
 | You want to | You need |
 |---|---|
 | Build and run the app | A Mac with Apple silicon, macOS 15 or newer, `boink` and Roc |
 | Only check the templates | `boink` and Roc on Linux or another system |
 
-[Getting started](/docs/boink/getting-started#install) shows how to install `boink` and Roc. You do not need Xcode, because the platform has what the linker needs. `boink new` downloads the list of the release files with `curl`.
+You do not need Xcode, because the platform has what the linker needs.
 
-A macOS app is built only on a Mac. On another system, `boink check app.roc` still finds the errors.
+A macOS app is built only on a Mac. On Linux (x64 and arm64) and Windows (x64), the same command installs `boink`, and `boink check app.roc` finds the errors.
 
 ## Make an app
 
@@ -23,7 +33,14 @@ cd my-app
 boink dev app.roc
 ```
 
-A window opens with a counter. `app.roc` names the macOS platform, and `Counter.boink` contains the model and the view:
+A window opens with a counter. The directory has these files:
+
+| File | What it is |
+|---|---|
+| `Counter.boink` | The model and the view. You work here |
+| `app.roc` | Names the macOS platform and the packages, and connects the view to them |
+| `.gitignore` | Leaves out `.boink/`, where boink keeps its generated files |
+
 
 ```boink Counter.boink
 <script lang="roc">
@@ -47,7 +64,14 @@ init! = |_args, _ctx| { count: 0 }
 
 A `vstack` puts its children one below the other, and an `hstack` puts them side by side. `role={Default}` makes a button the default, which the Return key presses.
 
-Edit the file while the app runs. See [Dev mode](/docs/macos/dev-mode).
+## Change something
+
+Leave `boink dev` running. Press the plus button a few times, then edit `Counter.boink`:
+
+1. Write `<text>Clicks so far</text>` before the first `<text>`, and save. The window changes at once, because markup needs no build.
+2. Change `count + 1` to `count + 10`, and save. This is code, so boink builds the app and starts it again. Your number is still there.
+
+When you make a mistake, the terminal shows the error with its line in the `.boink` file. See [Dev mode](/docs/macos/dev-mode).
 
 ## Check and build
 
@@ -57,7 +81,7 @@ boink test app.roc
 boink build --output=my-app app.roc
 ```
 
-`test` runs your `expect` lines. `build` writes the program. To make a `.app` folder from it, see [Build a .app bundle](/docs/macos/bundle).
+`check` finds type errors. `test` runs the `expect` lines of your modules. `build` writes the program. To make a `.app` folder from it, see [Build a .app bundle](/docs/macos/bundle).
 
 ## What is not checked
 
@@ -67,4 +91,5 @@ The macOS platform is tested by scripts on build machines. Nobody has checked th
 
 - [The macOS lessons](/tutorial/macos/first-window) teach one idea at a time, from the first window to a release.
 - [AppKit elements](/docs/macos/templates)
-- [Events and shortcuts](/docs/macos/events)
+- [AppKit events](/docs/macos/events) and shortcuts
+- [`.boink` files](/docs/boink/boink-files) describes what a script contains, and [Editors](/docs/boink/editors) sets up VS Code or Zed.
