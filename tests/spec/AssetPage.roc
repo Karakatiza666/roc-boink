@@ -375,6 +375,7 @@ AssetPage :: [].{
 	log : Model -> Str
 	log = |m| Str.join_with(m.log, " | ")
 
-	view : View(Model)
-	view = el("main", [], buttons.concat([el("p", [attr("id", "log")], [text_of(log)])]))
+	# The tags of the root and of the log differ by host: DVUI has its own.
+	view_in : Str, Str -> View(Model)
+	view_in = |root, line| el(root, [], buttons.concat([el(line, [attr("id", "log")], [text_of(log)])]))
 }
