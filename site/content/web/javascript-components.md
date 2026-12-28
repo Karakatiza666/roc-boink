@@ -4,7 +4,7 @@ description: "Write a .js file beside your templates to use a JavaScript library
 
 A `.js` or `.ts` file beside your templates is a **JavaScript component**. Its name is the tag: `import Chart` and `<Chart>` find `Chart.js`. You give it values as you give [props](/docs/boink/props) to a component of your own.
 
-The lesson [JavaScript components](/tutorial/web/js-components) builds an app with two of them.
+The lesson [JavaScript components](/tutorial/web/javascript-components) builds an app with two of them.
 
 ## Which kind to use
 

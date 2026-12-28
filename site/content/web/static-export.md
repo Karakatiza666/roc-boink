@@ -92,7 +92,7 @@ A link to another page first fetches the HTML file of that page. The old page st
 
 The app keeps running: the state of a layout that stays is kept, and the state of the page starts again. The router keeps the last 20 pages, so Back and Forward need no network. When a file cannot be used, for example after a new deploy, the browser loads the page.
 
-A `<script>` element in static text does not run after a link (warning `STATIC SCRIPT`). Use a [JavaScript component](/docs/boink/javascript-components), or put the script in `www/index.html`.
+A `<script>` element in static text does not run after a link (warning `STATIC SCRIPT`). Use a [JavaScript component](/docs/web/javascript-components), or put the script in `www/index.html`.
 
 ## While you develop
 

@@ -58,7 +58,7 @@ Boink sets the property `value` of the element. When the element sends a `change
 
 The file of a web component has no `update` and no `destroy`. The setter of `value` draws the stars.
 
-This lesson needs no package. A component file can also `import` a library from npm, such as uPlot: see [Use a library](../../../site/content/boink/javascript-components.md#use-a-library). For all rules, see [JavaScript components](../../../site/content/boink/javascript-components.md).
+This lesson needs no package. A component file can also `import` a library from npm, such as uPlot: see [Use a library](../../../site/content/web/javascript-components.md#use-a-library). For all rules, see [JavaScript components](../../../site/content/web/javascript-components.md).
 
 ## Try it
 

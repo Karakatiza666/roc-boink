@@ -85,7 +85,7 @@ These lessons cover the files of your app and how the app is built.
 4. [Bundled files](assets/04-bundled): file imports that are part of the program
 5. [Build.roc](assets/05-build-roc): choose what a build writes
 6. [Markdown](assets/06-markdown): a plugin that turns `.md` files into components
-7. [JavaScript components](assets/07-js-components): a `.js` file as a component
+7. [JavaScript components](assets/07-javascript-components): a `.js` file as a component
 
 ### Data
 

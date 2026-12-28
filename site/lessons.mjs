@@ -21,7 +21,7 @@ const covered = {
     guards: 'boink/routing',
     'holding-a-leave-boinkleave': 'boink/boink-leave',
     'images-on-a-phone': 'mobile/elements',
-    'javascript-components': 'boink/javascript-components',
+    'javascript-components': 'web/javascript-components',
     'lazy-lists': 'boink/each',
     'loads-and-the-cache': 'boink/loads',
     'moves-in-a-list-animateflip': 'boink/animate',
@@ -45,7 +45,7 @@ const covered = {
   'docs/RECIPES.md': {
     '3-ssr-with-hydration': 'web/ssr',
     'deploy-a-site': 'web/deploy',
-    'javascript-components': 'boink/javascript-components',
+    'javascript-components': 'web/javascript-components',
     'markdown-pages': 'boink/plugins',
     'one-html-file': 'web/single-file',
     'release-build-any-static-host': 'web/release',

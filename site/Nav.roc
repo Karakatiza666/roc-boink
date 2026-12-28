@@ -77,7 +77,6 @@ Nav :: {}.{
 					pages: [
 						("css", "<style> and CSS files"),
 						("tailwind", "Tailwind classes"),
-						("javascript-components", "JavaScript components"),
 						("custom-elements", "Custom elements"),
 					],
 				},
@@ -152,6 +151,7 @@ Nav :: {}.{
 						("storage", "Storage"),
 						("events", "Events and keys"),
 						("assets", "Assets and your own shell"),
+						("javascript-components", "JavaScript components"),
 					],
 				},
 				{
@@ -367,7 +367,7 @@ Nav :: {}.{
 						("bundled-files", "Bundled files", "assets/04-bundled"),
 						("build-roc", "Build.roc", "assets/05-build-roc"),
 						("markdown", "Markdown", "assets/06-markdown"),
-						("js-components", "JavaScript components", "assets/07-js-components"),
+						("javascript-components", "JavaScript components", "assets/07-javascript-components"),
 					],
 				},
 				{
