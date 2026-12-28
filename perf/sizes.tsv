@@ -31,6 +31,7 @@
 # note: static export (by hand on d18a792c, no systemd-run, 2026-12-27): web/runtime.js.raw 98752 and .br 25600 (record 97714 / 25330), web/router.js.raw 9088 and .br 2880 (record 8984 / 2830), tool/boink.x86_64-linux 6112000 (record 6051432): the static content that the runtime keeps and the router fetches with the page, and the exporter in boink; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-27. The other rows were not recorded again.
 # note: JavaScript components (by hand on 1f6ab55d, no systemd-run, 2026-12-27): web/runtime.js.raw 103360 and .br 26880 (record 102309 / 26599), tool/boink.x86_64-linux 6272000 (record 6246248): the property values and events of web components in the runtime, and the component files in boink. web/js.js.raw 4096 and web/js.js.br 1344 (record 4050 / 1319): the new add-on that starts the components of `.js` files, which boink build puts in a site only for an app that uses one. The budgets are accepted by the user 2026-12-27. The other rows were not recorded again.
 # note: tool/boink.x86_64-linux 6406336 (by hand on 0931c014, no systemd-run, 2026-12-28; record 6359656, before 6246248): the bundle of component files that import packages (+38272), `boink bundle` for macOS (+27136), Build.roc on Windows and macOS (+16896), the DVUI fixes (+14976) and recursive snippets inside an each (+16128). The budget is accepted by the user 2026-12-28. The other rows were not recorded again.
+# note: bundle/roc-boink-plugin.tar.zst 490383 (by hand on 91ccc2d0, 2026-12-28): the compressed roc-boink-plugin bundle of scripts/release-plugin.sh (normalized hosts, roc bundle --compression 19) with the runner hosts of five targets and kernel32.lib (P9); 2517768 B expanded. A record with no budget, user decision (docs/design/plugin-hosts-design.md Q7). perf-record.sh does not measure bundle/* rows and keeps them.
 # commit: 2b865ebc dirty
 # date: 2026-12-27T11:35:39Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 31.38 26.30 31.36
@@ -80,6 +81,7 @@ web/controls.js.br	1292	1344
 web/js.js.raw	4050	4096
 web/js.js.br	1319	1344
 tool/boink.x86_64-linux	6359656	6406336
+bundle/roc-boink-plugin.tar.zst	490383	-
 dvui/headless/libhost.a	4315504	-
 dvui/window/libhost.a	9872858	-
 dvui/arm64glibc/headless/libhost.a	3829712	-
