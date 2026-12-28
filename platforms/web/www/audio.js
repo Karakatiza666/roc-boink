@@ -191,23 +191,38 @@ async function openMixer(layout, root, signal, streams) {
   return { send, load: clips.load, free: clips.free };
 }
 
-// The time of the mixer in ns at `now`, a time of the frame loop in ns. The time of a context moves in
-// steps of several ms, so the distance of the two clocks follows it slowly, and jumps only when it
-// is far off, as in a test with its own clock. It stands while the context does.
+// The time of the mixer in ns at `now`, a time of the frame loop in ns. A context mixes several ms at
+// once and then waits, so its time moves in steps. The clock follows the top of the steps: no sample
+// after it is mixed yet, and it runs evenly, so two sounds keep their distance to the sample. It goes
+// down only by 5 ms or more, when the highest step of one to two seconds is that much lower. It
+// jumps when it is far off, as in a test with its own clock. It stands while the context does.
 function clockOf(ctx, base) {
   const JUMP = 50e6;
   let distance = null;
   let last = 0;
+  // The highest steps of this second and of the one before, and the end of this second.
+  let top;
+  let before;
+  let end;
   return (now) => {
     if (ctx.state !== 'running') {
       distance = null;
       return last;
     }
-    const heard = Math.max(0, ctx.currentTime - base() / ctx.sampleRate) * 1e9;
-    const off = heard - now - distance;
-    if (distance === null || Math.abs(off) > JUMP) {
-      distance = heard - now;
-    } else distance += off * 0.05;
+    const off = Math.max(0, ctx.currentTime - base() / ctx.sampleRate) * 1e9 - now;
+    if (distance === null || Math.abs(off - distance) > JUMP) {
+      distance = top = before = off;
+      end = now + 1e9;
+    }
+    top = Math.max(top, off);
+    if (now >= end) {
+      const high = Math.max(top, before);
+      if (high < distance - 5e6) distance = high;
+      before = top;
+      top = off;
+      end = now + 1e9;
+    }
+    distance = Math.max(distance, off);
     last = Math.max(last, Math.round(now + distance), 0);
     return last;
   };
