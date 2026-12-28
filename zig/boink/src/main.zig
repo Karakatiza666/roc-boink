@@ -1681,14 +1681,15 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     return code;
 }
 
-/// After `boink build` (`code`: roc's exit): a Blitz or DVUI program gets beside it what its host
-/// reads there (media.zig).
+/// After `boink build` (`code`: roc's exit): a Blitz, DVUI or macOS program gets beside it what its
+/// host reads there (media.zig).
 fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     if (code != 0 and code != 2) return code;
     const app = appOf(args);
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
     const which = schemam.forApp(src);
-    if (which != &schemam.blitz and which != &schemam.dvui) return code;
+    const mac = which == &schemam.macos;
+    if (!mac and which != &schemam.blitz and which != &schemam.dvui) return code;
     var spec = stagem.platformString(src) orelse return code;
     // The platform of the build, when `--replace-dep` names another one.
     for (args, 0..) |x, k| if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len and std.mem.eql(u8, args[k + 1], spec)) {
@@ -1696,7 +1697,7 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     };
     var exe = outputArg(args) orelse std.fs.path.stem(app);
     if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
-    const r = try mediam.ship(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = dvuigpum.target(args), .www = which == &schemam.blitz });
+    const r = try mediam.ship(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = if (mac) "arm64mac" else dvuigpum.target(args), .www = which == &schemam.blitz });
     if (r.missing) |m| {
         try ctx.err.print(ctx.a, "boink: {s} uses core Asset, TextRaster, Audio or Saves, but there is no {s}{s}\n", .{ app, m, if (r.bundle) " in the platform bundle" else " (zig build media-libs, or MEDIA_DIR); without it these calls fail" });
         flushErr(ctx);
@@ -4680,6 +4681,7 @@ test {
     _ = @import("media.zig");
     _ = @import("dvuigpu.zig");
     _ = @import("dvuidev.zig");
+    _ = @import("packlook.zig");
     _ = @import("known.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");

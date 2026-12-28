@@ -349,6 +349,12 @@ pub const Devices = struct {
         return null;
     }
 
+    /// The `device` of the gamepad in `slot`, or null when the slot is free.
+    pub fn padDevice(d: *const Devices, slot: u32) ?u64 {
+        if (slot >= pad_slots or !d.pads[slot].connected) return null;
+        return d.pads[slot].device;
+    }
+
     /// The gamepads that are connected, before `fill` of each vsync turn at `now_ns`. The first four
     /// get a slot.
     pub fn readPads(d: *Devices, states: []const PadState, now_ns: u64) void {

@@ -2,6 +2,7 @@ import core.Io
 import core.Worker
 import phys_worker.Port
 import phys_worker.Service
+import stream.Lane
 
 ## The services of rocconstein as `core.Worker` services, and how a load task opens them.
 ##
@@ -43,6 +44,24 @@ RoccoWorker :: [].{
 		id = RoccoWorker.open!(io, RoccoWorker.phys, Service.start_bytes([]))?
 		Ok(Port.new(id))
 	}
+
+	## A maker of the cells of a streamed world, for `main.services`. `scratch` is its first context.
+	##
+	## ```roc
+	## hills = RoccoWorker.cells("hills", Terrain.scratch, Terrain.tile({ edge: 32, height, material }))
+	## ```
+	cells : Str, c, Lane.Maker(c) -> Worker.Service
+	cells = |name, scratch, make| Worker.service(name, |_| Ok(Lane.new(scratch, make)), |lane, job| lane.step(job))
+
+	## Start `count` services of `cells`, for the field `lanes!` of `stream`. `Ok` has their ports.
+	open_cells! : Io(s), Worker.Service, U64 => Try(List(U32), Str)
+	open_cells! = |io, service, count|
+		if count == 0 {
+			Ok([])
+		} else {
+			ports = RoccoWorker.open_cells!(io, service, count - 1)?
+			Ok(ports.append(RoccoWorker.open!(io, service, [])?))
+		}
 }
 
 # The turn of a physics batch: the parts of `Service.begin`, then of each `Service.resume`,

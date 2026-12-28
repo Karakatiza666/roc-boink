@@ -176,6 +176,32 @@ expect 2 "boink build gave no libboink_gpu.dylib" "gpu without libraries"
 [ ! -e NoGpu.app ] || bad "gpu without libraries: NoGpu.app was written"
 no_partial gpu
 
+# 6b. An app with files, sounds, saves or text: the library in Frameworks, signed first, and the
+# assets of its plugins with its own in Resources.
+pkg=$work/cache/roc/packages/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax/media
+mkdir -p "$pkg/arm64mac" .boink/app/assets/icons
+echo licenses > "$pkg/LICENSES.md"
+echo made > .boink/app/assets/icons/two.svg
+export XDG_CACHE_HOME=$work/cache
+FAKE_PROGRAM=boink:core.Asset.open!.media run --name=NoMedia
+expect 1 "libboink_media.dylib in the platform bundle" "media without the library"
+[ ! -e NoMedia.app ] || bad "media without the library: NoMedia.app was written"
+no_partial media
+echo dylib > "$pkg/arm64mac/libboink_media.dylib"
+FAKE_PROGRAM=boink:core.Asset.open!.media run --name=Media --id=com.example.media --sign="$id"
+expect 0 "$id)" media
+same "./Contents/Frameworks
+./Contents/Frameworks/libboink_media.dylib
+./Contents/MacOS/Media
+./Contents/Resources/assets/icons/one.svg
+./Contents/Resources/assets/icons/two.svg
+./Contents/Resources/boink-media.md" "$(tree Media.app | grep 'Frameworks\|MacOS/\|\.svg\|boink-media\.md')" "media: the files"
+flags="codesign --force --options runtime --timestamp --sign $id .Media.app.partial-0/Media.app"
+same "$flags/Contents/Frameworks/libboink_media.dylib
+$flags" "$(grep '^codesign' "$LOG")" "media: the signatures"
+rm -r .boink
+unset XDG_CACHE_HOME
+
 # 7. Refused before the build.
 refused() { # text args...
 	local text=$1; shift

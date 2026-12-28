@@ -1,6 +1,6 @@
 //! The files that a native app needs beside its program: `libboink_media` (core `Asset`,
 //! `TextRaster`, `Audio` and `Saves`; hostlib/media) with its license list, the assets of the app,
-//! and for Blitz its `www/`. The hosts look beside the program: the library by its file name,
+//! and for Blitz its `www/`. `boink bundle` moves them to their places in a .app. The hosts look beside the program: the library by its file name,
 //! `assets/` and `www/`. An app without one of these gets nothing of it.
 //!
 //! The library comes from `media/<target>/` of the platform (a release bundle, the SDK), from
@@ -64,6 +64,8 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
     const cwd = Io.Dir.cwd();
     const exe = try program(a, io, o.exe) orelse return r;
     const data = cwd.readFileAlloc(io, exe, a, .limited(512 << 20)) catch return r;
+    // An archive is an app of a test host, not a program.
+    if (std.mem.startsWith(u8, data, "!<arch>")) return r;
     const app_dir = std.fs.path.dirname(o.app) orelse ".";
     const to = std.fs.path.dirname(exe) orelse ".";
     const in_place = try sameDir(a, io, app_dir, to);
@@ -247,6 +249,26 @@ test "ship: a program without the calls gets only www/, and no www/ for a host t
     t.o.www = true;
     _ = try ship(a, std.testing.io, &t.env, t.o);
     try std.testing.expect(has(&tmp, "out/www/a.css") and !has(&tmp, "out/assets"));
+}
+
+test "ship: the macOS library beside a program, and nothing beside an archive" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var t = try TestTree.init(a, &tmp, true);
+    t.o.target = "arm64mac";
+    t.o.www = false;
+    try tmp.dir.createDirPath(std.testing.io, "pf/media/arm64mac");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "pf/media/arm64mac/libboink_media.dylib", .data = "lib" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "out/a", .data = "!<arch>\n" ++ marks[0] });
+    var r = try ship(a, std.testing.io, &t.env, t.o);
+    try std.testing.expect(r.library == null and r.missing == null and !has(&tmp, "out/assets"));
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "out/a", .data = "\xcf\xfa\xed\xfe" ++ marks[0] });
+    r = try ship(a, std.testing.io, &t.env, t.o);
+    try std.testing.expect(r.library != null);
+    for ([_][]const u8{ "out/libboink_media.dylib", "out/boink-media.md", "out/assets/x.pack" }) |p| try std.testing.expect(has(&tmp, p));
 }
 
 test "ship: in the app's folder nothing is copied over the sources, and two asset folders are told" {

@@ -209,7 +209,12 @@ RenderPage :: [].{
 		indices = d.upload!({ usage: [Index], owner: App }, u32s([0x0001_0000, 0x0001_0002, 0x0003_0002]))?
 		lifts = d.upload!({ usage: [Vertex], owner: App }, f32s([0, 0]))?
 		shifts = d.upload!({ usage: [Storage], owner: App }, f32s([0, 1]))?
-		tints = d.upload!({ usage: [Uniform], owner: App }, f32s([1, 1, 1, 1]).concat(List.repeat(0, 240)).concat(f32s([0, 1, 0, 0.5])))?
+		# The tints, at 256 bytes from each other: white, green with 128/255 of alpha, and green with
+		# 127/255 for the blend, so that white under it keeps 128/255. A driver can round 127.5, the
+		# byte of an alpha of 0.5, either way.
+		at_256 = List.repeat(0, 240)
+		green = |a| f32s([0, 1, 0, a])
+		tints = d.upload!({ usage: [Uniform], owner: App }, f32s([1, 1, 1, 1]).concat(at_256).concat(green(128 / 255)).concat(at_256).concat(green(127 / 255)))?
 		texel = d.texture!({ width: 1, height: 1, format: Rgba8, usage: [Sampled], owner: App }, [255, 255, 255, 255])?
 		sampler = d.sampler!({ filter: Nearest, wrap: Clamp })?
 		plain = k.render.pipeline!(tinted_shape(Replace))?
@@ -231,7 +236,7 @@ RenderPage :: [].{
 		kept = shot!(k, quad1(pass(Keep), plain, set, move, 0, 1).end_pass(), [4, 6])?
 		scissored = shot!(k, quad1(pass(black).scissor({ x: 0, y: 0, width: 4, height: 2 }), plain, set, move, 0, 2).end_pass(), [4, 14])?
 		viewport = shot!(k, quad1(pass(black).viewport({ x: 2, y: 0, width: 2, height: 4 }), plain, set, move, 0, 2).end_pass(), [4, 6])?
-		blended = shot!(k, quad1(quad1(pass(black), plain, set, move, 0, 1), alpha, set_alpha, move_alpha, 256, 1).end_pass(), [4])?
+		blended = shot!(k, quad1(quad1(pass(black), plain, set, move, 0, 1), alpha, set_alpha, move_alpha, 512, 1).end_pass(), [4])?
 		added = shot!(k, quad1(pass(Clear({ r: 0.5, g: 0, b: 0, a: 0 })), add, set_add, move_add, 256, 1).end_pass(), [4])?
 		Ok("one ${one}; two ${two}; second tint ${second}; kept ${kept}; scissor ${scissored}; viewport ${viewport}; alpha ${blended}; add ${added}")
 	}

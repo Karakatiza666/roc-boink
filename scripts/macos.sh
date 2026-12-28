@@ -144,7 +144,7 @@
 #   Contents/Frameworks at `bundle`, and wgpu-native's notices (GPU_LICENSES, default
 #   GPU_DIR/THIRD_PARTY_LICENSES.md; both of zig build -Dgpu macos-gpu)
 #   scripts/macos.sh media             the app of tests/macos/devices on the test host with the library of `zig
-#                                      build macos-media` (MEDIA_DIR, default zig-out/macos-media): without it
+#                                      build macos-media` (MEDIA_DIR/aarch64-macos, default zig-out/media/aarch64-macos): without it
 #                                      (devices-nolib.steps), beside the program and in a Frameworks folder
 #                                      (devices.steps), what AppKit gives (devices-mac.steps), and, reported,
 #                                      a sound on the real device; and counter, which has no use for the library
@@ -1155,7 +1155,7 @@ bundle() { # app
 		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
 	fi
 	if uses_media "$exe"; then
-		local texts=${MEDIA_DIR:-zig-out/macos-media}/LICENSES.md
+		local texts=${MEDIA_DIR:-zig-out/media}/aarch64-macos/LICENSES.md
 		[ -f "$texts" ] || { echo "macos: $app uses the media library: no $texts (zig build macos-media, or MEDIA_DIR)" >&2; return 1; }
 		media_libs "$dir/Contents/Frameworks"
 		cp "$texts" "$dir/Contents/Resources/boink-media.md"
@@ -1311,7 +1311,7 @@ uses_media() { grep -aqE 'boink:core\.((Asset|Audio)\.open!\.media|Saves\.libmed
 
 # The library of `zig build macos-media`, signed, into DIR.
 media_libs() { # dir
-	local from=${MEDIA_DIR:-zig-out/macos-media} f=libboink_media.dylib
+	local from=${MEDIA_DIR:-zig-out/media}/aarch64-macos f=libboink_media.dylib
 	mkdir -p "$1"
 	[ -f "$from/$f" ] || { echo "macos: no $from/$f (zig build macos-media, or MEDIA_DIR)" >&2; return 1; }
 	cp "$from/$f" "$1/"

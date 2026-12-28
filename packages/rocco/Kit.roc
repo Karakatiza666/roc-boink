@@ -26,6 +26,7 @@ import sound.Speakers
 import stage.Stage
 import stream.Cells
 import stream.Zone
+import terrain.Terrain
 import text.Book
 import RoccoAssets
 import RoccoFrame
@@ -97,6 +98,9 @@ Kit(w, a, ev, c) := {
 
 	# The debug panel, or no item for a game with no `debug`: an empty list is the smallest state.
 	panels : List(Debug.State),
+
+	# The tiles of a streamed world, or no item for a game with no `ground`.
+	grounds : List(Terrain),
 }.{
 
 	## `Loading` has the loaded part of the packs, 0 to 1.
@@ -126,7 +130,7 @@ Kit(w, a, ev, c) := {
 	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
-	## | `stream` | the cells of a large world, its `Zone`, and its seed. `lanes!` opens the workers and gives their ports |
+	## | `stream` | the cells of a large world, its `Zone`, and its seed. `lanes!` opens the workers and gives their ports. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
 	Spec(w, a, ev, c) : {
 		canvas : Str,
 		picture : Stage.Config,
@@ -149,7 +153,7 @@ Kit(w, a, ev, c) := {
 		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
 		room ?: { models : U64, voices : U64 },
-		stream ?: { cells : Cells.Config, zone : w -> Zone, seed : w -> U64, lanes! : Io({}) => Try(List(U32), Str) },
+		stream ?: { cells : Cells.Config, zone : w -> Zone, seed : w -> U64, lanes! : Io({}) => Try(List(U32), Str), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
 	}
 
 	# The compiler leaves code out only when the functions of a missing field are all that call it.
@@ -196,6 +200,22 @@ Kit(w, a, ev, c) := {
 
 	packs : List(Handle.Pack) -> Kit.Packs(w, a, ev, c)
 	packs = |first| { first, index!: pack_index!, load!: load_packs!, later!: later_loads! }
+
+	## The terrain of a streamed world. Make it with `ground`.
+	GroundPart(s) : {
+		conf : Terrain.Config,
+		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Terrain.Config => Try(Terrain, Str),
+		take : Terrain, Cells, Frame.Arrivals, Stage -> (Cells, Stage),
+	}
+
+	## The tiles of `terrain` in the cells of `stream`. `slots` of the config is at least the
+	## `capacity` of the cells.
+	ground : Terrain.Config -> Kit.GroundPart(s)
+	ground = |conf| {
+		conf,
+		make!: make_ground!,
+		take: |terrain, cells, mail, stage| cells.take(mail, stage, |s, piece, m| terrain.upload(s, piece, m)),
+	}
 
 	## The debug panel of the package `debug`. Make it with `debug`.
 	DebugPart(w, a, ev, c) : {
@@ -329,6 +349,7 @@ Kit(w, a, ev, c) := {
 				Ok(part) => [(part.new)(spec.game)]
 				Err(MissingField) => []
 			},
+			grounds: [],
 		}
 	}
 
@@ -377,8 +398,8 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels } = k
-		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads, panels }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels, grounds } = k
+		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads, panels, grounds }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
@@ -386,16 +407,16 @@ Kit(w, a, ev, c) := {
 	step = |spec, k, i| {
 		acts = RoccoInput.actions(k.mapper, spec.keys, i)
 		before = k.paused
-		{ game: game0, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0 } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
+		{ game: game0, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0, grounds } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
 		(panels, game) = debugged(spec, panels0, game0, i)
-		(cells1, enc1) = streamed(spec, cells, enc.reset(), game.user, stage, i)
+		(cells1, enc1, stage1) = streamed(spec, cells, enc.reset(), game.user, stage, grounds, i)
 		(game1, x) = Game.step(spec.game, game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
 			game: game1,
 			mapper,
 			speakers,
 			rumble,
-			stage: stage.turn(),
+			stage: stage1,
 			models,
 			library,
 			art,
@@ -411,16 +432,17 @@ Kit(w, a, ev, c) := {
 			kept,
 			loads,
 			panels,
+			grounds,
 		}
 	}
 
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels } = k
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds } = k
 		alpha = Game.alpha(game)
 		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)
-		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)) })).parts()
+		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds })).parts()
 		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, seen.stage, art.sprites(), game), art.models())
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
@@ -446,14 +468,15 @@ Kit(w, a, ev, c) := {
 			kept,
 			loads,
 			panels,
+			grounds: seen.grounds,
 		}
 	}
 
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels } = k
-		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds } = k
+		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds }
 	}
 
 	## The output of a turn, for `Frame.loop`.
@@ -479,15 +502,34 @@ cells_for = |spec, cells, world|
 		Err(MissingField) => cells
 	}
 
-streamed : Kit.Spec(w, a, ev, c), Cells, Encoder, w, Stage, Frame.Input -> (Cells, Encoder)
-streamed = |spec, cells, enc, world, stage, i|
+# The arrivals and the jobs of the cells. `stage` starts its turn here, because the vertices of the
+# tiles that arrived go into it.
+streamed : Kit.Spec(w, a, ev, c), Cells, Encoder, w, Stage, List(Terrain), Frame.Input -> (Cells, Encoder, Stage)
+streamed = |spec, cells, enc, world, stage, grounds, i|
 	match spec.?stream {
 		Ok(s) => {
-			(cells1, _) = cells.look(stage.eye_of().eye, (s.zone)(world), i.now_ns).take(i.mail, {}, |acc, _, _| acc)
-			cells1.ask(enc, (s.seed)(world))
+			eye = stage.eye_of().eye
+			looked = without_lost(cells, i.reports).look(eye, (s.zone)(world), i.now_ns)
+			(taken, stage1) = match (s.?ground, grounds.first()) {
+				(Ok(part), Ok(terrain)) => (part.take)(terrain, looked, i.mail, stage.turn())
+				_ => looked.take(i.mail, stage.turn(), |same, _, _| same)
+			}
+			(asked, enc1) = taken.ask(enc, (s.seed)(world))
+			(asked, enc1, stage1)
 		}
-		Err(MissingField) => (cells, enc)
+		Err(MissingField) => (cells, enc, stage.turn())
 	}
+
+without_lost : Cells, List(Frame.Report) -> Cells
+without_lost = |cells, reports|
+	reports.fold(
+		cells,
+		|kept, r|
+			match r {
+				ServiceLost(port, _) => kept.lost(port)
+				_ => kept
+			},
+	)
 
 cued : Kit.Spec(w, a, ev, c), Speakers, Library, Cues(c) -> Speakers
 cued = |spec, speakers, library, cues|
@@ -659,6 +701,7 @@ picture! = |io, spec, (screen, config, parts)| {
 	}
 	sprites = book!(io, screen, config, parts, spec, spec.?text_of ?? |key| key)?
 	io.write!(|k| { ..k, art: ShowArt.make(k.art.models(), sprites) })
+	made_ground!(io, screen, config, parts, spec)?
 	Ok(loaded)
 }
 
@@ -689,17 +732,44 @@ audio! = |io, spec| {
 	}
 }
 
+# A second load keeps the workers that are open.
 stream! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, Str)
 stream! = |io, spec|
 	match spec.?stream {
 		Ok(s) => {
-			lanes = (s.lanes!)(io.effects())?
-			cells = Cells.new({ ..s.cells, lanes }) ? |Refused(why)| "the cells: ${Str.join_with(why, ", ")}"
-			io.write!(|k| { ..k, cells: cells.restart((s.seed)(k.game.user)) })
+			if io.read!(|k| k.cells.lane_ports().is_empty()) {
+				lanes = (s.lanes!)(io.effects())?
+				cells = Cells.new({ ..s.cells, lanes }) ? |Refused(why)| "the cells: ${Str.join_with(why, ", ")}"
+				io.write!(|k| { ..k, cells: cells.restart((s.seed)(k.game.user)) })
+			} else {
+				io.write!(|k| { ..k, cells: k.cells.restart((s.seed)(k.game.user)) })
+			}
 			Ok({})
 		}
 		Err(MissingField) => Ok({})
 	}
+
+# The buffers of the ground, for a game that has one.
+made_ground! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c) => Try({}, Str)
+made_ground! = |io, screen, config, parts, spec|
+	match spec.?stream {
+		Ok(s) =>
+			match s.?ground {
+				Ok(part) => {
+					ground = (part.make!)(screen, config, parts, part.conf)?
+					io.write!(|k| { ..k, grounds: [ground] })
+					Ok({})
+				}
+				Err(MissingField) => Ok({})
+			}
+		Err(MissingField) => Ok({})
+	}
+
+make_ground! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Terrain.Config => Try(Terrain, Str)
+make_ground! = |screen, config, parts, conf| {
+	made = RoccoGpu.make!(screen, Terrain.kit(config, conf)) ? GpuDevice.message
+	Ok(Terrain.new(conf).install(made, parts))
+}
 
 book! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c), (Str -> Str) => Try(Draw.Handles, Str)
 book! = |io, screen, config, parts, spec, text_of| {

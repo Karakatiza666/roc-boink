@@ -23,8 +23,10 @@ package
 		phys_worker: "../../.tmp/rocconstein/packages/phys-worker/main.roc",
 		rb: "../../.tmp/rocconstein/packages/core/main.roc",
 		roc: "nightly-2026-12-16-0107675",
+		scene: "../../.tmp/rocconstein/packages/scene/main.roc",
 		sound: "../../.tmp/rocconstein/packages/sound/main.roc",
 		stage: "../../.tmp/rocconstein/packages/stage/main.roc",
 		stream: "../../.tmp/rocconstein/packages/stream/main.roc",
+		terrain: "../../.tmp/rocconstein/packages/terrain/main.roc",
 		text: "../../.tmp/rocconstein/packages/text/main.roc",
 	}
