@@ -14,6 +14,7 @@
 
 ### New
 
+- DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.
 - DVUI: an `every` tick, a delayed await and a storage change of another process no longer render the whole view in a normal run. Only test scripts and `--boink-check` do that now. With a list of 10,000 rows made by a function call, each tick took about 17 s in a `boink dev` build.
 - DVUI: `onsort` of a `<table>` in a template: a click on a header gives a `Dvui.SortEvent` (`column`, `direction`). `Dvui.sort_data` reads it from the event text. New tutorial lesson DVUI, 6. Tables; the lessons after it have new numbers.
 - DVUI: `boink dev` on an app of a checkout (`platforms/dvui/main.roc`) works on Linux: it builds the window host first. Before, it ended with `AccessDenied`, because that platform builds only an archive. On other systems it now says what to do.

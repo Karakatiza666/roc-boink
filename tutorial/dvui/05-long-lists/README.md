@@ -16,7 +16,7 @@ Run it in your project as in [lesson 1](../01-first-window).
 
 A lazy `{#each}` must be in a `<scroll>` that has a height. When the user scrolls, Boink mounts the rows that come into view.
 
-`onrange` runs when the rows in view change. It gets `start`, `end` and `len`, and this app stores them in `shown`, a `Lazy.Shown` from `core.Lazy`. The label `{shown.end - shown.start} rows are in view` uses them. The app hides that label when the list is empty, because `onrange` does not run then.
+`onrange` runs when the rows in view change. It gets `start`, `end` and `len`, and this app stores them in `shown`, a `Lazy.Shown` from `core.Lazy`. The label `{shown.end - shown.start} rows are in view` uses them. When the list becomes empty, `onrange` gets `0` for all three.
 
 The filter writes the matching rows to the model:
 

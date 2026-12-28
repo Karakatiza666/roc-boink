@@ -3862,6 +3862,30 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
             }
         }
     }
+    // The range handler of an empty lazy list, with both layouts.
+    if (only == null or std.mem.eql(u8, only.?, "lazy-empty")) {
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", "dvui-lazy-empty.a");
+        build_app.addFileArg(b.path("tests/dvui/apps/lazy_empty.roc"));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
+        build_app.has_side_effects = true;
+        build_app.step.dependOn(last);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        const exe = link.addOutputFileArg("lazy-empty");
+        link.addFileArg(host_lib.getEmittedBin());
+        link.addFileArg(app_a);
+        link.addArg("-lm");
+        for ([_][]const u8{ "BOINK_NONE=", "BOINK_LAYOUT=dvui" }) |env| {
+            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] lazy-empty $3\"; env $3 timeout 120 \"$1\" --boink-test \"$2\"", "sh" });
+            run.addFileArg(exe);
+            run.addFileArg(b.path("tests/dvui/apps/lazy_empty.txt"));
+            run.addArg(env);
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            run.step.dependOn(last);
+            last = &run.step;
+        }
+    }
     // Dev mode's overlay and "Model not kept" line (platforms/dvui/host/dev.zig).
     if (only == null or std.mem.eql(u8, only.?, "devoverlay")) {
         const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
