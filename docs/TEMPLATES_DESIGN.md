@@ -409,6 +409,10 @@ An attribute `src`, `href`, `poster` or `srcset` can name a file of an npm packa
 | The site | `<stage>/npm-files` has the files that the templates of a build name. `boink site` puts them into `_boink/` and stops when one of them has changed since the build of the wasm |
 | `www/` | site.zig changes the text of `www/index.html` and of the stylesheets on the way into the site. The files in `www/` stay |
 | `boink dev` | `<out>/site/packages/` has the named files and the changed stylesheets. The server gives these and no other file of a package. An edit that names a new file is a build |
+| `npm` of `Build.roc` | `npm.zig` writes `.boink/package.json`, copies the lock file beside `Build.roc` to `.boink/`, starts the package manager there, and copies a new lock file back ([GUIDE](GUIDE.md#npm-packages-from-buildroc), docs/design/npm-packages-design.md) |
+| The request | The reply of the plugin runner to `configure` lists in `ops` the requests that its platform knows. boink sends `npm` only when it is in the list, so an older platform works and installs nothing |
+| No new install | `.boink/node_modules/.boink-record` has the tool, the system, the manifest and the lock file of the last install. The same text starts no program |
+| Trust | Fixed arguments and no shell. Names and versions are checked and stand only in the manifest. Install scripts are off by option and by environment. After an install boink looks for each package in `.boink/node_modules/` |
 
 Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
 

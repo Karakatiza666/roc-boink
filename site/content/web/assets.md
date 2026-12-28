@@ -42,7 +42,7 @@ boink adds a [Content Security Policy](/docs/web/release#content-security-policy
 
 ## Files of npm packages
 
-A picture, a font or a stylesheet of an npm package needs no copy in `www/`. Install the package beside `app.roc`:
+A picture, a font or a stylesheet of an npm package needs no copy in `www/`. Install the package beside `app.roc`, or name it in [`Build.roc`](#packages-from-buildroc):
 
 ```sh
 npm install @acme/icons
@@ -71,7 +71,49 @@ Link a stylesheet of a package in your own shell. Its fonts and pictures come wi
 - Write the whole path in one string. A path that the program puts together, such as `node_modules/@acme/icons/{name}.svg`, is the error `NPM PATH`.
 - A file that is not there is the error `NPM FILE`. The message names a file with a similar name.
 - The licenses of the packages are in `npm-licenses.txt` in the site.
-- boink does not install packages. JavaScript of a package belongs in a [component file](/docs/web/javascript-components).
+- JavaScript of a package belongs in a [component file](/docs/web/javascript-components).
+
+## Packages from Build.roc
+
+An app without a `package.json` names its npm packages in `Build.roc`, and boink installs them. This needs boink 0.0.10 or later. An older boink installs nothing and does not say it.
+
+```roc Build.roc
+build : Build
+build = Build.{
+	npm: Pnpm([
+		{ name: "uplot", version: "1.6.32" },
+		{ name: "@fontsource/inter", version: "5.2.8" },
+	]),
+}
+```
+
+The tag is the program that installs, and it must be on `PATH`:
+
+| Tag | Oldest version | Lock file |
+|---|---|---|
+| `Npm` | npm 11.10.0 | `package-lock.json` |
+| `Pnpm` | pnpm 10.16.0 | `pnpm-lock.yaml` |
+| `Yarn` | Yarn 4.10.0 | `yarn.lock` |
+| `Bun` | bun 1.3.0 | `bun.lock` |
+
+The packages are in `.boink/node_modules/`, so a path starts with that: `.boink/node_modules/@acme/icons/sun.svg`. A component file imports a package by its name, and boink then installs esbuild too.
+
+Commit the lock file that boink writes beside `Build.roc`. With it, each machine gets the same packages, and an archive that has changed is an error. In CI, use `boink build --locked app.roc`, which stops when the lock file does not fit.
+
+- A version is exact, such as `1.6.32`. boink takes no version that is younger than 2 days, unless it is in the lock file.
+- No install script of a package runs.
+- The registry and its login come from the settings in your home directory, such as `~/.npmrc`. Settings beside the app do not count.
+- When nothing has changed, boink starts no program and uses no network.
+
+| Message | Cause | What to do |
+|---|---|---|
+| `NPM ENTRY` | A wrong name, a version that is not exact, or a package two times | Correct `npm` |
+| `NPM LOCK` | `--locked`, and the lock file is not there or does not fit | Run `boink check` without `--locked` and commit the lock file |
+| `NPM TOOL` | The program is not on `PATH`, or it is too old | Install it, or name another one |
+| `NPM INSTALL` | The program could not install | Read its lines in the message |
+| `NPM OWN` | There is a `package.json` beside `Build.roc` | Install the packages there, and remove `npm` |
+| `NPM LEFT` (warning) | The lock file of another program is still there | Delete it |
+| `NPM MISSING` (warning, in the editor) | The package is not installed yet | Run `boink check` |
 
 ## Bundle a file into the program
 

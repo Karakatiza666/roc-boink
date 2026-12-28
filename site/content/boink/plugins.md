@@ -32,6 +32,8 @@ The markdown plugin is not in the release bundles. Name it, the plugin platform 
 | Roc plugin | A Roc package that exports a plugin | Only compute. It reads no files and uses no network |
 | Exe plugin | A program of your project | Everything that you can do. boink runs it only when its file has the pinned `sha256` |
 
+`Build.roc` can also name [npm packages](/docs/web/assets#packages-from-buildroc) and [what a web build writes](/docs/web/release).
+
 An Exe plugin is as trusted as a build dependency. `boink plugin pin app.roc` writes its `sha256` into `Build.roc`. `--no-plugins` runs none, and `--verify-plugins` runs each twice and fails when the outputs differ.
 
 ## The markdown plugin

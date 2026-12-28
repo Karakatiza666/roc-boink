@@ -86,7 +86,7 @@ A chart, an editor or a web component goes into a `.js` file beside the template
 | A library that draws into an element | `Chart.js` with `export default (node, props, send) => ({ update, destroy })` |
 | A web component, such as Shoelace or Web Awesome | `Switch.js` with `export default 'sl-switch';` |
 
-Install the package and esbuild (`npm install @shoelace-style/shoelace`, `npm install --save-dev esbuild`), and import it in the file. Boink bundles it ([GUIDE](GUIDE.md#packages-in-a-component-file)):
+Install the package and esbuild (`npm install @shoelace-style/shoelace`, `npm install --save-dev esbuild`), and import it in the file. An app without `package.json` can name the package in [`Build.roc`](GUIDE.md#npm-packages-from-buildroc) instead. Boink bundles it ([GUIDE](GUIDE.md#packages-in-a-component-file)):
 
 ```js
 // Input.js
@@ -133,6 +133,21 @@ Install the package, and link its stylesheet in `www/index.html`. Boink copies t
 ```
 
 Name a picture in the template: `<img src="node_modules/@acme/icons/sun.svg" alt="">`.
+
+### npm packages without a package.json
+
+Name the packages in `Build.roc`. Boink installs them with your package manager into `.boink/node_modules/` ([GUIDE](GUIDE.md#npm-packages-from-buildroc)):
+
+```roc
+build : Build
+build = Build.{ npm: Npm([{ name: "@fontsource/inter", version: "5.2.8" }]) }
+```
+
+```html
+<link rel="stylesheet" href="../.boink/node_modules/@fontsource/inter/index.css">
+```
+
+Commit the lock file that boink writes beside `Build.roc`. In CI, build with `boink build --locked app.roc`: it stops when the lock file does not fit.
 
 ### Tailwind classes
 
