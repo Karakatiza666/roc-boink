@@ -1266,6 +1266,8 @@ const EachInfo = struct {
     /// `{#each xs.keep_if(f) ...}`: `f`. The keys hole gives indexed keys (5.12).
     keep: ?Code = null,
     sel: ?Place = null, // `select={path}`
+    /// The body of a recursive part that has this each (`Gen.sr_cur`), null outside one.
+    body: ?u32 = null,
     outer: std.ArrayList([]const u8) = .empty,
     outer_pos: std.ArrayList(u32) = .empty, // the first read of each outer field
     /// EL1 (docs/TEMPLATES_DESIGN.md 5.5): the places that its items read, or write and that
@@ -2446,7 +2448,7 @@ pub const Gen = struct {
     /// `boink_cn.k` (C4); else at its depth.
     fn eachIdx(g: *Gen, id: u32) ![]const u8 {
         const info = g.eaches.items[id];
-        const t = info.cn_top orelse return g.envIdx(info.depth);
+        const t = info.cn_top orelse return g.envIdx(info.depth, g.depthArg(id));
         g.markEnv();
         g.markCn();
         const j = info.depth - t;
@@ -2480,13 +2482,21 @@ pub const Gen = struct {
         return g.print("(boink_props.{s}.get)({s}, boink_env, {s})", .{ f, mv, g.pd() });
     }
 
-    fn envIdx(g: *Gen, depth: u32) ![]const u8 {
+    fn envIdx(g: *Gen, depth: u32, d: []const u8) ![]const u8 {
         g.markEnv();
+        var step: []const u8 = "";
         if (g.component) {
             g.markScope();
-            return if (depth == 0) "boink_env.get(boink_d + boink_step) ?? 0" else g.print("boink_env.get(boink_d + boink_step + {d}) ?? 0", .{depth});
+            step = " + boink_step";
         }
-        return if (depth == 0) "boink_env.get(boink_d) ?? 0" else g.print("boink_env.get(boink_d + {d}) ?? 0", .{depth});
+        return if (depth == 0) g.print("boink_env.get({s}{s}) ?? 0", .{ d, step }) else g.print("boink_env.get({s}{s} + {d}) ?? 0", .{ d, step, depth });
+    }
+
+    /// The env depth that a call of an accessor of each `id` passes. In a body of a recursive
+    /// part `boink_d` counts the env entries of the levels above the node (SR2): an each around
+    /// the root render is below them, at depth 0.
+    fn depthArg(g: *const Gen, id: u32) []const u8 {
+        return if (g.sr_cur != null and g.eaches.items[id].body == null) "0" else "boink_d";
     }
 
     /// The `boink_cn` argument of a wrapper in the view (C4): the parameter in the view of
@@ -2600,9 +2610,11 @@ pub const Gen = struct {
 
     // ---- resolve ----
 
+    /// The each whose item the code here is in. In a body of a recursive part the eaches around
+    /// the render are not: a handler's `Ctx` is the node's (REC5).
     fn innermostEach(g: *Gen) ?u32 {
-        const st = g.each_stack.items;
-        return if (st.len == 0) null else st[st.len - 1];
+        const id = g.each_stack.getLastOrNull() orelse return null;
+        return if (g.sr_cur != null and g.eaches.items[id].body == null) null else id;
     }
 
     /// The binding of `name` in the first `scope_len` ones, or null: no template name there.
@@ -4896,7 +4908,7 @@ pub const Gen = struct {
                 try g.templateName(b.name, b.start, "item");
             }
         } else try g.templateName(item_name, ea.item.start, "item");
-        var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep, .iter = iter_code, .pat = ea.pat, .pat_names = pat_names };
+        var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep, .iter = iter_code, .pat = ea.pat, .pat_names = pat_names, .body = g.sr_cur };
         if (iter_code) |ic| if (isNumbers(ic)) {
             info.iter_lit = ic;
             info.iter = try g.synth(try g.print("boink_lit_{d}", .{id}));
@@ -11388,8 +11400,8 @@ pub const Gen = struct {
         g.eaches.items[id].used_item = true;
         g.markEnv();
         // An item of a part value reads the value, a parameter of the part's tables (AW6.4).
-        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, boink_env, boink_d)", .{ id, try g.itemSa(id), p });
-        return g.print("boink_item_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.itemSa(id), mv });
+        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, boink_env, {s})", .{ id, try g.itemSa(id), p, g.depthArg(id) });
+        return g.print("boink_item_{d}({s}{s}, boink_env, {s})", .{ id, try g.itemSa(id), mv, g.depthArg(id) });
     }
 
     /// The lines that bind `bs`. The blocks of the constants with names of their own come first:
@@ -11422,7 +11434,7 @@ pub const Gen = struct {
                 .selected => |id| {
                     g.eaches.items[id].used_sel = true;
                     g.markEnv();
-                    try line.f(g.a, "boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.eachSa(id), mv });
+                    try line.f(g.a, "boink_sel_{d}({s}{s}, boink_env, {s})", .{ id, try g.eachSa(id), mv, g.depthArg(id) });
                 },
                 .event => |v| {
                     g.uses_ev[@backingInt(g.table)] = true;
@@ -11449,7 +11461,7 @@ pub const Gen = struct {
                     if (each) |id| {
                         g.eaches.items[id].used_zoom = true;
                         g.markD();
-                        try line.f(g.a, "Ctx.zoom(boink_ctx, boink_zoom_{d}, boink_d)", .{id});
+                        try line.f(g.a, "Ctx.zoom(boink_ctx, boink_zoom_{d}, {s})", .{ id, g.depthArg(id) });
                     } else if (g.sr_cur) |k| try line.s(g.a, try g.srCtx(k)) else try line.s(g.a, "boink_ctx");
                 },
                 .part => |p| try line.f(g.a, "boink_v{d}", .{p}),
@@ -12418,7 +12430,9 @@ pub const Gen = struct {
         var o: std.ArrayList(u8) = .empty;
         for (binds, 0..) |b, k| {
             const path = (try g.itemLabel(b.place)) orelse (try g.placePath(b.place)) orelse return null;
-            try o.print(g.a, "{s}{s}:{s}{s}", .{ if (k == 0) "" else " ", b.name, if (g.component) "" else g.rootMark(), path });
+            // In a body `srLabel` says which paths are from the root.
+            const root: []const u8 = if (g.component or g.sr_cur != null) "" else g.rootMark();
+            try o.print(g.a, "{s}{s}:{s}{s}", .{ if (k == 0) "" else " ", b.name, root, try g.srLabel(path) });
         }
         return o.items;
     }
@@ -12629,7 +12643,7 @@ pub const Gen = struct {
                 // name of the item, which the snippet does not see.
                 const y = if (!rhs_uses_root and usesWord(rhs.text.items, x)) "boink_x" else x;
                 const param = if (p.path.len > 0 or rhs_uses_root) y else "_";
-                try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| ", .{ id, try g.eachSa(id), mv, param });
+                try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, {s}, |{s}| ", .{ id, try g.eachSa(id), mv, g.depthArg(id), param });
                 try o.buf(g.a, try g.pathUpdate(y, p.path, rhs));
                 try o.s(g.a, ")");
                 return o;
@@ -12644,7 +12658,7 @@ pub const Gen = struct {
             .item => |id| if (p.path.len == 0) {
                 g.eaches.items[id].used_over = true;
                 g.markEnv();
-                return g.print("boink_over_{d}({s}{s}, boink_env, boink_d, boink_f)", .{ id, try g.eachSa(id), mv });
+                return g.print("boink_over_{d}({s}{s}, boink_env, {s}, boink_f)", .{ id, try g.eachSa(id), mv, g.depthArg(id) });
             },
             .model => return g.print("boink_f({s})", .{mv}),
             .part, .arg, .iter => unreachable,
@@ -12674,7 +12688,7 @@ pub const Gen = struct {
             .selected => |id| {
                 g.eaches.items[id].used_sel = true;
                 g.markEnv();
-                return g.print("boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, try g.eachSa(id), mv });
+                return g.print("boink_sel_{d}({s}{s}, boink_env, {s})", .{ id, try g.eachSa(id), mv, g.depthArg(id) });
             },
             .event => {
                 // Bound once at the start of the act (`renderBody`).
@@ -12696,7 +12710,7 @@ pub const Gen = struct {
                 if (each) |id| {
                     g.eaches.items[id].used_zoom = true;
                     g.markD();
-                    return g.print("Ctx.zoom(boink_ctx, boink_zoom_{d}, boink_d)", .{id});
+                    return g.print("Ctx.zoom(boink_ctx, boink_zoom_{d}, {s})", .{ id, g.depthArg(id) });
                 }
                 if (g.sr_cur) |sk| return g.srCtx(sk);
                 return "boink_ctx";
@@ -12930,13 +12944,13 @@ pub const Gen = struct {
                 const id = p.?.root.item;
                 g.eaches.items[id].used_drop = true;
                 g.markEnv();
-                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_drop_{d}({s}{s}, boink_env, boink_d)", .{ mv, id, try g.eachSa(id), mv })));
+                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_drop_{d}({s}{s}, boink_env, {s})", .{ mv, id, try g.eachSa(id), mv, g.depthArg(id) })));
             },
             .select => {
                 const id = g.each_stack.items[g.each_stack.items.len - 1];
                 g.eaches.items[id].used_select = true;
                 g.markEnv();
-                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_select_{d}({s}{s}, boink_env, boink_d)", .{ mv, id, try g.eachSa(id), mv })));
+                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_select_{d}({s}{s}, boink_env, {s})", .{ mv, id, try g.eachSa(id), mv, g.depthArg(id) })));
             },
         }
         return h.lines.items;
@@ -13000,7 +13014,7 @@ pub const Gen = struct {
         g.eaches.items[id].used_over = true;
         g.markEnv();
         var o: Buf = .{};
-        try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| {{ ..{s}", .{ id, try g.eachSa(id), mvar, x, x });
+        try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, {s}, |{s}| {{ ..{s}", .{ id, try g.eachSa(id), mvar, g.depthArg(id), x, x });
         for (body.leaves[li .. li + n]) |lf| {
             const w = lf.kind.write;
             var luses: std.ArrayList(lex.Use) = .empty;
@@ -16801,6 +16815,11 @@ pub const Gen = struct {
         if (part == null and !usesWord(text.items, "boink_m")) if (std.mem.indexOf(u8, ps, ", boink_m, ")) |at| {
             ps = try g.print("{s}, _boink_m, {s}", .{ ps[0..at], ps[at + ", boink_m, ".len ..] });
         };
+        // A body that reads the env for an each around the render alone passes it depth 0
+        // (`depthArg`): then no arm reads `boink_d`.
+        if (part == null and g.parts.items.len == 0 and !usesWord(text.items, "boink_d")) if (std.mem.indexOf(u8, ps, ", boink_env, boink_d")) |at| {
+            ps = try g.print("{s}, boink_env, _boink_d{s}", .{ ps[0..at], ps[at + ", boink_env, boink_d".len ..] });
+        };
         // With awaits, the arms of the parts are in tables of their own (AW3), and the
         // per-table use marks count them: scan the arms of the root table instead.
         if (part == null and g.parts.items.len > 0) {
@@ -17123,6 +17142,9 @@ pub const Gen = struct {
                 try o.lines(a, 0, b);
             }
             if (!(info.used_item or info.used_over or info.used_drop)) continue;
+            // The accessors of an each in a body count `boink_d` as the body does (`depthArg`).
+            g.sr_cur = info.body;
+            defer g.sr_cur = null;
             // In content for a dynamic slot (C4) the accessors take `boink_cn`; an annotation
             // leaves its type to Roc (`_`).
             const ecn = g.eachCn(@intCast(id));
@@ -18828,7 +18850,7 @@ pub const Gen = struct {
                     try post.appendSlice(g.a, " }");
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
-                return g.print("boink_over_{d}({s}boink_m, boink_env, boink_d, |boink_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
+                return g.print("boink_over_{d}({s}boink_m, boink_env, {s}, |boink_x| {s}{s}{s}{s})", .{ j, sa, g.depthArg(j), pre.items, cur, op, post.items });
             },
             // SR2: a list of the node of a recursive part: through its write.
             .rec => |k| {

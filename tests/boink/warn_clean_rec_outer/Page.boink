@@ -1,0 +1,74 @@
+<script lang="roc">
+import core.Ctx
+import Tree
+import Mark
+import Rows
+
+Group : { name : Str, n : U64, note : Str, tags : List({ t : Str, hits : U64 }) }
+
+Model : { tree : Tree, groups : List(Group), outers : List({ name : Str, inner : List(Group) }), boxes : List({ name : Str, rows : List({ name : Str, n : U64 }) }), forest : List(Tree) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	group : Str -> Group
+	group = |name| { name, n: 0, note: "", tags: [{ t: "${name}1", hits: 0 }] }
+	{ tree: Tree.sample, groups: [group("p"), group("q")], outers: [{ name: "x", inner: [group("s"), group("t")] }, { name: "y", inner: [group("u")] }], boxes: [{ name: "v", rows: [{ name: "c", n: 0 }] }, { name: "w", rows: [{ name: "d", n: 0 }, { name: "e", n: 0 }] }], forest: [Tree.sample, Tree.other] }
+}
+</script>
+
+{#snippet node(t : Tree, m : Group)}
+	<li>
+		<button class="add" onclick={|_| m.n = m.n + 1}>{t.name}:{m.name}:{m.n.to_str()}</button>
+		<input bind:value={m.note} />
+		{#each m.tags as tag (tag.t)}<b onclick={|_| tag.hits = tag.hits + 1}>{t.name}-{tag.t}-{tag.hits.to_str()}-{m.name}</b>{/each}
+		{#each [m.name].iter() as who (who)}<em>{t.name}{who}{m.n.to_str()}</em>{/each}
+		<button class="later" onclick={|_, ctx| ctx.after!(10, |x| { ..x, name: "${x.name}?" })}>later {t.name}</button>
+		<Mark bind:v={m.note} at={"${t.name}@${m.name}"} />
+		<ul>{#each t.kids as k (k.name)}{@render node(k, m)}{/each}</ul>
+	</li>
+{/snippet}
+
+{#snippet pair(t : Tree, o : Str, g : Group, i : U64)}
+	<li>
+		<button class="pair" onclick={|_| g.n = g.n + 10}>{t.name}:{o}:{g.name}:{i.to_str()}:{g.n.to_str()}</button>
+		<ul>{#each t.kids as k (k.name)}{@render pair(k, o, g, i)}{/each}</ul>
+	</li>
+{/snippet}
+
+{#snippet leaf(n : Tree)}
+	<li>
+		<button class="leaf" onclick={|_| n.name = "${n.name}!"}>{n.name}</button>
+		<ul>{#each n.kids as c (c.name)}{@render leaf(c)}{/each}</ul>
+	</li>
+{/snippet}
+
+<main>
+	<ul id="one">
+		{#each groups as g (g.name)}
+			<li>
+				<ul>{@render node(tree, g)}</ul>
+				<button class="drop" onclick={|_| drop(g)}>drop {g.name}</button>
+			</li>
+		{/each}
+	</ul>
+	<button class="rev" onclick={|_| groups = groups.rev()}>rev</button>
+	<ul id="two">
+		{#each outers as o (o.name)}
+			<li>
+				<ul>
+					{#each o.inner as g, i (g.name)}
+						<li><ul>{@render pair(tree, o.name, g, i)}</ul></li>
+					{/each}
+				</ul>
+			</li>
+		{/each}
+	</ul>
+	<ul id="three">
+		{#each forest as tr (tr.name)}
+			<li><ul>{@render leaf(tr)}</ul></li>
+		{/each}
+	</ul>
+	{#each boxes as box (box.name)}
+		<Rows bind:rows={box.rows} bind:tree={tree} title={box.name} />
+	{/each}
+</main>

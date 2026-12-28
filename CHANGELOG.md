@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- A recursive snippet rendered inside an `{#each}` and given its item read and wrote the item of another place of the list below the top level of the tree, with no error. Its `Ctx` handlers there now have the `Ctx` of the node, not of the item.
+- A component in a recursive snippet with a `bind:` to a path that is not under the node did not update on the page when that path was written.
 - boink no longer crashes (`index out of bounds`) on an `{#each}` over a snippet parameter that was given an item or another path, as `{#each o.tags.iter() as t (t)}` or `{#each [o.slug] as s (s)}` after `{@render group(g)}` in an `{#each}`.
 - A prop whose name starts with `on`, as `only`, now has a message that says why: such a name is an event handler, and a component has none.
 - Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
