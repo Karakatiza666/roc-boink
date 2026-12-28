@@ -284,7 +284,7 @@ fn urlRefusal(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options,
             return true;
         };
         const dir = (if (o.env) |env| try stagem.cacheDir(a, env, hash) else null) orelse {
-            try err.print(a, "boink: cannot check the package {s}: neither XDG_CACHE_HOME nor HOME is set, so roc's package cache is unknown\n", .{url});
+            try err.print(a, "boink: cannot check the package {s}: {s}\n", .{ url, stagem.no_cache_dir });
             return true;
         };
         const main = try std.fs.path.join(a, &.{ dir, "main.roc" });
@@ -299,7 +299,7 @@ fn urlRefusal(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options,
                 said = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
             }
             Io.Dir.cwd().access(io, main, .{}) catch {
-                try err.print(a, "{s}boink: roc did not download {s}\n", .{ said, url });
+                try err.print(a, "{s}boink: roc did not download {s}: {s} is missing\n", .{ said, url, main });
                 return true;
             };
         }
@@ -460,8 +460,14 @@ pub const Runner = struct {
     }
 
     pub fn startWith(r: *Runner, argv: []const []const u8, sp: Spawn) !void {
+        var args = argv;
+        if (builtin.os.tag == .windows) {
+            const copy = try r.a.dupe([]const u8, argv);
+            copy[0] = try spawnPath(r.a, copy[0]);
+            args = copy;
+        }
         r.child = try std.process.spawn(r.io, .{
-            .argv = argv,
+            .argv = args,
             .stdin = .pipe,
             .stdout = .pipe,
             .stderr = .pipe,
@@ -664,7 +670,9 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         else => return e,
     };
     const boink = try buildId(a, io, try std.fs.path.join(a, &.{ o.app_dir, ".boink", "boink-id" }));
-    const exe = try buildRunner(a, io, err, o, build_path, build_src, boink) orelse return null;
+    const built = try buildRunner(a, io, err, o, build_path, build_src, boink) orelse return null;
+    // Absolute, with one kind of separator: for the messages, and for `spawnPath`.
+    const exe = try std.fs.path.resolveAlloc(a, &.{ try std.process.currentPathAlloc(io, a), built });
     const r = try a.create(Runner);
     r.* = .{ .a = a, .io = io, .err = err, .child = undefined, .limits = o.limits, .app_dir = o.app_dir };
     r.start(&.{exe}) catch |e| {
@@ -1078,6 +1086,28 @@ pub fn rocPath(a: std.mem.Allocator, path: []const u8) ![]const u8 {
     const rest = path[nt.len..];
     if (std.ascii.startsWithIgnoreCase(rest, "UNC\\")) return std.mem.concat(a, u8, &.{ "\\\\", rest["UNC\\".len..] });
     return rest;
+}
+
+/// A program path as Windows' CreateProcessW takes it past MAX_PATH (260): an absolute
+/// `C:\x` is `\\?\C:\x` and `\\host\share` is `\\?\UNC\host\share`. Other paths (relative,
+/// with a prefix already) are as they are. Never for roc (`rocPath`).
+fn spawnPath(a: std.mem.Allocator, path: []const u8) ![]const u8 {
+    const is_drive = path.len >= 3 and std.ascii.isAlphabetic(path[0]) and path[1] == ':' and path[2] == '\\';
+    if (is_drive) return std.mem.concat(a, u8, &.{ "\\\\?\\", path });
+    const is_unc = std.mem.startsWith(u8, path, "\\\\") and path.len > 2 and path[2] != '?' and path[2] != '.';
+    if (is_unc) return std.mem.concat(a, u8, &.{ "\\\\?\\UNC\\", path[2..] });
+    return path;
+}
+
+test "spawnPath: \\\\?\\ before an absolute Windows path" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("\\\\?\\C:\\app\\.boink\\runner.exe", try spawnPath(a, "C:\\app\\.boink\\runner.exe"));
+    try std.testing.expectEqualStrings("\\\\?\\UNC\\host\\share\\runner.exe", try spawnPath(a, "\\\\host\\share\\runner.exe"));
+    for ([_][]const u8{ "\\\\?\\C:\\x.exe", "\\\\.\\pipe", "app\\x.exe", "C:x.exe", "\\x.exe" }) |p|
+        try std.testing.expectEqualStrings(p, try spawnPath(a, p));
+    try std.testing.expectEqualStrings("C:\\a\\b", try rocPath(a, try spawnPath(a, "C:\\a\\b")));
 }
 
 /// Renames the file `from` to `to`. A virus scanner on Windows can hold a new program for a
