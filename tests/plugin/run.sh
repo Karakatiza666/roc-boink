@@ -47,7 +47,7 @@
 # | md-folder-cmd | `explain`, `emit --parts` and `check --no-plugins` of md-folder | rows at content/boink/page.md:25:18; the module; each claimed file is told |
 # | md-folder-clash | two files of the folder, a component, a Roc module and a file beside the app with one module name | an error that names both files |
 # | md-folder-bad | `folder: "../x"`, a folder that is not there, a file with no module name, a link out of the app | an error of each |
-# | mmd     | plugins/markdown-mermaid; Diagrams.md after Page.md | 5 SVG diagrams with names, labels as text, no `id`; other code blocks as before |
+# | mmd     | plugins/markdown-mermaid; Diagrams.md after Page.md | 5 SVG diagrams with names, labels as text, theme colors, no `id`; other code blocks as before |
 # | mmd-off | as mmd with the markdown plugin     | the `mermaid` block stays a code block        |
 # | mmd-edges | a flowchart with parallel edges    | it draws (the runner is built with --opt=dev) |
 # | mmd-syntax, mmd-kind | a diagram that does not parse; a `pie` | MERMAID at its line in Page.md |
@@ -507,10 +507,12 @@ elif ! grep -qF '>&#123;a&#125; &lt; b &amp; &quot;c&quot;</text>' "$page" || ! 
 	bad "mmd: a label is not escaped" mmd
 elif grep -qE ' id="|<style|<marker' <(sed -n '/<figure class="mermaid"/,/<\/figure>/p' "$page"); then
 	bad "mmd: an id, a style or a marker in a diagram" mmd
+elif ! grep -qF 'style="--mermaid:themed;fill:var(--mermaid-node,#ffffff);stroke:var(--mermaid-border,#28253d)"' "$page" || ! grep -qF 'fill:var(--mermaid-text,#28253d)' "$page"; then
+	bad "mmd: no theme colors in a diagram" mmd
 elif ! grep -qF '<pre><code class="language-text">flowchart LR' "$page" || ! grep -qF '<pre><code class="language-roc">x = &#123; a: 1 &#125;' "$page"; then
 	bad "mmd: another code block changed" mmd
 else
-	say "mmd ok (5 diagrams, escaped labels, other code blocks as before)"
+	say "mmd ok (5 diagrams, escaped labels, theme colors, other code blocks as before)"
 fi
 # The plugin without diagrams leaves a mermaid block as code.
 md_copy mmd-off

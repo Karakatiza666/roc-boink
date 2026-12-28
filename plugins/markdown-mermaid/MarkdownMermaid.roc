@@ -48,6 +48,13 @@ expect
 		Err(_) => Bool.False
 	}
 
+## A color of the theme is a `var()` in the markup; one of the source is not.
+expect
+	match MarkdownMermaid.draw("flowchart LR\n A --> B\n style B fill:#ffffff\n") {
+		Ok(m) => m.split_on("fill:var(--mermaid-node,#ffffff)").len() == 2
+		Err(_) => Bool.False
+	}
+
 ## A line is told only when it is known.
 expect
 	match MarkdownMermaid.draw("flowchart TD\n C[unfinished\n D[unfinished\n") {

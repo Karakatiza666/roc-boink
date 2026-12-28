@@ -3885,8 +3885,42 @@ build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.
 | Not supported | Other kinds (`pie`, `gantt`, ...), `click` and links, HTML in labels, `%%{...}%%` directives, braces as holes |
 | Errors | MERMAID at the line in the `.md` file. When no one line is the cause (two faults), it is at the first line of the block, and the message says so. To show the source, give the block another language, such as `text` |
 | Name | `accTitle:` is the name of the diagram (`role="img"`), else its kind. `accDescr:` is its description |
-| Look | A white background with the default Mermaid colors, also on a dark page. A wide diagram shrinks to the width of the page |
+| Colors | A white background with the default Mermaid colors, also on a dark page, until the page sets [its own](#colors-of-a-diagram) |
+| Size | A diagram is in `<figure class="mermaid">`. A wide one shrinks to the width of the page. To scroll it sideways instead: `figure.mermaid { overflow-x: auto; } figure.mermaid > svg { max-width: none !important; }` |
 | Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
 | Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 13 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
 
-The package `packages/diagram` gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. It adds about 2.4 MB (900 KB gzip) to a web app. Known fault: with the pinned compiler, an app built with `--opt=speed` or `--opt=size` that calls `Diagram.draw` can crash on a flowchart that joins the same nodes more than once. The plugin does not have this fault. Do not use `Diagram.draw` on text from strangers: the crash ends the program, and a very long word or deep `loop` blocks take much time or memory.
+##### Colors of a diagram
+
+A page sets the colors with CSS custom properties. Set them on the figure or on an element around it. A diagram changes when a property changes, so a switch between a light and a dark theme needs no build.
+
+```css
+figure.mermaid {
+  --mermaid-background: var(--page);
+  --mermaid-node: var(--page);
+  --mermaid-border: var(--ink);
+  --mermaid-text: var(--ink);
+  --mermaid-line: var(--ink);
+  --mermaid-label: var(--page);
+  --mermaid-group: var(--panel);
+  --mermaid-note: var(--panel);
+}
+```
+
+| Property | What it colors |
+|---|---|
+| `--mermaid-background` | The background, hollow arrow heads, the numbers of the messages of `autonumber`, shadows |
+| `--mermaid-node` | The inside of boxes: nodes, participants, entities, classes and states |
+| `--mermaid-border` | The outlines of boxes, subgraphs and notes, and the lifelines of a sequence diagram |
+| `--mermaid-text` | All text |
+| `--mermaid-line` | Edges, messages and relations, with their arrow heads, and the frames of `loop` and `alt` |
+| `--mermaid-label` | The box behind the text of an edge, and the tab of a `loop` or `alt` frame |
+| `--mermaid-group` | The inside of a subgraph |
+| `--mermaid-note` | The inside of a note |
+
+- A property that is not set keeps the default color of each part. Some default colors differ from box to box.
+- Set the text color together with the inside colors, so that text stays readable.
+- A color that the diagram sets (`style`, `classDef`, `linkStyle`) stays as written, in both themes. If you set `fill` there, set `color` too.
+- A renderer that does not know `var()`, such as the SVG renderer of Blitz, shows the default colors. So does a page whose Content Security Policy blocks `style` attributes.
+
+The package `packages/diagram` gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. An element with a color of the theme also has a `style` attribute with its `var()`, and `Diagram.theme_names` lists the names. It adds about 2.4 MB (900 KB gzip) to a web app. Known fault: with the pinned compiler, an app built with `--opt=speed` or `--opt=size` that calls `Diagram.draw` can crash on a flowchart that joins the same nodes more than once. The plugin does not have this fault. Do not use `Diagram.draw` on text from strangers: the crash ends the program, and a very long word or deep `loop` blocks take much time or memory.
