@@ -12,7 +12,9 @@ import Sidebar
 import Turn
 
 # A page of the docs: the poster, the pages of the docs, the document, previous and next. `page` is
-# its id in Nav.roc, `boink/each`. A shared page names the chosen platform (PlatformName.boink).
+# its id in Nav.roc, `boink/each`. A shared page names the chosen platform (PlatformName.boink),
+# and says to a reader whose platform does not have its feature that it is not available there. That line
+# is here and not in Article.boink, which the build compiles once for each page.
 Props : { page : Str }
 Binds : { discs : Discs.State, demo : Demo.State, side : Bool, menus : Menus.State, search : Search.State }
 
@@ -28,7 +30,8 @@ own_platform = |page| {
 	<boink:title>{Nav.page(page).title} - Boink</boink:title>
 	<Poster title={Nav.page(page).title} crumb={own_platform(page)} section={Nav.page(page).section} bind:discs={discs} />
 	<div class="col-[1/-1] row-start-2 border-b border-rule mid:hidden noscript:hidden"><button type="button" aria-expanded={side} aria-controls="pages" class="flex h-14 w-full items-center justify-between text-left" onclick={|_| side = !side}><span><b class="font-bold">All pages on <span class="whitespace-nowrap">{#if own_platform(page) == ""}<PlatformName />{:else}{own_platform(page)}{/if}</span></b></span><span class="text-here underline decoration-1 underline-offset-4">{if side "Close" else "Open"}</span></button></div>
-	<div id="pages" class={"col-[1/-1] row-start-3 mid:col-[1/4] mid:row-[1/4] mid:block mid:pt-24 mid:pb-4 wide:col-[1/3] noscript:block ${if side "block" else "hidden"}"}><PlatformButton name={own_platform(page)} bind:menus={menus} bind:search={search} /><Sidebar page={page} /></div>
+	<div id="pages" class={"col-[1/-1] row-start-3 mid:col-[1/4] mid:row-[1/5] mid:block mid:pt-24 mid:pb-4 wide:col-[1/3] noscript:block ${if side "block" else "hidden"}"}><PlatformButton name={own_platform(page)} bind:menus={menus} bind:search={search} /><Sidebar page={page} /></div>
+	{#each Nav.missing_on(page) as p (p.slug)}<p data-for={p.slug} class="col-[1/-1] row-start-4 mt-8 font-bold mid:col-[4/-1] mid:row-start-2 mid:mt-10 wide:col-[3/9] wide:ml-[184px]">Not available on {p.name}.</p>{/each}
 	<Docs page={page} bind:demo={demo} />
 	<Turn page={page} />
 </main>

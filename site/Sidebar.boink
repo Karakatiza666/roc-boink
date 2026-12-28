@@ -3,9 +3,11 @@ import Nav
 import Site
 
 # The pages that a reader of a platform sees, by section. On a shared page the pages of every platform
-# are there, and CSS shows those of the chosen one (`data-for`, app.css). The current page is a bar in
-# the ink, from the window's edge to the poster's. A page that is not written has no link and the soft
-# colour.
+# are there, and CSS shows those of the chosen one (`data-for`, app.css). A shared page that the chosen
+# platform does not have (`without` in Nav.roc) is not in that list, so nothing is current.
+#
+# The current page is a bar in the ink, from the window's edge to the poster's. A page that is not
+# written has no link and the soft colour.
 #
 # The items are 12px wider than the column, into the gutter. The title of the current page stays on
 # one line. Where it is too long for that, the bar goes on past the poster's edge, over what is
@@ -21,15 +23,21 @@ Part : { name : Str, of : Str, rows : List(Row) }
 parts : Str -> List(Part)
 parts = |page| {
 	group = Nav.page(page).group
+	# One list on a page of a platform. On a shared page, the lists of all platforms.
+	is_shared = group == Nav.shared
 	Nav.sections.map(
 		|s| {
-			seen = Nav.entries.keep_if(|e| e.section == s.name and (e.group == Nav.shared or e.group == group or group == Nav.shared))
-			rows = seen.map(|entry| { entry, of: if (group != Nav.shared or entry.group == Nav.shared) "" else entry.group })
-			of = if (rows.any(|r| r.of == "")) "" else Str.join_with(Nav.platforms.map(|p| p.slug).keep_if(|slug| rows.any(|r| r.of == slug)), " ")
-			{ name: s.name, of, rows }
+			seen = Nav.entries.keep_if(|e| e.section == s.name and (is_shared or e.on.contains(group)))
+			rows = seen.map(|entry| { entry, of: if is_shared entry.of else "" })
+			{ name: s.name, of: union(rows.map(|r| r.of)), rows }
 		},
 	).keep_if(|p| !p.rows.is_empty())
 }
+
+## The platforms that are in one of the texts, `""` when one of them is for each platform.
+union : List(Str) -> Str
+union = |of|
+	if (of.contains("")) "" else Str.join_with(Nav.platforms.map(|p| p.slug).keep_if(|slug| of.any(|o| o.split_on(" ").contains(slug))), " ")
 </script>
 
 <nav aria-label="Pages of the docs">
@@ -38,7 +46,7 @@ parts = |page| {
 			<h3 class="font-bold mid:mb-2">{s.name}</h3>
 			<ul class="columns-2 gap-4 mid:-mr-3 mid:columns-1">
 				{#each s.rows as r (r.entry.id)}
-					{#if r.entry.path == ""}<li data-for={r.of} class="break-inside-avoid py-2 text-soft mid:py-0">{r.entry.title}</li>{:else if r.entry.id == page}<li data-title={r.entry.title} class="grid grid-cols-[minmax(0,1fr)] [column-span:all] before:invisible before:py-2 before:content-[attr(data-title)] before:[grid-area:1/1] mid:before:py-0"><a href={Site.url(r.entry.path)} aria-current="page" class="relative self-start [grid-area:1/1] -mr-(--m) -ml-[calc(var(--m)+var(--side))] block bg-[linear-gradient(var(--ink),var(--ink))] bg-[length:100%_24px] bg-center bg-no-repeat pr-(--m) pl-[calc(var(--m)+var(--side))] py-2 font-bold text-bg hover:no-underline focus-visible:-outline-offset-3 focus-visible:outline-bg text-nowrap mid:w-max mid:min-w-[calc(100%+var(--m)+var(--side)+var(--g)-12px)] mid:py-0 mid:pr-1">{r.entry.title}</a></li>{:else}<li data-for={r.of} class="break-inside-avoid"><a href={Site.url(r.entry.path)} class="block py-2 mid:py-0">{r.entry.title}</a></li>{/if}
+					{#if r.entry.path == ""}<li data-for={r.of} class="break-inside-avoid py-2 text-soft mid:py-0">{r.entry.title}</li>{:else if r.entry.id == page}<li data-for={r.of} data-title={r.entry.title} class="grid grid-cols-[minmax(0,1fr)] [column-span:all] before:invisible before:py-2 before:content-[attr(data-title)] before:[grid-area:1/1] mid:before:py-0"><a href={Site.url(r.entry.path)} aria-current="page" class="relative self-start [grid-area:1/1] -mr-(--m) -ml-[calc(var(--m)+var(--side))] block bg-[linear-gradient(var(--ink),var(--ink))] bg-[length:100%_24px] bg-center bg-no-repeat pr-(--m) pl-[calc(var(--m)+var(--side))] py-2 font-bold text-bg hover:no-underline focus-visible:-outline-offset-3 focus-visible:outline-bg text-nowrap mid:w-max mid:min-w-[calc(100%+var(--m)+var(--side)+var(--g)-12px)] mid:py-0 mid:pr-1">{r.entry.title}</a></li>{:else}<li data-for={r.of} class="break-inside-avoid"><a href={Site.url(r.entry.path)} class="block py-2 mid:py-0">{r.entry.title}</a></li>{/if}
 				{/each}
 			</ul>
 		</section>

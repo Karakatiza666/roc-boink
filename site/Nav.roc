@@ -12,11 +12,14 @@
 import Written
 
 Nav :: {}.{
-	Platform : { slug : Str, name : Str, covers : Str }
+	## `without`: the shared pages about a feature that the platform does not have at all. They are not in its
+	## list, and say so to its reader. A page about a feature that works in part stays in the list.
+	Platform : { slug : Str, name : Str, covers : Str, without : List(Str) }
 	Section : { name : Str, pages : List((Str, Str)) }
 
-	## A page, its group and its section. `path` is `""` for a page that is not written.
-	Entry : { id : Str, group : Str, section : Str, title : Str, path : Str }
+	## A page, its group and its section. `path` is `""` for a page that is not written. `on` has the
+	## platforms whose list has the page, and `of` is `on` as `data-for` wants it: `""` for all platforms.
+	Entry : { id : Str, group : Str, section : Str, title : Str, path : Str, on : List(Str), of : Str }
 
 	## A track of the tutorial.
 	Track : { slug : Str, name : Str, covers : Str, sections : List({ name : Str, lessons : List((Str, Str, Str)) }) }
@@ -27,18 +30,19 @@ Nav :: {}.{
 	## A row of a menu of the header.
 	Row : { slug : Str, name : Str, covers : Str, path : Str, pages : U64 }
 
-	## The platforms, in the order of the Docs menu.
+	## The platforms, in the order of the Docs menu. The scripts read the lines too (nav.mjs), so keep each
+	## on one line. An id in `without` that is no shared page stops the build.
 	platforms : List(Platform)
 	platforms = [
-		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting." },
-		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows." },
-		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets." },
-		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates." },
-		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements." },
+		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: [] },
+		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: [] },
+		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/style"] },
+		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/boink-leave", "boink/games"] },
+		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games"] },
 	]
 
 	## The sections of the docs with the pages of all platforms, in the order of the sidebar. A reader
-	## sees the shared pages and those of one platform, so a title may come back on another platform
+	## sees those of one platform and the shared ones that it has, so a title may come back on another platform
 	## only (check.mjs). The scripts read the lines of the pages too, so keep each in this form.
 	sections : List(Section)
 	sections = [
@@ -489,12 +493,19 @@ Nav :: {}.{
 	## The pages of all platforms, in order.
 	entries : List(Entry)
 	entries = Nav.sections.join_map(
-		|s| s.pages.map(|(id, title)| { id, group: id.split_on("/").first() ?? "", section: s.name, title, path: Nav.path(id) }),
+		|s| s.pages.map(
+			|(id, title)| {
+				group = id.split_on("/").first() ?? ""
+				on = Nav.platforms.keep_if(|p| group == p.slug or (group == Nav.shared and !p.without.contains(id))).map(|p| p.slug)
+				of = if (on.len() == Nav.platforms.len()) "" else Str.join_with(on, " ")
+				{ id, group, section: s.name, title, path: Nav.path(id), on, of }
+			},
+		),
 	)
 
 	## The page of an id, `boink/each`.
 	page : Str -> Entry
-	page = |id| Nav.entries.find_first(|e| e.id == id) ?? { id: "", group: "", section: "", title: "", path: "" }
+	page = |id| Nav.entries.find_first(|e| e.id == id) ?? { id: "", group: "", section: "", title: "", path: "", on: [], of: "" }
 
 	platform_name : Str -> Str
 	platform_name = |slug| Nav.platforms.find_first(|p| p.slug == slug).map_ok(|p| p.name) ?? ""
@@ -557,13 +568,24 @@ Nav :: {}.{
 	params : List({ group : Str, slug : Str })
 	params = Nav.entries.keep_if(|e| e.path != "" and e.path != "/").map(|e| { group: e.group, slug: e.id.drop_prefix("${e.group}/") })
 
-	## The written pages before and after a page, for a reader of the platform `chosen`. A page of another platform has no neighbors.
+	## The platforms that a shared page is not for.
+	missing_on : Str -> List(Platform)
+	missing_on = |id| Nav.platforms.keep_if(|p| p.without.contains(id))
+
+	## The written pages before and after a page in the list of the platform `chosen`. A page that is not in
+	## it has no neighbors.
 	beside : Str, Str -> { before : List(Entry), after : List(Entry) }
 	beside = |id, chosen| {
-		all = Nav.entries.keep_if(|e| (e.group == chosen or e.group == Nav.shared) and e.path != "")
+		all = Nav.entries.keep_if(|e| e.path != "" and e.on.contains(chosen))
 		match all.find_first_index(|e| e.id == id) {
 			Ok(at) => { before: all.take_first(at).take_last(1), after: all.drop_first(at + 1).take_first(1) }
 			Err(_) => { before: [], after: [] }
 		}
 	}
 }
+
+expect Nav.page("boink/each").of == ""
+expect Nav.page("web/ssr").of == "web"
+expect Nav.page("boink/boink-leave").of == "web blitz dvui mobile"
+expect Nav.missing_on("boink/style").map(|p| p.slug) == ["dvui", "macos", "mobile"]
+expect Nav.beside("boink/boink-leave", "macos") == { before: [], after: [] }

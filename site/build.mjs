@@ -20,7 +20,7 @@ import { build } from 'esbuild';
 import { highlighter } from './highlight.mjs';
 import { iconLicence, iconStyles } from './icons.mjs';
 import { makeLessons } from './lessons.mjs';
-import { platformNames } from './nav.mjs';
+import { pagesOn, platformNames } from './nav.mjs';
 import { writeRedirects } from './redirects.mjs';
 import { writeIndex } from './searchindex.mjs';
 
@@ -42,6 +42,8 @@ const run = (cmd, argv, env = {}) => {
 // ---- the pages ----
 
 const groups = ['boink', ...platformNames().keys()];
+// An id in `without` of Nav.roc that is no shared page stops the build here, not after the compile.
+for (const slug of platformNames().keys()) pagesOn(slug);
 const pages = readdirSync('content', { recursive: true })
   .filter((f) => f.endsWith('.md') && !f.startsWith('tutorial/'))
   .sort()

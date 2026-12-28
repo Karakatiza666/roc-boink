@@ -104,13 +104,15 @@ Icons are from `@swisspost/design-system-icons`, in the text colour, 24px (20px 
 
 The docs are read for a platform: Web, Blitz, DVUI, MacOS or Mobile. The sidebar, the "All pages on" panel, and previous and next have one list, with the platform's pages and the shared ones in the same sections. Its only heading is the name of the platform. The sections have one order for all platforms: Introduction, Model and handlers, Template syntax, the platform's elements (App on the web, Interface elsewhere, Navigation on Mobile), Styling, Special elements, Runtime, the platform's system (Server on the web, System elsewhere), Ship, Misc, Reference. A section with no page for the platform is not shown. A title stands once in a list.
 
+A shared page about a feature that a platform does not have is not in the list of that platform (`without` in `Nav.roc`). It keeps its address. A reader of the platform who opens it from a link gets the list with no current page, no previous and next, and the line "Not available on MacOS." over the text.
+
 What each platform does in its own way has a page for each platform, such as Getting started and Dev mode. What is the same everywhere is one shared page, and a page of a platform beside it has only the differences and a title that says so.
 
 A shared page has one address, `/docs/boink/<page>`. A page of a platform chooses the platform, and a shared page shows the last choice, web when there is none or no JavaScript. `www/site.js` puts it on `<html>` before the first paint, as it does the theme, and CSS shows what is there for it (`data-for`): the pages of the platform in the list, the crumb, the mark in the Docs menu, previous and next. So the HTML of a shared page has each page of the docs once, and nothing changes after the load. A tab keeps its choice; another tab does not change it before a new load. `/docs` and `/docs/boink` go to the overview. A page that moved leaves a small page at its old address (`site/redirects.mjs`), which goes to the page of the chosen platform when each platform has one.
 
 ## Search
 
-The header has one field for each width, with one state and one list. The list is a counter-field under the header, as a menu is: a row for each result, with platform and page ("All platforms" for a shared page), the heading, and a part of the text with the matches in bold and underlined. The chosen row is a filled bar. From 800px the three stand on the columns of the page; below, they stack. The list scrolls by itself, so the page behind does not move.
+The header has one field for each width, with one state and one list. The list is a counter-field under the header, as a menu is: a row for each result, with platform and page ("All platforms" for a shared page, or the names of those that have it), the heading, and a part of the text with the matches in bold and underlined. The chosen row is a filled bar. From 800px the three stand on the columns of the page; below, they stack. The list scrolls by itself, so the page behind does not move.
 
 `/` and Ctrl+K (Cmd+K) move to the field, except from another field; the arrows choose, Enter opens, Escape closes and goes back to where the reader was. It is a combobox with a listbox: the focus stays in the field. A list that loses the focus closes. A menu and the list are never both open: opening one closes the other.
 

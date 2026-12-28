@@ -4,10 +4,11 @@
 //
 //   [[path, group, title, [[id, heading, text], ...]], ...]
 //
-// `path` is from the base of the site, `group` is "Web", "All platforms" for a shared page, or "Tutorial: Web". The first section of a
-// page is what stands before its first heading: its `id` and `heading` are "".
+// `path` is from the base of the site, `group` is "Web", "All platforms" for a shared page,
+// "Web, Blitz" for a shared page that only these platforms have, or "Tutorial: Web". The first
+// section of a page is what stands before its first heading: its `id` and `heading` are "".
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { platformNames } from './nav.mjs';
+import { platformNames, platformsOf } from './nav.mjs';
 import { redirectFiles } from './redirects.mjs';
 
 export const indexFile = 'search-index.json';
@@ -69,6 +70,14 @@ function groupNames() {
   };
 }
 
+// The label of a page of the docs.
+function groupOf(file, slug, name) {
+  if (slug !== 'boink' || file === 'index.html') return name;
+  const names = platformNames();
+  const on = platformsOf(file.slice('docs/'.length, -'.html'.length));
+  return on.length === names.size ? name : on.map((p) => names.get(p)).join(', ');
+}
+
 export function buildIndex() {
   const names = groupNames();
   return indexedFiles().map((file) => {
@@ -78,7 +87,7 @@ export function buildIndex() {
     const name = names[kind].get(slug);
     if (!name) throw new Error(`searchindex.mjs: Nav.roc has no name for the group of ${file}`);
     const title = decode(html.match(/<title>([^]*?)<\/title>/)[1]).replace(/ - Boink( tutorial)?$/, '');
-    return [pathOf(file), kind === 'docs' ? name : `Tutorial: ${name}`, title, sectionsOf(html, file)];
+    return [pathOf(file), kind === 'docs' ? groupOf(file, slug, name) : `Tutorial: ${name}`, title, sectionsOf(html, file)];
   });
 }
 

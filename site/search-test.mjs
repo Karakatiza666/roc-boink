@@ -40,6 +40,11 @@ const twins = prepare([page('/web', 'Dev mode', 'x', 'Web'), page('/dvui', 'Dev 
 equal('the platform of the reader comes first', [search(twins, 'dev mode', 'dvui')[0].href, search(twins, 'dev mode', 'web')[0].href], ['/dvui', '/web']);
 const shared = prepare([page('/boink', 'Dev', 'x'), page('/web', 'Developing', 'x', 'Web')], '');
 equal('a shared page is no page of another platform', search(shared, 'dev', 'web')[0].href, '/boink');
+const partly = [page('/other', 'Dev', 'x', 'DVUI'), page('/some', 'Dev', 'x', 'Web, Blitz'), page('/all', 'Dev', 'x')];
+const some = prepare(partly, '');
+equal('a page of some platforms, for a reader of one', search(some, 'dev', 'blitz').map((r) => r.href), ['/some', '/all', '/other']);
+equal('and of another', search(some, 'dev', 'macos').map((r) => r.href), ['/all', '/some', '/other']);
+equal('a platform finds the pages that name it', paths(partly, 'dev blitz'), ['/some']);
 equal('a section needs a word of its own', paths([['/a', 'All platforms', 'Forms', [['', '', 'x'], ['s', 'Submit', 'y']]]], 'forms'), ['/a']);
 equal('a tie: the docs before the tutorial', paths([page('/t', 'Each', 'x', 'Tutorial: Basics'), page('/d', 'Each', 'x')], 'each'), ['/d', '/t']);
 const many = (n) => Array.from({ length: n }, (_, i) => [`h${i}`, 'Cache', 'x']);
@@ -59,7 +64,8 @@ equal('the match of a title is marked', bare(search(prepare([page('/a', 'Loads')
 // ---- the site ----
 
 const base = '';
-const site = prepare(JSON.parse(readFileSync(new URL(`dist/${indexFile}`, import.meta.url), 'utf8')), base);
+const index = JSON.parse(readFileSync(new URL(`dist/${indexFile}`, import.meta.url), 'utf8'));
+const site = prepare(index, base);
 // A query and the page that answers it: the first result, or one of the first three.
 const queries = [
   ['{#each}', 1, '/docs/boink/each'],
@@ -102,6 +108,8 @@ for (const [query, within, wanted] of queries) {
   equal(`"${query}" in the first ${within}: ${wanted}, after ${top.join(', ') || 'nothing'}`, top.includes(wanted), true);
 }
 
+const labels = new Map(index.map(([path, group]) => [path, group]));
+equal('the labels of shared pages', ['each', 'style', 'class', 'boink-leave'].map((slug) => labels.get(`/docs/boink/${slug}`)), ['All platforms', 'Web, Blitz', 'Web, Blitz, DVUI', 'Web, Blitz, DVUI, Mobile']);
 for (const platform of ['web', 'blitz', 'dvui', 'macos', 'mobile']) {
   for (const [query, slug] of [['install', 'getting-started'], ['dev mode', 'dev-mode']]) {
     equal(`"${query}" for a reader of ${platform}`, search(site, query, platform)[0].href.split('#')[0], `/docs/${platform}/${slug}`);

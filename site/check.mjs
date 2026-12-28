@@ -3,7 +3,7 @@
 // of each platform has no title twice, and previous, next and the numbers of the Docs menu follow it.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lessons } from './lessons.mjs';
-import { docsPages, platformNames } from './nav.mjs';
+import { docsPages, pagesOn, platformNames, platformsOf } from './nav.mjs';
 import { redirectFiles } from './redirects.mjs';
 import { indexFile, indexedFiles, pathOf } from './searchindex.mjs';
 
@@ -59,16 +59,21 @@ for (const [path, sections] of indexed) {
 const docs = docsPages();
 const pathOfPage = (id) => (id === 'boink/overview' ? '/' : `/docs/${id}`);
 const isWritten = (id) => existsSync(id === 'boink/overview' ? 'dist/index.html' : `dist/docs/${id}.html`);
+// Whether an element with the attributes `tag` is there for a reader of `platform` (`data-for`, app.css).
+const isFor = (tag, platform) => {
+  const of = tag.match(/data-for="([^"]*)"/)?.[1] ?? '';
+  return of === '' || of.split(' ').includes(platform);
+};
 // The one link of `side` (Turn.boink) that a reader of `platform` sees: its path, or "".
 const beside = (text, side, platform) => {
   const turn = text.match(/<nav [^>]*aria-label="Previous and next page"[^]*?<\/nav>/)?.[0] ?? '';
-  const seen = [...turn.matchAll(/<a ([^>]*)><span[^>]*>(Previous|Next)</g)].filter(([, tag, word]) => word === side && ['', platform].includes(tag.match(/data-for="([^"]*)"/)?.[1] ?? ''));
+  const seen = [...turn.matchAll(/<a ([^>]*)><span[^>]*>(Previous|Next)</g)].filter(([, tag, word]) => word === side && isFor(tag, platform));
   if (seen.length > 1) return `${seen.length} links`;
   return seen[0]?.[1].match(/href="([^"]*)"/)[1].slice(base.length) ?? '';
 };
 const menu = html['index.html'].match(/id="docs-menu"[^]*?<\/ul>/)[0];
 for (const [slug, name] of platformNames()) {
-  const list = docs.filter((p) => p.group === slug || p.group === 'boink');
+  const list = pagesOn(slug);
   for (const [i, p] of list.entries()) if (list.findIndex((q) => q.title === p.title) !== i) fail(`${name} has two pages "${p.title}"`);
   const written = list.filter((p) => isWritten(p.id));
   for (const [i, p] of written.entries()) {
@@ -77,10 +82,20 @@ for (const [slug, name] of platformNames()) {
     const wanted = [written[i - 1], written[i + 1]].map((q) => (q ? pathOfPage(q.id) : ''));
     if (got.join() !== wanted.join()) fail(`${p.id}, for ${name}: previous and next are ${got.join(' and ')}, not ${wanted.join(' and ')}`);
   }
+  // A shared page that is not in the list.
+  for (const p of docs.filter((p) => p.group === 'boink' && isWritten(p.id) && !list.some((q) => q.id === p.id))) {
+    const text = html[`docs/${p.id}.html`];
+    if (beside(text, 'Previous', slug) || beside(text, 'Next', slug)) fail(`${p.id} has a page beside it for ${name}, which does not have it`);
+    if (!text.includes(`<p data-for="${slug}"`) || !text.includes(`Not available on ${name}.`)) fail(`${p.id} does not say that it is not for ${name}`);
+  }
   const row = menu.split('<li').find((li) => li.includes(`data-row="${slug}"`)) ?? '';
   const count = Number(row.match(/tabular-nums[^>]*>(\d+)</)?.[1]);
   const own = docs.filter((p) => p.group === slug).length;
   if (count !== own) fail(`the Docs menu says ${count} pages for ${name}, which has ${own} of its own`);
+}
+for (const p of docs.filter((p) => p.group === 'boink' && p.id !== 'boink/overview' && isWritten(p.id))) {
+  const said = [...html[`docs/${p.id}.html`].matchAll(/Not available on (?:<!--[^]*?-->)*(\w+)/g)].length;
+  if (said !== platformNames().size - platformsOf(p.id).length) fail(`${p.id} says ${said} times that it is not available`);
 }
 // ---- the old addresses ----
 const sitemap = readFileSync('dist/sitemap.xml', 'utf8');

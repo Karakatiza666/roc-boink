@@ -62,6 +62,8 @@ import PlatformLink
 </script>
 ```
 
+A shared page about a feature that a platform does not have at all is in the `without` list of that platform in `Nav.platforms`: `without: ["boink/style"]`. The page keeps its address. It is not in the platform's list, and it says "Not available on DVUI." to a reader of that platform. The search names the platforms that have it. A page about a feature that works in part stays in the list and names the differences. An id that is no shared page stops the build.
+
 To rename, move or remove a page, add its old address to `moved` in `redirects.mjs`. The build writes a page there that leads to the new address.
 
 ### Code samples

@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { docsPages, platformNames } from './nav.mjs';
+import { docsPages, pagesOn, platformNames, platformsOf } from './nav.mjs';
 
 const require = createRequire(new URL('../tools/playwright/', import.meta.url));
 let playwright;
@@ -35,7 +35,7 @@ const wide = { viewport: { width: 1280, height: 800 } };
 const narrow = { viewport: { width: 390, height: 844 }, hasTouch: true };
 const names = Object.fromEntries(platformNames());
 // The titles of the list of a platform, in order.
-const titles = (slug) => docsPages().filter((p) => p.group === slug || p.group === 'boink').map((p) => p.title);
+const titles = (slug) => pagesOn(slug).map((p) => p.title);
 
 // What a reader sees of the platform. Only what is displayed counts.
 const look = (page) =>
@@ -159,6 +159,45 @@ try {
   await on(wide, async (page) => {
     await open(page, '/docs/web/getting-started');
     equal('the sections of the web', (await look(page)).sections, ['Introduction', 'Model and handlers', 'Template syntax', 'App', 'Styling', 'Special elements', 'Runtime', 'Server', 'Ship', 'Misc', 'Reference']);
+  });
+
+  // ---- shared pages that a platform does not have ----
+
+  const notes = (page) => page.evaluate(() => [...document.querySelectorAll('main p')].filter((p) => p.checkVisibility() && /^Not available on/.test(p.textContent)).map((p) => p.textContent));
+  const excluded = docsPages().filter((p) => p.group === 'boink' && platformsOf(p.id).length < 5);
+  equal('some pages are not for each platform', excluded.length > 0, true);
+  for (const viewport of [wide, narrow]) {
+    await on(viewport, async (page) => {
+      const at = `${viewport.viewport.width}px`;
+      await open(page, '/docs/macos/getting-started');
+      await open(page, '/docs/boink/boink-leave');
+      const shown = await look(page);
+      equal(`${at}: a page that MacOS does not have`, [shown.chosen, shown.headings, shown.titles, shown.page, shown.previous, shown.next, shown.crumb], ['macos', ['MacOS'], titles('macos'), [], '', '', 'MacOS']);
+      equal(`${at}: it says so`, await notes(page), ['Not available on MacOS.']);
+      equal(`${at}: and has its text`, await page.locator('article').innerText().then((t) => t.length > 500), true);
+      // In the app, with no load of the page.
+      await follow(page, '/docs/mobile/getting-started');
+      await follow(page, '/docs/boink/model');
+      await page.evaluate(() => { const a = document.createElement('a'); a.href = '/roc-boink/docs/boink/boink-leave'; document.querySelector('main').append(a); a.click(); a.remove(); });
+      await settle(page);
+      const has = await look(page);
+      equal(`${at}: Mobile has it`, [has.url, has.page, has.previous, has.next, await notes(page)], ['/docs/boink/boink-leave', ['<boink:leave>'], '<boink:title>', '<boink:persist>', []]);
+    });
+  }
+  // The neighbors go over the gap: MacOS has no `<boink:leave>` between these two.
+  await on(wide, async (page) => {
+    await open(page, '/docs/macos/getting-started');
+    await open(page, '/docs/boink/boink-title');
+    equal('next of a page before a gap', (await look(page)).next, '<boink:persist>');
+    await open(page, '/docs/boink/boink-persist');
+    equal('previous of a page after a gap', (await look(page)).previous, '<boink:title>');
+    await open(page, '/docs/boink/style');
+    equal('two pages in a row that MacOS does not have', [(await look(page)).previous, (await look(page)).next, await notes(page)], ['', '', ['Not available on MacOS.']]);
+  });
+  await on({ ...wide, javaScriptEnabled: false }, async (page) => {
+    await page.goto(`${site}/docs/boink/boink-leave`);
+    const shown = await look(page);
+    equal('no JavaScript: such a page is that of the web', [shown.headings, shown.titles, shown.page, shown.next, await notes(page)], [['Web'], titles('web'), ['<boink:leave>'], '<boink:persist>', []]);
   });
 
   // ---- the name of the platform over the list ----
