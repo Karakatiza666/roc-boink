@@ -138,9 +138,13 @@ PassPage :: [].{
 		cleared = RenderPage.shot!(k, draw_rect(first.begin({ colour: Image(k.target), load: Keep, depth: Depth(deep, 1) }), less, rects, 2).end_pass(), [4, 6])?
 		# Dropped depth reads as 0, so nothing is in front of it.
 		dropped = RenderPage.shot!(k, draw_rect(keep(first_dropped), less, rects, 1).end_pass(), [5])?
+		# `drop` takes one of the two and keeps the other.
+		first_faded = Encoder.new({}).begin({ colour: Image(k.target), load: paint, depth: Depth(deep, 0.5), drop: Colour }).end_pass()
+		depth_left = RenderPage.shot!(k, draw_rect(keep(first_faded), less, rects, 1).end_pass(), [5])?
+		colour_left = RenderPage.shot!(k, first_dropped, [5])?
 		start = Encoder.new({}).begin({ colour: Image(k.target), load: black, depth: Depth(deep, 0) })
 		far = RenderPage.shot!(k, draw_rect(draw_rect(start, reversed, rects, 1), reversed, rects, 3).end_pass(), [5])?
-		Ok("kept depth hides ${behind}, shows ${before}; kept colour ${cleared}; dropped depth ${dropped}; reversed ${far}")
+		Ok("kept depth hides ${behind}, shows ${before}; kept colour ${cleared}; dropped depth ${dropped}; the other stays ${depth_left},${colour_left}; reversed ${far}")
 	}
 
 	# The left half of the depth texture has the depth 0.2, the right half 1.
@@ -435,10 +439,11 @@ PassPage :: [].{
 	formats! = |io| {
 		k = RenderPage.kit!(io)?
 		caps = k.render.caps!()?
-		# 0.002 is about half a step of 8 bits, but 7 steps in sRGB.
+		# 0.00212 is about half a step of 8 bits, but 7 steps in sRGB. A device can have a slope of
+		# 12.6 and not 12.92 for the dark part of sRGB. The factor gives 10 with both.
 		srgb = target!(k, Rgba8Srgb, 1)?
-		dark = filler!(k, Rgba8Srgb, Replace, 1, "0.002, 0.0, 0.0")?
-		seen = copy_shot!(k, Encoder.new({}).begin_pass(Image(srgb), RenderPage.black, NoDepth).pipeline(dark).draw({ vertices: 3 }).end_pass(), srgb, "64.0")?
+		dark = filler!(k, Rgba8Srgb, Replace, 1, "0.00212, 0.0, 0.0")?
+		seen = copy_shot!(k, Encoder.new({}).begin_pass(Image(srgb), RenderPage.black, NoDepth).pipeline(dark).draw({ vertices: 3 }).end_pass(), srgb, "18.46")?
 		half = target!(k, Rgba16Float, 1)?
 		sum = sum!(k, half, Rgba16Float)?
 		small =
@@ -539,9 +544,15 @@ PassPage :: [].{
 					{ ..acc, reads: acc.reads + 1 }
 				},
 		)
+		# A pass with nothing to do, then one with a long loop for each texel.
+		busy = k.render.pipeline!(full_shape(full([], ["  var x = p.x;", "  for (var i = 0u; i < 200000u; i++) { x = fract(x * 1.7 + p.y); }", "  return vec4<f32>(x);"]), []))?
+		work = pass(Encoder.new({}).time_sections({ tag: 9, stamp: 0 })).begin_pass(Image(k.target), RenderPage.black, NoDepth).pipeline(busy).draw({ vertices: 3 }).end_pass()
+		spent = k.render.submit!(work)?
+		# The low words of the two times.
+		longer = spent.fold(Bool.False, |_, a| a.len == 16 and spent.u32_at(a.at + 8) > spent.u32_at(a.at))
 		untimed = k.render.submit!(list(Encoder.new({})))?
 		answers = untimed.fold(0.U32, |n, _| n + 1)
-		Ok("times ${found.times}; reads ${found.reads.to_str()}; not asked ${answers.to_str()}")
+		Ok("times ${found.times}; reads ${found.reads.to_str()}; not asked ${answers.to_str()}; more work takes longer ${if (longer or !caps.timestamps) "yes" else "no"}")
 	}
 
 	# Red and green are the size of the texture in the bind group, blue is the green of its texel.
