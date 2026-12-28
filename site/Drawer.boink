@@ -25,7 +25,7 @@ fade = "motion-safe:transition-[opacity] motion-safe:duration-200 motion-safe:ea
 
 <dialog id="drawer" aria-label="Menu" open={drawer == Open or drawer == Closing} onclose={|_| drawer = Closed}
 	oncancel|prevent={|_| drawer = Closing}
-	class={"pointer-events-auto fixed inset-0 z-20 m-0 size-full max-h-none max-w-none overflow-clip bg-transparent text-ink backdrop:bg-transparent noscript:target:block noscript:target:bg-field/50 ${if drawer == Closing "motion-reduce:invisible" else ""}"}>
+	class={"pointer-events-auto fixed inset-0 z-40 m-0 size-full max-h-none max-w-none overflow-clip bg-transparent text-ink backdrop:bg-transparent noscript:target:block noscript:target:bg-field/50 ${if drawer == Closing "motion-reduce:invisible" else ""}"}>
 	<boink:effect do={|ctx| match drawer {
 		Closed => ctx.close_modal!("#drawer")
 		Open => ctx.show_modal!("#drawer")

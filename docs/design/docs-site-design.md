@@ -17,7 +17,7 @@ Swiss Style: a quiet ruled grid, one sans, two values. One block on it, the coun
 | Filled bar | you are here | menu, sidebar |
 | 8px cell, `here` colour, 700 | you are here | "On this page" |
 | 8px square block on a 1px rule | where the view is | scrollbars, in the colours of the ground they stand on |
-| Two discs | the holes of the logo, enlarged | poster only |
+| Two discs | the holes of the logo, enlarged; they swap the two colours | the poster and what stands on it |
 
 Do not use a device for something else, and do not add shadows, round corners or a third value.
 
@@ -76,7 +76,9 @@ Dark `here` is the cyan of the logo. Light `here` is its indigo, made brighter, 
 
 The logo is `favicon.svg` with an outline of 8px, white in light and black in dark. It stands on the edge of the sidebar.
 
-The radius of a disc is about half the height of the poster. The centres of the discs are 2.3 radii apart on the logo's slope of 12 degrees. A disc is a mask over a second copy of the title in the other value, so words invert where it passes. Each disc can be dragged; its centre stays in the poster. A double click puts both back. The place is kept while the reader goes from page to page, and not over a reload.
+The radius of a disc is about half the height of the poster. The centres of the discs are 2.3 radii apart on the logo's slope of 12 degrees. A disc swaps the two values in all that it lies over: the field, the title, the crumb, and the search field, theme switch and "GitHub" of the header. Where both lie, the values are swapped twice, so they are as with no disc. Each disc can be dragged; its centre stays in the poster. A double click puts both back. The place is kept while the reader goes from page to page, and not over a reload.
+
+The swap is not a second copy of the content. Two layers over the poster take no pointer and are cut to the part that is in one disc only (`mask-composite: exclude`): `difference` with white, then `plus-lighter` with `--mirror`, the field plus the page colour less white. Together they make `field + on - colour`, which swaps the two colours exactly and mirrors a soft colour between them. So a control exists once, its text and caret are inverted too, and it needs no script. The order of the layers: the header's controls under them, the menus and the result list over them. The layers are outside the box with `container-type`, so the poster's width is a length there (`--pw` in `app.css`), not `cqw`. With forced colours and in print there are no discs. When the two centres coincide to the pixel, the rim shows as a hairline.
 
 ## Header and menus
 

@@ -24,7 +24,7 @@ slide = "motion-safe:transition-[translate,visibility] motion-safe:duration-200 
 
 {#snippet cells(g : Nav.Row)}<span class="text-menu font-bold tracking-[-.01em] group-[:any-link]/row:group-hover/row:underline group-[:any-link]/row:group-hover/row:decoration-2 group-[:any-link]/row:group-hover/row:underline-offset-4 mid:col-[1/3]">{g.name}</span><span class="col-[1/3] row-start-2 text-small leading-5 mid:col-[3/9] mid:row-start-1 mid:text-body wide:col-[3/10]">{g.covers}</span><span class="col-[2] row-start-1 text-right tabular-nums mid:col-[9] mid:pr-3 wide:col-[10]">{g.pages}</span>{/snippet}
 
-<div class="pointer-events-none absolute inset-x-0 top-16 z-10 overflow-clip mid:top-[72px]">
+<div class="pointer-events-none absolute inset-x-0 top-16 z-30 overflow-clip mid:top-[72px]">
 	<div id={id} onclick={|_| menus = Menus.closed} onhover={|over| menus = Menus.hover_menu(menus, over)}
 		class={"menu bg-field pb-8 text-on mid:pt-6 mid:pb-12 ${place(open)} ${if menus.swapped "" else slide}"}>
 		<div class="mx-[calc(var(--side)+var(--m))] grid grid-cols-1 mid:grid-cols-12 mid:gap-x-(--g)">
