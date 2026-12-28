@@ -39,7 +39,7 @@ flock 9
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
-specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_send_results.scm tests/spec/specs/gpu_send_clock.scm tests/spec/specs/gpu_send_limit.scm tests/spec/specs/gpu_send_scope.scm tests/spec/specs/gpu_send_place.scm tests/spec/specs/gpu_send_cancel.scm tests/spec/specs/gpu_send_freed.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_pass.scm tests/spec/specs/gpu_follow.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm)
+specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_send_results.scm tests/spec/specs/gpu_send_clock.scm tests/spec/specs/gpu_send_limit.scm tests/spec/specs/gpu_send_scope.scm tests/spec/specs/gpu_send_place.scm tests/spec/specs/gpu_send_cancel.scm tests/spec/specs/gpu_send_freed.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_pass.scm tests/spec/specs/gpu_follow.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm tests/spec/specs/gpu_ids.scm)
 
 # The spec apps and the web runner: the specs and the gpu.js mutants need them (the Mandelbrot app does not).
 if [ "${part:-1}" -le 10 ]; then
@@ -47,7 +47,7 @@ scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" 
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu_frame.roc "build/$opt/gpu_frame.wasm" > "$work/frame.log" 2>&1 ||
 	{ cat "$work/frame.log" >&2; echo "spec-web-gpu: tests/spec/gpu_frame.roc did not build" >&2; exit 1; }
-for app in gpu_render gpu_pass gpu_follow gpu_cube gpu_indirect controls host_ports; do
+for app in gpu_render gpu_pass gpu_follow gpu_cube gpu_indirect gpu_ids controls host_ports; do
 	scripts/roc-build-app.sh "$roc" "$opt" "tests/spec/$app.roc" "build/$opt/$app.wasm" > "$work/$app.log" 2>&1 ||
 		{ cat "$work/$app.log" >&2; echo "spec-web-gpu: tests/spec/$app.roc did not build" >&2; exit 1; }
 done
