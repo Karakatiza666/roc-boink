@@ -23,7 +23,6 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const bundlem = @import("bundle.zig");
 const Io = std.Io;
 
 /// The real paths of the directories that a plugin may have files of; `app` is the real path
@@ -203,6 +202,25 @@ pub fn resolveAs(a: std.mem.Allocator, io: Io, root: Root, path: []const u8, nam
     return .{ .ok = at };
 }
 
+/// `node_modules/@acme/chart` for `node_modules/@acme/chart/dist/index.js`. Null: a file of the app.
+pub fn packageOf(path: []const u8) ?[]const u8 {
+    const dir = "node_modules/";
+    var end = path.len;
+    while (std.mem.lastIndexOf(u8, path[0..end], dir)) |at| : (end = at) {
+        if (at > 0 and path[at - 1] != '/') continue;
+        const from = at + dir.len;
+        return path[0 .. from + packageName(path[from..]).len];
+    }
+    return null;
+}
+
+/// `@acme/chart` for `@acme/chart/lines.css`.
+pub fn packageName(path: []const u8) []const u8 {
+    var end = std.mem.indexOfScalar(u8, path, '/') orelse return path;
+    if (path[0] == '@') end = std.mem.indexOfScalarPos(u8, path, end + 1, '/') orelse return path;
+    return path[0..end];
+}
+
 /// The two places of the packages of an app.
 const package_tops = [_][]const u8{ "node_modules/", ".boink/node_modules/" };
 
@@ -211,7 +229,7 @@ const package_tops = [_][]const u8{ "node_modules/", ".boink/node_modules/" };
 fn packagePath(a: std.mem.Allocator, path: []const u8) !?struct { path: []const u8, top: []const u8, dir: []const u8 } {
     const plain = try std.fs.path.resolvePosix(a, &.{path});
     for (package_tops) |top| if (std.mem.startsWith(u8, plain, top)) {
-        const dir = plain[0 .. top.len + bundlem.packageName(plain[top.len..]).len];
+        const dir = plain[0 .. top.len + packageName(plain[top.len..]).len];
         return if (dir.len + 1 < plain.len) .{ .path = plain, .top = top, .dir = dir } else null;
     };
     return null;
@@ -228,7 +246,7 @@ fn pnpmDir(a: std.mem.Allocator, io: Io, top: []const u8, path: []const u8) !?[]
     const at = std.mem.indexOf(u8, rest, "/node_modules/") orelse return null;
     if (std.mem.indexOfScalar(u8, rest, '/') != at) return null;
     const name = rest[at + "/node_modules/".len ..];
-    return if (bundlem.packageName(name).len == name.len) real else null;
+    return if (packageName(name).len == name.len) real else null;
 }
 
 pub const PackageFile = union(enum) {
@@ -256,7 +274,7 @@ pub fn packageFile(a: std.mem.Allocator, io: Io, app_dir: []const u8, path: []co
         return .{ .no_file = if (std.mem.eql(u8, dir, outer) or under(dir, outer)) dir else null };
     };
     // A package in the `node_modules/` of another one.
-    const named = bundlem.packageOf(p.path).?;
+    const named = packageOf(p.path).?;
     const inner = if (named.len == p.dir.len) outer else try realIn(a, io, app_dir, named) orelse return .{ .no_package = named };
     if (!under(real, outer) or !under(real, inner)) return .{ .refused = "is a link, or goes through a link, that leaves its package" };
     if (hiddenBelow(real, outer, false)) return .{ .refused = link_hidden };
@@ -564,6 +582,22 @@ pub const TestTree = struct {
     }
 };
 
+test "packageOf: the directory of the innermost package" {
+    for ([_][2][]const u8{
+        .{ "node_modules/uplot/dist/a.js", "node_modules/uplot" },
+        .{ "node_modules/@acme/chart/a.js", "node_modules/@acme/chart" },
+        .{ "node_modules/a/node_modules/@b/c/d.css", "node_modules/a/node_modules/@b/c" },
+        .{ "node_modules/.pnpm/a@1/node_modules/a/i.js", "node_modules/.pnpm/a@1/node_modules/a" },
+        .{ "node_modules/a/my_node_modules/b.js", "node_modules/a" },
+    }) |c| try std.testing.expectEqualStrings(c[1], packageOf(c[0]).?);
+    for ([_][]const u8{ "Chart.js", "lib/a.js", "my_node_modules/a/b.js" }) |own| try std.testing.expect(packageOf(own) == null);
+}
+
+test "packageName: a path in a package, a package alone, a scope alone" {
+    for ([_][2][]const u8{ .{ "a", "a" }, .{ "a/b/c.css", "a" }, .{ "@a/b", "@a/b" }, .{ "@a/b/c", "@a/b" }, .{ "@a", "@a" } }) |c|
+        try std.testing.expectEqualStrings(c[1], packageName(c[0]));
+}
+
 test "resolve: the package directories of pnpm, and nothing else of .pnpm" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -572,9 +606,11 @@ test "resolve: the package directories of pnpm, and nothing else of .pnpm" {
     const nm = "app/.boink/node_modules/";
     var t: TestTree = try .make(a, &.{
         nm ++ ".pnpm/icons@1/node_modules/icons/sun.svg",
+        nm ++ ".pnpm/icons@1/node_modules/icons/sub/y.svg",
         nm ++ ".pnpm/icons@1/node_modules/icons/.npmrc",
         nm ++ ".pnpm/icons@1/node_modules/dep/x.svg",
         nm ++ ".pnpm/@a+b@1/node_modules/@a/b/x.svg",
+        nm ++ ".pnpm/icons@1/other/node_modules/odd/x.svg",
         nm ++ ".pnpm/lock.yaml",
         "app/node_modules/.pnpm/own@1/node_modules/own/x.svg",
         "app/.git/config",
@@ -582,6 +618,7 @@ test "resolve: the package directories of pnpm, and nothing else of .pnpm" {
     }, &.{
         .{ nm ++ "icons", ".pnpm/icons@1/node_modules/icons" },
         .{ nm ++ "@a/b", "../.pnpm/@a+b@1/node_modules/@a/b" },
+        .{ nm ++ "odd", ".pnpm/icons@1/other/node_modules/odd" },
         .{ nm ++ "all", ".pnpm" },
         .{ nm ++ "one", ".pnpm/icons@1" },
         .{ nm ++ "deps", ".pnpm/icons@1/node_modules" },
@@ -606,10 +643,12 @@ test "resolve: the package directories of pnpm, and nothing else of .pnpm" {
         ".boink/node_modules/icons/rc",
         ".boink/node_modules/icons/dep.svg",
         ".boink/node_modules/icons/../dep/x.svg",
+        ".boink/node_modules/odd/x.svg",
         ".boink/node_modules/all/lock.yaml",
         ".boink/node_modules/one/node_modules/icons/sun.svg",
         ".boink/node_modules/deps/icons/sun.svg",
         ".boink/node_modules/deep/x",
+        ".boink/node_modules/deep/y.svg",
         ".boink/node_modules/git/config",
         ".boink/node_modules/out/x.svg",
         "sun.svg",
@@ -646,6 +685,7 @@ test "packageFile: a file inside the real directory of its package, and the atta
         .{ "app/node_modules/a/same.svg", "x.svg" },
         .{ "app/node_modules/a/dir", "../b" },
         .{ "app/node_modules/a/gone", "../../../none" },
+        .{ "app/node_modules/a/node_modules/in/up.svg", "../../x.svg" },
         .{ "app/node_modules/a/node_modules/out", "../../../../work/w" },
     });
     defer t.tmp.cleanup();
@@ -681,6 +721,7 @@ test "packageFile: a file inside the real directory of its package, and the atta
         "node_modules/a/secret",
         "node_modules/a/dir/x.svg",
         "node_modules/a/node_modules/out/x.svg",
+        "node_modules/a/node_modules/in/up.svg",
         "node_modules/.pnpm/p@1/node_modules/p/x.svg",
         ".boink/app/node_modules/a/x.svg",
     }) |bad| {

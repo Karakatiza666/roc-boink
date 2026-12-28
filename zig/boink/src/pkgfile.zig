@@ -113,7 +113,7 @@ pub const Store = struct {
             .refused => |why| return s.bad(no_path, &.{ "`", shown, "` ", why, "." }),
             .no_package => |dir| {
                 try s.missing(path);
-                const name = bundlem.packageName(dir[std.mem.lastIndexOf(u8, dir, part ++ "/").? + part.len + 1 ..]);
+                const name = plugin_pathm.packageName(dir[std.mem.lastIndexOf(u8, dir, part ++ "/").? + part.len + 1 ..]);
                 if (dir[0] == '.') return s.bad(no_file, &.{ "The package `", name, "` is not in `.boink/node_modules/`." });
                 return s.bad(no_file, &.{ "The package `", name, "` is not installed. Run `", try bundlem.installCommand(s.a, s.io, s.app_dir, name), bundlem.in_app });
             },
@@ -129,7 +129,7 @@ pub const Store = struct {
         var data: []const u8 = Io.Dir.cwd().readFileAlloc(s.io, ok.path, s.a, .limited(max_size + 1)) catch return s.bad(no_file, &.{ "boink cannot read `", shown, "`." });
         if (isCss(path)) {
             try s.open.append(s.a, path);
-            data = try s.css(path, data, "", bundlem.packageOf(path).?);
+            data = try s.css(path, data, "", plugin_pathm.packageOf(path).?);
             _ = s.open.pop();
         }
         const f: File = .{ .path = path, .name = try nameOf(s.a, path, data), .data = data, .package = ok.package };
@@ -150,7 +150,7 @@ pub const Store = struct {
 
     /// The message for the missing file `path`. `dir`: the real directory that would have it.
     fn noFile(s: *Store, path: []const u8, dir: ?[]const u8) ![]const u8 {
-        const package = bundlem.packageOf(path).?;
+        const package = plugin_pathm.packageOf(path).?;
         const rest = path[package.len + 1 ..];
         var near: []const u8 = "";
         if (dir) |d| {
@@ -161,7 +161,7 @@ pub const Store = struct {
             while (it.next(s.io) catch null) |e| if (e.name[0] != '.') try names.append(s.a, try s.a.dupe(u8, e.name));
             near = try gen.didYouMean(s.a, names.items, std.fs.path.basenamePosix(path), "", "");
         }
-        return cat(s.a, &.{ "The package `", bundlem.packageName(package[std.mem.lastIndexOf(u8, package, part ++ "/").? + part.len + 1 ..]), "` has no file `", rest, "`.", near });
+        return cat(s.a, &.{ "The package `", plugin_pathm.packageName(package[std.mem.lastIndexOf(u8, package, part ++ "/").? + part.len + 1 ..]), "` has no file `", rest, "`.", near });
     }
 
     /// The URL of `f` for a text whose URLs of `_boink/` start with `prefix`. `tail`: the `?query` and
@@ -210,7 +210,7 @@ pub const Store = struct {
         }
         if (!r.relative or r.path.len == 0 or (package == null and !r.names_package)) return null;
         const path = try joined(s.a, std.fs.path.dirnamePosix(file) orelse "", r.path);
-        const taken: Store.Taken = if (package != null and !eql(u8, bundlem.packageOf(path) orelse "", package.?))
+        const taken: Store.Taken = if (package != null and !eql(u8, plugin_pathm.packageOf(path) orelse "", package.?))
             try s.bad(no_path, &.{ "`", raw, "` leaves the package of this stylesheet, and boink ships only files of the same package for it." })
         else
             try s.takeFile(path, raw);

@@ -32,6 +32,14 @@ muts = [
     ("resolveIn: the text check is not done for a package root", "depthProblem(root, path)) |why| return", "depthProblem(root, path)) |why| if (app) return"),
     ("resolveIn: the message names the app directory", "return if (r.kind == .app) app_leaves else package_leaves;", "return if (r.kind == .app) app_leaves else app_leaves;"),
     ("resolveIn: a link message names the app directory", "return if (r.kind == .app) app_link_leaves else package_link_leaves;", "return if (r.kind == .app) app_link_leaves else app_link_leaves;"),
+    ("pnpm: its directories are refused", "if (app and linked) if (try pnpmDir", "if (app and linked and path.len == 0) if (try pnpmDir"),
+    ("pnpm: a hidden file of the package", "if (hiddenBelow(at, package, false)) .{", "if (false) .{"),
+    ("pnpm: any depth below .pnpm", "if (std.mem.indexOfScalar(u8, rest, '/') != at) return null;", ""),
+    ("pnpm: a directory in the package", "return if (packageName(name).len == name.len) real else null;", "return if (packageName(name).len > 0) real else null;"),
+    ("packageFile: a link out of the package", "if (!under(real, outer) or !under(real, inner)) return", "if (false) return"),
+    ("packageFile: a link to another package below this one", "or !under(real, inner)) return", ") return"),
+    ("packageFile: a hidden file", "if (hiddenBelow(real, outer, false)) return", "if (false) return"),
+    ("packageFile: the text is not checked", "if (textProblem(path)) |why| return .{ .refused = why };\n    const p =", "const p ="),
     ("imports: a comment before the path", "} else if (src[q] == '#') {", "} else if (src[q] == 0) {"),
 ]
 

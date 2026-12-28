@@ -14,6 +14,7 @@
 //! | `check`  | nothing that boink uses: its messages count                                          |
 
 const std = @import("std");
+const plugin_pathm = @import("plugin_path.zig");
 const builtin = @import("builtin");
 const diagm = @import("diag.zig");
 const Io = std.Io;
@@ -200,7 +201,7 @@ fn read(a: Allocator, io: Io, in: In, out_dir: []const u8, meta_text: []const u8
         };
         const inputs = fieldOf(out, "inputs") orelse continue;
         for (inputs.object.keys(), inputs.object.values()) |file, part| {
-            if (packageOf(file)) |dir| {
+            if (plugin_pathm.packageOf(file)) |dir| {
                 // A package that the bundle has no text of needs no licence.
                 if (fieldOf(part, "bytesInOutput")) |n| if (n.integer > 0) try packages.add(a, dir);
             } else if (!std.mem.startsWith(u8, file, ".boink/")) try sources.add(a, file);
@@ -235,25 +236,6 @@ pub const Names = struct {
         return n.list.items;
     }
 };
-
-/// `node_modules/@acme/chart` for `node_modules/@acme/chart/dist/index.js`. Null: a file of the app.
-pub fn packageOf(path: []const u8) ?[]const u8 {
-    const dir = "node_modules/";
-    var end = path.len;
-    while (std.mem.lastIndexOf(u8, path[0..end], dir)) |at| : (end = at) {
-        if (at > 0 and path[at - 1] != '/') continue;
-        const from = at + dir.len;
-        return path[0 .. from + packageName(path[from..]).len];
-    }
-    return null;
-}
-
-/// `@acme/chart` for `@acme/chart/lines.css`.
-pub fn packageName(path: []const u8) []const u8 {
-    var end = std.mem.indexOfScalar(u8, path, '/') orelse return path;
-    if (path[0] == '@') end = std.mem.indexOfScalarPos(u8, path, end + 1, '/') orelse return path;
-    return path[0..end];
-}
 
 // ---- the licences ----
 
@@ -349,7 +331,7 @@ const Said = struct {
         var d: diagm.Diag = .{ .gpa = s.a, .file = at.file, .src = src };
         if (d.report(diagm.posOf(src, at.line, at.col), title, "{s}", .{try cat(s.a, text)}) == error.OutOfMemory) return error.OutOfMemory;
         try s.out.appendSlice(s.a, d.out.items);
-        if (packageOf(at.file) == null) try s.sources.add(s.a, at.file);
+        if (plugin_pathm.packageOf(at.file) == null) try s.sources.add(s.a, at.file);
         s.errors += 1;
     }
 
@@ -412,7 +394,7 @@ const Said = struct {
     }
 
     fn unresolved(s: *Said, at: Place, path: []const u8, block: []const u8) !void {
-        const name = packageName(path);
+        const name = plugin_pathm.packageName(path);
         const is_file = path.len == 0 or path[0] == '.' or path[0] == '/';
         const text: []const []const u8 = if (is_file)
             &.{ "There is no file `", path, "`." }
@@ -443,22 +425,6 @@ fn placeIn(block: []const u8) ?Place {
         return .{ .file = parts.rest(), .line = line, .col = col + 1 };
     }
     return null;
-}
-
-test "packageOf: the directory of the innermost package" {
-    for ([_][2][]const u8{
-        .{ "node_modules/uplot/dist/a.js", "node_modules/uplot" },
-        .{ "node_modules/@acme/chart/a.js", "node_modules/@acme/chart" },
-        .{ "node_modules/a/node_modules/@b/c/d.css", "node_modules/a/node_modules/@b/c" },
-        .{ "node_modules/.pnpm/a@1/node_modules/a/i.js", "node_modules/.pnpm/a@1/node_modules/a" },
-        .{ "node_modules/a/my_node_modules/b.js", "node_modules/a" },
-    }) |c| try std.testing.expectEqualStrings(c[1], packageOf(c[0]).?);
-    for ([_][]const u8{ "Chart.js", "lib/a.js", "my_node_modules/a/b.js" }) |own| try std.testing.expect(packageOf(own) == null);
-}
-
-test "packageName: a path in a package, a package alone, a scope alone" {
-    for ([_][2][]const u8{ .{ "a", "a" }, .{ "a/b/c.css", "a" }, .{ "@a/b", "@a/b" }, .{ "@a/b/c", "@a/b" }, .{ "@a", "@a" } }) |c|
-        try std.testing.expectEqualStrings(c[1], packageName(c[0]));
 }
 
 test "isInside: a directory with the same start of its name is outside" {
