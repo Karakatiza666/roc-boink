@@ -11,20 +11,24 @@
 //! A plugin cannot name a hidden file or directory (a name that starts with a dot, as `.env` or
 //! `.git/config`), and a link cannot lead it to one: the real path, from its root, passes the
 //! same rule. The one exception is `.boink/node_modules/` directly in the app directory; a
-//! hidden name below it is refused again.
+//! hidden name below it is refused again. pnpm makes `node_modules/<package>` a link into
+//! `node_modules/.pnpm/`: a path through such a link may have a file in the real directory of that
+//! package, and nothing else of `.pnpm/` (`pnpmDir`).
 //!
 //! There are two kinds of root (`Root`): the app directory, for a path that a plugin names at
 //! run time, and the directory of a package, for the `import "file"` paths of a package of the
 //! plugin runner (`moduleImport`, runner.zig; docs/design/plugin-imports-design.md).
+//!
+//! `packageFile` has the rule for a file of an npm package that the app itself names (pkgfile.zig).
 
 const std = @import("std");
 const builtin = @import("builtin");
+const bundlem = @import("bundle.zig");
 const Io = std.Io;
 
 /// The real paths of the directories that a plugin may have files of; `app` is the real path
-/// of the app directory, and today it is the only one. A later change can add a root here (the
-/// real directory of a package under the app's `node_modules/`, which a pnpm link puts
-/// outside the app) and no caller changes. Today such a link is refused.
+/// of the app directory, and it is the only one. A link of `node_modules/` that leaves the app
+/// (a pnpm workspace) is refused.
 pub fn roots(a: std.mem.Allocator, app: []const u8) ![]const []const u8 {
     return a.dupe([]const u8, &.{app});
 }
@@ -192,9 +196,86 @@ pub fn resolveAs(a: std.mem.Allocator, io: Io, root: Root, path: []const u8, nam
         }
         at = next;
     }
+    if (app and linked) if (try pnpmDir(a, io, top, path)) |package| if (under(at, package))
+        return if (hiddenBelow(at, package, false)) .{ .refused = link_hidden } else .{ .ok = at };
     if (!allowed(at, try roots(a, top))) return .{ .refused = if (linked) root.linkLeaves() else root.leaves() };
     if (hiddenBelow(at, top, app)) return .{ .refused = if (linked) link_hidden else hidden };
     return .{ .ok = at };
+}
+
+/// The two places of the packages of an app.
+const package_tops = [_][]const u8{ "node_modules/", ".boink/node_modules/" };
+
+/// `path` (from the app directory) without `.` and `..`, and how long the directory of its
+/// package is, `node_modules/@acme/icons`. Null: it is no file below a package of the app.
+fn packagePath(a: std.mem.Allocator, path: []const u8) !?struct { path: []const u8, top: []const u8, dir: []const u8 } {
+    const plain = try std.fs.path.resolvePosix(a, &.{path});
+    for (package_tops) |top| if (std.mem.startsWith(u8, plain, top)) {
+        const dir = plain[0 .. top.len + bundlem.packageName(plain[top.len..]).len];
+        return if (dir.len + 1 < plain.len) .{ .path = plain, .top = top, .dir = dir } else null;
+    };
+    return null;
+}
+
+/// The real directory of the package that `path` names, when it is where pnpm puts it:
+/// `node_modules/.pnpm/<version>/node_modules/<package>`.
+fn pnpmDir(a: std.mem.Allocator, io: Io, top: []const u8, path: []const u8) !?[]const u8 {
+    const p = try packagePath(a, path) orelse return null;
+    const real = try realIn(a, io, top, p.dir) orelse return null;
+    const store = try std.fs.path.resolve(a, &.{ top, p.top, ".pnpm" });
+    if (!under(real, store)) return null;
+    const rest = try slashed(a, real[store.len + 1 ..]);
+    const at = std.mem.indexOf(u8, rest, "/node_modules/") orelse return null;
+    if (std.mem.indexOfScalar(u8, rest, '/') != at) return null;
+    const name = rest[at + "/node_modules/".len ..];
+    return if (bundlem.packageName(name).len == name.len) real else null;
+}
+
+pub const PackageFile = union(enum) {
+    /// The real path of the file, and the directory of its package: from the app directory when it is
+    /// inside, else as the path names it.
+    ok: struct { path: []const u8, package: []const u8 },
+    /// The package is not there: its directory.
+    no_package: []const u8,
+    /// The package has no such file. The real path of the directory that would have it, when that
+    /// is there.
+    no_file: ?[]const u8,
+    /// The end of a sentence that starts with the path.
+    refused: []const u8,
+};
+
+/// The file of an npm package that the app names by `path`, from the app directory. The link of the
+/// package itself (pnpm) may lead anywhere, because the package manager made it. The file must be
+/// inside the real directory of the package.
+pub fn packageFile(a: std.mem.Allocator, io: Io, app_dir: []const u8, path: []const u8) !PackageFile {
+    if (textProblem(path)) |why| return .{ .refused = why };
+    const p = try packagePath(a, path) orelse return .{ .refused = "names no file of a package in `node_modules/` or `.boink/node_modules/` beside `app.roc`" };
+    const outer = try realIn(a, io, app_dir, p.dir) orelse return .{ .no_package = p.dir };
+    const real = try realIn(a, io, app_dir, p.path) orelse {
+        const dir = try realIn(a, io, app_dir, std.fs.path.dirnamePosix(p.path).?) orelse return .{ .no_file = null };
+        return .{ .no_file = if (std.mem.eql(u8, dir, outer) or under(dir, outer)) dir else null };
+    };
+    // A package in the `node_modules/` of another one.
+    const named = bundlem.packageOf(p.path).?;
+    const inner = if (named.len == p.dir.len) outer else try realIn(a, io, app_dir, named) orelse return .{ .no_package = named };
+    if (!under(real, outer) or !under(real, inner)) return .{ .refused = "is a link, or goes through a link, that leaves its package" };
+    if (hiddenBelow(real, outer, false)) return .{ .refused = link_hidden };
+    const top = try realOf(a, io, app_dir) orelse return .{ .ok = .{ .path = real, .package = named } };
+    if (!under(inner, top)) return .{ .ok = .{ .path = real, .package = named } };
+    return .{ .ok = .{ .path = real, .package = try slashed(a, inner[std.mem.trimEnd(u8, top, "/\\").len + 1 ..]) } };
+}
+
+/// The real path of `path` in the directory `dir`; null when it is not there.
+fn realIn(a: std.mem.Allocator, io: Io, dir: []const u8, path: []const u8) !?[]const u8 {
+    return realOf(a, io, try std.fs.path.join(a, &.{ dir, path }));
+}
+
+/// `path` with `/` between its names.
+fn slashed(a: std.mem.Allocator, path: []const u8) ![]const u8 {
+    if (builtin.os.tag != .windows) return path;
+    const copy = try a.dupe(u8, path);
+    std.mem.replaceScalar(u8, copy, '\\', '/');
+    return copy;
 }
 
 /// Whether the real path `real`, from the real app directory `top`, has a hidden name.
@@ -461,4 +542,157 @@ test "the file imports of a module" {
     try std.testing.expectEqual(want.len, out.items.len);
     for (want, out.items) |w, g| try std.testing.expectEqualStrings(w, g.path);
     try std.testing.expectEqual(@as(usize, 0), out.items[0].at);
+}
+
+/// A directory with files and links for the tests below: `app/` is the app.
+pub const TestTree = struct {
+    tmp: std.testing.TmpDir,
+    app: []const u8,
+
+    pub fn make(a: std.mem.Allocator, files: []const []const u8, links: []const [2][]const u8) !TestTree {
+        const io = std.testing.io;
+        var tmp = std.testing.tmpDir(.{});
+        for (files) |f| {
+            if (std.fs.path.dirname(f)) |d| try tmp.dir.createDirPath(io, d);
+            try tmp.dir.writeFile(io, .{ .sub_path = f, .data = f });
+        }
+        for (links) |l| {
+            if (std.fs.path.dirname(l[0])) |d| try tmp.dir.createDirPath(io, d);
+            try tmp.dir.symLink(io, l[1], l[0], .{});
+        }
+        return .{ .tmp = tmp, .app = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path}) };
+    }
+};
+
+test "resolve: the package directories of pnpm, and nothing else of .pnpm" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const nm = "app/.boink/node_modules/";
+    var t: TestTree = try .make(a, &.{
+        nm ++ ".pnpm/icons@1/node_modules/icons/sun.svg",
+        nm ++ ".pnpm/icons@1/node_modules/icons/.npmrc",
+        nm ++ ".pnpm/icons@1/node_modules/dep/x.svg",
+        nm ++ ".pnpm/@a+b@1/node_modules/@a/b/x.svg",
+        nm ++ ".pnpm/lock.yaml",
+        "app/node_modules/.pnpm/own@1/node_modules/own/x.svg",
+        "app/.git/config",
+        "store/out/x.svg",
+    }, &.{
+        .{ nm ++ "icons", ".pnpm/icons@1/node_modules/icons" },
+        .{ nm ++ "@a/b", "../.pnpm/@a+b@1/node_modules/@a/b" },
+        .{ nm ++ "all", ".pnpm" },
+        .{ nm ++ "one", ".pnpm/icons@1" },
+        .{ nm ++ "deps", ".pnpm/icons@1/node_modules" },
+        .{ nm ++ "deep", ".pnpm/icons@1/node_modules/icons/sub" },
+        .{ nm ++ "git", "../../.git" },
+        .{ nm ++ "out", "../../../store/out" },
+        .{ nm ++ ".pnpm/icons@1/node_modules/icons/dep.svg", "../dep/x.svg" },
+        .{ nm ++ ".pnpm/icons@1/node_modules/icons/rc", ".npmrc" },
+        .{ nm ++ ".pnpm/icons@1/node_modules/icons/sub/x", "../sun.svg" },
+        .{ "app/node_modules/own", ".pnpm/own@1/node_modules/own" },
+        .{ "app/sun.svg", ".boink/node_modules/.pnpm/icons@1/node_modules/icons/sun.svg" },
+    });
+    defer t.tmp.cleanup();
+    for ([_][]const u8{ ".boink/node_modules/icons/sun.svg", ".boink/node_modules/icons/none.svg", ".boink/node_modules/@a/b/x.svg", "node_modules/own/x.svg", "x/../.boink/node_modules/icons/sun.svg" }) |good|
+        std.testing.expectEqualStrings("", reason(try resolve(a, io, t.app, good))) catch |e| {
+            std.debug.print("{s} is refused\n", .{good});
+            return e;
+        };
+    for ([_][]const u8{
+        ".boink/node_modules/.pnpm/icons@1/node_modules/icons/sun.svg",
+        ".boink/node_modules/icons/.npmrc",
+        ".boink/node_modules/icons/rc",
+        ".boink/node_modules/icons/dep.svg",
+        ".boink/node_modules/icons/../dep/x.svg",
+        ".boink/node_modules/all/lock.yaml",
+        ".boink/node_modules/one/node_modules/icons/sun.svg",
+        ".boink/node_modules/deps/icons/sun.svg",
+        ".boink/node_modules/deep/x",
+        ".boink/node_modules/git/config",
+        ".boink/node_modules/out/x.svg",
+        "sun.svg",
+    }) |bad| if (try resolve(a, io, t.app, bad) != .refused) {
+        std.debug.print("{s} is not refused\n", .{bad});
+        return error.TestUnexpectedResult;
+    };
+    // A path that boink joined from its copy of the app, and a package of the runner.
+    try std.testing.expect(try resolveAs(a, io, .{ .dir = t.app }, ".boink/app/../../.boink/node_modules/icons/sun.svg", "../../.boink/node_modules/icons/sun.svg") == .ok);
+    try std.testing.expect(try resolveIn(a, io, .{ .dir = t.app, .kind = .package }, "node_modules/own/x.svg") == .refused);
+}
+
+test "packageFile: a file inside the real directory of its package, and the attacks" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var t: TestTree = try .make(a, &.{
+        "app/secret",
+        "app/node_modules/a/x.svg",
+        "app/node_modules/a/.env",
+        "app/node_modules/a/node_modules/in/y.svg",
+        "app/node_modules/b/x.svg",
+        "app/.boink/node_modules/@s/c/x.svg",
+        "app/.boink/app/x.svg",
+        "app/node_modules/.pnpm/p@1/node_modules/p/x.svg",
+        "work/w/x.svg",
+    }, &.{
+        .{ "app/node_modules/p", ".pnpm/p@1/node_modules/p" },
+        .{ "app/node_modules/w", "../../work/w" },
+        .{ "app/node_modules/a/other.svg", "../b/x.svg" },
+        .{ "app/node_modules/a/secret", "../../secret" },
+        .{ "app/node_modules/a/env", ".env" },
+        .{ "app/node_modules/a/same.svg", "x.svg" },
+        .{ "app/node_modules/a/dir", "../b" },
+        .{ "app/node_modules/a/gone", "../../../none" },
+        .{ "app/node_modules/a/node_modules/out", "../../../../work/w" },
+    });
+    defer t.tmp.cleanup();
+    for ([_][2][]const u8{
+        .{ "node_modules/a/x.svg", "node_modules/a" },
+        .{ "node_modules/a/same.svg", "node_modules/a" },
+        .{ "routes/../node_modules/./a/x.svg", "node_modules/a" },
+        .{ ".boink/node_modules/@s/c/x.svg", ".boink/node_modules/@s/c" },
+        .{ "node_modules/a/node_modules/in/y.svg", "node_modules/a/node_modules/in" },
+        .{ "node_modules/p/x.svg", "node_modules/.pnpm/p@1/node_modules/p" },
+        // A workspace: the link of the package leaves the app.
+        .{ "node_modules/w/x.svg", "node_modules/w" },
+    }) |c| {
+        const r = try packageFile(a, io, t.app, c[0]);
+        if (r != .ok) {
+            std.debug.print("{s}: {s}\n", .{ c[0], @tagName(r) });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqualStrings(c[1], r.ok.package);
+    }
+    for ([_][]const u8{
+        "",
+        "/etc/passwd",
+        "../node_modules/a/x.svg",
+        "node_modules/a/../../secret",
+        "node_modules/a\\x.svg",
+        "node_modules/a",
+        "node_modules/@s",
+        "lib/node_modules/a/x.svg",
+        "node_modules/a/.env",
+        "node_modules/a/env",
+        "node_modules/a/other.svg",
+        "node_modules/a/secret",
+        "node_modules/a/dir/x.svg",
+        "node_modules/a/node_modules/out/x.svg",
+        "node_modules/.pnpm/p@1/node_modules/p/x.svg",
+        ".boink/app/node_modules/a/x.svg",
+    }) |bad| {
+        const r = try packageFile(a, io, t.app, bad);
+        if (r != .refused) {
+            std.debug.print("{s}: {s}\n", .{ bad, @tagName(r) });
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expectEqualStrings("node_modules/none", (try packageFile(a, io, t.app, "node_modules/none/x.svg")).no_package);
+    try std.testing.expect((try packageFile(a, io, t.app, "node_modules/a/none.svg")).no_file != null);
+    for ([_][]const u8{ "node_modules/a/none/x.svg", "node_modules/a/gone", "node_modules/a/dir/none.svg" }) |path|
+        try std.testing.expect(std.meta.activeTag(try packageFile(a, io, t.app, path)) == .no_file);
+    try std.testing.expect((try packageFile(a, io, t.app, "node_modules/a/dir/none.svg")).no_file == null);
 }

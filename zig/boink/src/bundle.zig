@@ -176,7 +176,7 @@ fn singleEntry(a: Allocator, files: []const []const u8) ![]const u8 {
     return o.items;
 }
 
-fn cat(a: Allocator, parts: []const []const u8) ![]const u8 {
+pub fn cat(a: Allocator, parts: []const []const u8) ![]const u8 {
     return std.mem.concat(a, u8, parts);
 }
 
@@ -218,15 +218,15 @@ fn textOf(v: std.json.Value, name: []const u8) ?[]const u8 {
     return if (x == .string) x.string else null;
 }
 
-const Names = struct {
+pub const Names = struct {
     list: std.ArrayList([]const u8) = .empty,
 
-    fn add(n: *Names, a: Allocator, name: []const u8) !void {
+    pub fn add(n: *Names, a: Allocator, name: []const u8) !void {
         for (n.list.items) |x| if (eql(u8, x, name)) return;
         try n.list.append(a, name);
     }
 
-    fn sorted(n: *Names) []const []const u8 {
+    pub fn sorted(n: *Names) []const []const u8 {
         std.mem.sort([]const u8, n.list.items, {}, struct {
             fn lt(_: void, x: []const u8, y: []const u8) bool {
                 return std.mem.lessThan(u8, x, y);
@@ -237,14 +237,19 @@ const Names = struct {
 };
 
 /// `node_modules/@acme/chart` for `node_modules/@acme/chart/dist/index.js`. Null: a file of the app.
-fn packageOf(path: []const u8) ?[]const u8 {
+pub fn packageOf(path: []const u8) ?[]const u8 {
     const dir = "node_modules/";
-    const at = (std.mem.lastIndexOf(u8, path, dir) orelse return null) + dir.len;
-    return path[0 .. at + packageName(path[at..]).len];
+    var end = path.len;
+    while (std.mem.lastIndexOf(u8, path[0..end], dir)) |at| : (end = at) {
+        if (at > 0 and path[at - 1] != '/') continue;
+        const from = at + dir.len;
+        return path[0 .. from + packageName(path[from..]).len];
+    }
+    return null;
 }
 
 /// `@acme/chart` for `@acme/chart/lines.css`.
-fn packageName(path: []const u8) []const u8 {
+pub fn packageName(path: []const u8) []const u8 {
     var end = std.mem.indexOfScalar(u8, path, '/') orelse return path;
     if (path[0] == '@') end = std.mem.indexOfScalarPos(u8, path, end + 1, '/') orelse return path;
     return path[0..end];
@@ -259,8 +264,8 @@ pub const Licenses = struct {
     messages: []const u8,
 };
 
-/// The licences of `packages` (`Made.packages`). boink reads `package.json` and the licence files at the
-/// top of each package.
+/// The licences of `packages` (`Made.packages`, and those of the files that the app names, pkgfile.zig).
+/// boink reads `package.json` and the licence files at the top of each package.
 pub fn licenses(a: Allocator, io: Io, app_dir: []const u8, packages: []const []const u8) !Licenses {
     var o: std.ArrayList(u8) = .empty;
     var said: Said = .{ .a = a, .io = io, .app_dir = app_dir };
@@ -305,8 +310,14 @@ fn aboutPackage(a: Allocator, io: Io, dir: []const u8) !About {
 
 // ---- the messages ----
 
+/// The command that installs the package `name` for the app, for a message.
+pub fn installCommand(a: Allocator, io: Io, app_dir: []const u8, name: []const u8) ![]const u8 {
+    var said: Said = .{ .a = a, .io = io, .app_dir = app_dir };
+    return said.install(name, false);
+}
+
 /// After a command in a message.
-const in_app = "` in the directory of the app.";
+pub const in_app = "` in the directory of the app.";
 
 const Said = struct {
     a: Allocator,
@@ -440,8 +451,9 @@ test "packageOf: the directory of the innermost package" {
         .{ "node_modules/@acme/chart/a.js", "node_modules/@acme/chart" },
         .{ "node_modules/a/node_modules/@b/c/d.css", "node_modules/a/node_modules/@b/c" },
         .{ "node_modules/.pnpm/a@1/node_modules/a/i.js", "node_modules/.pnpm/a@1/node_modules/a" },
+        .{ "node_modules/a/my_node_modules/b.js", "node_modules/a" },
     }) |c| try std.testing.expectEqualStrings(c[1], packageOf(c[0]).?);
-    for ([_][]const u8{ "Chart.js", "lib/a.js" }) |own| try std.testing.expect(packageOf(own) == null);
+    for ([_][]const u8{ "Chart.js", "lib/a.js", "my_node_modules/a/b.js" }) |own| try std.testing.expect(packageOf(own) == null);
 }
 
 test "packageName: a path in a package, a package alone, a scope alone" {
