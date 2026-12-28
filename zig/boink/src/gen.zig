@@ -11615,8 +11615,9 @@ pub const Gen = struct {
                 .barrier => break,
                 // The hidden item of an each with a pattern (IT1) is no name of the template.
                 .item, .index, .selected, .const_, .alias, .part, .arg => if (!inList(mine.items, b.name) and !std.mem.startsWith(u8, b.name, "boink_ei")) try mine.append(g.a, b.name),
-                // SR2: a parameter of a recursive snippet (a component's node and props are its fields).
-                .rec, .lvl => if (!g.component and !inList(mine.items, b.name)) try mine.append(g.a, b.name),
+                // SR2: a parameter of a recursive snippet (the node and props of a component that
+                // uses itself are its fields).
+                .rec, .lvl => |n| if (g.sr_bodies.items[n].snip != null and !inList(mine.items, b.name)) try mine.append(g.a, b.name),
                 else => {},
             }
         }

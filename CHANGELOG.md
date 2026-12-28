@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- `boink explain` of a component with a recursive snippet failed with `SCOPE CHECK` ("this is a boink bug").
 - An `{#each}` over `v.iter()` or another value made from an `{#await}` value (`{:then v}`, `{:catch e}`), inside an `{#each}` or in a component, emitted Roc that did not compile (`Nothing is named boink_v0`); so did a list of an item of such an each.
 - A recursive snippet rendered inside an `{#each}` and given its item read and wrote the item of another place of the list below the top level of the tree, with no error. Its `Ctx` handlers there now have the `Ctx` of the node, not of the item.
 - A component in a recursive snippet with a `bind:` to a path that is not under the node did not update on the page when that path was written.
