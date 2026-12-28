@@ -1306,6 +1306,12 @@ fn tick(last: &mut u64, interval: &mut u64, source: u64, vsync: bool) -> [u64; 3
 
 /// One turn, `n` 0 a vsync turn, else the n-th arrival turn: `roc_frame`, then its list.
 fn turn(n: u32) {
+    #[cfg(feature = "spec")]
+    let taped = match crate::tape::next() {
+        crate::tape::Next::NoTape => None,
+        crate::tape::Next::Over => return,
+        crate::tape::Next::Turn(t) => Some(t),
+    };
     let source = now_ns();
     let surface = with(|l| l.surface.clone());
     let (w, h) = if surface.is_empty() { (0, 0) } else { gpu::canvas_size(&surface).unwrap_or((0, 0)) };
@@ -1324,6 +1330,13 @@ fn turn(n: u32) {
         crate::controls::put(&mut words, n == 0, &surface, w, h, scale, ns);
         if let Some(m) = crate::media::loaded() {
             words[192..197].copy_from_slice(&m.audio_state(ns));
+        }
+        #[cfg(feature = "spec")]
+        if let Some(t) = &taped {
+            words = t.fixed;
+            for (list, given) in [&mut l.reports, &mut l.arrived, &mut l.mail].into_iter().zip(&t.lists) {
+                list.clone_from(given);
+            }
         }
         let mut fixed = std::mem::take(&mut l.fixed);
         fixed.clear();
@@ -1370,6 +1383,9 @@ fn turn(n: u32) {
     }
     let arrival = n > 0;
     let idle = out.run == ContinueOrIdle::Idle;
+    // A tape says which kind each turn was, and holds no update that would wake an idle loop.
+    #[cfg(feature = "spec")]
+    let (arrival, idle) = taped.as_ref().map_or((arrival, idle), |t| (t.fixed[13] > 0, false));
     let frame = with(|l| {
         l.idle = idle;
         l.want = out.on_arrival;
@@ -1377,6 +1393,10 @@ fn turn(n: u32) {
     });
     // The list is borrowed for the replay (nothing there calls Roc), then released.
     let commands = out.commands.as_slice();
+    #[cfg(feature = "spec")]
+    if let Some(t) = &taped {
+        crate::tape::check(commands, t.hash);
+    }
     if commands.len() > 4 {
         #[cfg(feature = "spec")]
         crate::framestats::copied(0, commands.len());

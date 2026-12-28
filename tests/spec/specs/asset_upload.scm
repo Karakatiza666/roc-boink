@@ -6,7 +6,7 @@
 (test "Asset.upload!: buffers, textures, pictures, and changes during an upload"
   (setup
     (app "tests/spec/asset.roc")
-    (hosts web))
+    (hosts web blitz))
   (steps
     (click (css "#ranges"))
     (until 10000 (expect-text (css "#log") "raw ....2345....; inflated ........0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF; up to the end ....9A"))

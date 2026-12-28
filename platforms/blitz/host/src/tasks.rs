@@ -2438,7 +2438,8 @@ fn media() -> Result<(&'static crate::media::Media, completion::Queue), Answer> 
 /// Start `kind` in the library and wait for its answer (a cancellation point).
 fn media_wait(i: *mut Info, m: &'static crate::media::Media, q: &completion::Queue, kind: u32, num: u64, text: &[u8], body: &[u8]) -> Option<crate::media::Answer> {
     inf(i).busy_turns = 0;
-    let scope = inf(i).id;
+    // The library names a watcher of changed files (kind 146) by this, and `release_conn` ends it.
+    let scope = if kind == 146 { sched::scope_id() } else { inf(i).id };
     let mut ticket = 0;
     let done = io_wait(i, |w| {
         ticket = m.submit(kind, num, text, body, scope, w, q);
