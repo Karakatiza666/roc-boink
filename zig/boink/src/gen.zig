@@ -1154,8 +1154,10 @@ const BindKind = union(enum) {
     /// `pay`: a payload name of a `{#match}` case (JF5, `Gen.pays`), whose code is its accessor call.
     /// `pat`: a name of the pattern of an `{#each}` (IT1), whose id it is: read-only.
     const_: struct { code: Code, scope_len: usize, each_from: ?usize, pay: ?u32 = null, pat: ?u32 = null },
-    /// A snippet argument that is a path: reads and writes go to the path.
-    alias: struct { root: []const u8, path: []const []const u8, scope_len: usize },
+    /// A snippet argument that is a path: reads and writes go to the path. `of`: the binding
+    /// that the root of the path had at the render. Not its name: the bindings of a snippet's
+    /// each are read again after the scope of the render is gone.
+    alias: struct { of: *const BindKind, path: []const []const u8 },
     /// The value of an `{#await}` part (`{:then v}`, `{:catch e}`, AW3): part id. Constant in
     /// the part's tables, whose functions take it (`boink_v{id}`).
     part: u32,
@@ -2650,14 +2652,13 @@ pub const Gen = struct {
         return out;
     }
 
-    /// The place `name.path` names, through snippet aliases.
-    fn placeIn(g: *Gen, name: []const u8, path: []const []const u8, scope_len: usize) !?Place {
-        const b = g.resolveIn(name, scope_len) orelse return null;
+    /// The place `path` under the binding `b` names, through snippet aliases.
+    fn placeOf(g: *Gen, b: BindKind, path: []const []const u8) !?Place {
         return switch (b) {
             .field => |fname| .{ .root = .{ .field = fname }, .path = path },
             .item => |k| .{ .root = .{ .item = k }, .path = path },
             .model => if (path.len == 0) .{ .root = .model, .path = &.{} } else if (g.isField(path[0])) .{ .root = .{ .field = path[0] }, .path = path[1..] } else null,
-            .alias => |al| try g.placeIn(al.root, try g.concatPath(al.path, path), al.scope_len),
+            .alias => |al| try g.placeOf(al.of.*, try g.concatPath(al.path, path)),
             .const_ => |c| if (g.payPlaced(c)) .{ .root = .{ .payload = c.pay.? }, .path = path } else null,
             .rec => |k| .{ .root = .{ .rec = k }, .path = path },
             else => null,
@@ -2691,8 +2692,16 @@ pub const Gen = struct {
         return q;
     }
 
+    /// `name.path` as the binding of an argument of a snippet; null: it names no place.
+    fn aliasOf(g: *Gen, name: []const u8, path: []const []const u8) !?BindKind {
+        if (try g.place(name, path) == null) return null;
+        const of = try g.a.create(BindKind);
+        of.* = g.resolve(name).?;
+        return .{ .alias = .{ .of = of, .path = path } };
+    }
+
     fn place(g: *Gen, name: []const u8, path: []const []const u8) !?Place {
-        return g.placeIn(name, path, g.scope.items.len);
+        return g.placeOf(g.resolve(name) orelse return null, path);
     }
 
     /// The `{#await}` part whose value place `p` is in (AW6.4): its root is the part value, or
@@ -4653,7 +4662,7 @@ pub const Gen = struct {
                 .item => |k| try g.watchRead(.{ .root = .{ .item = k }, .path = q }, pos),
                 // `model.f...` names a field; `model` alone is all.
                 .model => try g.watchRead(if (q.len > 0 and g.isField(q[0])) .{ .root = .{ .field = q[0] }, .path = q[1..] } else null, pos),
-                .alias => |al| try g.watchRead(try g.placeIn(al.root, try g.concatPath(al.path, q), al.scope_len), pos),
+                .alias => |al| try g.watchRead(try g.placeOf(al.of.*, try g.concatPath(al.path, q)), pos),
                 .prop => try g.watchRead(null, pos),
                 // `selected` of each `k` in an item of an inner each: the inner eaches watch
                 // the selection (its own items read it through `each_sel`).
@@ -4718,7 +4727,8 @@ pub const Gen = struct {
     /// A use of `name`: a field read inside an `{#each}` (from `each_from` on)
     /// is an outer field of that each.
     fn noteName(g: *Gen, name: []const u8, pos: u32, scope_len: usize, each_from: usize) E!void {
-        const b = g.resolveIn(name, scope_len) orelse return;
+        var b = g.resolveIn(name, scope_len) orelse return;
+        while (b == .alias) b = b.alias.of.*;
         switch (b) {
             .model => {
                 if (g.component) return g.noModel(pos);
@@ -4737,7 +4747,6 @@ pub const Gen = struct {
                 const us = try g.uses(c.code);
                 for (us) |u| try g.noteUse(c.code, us, u, usePos(c.code, u, pos), c.scope_len, @max(ef, each_from));
             },
-            .alias => |al| try g.noteName(al.root, pos, al.scope_len, each_from),
             else => {},
         }
     }
@@ -5231,8 +5240,8 @@ pub const Gen = struct {
         for (snip.params, args) |param, arg| {
             const pname = param.text(g.src);
             if (try g.asPath(g.src, arg)) |pp| {
-                if (try g.place(pp.root, pp.path) != null) {
-                    try binds.append(g.a, .{ .name = pname, .kind = .{ .alias = .{ .root = pp.root, .path = pp.path, .scope_len = len0 } } });
+                if (try g.aliasOf(pp.root, pp.path)) |kind| {
+                    try binds.append(g.a, .{ .name = pname, .kind = kind });
                     continue;
                 }
             }
@@ -6043,7 +6052,6 @@ pub const Gen = struct {
             const codes = try g.a.alloc(?Code, args.len);
             @memset(aliases, null);
             @memset(codes, null);
-            const len0 = g.scope.items.len;
             for (args, 0..) |arg, k| {
                 const pname = snip.params[k].text(g.src);
                 const pl: ?Place = if (try g.asPath(g.src, arg)) |pp| try g.place(pp.root, pp.path) else null;
@@ -6061,7 +6069,7 @@ pub const Gen = struct {
                     .alias => {
                         const pp = (try g.asPath(g.src, arg)) orelse return g.fail(arg[0].start, "REC ARG", "The recursive part writes the parameter `{s}`: give a path of the model at the render of `{s}`.", .{ pname, snip.name.text(g.src) });
                         if (pl == null) return g.fail(arg[0].start, "REC ARG", "The recursive part writes the parameter `{s}`: give a path of the model at the render of `{s}`.", .{ pname, snip.name.text(g.src) });
-                        aliases[k] = .{ .name = pname, .kind = .{ .alias = .{ .root = pp.root, .path = pp.path, .scope_len = len0 } } };
+                        aliases[k] = .{ .name = pname, .kind = (try g.aliasOf(pp.root, pp.path)).? };
                     },
                     .lvl => codes[k] = codeOf(g.src, arg, true),
                 }
@@ -7966,7 +7974,7 @@ pub const Gen = struct {
         for (try g.flatBound(bs)) |b| switch (b.kind) {
             .field, .model, .part, .const_, .arg, .module_item, .local => {},
             // A path argument has a place (`pushSnippet`).
-            .alias => |al| if ((try g.placeIn(al.root, al.path, al.scope_len)).?.root == .item) {
+            .alias => |al| if ((try g.placeOf(al.of.*, al.path)).?.root == .item) {
                 item = true;
             },
             .item, .index, .selected, .rec, .lvl => item = true,
@@ -8624,6 +8632,8 @@ pub const Gen = struct {
                 try g.watchRead(pl, e.span.start);
                 try g.partWrite(pl, e.span.start, try g.print("`{s}`", .{what}));
             },
+            // A prop such as `only` parses as a handler.
+            .on => return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a name that starts with `on` is an event handler, and a component has none. A prop cannot have such a name: rename it.", .{at.name.text(g.src)}),
             else => return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `bind:name={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)}),
         };
     }
@@ -9522,7 +9532,7 @@ pub const Gen = struct {
                     try out.appendSlice(g.a, try g.placePaths(g.eaches.items[id].src));
                     try out.appendSlice(g.a, try g.placePaths(g.eaches.items[id].sel.?));
                 },
-                .alias => |al| if (try g.placeIn(al.root, try g.concatPath(al.path, q), al.scope_len)) |pl| try out.appendSlice(g.a, try g.placePaths(pl)) else try out.append(g.a, null),
+                .alias => |al| if (try g.placeOf(al.of.*, try g.concatPath(al.path, q))) |pl| try out.appendSlice(g.a, try g.placePaths(pl)) else try out.append(g.a, null),
                 .const_ => |c| if (g.payPlaced(c)) try out.appendSlice(g.a, try g.placePaths(.{ .root = .{ .payload = c.pay.? }, .path = q })),
                 .arg => |k| try out.appendSlice(g.a, try g.argPaths(k)),
                 .rec => |k| try out.append(g.a, try g.placePath(.{ .root = .{ .rec = k }, .path = q })),
@@ -10135,10 +10145,7 @@ pub const Gen = struct {
                     ty = g.fieldType(path[0]);
                     rest = path[1..];
                 },
-                .alias => |al| {
-                    const r = g.resolveIn(al.root, al.scope_len) orelse return null;
-                    return g.useType(.{ .bind = r }, try g.concatPath(al.path, path));
-                },
+                .alias => |al| return g.useType(.{ .bind = al.of.* }, try g.concatPath(al.path, path)),
                 else => return null,
             },
         }
@@ -11434,7 +11441,7 @@ pub const Gen = struct {
                 else
                     try line.code(g.a, c.code, c.code.start, c.code.end),
                 .alias => |al| {
-                    const p = try g.placeIn(al.root, al.path, al.scope_len) orelse unreachable;
+                    const p = try g.placeOf(al.of.*, al.path) orelse unreachable;
                     try line.s(g.a, try g.readPlace(p, mv));
                 },
                 .ctx => |each| {
@@ -12268,7 +12275,7 @@ pub const Gen = struct {
                 .item => |id| try g.placeBits(.{ .root = .{ .item = id }, .path = q }),
                 .index => |id| try g.indexRead(id),
                 .selected => |id| (try g.placeBits(g.eaches.items[id].src)) | (try g.placeBits(g.eaches.items[id].sel.?)),
-                .alias => |al| if (try g.placeIn(al.root, try g.concatPath(al.path, q), al.scope_len)) |pl| try g.placeBits(pl) else ALL_FIELDS,
+                .alias => |al| if (try g.placeOf(al.of.*, try g.concatPath(al.path, q))) |pl| try g.placeBits(pl) else ALL_FIELDS,
                 // A payload name reads its label (`quote.Loaded.1`, JF5).
                 .const_ => |c| if (g.payPlaced(c)) try g.placeBits(.{ .root = .{ .payload = c.pay.? }, .path = q }) else 0,
                 // A constant's own reads are in the list, or in its `own` (`addBound`).
@@ -12681,7 +12688,7 @@ pub const Gen = struct {
                 return g.print("(boink_props.{s})({s}, boink_env, {s})", .{ pname, mv, g.pd() });
             },
             .alias => |al| {
-                const p = try g.placeIn(al.root, al.path, al.scope_len) orelse unreachable;
+                const p = try g.placeOf(al.of.*, al.path) orelse unreachable;
                 return g.readPlace(p, mv);
             },
             .ctx => |each| {
@@ -22699,6 +22706,7 @@ test "component use (CB1): a `Scope` for each bind, the props record, a named wr
         // A modifier on `bind:` is MODIFIER at the parse (`checkMod`), as on a primitive.
         .{ .body = "<main><Field bind:value|shape={draft} /></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "bind:value|shape" },
         .{ .body = "<main><Field class:on={seen} /></main>", .title = "COMPONENT", .text = "`class:on` on a component: a component takes `bind:name={path}` and props (`name=\"text\"`, `name={expr}`).", .at = "class:on" },
+        .{ .body = "<main><Field only=\"x\" /></main>", .title = "COMPONENT", .text = "`only` on a component: a name that starts with `on` is an event handler, and a component has none. A prop cannot have such a name: rename it.", .at = "only" },
         .{ .body = "<main>{#await |io| look!(q, io) then hits}{#each hits as h (h.id)}<Field bind:value={h.name} />{/each}{/await}</main>", .title = "AWAIT EACH", .text = "`bind:value` writes `h`, an item of an `{#each}` over the value of an `{#await}` part", .at = "h.name" },
     }) |c| {
         const bsrc = try std.mem.concat(a, u8, &.{ head, c.body });

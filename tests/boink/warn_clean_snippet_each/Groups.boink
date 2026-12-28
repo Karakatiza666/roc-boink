@@ -1,0 +1,25 @@
+<script lang="roc" component>
+Binds : { all : List({ slug : Str, on : Bool, tags : List(Str) }) }
+Props : {}
+</script>
+
+{#snippet inner(t : { slug : Str, on : Bool, tags : List(Str) }, extra : Str)}
+<div>
+	{#each [t.slug, extra] as s (s)}<button class="flip" onclick={|_| t.on = !t.on}>{s} {t.slug} {if t.on "on" else "off"}</button>{/each}
+	{#each t.tags.iter() as tag (tag)}<i>{tag}-{t.slug}</i>{/each}
+	{#each [t.slug] as u (u)}<b>{#each [u, t.slug] as v (v)}<u>{v}{u}</u>{/each}</b>{/each}
+</div>
+{/snippet}
+
+{#snippet outer(o : { slug : Str, on : Bool, tags : List(Str) }, note : Str)}
+<section>
+	{#each [o.slug] as x (x)}<div>{@render inner(o, "${x}!")}</div>{/each}
+	{@render inner(o, note)}
+</section>
+{/snippet}
+
+<nav>
+	{#each all as g (g.slug)}
+		<div>{@render outer(g, "n")}</div>
+	{/each}
+</nav>

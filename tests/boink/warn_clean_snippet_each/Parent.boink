@@ -1,0 +1,13 @@
+<script lang="roc">
+import core.Ctx
+import Groups
+
+Model : { all : Groups.Binds }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { all: { all: [{ slug: "a", on: False, tags: ["x"] }, { slug: "b", on: False, tags: [] }] } }
+</script>
+
+<main>
+	<Groups bind:all={all.all} />
+</main>
