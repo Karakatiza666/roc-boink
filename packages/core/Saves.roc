@@ -9,6 +9,15 @@ import Io
 ## bytes = Saves.read!(io, "slot1")?
 ## ```
 ##
+## A canceled task gets `Canceled` at once, but a write or a remove that it already asked for still
+## happens.
+##
+## A browser can delete the saves of a site when the disk is low, or after a long time without a
+## visit. `ctx.durable_storage!` (or `io.durable_storage!`) asks it to keep them. Call it once,
+## when the player saves for the first time, because a browser can ask the player for permission.
+## `Ok(False)` means that the browser can still delete the saves, so offer the player a file to
+## download. Native hosts keep the saves without it.
+##
 ## A name is a file name of 1 to 100 characters. The host refuses `/`, a backslash, a tab and a
 ## line break in it.
 ##

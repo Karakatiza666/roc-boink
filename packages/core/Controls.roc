@@ -16,9 +16,11 @@ import Io
 ## an IME composition are left out. A lost focus releases every key and button. The element's own
 ## handlers still run.
 ##
-## `Controls` is a view of the input block of the host: words from byte 56 of `Frame.Raw.fixed`,
-## little-endian. It decodes a fact when a method reads it. A host that has no devices sends words
-## 0 to 22, and a missing word is 0.
+## A `Controls` is numbers only. A game can keep it in its state, pick one of two with `if`, or
+## pass it to a function, and none of that copies a list of the game.
+##
+## The input block of the host is words from byte 56 of `Frame.Raw.fixed`, little-endian. A host
+## that has no devices sends words 0 to 22, and a missing word is 0.
 ##
 ## | Words | Content |
 ## | --- | --- |
@@ -63,7 +65,7 @@ import Io
 ## An ended touch stays for one vsync turn. Change: bits 0 to 9 the source (a key 0 to 127, a
 ## mouse button 128 to 159, a gamepad button 160 to 191, a virtual button 192 to 223), bit 10
 ## down, bits 11 and 12 the gamepad, bits 13 to 31 the age before `now_ns` in units of 0.1 ms.
-Controls :: { block : List(U8), at : U64 }.{
+Controls :: { g0 : Eight, g1 : Eight, g2 : Eight, g3 : Eight, g4 : Eight, g5 : Eight, g6 : Eight, g7 : Eight, g8 : Eight, g9 : Eight, g10 : Eight }.{
 
 	## The physical key, by its W3C `code` name, the same on every layout.
 	Key : [
@@ -292,7 +294,23 @@ Controls :: { block : List(U8), at : U64 }.{
 
 	## Word `i` of the input block, for an engine that reads the keys and the pointer: 0 to 22.
 	word : Controls, U64 -> U32
-	word = |c, i| (U32.from_le_bytes(c.block, c.at + 4 * i) ?? 0) + mark(c)
+	word = |c, i| {
+		group = match i // 16 {
+			0 => c.g0
+			1 => c.g1
+			2 => c.g2
+			3 => c.g3
+			4 => c.g4
+			5 => c.g5
+			6 => c.g6
+			7 => c.g7
+			8 => c.g8
+			9 => c.g9
+			10 => c.g10
+			_ => zeros
+		}
+		half(group, i % 16) + mark(c)
+	}
 
 	## Word `i` of the input block, 0 to 168. The web site of an app that calls it gets
 	## devices.js, which fills the words from 23 up. `word` gives 0 for them there.
@@ -301,7 +319,10 @@ Controls :: { block : List(U8), at : U64 }.{
 
 	## For platforms: the input block from byte `at` of `Frame.Raw.fixed`.
 	decode : List(U8), U64 -> Controls
-	decode = |block, at| { block, at }
+	decode = |block, at| {
+		group = |k| eight(block, at + 64 * k)
+		{ g0: group(0), g1: group(1), g2: group(2), g3: group(3), g4: group(4), g5: group(5), g6: group(6), g7: group(7), g8: group(8), g9: group(9), g10: { ..zeros, a: wide(block, at + 640), b: wide(block, at + 648), c: wide(block, at + 656), d: wide(block, at + 664), e: low(wide(block, at + 672)) } }
+	}
 
 	## The labels of the keys on the layout of the user: lines of `code TAB label`, with the W3C
 	## `code` name. A key with no line has no known label. "" when the host knows none.
@@ -328,26 +349,63 @@ Controls :: { block : List(U8), at : U64 }.{
 	port = 0x80000002
 }
 
+# 16 words of the block, two in each number with the first in the low half. Fields and not a list:
+# with a list in `Controls`, a step that picked one of two with `if` copied the lists of its state
+# (tests/copies, case mapped_chosen).
+Eight : { a : U64, b : U64, c : U64, d : U64, e : U64, f : U64, g : U64, h : U64 }
+
+zeros : Eight
+zeros = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0 }
+
+eight : List(U8), U64 -> Eight
+eight = |b, at| { a: wide(b, at), b: wide(b, at + 8), c: wide(b, at + 16), d: wide(b, at + 24), e: wide(b, at + 32), f: wide(b, at + 40), g: wide(b, at + 48), h: wide(b, at + 56) }
+
+# The words at byte `at`. A missing word is 0.
+wide : List(U8), U64 -> U64
+wide = |b, at| (U32.from_le_bytes(b, at) ?? 0).to_u64() + (U32.from_le_bytes(b, at + 4) ?? 0).to_u64().shl_wrap(32)
+
+low : U64 -> U64
+low = |n| n.bitwise_and(0xFFFFFFFF)
+
+half : Eight, U64 -> U32
+half = |g, i| {
+	pair = match i // 2 {
+		0 => g.a
+		1 => g.b
+		2 => g.c
+		3 => g.d
+		4 => g.e
+		5 => g.f
+		6 => g.g
+		_ => g.h
+	}
+	pair.shr_zf_wrap((32 * (i % 2)).to_u8_wrap()).to_u32_wrap()
+}
+
 more : Controls, U64 -> F32
 more = |c, i| F32.from_bits(c.more_word(i))
 
 bit : U32, U64 -> Bool
 bit = |w, i| w.shr_zf_wrap((i % 32).to_u8_wrap()).bitwise_and(1) == 1
 
-# Both marks are 0, and every read adds one in. The text is never read, because the length of
-# `Frame.Raw.fixed` is a multiple of 4. The compiler cannot know that, so the text is in the wasm
-# of an app that reads a fact, and in no other: `boink build` (zig/boink/src/site.zig) puts
-# controls.js in the web site by `controls_mark`, and devices.js by `devices_mark`. The condition
-# must depend on the block: the compiler removes a test of a constant, and the text with it. It
-# must not `crash`: a `crash` that a step can reach costs the step its in-place updates.
+# Both marks are 0, and every read adds one in. The text is never read, because no host sets the
+# top bit of word 22. The compiler cannot know that, so the text is in the wasm of an app that
+# reads a fact, and in no other: `boink build` (zig/boink/src/site.zig) puts controls.js in the web
+# site by `controls_mark`, and devices.js by `devices_mark`. The condition must depend on the
+# block: the compiler removes a test of a constant, and the text with it. It must not `crash`: a
+# `crash` that a step can reach costs the step its in-place updates.
 mark : Controls -> U32
-mark = |c| if (c.block.len().bitwise_and(3) == 3) byte_of(controls_mark, c) else 0
+mark = |c| if (flags_of(c) >= 0x80000000) byte_of(controls_mark, c) else 0
 
 device_mark : Controls -> U32
-device_mark = |c| if (c.block.len().bitwise_and(3) == 3) byte_of(devices_mark, c) else 0
+device_mark = |c| if (flags_of(c) >= 0x80000000) byte_of(devices_mark, c) else 0
 
 byte_of : Str, Controls -> U32
-byte_of = |text, c| (text.to_utf8().get(c.block.len() % 16) ?? 0).to_u32()
+byte_of = |text, c| (text.to_utf8().get(flags_of(c) % 16) ?? 0).to_u32()
+
+# Word 22.
+flags_of : Controls -> U64
+flags_of = |c| low(c.g1.d)
 
 controls_mark : Str
 controls_mark = "boink:core.Controls"
