@@ -5,7 +5,8 @@
 # `screencapture`. Run on the macOS runner (job `releases`); it needs a logged-in GUI session.
 # Every command writes its findings to .tmp/release/summary.md (the job summary) and returns 1 when the
 # result is wrong or missing (an app that was never built is missing). The workflow decides which
-# commands gate the job (smoke, stopwatch) and which only warn (shot, ats, quarantine).
+# commands gate the job (smoke, stopwatch, quarantine, bundle-cli) and which only warn (shot, ats,
+# sync, deeplink).
 #
 #   scripts/macos-release.sh prep APP     build APP, bundle it (an icon stand-in when it has none)
 #   scripts/macos-release.sh smoke APP    open the bundle with BOINK_TIMING=1 (it quits after turn 1)

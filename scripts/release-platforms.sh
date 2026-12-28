@@ -503,6 +503,13 @@ check() { # [RELEASE_DIR]
 		echo "[release-platforms] FAIL: plugin: check_platform of roc-boink-plugin"
 		fails=$((fails + 1))
 	fi
+	# The other targets: the bundle holds their hosts, and roc links each runner from it.
+	if plugin_bundle_check "$rel/${pf_url##*/}" && plugin_cross_check "$w/plugin-home" "$w/plugin/app"; then
+		echo "[release-platforms] plugin: the bundle holds the host of each target, and roc links each runner from it"
+	else
+		echo "[release-platforms] FAIL: plugin: a target of roc-boink-plugin"
+		fails=$((fails + 1))
+	fi
 	tools_check "$rel" || fails=$((fails + 1))
 	# No build-machine path (the build root, $HOME, a runner or a Zig cache) in any asset.
 	if python3 -I "$ROOT/scripts/release-path-scan.py" "$rel" "$ROOT"; then

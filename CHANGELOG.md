@@ -15,6 +15,7 @@
 
 ### Plugins
 
+- The release of `roc-boink-plugin` holds the runner host of each target: x64musl, arm64musl, x64mac, arm64mac and x64win (with `kernel32.lib`). The release check links the runner of each target from the bundle.
 - An app with a `Build.roc` builds on arm64 Linux too, not only on x86_64 Linux. The runner is cross-linked in CI; it is not yet run on an arm64 machine.
 - Windows: boink looks for the plugin packages of a URL in roc's package cache on Windows, `%LOCALAPPDATA%\roc\packages` (or `%XDG_CACHE_HOME%\roc\packages`). Before, it looked in `%HOME%\.cache` and said "roc did not download". The message now names the file that it looked for.
 - Windows: the plugin runner starts also when its path is longer than 260 characters (an app in a deep directory). Before, this failed with FileNotFound.
