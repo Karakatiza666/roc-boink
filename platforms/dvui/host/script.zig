@@ -441,7 +441,7 @@ pub const Run = struct {
             }
         }
         const hits = if (shortcuts.items.len > 0) &shortcuts else &keydowns;
-        std.mem.sort(Hit, hits.items, {}, struct {
+        std.sort.insertion(Hit, hits.items, {}, struct {
             fn lt(_: void, x: Hit, y: Hit) bool {
                 return x.node < y.node;
             }

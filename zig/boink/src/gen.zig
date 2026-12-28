@@ -793,6 +793,16 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
     return diag.report(pos, "UNKNOWN VALUE", "`{s}=\"{s}\"`: the {s} target has no `{s}` value `{s}`.{s}{s}", .{ at.name.text(src), word, sc.name, name, word, tail, if (std.mem.eql(u8, t.value, "boink_str({value})")) "" else try std.fmt.allocPrint(a, " Or a typed value in braces: `{s}={{...}}` ({s}).", .{ at.name.text(src), t.doc }) });
 }
 
+/// Digits, with an optional `.` part (`std.fmt.parseFloat` adds some KB to boink).
+fn isPixels(word: []const u8) bool {
+    var digits: usize = 0;
+    var dots: usize = 0;
+    for (word) |c| {
+        if (std.ascii.isDigit(c)) digits += 1 else if (c == '.') dots += 1 else return false;
+    }
+    return digits > 0 and dots <= 1;
+}
+
 /// The static value of a typed attribute with `numbers`: that many numbers with spaces between.
 fn checkNumbers(a: Allocator, src: []const u8, t: *const schemam.Typed, at: parse.Attr, diag: *Diag) E!void {
     const text = switch (at.value) {
@@ -804,9 +814,7 @@ fn checkNumbers(a: Allocator, src: []const u8, t: *const schemam.Typed, at: pars
     var all_numbers = true;
     var words = std.mem.tokenizeScalar(u8, text, ' ');
     while (words.next()) |w| {
-        _ = std.fmt.parseFloat(f32, w) catch {
-            all_numbers = false;
-        };
+        if (!isPixels(w)) all_numbers = false;
         count += 1;
     }
     if (all_numbers and std.mem.indexOfScalar(u8, t.numbers, @intCast(@min(count, 255))) != null) return;
