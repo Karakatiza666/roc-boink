@@ -550,6 +550,12 @@ pub fn command(w: &[String]) -> bool {
             enable_sim(seed);
             true
         }
+        #[cfg(feature = "spec")]
+        "upload-room" => {
+            let Some(n) = num(1).filter(|_| w.len() == 2) else { return bad_usage("upload-room BYTES") };
+            crate::media::spec_room(n as i64);
+            true
+        }
         "advance" => {
             let Some(n) = num(1).filter(|_| w.len() == 2) else { return bad_usage("advance MS") };
             if need_sim() {

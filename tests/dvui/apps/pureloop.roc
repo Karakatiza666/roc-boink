@@ -34,7 +34,8 @@ spin! = |io| {
 	while $n != 0 {
 		$n = ($n * 7 + 1) % 1_000_003 + 1
 	}
-	io.write!(|m| { ..m, spins: m.spins + $n })
+	n = $n
+	io.write!(|m| { ..m, spins: m.spins + n })
 	Ok({})
 }
 

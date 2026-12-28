@@ -45,6 +45,10 @@
     (until 10000 (expect-text (css "#log") "uploading | freed | uploaded: invalid"))
     (click (css "#clear"))
     (advance 16)
+    ; No part may be written before the cancel: the parts that wait for a frame are still written
+    ; after it, and the last part must not be one of them. Blitz writes parts before the next step,
+    ; so it takes the room before the click.
+    (only blitz (host upload-room 0))
     (click (css "#slow"))
     ; DVUI's `until` waits for the answers first, so no part may be written before the next frame.
     (only dvui (host upload-room 0))

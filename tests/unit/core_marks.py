@@ -15,10 +15,10 @@ WORK = os.path.join(".tmp", "core-marks")
 CONTROLS = "boink:core.Controls"
 DEVICES = "boink:core.Controls+devices"
 FACTS = "boink:core.Facts"
-ASSET = "boink:core.Asset.open!"
-AUDIO = "boink:core.Audio.open!"
-TEXT = "boink:core.TextRaster"
-SAVES = "boink:core.Saves"
+ASSET = "boink:core.Asset.open!.media"
+AUDIO = "boink:core.Audio.open!.media"
+TEXT = "boink:core.TextRaster.media"
+SAVES = "boink:core.Saves.libmedia"
 RENDER = "boink:core.Render"
 GPU = "boink:core.GpuDevice.open!"
 MARKS = [CONTROLS, DEVICES, FACTS, ASSET, AUDIO, TEXT, SAVES, RENDER, GPU]
@@ -113,7 +113,7 @@ cases = [
     ("asset_open", TASK, 'Asset.open!(io, "a").is_ok()', {ASSET}),
     ("asset_of_bytes", TASK, "Asset.of_bytes!(io, [1]).is_ok()", {ASSET}),
     ("audio_open", TASK, "Audio.open!(io, []).is_ok()", {AUDIO}),
-    ("text_raster", TASK, 'TextRaster.raster!(io, { family: "a", weight: 400, px: 9, spread: 1, ink: Field, texts: ["a"] }).is_ok()', {TEXT}),
+    ("text_raster", TASK, 'TextRaster.raster!(io, { family: "a", weight: 400, px: 9, spread: 1, ink: Field, texts: ["a"], pairs: [] }).is_ok()', {TEXT}),
     ("text_font", TASK, 'TextRaster.font!(io, "a", ' + SLICE + ").is_ok()", {TEXT}),
     ("saves_read", TASK, 'Saves.read!(io, "a").is_ok()', {SAVES}),
     ("saves_write", TASK, 'Saves.write!(io, "a", [1]).is_ok()', {SAVES}),

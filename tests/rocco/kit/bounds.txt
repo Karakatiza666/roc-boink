@@ -2,13 +2,14 @@
 # wasm32 (tests/copies/run.sh). One row per case of copies.roc: <name> <allocs> <bytes> <largest>.
 # Both entity counts must give the same numbers.
 none 0 0 0
-# The three lists of the `Game.Spec` (stores, phases, huds), which the compiler makes again in
-# each turn when the spec is a field of another record. `cove_bare` names it directly.
-dots 3 328 176
+# `Kit.loop` holds the spec without the lists of its `Game.Spec`, which the kit has in a box.
+dots 0 0 0
+cove 0 0 0
+# A turn of the game's own that names its spec: the compiler makes the three lists (stores,
+# phases, huds) again in each turn.
 dots_arrival 3 328 176
-# With the list `groups` of the panel, which the compiler makes again too.
-dots_debug 4 368 176
-cove 3 648 528
 cove_arrival 3 648 528
 cove_own 3 648 528
 cove_bare 0 0 0
+# The list `groups` of the panel, which the compiler makes again in each turn.
+dots_debug 1 40 40

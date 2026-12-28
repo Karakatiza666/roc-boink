@@ -1174,6 +1174,7 @@ jobs:
             *.log
             .tmp/macos/media*.out
             .tmp/macos/media*.err
+          include-hidden-files: true
           retention-days: 7
 
   stubprobe:

@@ -377,7 +377,8 @@ message! = |read!, pending| {
 	while $bytes.len() < 4 {
 		$bytes = $bytes.concat(read!({})?)
 	}
-	at = |i| ($bytes.get(i) ?? 0).to_u64()
+	head = $bytes
+	at = |i| (head.get(i) ?? 0).to_u64()
 	length = at(0) + at(1) * 256 + at(2) * 65536 + at(3) * 16777216
 	while $bytes.len() < 4 + length {
 		$bytes = $bytes.concat(read!({})?)
