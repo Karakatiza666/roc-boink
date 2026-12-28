@@ -2,7 +2,8 @@
 //! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e). Steps:
 //!   zig build           build the Zig web hosts into platforms/web/targets/, and the audio wasm of
 //!                       the web platform into platforms/web/www/
-//!   zig build media-test  the unit tests of hostlib/media
+//!   zig build media-test  the unit tests of hostlib/media; -Dmedia-fuzz=N for longer fuzz runs
+//!   zig build media-libs  libboink_media (files, pictures, sounds and saves of the native hosts) for each target, into zig-out/media/
 //!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
 //!   zig build web-apps-1..3  a third of them each (ci.sh's steps apps-1..3); web-apps-stamp after them
 //!   zig build release   bundle roc-boink-core (packages/core), roc-boink-html (packages/html) and
@@ -593,6 +594,7 @@ pub fn build(b: *std.Build) void {
     const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
     test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
     addMediaTest(b, test_native);
+    addMediaLibs(b);
     // The native hosts' store (hostlib/store.zig; not in hostlib/root.zig): keys order, the
     // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
     const store_test = b.addTest(.{ .name = "hostlib-store", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = native, .link_libc = true }) });
@@ -2541,13 +2543,106 @@ fn addDecoders(b: *std.Build, module: *std.Build.Module) void {
 
 // The unit tests of hostlib/media on the build machine.
 fn addMediaTest(b: *std.Build, parent: *std.Build.Step) void {
-    const step = b.step("media-test", "Part of test-native: the Zig unit tests of hostlib/media, the sound mixer and decoders");
+    const step = b.step("media-test", "Part of test-native: the Zig unit tests of hostlib/media: files, pictures, saves, the sound mixer, decoders and device, and the service over them");
+    const options = b.addOptions();
+    options.addOption(usize, "fuzz_rounds", b.option(usize, "media-fuzz", "media-test: the damaged inputs for each decoder (default 2000)") orelse 2000);
     for ([_][]const u8{ "mixer", "decode" }) |name| {
         const module = b.createModule(.{ .root_source_file = b.path(b.fmt("hostlib/media/{s}.zig", .{name})), .target = b.graph.host });
         if (std.mem.eql(u8, name, "decode")) addDecoders(b, module);
         step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
     }
+    for ([_][]const u8{ "media", "image_test", "saves_test" }) |name| {
+        const module = mediaModule(b, name, b.graph.host, .Debug, null) orelse return;
+        module.addOptions("options", options);
+        const run = b.addRunArtifact(b.addTest(.{ .name = b.fmt("media-{s}", .{name}), .root_module = module }));
+        step.dependOn(&run.step);
+    }
     parent.dependOn(step);
+}
+
+/// A module over all of hostlib/media, with its C code. `sysroot`: the NDK's, for Android. Null until
+/// miniaudio is fetched.
+fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, sysroot: ?[]const u8) ?*std.Build.Module {
+    const t = target.result;
+    const strip: ?bool = if (root[0] == 'e') true else null;
+    const make = struct {
+        fn f(o: *std.Build, name: []const u8, r: std.Build.ResolvedTarget, mode: std.builtin.OptimizeMode, no_debug: ?bool) *std.Build.Module {
+            return o.createModule(.{
+                .root_source_file = o.path(o.fmt("hostlib/media/{s}.zig", .{name})),
+                .target = r,
+                .optimize = mode,
+                .pic = true,
+                // Android links it with no Zig compiler runtime (androidEngineLib).
+                .stack_check = false,
+                .strip = no_debug,
+                // A damaged file must give an error, and not stop the app at an overflow in C.
+                .sanitize_c = .off,
+            });
+        }
+    }.f;
+    const module = make(b, root, target, optimize, strip);
+    const decode = make(b, "decode", target, optimize, strip);
+    module.addImport("decode", decode);
+    module.addImport("mixer", make(b, "mixer", target, optimize, strip));
+    for ([_]*std.Build.Module{ module, decode }) |m| {
+        if (sysroot) |s| {
+            m.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{s}) });
+            m.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include/{t}-linux-android", .{ s, t.cpu.arch }) });
+        } else if (t.os.tag == .ios) {
+            // Zig has the libc headers of macOS. They are the same for iOS.
+            m.addSystemIncludePath(.{ .cwd_relative = b.pathResolve(&.{ std.fs.path.dirname(b.graph.zig_exe) orelse ".", "lib/libc/include/any-darwin-any" }) });
+        } else m.link_libc = true;
+        m.addIncludePath(b.dependency("stb", .{}).path("."));
+        m.addIncludePath(b.dependency("dr_libs", .{}).path("."));
+    }
+    // Only `boink_media_api` leaves the library, and the parts of the C files that nobody calls go.
+    const flags: []const []const u8 = &.{ "-Os", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections" };
+    decode.addCSourceFile(.{ .file = b.path("hostlib/media/decode.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = flags });
+    if (!t.os.tag.isDarwin()) {
+        module.addIncludePath((b.lazyDependency("miniaudio", .{}) orelse return null).path("."));
+        module.addCSourceFile(.{ .file = b.path("hostlib/media/device.c"), .flags = flags });
+    }
+    return module;
+}
+
+/// `libboink_media` of one target: hostlib/media behind the table `boink_media_api` (api.zig). A host
+/// takes it only into an app that uses core `Asset`, `Audio` or `Saves`. `.static` for Android and iOS,
+/// `.dynamic` for the hosts that load it. Null until miniaudio is fetched.
+fn mediaLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode, sysroot: ?[]const u8) ?*std.Build.Step.Compile {
+    const lib = b.addLibrary(.{ .linkage = linkage, .name = "boink_media", .root_module = mediaModule(b, "export", target, .ReleaseSafe, sysroot) orelse return null });
+    lib.link_function_sections = true;
+    lib.link_data_sections = true;
+    if (linkage == .dynamic) lib.link_gc_sections = true;
+    return lib;
+}
+
+/// `libboink_media` for each target of the native hosts, into zig-out/media/NAME/.
+fn addMediaLibs(b: *std.Build) void {
+    const step = b.step("media-libs", "Build libboink_media for each target of the native hosts into zig-out/media/ (Android needs the NDK, and is skipped without it)");
+    const ndk = b.graph.environ_map.get("ANDROID_NDK_HOME") orelse "/opt/android-sdk/ndk/27.2.12479018";
+    const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
+    const has_ndk = !std.meta.isError(std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}));
+    for ([_]struct { name: []const u8, triple: []const u8, linkage: std.builtin.LinkMode = .dynamic }{
+        .{ .name = "x86_64-linux", .triple = "x86_64-linux-gnu.2.31" },
+        .{ .name = "aarch64-linux", .triple = "aarch64-linux-gnu.2.31" },
+        .{ .name = "x86_64-windows", .triple = "x86_64-windows-gnu" },
+        .{ .name = "aarch64-macos", .triple = "aarch64-macos.15.0" },
+        .{ .name = "x86_64-macos", .triple = "x86_64-macos.15.0" },
+        .{ .name = "ios-arm64", .triple = "aarch64-ios.17.0", .linkage = .static },
+        .{ .name = "ios-arm64-simulator", .triple = "aarch64-ios.17.0-simulator", .linkage = .static },
+        .{ .name = "arm64-v8a", .triple = "aarch64-linux-android.28", .linkage = .static },
+        .{ .name = "x86_64", .triple = "x86_64-linux-android.28", .linkage = .static },
+    }) |x| {
+        const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x.triple }) catch unreachable);
+        const android = target.result.abi.isAndroid();
+        if (android and !has_ndk) {
+            step.dependOn(&b.addSystemCommand(&.{ "echo", b.fmt("[media-libs] SKIP {s}: no NDK sysroot at {s} (set ANDROID_NDK_HOME)", .{ x.name, sysroot }) }).step);
+            continue;
+        }
+        const lib = mediaLib(b, target, x.linkage, if (android) sysroot else null) orelse return;
+        step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), .{ .custom = b.fmt("media/{s}", .{x.name}) }, lib.out_filename).step);
+    }
 }
 
 /// `.static`: `libboink_gpu.a` (Android). `.dynamic`: the shared library that the macOS engine

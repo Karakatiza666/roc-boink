@@ -1,6 +1,12 @@
 // The sound device of Linux, Windows and Android for device.zig: miniaudio (public domain or MIT-0),
 // without its mixer and its decoders. LICENSES.md has its version and text.
 #include <stdlib.h>
+#ifndef _WIN32
+#include <dlfcn.h>
+// The sound libraries of the system stay loaded. libaaudio of Android has destructors for the threads
+// that used it, and a thread that ends after the library is gone would jump into nothing.
+#define dlclose(library) ((void)(library), 0)
+#endif
 
 #define MA_API static
 #define MA_NO_DECODING
@@ -24,7 +30,6 @@ static void quiet_alsa(const char *file, int line, const char *function, int err
 }
 
 static void silence_alsa(void) {
-    // It stays open, because the handler belongs to the loaded library.
     static void *library;
     if (!library && (library = dlopen("libasound.so.2", RTLD_NOW))) {
         int (*set)(void (*)(const char *, int, const char *, int, const char *, ...)) = dlsym(library, "snd_lib_error_set_handler");

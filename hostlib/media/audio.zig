@@ -586,7 +586,7 @@ const Queue = struct {
 
     fn head(q: *Queue, at: u64, kind: Kind, len: usize) void {
         const words: *[2]u32 = @ptrCast(@alignCast(q.bytes[at % size ..][0..8]));
-        words.* = .{ @intFromEnum(kind), @intCast(len) };
+        words.* = .{ @backingInt(kind), @intCast(len) };
     }
 
     /// The oldest record. `pop` ends its use.
@@ -595,7 +595,7 @@ const Queue = struct {
         if (at == q.written.load(.acquire)) return null;
         const words: *const [2]u32 = @ptrCast(@alignCast(q.bytes[at % size ..][0..8]));
         const len = words[1];
-        return .{ .kind = @enumFromInt(words[0]), .bytes = q.bytes[at % size + head_len ..][0..len], .total = head_len + std.mem.alignForward(u64, len, 8) };
+        return .{ .kind = @fromBackingInt(@intCast(words[0])), .bytes = q.bytes[at % size + head_len ..][0..len], .total = head_len + std.mem.alignForward(u64, len, 8) };
     }
 
     fn pop(q: *Queue, r: Record) void {
