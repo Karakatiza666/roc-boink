@@ -1,6 +1,11 @@
 ## The groups, sections and pages of the site, in order. The menus, the sidebars, previous and
 ## next, the exported URLs and the check of links come from this list.
 ##
+## The group `boink` is the language, which each platform has: the other groups are the platforms. A
+## reader chooses a platform, and reads its pages and those of `boink` as one list, its own first.
+## A page of `boink` has one address for all platforms. Which one is chosen is an attribute of
+## `<html>` (www/site.js), and CSS shows what is there for it (`data-for`, app.css).
+##
 ## A page is `(slug, title)`. It is in the list before it is written: it has no link and no URL
 ## until its file is there. `Written.pages` has the files; build.mjs makes it.
 import Written
@@ -561,10 +566,18 @@ Nav :: {}.{
 	start : Group -> Str
 	start = |g| (Nav.entries(g).find_first(|e| e.path != "")).map_ok(|e| e.path) ?? ""
 
+	## The group of the pages that each platform has.
+	shared : Str
+	shared = "boink"
+
+	platforms : List(Group)
+	platforms = Nav.docs.keep_if(|g| g.slug != Nav.shared)
+
 	## The rows of the two menus. The menus are live, so what they read is in the wasm: these are
-	## constants, which Roc makes when it compiles, so the pages of the groups stay out.
+	## constants, which Roc makes when it compiles, so the pages of the groups stay out. A platform
+	## of the docs counts its pages and the shared ones.
 	docs_rows : List(Row)
-	docs_rows = Nav.docs.map(to_row)
+	docs_rows = Nav.platforms.map(to_row).map(|r| { ..r, pages: r.pages + Nav.entries(Nav.group(Nav.shared)).len() })
 
 	tutorial_rows : List(Row)
 	tutorial_rows = Nav.tutorial.map(
@@ -605,15 +618,13 @@ Nav :: {}.{
 	params : List({ group : Str, slug : Str })
 	params = Nav.docs.join_map(Nav.entries).keep_if(|e| e.path != "" and e.path != "/").map(|e| { group: e.group, slug: e.slug })
 
-	## The written pages before and after a page in its group.
-	beside : Str -> { before : List(Entry), after : List(Entry) }
-	beside = |id| {
-		e = Nav.page(id)
-		all = Nav.entries(Nav.group(e.group))
-		at = all.find_first_index(|x| x.slug == e.slug) ?? 0
-		{
-			before: all.take_first(at).keep_if(|x| x.path != "").take_last(1),
-			after: all.drop_first(at + 1).keep_if(|x| x.path != "").take_first(1),
+	## The written pages before and after a page, for a reader of the platform `chosen`: its pages, then the shared ones. A page of another platform has no neighbors.
+	beside : Str, Str -> { before : List(Entry), after : List(Entry) }
+	beside = |id, chosen| {
+		all = Nav.entries(Nav.group(chosen)).concat(Nav.entries(Nav.group(Nav.shared))).keep_if(|x| x.path != "")
+		match all.find_first_index(|x| "${x.group}/${x.slug}" == id) {
+			Ok(at) => { before: all.take_first(at).take_last(1), after: all.drop_first(at + 1).take_first(1) }
+			Err(_) => { before: [], after: [] }
 		}
 	}
 }

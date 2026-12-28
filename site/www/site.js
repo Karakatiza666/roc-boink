@@ -1,8 +1,11 @@
-// What stands outside the app: the theme, and the mark of the place in "On this page". It is loaded
-// in the head and blocks, so the stored theme is there before the first paint, and the switch works
-// before the app has started. With no stored theme the system decides, in app.css.
+// What stands outside the app: the theme, the platform of the docs, and the mark of the place in "On
+// this page". It is loaded in the head and blocks, so the stored theme and platform are there before
+// the first paint, and the switch works before the app has started. With no stored theme the system
+// decides, in app.css; with no stored platform it is web.
 (() => {
   const html = document.documentElement;
+  // The path of the site, with no `/` at its end: this file is at its root.
+  const base = new URL('.', document.currentScript.src).pathname.replace(/\/$/, '');
   const key = 'boink-theme';
   try {
     const stored = localStorage.getItem(key);
@@ -20,6 +23,35 @@
   addEventListener('storage', (e) => {
     if (e.key === key) e.newValue ? (html.dataset.theme = e.newValue) : delete html.dataset.theme;
   });
+
+  // The platform: a page of one, /docs/<platform>/..., chooses it. A page for each platform keeps
+  // the choice of this tab, which another tab does not change; a new load takes the last one.
+  const platforms = ['web', 'blitz', 'dvui', 'macos', 'mobile'];
+  const platformKey = 'boink-platform';
+  const choose = () => {
+    const own = location.pathname.slice(base.length).match(/^\/docs\/([a-z]+)\//)?.[1];
+    if (!platforms.includes(own)) return;
+    html.dataset.platform = own;
+    try {
+      localStorage.setItem(platformKey, own);
+    } catch {}
+  };
+  try {
+    const stored = localStorage.getItem(platformKey);
+    if (platforms.includes(stored)) html.dataset.platform = stored;
+  } catch {}
+  choose();
+  // The router changes the address with `history`, and Back and Forward change it by themselves.
+  for (const name of ['pushState', 'replaceState']) {
+    const change = history[name];
+    history[name] = function (...args) {
+      change.apply(this, args);
+      choose();
+    };
+  }
+  addEventListener('popstate', choose);
+  // These two have no page of their own: the overview is at the start.
+  if (/^\/docs(\/boink)?\/?$/.test(location.pathname.slice(base.length))) location.replace(`${base}/${location.search}${location.hash}`);
 
   // The files of a lesson (lessons.mjs). They are in the page as coloured code, so a click on a name can
   // show another one at once; editor.js, which only these pages load, then puts an editor in the place

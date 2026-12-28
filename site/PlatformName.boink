@@ -1,0 +1,8 @@
+<script lang="roc" component>
+import Nav
+
+# The name of the chosen platform, on a page that each platform has: all names are in the page, and
+# CSS shows one (`data-for`, app.css).
+</script>
+
+{#each Nav.docs_rows as p (p.slug)}<span data-for={p.slug}>{p.name}</span>{/each}

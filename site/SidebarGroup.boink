@@ -1,0 +1,29 @@
+<script lang="roc" component>
+import Nav
+import Site
+
+# The pages of one group under its name (Sidebar.boink). The current one is a bar in the ink, from the
+# window's edge to the poster's. A page that is not written has no link and the soft colour.
+## `shown_for`: the platform that the list is for, on a shared page; else `""`.
+Props : { page : Str, of : Str, shown_for : Str }
+
+sections : Str -> List(Nav.Section)
+sections = |of| Nav.group(of).sections
+
+entries : Str, Str -> List(Nav.Entry)
+entries = |of, section| Nav.entries(Nav.group(of)).keep_if(|e| e.section == section)
+</script>
+
+<div data-for={shown_for}>
+	<h2 class="pt-4 text-head font-bold tracking-[-.02em] mid:pt-0 mid:pb-4">{Nav.group(of).name}</h2>
+	{#each sections(of) as s (s.name)}
+		<section class="border-b border-rule py-2 text-small mid:border-t mid:border-b-0 mid:pt-[7px] mid:pb-8">
+			<h3 class="font-bold mid:mb-2">{s.name}</h3>
+			<ul class="columns-2 gap-4 mid:columns-1">
+				{#each entries(of, s.name) as e (e.slug)}
+					{#if e.path == ""}<li class="break-inside-avoid py-2 text-soft mid:py-0">{e.title}</li>{:else if "${e.group}/${e.slug}" == page}<li class="[column-span:all]"><a href={Site.url(e.path)} aria-current="page" class="-mr-(--m) -ml-[calc(var(--m)+var(--side))] block bg-[linear-gradient(var(--ink),var(--ink))] bg-[length:100%_24px] bg-center bg-no-repeat pr-(--m) pl-[calc(var(--m)+var(--side))] py-2 font-bold text-bg hover:no-underline focus-visible:-outline-offset-3 focus-visible:outline-bg mid:-mr-(--g) mid:py-0">{e.title}</a></li>{:else}<li class="break-inside-avoid"><a href={Site.url(e.path)} class="block py-2 mid:py-0">{e.title}</a></li>{/if}
+				{/each}
+			</ul>
+		</section>
+	{/each}
+</div>

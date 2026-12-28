@@ -1,27 +1,26 @@
 <script lang="roc" component>
 import Nav
-import Site
+import SidebarGroup
 
-# All pages of the group. The current one is a bar in the ink, from the window's edge to the poster's.
-# A page that is not written has no link and the soft colour.
+# All pages of the docs for a platform: its own, then the shared ones. On a shared page the list of
+# each platform is there, and CSS shows the chosen one.
 Props : { page : Str }
 
-group : Str -> Nav.Group
-group = |page| Nav.group(Nav.page(page).group)
-
-entries : Str, Str -> List(Nav.Entry)
-entries = |page, section| Nav.entries(group(page)).keep_if(|e| e.section == section)
+## The platforms whose pages the list can show.
+owners : Str -> List({ slug : Str, of : Str })
+owners = |page| {
+	group = Nav.page(page).group
+	if group == Nav.shared {
+		Nav.docs_rows.map(|r| { slug: r.slug, of: r.slug })
+	} else {
+		[{ slug: group, of: "" }]
+	}
+}
 </script>
 
-<nav aria-label="Pages in {group(page).name}">
-	{#each group(page).sections as s (s.name)}
-		<section class="border-b border-rule py-2 text-small mid:border-t mid:border-b-0 mid:pt-[7px] mid:pb-8">
-			<h2 class="font-bold mid:mb-2">{s.name}</h2>
-			<ul class="columns-2 gap-4 mid:columns-1">
-				{#each entries(page, s.name) as e (e.slug)}
-					{#if e.path == ""}<li class="break-inside-avoid py-2 text-soft mid:py-0">{e.title}</li>{:else if "${e.group}/${e.slug}" == page}<li class="[column-span:all]"><a href={Site.url(e.path)} aria-current="page" class="-mr-(--m) -ml-[calc(var(--m)+var(--side))] block bg-[linear-gradient(var(--ink),var(--ink))] bg-[length:100%_24px] bg-center bg-no-repeat pr-(--m) pl-[calc(var(--m)+var(--side))] py-2 font-bold text-bg hover:no-underline focus-visible:-outline-offset-3 focus-visible:outline-bg mid:-mr-(--g) mid:py-0">{e.title}</a></li>{:else}<li class="break-inside-avoid"><a href={Site.url(e.path)} class="block py-2 mid:py-0">{e.title}</a></li>{/if}
-				{/each}
-			</ul>
-		</section>
+<nav aria-label="Pages of the docs">
+	{#each owners(page) as g (g.slug)}
+		<SidebarGroup page={page} of={g.slug} shown_for={g.of} />
 	{/each}
+	<SidebarGroup page={page} of={Nav.shared} shown_for="" />
 </nav>

@@ -82,7 +82,7 @@ The swap is not a second copy of the content. Two layers over the poster take no
 
 ## Header and menus
 
-The header scrolls away; "On this page" stays. A menu covers what lies under it, and nothing else on the page changes. It moves inside a box that stands at the header's lower edge and clips it, so that the edge is still while the menu slides. A menu has the page's columns: name, what it covers, number of pages. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
+The header scrolls away; "On this page" stays. A menu covers what lies under it, and nothing else on the page changes. It moves inside a box that stands at the header's lower edge and clips it, so that the edge is still while the menu slides. A menu has the page's columns: name, what it covers, number of pages. The Docs menu has the platforms, the Tutorial menu its tracks. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
 
 Escape closes a menu and gives the focus back to its button. A click outside and a link close it too. Without JavaScript a menu is open while it has the focus or the pointer. The theme is the system's until the reader switches it; `site.js` sets it before the first paint.
 
@@ -97,6 +97,12 @@ The search field covers the logo and the menu buttons while it has the focus, so
 The drawer is a modal `<dialog>` on the right, at most 360px wide, with at least 56px of the page beside it. It has what the line of the header has no room for: Search and GitHub. It is in the colours of the page, and the page beside it is under a layer of the counter-field at half strength. The panel slides and the layer fades, in and out, in 200 ms. On the way out the dialog stays modal until the time is over, as a browser other than Chromium cannot animate a dialog that closes. The search row closes the drawer at once and opens the field of the header. The close button stands where the burger is. With reduced motion the drawer and the field do not move. Without JavaScript the burger is a link to `#drawer`, and the search field is not shown.
 
 Icons are from `@swisspost/design-system-icons`, in the text colour, 24px (20px in the search field).
+
+## Platforms
+
+The docs are read for a platform: Web, Blitz, DVUI, MacOS or Mobile. The group `boink`, the language, is no choice of its own. The sidebar, the "All pages on" panel, previous and next, and the page counts of the Docs menu have the platform's pages and the shared ones as one list, the platform's first, each part under its name.
+
+A shared page has one address, `/docs/boink/<page>`. A page of a platform chooses the platform, and a shared page shows the last choice, web when there is none or no JavaScript. `www/site.js` puts it on `<html>` before the first paint, as it does the theme, and CSS shows what is there for it (`data-for`): the list of the platform, the crumb, the mark in the Docs menu, the link across the seam of the two lists. So the HTML of a shared page has the shared list once and the short list of each platform, and nothing changes after the load. A tab keeps its choice; another tab does not change it before a new load. `/docs` and `/docs/boink` go to the overview.
 
 ## Search
 

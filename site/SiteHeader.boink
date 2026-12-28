@@ -52,7 +52,7 @@ menu_button = |open| "relative z-10 h-16 px-2.5 text-body font-semibold mid:h-[7
 				menus = Menus.click(menus, Docs, e.kind)
 				search = Search.hide(search)
 			}}>Docs</button>
-		<Menu id="docs-menu" name="Docs" unit="Pages" rows={Nav.docs_rows} group={group} open={menus.shown == Docs} bind:menus={menus} />
+		<Menu id="docs-menu" name="Docs" unit="Pages" rows={Nav.docs_rows} group={group} remembered={group == Nav.shared} open={menus.shown == Docs} bind:menus={menus} />
 		<button type="button" id="tutorial-button" aria-expanded={menus.shown == Tutorial} aria-controls="tutorial-menu"
 			class={menu_button(menus.shown == Tutorial)}
 			onhover={|over| {
@@ -63,7 +63,7 @@ menu_button = |open| "relative z-10 h-16 px-2.5 text-body font-semibold mid:h-[7
 				menus = Menus.click(menus, Tutorial, e.kind)
 				search = Search.hide(search)
 			}}>Tutorial</button>
-		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group={track} open={menus.shown == Tutorial} bind:menus={menus} />
+		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group={track} remembered={Bool.False} open={menus.shown == Tutorial} bind:menus={menus} />
 		{#if menus.pending == Leaving}<boink:every ms="150" on={|_| menus = Menus.elapse(menus)} />{:else if menus.pending != Idle}<boink:every ms="80" on={|_| {
 			menus = Menus.elapse(menus)
 			if menus.shown != Closed { search = Search.hide(search) }

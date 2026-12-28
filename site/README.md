@@ -16,6 +16,10 @@ node serve.mjs     # http://127.0.0.1:8790/roc-boink/
 
 `build.mjs` makes the generated files (its top comment lists them), runs `boink build`, writes the index of the search, then runs `check.mjs` (links, anchors, missing pages, a page that the index lacks) and `search-test.mjs`. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs. While you write, run `node build.mjs --prepare` once and then `boink dev app.roc`: an edit of a page shows in the browser by itself. After a new page, a new code sample or a new Tailwind class, run `--prepare` again.
 
+Three tests need a browser, Playwright of `scripts/fetch-tools.sh`, so `build.mjs` does not run them. Each starts `serve.mjs` itself: `node search-browser-test.mjs`, `node poster-test.mjs` (no title runs out of the poster) and `node platform-test.mjs` (the platforms of the docs).
+
+The group `boink` of `Nav.roc` is the language, and the other groups are the platforms. A page of `boink` has one address; it shows the platform that the reader chose last (`www/site.js`), with that platform's pages before its own.
+
 The base path `/roc-boink`, the origin and the repository are in `Site.roc` only.
 
 ## Publish
