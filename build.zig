@@ -51,6 +51,7 @@
 //!   zig build -Dgpu wgpu-licenses  the license list of wgpu-native (scripts/wgpu-licenses.py, needs cargo) into zig-out/wgpu/THIRD_PARTY_LICENSES.md
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
+//!   zig build -Dgpu ios-wgpu  the static wgpu-native of both iOS slices into zig-out/ios/, with its headers and licenses
 //!   zig build ios-archive  examples/ios/counter as iOS and Linux archives, marked with `boink ios-retag`, checked (tests/ios/archive.py)
 //!   zig build ios-release-test  the roc-boink-ios release bundle on Linux, with fake host libraries and a fake xcrun (scripts/release-ios.sh self-test)
 //!   zig build ios-core-test  the Swift core of the iOS host (platforms/ios/host/Core, no SwiftUI) on Linux, against the shared parser (hostlib/anim)
@@ -905,6 +906,7 @@ pub fn build(b: *std.Build) void {
     addIosArchive(b, roc);
     addMacosLinux(b, roc);
     addMacosGpu(b);
+    addIosWgpu(b);
 }
 
 // ==================================================================== macOS engine adapter (T13)
@@ -1214,6 +1216,27 @@ fn addMacosGpu(b: *std.Build) void {
     if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallDirectory(.{ .source_dir = n, .install_dir = dir, .install_subdir = "" }).step);
 }
 
+/// `zig build -Dgpu ios-wgpu` installs the static wgpu-native of the pinned iOS zips beside the engine
+/// (zig-out/ios/lib/<slice>/), its headers into zig-out/ios/include/webgpu/ and its license list.
+fn addIosWgpu(b: *std.Build) void {
+    const step = b.step("ios-wgpu", "Install libwgpu_native.a for the iOS simulator and iOS devices into zig-out/ios/lib/<slice>/, with its headers and zig-out/ios/wgpu-native.md (needs -Dgpu and cargo)");
+    if (!gpuFlag(b)) {
+        step.dependOn(&b.addFail("ios-wgpu: give -Dgpu (it fetches wgpu-native, about 45 MB)").step);
+        return;
+    }
+    const slices = [_]struct { name: []const u8, entry: []const u8 }{
+        .{ .name = "ios-arm64-simulator", .entry = "wgpu_ios_aarch64_simulator" },
+        .{ .name = "ios-arm64", .entry = "wgpu_ios_aarch64" },
+    };
+    for (slices) |x| {
+        const dep = b.lazyDependency(x.entry, .{}) orelse continue;
+        step.dependOn(&b.addInstallFile(dep.path("lib/libwgpu_native.a"), b.fmt("ios/lib/{s}/libwgpu_native.a", .{x.name})).step);
+        // Every zip of the release has the same headers.
+        for ([_][]const u8{ "webgpu.h", "wgpu.h" }) |h| step.dependOn(&b.addInstallFile(dep.path(b.fmt("include/webgpu/{s}", .{h})), b.fmt("ios/include/webgpu/{s}", .{h})).step);
+    }
+    if (wgpuNotices(b)) |n| step.dependOn(&b.addInstallFile(n.path(b, "THIRD_PARTY_LICENSES.md"), "ios/wgpu-native.md").step);
+}
+
 // The Android platform's app archives (experiments/skip-cross-compile PLAN.md A3): Roc has no
 // Android target, so an app is an archive of a glibc target that NDK clang links (A0, A8).
 //   zig build android-archive  examples/android/counter with `boink build --target=T` for
@@ -1285,8 +1308,8 @@ fn addAnim(b: *std.Build) void {
 // docs/design/gpu-worker-design.md 6.8: hostlib/gpu/gpu.zig on wgpu-native (lazy entries wgpu_* of
 // build.zig.zon; only these steps fetch them).
 //   zig build -Dgpu gpu-zig-test   the handle table, owners, pipeline cache and wire forms (table.zig);
-//                            gpu.zig compiled for Linux arm64, both Android ABIs, macOS arm64 and
-//                            Windows x64; on a Linux x64 build host, gpu_test.zig linked with
+//                            gpu.zig compiled for Linux arm64, both Android ABIs, macOS arm64, iOS arm64
+//                            and Windows x64; on a Linux x64 build host, gpu_test.zig linked with
 //                            libwgpu_native.a: a doubling kernel and the other kinds on a Vulkan ICD.
 //                            ICD: VK_ICD_FILENAMES or VK_DRIVER_FILES when set, else the SwiftShader
 //                            ICD of tools/ms-playwright, else the system's (lavapipe on CI). No adapter:
@@ -1297,7 +1320,7 @@ fn addAnim(b: *std.Build) void {
 //   zig build -Dgpu gpu-present-x11 the present thread on an X11 window of an Xvfb (real swapchain)
 //   zig build -Dgpu wgpu-licenses  scripts/wgpu-licenses.py on the wgpu-native source at the tag (cargo)
 fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
-    const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS and Windows");
+    const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS, iOS and Windows");
     const unit = b.addRunArtifact(b.addTest(.{ .name = "gpu-table", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/table.zig"), .target = b.graph.host, .optimize = .debug }) }));
     unit.has_side_effects = true;
     step.dependOn(&unit.step);
@@ -1391,6 +1414,8 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
         .{ "aarch64-linux-android.28", "aarch64-linux-gnu" },
         .{ "x86_64-linux-android.28", "x86_64-linux-gnu" },
         .{ "aarch64-macos.13.0", "aarch64-macos.13.0" },
+        // Zig has no iOS headers.
+        .{ "aarch64-ios.17.0", "aarch64-macos.13.0" },
         .{ "x86_64-windows-gnu", "x86_64-windows-gnu" },
     }) |x| {
         const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x[0] }) catch unreachable);
@@ -1520,7 +1545,7 @@ var gpu_flag: ?bool = null;
 
 /// The option -Dgpu (read once: the Android steps and the GPU steps both ask).
 fn gpuFlag(b: *std.Build) bool {
-    if (gpu_flag == null) gpu_flag = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test, wgpu-licenses, dvui-gpu-surface, android-gpu-test, macos-gpu and macos-gpu-test") orelse false;
+    if (gpu_flag == null) gpu_flag = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test, wgpu-licenses, dvui-gpu-surface, android-gpu-test, macos-gpu, macos-gpu-test and ios-wgpu") orelse false;
     return gpu_flag.?;
 }
 
