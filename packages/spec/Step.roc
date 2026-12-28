@@ -1403,7 +1403,8 @@ Step := [
 		var $guard = 0.U64
 		while $guard < 8 {
 			$guard = $guard + 1
-			match ["Primary", "Control", "Alt", "Shift", "Meta"].find_first(|m| $rest.starts_with("${m}+") and $rest != "${m}+") {
+			rest = $rest
+			match ["Primary", "Control", "Alt", "Shift", "Meta"].find_first(|m| rest.starts_with("${m}+") and rest != "${m}+") {
 				Err(_) => break
 				Ok(modifier) => {
 					if $mods.contains(modifier) {

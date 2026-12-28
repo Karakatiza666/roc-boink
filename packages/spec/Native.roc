@@ -1249,10 +1249,11 @@ advance = |st, ms| {
 	var $ticks = 0.U64
 	while $st.now < stop {
 		periods = Dom.of($st.host).subscriptions().keep_if(|x| x.kind == "every").keep_oks(|x| U64.from_str(x.arg)).keep_if(|p| p > 0)
+		now = $st.now
 		tick = periods.fold(
 			stop + 1,
 			|m, p| {
-				t = ($st.now // p + 1) * p
+				t = (now // p + 1) * p
 				if (t < m) t else m
 			},
 		)
