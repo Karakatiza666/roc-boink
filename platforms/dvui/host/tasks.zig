@@ -2170,7 +2170,16 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
         // 138 `Gpu.wait!` of a list that `Gpu.send!` (136 with `num` 1 to 4) sent.
         138 => return if (gpuMutant("dvui-gpu-no-wait")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
-        139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
+        // core `Facts`: what this host can do. A fact that is 0 is left out.
+        158 => {
+            a.release();
+            var buf: [64]u8 = undefined;
+            const cores = std.Thread.getCpuCount() catch 0;
+            // Only a window has a pointer to lock (`oshooks_sdl.zig`).
+            const lock = if (with_window) "\npointer-lock 1" else "";
+            return answer(200, 0, std.fmt.bufPrint(&buf, "cores {d}{s}", .{ cores, lock }) catch unreachable, "");
+        },
+        139, 143...149, 153...157, 159 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");
@@ -2270,14 +2279,15 @@ fn workerWait(i: *Info, id: u64) Answer {
 }
 
 /// `await-work`: deliver job and GPU answers and run the tasks until no job and no GPU
-/// request is in flight.
+/// request is in flight. A wait for another size of a surface (129) has no end of its own, so
+/// it does not count.
 pub fn awaitWork() void {
     // Mail of the host's own (a post with no services) has no job in flight.
     gameArrival();
     if (mode == .sim) gpuFlush();
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
-        if (gpuInFlight()) {
+        if (gpuAnswerDue()) {
             // GPU answers first; a job in flight is polled between them.
             const r = gpuWaitReply(if (jobs.inFlight()) 10 else 20_000);
             if (r == 1) {
@@ -2287,14 +2297,17 @@ pub fn awaitWork() void {
             }
             if (!jobs.inFlight()) return fail("await-work: no GPU answer in 20 s", .{});
         }
-        switch (jobs.waitReply(if (gpuInFlight()) 10 else 20_000)) {
-            0 => if (!gpuInFlight()) return,
+        switch (jobs.waitReply(if (gpuAnswerDue()) 10 else 20_000)) {
+            0 => if (!gpuAnswerDue()) {
+                if (mode != .sim or !gpu_unflushed) return;
+                gpuFlush();
+            },
             1 => {
                 jobs.deliver();
                 gameArrival();
                 if (mode == .real) realSettle() else settle();
             },
-            else => if (!gpuInFlight()) return fail("await-work: no job answered in 20 s", .{}),
+            else => if (!gpuAnswerDue()) return fail("await-work: no job answered in 20 s", .{}),
         }
     }
     fail("await-work: more than {d} answers", .{MAX_TURNS});
@@ -2400,11 +2413,13 @@ fn gpuOpen() ?*anyopaque {
     return null;
 }
 
+const with_window = @hasDecl(@import("root"), "has_window") and @import("root").has_window;
+
 /// The DVUI GPU host (`main_dvui_gpu.zig`): gpu.zig is in the program, P draws the windows.
 const gpu_inproc = @hasDecl(@import("root"), "gpu_host");
 
 /// The plain window host (`window`): no GPU code, no `libboink_gpu`.
-const gpu_none = !gpu_inproc and @hasDecl(@import("root"), "has_window") and @import("root").has_window;
+const gpu_none = !gpu_inproc and with_window;
 /// The hosts that read pictures back for display (headless, spec): never the window hosts.
 const gpu_screen = !gpu_inproc and !gpu_none;
 
@@ -2482,6 +2497,7 @@ fn gpuCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
     a.release();
     if (ticket == 0) return answer(8, 0, "out of memory", "");
     gpu_waits.append(gpa, .{ .ticket = ticket, .task = i.id, .kind = kind, .num = num, .name = name }) catch oom();
+    if (kind == 129) gpu_unflushed = true;
     note("t{d} gpu {d}: asked", .{ i.serial, kind });
     while (true) {
         const n = gpuFind(ticket).?;
@@ -2725,7 +2741,14 @@ fn gpuInFlight() bool {
     return gpu_waits.items.len > 0 or gpu_shots.items.len > 0 or game.reads_out > 0;
 }
 
-/// A frame list went to the GPU thread since the last `gpuFlush`.
+/// `gpuInFlight` but for the waits for another size of a surface.
+fn gpuAnswerDue() bool {
+    for (gpu_waits.items) |w| if (w.kind != 129 or w.answer != null) return true;
+    return gpu_shots.items.len > 0 or game.reads_out > 0;
+}
+
+/// A frame list, a wait for a size or a new size went to the GPU thread since the last
+/// `gpuFlush`.
 var gpu_unflushed = false;
 
 /// A list with no read gives no answer, and its reports come when the thread ran it: a request
@@ -2785,6 +2808,7 @@ pub fn gpuSurface(name: []const u8, w: u32, h: u32, what: u32) void {
     if (comptime gpu_none) return;
     const g = gpu_svc orelse return;
     gpu_table.?.surface(g, name.ptr, name.len, null, w, h, what);
+    gpu_unflushed = true;
 }
 
 /// After a walk: a known surface with no live canvas of its name in `t` goes.
@@ -3016,7 +3040,9 @@ fn gameTurn(now: u64, arrival: bool) void {
     };
     const allocs = roc.frame_allocs;
     const bytes = roc.frame_bytes;
+    const start = if (spec_host) os.monoNs() else 0;
     const r = abi.roc_frame(E.Core.MODEL, args);
+    if (spec_host) frame_stats.cpu_ns = os.monoNs() - start;
     E.Core.MODEL = r.model;
     reclaim(&game.events, args.events);
     reclaim(&game_fixed, args.fixed);

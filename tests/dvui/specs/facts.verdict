@@ -1,0 +1,6 @@
+test "Facts: what the host can do"
+ok 1 host "sim"
+ok 2 click css "#read"
+ok 3 until 20 expect-text css "#log" "cores yes lock no audio no; 143 is 3"
+ok 4 expect-law
+passed 4 of 4

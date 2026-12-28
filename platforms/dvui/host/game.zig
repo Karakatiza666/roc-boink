@@ -162,7 +162,7 @@ pub const State = struct {
         var it = commands.Iterator.init(list) catch return;
         while (it.next() catch return) |r| {
             const cmd = commands.decode(r) catch continue;
-            if (cmd == .read) s.reads_out += 1;
+            if (cmd == .read or cmd == .time_sections) s.reads_out += 1;
         }
     }
 
@@ -176,6 +176,9 @@ pub const State = struct {
 /// (it has a record for the GPU, or it is broken and the thread reports it). Posts go only from
 /// a list that the replay can run: none from a broken one or from a render pass in an arrival
 /// list (R12, T5).
+///
+/// A port from `host_port` up is a service of the host (core `Audio`, `Controls`). This host has
+/// none, so its posts are dropped with no mail and no report.
 ///
 /// One walk of the list (perf-010 P11): the first `max_held` posts are held and given after it;
 /// only a list with more posts is walked a second time.
@@ -193,7 +196,7 @@ pub fn route(list: []const u8, arrival: bool, sink: anytype) bool {
             continue;
         }
         switch (commands.decode(r) catch return true) {
-            .post => |p| {
+            .post => |p| if (p.port < host_port) {
                 if (n < max_held) {
                     held[n] = p;
                     n += 1;
@@ -210,12 +213,14 @@ pub fn route(list: []const u8, arrival: bool, sink: anytype) bool {
     it = commands.Iterator.init(list) catch return true;
     while (it.next() catch return true) |r| {
         switch (commands.decode(r) catch return true) {
-            .post => |p| sink.post(p.port, p.stamp, p.data),
+            .post => |p| if (p.port < host_port) sink.post(p.port, p.stamp, p.data),
             else => {},
         }
     }
     return gpu;
 }
+
+const host_port: u32 = 0x80000000;
 
 const Post = @FieldType(commands.Cmd, "post");
 /// The posts that `route` holds in its one walk.
@@ -280,6 +285,27 @@ fn postList(n: u32, tail: []const u32) !std.ArrayList(u8) {
     }
     for (tail) |w| try putWord(&l, w);
     return l;
+}
+
+test "route: a post to a host service goes nowhere, in one walk or two" {
+    for ([_]u32{ 1, max_held + 1 }) |n| {
+        var l = try postList(n, &.{ 0x0601 | 5 << 16, host_port, 0, 0, 0, 0x0601 | 5 << 16, 0xFFFFFFFF, 0, 0, 0, 0x0601 | 5 << 16, host_port - 1, 0, 0, 0 });
+        defer l.deinit(std.testing.allocator);
+        var sink: TestSink = .{};
+        defer sink.ports.deinit(std.testing.allocator);
+        try std.testing.expect(!route(l.items, false, &sink));
+        try std.testing.expectEqual(@as(usize, n + 1), sink.ports.items.len);
+        try std.testing.expectEqual(host_port - 1, sink.ports.items[n]);
+    }
+}
+
+test "sent: a `ReadBuffer` and a `TimeSections` each have one answer" {
+    var l: std.ArrayList(u8) = .empty;
+    defer l.deinit(std.testing.allocator);
+    for ([_]u32{ 1, 0x0402 | 4 << 16, 9, 0, 0, 0x0208 | 8 << 16, 1, 0, 0, 4, 1, 0, 0, 0x0401 | 2 << 16, 0 }) |w| try putWord(&l, w);
+    var s: State = .{};
+    s.sent(l.items);
+    try std.testing.expectEqual(@as(u32, 2), s.reads_out);
 }
 
 test "route: the posts in order, in one walk or two; none from a broken list" {

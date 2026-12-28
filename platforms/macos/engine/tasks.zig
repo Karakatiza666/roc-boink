@@ -595,6 +595,7 @@ fn waitStatus(ok: bool) Answer {
     return answer(if (ok) 200 else 2, 0, "");
 }
 
+extern fn sysconf(name: c_int) c_long;
 extern fn boink_host_pointer(what: u32, id: u64) void;
 
 /// `Host.call!` (DESIGN 5.3). Borrows `text` and `body`; the caller drops both arguments.
@@ -756,7 +757,14 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // 136 `Gpu.submit!` and `Gpu.send!`, 137 `Gpu.limits!` and 138 `Gpu.wait!` go with them.
         120...131, 136...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
         // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
-        132...135, 139, 143...149, 153...159 => return answer(3, 0, not_here),
+        132...135, 139, 143...149, 153...157, 159 => return answer(3, 0, not_here),
+        // core `Facts`: what the host can do. A fact that is 0 is left out.
+        158 => {
+            var buf: [64]u8 = undefined;
+            const mobile = builtin.abi.isAndroid() or builtin.os.tag == .ios;
+            const cores = @max(sysconf(if (builtin.os.tag.isDarwin()) 58 else 84), 0);
+            return answer(200, 0, std.fmt.bufPrint(&buf, "cores {d}\n{s} 1", .{ cores, if (mobile) "touch-first" else "pointer-lock" }) catch unreachable);
+        },
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });

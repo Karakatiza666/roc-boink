@@ -82,6 +82,29 @@ fn submit(s: *anyopaque, kind: u32, num: u64, text: [*]const u8, text_len: usize
     return hostOf(s).svc.submit(kind, num, text[0..text_len], body[0..body_len], scope) catch 0;
 }
 
+/// A `submit_owned` in the queue.
+const Owned = struct {
+    release: api.Release,
+    ctx: ?*anyopaque,
+    token: u64,
+
+    fn done(ctx: ?*anyopaque, _: u64) void {
+        const o: *Owned = @ptrCast(@alignCast(ctx.?));
+        const x = o.*;
+        heap.destroy(o);
+        x.release(x.ctx, x.token);
+    }
+};
+
+fn submitOwned(s: *anyopaque, kind: u32, num: u64, text: [*]const u8, text_len: usize, body: [*]const u8, body_len: usize, scope: u64, release: api.Release, ctx: ?*anyopaque, token: u64) callconv(.c) u64 {
+    const o = heap.create(Owned) catch return 0;
+    o.* = .{ .release = release, .ctx = ctx, .token = token };
+    return hostOf(s).svc.submitHeld(kind, num, text[0..text_len], body[0..body_len], scope, .{ .ctx = o, .release = &Owned.done, .token = 0 }) catch {
+        heap.destroy(o);
+        return 0;
+    };
+}
+
 fn take(s: *anyopaque, ticket: u64, out: *api.Answer) callconv(.c) u32 {
     const a = hostOf(s).svc.take(ticket) orelse return 0;
     out.* = .{ .status = a.status, .num = a.num, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
@@ -148,4 +171,5 @@ pub export const boink_gpu_api: api.Api = .{
     .screen = &screen,
     .frame_list = &frameList,
     .take_frame = &takeFrame,
+    .submit_owned = &submitOwned,
 };

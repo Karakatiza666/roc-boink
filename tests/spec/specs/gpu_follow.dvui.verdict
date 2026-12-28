@@ -1,0 +1,27 @@
+test "GPU follow: the textures of a frame loop have the size of the surface in each frame"
+ok 1 host "sim"
+ok 2 host "gpu-surface" "board" "64" "48"
+ok 3 click css "#start"
+ok 4 await-work
+ok 5 advance 300
+ok 6 await-work
+ok 7 advance 300
+ok 8 await-work
+ok 9 advance 300
+ok 10 await-work
+ok 11 advance 300
+ok 12 await-work
+ok 13 until 20 expect-text css "#seen" "sizes 64x48; wrong 0; reports 0; times yes"
+ok 14 click css "#wider"
+ok 15 host "gpu-surface" "board" "size" "128" "48"
+ok 16 advance 300
+ok 17 await-work
+ok 18 advance 300
+ok 19 await-work
+ok 20 advance 300
+ok 21 await-work
+ok 22 advance 300
+ok 23 await-work
+ok 24 until 20 expect-text css "#seen" "sizes 64x48, 128x48; wrong 0; reports 0; times yes"
+ok 25 expect-law
+passed 25 of 25
