@@ -1,0 +1,9 @@
+/* url(./files/no-comment.woff2) */
+@charset "utf-8";
+@import "./base.css";
+@font-face {
+	font-family: "Acme Type";
+	src: url(./files/type.ttf?v=1#iefix) format("truetype"), url("files/type.woff") format("woff");
+}
+.acme-type { font-family: "Acme Type"; background: url( 'mark.svg' ) no-repeat; }
+.acme-type::after { content: "url(./files/no-string.png)"; mask: url(#own); }

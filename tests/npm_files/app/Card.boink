@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Props : { src : Str }
+</script>
+
+<img id="card" src={src} alt="">

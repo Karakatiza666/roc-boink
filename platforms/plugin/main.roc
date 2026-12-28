@@ -50,6 +50,7 @@ platform ""
 
 import plugin.BoinkPlugin exposing [Batch, Diag, Emitted, Env, Input, Op, Opt, Output, Started, Tool, Use]
 import plugin.Build
+import plugin.Npm
 import plugin.Web
 import Host
 
@@ -76,6 +77,11 @@ UpdateRequest : { plugin : Str, paths : List(Str) }
 BatchRequest : { plugin : Str, name : Str, files : List(Str), blobs : List(U64) }
 
 JoinRequest : { plugin : Str, facts : List({ name : Str, facts : Str }) }
+
+## The requests that not every version of this platform knows. The reply to `configure` lists
+## them, and boink sends no such request that is not in the list.
+ops : List(Str)
+ops = ["npm"]
 
 ## A plugin as the reply to `configure` lists it. An `Exe` entry also has its file, its
 ## pinned `sha256` and its options as a JSON object (text); boink runs it itself.
@@ -140,6 +146,7 @@ main_for_host! = |_version| {
 				Ok({ op: "emit" }) => write!(emit!($started, line))
 				Ok({ op: "join" }) => write!(join($started, line))
 				Ok({ op: "web" }) => Host.write_line!(web_reply(build.web))
+				Ok({ op: "npm" }) => Host.write_line!(npm_reply(build.npm))
 				Ok({ op: "finish" }) => {
 					Host.write_line!(Encoding.Json.to_str({ ok: Bool.True }))
 					$done = Bool.True
@@ -171,6 +178,16 @@ web_reply = |w| {
 }
 
 expect web_reply(Web.site("dist").base("/docs")) == "{\"base\":\"/docs\",\"exports\":false,\"ok\":true,\"origin\":\"\",\"path\":\"dist\",\"shape\":\"site\",\"urls\":\"path\"}"
+
+## The reply line of `npm`: the program and the packages of the app's `Build.roc` (`Npm`).
+npm_reply : Npm -> Str
+npm_reply = |n| {
+	p = n.parts()
+	Encoding.Json.to_str({ ok: Bool.True, tool: p.tool, list: p.list })
+}
+
+expect npm_reply(Pnpm([{ name: "uplot", version: "1.6.32" }])) == "{\"list\":[{\"name\":\"uplot\",\"version\":\"1.6.32\"}],\"ok\":true,\"tool\":\"pnpm\"}"
+expect npm_reply(None) == "{\"list\":[],\"ok\":true,\"tool\":\"\"}"
 
 ## `configure` of every plugin of the list, in order: the reply, and the started plugins.
 ## The first plugin whose `configure` fails stops it.
@@ -231,7 +248,7 @@ configure = |line| {
 				}
 			}
 			if $error == "" {
-				(Encoding.Json.to_str({ ok: Bool.True, plugins: $infos }), $started)
+				(Encoding.Json.to_str({ ok: Bool.True, plugins: $infos, ops }), $started)
 			} else {
 				($error, none)
 			}
@@ -382,9 +399,9 @@ join = |started, line| {
 needed : Try(List(Op), List(Diag)) -> WithBytes
 needed = |got|
 	match got {
-		Ok(ops) => {
-			line: Encoding.Json.to_str({ ok: Bool.True, ops: ops.map(|o| { tool: o.tool, args: o.args }), blobs: ops.map(|o| o.input.len()) }),
-			blobs: ops.map(|o| o.input),
+		Ok(runs) => {
+			line: Encoding.Json.to_str({ ok: Bool.True, ops: runs.map(|o| { tool: o.tool, args: o.args }), blobs: runs.map(|o| o.input.len()) }),
+			blobs: runs.map(|o| o.input),
 		}
 		Err(diags) => without_bytes(refused(diags))
 	}

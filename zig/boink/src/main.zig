@@ -28,6 +28,7 @@
 //!   boink dev [dev options] [build options] [app.roc]   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const builtin = @import("builtin");
 const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
@@ -57,6 +58,8 @@ const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const bundlem = @import("bundle.zig");
+const npmm = @import("npm.zig");
+const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const exportm = @import("export.zig");
 const rebuild = @import("rebuild.zig");
@@ -74,8 +77,9 @@ pub const parse = @import("parse.zig");
 
 const usage =
     "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
-    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
+    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
+    \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
@@ -116,6 +120,8 @@ const Ctx = struct {
     /// What a web build writes: the `web` of the app's `Build.roc` (RT16a), checked; the
     /// default (a site in `dist`, base `/`, Path URLs) when it has none.
     web: pluginm.Web = .{},
+    /// `Build.roc` has the field `npm`: boink installs the packages of the app.
+    build_npm: bool = false,
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
@@ -160,6 +166,12 @@ const Ctx = struct {
     near_name: bool = false,
     /// The component files that the templates use (jsfile.zig), for `boink check`.
     js_files: std.ArrayList([]const u8) = .empty,
+    /// The files of npm packages that the templates name (pkgfile.zig); null: none so far.
+    npm: ?*pkgfilem.Store = null,
+    /// The templates that compile are of a package with templates (GM1).
+    in_package: bool = false,
+    /// `web` is that of `Build.roc`.
+    web_known: bool = false,
     /// The module and source name of the next `compileText`, when not its file's (RT3).
     compile_as: ?struct { module: []const u8, file: []const u8 } = null,
     /// `stageAt`: from the copy to the app (`../../`), for the `import "file"` lines of templates.
@@ -524,16 +536,18 @@ fn loadWeb(ctx: *Ctx) !bool {
         else => return e,
     }) orelse return false;
     defer loaded.finish();
-    setWeb(ctx, loaded.web);
+    setBuild(ctx, loaded);
     return true;
 }
 
 const Statics = struct { app: staticm.App, found: staticm.Result };
 
-/// What a web build writes, from `Build.roc`.
-fn setWeb(ctx: *Ctx, web: pluginm.Web) void {
-    ctx.web = web;
-    if (web.exports) ctx.exports = true;
+/// What `Build.roc` says about the web build and the packages.
+fn setBuild(ctx: *Ctx, loaded: runnerm.Loaded) void {
+    ctx.web = loaded.web;
+    ctx.web_known = true;
+    if (loaded.web.exports) ctx.exports = true;
+    ctx.build_npm = loaded.npm != null;
 }
 
 /// The app being checked, for NEAR NAME (near.zig `belongs`): none when its file is a package.
@@ -610,7 +624,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
-    setWeb(ctx, loaded.web);
+    setBuild(ctx, loaded);
     var table = try pluginTable(ctx) orelse return 1;
     const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
@@ -670,7 +684,7 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
     defer if (loaded) |l| l.finish();
     if (loaded) |l| {
         ctx.plugins = l.plugins;
-        setWeb(ctx, l.web);
+        setBuild(ctx, l);
         if (!ctx.exports) return text;
     }
     const all = try staticApp(ctx, app, file, null) orelse return null;
@@ -870,7 +884,7 @@ fn boinkFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
         if (e.kind == .file or e.kind == .sym_link) if (std.mem.endsWith(u8, e.name, ".boink"))
             try files.append(ctx.a, if (std.mem.eql(u8, dir_path, ".")) try ctx.a.dupe(u8, e.name) else try std.fs.path.join(ctx.a, &.{ dir_path, e.name }));
     }
-    std.mem.sort([]const u8, files.items, {}, lessStr);
+    sortm.texts(files.items);
     return files;
 }
 
@@ -883,10 +897,6 @@ fn sameFile(ctx: *Ctx, path: []const u8, data: []const u8) !bool {
 fn writeIfChanged(ctx: *Ctx, path: []const u8, data: []const u8) !void {
     if (try sameFile(ctx, path, data)) return;
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = data });
-}
-
-fn lessStr(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.lessThan(u8, x, y);
 }
 
 fn compileFile(ctx: *Ctx, path: []const u8) !?gen.Output {
@@ -909,6 +919,57 @@ fn filePrefix(ctx: *Ctx, file: []const u8) ![]const u8 {
     const from = try std.fmt.allocPrint(ctx.a, "{s}{s}/", .{ ctx.file_prefix, dir });
     if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, from, std.fs.path.sep, '/');
     return from;
+}
+
+/// The files of packages that the app names, for the directory `app_dir`.
+fn npmStore(ctx: *Ctx, app_dir: []const u8) !*pkgfilem.Store {
+    if (ctx.npm) |s| return s;
+    const s = try ctx.a.create(pkgfilem.Store);
+    s.* = .{ .a = ctx.a, .io = ctx.io, .app_dir = app_dir, .mode = if (ctx.web.shape == .single) .single else .site };
+    ctx.npm = s;
+    return s;
+}
+
+/// For a template with a path of a package: the store, and the base of the site, which `boink emit --app=`
+/// has not read yet. `file`: the template, or what a plugin made it from, from `app_dir`. Null after a message.
+fn npmFiles(ctx: *Ctx, app_dir: []const u8, file: []const u8) !?pkgfilem.Files {
+    if (!ctx.web_known and !try loadWeb(ctx)) return null;
+    const dir = try ctx.a.dupe(u8, std.fs.path.dirname(file) orelse "");
+    if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, dir, std.fs.path.sep, '/');
+    const prefix = try sitem.prefixOf(ctx.a, ctx.web, devm.hasRoutes(ctx.io, app_dir));
+    return .{ .store = try npmStore(ctx, app_dir), .dir = dir, .prefix = try bundlem.cat(ctx.a, &.{ prefix, sitem.boink_dir, "/" }), .package = ctx.in_package };
+}
+
+/// The files of packages that the templates of a build name, a line for each: the URL's name, a tab and the
+/// path. `boink site` puts them into the site, and `boink dev` watches them (dev.zig `watchOf`).
+fn writeNpmList(ctx: *Ctx, dir: []const u8) !bool {
+    const path = try std.fs.path.join(ctx.a, &.{ dir, devm.npm_file });
+    var text: std.ArrayList(u8) = .empty;
+    if (ctx.npm) |s| for (s.files.items) |f| try text.appendSlice(ctx.a, try bundlem.cat(ctx.a, &.{ f.name, "\t", f.path, "\n" }));
+    if (text.items.len == 0) {
+        Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
+        return false;
+    }
+    try writeIfChanged(ctx, path, text.items);
+    return true;
+}
+
+/// `boink site`: the files of packages that the templates named in the build of the wasm. False after a
+/// message.
+fn readNpmList(ctx: *Ctx, app_dir: []const u8, name: []const u8, dev: bool) !bool {
+    const path = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name, devm.npm_file });
+    const text = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(16 << 20)) catch return true;
+    const s = try npmStore(ctx, app_dir);
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |l| {
+        const tab = std.mem.indexOfScalar(u8, l, '\t') orelse continue;
+        if (tab == 0) continue;
+        // `boink dev` builds again when the file changed.
+        if (try s.again(l[tab + 1 ..], l[0..tab]) or dev) continue;
+        try ctx.err.appendSlice(ctx.a, try bundlem.cat(ctx.a, &.{ "boink: ", l[tab + 1 ..], " changed after the build of the wasm: build the app again\n" }));
+        return false;
+    }
+    return true;
 }
 
 /// Compile the template `src`, named `path` (`Foo.boink`, the module name), whose sibling
@@ -938,13 +999,23 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer for (d.items.items) |m| {
         if (std.mem.eql(u8, m.title, near.title)) ctx.near_name = true;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const npm: ?pkgfilem.Files = if (pkgfilem.mayName(src)) try npmFiles(ctx, dir, if (up) |u| u.map.source orelse "" else base) orelse return null else null;
+    defer if (ctx.npm) |s| {
+        _ = s.take();
+    };
+    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
         },
         else => return e,
     };
+    if (ctx.npm) |s| {
+        // Of the stylesheets that the files of this template name.
+        const said = s.take();
+        try ctx.err.appendSlice(ctx.a, said.text);
+        if (said.errors > 0) return null;
+    }
     try checkUses(ctx, sc, dir, src, &d);
     if (d.out.items.len > 0) try ctx.err.appendSlice(ctx.a, d.out.items);
     if (d.errors > 0) return null;
@@ -1413,7 +1484,7 @@ fn withApp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !?[]const [:0
     try ctx.err.appendSlice(ctx.a, found.line);
     if (found.path == null) {
         const tail: []const u8 = if (std.mem.eql(u8, sub, "run")) " [app args]" else "";
-        try ctx.err.print(ctx.a, "usage: boink {s} [--roc=<roc>] [--target=<target>] [roc options] [app.roc]{s}\n", .{ sub, tail });
+        try ctx.err.print(ctx.a, "usage: boink {s} [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc]{s}\n", .{ sub, tail });
         return null;
     }
     if (found.line.len == 0) return args;
@@ -1765,6 +1836,8 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         .statics = statics,
         .dynamics = dynamics,
         .check = plan.check,
+        .npm = ctx.npm,
+        .build_npm = ctx.build_npm,
     };
     if (ctx.web.exports) {
         const done = try endExport(ctx, true) orelse return 1;
@@ -1882,6 +1955,7 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (!try loadWeb(ctx)) return 1;
     ctx.target = schemam.forApp(src);
     if (!try loadRoutes(ctx, app_dir)) return 1;
+    if (!try readNpmList(ctx, app_dir, std.fs.path.stem(app), dev != null)) return 1;
     if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = true });
     const plan: SitePlan = .{ .args = &.{try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{app}, 0)}, .app = app, .app_dir = app_dir, .wasm = file, .check = check };
     // That wasm has all of the content.
@@ -1922,6 +1996,8 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
         .statics = if (ctx.routes) |t| t.statics else null,
         .check = plan.check,
         .dev = true,
+        .npm = if (ctx.web.shape == .single) null else ctx.npm,
+        .build_npm = ctx.build_npm,
     });
     try ctx.err.appendSlice(ctx.a, made.messages);
     try devm.writeSources(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ plan.app_dir, ".boink", std.fs.path.stem(plan.app) }), made.sources, made.errors > 0);
@@ -1944,6 +2020,8 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
         if (made.sitemap) try names.append(ctx.a, "sitemap.xml");
         try sitem.writeChanged(ctx.a, ctx.io, pages_dir, made.files, names.items);
     } else cwd.deleteTree(ctx.io, pages_dir) catch {};
+    const npm_dir = try std.fs.path.join(ctx.a, &.{ site, sitem.dev_npm_dir });
+    if (made.npm.len > 0) try sitem.writeChanged(ctx.a, ctx.io, npm_dir, made.files, made.npm) else cwd.deleteTree(ctx.io, npm_dir) catch {};
     // The base last: the dev server reads it with the files of this build.
     try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, "base" }), .data = ctx.web.base });
     return 0;
@@ -1956,6 +2034,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var tail: []const []const u8 = &.{};
     var dev_keep = false;
     var no_plugins = false;
+    var locked = false;
     var check_stage = std.mem.eql(u8, sub, "check");
     var user_dep = false;
     var headless = false;
@@ -1972,6 +2051,10 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         }
         if (std.mem.eql(u8, x, "--no-plugins")) {
             no_plugins = true;
+            continue;
+        }
+        if (std.mem.eql(u8, x, "--locked")) {
+            locked = true;
             continue;
         }
         // `boink build --check`: the check stage of a web app (stage.zig).
@@ -2076,7 +2159,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
-    setWeb(ctx, loaded.web);
+    setBuild(ctx, loaded);
+    if (!no_plugins and !try npmm.prepare(ctx.a, ctx.io, &ctx.err, .{ .app_dir = app_dir, .wanted = loaded.npm, .env = ctx.env, .locked = locked, .remind = ctx.site != null and !dev_keep })) return 1;
     const site = ctx.site != null;
     if (ctx.site) |plan| if (ctx.web.exports) {
         // `boink dev` elsewhere shows the app as without `.export`.
@@ -2216,10 +2300,15 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
-    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir)) {
-        const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check });
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
+        const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
         if (b.errors > 0) return 1;
+    }
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.target == &schemam.html) {
+        const said = try sitem.checkWww(ctx.a, ctx.io, app_dir);
+        try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+        if (said.errors > 0) return 1;
     }
     if (!std.mem.eql(u8, sub, "run")) return code;
     // roc check exits 2 for warnings only; roc run runs the app then too.
@@ -3041,6 +3130,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try keep.put(ctx.a, roc_name, {});
         try st.made.put(ctx.a, roc_name, .{ .plugin = m.plugin });
     };
+    // After an error too: `boink dev` waits for a file that is missing.
+    if (at == null and try writeNpmList(ctx, dir)) try keep.put(ctx.a, devm.npm_file, {});
     if (failed) {
         if (ctx.err.items.len == told) try ctx.err.appendSlice(ctx.a, unread);
         return null;
@@ -3091,6 +3182,9 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             const own_dir = ctx.app_dir;
             ctx.app_dir = null;
             defer ctx.app_dir = own_dir;
+            const in_package = ctx.in_package;
+            ctx.in_package = true;
+            defer ctx.in_package = in_package;
             const child = try stageAt(ctx, pk.dir, pk.key, pk_boinks.items, &.{}, null, .{
                 .dir = sub,
                 .prefix = child_prefix,
@@ -4487,6 +4581,9 @@ test {
     _ = @import("site.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
+    _ = @import("pkgfile.zig");
+    _ = npmm;
+    _ = sortm;
     _ = @import("macosgpu.zig");
     _ = @import("dvuigpu.zig");
     _ = @import("dvuidev.zig");
