@@ -69,12 +69,12 @@ step = |world, input| {
 out : Game.World -> Frame.Out
 out = |world| {
 	commands =
-		if (!world.send) {
+		if !world.send {
 			[]
 		} else {
 			match (world.buffers.first(), world.pipes.first()) {
 				(Ok(b), Ok(p)) => Encoder.new({}).dispatch(p, 4, 1).bind(b.id).read_buffer(b, 0, 16, { tag: 1, stamp: world.vsyncs }).bytes()
-				_ => Encoder.new({}).mark("frame").bytes()
+				_ => Encoder.new({}).mark("frame").time_sections({ tag: 2, stamp: 0 }).bytes()
 			}
 		}
 	{ commands, changed: 0, run: if (world.paused) Idle else Continue, on_arrival: world.waiting }
