@@ -2,6 +2,7 @@ app [Model, main] {
 	assets: "../../../.tmp/rocconstein/packages/assets/main.roc",
 	core: "../../../packages/core/main.roc",
 	cpu: "../../../.tmp/rocconstein/packages/phys-cpu/main.roc",
+	debug: "../../../.tmp/rocconstein/packages/debug/main.roc",
 	draw: "../../../.tmp/rocconstein/packages/draw/main.roc",
 	gltf: "../../../.tmp/rocconstein/packages/gltf/main.roc",
 	game: "../../../.tmp/rocconstein/packages/game/main.roc",
@@ -18,8 +19,10 @@ app [Model, main] {
 
 import core.Frame
 import core.Lens
+import debug.Debug
 import pf.App
 import rocco.Kit
+import text.Book
 import Cove
 import Dots
 import Fake
@@ -31,6 +34,7 @@ import Fake
 # | Case | A turn |
 # | --- | --- |
 # | dots | the loop of `Kit.loop` with the 2D game, and an entity that dies and one that comes |
+# | dots_debug | `dots` with a debug panel that is closed |
 # | cove | the same with the 3D game: physics, models, sound, rumble |
 # | dots_arrival, cove_arrival | an arrival turn with a step |
 # | cove_own | a turn of the game: `Kit.step`, a record in `enc`, `Kit.show` |
@@ -76,6 +80,27 @@ cove : Case
 cove = |m, fixed, now| {
 	mail = m.mail
 	next = Frame.run(cove_loop, m, { fixed, events: [], readbacks: [], mail }).model
+	{ ..next, now }
+}
+
+panel_spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+panel_spec = {
+	canvas: "board",
+	picture: Dots.spec.picture,
+	keys: Dots.spec.keys,
+	game: Dots.spec.game,
+	start: Dots.spec.start,
+	show: Dots.spec.show,
+	debug: Kit.debug({ probes: [Debug.entities("rocks", |w| w.rocks)], knobs: [], groups: ["ways"] }, Book.ink(Book.tiny, "tiny")),
+}
+
+panel_loop : Frame.Loop(Model)
+panel_loop = Kit.loop(panel_spec, "dots", Lens.new(|m| m.dots, |m, f| { ..m, dots: f(m.dots) }))
+
+dots_debug : Case
+dots_debug = |m, fixed, now| {
+	mail = m.mail
+	next = Frame.run(panel_loop, m, { fixed, events: [], readbacks: [], mail }).model
 	{ ..next, now }
 }
 

@@ -9,8 +9,10 @@ import core.GpuDevice
 import core.Io
 import core.Lens
 import core.Saves
+import debug.Debug
 import draw.Draw
 import draw.Models
+import draw.Pen
 import input.Actions
 import input.Bindings
 import input.Mapper
@@ -90,6 +92,9 @@ Kit(w, a, ev, c) := {
 
 	# Whether the spec has `packs`.
 	loads : Bool,
+
+	# The debug panel, or no item for a game with no `debug`: an empty list is the smallest state.
+	panels : List(Debug.State),
 }.{
 
 	## `Loading` has the loaded part of the packs, 0 to 1.
@@ -115,6 +120,7 @@ Kit(w, a, ev, c) := {
 	## | `mix` | the buses. The default is `Mix.standard`. Audio opens when the spec has `sounds` or `mix` |
 	## | `rumble` | write `Rumble.take`. The cue type has `rumble : c -> Rumble.Say` |
 	## | `control` | runs before the steps of each frame, also in a pause, for a change of `mode` or `input`: a key that pauses the game, or a context of the keys that is on in a menu. The steps of the frame have the new mode, and the actions from before it |
+	## | `debug` | write `Kit.debug(tools, ink)`: the debug panel. Open it with `with_panel`, from `control` or a button of the page |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world, its `Zone`, and its seed. `lanes!` opens the workers and gives their ports |
@@ -136,6 +142,7 @@ Kit(w, a, ev, c) := {
 		mix ?: Mix,
 		rumble ?: Rumble, Cues(c) -> Rumble,
 		control ?: Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c),
+		debug ?: Kit.DebugPart(w, a, ev, c),
 		menu ?: List(U8), Actions(a) -> List(U8),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed : w -> U64, lanes! : Io({}) => Try(List(U32), Str) },
@@ -186,6 +193,22 @@ Kit(w, a, ev, c) := {
 	packs : List(Handle.Pack) -> Kit.Packs(w, a, ev, c)
 	packs = |first| { first, index!: pack_index!, load!: load_packs!, later!: later_loads! }
 
+	## The debug panel of the package `debug`. Make it with `debug`.
+	DebugPart(w, a, ev, c) : {
+		tools : Debug.Spec(w),
+		ink : Book.InkId,
+		new : Game.Spec(w, Actions(a), ev, c, RoccoFrame.Lent) -> Debug.State,
+		turn : Debug.State, Game.State(w, Actions(a), ev, c), Frame.Input -> (Debug.State, Game.State(w, Actions(a), ev, c)),
+		lines : Debug.State, Debug.Spec(w), Game.State(w, Actions(a), ev, c) -> List(Str),
+		paint : Stage, Draw.Handles, Stage.Phase, { lines : List(Str), ink : Book.InkId }, (Pen, { lines : List(Str), ink : Book.InkId } -> Pen) -> Stage,
+		text : Pen, { lines : List(Str), ink : Book.InkId } -> Pen,
+	}
+
+	## What the panel can see and change (`tools`), and an ink of the book in which every ASCII
+	## character has a picture, such as the ink "tiny" of `Book.tiny`.
+	debug : Debug.Spec(w), Book.InkId -> Kit.DebugPart(w, a, ev, c)
+	debug = |tools, ink| { tools, ink, new: Debug.new, turn: debug_turn, lines: Debug.lines, paint: Draw.paint, text: Debug.paint }
+
 	## The loop for the field `game` of `App`. `at` is the path of the `Kit` in the model.
 	## Give the loop a name of its own with a type, as above: the compiler makes such a constant
 	## once. A call inside `App.{ .. }` runs in each turn, with 7 more allocations.
@@ -227,6 +250,19 @@ Kit(w, a, ev, c) := {
 	## Change the settings of the input, such as `Mapper.turn_on` of a context.
 	input : Kit(w, a, ev, c), (Mapper(a) -> Mapper(a)) -> Kit(w, a, ev, c)
 	input = |k, f| { ..k, mapper: f(k.mapper) }
+
+	## Change the debug panel, and the game with it: `k.with_panel(Debug.toggle)` opens or closes it,
+	## `k.with_panel(|s, g| (s, Debug.nudge(s, tools, g, 1)))` changes the chosen number. Nothing changes in a
+	## game with no `debug`.
+	with_panel : Kit(w, a, ev, c), (Debug.State, Game.State(w, Actions(a), ev, c) -> (Debug.State, Game.State(w, Actions(a), ev, c))) -> Kit(w, a, ev, c)
+	with_panel = |k, f| {
+		(changed, game) = f(Kit.panel(k), k.game)
+		if (k.panels.is_empty()) k else { ..k, panels: [changed], game }
+	}
+
+	## The debug panel, for a test or a button of the page. A closed one in a game with no `debug`.
+	panel : Kit(w, a, ev, c) -> Debug.State
+	panel = |k| panel_of(k.panels)
 
 	## Load a pack while the game runs. The load task sees a write of a handler or a task, so do
 	## not call it in a frame. The spec needs the field `packs`. `Library.release` with the same
@@ -278,6 +314,10 @@ Kit(w, a, ev, c) := {
 			job: [],
 			kept: False,
 			loads: spec.?packs.is_ok(),
+			panels: match spec.?debug {
+				Ok(part) => [(part.new)(spec.game)]
+				Err(MissingField) => []
+			},
 		}
 	}
 
@@ -326,8 +366,8 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads } = k
-		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels } = k
+		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads, panels }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
@@ -335,7 +375,8 @@ Kit(w, a, ev, c) := {
 	step = |spec, k, i| {
 		acts = RoccoInput.actions(k.mapper, spec.keys, i)
 		before = k.paused
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
+		{ game: game0, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0 } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
+		(panels, game) = debugged(spec, panels0, game0, i)
 		(cells1, enc1) = streamed(spec, cells, enc.reset(), game.user, stage, i)
 		(game1, x) = Game.step(spec.game, game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
@@ -358,17 +399,18 @@ Kit(w, a, ev, c) := {
 			job,
 			kept,
 			loads,
+			panels,
 		}
 	}
 
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads } = k
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels } = k
 		alpha = Game.alpha(game)
 		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)
-		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device() })).parts()
-		(models1, stage1) = modelled(spec, seen.models, seen.stage, seen.art.models)
+		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)) })).parts()
+		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, seen.stage, seen.art.sprites, game), seen.art.models)
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
@@ -392,14 +434,15 @@ Kit(w, a, ev, c) := {
 			job,
 			kept,
 			loads,
+			panels,
 		}
 	}
 
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads } = k
-		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads }
+		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels } = k
+		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels }
 	}
 
 	## The output of a turn, for `Frame.loop`.
@@ -465,6 +508,50 @@ controlled = |spec, k, acts|
 	match spec.?control {
 		Ok(f) => f(k, acts)
 		Err(MissingField) => k
+	}
+
+Panels : List(Debug.State)
+
+panel_of : Panels -> Debug.State
+panel_of = |panels| panels.first() ?? Debug.none
+
+debugged : Kit.Spec(w, a, ev, c), Panels, Game.State(w, Actions(a), ev, c), Frame.Input -> (Panels, Game.State(w, Actions(a), ev, c))
+debugged = |spec, panels, game, i|
+	match spec.?debug {
+		Ok(part) => {
+			before = panel_of(panels)
+			# Cleared first, so that the state has one owner and the list keeps its room.
+			room = panels.clear()
+			(panel, game1) = (part.turn)(before, game, i)
+			(room.append(panel), game1)
+		}
+		Err(MissingField) => (panels, game)
+	}
+
+# The counters of the turn before come in a report of a check host.
+debug_turn : Debug.State, Game.State(w, i, ev, c), Frame.Input -> (Debug.State, Game.State(w, i, ev, c))
+debug_turn = |panel, game, i| {
+	stats = i.reports.fold(
+		NoStats,
+		|old, r|
+			match r {
+				FrameStats({ allocs, bytes, largest, cpu_ns, .. }) => Stats({ allocs, bytes, largest, cpu_ns })
+				_ => old
+			},
+	)
+	Debug.turn(panel, game, { gap_ns: i.gap_ns, stats })
+}
+
+# The panel lies over all that the game draws. No use of `spec.game` here: the compiler would make
+# its lists again for `show`.
+panelled : Kit.Spec(w, a, ev, c), Panels, Stage, Draw.Handles, Game.State(w, Actions(a), ev, c) -> Stage
+panelled = |spec, panels, stage, sprites, game|
+	match spec.?debug {
+		Ok(part) => {
+			panel = panel_of(panels)
+			if (Debug.is_open(panel)) (part.paint)(stage, sprites, Screen, { lines: (part.lines)(panel, part.tools, game), ink: part.ink }, part.text) else stage
+		}
+		Err(MissingField) => stage
 	}
 
 menu : Kit.Spec(w, a, ev, c), List(U8), Actions(a) -> List(U8)
