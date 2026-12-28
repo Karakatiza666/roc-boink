@@ -245,7 +245,7 @@ test "the slots of gamepads" {
     try testing.expectEqualSlices(u32, &.{ 0, 0, 0, 1, 0, 0, 0 }, padWords(&b, 0)[0..7]);
     var back = pads[2];
     back.device = 9;
-    d.readPads(&.{ pads[4], back, pads[1], pads[3] }, 0);
+    d.readPads(&.{ back, pads[4], pads[1], pads[3] }, 0);
     b = vsync(&d);
     try expectEqual(2, padWords(&b, 0)[0] >> 16);
     try expectEqual(1, padWords(&b, 2)[0] >> 16);

@@ -3,6 +3,7 @@
 //! `roc_frame`: a vsync turn at each display frame, an arrival turn when reads arrive and the
 //! last turn asked for one (`Frame.Out.on_arrival`). Nothing here waits.
 const std = @import("std");
+const host_frame = @import("host_frame");
 // The GPU host has commands.zig inside gpu.zig (one file, one module).
 const commands = blk: {
     const m = @import("gpu_commands");
@@ -93,7 +94,7 @@ pub const State = struct {
     arrival_turns: u64 = 0,
     /// The last turn set `on_arrival`.
     on_arrival: bool = false,
-    last_ns: u64 = 0,
+    clock: host_frame.Clock = .{},
     /// Reads of the frame lists with no answer yet.
     reads_out: u32 = 0,
     /// `Frame.Raw.readbacks` and `Frame.Raw.events` for the next turn. With `mail`, their
@@ -133,11 +134,8 @@ pub const State = struct {
             s.frame += 1;
             s.vsync.taken(now);
         }
-        // `Frame.Clock` reads a time of 0 as "no frame yet".
-        const t = now + 1;
-        const gap = if (s.last_ns == 0) 0 else t -| s.last_ns;
-        s.last_ns = t;
-        return .{ .frame = s.frame, .turn = s.arrivals, .now_ns = t, .present_ns = s.vsync.following(now) + 1, .gap_ns = gap };
+        const time = s.clock.turn(now, !arrival, null);
+        return .{ .frame = s.frame, .turn = s.arrivals, .now_ns = time.now_ns, .present_ns = time.present_ns, .gap_ns = time.gap_ns };
     }
 
     /// The end of a turn: `idle` is `Out.run`.
@@ -172,59 +170,13 @@ pub const State = struct {
     }
 };
 
-/// The `Post` records of a list to `sink`, in order; true when the list goes to the GPU thread
-/// (it has a record for the GPU, or it is broken and the thread reports it). Posts go only from
-/// a list that the replay can run: none from a broken one or from a render pass in an arrival
-/// list (R12, T5).
-///
-/// A port from `host_port` up is a service of the host (core `Audio`, `Controls`). This host has
-/// none, so its posts are dropped with no mail and no report.
-///
-/// One walk of the list (perf-010 P11): the first `max_held` posts are held and given after it;
-/// only a list with more posts is walked a second time.
-pub fn route(list: []const u8, arrival: bool, sink: anytype) bool {
-    var it = commands.Iterator.init(list) catch return true;
-    var gpu = false;
-    var held: [max_held]Post = undefined;
-    var n: usize = 0;
-    var more = false;
-    while (it.next() catch return true) |r| {
-        // A render record is the GPU thread's to check, as on web and Blitz: by its op here.
-        if (commands.isRender(r.op)) {
-            if (arrival and r.op == 0x0101) return true;
-            gpu = true;
-            continue;
-        }
-        switch (commands.decode(r) catch return true) {
-            .post => |p| if (p.port < host_port) {
-                if (n < max_held) {
-                    held[n] = p;
-                    n += 1;
-                } else more = true;
-            },
-            .nothing => {},
-            else => gpu = true,
-        }
-    }
-    if (!more) {
-        for (held[0..n]) |p| sink.post(p.port, p.stamp, p.data);
-        return gpu;
-    }
-    it = commands.Iterator.init(list) catch return true;
-    while (it.next() catch return true) |r| {
-        switch (commands.decode(r) catch return true) {
-            .post => |p| if (p.port < host_port) sink.post(p.port, p.stamp, p.data),
-            else => {},
-        }
-    }
-    return gpu;
-}
+/// The `Post` records of a list to `sink`; true when the list goes to the GPU thread
+/// (hostlib/frame/route.zig). This host has no service of its own (core `Audio`, `Controls`), so a
+/// post to one is dropped with no mail and no report.
+pub const route = host_frame.route;
 
-const host_port: u32 = 0x80000000;
-
-const Post = @FieldType(commands.Cmd, "post");
-/// The posts that `route` holds in its one walk.
-const max_held = 32;
+const host_port = host_frame.host_port;
+const max_held = host_frame.max_held;
 
 /// Records onto records: the contract word once.
 fn append(to: *std.ArrayList(u8), gpa: std.mem.Allocator, from: []const u8) !void {
@@ -244,19 +196,12 @@ fn countRecords(b: []const u8) u32 {
     return n;
 }
 
-/// `Frame.Raw.fixed` (core `Frame.decode`): contract 1, 14 words.
-pub fn fixed(t: Turn, size: Size, scale: f32) [56]u8 {
-    const words = [14]u32{
-        1,                       14,
-        @truncate(t.frame),      @truncate(t.frame >> 32),
-        @truncate(t.now_ns),     @truncate(t.now_ns >> 32),
-        @truncate(t.present_ns), @truncate(t.present_ns >> 32),
-        @truncate(t.gap_ns),     @truncate(t.gap_ns >> 32),
-        size.w,                  size.h,
-        @bitCast(scale),         t.turn,
-    };
-    var out: [56]u8 = undefined;
-    for (words, 0..) |w, i| std.mem.writeInt(u32, out[i * 4 ..][0..4], w, .little);
+/// The header of `Frame.Raw.fixed` (hostlib/frame/fixed.zig); `controls.put` gives the rest.
+pub fn fixed(t: Turn, size: Size, scale: f32) [4 * host_frame.fixed.header_words]u8 {
+    var b: host_frame.Block = @splat(0);
+    host_frame.header(&b, .{ .frame = t.frame, .turn = t.turn, .time = .{ .now_ns = t.now_ns, .present_ns = t.present_ns, .gap_ns = t.gap_ns }, .width = size.w, .height = size.h, .scale = scale });
+    var out: [4 * host_frame.fixed.header_words]u8 = undefined;
+    host_frame.putBytes(&out, b[0..host_frame.fixed.header_words]);
     return out;
 }
 
@@ -264,7 +209,7 @@ pub fn fixed(t: Turn, size: Size, scale: f32) [56]u8 {
 
 const TestSink = struct {
     ports: std.ArrayList(u32) = .empty,
-    fn post(t: *TestSink, port: u32, _: u64, _: []const u8) void {
+    pub fn post(t: *TestSink, port: u32, _: u64, _: []const u8) void {
         t.ports.append(std.testing.allocator, port) catch unreachable;
     }
 };
@@ -327,4 +272,77 @@ test "route: the posts in order, in one walk or two; none from a broken list" {
         try std.testing.expect(route(l.items, false, &sink));
         try std.testing.expectEqual(@as(usize, 0), sink.ports.items.len);
     }
+}
+
+test "the shared lists (tests/unit/frame_route.txt)" {
+    try host_frame.vectors.expectRoutes(route);
+}
+
+/// `fixed` of a turn, as words.
+fn headerOf(t: Turn, size: Size, scale: f32) [14]u32 {
+    const bytes = fixed(t, size, scale);
+    var words: [14]u32 = undefined;
+    for (&words, 0..) |*w, i| w.* = commands.word(bytes[4 * i ..], 0);
+    return words;
+}
+
+test "the shared times (tests/unit/frame_time.txt)" {
+    var host: struct {
+        s: State = .{},
+
+        pub fn start(h: *@This()) void {
+            h.* = .{};
+        }
+
+        pub fn turn(h: *@This(), vsync: bool, source_ns: u64) [14]u32 {
+            return headerOf(h.s.begin(source_ns, !vsync), .{ .w = 0, .h = 0 }, 1);
+        }
+    } = .{};
+    try host_frame.vectors.expectTimes(&host, true);
+}
+
+test "the header of tests/unit/input_block.txt" {
+    const want = try host_frame.vectors.block();
+    const got = headerOf(.{ .frame = 42, .turn = 0, .now_ns = 1_000_000_000, .present_ns = 1_016_000_000, .gap_ns = 16_000_000 }, .{ .w = 1280, .h = 720 }, 2);
+    try std.testing.expectEqualSlices(u32, want[0..14], &got);
+}
+
+/// The time that the turns of `s` count from 1 ms to `end`, with a wake at each refresh of a display
+/// of `rate` Hz, and the number of turns.
+fn play(s: *State, rate: u64, end: u64) struct { ns: u64, turns: u64 } {
+    var ns: u64 = 0;
+    var turns: u64 = 0;
+    var i: u64 = 0;
+    while (true) : (i += 1) {
+        const now = std.time.ns_per_ms + i * std.time.ns_per_s / rate;
+        if (now > end) return .{ .ns = ns, .turns = turns };
+        if (!s.running(true, 0) or !s.vsync.due(now)) continue;
+        ns += s.begin(now, false).gap_ns;
+        turns += 1;
+        s.vsync.pending = false;
+    }
+}
+
+test "a display of 60, 120 or 144 Hz gives a turn a refresh, and the same time" {
+    for ([_]u64{ 60, 120, 144 }) |rate| {
+        var s: State = .{ .vsync = .{ .slot = true } };
+        const got = play(&s, rate, 1001 * std.time.ns_per_ms);
+        try std.testing.expectEqual(rate + 1, got.turns);
+        try std.testing.expectEqual(std.time.ns_per_s, got.ns);
+    }
+}
+
+test "a hidden window runs no turn, and the next one has the whole pause" {
+    var s: State = .{};
+    _ = s.begin(5, false);
+    s.vsync.visible = false;
+    s.on_arrival = true;
+    try s.mail.appendSlice(std.testing.allocator, &.{ 1, 0, 0, 0, 0 });
+    defer s.deinit(std.testing.allocator);
+    try std.testing.expect(!s.running(true, 0));
+    try std.testing.expect(!s.arrivalDue(true));
+    s.vsync.visible = true;
+    try std.testing.expect(s.running(true, 0));
+    try std.testing.expect(s.arrivalDue(true));
+    try std.testing.expectEqual(std.time.ns_per_hour - 5, s.begin(std.time.ns_per_hour, false).gap_ns);
 }
