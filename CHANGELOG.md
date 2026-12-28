@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- An `{#await}` of a task in a recursive snippet or in a component that renders itself showed, below the top level, the values of the root node or other items, with no error. It is now the error REC PLACE: put the `{#await}` in a component of its own. An `{#await}` of a load is not changed.
 - `boink explain` of a component with a recursive snippet failed with `SCOPE CHECK` ("this is a boink bug").
 - An `{#each}` over `v.iter()` or another value made from an `{#await}` value (`{:then v}`, `{:catch e}`), inside an `{#each}` or in a component, emitted Roc that did not compile (`Nothing is named boink_v0`); so did a list of an item of such an each.
 - A recursive snippet rendered inside an `{#each}` and given its item read and wrote the item of another place of the list below the top level of the tree, with no error. Its `Ctx` handlers there now have the `Ctx` of the node, not of the item.

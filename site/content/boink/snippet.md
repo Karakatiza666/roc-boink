@@ -73,6 +73,8 @@ The list in this sample has no key, which a recursive snippet with no handlers a
 
 A recursive snippet can also change its data, with handlers and `bind:`. Then it renders the next level in one `{#each}` over a list of the node, such as `{#each n.kids as k (k.id)}`, and it stops at 64 levels. A second place that renders the next level, or a place outside such a list, is the error `REC EDGE`. An argument that reads the parent node is the error `REC ARG`.
 
+A recursive snippet that is not only markup, or a component that renders itself, cannot hold an [`{#await}`](/docs/boink/await) of a task: it is the error `REC PLACE`. Put the `{#await}` in a component of its own, give it what it reads as props, and use that component in the snippet. An `{#await}` of a load is allowed.
+
 ## Errors
 
 | Error | Cause |

@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Io
+import Tree exposing [Tree]
+
+Model : { tree : Tree }
+
+echo! : Str, Io({}) => Try(Str, [Canceled])
+echo! = |q, _io| Ok(q)
+</script>
+
+<!-- A task's `{#await}` in a recursive part (REC6), here in a snippet that the body renders. -->
+{#snippet label(name : Str)}
+	{#await |io| echo!(name, io) then v}<b>{v}</b>{/await}
+{/snippet}
+
+{#snippet node(n : Tree)}
+	<li>
+		{@render label(n.name)}
+		<ul>{#each n.kids as k (k.id)}{@render node(k)}{/each}</ul>
+	</li>
+{/snippet}
+
+<ul>{@render node(tree)}</ul>

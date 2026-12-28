@@ -8012,6 +8012,8 @@ pub const Gen = struct {
     /// `{#await}` (AW3): the key hole, the task function, the parts, then op 17 on the
     /// pending part.
     fn lowerAwait(g: *Gen, aw: *const parse.Await, pre: bool) E!VNode {
+        // REC6: the task and the parts get the depth of the root, not that of the level.
+        if (g.sr_cur != null) return g.fail(aw.task.span.start, "REC PLACE", "`{{#await}}` in a recursive part is not supported: below the top level it would read the values of another level. Put the `{{#await}}` in a component of its own, give the component what it reads as props (`<Member name={{n.name}} />`), and use it here. A load (`{{#await user}}`) stays as it is.", .{});
         const tc = g.exprCode(aw.task);
         g.fn_whole = true;
         const bs = try g.bindings(&.{tc}, null);
