@@ -14,6 +14,7 @@
 //! | `check`  | nothing that boink uses: its messages count                                          |
 
 const std = @import("std");
+const plugin_pathm = @import("plugin_path.zig");
 const builtin = @import("builtin");
 const diagm = @import("diag.zig");
 const Io = std.Io;
@@ -176,7 +177,7 @@ fn singleEntry(a: Allocator, files: []const []const u8) ![]const u8 {
     return o.items;
 }
 
-fn cat(a: Allocator, parts: []const []const u8) ![]const u8 {
+pub fn cat(a: Allocator, parts: []const []const u8) ![]const u8 {
     return std.mem.concat(a, u8, parts);
 }
 
@@ -200,7 +201,7 @@ fn read(a: Allocator, io: Io, in: In, out_dir: []const u8, meta_text: []const u8
         };
         const inputs = fieldOf(out, "inputs") orelse continue;
         for (inputs.object.keys(), inputs.object.values()) |file, part| {
-            if (packageOf(file)) |dir| {
+            if (plugin_pathm.packageOf(file)) |dir| {
                 // A package that the bundle has no text of needs no licence.
                 if (fieldOf(part, "bytesInOutput")) |n| if (n.integer > 0) try packages.add(a, dir);
             } else if (!std.mem.startsWith(u8, file, ".boink/")) try sources.add(a, file);
@@ -218,15 +219,15 @@ fn textOf(v: std.json.Value, name: []const u8) ?[]const u8 {
     return if (x == .string) x.string else null;
 }
 
-const Names = struct {
+pub const Names = struct {
     list: std.ArrayList([]const u8) = .empty,
 
-    fn add(n: *Names, a: Allocator, name: []const u8) !void {
+    pub fn add(n: *Names, a: Allocator, name: []const u8) !void {
         for (n.list.items) |x| if (eql(u8, x, name)) return;
         try n.list.append(a, name);
     }
 
-    fn sorted(n: *Names) []const []const u8 {
+    pub fn sorted(n: *Names) []const []const u8 {
         std.mem.sort([]const u8, n.list.items, {}, struct {
             fn lt(_: void, x: []const u8, y: []const u8) bool {
                 return std.mem.lessThan(u8, x, y);
@@ -235,20 +236,6 @@ const Names = struct {
         return n.list.items;
     }
 };
-
-/// `node_modules/@acme/chart` for `node_modules/@acme/chart/dist/index.js`. Null: a file of the app.
-fn packageOf(path: []const u8) ?[]const u8 {
-    const dir = "node_modules/";
-    const at = (std.mem.lastIndexOf(u8, path, dir) orelse return null) + dir.len;
-    return path[0 .. at + packageName(path[at..]).len];
-}
-
-/// `@acme/chart` for `@acme/chart/lines.css`.
-fn packageName(path: []const u8) []const u8 {
-    var end = std.mem.indexOfScalar(u8, path, '/') orelse return path;
-    if (path[0] == '@') end = std.mem.indexOfScalarPos(u8, path, end + 1, '/') orelse return path;
-    return path[0..end];
-}
 
 // ---- the licences ----
 
@@ -259,8 +246,8 @@ pub const Licenses = struct {
     messages: []const u8,
 };
 
-/// The licences of `packages` (`Made.packages`). boink reads `package.json` and the licence files at the
-/// top of each package.
+/// The licences of `packages` (`Made.packages`, and those of the files that the app names, pkgfile.zig).
+/// boink reads `package.json` and the licence files at the top of each package.
 pub fn licenses(a: Allocator, io: Io, app_dir: []const u8, packages: []const []const u8) !Licenses {
     var o: std.ArrayList(u8) = .empty;
     var said: Said = .{ .a = a, .io = io, .app_dir = app_dir };
@@ -305,8 +292,14 @@ fn aboutPackage(a: Allocator, io: Io, dir: []const u8) !About {
 
 // ---- the messages ----
 
+/// The command that installs the package `name` for the app, for a message.
+pub fn installCommand(a: Allocator, io: Io, app_dir: []const u8, name: []const u8) ![]const u8 {
+    var said: Said = .{ .a = a, .io = io, .app_dir = app_dir };
+    return said.install(name, false);
+}
+
 /// After a command in a message.
-const in_app = "` in the directory of the app.";
+pub const in_app = "` in the directory of the app.";
 
 const Said = struct {
     a: Allocator,
@@ -338,7 +331,7 @@ const Said = struct {
         var d: diagm.Diag = .{ .gpa = s.a, .file = at.file, .src = src };
         if (d.report(diagm.posOf(src, at.line, at.col), title, "{s}", .{try cat(s.a, text)}) == error.OutOfMemory) return error.OutOfMemory;
         try s.out.appendSlice(s.a, d.out.items);
-        if (packageOf(at.file) == null) try s.sources.add(s.a, at.file);
+        if (plugin_pathm.packageOf(at.file) == null) try s.sources.add(s.a, at.file);
         s.errors += 1;
     }
 
@@ -401,7 +394,7 @@ const Said = struct {
     }
 
     fn unresolved(s: *Said, at: Place, path: []const u8, block: []const u8) !void {
-        const name = packageName(path);
+        const name = plugin_pathm.packageName(path);
         const is_file = path.len == 0 or path[0] == '.' or path[0] == '/';
         const text: []const []const u8 = if (is_file)
             &.{ "There is no file `", path, "`." }
@@ -432,21 +425,6 @@ fn placeIn(block: []const u8) ?Place {
         return .{ .file = parts.rest(), .line = line, .col = col + 1 };
     }
     return null;
-}
-
-test "packageOf: the directory of the innermost package" {
-    for ([_][2][]const u8{
-        .{ "node_modules/uplot/dist/a.js", "node_modules/uplot" },
-        .{ "node_modules/@acme/chart/a.js", "node_modules/@acme/chart" },
-        .{ "node_modules/a/node_modules/@b/c/d.css", "node_modules/a/node_modules/@b/c" },
-        .{ "node_modules/.pnpm/a@1/node_modules/a/i.js", "node_modules/.pnpm/a@1/node_modules/a" },
-    }) |c| try std.testing.expectEqualStrings(c[1], packageOf(c[0]).?);
-    for ([_][]const u8{ "Chart.js", "lib/a.js" }) |own| try std.testing.expect(packageOf(own) == null);
-}
-
-test "packageName: a path in a package, a package alone, a scope alone" {
-    for ([_][2][]const u8{ .{ "a", "a" }, .{ "a/b/c.css", "a" }, .{ "@a/b", "@a/b" }, .{ "@a/b/c", "@a/b" }, .{ "@a", "@a" } }) |c|
-        try std.testing.expectEqualStrings(c[1], packageName(c[0]));
 }
 
 test "isInside: a directory with the same start of its name is outside" {

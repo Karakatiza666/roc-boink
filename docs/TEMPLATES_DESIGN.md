@@ -396,6 +396,20 @@ JavaScript components (docs/design/js-components-design.md). `import Chart` with
 | `boink dev` | The boot names each file with a hash of its text, so an edit is a new boot also where only the pages of an export are new |
 | The bundle | When a component file in use has an import or is `.ts`, site.zig gives all files in use to `bundle.zig`, which runs the esbuild of the app: the native program, by its real path inside the app directory, with no shell, fixed arguments and an empty environment. The boot loads the stylesheet of a file before the file. `.boink/<app>/js-files` has the files of the bundle, which `boink dev` watches together with `node_modules/` |
 
+#### Files of npm packages
+
+An attribute `src`, `href`, `poster` or `srcset` can name a file of an npm package by its path (`src="node_modules/@acme/icons/sun.svg"`, [GUIDE](GUIDE.md#files-of-npm-packages)). `pkgfile.zig` has the rules.
+
+| Part | Rule |
+|---|---|
+| The path | Relative, with a part `node_modules`. It is from the directory of the template, or of the file that a plugin made the template from. No such path can be a page or a file of the site |
+| The pass | It runs after the load pass and before that of the `.js` components. It writes the new value after the source, as those do, so a message points at the user's text. A template without `node_modules` does not change |
+| A hole | Each string literal that is a path is replaced, and the other tokens stay |
+| The file | `plugin_path.zig` (`packageFile`) follows the link of the package, which the package manager made. The real file must be in the real directory of the package and have no hidden name |
+| The site | `<stage>/npm-files` has the files that the templates of a build name. `boink site` puts them into `_boink/` and stops when one of them has changed since the build of the wasm |
+| `www/` | site.zig changes the text of `www/index.html` and of the stylesheets on the way into the site. The files in `www/` stay |
+| `boink dev` | `<out>/site/packages/` has the named files and the changed stylesheets. The server gives these and no other file of a package. An edit that names a new file is a build |
+
 Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
 
 | Statement | Edit report | Note |
@@ -943,7 +957,7 @@ Each request has a time limit (10 s; `BOINK_PLUGIN_TIMEOUT_MS`) and an output li
 | Folders | A plugin claims the files beside `app.roc`. `folders` (optional) names directories of the app where its claims hold too, with their subdirectories (`folders.zig`). The path from the app directory is the name of such a file in requests, maps, messages and `update`; the module name is the path in the folder in PascalCase. In the names of the records its `/` is `%2F` |
 | Virtual module | `load` gives its text; boink writes `.boink/<app>/<Name>.boink` and compiles it. Its messages name that file (it has no source). A virtual module with the name of a file module stops the build |
 | Transform cache | `.boink/<app>/plugins/<name>/<key>` holds the reply. Key: the plugin's name, version and code (runner key, or `sha256` and options), the schema, the file name and bytes, and the bytes of each dependency that the last run named (`<file>.deps`). The plugin gets these bytes in `Input.deps`. A plugin with no version is never cached; a module that `update` named is made again |
-| Plugin paths | The file imports of each package of the plugin runner stay in that package's directory (docs/design/plugin-imports-design.md). Dependencies, the file imports of the module that the plugin's text makes, claimed files and the plugin's name stay in the app directory, also after links are followed. A plugin names no hidden file or directory, `.boink/node_modules/` in the app aside (`zig/boink/src/plugin_path.zig`; `roots` there is the one place for other roots, as npm package directories) |
+| Plugin paths | The file imports of each package of the plugin runner stay in that package's directory (docs/design/plugin-imports-design.md). Dependencies, the file imports of the module that the plugin's text makes, claimed files and the plugin's name stay in the app directory, also after links are followed. A plugin names no hidden file or directory, `.boink/node_modules/` in the app aside (`zig/boink/src/plugin_path.zig`; `roots` there is the one place for other roots). A path through a link of pnpm can name the files of that package below `node_modules/.pnpm/` |
 | `--no-plugins` | No plugin runs. A file that a plugin claims (by `.boink/<app>/plugins/claims`, the claims of the last run with plugins) fails |
 | `--verify-plugins` | Each transform and load runs two times with no cache; different outputs fail the build |
 | `boink plugin pin [app.roc]` | Writes the `sha256` of each `Exe` file into `Build.roc` |

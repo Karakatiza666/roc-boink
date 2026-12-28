@@ -21,6 +21,7 @@ const parse = @import("parse.zig");
 const gen = @import("gen.zig");
 const loadsm = @import("loads.zig");
 const jsfilem = @import("jsfile.zig");
+const pkgfilem = @import("pkgfile.zig");
 const lex = @import("lex.zig");
 const near = @import("near.zig");
 const knownm = @import("known.zig");
@@ -112,7 +113,7 @@ pub const Diagnosed = struct {
 
 /// The messages `boink emit` gives for this text, as diagnostics.
 pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Diagnosed {
-    return (try diagnoseText(a, &schemam.html, path, src, null, null, null, null)).r;
+    return (try diagnoseText(a, &schemam.html, path, src, null, null, null, null, null)).r;
 }
 
 /// A route file (RT3): the tree of its app (read from the disk, the open buffers winning)
@@ -138,7 +139,7 @@ fn routeHit(a: Allocator, io: Io, req: Request) Allocator.Error!?RouteHit {
 const Compiled = struct { r: Diagnosed, file: ?parse.File, compiled: bool };
 
 /// `comps`: the sources of the components it uses, for the checks of their slots (JF7). `js`: the files beside it.
-fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8, comps: ?scopem.Components, hit: ?RouteHit, uses: ?near.AppUses, js: ?jsfilem.Files) Allocator.Error!Compiled {
+fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8, comps: ?scopem.Components, hit: ?RouteHit, uses: ?near.AppUses, js: ?jsfilem.Files, npm: ?pkgfilem.Files) Allocator.Error!Compiled {
     const base = std.fs.path.basename(path);
     const rf: ?routesm.File = if (hit) |h| h.file else null;
     const module = if (rf) |f| f.module else if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
@@ -163,7 +164,7 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
     const route: ?gen.Route = if (rf) |f| f.route else null;
     // A file of a tree with errors has no names: as `boink emit`, only the scan's messages.
     if (hit != null and rf == null) return .{ .r = .{ .parsed = file != null, .diagnostics = out.items }, .file = file, .compiled = false };
-    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc, .comps = comps, .js = js, .route = route, .app_uses = uses }, &d)) |_| true else |e| switch (e) {
+    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc, .comps = comps, .js = js, .npm = npm, .route = route, .app_uses = uses }, &d)) |_| true else |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => false,
     };
@@ -183,7 +184,9 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     var app_files: near.Files = .{ .a = a, .io = io, .dir = if (an.route) |h| h.app_dir else an.dir, .self = req.text, .open = open };
     // The public names of a package are for its consumers.
     const own = near.belongs(a, io, an.dir, if (an.route) |h| h.app_dir else null) catch false;
-    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor, .route = Analyzer.routeFor }, an.route, if (own) app_files.uses() else null, .{ .a = a, .io = io, .dir = if (an.route) |h| h.app_dir else an.dir });
+    const app_dir = if (an.route) |h| h.app_dir else an.dir;
+    var npm: pkgfilem.Store = .{ .a = a, .io = io, .app_dir = app_dir, .mode = .look };
+    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor, .route = Analyzer.routeFor }, an.route, if (own) app_files.uses() else null, .{ .a = a, .io = io, .dir = app_dir }, .{ .store = &npm, .dir = if (an.route) |h| std.fs.path.dirname(h.rel) orelse "" else "", .prefix = "" });
     var r = c.r;
     const file = c.file orelse return r;
     const uses = try scopem.componentsUsed(a, req.text, file.nodes);
@@ -3140,6 +3143,30 @@ test "lsp_analyze: a use of a component checked against its Props and Binds, fro
         berrs += 1;
     };
     try testing.expectEqual(@as(usize, 2), berrs);
+}
+
+test "lsp_analyze: a file of an npm package that is not there, for a page of an app and for a route" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t: @import("plugin_path.zig").TestTree = try .make(a, &.{ "app/app.roc", "app/routes/a/Page.boink", "app/node_modules/icons/sun.svg" }, &.{});
+    defer t.tmp.cleanup();
+    const script = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n";
+    for ([_]struct { []const u8, []const u8, usize }{
+        .{ "Page.boink", "node_modules/icons/sun.svg", 0 },
+        .{ "Page.boink", "node_modules/icons/son.svg", 1 },
+        .{ "routes/a/Page.boink", "../../node_modules/icons/sun.svg", 0 },
+        .{ "routes/a/Page.boink", "../../node_modules/icons/son.svg", 1 },
+    }) |c| {
+        const path = try std.fs.path.join(a, &.{ t.app, c[0] });
+        const text = try std.mem.concat(a, u8, &.{ script, "<img src=\"", c[1], "\" alt=\"\">\n" });
+        var found: usize = 0;
+        for ((try diagnoseUses(a, testing.io, .{ .op = "diagnose", .path = path, .text = text })).diagnostics) |d| if (std.mem.eql(u8, d.code, "NPM FILE")) {
+            try testing.expectEqual(@as(u32, 4), d.range.start.line);
+            found += 1;
+        };
+        try testing.expectEqual(c[2], found);
+    }
 }
 
 test "lsp_analyze: a focus call's unknown literal id (KT4), the ids of a component from its open buffer" {

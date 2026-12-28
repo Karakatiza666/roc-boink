@@ -12,6 +12,7 @@
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
 //! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components of the app   |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
+//! | `<base>/_boink/<file>`               | `<out>/site/packages/_boink/<file>`: of an npm package     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
 //!
 //! With `.export` (`<out>/site/pages/404.html` is there) a page is a file, as on a host: `<base>/docs/intro`,
@@ -372,9 +373,12 @@ const Exchange = struct {
                 if (name.len == addon.len + 3 and std.mem.startsWith(u8, name, addon) and std.mem.endsWith(u8, name, ".js"))
                     return x.serverFile(dir, name);
             }
-            return x.notFound();
+            if (!segmentOk(name, builtin.os.tag == .windows) or std.mem.indexOfScalar(u8, name, '/') != null) return x.notFound();
+            return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", sitem.dev_npm_dir, sitem.boink_dir, name }), mimeType(name), true);
         }
         if (try wwwPath(x.a, rest, builtin.os.tag == .windows)) |sub| {
+            // A stylesheet that names a file of an npm package: `boink site --dev` wrote it with its URLs.
+            if (std.mem.endsWith(u8, sub, ".css") and try x.file(try x.join(&.{ x.s.opts.out, "site", sitem.dev_npm_dir, sub }), "text/css", false)) return;
             const path = try x.join(&.{ x.s.opts.www, sub });
             if (try x.file(path, mimeType(path), true)) return;
         }
@@ -1043,6 +1047,23 @@ test "files of www/, with their types, and the history fallback" {
     try testing.expect(icon.has("content-type: image/svg+xml"));
     try f.write("www/favicon.svg", "own");
     try testing.expectEqualStrings("own", (try f.get("/favicon.svg")).body);
+}
+
+test "the files of npm packages, and the stylesheets of www/ that name one" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    try f.write("www/app.css", "as written");
+    try f.write("www/own.css", "own");
+    try f.write("out/site/packages/app.css", "with URLs");
+    try f.write("out/site/packages/_boink/sun.12345678.svg", "sun");
+    try f.write("out/site/packages/_boink/.hidden", "no");
+    const sun = try f.get("/_boink/sun.12345678.svg");
+    try testing.expectEqualStrings("sun", sun.body);
+    try testing.expect(sun.has("content-type: image/svg+xml"));
+    try testing.expectEqualStrings("with URLs", (try f.get("/app.css")).body);
+    try testing.expectEqualStrings("own", (try f.get("/own.css")).body);
+    for ([_][]const u8{ "/_boink/none.svg", "/_boink/.hidden", "/_boink/..%2fapp.css", "/_boink/../packages/app.css", "/_boink/x/sun.12345678.svg", "/packages/app.css" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
 }
 
 test "exported pages: a file for each URL, else 404.html with 404" {

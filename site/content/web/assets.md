@@ -1,5 +1,5 @@
 ---
-description: "Serve CSS, images and other files from www/, write your own HTML page, or bundle a file into the program."
+description: "Serve CSS, images and other files from www/, use files of npm packages, write your own HTML page, or bundle a file into the program."
 ---
 
 Put files that the page needs, such as stylesheets and pictures, in the directory `www/` beside `app.roc`. `boink build` copies them into the site as they are, and `boink dev` serves them.
@@ -39,6 +39,39 @@ The shell is the HTML page that starts the app. Write `www/index.html` to set th
 | Icon | With no icon link and no `www/favicon.ico` or `www/favicon.svg`, the site gets the Boink logo |
 
 boink adds a [Content Security Policy](/docs/web/release#content-security-policy) unless the shell has one. So an inline `<script>` in your shell does not run. Put scripts in files.
+
+## Files of npm packages
+
+A picture, a font or a stylesheet of an npm package needs no copy in `www/`. Install the package beside `app.roc`:
+
+```sh
+npm install @acme/icons
+```
+
+Then write the path of the file in the template:
+
+```html Page.boink
+<img src="node_modules/@acme/icons/sun.svg" alt="">
+```
+
+boink copies the file into the site and writes its address in place of the path. The path starts at the directory of the file that contains it, so in `routes/about/Page.boink` it is `../../node_modules/@acme/icons/sun.svg`.
+
+| Where | What can name a file |
+|---|---|
+| A template or a Markdown page | `src`, `href`, `poster` and `srcset`. In `{...}`, each string that is a whole path |
+| `www/index.html` | The same attributes |
+| A `.css` file in `www/` | `url()` and `@import` |
+
+Link a stylesheet of a package in your own shell. Its fonts and pictures come with it:
+
+```html www/index.html
+<link rel="stylesheet" href="../node_modules/@fontsource/inter/index.css">
+```
+
+- Write the whole path in one string. A path that the program puts together, such as `node_modules/@acme/icons/{name}.svg`, is the error `NPM PATH`.
+- A file that is not there is the error `NPM FILE`. The message names a file with a similar name.
+- The licenses of the packages are in `npm-licenses.txt` in the site.
+- boink does not install packages. JavaScript of a package belongs in a [component file](/docs/web/javascript-components).
 
 ## Bundle a file into the program
 
