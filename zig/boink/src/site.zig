@@ -1276,7 +1276,7 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
     var repo = false;
     if (stagem.isUrl(spec)) {
         const hash = stagem.urlHash(spec) orelse return .{ .fail = "the platform URL has no content hash" };
-        const dir = try stagem.cacheDir(a, env, hash) orelse return .{ .fail = "neither XDG_CACHE_HOME nor HOME is set: roc's package cache is unknown" };
+        const dir = try stagem.cacheDir(a, env, hash) orelse return .{ .fail = stagem.no_cache_dir };
         www = try std.fs.path.join(a, &.{ dir, "www" });
     } else {
         const cwd = try std.process.currentPathAlloc(io, a);

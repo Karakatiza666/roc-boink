@@ -6,7 +6,7 @@
 //!
 //! - The app names a URL (the release bundle `roc-boink-web`, whose root is the release
 //!   platform): the stage is the directory `check/` or `dev/` of the downloaded bundle, in
-//!   roc's package cache `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>/`, where the
+//!   roc's package cache `<cacheDir>/<hash>/` (`cacheDir`), where the
 //!   hash is the bundle's file name without `.tar.zst` and without the name before its last
 //!   `-`. When that directory is missing, `roc deps` downloads the bundle first. OLD is the
 //!   URL as the app writes it: roc fails with "unused dependency replacement" for any other.
@@ -21,6 +21,7 @@
 //! platform, or none there: an error, so a tool is never built with the window host unawares.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const flavor = @import("flavor.zig");
 
@@ -62,10 +63,30 @@ pub fn urlHash(url: []const u8) ?[]const u8 {
     return if (hash.len == 0) null else hash;
 }
 
-/// roc's package cache directory of `hash`: `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>`.
+/// roc's package cache directory of `hash`: `<root>/roc/packages/<hash>`. The root is the one
+/// of roc's `packagesCacheDir` (nightly 12-16, src/compile/compile_build.zig): the first set
+/// and not empty of XDG_CACHE_HOME, on Windows LOCALAPPDATA, then HOME/.cache. macOS has
+/// no own place for packages. Null when none is set (`no_cache_dir` says why).
 pub fn cacheDir(a: std.mem.Allocator, env: *const std.process.Environ.Map, hash: []const u8) !?[]const u8 {
-    if (env.get("XDG_CACHE_HOME")) |x| if (x.len > 0) return try std.fs.path.join(a, &.{ x, "roc", "packages", hash });
-    const home = env.get("HOME") orelse return null;
+    return cacheDirOn(builtin.os.tag, a, env, hash);
+}
+
+/// The text for a null `cacheDir`.
+pub const no_cache_dir = if (builtin.os.tag == .windows)
+    "none of XDG_CACHE_HOME, LOCALAPPDATA and HOME is set: roc's package cache is unknown"
+else
+    "neither XDG_CACHE_HOME nor HOME is set: roc's package cache is unknown";
+
+fn cacheDirOn(os: std.Target.Os.Tag, a: std.mem.Allocator, env: *const std.process.Environ.Map, hash: []const u8) !?[]const u8 {
+    const set = struct {
+        fn get(e: *const std.process.Environ.Map, key: []const u8) ?[]const u8 {
+            const v = e.get(key) orelse return null;
+            return if (v.len == 0) null else v;
+        }
+    }.get;
+    if (set(env, "XDG_CACHE_HOME")) |x| return try std.fs.path.join(a, &.{ x, "roc", "packages", hash });
+    if (os == .windows) if (set(env, "LOCALAPPDATA")) |l| return try std.fs.path.join(a, &.{ l, "roc", "packages", hash });
+    const home = set(env, "HOME") orelse return null;
     return try std.fs.path.join(a, &.{ home, ".cache", "roc", "packages", hash });
 }
 
@@ -143,7 +164,7 @@ const Cached = union(enum) {
 /// `<app_dir>/.boink/`).
 fn cached(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app_dir: []const u8, spec: []const u8) !Cached {
     const hash = urlHash(spec) orelse return .none;
-    const dir = try cacheDir(a, env, hash) orelse return .{ .fail = "neither XDG_CACHE_HOME nor HOME is set: roc's package cache is unknown" };
+    const dir = try cacheDir(a, env, hash) orelse return .{ .fail = no_cache_dir };
     if (!exists(io, try std.fs.path.join(a, &.{ dir, "main.roc" }))) {
         // The download: a header that names the platform only, so the app's own modules
         // (a template's, not made yet) play no part.
@@ -192,17 +213,24 @@ test "urlHash: the name before the last dash and the extension go" {
     try std.testing.expect(urlHash("https://h/r/x-.tar.zst") == null);
 }
 
-test "cacheDir: XDG_CACHE_HOME, else HOME/.cache" {
+test "cacheDir: XDG_CACHE_HOME, on Windows LOCALAPPDATA, else HOME/.cache" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    const sep = std.fs.path.sep_str;
     var env: std.process.Environ.Map = .init(a);
+    try std.testing.expect(try cacheDirOn(.linux, a, &env, "X") == null);
     try env.put("HOME", "/h");
-    try std.testing.expectEqualStrings("/h/.cache/roc/packages/X", (try cacheDir(a, &env, "X")).?);
+    try env.put("LOCALAPPDATA", "C:\\L");
+    try std.testing.expectEqualStrings("/h" ++ sep ++ ".cache" ++ sep ++ "roc" ++ sep ++ "packages" ++ sep ++ "X", (try cacheDirOn(.linux, a, &env, "X")).?);
+    try std.testing.expectEqualStrings("/h" ++ sep ++ ".cache" ++ sep ++ "roc" ++ sep ++ "packages" ++ sep ++ "X", (try cacheDirOn(.macos, a, &env, "X")).?);
+    try std.testing.expectEqualStrings("C:\\L" ++ sep ++ "roc" ++ sep ++ "packages" ++ sep ++ "X", (try cacheDirOn(.windows, a, &env, "X")).?);
+    try env.put("LOCALAPPDATA", "");
+    try std.testing.expectEqualStrings("/h" ++ sep ++ ".cache" ++ sep ++ "roc" ++ sep ++ "packages" ++ sep ++ "X", (try cacheDirOn(.windows, a, &env, "X")).?);
     try env.put("XDG_CACHE_HOME", "");
-    try std.testing.expectEqualStrings("/h/.cache/roc/packages/X", (try cacheDir(a, &env, "X")).?);
+    try std.testing.expectEqualStrings("/h" ++ sep ++ ".cache" ++ sep ++ "roc" ++ sep ++ "packages" ++ sep ++ "X", (try cacheDirOn(.linux, a, &env, "X")).?);
     try env.put("XDG_CACHE_HOME", "/c");
-    try std.testing.expectEqualStrings("/c/roc/packages/X", (try cacheDir(a, &env, "X")).?);
+    try std.testing.expectEqualStrings("/c" ++ sep ++ "roc" ++ sep ++ "packages" ++ sep ++ "X", (try cacheDirOn(.windows, a, &env, "X")).?);
 }
 
 test "urlPlatform: the bundle name of a release URL" {

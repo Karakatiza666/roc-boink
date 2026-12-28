@@ -240,6 +240,18 @@ Not on Linux CI: wine (it does not prove a real Windows), qemu-user for aarch64 
 
 macOS runners are scarce: the `plugin` job runs only when `ci/macos-jobs` names it, as the other Mac jobs.
 
+As built (P8):
+
+| Point | As built | Difference from the plan above |
+|---|---|---|
+| Script | `scripts/plugin-smoke.sh`, with no arguments; `BOINK`, `BANNER`, `SMOKE_PREBUILT` and `SMOKE_REF` in the environment; output in `build/plugin-smoke/` | It builds boink and the hosts itself on Linux and macOS |
+| Exe plugin | `tests/plugin/exe/banner.zig`, a program. `tests/plugin/run.sh` keeps the shell script | Windows cannot start a shell script as a program |
+| Path refusal | A plugin package that imports a file outside it (`PLUGIN PATH`), and a plugin that names the folder `../x` | Added |
+| Stack | `tests/plugin/bad` has `deep N`: 100,000 calls pass, 4,000,000 calls end in `PLUGIN CRASH` | The plan had the pass only |
+| Jobs of `plugin-targets` | `hosts`, `x64musl` (the control, it makes the reference pages), `arm64musl`, `x64win`. No inputs | `x64musl` added. Only Windows takes the files of `hosts` |
+| macOS | Jobs `plugin-pages` (Linux x64) and `plugin` (macos-15) of `macos.yml`. No x64 runner: x64mac runs under Rosetta when present, else it links only | `plugin-pages` added for the byte compare |
+| Run so far | Linux x64 on the development machine | arm64, macOS and Windows wait for the manual runs |
+
 ### 7.3 Release checks
 
 `scripts/release-platforms.sh check` today builds a plugin copy on the release URLs on Linux x64. Add: for each other target, `roc build --target=<t>` of the same copy from the bundle (a link from an empty Roc cache) and the format checks of 7.1. Native runs of the release bundle stay in the manual workflow.
@@ -380,7 +392,7 @@ P1 and P2 can land before or after these designs. When `styles` lands, `plugin-s
 
 ## 14. Not verified
 
-- No runner of a new target was run (P8 does it). P3, P5 and P6 built each host and linked each runner on Linux.
+- No runner of a new target was run. P8 added the script and the jobs (section 7.2); they are not run yet. P3, P5 and P6 built each host and linked each runner on Linux.
 - `_fltused` and other MSVC symbols in plugin code: tried at link time only (P6). Not run.
 - `Io.File.MultiReader` with a deadline on Windows pipes: read in Zig 0.17's source only.
 - Whether roc's default target on macOS and Windows is the one we want: not tried. boink passes `--target=` so it does not matter.
