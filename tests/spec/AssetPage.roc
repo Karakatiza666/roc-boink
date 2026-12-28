@@ -276,7 +276,7 @@ AssetPage :: [].{
 		rect = |of, layer, x, width| Rect(of, { layer, x, y: 0, width, height: 4, mips: Bool.False })
 		buffers = "${at!(digits, Range(b, 20))}, ${at!(digits, Range(b, 2))}, ${at!({ ..digits, len: 3, size: 3 }, Range(b, 0))}, ${at!(digits, Range(freed, 0))}"
 		slices = "${at!({ ..digits, at: 8 }, Range(b, 0))}, ${at!({ ..packed, size: 32, codec: Deflate }, Range(b, 0))}, ${at!(four, Range(b, 0))}"
-		levels = "${at!(digits, Levels(t, { layer: 3, first: 1, count: 1 }))}, ${at!(digits, Levels(t, { layer: 0, first: 2, count: 2 }))}, ${at!(digits, Levels(t, { layer: 0, first: 0, count: 1 }))}, ${at!(four, Levels(t, { layer: 0, first: 0, count: 1 }))}"
+		levels = "${at!(digits, Levels(t, { layer: 3, first: 1, count: 1 }))}, ${at!({ ..digits, len: 8, size: 8 }, Levels(t, { layer: 0, first: 2, count: 2 }))}, ${at!(digits, Levels(t, { layer: 0, first: 0, count: 1 }))}, ${at!(four, Levels(t, { layer: 0, first: 0, count: 1 }))}"
 		rects = "${at!(four, rect(t, 0, 1, 4))}, ${at!(four, rect(t, 0, 0, 3))}, ${at!(four, rect(red, 0, 0, 4))}, ${at!(four, rect(fixed, 0, 0, 4))}, ${at!({ ..digits, codec: Picture }, rect(t, 0, 0, 4))}"
 		right = "${at!(digits, Range(b, 16))}, ${at!(digits, rect(red, 2, 0, 4))}, ${at!(four, rect(t, 2, 0, 4))}"
 		Ok("buffers ${buffers}; slices ${slices}; levels ${levels}; rects ${rects}; right ${right}")
