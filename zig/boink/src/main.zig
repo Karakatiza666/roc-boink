@@ -4680,6 +4680,7 @@ test {
     _ = @import("media.zig");
     _ = @import("dvuigpu.zig");
     _ = @import("dvuidev.zig");
+    _ = @import("packlook.zig");
     _ = @import("known.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
