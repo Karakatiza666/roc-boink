@@ -44,6 +44,10 @@ muts = [
     ("kit: a flat game with models starts", K, "Ok(part) => part.on\n", "Ok(part) => part.on and !part.on\n"),
     ("kit: a game with `library` and no `packs` starts", K, "spec.?library.is_ok() and !spec.?packs.is_ok()", "spec.?library.is_ok() and spec.?packs.is_ok()"),
     ("kit: a pack that no code loads is wanted in silence", K, "if (k.loads) {", "if (k.loads or !k.loads) {"),
+    ("kit: the lines of the panel are not drawn", K, "if (Debug.is_open(panel)) (part.paint)", "if !Debug.is_open(panel) (part.paint)"),
+    ("kit: the groups of the panel do not reach show", K, "groups: Debug.drawn_groups(panel_of(panels))", "groups: 0"),
+    ("kit: a game with no panel is changed by it", K, "if (k.panels.is_empty()) k else", "if (k.panels.is_empty() and k.paused) k else"),
+    ("kit: a turn closes the panel", K, "(room.append(panel), game1)", "(room.append(if (Debug.is_open(panel)) Debug.none else panel), game1)"),
 ]
 work = os.path.join(".tmp", "rocco-mutants")
 killed = 0

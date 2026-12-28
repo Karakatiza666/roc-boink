@@ -6,6 +6,7 @@ package
 		assets: "../../../.tmp/rocconstein/packages/assets/main.roc",
 		core: "../../../packages/core/main.roc",
 		cpu: "../../../.tmp/rocconstein/packages/phys-cpu/main.roc",
+		debug: "../../../.tmp/rocconstein/packages/debug/main.roc",
 		draw: "../../../.tmp/rocconstein/packages/draw/main.roc",
 		game: "../../../.tmp/rocconstein/packages/game/main.roc",
 		gltf: "../../../.tmp/rocconstein/packages/gltf/main.roc",

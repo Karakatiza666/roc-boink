@@ -13,6 +13,7 @@ package
 		anim: "../../.tmp/rocconstein/packages/anim/main.roc",
 		assets: "../../.tmp/rocconstein/packages/assets/main.roc",
 		core: "../core/main.roc",
+		debug: "../../.tmp/rocconstein/packages/debug/main.roc",
 		draw: "../../.tmp/rocconstein/packages/draw/main.roc",
 		game: "../../.tmp/rocconstein/packages/game/main.roc",
 		gpu: "../../.tmp/rocconstein/packages/gpu/main.roc",

@@ -46,6 +46,7 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `packs: Kit.packs([Art.pack])` | loads packs, those in the list before it starts | a spec with `library`, or an image of a pack, gives `Failed` with the line to add. `Kit.want` puts it in `fault` |
 | `control: \|k, acts\| ..` | pauses the game or turns input contexts on, also in a pause | only the page can pause (`Kit.mode`) |
 | `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
+| `debug: Kit.debug(tools, ink)` | has the panel of the package `debug`: the counters of a turn, numbers of the world, knobs, the phase that allocates. `k.with_panel(Debug.toggle)` opens it, and `show` asks `s.debugs(0)` whether to draw the first group | no panel. `s.debugs` is False |
 
 A new part of `Kit` has this form too. The compiler leaves code out only when the functions of a missing field are all that call it. It keeps both branches of a `match` on a field, and it keeps code that depends on a value, such as the tag of `picture`.
 

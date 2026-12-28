@@ -2,7 +2,10 @@ import assets.Library
 import core.Encoder
 import core.Frame
 import core.Lens
+import debug.Debug
+import debug.Setting
 import draw.Draw
+import text.Book
 import rb.Game
 import rocco.Kit
 import rocco.RoccoFrame
@@ -36,6 +39,12 @@ fire = |n| {
 	fixed = Fake.fixed({ now_ns: Kits.begin_ns + n * 16666667, held: False, arrival: 0 })
 	{ byte, bit } = { byte: 56 + 58 // 8, bit: (1.U8).shl_wrap(2) }
 	Frame.decode({ fixed: fixed.set(byte, bit) ?? [], events: [], readbacks: [], mail: [1, 0, 0, 0] })
+}
+
+score : Game.Lens(Dots.W, F32, F32, F32)
+score = |w, b, f| {
+	(a, c) = f(w.score.to_f32(), b)
+	({ ..w, score: a.to_u64_wrap() }, c)
 }
 
 # The input of turn `n`, with a press of Space.
@@ -161,7 +170,7 @@ expect {
 	{ stage, models, library, art, cells, .. } = k
 	speakers = Speakers.new({ voices: 4 }).on_port(Fake.port).begin(RoccoSound.clock(input(9), k.game, 20))
 	field = Field({ width: 640, height: 360 })
-	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size, device: KeyboardMouse }).eye(field).sprites(1, k.game.user.ships).parts()
+	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size, device: KeyboardMouse, groups: 0 }).eye(field).sprites(1, k.game.user.ships).parts()
 	drawn = Draw.batch(stage.turn().begin(field, size), art.sprites, Blend(1), k.game.user.ships, 0.25).finish()
 	(_, heard) = seen.speakers.finish(Encoder.new({}))
 	(_, own) = speakers.hear_picture({ x: 320, y: 180, width: 640 }).finish(Encoder.new({}))
@@ -173,6 +182,51 @@ expect {
 	k0 = Kit.mode(dots_after(5, Fake.ready(Dots.spec, Dots.start(64))), Paused)
 	k1 = dots_after(5, k0)
 	Game.tick(k1.game) == Game.tick(k0.game) and Kit.out(k1).commands.len() > 640
+}
+
+# The panel: `control` opens it with a press. Then the frame has its lines after the draws of the game,
+# a group is on for `show`, and a knob changes the world. With no press the commands are those of a
+# game with no `debug`.
+expect {
+	tools : Debug.Spec(Dots.W)
+	tools = { probes: [Debug.number("score", |w| w.score.to_f32())], knobs: [Debug.knob(Setting.new("score", 0, 20), score)], groups: ["colliders"] }
+	base : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	base = {
+		canvas: "board",
+		picture: Dots.spec.picture,
+		keys: Dots.spec.keys,
+		game: Dots.spec.game,
+		start: Dots.spec.start,
+		show: |w, s| if (s.debugs(0)) s.eye(Field({ width: 100, height: 100 })) else (Dots.spec.show)(w, s),
+		control: |k, acts| if (acts.pressed(Fire)) k.with_panel(Debug.toggle) else k,
+	}
+	panel : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	panel = {
+		canvas: base.canvas,
+		picture: base.picture,
+		keys: base.keys,
+		game: base.game,
+		start: base.start,
+		show: base.show,
+		control: |k, acts| if (acts.pressed(Fire)) k.with_panel(Debug.toggle) else k,
+		debug: Kit.debug(tools, Book.ink(Book.tiny, "tiny")),
+	}
+	play = |spec| {
+		k1 = Kit.turn(spec, Kit.turn(spec, Fake.ready(spec, Dots.start(64)), input(1)), input(2))
+		k2 = Kit.turn(spec, k1, press(3))
+		k3 = Kit.turn(spec, k2.with_panel(|s, g| (Debug.toggle_group(s, 0), Debug.nudge(s, tools, g, 1))), input(4))
+		(k1, k2, k3)
+	}
+	(p1, p2, p3) = play(base)
+	(d1, d2, d3) = play(panel)
+	size = |k| Kit.out(k).commands.len()
+	Kit.out(d1).commands == Kit.out(p1).commands
+		and size(d2) > size(p2) + 1000
+		and Debug.is_open(Kit.panel(d2))
+		and d3.world().score > d2.world().score
+		and !Debug.is_open(Kit.panel(p3))
+		and p3.world().score == p2.world().score
+		and size(d3) < size(d2)
 }
 
 # `control` runs in a pause too, so the key that pauses the game also starts it again. The turn of

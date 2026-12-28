@@ -6,6 +6,8 @@ none 0 0 0
 # each turn when the spec is a field of another record. `cove_bare` names it directly.
 dots 3 328 176
 dots_arrival 3 328 176
+# With the list `groups` of the panel, which the compiler makes again too.
+dots_debug 4 368 176
 cove 3 648 528
 cove_arrival 3 648 528
 cove_own 3 648 528
