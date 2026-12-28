@@ -363,11 +363,14 @@ fn runEnv(a: std.mem.Allocator, io: Io, argv: []const []const u8, stdin_path: ?[
         .stderr = .pipe,
         .environ_map = environ,
     }) catch return null;
-    defer child.kill(io);
     var mbuf: Io.File.MultiReader.Buffer(2) = undefined;
     var mr: Io.File.MultiReader = undefined;
     mr.init(a, io, mbuf.toStreams(), &.{ child.stdout.?, child.stderr.? });
-    defer mr.deinit();
+    // The kill first: on Windows `deinit` waits for the reads of a live tool (after the time limit).
+    defer {
+        child.kill(io);
+        mr.deinit();
+    }
     const timeout: Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(seconds), .clock = .awake } };
     while (mr.fill(64, timeout)) |_| {} else |err| switch (err) {
         error.EndOfStream => {},
