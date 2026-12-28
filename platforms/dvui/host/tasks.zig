@@ -3054,8 +3054,8 @@ fn mediaCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
     return mediaAsk(i, m, kind, num, text, body, scope);
 }
 
-/// Kind 149: `num` 0 draws a sheet (`text` "FAMILY TAB WEIGHT PX SPREAD INK TAB MARK", the texts
-/// in `body`), 1 gives a font a name ("FAMILY TAB SLICE TAB MARK"). The pixels of a sheet become a
+/// Kind 149: `num` 0 draws a sheet (`text` "FAMILY TAB WEIGHT PX SPREAD INK TAB MARK[ TAB PAIRS]",
+/// the texts in `body`), 1 gives a font a name ("FAMILY TAB SLICE TAB MARK"). The pixels of a sheet become a
 /// file of the library.
 fn textCall(i: *Info, num: u64, a: *Args) Answer {
     const text = gpa.dupe(u8, a.text()) catch oom();
@@ -3069,6 +3069,8 @@ fn textCall(i: *Info, num: u64, a: *Args) Answer {
     var fields_it = std.mem.splitScalar(u8, text, '\t');
     const family = fields_it.next() orelse "";
     const spec = fields_it.next() orelse "";
+    _ = fields_it.next(); // MARK
+    const pairs = fields_it.rest();
     var font_bytes: []u8 = &.{};
     defer gpa.free(font_bytes);
     if (num == 1) {
@@ -3080,7 +3082,7 @@ fn textCall(i: *Info, num: u64, a: *Args) Answer {
         r.text.decref(&roc.host);
         r.body.decref(&roc.host);
     }
-    const job = text_mod.Job.parse(num, family, spec, if (num == 1) font_bytes else body) orelse return answer(9, 0, spec, "");
+    const job = text_mod.Job.parse(num, family, spec, pairs, if (num == 1) font_bytes else body) orelse return answer(9, 0, spec, "");
     const ticket = text_mod.start(job, &mediaWake) orelse return answer(8, 0, "no thread to draw text", "");
     media_waits.append(gpa, .{ .ticket = ticket, .text = true, .task = i.id }) catch oom();
     const w = mediaPark(ticket, true) orelse return answer(2, 0, "", "");
