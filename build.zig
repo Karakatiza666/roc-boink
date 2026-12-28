@@ -23,6 +23,7 @@
 //!   zig build gpu-packages-test, mandelbrot-kernels  the numeric and Mandelbrot packages; the generated kernels
 //!   zig build gpu-web  core GpuDevice and Gpu on the web: www, a built site, a single file, mutants (scripts/gpu-web.sh)
 //!   zig build worker-web  core Worker on the web (scripts/worker-web.sh)
+//!   zig build web-addons  the browser tests of the devices, assets, audio, text and saves add-ons, found by file name; web-addons-NAME for one of them (scripts/web-addons.sh)
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-web, spec-web-mutants-1 to -7  the specs on the web runner and its mutants (scripts/spec-web.sh)
@@ -745,6 +746,20 @@ pub fn build(b: *std.Build) void {
         if (boink_step) |s| run.step.dependOn(s);
         run.setEnvironmentVariable("BOINK", boink_path);
         b.step("worker-web", "core Worker jobs and services on the web (jobs.js), their browser tests and mutants (scripts/worker-web.sh)").dependOn(&run.step);
+    }
+    {
+        // The add-ons of core Controls and Facts, Asset, Audio, TextRaster and Saves. The script
+        // finds the tests by their file names.
+        const all = b.step("web-addons", "The browser tests of devices.js, assets.js, audio.js, text.js and saves.js: tests/spec/specs/NAME_*.scm and NAME*_web.mjs (scripts/web-addons.sh)");
+        for ([_][]const u8{ "", "device", "asset", "audio", "text", "saves" }) |name| {
+            const run = b.addSystemCommand(&.{ "scripts/web-addons.sh", roc, opt, e2e_web_port });
+            if (name.len > 0) run.addArg(name);
+            run.has_side_effects = true;
+            run.step.dependOn(host_step);
+            if (boink_step) |s| run.step.dependOn(s);
+            const step = if (name.len == 0) all else b.step(b.fmt("web-addons-{s}", .{name}), b.fmt("The tests of web-addons with the name {s}", .{name}));
+            step.dependOn(&run.step);
+        }
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
     // check host. e2e-templates runs all 33 tests as one job; it can go past the 600 s cap, so
