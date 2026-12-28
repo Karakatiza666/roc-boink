@@ -58,7 +58,7 @@
   :root {
     --bg: #eef8fb; --ink: #162346; --soft: #4b597d; --rule: #162346; --here: #1a2bcb; --halo: #fff;
     --field: #162346; --on: #eef8fb; --onsoft: #a9b8d6; --onrule: #6f81ab; --panel: #dfeef4;
-    --syn-mark: #56648a; --syn-type: #006a94; --syn-value: #3a37c4;
+    --syn-mark: #56648a; --syn-type: #006a94; --syn-value: #3a37c4; --onhere: #00bfff;
     color-scheme: light;
   }
   :root[data-theme="dark"] { @apply theme-dark; }
@@ -85,7 +85,7 @@
 @utility theme-dark {
   --bg: #162346; --ink: #eef8fb; --soft: #a9b8d6; --rule: #8c9dc3; --here: #00bfff; --halo: #000;
   --field: #eef8fb; --on: #162346; --onsoft: #4b597d; --onrule: #162346; --panel: #1f2e56;
-  --syn-mark: #9dadd0; --syn-type: #6fd3ff; --syn-value: #b3baff;
+  --syn-mark: #9dadd0; --syn-type: #6fd3ff; --syn-value: #b3baff; --onhere: #1a2bcb;
   color-scheme: dark;
 }
 
@@ -142,17 +142,24 @@
   .tok-v { color: var(--syn-value); }
 }
 
-/* ---- scrollbars: a 1px rule with a square 8px block on it, the accent under the pointer ---- */
-html::-webkit-scrollbar { width: 16px; height: 16px; }
-html::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat; }
-html::-webkit-scrollbar-thumb { background: var(--ink) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
-html::-webkit-scrollbar-thumb:hover { background-color: var(--here); }
+/* ---- scrollbars: a 1px rule with a square 8px block on it, the accent under the pointer ----
+   `html` and `.scroll-page` stand on the page's colour, `.scroll-field` on the field, so it has the
+   colours of the other theme; `.scroll-x` is the thinner one of code and tables. */
+html::-webkit-scrollbar, .scroll-page::-webkit-scrollbar, .scroll-field::-webkit-scrollbar { width: 16px; height: 16px; }
+html::-webkit-scrollbar-track, .scroll-page::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat; }
+html::-webkit-scrollbar-thumb, .scroll-page::-webkit-scrollbar-thumb { background: var(--ink) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
+html::-webkit-scrollbar-thumb:hover, .scroll-page::-webkit-scrollbar-thumb:hover { background-color: var(--here); }
+.scroll-field::-webkit-scrollbar-track { background: linear-gradient(var(--onrule), var(--onrule)) center / 1px 100% no-repeat; }
+.scroll-field::-webkit-scrollbar-thumb { background: var(--on) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
+.scroll-field::-webkit-scrollbar-thumb:hover { background-color: var(--onhere); }
 .scroll-x::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-x::-webkit-scrollbar-corner { background: transparent; }
 .scroll-x::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
 .scroll-x::-webkit-scrollbar-track:vertical { background-size: 1px 100%; }
 .scroll-x::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; min-height: 48px; }
 .scroll-x::-webkit-scrollbar-thumb:hover { background: var(--here); }
 @supports not selector(::-webkit-scrollbar) {
-  html { scrollbar-color: var(--ink) transparent; scrollbar-width: thin; }
+  html, .scroll-page { scrollbar-color: var(--ink) transparent; scrollbar-width: thin; }
+  .scroll-field { scrollbar-color: var(--on) transparent; scrollbar-width: thin; }
   .scroll-x { scrollbar-color: var(--soft) transparent; scrollbar-width: thin; }
 }

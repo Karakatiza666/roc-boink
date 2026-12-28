@@ -16,7 +16,7 @@ Swiss Style: a quiet ruled grid, one sans, two values. One block on it, the coun
 | Counter-field at half strength | what is behind, not to be used now | the page beside the open drawer |
 | Filled bar | you are here | menu, sidebar |
 | 8px cell, `here` colour, 700 | you are here | "On this page" |
-| 8px square block on a 1px rule | where the view is | scrollbars |
+| 8px square block on a 1px rule | where the view is | scrollbars, in the colours of the ground they stand on |
 | Two discs | the holes of the logo, enlarged | poster only |
 
 Do not use a device for something else, and do not add shadows, round corners or a third value.
