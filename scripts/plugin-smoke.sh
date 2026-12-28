@@ -25,6 +25,7 @@
 # | docs     | examples/docs_md                      | the wasm; pages.txt has its pages                   |
 # | export   | the export program of export_build    | the replies are routes.txt; a crash ends with 3     |
 # | site     | site_export/app (`.export`)           | its HTML files, also added to pages.txt             |
+# | names    | the same, URLs that differ in case    | EXPORT PAGE and no site, on each system             |
 # | same     | pages.txt and SMOKE_REF               | the same bytes                                      |
 # | crlf     | Build.roc with CRLF line ends         | the wasm                                            |
 # | deep-dir | an app directory of over 200 bytes    | the wasm                                            |
@@ -236,6 +237,17 @@ with open(to, "ab") as out:
         out.write(b"==== " + n.encode() + b"\n" + re.sub(rb"\.[0-9a-f]{8}\.", b".HASH.", text) + b"\n")
 PY
 	say "ok site"
+fi
+
+# names: the export refuses on each system what one of them cannot hold.
+copy names tests/boink/site_export/app
+sed -i.orig 's/^pages = .*/pages = [{ slug: "intro" }, { slug: "Intro" }, { slug: "nul" }]/' "$out/names/routes/docs/[slug]/Page.boink"
+if limit 580 "$boink" build --roc="$roc" "$out/names/app.roc" > "$out/names.log" 2>&1; then
+	bad names "boink build passed"
+elif ! grep -qF 'differs only in case' "$out/names.log" || ! grep -qF 'NUL is the name of a device' "$out/names.log" || [ -e "$out/names/dist" ]; then
+	bad names "not the two messages, or a site was written"
+else
+	say "ok names"
 fi
 
 if [ -n "${SMOKE_REF:-}" ]; then
