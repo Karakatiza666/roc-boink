@@ -487,7 +487,8 @@ starts = |st0, k, matched, c0, e| {
 		table = !$opened and is_table($st.leaf)
 		header = if (para and all and $st.tables and ind < 4) table_start($st, f, e) else Err(No)
 		# Close the containers that the line did not continue, once, before a new block.
-		open_new = |st| if ($opened) st else close_to(st, matched)
+		opened = $opened
+		open_new = |st| if (opened) st else close_to(st, matched)
 		at_marker = |cc| step(skip_ws(src, cc, e))
 		if f == e {
 			$go = Bool.False

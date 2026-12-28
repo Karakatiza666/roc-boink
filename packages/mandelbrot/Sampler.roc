@@ -104,8 +104,8 @@ Sampler :: [].{
 			}
 			if Samples.shows($count) {
 				shown = upload!({ ..all, count: $count, rows: Samples.strip_rows(picture.height) })?
-				strip = |i| ($sums.get(i) ?? $spare).id
-				Render.run!(gpu, resolve, [shown.id, strip(0), strip(1), strip(2), strip(3), target.surface.id], Render.grid(target.width * target.height))?
+				strip = |all_sums, other, i| (all_sums.get(i) ?? other).id
+				Render.run!(gpu, resolve, [shown.id, strip($sums, $spare, 0), strip($sums, $spare, 1), strip($sums, $spare, 2), strip($sums, $spare, 3), target.surface.id], Render.grid(target.width * target.height))?
 				gpu.frame!(target.surface)?
 				told!({ shown: $count, wanted: $wanted })
 			}
