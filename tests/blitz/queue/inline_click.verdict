@@ -1,0 +1,19 @@
+test "Blitz queue/inline_click"
+ok 1 size 480 800 1
+ok 2 click css "#input"
+ok 3 click css "#img"
+ok 4 click css "#select"
+ok 5 click css "#button"
+ok 6 click css "#progress"
+ok 7 click css "#block"
+ok 8 click css "#link"
+ok 9 click css "#span"
+ok 10 click css "#wrapped-after-input"
+ok 11 click css "#wrapped-in-text"
+ok 12 click css "#rtl"
+ok 13 click css "#rtl-wrapped"
+ok 14 host "scroll" "#scroller" "30"
+ok 15 click css "#scrolled"
+ok 16 expect-text css "#log" "input img select button progress block link span wrapped-after-input wrapped-in-text rtl rtl-wrapped scrolled "
+ok 17 expect-law
+passed 17 of 17
