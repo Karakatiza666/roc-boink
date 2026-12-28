@@ -489,13 +489,19 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // Files picked in file inputs, by id. The bytes stay in JS.
   const files = new Map();
   let nextFile = 1;
-  // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
-  // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 137) and of core
-  // Worker (jobs.js: 140 to 142, 150 to 152): `m[name](files, storagePrefix, root, module, signal, addon)` gives the handler, `(k, num, text,
-  // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
-  // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
-  // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  // The add-on of an `Io` kind: the names in the order of their kinds, and the first kind of each
+  // name but the first. locks.js has `Io.exclusive!` (ST10: 78 and 79), stream.js core Http's
+  // transfers (F10: 105 to 109), gpu.js core GpuDevice and Gpu, jobs.js core Worker, assets.js core
+  // Asset, text.js core TextRaster, audio.js core Audio, devices.js core Facts and
+  // `Controls.labels!`, saves.js core Saves.
+  const addonOf = (k) => 'locks stream gpu jobs assets text jobs audio devices saves'.split(' ')[[105, 120, 140, 143, 149, 150, 153, 157, 159].filter((n) => k >= n).length];
+  // `m[name](files, storagePrefix, root, module, signal, addon, streams)` gives the handler of an
+  // add-on, `(k, num, text, body, task, ac)` to [status, text, body, num] or a promise of it. A
+  // hold goes to the task's current scope, which ends it with the task; `ac.signal` is the task's
+  // cancel. `streams(name, ...a)` loads add-on `name` and calls its handler with `a`, also for an
+  // add-on that uses the kinds of another one. `streams['=' + name]`: the loaded handler, for a
+  // GPU free (127). A missing add-on is a failure (status 0), or 3 from the GPU kinds up.
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon, streams)))).then((f) => f(...a), (e) => [a[0] < 120 ? 0 : 3, e.message]);
   // The id of the last job of `core.Worker` this instance asked for.
   let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
@@ -2527,16 +2533,19 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     const live = x.task_ctl(task, 0) === 1;
     const k = kind - 100;
     const text = str(ap, al);
-    // Worker submit (140), cancel (142) and service close (151) answer at once, so the id of a
-    // job is made here; jobs.js gets them in order. Its waits (141, 150) are below.
-    if (k === 140 || k === 142 || k === 151) {
-      if (!live) return 2;
+    const bytes = () => u8().slice(cp, cp + cl);
+    // Worker submit (140), cancel (142) and service close (151), `Asset.close!` (147),
+    // `Audio.free!` (155) and `Audio.send!` (156) answer at once: the id of a job is made here, and
+    // the add-on gets them in order. A canceled task still closes, frees and sends. The waits of
+    // the add-ons are below.
+    if ([140, 142, 147, 151, 155, 156].includes(k)) {
+      const name = addonOf(k);
+      if (!live && name == 'jobs') return 2;
       const id = k === 140 ? ++jobsMade : num;
-      streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));
+      streams(name, k, id, text, bytes(), ioTasks.get(task));
       return answer(out, 200, '', id);
     }
-    // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js) and the job wait
-    // 141 (jobs.js) wait as kind 1 does; not 127 (a GPU free), which does not wait.
+    // The kinds of an add-on wait as kind 1 does; not 127 (a GPU free), which does not wait.
     switch ((k > 77 && k < 80 || k > 104) && k != 127 ? 1 : k) {
       case 0:
         return 0;
@@ -2581,7 +2590,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       case 22:
       case 25:
       case 28:
-        return wsNow(k, num, text, u8().slice(cp, cp + cl), out);
+        return wsNow(k, num, text, bytes(), out);
       case 70:
       case 71:
       case 72:
@@ -2594,7 +2603,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       case 84: {
         // A canceled task writes and saves nothing (status 2).
         if (!live && [71, 72, 75, 76, 82].includes(k)) return 2;
-        const [s, t, b, n] = (k < 80 ? store : pickedFile)(k, num, text, u8().slice(cp, cp + cl));
+        const [s, t, b, n] = (k < 80 ? store : pickedFile)(k, num, text, bytes());
         return answer(out, s, t, n, b);
       }
       case 1:
@@ -2625,7 +2634,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           return 2;
         }
         queueMicrotask(flush);
-        return ioWait(t, task, k, num, text, u8().slice(cp, cp + cl), out);
+        return ioWait(t, task, k, num, text, bytes(), out);
       }
       default:
         return answer(out, 3, `not on the web: kind ${k}`);
@@ -2657,7 +2666,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     let rtext = '';
     let rnum = 0;
     try {
-      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
+      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(addonOf(k), k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);

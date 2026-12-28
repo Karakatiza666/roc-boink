@@ -685,7 +685,7 @@ var GAME_SPEC: abi.__AnonStruct_7671c1f55cb118a9 = undefined;
 /// The command list of the last turn: JS replays it before the next call, which frees it.
 var GAME_CMDS: abi.RocListWith(u8, false) = .{ .elements_ptr = null, .length = 0, .capacity_or_alloc_ptr = 0 };
 /// The words that `gameCall` gives JS, and the refresh number when the loop went idle.
-var GAME_OUT: [5]u32 = undefined;
+var GAME_OUT: [6]u32 = undefined;
 var GAME_EPOCH: u32 = 0;
 /// The frame counters (check host, hostlib/framestats.zig): `stat_all(18 + k)`, `(100)` zeroes them.
 var STATS: lib.framestats.Stats = .{};
@@ -729,11 +729,12 @@ fn appended(old: abi.RocListWith(u8, false), more: []const u8) abi.RocListWith(u
 }
 
 /// p 0: the spec, as [surface ptr, surface len]. p 1: 1 when an update ran since the last
-/// turn (an idle loop starts again). Else p is the address of 8 words, [ptr, len] of the
-/// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`: one turn. The call takes the
-/// last three ([0, 0]: an empty list). `fixed` stays JS's block.
+/// turn (an idle loop starts again). Else p is the address of 10 words, [ptr, len] of the
+/// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`, then the ns that the last call
+/// took (2 words, for the `FrameStats` report): one turn. The call takes the last three lists
+/// ([0, 0]: an empty list). `fixed` stays JS's block, unless Roc keeps it.
 /// The answer: [commands ptr, commands len, 1 Continue or 0 Idle, on_arrival, 1 when there are
-/// ops to apply (a labeled refresh) or a report to read].
+/// ops to apply (a labeled refresh) or a report to read, 1 when Roc kept `fixed`].
 fn gameCall(p: usize) callconv(.c) usize {
     if (p == 0) {
         GAME_SPEC = abi.roc_frame_spec();
@@ -748,9 +749,9 @@ fn gameCall(p: usize) callconv(.c) usize {
     const w: [*]const u32 = @ptrFromInt(p);
     GAME_CMDS.decref(ROC_HOST);
     const fixed = bytesFrom(w[0], w[1]);
-    // JS keeps the block of `fixed` for the life of the loop and writes it before each turn, so
-    // Roc gets it as constant data (refcount 0): it never writes or frees it.
-    mem.wrUsize(w[0] - 4, 0);
+    // JS writes the block of `fixed` again before the next turn. So the host holds it too, and Roc
+    // sees a shared list, which it never writes in place.
+    mem.wrUsize(w[0] - 4, 2);
     // Words 4 and 5 of `fixed`: `now_ns`. The call takes the list, so read it first.
     const now = mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 16) | @as(u64, mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 20)) << 32;
     var events = bytesFrom(w[2], w[3]);
@@ -761,6 +762,7 @@ fn gameCall(p: usize) callconv(.c) usize {
     var bytes: usize = 0;
     if (counted) {
         // Word 13 of `fixed`: the arrival number (0: a vsync turn).
+        STATS.cpu_ns = w[8] | @as(u64, w[9]) << 32;
         STATS.given(mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 52) != 0, readbacks.items(), events.items());
         if (STATS.report()) |rec| events = appended(events, &rec);
         allocs = lib.alloc.ROC_ALLOCS;
@@ -769,6 +771,9 @@ fn gameCall(p: usize) callconv(.c) usize {
     const r = abi.roc_frame(@ptrFromInt(E.MODEL), .{ .fixed = fixed, .events = events, .readbacks = readbacks, .mail = mail });
     E.MODEL = @intFromPtr(r.model);
     GAME_CMDS = r.out.commands;
+    // A `Controls` in the model keeps the block: it is Roc's now, and JS takes a new one.
+    const kept = mem.rdUsize(w[0] - 4) != 1;
+    if (kept) fixed.decref(ROC_HOST);
     const c = r.out.commands.items();
     if (counted) {
         const holders = if (c.len > 0) refcount(lib.framestats.allocation(@intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr)) else 0;
@@ -782,7 +787,7 @@ fn gameCall(p: usize) callconv(.c) usize {
     const drew = E.frameTurn(r.out.changed, now, GAME_SPEC.spec.ui_every_ns, r.out.run != .@"continue");
     if (counted and drew) STATS.refreshed();
     GAME_EPOCH = E.EPOCH;
-    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew) };
+    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew), @intFromBool(kept) };
     return @intFromPtr(&GAME_OUT);
 }
 
@@ -1273,12 +1278,15 @@ extern "env" fn js_io(kind: u32, num: f64, ap: usize, al: usize, cp: usize, cl: 
 /// mask made examples/shared_l3 575 B bigger).
 const NO_WAIT: u64 = 1 << 0 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
 const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
+/// Bit k: `Io` kind 127 + k, a kind of an add-on.
+const NO_WAIT_ADDONS: u32 = 1 | 1 << 13 | 1 << 15 | 1 << 20 | 1 << 24 | 1 << 28 | 1 << 29;
 
 fn noWait(kind: u32) bool {
     const k = kind -% 100;
     if (k < 64) return NO_WAIT >> @intCast(k) & 1 != 0;
-    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5).
-    if (k == 127 or k == 140 or k == 142 or k == 151) return true;
+    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5),
+    // `Asset.close!` 147, `Audio.free!` 155 and `send!` 156.
+    if (k >= 127 and k < 159) return NO_WAIT_ADDONS >> @intCast(k - 127) & 1 != 0;
     return k < 96 and NO_WAIT_HI >> @intCast(k - 64) & 1 != 0;
 }
 
