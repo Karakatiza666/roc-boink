@@ -19,7 +19,7 @@
 
 - Mermaid diagrams: a page sets their colors with the CSS custom properties `--mermaid-background`, `-node`, `-border`, `-text`, `-line`, `-label`, `-group` and `-note`, so a diagram can follow a dark theme. With none set, a diagram looks as before. In `Diagram.draw`, an element with a color of the theme has a new `style` attribute. [GUIDE](docs/GUIDE.md#colors-of-a-diagram).
 - The release of `roc-boink-plugin` holds the runner host of each target: x64musl, arm64musl, x64mac, arm64mac and x64win (with `kernel32.lib`). The release check links the runner of each target from the bundle.
-- An app with a `Build.roc` builds on arm64 Linux too, not only on x86_64 Linux. The runner is cross-linked in CI; it is not yet run on an arm64 machine.
+- An app with a `Build.roc` builds on Linux x64 and arm64, macOS x64 and arm64, and Windows x64, not only on x86_64 Linux. CI on Linux links the runner of each target; see `docs/RELEASING.md` for the runs on the other systems.
 - Windows: boink looks for the plugin packages of a URL in roc's package cache on Windows, `%LOCALAPPDATA%\roc\packages` (or `%XDG_CACHE_HOME%\roc\packages`). Before, it looked in `%HOME%\.cache` and said "roc did not download". The message now names the file that it looked for.
 - Windows: the plugin runner starts also when its path is longer than 260 characters (an app in a deep directory). Before, this failed with FileNotFound.
 
