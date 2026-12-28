@@ -92,24 +92,7 @@ For diagrams, see [Diagrams](#diagrams). To read Markdown at run time, use the p
 
 ## Diagrams
 
-The plugin `plugins/markdown-mermaid` is the markdown plugin with [Mermaid](https://mermaid.js.org/) diagrams. A code block with the language `mermaid` becomes a drawing in SVG. The app draws it when it builds, so the browser loads no diagram library. The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) draws the diagrams.
-
-To turn it on, name this plugin in `Build.roc` in place of `plugins/markdown`. It has the same options.
-
-```roc
-app [build] {
-	pf: platform "../roc-boink/platforms/plugin/main.roc",
-	plugin: "../roc-boink/packages/plugin/main.roc",
-	md: "../roc-boink/plugins/markdown-mermaid/main.roc",
-}
-
-import plugin.BoinkPlugin
-import plugin.Build
-import md.MarkdownMermaid
-
-build : Build
-build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.True })] }
-```
+A code block with the language `mermaid` becomes a [Mermaid](https://mermaid.js.org/) diagram, a drawing in SVG. The markdown plugin draws it when the app builds, so the browser loads no diagram library. The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) draws the diagrams. There is no option to turn on.
 
 There are nine kinds. In each example below, the first block is the text inside a `mermaid` code block, and the drawing follows it.
 

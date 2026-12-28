@@ -86,9 +86,9 @@ for t in $targets; do
 	exe=runner
 	[ "$t" != x64win ] || exe=runner.exe
 	for app in plugin docs_md; do
-		# The opt level of boink (runner.zig runnerOpt): dev for plugins/markdown-mermaid.
+		# The opt level of boink (runner.zig runnerOpt): dev for plugins/markdown.
 		opt=speed
-		! grep -q 'markdown-mermaid/main.roc' "examples/$app/Build.roc" || opt=dev
+		! grep -q 'plugins/markdown/main.roc' "examples/$app/Build.roc" || opt=dev
 		dir=$out/$t/$app
 		mkdir -p "$dir"
 		if ! timeout 300 "$roc" build --specialize=yes --opt="$opt" --target="$t" --output="$dir/$exe" "examples/$app/Build.roc" > "$dir/build.log" 2>&1; then

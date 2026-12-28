@@ -168,7 +168,7 @@
   @media (prefers-color-scheme: light) { :root:not([data-theme]) .when-dark { display: none; } }
   @media (prefers-color-scheme: dark) { :root:not([data-theme]) .when-light { display: none; } }
 
-  /* ---- diagrams (plugins/markdown-mermaid) ---- with the colours of the site. A wide one scrolls
+  /* ---- diagrams (plugins/markdown) ---- with the colours of the site. A wide one scrolls
      sideways, because its text is too small to read when it shrinks to the width of a phone. */
   .mermaid {
     --mermaid-background: var(--bg);

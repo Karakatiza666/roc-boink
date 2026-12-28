@@ -4,6 +4,7 @@
 import md.Block exposing [Node, Seg]
 import Element
 import Front
+import Mermaid
 import md.Hole
 import md.Inline exposing [Inl]
 import Out exposing [Piece, W]
@@ -42,18 +43,14 @@ Render :: [].{
 	plain : Code -> Try(List(Token), Str)
 	plain = |c| Ok([{ kind: "", text: c.text }])
 
-	## A renderer of the fenced code blocks of one language: from the text of a block it gives
-	## `.boink` markup, or errors at a line and column of that text (1-based, in bytes).
-	Fence : { lang : Str, draw : Str -> Try(Str, List({ line : U64, col : U64, title : Str, text : Str })) }
-
 	## The markup of the blocks of `src`. boink's markup has one root element, so the
 	## blocks go in an `<article>`; a `<script>` block of the top level goes before it, as
 	## boink wants scripts at the top level of the file. With `page`, a file with no
 	## normal script (a `<script>` without `public`) is a component with no bindable
 	## props, the fields of the front matter are `meta`, and the headings are `headings`,
 	## both in the public script.
-	doc : List(U8), List(Node), Front.Read, Opts, List(Fence) -> W
-	doc = |src, nodes, front, opts, fences| {
+	doc : List(U8), List(Node), Front.Read, Opts -> W
+	doc = |src, nodes, front, opts| {
 		scripts = nodes.keep_if(|n| is_script(src, n))
 		body = nodes.drop_if(|n| is_script(src, n))
 		at = (body.first() |> Try.map_ok(|n| n.at)) ?? 0
@@ -66,7 +63,6 @@ Render :: [].{
 			page: opts.page,
 			refs,
 			heads: Dict.from_list(heads.map(|h| (h.at, h))),
-			fences,
 			els,
 			link: opts.?link ?? Render.keep,
 			highlight: opts.?highlight ?? Render.plain,
@@ -175,7 +171,6 @@ Ctx : {
 	page : Bool,
 	refs : Inline.Refs,
 	heads : Dict(U64, Head),
-	fences : List(Render.Fence),
 	els : Dict(Str, Element.Ready),
 	link : Str -> Try(Str, Str),
 	highlight : Render.Code -> Try(List(Render.Token), Str),
@@ -428,10 +423,7 @@ block = |w, src, n, opts, tight|
 		}
 		Code(info, segs) => {
 			lang = Src.info_word(src, info)
-			match opts.fences.find_first(|f| f.lang.to_utf8() == lang.bytes) {
-				Ok(f) => fenced(w, src, n, segs, f)
-				Err(_) => code(w, src, n, lang, info, segs, opts)
-			}
+			if (lang.bytes == "mermaid".to_utf8()) diagram(w, src, n, segs) else code(w, src, n, lang, info, segs, opts)
 		}
 		Html(segs) => segs.fold(Out.cr(w), |acc, s| Out.all(acc, Src.seg_piece(src, s), Verbatim) |> Out.put("\n"))
 		Line(segs) => segs.fold(Out.cr(w), |acc, s| Out.all(acc, Src.seg_piece(src, s), Verbatim) |> Out.put("\n"))
@@ -539,12 +531,12 @@ spans = |tokens| {
 	$out
 }
 
-## A code block that a `Fence` draws. Its errors are at their places in the block.
-fenced : W, List(U8), Node, List(Seg), Render.Fence -> W
-fenced = |w, src, n, segs, f| {
+## A `mermaid` code block. Its errors are at their places in the block.
+diagram : W, List(U8), Node, List(Seg) -> W
+diagram = |w, src, n, segs| {
 	lines = segs.map(|s| Src.seg_piece(src, s))
 	text = Str.join_with(lines.map(|p| Str.from_utf8_lossy(p.bytes)), "\n")
-	match (f.draw)(text) {
+	match Mermaid.draw(text) {
 		Ok(markup) => Out.cr(w) |> Out.put_at(markup, n.at) |> Out.cr
 		Err(errs) =>
 			errs.fold(

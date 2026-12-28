@@ -1829,7 +1829,7 @@ boink tells each error at the `.md` file: `Intro.md:3:8` for a front matter valu
 
 ### A diagram
 
-Name `plugins/markdown-mermaid` in `Build.roc` (with `MarkdownMermaid.plugin`), then write a `mermaid` code block:
+The markdown plugin draws a `mermaid` code block as a diagram:
 
 ````markdown
 ```mermaid

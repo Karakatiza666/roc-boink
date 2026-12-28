@@ -179,7 +179,7 @@ else
 	fi
 fi
 
-# docs: markdown and mermaid. The pages are the same bytes on each system.
+# docs: markdown, with a diagram. The pages are the same bytes on each system.
 copy docs examples/docs_md
 if ! built docs; then
 	bad docs "boink build of examples/docs_md failed"

@@ -3788,8 +3788,8 @@ build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })
 | Front matter | A YAML subset between two `---` lines at the start of the file. It becomes the record `meta` of the module (`Intro.meta.title`); the table is in `plugins/markdown/Front.roc` |
 | Heading ids | The slug of the heading's text (lower case, `-` for a space, no other punctuation); a slug used before gets `-1`, `-2`. `# Title {#name}` sets the id. A heading with a hole and no `{#name}` has no id |
 | Headings as a value | `headings : List({ level : U64, id : Str, text : Str })` of the module (`Intro.headings`): each heading with an id, in order. A page whose own script defines `headings` must rename it |
-| Code blocks | `<pre><code class="language-roc">`, with no highlight unless the option `highlight` gives one |
-| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE, LINK, HIGHLIGHT), boink's errors and roc's errors in a hole or in a front matter field are told at the line and column of the `.md` file |
+| Code blocks | `<pre><code class="language-roc">`, with no highlight unless the option `highlight` gives one. A `mermaid` block is a [diagram](#mermaid-diagrams) |
+| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE, LINK, HIGHLIGHT, MERMAID), boink's errors and roc's errors in a hole or in a front matter field are told at the line and column of the `.md` file |
 
 The front matter subset:
 
@@ -3878,7 +3878,7 @@ A component gets the props that its `Props` names, so name only what it uses. HT
 | `{@render children()}` | Once on each way through the `{#if}`s. `img` and `hr` have none |
 | Other components (`<Badge label={text} />`) | They stay uses, so behaviour can stand in a static element |
 
-Anything else is PLUGIN CONFIG at the plugin's line in `Build.roc`, and the message names the component. An edit of a component that `Build.roc` imports builds the plugin runner again (17 to 30 seconds measured; about 5 with `plugins/markdown-mermaid`).
+Anything else is PLUGIN CONFIG at the plugin's line in `Build.roc`, and the message names the component. An edit of a component that `Build.roc` imports builds the plugin runner again, which takes several seconds.
 
 | Option | Rule |
 |---|---|
@@ -3889,17 +3889,7 @@ Recipe: [docs/RECIPES.md](RECIPES.md) "Your own headings and links in a page".
 
 #### Mermaid diagrams
 
-`plugins/markdown-mermaid` is the markdown plugin with diagrams: a fenced code block with the language `mermaid` becomes an inline SVG, drawn when the app builds. The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) draws the diagrams. Name the plugin in `Build.roc` in place of `plugins/markdown`:
-
-```roc
-md: "../../plugins/markdown-mermaid/main.roc",
-```
-
-```roc
-import md.MarkdownMermaid
-
-build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.True })] }
-```
+The markdown plugin makes an inline SVG from a fenced code block with the language `mermaid`, and draws it when the app builds. The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) draws the diagrams. The plugin has no option for them.
 
 | Item | Rule |
 |---|---|
@@ -3910,7 +3900,7 @@ build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.
 | Colors | A white background with the default Mermaid colors, also on a dark page, until the page sets [its own](#colors-of-a-diagram) |
 | Size | A diagram is in `<figure class="mermaid">`. A wide one shrinks to the width of the page. To scroll it sideways instead: `figure.mermaid { overflow-x: auto; } figure.mermaid > svg { max-width: none !important; }` |
 | Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
-| Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 15 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
+| Build cost | Every app with the markdown plugin has this cost, also with no diagram. The first build downloads the diagram packages (4.5 MB) once. The plugin runner is about 15 MB and builds in about 25 seconds of CPU time. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams, so a page of 2,000 lines takes about 0.2 seconds of CPU time to convert |
 
 ##### Colors of a diagram
 
