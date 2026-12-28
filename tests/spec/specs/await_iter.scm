@@ -4,6 +4,8 @@
 (test "each over an await value: every block shows and picks its own items"
   (setup
     (app "tests/boink/warn_clean_await_iter/app.roc")
+    ; The sleeps of the tasks are on the Blitz driver's clock only with a seed.
+    (seed 1)
     (hosts web blitz))
   (steps
     (advance 100)

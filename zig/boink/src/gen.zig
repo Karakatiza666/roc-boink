@@ -23624,7 +23624,8 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
         .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{ "{ c: 7, n: 0, a: \"\\u(2)k:/n\"", "{ c: 105, n: 1, a: \"\", b: \"/@rec\"", "boink_rec_w_0_0" } },
         .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
         .{ .src = "{#snippet t(k : U64)}<i>{#each rows as r (r) select={sel}}<b>{r}</b>{/each}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
-        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
+        // An `{#await}` makes a cycle a recursive part with state, which cannot hold it (REC6).
+        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`{#await}` in a recursive part is not supported", .at = "|io| Ok(k)" },
         .{ .src = "{#snippet l(k : U64)}<i onclick={|_| n = 1}>x</i>{/snippet}{#snippet t(k : U64)}<i>{@render l(k)}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
         // SR1: the edge of a recursive part (REC3): nested eaches over lists of the node and of an item; a mutual cycle with `E` 1 and 2. They compile (SR2): the site op `n` is `E`.
         .{ .src = "{#snippet t(k : U64, d : U64)}<i onclick={|_| n = 1}>{#each k.groups as gr (gr)}{#each gr.kids as c, j (c)}{@render t(c, d + j + c.n)}{/each}{/each}</i>{/snippet}<main>{@render t(n, 0)}</main>", .roc = &.{ "{ c: 105, n: 2,", "boink_rec_w_0_0" } },

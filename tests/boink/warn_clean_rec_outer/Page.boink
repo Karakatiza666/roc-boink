@@ -19,8 +19,8 @@ init! = |_flags, _ctx| {
 {#snippet node(t : Tree, m : Group)}
 	<li>
 		<button class="add" onclick={|_| m.n = m.n + 1}>{t.name}:{m.name}:{m.n.to_str()}</button>
-		<input bind:value={m.note} />
 		{#each m.tags as tag (tag.t)}<b onclick={|_| tag.hits = tag.hits + 1}>{t.name}-{tag.t}-{tag.hits.to_str()}-{m.name}</b>{/each}
+		<input bind:value={m.note} />
 		{#each [m.name].iter() as who (who)}<em>{t.name}{who}{m.n.to_str()}</em>{/each}
 		<button class="later" onclick={|_, ctx| ctx.after!(10, |x| { ..x, name: "${x.name}?" })}>later {t.name}</button>
 		<Mark bind:v={m.note} at={"${t.name}@${m.name}"} />
