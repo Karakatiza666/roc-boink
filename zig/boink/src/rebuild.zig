@@ -4,6 +4,7 @@
 //! which the next build with the same key says again. Only for the two programs of an app with `.export`.
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const runnerm = @import("runner.zig");
@@ -25,11 +26,7 @@ pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []
     // would be an old program.
     var own: std.ArrayList([]const u8) = .empty;
     try runnerm.rocFiles(a, io, dir, "", &own);
-    std.mem.sort([]const u8, own.items, {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.order(u8, x, y) == .lt;
-        }
-    }.lt);
+    sortm.texts(own.items);
     for (own.items) |f| {
         const path = try std.fs.path.join(a, &.{ dir, f });
         try files.append(a, .{ .name = f, .path = path });

@@ -34,6 +34,7 @@
 //! | an `origin` of `.export` that is not one    | `WEB ORIGIN` there                              |
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
 const pluginm = @import("plugin.zig");
@@ -219,11 +220,7 @@ fn walk(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8
 fn packageList(a: std.mem.Allocator, io: Io, dir: []const u8, links: ?*std.ArrayList([]const u8)) ![]const []const u8 {
     var files: std.ArrayList([]const u8) = .empty;
     try listFiles(a, io, dir, "", &files, links);
-    std.mem.sort([]const u8, files.items, {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.order(u8, x, y) == .lt;
-        }
-    }.lt);
+    sortm.texts(files.items);
     return files.items;
 }
 

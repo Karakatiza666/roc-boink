@@ -28,6 +28,7 @@
 //!   boink dev [dev options] [build options] [app.roc]   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const builtin = @import("builtin");
 const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
@@ -860,7 +861,7 @@ fn boinkFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
         if (e.kind == .file or e.kind == .sym_link) if (std.mem.endsWith(u8, e.name, ".boink"))
             try files.append(ctx.a, if (std.mem.eql(u8, dir_path, ".")) try ctx.a.dupe(u8, e.name) else try std.fs.path.join(ctx.a, &.{ dir_path, e.name }));
     }
-    std.mem.sort([]const u8, files.items, {}, lessStr);
+    sortm.texts(files.items);
     return files;
 }
 
@@ -873,10 +874,6 @@ fn sameFile(ctx: *Ctx, path: []const u8, data: []const u8) !bool {
 fn writeIfChanged(ctx: *Ctx, path: []const u8, data: []const u8) !void {
     if (try sameFile(ctx, path, data)) return;
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = data });
-}
-
-fn lessStr(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.lessThan(u8, x, y);
 }
 
 fn compileFile(ctx: *Ctx, path: []const u8) !?gen.Output {

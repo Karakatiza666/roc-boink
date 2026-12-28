@@ -5,6 +5,7 @@
 //! A second run changes nothing.
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const app_pathm = @import("app_path.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -1027,11 +1028,7 @@ fn walk(w: *Walker, dir: []const u8, claims_in: []const []const u8) !void {
         };
         try names.append(a, .{ .name = try a.dupe(u8, e.name), .dir = is_dir });
     }
-    std.mem.sort(Name, names.items, {}, struct {
-        fn lt(_: void, x: Name, y: Name) bool {
-            return std.mem.lessThan(u8, x.name, y.name);
-        }
-    }.lt);
+    sortm.unique(Name, "name", names.items);
     for (names.items) |e| {
         const path = if (std.mem.eql(u8, dir, ".")) e.name else try std.fs.path.join(a, &.{ dir, e.name });
         if (e.dir) {

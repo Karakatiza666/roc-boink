@@ -14,6 +14,7 @@
 //! | `check`  | nothing that boink uses: its messages count                                          |
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const builtin = @import("builtin");
 const diagm = @import("diag.zig");
@@ -228,11 +229,7 @@ pub const Names = struct {
     }
 
     pub fn sorted(n: *Names) []const []const u8 {
-        std.mem.sort([]const u8, n.list.items, {}, struct {
-            fn lt(_: void, x: []const u8, y: []const u8) bool {
-                return std.mem.lessThan(u8, x, y);
-            }
-        }.lt);
+        sortm.texts(n.list.items);
         return n.list.items;
     }
 };

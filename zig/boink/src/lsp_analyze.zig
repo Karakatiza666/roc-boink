@@ -15,6 +15,7 @@
 //! the read or write set of the hole, handler, keys or label scope at the point.
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const parse = @import("parse.zig");
@@ -1863,11 +1864,7 @@ fn siblingNames(an: *Analyzer) ![]const []const u8 {
             if (std.mem.eql(u8, o, stem)) break;
         } else try out.append(an.a, stem);
     }
-    std.mem.sort([]const u8, out.items, {}, struct {
-        fn lt(_: void, x: []const u8, y: []const u8) bool {
-            return std.mem.lessThan(u8, x, y);
-        }
-    }.lt);
+    sortm.texts(out.items);
     return out.items;
 }
 

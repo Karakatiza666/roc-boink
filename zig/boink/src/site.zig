@@ -41,6 +41,7 @@
 //! exactly those and no file of the user's.
 
 const std = @import("std");
+const sortm = @import("sort.zig");
 const bundlem = @import("bundle.zig");
 const jsfilem = @import("jsfile.zig");
 const pkgfilem = @import("pkgfile.zig");
@@ -601,11 +602,7 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
         if (e.name[0] == '.' and !(!m.single and (std.mem.eql(u8, rel, "hosts") or (rel.len == 0 and std.mem.eql(u8, e.name, ".htaccess"))))) continue;
         try names.append(a, .{ .name = try a.dupe(u8, e.name), .kind = e.kind });
     }
-    std.mem.sort(Ent, names.items, {}, struct {
-        fn lt(_: void, x: Ent, y: Ent) bool {
-            return std.mem.lessThan(u8, x.name, y.name);
-        }
-    }.lt);
+    sortm.unique(Ent, "name", names.items);
     for (names.items) |e| {
         const sub = if (rel.len == 0) e.name else try std.fmt.allocPrint(a, "{s}/{s}", .{ rel, e.name });
         switch (e.kind) {
@@ -1254,8 +1251,7 @@ fn removeOld(a: Allocator, io: Io, out_dir: []const u8, olds: []const []const u8
         var up = std.fs.path.dirname(l);
         while (up) |u| : (up = std.fs.path.dirname(u)) try dirs.append(a, try std.fs.path.join(a, &.{ out_dir, u }));
     }
-    // Deepest first; a directory with a file of the user's stays. (The code of `std.mem.sort` for one more
-    // `lessThan` is 15 KB.)
+    // Deepest first; a directory with a file of the user's stays.
     std.sort.heap([]const u8, dirs.items, {}, struct {
         fn lt(_: void, x: []const u8, y: []const u8) bool {
             return x.len > y.len;
