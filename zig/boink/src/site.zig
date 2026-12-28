@@ -129,7 +129,7 @@ fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
 pub const dev_js_dir = boink_dir ++ "/js";
 
 /// The directory of `Made.npm` in the site of `boink dev`. Not the place of its URLs.
-pub const dev_npm_dir = "npm";
+pub const dev_npm_dir = "packages";
 
 /// A component of a `.js` file (jsfile.zig).
 pub const Component = struct {

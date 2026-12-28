@@ -13,6 +13,9 @@ const { chromium } = await import(process.env.PW);
 const [boink, roc, app, port] = process.argv.slice(2);
 let fails = 0;
 let said = '';
+const icons = 'node_modules/@acme/icons';
+// It is there from the start, so that only the edit of the template can bring it into the site.
+writeFileSync(`${app}/${icons}/new.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="31" height="31"/>\n');
 const dev = spawn(boink, ['dev', `--roc=${roc}`, `--port=${port}`, '--max-seconds=240', `${app}/app.roc`]);
 process.on('exit', () => dev.kill('SIGINT'));
 for (const s of [dev.stdout, dev.stderr]) s.on('data', (d) => (said += d));
@@ -26,7 +29,6 @@ async function is(what, probe) {
   console.log(`FAIL npm_files_dev: ${what}\n${said}`);
 }
 const edit = (file, from, to) => writeFileSync(`${app}/${file}`, readFileSync(`${app}/${file}`, 'utf8').replace(from, to));
-const icons = 'node_modules/@acme/icons';
 
 await is('the server runs', () => /build 1 ok/.test(said));
 const browser = await chromium.launch({ env: browserEnv() });
@@ -40,7 +42,7 @@ await is('a picture', async () => (await width('#sun')) === 11);
 await is('a stylesheet of a package', async () => (await color()) === 'rgb(1, 2, 3)');
 await is('a stylesheet of www/', () => page.locator('#own').evaluate(async (e) => (await fetch(getComputedStyle(e).backgroundImage.match(/url\("(.*)"\)/)[1])).ok));
 const root = new URL(url).origin;
-for (const p of [`/${icons}/sun.svg`, `/_boink/${icons}/sun.svg`, `/_boink/..%2f..%2f..%2f..%2f${icons}%2fsun.svg`, '/_boink/none.12345678.svg', '/npm/_boink/none.svg'])
+for (const p of [`/${icons}/sun.svg`, `/_boink/${icons}/sun.svg`, `/_boink/..%2f..%2f..%2f..%2f${icons}%2fsun.svg`, '/_boink/none.12345678.svg', '/packages/_boink/none.svg'])
   await is(`${p} is not served`, async () => !(await (await fetch(root + p)).text()).includes('<svg'));
 
 edit(`${icons}/sun.svg`, 'width="11"', 'width="21"');
@@ -49,7 +51,6 @@ edit('node_modules/type/css/base.css', 'rgb(1, 2, 3)', 'rgb(4, 5, 6)');
 await is('a change of a stylesheet that a stylesheet imports', async () => (await color()) === 'rgb(4, 5, 6)');
 edit('Page.boink', '<img id="sun" src="node_modules/@acme/icons/sun.svg"', '<img id="sun" src="node_modules/@acme/icons/sun%202x.svg"');
 await is('an edit of the template: a named file in another attribute', async () => (await width('#sun')) === 24);
-writeFileSync(`${app}/${icons}/new.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="31" height="31"/>\n');
 edit('Page.boink', '<img id="sun" src="node_modules/@acme/icons/sun%202x.svg"', '<img id="sun" src="node_modules/@acme/icons/new.svg"');
 await is('an edit that names a file for the first time', async () => (await width('#sun')) === 31);
 edit('Page.boink', 'icons/new.svg', 'icons/late.svg');

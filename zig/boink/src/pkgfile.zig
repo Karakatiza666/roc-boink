@@ -1051,6 +1051,8 @@ test "the attributes of a template" {
         // The path is not whole.
         .{ "<img src=\"node_modules/i/{name}.svg\">", "NPM PATH 1:11" },
         .{ "<img src={\"node_modules/i/${name}.svg\"}>", "NPM PATH 1:11" },
+        .{ "<img src={\"" ++ p ++ "${size}\"}>", "NPM PATH 1:11" },
+        .{ "<img src={\\\\" ++ p ++ "\n}>", "NPM PATH 1:11" },
         .{ "<img src={\"node_modules/i/\".concat(name)}>", "NPM PATH 1:11" },
         .{ "<img src=\"node_modules/i/b.svg\">", "NPM FILE 1:11" },
     }) |c| {

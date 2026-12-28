@@ -408,7 +408,7 @@ An attribute `src`, `href`, `poster` or `srcset` can name a file of an npm packa
 | The file | `plugin_path.zig` (`packageFile`) follows the link of the package, which the package manager made. The real file must be in the real directory of the package and have no hidden name |
 | The site | `<stage>/npm-files` has the files that the templates of a build name. `boink site` puts them into `_boink/` and stops when one of them has changed since the build of the wasm |
 | `www/` | site.zig changes the text of `www/index.html` and of the stylesheets on the way into the site. The files in `www/` stay |
-| `boink dev` | `<out>/site/npm/` has the named files and the changed stylesheets. The server gives these and no other file of a package. An edit that names a new file is a build |
+| `boink dev` | `<out>/site/packages/` has the named files and the changed stylesheets. The server gives these and no other file of a package. An edit that names a new file is a build |
 
 Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
 
