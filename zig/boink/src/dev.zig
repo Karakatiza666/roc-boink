@@ -20,11 +20,15 @@
 //! | `specs`  | `specs` `{"build","seq","data"}`            | `dev-specs`: `specs <build> <seq>\n` + the data     |
 //! |          |                                              | after a failed build: empty `dev-error`           |
 //! | `pages`  | `pages` `{"pages"}` (static export)         | -                                                  |
+//! | `assets` | `assets` `{"paths"}`                        | -                                                  |
 //!
 //! When roc crashes in a build (a signal, or exit 128 + N: boink build's `crash_prefix` line),
 //! `fail` holds the report of `boink check` on the app, then the crash line (`Dev.checkReport`).
 //! Web: boink's own server (devserve.zig) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
 //! `<app dir>/www/` reloads the page with no build; the page keeps the model (D4d).
+//! Web, assets: a change in `<app dir>/assets/` runs no build. A change in the `sources` of a
+//! plugin runs the plugins only (`boink emit --app= --assets`), and a build when a module of
+//! theirs changed. The pages get the changed paths (`assets`).
 //! Blitz (`--host=blitz`, also the default for an app on `platforms/blitz/`): the exe
 //! is `<app dir>/.boink/<app>/blitz/<app>`. Each start gets
 //! `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state` and `BOINK_DEV_BUILD=<good build>`;
@@ -375,9 +379,18 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             // Only templates changed (.boink files, files a plugin claims, their deps): level 2
             // when the code is the same, else a build. Build.roc or a plugin's code: a build,
             // which builds the plugin runner again (level 1).
-            const only_boink = s.other == good_other;
+            const new_sources = s.sources != app_stamp.sources;
+            const new_assets = s.assets != app_stamp.assets;
+            const new_code = s.boink != app_stamp.boink or s.other != app_stamp.other;
+            const only_boink = s.other == good_other and !new_sources;
             app_stamp = s;
-            if (!(only_boink and try dev.markupOnly())) {
+            // On the web, a change of the files of `assets/` and of the sources of the plugins
+            // needs no build, when the plugins' modules stay the same.
+            const no_build = host == .web and !new_code and (new_sources or new_assets) and try dev.swapAssets(new_sources);
+            // A change of `assets/` alone builds nothing on a native host either: the app reads
+            // its files itself.
+            const only_assets = !new_code and !new_sources;
+            if (!(no_build or only_assets or (only_boink and try dev.markupOnly()))) {
                 if (o.max_builds > 0 and dev.builds >= o.max_builds) {
                     try say(io, "boink dev: stopped at a change after {d} builds (--max-builds)\n", .{dev.builds});
                     return 0;
@@ -390,7 +403,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                 // The build may name other claims, deps or plugin code.
                 app_stamp = stamp(io, app_dir, &dev.watch);
                 if (!dev.failed) good_other = app_stamp.other;
-            }
+            } else if (new_assets and !no_build) try dev.postAssets();
         }
         if (host == .web) {
             var w = stampWww(io, www);
@@ -526,6 +539,46 @@ const Dev = struct {
     /// What the plugins of the app make the loop watch, from the last build (`Watch`).
     watch: Watch = .{},
     watch_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    /// The files of `assets/` that the pages have, each with its stamp (`assetStamps`).
+    assets: std.StringHashMapUnmanaged(u64) = .empty,
+    assets_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+
+    /// Web, with a good build: run the plugins on their sources and tell the pages which files of
+    /// `assets/` changed. False: a build is needed.
+    fn swapAssets(d: *Dev, sources: bool) !bool {
+        if (d.good == 0 or d.failed or d.exported) return false;
+        const io = d.io;
+        const t0 = now(io);
+        if (sources) {
+            var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer arena_state.deinit();
+            const a = arena_state.allocator();
+            const res = std.process.run(a, io, .{
+                .argv = &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--assets" },
+                .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
+            }) catch return false;
+            if (!(res.term == .exited and res.term.exited == 0)) return false;
+            // The warnings of the plugins.
+            if (res.stderr.len > 0) try say(io, "{s}", .{res.stderr});
+        }
+        try d.postAssets();
+        try say(io, "boink dev: assets with no build in {d} ms\n", .{now(io) - t0});
+        return true;
+    }
+
+    /// Tell the pages which files of `assets/`, of the app and of its plugins, differ from those
+    /// of the last look (`assets`).
+    fn postAssets(d: *Dev) !void {
+        var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        var next: std.StringHashMapUnmanaged(u64) = .empty;
+        const a = arena_state.allocator();
+        try assetStamps(a, d.io, d.app_dir, d.stage, &next);
+        const changed = try changedPaths(a, &d.assets, &next);
+        if (d.host == .web and d.good > 0 and changed.len > 0) try d.post(.{ .assets = changed });
+        d.assets_arena.deinit();
+        d.assets_arena = arena_state;
+        d.assets = next;
+    }
 
     /// Level 2 (D2): when each changed module has the same code as the running build, send
     /// the new root spec and run no build. False: a build is needed.
@@ -704,6 +757,10 @@ const Dev = struct {
             _ = d.watch_arena.reset(.free_all);
             d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
             try d.loadBase();
+            // The pages load again, so they read all files.
+            _ = d.assets_arena.reset(.free_all);
+            d.assets = .empty;
+            try assetStamps(d.assets_arena.allocator(), io, d.app_dir, d.stage, &d.assets);
             try d.warn(report);
             try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, if (d.exported) now(io) - t0 else ms });
             d.readNokeep();
@@ -830,7 +887,7 @@ const Dev = struct {
     /// Tell the host: the one writer of `Msg` per host.
     fn post(d: *Dev, m: Msg) !void {
         // `reload` empties `dev-error` itself (`restart`, `Remote.reload`).
-        if (m != .specs) d.failed = m == .fail;
+        if (m != .specs and m != .assets) d.failed = m == .fail;
         switch (d.host) {
             .web => try d.server.?.post(m),
             .blitz, .macos, .dvui => switch (m) {
@@ -841,7 +898,8 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try writeFileAtomic(d.io, d.desk.specs, &.{ head, x.data });
                 },
-                .pages => {},
+                // `boink dev` of a native host restarts the app at a build only.
+                .pages, .assets => {},
             },
             .android, .ios => switch (m) {
                 .reload => |r| try d.rem.?.reload(r.build),
@@ -851,7 +909,8 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try d.rem.?.put("dev-specs", &.{ head, x.data });
                 },
-                .pages => {},
+                // `boink dev` of a native host restarts the app at a build only.
+                .pages, .assets => {},
             },
         }
     }
@@ -1022,7 +1081,9 @@ pub fn errorsIn(report: []const u8) u64 {
 /// the extensions in `w.claims`) with the files of `w.folders` and in `w.deps`; one for the other
 /// files (not subdirectories, not dot files) with the files in `w.code`. 0 when it is not there.
 /// The order of the entries does not count.
-const Stamp = struct { boink: u64 = 0, other: u64 = 0 };
+/// The stamps of the files of an app: templates and claimed files, other code, the sources of
+/// the plugins that make files (`sources`), and the app's own `assets/`.
+const Stamp = struct { boink: u64 = 0, other: u64 = 0, sources: u64 = 0, assets: u64 = 0 };
 
 /// What the plugins of an app (PL1) add to the dev loop's watch, from the records of the
 /// last build in `<stage>`: the extensions they claim, their folders and their virtual modules
@@ -1196,7 +1257,8 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
     stampTree(io, dir, "routes", &sum.other, 0);
-    for (w.sources) |f| stampTree(io, dir, f, &sum.other, 0);
+    for (w.sources) |f| stampTree(io, dir, f, &sum.sources, 0);
+    stampTree(io, dir, sitem.assets_dir, &sum.assets, 0);
     stampFolders(io, dir, dir_path, w, &sum.boink) catch {};
     return sum;
 }
@@ -1226,6 +1288,67 @@ fn stampWww(io: Io, www: []const u8) u64 {
     var sum: u64 = 0;
     stampTree(io, Io.Dir.cwd(), www, &sum, 0);
     return sum;
+}
+
+/// The files of `<app>/assets/` and of `<stage>/assets/`, where the plugins write, by their
+/// path in `assets/`, into `out`.
+fn assetStamps(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []const u8, out: *std.StringHashMapUnmanaged(u64)) !void {
+    for ([_][]const u8{ app_dir, stage_dir }) |base| {
+        var dir = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ base, sitem.assets_dir }), .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var walk = try dir.walk(a);
+        defer walk.deinit();
+        while (try walk.next(io)) |e| {
+            // As the server: nothing hidden is a file of the app.
+            if (e.kind == .directory or e.basename[0] == '.') continue;
+            const path = try a.dupe(u8, e.path);
+            std.mem.replaceScalar(u8, path, std.fs.path.sep, '/');
+            try out.put(a, path, stampFile(io, dir, e.path));
+        }
+    }
+}
+
+/// The paths that are new, changed or gone from `old` to `new`, sorted.
+fn changedPaths(a: std.mem.Allocator, old: *const std.StringHashMapUnmanaged(u64), new: *const std.StringHashMapUnmanaged(u64)) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var it = new.iterator();
+    while (it.next()) |e| if (old.get(e.key_ptr.*) != e.value_ptr.*) try out.append(a, e.key_ptr.*);
+    var gone = old.keyIterator();
+    while (gone.next()) |k| if (!new.contains(k.*)) try out.append(a, try a.dupe(u8, k.*));
+    std.mem.sort([]const u8, out.items, {}, lessThan);
+    return out.items;
+}
+
+fn lessThan(_: void, x: []const u8, y: []const u8) bool {
+    return std.mem.order(u8, x, y) == .lt;
+}
+
+test "assets: the files of the app and of its plugins, and what changed" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try tmp.dir.createDirPath(io, "app/assets/deep");
+    try tmp.dir.createDirPath(io, "stage/assets");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/assets/deep/a.ogg", .data = "a" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/assets/.hidden", .data = "a" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "stage/assets/b.pack", .data = "b" });
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const app = try std.fs.path.join(a, &.{ root, "app" });
+    const staged = try std.fs.path.join(a, &.{ root, "stage" });
+    var one: std.StringHashMapUnmanaged(u64) = .empty;
+    try assetStamps(a, io, app, staged, &one);
+    var none: std.StringHashMapUnmanaged(u64) = .empty;
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "b.pack", "deep/a.ogg" }), try changedPaths(a, &none, &one));
+    try tmp.dir.writeFile(io, .{ .sub_path = "stage/assets/b.pack", .data = "bb" });
+    try tmp.dir.deleteFile(io, "app/assets/deep/a.ogg");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/assets/c.png", .data = "c" });
+    var two: std.StringHashMapUnmanaged(u64) = .empty;
+    try assetStamps(a, io, app, staged, &two);
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "b.pack", "c.png", "deep/a.ogg" }), try changedPaths(a, &one, &two));
+    try std.testing.expectEqual(0, (try changedPaths(a, &two, &two)).len);
 }
 
 /// Every file below `rel` of `dir` (its path and its stamp) into `sum`; `depth` bounds a cycle

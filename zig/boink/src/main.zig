@@ -144,6 +144,8 @@ const Ctx = struct {
     /// `--out=<dir>` (emit): write `<dir>/Foo.roc` and `<dir>/Foo.roc.map` for each
     /// `Foo.boink` instead of printing one module (test fixtures, tools).
     emit_out: ?[]const u8 = null,
+    /// `boink emit --app= --assets` (boink dev): run the plugins of `sources`, no template.
+    emit_assets: bool = false,
     /// `--route=page|layout`, `--route-params=<type>`, `--route-layouts=<name>:<Module>,...`
     /// (emit, explain): compile the file as a route file with these names (gen `Route`, RT2).
     /// The route scan (RT3) gives them for the files of `routes/`.
@@ -287,6 +289,10 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
             }
             if (std.mem.eql(u8, x, "--export") and std.mem.eql(u8, cmd, "explain")) {
                 ctx.exports = true;
+                continue;
+            }
+            if (std.mem.eql(u8, x, "--assets") and std.mem.eql(u8, cmd, "emit")) {
+                ctx.emit_assets = true;
                 continue;
             }
             if (std.mem.eql(u8, x, "--parts")) {
@@ -566,6 +572,7 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
         break;
     };
     if (std.mem.eql(u8, cmd, "emit")) if (ctx.emit_out) |out| return emitOut(ctx, out, args[2..]);
+    if (ctx.emit_assets and args.len == 2) if (ctx.emit_app) |app| return emitAssets(ctx, app);
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
         if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink") and !isRoutesName(args[2])) return emitClaimed(ctx, app, args[2], .none);
         switch (try compileNamed(ctx, args[2], .none)) {
@@ -652,6 +659,46 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     }
     try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else if (ctx.claimed_kind == .roc) r.explain else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
     return 0;
+}
+
+/// Where a stage keeps the hash of the modules that the plugins of `sources` made.
+const modules_record = "plugins/modules";
+
+fn modulesHash(a: std.mem.Allocator, made: []const plugin_emitm.Made) ![]const u8 {
+    var h = std.hash.Wyhash.init(0);
+    for (made) |m| for ([_][]const u8{ m.name, m.text }) |part| {
+        h.update(std.mem.asBytes(&part.len));
+        h.update(part);
+    };
+    return std.fmt.allocPrint(a, "{x:0>16}", .{h.final()});
+}
+
+/// `boink emit --app=app.roc --assets`: the files that the plugins of `app` make from their
+/// `sources`, into `.boink/<app>/assets/`, with no build. Exit 0: the app's modules are those of
+/// the last build, so its program fits the new files. Exit 3: they changed, so the app must be
+/// built. Exit 1: after the messages of a plugin.
+fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const name = std.fs.path.stem(app);
+    ctx.record = false;
+    if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
+        ctx.target = schemam.forApp(app_src);
+    } else |_| {}
+    const loaded = (try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+        .roc = ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc",
+        .app_dir = app_dir,
+        .name = name,
+        .schema = schemaName(ctx, app),
+        .limits = pluginLimits(ctx),
+        .env = ctx.env,
+        .build = true,
+    })) orelse return 1;
+    defer loaded.finish();
+    const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
+    try Io.Dir.cwd().createDirPath(ctx.io, dir);
+    const made = try plugin_emitm.run(.{ .a = ctx.a, .io = ctx.io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = false }, loaded.plugins) orelse return 1;
+    const built = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, modules_record }), ctx.a, .limited(64)) catch return 3;
+    return if (std.mem.eql(u8, built, try modulesHash(ctx.a, made))) 0 else 3;
 }
 
 /// `boink explain` of `file` with the rows of static.zig after the others, when the app exports
@@ -2967,7 +3014,12 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     // The modules and assets of the plugins' sources: before `findStatics`, which reads the modules.
     if (at == null) {
         ctx.emitted = &.{};
-        if (try plugin_emitm.run(.{ .a = ctx.a, .io = io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = ctx.verify_plugins }, ctx.plugins)) |made| ctx.emitted = made else failed = true;
+        if (try plugin_emitm.run(.{ .a = ctx.a, .io = io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = ctx.verify_plugins }, ctx.plugins)) |made| {
+            ctx.emitted = made;
+            const record = try std.fs.path.join(ctx.a, &.{ dir, modules_record });
+            try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(record).?);
+            try writeIfChanged(ctx, record, try modulesHash(ctx.a, made));
+        } else failed = true;
     }
     // The type text of the copy (keep.zig `typesHash`), one sum over its modules.
     var types: u64 = 0;
