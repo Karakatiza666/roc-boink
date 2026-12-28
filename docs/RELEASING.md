@@ -293,7 +293,7 @@ GitHub starts a `workflow_dispatch` workflow only when its file is also on the d
 | Cross links | `zig build plugin-cross` (CI) | `boink build --export --target=` of an app for each target, then the file format of each program |
 | Native runs | `scripts/plugin-smoke.sh` (workflow `plugin-targets`, `macos.yml` job `plugin`) | The export program and a site with `.export`; the HTML files must be equal to those of Linux x64 |
 
-The hosts add to the download of `roc-boink-web`. The growth is accepted and has no budget (`perf/sizes.tsv`, row `bundle/roc-boink-web.tar.zst`).
+The bundle is 904,547 B compressed and 6,413,517 B expanded. The growth is accepted and has no budget (`perf/sizes.tsv`, row `bundle/roc-boink-web.tar.zst`).
 
 ### DVUI
 

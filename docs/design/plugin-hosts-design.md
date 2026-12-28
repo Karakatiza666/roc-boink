@@ -357,6 +357,8 @@ The model of the owner: export is like a config option of SvelteKit. It is in th
 
 So the download grows from about 0.4 MB to about 0.9 MB. The other four hosts are not built yet, so this is an estimate.
 
+Measured at P11: the four new hosts and `kernel32.lib` add about 361 kB compressed and 2.06 MB expanded. The bundle is 904,547 B compressed (`perf/sizes.tsv`, row `bundle/roc-boink-web.tar.zst`). The CLI grew 384 B (6,360,040 B, budget 6,406,336 B).
+
 A later option, if the download becomes important: put the export hosts in a bundle of their own, and fetch it at the first use of `.export`. That is more release work (about 150 lines). It is not in this work.
 
 ### As built (P11)
