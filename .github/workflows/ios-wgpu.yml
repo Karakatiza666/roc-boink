@@ -16,10 +16,9 @@ concurrency:
   cancel-in-progress: true
 env:
   ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
   triangle:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
