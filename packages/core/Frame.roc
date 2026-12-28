@@ -48,26 +48,33 @@ Frame :: [].{
 		gap_ns : U64,
 		surface : Frame.Surface,
 		controls : Controls,
+		audio : Frame.AudioState,
 		reports : List(Frame.Report),
 		readbacks : Frame.Arrivals,
 		mail : Frame.Arrivals,
 	}
+
+	## The audio of the host. `Off` when no `Audio.open!` succeeded, `Locked` until the player
+	## presses something (a rule of browsers). `epoch` changes when the mixer lost its state or
+	## commands, so the game must send its voices and buses again. `clock_ns` is the time of the
+	## mixer, and `latency_ns` the time from there to the ear.
+	AudioState : { status : [Off, Locked, Running], epoch : U32, clock_ns : U64, latency_ns : U32 }
 
 	## What went wrong since the last frame. `CommandInvalid`: the index of the record in its
 	## list (0xFFFFFFFF when the GPU library found it) and the text; nothing of that list ran.
 	## `ServiceLost`: the port and the text. `ServiceBehind`: the port and the queued messages.
 	## `FrameStats`, in a check host only: the Roc allocations and requested bytes of the last
 	## turn's call (the list of reports is one of them), and whether its command list moved from
-	## the one before. A list kept in the world and reset each frame does not move.
+	## the one before. A list kept in the world and reset each frame does not move. `largest` is
+	## the size of the largest allocation in bytes, and `cpu_ns` the time of the call.
 	Report : [
 		CommandInvalid(U32, Str),
 		PassInvalid(Str),
-		SoundEnded(U32),
 		DeviceLost(Str),
 		Unsupported(Str),
 		ServiceLost(U32, Str),
 		ServiceBehind(U32, U32),
-		FrameStats({ allocs : U32, bytes : U32, commands_moved : Bool }),
+		FrameStats({ allocs : U32, bytes : U32, commands_moved : Bool, largest : U32, cpu_ns : U64 }),
 	]
 
 	## One answer. `tag`: of the `read_buffer`, or the port of a service. `stamp`: the number
@@ -154,6 +161,11 @@ Frame :: [].{
 		f32_at : Frame.Arrivals, U64 -> F32
 		f32_at = |arrivals, at| F32.from_bits(word(arrivals.bytes, at))
 
+		## `out` with the `len` bytes from byte `at` at its end. Bytes past the end of the
+		## answers are left out.
+		append_to : Frame.Arrivals, U64, U32, List(U8) -> List(U8)
+		append_to = |arrivals, at, len, out| out.concat(arrivals.bytes.sublist({ start: at, len: len.to_u64() }))
+
 		## Copy `len` bytes from byte `at` into `into` at `to`, in place when `into` is unique.
 		## Bytes past the end of either list are left out.
 		copy_into : Frame.Arrivals, U64, U32, List(U8), U64 -> List(U8)
@@ -216,7 +228,23 @@ Frame :: [].{
 	## For platforms and tests: the input of the step. `fixed` is words: contract 1, its length
 	## in words, frame, `now_ns`, `present_ns`, `gap_ns` (two words each), width, height, the
 	## bits of the scale, the turn (0 vsync, n the n-th arrival turn), then from byte 56 the
-	## words of `Controls.decode`; a reader skips what follows. A missing word is 0.
+	## words of `Controls`. A missing word is 0. The whole layout:
+	##
+	## | Words | Bytes | Content |
+	## | --- | --- | --- |
+	## | 0, 1 | 0 to 7 | contract 1, length in words (37, or 200 with devices or audio) |
+	## | 2 to 9 | 8 to 39 | frame, `now_ns`, `present_ns`, `gap_ns` (2 words each) |
+	## | 10 to 13 | 40 to 55 | width, height, scale (F32), turn |
+	## | 14 to 36 | 56 to 147 | words 0 to 22 of `Controls` |
+	## | 37 to 182 | 148 to 731 | words 23 to 168 of `Controls` |
+	## | 183 to 191 | 732 to 767 | 0 |
+	## | 192, 193 | 768 to 775 | audio status (0 off, 1 locked, 2 running), audio epoch |
+	## | 194 to 196 | 776 to 787 | `clock_ns` (2 words), `latency_ns` |
+	## | 197 to 199 | 788 to 799 | 0 |
+	##
+	## Each report of `events` has a header word with the op in the low 16 bits and the length in
+	## words in the high 16. Report 0x8008 (`FrameStats`) has 7 words: header, allocations, bytes,
+	## moved (0 or 1), largest allocation, `cpu_ns` (2 words).
 	decode : Frame.Raw -> Frame.Input
 	decode = |raw| {
 		f = raw.fixed
@@ -228,6 +256,7 @@ Frame :: [].{
 			gap_ns: wide(f, 32),
 			surface: { width: word(f, 40), height: word(f, 44), scale: F32.from_bits(word(f, 48)) },
 			controls: Controls.decode(f, 56),
+			audio: audio_of(f),
 			reports: reports_of(raw.events),
 			readbacks: { bytes: raw.readbacks },
 			mail: { bytes: raw.mail },
@@ -271,6 +300,17 @@ word = |b, at| U32.from_le_bytes(b, at) ?? 0
 wide : List(U8), U64 -> U64
 wide = |b, at| word(b, at).to_u64() + word(b, at + 4).to_u64().shl_wrap(32)
 
+# Words 192 to 196 of `fixed`.
+audio_of : List(U8) -> Frame.AudioState
+audio_of = |f| {
+	status = match word(f, 768) {
+		1 => Locked
+		2 => Running
+		_ => Off
+	}
+	{ status, epoch: word(f, 772), clock_ns: wide(f, 776), latency_ns: word(f, 784) }
+}
+
 # The turn word of `fixed`.
 turn_of : U32 -> [Vsync, Arrival(U32)]
 turn_of = |n| if (n == 0) Vsync else Arrival(n)
@@ -296,9 +336,6 @@ reports_of = |b| {
 				0x8002 => {
 					$out = $out.append(PassInvalid(text_at(record, 0)))
 				}
-				0x8003 => {
-					$out = $out.append(SoundEnded(word(record, 0)))
-				}
 				0x8004 => {
 					$out = $out.append(DeviceLost(text_at(record, 0)))
 				}
@@ -312,7 +349,7 @@ reports_of = |b| {
 					$out = $out.append(ServiceBehind(word(record, 0), word(record, 4)))
 				}
 				0x8008 => {
-					$out = $out.append(FrameStats({ allocs: word(record, 0), bytes: word(record, 4), commands_moved: word(record, 8) != 0 }))
+					$out = $out.append(FrameStats({ allocs: word(record, 0), bytes: word(record, 4), commands_moved: word(record, 8) != 0, largest: word(record, 12), cpu_ns: wide(record, 16) }))
 				}
 				_ => {}
 			}
@@ -451,9 +488,12 @@ sample = {
 		0x0003_8007,
 		2,
 		9,
-		0x0004_8008,
+		0x0007_8008,
 		3,
 		40,
+		1,
+		24,
+		9,
 		1,
 	]),
 	readbacks: two,
@@ -475,14 +515,34 @@ expect Frame.decode({ ..sample, fixed: [] }).turn == Vsync and Frame.decode({ ..
 
 expect Frame.decode({ ..sample, fixed: le([1, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]) }).turn == Arrival(1)
 
-expect Frame.decode(sample).reports == [CommandInvalid(3, "read!"), PassInvalid("no"), SoundEnded(7), DeviceLost("a"), Unsupported("b"), ServiceLost(2, "c"), ServiceBehind(2, 9), FrameStats({ allocs: 3, bytes: 40, commands_moved: Bool.True })]
+expect Frame.decode(sample).reports == [CommandInvalid(3, "read!"), PassInvalid("no"), DeviceLost("a"), Unsupported("b"), ServiceLost(2, "c"), ServiceBehind(2, 9), FrameStats({ allocs: 3, bytes: 40, commands_moved: Bool.True, largest: 24, cpu_ns: 0x1_0000_0009 })]
+
+# A host without the two last fields sends 4 words.
+expect reports_of(le([1, 0x0004_8008, 3, 40, 0])) == [FrameStats({ allocs: 3, bytes: 40, commands_moved: Bool.False, largest: 0, cpu_ns: 0 })]
+
+# A block of 200 words with these words from word 192.
+audio_words : List(U32) -> Frame.AudioState
+audio_words = |ws| Frame.decode({ fixed: le(List.repeat(0, 192).concat(ws)), events: [], readbacks: [], mail: [] }).audio
+
+expect audio_words([2, 7, 5, 1, 9]) == { status: Running, epoch: 7, clock_ns: 0x1_0000_0005, latency_ns: 9 }
+
+expect audio_words([1, 0, 0, 0, 0]).status == Locked
+
+expect audio_words([3, 0, 0, 0, 0]).status == Off
+
+# A block of 37 words has no audio.
+expect Frame.decode(sample).audio == { status: Off, epoch: 0, clock_ns: 0, latency_ns: 0 }
+
+expect Frame.Arrivals.from_bytes([1, 2, 3, 4, 5]).append_to(1, 3, [9]) == [9, 2, 3, 4]
+
+expect Frame.Arrivals.from_bytes([1, 2, 3]).append_to(2, 8, []) == [3] and Frame.Arrivals.from_bytes([1, 2, 3]).append_to(5, 1, [9]) == [9]
 
 expect Frame.decode(sample).readbacks.fold(0, |n, _| n + 1) == 2 and Frame.decode(sample).mail.fold(0, |n, _| n + 1) == 0
 
 # A record of length 0 and a length past the end stop the reader.
 expect reports_of(le([1, 0x0000_8003, 7])) == [] and reports_of(le([1, 0x0009_8003, 7])) == [] and reports_of([]) == []
 
-expect reports_of(le([2, 0x0002_8003, 7])) == []
+expect reports_of(le([2, 0x0002_8003, 7])) == [] and reports_of(le([2, 0x0004_8008, 3, 40, 0])) == []
 
 Model : { menu : U64, game : { frames : U64, width : U32 } }
 

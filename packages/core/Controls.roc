@@ -1,3 +1,5 @@
+import Io
+
 ## The keys and the pointer of a game, as facts in `Frame.Input.controls`. The host gathers them
 ## between two frames; there is no handler and no allocation.
 ##
@@ -13,7 +15,55 @@
 ## Keys are of the whole page or window, except while a text field has the focus, and the keys of
 ## an IME composition are left out. A lost focus releases every key and button. The element's own
 ## handlers still run.
-Controls :: { down : Bits, pressed : Bits, x : F32, y : F32, dx : F32, dy : F32, held : U32, clicked : U32, flags : U32 }.{
+##
+## `Controls` is a view of the input block of the host: words from byte 56 of `Frame.Raw.fixed`,
+## little-endian. It decodes a fact when a method reads it. A host that has no devices sends words
+## 0 to 22, and a missing word is 0.
+##
+## | Words | Content |
+## | --- | --- |
+## | 0 to 7 | keys down, one bit for each key in the order of `Key`, low bit first |
+## | 8 to 15 | keys pressed since the last vsync turn |
+## | 16, 17 | pointer x, y (F32, device pixels) |
+## | 18, 19 | mouse motion dx, dy (F32, CSS pixels) |
+## | 20, 21 | mouse buttons held, pressed (bits in the order of `Button`) |
+## | 22 | bit 0 pointer locked, bit 1 focused, bits 8 to 15 a count that changes with the key labels |
+## | 23 to 26 | keys released |
+## | 27 | mouse buttons released |
+## | 28 to 30 | wheel dx, dy (F32, CSS pixels), zoom (F32, log2 of the scale) |
+## | 31 | wheel notches x, y (two I16, x in the low half) |
+## | 32 to 34 | surface width, height (U32, device pixels), pixels of one CSS pixel (F32) |
+## | 35 to 37 | virtual buttons (`data-control`) down, pressed, released |
+## | 38, 39 | rotation of the device: yaw, pitch (F32, radians) |
+## | 40 to 71 | 4 gamepads of 8 words |
+## | 72 to 151 | 10 touches of 8 words |
+## | 152 | count of changes, at most 16 |
+## | 153 to 168 | changes of buttons, oldest first |
+##
+## Gamepad, words from 40 + 8 i:
+##
+## | Word | Content |
+## | --- | --- |
+## | 0 | bit 0 connected, bits 1 to 3 family (0 Xbox, 1 PlayStation, 2 Nintendo, 3 Steam, 4 other), bit 4 rumble, bits 16 to 31 generation |
+## | 1 to 3 | buttons down, pressed, released. Bits 0 to 16 are the buttons of the W3C standard gamepad, 17 the touchpad, 18 to 21 the paddles, 22 to 25 the left stick up, down, left, right, 26 to 29 the right stick |
+## | 4, 5 | left stick, right stick (x in the low half, y in the high half, I16, 32767 is right and down) |
+## | 6 | triggers (left in the low half, right in the high half, U16, 65535 is fully pressed) |
+## | 7 | 0 |
+##
+## `L2`, `R2` and the directions of the sticks go down at 0.5 and up below 0.4.
+##
+## Touch, words from 72 + 8 i:
+##
+## | Word | Content |
+## | --- | --- |
+## | 0 | 0 for a free slot, else bit 0 set, bit 1 began, bit 2 ended, bit 3 canceled, bits 8 to 31 id |
+## | 1 to 6 | x, y, dx, dy, start x, start y (F32, device pixels) |
+## | 7 | age in ms |
+##
+## An ended touch stays for one vsync turn. Change: bits 0 to 9 the source (a key 0 to 127, a
+## mouse button 128 to 159, a gamepad button 160 to 191, a virtual button 192 to 223), bit 10
+## down, bits 11 and 12 the gamepad, bits 13 to 31 the age before `now_ns` in units of 0.1 ms.
+Controls :: { block : List(U8), at : U64 }.{
 
 	## The physical key, by its W3C `code` name, the same on every layout.
 	Key : [
@@ -116,86 +166,194 @@ Controls :: { down : Bits, pressed : Bits, x : F32, y : F32, dx : F32, dy : F32,
 		NumpadDivide,
 		NumpadDecimal,
 		NumpadEnter,
+		F13,
+		F14,
+		F15,
+		F16,
+		F17,
+		F18,
+		F19,
+		F20,
+		F21,
+		F22,
+		F23,
+		F24,
+		IntlBackslash,
+		IntlRo,
+		IntlYen,
+		ContextMenu,
+		NumLock,
 	]
 
-	## The buttons of the pointer: the left, the right and the middle one.
-	Button : [Primary, Secondary, Middle]
+	## The buttons of the pointer. `Back` and `Forward` are the side buttons of a mouse.
+	Button : [Primary, Secondary, Middle, Back, Forward]
+
+	## The maker of a gamepad, for the pictures of its buttons.
+	Family : [Xbox, PlayStation, Nintendo, Steam, Other]
+
+	## `generation` changes when another gamepad takes the slot. `rumble`: the motors work.
+	Pad : { connected : Bool, family : Controls.Family, generation : U32, rumble : Bool }
+
+	## One finger. Lengths are device pixels from the top left corner of the surface. `dx`, `dy`:
+	## the motion since the last vsync turn. A short tap can have `began` and `ended` in one turn.
+	Touch : { id : U32, x : F32, y : F32, dx : F32, dy : F32, start_x : F32, start_y : F32, age_ms : U32, began : Bool, ended : Bool, canceled : Bool }
 
 	## Whether `key` is held.
 	key_down : Controls, Controls.Key -> Bool
-	key_down = |c, key| set_bit(c.down, bit_of(key) + mark(c.flags).to_u64())
+	key_down = |c, key| bit(c.word(bit_of(key) // 32), bit_of(key))
 
 	## Whether `key` went down since the last frame. A repeat of a held key is not one.
 	key_pressed : Controls, Controls.Key -> Bool
-	key_pressed = |c, key| set_bit(c.pressed, bit_of(key) + mark(c.flags).to_u64())
+	key_pressed = |c, key| bit(c.word(8 + bit_of(key) // 32), bit_of(key))
+
+	## Whether `key` went up since the last frame.
+	key_released : Controls, Controls.Key -> Bool
+	key_released = |c, key| bit(c.more_word(23 + bit_of(key) // 32), bit_of(key))
 
 	## The place of the pointer, in device pixels from the top left corner of the surface (with no
 	## surface: of the window), as `Frame.Input.surface` measures it. It can be outside.
 	pointer : Controls -> { x : F32, y : F32 }
-	pointer = |c| { x: c.x + mark(c.flags).to_f32(), y: c.y }
+	pointer = |c| { x: F32.from_bits(c.word(16)), y: F32.from_bits(c.word(17)) }
 
 	## The motion of the mouse since the last frame in CSS pixels. Under the pointer lock it is
 	## the raw motion.
 	mouse_delta : Controls -> { dx : F32, dy : F32 }
-	mouse_delta = |c| { dx: c.dx + mark(c.flags).to_f32(), dy: c.dy }
+	mouse_delta = |c| { dx: F32.from_bits(c.word(18)), dy: F32.from_bits(c.word(19)) }
 
 	## Whether `button` is held. A press counts when it is on the surface, or under the lock.
 	button_down : Controls, Controls.Button -> Bool
-	button_down = |c, b| c.held.bitwise_and(mask(b) + mark(c.flags)) != 0
+	button_down = |c, b| c.word(20).bitwise_and(mask(b)) != 0
 
 	## Whether `button` went down since the last frame.
 	button_pressed : Controls, Controls.Button -> Bool
-	button_pressed = |c, b| c.clicked.bitwise_and(mask(b) + mark(c.flags)) != 0
+	button_pressed = |c, b| c.word(21).bitwise_and(mask(b)) != 0
+
+	## Whether `button` went up since the last frame.
+	button_released : Controls, Controls.Button -> Bool
+	button_released = |c, b| c.more_word(27).bitwise_and(mask(b)) != 0
 
 	## Whether the pointer lock holds the mouse (`onpointerdown|lock`).
 	pointer_locked : Controls -> Bool
-	pointer_locked = |c| c.flags.bitwise_and(1 + mark(c.flags)) != 0
+	pointer_locked = |c| c.word(22).bitwise_and(1) != 0
 
-	## For platforms: the 23 words from byte `at` of `Frame.Raw.fixed`: keys down and keys pressed
-	## (8 words of bits each, in the order of `Key`), then x, y, dx and dy (F32), the buttons held,
-	## the buttons pressed and the flags (bit 0: locked). A missing word is 0.
-	decode : List(U8), U64 -> Controls
-	decode = |f, at| {
-		bits = |from| { a: wide(f, from), b: wide(f, from + 8), c: wide(f, from + 16), d: wide(f, from + 24) }
-		real = |from| F32.from_bits(word(f, from))
-		{
-			down: bits(at),
-			pressed: bits(at + 32),
-			x: real(at + 64),
-			y: real(at + 68),
-			dx: real(at + 72),
-			dy: real(at + 76),
-			held: word(f, at + 80),
-			clicked: word(f, at + 84),
-			flags: word(f, at + 88),
+	## Whether the window has the focus. A host that sends no focus gives False.
+	focused : Controls -> Bool
+	focused = |c| c.word(22).bitwise_and(2) != 0
+
+	## The motion of the wheel since the last frame in CSS pixels. `zoom` is the pinch of a
+	## trackpad, as the log2 of the scale.
+	wheel : Controls -> { dx : F32, dy : F32, zoom : F32 }
+	wheel = |c| { dx: more(c, 28), dy: more(c, 29), zoom: more(c, 30) }
+
+	## The gamepad in slot `i`, 0 to 3. A slot past the end is not connected.
+	pad : Controls, U64 -> Controls.Pad
+	pad = |c, i| {
+		info = if (i < 4) c.more_word(40 + 8 * i) else 0
+		family = match info.shr_zf_wrap(1).bitwise_and(7) {
+			0 => Xbox
+			1 => PlayStation
+			2 => Nintendo
+			3 => Steam
+			_ => Other
 		}
+		{ connected: info.bitwise_and(1) != 0, family, generation: info.shr_zf_wrap(16), rumble: info.bitwise_and(16) != 0 }
 	}
+
+	## The touches that began on the surface, at most 10.
+	fold_touches : Controls, s, (s, Controls.Touch -> s) -> s
+	fold_touches = |c, init, f| {
+		var $acc = init
+		var $i = 0.U64
+		while $i < 10 {
+			at = 72 + 8 * $i
+			info = c.more_word(at)
+			if info != 0 {
+				$acc = f(
+					$acc,
+					{
+						id: info.shr_zf_wrap(8),
+						began: info.bitwise_and(2) != 0,
+						ended: info.bitwise_and(4) != 0,
+						canceled: info.bitwise_and(8) != 0,
+						x: more(c, at + 1),
+						y: more(c, at + 2),
+						dx: more(c, at + 3),
+						dy: more(c, at + 4),
+						start_x: more(c, at + 5),
+						start_y: more(c, at + 6),
+						age_ms: c.more_word(at + 7),
+					},
+				)
+			}
+			$i = $i + 1
+		}
+		$acc
+	}
+
+	## Word `i` of the input block, for an engine that reads the keys and the pointer: 0 to 22.
+	word : Controls, U64 -> U32
+	word = |c, i| (U32.from_le_bytes(c.block, c.at + 4 * i) ?? 0) + mark(c)
+
+	## Word `i` of the input block, 0 to 168. The web site of an app that calls it gets
+	## devices.js, which fills the words from 23 up. `word` gives 0 for them there.
+	more_word : Controls, U64 -> U32
+	more_word = |c, i| c.word(i) + device_mark(c)
+
+	## For platforms: the input block from byte `at` of `Frame.Raw.fixed`.
+	decode : List(U8), U64 -> Controls
+	decode = |block, at| { block, at }
+
+	## The labels of the keys on the layout of the user: lines of `code TAB label`, with the W3C
+	## `code` name. A key with no line has no known label. "" when the host knows none.
+	labels! : Io(s) => Str
+	labels! = |io| {
+		a = io.op!(157, 0, devices_mark, [])
+		if (a.status == 200) a.text else ""
+	}
+
+	## The port of the host for `Encoder.post` to devices. A host without them ignores the post,
+	## and no post gives mail. The bytes are words: contract 1, then records. The header of a
+	## record has the op in the low 16 bits and the length in words, header included, in the high 16.
+	##
+	## | Header | Words after it |
+	## | --- | --- |
+	## | 0x0005_0001 rumble | gamepad 0 to 3 or 4 for the phone, low motor (F32, 0 to 1), high motor (F32, 0 to 1), ms |
+	## | 0x0002_0002 focus | 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press |
+	##
+	## A new rumble replaces the last one of its gamepad, and 0 ms stops it. Focus moves among the
+	## elements of the page or window that can have the focus, outside of text input. `press`
+	## acts on the focused element before any move of the same post. A press by a post is not an
+	## action of the user for a browser, so it cannot start audio or open a file dialog.
+	port : U32
+	port = 0x80000002
 }
 
-# 0, and every fact adds it in. The indexed text is never read (no host sets the top bit of the
-# flags), but it is then in the wasm of an app that reads a fact, and in no other: `boink build`
-# (`controls_mark` in zig/boink/src/site.zig) puts controls.js in the web site by it. It must not
-# `crash`: a `crash` that a step can reach costs the step its in-place updates.
-mark : U32 -> U32
-mark = |flags|
-	if flags.bitwise_and(0x80000000) != 0 {
-		("boink:core.Controls".to_utf8().get(flags.bitwise_and(31).to_u64()) ?? 0).to_u32()
-	} else {
-		0
-	}
+more : Controls, U64 -> F32
+more = |c, i| F32.from_bits(c.more_word(i))
 
-Bits : { a : U64, b : U64, c : U64, d : U64 }
+bit : U32, U64 -> Bool
+bit = |w, i| w.shr_zf_wrap((i % 32).to_u8_wrap()).bitwise_and(1) == 1
 
-set_bit : Bits, U64 -> Bool
-set_bit = |bits, i| {
-	bits_word = match i // 64 {
-		0 => bits.a
-		1 => bits.b
-		2 => bits.c
-		_ => bits.d
-	}
-	bits_word.shr_zf_wrap((i % 64).to_u8_wrap()).bitwise_and(1) == 1
-}
+# Both marks are 0, and every read adds one in. The text is never read, because the length of
+# `Frame.Raw.fixed` is a multiple of 4. The compiler cannot know that, so the text is in the wasm
+# of an app that reads a fact, and in no other: `boink build` (zig/boink/src/site.zig) puts
+# controls.js in the web site by `controls_mark`, and devices.js by `devices_mark`. The condition
+# must depend on the block: the compiler removes a test of a constant, and the text with it. It
+# must not `crash`: a `crash` that a step can reach costs the step its in-place updates.
+mark : Controls -> U32
+mark = |c| if (c.block.len().bitwise_and(3) == 3) byte_of(controls_mark, c) else 0
+
+device_mark : Controls -> U32
+device_mark = |c| if (c.block.len().bitwise_and(3) == 3) byte_of(devices_mark, c) else 0
+
+byte_of : Str, Controls -> U32
+byte_of = |text, c| (text.to_utf8().get(c.block.len() % 16) ?? 0).to_u32()
+
+controls_mark : Str
+controls_mark = "boink:core.Controls"
+
+devices_mark : Str
+devices_mark = "boink:core.Controls+devices"
 
 mask : Controls.Button -> U32
 mask = |b|
@@ -203,6 +361,8 @@ mask = |b|
 		Primary => 1
 		Secondary => 2
 		Middle => 4
+		Back => 8
+		Forward => 16
 	}
 
 # The bit of each key, the order that every host writes.
@@ -308,15 +468,24 @@ bit_of = |key|
 		NumpadDivide => 96
 		NumpadDecimal => 97
 		NumpadEnter => 98
+		F13 => 99
+		F14 => 100
+		F15 => 101
+		F16 => 102
+		F17 => 103
+		F18 => 104
+		F19 => 105
+		F20 => 106
+		F21 => 107
+		F22 => 108
+		F23 => 109
+		F24 => 110
+		IntlBackslash => 111
+		IntlRo => 112
+		IntlYen => 113
+		ContextMenu => 114
+		NumLock => 115
 	}
-
-# The little-endian word at byte `at`; 0 past the end.
-word : List(U8), U64 -> U32
-word = |b, at| U32.from_le_bytes(b, at) ?? 0
-
-# Two words, the low word first.
-wide : List(U8), U64 -> U64
-wide = |b, at| word(b, at).to_u64() + word(b, at + 4).to_u64().shl_wrap(32)
 
 # ------------------------------------------------------------ tests
 
@@ -347,7 +516,56 @@ expect sample.button_down(Primary) and !sample.button_down(Middle) and sample.bu
 
 expect sample.pointer_locked()
 
+# The input block after the 14 words before it, with these words and 0 for the rest.
+with_words : List((U64, U32)) -> Controls
+with_words = |ws| Controls.decode(le(ws.fold(List.repeat(0.U32, 183), |l, (i, w)| l.set(14 + i, w) ?? [])), 56)
+
+one : U32
+one = 0x3F800000
+
+# The last key has the last bit in use, and the side buttons have the bits 3 and 4.
+expect with_words([(3, 0x0008_0000)]).key_down(NumLock) and with_words([(11, 0x0008_0000)]).key_pressed(NumLock)
+
+expect with_words([(3, 8)]).key_down(F13) and !with_words([(3, 8)]).key_down(NumpadEnter)
+
+expect with_words([(20, 8)]).button_down(Back) and with_words([(21, 16)]).button_pressed(Forward) and !with_words([(20, 8)]).button_down(Forward)
+
 expect {
-	none = Controls.decode([], 56)
-	!none.key_down(KeyA) and !none.key_pressed(Space) and !none.pointer_locked() and !none.button_down(Primary) and none.pointer().x.to_bits() == 0
+	c = with_words([(23, 1), (26, 0x0008_0000), (27, 2)])
+	c.key_released(KeyA) and c.key_released(NumLock) and !c.key_released(KeyB) and !c.key_down(KeyA) and c.button_released(Secondary) and !c.button_released(Primary)
 }
+
+expect with_words([(22, 2)]).focused() and !with_words([(22, 2)]).pointer_locked() and !with_words([(22, 1)]).focused()
+
+expect {
+	w = with_words([(28, one), (29, 0x40000000), (30, 0xBF800000)]).wheel()
+	(w.dx.to_bits(), w.dy.to_bits(), w.zoom.to_bits()) == (one, 0x40000000, 0xBF800000)
+}
+
+# Slot 1: connected, Nintendo, rumble, generation 7.
+expect with_words([(48, 0x0007_0015)]).pad(1) == { connected: True, family: Nintendo, generation: 7, rumble: True }
+
+expect [0, 2, 4, 6, 8, 14].map(|info| with_words([(40, info)]).pad(0).family) == [Xbox, PlayStation, Nintendo, Steam, Other, Other]
+
+# Slot 4 would be the first touch.
+expect !with_words([(72, 1)]).pad(4).connected and !with_words([(48, 1)]).pad(0).connected
+
+touches : Controls -> List(Controls.Touch)
+touches = |c| c.fold_touches([], |l, t| l.append(t))
+
+expect
+	match touches(with_words([(72 + 72, 0x0000_0503), (145, one), (146, 0x40000000), (147, 0x40400000), (148, 0x40800000), (149, 0x40A00000), (150, 0x40C00000), (151, 30)])) {
+		[t] => t.id == 5 and t.began and !t.ended and !t.canceled and [t.x, t.y, t.dx, t.dy, t.start_x, t.start_y].map(|v| v.to_bits()) == [one, 0x40000000, 0x40400000, 0x40800000, 0x40A00000, 0x40C00000] and t.age_ms == 30
+		_ => False
+	}
+
+expect touches(with_words([(72, 0x0105), (88, 0x0209)])).map(|t| (t.id, t.began, t.ended, t.canceled)) == [(1, False, True, False), (2, False, False, True)]
+
+expect with_words([(168, 9)]).more_word(168) == 9 and with_words([(22, 9)]).word(22) == 9
+
+# A block of 0 words, and one of 37 words with no devices.
+expect [Controls.decode([], 56), Controls.decode(le(List.repeat(0.U32, 37)), 56)].fold(
+	True,
+	|ok, c|
+		ok and !c.key_down(KeyA) and !c.key_pressed(Space) and !c.key_released(KeyA) and !c.pointer_locked() and !c.focused() and !c.button_down(Primary) and !c.button_released(Primary) and c.pointer().x.to_bits() == 0 and c.wheel().zoom.to_bits() == 0 and !c.pad(0).connected and touches(c).is_empty() and c.more_word(168) == 0,
+)

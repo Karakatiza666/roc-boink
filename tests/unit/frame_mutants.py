@@ -1,5 +1,6 @@
-# Mutants of the command list, the frame loop, `send!` and the limits of core (Encoder, Frame, Gpu, Render): each
-# edit must make an expect of those modules fail under `roc test`. Run by the test-roc step
+# Mutants of the modules of core that a game uses (the command list, the frame loop, the GPU, the
+# input block, files, sound, text, saves, facts and tapes): each edit must make an expect of those
+# modules fail under `roc test`. Run by the test-roc step
 # (zig build test-roc), inside its capped job; alone: python3 -I tests/unit/frame_mutants.py [ROC]
 # Exits 1 when a mutant survives, does not apply or does not compile.
 import os, shutil, subprocess, sys
@@ -9,6 +10,14 @@ E = "Encoder.roc"
 F = "Frame.roc"
 G = "Gpu.roc"
 R = "Render.roc"
+D = "GpuDevice.roc"
+C = "Controls.roc"
+A = "Asset.roc"
+S = "Audio.roc"
+X = "Facts.roc"
+V = "Saves.roc"
+T = "TextRaster.roc"
+P = "Tape.roc"
 muts = [
     ("new: another contract word", E, "new = |{}| { bytes: [1, 0, 0, 0] }", "new = |{}| { bytes: [2, 0, 0, 0] }"),
     ("u32: two bytes swapped", E, "bytes: w.to_u64().append_le_bytes_to(e.bytes, 4) ?? [],", "bytes: w.bitwise_and(0xFF0000FF).bitwise_or(w.shr_zf_wrap(8).bitwise_and(0xFF).shl_wrap(16)).bitwise_or(w.shr_zf_wrap(16).bitwise_and(0xFF).shl_wrap(8)).to_u64().append_le_bytes_to(e.bytes, 4) ?? [],"),
@@ -52,7 +61,7 @@ muts = [
     ("clock: no cap", F, ".min(c.max_steps.to_u64())", ""),
     ("clock: a time that goes back wraps", F, "below = |a, b| if (a > b) a - b else 0", "below = |a, b| a - b"),
     ("pass: clear and keep swapped", E, "Keep => (1.U32,", "Keep => (0.U32,"),
-    ("pass: depth clear value dropped", E, "Depth(t, v) => (t.id, v)", "Depth(t, _) => (t.id, 1)"),
+    ("pass: depth clear value dropped", E, "Ok(Depth(t, v)) => (t.id.to_u32_wrap(), v)", "Ok(Depth(t, _)) => (t.id.to_u32_wrap(), 1)"),
     ("end pass: another op", E, "header(e, 0x0102, 0)", "header(e, 0x0103, 0)"),
     ("bind group: offsets not in the length", E, "header(e, 0x0104, 3 + offsets.len())", "header(e, 0x0104, 3)"),
     ("vertex buffer: slot and buffer swapped", E, ".u32(slot)\n\t\t\t.u32(buffer.id.to_u32_wrap())", ".u32(buffer.id.to_u32_wrap())\n\t\t\t.u32(slot)"),
@@ -88,6 +97,52 @@ muts = [
     ("fold: write data is the whole record", E, "count.to_u64().min(end - args.min(end))", "end - args.min(end)"),
     ("fold: read tag and count swapped", E, "count: arg(3), tag: arg(4)", "count: arg(4), tag: arg(3)"),
     ("fold: copy takes the source as target", E, "target: id(3)", "target: id(0)"),
+    ("pass: the resolve target dropped", E, ".u32(id(p.?resolve))", ".u32(0)"),
+    ("pass: the depth follows the colour", E, "(if (p.?keep_depth ?? False) 2 else 0)", "(if (keep == 1) 2 else 0)"),
+    ("pass: drop colour and depth swapped", E, "Ok(DepthOnly) => 8", "Ok(DepthOnly) => 4"),
+    ("write texture: level and layer swapped", E, ".u32(at.?level ?? 0)\n\t\t\t.u32(at.?layer ?? 0)", ".u32(at.?layer ?? 0)\n\t\t\t.u32(at.?level ?? 0)"),
+    ("time sections: another op", E, "header(e, 0x0402, 3)", "header(e, 0x0401, 3)"),
+    ("audio: locked reads as running", F, "1 => Locked", "1 => Running"),
+    ("audio: the epoch from the status", F, "epoch: word(f, 772)", "epoch: word(f, 768)"),
+    ("stats: the time from one word", F, "cpu_ns: wide(record, 16)", "cpu_ns: word(record, 16).to_u64()"),
+    ("append_to: replaces the list", F, "|arrivals, at, len, out| out.concat(", "|arrivals, at, len, _out| [].concat("),
+    ("shape: samples 1 gives a line", R, "if (n == 1) [] else [\"samples", "if (n == 0) [] else [\"samples"),
+    ("shape: a bias of 0 gives a line", R, "if (b.constant == 0 and b.slope", "if (b.constant == 9 and b.slope"),
+    ("shape: a bias with a slope only is lost", R, "b.slope.to_bits().shl_wrap(1) == 0)", "Bool.True)"),
+    ("shape: constant and slope swapped", R, "${b.constant.to_str()}\\t${b.slope.to_str()}", "${b.slope.to_str()}\\t${b.constant.to_str()}"),
+    ("shapes: the text before the WGSL", R, ".concat(source).concat(shape)", ".concat(shape).concat(source)"),
+    ("shapes: any contract", R, "s.contract != 1", "s.contract == 99"),
+    ("shapes: a short answer", R, "if body.len() != 4 * count {", "if body.len() > 4 * count {"),
+    ("caps: another default", R, 'limit("layers", 256)', 'limit("layers", 2048)'),
+    ("follow: no surface", D, "${texture_text(t, bits, owner_text(Surface(sf)))}\\t${sf.id.to_str()} ", "${texture_text(t, bits, owner_text(Surface(sf)))}\\t"),
+    ("texture: Screen passes", D, "if t.format == Screen {", "if t.format == Screen and t.layers == 9 {"),
+    ("texture: a block of one texel", D, "Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb => 4", "Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb => 1"),
+    ("texture: a small level has no block", D, "(texels + side - 1) // side", "texels // side"),
+    ("controls: released reads pressed", C, "c.more_word(23 + bit_of(key) // 32)", "c.more_word(8 + bit_of(key) // 32)"),
+    ("controls: the last keys share a bit", C, "NumLock => 115", "NumLock => 114"),
+    ("controls: focus is the lock", C, "c.word(22).bitwise_and(2)", "c.word(22).bitwise_and(1)"),
+    ("controls: gamepads of 7 words", C, "c.more_word(40 + 8 * i)", "c.more_word(40 + 7 * i)"),
+    ("controls: a fifth gamepad", C, "if (i < 4) c.more_word", "if (i < 5) c.more_word"),
+    ("controls: 9 touches", C, "while $i < 10 {", "while $i < 9 {"),
+    ("controls: ended and canceled swapped", C, "ended: info.bitwise_and(4)", "ended: info.bitwise_and(8)"),
+    ("asset: a picture of bytes is raw", A, 'Picture => "picture"', 'Picture => "raw"'),
+    ("asset: x and y swapped", A, "${r.x.to_str()} ${r.y.to_str()}", "${r.y.to_str()} ${r.x.to_str()}"),
+    ("asset: 7 is lost", A, "7 => NotFound(a.text)", "7 => Lost(a.text)"),
+    ("asset: an empty path", A, '.keep_if(|path| path != "")', ""),
+    ("audio: stream as decode", S, 'Stream => "2"', 'Stream => "1"'),
+    ("audio: a play one word short", S, "0x0014_0001, 0, c.id", "0x0013_0001, 0, c.id"),
+    ("audio: a play with a position", S, "o.bus, 2, 0, 0, 0,", "o.bus, 0, 0, 0, 0,"),
+    ("facts: any line", X, "|(n, _)| n == name", "|(n, _)| n != name"),
+    ("facts: saves named save", X, 'Saves => "saves"', 'Saves => "save"'),
+    ("saves: size and time swapped", V, "bytes: number(1), saved_ms: number(2)", "bytes: number(2), saved_ms: number(1)"),
+    ("saves: a full disk is a failure", V, "8 => Quota", "88 => Quota"),
+    ("text: a field of 4 bytes", T, "Field => 1\n", "Field => 4\n"),
+    ("text: glyphs of 6 words", T, "glyph_words = 7", "glyph_words = 6"),
+    ("text: the count is not bounded", T, ".min(((a.body.len()", ".max(((a.body.len()"),
+    ("tape: any length of a turn", P, "if count_at(b, $at) != size or", "if count_at(b, $at) == 0 or"),
+    ("tape: lists without padding", P, "start: lists + padded(events), len", "start: lists + events, len"),
+    ("tape: the words of each turn start at 0", P, "$fixed = set_word($fixed,", "$fixed = set_word(List.repeat(0.U8, fixed_bytes),"),
+    ("tape: any contract", P, "word(b, 4) != 1", "word(b, 4) == 99"),
 ]
 work = os.path.join(".tmp", "frame-mutants")
 killed = 0
@@ -95,9 +150,9 @@ for i, (name, f, old, new) in enumerate(muts):
     d = os.path.join(work, str(i))
     shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(os.path.join("packages", "core"), d)
-    # Only the four modules and what they import: the other expects of core are not needed here.
+    # Only these modules and what they import: the other expects of core are not needed here.
     main = open(os.path.join(d, "main.roc")).read()
-    open(os.path.join(d, "main.roc"), "w").write("package [Encoder, Frame, Gpu, Render]\n" + main[main.index("\n\t{\n") + 1 :])
+    open(os.path.join(d, "main.roc"), "w").write("package [Asset, Audio, Controls, Encoder, Facts, Frame, Gpu, GpuDevice, Render, Saves, Tape, TextRaster]\n" + main[main.index("\n\t{\n") + 1 :])
     path = os.path.join(d, f)
     text = open(path).read()
     if text.count(old) != 1:
