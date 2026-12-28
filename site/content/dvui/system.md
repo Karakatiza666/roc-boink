@@ -1,27 +1,12 @@
 ---
-description: "Learn who owns a task on DVUI, when it is canceled, and which files, programs, clipboard and sockets it can use."
+description: "Use files, programs, the clipboard and notifications from a task of a DVUI app, and see what its errors do."
 ---
 
-A task is a Roc function that can wait for a request, a timer or a file. It runs beside the window and changes the model when it is ready. [Context: ctx and tasks](/docs/boink/tasks) explains how to write one. This page describes what DVUI adds.
+A DVUI app can work with the computer: files, other programs, the clipboard and sockets. The calls wait, so a [task](/docs/boink/tasks) makes them.
 
-## Every task has an owner
+## Modules of the platform
 
-When the owner is removed, the task is canceled. No task outlives its owner.
-
-| Started by | It is canceled when |
-|---|---|
-| `ctx.run!(task!)` | The block of the handler is removed: its `{#if}` branch or its `{#each}` row |
-| `ctx.latest!(key, task!)` | The same, or another start with the same key |
-| `ctx.first!(key, task!)` | The same as `run!`. While it runs, a new start does nothing |
-| `ctx.cancel!(key)` | At once |
-| `<boink:effect run={...}>` | The element is removed, or a value that the task reads changes |
-| `{#await}` | The block is removed, or a value that the task reads changes |
-
-A canceled task cannot change the model. Each wait in it returns `Err(Canceled)`, and `?` ends the task. So an old answer never replaces a new one, and you need no request ids. A write of a task can cancel the task itself, when it hides the block that owns it. Such a write takes effect, so it is safe as the last line of the task.
-
-## Files, programs and the desktop
-
-The DVUI platform has modules for the computer. A task imports them with `pf`, the name of the platform. A browser has no files and no programs.
+The DVUI platform has modules for the computer. You import them with `pf`, the name of the platform.
 
 | Module | What it does |
 |---|---|

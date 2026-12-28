@@ -11,7 +11,7 @@
 //   icons.css                 the icons that the components use (icons.mjs)
 //   www/app.css, www/fonts/   Tailwind, and the two font families from npm
 //
-// After `boink build`, searchindex.mjs writes the index of the search from the built pages.
+// After `boink build`, redirects.mjs writes the pages of the old addresses, and searchindex.mjs writes the index of the search from the built pages.
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,6 +20,8 @@ import { build } from 'esbuild';
 import { highlighter } from './highlight.mjs';
 import { iconLicence, iconStyles } from './icons.mjs';
 import { makeLessons } from './lessons.mjs';
+import { platformNames } from './nav.mjs';
+import { writeRedirects } from './redirects.mjs';
 import { writeIndex } from './searchindex.mjs';
 
 const site = path.dirname(fileURLToPath(import.meta.url));
@@ -39,7 +41,7 @@ const run = (cmd, argv, env = {}) => {
 
 // ---- the pages ----
 
-const groups = ['boink', 'web', 'blitz', 'dvui', 'macos', 'mobile'];
+const groups = ['boink', ...platformNames().keys()];
 const pages = readdirSync('content', { recursive: true })
   .filter((f) => f.endsWith('.md') && !f.startsWith('tutorial/'))
   .sort()
@@ -129,6 +131,7 @@ if (args.includes('--dev')) {
 // `build` compiles only what a browser and the export run; `check` compiles each template whole.
 run(boink, ['check', `--roc=${roc}`, 'app.roc']);
 run(boink, ['build', `--roc=${roc}`, ...args, 'app.roc']);
+writeRedirects();
 writeIndex();
 run(process.execPath, ['check.mjs']);
 run(process.execPath, ['search-test.mjs']);

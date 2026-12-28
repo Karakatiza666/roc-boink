@@ -4,6 +4,7 @@ description: Boink is a UI framework for Roc. You write templates, and boink com
 <script lang="roc" component>
 import Demo
 import LiveCounter
+import PlatformLink
 
 Binds : { demo : Demo.State }
 </script>
@@ -71,7 +72,7 @@ The model and the handlers stay the same. Each platform has its own elements: HT
 - Components with [props](/docs/boink/props), [bindable props](/docs/boink/bindable-props) and slots.
 - [Tasks](/docs/boink/tasks) that wait in place, and [`{#await}`](/docs/boink/await) to show what they return.
 - [Lazy lists](/docs/boink/each#lazy-lists) that mount only the rows in view.
-- A [dev mode](/docs/boink/dev-mode) that keeps your data while you edit.
+- A <PlatformLink page="dev-mode" text="dev mode" /> that keeps your data while you edit.
 - [Tests](/docs/boink/testing) without a browser, and support for VS Code and Zed.
 
-Next, [install boink and make an app](/docs/boink/getting-started).
+Next, <PlatformLink page="getting-started" text="install boink and make an app" />.

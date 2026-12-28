@@ -1,6 +1,9 @@
 ---
 description: "Set up VS Code, Zed or another editor for .boink files with the Boink language server."
 ---
+<script lang="roc" component>
+import PlatformLink
+</script>
 
 `boink lsp` is the language server of `.boink` files. Each release of Boink has an extension for VS Code. The extension for Zed is in the repository. Another editor can start the server itself.
 
@@ -57,4 +60,4 @@ boink lsp
 For highlighting, the repository has a tree-sitter grammar in `editors/tree-sitter-boink`.
 
 > [!NOTE]
-> The check on save runs `roc`. Use the version of Roc that your boink was built with, as in [Getting started](/docs/boink/getting-started#install).
+> The check on save runs `roc`. Use the version of Roc that your boink was built with, as in <PlatformLink page="getting-started#install" text="Getting started" />.

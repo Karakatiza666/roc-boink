@@ -80,10 +80,10 @@
     :root:not([data-theme="light"]) { @apply theme-dark; }
   }
   html { background: var(--bg); }
-  /* The menus without JavaScript: open while their button or one of their links has the focus. An
+  /* The menus without JavaScript: open while a button of theirs or one of their links has the focus. An
      `!important` of this layer is stronger than the classes that keep a menu closed. */
   @media (scripting: none) {
-    button:focus + * > .menu, .menu:is(:focus-within, :hover) { visibility: visible !important; translate: none !important; pointer-events: auto !important; }
+    button:focus + * > .menu, .frame:has(#platform-button:focus) #docs-menu, .menu:is(:focus-within, :hover) { visibility: visible !important; translate: none !important; pointer-events: auto !important; }
   }
   button { cursor: pointer; }
   /* The page does not scroll behind the open drawer. The gutter keeps the width of the page; beside
@@ -156,12 +156,12 @@
     background: linear-gradient(45deg, transparent 43%, var(--on) 43% 57%, transparent 57%), linear-gradient(-45deg, transparent 43%, var(--on) 43% 57%, transparent 57%);
   }
 
-  /* ---- what is there for one platform, on a page for each: the chosen one's, else web's ---- */
-  :root[data-platform]:not([data-platform="web"]) [data-for="web"],
-  :root:not([data-platform="blitz"]) [data-for="blitz"],
-  :root:not([data-platform="dvui"]) [data-for="dvui"],
-  :root:not([data-platform="macos"]) [data-for="macos"],
-  :root:not([data-platform="mobile"]) [data-for="mobile"] { display: none !important; }
+  /* ---- what is there for one platform, on a page for each: the chosen one's, else web's. `data-for` has one platform or more, or is empty for all ---- */
+  :root:is(:not([data-platform]), [data-platform="web"]) [data-for]:not([data-for=""], [data-for~="web"]),
+  :root[data-platform="blitz"] [data-for]:not([data-for=""], [data-for~="blitz"]),
+  :root[data-platform="dvui"] [data-for]:not([data-for=""], [data-for~="dvui"]),
+  :root[data-platform="macos"] [data-for]:not([data-for=""], [data-for~="macos"]),
+  :root[data-platform="mobile"] [data-for]:not([data-for=""], [data-for~="mobile"]) { display: none !important; }
 
   /* ---- the word or icon on the theme switch: the theme that it gives ---- */
   :root[data-theme="light"] .when-dark, :root[data-theme="dark"] .when-light { display: none; }

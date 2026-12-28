@@ -17,11 +17,11 @@ node serve.mjs     # http://127.0.0.1:8790/roc-boink/
 
 `npm run dev` makes the generated files and runs `boink dev app.roc` with them; arguments go on to `boink dev` (`npm run dev -- --port=8001`). After a new page, a new code sample or a new Tailwind class, start it again. In a checkout that was not prepared, `boink check` and `boink dev` alone fail with `The file tokens.txt was not found`: the file is generated.
 
-`build.mjs` makes the generated files (its top comment lists them), runs `boink check` and `boink build`, writes the index of the search, then runs `check.mjs` (links, anchors, missing pages, a page that the index lacks) and `search-test.mjs`. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs.
+`build.mjs` makes the generated files (its top comment lists them), runs `boink check` and `boink build`, writes the index of the search, then runs `check.mjs` (links, anchors, missing pages, a page that the index lacks, the list of each platform) and `search-test.mjs`. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs.
 
-Four tests need a browser, Playwright of `scripts/fetch-tools.sh`, so `build.mjs` does not run them. Each starts `serve.mjs` itself: `node search-browser-test.mjs`, `node poster-test.mjs` (no title runs out of the poster, and the titles of the list of pages fit its column, and the one of the current page stays inside its bar), `node platform-test.mjs` (the platforms of the docs) and `node discs-test.mjs` (the stored places of the discs).
+Four tests need a browser, Playwright of `scripts/fetch-tools.sh`, so `build.mjs` does not run them. Each starts `serve.mjs` itself: `node search-browser-test.mjs`, `node poster-test.mjs` (no title runs out of the poster, and the titles of the list of pages fit its column, and the one of the current page stays inside its bar), `node platform-test.mjs` (the platforms of the docs, the Docs menu under the name of the platform, and the old addresses) and `node discs-test.mjs` (the stored places of the discs).
 
-The group `boink` of `Nav.roc` is the language, and the other groups are the platforms. A page of `boink` has one address; it shows the platform that the reader chose last (`www/site.js`), with that platform's pages before its own.
+The docs are read for a platform. `Nav.sections` is one ordered list of sections, with the pages of all platforms and the shared pages. The first part of a page's id tells whose it is: `web/ssr` is in the list of the web only, and `boink/each` is in the list of every platform. A shared page has one address. It shows the list of the platform that the reader chose last (`www/site.js`).
 
 The base path `/roc-boink`, the origin and the repository are in `Site.roc` only.
 
@@ -35,7 +35,7 @@ The settings are on GitHub: Settings, Pages has the source "GitHub Actions", and
 
 ## Add a page
 
-1. Find the page in `Nav.roc`. Its group and slug give the file: `boink/derived-values` is `content/boink/derived-values.md`. Only add an entry if the list has none.
+1. Find the page in `Nav.sections`. Its id gives the file: `boink/derived-values` is `content/boink/derived-values.md`. Only add an entry if the list has none. Put it where a reader of its platform meets it. No platform may have two pages with one title.
 2. Write the file. It starts with its `description`:
 
    ```md
@@ -52,7 +52,17 @@ A page needs no title: the poster shows the one of `Nav.roc`. Keep the title sho
 
 ### Links
 
-Write `[keys](/docs/boink/each#keys)`: the path with no base. The start page, Boink's Overview, is `/`. A page that `Nav.roc` does not have stops the build. A page that is not written yet shows as plain text, so link to it now; the link appears with the page.
+Write `[keys](/docs/boink/each#keys)`: the path with no base. The start page, the Overview, is `/`. A page that `Nav.roc` does not have stops the build. A page that is not written yet shows as plain text, so link to it now; the link appears with the page.
+
+A shared page links to a page that each platform has, such as `getting-started`, with `<PlatformLink page="getting-started" text="Getting started" />`. The page then needs the import:
+
+```md
+<script lang="roc" component>
+import PlatformLink
+</script>
+```
+
+To rename, move or remove a page, add its old address to `moved` in `redirects.mjs`. The build writes a page there that leads to the new address.
 
 ### Code samples
 

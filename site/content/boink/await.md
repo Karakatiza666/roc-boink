@@ -70,6 +70,6 @@ With `delay`, the block keeps what it showed for the first `ms` milliseconds: no
 - A value name must not be the name of a field. Such a name is the error `NAME CLASH`.
 - The error `AWAIT` covers the form: no task, `{:else}`, a part twice, or a bad `delay`.
 
-A server render and a static export show the pending part. On the web, a task that waits needs a browser with JSPI. See [getting started](/docs/boink/getting-started).
+A server render and a static export show the pending part. On the web, a task that waits needs a browser with JSPI. See [what the browser needs](/docs/web/getting-started#what-the-browser-needs).
 
 `{#await}` also takes a [load](/docs/boink/loads), a value that is cached and shared. The block works on the web, Blitz, DVUI, macOS and phones.

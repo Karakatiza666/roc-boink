@@ -76,7 +76,7 @@ ctx.run!(Http.post("/log").json(event).task(Http.empty, |_| |m| m))
 
 | Subject | Differs on |
 |---|---|
-| Cookies, redirects, `fetch` options | The web and the native hosts, see [HTTP on the web](/docs/web/http) |
+| Cookies, redirects, `fetch` options | The web and the native hosts, see [fetch and CORS](/docs/web/http) |
 | Picked files as a body | Work on the web and macOS. DVUI, Blitz and Android refuse them |
 | Android release APK | HTTPS only. A debug APK also allows `127.0.0.1` |
 

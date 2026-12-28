@@ -42,7 +42,7 @@ You can choose any name. The handler must have two parameters, the event first a
 | Start a task, such as a request | `ctx.run!(task!)`, `ctx.latest!(key, task!)`, `ctx.first!(key, task!)` |
 | Cancel a task or a wait | `ctx.cancel!(key)` |
 
-[Context: ctx and tasks](/docs/boink/tasks) explains tasks and the other calls.
+[Tasks](/docs/boink/tasks) explains tasks and the other calls.
 
 ## Delayed changes
 

@@ -50,7 +50,6 @@ When two tags have the same `name`, the same `property`, or are both `rel="canon
 | [Static export](/docs/web/static-export) | Written into the file of each page. A tag replaces the one of `www/index.html` with the same `name` or `property`. After the user follows a link in the app, the tags of the new page are copied from its file |
 | [Your own server](/docs/web/ssr) | `Html.head_of(view, model)` gives them as text. Your server puts the text before `</head>` |
 | `boink build` or `boink dev` of an app with neither | Not used. They add nothing to the WebAssembly program, and a change of the model changes no tag |
-| Desktop and phone apps | Accepted, and nothing happens |
 
 So do not use it for anything that must change while the app runs. The title is different. [`<boink:title>`](/docs/boink/boink-title) also works in the running app.
 

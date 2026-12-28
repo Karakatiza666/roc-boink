@@ -84,11 +84,11 @@ Each one works while its block is mounted. Only `<boink:title>` and `<boink:head
 | [`<boink:every ms="1000" on={...}>`](/docs/boink/boink-every) | A timer |
 | [`<boink:frame on={...}>`](/docs/boink/boink-frame) | Each animation frame |
 | [`<boink:media feature="..." on={...}>`](/docs/boink/boink-media) | Color scheme, reduced motion |
-| [`<boink:key event="..." on={...}>`](/docs/boink/boink-key) | Keys and shortcuts in a DVUI window |
-| [`<boink:port name="..." on={...}>`](/docs/boink/boink-port) | Messages from JavaScript |
+| [`<boink:key event="..." on={...}>`](/docs/dvui/keys) | Keys and shortcuts in a DVUI window |
+| [`<boink:port name="..." on={...}>`](/docs/web/boink-port) | Messages from JavaScript |
 | [`<boink:persist>`](/docs/boink/boink-persist) | Keeps a model value in storage |
 | [`<boink:title>`](/docs/boink/boink-title) | The title of the page or window |
-| [`<boink:head>`](/docs/boink/boink-head) | `meta` and `link` of the rendered page |
+| [`<boink:head>`](/docs/web/boink-head) | `meta` and `link` of the rendered page |
 | [`<boink:leave when={...}>`](/docs/boink/boink-leave) | Asks before the user leaves |
 
 Not every platform has every element: a template that uses a missing one is an [error](/docs/boink/messages) at the tag.

@@ -3,8 +3,8 @@ import Nav
 import Site
 
 # Previous, next and the source of the page. From 1360px the two are the halves of the text column.
-# The order is that of the sidebar. On a shared page the page before the first shared one is the last
-# of the chosen platform, so there is one link for each, and CSS shows one.
+# The order is that of the sidebar. A page of a platform can stand beside a shared one: then there is a
+# link for each platform, and CSS shows one.
 Props : { page : Str }
 
 Link : { key : Str, of : Str, entry : Nav.Entry }
@@ -19,7 +19,7 @@ links = |page, side| {
 			After => both.after
 		}
 	}
-	link = |of, e| { key: "${of} ${e.group}/${e.slug}", of, entry: e }
+	link = |of, e| { key: "${of} ${e.id}", of, entry: e }
 	group = Nav.page(page).group
 	if group != Nav.shared {
 		found(group).map(|e| link("", e))

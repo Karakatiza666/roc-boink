@@ -51,4 +51,4 @@ You can write it in any template and any block. The last one mounted, in documen
 
 A [static export](/docs/web/static-export) writes the title into the `<title>` of each page. A server renderer of your own gets it from `Html.title_of`: see [Server rendering](/docs/web/ssr).
 
-For the description and other tags of the page's head, use [`<boink:head>`](/docs/boink/boink-head).
+On the web, [`<boink:head>`](/docs/web/boink-head) sets the description and other tags of the page's head.

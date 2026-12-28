@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { redirectFiles } from './redirects.mjs';
 
 const require = createRequire(new URL('../tools/playwright/', import.meta.url));
 let playwright;
@@ -19,13 +20,13 @@ try {
 }
 
 const widths = [320, 390, 600, ...Array.from({ length: 15 }, (_, i) => 800 + 80 * i)];
-// From this width the titles of the list of pages must fit (SidebarGroup.boink).
+// From this width the titles of the list of pages must fit (Sidebar.boink).
 const fitFrom = 1024;
 widths.push(fitFrom);
 widths.sort((a, b) => a - b);
 const margin = 2;
 const pages = readdirSync(new URL('dist/', import.meta.url), { recursive: true })
-  .filter((f) => f.endsWith('.html') && !f.startsWith('_boink') && !f.endsWith('index.html'))
+  .filter((f) => f.endsWith('.html') && !f.startsWith('_boink') && !f.endsWith('index.html') && !redirectFiles.includes(f))
   .map((f) => (f === '404.html' ? 'no/such/page' : f.slice(0, -5)));
 
 const port = process.argv[2] ?? '8792';
@@ -70,7 +71,7 @@ const measure = () => {
   };
 };
 
-// The current page in the list of pages (SidebarGroup.boink), if the page has one.
+// The current page in the list of pages (Sidebar.boink), if the page has one.
 const measureCurrent = () => {
   const list = document.getElementById('pages');
   // Below 800px the list is closed until its button opens it.
@@ -90,7 +91,7 @@ const measureCurrent = () => {
   let jump = 0;
   if (getComputedStyle(link.closest('ul')).columnCount === '1') {
     const row = link.parentElement;
-    const plain = list.querySelector('li > a:not([aria-current])').parentElement.cloneNode(true);
+    const plain = [...list.querySelectorAll('li > a:not([aria-current])')].find((a) => a.checkVisibility()).parentElement.cloneNode(true);
     plain.firstElementChild.textContent = link.textContent;
     const height = row.getBoundingClientRect().height;
     row.replaceWith(plain);
