@@ -1,48 +1,76 @@
-# Mutants of packages/rocco: each edit must make an expect of the package fail under `roc test`.
+# Mutants of packages/rocco: each edit must make an expect fail in the package or in the tests of
+# tests/rocco/kit, which `roc test tests/rocco/kit/main.roc` runs together.
 # Run by the ci.sh step `rocco` (it fetches rocconstein first); alone:
 # python3 -I tests/rocco/mutants.py [ROC]
-# The effectful functions of RoccoGpu and RoccoWorker have no expect, so they have no mutant.
-# Exits 1 when a mutant survives, does not apply or does not compile.
+# The load task has no expect, so it has no mutant: tests/rocco/kit/web.mjs runs it.
+# Exits 1 when the tests fail with no mutant, or when a mutant survives, does not apply or does not compile.
 import os, shutil, subprocess, sys
 
 roc = sys.argv[1] if len(sys.argv) > 1 else "tools/roc/roc"
 F = "RoccoFrame.roc"
 G = "RoccoGpu.roc"
 I = "RoccoInput.roc"
-W = "RoccoWorker.roc"
+A = "RoccoAssets.roc"
+T = "RoccoText.roc"
+S = "RoccoSound.roc"
+K = "Kit.roc"
+H = "Show.roc"
 muts = [
-    ("spec: surface and part swapped", F, "|surface, at, labels| { surface, at, labels,", "|surface, at, labels| { surface: at, at: surface, labels,"),
-    ("spec: another refresh time", F, "labels, ui_every_ns: 250000000 }", "labels, ui_every_ns: 0 }"),
-    ("game labels: no prefix", F, 'Game.labels(s).map(|l| "game.${l}")', "Game.labels(s)"),
-    ("loop labels: the prefix of a game part", F, '"loop.game.${l}"', '"game.${l}"'),
-    ("out: the loop goes idle", F, "changed, run: Continue, on_arrival }", "changed, run: Idle, on_arrival }"),
-    ("out: the arrival turn dropped", F, "run: Continue, on_arrival }", "run: Continue, on_arrival: Bool.False }"),
-    ("out: the changed bits dropped", F, "commands: list, changed, run", "commands: list, changed: 0, run"),
-    ("commands: the contract word kept", F, "d.commands().drop_first(4)", "d.commands()"),
-    ("commands: the list is replaced", F, "enc.padded(d.commands().drop_first(4))", "enc.reset().padded(d.commands().drop_first(4))"),
-    ("input: the time of the frame dropped", I, "frame.controls, frame.now_ns)", "frame.controls, 0)"),
-    ("size: width and height swapped", G, "{ width: sf.width, height: sf.height }\n\n\t## The GPU", "{ width: sf.height, height: sf.width }\n\n\t## The GPU"),
-    ("phys: another service name", W, "Worker.forking(Service.name,", 'Worker.forking("x",'),
-    ("phys: another kernel name", W, "[Worker.kernel(Service.kernel,", '[Worker.kernel("x",'),
+    ("spec: the labels have no path", F, '"game.${l}"', 'l'),
+    ("out: the loop goes idle", F, "run: Continue, on_arrival", "run: Idle, on_arrival"),
+    ("out: the changed bits dropped", F, "changed: Game.changed(game)", "changed: 0"),
+    ("size: width and height swapped", F, "width: i.surface.width, height: i.surface.height", "width: i.surface.height, height: i.surface.width"),
+    ("group: the offset of a part dropped", G, "BufPart(i, offset, size) => Buf(RoccoGpu.buffer_of(at(made.buffers, i)), offset, size)", "BufPart(i, _, size) => Buf(RoccoGpu.buffer_of(at(made.buffers, i)), 0, size)"),
+    ("assets: the error has no path", A, 'at_path = |path, e| "${path}: ${Asset.message(e)}"', 'at_path = |_, e| Asset.message(e)'),
+    ("assets: the list of sheets stays short", A, "at + 1 - sheets.len()", "at - sheets.len()"),
+    ("text: the size of a picture is at another place", T, "width: word(16), height: word(20)", "width: word(20), height: word(16)"),
+    ("sound: the step before", S, "tick: Game.tick(game)", "tick: Game.tick(game) + 1"),
+    ("kit: a game that is not ready runs", K, "_ => Kit.idle(k, i)", "_ => Kit.show(spec, Kit.step(spec, k, i), i)"),
+    ("kit: an arrival turn draws", K, "(Ready, Arrival(_)) => Kit.quiet(Kit.step(spec, k, i))", "(Ready, Arrival(_)) => Kit.show(spec, Kit.step(spec, k, i), i)"),
+    ("kit: a report is not told", K, "if (k.told) o.changed.bitwise_or(0x8000_0000_0000_0000) else o.changed", "o.changed"),
+    ("kit: a problem is told again", K, "status, fault: fault_of(fault, i.reports), told: !i.reports.is_empty()", "status, fault: fault_of(fault, i.reports), told: True"),
+    ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
+    ("kit: play keeps the clock", K, "game: Game.start(spec.game, w1)", "game: { ..k.game, user: w1 }"),
+    ("kit: reload keeps the old game", K, "Ok({ ..k, game, cells", "Ok({ ..k, cells"),
+    ("kit: no cue has a sound", K, "heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)", "heard = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
+    ("kit: the posts do not reach the list", K, "stage: seen.stage.records(enc2.bytes()).finish()", "stage: seen.stage.finish()"),
+    ("kit: the cues go out in each frame", K, "game: Game.sent(game)", "game"),
+    ("kit: the part of an empty pack", K, "if (p.total == 0) 0", "if (p.total == 0) 1"),
+    ("show: the picture is at the last step", H, "stage: Draw.batch(a, art.sprites, Blend(depth), all, e)", "stage: Draw.batch(a, art.sprites, Blend(depth), all, 1)"),
+    ("show: the ear is in the corner of the field", H, "x: width / 2, y: height / 2", "x: 0, y: height / 2"),
+    ("show: the models are not drawn", H, "(b2, a2) = b.draw(a, art.models)", "(b2, a2) = (b, a)"),
 ]
 work = os.path.join(".tmp", "rocco-mutants")
 killed = 0
+
+
+# One package or test folder, two levels below the work folder.
+def copied(source, target, extra):
+    shutil.copytree(source, target)
+    main = os.path.join(target, "main.roc")
+    text = open(main).read()
+    for old, new in extra:
+        text = text.replace(old, new)
+    open(main, "w").write(text)
+
+
+r = subprocess.run([roc, "test", os.path.join("tests", "rocco", "kit", "main.roc")], capture_output=True, text=True)
+if r.returncode != 0:
+    sys.exit((r.stdout + r.stderr)[-4000:] + "\nrocco mutants: the tests fail with no mutant")
+
 for i, (name, f, old, new) in enumerate(muts):
     d = os.path.join(work, str(i))
     shutil.rmtree(d, ignore_errors=True)
-    shutil.copytree(os.path.join("packages", "rocco"), d)
-    # The copy is one level deeper: the paths to core and to the rocconstein checkout.
-    main = open(os.path.join(d, "main.roc")).read()
-    main = main.replace('"../core/', '"../../../packages/core/').replace('"../../.tmp/rocconstein/', '"../../rocconstein/')
-    open(os.path.join(d, "main.roc"), "w").write(main)
-    path = os.path.join(d, f)
+    copied(os.path.join("packages", "rocco"), os.path.join(d, "rocco"), [('"../core/', '"../../../../packages/core/'), ('"../../.tmp/rocconstein/', '"../../../rocconstein/')])
+    copied(os.path.join("tests", "rocco", "kit"), os.path.join(d, "kit"), [('"../../../packages/rocco/', '"../rocco/'), ('"../../../packages/', '"../../../../packages/'), ('"../../../.tmp/rocconstein/', '"../../../rocconstein/')])
+    path = os.path.join(d, "rocco", f)
     text = open(path).read()
     if text.count(old) != 1:
         print("NOT APPLIED:", name)
         continue
     open(path, "w").write(text.replace(old, new))
     try:
-        r = subprocess.run([roc, "test", os.path.join(d, "main.roc")], capture_output=True, text=True, timeout=120)
+        r = subprocess.run([roc, "test", os.path.join(d, "kit", "main.roc")], capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         print("TIMEOUT:", name)
         continue

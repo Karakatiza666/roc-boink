@@ -1,0 +1,122 @@
+app [Model, main] {
+	assets: "../../../.tmp/rocconstein/packages/assets/main.roc",
+	core: "../../../packages/core/main.roc",
+	cpu: "../../../.tmp/rocconstein/packages/phys-cpu/main.roc",
+	draw: "../../../.tmp/rocconstein/packages/draw/main.roc",
+	gltf: "../../../.tmp/rocconstein/packages/gltf/main.roc",
+	game: "../../../.tmp/rocconstein/packages/game/main.roc",
+	input: "../../../.tmp/rocconstein/packages/input/main.roc",
+	math: "../../../.tmp/rocconstein/packages/math/main.roc",
+	pf: platform "../../copies/platform/main.roc",
+	phys: "../../../.tmp/rocconstein/packages/phys/main.roc",
+	rb: "../../../.tmp/rocconstein/packages/core/main.roc",
+	rocco: "../../../packages/rocco/main.roc",
+	sound: "../../../.tmp/rocconstein/packages/sound/main.roc",
+	stage: "../../../.tmp/rocconstein/packages/stage/main.roc",
+	text: "../../../.tmp/rocconstein/packages/text/main.roc",
+}
+
+import core.Frame
+import core.Lens
+import pf.App
+import rocco.Kit
+import Cove
+import Dots
+import Fake
+
+# The cases of `Kit` in the copy check (tests/copies/run.sh with SUITE=kit, bounds.txt). The entities are the
+# rocks of Dots.roc or the coins of Cove.roc. run.sh builds one program for each case, with the
+# case in the line of `chosen`.
+#
+# | Case | A turn |
+# | --- | --- |
+# | dots | the loop of `Kit.loop` with the 2D game, and an entity that dies and one that comes |
+# | cove | the same with the 3D game: physics, models, sound, rumble |
+# | dots_arrival, cove_arrival | an arrival turn with a step |
+# | cove_own | a turn of the game: `Kit.step`, a record in `enc`, `Kit.show` |
+# | cove_bare | the 3D game with no `Kit` |
+Model : { dots : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue), cove : Kit(Cove.W, Cove.Act, Cove.Ev, Cove.Cue), bare : Cove.Bare, arrival : List(U8), empty : List(U8), mail : List(U8), now : U64 }
+
+Case : Model, List(U8), U64 -> Model
+
+chosen : Case
+chosen = none
+
+main : App(Model)
+main = App.{ cases: 1, init, turn: |m, _, fixed| chosen(m, fixed, m.now + 16666667) }
+
+init : U64, U64 -> Model
+init = |_, n| {
+	dots: Fake.ready(Dots.spec, Dots.start(n)),
+	cove: Fake.ready(Cove.spec, Cove.start(n)),
+	bare: Cove.Bare.new(Cove.start(n), Fake.parts, Fake.port),
+	arrival: Fake.fixed({ now_ns: 0, held: True, arrival: 7 }),
+	empty: [],
+	mail: [1, 0, 0, 0],
+	now: 1000000000,
+}
+
+none : Case
+none = |m, _, now| { ..m, now }
+
+dots_loop : Frame.Loop(Model)
+dots_loop = Kit.loop(Dots.spec, "dots", Lens.new(|m| m.dots, |m, f| { ..m, dots: f(m.dots) }))
+
+cove_loop : Frame.Loop(Model)
+cove_loop = Kit.loop(Cove.spec, "cove", Lens.new(|m| m.cove, |m, f| { ..m, cove: f(m.cove) }))
+
+dots : Case
+dots = |m, fixed, now| {
+	mail = m.mail
+	next = Frame.run(dots_loop, m, { fixed, events: [], readbacks: [], mail }).model
+	{ ..next, now }
+}
+
+cove : Case
+cove = |m, fixed, now| {
+	mail = m.mail
+	next = Frame.run(cove_loop, m, { fixed, events: [], readbacks: [], mail }).model
+	{ ..next, now }
+}
+
+arrival_input : Model, U64 -> Frame.Input
+arrival_input = |m, now| {
+	i = Frame.decode({ fixed: m.arrival, events: [], readbacks: [], mail: m.mail })
+	{ ..i, now_ns: now }
+}
+
+dots_arrival : Case
+dots_arrival = |m, _, now| {
+	i = arrival_input(m, now)
+	{ dots: k, cove: c, bare, arrival, empty, mail, now: _ } = m
+	{ dots: Kit.turn(Dots.spec, k, i), cove: c, bare, arrival, empty, mail, now }
+}
+
+cove_arrival : Case
+cove_arrival = |m, _, now| {
+	i = arrival_input(m, now)
+	{ dots: d, cove: k, bare, arrival, empty, mail, now: _ } = m
+	{ dots: d, cove: Kit.turn(Cove.spec, k, i), bare, arrival, empty, mail, now }
+}
+
+vsync_input : List(U8), List(U8), U64 -> Frame.Input
+vsync_input = |fixed, mail, now| {
+	i = Frame.decode({ fixed, events: [], readbacks: [], mail })
+	{ ..i, now_ns: now }
+}
+
+cove_own : Case
+cove_own = |m, fixed, now| {
+	{ dots: d, cove: k0, bare, arrival, empty, mail, now: _ } = m
+	i = vsync_input(fixed, mail, now)
+	k1 = Kit.step(Cove.spec, k0, i)
+	k2 = { ..k1, enc: k1.enc.post(0x8000_0002, now, [1, 0, 0, 0]) }
+	{ dots: d, cove: Kit.show(Cove.spec, k2, i), bare, arrival, empty, mail, now }
+}
+
+cove_bare : Case
+cove_bare = |m, fixed, now| {
+	{ dots: d, cove: k, bare, arrival, empty, mail, now: _ } = m
+	i = vsync_input(fixed, mail, now)
+	{ dots: d, cove: k, bare: bare.turn(k.art, k.library, i), arrival, empty, mail, now }
+}
