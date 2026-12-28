@@ -26,7 +26,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
 OUT=.tmp/macos
 REL=.tmp/release
-SUMMARY=$REL/summary.md
+SUMMARY=$ROOT/$REL/summary.md
 mkdir -p "$OUT" "$REL"
 
 note() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
@@ -869,9 +869,10 @@ bundle_cli() {
 	cd "$dir" || return 1
 	# Twice: the second run replaces the bundle of the first.
 	for pass in 1 2; do
-		"$ROOT/zig-out/bin/boink" bundle --roc="${ROC:-$ROOT/tools/roc/roc}" --url-scheme=about --version=1.2.3 "$src/app.roc" || { wrong "bundle-cli: run $pass failed"; return 1; }
+		"$ROOT/zig-out/bin/boink" bundle --roc="${ROC:-$ROOT/tools/roc/roc}" --url-scheme=boink-about --version=1.2.3 "$src/app.roc" || { wrong "bundle-cli: run $pass failed"; return 1; }
 	done
 	plutil -lint "$b/Contents/Info.plist" || wrong "bundle-cli: Info.plist is no plist"
+	plutil -p "$b/Contents/Info.plist" | grep -q '"boink-about"' || wrong "bundle-cli: the URL scheme boink-about is not in Info.plist"
 	[ "$(plutil -extract CFBundleIdentifier raw "$b/Contents/Info.plist")" = dev.boink.About ] || wrong "bundle-cli: the identifier"
 	[ -x "$b/Contents/MacOS/About" ] || wrong "bundle-cli: no program"
 	diff -r "$src/assets" "$b/Contents/Resources/assets" || wrong "bundle-cli: the assets differ"
