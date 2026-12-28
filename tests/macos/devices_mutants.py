@@ -48,7 +48,7 @@ def edit(path, old, new):
 
 def modules(engine):
     """The modules of the Linux test host, with ENGINE for its files."""
-    t = ["-target", "x86_64-linux-gnu", "-mcpu", "baseline", "-Osafe"]
+    t = ["-target", "x86_64-linux-gnu", "-mcpu", "baseline", "-Odebug"]
     names = ["boink_engine", "sched", "store", "anim_spec", "jobs", "gpu_api", "gpu_commands", "host_frame", "media_api", "text_sheet"]
     paths = {
         "boink_engine": "hostlib/engine/root.zig", "sched": "platforms/dvui/host/sched.zig", "store": "hostlib/store.zig",
