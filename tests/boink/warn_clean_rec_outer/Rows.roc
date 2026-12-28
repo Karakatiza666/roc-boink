@@ -225,7 +225,7 @@ boink_rec_0_view = |boink_step, boink_props, boink_l|
 						boink_kv(boink_step, boink_props, 1, boink_l),
 						boink_tv(boink_step, boink_props, 8, boink_l),
 						Keyed(
-							"\u(2)t:t.kids[]",
+							"\u(2)t:t.kids[] rows:rows tree:tree",
 							Switch(
 								0,
 								boink_tv(boink_step, boink_props, 9, boink_l),
@@ -287,7 +287,7 @@ boink_spec_1 = [
 	{ c: 3, n: 0, a: "", b: "2", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
 	{ c: 9, n: 1, a: "", b: "", i: 1, j: 8 },
-	{ c: 7, n: 0, a: "\u(2)t:t.kids[]", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)t:t.kids[] rows:rows tree:tree", b: "", i: 0, j: 0 },
 	{ c: 105, n: 1, a: "", b: "/@rec", i: 9, j: 0 },
 ]
 

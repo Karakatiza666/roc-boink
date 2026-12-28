@@ -6269,8 +6269,13 @@ pub const Gen = struct {
         g.markD();
         g.next_deps = 0;
         const key = try g.addArm(&g.texts, true, r.open, "{@render} level", &.{}, try Buf.of(g.a, try g.print("if (boink_d + {d} >= {d}) \"\" else \"r\"", .{ e, inst.cap_t })));
-        const base = try g.print("{s}:{s}", .{ g.sr_bodies.items[nb].node, try g.srItemPath(xb, ids[ids.len - 1]) });
-        return .{ .rec = .{ .body = nb, .key = key, .base = base, .step = @intCast(e), .root = false } };
+        const node = g.sr_bodies.items[nb].node;
+        var base: std.ArrayList(u8) = .empty;
+        try base.print(g.a, "{s}:{s}", .{ node, try g.srItemPath(xb, ids[ids.len - 1]) });
+        // In a component a path of a bind is relative to the use's base: each bind keeps its
+        // name under the base of the level, as in `srSelfSite`.
+        if (g.component) for (g.fields) |fl| if (!std.mem.eql(u8, fl.name, node)) try base.print(g.a, " {s}:{s}", .{ fl.name, fl.name });
+        return .{ .rec = .{ .body = nb, .key = key, .base = base.items, .step = @intCast(e), .root = false } };
     }
 
     /// SR2 (D6): the record of the constant parameters of the next level, from the names at the
