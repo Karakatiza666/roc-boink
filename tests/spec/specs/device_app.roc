@@ -80,7 +80,7 @@ view =
 		"main",
 		[],
 		[
-			el("canvas", [attr("data-gpu", "pad"), attr("style", "position:absolute; left:100px; top:100px; width:640px; height:360px; display:block")], []),
+			el("canvas", [attr("data-gpu", "pad"), attr("tabindex", "0"), attr("style", "position:absolute; left:100px; top:100px; width:640px; height:360px; display:block")], []),
 			el("div", [attr("id", "virtual"), attr("data-control", "3"), attr("style", "position:absolute; left:0; top:480px; width:40px; height:40px")], [text("3")]),
 			el("div", [attr("id", "other"), attr("data-control", "5"), attr("style", "position:absolute; left:60px; top:480px; width:40px; height:40px")], [text("5")]),
 			el("div", [attr("style", "position:absolute; left:760px; top:0")], [

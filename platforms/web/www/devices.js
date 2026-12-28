@@ -153,11 +153,12 @@ const FOCUSABLE = 'a[href],area[href],button,input,select,textarea,summary,ifram
 
 // The elements that the menu focus moves among, in the order of the document (a shadow tree at its
 // host): those of an open modal dialog, else of the page. A text field is left out: no move leaves it.
+// The canvas of the game is left out: it often has the focus when a menu opens, and is no button.
 function focusables() {
   const found = [];
   const walk = (n) => {
     for (const e of n.children) {
-      if (e.matches(FOCUSABLE) && e.tabIndex >= 0 && !typing(e) && !e.matches(':disabled') && !e.closest('[inert]') && e.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true })) found.push(e);
+      if (e.matches(FOCUSABLE) && e.tabIndex >= 0 && !typing(e) && !e.matches(':disabled,canvas[data-gpu]') && !e.closest('[inert]') && e.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true })) found.push(e);
       walk(e.shadowRoot ?? e);
     }
   };
@@ -186,15 +187,17 @@ function nearest(list, from, way) {
   return best;
 }
 
-// Focus actions: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press.
+// Focus actions: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press. With the focus on
+// none of the elements, a press gives it to the first one, which shows the player what a second
+// press does.
 const PRESS_ACTION = 6;
 function focusAction(action) {
   const now = focused();
   if (now && typing(now)) return;
   const list = focusables();
   const at = list.indexOf(now);
-  if (action === PRESS_ACTION) return void (at >= 0 && now.click());
-  const forward = action === 0 || action === 3 || action === 5;
+  if (action === PRESS_ACTION && at >= 0) return void now.click();
+  const forward = action === PRESS_ACTION || action === 0 || action === 3 || action === 5;
   let to;
   if (at < 0) to = list[forward ? 0 : list.length - 1];
   else if (action < 2) to = list[(at + (forward ? 1 : list.length - 1)) % list.length];
