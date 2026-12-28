@@ -49,6 +49,19 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/render.js'], type: 'text/javascript' };
     case '/controls.js':
       return { files: ['platforms/web/www/controls.js'], type: 'text/javascript' };
+    case '/devices.js':
+      return { files: ['platforms/web/www/devices.js'], type: 'text/javascript' };
+    case '/assets.js':
+      return { files: ['platforms/web/www/assets.js'], type: 'text/javascript' };
+    case '/text.js':
+      return { files: ['platforms/web/www/text.js'], type: 'text/javascript' };
+    case '/audio.js':
+      return { files: ['platforms/web/www/audio.js'], type: 'text/javascript' };
+    case '/saves.js':
+      return { files: ['platforms/web/www/saves.js'], type: 'text/javascript' };
+    case '/audio.mixer.wasm':
+    case '/audio.decode.wasm':
+      return { files: [`platforms/web/www${rest}`], type: 'application/wasm' };
     case '/jobs.js':
       return { files: ['platforms/web/www/jobs.js'], type: 'text/javascript' };
     case '/pointer.js':
@@ -76,6 +89,8 @@ function routeFor(app, rest) {
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
+      // An asset of an app, and one that its plugins made.
+      if (/^\/assets\/(?!.*\.\.)[^\\]+$/.test(rest)) return { files: [ex, l3, spec].flatMap((dir) => [`${dir}${rest}`, `${dir}/.boink/app${rest}`]), type: 'application/octet-stream' };
       // A data file of an app, for example examples/calculator_l3/www/answer.
       return /^\/[a-z0-9_]+$/.test(rest) ? { files: [`${ex}/www${rest}`], type: 'text/plain' } : null;
   }
