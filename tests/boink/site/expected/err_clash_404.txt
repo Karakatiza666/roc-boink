@@ -3,6 +3,6 @@
 1 | 
     ^
 
-boink writes `404.html` in the site, and so does this file: a file of `www/` cannot have the path of a shell, `404.html` or a hashed file of `_boink/`. Rename it.
+boink writes `404.html` in the site, and so does this file: a file of `www/` cannot have the path of a shell, `404.html`, a hashed file of `_boink/` or a file of `assets/`. Rename it.
 
 exit 1

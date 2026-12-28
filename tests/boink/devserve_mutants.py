@@ -28,6 +28,8 @@ muts = [
     ("hello-state: hello sends build 0", 'const hello = try event(s.gpa, "hello", s.state);', 'const hello = try event(s.gpa, "hello", State{ .@"error" = s.state.@"error", .specs = s.state.specs, .nokeep = s.state.nokeep });'),
     ("reload-clears: a reload keeps the old error", "                s.state.nokeep = nokeep;\n                s.clearError();\n", "                s.state.nokeep = nokeep;\n"),
     ("reload-specs: a reload of the same build loses its markup", "if (s.state.build != r.build) s.clearSpecs();", "s.clearSpecs();"),
+    ("assets: the assets of plugins are not found", "for ([_][]const u8{ x.s.opts.www, x.s.opts.out }) |beside|", "for ([_][]const u8{x.s.opts.www}) |beside|"),
+    ("addon-parts: the wasm files of an add-on are not found", "for (sitem.addon_parts) |part| if (eql(name, part))", "for (sitem.addon_parts) |part| if (eql(name, part) and name.len == 0)"),
     ("range: a range gets the whole file", "part = parseRange(r, size);", "part = if (r.len == 0) parseRange(r, size) else .whole;"),
 ]
 
@@ -48,7 +50,7 @@ def main():
     with open("zig/boink/src/devserve.zig", encoding="utf-8") as h:
         src = h.read()
     with open("zig/boink/src/site.zig", encoding="utf-8") as h:
-        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_npm_dir "))]
+        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_npm_dir ", "pub const addon_parts ", "pub const assets_dir "))]
     d = os.path.abspath(".tmp/mut/devserve")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
