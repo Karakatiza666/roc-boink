@@ -93,7 +93,7 @@ sound! = |io| {
 
 text! : Io(Model) => Try(Str, Asset.Error)
 text! = |io| {
-	sheet = TextRaster.raster!(io, { family: "sans-serif", weight: 400, px: 32, spread: 4, ink: Field, texts: ["A", " ", "AB"] })?
+	sheet = TextRaster.raster!(io, { family: "sans-serif", weight: 400, px: 32, spread: 4, ink: Field, texts: ["A", " ", "AB"], pairs: [] })?
 	bytes = Asset.bytes!(io, sheet.pixels)?
 	Asset.close!(io, sheet.pixels.file)
 	size = sheet.width.to_u64() * sheet.height.to_u64()
