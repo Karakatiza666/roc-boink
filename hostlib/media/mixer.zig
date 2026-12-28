@@ -928,7 +928,8 @@ pub const Mixer = struct {
             }
             i += 1;
         }
-        if (c.voices == 0) m.forget(c);
+        // `drop` of its last waiting voice has already forgotten it.
+        if (c.id == id and c.voices == 0) m.forget(c);
     }
 
     /// A clip that `freeClip` has finished with.

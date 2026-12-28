@@ -677,6 +677,19 @@ test "a paused bus freezes its voices and those of the buses that feed it" {
     try quieter(smooth, bend(r.left.items));
 }
 
+test "a clip that is freed while its voices wait is given back once" {
+    var r = try Rig.start(.{ .rate = rate });
+    defer r.stop();
+    r.sine(1, 440, 1, rate);
+    r.play(.{ .voice = 1, .start_ns = 1_000_000_000 });
+    r.play(.{ .voice = 2, .start_ns = 1_000_000_000 });
+    r.send();
+    try expect(r.m.count == 2);
+    r.m.freeClip(1);
+    try testing.expectEqual(1, r.m.nextFreed());
+    try testing.expectEqual(null, r.m.nextFreed());
+}
+
 test "a freed clip is gone also when its voice fades out on a bus that freezes" {
     var r = try Rig.start(.{ .rate = rate });
     defer r.stop();
