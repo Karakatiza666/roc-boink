@@ -1839,7 +1839,22 @@ flowchart LR
 ```
 ````
 
-Rules: [GUIDE.md](GUIDE.md#mermaid-diagrams).
+For a page with a dark theme, set the colors of the diagrams from the colors of the page, in its CSS:
+
+```css
+figure.mermaid {
+  --mermaid-background: var(--page);
+  --mermaid-node: var(--page);
+  --mermaid-border: var(--ink);
+  --mermaid-text: var(--ink);
+  --mermaid-line: var(--ink);
+  --mermaid-label: var(--page);
+  --mermaid-group: var(--panel);
+  --mermaid-note: var(--panel);
+}
+```
+
+Rules and the color names: [GUIDE.md](GUIDE.md#mermaid-diagrams).
 
 ## Outside this repo
 
