@@ -1,3 +1,4 @@
+<!-- scripts/gen-readme-header.py generates the pictures of this header. Its first lines have the commands. -->
 <p><a
   href="https://karakatiza666.github.io/roc-boink/"><picture><source
   media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="assets/readme/docs-narrow-dark.svg"><source
