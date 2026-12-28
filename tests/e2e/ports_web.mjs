@@ -38,12 +38,23 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && !/favicon|404/.test(m.text()) && errors.push(m.text()));
 // The sizes of the input blocks that game.js writes into the wasm memory: word 0 is the version 1,
-// word 1 the number of words.
+// word 1 the number of words. `turns` has the time, the gap and the arrival number of each one.
+// Every fourth frame gets a time 10 us after the one before, as on a busy page: the arrival turn
+// between the two frames then has a later time than the second frame.
 await page.addInitScript(() => {
   window.blocks = new Set();
+  window.turns = [];
+  const request = window.requestAnimationFrame.bind(window);
+  let frames = 0;
+  let last = 0;
+  window.requestAnimationFrame = (f) => request((t) => f((last = ++frames % 4 ? Math.max(t, last) : last + 0.01)));
   const set = Uint32Array.prototype.set;
   Uint32Array.prototype.set = function (from, at) {
-    if (from.length > 20 && from[0] === 1 && from[1] === from.length && this.length === from.length) window.blocks.add(from.length);
+    if (from.length > 20 && from[0] === 1 && from[1] === from.length && this.length === from.length) {
+      window.blocks.add(from.length);
+      const wide = (i) => from[i] + from[i + 1] * 2 ** 32;
+      window.turns.push({ now: wide(4), gap: wide(8), arrival: from[13] });
+    }
     return set.call(this, from, at);
   };
 });
@@ -92,6 +103,11 @@ check(sizes === '37,200', `the block has 200 words with a service (${sizes})`);
 const got = await page.evaluate(() => window.got);
 check(got.includes(0) && got.includes(1), `the service gets the posts of both kinds of turns (${got.length})`);
 check(f.other === 0, `a post to a service of the host gives no mail (${f.text})`);
+const turns = await page.evaluate(() => window.turns);
+const wrong = turns.findIndex((t, i) => i > 0 && (t.now < turns[i - 1].now || t.gap !== t.now - turns[i - 1].now));
+check(wrong < 0, `the time never goes back, and the gap is the time since the last turn (${JSON.stringify(turns.slice(Math.max(wrong - 1, 0), wrong + 1))})`);
+const early = turns.filter((t, i) => i > 0 && !t.arrival && turns[i - 1].arrival && t.now === turns[i - 1].now).length;
+check(early > 3, `frames come with a time before that of the arrival turn (${early})`);
 check(errors.length === 0, `no page error (${errors.join('; ')})`);
 await browser.close();
 server.close();
