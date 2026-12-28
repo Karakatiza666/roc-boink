@@ -29,6 +29,9 @@
 //! Web, assets: a change in `<app dir>/assets/` runs no build. A change in the `sources` of a
 //! plugin runs the plugins only (`boink emit --app= --assets`), and a build when a module of
 //! theirs changed. The pages get the changed paths (`assets`).
+//! `devmode`: a dependency `.../devmode/main.roc` with an `on/main.roc` beside it is built from
+//! `on/` in each build of `boink dev` (main.zig, stage.zig `devMode`): packages/devmode, with
+//! which rocco's `Kit` loads changed packs in place, at no cost to a release build.
 //! Blitz (`--host=blitz`, also the default for an app on `platforms/blitz/`): the exe
 //! is `<app dir>/.boink/<app>/blitz/<app>`. Each start gets
 //! `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state` and `BOINK_DEV_BUILD=<good build>`;

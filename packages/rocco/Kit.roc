@@ -10,6 +10,7 @@ import core.Io
 import core.Lens
 import core.Saves
 import debug.Debug
+import devmode.DevMode
 import draw.Draw
 import draw.Models
 import draw.Pen
@@ -603,7 +604,7 @@ first_load! = |io, spec| {
 	room = spec.?library ?? { ..Library.defaults, packs }
 	models = spec.?models ?? Kit.no_models
 	variant = if (config.caps.bc) Bc else if (config.caps.astc) Astc else Plain
-	library = Library.new({ ..room, variant }) |> (models.built_in)
+	library = Library.new({ ..room, variant }) |> models.built_in
 	handles = (models.make!)(screen, config, parts, room)?
 	sound = audio!(io, spec)?
 	port = match sound {
@@ -739,6 +740,52 @@ packs! = |io, wanted, t| {
 # The loads of a game that runs.
 later_loads! : Io(Kit(w, a, ev, c)), Kit.Loads(w, a, ev, c) => Try({}, [Canceled])
 later_loads! = |io, t| {
+	# Changed packs are loaded by the loop below: `reload!` only gives the library the new index.
+	DevMode.watch_assets!(io, reload_key, index_bytes!, reload!)
+	load_wanted!(io, t)
+}
+
+# The index that the library has, for `reload!`.
+index_bytes! : Io(Kit(w, a, ev, c)) => List(U8)
+index_bytes! = |io| RoccoAssets.file!(io, index_path) ?? []
+
+# In `boink dev`, for changed files: take the new index when its packs fit the game, else keep
+# the old packs and tell why in `fault`. It gives the index that the library has.
+reload! : Io(Kit(w, a, ev, c)), List(Str), List(U8) => List(U8)
+reload! = |io, paths, old| {
+	if !paths.contains(index_path) or !io.read!(|k| k.library.is_indexed()) {
+		return old
+	}
+	taken = match RoccoAssets.file!(io, index_path) {
+		Ok(bytes) => RoccoAssets.fits(old, bytes).map_ok(|_| bytes)
+		Err(why) => Err(why)
+	}
+	match taken {
+		Ok(bytes) => {
+			io.write!(
+				|k|
+					match k.library.indexed(bytes) {
+						Ok(library) => { ..k, library, fault: "" }
+						Err(e) => { ..k, fault: kept_packs(index_problem(e)) }
+					},
+			)
+			bytes
+		}
+		Err(why) => {
+			io.write!(|k| { ..k, fault: kept_packs(why) })
+			old
+		}
+	}
+}
+
+kept_packs : Str -> Str
+kept_packs = |why| "the new assets do not fit, the old ones stay: ${why}"
+
+reload_key : Str
+reload_key = "rocco.Kit.reload"
+
+load_wanted! : Io(Kit(w, a, ev, c)), Kit.Loads(w, a, ev, c) => Try({}, [Canceled])
+load_wanted! = |io, t| {
 	_ = io.when!(|k| k.library.next())?
 	match take_job!(io) {
 		Ok(job) => {
@@ -747,9 +794,9 @@ later_loads! = |io, t| {
 				Ok({}) => {}
 				Err(text) => io.write!(|k| { ..k, fault: text })
 			}
-			later_loads!(io, t1)
+			load_wanted!(io, t1)
 		}
-		Err(Nothing) => later_loads!(io, t)
+		Err(Nothing) => load_wanted!(io, t)
 	}
 }
 

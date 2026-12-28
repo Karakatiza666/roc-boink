@@ -48,6 +48,8 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
 | `debug: Kit.debug(tools, ink)` | has the panel of the package `debug`: the counters of a turn, numbers of the world, knobs, the phase that allocates. `k.with_panel(Debug.toggle)` opens it, and `show` asks `s.debugs(0)` whether to draw the first group | no panel. `s.debugs` is False |
 
+In `boink dev`, a game with `packs` loads a changed pack in place, and the game goes on (packages/devmode: a release build has no byte of this). The page loads again, with a new state, when a change makes a build, such as a new or a removed name. A pack with another skeleton or another number of sockets is not taken: the old one stays and `fault` says why. The images that `words` takes from a pack keep their old pixels until the page loads again, and the files of `assets/` that are not in a pack are for the app to watch (`Asset.changed!`).
+
 A new part of `Kit` has this form too. The compiler leaves code out only when the functions of a missing field are all that call it. It keeps both branches of a `match` on a field, and it keeps code that depends on a value, such as the tag of `picture`.
 
 The 2D game of the tests has 456 KB of wasm (188 KB with gzip) without packs and 562 KB (230 KB) with them, built with `--opt=size` for a release.

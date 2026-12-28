@@ -42,6 +42,13 @@ timeout 200 "$node" .tmp/rocconstein/tests/gpu/run.mjs "$root" "$work/particles.
 for app in app cove_app; do
 	scripts/roc-build-app.sh "$roc" speed "tests/rocco/kit/$app.roc" "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc did not build" >&2; exit 1; }
 done
+# The reload of packs (packages/devmode): `boink dev` builds with `on/`, and a release build has no
+# byte of it.
+mark='the new assets do not fit'
+"$roc" build $ROC_LOWER --opt=speed --target=wasm32 --wasm-stack-size=1048576 --no-cache --replace-dep ./packages/devmode/main.roc ./packages/devmode/on/main.roc \
+	--output="$work/kit-dev.wasm" tests/rocco/kit/app.roc > "$work/kit-dev.txt" 2>&1 || true
+grep -qaF "$mark" "$work/kit-dev.wasm" || { tail -20 "$work/kit-dev.txt" >&2; echo "rocco-web: the build of boink dev has no reload of packs" >&2; bad=1; }
+! grep -qaF "$mark" "$work/kit-app.wasm" || { echo "rocco-web: the release build has the reload of packs" >&2; bad=1; }
 timeout 300 "$node" tests/rocco/kit/web.mjs "$work/kit-app.wasm" "$work/kit-cove_app.wasm" "$work/packs.txt" || bad=1
 
 for opt in speed dev; do

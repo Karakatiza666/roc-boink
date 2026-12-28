@@ -2270,6 +2270,14 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     }
+    // `boink dev`: what a package does only there (packages/devmode).
+    if (std.mem.eql(u8, sub, "build") and dev_keep) {
+        var replaced: std.ArrayList([]const u8) = .empty;
+        for (pass.items, 0..) |x, at| if (std.mem.eql(u8, x, "--replace-dep") and at + 2 < pass.items.len) try replaced.appendSlice(ctx.a, pass.items[at..][0..3]);
+        const words = try stagem.devMode(ctx.a, ctx.io, roc, app, replaced.items);
+        try pass.insertSlice(ctx.a, app_at.?, words);
+        app_at = app_at.? + words.len;
+    }
     const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
     if (boinks.items.len == 0 and claimed.len == 0 and !plugin_modules and !dev_keep and !pkgs and !has_routes) {

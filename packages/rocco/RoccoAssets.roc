@@ -28,6 +28,16 @@ RoccoAssets :: [].{
 
 	Done : { sheets : RoccoAssets.Sheets, handles : Models.Handles, loaded : Try(Library.Loaded, Str) }
 
+	## Whether a game that runs with the index `old` can take the packs of the index `new`: the
+	## same packs with the same asset names, and each model and clip with its skeleton. The error
+	## names the pack and what differs.
+	fits : List(U8), List(U8) -> Try({}, Str)
+	fits = |old, new| {
+		before = Pack.read_index(old) ? |BadIndex(why)| why
+		after = Pack.read_index(new) ? |BadIndex(why)| why
+		misfit(before.packs, after.packs)
+	}
+
 	## The bytes of a whole file of the assets. The error has the path.
 	file! : Io(s), Str => Try(List(U8), Str)
 	file! = |io, path| {
@@ -73,6 +83,25 @@ RoccoAssets :: [].{
 			Err(text) => { sheets: now, handles: to.handles, loaded: Err(text) }
 		}
 	}
+}
+
+misfit : List(Pack.Entry), List(Pack.Entry) -> Try({}, Str)
+misfit = |before, after| {
+	var $i = 0.U64
+	for old in before {
+		new = after.get($i) ? |_| "pack ${old.name} is gone"
+		if new.name != old.name or new.ids != old.ids {
+			return Err("pack ${old.name}: the names of its assets differ")
+		}
+		if new.models.map(|m| { joints: m.joints, skinned: m.skinned, sockets: m.sockets.len() }) != old.models.map(|m| { joints: m.joints, skinned: m.skinned, sockets: m.sockets.len() }) {
+			return Err("pack ${old.name}: the skeleton or a socket of a model differs")
+		}
+		if new.clips.map(|c| c.joints) != old.clips.map(|c| c.joints) {
+			return Err("pack ${old.name}: the skeleton of a clip differs")
+		}
+		$i = $i + 1
+	}
+	Ok({})
 }
 
 NewSheets : List({ sheet : Library.NewSheet, texture : U64 })
@@ -246,3 +275,24 @@ at_slice = |job, from, e| at_path(job.files.get(from.file.to_u64()) ?? "", e)
 
 expect put(put([], 2, 7), 0, 5) == [5, 0, 7]
 expect at_path("a/b.pack", NotFound("x")) == "a/b.pack: not found: x"
+
+entry_of : U32, U32, U32, U64 -> Pack.Entry
+entry_of = |ids, model_joints, clip_joints, sockets| {
+	socket = { joint: 0, x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1 }
+	model = { cx: 0, cy: 0, cz: 0, radius: 1, extent: 1, kind: 0, sheet: Pack.no_sheet, first_vertex: 0, skinned: model_joints > 0, casts: True, first_material: 0, first_joint: 0, joints: model_joints, lods: [], sockets: List.repeat(socket, sockets) }
+	clip = { seconds: 1, loops: True, joints: clip_joints, keys_per_second: 30, first_key: 0, samples: 1, extent: 1, markers: [] }
+	{ name: "p", ids, needs: [], files: [], blocks: [], sheets: [], models: [model], images: [], sounds: [], fonts: [], clips: [clip], data: [] }
+}
+
+old_entry : Pack.Entry
+old_entry = entry_of(1, 4, 4, 1)
+
+expect misfit([old_entry], [old_entry]) == Ok({})
+# A pack that the game does not have yet.
+expect misfit([old_entry], [old_entry, entry_of(9, 0, 0, 0)]) == Ok({})
+expect misfit([old_entry], []) == Err("pack p is gone")
+expect misfit([old_entry], [entry_of(2, 4, 4, 1)]) == Err("pack p: the names of its assets differ")
+expect misfit([old_entry], [entry_of(1, 5, 4, 1)]) == Err("pack p: the skeleton or a socket of a model differs")
+expect misfit([old_entry], [entry_of(1, 4, 4, 0)]) == Err("pack p: the skeleton or a socket of a model differs")
+expect misfit([old_entry], [entry_of(1, 4, 5, 1)]) == Err("pack p: the skeleton of a clip differs")
+expect RoccoAssets.fits([1], [1]).is_err()
