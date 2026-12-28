@@ -11,7 +11,7 @@
 #
 # | Case      | Page.up, or the change                     | Expected                             |
 # |-----------|--------------------------------------------|--------------------------------------|
-# | inside    | `dep:` and `imp:` of files of the app      | passes; the bytes are in the output  |
+# | inside    | `dep:` and `imp:` of files of the app, and the word `import` as text | passes; the bytes are in the output |
 # | dep-out   | `dep: ../secret.txt`                       | PLUGIN PATH                          |
 # | dep-abs   | `dep: <absolute path of secret.txt>`       | PLUGIN PATH                          |
 # | dep-link  | `dep: link.txt`, a link to ../secret.txt   | PLUGIN PATH                          |
@@ -26,6 +26,9 @@
 # | dep-old   | a stored `.deps` that names ../secret.txt  | PLUGIN PATH, then the next run passes |
 # | imp-out   | `imp: ../secret.txt`                       | PLUGIN PATH                          |
 # | imp-link  | `imp: link.txt`                            | PLUGIN PATH                          |
+# | imp-hide  | the import after a `'"'` and after a `"#"` | PLUGIN PATH                          |
+# | imp-cmd   | imp-out by build, dev, emit (the language server) | PLUGIN PATH, no module written |
+# | imp-virt  | a virtual module that imports ../secret.txt | PLUGIN PATH                          |
 # | claim-out | Other.up, a link to a file outside the app | an error                             |
 #
 # .env has the text of secret.txt too.
@@ -55,7 +58,7 @@ import plugin.Build
 import probe.Probe
 
 build : Build
-build = Build.{ plugins: [BoinkPlugin.use(Probe.plugin, {})] }
+build = Build.{ plugins: [BoinkPlugin.use(Probe.plugin, { virt: "" })] }
 EOF_ROC
 
 cat > "$app/plugins/probe/main.roc" <<EOF_ROC
@@ -71,7 +74,8 @@ import plugin.BoinkPlugin exposing [Config, Diag, Env, Input, Output, Plugin]
 
 Probe :: [].{
 
-	Options : {}
+	## `virt`: the file that the virtual module `Virt` imports; "" for no such module.
+	Options : { virt : Str }
 
 	plugin : Plugin(Options, Options)
 	plugin = {
@@ -79,11 +83,16 @@ Probe :: [].{
 		version: "0.1.0",
 		configure: configure,
 		transform: transform,
+		load: load,
+		update: |_opts, _paths| [],
 	}
 }
 
+load : Probe.Options, Str -> Try(Output, List(Diag))
+load = |opts, _name| Ok({ kind: Boink, text: page("import \"${opts.virt}\" as shown : Str\n", "", "{shown}"), runs: [], anchors: [], deps: [] })
+
 configure : Probe.Options, Env -> Try((Config, Probe.Options), Str)
-configure = |opts, _env| Ok(({ claims: [".up"], virtual: [] }, opts))
+configure = |opts, _env| Ok(({ claims: [".up"], virtual: if opts.virt == "" [] else ["Virt"] }, opts))
 
 named : Str, Str -> List(Str)
 named = |text, key|
@@ -93,11 +102,18 @@ transform : Probe.Options, Input -> Try(Output, List(Diag))
 transform = |_opts, input| {
 	deps = named(input.text, "dep: ")
 	seen = input.deps.map(|d| "<!-- ${d.text.trim()} -->\n")
+	# `hide: <path>`: the import after literals that look like the start of a string.
+	hidden = named(input.text, "hide: ").map(|p| "quote = '\"'\nhash = \"#\" # \"\nimport \"${p}\" as shown : Str\n")
 	wanted = named(input.text, "imp: ").map(|p| "import \"${p}\" as shown : Str\n")
 	shown = if wanted.is_empty() "none" else "{shown}"
-	text = "<script lang=\"roc\">\nimport core.Ctx\n${Str.join_with(wanted, "")}\nModel : { n : I64 }\n\ninit! : Str, Ctx(Model) => Model\ninit! = |_flags, _ctx| { n: 0 }\n</script>\n\n${Str.join_with(seen, "")}<main>\n\t<p>${shown}</p>\n\t<p>{n}</p>\n</main>\n"
+	text = page(Str.join_with(wanted.concat(hidden), ""), Str.join_with(seen, ""), shown)
 	Ok({ kind: Boink, text: text, runs: [], anchors: [], deps: deps })
 }
+
+# The word `import` at the end of a string of the module is no import.
+page : Str, Str, Str -> Str
+page = |top, seen, shown|
+	"<script lang=\"roc\">\nimport core.Ctx\n${top}\nModel : { n : I64 }\n\ninit! : Str, Ctx(Model) => Model\ninit! = |_flags, _ctx| { n: 0 }\n</script>\n\n${seen}<main>\n\t<p><code>import</code>, <b>the import</b></p>\n\t<p>${shown}</p>\n\t<p>{n}</p>\n</main>\n"
 EOF_ROC
 
 cat > "$app/app.roc" <<EOF_ROC
@@ -193,6 +209,41 @@ echo 'imp: ../secret.txt' > "$app/Page.up"
 refused imp-out 'PLUGIN PATH' 'makes a module that imports the file `../secret.txt`'
 echo 'imp: link.txt' > "$app/Page.up"
 refused imp-link 'PLUGIN PATH' 'imports the file `link.txt`' 'leaves the app directory'
+echo 'hide: ../secret.txt' > "$app/Page.up"
+refused imp-hide 'PLUGIN PATH' 'makes a module that imports the file `../secret.txt`'
+
+# Each command that writes a module for roc, not `check` alone. The module of the file that
+# passed before is gone, so a module here is one of the refused text.
+echo 'imp: ../secret.txt' > "$app/Page.up"
+told() {
+	if ! grep -qF 'makes a module that imports the file `../secret.txt`' "$work/$1.log"; then say_bad "$1" "no PLUGIN PATH in the output"
+	elif [ -e "$app/.boink/app/Page.roc" ] || [ -e "$app/.boink/app-export/Page.roc" ]; then say_bad "$1" "the module was written"
+	else no_leak "$1" && echo "ok $1"; fi
+}
+rm -f "$app/.boink/app/Page.roc"
+if (cd "$app" && timeout 600 "$boink" build --roc="$roc" app.roc) > "$work/imp-build.log" 2>&1; then say_bad imp-build "boink build passed; it must fail"; else told imp-build; fi
+# The language server: the typed text of the file, and the stored text with no runner build.
+if timeout 300 "$boink" emit --app="$app/app.roc" --roc="$roc" --stdin --parts "$app/Page.up" < "$app/Page.up" > "$work/imp-lsp.log" 2>&1; then say_bad imp-lsp "boink emit --parts passed; it must fail"; else told imp-lsp; fi
+if timeout 300 "$boink" emit --app="$app/app.roc" --roc="$roc" --no-build "$app/Page.up" > "$work/imp-emit.log" 2>&1; then say_bad imp-emit "boink emit passed; it must fail"; else told imp-emit; fi
+# `boink dev` goes on after a failed build: it is stopped when it told.
+timeout 600 "$boink" dev --roc="$roc" --port=0 --max-builds=1 --max-seconds=300 "$app/app.roc" > "$work/imp-dev.log" 2>&1 &
+dev=$!
+for _ in $(seq 600); do
+	grep -qF 'PLUGIN PATH' "$work/imp-dev.log" && break
+	kill -0 "$dev" 2>/dev/null || break
+	sleep 0.5
+done
+sleep 1
+kill "$dev" 2>/dev/null
+wait "$dev" 2>/dev/null
+told imp-dev
+
+# A virtual module (`load`).
+cp "$app/Build.roc" "$work/Build.roc.had"
+echo 'dep: ok.txt' > "$app/Page.up"
+sed -i 's|virt: ""|virt: "../secret.txt"|' "$app/Build.roc"
+refused imp-virt 'PLUGIN PATH' 'makes a module that imports the file `../secret.txt`'
+cp "$work/Build.roc.had" "$app/Build.roc"
 
 # The file imports of the packages of the runner (moduleImport). A refusal stops the build
 # before roc: there is no runner.

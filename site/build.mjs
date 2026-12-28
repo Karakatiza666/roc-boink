@@ -1,7 +1,7 @@
-// The build of the site: node build.mjs [--prepare] [--live] (README.md).
+// The build of the site: node build.mjs [--prepare | --dev] [--live] (README.md).
 //
-// It makes the files that boink reads (`--prepare` stops there), then runs `boink build` and
-// check.mjs. A file is written only when its text changes, so that roc's cache stays good.
+// It makes the files that boink reads (`--prepare` stops there, `--dev` goes on with
+// `boink dev`), then runs `boink check`, `boink build` and check.mjs. A file is written only when its text changes, so that roc's cache stays good.
 //
 //   Written.roc, Docs.boink   from the `.md` files: content/boink/each.md is `boink/each`
 //   content/tutorial/, LessonText.boink, LessonFiles.boink   the lessons of ../tutorial (lessons.mjs)
@@ -12,7 +12,7 @@
 //   www/app.css, www/fonts/   Tailwind, and the two font families from npm
 //
 // After `boink build`, searchindex.mjs writes the index of the search from the built pages.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,6 +112,22 @@ if (args.includes('--prepare')) process.exit(0);
 
 const boink = process.env.BOINK ?? path.join(root, 'zig-out/bin/boink');
 const roc = process.env.ROC ?? path.join(root, 'tools/roc/roc');
+if (args.includes('--dev')) {
+  const dev = spawn(boink, ['dev', `--roc=${roc}`, ...args.filter((a) => a !== '--dev'), 'app.roc'], { stdio: 'inherit' });
+  // Ctrl+C reaches boink too, which ends by itself: wait for it.
+  process.on('SIGINT', () => {});
+  process.on('SIGTERM', () => dev.kill('SIGTERM'));
+  await new Promise((done) => {
+    dev.on('error', (e) => {
+      console.error(e.message);
+      process.exit(1);
+    });
+    dev.on('exit', done);
+  });
+  process.exit(dev.exitCode ?? 0);
+}
+// `build` compiles only what a browser and the export run; `check` compiles each template whole.
+run(boink, ['check', `--roc=${roc}`, 'app.roc']);
 run(boink, ['build', `--roc=${roc}`, ...args, 'app.roc']);
 writeIndex();
 run(process.execPath, ['check.mjs']);

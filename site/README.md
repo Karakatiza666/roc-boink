@@ -10,11 +10,14 @@ You need the tools of the repository (`scripts/fetch-tools.sh`; `. scripts/roc-e
 tools/zig/zig build boink host plugin-host export-host
 cd site
 npm ci
+npm run dev        # while you write: an edit of a page shows in the browser by itself
 node build.mjs     # writes dist/
 node serve.mjs     # http://127.0.0.1:8790/roc-boink/
 ```
 
-`build.mjs` makes the generated files (its top comment lists them), runs `boink build`, writes the index of the search, then runs `check.mjs` (links, anchors, missing pages, a page that the index lacks) and `search-test.mjs`. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs. While you write, run `node build.mjs --prepare` once and then `boink dev app.roc`: an edit of a page shows in the browser by itself. After a new page, a new code sample or a new Tailwind class, run `--prepare` again.
+`npm run dev` makes the generated files and runs `boink dev app.roc` with them; arguments go on to `boink dev` (`npm run dev -- --port=8001`). After a new page, a new code sample or a new Tailwind class, start it again. In a checkout that was not prepared, `boink check` and `boink dev` alone fail with `The file tokens.txt was not found`: the file is generated.
+
+`build.mjs` makes the generated files (its top comment lists them), runs `boink check` and `boink build`, writes the index of the search, then runs `check.mjs` (links, anchors, missing pages, a page that the index lacks) and `search-test.mjs`. A link to a page that is not written yet is counted, and is no fault. `BOINK` and `ROC` name other programs.
 
 Four tests need a browser, Playwright of `scripts/fetch-tools.sh`, so `build.mjs` does not run them. Each starts `serve.mjs` itself: `node search-browser-test.mjs`, `node poster-test.mjs` (no title runs out of the poster), `node platform-test.mjs` (the platforms of the docs) and `node discs-test.mjs` (the stored places of the discs).
 
