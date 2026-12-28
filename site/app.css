@@ -124,10 +124,11 @@
   .stage {
     /* `--pw` is the width of the poster. Not `cqw`: the layers of the discs are not in a container. */
     --pw: var(--w);
-    --r: min(calc(.154 * var(--pw)), 62px); --rest-x: calc(.53 * var(--pw)); --rest-y: 62%; --x1: var(--rest-x); --y1: var(--rest-y);
+    --r: min(calc(.154 * var(--pw)), 62px); --rest-x: calc(.53 * var(--pw)); --rest-y: 62%; --x1: var(--stored-x1, var(--rest-x)); --y1: var(--stored-y1, var(--rest-y));
     /* The two holes of the logo: 2.3 radii apart, on its slope of 12 degrees. The second one starts
-       from the first one's place at rest, so it stays when the first is dragged (Discs.roc). */
-    --x2: calc(var(--rest-x) + 2.253 * var(--r)); --y2: calc(var(--rest-y) + .467 * var(--r));
+       from the first one's place at rest, so it stays when the first is dragged (Discs.roc). The
+       `--stored-*` are on <html>: where a drag left the discs (www/site.js). */
+    --x2: var(--stored-x2, calc(var(--rest-x) + 2.253 * var(--r))); --y2: var(--stored-y2, calc(var(--rest-y) + .467 * var(--r)));
     /* `--u` is the unit of the type and the discs. Its limit is the width at which the poster reaches
        its largest height: 31 * 12.9px = 400px. */
     @variant mid { --pw: calc(var(--w) - var(--edge)); --u: min(calc(var(--pw) / 100), 12.9px); --r: calc(15.4 * var(--u)); --rest-x: min(calc(.53 * var(--pw)), 880px); --rest-y: 64%; }
