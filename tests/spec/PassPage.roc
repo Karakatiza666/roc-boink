@@ -16,6 +16,8 @@ import RenderPage
 #   #targets  4 samples and their resolve, and the contents that a pass drops
 #   #depth    keep, clear and drop of the depth apart from the colour, and a reversed depth test
 #   #shadow   a pass with depth only, the depth bias, a compare sampler and a depth texture slot
+#   #models   a pass with depth only whose fragment entry discards texels, and an instance buffer
+#             with stride 0
 #   #writes   `write_texture` to one level of one layer, and an array slot
 #   #views    a pass draws into level 0 of layer 0, and a slot reads the depth of `Depth24Stencil8`
 #   #blocks   the compressed formats that the device has, and `Unsupported` for the others
@@ -175,6 +177,44 @@ PassPage :: [].{
 		flat = RenderPage.shot!(k, look(plain, 1), [4])?
 		steep = RenderPage.shot!(k, look(sloped, 1), [4])?
 		Ok("shadow ${half}; constant bias ${moved}; slope ${flat} to ${steep}")
+	}
+
+	# The fragment entry `cut` has no colour target and discards the left half, so only the right half
+	# writes the depth 0.2. Then two instances draw the two halves. Both take their colour from the
+	# first word of the instance buffer, because its stride is 0.
+	models! : Io(Model) => Try(Str, GpuDevice.Error)
+	models! = |io| {
+		k = RenderPage.kit!(io)?
+		deep = target!(k, Depth32, 1)?
+		cut_source = RenderPage.lines([
+			"@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.2, 1.0); }",
+			"@fragment fn cut(@builtin(position) p : vec4<f32>) { if (p.x < 2.0) { discard; } }",
+		])
+		cut = k.render.pipeline!({ ..full_shape(cut_source, []), fragment: "cut", color_targets: [], depth: Depth({ compare: Less, write: Bool.True }) })?
+		source = full(["@group(0) @binding(0) var t : texture_depth_2d;"], ["  return vec4<f32>(textureLoad(t, vec2<i32>(p.xy), 0), 0.0, 0.0, 1.0);"])
+		seen = k.render.pipeline!(full_shape(source, [[{ binding: 0, stages: FragmentStage, kind: TextureDepth }]]))?
+		group = k.render.bind_group!(seen, 0, [Tex(deep)])?
+		masked = Encoder.new({})
+			.begin({ load: RenderPage.black, depth: Depth(deep, 1) })
+			.pipeline(cut)
+			.draw({ vertices: 3 })
+			.end_pass()
+			.begin_pass(Image(k.target), RenderPage.black, NoDepth)
+			.pipeline(seen)
+			.bind_group(0, group, [])
+			.draw({ vertices: 3 })
+			.end_pass()
+		depths = RenderPage.shot!(k, masked, [0, 3])?
+		half_source = RenderPage.lines([
+			"struct O { @builtin(position) p : vec4<f32>, @location(0) @interpolate(flat) color : vec4<f32> };",
+			"@vertex fn vs(@builtin(vertex_index) i : u32, @builtin(instance_index) n : u32, @location(0) color : vec4<f32>) -> O { return O(vec4<f32>(f32(i & 1u) + f32(n) - 1.0, f32(i >> 1u) * 2.0 - 1.0, 0.0, 1.0), color); }",
+			"@fragment fn fs(i : O) -> @location(0) vec4<f32> { return i.color; }",
+		])
+		halves = k.render.pipeline!({ ..full_shape(half_source, []), topology: TriangleStrip, buffers: [{ stride: 0, step: PerInstance, attributes: [{ location: 0, format: U8x4Norm, offset: 0 }] }] })?
+		colors = k.device.upload!({ usage: [Vertex], owner: App }, RenderPage.u32s([red, blue]))?
+		same = Encoder.new({}).begin_pass(Image(k.target), RenderPage.black, NoDepth).pipeline(halves).vertex_buffer(0, colors, 0).draw({ vertices: 4, instances: 2 }).end_pass()
+		instances = RenderPage.shot!(k, same, [0, 3])?
+		Ok("alpha test ${depths}; stride 0 ${instances}")
 	}
 
 	# Pixel column 0 is texel (1, 0) of layer 2 and level 1, column 3 the texel beside it. Columns 1
@@ -593,6 +633,7 @@ PassPage :: [].{
 		run_button("targets", targets!),
 		run_button("depth", depth!),
 		run_button("shadow", shadow!),
+		run_button("models", models!),
 		run_button("writes", writes!),
 		run_button("views", views!),
 		run_button("blocks", blocks!),
