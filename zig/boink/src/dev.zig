@@ -29,6 +29,9 @@
 //! Web, assets: a change in `<app dir>/assets/` runs no build. A change in the `sources` of a
 //! plugin runs the plugins only (`boink emit --app= --assets`), and a build when a module of
 //! theirs changed. The pages get the changed paths (`assets`).
+//! Packs (packlook.zig): when the running game cannot take a changed pack in place (its images,
+//! a skeleton), one line names the pack and the reason, and the pages load again, as after a
+//! build (web), or the app starts again (desktop). Not on a device, which gets no assets.
 //! `devmode`: a dependency `.../devmode/main.roc` with an `on/main.roc` beside it is built from
 //! `on/` in each build of `boink dev` (main.zig, stage.zig `devMode`): packages/devmode, with
 //! which rocco's `Kit` loads changed packs in place, at no cost to a release build.
@@ -96,6 +99,7 @@ const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
 const dvuidevm = @import("dvuidev.zig");
 const app_pathm = @import("app_path.zig");
+const packlook = @import("packlook.zig");
 
 /// The web server's port without `--port`, and how many ports from it `dev` tries.
 const default_port: u16 = 8788;
@@ -545,6 +549,45 @@ const Dev = struct {
     /// The files of `assets/` that the pages have, each with its stamp (`assetStamps`).
     assets: std.StringHashMapUnmanaged(u64) = .empty,
     assets_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    /// The pack index that the pages have (`lookPacks`).
+    packs: Packs = .none,
+    packs_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+
+    const Packs = union(enum) { none, unreadable, look: packlook.Look };
+
+    /// Read the pack index of the app or of its plugins again. Returns why the game cannot take
+    /// it in place of the last one, in `a`.
+    fn lookPacks(d: *Dev, a: std.mem.Allocator) !?[]const u8 {
+        var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        const keep = arena_state.allocator();
+        // The plugins' files win, as in `assetStamps`.
+        const dirs: []const []const u8 = &.{
+            try std.fs.path.join(a, &.{ d.stage, sitem.assets_dir }),
+            try std.fs.path.join(a, &.{ d.app_dir, sitem.assets_dir }),
+        };
+        var next: Packs = .none;
+        for (dirs) |dir| {
+            const index = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ dir, "packs.index" }), a, .limited(16 << 20)) catch continue;
+            next = if (packlook.look(keep, d.io, index, dirs)) |l| .{ .look = l } else |e| switch (e) {
+                error.BadIndex => .unreadable,
+                error.OutOfMemory => return e,
+            };
+            break;
+        }
+        const why: ?[]const u8 = switch (d.packs) {
+            .none => null,
+            .unreadable => "boink could not read the packs before this change",
+            .look => |*old| switch (next) {
+                .none => null,
+                .unreadable => "boink cannot read packs.index or a file of its packs",
+                .look => |*new| try packlook.reason(a, old, new),
+            },
+        };
+        d.packs_arena.deinit();
+        d.packs_arena = arena_state;
+        d.packs = next;
+        return why;
+    }
 
     /// Web, with a good build: run the plugins on their sources and tell the pages which files of
     /// `assets/` changed. False: a build is needed.
@@ -577,7 +620,11 @@ const Dev = struct {
         const a = arena_state.allocator();
         try assetStamps(a, d.io, d.app_dir, d.stage, &next);
         const changed = try changedPaths(a, &d.assets, &next);
-        if (d.host == .web and d.good > 0 and changed.len > 0) try d.post(.{ .assets = changed });
+        const why = if (changed.len > 0) try d.lookPacks(a) else null;
+        if (why != null and d.good > 0 and d.rem == null) {
+            try say(d.io, "boink dev: {s}; the {s} again\n", .{ why.?, if (d.host == .web) "page loads" else "app starts" });
+            try d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
+        } else if (d.host == .web and d.good > 0 and changed.len > 0) try d.post(.{ .assets = changed });
         d.assets_arena.deinit();
         d.assets_arena = arena_state;
         d.assets = next;
@@ -764,6 +811,8 @@ const Dev = struct {
             _ = d.assets_arena.reset(.free_all);
             d.assets = .empty;
             try assetStamps(d.assets_arena.allocator(), io, d.app_dir, d.stage, &d.assets);
+            d.packs = .none;
+            _ = try d.lookPacks(a);
             try d.warn(report);
             try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, if (d.exported) now(io) - t0 else ms });
             d.readNokeep();
