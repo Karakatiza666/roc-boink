@@ -32,12 +32,13 @@ pub const Done = struct {
 
 pub const Job = union(enum) {
     font: struct { family: []const u8, bytes: []const u8 },
-    raster: struct { family: []const u8, weight: u32, px: u32, spread: u32, colour: bool, texts: []const u8 },
+    raster: struct { family: []const u8, weight: u32, px: u32, spread: u32, colour: bool, pairs: []const u8, texts: []const u8 },
 
     /// The request of kind 149: `num` 1 gives the bytes `body` the name `family`, else `spec` is
-    /// "WEIGHT PX SPREAD INK" and `body` the texts with a 0 byte between two. Null: a bad `spec` or
-    /// family list. The slices are borrowed.
-    pub fn parse(num: u64, family: []const u8, spec: []const u8, body: []const u8) ?Job {
+    /// "WEIGHT PX SPREAD INK", `pairs` the left and right of each pair to kern with a 1 byte between
+    /// all, and `body` the texts with a 0 byte between two. Null: a bad `spec` or family list. The
+    /// slices are borrowed.
+    pub fn parse(num: u64, family: []const u8, spec: []const u8, pairs: []const u8, body: []const u8) ?Job {
         if (num == 1) return .{ .font = .{ .family = family, .bytes = body } };
         var names = std.mem.splitScalar(u8, family, ',');
         while (names.next()) |n| if (std.mem.trim(u8, n, " \t\"'").len == 0) return null;
@@ -46,7 +47,7 @@ pub const Job = union(enum) {
         const px = number(words.next(), 1, sheet_mod.max_side) orelse return null;
         const spread = number(words.next(), 0, sheet_mod.max_side) orelse return null;
         const ink = words.next() orelse return null;
-        return .{ .raster = .{ .family = family, .weight = weight, .px = px, .spread = spread, .colour = std.mem.eql(u8, ink, "colour"), .texts = body } };
+        return .{ .raster = .{ .family = family, .weight = weight, .px = px, .spread = spread, .colour = std.mem.eql(u8, ink, "colour"), .pairs = pairs, .texts = body } };
     }
 
     fn number(word: ?[]const u8, least: u32, most: u32) ?u32 {
@@ -60,6 +61,7 @@ pub const Job = union(enum) {
             .raster => |r| {
                 var copy = r;
                 copy.family = try gpa.dupe(u8, r.family);
+                copy.pairs = try gpa.dupe(u8, r.pairs);
                 copy.texts = try gpa.dupe(u8, r.texts);
                 return .{ .raster = copy };
             },
@@ -74,6 +76,7 @@ pub const Job = union(enum) {
             },
             .raster => |r| {
                 gpa.free(r.family);
+                gpa.free(r.pairs);
                 gpa.free(r.texts);
             },
         }

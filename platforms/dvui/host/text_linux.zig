@@ -333,7 +333,7 @@ fn hasGlyphs(s: *State, face: *Face, chars: []const u21) bool {
         s.lib.hb_buffer_add_utf8(buffer, &bytes, n, 0, n);
     }
     s.lib.hb_buffer_guess_segment_properties(buffer);
-    s.lib.hb_shape(face.hb, buffer, &no_kerning, 1);
+    s.lib.hb_shape(face.hb, buffer, &no_kerning, 0);
     var count: c_uint = 0;
     const infos = s.lib.hb_buffer_get_glyph_infos(buffer, &count);
     for (infos[0..count]) |i| if (i.codepoint == 0) return false;
@@ -357,7 +357,7 @@ const Line = struct {
     }
 };
 
-fn shape(s: *State, list: List, emoji: List, own: ?*Face, px: u32, utf8: []const u8, line: *Line) !void {
+fn shape(s: *State, list: List, emoji: List, own: ?*Face, px: u32, kerning: bool, utf8: []const u8, line: *Line) !void {
     var chars: std.ArrayList(u21) = .empty;
     defer chars.deinit(gpa);
     var it = std.unicode.Utf8Iterator{ .bytes = utf8, .i = 0 };
@@ -379,7 +379,7 @@ fn shape(s: *State, list: List, emoji: List, own: ?*Face, px: u32, utf8: []const
         s.lib.hb_buffer_set_direction(buffer, if (rtl) 5 else 4);
         s.lib.hb_buffer_guess_segment_properties(buffer);
         s.lib.hb_font_set_scale(one.face.hb, buffer_scale, buffer_scale);
-        s.lib.hb_shape(one.face.hb, buffer, &no_kerning, 1);
+        s.lib.hb_shape(one.face.hb, buffer, &no_kerning, if (kerning) 0 else 1);
         var count: c_uint = 0;
         var positions: c_uint = 0;
         const infos = s.lib.hb_buffer_get_glyph_infos(buffer, &count);
@@ -486,6 +486,19 @@ fn drawGlyph(s: *State, r: Request, line: Line, g: *Glyph) !void {
     try sheet_mod.field(gpa, alpha, w, h, @floatFromInt(@max(r.spread, 1)), g.pixels);
 }
 
+/// The advance of `utf8` with kerning, less its advance without it, so a ligature does not count.
+fn kerningOf(s: *State, list: List, emoji: List, own: ?*Face, px: u32, utf8: []const u8) !f32 {
+    if (!std.unicode.utf8ValidateSlice(utf8)) return 0;
+    var advances: [2]f64 = undefined;
+    for (&advances, [2]bool{ true, false }) |*advance, kerning| {
+        var line: Line = .{};
+        defer line.deinit();
+        try shape(s, list, emoji, own, px, kerning, utf8, &line);
+        advance.* = line.advance;
+    }
+    return @floatCast(advances[0] - advances[1]);
+}
+
 fn refused(why: []const u8) Done {
     return .{ .status = 9, .why = why };
 }
@@ -515,7 +528,7 @@ fn raster(s: *State, r: Request) !Done {
     while (texts.next()) |utf8| {
         var line: Line = .{};
         defer line.deinit();
-        if (std.unicode.utf8ValidateSlice(utf8)) try shape(s, list, emoji, own, r.px, utf8, &line);
+        if (std.unicode.utf8ValidateSlice(utf8)) try shape(s, list, emoji, own, r.px, true, utf8, &line);
         var g: Glyph = .{ .advance = @floatCast(line.advance) };
         if (inkOf(s, measure, r.px, line)) |ink| {
             const left = @floor(ink.left);
@@ -556,7 +569,20 @@ fn raster(s: *State, r: Request) !Done {
             @memcpy(pixels[at..][0..row], g.pixels[row * y ..][0..row]);
         }
     }
-    const wire = try sheet_mod.wire(gpa, size, @floatCast(extents.ascent), @floatCast(extents.descent), glyphs.items);
+    const sheet = try sheet_mod.wire(gpa, size, @floatCast(extents.ascent), @floatCast(extents.descent), glyphs.items);
+    defer gpa.free(sheet);
+    var kerns: std.ArrayList(u8) = .empty;
+    defer kerns.deinit(gpa);
+    var sides = std.mem.splitScalar(u8, r.pairs, 1);
+    while (sides.next()) |left| {
+        const right = sides.next() orelse break;
+        const both = try std.mem.concat(gpa, u8, &.{ left, right });
+        defer gpa.free(both);
+        var word: [4]u8 = undefined;
+        std.mem.writeInt(u32, &word, @bitCast(try kerningOf(s, list, emoji, own, r.px, both)), .little);
+        try kerns.appendSlice(gpa, &word);
+    }
+    const wire = try std.mem.concat(gpa, u8, &.{ sheet, kerns.items });
     return .{ .sheet = wire, .pixels = pixels };
 }
 
@@ -587,9 +613,14 @@ pub fn run(job: text.Job) Done {
 
 test "a sheet of the system's sans-serif, with a text of an other script" {
     if (!available()) return error.SkipZigTest;
-    const job = text.Job.parse(0, "sans-serif", "400 32 0 white", "Hello\x00\u{645}\u{631}\u{62d}\u{628}\u{627}").?;
+    const job = text.Job.parse(0, "sans-serif", "400 32 0 white", "A\x01V\x01 \x01 ", "Hello\x00\u{645}\u{631}\u{62d}\u{628}\u{627}").?;
     var done = run(job);
     defer done.deinit();
     try std.testing.expectEqual(200, done.status);
-    try std.testing.expect(done.sheet.len > 0 and done.pixels.len > 0);
+    try std.testing.expect(done.pixels.len > 0);
+    // 5 words, 7 for each of the 2 glyphs, 1 for each of the 2 pairs.
+    try std.testing.expectEqual(4 * (5 + 7 * 2 + 2), done.sheet.len);
+    const kern = done.sheet[done.sheet.len - 8 ..];
+    try std.testing.expect(@as(f32, @bitCast(std.mem.readInt(u32, kern[0..4], .little))) < 0);
+    try std.testing.expectEqual(0, std.mem.readInt(u32, kern[4..8], .little));
 }
