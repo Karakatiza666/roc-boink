@@ -118,7 +118,7 @@ Cove :: [].{
 			devices2 = rumble2.write(devices.clear())
 			enc3 = if (devices2.is_empty()) enc2 else enc2.post(0x8000_0002, Game.tick(g), devices2)
 			m1 = models.begin(library, s1.eye_of()).batch(w.coins, alpha).batch(w.players, alpha)
-			(m2, s2) = m1.draw(Draw.paint(s1, art.sprites, Screen, w.loot, loot), art.models)
+			(m2, s2) = m1.draw(Draw.paint(s1, art.sprites(), Screen, w.loot, loot), art.models())
 			{ game: Game.sent(g), mapper: acts.mapper, speakers: speakers2, rumble: rumble2, stage: s2.records(enc3.bytes()).finish(), models: m2, enc: enc3, devices: devices2, events: x.events }
 		}
 

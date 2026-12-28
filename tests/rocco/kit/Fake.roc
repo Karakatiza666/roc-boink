@@ -36,10 +36,10 @@ Fake :: [].{
 			Err(_) => crash "the tiny book"
 		}
 		pair = |n| { main: n, cast: n + 1 }
-		{
-			models: { vertices: 20, skinned: 21, indices: 22, materials: 23, joints: 24, keys: 25, poses: 26, pose: 27, posed: 28, sampler: 29, blank: 30, records: 9, kinds: [pair(31), pair(33), pair(35)], skinned_kinds: [pair(37), pair(39), pair(41)], plain: 43, sheets: [] },
-			sprites: Draw.handles(Fake.parts, built, { pipelines: [50, 51], buffers: [52, 53], textures: [54, 55], samplers: [56], groups: [57] }),
-		}
+		Show.Art.make(
+			{ vertices: 20, skinned: 21, indices: 22, materials: 23, joints: 24, keys: 25, poses: 26, pose: 27, posed: 28, sampler: 29, blank: 30, records: 9, kinds: [pair(31), pair(33), pair(35)], skinned_kinds: [pair(37), pair(39), pair(41)], plain: 43, sheets: [] },
+			Draw.handles(Fake.parts, built, { pipelines: [50, 51], buffers: [52, 53], textures: [54, 55], samplers: [56], groups: [57] }),
+		)
 	}
 
 	library : {} -> Library
