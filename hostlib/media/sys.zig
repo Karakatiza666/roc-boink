@@ -223,7 +223,7 @@ const libc = struct {
 
 /// The error of the last call that failed.
 fn lastError() FileError {
-    if (windows) return switch (@intFromEnum(win.GetLastError())) {
+    if (windows) return switch (@backingInt(win.GetLastError())) {
         2, 3 => error.NotFound,
         5, 19 => error.NoAccess, // access denied, write protected
         8, 14 => error.OutOfMemory,
@@ -335,7 +335,7 @@ pub const File = struct {
             const n: usize = if (windows) n: {
                 var o: k32.Overlapped = .{ .offset = @truncate(from), .offset_high = @truncate(from >> 32) };
                 var n: u32 = 0;
-                if (k32.ReadFile(f.fd, rest.ptr, @intCast(rest.len), &n, &o) == 0 and @intFromEnum(win.GetLastError()) != 38) return lastError();
+                if (k32.ReadFile(f.fd, rest.ptr, @intCast(rest.len), &n, &o) == 0 and @backingInt(win.GetLastError()) != 38) return lastError();
                 break :n n;
             } else n: {
                 const n = libc.pread(f.fd, rest.ptr, rest.len, @intCast(from));

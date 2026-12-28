@@ -32,6 +32,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The iOS platform | The Swift core of the iOS host (`platforms/ios/host/Core`) uses the Swift standard library and Foundation of the toolchain or the OS, and the shared Zig parser of `hostlib/anim`; no third-party source is copied (`platforms/ios/THIRD_PARTY_LICENSES.md`, `platforms/ios/UPSTREAM.md`) |
 | The GPU code of the native hosts (`hostlib/gpu`: in the Android and macOS platform bundles, and source) | `wgpu-native` v30.0.0-rb.1 (a fork release of gfx-rs/wgpu-native PR #630 at github.com/Karakatiza666/wgpu-native; MIT OR Apache-2.0, with 117 Rust crates under permissive licenses), which `zig build -Dgpu` downloads; the bundles have one list of its crates, with their texts and the Rust standard library's texts in full (`android/wgpu/` and `gpu/`: `scripts/wgpu-licenses.py`, with the texts of `hostlib/gpu/licenses/` for the crates that publish none) |
 | An Android or macOS app that uses `core.GpuDevice` | `libwgpu_native` (above); `apk.sh` puts its license list into the APK (`assets/licenses/wgpu-native.md`), `boink build` puts it beside a macOS program (`wgpu-native.md`); ship it with the app (it holds every license text in full) |
+| `libboink_media` of the native hosts (`hostlib/media`, source: files, pictures, sounds and saves), or an app with it | stb_vorbis, stb_image, dr_mp3, dr_wav, on Linux, Windows and Android also miniaudio, and Zig (its standard library, with ports from musl and LLVM compiler-rt); the texts are below |
 | The DVUI platform (source) | Taffy (`zig/taffy/LICENSE`), tls-records (`zig/tls-records/LICENSE`), and the packages its build downloads, under their own licenses |
 
 A web app that you ship contains the platform, so ship these notices and `licenses/` with it. The Roc compiler also links its builtins into your app (Roc, below), and Roc downloads roc-websocket and any other package that an app header names.
@@ -139,9 +140,9 @@ have been licensed under extremely permissive terms.
 
 https://llvm.org. Zig ported these functions to Zig. The LLVM Exceptions allow object code that embeds them to be distributed without the notices of the Apache License. License: https://llvm.org/LICENSE.txt.
 
-## stb_vorbis (MIT, or public domain)
+## stb_vorbis and stb_image (MIT, or public domain)
 
-https://github.com/nothings/stb. `audio.decode.wasm` of the web platform contains stb_vorbis 1.25, which decodes Ogg Vorbis files. `hostlib/media/LICENSES.md` has the commit.
+https://github.com/nothings/stb. `audio.decode.wasm` of the web platform contains stb_vorbis 1.25, which decodes Ogg Vorbis files. `libboink_media` of the native hosts contains it too, and stb_image 2.34, which decodes PNG and JPEG files. `hostlib/media/LICENSES.md` has the commit.
 
 ```
 Copyright (c) 2017 Sean Barrett
@@ -164,10 +165,33 @@ SOFTWARE.
 
 ## dr_mp3 and dr_wav (MIT No Attribution, or public domain)
 
-https://github.com/mackron/dr_libs. `audio.decode.wasm` of the web platform contains dr_mp3 0.7.5 and dr_wav 0.14.7, which decode MP3 and WAV files. `hostlib/media/LICENSES.md` has the commit. dr_mp3 is based on minimp3, https://github.com/lieff/minimp3 (CC0 1.0).
+https://github.com/mackron/dr_libs. `audio.decode.wasm` of the web platform and `libboink_media` of the native hosts contain dr_mp3 0.7.5 and dr_wav 0.14.7, which decode MP3 and WAV files. `hostlib/media/LICENSES.md` has the commit. dr_mp3 is based on minimp3, https://github.com/lieff/minimp3 (CC0 1.0).
 
 ```
 Copyright 2023 David Reid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## miniaudio (MIT No Attribution, or public domain)
+
+https://github.com/mackron/miniaudio. `libboink_media` of the native hosts on Linux, Windows and Android contains the device code of miniaudio 0.11.26. `hostlib/media/LICENSES.md` has the commit.
+
+```
+Copyright 2025 David Reid
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
