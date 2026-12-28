@@ -13,6 +13,9 @@
 //                                  same. The page takes its text from its own file (`fresh` of
 //                                  pages.js), with no load, so all of its state stays. `hello` has the
 //                                  number too, and so has the URL of this file (none: 0)
+//   assets {paths}                 files of `assets/` changed, with no new build: assets.js gets
+//                                  the paths (`boink:assets`). When no task of the app takes
+//                                  them, the page loads again
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
 // a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
 // next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
@@ -211,4 +214,9 @@ events.addEventListener('fail', (e) => {
   show(text);
 });
 events.addEventListener('pages', (e) => newPages(JSON.parse(e.data).pages));
+events.addEventListener('assets', (e) => {
+  const { paths } = JSON.parse(e.data);
+  console.info(`boink dev: assets changed with no build: ${paths.join(', ')}`);
+  if (dispatchEvent(new CustomEvent('boink:assets', { detail: paths, cancelable: true }))) location.reload();
+});
 events.addEventListener('specs', (e) => applySpecs(JSON.parse(e.data)));

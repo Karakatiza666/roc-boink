@@ -24,6 +24,9 @@
 # | then, the plugin tests/plugin/art, after a `boink check`: |
 # | none (the first build)                  | no batch runs, and no asset is written          |
 # | a comment in app.roc                    | build 2, and the same                           |
+# | bytes of art/yard/1.raw, the same size  | no build: the new pack, `assets with no build`  |
+# | a file of the app's assets/             | no build, `assets with no build`                |
+# | a file of art/yard of another size      | level 1: build 3, the module has the new size   |
 set -u
 boink=$1 roc=$2 port=$3
 d=.tmp/dev-plugin
@@ -163,6 +166,18 @@ if wait_for "build 1 ok" 180; then
 	echo '# a change of the app' >> "$d/app.roc"
 	if wait_for "build 2 ok" 120; then
 		if unchanged; then say "assets ok (build 2 runs no batch)"; else say "assets: build 2 made a batch again"; fail=1; fi
+	fi
+	pack=$d/.boink/app/assets/packs/yard.pack
+	printf 'yard two' > "$d/art/yard/1.raw"
+	if wait_for "assets with no build" 60; then
+		if [ "$(cat "$pack")" = 'yard two' ] && ! grep -qF "build 3" "$log"; then say "assets ok (a changed file, no build)"; else say "assets: a changed file"; fail=1; fi
+	fi
+	mkdir -p "$d/assets"
+	echo one > "$d/assets/note.txt"
+	if timeout 60 bash -c 'until [ "$(grep -c "assets with no build" "$1")" = 2 ]; do sleep 0.2; done' _ "$log" && ! grep -qF "build 3" "$log"; then say "assets ok (a file of assets/, no build)"; else say "assets: a file of assets/"; fail=1; fi
+	printf 'yard three' > "$d/art/yard/1.raw"
+	if wait_for "build 3 ok" 120; then
+		if [ "$(cat "$pack")" = 'yard three' ] && grep -qF 'size = 10' "$d/.boink/app/ArtYARD.roc"; then say "assets ok (another size is a build)"; else say "assets: another size"; fail=1; fi
 	fi
 fi
 kill "$pid" 2> /dev/null
