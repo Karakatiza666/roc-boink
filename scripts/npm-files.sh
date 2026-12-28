@@ -113,6 +113,9 @@ else
 	echo "npm-files: no export on this system"
 fi
 app dev
+# With no component in the root, `boink dev` shows an edit of the template without a build.
+sed -i '/Card/d' "$dir/Page.boink"
+rm "$dir/Card.boink"
 run tests/e2e/npm_files_dev.mjs "$boink" "$roc" "$dir" "$port"
 [ "$fail" = 1 ] || echo "npm-files: ok"
 exit $fail
