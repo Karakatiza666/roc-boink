@@ -11,7 +11,7 @@ app that links it (hostlib/gpu/gpu.zig; docs/design/gpu-worker-plan-008.md 3.1).
                                                               THIRD_PARTY_LICENSES.md ends with the list
 
 DIR is the wgpu-native source at the tag (lazy entry wgpu_native_src of build.zig.zon; zig build
--Dgpu wgpu-licenses gives it). T is a Rust target of a linked library; the default is the six targets
+-Dgpu wgpu-licenses gives it). T is a Rust target of a linked library; the default is the eight targets
 that build.zig.zon pins. The crates are those of `cargo tree --locked` of the source's Cargo.lock
 (default features, as the release zips), normal and build dependencies, each with its license and
 its license texts. A crate whose published source has no license text takes the text of
@@ -27,7 +27,7 @@ from crate_licenses import block, find_cargo, graph, own_texts, read  # noqa: E4
 import wgpu_notices  # noqa: E402
 
 TEXTS = "hostlib/gpu/licenses"
-TARGETS = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-darwin", "x86_64-pc-windows-gnu"]
+TARGETS = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim", "x86_64-pc-windows-gnu"]
 HEAD = "## wgpu-native Rust crates"
 # The release of the pinned zips (the source's Cargo.toml says 0.0.0; its CI sets the version).
 TAG = "v30.0.0-rb.1"
