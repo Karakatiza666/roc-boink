@@ -3910,7 +3910,7 @@ build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.
 | Colors | A white background with the default Mermaid colors, also on a dark page, until the page sets [its own](#colors-of-a-diagram) |
 | Size | A diagram is in `<figure class="mermaid">`. A wide one shrinks to the width of the page. To scroll it sideways instead: `figure.mermaid { overflow-x: auto; } figure.mermaid > svg { max-width: none !important; }` |
 | Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
-| Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 13 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
+| Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 15 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
 
 ##### Colors of a diagram
 
