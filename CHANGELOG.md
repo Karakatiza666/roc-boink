@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
 - A write of a bind from a node below the top of a recursive snippet in a component did not update the levels above it, and the render law failed.
 - An `{#await}` of a task in a recursive snippet or in a component that renders itself showed, below the top level, the values of the root node or other items, with no error. It is now the error REC PLACE: put the `{#await}` in a component of its own. An `{#await}` of a load is not changed.
 - `boink explain` of a component with a recursive snippet failed with `SCOPE CHECK` ("this is a boink bug").

@@ -1324,7 +1324,9 @@ pub const Walker = struct {
         const multi = n.kind == .text_area;
         var te: dvui.TextEntryWidget = undefined;
         te.init(@src(), .{
-            .text = .{ .array_list = .{ .backing = &n.edit, .allocator = w.tree.gpa } },
+            // No limit: DVUI's default of 10000 bytes cuts a longer value, and the next edit
+            // sends the cut text to the app. `clampEntry` applies `maxlength`.
+            .text = .{ .array_list = .{ .backing = &n.edit, .allocator = w.tree.gpa, .limit = std.math.maxInt(usize) } },
             .placeholder = n.style.placeholder,
             .password_char = if (n.style.password) "\u{2022}" else null,
             .multiline = multi,

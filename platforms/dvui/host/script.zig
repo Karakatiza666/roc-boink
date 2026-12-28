@@ -2093,6 +2093,13 @@ pub const Dv = if (!use_dvui) struct {
             dvui.testing.pressKey(k, @fromBackingInt(@intCast(mod))) catch return r.fail("DVUI key failed", .{});
             if (bare) if (text) |t| dvui.testing.writeText(t) catch return r.fail("DVUI text failed", .{});
             settle(r);
+            // DVUI's testing backend adds a paste's text at the start of the next frame, so one
+            // more is drawn. It also frees the clipboard's text there and keeps the pointer: the
+            // next copy and `deinit` would free it again.
+            if (k == .v and mod & @backingInt(dvui.enums.Mod.lcontrol) != 0) {
+                backend.clipboard = null;
+                redraw(r);
+            }
             finish(r);
         }
 
