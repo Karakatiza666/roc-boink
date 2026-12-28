@@ -3766,6 +3766,7 @@ const Gpu = struct {
     fn uploadInto(g: *Gpu, text: []const u8, body: []const u8) Answer {
         const into = table.parseInto(text) catch return g.textAnswer(9, "upload into {s}", .{text});
         switch (into) {
+            .about => |id| return g.aboutInto(id),
             .range => |x| return g.write(x.buffer, x.at, body),
             .levels => |x| {
                 const t = switch (g.uploadTarget(x.texture, x.layer)) {
@@ -3792,14 +3793,17 @@ const Gpu = struct {
                     .err => |a| return a,
                 };
                 const f = t.info();
+                if (x.level >= t.mips or (x.mips and x.level > 0)) return g.textAnswer(9, "level {d} of a texture with {d}", .{ x.level, t.mips });
+                const w = table.TextureSpec.level(t.w, x.level);
+                const h = table.TextureSpec.level(t.h, x.level);
                 if (x.x % f.block != 0 or x.y % f.block != 0 or x.w % f.block != 0 or x.h % f.block != 0) return g.textAnswer(9, "a part that is not in blocks of {d} texels", .{f.block});
-                if (x.w == 0 or x.h == 0 or @as(u64, x.x) + x.w > f.blocks(t.w) * f.block or @as(u64, x.y) + x.h > f.blocks(t.h) * f.block) return g.textAnswer(9, "a part {d},{d} {d}x{d} of a {d}x{d} texture", .{ x.x, x.y, x.w, x.h, t.w, t.h });
+                if (x.w == 0 or x.h == 0 or @as(u64, x.x) + x.w > f.blocks(w) * f.block or @as(u64, x.y) + x.h > f.blocks(h) * f.block) return g.textAnswer(9, "a part {d},{d} {d}x{d} of a {d}x{d} texture", .{ x.x, x.y, x.w, x.h, w, h });
                 const want = @as(u64, f.blocks(x.w)) * f.blocks(x.h) * f.px;
                 if (body.len != want) return g.textAnswer(9, "{d} bytes for a part of {d} bytes", .{ body.len, want });
                 const whole = x.w == t.w and x.h == t.h;
                 if (x.mips and t.mips > 1 and !(whole and f.cpu_mips)) return g.textAnswer(3, "{s}: smaller levels only from a whole 8-bit picture on {s}", .{ f.name, g.s.opts.host });
                 g.push();
-                g.writeTight(textureAt(t.t, 0, x.layer, x.x, x.y), f, x.w, x.h, 1, body);
+                g.writeTight(textureAt(t.t, x.level, x.layer, x.x, x.y), f, x.w, x.h, 1, body);
                 if (x.mips) g.writeSmaller(t, x.layer, body) catch {
                     if (g.pop()) |err| {
                         var a = err;
@@ -3810,6 +3814,19 @@ const Gpu = struct {
             },
         }
         return g.pop() orelse .{ .status = 200 };
+    }
+
+    /// What an upload in parts must know before its first part: "buffer LEN", or
+    /// "texture W H LEVELS LAYERS PX BLOCK USAGE FORMAT", with the numbers of `table.FormatInfo` and
+    /// the usage of kind 131.
+    fn aboutInto(g: *Gpu, id: u32) Answer {
+        if (g.handles.get(id, .buffer)) |e| return g.textAnswer(200, "buffer {d}", .{e.obj.buffer.len});
+        const t = switch (g.uploadTarget(id, 0)) {
+            .ok => |t| t,
+            .err => |a| return a,
+        };
+        const f = t.info();
+        return g.textAnswer(200, "texture {d} {d} {d} {d} {d} {d} {d} {s}", .{ t.w, t.h, t.mips, t.layers, f.px, f.block, t.usage, f.name });
     }
 
     /// Levels 1 and up of one layer, from the texels of level 0.
