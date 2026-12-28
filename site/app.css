@@ -58,7 +58,10 @@
   :root {
     --bg: #eef8fb; --ink: #162346; --soft: #4b597d; --rule: #162346; --here: #1a2bcb; --halo: #fff;
     --field: #162346; --on: #eef8fb; --onsoft: #a9b8d6; --onrule: #6f81ab; --panel: #dfeef4;
-    --syn-mark: #56648a; --syn-type: #006a94; --syn-value: #3a37c4;
+    --syn-mark: #56648a; --syn-type: #006a94; --syn-value: #3a37c4; --onhere: #00bfff;
+    /* The colour of the field plus that of the page, less white: the same in both themes. The discs
+       of the poster swap the two with it (Poster.boink). */
+    --mirror: #051c42;
     color-scheme: light;
   }
   :root[data-theme="dark"] { @apply theme-dark; }
@@ -85,7 +88,7 @@
 @utility theme-dark {
   --bg: #162346; --ink: #eef8fb; --soft: #a9b8d6; --rule: #8c9dc3; --here: #00bfff; --halo: #000;
   --field: #eef8fb; --on: #162346; --onsoft: #4b597d; --onrule: #162346; --panel: #1f2e56;
-  --syn-mark: #9dadd0; --syn-type: #6fd3ff; --syn-value: #b3baff;
+  --syn-mark: #9dadd0; --syn-type: #6fd3ff; --syn-value: #b3baff; --onhere: #1a2bcb;
   color-scheme: dark;
 }
 
@@ -108,19 +111,24 @@
 
   /* ---- the poster ---- */
   .stage {
-    --r: min(15.4cqw, 62px); --rest-x: 53cqw; --rest-y: 62%; --x1: var(--rest-x); --y1: var(--rest-y);
+    /* `--pw` is the width of the poster. Not `cqw`: the layers of the discs are not in a container. */
+    --pw: var(--w);
+    --r: min(calc(.154 * var(--pw)), 62px); --rest-x: calc(.53 * var(--pw)); --rest-y: 62%; --x1: var(--rest-x); --y1: var(--rest-y);
     /* The two holes of the logo: 2.3 radii apart, on its slope of 12 degrees. The second one starts
        from the first one's place at rest, so it stays when the first is dragged (Discs.roc). */
     --x2: calc(var(--rest-x) + 2.253 * var(--r)); --y2: calc(var(--rest-y) + .467 * var(--r));
     /* `--u` is the unit of the type and the discs. Its limit is the width at which the poster reaches
        its largest height: 31 * 12.9px = 400px. */
-    @variant mid { --u: min(1cqw, 12.9px); --r: calc(15.4 * var(--u)); --rest-x: min(53cqw, 880px); --rest-y: 64%; }
+    @variant mid { --pw: calc(var(--w) - var(--edge)); --u: min(calc(var(--pw) / 100), 12.9px); --r: calc(15.4 * var(--u)); --rest-x: min(calc(.53 * var(--pw)), 880px); --rest-y: 64%; }
     @variant wide { --rest-y: 62%; }
   }
+  /* The part of a layer that is in one disc and not in the other. */
   .discs {
     --d1: radial-gradient(circle at var(--x1) var(--y1), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px));
     --d2: radial-gradient(circle at var(--x2) var(--y2), #000 calc(var(--r) - .5px), transparent calc(var(--r) + .5px));
     mask: var(--d1), var(--d2);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
   }
   .grip-1 { left: calc(var(--x1) - var(--r)); top: calc(var(--y1) - var(--r)); }
   .grip-2 { left: calc(var(--x2) - var(--r)); top: calc(var(--y2) - var(--r)); }
@@ -128,6 +136,13 @@
   /* ---- "you are here" in a list of the page: an 8px cell ---- */
   .cell[aria-current]:not([aria-current="false"]) { position: relative; color: var(--here); font-weight: 700; }
   .cell[aria-current]:not([aria-current="false"])::before { content: ""; position: absolute; left: -16px; top: calc(50% - 4px); width: 8px; height: 8px; background: var(--here); }
+
+  /* The clear button of the field on the poster: the browser's own has a colour of its own, which
+     is neither one of the field's nor one that the discs can swap. */
+  #search-wide::-webkit-search-cancel-button {
+    -webkit-appearance: none; width: 12px; height: 12px; cursor: pointer;
+    background: linear-gradient(45deg, transparent 43%, var(--on) 43% 57%, transparent 57%), linear-gradient(-45deg, transparent 43%, var(--on) 43% 57%, transparent 57%);
+  }
 
   /* ---- the word or icon on the theme switch: the theme that it gives ---- */
   :root[data-theme="light"] .when-dark, :root[data-theme="dark"] .when-light { display: none; }
@@ -142,17 +157,24 @@
   .tok-v { color: var(--syn-value); }
 }
 
-/* ---- scrollbars: a 1px rule with a square 8px block on it, the accent under the pointer ---- */
-html::-webkit-scrollbar { width: 16px; height: 16px; }
-html::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat; }
-html::-webkit-scrollbar-thumb { background: var(--ink) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
-html::-webkit-scrollbar-thumb:hover { background-color: var(--here); }
+/* ---- scrollbars: a 1px rule with a square 8px block on it, the accent under the pointer ----
+   `html` and `.scroll-page` stand on the page's colour, `.scroll-field` on the field, so it has the
+   colours of the other theme; `.scroll-x` is the thinner one of code and tables. */
+html::-webkit-scrollbar, .scroll-page::-webkit-scrollbar, .scroll-field::-webkit-scrollbar { width: 16px; height: 16px; }
+html::-webkit-scrollbar-track, .scroll-page::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat; }
+html::-webkit-scrollbar-thumb, .scroll-page::-webkit-scrollbar-thumb { background: var(--ink) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
+html::-webkit-scrollbar-thumb:hover, .scroll-page::-webkit-scrollbar-thumb:hover { background-color: var(--here); }
+.scroll-field::-webkit-scrollbar-track { background: linear-gradient(var(--onrule), var(--onrule)) center / 1px 100% no-repeat; }
+.scroll-field::-webkit-scrollbar-thumb { background: var(--on) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
+.scroll-field::-webkit-scrollbar-thumb:hover { background-color: var(--onhere); }
 .scroll-x::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-x::-webkit-scrollbar-corner { background: transparent; }
 .scroll-x::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
 .scroll-x::-webkit-scrollbar-track:vertical { background-size: 1px 100%; }
 .scroll-x::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; min-height: 48px; }
 .scroll-x::-webkit-scrollbar-thumb:hover { background: var(--here); }
 @supports not selector(::-webkit-scrollbar) {
-  html { scrollbar-color: var(--ink) transparent; scrollbar-width: thin; }
+  html, .scroll-page { scrollbar-color: var(--ink) transparent; scrollbar-width: thin; }
+  .scroll-field { scrollbar-color: var(--on) transparent; scrollbar-width: thin; }
   .scroll-x { scrollbar-color: var(--soft) transparent; scrollbar-width: thin; }
 }

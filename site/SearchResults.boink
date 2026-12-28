@@ -21,7 +21,7 @@ count = |s| {
 	<boink:port name="search" on={|text| search = Search.receive(search, text)} />
 	<boink:effect do={|ctx| if search.query != "" { ctx.port_send!("search", search.query) }} />
 	<p class="sr-only" role="status">{count(search)}</p>
-	<div hidden={!Search.shown(search)} class="pointer-events-auto absolute inset-x-0 top-16 z-10 max-h-[calc(100dvh-80px)] overflow-y-auto overscroll-contain bg-field pb-6 text-on mid:top-[72px]">
+	<div hidden={!Search.shown(search)} class="scroll-field pointer-events-auto absolute inset-x-0 top-16 z-30 max-h-[calc(100dvh-80px)] overflow-y-auto overscroll-contain bg-field pb-6 text-on mid:top-[72px]">
 		<div class="mx-[calc(var(--side)+var(--m))]">
 			{#if search.status == Failed}
 				<p class="py-4">The search index could not be loaded. <button type="button" id="search-retry" class="font-bold underline underline-offset-4">Try again</button></p>

@@ -33,7 +33,7 @@ track = |r|
 			menus = Menus.closed
 		}} />
 		<SiteHeader group={group(route)} track={track(route)} bind:menus={menus} bind:drawer={drawer} bind:search={search} />
-		{#if menus.shown != Closed}<button type="button" class="absolute inset-0 z-15 size-full cursor-default" tabindex="-1" aria-label="Close the menu" onclick={|_| menus = Menus.closed}></button>{/if}
+		{#if menus.shown != Closed}<button type="button" class="absolute inset-0 z-9 size-full cursor-default" tabindex="-1" aria-label="Close the menu" onclick={|_| menus = Menus.closed}></button>{/if}
 		{@render children()}
 	</div>
 </div>

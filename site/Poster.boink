@@ -2,9 +2,17 @@
 import Discs
 import TitleWidth
 
-# The head of a page: its title in the largest type, with the two discs over it. The words are there
-# twice, the second time in the other colours and cut out by the discs (`.discs` in app.css). A disc
-# is held at a round grip with no colour; the poster takes the moves, as it knows its own size.
+# The head of a page: its title in the largest type, with the two discs over it. A disc swaps the two
+# colours of the theme in all that it lies over: the field, the title, the crumb, and the controls of
+# the header that stand on the poster. Where both discs lie, the colours are swapped twice.
+#
+# The swap is two layers that take no pointer, cut to the discs (`.discs` in app.css): `difference`
+# with white and then `plus-lighter` with `--mirror` make `field + on - colour` of each colour, which
+# is exact for the two colours of a theme. So a control is there once, with its own text and caret.
+# The layers are above the header's controls and below its menus. They are not in the box with
+# `container-type`, as a browser may blend only within such a box.
+#
+# A disc is held at a round grip with no colour; the poster takes the moves, as it knows its own size.
 Props : { title : Str, crumb : Str, section : Str }
 Binds : { discs : Discs.State }
 
@@ -70,22 +78,23 @@ broad = |title| {
 }
 </script>
 
-<div class="relative col-[1/-1] row-start-1 -ml-(--m) w-(--w) overflow-clip bg-field text-on [container-type:inline-size] mid:col-[4/-1] mid:ml-0 mid:w-[calc(var(--w)-var(--edge))] wide:col-[3/-1]">
-	<div class="contents">
-		<p class="absolute top-2 left-6 z-10 bg-field text-small font-bold shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] mid:top-6 mid:left-(--p)">{crumb}</p>
-		<p class="absolute top-2 right-6 z-10 bg-field text-small shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] mid:top-6 mid:right-auto mid:left-[calc(2*var(--p))]">{section}</p>
-	</div>
-	<div id="poster" class={"stage relative grid h-[130px] touch-auto mid:h-[clamp(312px,31cqw,400px)] wide:h-[clamp(300px,31cqw,400px)] ${if discs.held == None "" else "cursor-grabbing"}"} style={"--ems: ${TitleWidth.ems(words(title)).to_str()}; --left: ${if starts_with_mark(title) "6px" else "20px"}; ${Discs.style(discs)}"}
-		onpointerdown|capture={|_| {}}
-		onpointermove={|e| discs = Discs.move(discs, e)}
-		onpointerup={|_| discs.held = None}
-		onpointercancel={|_| discs.held = None}
-		onclick={|e| if e.clicks == 2 { discs = Discs.rest }}>
+<div class="stage relative col-[1/-1] row-start-1 -ml-(--m) w-(--w) overflow-clip bg-field text-on mid:col-[4/-1] mid:ml-0 mid:w-[calc(var(--w)-var(--edge))] wide:col-[3/-1]" style={"--ems: ${TitleWidth.ems(words(title)).to_str()}; --left: ${if starts_with_mark(title) "6px" else "20px"}; ${Discs.style(discs)}"}>
+	<div class="[container-type:inline-size]">
 		<div class="contents">
-			<div class="col-start-1 row-start-1 grid items-end"><h1 class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</h1></div>
-			<div class="discs pointer-events-none col-start-1 row-start-1 grid items-end bg-bg text-ink" aria-hidden="true"><div class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</div></div>
+			<p class="absolute top-2 left-6 text-small font-bold mid:top-6 mid:left-(--p)">{crumb}</p>
+			<p class="absolute top-2 right-6 text-small mid:top-6 mid:right-auto mid:left-[calc(2*var(--p))]">{section}</p>
 		</div>
-		<div aria-hidden="true" class="grip-1 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none" onpointerdown={|e| if e.button == Primary { discs.held = One(Discs.grab(e)) }}></div>
-		<div aria-hidden="true" class="grip-2 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none" onpointerdown={|e| if e.button == Primary { discs.held = Two(Discs.grab(e)) }}></div>
+		<div id="poster" class={"relative grid h-[130px] touch-auto mid:h-[clamp(312px,31cqw,400px)] wide:h-[clamp(300px,31cqw,400px)] ${if discs.held == None "" else "cursor-grabbing"}"}
+			onpointerdown|capture={|_| {}}
+			onpointermove={|e| discs = Discs.move(discs, e)}
+			onpointerup={|_| discs.held = None}
+			onpointercancel={|_| discs.held = None}
+			onclick={|e| if e.clicks == 2 { discs = Discs.rest }}>
+			<div class="col-start-1 row-start-1 grid items-end"><h1 class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</h1></div>
+			<div aria-hidden="true" class="grip-1 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none" onpointerdown={|e| if e.button == Primary { discs.held = One(Discs.grab(e)) }}></div>
+			<div aria-hidden="true" class="grip-2 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none" onpointerdown={|e| if e.button == Primary { discs.held = Two(Discs.grab(e)) }}></div>
+		</div>
 	</div>
+	<div aria-hidden="true" class="discs pointer-events-none absolute inset-0 z-11 bg-[#fff] mix-blend-difference forced-colors:hidden print:hidden"></div>
+	<div aria-hidden="true" class="discs pointer-events-none absolute inset-0 z-11 bg-(--mirror) mix-blend-plus-lighter forced-colors:hidden print:hidden"></div>
 </div>

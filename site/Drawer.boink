@@ -25,7 +25,7 @@ fade = "motion-safe:transition-[opacity] motion-safe:duration-200 motion-safe:ea
 
 <dialog id="drawer" aria-label="Menu" open={drawer == Open or drawer == Closing} onclose={|_| drawer = Closed}
 	oncancel|prevent={|_| drawer = Closing}
-	class={"pointer-events-auto fixed inset-0 z-20 m-0 size-full max-h-none max-w-none overflow-clip bg-transparent text-ink backdrop:bg-transparent noscript:target:block noscript:target:bg-field/50 ${if drawer == Closing "motion-reduce:invisible" else ""}"}>
+	class={"pointer-events-auto fixed inset-0 z-40 m-0 size-full max-h-none max-w-none overflow-clip bg-transparent text-ink backdrop:bg-transparent noscript:target:block noscript:target:bg-field/50 ${if drawer == Closing "motion-reduce:invisible" else ""}"}>
 	<boink:effect do={|ctx| match drawer {
 		Closed => ctx.close_modal!("#drawer")
 		Open => ctx.show_modal!("#drawer")
@@ -36,7 +36,7 @@ fade = "motion-safe:transition-[opacity] motion-safe:duration-200 motion-safe:ea
 		}
 	}} />
 	{#if drawer == Closing}<boink:every ms="200" on={|_| drawer = Closed} />{/if}
-	<div class={"absolute inset-y-0 right-0 z-10 w-[min(100%-56px,360px)] overflow-y-auto overscroll-contain bg-bg px-6 pb-6 noscript:translate-x-0 ${if drawer == Open "translate-x-0 ${slide}" else "translate-x-full ${slide}"}"}>
+	<div class={"absolute inset-y-0 right-0 z-10 w-[min(100%-56px,360px)] scroll-page overflow-y-auto overscroll-contain bg-bg px-6 pb-6 noscript:translate-x-0 ${if drawer == Open "translate-x-0 ${slide}" else "translate-x-full ${slide}"}"}>
 		<div class="-mx-2.5 flex h-16 items-center justify-end">
 			<button type="button" autofocus aria-label="Close the menu" class="sp sp-closex {icon_button} noscript:hidden" onclick={|_| drawer = Closing}></button>
 			<a href="#" aria-label="Close the menu" class="sp sp-closex {icon_button} hidden noscript:flex"></a>
