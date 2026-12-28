@@ -5,8 +5,8 @@ import Site
 
 # A menu of the header: a table on the field, on the columns of the page. It is always in the HTML
 # and invisible: without JavaScript the focus of its button shows it (app.css). It slides out from
-# under the header and back: it moves up by its height, and the clip keeps what has passed its top
-# edge unseen.
+# under the header and back: it moves up by its height, inside a box that stands at the lower edge of
+# the header and cuts what has passed that edge. Only the menu moves, so the edge stands still.
 Props : { id : Str, name : Str, unit : Str, rows : List(Nav.Row), group : Str, open : Bool }
 Binds : { menus : Menus.State }
 
@@ -16,27 +16,29 @@ row = "group/row -mx-6 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 
 
 ## The closed menu takes no pointer, so it cannot come back under one while it leaves.
 place : Bool -> Str
-place = |open| if open "visible" else "invisible pointer-events-none -translate-y-full [clip-path:inset(100%_0_0_0)]"
+place = |open| if open "visible pointer-events-auto" else "invisible pointer-events-none -translate-y-full"
 
 slide : Str
-slide = "motion-safe:transition-[translate,clip-path,visibility] motion-safe:duration-200 motion-safe:ease-out"
+slide = "motion-safe:transition-[translate,visibility] motion-safe:duration-200 motion-safe:ease-out"
 </script>
 
 {#snippet cells(g : Nav.Row)}<span class="text-menu font-bold tracking-[-.01em] group-[:any-link]/row:group-hover/row:underline group-[:any-link]/row:group-hover/row:decoration-2 group-[:any-link]/row:group-hover/row:underline-offset-4 mid:col-[1/3]">{g.name}</span><span class="col-[1/3] row-start-2 text-small leading-5 mid:col-[3/9] mid:row-start-1 mid:text-body wide:col-[3/10]">{g.covers}</span><span class="col-[2] row-start-1 text-right tabular-nums mid:col-[9] mid:pr-3 wide:col-[10]">{g.pages}</span>{/snippet}
 
-<div id={id} onclick={|_| menus = Menus.closed} onhover={|over| menus = Menus.hover_menu(menus, over)}
-	class={"menu absolute inset-x-0 top-16 z-10 bg-field pb-8 text-on [clip-path:inset(0)] mid:top-[72px] mid:pt-6 mid:pb-12 ${place(open)} ${if menus.swapped "" else slide}"}>
-	<div class="mx-[calc(var(--side)+var(--m))] grid grid-cols-1 mid:grid-cols-12 mid:gap-x-(--g)">
-		<p class="py-6 text-motto font-black tracking-[-.045em] [word-spacing:.08em] mid:col-[1/4] mid:pt-9 mid:pb-0 wide:col-[1/3]">{#if name == "Docs"}<span class="[&>span]:block"><span>An </span><span>unapologetic </span><span>fusion </span><span>of ideas</span></span>{:else}<span>{name}</span>{/if}</p>
-		<div class="mid:col-[4/-1] mid:grid mid:auto-rows-min mid:grid-cols-subgrid wide:col-[3/-1]">
-			<p class="hidden h-8 items-center text-small text-onsoft mid:col-[1/-1] mid:grid mid:grid-cols-subgrid" aria-hidden="true"><span class="col-[1/3]">Name</span><span class="col-[3/9] wide:col-[3/10]">Covers</span><span class="col-[9] pr-3 text-right wide:col-[10]">{unit}</span></p>
-			<ul class="mid:col-[1/-1] mid:grid mid:grid-cols-subgrid">
-				{#each rows as g (g.slug)}
-					<li class="mid:col-[1/-1] mid:grid mid:grid-cols-subgrid">
-						{#if g.path == ""}<div class={row}>{@render cells(g)}</div>{:else}<a href={Site.url(g.path)} aria-current={if g.slug == group "true" else "false"} class={row}>{@render cells(g)}</a>{/if}
-					</li>
-				{/each}
-			</ul>
+<div class="pointer-events-none absolute inset-x-0 top-16 z-10 overflow-clip mid:top-[72px]">
+	<div id={id} onclick={|_| menus = Menus.closed} onhover={|over| menus = Menus.hover_menu(menus, over)}
+		class={"menu bg-field pb-8 text-on mid:pt-6 mid:pb-12 ${place(open)} ${if menus.swapped "" else slide}"}>
+		<div class="mx-[calc(var(--side)+var(--m))] grid grid-cols-1 mid:grid-cols-12 mid:gap-x-(--g)">
+			<p class="py-6 text-motto font-black tracking-[-.045em] [word-spacing:.08em] mid:col-[1/4] mid:pt-9 mid:pb-0 wide:col-[1/3]">{#if name == "Docs"}<span class="[&>span]:block"><span>An </span><span>unapologetic </span><span>fusion </span><span>of ideas</span></span>{:else}<span>{name}</span>{/if}</p>
+			<div class="mid:col-[4/-1] mid:grid mid:auto-rows-min mid:grid-cols-subgrid wide:col-[3/-1]">
+				<p class="hidden h-8 items-center text-small text-onsoft mid:col-[1/-1] mid:grid mid:grid-cols-subgrid" aria-hidden="true"><span class="col-[1/3]">Name</span><span class="col-[3/9] wide:col-[3/10]">Covers</span><span class="col-[9] pr-3 text-right wide:col-[10]">{unit}</span></p>
+				<ul class="mid:col-[1/-1] mid:grid mid:grid-cols-subgrid">
+					{#each rows as g (g.slug)}
+						<li class="mid:col-[1/-1] mid:grid mid:grid-cols-subgrid">
+							{#if g.path == ""}<div class={row}>{@render cells(g)}</div>{:else}<a href={Site.url(g.path)} aria-current={if g.slug == group "true" else "false"} class={row}>{@render cells(g)}</a>{/if}
+						</li>
+					{/each}
+				</ul>
+			</div>
 		</div>
 	</div>
 </div>

@@ -1,5 +1,6 @@
 <script lang="roc" component>
 import Discs
+import TitleWidth
 
 # The head of a page: its title in the largest type, with the two discs over it. The words are there
 # twice, the second time in the other colours and cut out by the discs (`.discs` in app.css). A disc
@@ -11,12 +12,17 @@ Binds : { discs : Discs.State }
 words : Str -> List(Str)
 words = |title| title.replace_each(" ...", "").split_on(" ").keep_if(|w| w != "")
 
-## The type of a title. A title that starts with a mark hangs in the column before the text.
+## The type of a title. A title that starts with a mark hangs in the column before the text. The
+## padding keeps a line that wraps off the edge: the ink of a last letter passes its box by the
+## letter spacing.
 size : Str -> Str
-size = |title| "${narrow(title)} ${broad(title)}"
+size = |title| "pr-[calc(.055em+2px)] ${narrow(title)} ${broad(title)}"
 
 starts_with_mark : Str -> Bool
 starts_with_mark = |title| ["{", "<", ".", "["].any(|c| title.starts_with(c))
+
+## A size is that of the design, or the largest at which the longest word stays 8px from the right
+## edge: `--ems` is its width (TitleWidth.roc), and `100cqw` the width of the poster.
 
 ## The type below 800px, by the length of the title. The poster is 130px high, which has room for one
 ## line of 108px or two lines of 54px. The `cqw` sizes fit the widest title of each length at 320px.
@@ -25,21 +31,21 @@ narrow = |title| {
 	all = words(title)
 	length = Str.join_with(all, " ").count_utf8_bytes()
 	type = if length <= 5 {
-		"max-mid:text-[min(27.2cqw,108px)] max-mid:leading-[.8]"
+		"max-mid:text-[min(27.2cqw,108px,(100cqw-var(--left)-8px)/var(--ems))] max-mid:leading-[.8]"
 	} else if length <= 7 {
-		"max-mid:text-[min(21.2cqw,108px)] max-mid:leading-[.8]"
+		"max-mid:text-[min(21.2cqw,108px,(100cqw-var(--left)-8px)/var(--ems))] max-mid:leading-[.8]"
 	} else if length <= 9 {
-		"max-mid:text-[min(16.4cqw,108px)] max-mid:leading-[.8]"
+		"max-mid:text-[min(16.4cqw,108px,(100cqw-var(--left)-8px)/var(--ems))] max-mid:leading-[.8]"
 	} else if length <= 12 {
-		"max-mid:text-[min(12.7cqw,100px)] max-mid:leading-[.84]"
+		"max-mid:text-[min(12.7cqw,100px,(100cqw-var(--left)-8px)/var(--ems))] max-mid:leading-[.84]"
 	} else if all.len() == 1 {
-		"max-mid:text-[min(10.8cqw,86px)] max-mid:leading-[.84]"
+		"max-mid:text-[min(10.8cqw,86px,(100cqw-var(--left)-8px)/var(--ems))] max-mid:leading-[.84]"
 	} else if length <= 16 {
-		"max-mid:text-[min(13.6cqw,54px)] max-mid:leading-[.86] max-mid:[word-spacing:.08em] max-mid:@min-[560px]:text-[10cqw]"
+		"max-mid:text-[min(13.6cqw,54px,(100cqw-var(--left)-8px)/var(--ems))] max-mid:leading-[.86] max-mid:[word-spacing:.08em] max-mid:@min-[560px]:text-[min(10cqw,(100cqw-var(--left)-8px)/var(--ems))]"
 	} else if length <= 21 {
-		"max-mid:text-[min(13.6cqw,54px)] max-mid:leading-[.86] max-mid:[word-spacing:.08em]"
+		"max-mid:text-[min(13.6cqw,54px,(100cqw-var(--left)-8px)/var(--ems))] max-mid:leading-[.86] max-mid:[word-spacing:.08em]"
 	} else {
-		"max-mid:text-[min(10.5cqw,54px)] max-mid:leading-[.86] max-mid:[word-spacing:.08em]"
+		"max-mid:text-[min(10.5cqw,54px,(100cqw-var(--left)-8px)/var(--ems))] max-mid:leading-[.86] max-mid:[word-spacing:.08em]"
 	}
 	"${type} max-mid:-mb-[.05em] ${if starts_with_mark(title) "max-mid:ml-1.5" else "max-mid:ml-5"}"
 }
@@ -51,25 +57,25 @@ broad = |title| {
 	longest = all.fold(0, |n, w| U64.max(n, w.count_utf8_bytes()))
 	marked = starts_with_mark(title)
 	if all.len() == 1 and longest <= 7 and marked {
-		"mid:whitespace-nowrap mid:text-[calc(28.8*var(--u))] mid:leading-[.8] mid:-mb-[.045em] mid:-ml-[.045em] mid:[font-stretch:93%]"
+		"mid:whitespace-nowrap mid:text-[min(calc(28.8*var(--u)),calc((100cqw-8px)/(var(--ems)*.95-.045)))] mid:leading-[.8] mid:-mb-[.045em] mid:-ml-[.045em] mid:[font-stretch:93%]"
 	} else if all.len() == 1 and longest <= 5 {
-		"mid:whitespace-nowrap mid:text-[calc(24*var(--u))] mid:leading-[.8] mid:-mb-[.045em] mid:ml-[calc(var(--p)-.06em)] mid:[font-stretch:93%]"
+		"mid:whitespace-nowrap mid:text-[min(calc(24*var(--u)),calc((100cqw-var(--p)-8px)/(var(--ems)*.95-.06)))] mid:leading-[.8] mid:-mb-[.045em] mid:ml-[calc(var(--p)-.06em)] mid:[font-stretch:93%]"
 	} else if all.len() == 1 and marked {
-		"mid:whitespace-nowrap mid:text-[calc(12.2*var(--u))] mid:leading-[.84] mid:-mb-[.03em] mid:-ml-[.03em]"
+		"mid:whitespace-nowrap mid:text-[min(calc(12.2*var(--u)),calc((100cqw-8px)/(var(--ems)-.03)))] mid:leading-[.84] mid:-mb-[.03em] mid:-ml-[.03em]"
 	} else if all.len() <= 2 and longest <= 10 {
-		"mid:whitespace-nowrap mid:text-[calc(14.6*var(--u))] mid:leading-[.84] mid:-mb-[.055em] mid:ml-[calc(var(--p)-.06em)] mid:[&>span]:block"
+		"mid:whitespace-nowrap mid:text-[min(calc(14.6*var(--u)),calc((100cqw-var(--p)-8px)/(var(--ems)-.06)))] mid:leading-[.84] mid:-mb-[.055em] mid:ml-[calc(var(--p)-.06em)] mid:[&>span]:block"
 	} else {
-		"mid:text-[calc(9.4*var(--u))] mid:leading-[.88] mid:[word-spacing:.08em] mid:-mb-[.055em] mid:ml-[calc(var(--p)-.06em)]"
+		"mid:text-[min(calc(9.4*var(--u)),calc((100cqw-var(--p)-8px)/(var(--ems)-.06)))] mid:leading-[.88] mid:[word-spacing:.08em] mid:-mb-[.055em] mid:ml-[calc(var(--p)-.06em)]"
 	}
 }
 </script>
 
 <div class="relative col-[1/-1] row-start-1 -ml-(--m) w-(--w) overflow-clip bg-field text-on [container-type:inline-size] mid:col-[4/-1] mid:ml-0 mid:w-[calc(var(--w)-var(--edge))] wide:col-[3/-1]">
 	<div class="contents">
-		<p class="absolute top-2 left-6 z-10 bg-field text-small font-bold shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200 mid:top-6 mid:left-(--p)">{crumb}</p>
-		<p class="absolute top-2 right-6 z-10 bg-field text-small shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200 mid:top-6 mid:right-auto mid:left-[calc(2*var(--p))]">{section}</p>
+		<p class="absolute top-2 left-6 z-10 bg-field text-small font-bold shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] mid:top-6 mid:left-(--p)">{crumb}</p>
+		<p class="absolute top-2 right-6 z-10 bg-field text-small shadow-[-6px_0_0_var(--field),6px_0_0_var(--field)] mid:top-6 mid:right-auto mid:left-[calc(2*var(--p))]">{section}</p>
 	</div>
-	<div id="poster" class={"stage relative grid h-[130px] touch-auto mid:h-[clamp(312px,31cqw,400px)] wide:h-[clamp(300px,31cqw,400px)] ${if discs.held == None "" else "cursor-grabbing"}"} style={Discs.style(discs)}
+	<div id="poster" class={"stage relative grid h-[130px] touch-auto mid:h-[clamp(312px,31cqw,400px)] wide:h-[clamp(300px,31cqw,400px)] ${if discs.held == None "" else "cursor-grabbing"}"} style={"--ems: ${TitleWidth.ems(words(title)).to_str()}; --left: ${if starts_with_mark(title) "6px" else "20px"}; ${Discs.style(discs)}"}
 		onpointerdown|capture={|_| {}}
 		onpointermove={|e| discs = Discs.move(discs, e)}
 		onpointerup={|_| discs.held = None}
@@ -77,9 +83,9 @@ broad = |title| {
 		onclick={|e| if e.clicks == 2 { discs = Discs.rest }}>
 		<div class="contents">
 			<div class="col-start-1 row-start-1 grid items-end"><h1 class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</h1></div>
-			<div class="discs pointer-events-none col-start-1 row-start-1 grid items-end bg-bg text-ink covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200" aria-hidden="true"><div class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</div></div>
+			<div class="discs pointer-events-none col-start-1 row-start-1 grid items-end bg-bg text-ink" aria-hidden="true"><div class={"block font-black tracking-[-.055em] ${size(title)}"}>{#each words(title) as w (w)}<span>{w} </span>{/each}</div></div>
 		</div>
-		<div aria-hidden="true" class="grip-1 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200" onpointerdown={|e| if e.button == Primary { discs.held = One(Discs.grab(e)) }}></div>
-		<div aria-hidden="true" class="grip-2 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none covered:invisible motion-safe:covered:transition-[visibility] motion-safe:covered:delay-200" onpointerdown={|e| if e.button == Primary { discs.held = Two(Discs.grab(e)) }}></div>
+		<div aria-hidden="true" class="grip-1 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none" onpointerdown={|e| if e.button == Primary { discs.held = One(Discs.grab(e)) }}></div>
+		<div aria-hidden="true" class="grip-2 absolute size-[calc(2*var(--r))] cursor-[inherit] touch-none rounded-full select-none" onpointerdown={|e| if e.button == Primary { discs.held = Two(Discs.grab(e)) }}></div>
 	</div>
 </div>

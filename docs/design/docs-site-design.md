@@ -51,6 +51,8 @@ Archivo for all but code, Geist Mono for code, ligatures off. Both come from npm
 
 The poster is at most 400px high from 800px on. Below 800px its height is 130px. The line with the logo is not part of these heights. From a poster width of 1290px on, the type and the discs do not grow.
 
+The length of a title says nothing of its letters, so the size has a limit: the longest word, whose width `TitleWidth.roc` has from the advances of the letters, stays clear of the right edge. `node poster-test.mjs` measures every title at many widths.
+
 A title of punctuation, such as `{#each ...}`, drops its dots, and its first brace hangs in the column before the title, cut by the edge of the field. Below 800 the brace starts 6px from the edge and is whole.
 
 ## Colour
@@ -78,7 +80,7 @@ The radius of a disc is about half the height of the poster. The centres of the 
 
 ## Header and menus
 
-The header scrolls away; "On this page" stays. A menu covers the poster and has the page's columns: name, what it covers, number of pages. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
+The header scrolls away; "On this page" stays. A menu covers what lies under it, and nothing else on the page changes. It moves inside a box that stands at the header's lower edge and clips it, so that the edge is still while the menu slides. A menu has the page's columns: name, what it covers, number of pages. The motto stands beside the Docs menu only. The Tutorial menu has no Blitz.
 
 Escape closes a menu and gives the focus back to its button. A click outside and a link close it too. Without JavaScript a menu is open while it has the focus or the pointer. The theme is the system's until the reader switches it; `site.js` sets it before the first paint.
 
