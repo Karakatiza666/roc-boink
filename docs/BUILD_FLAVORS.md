@@ -55,7 +55,7 @@ An app names one platform, a path or the URL, at every stage; boink picks the st
 | `boink build --export` | export | export.roc beside the named file | `export/main.roc` |
 
 For a URL, OLD is the URL as the app writes it and NEW is in roc's package cache,
-`${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>/`, where the hash is the bundle file's
+`${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>/` (on Windows `%LOCALAPPDATA%\roc\packages` when `XDG_CACHE_HOME` is not set), where the hash is the bundle file's
 name without `.tar.zst` and without the name before its last `-`; boink runs `roc deps`
 first when that directory is missing. roc refuses an OLD that no dependency declares
 ("unused dependency replacement"), so a wrong URL cannot pass silently. A user's own
