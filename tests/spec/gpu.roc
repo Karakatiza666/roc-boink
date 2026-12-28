@@ -28,8 +28,8 @@ import AtomicsGroup
 #   #textures a Depth32 Target and Sampled texture, round trips of R8 layers, a volume and
 #             generated mips (a kernel reads them back), the `Indirect` usage, `Invalid` for a
 #             wrong field, `Unsupported` for bytes in a depth format, an R8 storage texture,
-#             generated mips of R32Float and 2 samples, and every kind of 139 to 149 that no
-#             stage 1 host has (136 and 137 have the groups below)
+#             generated mips of R32Float and 2 samples, and the two kinds that no host has,
+#             139 and 148 (136 and 137 have the groups below)
 #   #commands command lists (`Gpu.submit!`, kind 136): list order, the dispatch forms, windows,
 #             the usage rule, the write order, copies, clears, reads, all or nothing, the long
 #             form, an indirect draw; `Gpu.limits!` (137)
@@ -212,7 +212,7 @@ textures! = |io| {
 		}
 	var $missing = []
 	# 136 to 138 (`Gpu.submit!`, `Gpu.send!`, `Gpu.limits!`, `Gpu.wait!`) have their own specs (gpu_commands.scm, gpu_send*.scm).
-	for k in [139, 143, 144, 145, 146, 147, 148, 149] {
+	for k in [139, 148] {
 		match device.op!(k, 0, "", []) {
 			Err(Unsupported(_)) => {}
 			_ => {
@@ -221,7 +221,7 @@ textures! = |io| {
 		}
 	}
 	missing = $missing
-	others = if (missing.is_empty()) "139 to 149 unsupported" else "answered: ${Str.join_with(missing, ",")}"
+	others = if (missing.is_empty()) "139 and 148 unsupported" else "answered: ${Str.join_with(missing, ",")}"
 	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}")
 }
 
