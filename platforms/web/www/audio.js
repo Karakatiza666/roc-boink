@@ -53,6 +53,7 @@ export function audio(files, prefix, root, module, signal, addon, streams) {
   let layout = '';
   let mixer = null;
   return async (k, num, text, body, task, ac) => {
+    if (k < 153 || k > 156) return [3, `no audio kind ${k}`];
     if (k === 153) {
       if (opening && layout !== String(body)) return [9, 'the mixer is open with other buses'];
       layout = String(body);

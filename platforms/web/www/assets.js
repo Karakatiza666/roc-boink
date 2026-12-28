@@ -129,13 +129,14 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
     // `open!` sends its mark after the last tab. An earlier tab belongs to the path.
     if (k === 143) return num ? add({ len: body.length, bytes: body }) : openPath(text.slice(0, text.lastIndexOf('\t')), abort);
     if (k === 146) return changes(task, abort);
+    // Before the look for the file: a free kind is not a stale file.
+    if (k > 147) throw [3, `no asset kind ${k}`];
     const file = open.get(num);
     if (!file) throw [9, `stale or wrong file ${num}`];
     const [slice, into = ''] = text.split('\t');
     const s = sliceOf(file, slice);
     if (k === 144) return s.codec === 'picture' ? pixels(s) : [200, '', await bytesOf(s, abort)];
-    if (k === 145) return upload(s, into, abort);
-    throw [3, `no asset kind ${k}`];
+    return upload(s, into, abort);
   }
 
   async function upload(s, into, abort) {

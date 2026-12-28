@@ -322,6 +322,8 @@ const layout = await read(chrome);
 eq(layout.split('|')[1], 'KeyQ\ta\nKeyW\tz', 'the labels of Keyboard Map');
 check(layout.includes('key-labels yes'), 'the fact of Keyboard Map');
 
+eq(await page.evaluate(async () => (await (await import('/devices.js')).devices()(148, 0, ''))[0]), 3, 'a free kind answers 3');
+
 check(errors.length === 0, `no page error (${errors.join('; ')})`);
 await browser.close();
 server.close();

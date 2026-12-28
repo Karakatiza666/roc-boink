@@ -78,6 +78,7 @@ await page.evaluate(async () => {
     return answer;
   };
   const handler = text(null, '', null, null, signal, null, streams);
+  window.freeKind = async () => (await handler(148, 0, 'Arial\t400 16 0 mask', new TextEncoder().encode('a')))[0];
   // A sheet as `TextRaster.raster!` asks for it, with the pixels of its file.
   window.raster = async (family, weight, px, spread, ink, texts, ac, boxesOnly) => {
     const body = new TextEncoder().encode(texts.join('\0'));
@@ -97,6 +98,8 @@ await page.evaluate(async () => {
   };
 });
 const raster = (...args) => page.evaluate((a) => window.raster(...a), args);
+const freeKind = await page.evaluate(() => window.freeKind());
+check(freeKind === 3, `a free kind answers 3 (${freeKind})`);
 const at = (s, g, x, y) => s.pixels[(g.y + y) * s.width + g.x + x];
 const sides = (s, g) => {
   let most = 0;

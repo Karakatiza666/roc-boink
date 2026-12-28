@@ -107,7 +107,8 @@ export function text(files, prefix, root, module, signal, addon, streams) {
     return [200, '', sheetBytes(width, rows, height, glyphs), file];
   }
 
-  return (k, num, text, body, task, ac) => {
+  return async (k, num, text, body, task, ac) => {
+    if (k !== 149) return [3, `no text kind ${k}`];
     const abort = ac?.signal ?? new AbortController().signal;
     // The last field is the mark of the wasm.
     const [family, spec] = text.split('\t');
