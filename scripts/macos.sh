@@ -1361,11 +1361,15 @@ games() { # engine name...
 
 # examples/GAME with the files of tests/macos/games/GAME, built on the host of targets/arm64mac into games/TO.
 game_build() { # engine game to
-	local dir=$1/examples/$2-mac to=$OUT/games/$3 exe=$ROOT/$OUT/games/$3/$2
+	local dir=$1/examples/$2-mac to=$OUT/games/$3 exe=$ROOT/$OUT/games/$3/$2 watch
 	rm -rf "${dir:?}" "${to:?}"
 	# The page of the example for phones has elements that the Mac does not have.
 	cp -R "$1/examples/$2" "$dir" && rm -f "$dir"/*.boink && cp tests/macos/games/"$2"/* "$dir/" && mkdir -p "$to" || return 1
-	(cd "$dir" && ROC=$ROC "$ROOT/zig-out/bin/boink" build -j1 --opt=speed --output="$exe" app.roc) || { echo "macos: FAIL games $3: boink build"; return 1; }
+	# Without the cache: a second build of a game did not end on a runner. The stacks of a compiler that hangs.
+	(sleep 420 && sample roc 3 -file "$ROOT/$OUT/games/$3.roc.txt") > /dev/null 2>&1 &
+	watch=$!
+	(cd "$dir" && ROC=$ROC perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 480 "$ROOT/zig-out/bin/boink" build --no-cache -j1 --opt=speed --output="$exe" app.roc) || { echo "macos: FAIL games $3: boink build"; return 1; }
+	kill "$watch" 2> /dev/null || true
 	[ -d "$to/assets" ] || { echo "macos: FAIL games $3: boink build put no assets beside the program"; return 1; }
 	gpu_libs "$to" && media_libs "$to" || return 1
 	echo "macos: games: $3: $(file -b "$exe"), $(du -k "$exe" | cut -f1) KB, $(du -sk "$to/assets" | cut -f1) KB of assets"
