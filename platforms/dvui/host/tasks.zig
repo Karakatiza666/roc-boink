@@ -199,6 +199,8 @@ const Info = struct {
     writes: u64 = std.math.maxInt(u64),
     /// The task of a `Cmd` reply (kind 66): its writes are dropped, with no refresh.
     quiet: bool = false,
+    /// The spec host with a tape: the sheet of the tape for the kind 149 that runs.
+    taped_sheet: []const u8 = "",
 };
 
 /// R15: at most this many live tasks (`max_tasks N` in a script lowers it).
@@ -398,13 +400,13 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     }
     // A tape of core `Tape` (tape.zig).
     if (eq(u8, cmd, "tape-play") and w.len == 1) {
-        if (!tape.play()) fail("no tape (BOINK_TAPE)", .{});
+        tapePlay();
         return true;
     }
     if (eq(u8, cmd, "tape-turns") and w.len == 2) {
         const want = std.fmt.parseInt(usize, w[1], 10) catch return badUsage("tape-turns N");
-        var buf: [128]u8 = undefined;
-        if (tape.expect(want, &buf)) |why| fail("{s}", .{why});
+        const p = tape.player() orelse return badUsage("tape-turns N, with a tape in BOINK_TAPE");
+        if (p.why(want)) |why| fail("{s}", .{why});
         return true;
     }
     // The page scripts of tests/spec/specs/asset_files.scm (tests/spec/asset/www/test-page.html).
@@ -848,6 +850,7 @@ fn realSettle() void {
         drain();
         if (sched.runnable() == 0 and sched.yielded() == 0) {
             if (tree) |t| if (events_seen < t.task_events.items.len) continue;
+            if (spec_host and tapeWake()) continue;
             break;
         }
         if (turns >= MAX_TURNS) {
@@ -1264,7 +1267,10 @@ fn settle() void {
     while (true) {
         startMounted();
         const due = if (sched.nextDeadline()) |d| d <= vnow else false;
-        if (sched.runnable() == 0 and sched.yielded() == 0 and !due) break;
+        if (sched.runnable() == 0 and sched.yielded() == 0 and !due) {
+            if (spec_host and tapeWake()) continue;
+            break;
+        }
         if (turns >= MAX_TURNS) {
             fail("tasks still runnable after {d} turns", .{MAX_TURNS});
             break;
@@ -1966,6 +1972,7 @@ fn waitStatus(ok: bool) Answer {
 
 /// `Host.call!` (5.3). Borrows the arguments; a kind that waits releases them first.
 pub fn call(kind: u32, num: u64, a: *Args) Answer {
+    if (spec_host and mode != .record and tape.Player.has(kind)) if (tape.player()) |p| return tapedCall(p, kind, num, a);
     // Batch 3C: a span per wait in the JSON trace.
     if (json_trace != null and waitingKind(kind)) if (currentInfo()) |i| {
         const sn = i.serial;
@@ -1975,6 +1982,74 @@ pub fn call(kind: u32, num: u64, a: *Args) Answer {
         return r;
     };
     return callInner(kind, num, a);
+}
+
+/// A call of the spec host with a tape: the answer that a replay gives (hostlib/tape), in its order.
+fn tapedCall(p: *tape.Player, kind: u32, num: u64, a: *Args) Answer {
+    const i = currentInfo();
+    const number = p.ask(kind);
+    const form = p.form(number);
+    const path = if (kind == 143) gpa.dupe(u8, a.text()) catch oom() else "";
+    defer gpa.free(path);
+    var own = waitStatus(false);
+    if (form == .taped) a.release() else {
+        if (i) |x| x.taped_sheet = if (kind == 149) p.answer(number).?.body else "";
+        own = callInner(kind, num, a);
+        p.own(number, kind, num, path, own.status, own.num, own.text.asSlice(), own.body.items());
+    }
+    const taped = p.now(number) orelse late: {
+        if (i == null) p.differ("call {d} of the game, of kind {d}, is not at its place on the tape", .{ number, kind });
+        if (i == null or !tapeWait(p, i.?, number)) {
+            p.forget(number);
+            return if (form == .taped) waitStatus(false) else own;
+        }
+        break :late p.answer(number).?;
+    };
+    if (form == .own) return own;
+    if (kind == 137 and !tape.within(taped.text, own.text.asSlice())) {
+        p.note("this GPU has lower limits or fewer formats than that of the recording", .{});
+        return own;
+    }
+    // Its file is of this host, and `textCall` gave it the boxes of the tape.
+    if (kind == 149 and own.status == 200 and taped.status == 200) return own;
+    own.text.decref(&roc.host);
+    own.body.decref(&roc.host);
+    return answer(taped.status, taped.num, taped.text, taped.body);
+}
+
+/// Park until the tape is at the answer to call `number`. False: the task was canceled.
+fn tapeWait(p: *tape.Player, i: *Info, number: u32) bool {
+    const seq = sched.beginWait() orelse return false;
+    p.wait(number, .{ .task = i.id, .seq = seq });
+    return sched.endWait();
+}
+
+/// No task can run: the next answer of the tape goes to its task. False: the tape waits for a turn,
+/// for a call, or for an answer of this host.
+fn tapeWake() bool {
+    const p = tape.player() orelse return false;
+    const w = p.wake() orelse return false;
+    sched.wakeIf(w.task, w.seq);
+    return true;
+}
+
+/// The flags for `init!` of the page of the recording. Null with no tape.
+pub fn tapeFlags() ?[]const u8 {
+    return if (tape.player()) |p| p.tape.flags else null;
+}
+
+/// `host tape-play`: frames of 16 ms until the tape is at its end, or waits for something that does
+/// not come.
+fn tapePlay() void {
+    const p = tape.player() orelse return fail("no tape (BOINK_TAPE)", .{});
+    var still: u32 = 0;
+    while (p.differs.len == 0 and still < 100 and failure.items.len == 0) {
+        const at = p.next;
+        awaitWork();
+        if (spec_host) spec_uploads.frame();
+        if (mode == .real) runFor(ms) else advance(16 * ms);
+        still = if (p.next == at) still + 1 else 0;
+    }
 }
 
 /// The kinds `callInner` handles in a task only (the others off a task: print, storage,
@@ -2035,6 +2110,11 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     // moves now, its event goes to the app after the act (`nav.zig`, `engine.zig` `deliverNav`). Any mode.
     if (kind == 92) {
         nav.core.command(a.text());
+        return answer(200, 0, "", "");
+    }
+    // `Frame.tell!` (the port `boink.tell`). Any mode.
+    if (kind == 93) {
+        tellGame(a.text());
         return answer(200, 0, "", "");
     }
     // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): DVUI has no HTTP transfers
@@ -2309,6 +2389,14 @@ fn serviceEvent(e: jobs.Event) void {
         .behind => |b| commands.putBehind(&game.events, roc_block, b.port, b.depth) catch oom(),
     }
 }
+
+/// `Frame.tell!` of core: a text of the page is mail of the next turn, and wakes an idle loop.
+fn tellGame(text: []const u8) void {
+    if (game_spec == null or !game_spec.?.present or gpuMutant("dvui-tell-dropped")) return;
+    commands.putReadback(&game.mail, roc_block, page_port, 0, game.frame, 200, text) catch oom();
+    game.idle_epoch = null;
+}
+const page_port = 0x8000_0003;
 
 /// Kind 141: park until job `id` has an answer; a canceled wait cancels the job.
 fn workerWait(i: *Info, id: u64) Answer {
@@ -3089,10 +3177,23 @@ fn textCall(i: *Info, num: u64, a: *Args) Answer {
     var done = w.sheet.?;
     defer done.deinit();
     if (done.status != 200 or num == 1) return answer(done.status, 0, done.why, "");
-    var file = mediaAsk(i, m, 143, 1, "\tboink:core.TextRaster", done.pixels, i.id);
+    var pixels: []const u8 = done.pixels;
+    var sheet: []const u8 = done.sheet;
+    var fitted: ?[]u8 = null;
+    defer if (fitted) |f| gpa.free(f);
+    // A replay: the texts of this host's fonts in the boxes of the tape.
+    if (spec_host and i.taped_sheet.len > 0 and !std.mem.eql(u8, i.taped_sheet, sheet)) {
+        if (tape.player()) |p| p.note("the fonts of this device are not those of the recording", .{});
+        fitted = tape.fit(gpa, sheet, pixels, i.taped_sheet, if (std.mem.endsWith(u8, spec, " colour")) 4 else 1) catch oom();
+        if (fitted) |f| {
+            pixels = f;
+            sheet = i.taped_sheet;
+        }
+    }
+    var file = mediaAsk(i, m, 143, 1, "\tboink:core.TextRaster", pixels, i.id);
     if (file.status != 200) return file;
     file.text.decref(&roc.host);
-    return answer(200, file.num, "", done.sheet);
+    return answer(200, file.num, "", sheet);
 }
 
 /// A post to core `Controls.port`: rumble and the menu focus.
@@ -3345,9 +3446,9 @@ fn gameArrival() void {
 
 /// One call of `roc_frame`: the model goes in with no extra reference and comes back.
 fn gameTurn(now: u64, arrival: bool) void {
-    // The spec host with a tape: no turn before `host tape-play` or after the last one.
-    const taped = if (spec_host and tape.present()) tape.next() orelse return else null;
     const size = gameSize() orelse return;
+    // The spec host with a tape: no turn while the tape has another record next, or is at its end.
+    const taped = if (spec_host) if (tape.player()) |p| p.turn() orelse return else null else null;
     const t = game.begin(now, arrival);
     // The slot source: each vsync turn takes a record slot, also with an empty list.
     if (comptime gpu_inproc) if (!arrival and game.vsync.slot != null and !gpuMutant("dvui-slot-no-frame")) {
@@ -3371,7 +3472,7 @@ fn gameTurn(now: u64, arrival: bool) void {
     }
     if (taped) |turn| {
         game_fixed.clearRetainingCapacity();
-        game_fixed.appendSlice(roc_block, std.mem.asBytes(&turn.fixed)) catch oom();
+        game_fixed.appendSlice(roc_block, std.mem.sliceAsBytes(turn.fixed[0..turn.words])) catch oom();
         for ([_]*std.ArrayList(u8){ &game.events, &game.readbacks, &game.mail }, turn.lists) |list, bytes| {
             list.clearRetainingCapacity();
             list.appendSlice(roc_block, bytes) catch oom();
@@ -3414,16 +3515,17 @@ fn gameTurn(now: u64, arrival: bool) void {
         frame_stats.done(roc.frame_allocs - allocs, roc.frame_bytes - bytes, c.len(), @intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr, holders);
         watchModel(@intFromPtr(E.Core.MODEL), if (c.len() > 0) framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) else 0);
     }
-    if (taped) |turn| tape.check(out.commands.items(), turn.hash);
+    if (taped) |turn| tape.check(tape.player().?, out.commands.items(), turn.hash);
     // The labeled refresh of what the turn wrote (design 4.5): before `end` takes the epoch.
     const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
     if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, t.now_ns, game_spec.?.every_ns, goes_idle)) {
         if (spec_host) frame_stats.refreshed();
         afterWrite();
     }
-    game.end(out.on_arrival, goes_idle, E.epoch());
+    // A tape says of which kind each turn was, and holds no update that wakes an idle loop.
+    game.end(out.on_arrival, goes_idle and taped == null, E.epoch());
     // A list of the contract word alone has nothing to run.
-    if (out.commands.len() > 4) gameSend(out.commands, t.frame, arrival);
+    if (out.commands.len() > 4) gameSend(out.commands, t.frame, if (taped) |turn| turn.arrival else arrival);
 }
 
 /// The allocator of the host's lists that go to Roc (`Frame.Raw`): each block is a Roc list

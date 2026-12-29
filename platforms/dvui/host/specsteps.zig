@@ -1160,6 +1160,7 @@ pub fn run(path: []const u8) u8 {
     const routed: ?[]u8 = if (route_toks.n == 2) std.fmt.allocPrint(gpa, "{s}\n0\n{s}", .{ route_toks.items[1], flags }) catch oom() else null;
     defer if (routed) |x| gpa.free(x);
     if (routed) |x| flags = x;
+    if (tasks.tapeFlags()) |x| flags = x;
     var tree = Tree.init(gpa) catch oom();
     // A real run must give back its IO threads and fds (`script.exitIoCheck`, as `--script`).
     const fds0 = @import("main.zig").fdsNow();
