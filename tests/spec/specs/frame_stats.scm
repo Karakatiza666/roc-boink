@@ -6,8 +6,7 @@
     (app "tests/spec/frame_stats.roc")
     (hosts web))
   (steps
-    (advance 16)
-    (wait 10)
+    (only web (until 10000 (host expect frame-stats turns 1)))
     (advance 16)
     (wait 10)
     (only web (host frame-stats reset))

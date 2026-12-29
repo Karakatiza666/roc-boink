@@ -7,6 +7,7 @@ const fuzz_rounds = @import("options").fuzz_rounds;
 
 test {
     _ = @import("blocks_test.zig");
+    _ = @import("heights_test.zig");
     _ = @import("mesh_test.zig");
     _ = @import("motion_test.zig");
     _ = @import("nibble.zig");
@@ -87,13 +88,18 @@ test "tiles have the texels of the picture, and damaged ones end inside of their
     const a = arena.allocator();
     const w = 300;
     const h = 516;
-    const slice = try pack.packPicture(a, try samples.leaves(a, w, h), w, h, 1, .colour, .quick);
+    const rgba = try samples.leaves(a, w, h);
+    try checkTiles(a, try pack.packPicture(a, rgba, w, h, 1, .colour, .quick), w, h);
+    try checkTiles(a, try pack.packPixels(a, rgba, w, h, 1, true), w, h);
+}
+
+fn checkTiles(a: std.mem.Allocator, slice: []const u8, comptime w: usize, comptime h: usize) !void {
     const whole = try a.alloc(u8, w * h * 4);
     try samples.decode(a, slice, whole);
     const work = try a.create(pack.picture.Work);
 
     // Six tiles: 256 and 44 texels wide, 256, 256 and 4 high.
-    const good: pack.texture.Tiles = try .open(work, slice, 1, 4);
+    const good: pack.texture.Tiles = try .open(a, work, slice, .{ .first = 1, .count = 4 });
     const got = try a.alloc(u8, good.bytes());
     try good.write(work, got);
     var at: usize = 0;
@@ -103,9 +109,9 @@ test "tiles have the texels of the picture, and damaged ones end inside of their
         at += row;
     };
     try testing.expectEqual(got.len, at);
-    try testing.expectError(error.Damaged, pack.texture.Tiles.open(work, slice, 3, 4));
-    try testing.expectError(error.Damaged, pack.texture.Tiles.open(work, slice, std.math.maxInt(usize), 2));
-    try testing.expectError(error.Unknown, pack.texture.Tiles.open(work, try pack.packBytes(a, "text"), 0, 1));
+    try testing.expectError(error.Damaged, pack.texture.Tiles.open(a, work, slice, .{ .first = 3, .count = 4 }));
+    try testing.expectError(error.Damaged, pack.texture.Tiles.open(a, work, slice, .{ .first = std.math.maxInt(usize), .count = 2 }));
+    try testing.expectError(error.Unknown, pack.texture.Tiles.open(a, work, try pack.packBytes(a, "text"), null));
 
     var prng: std.Random.DefaultPrng = .init(4);
     const random = prng.random();
@@ -118,7 +124,8 @@ test "tiles have the texels of the picture, and damaged ones end inside of their
         for (0..random.uintAtMost(usize, 5)) |_| if (len > pack.head_bytes) {
             in[random.intRangeLessThan(usize, pack.head_bytes, if (random.boolean()) len else @min(len, 200))] = random.int(u8);
         };
-        const some = pack.texture.Tiles.open(work, in, random.uintLessThan(usize, 6), random.uintLessThan(usize, 3)) catch continue;
+        const some = pack.texture.Tiles.open(testing.allocator, work, in, .{ .first = random.uintLessThan(usize, 6), .count = random.uintLessThan(usize, 3) }) catch continue;
+        defer some.deinit(testing.allocator);
         const out = try testing.allocator.alloc(u8, some.bytes());
         defer testing.allocator.free(out);
         some.write(work, out) catch |e| try testing.expectEqual(error.Damaged, e);

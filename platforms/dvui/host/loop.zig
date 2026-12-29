@@ -64,6 +64,7 @@
 //!                                  (batch 3B: a window without `on_close` just gets the request)
 //!     quit                         an SDL quit (as SIGTERM gives): ends the run even with `on_close`
 //!     scheme light|dark            the system color scheme changes (overrides SDL's)
+//!     device ...                   gamepads and touches (devices_script.zig)
 //!     window_focus true|false      (widgets 3) the main window's OS focus (overrides SDL's;
 //!                                  a scripted run starts focused)
 //!     motion reduce|full           (widgets 3) reduced motion (overrides BOINK_REDUCED_MOTION)
@@ -129,6 +130,7 @@ const motion_os = @import("motion.zig");
 const decor = @import("decor.zig");
 /// Gamepads, key labels and event times (core `Controls`).
 const devices_sdl = @import("devices_sdl.zig");
+const devices_script = @import("devices_script.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
@@ -1617,6 +1619,12 @@ const Input = struct {
         }
         if (eq(u8, cmd, "motion") and w.len == 2 and (eq(u8, w[1], "reduce") or eq(u8, w[1], "full") or eq(u8, w[1], "no-preference"))) {
             st.motion = eq(u8, w[1], "reduce");
+            dvui.refresh(&st.win, @src(), null);
+            return in.event(NONE, "", &.{.{ .text = "" }});
+        }
+        // Virtual gamepads, synthetic touches and checks of the input block.
+        if (eq(u8, cmd, "device") and w.len >= 2) {
+            if (devices_script.run(w[1..])) |why| return in.fail("device: {s}", .{why});
             dvui.refresh(&st.win, @src(), null);
             return in.event(NONE, "", &.{.{ .text = "" }});
         }

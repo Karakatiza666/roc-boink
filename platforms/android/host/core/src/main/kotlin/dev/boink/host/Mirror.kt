@@ -115,6 +115,7 @@ class Applied {
     val events = ArrayList<Ev>()
     val props = ArrayList<Pair<Node, String>>() // a live value (PROP) the engine wrote
     val removed = ArrayList<NodeKey>()
+    val surfaces = ArrayList<String>() // the names of the removed `gpu-surface` elements
 }
 
 class Mirror {
@@ -376,6 +377,7 @@ class Mirror {
         nodes.remove(h.id)
         h.parent = null
         out.removed.add(h.key)
+        if (h.tag == "gpu-surface") out.surfaces.add(h.attr("name") ?: "")
         out.events.add(Ev.Gone(h.key))
     }
 

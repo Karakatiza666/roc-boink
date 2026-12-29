@@ -28,6 +28,7 @@ const LAST_TILE_LEVEL = 5;
 // `copyBufferToTexture` takes rows of blocks in steps of 256 bytes.
 const ROW_BLOCKS = 16;
 const KIND_PICTURE = 2;
+const KIND_PIXELS = 3;
 
 const side = (n, level) => Math.max(1, n >> level);
 const blocks = (n) => Math.ceil(n / 4);
@@ -35,15 +36,15 @@ const rowOf = (width) => Math.ceil(blocks(width) / ROW_BLOCKS) * ROW_BLOCKS;
 // The texels that a tile of `n` has in a level of a picture with `whole` texels.
 const partOf = (whole, n, level) => (whole <= TILE ? side(whole, level) : n >> level);
 
-// The size of a picture, from the head of its body (hostlib/pack/picture.zig), and the bytes of its texels
-// in all levels. Null for another kind.
+// The size of a picture, from the head of its body (hostlib/pack/picture.zig and pixels.zig), and the bytes of
+// its texels in all levels. Null for another kind.
 export function headOf(bytes) {
-  if (bytes.length < 8 || bytes[0] !== KIND_PICTURE) return null;
+  if (bytes.length < 8 || ![KIND_PICTURE, KIND_PIXELS].includes(bytes[0])) return null;
   const v = new DataView(bytes.buffer, bytes.byteOffset);
   const [width, height, levels] = [v.getUint16(2, true), v.getUint16(4, true), bytes[6]];
   let size = 0;
   for (let level = 0; level < levels; level++) size += 4 * side(width, level) * side(height, level);
-  return { width, height, levels, size, srgb: (bytes[7] & 1) === 1 };
+  return { width, height, levels, size, srgb: (bytes[7] & 1) === 1, exact: bytes[0] === KIND_PIXELS };
 }
 
 // Writes the picture `bytes` with the head `head` into the levels `into` = { layer, first, count } of a
@@ -81,9 +82,11 @@ export async function writeBlocks(env, device, bytes, head, obj, into, tools) {
   const queue = queueOf(device);
   try {
     const jobs = [];
-    for (let first = 0; first < count; first += JOB_TILES) {
+    // An exact picture has no tiles of its own, so each job decodes all of it.
+    const most = head.exact ? MOST_WAITING : JOB_TILES;
+    for (let first = 0; first < count; first += most) {
       jobs.push((async () => {
-        const n = Math.min(JOB_TILES, count - first);
+        const n = Math.min(most, count - first);
         await queue.room(n);
         try {
           tools.check();
@@ -151,13 +154,24 @@ function tileQueue(device) {
     };
   };
 
+  // A frame takes this many more tiles. The first of them do not wait, so a load of many small textures, one
+  // after another, does not take a frame for each.
+  let left = 0;
+  let frame = null;
+  let wake = () => {};
   const run = async (tools) => {
     running = true;
-    while (waiting.length) {
-      await tools.nextFrame(device);
-      const most = tools.draws() ? timer.tiles() : BATCH;
+    while (waiting.length || frame) {
+      if (!frame) {
+        left = tools.draws() ? timer.tiles() : BATCH;
+        frame = tools.nextFrame(device).then(() => (frame = null));
+      }
+      if (!waiting.length || !left) {
+        await (left ? Promise.race([frame, new Promise((done) => (wake = done))]) : frame);
+        continue;
+      }
       const batch = [];
-      while (waiting.length && batch.length < most) {
+      while (waiting.length && batch.length < left) {
         const w = waiting.shift();
         try {
           w.tile.check();
@@ -166,6 +180,7 @@ function tileQueue(device) {
           w.fail(e);
         }
       }
+      left -= batch.length;
       while (batch.length) {
         const some = batch.splice(0, SLOTS);
         try {
@@ -198,6 +213,7 @@ function tileQueue(device) {
     },
     write: (tile, tools) => new Promise((done, fail) => {
       waiting.push({ tile, done, fail });
+      wake();
       if (!running) run(tools);
     }),
   };

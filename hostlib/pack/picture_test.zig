@@ -146,11 +146,28 @@ test "the small levels are a slice of their own" {
 
     for ([_][]const u8{ "colour", "normal", "mask" }) |role| {
         const output = try tool.run(arena, &.{ "picture", role }, input);
-        for (slicesOf(output), [_][]u8{ small, all }) |slice, out| {
-            try testing.expectEqual(@backingInt(pack.Kind.picture), slice[0]);
-            try samples.decode(arena, slice, out);
-        }
+        for (slicesOf(output), [_][]u8{ small, all }) |slice, out| try samples.decode(arena, slice, out);
         try testing.expectEqualSlices(u8, output, try tool.run(arena, &.{ "picture", role, "full" }, input));
+    }
+}
+
+test "a texture with few colours has no loss" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var parts: [64]File = undefined;
+    for (&parts, 0..) |*p, i| p.* = .{ .left = @intCast(i % 8 * 32), .top = @intCast(i / 8 * 32), .width = 8, .height = 8, .bytes = ramp };
+    const input = try inputOf(arena, .{ .width = 256, .height = 256 }, &parts);
+    for ([_][]const u8{ "colour", "normal", "mask" }) |role| {
+        const slice = slicesOf(try tool.run(arena, &.{ "picture", role }, input))[1];
+        try testing.expectEqual(@backingInt(pack.Kind.pixels), slice[0]);
+        const got = try texelsOf(arena, slice, 256, 256, 1);
+        for (0..64) |i| {
+            const at = 4 * (i / 8 * 256 + i % 8);
+            const kept: usize = if (std.mem.eql(u8, role, "normal")) 2 else 4;
+            try testing.expectEqualSlices(u8, ramp_rgba[4 * i ..][0..kept], got[at..][0..kept]);
+        }
+        try testing.expectEqual(@backingInt(pack.Kind.picture), slicesOf(try tool.run(arena, &.{ "picture", role, "quick" }, input))[1][0]);
     }
 }
 

@@ -170,6 +170,12 @@ pub fn leave() void {
     devices.pointerLeave();
 }
 
+/// The window host feeds `finger` from SDL: DVUI gives every finger as one touch.
+pub var fingers_from_host = false;
+
+/// The block of each `put`, for a scripted window run (devices_script.zig).
+pub var block_hook: ?*const fn (block: *const Block) void = null;
+
 /// The words after the header; `width, height`: the surface's in device pixels, `scale`: the device
 /// pixels of a logical px.
 pub fn put(out: *[WORDS * 4]u8, vsync: bool, width: u32, height: u32, scale: f32) void {
@@ -178,6 +184,7 @@ pub fn put(out: *[WORDS * 4]u8, vsync: bool, width: u32, height: u32, scale: f32
     var b: Block = @splat(0);
     devices.fill(&b, vsync, now_ns, .{ .width = width, .height = height, .scale = scale, .rect = surface });
     host_frame.putBytes(out, b[host_frame.fixed.header_words..]);
+    if (block_hook) |f| f(&b);
     if (mutant("dvui-controls-edges-kept")) {
         devices.keys_pressed = before.keys_pressed;
         devices.buttons_pressed = before.buttons_pressed;

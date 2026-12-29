@@ -15,6 +15,7 @@ T = "RoccoText.roc"
 S = "RoccoSound.roc"
 K = "Kit.roc"
 H = "Show.roc"
+P = "Held.roc"
 muts = [
     ("spec: the labels have no path", F, '"game.${l}"', 'l'),
     ("out: the loop goes idle", F, "run: Continue, on_arrival", "run: Idle, on_arrival"),
@@ -32,8 +33,8 @@ muts = [
     ("kit: a pause by control is not told", K, " or paused != before", ""),
     ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
     ("kit: play keeps the clock", K, "game: Game.start(Box.unbox(k.rules), w1)", "game: { ..k.game, user: w1 }"),
-    ("kit: reload keeps the old game", K, "Ok({ ..k, game, cells", "Ok({ ..k, cells"),
-    ("kit: no cue has a sound", K, "heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)", "heard = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
+    ("kit: reload keeps the old game", K, "Ok({ ..k, game, parts", "Ok({ ..k, parts"),
+    ("kit: no cue has a sound", K, "sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)", "sounding = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
     ("kit: the posts do not reach the list", K, "stage: stage1.records(enc2.bytes()).finish()", "stage: stage1.finish()"),
     ("kit: the cues go out in each frame", K, "game: Game.sent(game)", "game"),
     ("kit: the part of an empty pack", K, "if (p.total == 0) 0", "if (p.total == 0) 1"),
@@ -48,6 +49,12 @@ muts = [
     ("kit: the groups of the panel do not reach show", K, "groups: Debug.drawn_groups(panel_of(panels))", "groups: 0"),
     ("kit: a game with no panel is changed by it", K, "if (k.panels.is_empty()) k else", "if (k.panels.is_empty() and k.paused) k else"),
     ("kit: a turn closes the panel", K, "(room.append(panel), game1)", "(room.append(if (Debug.is_open(panel)) Debug.none else panel), game1)"),
+    ("kit: a rebind is lost", K, "bindings: f(p.bindings)", "bindings: p.bindings"),
+    ("kit: the turn reads the keys of the spec", K, "contexts(spec, mapper, i), bindings, i)", "contexts(spec, mapper, i), spec.keys, i)"),
+    ("kit: a step does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells })", "parts: place"),
+    ("kit: an arrival turn does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells })", "parts: place"),
+    ("held: a change is lost", P, "place.put(f(value))", "place.put(value)"),
+    ("held: `put` keeps the place empty", P, "item.set(0, In(value))", "item.set(1, In(value))"),
 ]
 work = os.path.join(".tmp", "rocco-mutants")
 killed = 0

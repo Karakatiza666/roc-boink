@@ -313,7 +313,7 @@ fn controlsEvent(e: *const dvui.Event) void {
         .mouse => |me| {
             const s = scale();
             const f = fingerOf(me.button);
-            if (me.button.touch()) switch (me.action) {
+            if (me.button.touch() and !controls.fingers_from_host) switch (me.action) {
                 .press => controls.finger(@intCast(f), .down, me.p.x, me.p.y),
                 .release => controls.finger(@intCast(f), .up, me.p.x, me.p.y),
                 .motion => controls.finger(@intCast(f), .move, me.p.x, me.p.y),

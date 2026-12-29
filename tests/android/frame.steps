@@ -27,6 +27,15 @@ click button "resume"
 frame 1096
 click button "show"
 dump
-gpu-surface pic gone
+# The system takes the window, and the element stays: no turn runs until the next window.
+gpu-surface pic 0 0
 frame-state
 frame 1112
+gpu-surface pic 48 32
+frame-state
+frame 1128
+click button "show"
+dump
+gpu-surface pic gone
+frame-state
+frame 1144

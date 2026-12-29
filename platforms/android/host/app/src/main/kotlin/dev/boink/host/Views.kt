@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -103,10 +103,15 @@ fun BoinkRoot(host: Host) {
     val dark = isSystemInDarkTheme()
     CompositionLocalProvider(LocalBoinkDark provides dark) {
         MaterialTheme(colorScheme = boinkScheme(dark, Wire.PALETTE_DEFAULT)) {
-            Surface(Modifier.fillMaxSize()) {
-                // Edge to edge (targetSdk 35+): keep content out of the system bars, cutouts and the keyboard.
-                Column(Modifier.safeDrawingPadding()) { ColumnKids(host, host.mirror.root) }
+            // The space around the page has the `palette` of the page.
+            val page = host.mirror.root.kids.singleOrNull { it.seen }
+            val screen = @Composable {
+                Surface(Modifier.fillMaxSize()) {
+                    // Edge to edge (targetSdk 35+): keep content out of the system bars, cutouts and the keyboard.
+                    Column(Modifier.windowInsetsPadding(safeInsets())) { ColumnKids(host, host.mirror.root) }
+                }
             }
+            if (page == null) screen() else PaletteScope(page, screen)
         }
     }
 }
@@ -248,6 +253,7 @@ private fun Modifier.common(host: Host, n: Node): Modifier {
         Props.Wrap -> m
     }
     n.attr("aria-label")?.takeIf { it.isNotEmpty() }?.let { label -> m = m.semantics { contentDescription = label } }
+    (n.prop("data-control") as Long?)?.let { button -> Session.devices?.let { m = m.then(it.control(button.toInt())) } }
     return m.played(host, n)
 }
 
@@ -488,7 +494,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         // GP4: a window over all (Dialog.kt); nothing in its place.
         Screens.DIALOG -> DialogView(host, n)
         // GPU14: the surface of core GpuDevice (GpuSurface.kt).
-        "gpu-surface" -> GpuSurface(n, mod)
+        "gpu-surface" -> GpuSurface(host, n, mod)
         else -> {}
     }
 }

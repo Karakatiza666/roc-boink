@@ -15,8 +15,9 @@
 //! - A frame list has one answer in `take_frame` for each `ReadBuffer` and each `TimeSections`.
 //! - The host answers kind 158 (`Facts`) itself, and drops the posts to ports of its own services
 //!   (from 0x80000000) that it does not have.
-// 2 added `screen` (DVUI); 3 added `frame_list` and `take_frame`; 4 added `submit_owned`.
-pub const version: u32 = 4;
+// 2 added `screen` (DVUI); 3 added `frame_list` and `take_frame`; 4 added `submit_owned`; 5 added
+// `lists_waiting`.
+pub const version: u32 = 5;
 
 /// An answer (gpu.zig `Answer`); `text` and `body` belong to the service until `drop`.
 pub const Answer = extern struct {
@@ -62,4 +63,7 @@ pub const Api = extern struct {
     /// Version 4: `submit` with no copy of `body`. The service reads `body` until it calls
     /// `release(ctx, token)`. 0: nothing was queued, and `release` is not called.
     submit_owned: *const fn (s: *anyopaque, kind: u32, num: u64, text: [*]const u8, text_len: usize, body: [*]const u8, body_len: usize, scope: u64, release: Release, ctx: ?*anyopaque, token: u64) callconv(.c) u64,
+    /// Version 5: the lists of `frame_list` that the GPU thread has not begun. A frame loop on a display link
+    /// skips a refresh while some wait. Else the pictures of a slow GPU come later and later.
+    lists_waiting: *const fn (s: *anyopaque) callconv(.c) u32,
 };

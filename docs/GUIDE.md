@@ -594,9 +594,9 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | Web | Nothing for the GPU. WebGPU is in the browser | Not needed |
 | macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
+| iOS | wgpu-native in the program, and `licenses/wgpu-native.md` in the app | `ios.sh link`, for an app that calls `GpuDevice.open!` |
 | Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
 | DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
-| iOS | Nothing. It has no GPU path | Not needed |
 
 `wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file.
 
@@ -3048,6 +3048,27 @@ Model : { link : Str, state : Str }
 
 The system can show no feedback: the user can set haptics off, and a tablet often has no motor. The web targets have no `Mobile` module.
 
+### A game on Android
+
+A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes three more variables:
+
+| Variable | Value | Default |
+|---|---|---|
+| `ASSETS` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
+| `ORIENTATION` | A value of `android:screenOrientation`, such as `sensorLandscape` | `unspecified` |
+| `FULLSCREEN` | `1` hides the bars of the system, and the game is drawn under the camera too. A swipe from the edge shows the bars for a moment | The bars show |
+
+```sh
+boink build --target=arm64glibc --opt=speed --output=game.a app.roc
+ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/android/apk.sh apk out arm64-v8a=game.a
+```
+
+An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 850 KB) and its licenses in `assets/licenses/boink-media.md`. Another app gets neither.
+
+With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+
+A finger on the `<gpu-surface>` of the game is a touch in `Frame.Input.controls`, and the first finger is the pointer too. `data-control="N"` on an element of the page makes it the virtual button N. When the app goes to the background, the frame loop and the sound stop, and the saves are on the disk before the system can end the app. When the app comes back, the loop goes on with the same surface, also when the screen has another size. A phone call stops the sound until it ends.
+
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. To use your own, give the packaging step a PNG file for each:
@@ -3240,6 +3261,18 @@ sh <roc cache>/<hash>/ios/ios.sh link device app.a Notes.app --sign "Apple Devel
 `<roc cache>/<hash>` is the directory of the unpacked `roc-boink-ios` bundle in the Roc cache. The hash is in the platform URL of `app.roc`. `ios.sh` finds `boink` on the `PATH`, or at the path in `BOINK`.
 
 A device app is signed with the identity that you pass with `--sign`. Xcode makes that identity from your Apple ID, and it makes the provisioning profile that a device needs. The link does not add a profile. Without `--sign`, the device app is not signed. The other options of `link` (`--bundle-id`, `--name`, `--version`, `--build`, `--scheme`) are in the iOS part of [Ship a phone app to a store](#ios).
+
+A game also has these options of `link`:
+
+| Option | Sets | Without it |
+|---|---|---|
+| `--assets DIR` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
+| `--orientation landscape`, `portrait` or `all` | The sides of the phone that can be up | `all`, but not upside down |
+| `--fullscreen` | No status bar and no home indicator, and the game is drawn under the camera too | The bars of the system |
+
+An app that calls `GpuDevice.open!`, or that uses `Asset`, `TextRaster`, `Audio` or `Saves`, gets the libraries for them, and their licenses in the folder `licenses/` of the app. Another app gets neither.
+
+Fingers, `data-control`, the full screen and the pause in the background work as in [a game on Android](#a-game-on-android). In low power mode iOS gives 30 frames each second.
 
 The release bundle holds:
 

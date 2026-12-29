@@ -2,7 +2,8 @@
 //! `frame.zig`, the calls of `roc_frame` on the main stack, and the replay of the command list
 //! on the GPU thread (`tasks.gpuFrame`, hostlib/gpu). The host runs `vsync` at each
 //! display refresh while `state` says so (FrameLoop.swift; Android: FrameLoop.kt). An arrival turn runs here, inside
-//! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU.
+//! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU:
+//! a refresh is skipped while lists wait for it (`frame.late`).
 //! The posts of a turn go to the services of the app (hostlib/jobs), and their answers are the mail
 //! of the next turn. After a turn, `Frame.Out.changed` names what it wrote: the engine shows it with
 //! a labeled refresh, at most once in `ui_every_ns`, at once on `Idle` (`Engine.frameTurn`).
@@ -26,6 +27,7 @@ const Bytes = abi.RocListWith(u8, false);
 const gpa = engine.heap;
 /// A test run waits for the answers itself.
 const TRACE = @hasDecl(@import("root"), "boink_test_entries");
+const tape = if (TRACE) @import("tape.zig") else struct {};
 
 /// ns on the clock of `boink_engine_frame_vsync` (Swift: `CACurrentMediaTime`).
 extern fn boink_host_frame_now() u64;
@@ -134,6 +136,9 @@ fn wrote() void {
 }
 
 pub fn vsync(now_ns: u64, present_ns: u64, scale: f32) void {
+    if (TRACE and tape.player() != null) return;
+    // The steps of a test run come faster than the GPU, and each is a turn.
+    if (!TRACE and frame.late(tasks.gpuListsWaiting())) return;
     var turn = m.vsync(now_ns, present_ns, scale) orelse return;
     A.external("boink_engine_frame_vsync", &doVsync, &turn);
 }
@@ -147,12 +152,40 @@ fn doVsync(ctx: *anyopaque) void {
 
 /// The GPU thread or a service woke the host (inside `boink_engine_work_done`).
 fn arrived() void {
+    if (TRACE and tape.player() != null) return;
     if (!m.wantsArrival()) return;
     var answer: gpu_api.Answer = .{};
     const got = tasks.gpuTakeFrame(&answer);
     if (!got and mail.items.len == 0) return;
     arrival_turns += 1;
     run(m.arrival(boink_host_frame_now()).?, if (got) &answer else null);
+}
+
+/// In an entry of a test run with a tape: its next turn, when all before it has happened. What this
+/// host has for the loop is dropped, because the tape has the input of each turn.
+pub fn tapeTurn() void {
+    var answer: gpu_api.Answer = .{};
+    if (tasks.gpuTakeFrame(&answer)) tasks.gpuDropFrame(&answer);
+    mail.clearRetainingCapacity();
+    reports.clearRetainingCapacity();
+    const p = tape.player() orelse return;
+    const t = p.turn() orelse {
+        // The uploads of the library go on between two turns.
+        if (media.running()) |x| x.table.frame(x.svc, 0);
+        return;
+    };
+    const fixed = std.mem.sliceAsBytes(t.fixed[0..t.words]);
+    const wide = struct {
+        fn at(words: []const u32, i: usize) u64 {
+            return words[i] | @as(u64, words[i + 1]) << 32;
+        }
+    }.at;
+    call(.{
+        .events = Bytes.fromSlice(t.lists[0], &engine.HOST),
+        .fixed = Bytes.fromSlice(fixed, &engine.HOST),
+        .mail = Bytes.fromSlice(t.lists[2], &engine.HOST),
+        .readbacks = Bytes.fromSlice(t.lists[1], &engine.HOST),
+    }, .{ .frame = wide(&t.fixed, 2), .arrival = t.arrival, .now_ns = wide(&t.fixed, 4), .hash = t.hash });
 }
 
 /// The answers of posts and the reports of ports, for the next turn (dropped with no `game`:
@@ -245,25 +278,32 @@ fn run(turn: frame.Turn, answer: ?*gpu_api.Answer) void {
     reports.clearRetainingCapacity();
     const answers = Bytes.fromSlice(mail.items, &engine.HOST);
     mail.clearRetainingCapacity();
-    // The box goes in with no other reference, so the step changes the model in place.
-    const model = A.E.MODEL;
-    A.E.MODEL = null;
-    A.E.DBG_EVENT = "frame";
-    const r = abi.roc_frame(model, .{
+    call(.{
         .events = events,
         .fixed = Bytes.fromSlice(&fixed, &engine.HOST),
         .mail = answers,
         .readbacks = readbacks,
-    });
+    }, .{ .frame = turn.frame, .arrival = turn.turn != 0, .now_ns = turn.now_ns });
+}
+
+/// A turn with its input. `hash`: that of its command list on a tape.
+const Given = struct { frame: u64, arrival: bool, now_ns: u64, hash: ?u32 = null };
+
+fn call(raw: @typeInfo(@TypeOf(abi.roc_frame)).@"fn".param_types[1].?, turn: Given) void {
+    // The box goes in with no other reference, so the step changes the model in place.
+    const model = A.E.MODEL;
+    A.E.MODEL = null;
+    A.E.DBG_EVENT = "frame";
+    const r = abi.roc_frame(model, raw);
     A.E.MODEL = r.model;
     const commands = r.out.commands.items();
+    if (TRACE) if (turn.hash) |h| tape.player().?.done(commands, h);
     if (commands.len > 0) {
-        const arrival = turn.turn != 0;
         var posts: Posts = .{ .frame = turn.frame };
-        if (host_frame.route(commands, arrival, &posts) and !tasks.gpuFrame(commands, turn.frame, arrival)) unsupported = true;
+        if (host_frame.route(commands, turn.arrival, &posts) and !tasks.gpuFrame(commands, turn.frame, turn.arrival)) unsupported = true;
     }
     // Uploads share the budget of a frame with its list.
-    if (turn.turn == 0) if (media.running()) |x| x.table.frame(x.svc, commands.len);
+    if (!turn.arrival) if (media.running()) |x| x.table.frame(x.svc, commands.len);
     r.out.commands.decref(&engine.HOST);
     const idle = r.out.run == .idle;
     m.done(idle, r.out.on_arrival);

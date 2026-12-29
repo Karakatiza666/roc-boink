@@ -1,0 +1,24 @@
+> tape tests/macos/frame_tape/turns.tape
+= | views 0 calls 0 blocks 0
+> start "of this host"
+= TEMPLATE 1 PROTO 15 ATTRDEF 3 HANDLER 1 CLONE 1 TEXT 4 ATTR 1 | views 4 calls 5 blocks 1 tasks 2
+  @0 t1 start
+  @0 t2 start
+> frame 1000
+= | views 0 calls 0 blocks 1 tasks 2
+> dump
+(window
+  (vstack :spacing "4"
+    (button "press")
+    (text :id "game" "flags " "of the tape" ", turns " "0" ", heard " "" ".")
+    (text :id "seen" "seen " "" ".")))
+> tape-play 18
+= TEXT 7 | views 0 calls 0 blocks 1 tasks 2
+  @0 t1 write (calls 4)
+  @0 t1 write (calls 4)
+> dump
+(window
+  (vstack :spacing "4"
+    (button "press")
+    (text :id "game" "flags " "of the tape" ", turns " "15" ", heard " "a|é b" ".")
+    (text :id "seen" "seen " "8 at 8000, 15 at 15000" ".")))

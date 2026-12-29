@@ -26,6 +26,16 @@
 # `release`, `bundle`; `assemble` takes them from JNI_DIR and the wgpu-native.md next to it). Default WGPU_DIR: wgpu/ next to this file.
 # An app without the mark gets neither.
 #
+# Media (core Asset, Audio, Saves and TextRaster): an app archive with a mark of `media_marks` is linked with
+# libboink_media.a, the file beside ENGINE_A (or MEDIA_A), and `gpu-lib` puts its licenses beside JNI_DIR for
+# assets/licenses/boink-media.md. An app without a mark gets neither.
+#
+#   ASSETS            the folder of the files of core Asset, which go to assets/app/ (after `boink build` of an
+#                     app with plugins it is .boink/NAME/assets for the app file NAME.roc)
+#   ORIENTATION       landscape, portrait or another value of android:screenOrientation, for `apk`, `release`,
+#                     `bundle` and `assemble`      (default unspecified)
+#   FULLSCREEN        1: the app hides the bars of the system, and a gpu-surface goes under the camera
+#
 # The app's icon and the image of its launch screen (`apk`, `release`, `bundle` and `assemble`), each a PNG file:
 #   APP_ICON          a square icon, at least 432 x 432 px; the system cuts its corners    (default the Boink logo)
 #   LAUNCH_IMAGE      a square image; keep the art in its middle two thirds (576 x 576 px) (default the Boink logo)
@@ -64,13 +74,27 @@ link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
 		[ -n "$6" ] && [ -f "$6" ] || die "$4 uses core GpuDevice: give libboink_gpu.a (${6:-none})"
 		gpu="-Wl,-u,boink_gpu_api $6"
 	fi
+	media=""
+	if uses_media "$4"; then
+		media=${MEDIA_A:-$(dirname "$2")/libboink_media.a}
+		[ -f "$media" ] || die "$4 uses files, sounds, saves or texts of core: no $media (set MEDIA_A)"
+		media="-Wl,-u,boink_media_api $media"
+	fi
 	# shellcheck disable=SC2086
 	"$BIN/$(triple "$1")$API-clang" -shared -o "$5/libboink_app.so" -Wl,-soname,libboink_app.so \
 		-Wl,-z,defs -Wl,-z,text -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
 		-Wl,--gc-sections -Wl,--version-script="$HERE/engine/libboink_app.map" -Wl,-u,JNI_OnLoad \
-		-Wl,--start-group "$3" "$2" "$4" $gpu -Wl,--end-group -llog -lm -ldl
+		-Wl,--start-group "$3" "$2" "$4" $gpu $media -Wl,--end-group -llog -lm -ldl
 	"$BIN/llvm-strip" --strip-all -o "$5/stripped/libboink_app.so" "$5/libboink_app.so"
 }
+
+# The texts that core sends with the calls of libboink_media (zig/boink/src/media.zig).
+media_marks='boink:core.Asset.open!.media
+boink:core.TextRaster.media
+boink:core.Audio.open!.media
+boink:core.Saves.libmedia'
+
+uses_media() { grep -aqF "$media_marks" "$1"; }
 
 # The notices every APK carries as assets/licenses/ (bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
 # With a libwgpu_native.so in JNI_DIR, also wgpu-native.md (the file next to JNI_DIR).
@@ -84,6 +108,11 @@ notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	cp "$a" "$d/apache-2.0-androidx.txt" || { echo "apk.sh: no LICENSE-APACHE" >&2; exit 2; }
 	if ls "$2"/*/libwgpu_native.so > /dev/null 2>&1; then
 		cp "$2/../wgpu-native.md" "$d/wgpu-native.md" || { echo "apk.sh: libwgpu_native.so in $2 and no wgpu-native.md next to it" >&2; exit 2; }
+	fi
+	if [ -f "$2/../boink-media.md" ]; then cp "$2/../boink-media.md" "$d/"; fi
+	if [ -n "${ASSETS:-}" ]; then
+		[ -d "$ASSETS" ] || { echo "apk.sh: ASSETS=$ASSETS: no such folder" >&2; exit 2; }
+		cp -RL "$ASSETS" "$1/license-assets/app"
 	fi
 	echo "$1/license-assets"
 }
@@ -147,8 +176,13 @@ XML
 	(cd "$r" && pwd)
 }
 
-# An app that uses core GpuDevice: wgpu-native and its notices into JNI_DIR (see above).
+# The library of an app that uses core GpuDevice into JNI_DIR, and the notices of it and of libboink_media beside JNI_DIR.
 gpu_lib() { # ABI APP_A JNI_DIR
+	rm -f "$3/../boink-media.md"
+	if uses_media "$2"; then
+		for m in "$HERE/media/LICENSES.md" "$HERE/../../hostlib/media/LICENSES.md"; do [ -f "$m" ] && break; done || true
+		cp "$m" "$3/../boink-media.md" || die "$2 uses files, sounds, saves or texts of core: no licenses of libboink_media"
+	fi
 	# An app with no mark: none, also not one of an earlier build into the same JNI_DIR.
 	grep -aq 'boink:core.GpuDevice.open!' "$2" || { rm -f "$3/$1/libwgpu_native.so"; return 0; }
 	w=${WGPU_DIR:-$HERE/wgpu}
@@ -191,13 +225,15 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	fi
 	case ${4:-} in release) task=:app:assembleRelease id=identity ;; bundle) task=:app:bundleRelease id=identity ;; esac
 	if [ -n "${4:-}" ] && [ "${BOINK_RELEASE_DEBUG_SIGN:-0}" = 1 ]; then sign=-PreleaseDebugSign=1; fi
+	case ${ORIENTATION:-} in *[!A-Za-z]*) die "ORIENTATION=$ORIENTATION: a value of android:screenOrientation" ;; esac
+	screen="${ORIENTATION:+-Porientation=$ORIENTATION} ${FULLSCREEN:+-PfullScreen=$FULLSCREEN}"
 	if [ -n "$id" ]; then
 		identity
 		id=-Pidentity=1
 	fi
 	# shellcheck disable=SC2086
 	"$GRADLE" --no-daemon -q -p "$HERE" --project-cache-dir "$3/gradle" \
-		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $id $task
+		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $screen $id $task
 }
 
 case ${1:-} in

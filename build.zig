@@ -78,6 +78,7 @@ const std = @import("std");
 // build.zig.zon: the single source of the version (`zon.version`; scripts/zon-version.sh for scripts).
 const zon = @import("build.zig.zon");
 const flavor_gen = @import("zig/boink/src/flavor.zig");
+const opus = @import("hostlib/opus/compile.zig");
 
 /// The Roc lowering of every `roc test` and `roc build` of this file: lambda-set
 /// specialization, the --opt=speed default, also at --opt=dev and for tests. The
@@ -601,6 +602,7 @@ pub fn build(b: *std.Build) void {
     test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
     addMediaTest(b, test_native);
     addPackTest(b, test_native);
+    addSoundTool(b, test_native);
     addFrameTest(b, test_native);
     addMediaLibs(b);
     // The native hosts' store (hostlib/store.zig; not in hostlib/root.zig): keys order, the
@@ -1113,6 +1115,9 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
         // The texts of the page for the frame loop (`Frame.tell!`).
         .{ .name = "frame-tell", .module = "Game", .dir = "tests/macos/frame_tell" },
+        // Tasks that follow the frame loop, and the replay of a tape.
+        .{ .name = "frame-when", .module = "Game", .dir = "tests/macos/frame_tape" },
+        .{ .name = "frame-tape", .module = "Game", .dir = "tests/macos/frame_tape" },
         // The posts of the frame loop to a service of the app.
         .{ .name = "frame-service", .module = "Game", .dir = "tests/macos/frame_service" },
         // The devices, files, sounds, saves and text of the engine, without and with libboink_media.
@@ -1132,6 +1137,9 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     groups.addFileInput(b.path("tests/android/device.py"));
     groups.has_side_effects = true;
     step.dependOn(&groups.step);
+    const turns = b.addSystemCommand(&.{ "python3", "-I", "tests/macos/frame_tape/make.py", "--check" });
+    turns.has_side_effects = true;
+    step.dependOn(&turns.step);
     var last: *std.Build.Step = &host.step;
     var gpu_exe: ?std.Build.LazyPath = null;
     var frame_exe: ?std.Build.LazyPath = null;
@@ -2165,6 +2173,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "frame_write", .module = "Game", .in = "tests" },
         // The texts of the page for the frame loop (`Frame.tell!`).
         .{ .name = "frame_tell", .module = "Game", .in = "tests" },
+        // Tasks that follow the frame loop in the replay of a tape.
+        .{ .name = "frame_tape", .module = "Game", .in = "tests" },
     };
     const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
     if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
@@ -2544,6 +2554,8 @@ fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
     // The C table of `libboink_media`, reached in the same way, and the sheet of core `TextRaster`.
     m.addImport("media_api", b.createModule(.{ .root_source_file = b.path("hostlib/media/api.zig") }));
     m.addImport("text_sheet", b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/text_sheet.zig") }));
+    // The replay of a tape, for the test entries.
+    m.addImport("host_tape", b.createModule(.{ .root_source_file = b.path("hostlib/tape/tape.zig") }));
 }
 
 fn wgpuAndroidEntry(abi: []const u8) []const u8 {
@@ -2700,6 +2712,32 @@ fn packWasm(b: *std.Build) *std.Build.Step.Compile {
     wasm.entry = .disabled;
     wasm.rdynamic = true;
     return wasm;
+}
+
+/// The encoder for the sounds of asset packs, a program of its own (hostlib/opus/main.zig).
+//   zig build sound-tool    zig-out/bin/boink-sound for this machine, beside boink, which looks there
+//   zig build sound-tools   zig-out/sound/<triple>/boink-sound[.exe] for each machine that runs boink
+fn addSoundTool(b: *std.Build, parent: *std.Build.Step) void {
+    const one = b.step("sound-tool", "Build boink-sound, the Opus encoder for the sounds of asset packs, into zig-out/bin");
+    const each = b.step("sound-tools", "Build boink-sound for each machine that runs boink, into zig-out/sound");
+    const step = b.step("opus-test", "Part of test-native: the unit tests of hostlib/opus, sounds in the Opus format");
+    const sources = opus.Sources.of(b) orelse return;
+    const dir = b.path("hostlib");
+    one.dependOn(&b.addInstallArtifact(soundTool(b, sources, b.graph.host), .{}).step);
+    for ([_][]const u8{ "x86_64-linux-musl", "aarch64-linux-musl", "x86_64-windows-gnu", "aarch64-macos.15.0", "x86_64-macos.15.0" }) |triple| {
+        const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple, .cpu_features = "baseline" }) catch @panic(triple));
+        const name = b.fmt("{t}-{t}", .{ target.result.cpu.arch, target.result.os.tag });
+        each.dependOn(&b.addInstallArtifact(soundTool(b, sources, target), .{ .dest_dir = .{ .override = .{ .custom = b.fmt("sound/{s}", .{name}) } } }).step);
+    }
+    // ReleaseSafe, because the search is slow in a debug build.
+    const tests = opus.encoderModule(b, dir, "opus_test", sources, b.graph.host, .ReleaseSafe);
+    for ([_][]const u8{ "tone.ogg", "long.ogg", "tone.mp3", "low.mp3" }) |name| tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("hostlib/media/testdata/{s}", .{name})) });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "opus", .root_module = tests })).step);
+    parent.dependOn(step);
+}
+
+fn soundTool(b: *std.Build, sources: opus.Sources, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+    return b.addExecutable(.{ .name = "boink-sound", .root_module = opus.encoderModule(b, b.path("hostlib"), "main", sources, target, .ReleaseFast) });
 }
 
 // The unit tests of hostlib/media on the build machine.
@@ -4510,6 +4548,20 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         pads.has_side_effects = true;
         pads.stdio = .inherit;
         walk_step.dependOn(&pads.step);
+
+        // A frame loop's changes of the mixer are heard: a sound device of ALSA that a meter reads.
+        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, devices.build);
+        if (mediaLib(b, target, .dynamic, null)) |media| {
+            const heard = b.addSystemCommand(&.{"env"});
+            heard.addPrefixedFileArg("BOINK_MEDIA_LIB=", media.getEmittedBin());
+            heard.addArgs(&.{ "python3", "-I" });
+            heard.addFileArg(b.path("tests/dvui/window/mixer.py"));
+            heard.addFileArg(mixer.exe);
+            heard.addFileInput(b.path("tests/dvui/window/mixer.txt"));
+            heard.has_side_effects = true;
+            heard.stdio = .inherit;
+            walk_step.dependOn(&heard.step);
+        }
     }
 
     // dvui-test-window: tests/dvui/window/run.sh with the linked apps.

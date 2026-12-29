@@ -225,17 +225,22 @@ pub const Price = struct {
 };
 
 /// Signed numbers of up to 31 bits, small ones short.
-pub const Num = struct {
-    size: [contexts]Sym,
-    /// The sign and the two highest bits after the first one.
-    head: [16]Sym,
+pub const Num = NumOf(6);
 
-    pub const contexts = 6;
-    pub fn reset(m: *Num) void {
-        for (&m.size) |*s| s.* = .{};
-        for (&m.head) |*s| s.* = .first(8);
-    }
-};
+/// `Num` with a table of sizes for each of `n` contexts.
+pub fn NumOf(comptime n: usize) type {
+    return struct {
+        size: [n]Sym,
+        /// The sign and the two highest bits after the first one.
+        head: [16]Sym,
+
+        pub const contexts = n;
+        pub fn reset(m: *@This()) void {
+            for (&m.size) |*s| s.* = .{};
+            for (&m.head) |*s| s.* = .first(8);
+        }
+    };
+}
 
 /// Sets a record of tables to its start. A constant for that would take room in the program.
 pub fn reset(p: anytype) void {
@@ -254,11 +259,11 @@ pub inline fn bitsOf(v: i32) u32 {
     return 32 - @clz(@abs(v));
 }
 
-/// `ctx`: about how many bits the number has, from its neighbours.
-pub noinline fn num(c: anytype, m: *Num, ctx: u32, v: i32) i32 {
+/// `m`: a `NumOf`. `ctx`: about how many bits the number has, from its neighbours.
+pub noinline fn num(c: anytype, m: anytype, ctx: u32, v: i32) i32 {
     const a: u32 = @abs(v);
     const want = 32 - @clz(a);
-    const token: u32 = c.sym(&m.size[@min(ctx, Num.contexts - 1)], @intCast(@min(want, 15)));
+    const token: u32 = c.sym(&m.size[@min(ctx, m.size.len - 1)], @intCast(@min(want, 15)));
     if (token == 0) return 0;
     var k = token;
     if (token == 15) k = 15 + @min(c.raw(5, want -% 15 & 31), 16);

@@ -187,8 +187,7 @@ fn walkOgg(bytes: []const u8) Error!u64 {
         var size: usize = header + @as(usize, segments);
         for (page[header..][0..segments]) |s| size += s;
         if (page.len < size) return error.Cut;
-        const crc = crcOf(crcOf(crcOf(0, page[0..22]), &.{ 0, 0, 0, 0 }), page[26..size]);
-        if (crc != little(u32, page, 22)) return error.Damaged;
+        if (!isOggPage(page[0..size])) return error.Damaged;
         const serial = little(u32, page, 14);
         if (pages == 0) {
             stream = serial;
@@ -204,6 +203,11 @@ fn walkOgg(bytes: []const u8) Error!u64 {
     }
     if (!ended) return error.Cut;
     return length;
+}
+
+/// Does the page have its checksum?
+pub fn isOggPage(page: []const u8) bool {
+    return crcOf(crcOf(crcOf(0, page[0..22]), &.{ 0, 0, 0, 0 }), page[26..]) == little(u32, page, 22);
 }
 
 /// Write right checksums into the pages of a changed file, for tests.

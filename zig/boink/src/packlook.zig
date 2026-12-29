@@ -1,4 +1,4 @@
-//! What `boink dev` reads of the pack index (`packs.index`, rocconstein's `Pack`, version 1) to
+//! What `boink dev` reads of the pack index (`packs.index`, rocconstein's `Pack`, version 2) to
 //! tell whether a running game can take changed packs in place (rocco's `Kit` in `boink dev`).
 //! It cannot when the skeleton of a pack differs (`Kit` keeps the old pack), and it cannot for
 //! the images of a pack: those that `words` takes are on the pages of the book, and boink
@@ -71,7 +71,7 @@ fn openIn(io: Io, dirs: []const []const u8, a: Allocator, name: []const u8) ?Io.
 pub fn look(a: Allocator, io: Io, index: []const u8, dirs: []const []const u8) Error!Look {
     var c: Cursor = .{ .bytes = index };
     // "RPAK", the version, the length.
-    if (try c.word() != 0x4B415052 or try c.word() != 1 or try c.word() != index.len) return error.BadIndex;
+    if (try c.word() != 0x4B415052 or try c.word() != 2 or try c.word() != index.len) return error.BadIndex;
     var out: Look = .empty;
     var packs = try c.word();
     while (packs > 0) : (packs -= 1) {
@@ -197,7 +197,7 @@ const Sample = struct {
         var s: Sample = .{};
         const p = std.mem.readInt(u32, "p\x00\x00\x00", .little);
         const t = std.mem.readInt(u32, "t\x00\x00\x00", .little);
-        try s.words(a, &.{ 0x4B415052, 1, 0, 1 });
+        try s.words(a, &.{ 0x4B415052, 2, 0, 1 });
         // Name, ids, no needs, one file, no blocks.
         try s.words(a, &.{ 1, p, 7, 0, 1, 0, 1, t, 4, 0, 0 });
         // Sheets.

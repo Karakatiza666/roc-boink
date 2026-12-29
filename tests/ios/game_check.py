@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-KINDS = "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported"
+KINDS = "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; sampler made"
 failures = []
 
 
@@ -36,6 +36,8 @@ class App:
     def __init__(self, name, steps, out, fingers=None):
         self.id = "dev.boink." + name
         self.lines, self.out, self.steps = [], out, steps
+        # When each line came.
+        self.times = []
         env = dict(os.environ, SIMCTL_CHILD_BOINK_IOS_PROBE="nav:" + ",".join(steps))
         if fingers:
             env["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES"] = os.path.abspath(fingers)
@@ -45,6 +47,7 @@ class App:
 
     def read(self):
         for raw in self.process.stdout:
+            self.times.append(time.time())
             self.lines.append(raw.decode("utf-8", "replace").rstrip("\r\n"))
 
     def wait(self, pattern, seconds=60, since=0):
@@ -79,8 +82,13 @@ class App:
         os.remove(path)
         return picture
 
+    def when(self, line):
+        return self.times[self.lines.index(line)]
+
     def pid(self):
-        return int(self.wait(re.escape(self.id) + r": \d+").rsplit(" ", 1)[1])
+        """From the list of the system: `simctl launch` writes its line with the pid when the app ends."""
+        found = [l.split() for l in simctl("spawn", "booted", "launchctl", "list").splitlines() if f":{self.id}[" in l]
+        return int(found[0][0])
 
     def end(self):
         simctl("terminate", "booted", self.id)
@@ -134,24 +142,27 @@ def red_surface(app, name, state):
 
 
 def game(out, fingers):
-    steps = ["press setup", "press show", "mark", "mark", "mark", "mark", "mark", "mark", "press tell", "press sound", "finger 1 down screen 30 40", "finger 2 down screen 90 40", "finger 1 move screen 35 45",
+    steps = ["press setup", "press show", "press tell", "press sound", "finger 1 down screen 30 40", "finger 2 down screen 90 40", "finger 1 move screen 35 45",
              "finger 2 cancel screen 90 40", "finger 1 up screen 35 45", "press show", "rotate landscape", "mark landscape", "rotate portrait", "mark all rates",
-             "rate 30", "mark 30", "rate 0", "mark hide", "mark wait", "mark wait", "press show", "mark back", "mark", "mark", "mark", "mark", "mark", "mark", "mark go on", "audio began", "press show", "audio ended", "audio reset", "press show"]
+             "rate 30", "mark 30", "rate 0", "hide", "press show", "mark back", "mark go on", "audio began", "press show", "audio ended", "audio reset", "press show"]
     app = App("game", steps, out, fingers)
+
+    def keeps_up(what, text, state):
+        """`text`: the state of the game 1.1 s before `state`."""
+        drawn = re.search(r"drawn (\d+);", text)
+        check(bool(drawn) and state["taken"] >= int(drawn[1]) - 4, f"{what}: the pictures keep up with the game: {drawn and drawn[1]} lists, 1.1 s later {state['taken']} pictures")
+
     first = app.step(2)
     g1, g2 = app.game(1), app.game(2)
     print("     " + first)
     check("faults 0;" in first and "back 0 " in first, "the lists of the game have no fault, and the time does not go back")
-    check(g2["taken"] > g1["taken"] >= 0, f"the GPU thread takes pictures: {g1['taken']}, then {g2['taken']}, frames {g2['frames']}")
-    screen = red_surface(app, "start", g2)
-    new_pictures(app, "start-later", g2)
-    wide, high = screen.w // g2["scale"], abs(screen.h) // g2["scale"]
-    place = lambda g: (g["x"], g["y"], g["w"], g["h"])
-    check(g2["top"] > 0 and place(g2) == (0, 0, wide, 120 + g2["top"]), f"full screen: the surface goes on to the top of the screen: {place(g2)}, safe area {g2['top']}")
-    for k in range(11, 16):
+    # The state is 1.1 s younger than the text. The first picture can take seconds in the simulator.
+    keeps_up("start", first, g2)
+    for k in range(5, 10):
         app.step(k)
-    text = app.step(16)
+    text = app.step(10)
     print("     " + text)
+    keeps_up("fingers", text, app.game(10))
     x, y = g2["x"], g2["y"]
     seen = re.search(r"fingers (\d+) down ([\d.]+),([\d.]+) / (\d+) down ([\d.]+),([\d.]+) / (\d+) canceled / (\d+) up", text)
     check(bool(seen), "two fingers: down, down, canceled, up")
@@ -166,47 +177,57 @@ def game(out, fingers):
     check("heard é b" in text, "Frame.tell! reaches the game")
     check("sound running" in text, "the sound runs")
     check(any("the sound is here" in l for l in app.lines), "the audio session is active")
-    land = app.game(18)
+    # The app waits at the step `hide`, so these screenshots can take their time.
+    app.wait(r"ios nav soon 18 hide")
+    port = app.game(17)
+    screen = red_surface(app, "start", port)
+    new_pictures(app, "start-later", port)
+    wide, high = screen.w // port["scale"], abs(screen.h) // port["scale"]
+    place = lambda g: (g["x"], g["y"], g["w"], g["h"])
+    check(port["top"] > 0 and place(port) == (0, 0, wide, 120 + port["top"]), f"full screen: the surface goes on to the top of the screen: {place(port)}, safe area {port['top']}")
+    land = app.game(12)
     check(land["left"] > 0 and place(land) == (0, 0, high, 120 + land["top"]), f"landscape: it goes on to both sides: {place(land)}, safe area {land['left']}")
-    port = app.game(20)
+    port = app.game(14)
     check((port["w"], port["h"]) == (g2["w"], g2["h"]), "portrait again: the first size")
     # The state after a step is 1.1 s after it, and the next step starts 1.5 s after it.
-    fast, slow = app.game(21), app.game(22)
+    fast, slow = app.game(15), app.game(16)
     rate = (slow["frames"] - fast["frames"]) / 1.5
-    all_rate = (port["frames"] - app.game(19)["frames"]) / 1.5
+    all_rate = (port["frames"] - app.game(13)["frames"]) / 1.5
     check(20 < rate < 36, f"30 frames each second when the display is slow (low power mode): {rate:.0f}; before it {all_rate:.0f}")
     # Another app comes to the front, and the system stops this one.
-    before = app.lines.index(app.wait(r"ios nav soon 24 mark hide"))
+    before = app.lines.index(app.wait(r"ios nav soon 18 hide"))
     simctl("launch", "booted", "com.apple.Preferences")
     hidden = app.wait(r"\[host\] hidden: frames=", 30, before)
     time.sleep(8)
     simctl("launch", "booted", app.id)
     shown = app.wait(r"\[host\] shown: frames=", 30, before)
     check(hidden[-6:].split("=")[-1] == shown[-6:].split("=")[-1] and bool(hidden), f"no frame while the app is hidden: {hidden} / {shown}")
-    text = app.step(27)
-    back = app.game(28)
+    text = app.step(19)
+    back = app.game(20)
     print("     " + text)
-    red_surface(app, "return", back)
-    new_pictures(app, "return-later", back)
-    more = app.game(36)
+    keeps_up("return", text, back)
+    more = app.game(21)
     check(more["taken"] > back["taken"], f"the pictures go on after the return: {back['taken']}, then {more['taken']}")
-    old, new = (re.search(r"turns (\d+) steps (\d+) back (\d+) faults (\d+)", t) for t in (app.step(16), text))
+    old, new = (re.search(r"turns (\d+) steps (\d+) back (\d+) faults (\d+)", t) for t in (app.step(10), text))
     if old and new:
-        turns, ticks = int(new[1]) - int(old[1]), int(new[2]) - int(old[2])
-        # The steps of the pause: at most 8. Without the limit the 8 hidden seconds give 480.
-        seconds = 16.5
-        check(ticks < 60 * seconds + 60, f"the time of the game does not jump over the pause: {ticks} steps in {turns} turns")
+        ticks = int(new[2]) - int(old[2])
+        at = [app.when(app.wait(p)) for p in (r"ios nav soon 10 ", r"ios nav soon 19 ")]
+        active, away = at[1] - at[0] - (app.when(shown) - app.when(hidden)), app.when(shown) - app.when(hidden)
+        # A step is 1/60 s. The pause may give the 8 steps of one turn.
+        check(away > 7 and 30 * active < ticks < 60 * active + 60, f"the time of the game does not jump over the pause: {ticks} steps in {active:.1f} s, and {away:.1f} s hidden")
         check((new[3], new[4]) == ("0", "0"), "after the return the time does not go back, and no list has a fault")
-    lost = app.step(37)
+    lost = app.step(23)
     print("     " + lost)
     began = [i for i, l in enumerate(app.lines) if "audio: the sound went" in l]
     check(bool(began), "a call takes the sound")
-    app.step(39)
+    app.step(25)
     check(bool(began) and any("the sound is here" in l for l in app.lines[began[-1]:]), "the end of the call gives it back")
     check(any("the service of the system started again" in l for l in app.lines), "a new audio service opens the device again")
-    text = app.step(40)
+    text = app.step(26)
     check("sound running" in text, "the sound runs again")
     app.wait("ios nav done")
+    red_surface(app, "return", back)
+    new_pictures(app, "return-later", back)
     app.end()
 
 
@@ -242,7 +263,7 @@ def gpu(out, fingers):
     print("     " + got[-400:])
     check(KINDS in got, "the GPU kinds of the shared list")
     got = app.step(4)
-    check(re.search(r"one surface; \d+x\d+; framed", got) is not None, "surface: " + got[-60:])
+    check(re.search(r"one surface; target invalid; \d+x\d+; framed", got) is not None, "surface: " + got[-60:])
     g, picture = app.game(4), app.shot("gradient")
     s = g["scale"]
     check(g["y"] >= g["top"] > 0, f"without --fullscreen the surface is under the status bar: y {g['y']}, safe area {g['top']}")

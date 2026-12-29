@@ -5,7 +5,7 @@
 // field of the top screen), `back` (the Back of the bar), `close` (the X of a sheet or a cover), `tab K` (a tap on a tab), `link URL`
 // (the system opens the URL: the app's own scheme comes back through onOpenURL), `alert LABEL` (an action of the alert of a dialog),
 // `tree` (nothing is done; one more log line 1.1 s after it, the mirror tree of the views and texts).
-// `mark TEXT` (nothing is done).
+// `mark TEXT` (nothing is done), `hide` (waits until the app was hidden and is active again).
 // In an app with a game or a surface each step has one more line, `ios game`, and there are more steps: `finger N down|move|up|cancel ID [DX DY]` (a
 // finger on the element with this id, DX and DY points from its corner; tests/ios/fingers.m makes the touch), `key HID down|up`,
 // `rotate landscape|portrait`, `rate N` (frames each second, 0 for all), `audio began|ended|reset` (what the system says about the
@@ -63,6 +63,10 @@ import UIKit
         case "link": if let u = URL(string: arg) { UIApplication.shared.open(u) } else { did = false }
         case "alert": did = Alerts.tap(arg)
         case "tree", "mark": break
+        case "hide":
+            logLine("[host] ios nav soon \(k) hide: waits")
+            hides = true
+            return back { nav(host, steps, k + 1) }
         case "finger", "key", "rotate", "rate", "audio", "focus": did = game(host, word[0], arg.split(separator: " ").map(String.init))
         default: did = false
         }
@@ -74,6 +78,16 @@ import UIKit
             if step == "tree" { logLine("[host] ios tree \(k): \(tree(host, host.mirror.root))") }
         }
         after(1.5) { nav(host, steps, k + 1) }
+    }
+
+    /// The app was not hidden since the step `hide`.
+    private static var hides = false
+
+    /// Runs `body` 1.5 s after the app was hidden and is active again.
+    private static func back(_ body: @escaping @MainActor () -> Void) {
+        if hides { hides = !LiveHost.shared.stopped }
+        if hides || LiveHost.shared.stopped { return after(0.05) { back(body) } }
+        after(1.5, body)
     }
 
     private typealias Finger = @convention(c) (Int32, Int32, Double, Double) -> Int32

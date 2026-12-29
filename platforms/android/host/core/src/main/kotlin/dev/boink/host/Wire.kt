@@ -55,7 +55,7 @@ object Wire {
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
     val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface")
-    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name")
+    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "data-control", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name")
     val EVENT = listOf("click", "input", "change", "submit", "close")
     val LENGTH = listOf("wrap", "fill", "fixed:", "min:", "max:")
     val HALIGN = listOf("start", "center", "end")
@@ -86,7 +86,7 @@ object Wire {
     const val ANIM_DURATION_MS = 400L
     const val ANIM_DELAY_MS = 0L
 
-    val GLOBALS = listOf("id", "width", "height", "aria-label", "pose")
+    val GLOBALS = listOf("id", "width", "height", "aria-label", "pose", "data-control")
     val ANIM_ATTRS = listOf("data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play")
 
     // The local attributes and events of each tag (A1-SPEC.md 2.2).

@@ -8,13 +8,14 @@
 //! `samples.zig`. The tests then check it with damaged input and on wasm.
 const std = @import("std");
 const lz = @import("lz.zig");
-const pixels = @import("pixels.zig");
+pub const pixels = @import("pixels.zig");
 pub const picture = @import("picture.zig");
 pub const picture_write = @import("picture_write.zig");
 pub const texture = @import("texture.zig");
 pub const blocks = @import("blocks.zig");
 pub const mesh = @import("mesh.zig");
 pub const motion = @import("motion.zig");
+pub const heights = @import("heights.zig");
 
 /// The numbers are in the packs. Do not change or reuse one.
 pub const Kind = enum(u8) {
@@ -61,6 +62,7 @@ pub const decoders = [_]Decoder{
     .{ .kind = .pixels, .version = pixels.version, .scratch = pixels.scratch, .decode = pixels.decode },
     .{ .kind = .mesh, .version = mesh.version, .scratch = mesh.scratch, .decode = mesh.decode },
     .{ .kind = .motion, .version = motion.version, .scratch = motion.scratch, .decode = motion.decode },
+    .{ .kind = .heights, .version = heights.version, .scratch = heights.scratch, .decode = heights.decode },
 };
 
 pub const head_bytes = 2;

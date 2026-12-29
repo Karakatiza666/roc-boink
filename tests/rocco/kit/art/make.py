@@ -1,5 +1,7 @@
 # Makes the source files of the packs of the test game Cove.roc: a red cube with a texture as
-# coin.glb, two short sounds, and a data file for the pack that loads later.
+# coin.glb, two short sounds, and a data file for the pack that loads later. It does not make
+# coin.texture: when the picture changes, take the output of `boink-pack picture colour` for the
+# second run of `Bake.runs`.
 # Usage: python3 -I tests/rocco/kit/art/make.py. The output is in git.
 import json, math, os, struct, zlib
 

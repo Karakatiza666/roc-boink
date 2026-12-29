@@ -133,6 +133,13 @@ muts = [
     ("no ring: WriteTexture after a use goes straight to the texture", G, "if (chunk == null and r.index < plan.first_use) {", "if (chunk == null) {", "no staging ring"),
     ("count: the copy of a list is not counted", G, "if (j.held == null) j.body.len else 0", "0", "one copy"),
     ("held: the service frees a held list", G, "return h.release(h.ctx, h.token);", "_ = h;", "released once"),
+    ("window: it goes with the handle of its surface", G, "        if (k.away) return;\n        defer", "        if (k.away) {\n            _ = g.handles.free(id);\n            return;\n        }\n        defer", "a window that"),
+    ("window: the new one shows no picture", G, "        switch (g.present1(sf)) {\n            .done, .again => {},", "        if (true) return;\n        switch (g.present1(sf)) {\n            .done, .again => {},", "a window that"),
+    ("window: the size of the new one is ignored", G, "if (w != sf.w or h != sf.h) g.surfaceResized(sf.name, w, h) else _ =", "_ =", "a window that"),
+    ("window: frame! does not wait for it", G, "if (g.known.get(sf.name)) |k| if (k.away) {", "if (g.known.get(sf.name)) |k| if (k.away and false) {", "a window that"),
+    ("window: the waits of frame! stay", G, "        defer g.answerFrames(id);\n", "", "a window that"),
+    ("window: a removed element leaves the wait of frame!", G, "if ((w.kind == 129 or w.kind == 130) and", "if (w.kind == 129 and", "a window that"),
+    ("window: target! does not wait for it", G, "if (!k.away or k.id != null) return g.shown", "return g.shown", "a window that"),
     # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
     ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),
     ("P: the canvas texture is not bound", P, "const t = e.refs.get(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),

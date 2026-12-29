@@ -58,7 +58,7 @@ step = |w, input| {
 	# A time that jumps after a pause would give more than 8 steps.
 	time = Frame.advance(w.clock, input.now_ns)
 	mouse = if (c.button_down(Primary)) "down" else "up"
-	{ ..w, turns: w.turns + 1, fingers, audio, faults, mouse, heard: input.mail.told(w.heard, |all, text| all.append(text)), clock: time.clock, steps: w.steps + time.steps.to_u64(), back: if (input.now_ns < w.clock.last_ns) w.back + 1 else w.back }
+	{ ..w, turns: w.turns + 1, drawn: w.drawn + w.surface.len(), fingers, audio, faults, mouse, heard: input.mail.told(w.heard, |all, text| all.append(text)), clock: time.clock, steps: w.steps + time.steps.to_u64(), back: if (input.now_ns < w.clock.last_ns) w.back + 1 else w.back }
 }
 
 out : Page.World -> Frame.Out

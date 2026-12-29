@@ -1,0 +1,11 @@
+# tests/dvui/apps/mixer.roc: each step holds long enough for mixer.py to hear it.
+wait 500
+click #play
+wait 2000
+expect text #log "playing"
+click #quiet
+wait 1500
+click #right
+wait 1500
+click #stop
+wait 1500
