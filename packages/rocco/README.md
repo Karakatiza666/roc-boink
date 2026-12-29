@@ -32,6 +32,8 @@ init! = |_, ctx| { kit: Kit.start!(ctx, spec, kit) }
 
 Give `loop` a name and a type, as above. A call of `Kit.loop` inside `App.{ .. }` runs in each turn and makes 7 more allocations.
 
+`Kit.loop` is the form that makes no list of the spec again. A turn of your own that names the spec, as in `Kit.turn(spec, k, i)`, `Kit.step` or `Kit.show`, makes the three lists of the `Game.Spec` (stores, phases, huds) again in each turn: 3 more allocations. So write one only for what no field of the spec does. `packages/lint` of rocconstein reports such a call of `Kit.turn` (L7).
+
 A phase of the game has the cells of a streamed world (`RoccoFrame.here`) and the answers of `read_buffer` (`RoccoFrame.readbacks`), which a physics world on the GPU needs.
 
 `Kit.status` is `Loading(part)`, `Ready` or `Failed(why)`. The game stands still until it is `Ready`. A file that fails to load is in `why` with its path. `Kit.restart!` tries again.
@@ -47,6 +49,7 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `models: Kit.draw_models` | draws models | a 3D picture gives `Failed` with the line to add. A 3D game without models writes `Kit.no_models` |
 | `packs: Kit.packs([Art.pack])` | loads packs, those in the list before it starts | a spec with `library`, or an image of a pack, gives `Failed` with the line to add. `Kit.want` puts it in `fault` |
 | `control: \|k, acts\| ..` | pauses the game or turns input contexts on, also in a pause | only the page can pause (`Kit.mode`) |
+| `told: \|k, text\| ..` | gets the texts that the page sends with `Frame.tell!`, for a button that starts the game | the texts are dropped |
 | `contexts: \|m, c\| ..` | turns contexts of the keys on and off from the controls of the frame, such as the pointer lock | the contexts are on as the keys declare them, or as `Kit.input` last set them |
 | `stream: { cells, zone, seed, lanes!, .. }` | has a world in cells (`stream` of rocconstein): the cells near the camera are loaded, and a step waits for those that the simulation needs. `lanes!: \|io\| RoccoWorker.open_cells!(io, hills, 2)` starts two workers, where `hills = RoccoWorker.cells(..)` is also in `services` of the app. `s.trouble()` says for how long a cell fails to load | the game has no cells |
 | `ground: Kit.ground(conf)` in `stream` | draws the cells as land (`terrain`), with `s.terrain()` in `show` | `s.terrain()` stops the game with a message |
