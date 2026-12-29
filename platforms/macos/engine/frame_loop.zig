@@ -166,10 +166,9 @@ pub fn serviceEvent(e: jobs.Event) void {
     }) catch outOfMemory();
 }
 
-/// `Frame.tell!`: the next turn gets the text, and a loop that is `Idle` runs again.
+/// `Frame.tell!`: the next turn gets the text. Its handler wakes a loop that is `Idle` (`wrote`).
 fn tellGame(text: []const u8) void {
     records.putReadback(&mail, gpa, page_port, 0, m.frame, 200, text) catch outOfMemory();
-    m.wrote();
 }
 
 /// The posts of the list of vsync turn `frame` or of an arrival turn after it.

@@ -8,7 +8,7 @@ mkdir -p "$W/bin" "$W/files/pictures"
 for n in xcrun codesign plutil; do ln -s "$PWD/tests/ios/fake_xcode.py" "$W/bin/$n"; done
 echo grey > "$W/files/pictures/grey.png"
 for n in host engine anim media gpu wgpu; do echo $n > "$W/$n.a"; done
-export PATH=$W/bin:$PATH FAKE_LOG=$W/log FAKE_SWIFT=6.2 BOINK=/bin/true
+export PATH=$W/bin:$PATH FAKE_LOG=$W/log FAKE_SWIFT=6.2 BOINK=/usr/bin/true
 export IOS_HOST_LIB=$W/host.a IOS_ENGINE_LIB=$W/engine.a IOS_ANIM_LIB=$W/anim.a IOS_MEDIA_LIB=$W/media.a IOS_GPU_LIB=$W/gpu.a IOS_WGPU_LIB=$W/wgpu.a
 mkdir -p zig-out/ios
 [ -f zig-out/ios/wgpu-native.md ] || { echo "the licenses of wgpu-native" > zig-out/ios/wgpu-native.md; trap 'rm -rf "$W" zig-out/ios/wgpu-native.md' EXIT; }

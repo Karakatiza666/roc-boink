@@ -11,6 +11,8 @@ struct GpuSurfaceBox: View {
 
     var body: some View {
         GpuSurface(name: node.attrs["name"] ?? "")
+            // It grows only at a side that touches the edge of the safe area. The box of the element keeps its size.
+            .ignoresSafeArea(.container, edges: LiveApp.fullscreen ? .all : [])
             .frame(minWidth: 0, maxWidth: .infinity)
             .frame(height: node.attrs["height"] == nil ? 200 : nil)
     }
@@ -35,7 +37,7 @@ private struct GpuSurface: UIViewRepresentable {
 }
 
 final class GpuSurfaceView: UIView {
-    /// The view of each name. A new element of a name replaces the old one, whose later `drop` must not take the new surface with it.
+    /// The view of each name. A new view of a name replaces the old one, whose later `drop` must not take the surface with it.
     private static var owners: [String: GpuSurfaceView] = [:]
     /// The app is hidden: no view has a layer in the engine.
     private static var away = false
@@ -93,7 +95,12 @@ final class GpuSurfaceView: UIView {
         let mine = GpuSurfaceView.owners[name] === self
         if mine, let sent, sent.width == width, sent.height == height { return }
         let what: UInt32 = mine && sent != nil ? 1 : 0
-        if !mine { GpuSurfaceView.owners[name]?.drop() }
+        if !mine, let old = GpuSurfaceView.owners[name] {
+            // Another view of this name: the engine lets go of its layer and keeps the surface.
+            old.sent = nil
+            old.ofFrameLoop = false
+            send(name, nil, 0, 0, 0)
+        }
         GpuSurfaceView.owners[name] = self
         sent = (width, height)
         send(name, Unmanaged.passUnretained(layer).toOpaque(), width, height, what)

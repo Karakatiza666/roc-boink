@@ -2202,6 +2202,12 @@ test "a frame list presents: a surface that is outdated, lost, late, resized or 
     try w.counts(7, 4, 4);
 }
 
+/// The answer of `ticket`, which the jobs queued before now must give.
+fn answered(s: *gpu.Service, ticket: u64) !gpu.Answer {
+    s.sync();
+    return s.take(ticket) orelse error.NoAnswer;
+}
+
 /// `Shown` whose window the system took.
 fn away(fake: *gpu.FakeSurface) !?Shown {
     var w = try Shown.init(fake) orelse return null;
@@ -2249,12 +2255,11 @@ test "a window that comes back with another size: the surface and its follow! te
     const wait = try s.submit(129, w.id, "8\t4", "", 0);
     s.surfaceReady("board", .none, 0, 0);
     s.surfaceReady("board", .{ .fake = &fake }, 4, 8);
-    var a = s.wait(wait);
+    var a = try answered(s, wait);
     defer a.deinit(gpa);
     try expectStatus(200, &a);
     try std.testing.expectEqualStrings("4\t8", a.text[0..3]);
     try std.testing.expectEqual([2]u32{ 4, 8 }, fake.size);
-    s.sync();
     // The present of the last picture.
     try w.counts(1, 1, 2);
     var l = try List.init();
@@ -2280,7 +2285,7 @@ test "a window that is away: frame! waits for the next one, and ends with the el
             .gone => s.surfaceGone("board"),
             .canceled => s.cancel(wait),
         }
-        var a = s.wait(wait);
+        var a = try answered(s, wait);
         defer a.deinit(gpa);
         try expectStatus(switch (how) {
             .back => 200,
@@ -2288,7 +2293,6 @@ test "a window that is away: frame! waits for the next one, and ends with the el
             .lost => 11,
             .canceled => 2,
         }, &a);
-        s.sync();
         try w.counts(if (how == .back) 2 else 1, if (how == .back) 2 else 1, if (how == .back) 2 else 1);
     }
 }
@@ -2304,7 +2308,7 @@ test "a window that is away before the first target!: the app waits for it" {
     s.sync();
     try std.testing.expect(s.take(wait) == null);
     s.surfaceReady("board", .{ .fake = &fake }, 6, 4);
-    _ = try made(s.wait(wait));
+    _ = try made(try answered(s, wait));
     try std.testing.expectEqual([2]u32{ 6, 4 }, fake.size);
 }
 

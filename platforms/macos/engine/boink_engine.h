@@ -306,7 +306,10 @@ void boink_engine_work_done(void);
  * outside the engine. `what` 0: the element `name` is laid out with `native` (an ANativeWindow
  * on Android, a CAMetalLayer on macOS and iOS; NULL: no window) at `w` x `h` device pixels; 1: its new
  * size; 2: it goes, and the call returns when the GPU thread has let go of `native` (then
- * release it). */
+ * release it). 0 again with NULL and size 0: the system took the window and the element stays. The
+ * call returns when the GPU thread has let go of the old window. The surface keeps its handle and
+ * its picture, and the frame loop stops. 0 again with another window: the surface goes on there, and
+ * the call does not wait. */
 void boink_engine_gpu_surface(const uint8_t *name, size_t name_len, void *native, uint32_t w, uint32_t h,
                               uint32_t what);
 

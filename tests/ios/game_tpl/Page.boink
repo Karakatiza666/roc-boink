@@ -88,7 +88,7 @@ kept! = |io| {
 }
 </script>
 
-<column spacing={4} padding={All(8)}>
+<column spacing={4}>
 	<gpu-surface id="screen" name="screen" height={Fixed(120)} />
 	<row spacing={4}>
 		<button onclick={|_, ctx| ctx.run!(setup!)}>setup</button>

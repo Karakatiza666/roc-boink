@@ -73,7 +73,7 @@ class App:
 
     def shot(self, name):
         path = f"{self.out}/{name}.bmp"
-        simctl("io", "booted", "screenshot", "--type=bmp", path)
+        simctl("io", "booted", "screenshot", "--mask=ignored", "--type=bmp", path)
         picture = Picture(path)
         subprocess.run(["sips", "-s", "format", "png", "-Z", "900", path, "--out", path[:-3] + "png"], stdout=subprocess.DEVNULL)
         os.remove(path)
@@ -121,6 +121,7 @@ def red_surface(app, name, state):
     picture, want = app.shot(name), state["w"] * state["h"] * state["scale"] ** 2
     got = picture.red()
     check(0.9 * want < got < 1.1 * want, f"{name}: the screen shows the red picture of the game: {got} pixels, the surface has {want}")
+    return picture
 
 
 def game(out, fingers):
@@ -133,8 +134,10 @@ def game(out, fingers):
     print("     " + first)
     check("faults 0;" in first and "back 0 " in first, "the lists of the game have no fault, and the time does not go back")
     check(g2["shown"] > g1["shown"] >= 0 and g2["taken"] > g1["taken"], f"the pictures are presented: taken {g2['taken']}, shown {g2['shown']}, frames {g2['frames']}")
-    red_surface(app, "start", g2)
-    check(g2["y"] >= g2["top"] > 0, f"the surface is under the status bar: y {g2['y']}, safe area {g2['top']}")
+    screen = red_surface(app, "start", g2)
+    wide, high = screen.w // g2["scale"], abs(screen.h) // g2["scale"]
+    place = lambda g: (g["x"], g["y"], g["w"], g["h"])
+    check(g2["top"] > 0 and place(g2) == (0, 0, wide, 120 + g2["top"]), f"full screen: the surface goes on to the top of the screen: {place(g2)}, safe area {g2['top']}")
     for k in range(5, 10):
         app.step(k)
     text = app.step(10)
@@ -154,7 +157,7 @@ def game(out, fingers):
     check("sound running" in text, "the sound runs")
     check(any("the sound is here" in l for l in app.lines), "the audio session is active")
     land = app.game(12)
-    check(land["w"] > g2["w"] and land["left"] > 0 and land["x"] >= land["left"], f"landscape: the surface is {land['w']} wide at {land['x']}, inside of the safe area {land['left']}")
+    check(land["left"] > 0 and place(land) == (0, 0, high, 120 + land["top"]), f"landscape: it goes on to both sides: {place(land)}, safe area {land['left']}")
     port = app.game(14)
     check((port["w"], port["h"]) == (g2["w"], g2["h"]), "portrait again: the first size")
     # The state after a step is 1.1 s after it, and the next step starts 1.5 s after it.
@@ -231,6 +234,7 @@ def gpu(out, fingers):
     check(re.search(r"one surface; \d+x\d+; framed", got) is not None, "surface: " + got[-60:])
     g, picture = app.game(4), app.shot("gradient")
     s = g["scale"]
+    check(g["y"] >= g["top"] > 0, f"without --fullscreen the surface is under the status bar: y {g['y']}, safe area {g['top']}")
     a, b = picture.at((g["x"] + 2) * s, (g["y"] + 2) * s), picture.at((g["x"] + g["w"] - 3) * s, (g["y"] + g["h"] - 3) * s)
     check(a[0] < 60 and a[1] < 60 and b[0] > 190 and b[1] > 190 and all(90 < p[2] < 170 for p in (a, b)), f"the screen shows the gradient: {a} to {b}, shown {g['shown']}")
     got = app.step(11)

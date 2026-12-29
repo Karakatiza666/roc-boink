@@ -6,8 +6,9 @@ import UIKit
 @main struct LiveApp: App {
     @Environment(\.scenePhase) private var phase
     private let host = LiveHost.shared
-    /// `ios.sh link --fullscreen`: no status bar and no home indicator. The page stays in the safe area.
-    private static let fullscreen = Bundle.main.object(forInfoDictionaryKey: "BoinkFullscreen") as? Bool ?? false
+    /// `ios.sh link --fullscreen`: no status bar and no home indicator. A `gpu-surface` at the edge of the safe area goes on to the
+    /// edge of the window, and the rest of the page stays in the safe area.
+    static let fullscreen = Bundle.main.object(forInfoDictionaryKey: "BoinkFullscreen") as? Bool ?? false
 
     init() {
         let host = LiveHost.shared
@@ -41,9 +42,15 @@ struct LiveRoot: View {
     let host: LiveHost
     @Environment(\.colorScheme) private var scheme
 
+    /// The palette of the root element, for the space around the page.
+    private var palette: PaletteColors {
+        guard case .palette(let entries)? = host.page?.prop("palette") else { return .standard }
+        return PaletteColors.standard.merged(entries)
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Style.token("surface", .standard, dark: scheme == .dark).ignoresSafeArea()
+            Style.token("surface", palette, dark: scheme == .dark).ignoresSafeArea()
             if let page = host.page { ScreenView(node: page).onAppear { Alerts.start() } }
             if !host.devError.isEmpty { DevBanner(text: host.devError).ignoresSafeArea(edges: .bottom) }
         }
