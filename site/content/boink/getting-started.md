@@ -14,7 +14,7 @@ tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 
 Write `/boink` after the name of the repository, because without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
 
-Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`.
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-28`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`.
 
 ## Make an app
 

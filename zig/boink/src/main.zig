@@ -2382,10 +2382,21 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         res.stdout = @constCast(if (ctx.site != null and !ctx.site.?.dev) "The code is that of the last build: roc did not run.\n" else "");
         res.stderr = &.{};
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stdout));
-    try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stderr));
+    var out = try translate(ctx, &st, res.stdout);
+    const err_out = try translate(ctx, &st, res.stderr);
+    // `roc build` gives its count on stdout and the reports on stderr.
+    const less_e = reports(res.stderr, "\u{2717}") -| reports(err_out, "\u{2717}");
+    const less_w = reports(res.stderr, "\u{25cf}") -| reports(err_out, "\u{25cf}");
+    if (less_e + less_w > 0) if (try recountBuild(ctx.a, out, less_e, less_w)) |text| {
+        out = text;
+    };
+    try Io.File.stdout().writeStreamingAll(ctx.io, out);
+    try Io.File.stderr().writeStreamingAll(ctx.io, err_out);
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
-    const code = try rocCode(ctx, res.term);
+    const said = try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr });
+    const left = try std.mem.concat(ctx.a, u8, &.{ out, "\n", err_out });
+    var code = try rocCode(ctx, res.term);
+    if (code == 2 and aliasesOnly(said, left)) code = 0;
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
@@ -2395,9 +2406,9 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         if (b.errors > 0) return 1;
     }
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.target == &schemam.html) {
-        const said = try sitem.checkWww(ctx.a, ctx.io, app_dir);
-        try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
-        if (said.errors > 0) return 1;
+        const www = try sitem.checkWww(ctx.a, ctx.io, app_dir);
+        try Io.File.stderr().writeStreamingAll(ctx.io, www.text);
+        if (www.errors > 0) return 1;
     }
     if (!std.mem.eql(u8, sub, "run")) return code;
     // roc check exits 2 for warnings only; roc run runs the app then too.
@@ -3791,7 +3802,8 @@ fn wroteFor(gen_src: []const u8, n: u32, source: []const u8) ?struct { line: u32
 /// The translated report with each report at most once: a call that boink writes two
 /// times (a directive value in the view and in the op list) gives two equal reports at
 /// one template place. The summary line counts the reports that stay.
-fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
+fn dedupe(a: std.mem.Allocator, raw: []const u8) ![]u8 {
+    const text = try noHeaderExcerpt(a, raw);
     const head = dash ++ dash ++ " "; // a report header or the summary line (file names may be .boink)
     var blocks: std.ArrayList([]const u8) = .empty; // from a head line to the next one
     var start: usize = 0;
@@ -3808,7 +3820,8 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
     // JF5: of two reports of one `{#match}` pattern (`sameSpot`), the one on the key hole stays;
     // the accessor's (its excerpt has the case guard `boink_c ==`) goes.
     const gone = try a.alloc(bool, blocks.items.len);
-    @memset(gone, false);
+    for (blocks.items, gone) |b, *g| g.* = moduleAlias(b);
+    try unresolvedToo(a, blocks.items, gone);
     try loadUses(a, blocks.items, gone);
     for (blocks.items, 0..) |x, i| for (blocks.items[i + 1 ..], i + 1..) |y, j| {
         const fx = x[0 .. std.mem.indexOfScalar(u8, x, '\n') orelse x.len];
@@ -3841,6 +3854,112 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
         try o.appendSlice(a, b);
     }
     return o.toOwnedSlice(a);
+}
+
+/// The reports of `text` with this mark: a cross for an error, a disc for a warning.
+fn reports(text: []const u8, mark: []const u8) u32 {
+    var n: u32 = 0;
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |l| {
+        const lead = dash ++ dash ++ " ";
+        if (std.mem.startsWith(u8, l, lead) and std.mem.startsWith(u8, l[lead.len..], mark)) n += 1;
+    }
+    return n;
+}
+
+/// `text` with a first line `0 errors and 9 warnings found in 2s ...` of `less_e` errors and
+/// `less_w` warnings less, or null when it does not start with one.
+fn recountBuild(a: std.mem.Allocator, text: []const u8, less_e: u32, less_w: u32) !?[]u8 {
+    const found = " found in ";
+    const at = std.mem.indexOf(u8, text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len], found) orelse return null;
+    var it = std.mem.tokenizeScalar(u8, text[0..at], ' ');
+    const e = (std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null) -| less_e;
+    if (!std.mem.startsWith(u8, it.next() orelse return null, "error")) return null;
+    if (!std.mem.eql(u8, it.next() orelse return null, "and")) return null;
+    const w = (std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null) -| less_w;
+    return try std.fmt.allocPrint(a, "{d} error{s} and {d} warning{s}{s}", .{ e, if (e == 1) "" else "s", w, if (w == 1) "" else "s", text[at..] });
+}
+
+/// `text` without the parts "It gets that type from here:" that show the first line of a generated
+/// module. Roc has no better place for the type (nightly-2026-12-28), and that line tells nothing.
+fn noHeaderExcerpt(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    const lead = "It gets that type from here:\n\n## Generated by boink from ";
+    if (std.mem.indexOf(u8, text, lead) == null) return text;
+    var o: std.ArrayList(u8) = .empty;
+    var p: usize = 0;
+    while (std.mem.indexOfPos(u8, text, p, lead)) |at| {
+        const end = "\n^\n\n";
+        const e = std.mem.indexOfScalarPos(u8, text, at + lead.len, '\n') orelse break;
+        if (!std.mem.startsWith(u8, text[e..], end)) {
+            try o.appendSlice(a, text[p..e]);
+            p = e;
+            continue;
+        }
+        try o.appendSlice(a, text[p..at]);
+        p = e + end.len;
+    }
+    try o.appendSlice(a, text[p..]);
+    return o.toOwnedSlice(a);
+}
+
+/// A mistake in a value of the template leaves its type open, and then Roc also reports each call
+/// that boink wrote for the value ("never resolved to a concrete type"). These go when there is
+/// another error, which is the one to repair.
+fn unresolvedToo(a: std.mem.Allocator, blocks: []const []const u8, gone: []bool) !void {
+    const open = try a.alloc(bool, blocks.len);
+    var other = false;
+    for (blocks, open) |b, *u| {
+        const flat = try std.mem.replaceOwned(u8, a, b, "\n", " ");
+        u.* = std.mem.indexOf(u8, b, "\nboink wrote the code below") != null and std.mem.indexOf(u8, flat, " never resolved to a concrete type,") != null;
+        const lead = dash ++ dash ++ " \u{2717} ";
+        if (std.mem.startsWith(u8, b, lead) and !u.*) other = true;
+    }
+    if (other) for (open, gone) |u, *g| {
+        if (u) g.* = true;
+    };
+}
+
+/// The warning `type shadowed` for a type with the name of its module, as `Vec3.Vec3`: the module
+/// `Vec3 := [].{ Vec3 : { ... } }` hides nothing that an author can name in another way. Packages
+/// have it, so it would show at each build of an app that uses them. The same for an alias
+/// `Sheet : Sheet.Data` after `import Sheet`, and for the alias `Row : Rows.Row` that boink writes
+/// above the module `Rows` for a type of its script.
+fn moduleAlias(block: []const u8) bool {
+    const lead = dash ++ dash ++ " \u{25cf} type shadowed ";
+    const first = block[0 .. std.mem.indexOfScalar(u8, block, '\n') orelse block.len];
+    if (!std.mem.startsWith(u8, first, lead)) return false;
+    const said = "\nThe type ";
+    const at = (std.mem.indexOf(u8, block, said) orelse return false) + said.len;
+    const name = block[at .. std.mem.indexOfScalarPos(u8, block, at, ' ') orelse return false];
+    if (std.mem.indexOf(u8, block, "\nimport ") != null) {
+        var it = std.mem.splitScalar(u8, block, '\n');
+        while (it.next()) |l| {
+            if (std.mem.startsWith(u8, l, name) and std.mem.startsWith(u8, l[name.len..], " : ") and std.mem.startsWith(u8, l[name.len + 3 ..], name) and
+                std.mem.startsWith(u8, l[2 * name.len + 3 ..], ".")) return true;
+        }
+    }
+    const from = "\nThe outer type was declared in";
+    if (std.mem.indexOf(u8, block, from)) |o| {
+        const outer = std.mem.trimStart(u8, block[o + from.len ..], " \n");
+        const stem = std.fs.path.basenamePosix(outer[0 .. std.mem.indexOf(u8, outer, ".roc:") orelse 0]);
+        var it = std.mem.splitScalar(u8, outer, '\n');
+        if (stem.len > 0) while (it.next()) |l| {
+            // `<name> : <stem>.<name>`
+            if (l.len == 2 * name.len + stem.len + 4 and std.mem.startsWith(u8, l, name) and std.mem.startsWith(u8, l[name.len..], " : ") and
+                std.mem.startsWith(u8, l[name.len + 3 ..], stem) and l[name.len + 3 + stem.len] == '.' and std.mem.endsWith(u8, l, name)) return true;
+        };
+    }
+    const path = first[(std.mem.lastIndexOfScalar(u8, first, ' ') orelse return false) + 1 ..];
+    const file = std.fs.path.basenamePosix(path);
+    const dot = std.mem.indexOf(u8, file, ".roc:") orelse return false;
+    // The report names the file a second time for the outer type: it is the one of the module.
+    const same = path[0 .. path.len - (file.len - dot - ".roc:".len)];
+    return std.mem.eql(u8, file[0..dot], name) and std.mem.count(u8, block, same) == 2;
+}
+
+/// Every warning of roc's output `raw` was a `moduleAlias`: `left` is the output without them.
+fn aliasesOnly(raw: []const u8, left: []const u8) bool {
+    return std.mem.indexOf(u8, raw, "\u{25cf} type shadowed ") != null and std.mem.indexOf(u8, left, dash ++ dash ++ " \u{25cf} ") == null and std.mem.indexOf(u8, left, "\u{2717}") == null;
 }
 
 /// A private name that the template names is also in code that boink wrote (the accessors of a
@@ -4041,9 +4160,9 @@ test "deepen: a package header's paths get ../../ too (GM1, a local package's co
 
 test "deepen: a roc pin stays as it is, in an app header and in a package header (B5)" {
     const a = std.testing.allocator;
-    const app = try deepen(a, "app [main!] {\n\tpf: platform \"../p/main.roc\",\n\troc: \"nightly-2026-12-16-0107675\",\n\trc: \"0.1.0\",\n}\n");
+    const app = try deepen(a, "app [main!] {\n\tpf: platform \"../p/main.roc\",\n\troc: \"nightly-2026-12-28-23ebd0a\",\n\trc: \"0.1.0\",\n}\n");
     defer a.free(app);
-    try std.testing.expectEqualStrings("app [main!] {\n\tpf: platform \"../../../p/main.roc\",\n\troc: \"nightly-2026-12-16-0107675\",\n\trc: \"../../0.1.0\",\n}\n", app);
+    try std.testing.expectEqualStrings("app [main!] {\n\tpf: platform \"../../../p/main.roc\",\n\troc: \"nightly-2026-12-28-23ebd0a\",\n\trc: \"../../0.1.0\",\n}\n", app);
     const pkg = try deepenBy(a, "package [A] { core: \"../c/main.roc\", roc:\"0.1.0\" }\n", "../../");
     defer a.free(pkg);
     try std.testing.expectEqualStrings("package [A] { core: \"../../../c/main.roc\", roc:\"0.1.0\" }\n", pkg);
@@ -4622,6 +4741,67 @@ test "header and reheader keep the width" {
     try std.testing.expect(std.mem.endsWith(u8, r2, "── a/very/long/path/to/the/template/file/TodoMvc.boink:77:52"));
     const s = header("── 1 error and 0 warnings ──── ex/.boink/app/app.roc").?;
     try std.testing.expect(s.line == null);
+}
+
+test "dedupe: no warning for a type with the name of its module" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const says = "── ● type shadowed ──── {s}:11:2\n\nThe type {s} shadows a type from an outer scope.\n\nThis may make the outer type inaccessible in this scope.\n\nThe outer type was declared in {s}:1:1.\n\n";
+    const vec = try std.fmt.allocPrint(a, says, .{ "../math/Vec3.roc", "Vec3", "../math/Vec3.roc" });
+    const quat = try std.fmt.allocPrint(a, says, .{ "Quat.roc", "Quat", "Quat.roc" });
+    const sum = "── 0 errors and 2 warnings ──────── app.roc\n";
+    const none = "── 0 errors and 0 warnings ──────── app.roc\n";
+    const raw = try std.mem.concat(a, u8, &.{ vec, quat, sum });
+    const got = try dedupe(a, raw);
+    try std.testing.expectEqualStrings(none, got);
+    try std.testing.expect(aliasesOnly(raw, got));
+    // An alias to a type of an import with its name goes too.
+    const book = "── ● type shadowed ──── Book.roc:117:2\n\nThe type Sheet shadows a type from an outer scope.\n\nSheet : Sheet.Data\n^^^^\n\nThe outer type was declared in Book.roc:3:1.\n\nimport Sheet\n^^^^\n\n";
+    const both_kinds = try std.mem.concat(a, u8, &.{ vec, book });
+    try std.testing.expectEqualStrings("", try dedupe(a, both_kinds));
+    try std.testing.expectEqual(@as(u32, 2), reports(both_kinds, "\u{25cf}"));
+    try std.testing.expectEqual(@as(u32, 0), reports(both_kinds, "\u{2717}"));
+    const built = "0 errors and 3 warnings found in 26.5s while successfully building:\n\n    ./app.wasm\n";
+    try std.testing.expectEqualStrings("0 errors and 1 warning found in 26.5s while successfully building:\n\n    ./app.wasm\n", (try recountBuild(a, built, 0, 2)).?);
+    try std.testing.expectEqual(null, try recountBuild(a, "The app found in 2s\n", 0, 2));
+    const hides = try std.mem.replaceOwned(u8, a, book, "Sheet : Sheet.Data", "Sheet : { w : U32 }");
+    try std.testing.expectEqualStrings(hides, try dedupe(a, hides));
+    // Another type of the module, an outer type of another file, and another warning stay.
+    for ([_][3][]const u8{ .{ "Vec3.roc", "Unit", "Vec3.roc" }, .{ "Vec3.roc", "Vec3", "Other.roc" } }) |c| {
+        const kept = try std.fmt.allocPrint(a, says, .{ c[0], c[1], c[2] });
+        const both = try std.mem.concat(a, u8, &.{ vec, kept, sum });
+        const left = try dedupe(a, both);
+        try std.testing.expectEqualStrings(try std.mem.concat(a, u8, &.{ kept, "── 0 errors and 1 warning ───────── app.roc\n" }), left);
+        try std.testing.expect(!aliasesOnly(both, left));
+    }
+    const failed = "── ✗ type mismatch ──── app.roc:5:4\n\nNo.\n\n";
+    try std.testing.expect(!aliasesOnly(try std.mem.concat(a, u8, &.{ vec, failed }), try dedupe(a, try std.mem.concat(a, u8, &.{ vec, failed }))));
+}
+
+test "dedupe: the alias of boink, follow-up errors and the first line of a generated module" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const alias = "── ● type shadowed ──── app/Rows.boink:4:1\n\nThe type Row shadows a type from an outer scope.\n\nRow : { id : Str }\n^^^^\n\nThe outer type was declared in\napp/Rows.roc:9:1.\n\nRow : Rows.Row\n^^^^\n\n";
+    try std.testing.expectEqualStrings("", try dedupe(a, alias));
+    // An alias to a type of another module, or with another name, stays.
+    for ([_][]const u8{ "Row : Cell.Row", "Row : Rows.Raw", "Row : Rows.Rows" }) |line| {
+        const kept = try std.mem.replaceOwned(u8, a, alias, "Row : Rows.Row", line);
+        try std.testing.expectEqualStrings(kept, try dedupe(a, kept));
+    }
+    const open = "── ✗ missing method ──── S.boink:9:4\n\n<p>{t}</p>\n\nboink wrote the code below for this `text` (S.roc:56:4):\n\nThis to_str call is on a value of type a, which never resolved to a concrete\ntype, so it has no to_str method.\n\n";
+    const first = "── ✗ type mismatch ──── S.boink:7:4\n\nNo.\n\n";
+    const warns = "── ● unused variable ──── S.boink:7:4\n\nx\n\n";
+    try std.testing.expectEqualStrings(first ++ "── 1 error and 0 warnings ───────── app.roc\n", try dedupe(a, first ++ open ++ "── 2 errors and 0 warnings ──────── app.roc\n"));
+    // It stays when it is the only error, and when the author wrote the call.
+    try std.testing.expectEqualStrings(warns ++ open, try dedupe(a, warns ++ open));
+    const own = try std.mem.replaceOwned(u8, a, open, "boink wrote the code below for this `text` (S.roc:56:4):\n\n", "");
+    const with_own = try std.mem.concat(a, u8, &.{ first, own });
+    try std.testing.expectEqualStrings(with_own, try dedupe(a, with_own));
+    const here = "It gets that type from here:\n\n";
+    try std.testing.expectEqualStrings("A\n\nOther code\n", try dedupe(a, "A\n\n" ++ here ++ "## Generated by boink from S.boink. Do not edit: edit S.boink.\n^\n\nOther code\n"));
+    try std.testing.expectEqualStrings(here ++ "x = 1\n^\n\n", try dedupe(a, here ++ "x = 1\n^\n\n"));
 }
 
 test "dedupe: equal reports once, the summary recounted at its width" {

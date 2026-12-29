@@ -2334,8 +2334,8 @@ pub const HostWsArgs = extern struct {
 // Platform Type Aliases
 
 pub const HostCall = __AnonStruct_9106d6e78a7e5106;
-pub const HostSettleArg1 = Template;
-pub const TemplateOps = __AnonStruct_abc85d7b07eebe63;
+pub const HostSettleArg1 = *Template;
+pub const TemplateOps = RocList(__AnonStruct_abc85d7b07eebe63);
 pub const HostWs = __AnonStruct_9106d6e78a7e5106;
 pub const Fork_join_for_host = __AnonStruct_22ff8545eaaefe89;
 pub const Fork_join_for_hostJoinResult = TryType73;

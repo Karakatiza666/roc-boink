@@ -71,7 +71,7 @@ def copied(source, target, extra):
 
 
 def unedited():
-    r = subprocess.run([roc, "test", os.path.join("tests", "rocco", "kit", "main.roc")], capture_output=True, text=True)
+    r = subprocess.run(["scripts/roc-ok.sh", roc, "test", os.path.join("tests", "rocco", "kit", "main.roc")], capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit((r.stdout + r.stderr)[-4000:] + "\nrocco mutants: the tests fail with no mutant")
 
@@ -90,7 +90,7 @@ for i, (name, f, old, new) in enumerate(muts):
         continue
     open(path, "w").write(text.replace(old, new))
     try:
-        r = subprocess.run([roc, "test", os.path.join(d, "kit", "main.roc")], capture_output=True, text=True, timeout=300)
+        r = subprocess.run(["scripts/roc-ok.sh", roc, "test", os.path.join(d, "kit", "main.roc")], capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         print("TIMEOUT:", name)
         continue

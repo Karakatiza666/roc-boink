@@ -37,6 +37,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 root=$PWD
+. scripts/roc-env.sh
 
 exe=; win=
 case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) exe=.exe; win=1 ;; esac
@@ -120,11 +121,11 @@ open(p, "w", encoding="utf-8", newline="").write(s.replace(old, new))
 
 # build CASE [DIR]: boink build of the copy to wasm (the check platform).
 build() {
-	limit 400 "$boink" build --roc="$roc" --opt=dev --target=wasm32 --wasm-stack-size=1048576 \
+	with_diagram_roc "${2:-$out/$1}" limit 400 "$boink" build --roc="$roc" --opt=dev --target=wasm32 --wasm-stack-size=1048576 \
 		--output="$out/$1.wasm" "${2:-$out/$1}/app.roc" > "$out/$1.log" 2>&1
 }
 check() {
-	limit 400 "$boink" check --roc="$roc" "$out/$1/app.roc" > "$out/$1.log" 2>&1
+	with_diagram_roc "$out/$1" limit 400 "$boink" check --roc="$roc" "$out/$1/app.roc" > "$out/$1.log" 2>&1
 }
 # built CASE [DIR]: build, and the wasm is there.
 built() { build "$@" && [ -s "$out/$1.wasm" ]; }

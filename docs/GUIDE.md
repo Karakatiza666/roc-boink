@@ -129,7 +129,7 @@ In its own file, each block and the markup use the names of the other block with
 | A load (`user = users.at(id).from(get_user!)`) in `<script public>` | The error LOAD EXPORT: a load is private to its file. Move it to the `<script>` |
 | Another file, also a `.roc` file, names a load | The error LOAD EXPORT. Read the cache of the load with `.at(..)`, declare a load on it there, or export a function of its state from `<script public>`: `user_state = \|m\| user(m)` |
 
-A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-16, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
+A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-28, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
 
 ### Private types
 
@@ -3950,6 +3950,7 @@ build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.
 | Errors | MERMAID at the line in the `.md` file. When no one line is the cause (two faults), it is at the first line of the block, and the message says so. To show the source, give the block another language, such as `text` |
 | Name | `accTitle:` is the name of the diagram (`role="img"`), else its kind. `accDescr:` is its description |
 | Look | A white background with the default Mermaid colors, also on a dark page. A wide diagram shrinks to the width of the page |
+| Roc | The packages that draw (roc-graph-layout 0.5.0) do not compile with the Roc of this version. Give boink Roc nightly-2026-12-16-0107675 for the plugins: `BOINK_PLUGIN_ROC=/path/to/roc boink build app.roc`. The app is still built with the Roc of its header. The variable goes for all plugins of the app |
 | Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
 | Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 13 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
 

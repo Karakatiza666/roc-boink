@@ -6,5 +6,5 @@
 package
 	[BoinkPlugin, Build, Npm, Web]
 	{
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 	}

@@ -45,11 +45,12 @@ if [ "$("$boink" --version)" = "boink $(scripts/zon-version.sh)" ]; then echo "P
 # The templates of the examples, the tutorial, `boink new`, the editors and tests/release are in the
 # new form (SCRIPT_MODULE_DESIGN 6.1). Cases of tests/boink may keep a private alias on purpose.
 if out=$("$boink" migrate --check examples templates tutorial editors tests/release 2>&1); then echo "PASS boink migrate --check"; else echo "FAIL boink migrate --check"; printf '%s\n' "$out" | grep -v 'no app.roc here' | head -20; fail=1; fi
-# roc check reports errors with exit 0: read its summary.
+# roc check reports errors with exit 0: read its summary. The warning `type shadowed` is allowed
+# (scripts/roc-ok.sh): boink writes `Row : Rows.Row` above a module `Rows` with a type `Row`.
 roc_check() {
-  local out
-  out=$(timeout 300 "$roc" check $ROC_LOWER "$1" 2>&1)
-  if printf '%s\n' "$out" | grep -q '^No errors found'; then
+  local out status
+  out=$(scripts/roc-ok.sh timeout 300 "$roc" check $ROC_LOWER "$1" 2>&1); status=$?
+  if [ $status -eq 0 ] && printf '%s\n' "$out" | grep -qE '^No errors found|^── 0 errors and '; then
     echo "PASS roc check $1"
   else
     echo "FAIL roc check $1"; printf '%s\n' "$out" | head -40; fail=1
@@ -70,7 +71,7 @@ roc_check_clean() {
 roc_test() {
   local out
   grep -q '^expect' "$1" || return 0
-  if out=$(timeout 300 "$roc" test $ROC_LOWER "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
+  if out=$(scripts/roc-ok.sh timeout 300 "$roc" test $ROC_LOWER "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
     echo "PASS roc test $1"
   else
     echo "FAIL roc test $1"; printf '%s\n' "$out" | tail -40; fail=1
@@ -210,7 +211,7 @@ for dir in examples/*/ examples/macos/*/ examples/android/*/ examples/ios/*/; do
       echo "FAIL explain of $f (the scope check)"; printf '%s\n' "$scope" | head -12; fail=1
     fi
   done
-  out=$(timeout 300 "$boink" check --roc="$roc" "${dir}app.roc" 2>&1)
+  out=$(with_diagram_roc "$dir" timeout 300 "$boink" check --roc="$roc" "${dir}app.roc" 2>&1)
   if printf '%s\n' "$out" | grep -q '^No errors found'; then
     echo "PASS boink check ${dir}app.roc"
   else

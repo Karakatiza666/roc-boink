@@ -31,14 +31,14 @@ bad=0
 # crashes at random: one retry then.
 for attempt in 1 2; do
 	status=0
-	"$roc" test -j1 $ROC_LOWER --no-cache tests/rocco/particles/main.roc > "$work/particles.txt" 2>&1 || status=$?
+	scripts/roc-ok.sh "$roc" test -j1 $ROC_LOWER --no-cache tests/rocco/particles/main.roc > "$work/particles.txt" 2>&1 || status=$?
 	[ "$attempt" = 1 ] && grep -q 'in the Roc compiler' "$work/particles.txt" || break
 done
 # A case that crashes, or a module that does not compile, must not pass as fewer cases.
 [ "$status" = 0 ] || { grep -v 'CASE {' "$work/particles.txt" | tail -40 >&2; echo "rocco-web: roc test of particles failed ($status)" >&2; exit 1; }
 timeout 200 "$node" .tmp/rocconstein/tests/gpu/run.mjs "$root" "$work/particles.txt" || bad=1
 
-"$roc" test -j1 $ROC_LOWER --no-cache tests/rocco/kit/bake/main.roc > "$work/packs.txt" 2>&1 || { grep -v 'PACK ' "$work/packs.txt" | tail -40 >&2; echo "rocco-web: the packs did not bake" >&2; exit 1; }
+scripts/roc-ok.sh "$roc" test -j1 $ROC_LOWER --no-cache tests/rocco/kit/bake/main.roc > "$work/packs.txt" 2>&1 || { grep -v 'PACK ' "$work/packs.txt" | tail -40 >&2; echo "rocco-web: the packs did not bake" >&2; exit 1; }
 for app in app cove_app; do
 	scripts/roc-build-app.sh "$roc" speed "tests/rocco/kit/$app.roc" "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc did not build" >&2; exit 1; }
 done

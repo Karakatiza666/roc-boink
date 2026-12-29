@@ -21,6 +21,7 @@
 ### Plugins
 
 - The tool `boink-pack` for `needs` of a plugin: the encoders of asset packs (meshes, animations, pictures and bytes), which are in the plugin runner. It needs no program and no hash.
+- `BOINK_PLUGIN_ROC` names the `roc` that builds the plugins, when a plugin does not compile with the Roc of the app. `plugins/markdown-mermaid` needs it for now: see [GUIDE](docs/GUIDE.md#mermaid-diagrams).
 - A plugin can make assets and Roc modules from the bytes of files: `sources` in `configure`, and the hooks `emit`, `needs` (runs of pinned tools, such as an encoder) and `join`. After a change only the batch of the changed file runs again. [GUIDE](docs/GUIDE.md#files-and-modules-from-bytes), recipe [A plugin for assets](docs/RECIPES.md#a-plugin-for-assets).
 - `transform` and `load` can give a Roc module (`kind: Roc`). Before, boink refused it. roc's errors in it are told at the plugin's file.
 - A message of a plugin can be a warning (`severity: Warning`) and can name another file of the app (`file`). A good output has its warnings in `diags`.
@@ -43,6 +44,7 @@
 
 ### New
 
+- Roc pin: nightly-2026-12-28-23ebd0a (was nightly-2026-12-16-0107675). Programs are smaller (a 3D game by 3 to 14 %) and build faster. Two forms of Roc that 12-16 took are errors now. A lambda cannot read a `var` of the function around it: write `n = $n` before the lambda and read `n` in it. `x->f()` only updates a `var`: call a function on a value with `x |> f()`.
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and never run on a Mac. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.
