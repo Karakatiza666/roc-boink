@@ -57,8 +57,10 @@ step = |w, input| {
 	faults = input.reports.fold(w.faults, |n, _| n + 1)
 	# A time that jumps after a pause would give more than 8 steps.
 	time = Frame.advance(w.clock, input.now_ns)
+	# The first turn after more than 3 s with no turn: its time difference and its steps.
+	pause = if (input.gap_ns > 3_000_000_000) "${(input.gap_ns // 1_000_000).to_str()} ms ${time.steps.to_str()} steps" else w.pause
 	mouse = if (c.button_down(Primary)) "down" else "up"
-	{ ..w, turns: w.turns + 1, drawn: w.drawn + w.surface.len(), fingers, audio, faults, mouse, heard: input.mail.told(w.heard, |all, text| all.append(text)), clock: time.clock, steps: w.steps + time.steps.to_u64(), back: if (input.now_ns < w.clock.last_ns) w.back + 1 else w.back }
+	{ ..w, turns: w.turns + 1, drawn: w.drawn + w.surface.len(), fingers, audio, faults, mouse, heard: input.mail.told(w.heard, |all, text| all.append(text)), clock: time.clock, steps: w.steps + time.steps.to_u64(), back: if (input.now_ns < w.clock.last_ns) w.back + 1 else w.back, pause }
 }
 
 out : Page.World -> Frame.Out

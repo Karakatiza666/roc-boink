@@ -10,15 +10,15 @@ import core.Saves
 Model : { game : World, shown : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { game: { surface: [], turns: 0, drawn: 0, fingers: [], heard: [], audio: "", mouse: "up", faults: 0, clock: Frame.clock(16_666_667, 8), steps: 0, back: 0 }, shown: "" }
+init! = |_args, _ctx| { game: { surface: [], turns: 0, drawn: 0, fingers: [], heard: [], audio: "", mouse: "up", faults: 0, clock: Frame.clock(16_666_667, 8), steps: 0, back: 0, pause: "none" }, shown: "" }
 </script>
 
 <script public lang="roc">
-World : { surface : List(GpuDevice.Surface), turns : U64, drawn : U64, fingers : List(Str), heard : List(Str), audio : Str, mouse : Str, faults : U64, clock : Frame.Clock, steps : U64, back : U64 }
+World : { surface : List(GpuDevice.Surface), turns : U64, drawn : U64, fingers : List(Str), heard : List(Str), audio : Str, mouse : Str, faults : U64, clock : Frame.Clock, steps : U64, back : U64, pause : Str }
 
 ## What the game saw until now.
 line : World -> Str
-line = |w| "turns ${w.turns.to_str()} steps ${w.steps.to_str()} back ${w.back.to_str()} faults ${w.faults.to_str()}; drawn ${w.drawn.to_str()}; heard ${Str.join_with(w.heard, "/")}; sound ${w.audio}; mouse ${w.mouse}; fingers ${Str.join_with(w.fingers, " / ")}."
+line = |w| "turns ${w.turns.to_str()} steps ${w.steps.to_str()} back ${w.back.to_str()} faults ${w.faults.to_str()}; drawn ${w.drawn.to_str()}; pause ${w.pause}; heard ${Str.join_with(w.heard, "/")}; sound ${w.audio}; mouse ${w.mouse}; fingers ${Str.join_with(w.fingers, " / ")}."
 
 show! : Io(Model), Str => {}
 show! = |io, text| io.write!(|m| { ..m, shown: text })
