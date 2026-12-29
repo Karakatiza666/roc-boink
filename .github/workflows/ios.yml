@@ -10,6 +10,8 @@
 # Then the template app of tests/android/k3_tpl: loads in a `text` and beside one (tests/ios/k3_check.py).
 # Job dev: `boink dev --host=ios` with the real xcrun on examples/ios/counter (scripts/dev-ios.sh mac, MI5): a build, a markup
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
+# Job game: the devices, files, sounds, saves, texts, GPU and frame loop of a game (tests/ios/game_check.py); a commit message with
+# [only ios game] runs this job alone.
 name: ios
 on:
   push:
@@ -27,7 +29,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
   replay:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') }}
     runs-on: macos-15
     timeout-minutes: 75  # two runtimes (about 22 min) and 12 app mutants (about 2.5 min each)
     steps:
@@ -71,7 +73,7 @@ jobs:
           path: out
           retention-days: 30
   live:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -209,7 +211,7 @@ jobs:
           path: out
           retention-days: 30
   dev:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -239,4 +241,93 @@ jobs:
             .tmp/dev-ios-mac/*.png
             .tmp/dev-ios-mac/times.txt
           include-hidden-files: true
+          retention-days: 30
+  game:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    runs-on: macos-26  # it has more runners than macos-15, and Xcode 26.3 too
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mac
+      - name: libraries, boink
+        shell: bash
+        run: |
+          xcodebuild -version
+          tests/ios/link_check.sh
+          tools/zig/zig build -Dgpu ios-engine ios-wgpu --summary all 2>&1 | tail -15
+          scripts/ios.sh lib 2>&1 | tail -5
+          tools/zig/zig build -Droc=tools/roc/roc boink --summary all 2>&1 | tail -5
+          ls -l zig-out/ios/lib/*
+      - name: live host
+        shell: bash
+        run: |
+          mkdir -p .tmp/ios out
+          scripts/ios.sh live-host sim
+          scripts/ios.sh live-host device
+      # Pads, Shared and TextEngine are files of the macOS host too.
+      - name: macOS typecheck
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: scripts/macos.sh typecheck
+      - name: fingers
+        shell: bash
+        run: |
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit tests/ios/fingers.m -o .tmp/ios/fingers.dylib
+          codesign --force --sign - .tmp/ios/fingers.dylib
+      - name: apps
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          tests/ios/twin.sh tests/macos/devices tests/ios/twin_devices
+          tests/ios/twin.sh tests/android/gpu_tpl tests/ios/twin_gpu
+          # The test font of macOS is a word, and iOS reads a real one.
+          cp /System/Library/Fonts/Supplemental/Arial.ttf tests/ios/twin_devices/assets/fake.font
+          app() { # NAME SOURCE [options]
+            local name=$1 src=$2
+            shift 2
+            zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/$name.a $src/app.roc
+            for s in sim device; do scripts/ios.sh link $s .tmp/ios/$name.a .tmp/ios/$s/$name.app --bundle-id dev.boink.$name "$@"; done
+          }
+          app game tests/ios/game_tpl --assets tests/ios/game_tpl/assets --fullscreen
+          app devices tests/ios/twin_devices --assets tests/ios/twin_devices/assets
+          app gpu tests/ios/twin_gpu
+          app counter examples/ios/counter
+          for s in sim device; do
+            wc -c .tmp/ios/$s/*.app/{game,devices,gpu,counter} 2>/dev/null
+            ls .tmp/ios/$s/*.app/licenses
+            # An app without a game has nothing of the libraries.
+            test ! -e .tmp/ios/$s/counter.app/licenses
+            ! nm .tmp/ios/$s/counter.app/counter | grep -E 'wgpu|stb_|boink_gpu_api'
+          done
+      - name: simulator
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          for n in game devices gpu; do xcrun simctl install booted .tmp/ios/sim/$n.app; done
+      - name: check devices
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py devices out/devices .tmp/ios/fingers.dylib
+      - name: check game
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py game out/game .tmp/ios/fingers.dylib
+      - name: check gpu
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py gpu out/gpu
+      - name: check kill
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py kill out/kill
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-game
+          path: out
           retention-days: 30

@@ -1305,18 +1305,21 @@ fn addMacosMedia(b: *std.Build) void {
 }
 
 /// `zig build -Dgpu ios-wgpu` installs the static wgpu-native of the pinned iOS zips beside the engine
-/// (zig-out/ios/lib/<slice>/), its headers into zig-out/ios/include/webgpu/ and its license list.
+/// (zig-out/ios/lib/<slice>/) with `libboink_gpu.a`, which calls it, its headers into
+/// zig-out/ios/include/webgpu/ and its license list.
 fn addIosWgpu(b: *std.Build) void {
-    const step = b.step("ios-wgpu", "Install libwgpu_native.a for the iOS simulator and iOS devices into zig-out/ios/lib/<slice>/, with its headers and zig-out/ios/wgpu-native.md (needs -Dgpu and cargo)");
+    const step = b.step("ios-wgpu", "Install libwgpu_native.a and libboink_gpu.a for the iOS simulator and iOS devices into zig-out/ios/lib/<slice>/, with the headers and zig-out/ios/wgpu-native.md (needs -Dgpu and cargo)");
     if (!gpuFlag(b)) {
         step.dependOn(&b.addFail("ios-wgpu: give -Dgpu (it fetches wgpu-native, about 45 MB)").step);
         return;
     }
-    const slices = [_]struct { name: []const u8, entry: []const u8 }{
-        .{ .name = "ios-arm64-simulator", .entry = "wgpu_ios_aarch64_simulator" },
-        .{ .name = "ios-arm64", .entry = "wgpu_ios_aarch64" },
+    const slices = [_]struct { name: []const u8, entry: []const u8, triple: []const u8 }{
+        .{ .name = "ios-arm64-simulator", .entry = "wgpu_ios_aarch64_simulator", .triple = "aarch64-ios.17.0-simulator" },
+        .{ .name = "ios-arm64", .entry = "wgpu_ios_aarch64", .triple = "aarch64-ios.17.0" },
     };
     for (slices) |x| {
+        const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x.triple }) catch unreachable);
+        if (gpuLib(b, target, .static)) |lib| step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("ios/lib/{s}/libboink_gpu.a", .{x.name})).step);
         const dep = b.lazyDependency(x.entry, .{}) orelse continue;
         step.dependOn(&b.addInstallFile(dep.path("lib/libwgpu_native.a"), b.fmt("ios/lib/{s}/libwgpu_native.a", .{x.name})).step);
         // Every zip of the release has the same headers.
@@ -1877,7 +1880,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     run.stdio = .inherit;
     step.dependOn(&run.step);
     // The link kit of the roc-boink-android bundle (scripts/release-android.sh): both archives per ABI.
-    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a and libboink_jni.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
+    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a, libboink_jni.a and libboink_media.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
     release.dependOn(&b.addInstallFileWithDir(dir.path(b, "boink_engine.h"), .{ .custom = "android/include" }, "boink_engine.h").step);
     std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch {
         run.addArg("none");
@@ -1914,6 +1917,8 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         const lib_dir: std.Build.InstallDir = .{ .custom = b.fmt("android/{s}/lib", .{x.abi}) };
         release.dependOn(&b.addInstallFileWithDir(engine_a, lib_dir, "libboink_engine.a").step);
         release.dependOn(&b.addInstallFileWithDir(jni_a, lib_dir, "libboink_jni.a").step);
+        // Files, sounds, saves and texts, for an app that uses them (apk.sh).
+        if (mediaLib(b, target, .static, sysroot)) |m| release.dependOn(&b.addInstallFileWithDir(m.getEmittedBin(), lib_dir, "libboink_media.a").step);
         // -Dgpu: libboink_gpu.a and wgpu-native for apk.sh (WGPU_DIR is zig-out/android/wgpu).
         if (gpuFlag(b)) {
             if (androidGpuLib(b, target)) |g| release.dependOn(&b.addInstallFileWithDir(g.getEmittedBin(), lib_dir, "libboink_gpu.a").step);
@@ -2433,13 +2438,14 @@ fn nmOptions(b: *std.Build, platform: u32) *std.Build.Step.Options {
 
 // ==================================================================== iOS (docs/MOBILE_DEV_DESIGN.md 3)
 //   zig build ios-engine   the macOS engine adapter for iOS into zig-out/ios/lib/<slice>/libboink_engine.a
-//                          (ios-arm64-simulator, ios-arm64) and its headers into zig-out/ios/include/;
+//                          (ios-arm64-simulator, ios-arm64) and its headers into zig-out/ios/include/,
+//                          and libboink_media.a beside it, which ios.sh links into an app that has a mark;
 //                          each library's symbols and platform checked (nm_check.zig)
 //   zig build ios-archive  examples/ios/counter as the arm64mac and x64glibc archives, checked
 //                          (tests/ios/archive.py), and the arm64mac one marked for the simulator
 //                          and for a device with `boink ios-retag` (debug and speed builds)
 fn addIosEngine(b: *std.Build) void {
-    const step = b.step("ios-engine", "Build the engine for the iOS simulator and iOS devices into zig-out/ios/lib/<slice>/libboink_engine.a, and check their symbols");
+    const step = b.step("ios-engine", "Build the engine and libboink_media.a for the iOS simulator and iOS devices into zig-out/ios/lib/<slice>/, and check the symbols of the engine");
     step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/boink_engine.h"), "ios/include/boink_engine.h").step);
     step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/module.modulemap"), "ios/include/module.modulemap").step);
     step.dependOn(&b.addInstallFile(b.path("packages/mobile/boink_mobile.h"), "ios/include/boink_mobile.h").step);
@@ -2451,6 +2457,7 @@ fn addIosEngine(b: *std.Build) void {
         const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x.triple }) catch unreachable);
         const lib = macosEngineLib(b, target, .safe, false);
         step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("ios/lib/{s}/libboink_engine.a", .{x.name})).step);
+        if (mediaLib(b, target, .static, null)) |media| step.dependOn(&b.addInstallFile(media.getEmittedBin(), b.fmt("ios/lib/{s}/libboink_media.a", .{x.name})).step);
         const nm_mod = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nm_check.zig"), .target = b.graph.host });
         nm_mod.addAnonymousImport("lib", .{ .root_source_file = lib.getEmittedBin() });
         nm_mod.addOptions("opts", nmOptions(b, x.platform));
@@ -2798,15 +2805,15 @@ fn addMediaLibs(b: *std.Build) void {
     }
 }
 
-/// `.static`: `libboink_gpu.a` (Android). `.dynamic`: the shared library that the macOS engine
+/// `.static`: `libboink_gpu.a` (Android, iOS). `.dynamic`: the shared library that the macOS engine
 /// loads (GPU15; `.dylib`, `.so` for the Linux sink).
 fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode) ?*std.Build.Step.Compile {
     const dep = b.lazyDependency("wgpu_android_aarch64", .{}) orelse return null;
     const t = target.result;
-    const twin = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = .linux, .abi = .gnu });
-    // macOS has its own libc headers in Zig; Android takes the glibc twin (Zig has no bionic headers).
-    // Windows: its own C layout (`long` is 32 bits).
-    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = if (t.os.tag.isDarwin() or t.os.tag == .windows) target else twin, .optimize = .ReleaseSafe });
+    const twin = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = if (t.os.tag == .ios) .macos else .linux, .abi = if (t.os.tag == .ios) .none else .gnu });
+    // macOS has its own libc headers in Zig, and iOS takes those too. Android takes the glibc twin (Zig has
+    // no bionic headers). Windows: its own C layout (`long` is 32 bits).
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = if (t.os.tag == .macos or t.os.tag == .windows) target else twin, .optimize = .ReleaseSafe });
     tc.addIncludePath(dep.path("include"));
     const api = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = target, .optimize = .ReleaseSafe });
     const gpu = b.createModule(.{

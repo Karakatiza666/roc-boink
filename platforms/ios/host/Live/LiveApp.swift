@@ -6,6 +6,8 @@ import UIKit
 @main struct LiveApp: App {
     @Environment(\.scenePhase) private var phase
     private let host = LiveHost.shared
+    /// `ios.sh link --fullscreen`: no status bar and no home indicator. The page stays in the safe area.
+    private static let fullscreen = Bundle.main.object(forInfoDictionaryKey: "BoinkFullscreen") as? Bool ?? false
 
     init() {
         let host = LiveHost.shared
@@ -24,6 +26,10 @@ import UIKit
             LiveRoot(host: host)
                 // A link of the app's URL scheme, also the one that started the app: after the first turn (start comes first).
                 .onOpenURL { host.link($0) }
+                // The edges of the screen belong to the game first: a second swipe is the one of the system.
+                .defersSystemGestures(on: host.playing ? .all : [])
+                .statusBarHidden(LiveApp.fullscreen)
+                .persistentSystemOverlays(LiveApp.fullscreen ? .hidden : .automatic)
         }
         .onChange(of: phase) { _, now in
             if now == .background { host.stop() } else if now == .active { host.resume() }

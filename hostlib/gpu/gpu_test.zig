@@ -2202,6 +2202,112 @@ test "a frame list presents: a surface that is outdated, lost, late, resized or 
     try w.counts(7, 4, 4);
 }
 
+/// `Shown` whose window the system took.
+fn away(fake: *gpu.FakeSurface) !?Shown {
+    var w = try Shown.init(fake) orelse return null;
+    try w.draw(1);
+    try w.counts(1, 1, 1);
+    w.x.f.s.surfaceReady("board", .none, 0, 0);
+    w.x.f.s.sync();
+    return w;
+}
+
+test "a window that goes and comes back: the surface keeps its handle, size and picture" {
+    var fake: gpu.FakeSurface = .{};
+    var w = try away(&fake) orelse return error.SkipZigTest;
+    const s = w.x.f.s;
+    defer s.stop();
+    // A list of a turn in work draws, and nothing shows. Gone twice is gone.
+    try w.draw(1);
+    s.surfaceReady("board", .none, 0, 0);
+    try w.draw(1);
+    try w.counts(1, 1, 1);
+    // Another window, also the same one of the host: the picture shows with no new list.
+    var next: gpu.FakeSurface = .{};
+    s.surfaceReady("board", .{ .fake = &next }, 8, 4);
+    s.sync();
+    try w.counts(1, 1, 1);
+    w.fake = &next;
+    try w.counts(1, 1, 1);
+    try std.testing.expectEqual([2]u32{ 8, 4 }, next.size);
+    try w.draw(1);
+    try w.counts(2, 2, 1);
+    try std.testing.expectEqual(w.id, try made(call(s, 133, 0, "board\tmark", "", 0)));
+    // The same window again changes nothing.
+    s.surfaceReady("board", .{ .fake = &next }, 8, 4);
+    s.sync();
+    try w.counts(2, 2, 1);
+}
+
+test "a window that comes back with another size: the surface and its follow! textures have it" {
+    var fake: gpu.FakeSurface = .{};
+    var w = try Shown.init(&fake) orelse return error.SkipZigTest;
+    const s = w.x.f.s;
+    defer s.stop();
+    var buf: [64]u8 = undefined;
+    const depth = try made(call(s, 131, 4, try std.fmt.bufPrint(&buf, "Depth32\t4\t1\tsurface {d}\tD2\t1\t1\t1\t0\t{d} 1", .{ w.id, w.id }), "", 0));
+    const wait = try s.submit(129, w.id, "8\t4", "", 0);
+    s.surfaceReady("board", .none, 0, 0);
+    s.surfaceReady("board", .{ .fake = &fake }, 4, 8);
+    var a = s.wait(wait);
+    defer a.deinit(gpa);
+    try expectStatus(200, &a);
+    try std.testing.expectEqualStrings("4\t8", a.text[0..3]);
+    try std.testing.expectEqual([2]u32{ 4, 8 }, fake.size);
+    s.sync();
+    // The present of the last picture.
+    try w.counts(1, 1, 2);
+    var l = try List.init();
+    defer l.deinit();
+    try w.x.pass(&l, w.id, 0, black, depth);
+    try l.rec(0x0102, &.{});
+    try w.send(&l);
+    try w.counts(2, 2, 2);
+}
+
+test "a window that is away: frame! waits for the next one, and ends with the element or the device" {
+    for ([_]enum { back, gone, lost, canceled }{ .back, .gone, .lost, .canceled }) |how| {
+        var fake: gpu.FakeSurface = .{};
+        var w = try away(&fake) orelse return error.SkipZigTest;
+        const s = w.x.f.s;
+        defer s.stop();
+        const wait = try s.submit(130, w.id, "", "", 0);
+        s.sync();
+        try std.testing.expect(s.take(wait) == null);
+        if (how == .lost) s.testLose();
+        switch (how) {
+            .back, .lost => s.surfaceReady("board", .{ .fake = &fake }, 8, 4),
+            .gone => s.surfaceGone("board"),
+            .canceled => s.cancel(wait),
+        }
+        var a = s.wait(wait);
+        defer a.deinit(gpa);
+        try expectStatus(switch (how) {
+            .back => 200,
+            .gone => 9,
+            .lost => 11,
+            .canceled => 2,
+        }, &a);
+        s.sync();
+        try w.counts(if (how == .back) 2 else 1, if (how == .back) 2 else 1, if (how == .back) 2 else 1);
+    }
+}
+
+test "a window that is away before the first target!: the app waits for it" {
+    const x = try Scene.init() orelse return error.SkipZigTest;
+    const s = x.f.s;
+    defer s.stop();
+    var fake: gpu.FakeSurface = .{};
+    s.surfaceReady("board", .{ .fake = &fake }, 8, 4);
+    s.surfaceReady("board", .none, 0, 0);
+    const wait = try s.submit(133, 0, "board\tmark", "", 0);
+    s.sync();
+    try std.testing.expect(s.take(wait) == null);
+    s.surfaceReady("board", .{ .fake = &fake }, 6, 4);
+    _ = try made(s.wait(wait));
+    try std.testing.expectEqual([2]u32{ 6, 4 }, fake.size);
+}
+
 // ------------------------------------------------------------------ passes, shapes and textures of a game
 
 const KEEP_COLOR = 1;

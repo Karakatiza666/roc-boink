@@ -1,13 +1,16 @@
 //! The root of `libboink_gpu` (GPU14, GPU15): gpu.zig behind the C table of api.zig, for an engine
 //! that takes it only into apps that call core `GpuDevice`: a `.a` that Android links, a `.dylib`
 //! that the macOS engine loads. wgpu-native is the app's `libwgpu_native`, loaded at the first GPU
-//! kind (`boink_wgpu_dynamic`).
+//! kind (`boink_wgpu_dynamic`). An app of iOS links the `.a` of both.
 const std = @import("std");
 const builtin = @import("builtin");
 const gpu = @import("gpu");
 const api = @import("api");
 
-pub const boink_wgpu_dynamic = true;
+pub const boink_wgpu_dynamic = builtin.os.tag != .ios;
+
+/// Zig 0.17 has no debug output for iOS: `std.Io.Threaded` does not compile there.
+pub const std_options_debug_io: std.Io = if (builtin.os.tag == .ios) .failing else std.Io.Threaded.global_single_threaded.io();
 
 extern fn malloc(n: usize) ?*anyopaque;
 extern fn free(p: ?*anyopaque) void;
@@ -144,7 +147,11 @@ fn surface(s: *anyopaque, name: [*]const u8, name_len: usize, native: ?*anyopaqu
     const svc = hostOf(s).svc;
     const n = name[0..name_len];
     switch (what) {
-        0 => svc.surfaceReady(n, if (native) |p| (if (builtin.os.tag.isDarwin()) gpu.Native{ .metal_layer = p } else gpu.Native{ .android_window = p }) else .none, w, h),
+        0 => {
+            svc.surfaceReady(n, if (native) |p| (if (builtin.os.tag.isDarwin()) gpu.Native{ .metal_layer = p } else gpu.Native{ .android_window = p }) else .none, w, h);
+            // The host releases a window that the system took.
+            if (native == null) svc.sync();
+        },
         1 => svc.surfaceResized(n, w, h),
         else => {
             svc.surfaceGone(n);

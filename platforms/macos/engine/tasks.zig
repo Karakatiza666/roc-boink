@@ -44,14 +44,15 @@
 //!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
 //!   Services (150 opens and waits, 151 closes, 152 one message and its answer) run the app's
 //!   `roc_service` on threads of their own.
-//! - **GPU kinds** (120 to 138; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
-//!   and macOS (and their recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
+//! - **GPU kinds** (120 to 138; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android,
+//!   macOS and iOS (and the recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
 //!   GPU thread, wgpu-native loaded at the first kind), reached through the table
-//!   `boink_gpu_api`: Android links `libboink_gpu.a` (a weak reference), macOS loads
+//!   `boink_gpu_api`: Android links `libboink_gpu.a` (a weak reference), iOS links it and its
+//!   host gives the table (parts.zig), macOS loads
 //!   `libboink_gpu.dylib` from the app at the first GPU kind (`boink_gpu_load`). An app without
 //!   it answers status 3. A kind waits as 141 does: the GPU thread wakes the host
 //!   (`boink_host_work_wake`), `boink_engine_work_done` delivers the answer. A task's `Task`
-//!   resources go at its end. iOS (U7) answers status 3.
+//!   resources go at its end.
 //! - **Files, sounds, saves and text** (kinds 143 to 149, 153 to 156 and 159): `libboink_media`
 //!   (media.zig), loaded or linked as the GPU library, and the text engine of the system (text.zig).
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
@@ -79,7 +80,7 @@ const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
 const jobs = @import("jobs");
 /// The GPU kinds have a path where the root says so (`boink_gpu`): the Android and macOS
-/// libraries and their recording sinks. Every other root (iOS) answers status 3.
+/// libraries and their recording sinks, and iOS. Every other root answers status 3.
 pub const gpu_on = @hasDecl(@import("root"), "boink_gpu") and @import("root").boink_gpu;
 /// The macOS roots (`boink_gpu_load`): the table is in `libboink_gpu.dylib`, loaded at run time.
 const gpu_load = @hasDecl(@import("root"), "boink_gpu_load") and @import("root").boink_gpu_load;
@@ -1194,7 +1195,7 @@ fn gpuTable() ?*const gpu_api.Api {
 }
 
 /// The host's name in the service's texts.
-const gpu_host = if (gpu_load) "macos" else "android";
+const gpu_host = if (gpu_load) "macos" else if (builtin.os.tag == .ios) "ios" else "android";
 
 fn gpuService() ?*anyopaque {
     if (gpu_svc) |g| return g;

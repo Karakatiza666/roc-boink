@@ -542,21 +542,21 @@ export fn boink_engine_work_done() callconv(.c) void {
     tasks.workDone();
 }
 
-/// The GPU kinds 120 to 131 (tasks.zig) on macOS, through `libboink_gpu.dylib`, loaded from the
-/// app at the first GPU kind; iOS has no GPU path (status 3).
-pub const boink_gpu = builtin.os.tag == .macos;
-pub const boink_gpu_load = boink_gpu;
+/// The GPU kinds 120 to 138 (tasks.zig). macOS loads `libboink_gpu.dylib` from the app at the first
+/// one. The iOS host gives the table of `libboink_gpu.a` (`boink_engine_host`).
+pub const boink_gpu = builtin.os.tag.isDarwin();
+pub const boink_gpu_load = builtin.os.tag == .macos;
 
 /// A GPU surface element (GPU14; `gpu-surface`, main thread, outside the engine): `what`
 /// 0 laid out with `native` (an ANativeWindow; null: none) at `w` x `h` device pixels, 1 a new
-/// size, 2 it goes (returns when the GPU thread has let go of `native`). iOS: no effect.
+/// size, 2 it goes (returns when the GPU thread has let go of `native`).
 export fn boink_engine_gpu_surface(name_ptr: ?[*]const u8, name_len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) callconv(.c) void {
     tasks.gpuSurface(bytes(name_ptr, name_len), native, w, h, what);
     if (frames_on) frames.surface(bytes(name_ptr, name_len), w, h, what);
 }
 
-/// The frame loop of `main.game` (F6, `frame_loop.zig`): macOS, and Android by its root; iOS has none.
-pub const boink_frames = builtin.os.tag == .macos;
+/// The frame loop of `main.game` (F6, `frame_loop.zig`): macOS and iOS, and Android by its root.
+pub const boink_frames = builtin.os.tag.isDarwin();
 const frames = if (@hasDecl(@import("root"), "boink_frames") and @import("root").boink_frames) @import("frame_loop.zig") else struct {};
 const frames_on = @hasDecl(frames, "state");
 
