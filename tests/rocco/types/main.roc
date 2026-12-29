@@ -8,7 +8,7 @@ package
 		input: "../../../.tmp/rocconstein/packages/input/main.roc",
 		phys: "../../../.tmp/rocconstein/packages/phys/main.roc",
 		rbgpu: "../../../.tmp/rocconstein/packages/gpu/main.roc",
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 		rocco: "../../../packages/rocco/main.roc",
 		worker: "../../../.tmp/rocconstein/packages/phys-worker/main.roc",
 	}

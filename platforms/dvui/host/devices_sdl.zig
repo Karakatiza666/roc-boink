@@ -26,6 +26,7 @@ pub fn install() void {
     controls.rumble_hook = &rumble;
     controls.focus_hook = &askFocus;
     controls.labels_hook = &labels;
+    controls.fingers_from_host = true;
 }
 
 pub fn uninstall() void {
@@ -44,9 +45,26 @@ fn watch(_: ?*anyopaque, ev: [*c]c.SDL_Event) callconv(.c) bool {
         c.SDL_EVENT_KEY_DOWN, c.SDL_EVENT_KEY_UP => controls.stamp(.key, onTaskClock(e.common.timestamp)),
         c.SDL_EVENT_MOUSE_BUTTON_DOWN, c.SDL_EVENT_MOUSE_BUTTON_UP => controls.stamp(.button, onTaskClock(e.common.timestamp)),
         c.SDL_EVENT_KEYMAP_CHANGED => controls.devices.labels +%= 1,
+        c.SDL_EVENT_FINGER_DOWN, c.SDL_EVENT_FINGER_MOTION, c.SDL_EVENT_FINGER_UP, c.SDL_EVENT_FINGER_CANCELED => finger(e.type, e.tfinger),
         else => {},
     }
     return true;
+}
+
+/// One finger, with its own id. DVUI's events still make the first finger the primary pointer.
+fn finger(kind: u32, f: c.SDL_TouchFingerEvent) void {
+    var width: c_int = 0;
+    var height: c_int = 0;
+    if (!c.SDL_GetWindowSizeInPixels(c.SDL_GetWindowFromID(f.windowID), &width, &height)) return;
+    const x = f.x * @as(f32, @floatFromInt(width));
+    const y = f.y * @as(f32, @floatFromInt(height));
+    const id: u32 = @truncate(f.fingerID);
+    switch (kind) {
+        c.SDL_EVENT_FINGER_DOWN => controls.finger(id, .down, x, y),
+        c.SDL_EVENT_FINGER_MOTION => controls.finger(id, .move, x, y),
+        c.SDL_EVENT_FINGER_UP => controls.finger(id, .up, x, y),
+        else => controls.devices.touchCancel(id),
+    }
 }
 
 /// A time of SDL's clock on the clock of the turns.

@@ -3481,7 +3481,8 @@ fn gameTurn(now: u64, arrival: bool) void {
     if (spec_host) {
         copies.add(.raw_bytes, game.events.items.len + game.readbacks.items.len + game.mail.items.len);
         frame_stats.given(arrival, game.readbacks.items, game.events.items);
-        if (frame_stats.report()) |rec| if (!gpuMutant("dvui-frame-no-stats")) {
+        // A turn of a tape has only the reports of the tape: one more changes what the game shows.
+        if (frame_stats.report()) |rec| if (taped == null and !gpuMutant("dvui-frame-no-stats")) {
             if (game.events.items.len == 0) game.events.appendSlice(roc_block, &.{ 1, 0, 0, 0 }) catch oom();
             game.events.appendSlice(roc_block, &rec) catch oom();
         };
@@ -3518,7 +3519,9 @@ fn gameTurn(now: u64, arrival: bool) void {
     if (taped) |turn| tape.check(tape.player().?, out.commands.items(), turn.hash);
     // The labeled refresh of what the turn wrote (design 4.5): before `end` takes the epoch.
     const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
-    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, t.now_ns, game_spec.?.every_ns, goes_idle)) {
+    // A replay takes the time of the tape, so a refresh wakes the tasks after the same turn.
+    const shown_ns = if (taped) |turn| turn.fixed[4] | @as(u64, turn.fixed[5]) << 32 else t.now_ns;
+    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, shown_ns, game_spec.?.every_ns, goes_idle)) {
         if (spec_host) frame_stats.refreshed();
         afterWrite();
     }
@@ -3676,8 +3679,9 @@ const PostSink = struct {
     frame: u64,
     /// A post to a port from 0x80000000: a service of the host.
     pub fn hostPost(_: *PostSink, port: u32, data: []const u8) void {
-        if (port == host_frame.host_port + 1) return devicePosted(data);
-        if (port == host_frame.host_port) if (media_mod.loaded()) |m| m.table.tell(m.svc, 156, port, data.ptr, data.len);
+        // Core `Audio.port`, the mixer, and `Controls.port`, the devices.
+        if (port == host_frame.host_port + 1) if (media_mod.loaded()) |m| m.table.tell(m.svc, 156, port, data.ptr, data.len);
+        if (port == host_frame.host_port + 2) devicePosted(data);
     }
     pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
         if (gpuMutant("dvui-service-no-post")) return;

@@ -28,6 +28,8 @@ struct NodeView: View {
             // `src`: a remote image (Remote.swift).
             case "image": if let src = node.attrs["src"] { RemoteImageView(node: node, src: src) } else { ImageView(node: node) }
             case "progress": progress
+            // Nothing in the replay app.
+            case "gpu-surface": Render.host?.gpuSurface(node)
             case "list": ListView(node: node)
             // The native stack and the tabs (Stack.swift, Navigation.swift). A `bar` and a `tab` are drawn by their screen and their tabs.
             case Screens.stackTag: StackView(node: node)
@@ -42,6 +44,7 @@ struct NodeView: View {
         }
         .modifier(Sizes(node: node))
         .modifier(Named(node: node))
+        .modifier(Marked(node: node))
         .modifier(Layers(node: node))
         .modifier(Moves(node: node))
         // No input and no accessibility for the whole subtree of a leaving block (design 6.4).
@@ -67,6 +70,21 @@ struct NodeView: View {
     private var insets: EdgeInsets { node.insets }
     private var horizontal: HorizontalAlignment { node.word("align") == "center" ? .center : (node.word("align") == "end" ? .trailing : .leading) }
     private var vertical: VerticalAlignment { node.word("align") == "top" ? .top : (node.word("align") == "bottom" ? .bottom : .center) }
+}
+
+/// The mark of an element for the fingers and the focus of a game, and the ring of that focus.
+private struct Marked: ViewModifier {
+    let node: NodeModel
+
+    func body(content: Content) -> some View {
+        if let mark = Render.host?.mark(node) {
+            content.background(mark).overlay {
+                if Render.host?.ring == node.key { RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: 3).padding(-3).allowsHitTesting(false) }
+            }
+        } else {
+            content
+        }
+    }
 }
 
 /// `scroll`: a column that scrolls, and runs the `ctx.scroll_to!` of the app.

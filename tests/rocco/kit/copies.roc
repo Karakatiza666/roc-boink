@@ -22,6 +22,8 @@ import core.Lens
 import debug.Debug
 import pf.App
 import rocco.Kit
+import input.Bindings
+import stage.Stage
 import text.Book
 import Cove
 import Dots
@@ -38,8 +40,9 @@ import Fake
 # | cove | the same with the 3D game: physics, models, sound, rumble |
 # | dots_arrival, cove_arrival | an arrival turn with a step |
 # | cove_own | a turn of the game: `Kit.step`, a record in `enc`, `Kit.show` |
+# | cove_kept | `cove`, and the game keeps what `Kit.installed`, `Kit.pads_lost` and `Kit.keys` gave in the turn before |
 # | cove_bare | the 3D game with no `Kit` |
-Model : { dots : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue), cove : Kit(Cove.W, Cove.Act, Cove.Ev, Cove.Cue), bare : Cove.Bare, arrival : List(U8), empty : List(U8), mail : List(U8), now : U64 }
+Model : { dots : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue), cove : Kit(Cove.W, Cove.Act, Cove.Ev, Cove.Cue), bare : Cove.Bare, arrival : List(U8), empty : List(U8), mail : List(U8), now : U64, kept : { installed : Stage.Parts, lost : Bool, keys : Bindings(Cove.Act) } }
 
 Case : Model, List(U8), U64 -> Model
 
@@ -58,6 +61,7 @@ init = |_, n| {
 	empty: [],
 	mail: [1, 0, 0, 0],
 	now: 1000000000,
+	kept: { installed: Stage.no_parts, lost: False, keys: Cove.spec.keys },
 }
 
 none : Case
@@ -81,6 +85,12 @@ cove = |m, fixed, now| {
 	mail = m.mail
 	next = Frame.run(cove_loop, m, { fixed, events: [], readbacks: [], mail }).model
 	{ ..next, now }
+}
+
+cove_kept : Case
+cove_kept = |m, fixed, now| {
+	next = cove(m, fixed, now)
+	{ ..next, kept: { installed: next.cove.installed(), lost: next.cove.pads_lost(), keys: next.cove.keys() } }
 }
 
 panel_spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
@@ -113,15 +123,15 @@ arrival_input = |m, now| {
 dots_arrival : Case
 dots_arrival = |m, _, now| {
 	i = arrival_input(m, now)
-	{ dots: k, cove: c, bare, arrival, empty, mail, now: _ } = m
-	{ dots: Kit.turn(Dots.spec, k, i), cove: c, bare, arrival, empty, mail, now }
+	{ dots: k, cove: c, bare, arrival, empty, mail, now: _, kept } = m
+	{ dots: Kit.turn(Dots.spec, k, i), cove: c, bare, arrival, empty, mail, now, kept }
 }
 
 cove_arrival : Case
 cove_arrival = |m, _, now| {
 	i = arrival_input(m, now)
-	{ dots: d, cove: k, bare, arrival, empty, mail, now: _ } = m
-	{ dots: d, cove: Kit.turn(Cove.spec, k, i), bare, arrival, empty, mail, now }
+	{ dots: d, cove: k, bare, arrival, empty, mail, now: _, kept } = m
+	{ dots: d, cove: Kit.turn(Cove.spec, k, i), bare, arrival, empty, mail, now, kept }
 }
 
 vsync_input : List(U8), List(U8), U64 -> Frame.Input
@@ -132,16 +142,16 @@ vsync_input = |fixed, mail, now| {
 
 cove_own : Case
 cove_own = |m, fixed, now| {
-	{ dots: d, cove: k0, bare, arrival, empty, mail, now: _ } = m
+	{ dots: d, cove: k0, bare, arrival, empty, mail, now: _, kept } = m
 	i = vsync_input(fixed, mail, now)
 	k1 = Kit.step(Cove.spec, k0, i)
 	k2 = { ..k1, enc: k1.enc.post(0x8000_0002, now, [1, 0, 0, 0]) }
-	{ dots: d, cove: Kit.show(Cove.spec, k2, i), bare, arrival, empty, mail, now }
+	{ dots: d, cove: Kit.show(Cove.spec, k2, i), bare, arrival, empty, mail, now, kept }
 }
 
 cove_bare : Case
 cove_bare = |m, fixed, now| {
-	{ dots: d, cove: k, bare, arrival, empty, mail, now: _ } = m
+	{ dots: d, cove: k, bare, arrival, empty, mail, now: _, kept } = m
 	i = vsync_input(fixed, mail, now)
-	{ dots: d, cove: k, bare: bare.turn(k.art, k.library, i), arrival, empty, mail, now }
+	{ dots: d, cove: k, bare: bare.turn(k.art, k.library, i), arrival, empty, mail, now, kept }
 }

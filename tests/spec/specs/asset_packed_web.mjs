@@ -1,5 +1,5 @@
 // packs.js (the `Packed` slices of core Asset) in Chromium, under the policy of a built site: many
-// slices at once, cancels, damaged slices, and the end of the workers without work. What an app sees
+// slices at once, cancels, damaged slices, the file for heights, and the end of the workers without work. What an app sees
 // is in asset_files.scm.
 //   node asset_packed_web.mjs <www dir> <app.wasm> <work dir>
 // Exit 1 on a failed check.
@@ -19,11 +19,13 @@ function check(ok, what) {
 const words = readFileSync(new URL('../asset/assets/words.pack', import.meta.url));
 const policy = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'";
 // `/none/` has the script without its wasm.
+const asked = [];
 const server = http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (p === '/') return void res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': policy }).end('<title>packs</title>');
   const name = p.replace(/^\/(none\/)?/, '');
-  if (!/^(assets|packs)\.(js|decode\.wasm)$/.test(name) || p === '/none/packs.decode.wasm') return void res.writeHead(404).end('no');
+  if (!/^(assets|packs)\.(js|(decode|heights)\.wasm)$/.test(name) || p === '/none/packs.decode.wasm') return void res.writeHead(404).end('no');
+  asked.push(name);
   res.writeHead(200, { 'content-type': name.endsWith('js') ? 'text/javascript' : 'application/wasm' }).end(readFileSync(path.join(dir, name)));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -78,6 +80,9 @@ check(got.short.startsWith('9 packed'), `a slice without its head (${got.short})
 check(got.huge === '8', `a size over 32 bits (${got.huge})`);
 check(/^[89]/.test(got.most), `the largest size (${got.most})`);
 check(got.missing.every((t) => t === '0,packs.decode.wasm: status 404'), `a site without the wasm (${got.missing.join('; ')})`);
+check(!asked.includes('packs.heights.wasm'), 'no file for heights without such a slice');
+const heights = await page.evaluate(async () => (await import('/packs.js')).unpack(new Uint8Array([7, 1, 0, 0]), 23940).then(() => 'read', (e) => e.join()));
+check(heights.startsWith('9,packed') && asked.includes('packs.heights.wasm'), `a slice of heights has the file with its decoder (${heights})`);
 const started = page.workers().filter((w) => !w.url().includes('/none/')).length;
 check(started > 0 && started <= 4, `at most 4 workers (${started})`);
 await new Promise((r) => setTimeout(r, 6500));

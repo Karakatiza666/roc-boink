@@ -129,7 +129,7 @@ In its own file, each block and the markup use the names of the other block with
 | A load (`user = users.at(id).from(get_user!)`) in `<script public>` | The error LOAD EXPORT: a load is private to its file. Move it to the `<script>` |
 | Another file, also a `.roc` file, names a load | The error LOAD EXPORT. Read the cache of the load with `.at(..)`, declare a load on it there, or export a function of its state from `<script public>`: `user_state = \|m\| user(m)` |
 
-A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-16, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
+A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-28, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
 
 ### Private types
 
@@ -594,9 +594,9 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | Web | Nothing for the GPU. WebGPU is in the browser | Not needed |
 | macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
+| iOS | wgpu-native in the program, and `licenses/wgpu-native.md` in the app | `ios.sh link`, for an app that calls `GpuDevice.open!`. The first such link downloads wgpu-native (22 MB, checked by its hash) into `~/.cache/boink`. Without a network, set `IOS_WGPU_LIB` to a copy of `libwgpu_native.a` |
 | Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
 | DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
-| iOS | Nothing. It has no GPU path | Not needed |
 
 `wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file.
 
@@ -3048,6 +3048,27 @@ Model : { link : Str, state : Str }
 
 The system can show no feedback: the user can set haptics off, and a tablet often has no motor. The web targets have no `Mobile` module.
 
+### A game on Android
+
+A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes three more variables:
+
+| Variable | Value | Default |
+|---|---|---|
+| `ASSETS` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
+| `ORIENTATION` | A value of `android:screenOrientation`, such as `sensorLandscape` | `unspecified` |
+| `FULLSCREEN` | `1` hides the bars of the system, and the game is drawn under the camera too. A swipe from the edge shows the bars for a moment | The bars show |
+
+```sh
+boink build --target=arm64glibc --opt=speed --output=game.a app.roc
+ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/android/apk.sh apk out arm64-v8a=game.a
+```
+
+An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 850 KB) and its licenses in `assets/licenses/boink-media.md`. Another app gets neither.
+
+With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+
+A finger on the `<gpu-surface>` of the game is a touch in `Frame.Input.controls`, and the first finger is the pointer too. `data-control="N"` on an element of the page makes it the virtual button N. When the app goes to the background, the frame loop and the sound stop, and the saves are on the disk before the system can end the app. When the app comes back, the loop goes on with the same surface, also when the screen has another size. A phone call stops the sound until it ends.
+
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. To use your own, give the packaging step a PNG file for each:
@@ -3240,6 +3261,18 @@ sh <roc cache>/<hash>/ios/ios.sh link device app.a Notes.app --sign "Apple Devel
 `<roc cache>/<hash>` is the directory of the unpacked `roc-boink-ios` bundle in the Roc cache. The hash is in the platform URL of `app.roc`. `ios.sh` finds `boink` on the `PATH`, or at the path in `BOINK`.
 
 A device app is signed with the identity that you pass with `--sign`. Xcode makes that identity from your Apple ID, and it makes the provisioning profile that a device needs. The link does not add a profile. Without `--sign`, the device app is not signed. The other options of `link` (`--bundle-id`, `--name`, `--version`, `--build`, `--scheme`) are in the iOS part of [Ship a phone app to a store](#ios).
+
+A game also has these options of `link`:
+
+| Option | Sets | Without it |
+|---|---|---|
+| `--assets DIR` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
+| `--orientation landscape`, `portrait` or `all` | The sides of the phone that can be up | `all`, but not upside down |
+| `--fullscreen` | No status bar and no home indicator, and the game is drawn under the camera too | The bars of the system |
+
+An app that calls `GpuDevice.open!`, or that uses `Asset`, `TextRaster`, `Audio` or `Saves`, gets the libraries for them, and their licenses in the folder `licenses/` of the app. Another app gets neither.
+
+Fingers, `data-control`, the full screen and the pause in the background work as in [a game on Android](#a-game-on-android). In low power mode iOS gives 30 frames each second.
 
 The release bundle holds:
 
@@ -3512,7 +3545,7 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 A site with no icon of its own gets the Boink logo as its favicon: boink writes `favicon.svg` and `favicon.ico` at the root and adds two `<link rel="icon">` tags to the shell (a new project from `boink new` has no `www/`, so it gets the logo). An app that has its own keeps it, and boink adds no file and no tag: a `<link rel="icon">` (or `shortcut icon`) in your `www/index.html`, or a `www/favicon.ico` or `www/favicon.svg`. A `Web.single` file gets no default icon. The files are same-origin, so the shell's CSP allows them.
 
-The shells carry `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; ...">` (not when your `www/index.html` has its own; an app with `core.Worker` jobs also gets `worker-src blob:`), and preload the runtime and the wasm. An app with no `routes/` at base `/` has relative URLs (`_boink/boot.js`), so the site works under any path; a routed app, or a base, has absolute URLs with the base, because one shell answers `/docs/posts/7` and `/docs/about`. The storage prefix is `<base>:`, the same for every build. The paths of the last build are in `.boink/<app>/site-manifest`: the next build removes exactly those, and no file of yours in the directory. When the output path changes, the old output stays, and the build names it in a note. `boink site --wasm=app.wasm app.roc` writes the site of a wasm that was built already (`boink build --output=x.wasm` writes the wasm only, as before).
+The shells carry `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; ...">` (not when your `www/index.html` has its own; an app with `core.Worker` jobs also gets `worker-src blob:`), and preload the runtime and the wasm. The page of a game (an app with a frame loop and no `routes/`) also preloads the add-ons that its load asks for and the index of its asset packs. An app with no `routes/` at base `/` has relative URLs (`_boink/boot.js`), so the site works under any path; a routed app, or a base, has absolute URLs with the base, because one shell answers `/docs/posts/7` and `/docs/about`. The storage prefix is `<base>:`, the same for every build. The paths of the last build are in `.boink/<app>/site-manifest`: the next build removes exactly those, and no file of yours in the directory. When the output path changes, the old output stays, and the build names it in a note. `boink site --wasm=app.wasm app.roc` writes the site of a wasm that was built already (`boink build --output=x.wasm` writes the wasm only, as before).
 
 #### Host configs
 
@@ -3917,6 +3950,7 @@ build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.
 | Errors | MERMAID at the line in the `.md` file. When no one line is the cause (two faults), it is at the first line of the block, and the message says so. To show the source, give the block another language, such as `text` |
 | Name | `accTitle:` is the name of the diagram (`role="img"`), else its kind. `accDescr:` is its description |
 | Look | A white background with the default Mermaid colors, also on a dark page. A wide diagram shrinks to the width of the page |
+| Roc | The packages that draw (roc-graph-layout 0.5.0) do not compile with the Roc of this version. Give boink Roc nightly-2026-12-16-0107675 for the plugins: `BOINK_PLUGIN_ROC=/path/to/roc boink build app.roc`. The app is still built with the Roc of its header. The variable goes for all plugins of the app |
 | Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
 | Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 13 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
 

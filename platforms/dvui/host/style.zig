@@ -1497,13 +1497,13 @@ const Mapper = struct {
     }
 
     fn whiteSpace(m: Mapper, st: *props.Style, v: ?PV, ov: ?*const Winner) void {
-        _ = m;
         const x = v orelse return;
         if (x != .kw) return;
         const eq = std.mem.eql;
         if (eq(u8, x.kw, "nowrap")) {
             const clip = if (ov) |o| if (o.pv) |p| p.isKw("clip") else false else false;
-            st.wrap = if (clip) .clip else .ellipsis;
+            // A text area cuts no text: its long lines scroll.
+            st.wrap = if (clip or m.s.tree.node(m.h).kind == .text_area) .clip else .ellipsis;
         } else st.wrap = .words;
     }
 

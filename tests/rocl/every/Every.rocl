@@ -1,0 +1,57 @@
+# Each construct of the format once, with types of this folder only.
+import Node
+
+State : { speed : I64, arm : { luff : I64, reach : I64 } }
+
+state State
+
+start : State
+start = { speed: 3, arm: { luff: 4, reach: 5 } }
+
+pair = |n, m| Node.new(n)
+		.add(m)
+	left = Node.new(n)
+	right = Node.new(m)
+		Node.new(0).to(&left)
+
+all : Node
+all = Node.new({
+	x = 1 # a block
+	x + 1
+})
+	sum = Node.new(1) + Node.new(2)
+	lines = Node.new(1)
+
+		# Between the lines of one item.
+			+ Node.new(10)
+			+ Node.new(
+				100,
+			)
+	Node.new(if Bool.True 7 else 8) # a comment ) at the end
+	if start.speed == 3
+			and start.arm.luff == 4
+		yes = Node.new(1)
+	else if start.speed == 4
+		Node.new(2)
+	else
+		Node.new(3)
+	for i in [1, 2]
+		let n1 = i * 10
+		let (low, high) = (n1, n1 + 1)
+		outer = Node.new(low).to(&outer)
+			for k in [5, 6]
+				inner = Node.new(high + k).to(&outer).to(&inner.left)
+					Node.new(k)
+	for _ in [1, 2]
+		if False
+			Node.new(9)
+	text = Node.new("a(${
+		"}#"
+	}".count_utf8_bytes().to_i64_wrap()).to(&lines).to(&two.right.left)
+	two = pair(1, 2)
+	Node.new(0).read(start, &arm.reach)
+	Node.new(0).read(start, &speed)
+
+count = all.kids().len()
+
+expect count == 34

@@ -11,6 +11,24 @@
 # (zig/boink/src/main.zig `rocArgv`) pass the same flag.
 ROC_LOWER=--specialize=yes
 
+# with_diagram_roc APP_DIR COMMAND...: runs COMMAND, with the Roc of the diagrams for the plugin
+# runner when the Build.roc of the app names plugins/markdown-mermaid. The packages that draw
+# (roc-graph-layout 0.5.0) do not compile with the pinned Roc, which refuses a `var` in a lambda.
+# tools/roc-diagrams/roc is nightly 12-16 (scripts/fetch-tools.sh). This can go with a release of
+# roc-graph-layout that compiles with the pin.
+DIAGRAM_ROC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tools/roc-diagrams/roc
+[ ! -f "$DIAGRAM_ROC.exe" ] || DIAGRAM_ROC=$DIAGRAM_ROC.exe
+with_diagram_roc() {
+	local app=$1
+	shift
+	if ! grep -qs 'markdown-mermaid/main.roc' "$app/Build.roc"; then
+		"$@"
+		return
+	fi
+	[ -x "$DIAGRAM_ROC" ] || { echo "$app: the diagrams need $DIAGRAM_ROC: run scripts/fetch-tools.sh" >&2; return 1; }
+	BOINK_PLUGIN_ROC=$DIAGRAM_ROC "$@"
+}
+
 # The roc cache of this core (TI1). After a change to a module of packages/core, `roc` can crash
 # (a segfault in the post-check monotype pass) on the incremental cache that earlier builds left
 # in ~/.cache/roc: its entries of the modules that import the core module are stale. So roc runs

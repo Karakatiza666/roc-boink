@@ -64,6 +64,7 @@
 # | md-parts | `emit --stdin --no-build --parts` of md's Page.md | one JSON object: the plugin's `.boink` text (the stage's Page.boink) and its map |
 # | md-explain | `boink explain --app=` of md's Page.md; `emit --stdin --no-build` of a buffer with an unclosed hole | rows at Page.md:25:18; UNCLOSED HOLE at Page.md:46:3, the stage unchanged |
 set -u
+. scripts/roc-env.sh
 boink=$1 roc=$2
 out=build/plugin-e2e
 rm -rf "$out"
@@ -87,13 +88,13 @@ copy() {
 
 # build CASE: boink build of the copy to wasm on the check platform (it reads the app's `ops`).
 build() {
-	timeout 300 "$boink" build --roc="$roc" --opt=dev --target=wasm32 --wasm-stack-size=1048576 \
+	with_diagram_roc "$out/$1" timeout 300 "$boink" build --roc="$roc" --opt=dev --target=wasm32 --wasm-stack-size=1048576 \
 		--output="$out/$1.wasm" "$out/$1/app.roc" > "$out/$1.log" 2>&1
 }
 
 # check CASE: boink check of the copy; the log has its messages.
 check() {
-	timeout 300 "$boink" check --roc="$roc" "$out/$1/app.roc" > "$out/$1.log" 2>&1
+	with_diagram_roc "$out/$1" timeout 300 "$boink" check --roc="$roc" "$out/$1/app.roc" > "$out/$1.log" 2>&1
 }
 
 # expect CASE TEXT...: the case failed, and its log has each TEXT.
@@ -688,7 +689,7 @@ else
 	say "mmd-off ok"
 fi
 # Parallel edges: with an optimized runner the draw of this flowchart ends in a segfault on
-# Roc nightly 12-16, so boink builds this plugin's runner with --opt=dev (runner.zig `runnerOpt`).
+# Roc nightly 12-16 (`with_diagram_roc`), so boink builds this plugin's runner with --opt=dev (runner.zig `runnerOpt`).
 mmd_copy mmd-edges
 {
 	printf '\n```mermaid\nflowchart TD\n'

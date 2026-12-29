@@ -96,4 +96,4 @@ elements: { h2: Static("H2", h2), code_block: Use("Tabs", tabs) },
 | `table` | `columns` |
 | `article`, `p`, `ul`, `li`, `hr` | none |
 
-For diagrams, name `plugins/markdown-mermaid` instead of `plugins/markdown`. Then a `mermaid` code block becomes an SVG when the app builds. To read Markdown at run time, use the package `md`. `Md.parse(text, Md.default)` gives a tree of blocks that you show with a view in Roc.
+For diagrams, name `plugins/markdown-mermaid` instead of `plugins/markdown`. Then a `mermaid` code block becomes an SVG when the app builds. Build with `BOINK_PLUGIN_ROC=/path/to/roc`, the Roc nightly-2026-12-16-0107675: the packages that draw do not compile with the Roc of the app. To read Markdown at run time, use the package `md`. `Md.parse(text, Md.default)` gives a tree of blocks that you show with a view in Roc.

@@ -128,10 +128,16 @@ class Host(
     /** Called with a phone effect of `Mobile` (share, copy, haptic). */
     var onPhone: (PhoneCommand) -> Unit = {}
 
+    /** Called with an effect of a game: AUDIO_OPEN, RUMBLE and FOCUS of [BoinkEngine]. */
+    var onGame: (kind: Int, id: Long, bytes: ByteArray) -> Unit = { _, _, _ -> }
+
     // What each `app-state` subscription was told last: true is `background`.
     private val appStateTold = HashMap<Pair<Long, Int>, Boolean>()
 
     private var checking = false
+
+    /** Called with the name of a `gpu-surface` that the page removed. */
+    var onSurfaceGone: (String) -> Unit = {}
 
     /** Diagnostics: log lines, halts. */
     var onLog: (level: Int, text: String) -> Unit = { _, _ -> }
@@ -348,6 +354,7 @@ class Host(
             edits.remove(key)
             if (focus == key) focus = null
         }
+        a.surfaces.forEach(onSurfaceGone)
         for ((id, ms) in a.timers) {
             timerToken.remove(id)
             if (ms < 0) timerTable.remove(id) else {
@@ -762,6 +769,7 @@ class Host(
             BoinkEngine.EFFECT_STORAGE_REMOVE -> store.write(a, null)
             BoinkEngine.EFFECT_SAVE -> call("save-done") { it.saveDone(id.toInt(), 6, "boink: no save panel in the V1 host".toByteArray()); 1 }
             BoinkEngine.EFFECT_POINTER -> {}
+            BoinkEngine.EFFECT_AUDIO_OPEN, BoinkEngine.EFFECT_RUMBLE, BoinkEngine.EFFECT_FOCUS -> onGame(kind, id, a)
             else -> onLog(2, "boink: effect kind $kind is not known")
         }
     }

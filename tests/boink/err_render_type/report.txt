@@ -12,7 +12,7 @@ The second argument being passed to this function has the wrong type.
 
 This argument has the type:
 
-    Model, List(U64), U64 -> View({ picked: Str, rows: List(Str) })
+    Model, List(U64), U64 -> View(Model)
 
 But the function needs the second argument to be:
 

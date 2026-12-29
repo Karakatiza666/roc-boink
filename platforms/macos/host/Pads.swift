@@ -1,9 +1,9 @@
 // Gamepads (core `Controls.pad`) with the framework GameController, and their motors with
 // CoreHaptics. Both are loaded when a game starts, so an app without a game does not load them. Their
-// objects are read by name (key-value coding and selectors), because the link inputs of an app have
-// no stub for the two frameworks.
+// objects are read by name (key-value coding and selectors), because the link inputs of a macOS app
+// have no stub for the two frameworks. The iOS host compiles this file too.
 
-import AppKit
+import Foundation
 import BoinkEngine
 
 final class Pads {
@@ -118,18 +118,20 @@ final class Pads {
 }
 
 /// The motors of a gamepad: `low` is the one in the left handle, `high` the one in the right handle. A
-/// controller without the two gets the stronger of both.
+/// controller without the two, and a phone, get the stronger of both.
 final class Motors {
-    private let haptics: NSObject
+    /// The `GCDeviceHaptics` of a controller. Nil: the motor of the phone.
+    private let haptics: NSObject?
     private var engines: [String: NSObject] = [:]
     private var players: [String: NSObject] = [:]
     /// The start of an engine can wait for the controller.
     private static let queue = DispatchQueue(label: "boink.rumble")
 
-    init(_ haptics: NSObject) { self.haptics = haptics }
+    init(_ haptics: NSObject?) { self.haptics = haptics }
 
     func play(low: Float, high: Float, ms: UInt32) {
         Motors.queue.async { [self] in
+            guard let haptics else { return play("phone", max(low, high), ms) }
             let there = haptics.value(forKey: "supportedLocalities") as? Set<String> ?? []
             let left = Motors.locality("GCHapticsLocalityLeftHandle"), right = Motors.locality("GCHapticsLocalityRightHandle")
             if let left, let right, there.contains(left), there.contains(right) {
@@ -151,7 +153,7 @@ final class Motors {
         if let old = players.removeValue(forKey: place) { Motors.call(old, "stopAtTime:error:") }
         if strength <= 0 || ms == 0 { return }
         if engines[place] == nil {
-            engines[place] = haptics.perform(NSSelectorFromString("createEngineWithLocality:"), with: place)?.takeUnretainedValue() as? NSObject
+            engines[place] = haptics.map { $0.perform(NSSelectorFromString("createEngineWithLocality:"), with: place)?.takeUnretainedValue() as? NSObject } ?? Motors.made("CHHapticEngine", "initAndReturnError:")
             // An idle engine stops, and the next rumble starts it.
             engines[place]?.setValue(true, forKey: "autoShutdownEnabled")
         }
@@ -171,11 +173,16 @@ final class Motors {
     }
 
     private static func pattern(_ description: [String: Any]) -> NSObject? {
-        guard let type = NSClassFromString("CHHapticPattern") as? NSObject.Type,
-            let made = type.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue()
+        made("CHHapticPattern", "initWithDictionary:error:", description)
+    }
+
+    /// A new object of a class of CoreHaptics. Nil: `initializer` failed (a phone has no motor).
+    private static func made(_ name: String, _ initializer: String, _ argument: Any? = nil) -> NSObject? {
+        guard let type = NSClassFromString(name) as? NSObject.Type,
+            let object = type.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue()
         else { return nil }
         // `init` consumes the reference of `alloc` and gives its own.
-        return made.perform(NSSelectorFromString("initWithDictionary:error:"), with: description, with: nil)?.takeRetainedValue() as? NSObject
+        return object.perform(NSSelectorFromString(initializer), with: argument, with: nil)?.takeRetainedValue() as? NSObject
     }
 
     /// A method that answers a BOOL, with no error object: `NAME:error:` at time 0, or `NAME:` with the error.

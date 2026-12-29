@@ -35,6 +35,8 @@
   @0 t1 gpu 121: 9
   @0 t1 gpu 126: asked
   @0 t1 gpu 126: 9
+  @0 t1 gpu 132: asked
+  @0 t1 gpu 132: 200
   @0 t1 write (calls 1)
   @0 t1 write (calls 1)
   @0 t1 end
@@ -114,6 +116,8 @@
   @0 t7 gpu 128: 200
   @0 t7 gpu 128: asked
   @0 t7 gpu 128: 200
+  @0 t7 gpu 133: asked
+  @0 t7 gpu 133: 9
   @0 t7 gpu 121: asked
   @0 t7 gpu 121: 200
   @0 t7 gpu 125: asked
@@ -176,6 +180,12 @@
   @0 t8 gpu 131: 3
   @0 t8 gpu 131: asked
   @0 t8 gpu 131: 3
+  @0 t8 gpu 132: asked
+  @0 t8 gpu 132: 200
+  @0 t8 gpu 134: asked
+  @0 t8 gpu 134: 200
+  @0 t8 gpu 135: asked
+  @0 t8 gpu 135: 9
   @0 t8 write (calls 1)
   @0 t8 write (calls 1)
   @0 t8 end
@@ -195,4 +205,4 @@
       (button "surface"))
     (row :spacing "4"
       (button "textures"))
-    (text :id "log" "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported | holding | the task buffer is freed | long started | long canceled | after the cancel: 10,12 | one surface; 40x20; framed | depth target made; layers 10,20,30,40,50,60,70,80,90,100; cube made; volume 1,2,3,4,5,6,7,8,9; generated 0,100,200,100,100; indirect made; layers on D2 invalid; depth bytes unsupported; r8 storage unsupported; R32Float mips unsupported; 2 samples unsupported; sampler invalid; 132 to 149 unsupported but 136 to 138")))
+    (text :id "log" "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; sampler made | holding | the task buffer is freed | long started | long canceled | after the cancel: 10,12 | one surface; target invalid; 40x20; framed | depth target made; layers 10,20,30,40,50,60,70,80,90,100; cube made; volume 1,2,3,4,5,6,7,8,9; generated 0,100,200,100,100; indirect made; layers on D2 invalid; depth bytes unsupported; r8 storage unsupported; R32Float mips unsupported; 2 samples unsupported; sampler invalid; render kinds answer; 139 to 149 unsupported")))

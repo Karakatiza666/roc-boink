@@ -179,12 +179,17 @@ for name, start, line in [("contract-1", b"tape" + u32(1) + u32(16) + u32(0), "c
 rows = "".join(f'    .{{ .name = "{f[:-5]}", .tape = @embedFile("{f}"), .txt = @embedFile("{f[:-5]}.txt") }},\n' for f in sorted(files) if f.endswith(".tape"))
 files["tapes.zig"] = f"//! Made by make.py.\npub const all = [_]struct {{ name: []const u8, tape: []const u8, txt: []const u8 }}{{\n{rows}}};\n".encode()
 
-if sys.argv[1:] == ["--check"]:
-    there = {f: open(os.path.join(HERE, f), "rb").read() for f in os.listdir(HERE) if f.endswith((".tape", ".txt", ".zig"))}
-    wrong = sorted(f for f in {*files, *there} if files.get(f) != there.get(f))
-    if wrong:
-        sys.exit(f"tests/unit/tapes: not as make.py writes them: {', '.join(wrong)}")
-    print(f"tapes: {len(tapes) + 3} are as make.py writes them")
-else:
-    for f, data in files.items():
-        open(os.path.join(HERE, f), "wb").write(data)
+def main():
+    if sys.argv[1:] == ["--check"]:
+        there = {f: open(os.path.join(HERE, f), "rb").read() for f in os.listdir(HERE) if f.endswith((".tape", ".txt", ".zig"))}
+        wrong = sorted(f for f in {*files, *there} if files.get(f) != there.get(f))
+        if wrong:
+            sys.exit(f"tests/unit/tapes: not as make.py writes them: {', '.join(wrong)}")
+        print(f"tapes: {len(tapes) + 3} are as make.py writes them")
+    else:
+        for f, data in files.items():
+            open(os.path.join(HERE, f), "wb").write(data)
+
+
+if __name__ == "__main__":
+    main()

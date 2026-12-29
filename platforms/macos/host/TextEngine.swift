@@ -1,10 +1,21 @@
 // The text engine of core `TextRaster` (`boink_text` of boink_engine.h): one line of text in a font of
 // the system or of the app, drawn into the pixels of the engine. AppKit's string drawing is Core Text
-// with the fonts for characters that the font has not, and with colours for emoji. The engine calls
-// the four functions on one thread of its own.
+// with the fonts for characters that the font has not, and with colours for emoji. UIKit has the same
+// functions under other names, so the iOS host compiles this file too. The engine calls the four
+// functions on one thread of its own.
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import BoinkEngine
+
+#if !canImport(AppKit)
+typealias NSColor = UIColor
+typealias NSFont = UIFont
+typealias NSFontDescriptor = UIFontDescriptor
+#endif
 
 enum TextEngine {
     /// The fonts of the app by their family, in lower case.
@@ -46,11 +57,21 @@ enum TextEngine {
                     else { return 0 }
                     // Smoothing for a screen makes the glyphs thicker.
                     c.setShouldSmoothFonts(false)
+                    let line = TextEngine.line(font.pointee, text, len)
+                    // Without `usesLineFragmentOrigin` the origin of the rectangle is on the baseline.
+                    #if canImport(AppKit)
                     NSGraphicsContext.saveGraphicsState()
                     NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
-                    // Without `usesLineFragmentOrigin` the origin of the rectangle is on the baseline.
-                    TextEngine.line(font.pointee, text, len).draw(with: NSRect(x: CGFloat(x), y: CGFloat(h) - CGFloat(y), width: 1e6, height: 1e6), options: [])
+                    line.draw(with: CGRect(x: CGFloat(x), y: CGFloat(h) - CGFloat(y), width: 1e6, height: 1e6), options: [])
                     NSGraphicsContext.restoreGraphicsState()
+                    #else
+                    // UIKit draws with y down.
+                    c.translateBy(x: 0, y: CGFloat(h))
+                    c.scaleBy(x: 1, y: -1)
+                    UIGraphicsPushContext(c)
+                    line.draw(with: CGRect(x: CGFloat(x), y: CGFloat(y), width: 1e6, height: 1e6), options: [], context: nil)
+                    UIGraphicsPopContext()
+                    #endif
                     return 1
                 }
             })
@@ -76,7 +97,8 @@ enum TextEngine {
     private typealias Describe = @convention(c) (UnsafeRawPointer) -> UnsafeMutableRawPointer?
 
     static func add(_ family: String, _ data: Data) -> Bool {
-        // A function of Core Text, which AppKit loads. A CTFontDescriptor is an NSFontDescriptor.
+        // A function of Core Text, which AppKit and UIKit load. A CTFontDescriptor is an NSFontDescriptor
+        // and a UIFontDescriptor.
         let bytes = data as NSData
         guard let describe = systemSymbol("CTFontManagerCreateFontDescriptorFromData").map({ unsafeBitCast($0, to: Describe.self) }),
             let made = withExtendedLifetime(bytes, { describe(Unmanaged.passUnretained(bytes).toOpaque()) })
@@ -88,10 +110,10 @@ enum TextEngine {
     /// The first family of the CSS list that is there, else the font of the system.
     static func font(_ f: boink_font) -> NSFont {
         let size = CGFloat(f.px)
-        let weight = NSFont.Weight(CGFloat(weightOf(f.weight)))
+        let weight = NSFont.Weight(rawValue: CGFloat(weightOf(f.weight)))
         for word in string(f.family, f.family_len).split(separator: ",") {
             let name = word.trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'"))
-            if let own = added[name.lowercased()], let font = NSFont(descriptor: own, size: size) { return font }
+            if let own = added[name.lowercased()], let font = made(own, size) { return font.font }
             switch name.lowercased() {
             case "sans-serif", "system-ui", "ui-sans-serif", "-apple-system": return NSFont.systemFont(ofSize: size, weight: weight)
             case "monospace", "ui-monospace": return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
@@ -101,14 +123,24 @@ enum TextEngine {
             }
             let asked = NSFontDescriptor(fontAttributes: [.family: name, .traits: [NSFontDescriptor.TraitKey.weight: NSNumber(value: Double(weight.rawValue))]])
             // The system gives another font for a family that it has not.
-            if let font = NSFont(descriptor: asked, size: size), font.familyName?.lowercased() == name.lowercased() { return font }
+            if let found = made(asked, size), found.family.lowercased() == name.lowercased() { return found.font }
         }
         return NSFont.systemFont(ofSize: size, weight: weight)
     }
 
     private static func designed(_ design: NSFontDescriptor.SystemDesign, _ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
         let system = NSFont.systemFont(ofSize: size, weight: weight)
-        return system.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: size) } ?? system
+        return system.fontDescriptor.withDesign(design).flatMap { made($0, size)?.font } ?? system
+    }
+
+    /// The font of a descriptor and its family. UIKit always gives one.
+    private static func made(_ descriptor: NSFontDescriptor, _ size: CGFloat) -> (font: NSFont, family: String)? {
+        #if canImport(AppKit)
+        return NSFont(descriptor: descriptor, size: size).map { ($0, $0.familyName ?? "") }
+        #else
+        let font = UIFont(descriptor: descriptor, size: size)
+        return (font, font.familyName)
+        #endif
     }
 
     /// A CSS weight on the scale of AppKit, with straight lines between its nine names.

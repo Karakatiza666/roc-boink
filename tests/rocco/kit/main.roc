@@ -14,7 +14,7 @@ package
 		math: "../../../.tmp/rocconstein/packages/math/main.roc",
 		phys: "../../../.tmp/rocconstein/packages/phys/main.roc",
 		rb: "../../../.tmp/rocconstein/packages/core/main.roc",
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 		rocco: "../../../packages/rocco/main.roc",
 		sound: "../../../.tmp/rocconstein/packages/sound/main.roc",
 		stage: "../../../.tmp/rocconstein/packages/stage/main.roc",

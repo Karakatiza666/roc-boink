@@ -10,12 +10,14 @@ func windows() -> [[String: Any]] { CGWindowListCopyWindowInfo([.optionOnScreenO
 func owner(_ w: [String: Any]) -> String { w[kCGWindowOwnerName as String] as? String ?? "?" }
 func layer(_ w: [String: Any]) -> Int { w[kCGWindowLayer as String] as? Int ?? 0 }
 
-/// The colours at each fourth point, without the bar of the window and the page under the game.
+/// The colours at each fourth point of the game, which is 960 x 540 at 20, 48 in a window of 1000 points. The height
+/// of a window changes a little when another app is in front.
 func points(_ path: String) -> [UInt32] {
     guard let data = FileManager.default.contents(atPath: path), let p = NSBitmapImageRep(data: data) else { return [] }
     var all: [UInt32] = []
-    for y in stride(from: p.pixelsHigh / 8, to: p.pixelsHigh * 3 / 4, by: 4) {
-        for x in stride(from: p.pixelsWide / 10, to: p.pixelsWide * 9 / 10, by: 4) {
+    let scale = p.pixelsWide / 1000
+    for y in stride(from: 52 * scale, to: 584 * scale, by: 4) {
+        for x in stride(from: 24 * scale, to: 976 * scale, by: 4) {
             guard let c = p.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
             all.append(UInt32(c.redComponent * 255) << 16 | UInt32(c.greenComponent * 255) << 8 | UInt32(c.blueComponent * 255))
         }

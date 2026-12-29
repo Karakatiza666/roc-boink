@@ -55,7 +55,7 @@ Fake :: [].{
 	ready : Kit.Spec(w, a, ev, c), w -> Kit(w, a, ev, c)
 	ready = |spec, w| {
 		k = Kit.new(spec)
-		Kit.play({ ..k, stage: k.stage.install(Fake.parts), art: Fake.art({}), library: Fake.library({}), speakers: k.speakers.on_port(Fake.port), status: Ready }, spec, w)
+		Kit.play({ ..k, parts: k.parts.edit(|p| { ..p, stage: p.stage.install(Fake.parts), speakers: p.speakers.on_port(Fake.port) }), art: Fake.art({}), library: Fake.library({}), status: Ready }, spec, w)
 	}
 }
 
@@ -70,7 +70,7 @@ with_pack = |indexed|
 loaded : Library -> Library
 loaded = |l|
 	match l.next() {
-		Ok(job) => loaded(l.begin(job).finish(job, Ok({ clips: job.sounds.map_with_index(|_, i| i.to_u32_wrap() + 1), data: job.keep.map(|_| []) })))
+		Ok(job) => loaded(l.begin(job).finish(job, Ok({ clips: job.sounds.map_with_index(|_, i| i.to_u32_wrap() + 1), data: job.keep.map(|_| []), textures: job.sheets.map(|_| 9) })))
 		Err(Nothing) => l
 	}
 

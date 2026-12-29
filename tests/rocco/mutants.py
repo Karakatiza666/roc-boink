@@ -15,14 +15,18 @@ T = "RoccoText.roc"
 S = "RoccoSound.roc"
 K = "Kit.roc"
 H = "Show.roc"
+P = "Held.roc"
 muts = [
     ("spec: the labels have no path", F, '"game.${l}"', 'l'),
     ("out: the loop goes idle", F, "run: Continue, on_arrival", "run: Idle, on_arrival"),
     ("out: the changed bits dropped", F, "changed: Game.changed(game)", "changed: 0"),
+    ("lens: a change writes the old value", F, "(f(a), a)", "(a, a)"),
     ("size: width and height swapped", F, "width: i.surface.width, height: i.surface.height", "width: i.surface.height, height: i.surface.width"),
     ("group: the offset of a part dropped", G, "BufPart(i, offset, size) => Buf(RoccoGpu.buffer_of(at(made.buffers, i)), offset, size)", "BufPart(i, _, size) => Buf(RoccoGpu.buffer_of(at(made.buffers, i)), 0, size)"),
     ("assets: the error has no path", A, 'at_path = |path, e| "${path}: ${Asset.message(e)}"', 'at_path = |_, e| Asset.message(e)'),
-    ("assets: the list of sheets stays short", A, "at + 1 - sheets.len()", "at - sheets.len()"),
+    ("assets: a join does not wait for all branches", A, "if (b.left == 0) Ok(b.result)", "if (b.left <= 1) Ok(b.result)"),
+    ("assets: the problem of a branch is lost", A, "result: if (b.result.is_ok()) result else b.result", "result: b.result"),
+    ("kit: a failed large level is tried without a pause", K, "ok_or(60) * 1000", "ok_or(60)"),
     ("text: the size of a picture is at another place", T, "width: word(16), height: word(20)", "width: word(20), height: word(16)"),
     ("sound: the step before", S, "tick: Game.tick(game)", "tick: Game.tick(game) + 1"),
     ("kit: a game that is not ready runs", K, "_ => Kit.idle(k, i)", "_ => Kit.show(spec, Kit.step(spec, k, i), i)"),
@@ -32,8 +36,8 @@ muts = [
     ("kit: a pause by control is not told", K, " or paused != before", ""),
     ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
     ("kit: play keeps the clock", K, "game: Game.start(Box.unbox(k.rules), w1)", "game: { ..k.game, user: w1 }"),
-    ("kit: reload keeps the old game", K, "Ok({ ..k, game, cells", "Ok({ ..k, cells"),
-    ("kit: no cue has a sound", K, "heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)", "heard = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
+    ("kit: reload keeps the old game", K, "Ok({ ..k, game, parts", "Ok({ ..k, parts"),
+    ("kit: no cue has a sound", K, "sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)", "sounding = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
     ("kit: the posts do not reach the list", K, "stage: stage1.records(enc2.bytes()).finish()", "stage: stage1.finish()"),
     ("kit: the cues go out in each frame", K, "game: Game.sent(game)", "game"),
     ("kit: the part of an empty pack", K, "if (p.total == 0) 0", "if (p.total == 0) 1"),
@@ -48,6 +52,12 @@ muts = [
     ("kit: the groups of the panel do not reach show", K, "groups: Debug.drawn_groups(panel_of(panels))", "groups: 0"),
     ("kit: a game with no panel is changed by it", K, "if (k.panels.is_empty()) k else", "if (k.panels.is_empty() and k.paused) k else"),
     ("kit: a turn closes the panel", K, "(room.append(panel), game1)", "(room.append(if (Debug.is_open(panel)) Debug.none else panel), game1)"),
+    ("kit: a rebind is lost", K, "bindings: f(p.bindings)", "bindings: p.bindings"),
+    ("kit: the turn reads the keys of the spec", K, "contexts(spec, mapper, i), bindings, i)", "contexts(spec, mapper, i), spec.keys, i)"),
+    ("kit: a step does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells })", "parts: place"),
+    ("kit: an arrival turn does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells })", "parts: place"),
+    ("held: a change is lost", P, "place.put(f(value))", "place.put(value)"),
+    ("held: `put` keeps the place empty", P, "item.set(0, In(value))", "item.set(1, In(value))"),
 ]
 work = os.path.join(".tmp", "rocco-mutants")
 killed = 0
@@ -64,7 +74,7 @@ def copied(source, target, extra):
 
 
 def unedited():
-    r = subprocess.run([roc, "test", os.path.join("tests", "rocco", "kit", "main.roc")], capture_output=True, text=True)
+    r = subprocess.run(["scripts/roc-ok.sh", roc, "test", os.path.join("tests", "rocco", "kit", "main.roc")], capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit((r.stdout + r.stderr)[-4000:] + "\nrocco mutants: the tests fail with no mutant")
 
@@ -83,7 +93,7 @@ for i, (name, f, old, new) in enumerate(muts):
         continue
     open(path, "w").write(text.replace(old, new))
     try:
-        r = subprocess.run([roc, "test", os.path.join(d, "kit", "main.roc")], capture_output=True, text=True, timeout=300)
+        r = subprocess.run(["scripts/roc-ok.sh", roc, "test", os.path.join(d, "kit", "main.roc")], capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         print("TIMEOUT:", name)
         continue

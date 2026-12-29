@@ -93,10 +93,37 @@ frame-state: game 1 running 1
       (button "show"))
     (text :id "shown" "vsyncs 4; arrivals 0; reads 0; last none; report unsupported; size 64x32")
     (gpu-surface :id "pic" :name "pic" :height "fixed:120")))
-> gpu-surface pic gone
+> gpu-surface pic 0 0
 = | views 0 calls 0 blocks 1
 > frame-state
 frame-state: game 1 running 0
 = | views 0 calls 0 blocks 1
 > frame 1112
+= | views 0 calls 0 blocks 1
+> gpu-surface pic 48 32
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 1
+= | views 0 calls 0 blocks 1
+> frame 1128
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (row :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "vsyncs 5; arrivals 0; reads 0; last none; report unsupported; size 48x32")
+    (gpu-surface :id "pic" :name "pic" :height "fixed:120")))
+> gpu-surface pic gone
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 1
+> frame 1144
 = | views 0 calls 0 blocks 1

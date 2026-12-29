@@ -1,0 +1,8 @@
+# tests/macos/frame_tape with a tape: each turn has the input of the tape, each call its answer, and
+# the tasks wake after the turns of the recording. Turns and frames of this host change nothing.
+tape tests/macos/frame_tape/turns.tape
+start "of this host"
+frame 1000
+dump
+tape-play 18
+dump

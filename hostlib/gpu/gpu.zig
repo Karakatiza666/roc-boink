@@ -1819,7 +1819,7 @@ const Gpu = struct {
         if (ud1) |p| _ = @as(*std.atomic.Value(u32), @ptrCast(@alignCast(p))).fetchAdd(1, .monotonic);
         var buf: [512]u8 = undefined;
         const n = copyView(&buf, message);
-        std.debug.print("[gpu] uncaptured error: {s}\n", .{buf[0..n]});
+        printLine("[gpu] uncaptured error: {s}\n", .{buf[0..n]});
     }
 
     fn open(g: *Gpu) void {
@@ -1872,6 +1872,15 @@ const Gpu = struct {
         ddesc.deviceLostCallbackInfo.userdata1 = g;
         ddesc.uncapturedErrorCallbackInfo.callback = onUncaptured;
         ddesc.uncapturedErrorCallbackInfo.userdata1 = &g.s.uncaptured;
+        // By default wgpu takes the memory of a Vulkan device in blocks of 128 MiB and more, and a block stays
+        // while one resource is in it. The system of a phone ends the app with the most memory first. A
+        // resource over the size of a block has its own memory, which goes back with the resource.
+        var small = std.mem.zeroes(c.WGPUDeviceExtras);
+        small.chain.sType = c.WGPUSType_DeviceExtras;
+        small.memoryHints = c.WGPUMemoryHints_Manual;
+        small.suballocatedDeviceMemoryBlockSizeStart = 8 << 20;
+        small.suballocatedDeviceMemoryBlockSizeEnd = 16 << 20;
+        if (builtin.abi.isAndroid()) ddesc.nextInChain = &small.chain;
         // The adapter's limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
         var most = std.mem.zeroes(c.WGPULimits);
         if (lib.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;
@@ -5309,7 +5318,17 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 
 /// A failed sent list that no task waited for: one line on stderr (design 5.3 rule 5).
 fn unwaited(text: []const u8) void {
-    std.debug.print("[gpu] a sent list failed and no task waited for it: {s}\n", .{text});
+    printLine("[gpu] a sent list failed and no task waited for it: {s}\n", .{text});
+}
+
+/// One line on stderr. The debug output of Zig does not compile for iOS.
+fn printLine(comptime fmt: []const u8, args: anytype) void {
+    if (builtin.os.tag != .ios) return std.debug.print(fmt, args);
+    var buf: [1024]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    // A line that is too long is cut.
+    w.print(fmt, args) catch {};
+    _ = std.c.write(2, w.buffered().ptr, w.buffered().len);
 }
 
 /// A monotonic clock in nanoseconds (`busy_ns`).

@@ -17,7 +17,7 @@ const LIB = @embedFile("lib");
 const HEADER = @embedFile("header");
 
 /// The entry points of the Roc app (platforms/android/main.roc `provides`).
-const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str", "roc_frame", "roc_frame_spec" };
+const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_fork_join", "roc_kernel", "roc_service", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str", "roc_frame", "roc_frame_spec" };
 /// bionic (libc.so of API 28) and `__emutls_get_address` (thread-locals; NDK clang links its compiler runtime).
 const BIONIC = [_][]const u8{
     "malloc",               "free",              "realloc",              "memcpy",                 "memmove",                "memset",
@@ -26,11 +26,14 @@ const BIONIC = [_][]const u8{
     "fclose",               "getenv",            "sysconf",              "pthread_create",         "pthread_detach",         "pthread_mutex_lock",
     "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_signal",  "pthread_attr_init",      "pthread_attr_destroy",   "pthread_attr_setstacksize",
     "flock",                "mkdir",             "__emutls_get_address",
+    // Of libm.so: the rounding of the baseline x86_64, which has no instruction for it.
+    "ceil",                 "floor",             "round",                "truncf",
     // GPU14: the wait of the GPU kinds (tasks.zig).
     "pthread_cond_broadcast", "pthread_cond_timedwait", "clock_gettime",
 };
 /// GPU14: the table of libboink_gpu.a, a weak reference (linked only into an app that calls core GpuDevice).
-const GPU_WEAK = [_][]const u8{"boink_gpu_api"};
+/// The table of libboink_media.a is one too, for an app with files, sounds, saves or texts.
+const GPU_WEAK = [_][]const u8{ "boink_gpu_api", "boink_media_api" };
 /// The Roc runtime and the hosted functions (platforms/android/Host.roc).
 const ROC_DEFINED = [_][]const u8{
     "roc_alloc",      "roc_dealloc", "roc_realloc", "roc_dbg",       "roc_expect_failed", "roc_crashed", "roc_timer", "roc_cancel",

@@ -1353,7 +1353,10 @@ fn turn(n: u32) {
             let given = l.reports.len() + l.arrived.len() + l.mail.len();
             crate::framestats::copied(2, given);
             crate::framestats::copied(3, given);
-            crate::framestats::given(n > 0, &l.arrived, &mut l.reports);
+            // A turn of a tape has only the reports of the tape: one more changes what the game shows.
+            let mut unread = l.reports.clone();
+            let events = if taped.is_some() { &mut unread } else { &mut l.reports };
+            crate::framestats::given(n > 0, &l.arrived, events);
         }
         // Each list is copied once, into its Roc block. The buffers keep their capacity.
         #[cfg_attr(not(feature = "spec"), allow(unused_mut))]
@@ -1372,6 +1375,8 @@ fn turn(n: u32) {
         l.mail.clear();
         (ns, raw)
     });
+    #[cfg(feature = "spec")]
+    crate::framestats::starts();
     #[cfg(feature = "spec")]
     let counts = [crate::roc::ALLOC_CALLS.load(Ordering::Relaxed), crate::roc::ALLOC_BYTES.load(Ordering::Relaxed)];
     // The step changes the model in place: the engine gives its only reference.
@@ -1396,9 +1401,16 @@ fn turn(n: u32) {
     let idle = out.run == ContinueOrIdle::Idle;
     // A tape says which kind each turn was, and holds no update that would wake an idle loop.
     #[cfg(feature = "spec")]
-    let (arrival, idle) = taped.as_ref().map_or((arrival, idle), |t| (t.arrival, false));
+    let arrival = taped.as_ref().map_or(arrival, |t| t.arrival);
+    // A replay takes the time of the tape, so a refresh wakes the tasks after the same turn.
+    #[cfg(feature = "spec")]
+    let ns = taped.as_ref().map_or(ns, |t| u64::from(t.fixed[4]) | u64::from(t.fixed[5]) << 32);
+    #[cfg(feature = "spec")]
+    let sleeps = idle && taped.is_none();
+    #[cfg(not(feature = "spec"))]
+    let sleeps = idle;
     let frame = with(|l| {
-        l.idle = idle;
+        l.idle = sleeps;
         l.want = out.on_arrival;
         l.frame
     });

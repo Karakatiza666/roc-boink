@@ -28,13 +28,25 @@ RoccoWorker :: [].{
 
 	## Start `service` with the start bytes `bytes`. `Ok` has the number of its port
 	## (`Port.new`, `Encoder.post`), `Err` the reason as a line for people. A service stays
-	## open until the app ends.
+	## open until `close!` or the end of the app.
 	open! : Io(s), Worker.Service, List(U8) => Try(U32, Str)
 	open! = |io, service, bytes|
 		match Worker.open!(io, service, bytes) {
 			Ok(port) => Ok(Worker.port_id(port))
 			Err(e) => Err(Worker.message(e))
 		}
+
+	## Stop the service with this port number and free its thread and memory, when the game goes on
+	## with another one, such as a physics service with the meshes of the next level. Start the new
+	## world before you close the old service: a world without one gets `Lost` steps. A load of a
+	## save needs no new service: the loaded world takes the backend of the running one
+	## (`Reload.game` does it).
+	close! : Io(s), U32 => {}
+	close! = |io, port| {
+		# The operation of `Worker.close!`, which takes a port that only `Worker.open!` gives.
+		_ = io.op!(151, port.to_u64(), "", [])
+		{}
+	}
 
 	## `open!` of `phys` with no collision meshes, as the backend that `phys.Sim.start` takes.
 	## Each call starts one more world. A game with meshes calls `open!` with

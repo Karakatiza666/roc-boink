@@ -2,8 +2,10 @@
 
 ### Fixed
 
+- macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
 - A lambda in a handler that reads the model, as `ctx.at(likes).run!(|io, w| count!(params.id, io, w))` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda read the model variable itself. Roc from nightly 12-27 on refuses such code, and a task of an `{#each}` item held the whole model while it waited. In the condition of a `while` such a lambda is the new error WHILE READ.
 - Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
+- A frame loop on macOS or Android with a GPU slower than the display showed each picture later than the one before. A refresh is now skipped while two command lists wait for the GPU thread.
 - DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
 - A write of a bind from a node below the top of a recursive snippet in a component did not update the levels above it, and the render law failed.
 - An `{#await}` of a task in a recursive snippet or in a component that renders itself showed, below the top level, the values of the root node or other items, with no error. It is now the error REC PLACE: put the `{#await}` in a component of its own. An `{#await}` of a load is not changed.
@@ -18,7 +20,8 @@
 
 ### Plugins
 
-- The tool `boink-pack` for `needs` of a plugin: the encoders of asset packs (meshes, animations and bytes), which are in the plugin runner. It needs no program and no hash.
+- The tool `boink-pack` for `needs` of a plugin: the encoders of asset packs (meshes, animations, pictures and bytes), which are in the plugin runner. It needs no program and no hash.
+- `BOINK_PLUGIN_ROC` names the `roc` that builds the plugins, when a plugin does not compile with the Roc of the app. `plugins/markdown-mermaid` needs it for now: see [GUIDE](docs/GUIDE.md#mermaid-diagrams).
 - A plugin can make assets and Roc modules from the bytes of files: `sources` in `configure`, and the hooks `emit`, `needs` (runs of pinned tools, such as an encoder) and `join`. After a change only the batch of the changed file runs again. [GUIDE](docs/GUIDE.md#files-and-modules-from-bytes), recipe [A plugin for assets](docs/RECIPES.md#a-plugin-for-assets).
 - `transform` and `load` can give a Roc module (`kind: Roc`). Before, boink refused it. roc's errors in it are told at the plugin's file.
 - A message of a plugin can be a warning (`severity: Warning`) and can name another file of the app (`file`). A good output has its warnings in `diags`.
@@ -41,6 +44,9 @@
 
 ### New
 
+- DVUI: `wrap` on a `text_area`. `wrap="clip"` (`Dvui.wrap(Clip)`) keeps each line whole, and the area scrolls sideways. The CSS `white-space: nowrap` does the same.
+- DVUI: a `text_input` or `text_area` of more than 4096 bytes keeps its layout between frames, so a key costs the lines on the screen and not the whole text.
+- Roc pin: nightly-2026-12-28-23ebd0a (was nightly-2026-12-16-0107675). Programs are smaller (a 3D game by 3 to 14 %) and build faster. Two forms of Roc that 12-16 took are errors now. A lambda cannot read a `var` of the function around it: write `n = $n` before the lambda and read `n` in it. `x->f()` only updates a `var`: call a function on a value with `x |> f()`.
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and never run on a Mac. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.
@@ -48,6 +54,8 @@
 - DVUI: `onsort` of a `<table>` in a template: a click on a header gives a `Dvui.SortEvent` (`column`, `direction`). `Dvui.sort_data` reads it from the event text. New tutorial lesson DVUI, 6. Tables; the lessons after it have new numbers.
 - DVUI: `boink dev` on an app of a checkout (`platforms/dvui/main.roc`) works on Linux: it builds the window host first. Before, it ended with `AccessDenied`, because that platform builds only an archive. On other systems it now says what to do.
 - Blitz: `Desktop.open!` and links work on macOS (`open`) and Windows (`ShellExecuteW`), and `Desktop.notify!` on macOS (`osascript`). On Windows `notify!` is `OpenFailed` with that reason. Before, all of them started `xdg-open` or `notify-send`. Built from Linux and never run on macOS or Windows.
+- Games run on Android: `core.Asset`, `Audio`, `Saves` and `TextRaster` work there, and a frame loop reads touches, a mouse, keys and gamepads in `Frame.Input.controls`. `data-control` on an element of the page is a virtual button. The surface of a game runs at the highest rate of the display. `apk.sh` takes `ASSETS`, `ORIENTATION` and `FULLSCREEN`. A full screen game is drawn under the camera too, and the other elements stay clear of it. [GUIDE](docs/GUIDE.md#a-game-on-android)
+- Games run on iOS: `core.Asset`, `Audio`, `Saves`, `TextRaster` and `GpuDevice` work there, with `<gpu-surface>`, the frame loop, touches, keys, gamepads, vibration and `data-control`. `ios.sh link` takes `--assets`, `--orientation` and `--fullscreen`. Tried in the simulator, and not yet on a device. [GUIDE](docs/GUIDE.md#an-ios-app)
 - A phone app sets its own icon and launch image: `APP_ICON` and `LAUNCH_IMAGE` (PNG files) for `apk.sh`, `--icon` and `--launch-image` for `ios.sh link`. The iOS options have not been run on a Mac.
 - `apk.sh` uses the NDK toolchain of the machine, not only the Linux one. Only Linux has been tried.
 - `boink dev` without `--port` takes the next free port when 8788 is in use, up to 8807, and prints the port it took. A busy port of `--port=N` is still an error.

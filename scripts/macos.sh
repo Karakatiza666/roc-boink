@@ -153,6 +153,9 @@
 #                                      of the Mac (tests/macos/games) on the test host, with both libraries
 #                                      and `zig build plugin-host`: they start, show each frame in
 #                                      their window, take keys, play sound, and a save is back after a restart
+#                                      (not with GAMES_STEPS=0). Then on the release host, started by `open`:
+#                                      a picture that moves, also after another window covered it, and
+#                                      an end by Cmd+Q and by the button of the last window
 #   An app that uses core Asset, Audio, Saves or TextRaster gets libboink_media.dylib (MEDIA_DIR) into
 #   Contents/Frameworks at `bundle`, and its licence texts into Resources/boink-media.md
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
@@ -1343,7 +1346,7 @@ games() { # engine name...
 	[ -e "$PF/targets/macos-sysroot" ] || sysroot
 	ROC_BOINK_DIR=$ROOT "$eng/scripts/fetch-roc-boink.sh"
 	# A game that fails does not stop the next one.
-	for g in "$@"; do
+	[ "${GAMES_STEPS:-1}" = 0 ] || for g in "$@"; do
 		{ game_build "$eng" "$g" "$g" && game_run "$g" "$g"; } || bad="$bad $g"
 		[ ! -f "tests/macos/games/$g-again.steps" ] || game_again "$g" || bad="$bad $g-again"
 	done
@@ -1363,8 +1366,9 @@ games() { # engine name...
 game_build() { # engine game to
 	local dir=$1/examples/$2-mac to=$OUT/games/$3 exe=$ROOT/$OUT/games/$3/$2 watch
 	rm -rf "${dir:?}" "${to:?}"
-	cp -R "$1/examples/$2" "$dir" && cp tests/macos/games/"$2"/* "$dir/" && mkdir -p "$to" || return 1
-	# Without the cache: a second build of a game did not end on a runner. The stacks of a compiler that hangs.
+	# The page of the example for phones has elements that the Mac does not have.
+	cp -R "$1/examples/$2" "$dir" && rm -f "$dir"/*.boink && cp tests/macos/games/"$2"/* "$dir/" && mkdir -p "$to" || return 1
+	# Without the cache, because the compiler can hang in the second build of a game. The stacks tell where.
 	(sleep 420 && sample roc 3 -file "$ROOT/$OUT/games/$3.roc.txt") > /dev/null 2>&1 &
 	watch=$!
 	(cd "$dir" && ROC=$ROC perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 480 "$ROOT/zig-out/bin/boink" build --no-cache -j1 --opt=speed --output="$exe" app.roc) || {
@@ -1452,6 +1456,8 @@ game_seen() { # to
 	read -r colours differ <<< "$("$OUT/games/look" colours "$1-1.png" "$1-2.png")"
 	if [ "${colours:-0}" -lt 8 ]; then
 		echo "empty (${colours:-0} colours)"
+	elif [ "$differ" -lt 0 ]; then
+		echo "two pictures that cannot be compared"
 	elif [ "$differ" -eq 0 ]; then
 		echo "a picture that stands still ($colours colours)"
 	else

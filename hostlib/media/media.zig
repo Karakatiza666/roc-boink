@@ -1068,7 +1068,7 @@ const Upload = struct {
         if (count == 0 or first + count > t.levels) return u.no(9, "levels {d}+{d} of {d}", .{ first, count, t.levels });
         const format: pack.blocks.Format = if (t.is(&.{"Bc7"})) .bc7 else if (t.is(&.{"Bc5"})) .bc5 else if (t.is(&.{"Astc4x4"})) .astc else if (t.is(&.{"EacRg11"})) .eac_rg11 else return .bytes;
         const in = slice.kindOf(u.j.source.?) catch |e| return u.bad(Service.noBytes(e));
-        if (in != @backingInt(pack.Kind.picture)) return .bytes;
+        if (in != @backingInt(pack.Kind.picture) and in != @backingInt(pack.Kind.pixels)) return .bytes;
         const shape: pack.texture.Shape = .{ .width = Texture.level(t.w, @intCast(first)), .height = Texture.level(t.h, @intCast(first)), .levels = @intCast(count) };
         if (shape.texels() * 4 != slice.size) return u.no(9, "{d} bytes for {d} bytes of a picture", .{ slice.size, shape.texels() * 4 });
         return .{ .blocks = .{ .shape = shape, .format = format } };

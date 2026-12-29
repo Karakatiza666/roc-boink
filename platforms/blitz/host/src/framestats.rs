@@ -121,8 +121,13 @@ fn with<R>(f: impl FnOnce(&mut Stats) -> R) -> R {
 
 /// game.rs, before `roc_frame`: the turn's `readbacks` and `events` (the report goes onto it).
 pub fn given(arrival: bool, readbacks: &[u8], events: &mut Vec<u8>) {
-    crate::roc::LARGEST.store(0, std::sync::atomic::Ordering::Relaxed);
     with(|s| s.given(arrival, readbacks, events));
+}
+
+/// game.rs, right before `roc_frame`: the largest request counts from here, as the allocations
+/// and bytes do. The host's copies of the turn's lists into Roc blocks come before it.
+pub fn starts() {
+    crate::roc::LARGEST.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// game.rs, after `roc_frame`.

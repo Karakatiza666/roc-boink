@@ -44,14 +44,15 @@
 //!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
 //!   Services (150 opens and waits, 151 closes, 152 one message and its answer) run the app's
 //!   `roc_service` on threads of their own.
-//! - **GPU kinds** (120 to 138; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
-//!   and macOS (and their recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
+//! - **GPU kinds** (120 to 138; GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android,
+//!   macOS and iOS (and the recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
 //!   GPU thread, wgpu-native loaded at the first kind), reached through the table
-//!   `boink_gpu_api`: Android links `libboink_gpu.a` (a weak reference), macOS loads
+//!   `boink_gpu_api`: Android links `libboink_gpu.a` (a weak reference), iOS links it and its
+//!   host gives the table (parts.zig), macOS loads
 //!   `libboink_gpu.dylib` from the app at the first GPU kind (`boink_gpu_load`). An app without
 //!   it answers status 3. A kind waits as 141 does: the GPU thread wakes the host
 //!   (`boink_host_work_wake`), `boink_engine_work_done` delivers the answer. A task's `Task`
-//!   resources go at its end. iOS (U7) answers status 3.
+//!   resources go at its end.
 //! - **Files, sounds, saves and text** (kinds 143 to 149, 153 to 156 and 159): `libboink_media`
 //!   (media.zig), loaded or linked as the GPU library, and the text engine of the system (text.zig).
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
@@ -79,7 +80,7 @@ const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
 const jobs = @import("jobs");
 /// The GPU kinds have a path where the root says so (`boink_gpu`): the Android and macOS
-/// libraries and their recording sinks. Every other root (iOS) answers status 3.
+/// libraries and their recording sinks, and iOS. Every other root answers status 3.
 pub const gpu_on = @hasDecl(@import("root"), "boink_gpu") and @import("root").boink_gpu;
 /// The macOS roots (`boink_gpu_load`): the table is in `libboink_gpu.dylib`, loaded at run time.
 const gpu_load = @hasDecl(@import("root"), "boink_gpu_load") and @import("root").boink_gpu_load;
@@ -114,6 +115,7 @@ const ns_per_ms = std.time.ns_per_ms;
 const gpa = engine.heap;
 
 const TRACE = @hasDecl(@import("root"), "boink_test_entries");
+const tape = if (TRACE) @import("tape.zig") else struct {};
 
 /// Turns per entry while tasks are runnable now (then the next turn is a wake of 0 ms).
 const MAX_TURNS = 64;
@@ -154,6 +156,8 @@ const Info = struct {
     top: bool = false,
     /// The write set its writes keep (`A.actWrites` at its start, or its parent's).
     writes: u64,
+    /// A replay: the sheet of the tape for the kind 149 that runs.
+    taped_sheet: []const u8 = "",
 };
 
 var sched: S = undefined;
@@ -169,6 +173,8 @@ var root_next = false;
 var top_next = false;
 /// Tasks parked until the next model write (kind 13).
 var parked: std.ArrayList(S.Waker) = .empty;
+/// The refreshes of the engine at the last wake of `parked`.
+var woke_epoch: u32 = 0;
 
 fn oom() noreturn {
     guard.fatal("tasks: out of memory");
@@ -243,6 +249,7 @@ pub fn deinit() void {
     text_mod.stop(gpa);
     lib_waits.clearAndFree(gpa);
     if (gpu_on) gpuStop();
+    if (TRACE) tape.stop();
     A.on_free = null;
     A.run_tasks = null;
     sched.deinit();
@@ -287,13 +294,15 @@ pub fn deinit() void {
 
 /// The end of an engine entry (`A.run_tasks`): run the runnable tasks, then the next wake.
 fn run() adapter.Wake {
+    // A write of a handler, of a reply or of the frame loop.
+    if (A.E.EPOCH != woke_epoch) afterWrite();
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
         // Worker jobs past their timeout (M18) wake their askers first.
         workers.expire(clockNs());
         jobs.expire(clockNs());
         sched.wakeDue(clockNs());
-        if (sched.runnable() == 0 and (turns > 0 or sched.yielded() == 0)) break;
+        if (sched.runnable() == 0 and (turns > 0 or sched.yielded() == 0) and !(TRACE and sched.yielded() == 0 and tapeWake())) break;
         _ = sched.turn();
     }
     if (sched.runnable() > 0 or sched.yielded() > 0) return .{ .after = .{ .at = ALL, .ms = 0 } };
@@ -482,6 +491,7 @@ fn doWrite(ctx: *anyopaque) void {
 
 /// After each applied write: tasks parked on kind 13 run again (R10).
 fn afterWrite() void {
+    woke_epoch = A.E.EPOCH;
     const ps = parked.toOwnedSlice(gpa) catch oom();
     defer gpa.free(ps);
     for (ps) |p| sched.wakeIf(p.id, p.seq);
@@ -645,6 +655,63 @@ extern fn boink_host_pointer(what: u32, id: u64) void;
 
 /// `Host.call!` (DESIGN 5.3). Borrows `text` and `body`; the caller drops both arguments.
 pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
+    if (TRACE) if (tape.player()) |p| if (tape.Player.has(kind)) return tapedCall(p, kind, num, text, body);
+    return hostCall(kind, num, text, body);
+}
+
+/// A call with a tape: the answer that a replay gives (hostlib/tape), in its order.
+fn tapedCall(p: *tape.Player, kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
+    const i = current();
+    const number = p.ask(kind);
+    const form = p.form(number);
+    var own = waitStatus(false);
+    if (form != .taped) {
+        if (i) |x| x.taped_sheet = if (kind == 149) p.answer(number).?.body else "";
+        own = hostCall(kind, num, text, body);
+        p.own(number, kind, num, text, own.status, own.num, own.text.asSlice(), own.body.items());
+    }
+    const taped = p.now(number) orelse late: {
+        if (i == null) p.differ("call {d} of the game, of kind {d}, is not at its place on the tape", .{ number, kind });
+        if (i == null or !tapeWait(p, i.?, number)) {
+            p.forget(number);
+            return own;
+        }
+        break :late p.answer(number).?;
+    };
+    if (form == .own) return own;
+    if (kind == 137 and !tape.within(taped.text, own.text.asSlice())) {
+        p.note("this GPU has lower limits or fewer formats than that of the recording", .{});
+        return own;
+    }
+    // Its file is of this host, and `textCall` gave it the boxes of the tape.
+    if (kind == 149 and own.status == 200 and taped.status == 200) return own;
+    dropAnswer(own);
+    return answerBytes(taped.status, taped.num, taped.text, taped.body);
+}
+
+/// Park until the tape is at the answer to call `number`. False: the task was canceled.
+fn tapeWait(p: *tape.Player, i: *Info, number: u32) bool {
+    const seq = sched.beginWait() orelse return false;
+    p.wait(number, .{ .task = i.id, .seq = seq });
+    return sched.endWait();
+}
+
+/// No task can run: the next answer of the tape goes to its task. False: the tape waits for a turn,
+/// for a call, or for an answer of this host.
+fn tapeWake() bool {
+    const p = tape.player() orelse return false;
+    const w = p.wake() orelse return false;
+    sched.wakeIf(w.task, w.seq);
+    return true;
+}
+
+/// The flags for `init!` of the page of the recording. Null with no tape.
+pub fn tapeFlags() ?[]const u8 {
+    if (!TRACE) return null;
+    return if (tape.player()) |p| p.tape.flags else null;
+}
+
+fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
     switch (kind) {
         0 => return answer(0, 0, ""),
         5 => return answer(200, @bitCast(nowMs()), ""),
@@ -1194,7 +1261,7 @@ fn gpuTable() ?*const gpu_api.Api {
 }
 
 /// The host's name in the service's texts.
-const gpu_host = if (gpu_load) "macos" else "android";
+const gpu_host = if (gpu_load) "macos" else if (builtin.os.tag == .ios) "ios" else "android";
 
 fn gpuService() ?*anyopaque {
     if (gpu_svc) |g| return g;
@@ -1537,10 +1604,22 @@ fn textCall(i: *Info, num: u64, text: []const u8, body: []const u8) Answer {
     var w = libraryPark(.{ .ticket = ticket, .of = .text, .task = i.id }) orelse return answer(2, 0, "");
     defer w.sheet.deinit(gpa);
     if (w.sheet.status != 200 or num == 1) return answer(w.sheet.status, 0, w.sheet.why);
-    const file = mediaCall(i, 143, 1, "\tboink:core.TextRaster", w.sheet.pixels);
+    var sheet: []const u8 = w.sheet.sheet;
+    var pixels: []const u8 = w.sheet.pixels;
+    var fitted: ?[]u8 = null;
+    defer if (fitted) |f| gpa.free(f);
+    if (TRACE and i.taped_sheet.len > 0 and !std.mem.eql(u8, i.taped_sheet, sheet)) {
+        if (tape.player()) |p| p.note("the fonts of this device are not those of the recording", .{});
+        fitted = tape.fit(gpa, sheet, pixels, i.taped_sheet, if (std.mem.endsWith(u8, spec, " colour")) 4 else 1) catch oom();
+        if (fitted) |f| {
+            pixels = f;
+            sheet = i.taped_sheet;
+        }
+    }
+    const file = mediaCall(i, 143, 1, "\tboink:core.TextRaster", pixels);
     if (file.status != 200) return file;
     defer dropAnswer(file);
-    return answerBytes(200, file.num, "", w.sheet.sheet);
+    return answerBytes(200, file.num, "", sheet);
 }
 
 /// A post of a frame loop to core `Audio.port`.

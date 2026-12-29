@@ -74,6 +74,7 @@ if [ "${1:-}" = --check ]; then
 fi
 
 roc=${1:?usage: scripts/plugin-cross.sh <roc>}
+. "$here/roc-env.sh"
 targets=$(sed -n '/^\ttargets: {/,/^\t}/s/^\t\t\([a-z0-9]*\): {$/\1/p' platforms/plugin/main.roc)
 [ -n "$targets" ] || { echo "plugin-cross: platforms/plugin/main.roc names no target"; exit 1; }
 out=build/plugin-cross
@@ -85,10 +86,11 @@ for t in $targets; do
 	for app in plugin docs_md; do
 		# The opt level of boink (runner.zig runnerOpt): dev for plugins/markdown-mermaid.
 		opt=speed
-		! grep -q 'markdown-mermaid/main.roc' "examples/$app/Build.roc" || opt=dev
+		app_roc=$roc
+		if grep -q 'markdown-mermaid/main.roc' "examples/$app/Build.roc"; then opt=dev app_roc=$DIAGRAM_ROC; fi
 		dir=$out/$t/$app
 		mkdir -p "$dir"
-		if ! timeout 300 "$roc" build --specialize=yes --opt="$opt" --target="$t" --output="$dir/$exe" "examples/$app/Build.roc" > "$dir/build.log" 2>&1; then
+		if ! timeout 300 "$app_roc" build --specialize=yes --opt="$opt" --target="$t" --output="$dir/$exe" "examples/$app/Build.roc" > "$dir/build.log" 2>&1; then
 			echo "plugin-cross: $t $app: roc build failed"
 			sed 's/^/    /' "$dir/build.log"
 			fail=1
