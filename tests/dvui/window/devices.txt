@@ -1,0 +1,49 @@
+# tests/dvui/apps/devices.roc: SDL's virtual joysticks and synthetic fingers on the window host.
+# The words are those of tests/unit/input_block.txt, which the web's device spec checks too.
+scheme light
+wait 500
+# A DualSense, a pad of no known maker and a Pro Controller with no motor.
+device pad add P0 054c 0ce6 rumble
+device pad add P1 1209 0001 rumble
+device pad add P2 057e 2009 still
+wait 300
+# Held before the measured turn: East and R2 of gamepad 0, North of gamepad 2.
+device pad set P0 b=1 righttrigger=32767
+device pad set P2 y=1
+wait 300
+device forget
+device pad set P0 b=0 a=1 leftx=32767 lefty=-32767 righty=8192
+device pad set P2 y=0
+wait 300
+# Gamepad 0 in its first generation (the vector's is in its seventh).
+device expect 54 0x00010013
+device expect 55 0x02400081
+device expect 56 0x02400001
+device expect 57 0x00000002
+device expect 58 0x80017FFF
+device expect 59 0x20000000
+device expect 60 0xFFFF0000
+device expect 70 0x00010005
+device expect 73 0x00000008
+click #shake
+wait 300
+device rumbled P0 32767 65535
+# Touch 300 of the vector: a tap of one turn that moves.
+device forget
+device touch down 300 63.5 33 move 300 64.5 32 up 300 64.5 32
+wait 300
+device expect-touch 0x00012C07 0x42810000 0x42000000 0x3F800000 0xBF800000 0x427E0000 0x42040000
+# Another finger that the system takes back.
+device touch down 7 108 40
+wait 300
+device forget
+device touch move 7 100 44 cancel 7 100 44
+wait 300
+device expect-touch 0x00000709 0x42C80000 0x42300000 0xC1000000 0x40800000 0x42D80000 0x42200000
+click #show
+expect text #shown "yes playstation 1 yes; yes other 1 yes; yes nintendo 1 no [7 ]"
+# A pad that goes is not connected, and its slot has no words.
+device pad remove P1
+wait 300
+click #show
+expect text #shown "yes playstation 1 yes; no xbox 0 no; yes nintendo 1 no [7 ]"
