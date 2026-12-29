@@ -3,6 +3,7 @@
 start
 click button "setup"
 await-work
+dump
 drawables screen 0
 frame 1000
 drawables screen 1
