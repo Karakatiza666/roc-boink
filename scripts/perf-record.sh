@@ -29,7 +29,8 @@
 #   web/render.js.raw, web/render.js.br   the same of render.js, the add-on of core Render
 #   web/controls.js.raw, web/controls.js.br  the same of controls.js, the add-on of core Controls
 #   web/{devices,assets,pictures,text,audio,saves}.js.raw and .br  the same of the add-ons of core Facts,
-#            Asset, TextRaster, Audio and Saves
+#            Asset, TextRaster, Audio and Saves. assets.js and pictures.js are recorded only (budget "-")
+#   web/audio.{mixer,decode}.wasm.raw and .br  the wasm files of audio.js, which `zig build host` makes
 #   web/js.js.raw, web/js.js.br              the same of js.js, which starts the components of `.js` files
 #   web/pointer.js.raw, web/pointer.js.br the same of pointer.js, the pointer add-on (EV2)
 #   tool/boink.x86_64-linux  the x86_64 Linux boink of a release, stripped: the build of
@@ -123,7 +124,7 @@ web/size/slots_nested.wasm size examples/slots_nested/app.roc
 web/size/render_value.wasm size examples/render_value/app.roc
 web/size/tree.wasm size examples/tree/app.roc"
 # Keys recorded with no budget ("-"): a new line of one gets "-", not recorded + 1 %.
-NOBUDGET="web/size/parts.wasm web/size/slots_nested.wasm web/size/render_value.wasm"
+NOBUDGET="web/size/parts.wasm web/size/slots_nested.wasm web/size/render_value.wasm web/assets.js.raw web/assets.js.br web/pictures.js.raw web/pictures.js.br"
 
 t0=$(date +%s)
 rm -rf "$WORK"
@@ -173,6 +174,12 @@ for js in runtime.js router.js stream.js pointer.js locks.js gpu.js game.js send
 	br=$(br11 "$rt")
 	printf '%s\t%s\n' "web/$js.br" "$br" >> "$MEASURED"
 	echo "[perf] $js $(stat -c %s "$rt") B raw, $br B Brotli 11"
+done
+for w in audio.mixer.wasm audio.decode.wasm; do
+	f=platforms/web/www/$w
+	bytes=$(stat -c %s "$f") && br=$(br11 "$f") || exit 1
+	printf '%s\t%s\n' "web/$w.raw" "$bytes" "web/$w.br" "$br" >> "$MEASURED"
+	echo "[perf] $w $bytes B raw, $br B Brotli 11"
 done
 
 # The boink of a release for x86_64 Linux: the flags of scripts/release-tools.sh tools_build_one.
