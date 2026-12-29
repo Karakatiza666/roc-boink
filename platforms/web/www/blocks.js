@@ -14,6 +14,9 @@ const TILE = 256;
 // The tiles of one worker job.
 const JOB_TILES = 4;
 const BATCH = 16;
+// The tiles in the GPU buffers at once (1.8 MB). The next ones of a frame use the same buffers, because the
+// queue does its writes and submits in their order.
+const SLOTS = 4;
 const FRAME_MS = 4;
 const UNTIMED_TILES = 4;
 // The decoded tiles that can wait for a frame, of 256 KiB each.
@@ -125,7 +128,7 @@ function queueOf(device) {
 const SLOT_TEXELS = 87552;
 const SLOT_BLOCKS = 5888;
 const PAR_BYTES = 256;
-const MOST_PARS = BATCH * 9;
+const MOST_PARS = SLOTS * 9;
 
 function tileQueue(device) {
   const waiting = [];
@@ -140,8 +143,8 @@ function tileQueue(device) {
     const buffer = (size, usage) => device.createBuffer({ size, usage });
     const { STORAGE, COPY_DST, COPY_SRC, UNIFORM } = GPUBufferUsage;
     return {
-      texels: buffer(BATCH * SLOT_TEXELS * 4, STORAGE | COPY_DST | COPY_SRC),
-      blocks: buffer(BATCH * SLOT_BLOCKS * 16, STORAGE | COPY_SRC),
+      texels: buffer(SLOTS * SLOT_TEXELS * 4, STORAGE | COPY_DST | COPY_SRC),
+      blocks: buffer(SLOTS * SLOT_BLOCKS * 16, STORAGE | COPY_SRC),
       pars: buffer(MOST_PARS * PAR_BYTES, UNIFORM | COPY_DST),
       groups: new Map(),
     };
@@ -162,13 +165,15 @@ function tileQueue(device) {
           w.fail(e);
         }
       }
-      if (!batch.length) continue;
-      try {
-        buffers ??= make();
-        submit(device, buffers, batch.map((w) => w.tile), timer);
-        for (const w of batch) w.done();
-      } catch (e) {
-        for (const w of batch) w.fail(e);
+      while (batch.length) {
+        const some = batch.splice(0, SLOTS);
+        try {
+          buffers ??= make();
+          submit(device, buffers, some.map((w) => w.tile), timer);
+          for (const w of some) w.done();
+        } catch (e) {
+          for (const w of some) w.fail(e);
+        }
       }
     }
     running = false;
