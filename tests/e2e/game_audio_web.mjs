@@ -108,9 +108,12 @@ const to = await audio();
 const real = (Date.now() - wall) / 1000;
 const gaps = await page.evaluate(([i, j]) => parts.slice(i, j).filter((p, n, all) => n && p[0] !== all[n - 1][0] + all[n - 1][1]).length, [from.parts, to.parts]);
 check(to.state === 'running' && worst <= 2, `${(real / 60).toFixed(1)} minutes of music, silent for ${worst} s at most`);
-// By how many frames the base moved at each change.
+// By how many frames the base moved at each change. On a busy machine Chromium can give one block
+// the `currentFrame` of the block before it: -128, then 128, and the mixer rendered each block. A
+// skipped block moves the base and does not move it back.
 const moves = await page.evaluate(([i, j]) => bases.slice(i, j).map((b, n) => b - bases[i + n - 1]), [from.bases, to.bases]);
-check(to.bases === from.bases, `the mixer skips no frame (${moves.length} changes of its base, by ${moves.join(' ')} frames)`);
+const late = moves.every((m, i) => m === (i % 2 ? 128 : -128)) && moves.length % 2 === 0;
+check(late, `the mixer skips no frame (its base moved by ${moves.join(' ') || 'nothing'})`);
 check(gaps === 0, `its output has no gap (${gaps} in ${to.parts - from.parts} parts)`);
 check(Math.abs(to.time - from.time - real) < 1 + real * 0.01, `the context ran ${(to.time - from.time).toFixed(1)} of ${real.toFixed(1)} s`);
 check(t.errors.length === 0 && t.missing.size === 0, `no error (${[...t.errors, ...t.missing].join('; ')})`);
