@@ -304,20 +304,22 @@ void boink_engine_work_done(void);
 
 /* A GPU surface element (`gpu-surface`; core GpuDevice.surface!): call it on the main thread,
  * outside the engine. `what` 0: the element `name` is laid out with `native` (an ANativeWindow
- * on Android, a CAMetalLayer on macOS; NULL: no window) at `w` x `h` device pixels; 1: its new
+ * on Android, a CAMetalLayer on macOS and iOS; NULL: no window) at `w` x `h` device pixels; 1: its new
  * size; 2: it goes, and the call returns when the GPU thread has let go of `native` (then
- * release it). iOS has no GPU path yet: no effect. */
+ * release it). 0 again with NULL and size 0: the system took the window and the element stays. The
+ * call returns when the GPU thread has let go of the old window. The surface keeps its handle and
+ * its picture, and the frame loop stops. 0 again with another window: the surface goes on there, and
+ * the call does not wait. */
 void boink_engine_gpu_surface(const uint8_t *name, size_t name_len, void *native, uint32_t w, uint32_t h,
                               uint32_t what);
 
-/* The frame loop of `main.game` (core Frame; macOS, Android). All on the main thread, outside the
+/* The frame loop of `main.game` (core Frame; macOS, iOS, Android). All on the main thread, outside the
  * engine. state: bit 0 the app has a game, bit 1 the display link runs, bit 2 the game draws on a
  * surface (without one the whole window is its surface for the input). Ask after each turn.
  * vsync: a display refresh, as a turn of its own (apply its batch); `now_ns` on the clock of
  * boink_host_frame_now, `present_ns` the refresh the step draws for, `scale` the pixels of a
  * point. visible: the window is on screen (1), or occluded or minimized (0). An arrival turn
- * runs inside boink_engine_work_done. Android: the host runs vsync from Choreographer. iOS has
- * no frame loop: state is 0. */
+ * runs inside boink_engine_work_done. Android: the host runs vsync from Choreographer. */
 uint32_t boink_engine_frame_state(void);
 void boink_engine_frame_vsync(uint64_t now_ns, uint64_t present_ns, float scale);
 void boink_engine_frame_visible(uint32_t visible);
@@ -367,7 +369,7 @@ typedef struct boink_text {
 
 /* media_api, gpu_api: the tables `boink_media_api` and `boink_gpu_api` of static libraries that the
  * app is linked with. NULL: macOS loads the shared libraries of the app, Android has weak references,
- * and iOS has none. assets: the folder of the files of the app, or `opener`. saves: the folder of
+ * and on iOS the app has none. assets: the folder of the files of the app, or `opener`. saves: the folder of
  * the saves of this app, made at the first write. audio_open: before the first sound, to set up the
  * audio session. rumble: `pad` 0 to 3 is a gamepad and `device` its boink_pad.device, `pad` 4 is the
  * motor of the phone (`device` 0). `low` and `high` are 0 to 1, and a new rumble replaces the last one
@@ -549,7 +551,7 @@ void boink_host_http_cancel(uint32_t id);
 void boink_host_work_wake(void);
 
 /* The time of an arrival turn of the frame loop, ns on a monotonic clock (CACurrentMediaTime).
- * Called on the main thread, inside boink_engine_work_done. macOS, Android. */
+ * Called on the main thread, inside boink_engine_work_done. */
 uint64_t boink_host_frame_now(void);
 
 /* Storage (M11): keep `value` under `key` in the app's defaults dictionary (`present` 0:
