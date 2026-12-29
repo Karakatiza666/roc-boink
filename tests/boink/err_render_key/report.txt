@@ -27,7 +27,7 @@ equality.
 
 The type is:
 
-    (U64 -> Str, U64)
+    ((U64 -> Str), U64)
 
 This tuple does not support equality because these elements have types that
 don't support is_eq:

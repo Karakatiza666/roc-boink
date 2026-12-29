@@ -4,7 +4,7 @@
 ## boink block line.
 import plugin.BoinkPlugin exposing [Anchor, Config, Diag, Env, Input, Output, Plugin, Run]
 import md.Block
-import Element
+import Element as Component
 import Front
 import Out
 import Render
@@ -151,7 +151,7 @@ configure = |opts, _env| {
 	for (name, given, props, kids) in table {
 		match given {
 			Ok(of) => {
-				$els = $els.insert(name, Element.read(of, name, props, kids)?)
+				$els = $els.insert(name, Component.read(of, name, props, kids)?)
 			}
 			Err(_) => {}
 		}

@@ -1193,7 +1193,7 @@ else
 	skip gpu-present-x11 "no Xvfb on Linux x64"
 fi
 capped gpu-packages-test "${Z[@]}" gpu-packages-test
-capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "$ROC check packages/rocco/main.roc" "$ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "$ROC test tests/rocco/encoder/main.roc" "$ROC check tests/rocco/types/main.roc" "$ROC test tests/rocco/types/main.roc" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "${Z[*]} host" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
+capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "bash scripts/roc-ok.sh $ROC check packages/rocco/main.roc" "bash scripts/roc-ok.sh $ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "bash scripts/roc-ok.sh $ROC test tests/rocco/encoder/main.roc" "bash scripts/roc-ok.sh $ROC check tests/rocco/types/main.roc" "bash scripts/roc-ok.sh $ROC test tests/rocco/types/main.roc" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "${Z[*]} host" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
 if [ -n "${ROC_REIFY:-}" ]; then
 	capped mandelbrot-kernels "${Z[@]}" -Dreify-roc="$ROC_REIFY" mandelbrot-kernels
 else

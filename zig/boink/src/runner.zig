@@ -786,10 +786,18 @@ fn hostName() []const u8 {
     return if (roc_targetm.host()) |row| row.name else "";
 }
 
+/// The `roc` that builds the runner, in place of the one of the app: for a plugin whose packages do
+/// not compile with the Roc of the app. The runner is a program of its own, so the two can differ.
+const roc_env = "BOINK_PLUGIN_ROC";
+
 /// The plugins of the app in `o.app_dir`: none when it has no `Build.roc`; null after a
 /// message (the runner did not build, `configure` failed, or an Exe plugin cannot start).
 /// `error.RunnerNotBuilt`: `o.build` is false and the store has no runner for the key.
-pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Loaded {
+pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), given: Options) !?Loaded {
+    var o = given;
+    if (o.env) |env| if (env.get(roc_env)) |roc| {
+        o.roc = roc;
+    };
     const build_path = try std.fs.path.join(a, &.{ o.app_dir, build_file });
     const build_src = Io.Dir.cwd().readFileAlloc(io, build_path, a, .limited(16 << 20)) catch |e| switch (e) {
         error.FileNotFound => return .{ .runner = null, .plugins = &.{} },
@@ -1339,7 +1347,7 @@ test "headerLocations: the platform and the packages of an app header" {
     try std.testing.expect(isUrl(got[2]));
     try std.testing.expectEqual(@as(usize, 0), (try headerLocations(a, "x = 1\n")).len);
     // A compiler pin is no location (B5).
-    try std.testing.expectEqual(@as(usize, 1), (try headerLocations(a, "app [main] { roc: \"nightly-2026-12-16-0107675\", pf: platform \"p.roc\" }\n")).len);
+    try std.testing.expectEqual(@as(usize, 1), (try headerLocations(a, "app [main] { roc: \"nightly-2026-12-28-23ebd0a\", pf: platform \"p.roc\" }\n")).len);
 }
 
 test "pinSites: the path and the sha256 place of each Exe entry" {
@@ -1563,6 +1571,26 @@ test "urlRefusal: the packages of a URL in roc's cache" {
     if (builtin.os.tag == .windows) return;
     try std.testing.expect(try urlRefusal(a, io, &err, o, "Build.roc", &.{"https://h/Ccc.tar.zst"}));
     try std.testing.expect(std.mem.indexOf(u8, err.items, "roc did not download https://h/Ccc.tar.zst") != null);
+}
+
+test "load: BOINK_PLUGIN_ROC is the roc that builds the runner" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const top = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(io, .{ .sub_path = build_file, .data = "app [build] { plugin: platform \"https://h/Aaa.tar.zst\" }\n" });
+    var env = std.process.Environ.Map.init(a);
+    var err: std.ArrayList(u8) = .empty;
+    const o: Options = .{ .roc = "no-app-roc", .app_dir = top, .name = "app", .schema = "html", .env = &env };
+    try std.testing.expectEqual(null, try load(a, io, &err, o));
+    try std.testing.expect(std.mem.startsWith(u8, err.items, "boink: cannot run no-app-roc: "));
+    try env.put(roc_env, "no-plugin-roc");
+    err.clearRetainingCapacity();
+    try std.testing.expectEqual(null, try load(a, io, &err, o));
+    try std.testing.expect(std.mem.startsWith(u8, err.items, "boink: cannot run no-plugin-roc: "));
 }
 
 test "buildId: the hash of the file, read again only when the file changes" {

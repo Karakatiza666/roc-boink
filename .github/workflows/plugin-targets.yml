@@ -128,14 +128,17 @@ jobs:
       - name: Fetch Roc
         run: |
           set -euo pipefail
-          nightly=$(sed 's/^nightly-//' .roc-version)
-          mkdir -p .tmp/dl/roc-unzip
-          curl -sSfL -o .tmp/dl/roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
-          mkdir -p tools/roc
-          # 7-Zip, not unzip: the runner image 20261207.648 has no unzip in Git Bash (run 48596908083).
-          7z x -y -o.tmp/dl/roc-unzip .tmp/dl/roc.zip > /dev/null
-          cp "$(find .tmp/dl/roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
-          tools/roc/roc.exe version
+          fetch() { # DIR NIGHTLY
+            mkdir -p ".tmp/dl/$1" "tools/$1"
+            curl -sSfL -o ".tmp/dl/$1.zip" "https://github.com/roc-lang/nightlies/releases/download/nightly-$2/roc_nightly-windows_x86_64-$2.zip"
+            # 7-Zip, not unzip: the runner image 20261207.648 has no unzip in Git Bash (run 48596908083).
+            7z x -y -o".tmp/dl/$1" ".tmp/dl/$1.zip" > /dev/null
+            cp "$(find ".tmp/dl/$1" -type f -name roc.exe | head -1)" "tools/$1/roc.exe"
+            "tools/$1/roc.exe" version
+          }
+          fetch roc "$(sed 's/^nightly-//' .roc-version)"
+          # The runner of plugins/markdown-mermaid (scripts/roc-env.sh `with_diagram_roc`).
+          fetch roc-diagrams "$(sed -n 's/^fetch_roc roc-diagrams //p' scripts/fetch-tools.sh)"
       - name: python3 on PATH
         run: |
           set -euo pipefail

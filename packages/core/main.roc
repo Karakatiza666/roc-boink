@@ -12,5 +12,5 @@ package
 	[AnimSpec, App, Asset, Attr, Audio, Await, Bind, Cmd, Codec, Controls, Ctx, Encoder, Facts, Form, FormUrl, Frame, Gpu, GpuDevice, Http, Input, Io, Js, Lazy, Lens, Lift, Loaded, Motion, Out, Remote, Render, Router, Saves, Stored, Tape, Template, TestHost, TextRaster, Timeline, View, Worker, Writer]
 	{
 		msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.1.0/76GhcDHxkgvpuyZfUwZzjWCoGgL22CQnPznu7HTVx1k8.tar.zst",
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 	}

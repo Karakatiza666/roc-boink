@@ -67,7 +67,7 @@ Requirements: Linux (x86_64 or arm64), `curl`, `python3` with PyYAML (`sudo apt 
 The capped jobs (`scripts/job.sh`, the release platform steps and `scripts/perf-record.sh`, see [Capped jobs](#capped-jobs)) need `systemd-run` (package `systemd`) and a user systemd session: `systemd-run --user --scope true` must exit 0. A plain container has no such session. There, run a step by hand with `timeout N COMMAND` on a machine that no other user shares, and say in the log that no memory cap was set.
 
 ```sh
-scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-12-16-0107675 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
+scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-12-28-23ebd0a (from .roc-version), Playwright 1.64.0 and Chromium into tools/
 ```
 
 ## Build and test
@@ -282,14 +282,14 @@ boink new my-app --platform=ios      # an iOS app; then: cd my-app && boink dev 
 | `--routes` | A routed app on the web (the default), Blitz (`--platform=blitz`) or DVUI (`--platform=dvui`); the other platforms give an error that names these. `routes/Layout.boink`, `routes/Page.boink`, `routes/about/Page.boink` and `routes/[...path]/Page.boink` (the not-found page) beside `app.roc`, and a `.gitignore` (`.boink/` and, on the web, `dist/`); no `Build.roc` (on the web the defaults are a site in `dist/` at `/`; Blitz and DVUI have no `www/` or site). Its template is `templates/new/web-routes/`, `templates/new/blitz-routes/` or `templates/new/dvui-routes/`, which are not `--platform` names. The DVUI pages move with buttons that call `Router.push!`, since DVUI has no `<a href>` links. A Blitz app starts at `--route=/url`, and a DVUI app at its first argument (the arguments of the app). |
 | `--urls=FILE` | Take the bundle URLs from FILE, a `urls.txt` or a `manifest-macos.json`, and do not download them. |
 
-The directory must be empty or must not exist. boink writes `app.roc`, `Counter.boink` (a counter) and `.gitignore` (the one line `.boink/`: the generated modules live in the hidden copy `.boink/<app>/`) from the template of the platform, and prints the next step (`boink dev app.roc` for web, Blitz, DVUI and macOS, `boink dev --host=android app.roc` for Android, `boink dev --host=ios app.roc` for iOS). The header of `app.roc` names the bundles of the release of this boink: boink downloads `urls.txt` of its own version from the GitHub release (`manifest-macos.json` for `macos`) with `curl`, which follows redirects. The download has a time limit of 60 s. Without `curl`, use `--urls`. A dev build of boink has no release, so it needs `--urls`. The environment variable `BOINK_RELEASE_BASE` replaces the base URL `https://github.com/Karakatiza666/roc-boink/releases/download/`. It is a test hook: the release check uses it to point boink at a local server. boink uses only HTTPS, also after a redirect; plain HTTP is allowed only for a base on `http://127.0.0.1`. A downloaded list must be the one of this release: every URL must start with the download URL of this version. The header ends with the entry `roc: "nightly-2026-12-16-0107675"`, the Roc version of this release (the text of `.roc-version` when boink was built), so that another `roc` prints a `roc version mismatch` warning:
+The directory must be empty or must not exist. boink writes `app.roc`, `Counter.boink` (a counter) and `.gitignore` (the one line `.boink/`: the generated modules live in the hidden copy `.boink/<app>/`) from the template of the platform, and prints the next step (`boink dev app.roc` for web, Blitz, DVUI and macOS, `boink dev --host=android app.roc` for Android, `boink dev --host=ios app.roc` for iOS). The header of `app.roc` names the bundles of the release of this boink: boink downloads `urls.txt` of its own version from the GitHub release (`manifest-macos.json` for `macos`) with `curl`, which follows redirects. The download has a time limit of 60 s. Without `curl`, use `--urls`. A dev build of boink has no release, so it needs `--urls`. The environment variable `BOINK_RELEASE_BASE` replaces the base URL `https://github.com/Karakatiza666/roc-boink/releases/download/`. It is a test hook: the release check uses it to point boink at a local server. boink uses only HTTPS, also after a redirect; plain HTTP is allowed only for a base on `http://127.0.0.1`. A downloaded list must be the one of this release: every URL must start with the download URL of this version. The header ends with the entry `roc: "nightly-2026-12-28-23ebd0a"`, the Roc version of this release (the text of `.roc-version` when boink was built), so that another `roc` prints a `roc version mismatch` warning:
 
 ```roc
 app [Model, main] {
 	pf: platform "https://github.com/.../roc-boink-web-<hash>.tar.zst",
 	core: "https://github.com/.../roc-boink-core-<hash>.tar.zst",
 	html: "https://github.com/.../roc-boink-html-<hash>.tar.zst",
-	roc: "nightly-2026-12-16-0107675",
+	roc: "nightly-2026-12-28-23ebd0a",
 }
 ```
 

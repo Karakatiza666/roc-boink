@@ -7,7 +7,7 @@
 -		law: "./law/check/main.roc",
 +		law: "./law/release/main.roc",
  		# The Roc nightly that this release is built and tested with.
- 		roc: "nightly-2026-12-16-0107675",
+ 		roc: "nightly-2026-12-28-23ebd0a",
  		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
 @@ -28,8 +28,6 @@
  		"roc_frame_spec": frame_spec_for_host,
