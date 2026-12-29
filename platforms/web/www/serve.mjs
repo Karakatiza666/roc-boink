@@ -57,6 +57,10 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/assets.js'], type: 'text/javascript' };
     case '/pictures.js':
       return { files: ['platforms/web/www/pictures.js'], type: 'text/javascript' };
+    case '/blocks.js':
+      return { files: ['platforms/web/www/blocks.js'], type: 'text/javascript' };
+    case '/packs.js':
+      return { files: ['platforms/web/www/packs.js'], type: 'text/javascript' };
     case '/text.js':
       return { files: ['platforms/web/www/text.js'], type: 'text/javascript' };
     case '/audio.js':
@@ -65,6 +69,7 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/saves.js'], type: 'text/javascript' };
     case '/audio.mixer.wasm':
     case '/audio.decode.wasm':
+    case '/packs.decode.wasm':
       return { files: [`platforms/web/www${rest}`], type: 'application/wasm' };
     case '/jobs.js':
       return { files: ['platforms/web/www/jobs.js'], type: 'text/javascript' };

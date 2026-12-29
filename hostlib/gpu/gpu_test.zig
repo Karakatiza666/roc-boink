@@ -2470,10 +2470,12 @@ test "compressed formats: made from blocks, written by blocks, and status 3 with
     defer x.f.s.stop();
     // Blocks of one color, opaque red or blue.
     const Case = struct { cap: []const u8, name: []const u8, red: [4]u32, blue: [4]u32, texels: [2]u32 };
-    const has = [_]bool{ try capable(x.f.s, "bc"), try capable(x.f.s, "astc") };
+    const has = [_]bool{ try capable(x.f.s, "bc"), try capable(x.f.s, "astc"), try capable(x.f.s, "astc") };
     const cases = [_]Case{
         .{ .cap = "bc", .name = "Bc7", .red = bc7(127, 0), .blue = bc7(0, 127), .texels = .{ 0xFF0101FF, 0xFFFF0101 } },
         .{ .cap = "astc", .name = "Astc4x4", .red = .{ 0xFFFFFDFC, 0xFFFFFFFF, 0x0000FFFF, 0xFFFF0000 }, .blue = .{ 0xFFFFFDFC, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF }, .texels = .{ red_word, blue_word } },
+        // Red 200, then green 100, in blocks without distances to the base.
+        .{ .cap = "astc", .name = "EacRg11", .red = .{ 0x49920DC8, 0x24499224, 0x49920D00, 0x24499224 }, .blue = .{ 0x49920D00, 0x24499224, 0x49920D64, 0x24499224 }, .texels = .{ 0xFF0000C8, 0xFF006400 } },
     };
     for (cases, has) |c, there| {
         var text: [64]u8 = undefined;

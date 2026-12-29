@@ -1869,11 +1869,11 @@ const Gpu = struct {
         const timestamps = !g.s.opts.no_timestamps and g.adapterHas(c.WGPUFeatureName_TimestampQuery);
         g.features = .{
             .bc = g.adapterHas(c.WGPUFeatureName_TextureCompressionBC),
-            .astc = g.adapterHas(c.WGPUFeatureName_TextureCompressionASTC),
+            .astc = g.adapterHas(c.WGPUFeatureName_TextureCompressionASTC) and g.adapterHas(c.WGPUFeatureName_TextureCompressionETC2),
             .rg11b10 = g.adapterHas(c.WGPUFeatureName_RG11B10UfloatRenderable),
         };
-        var wanted: [4]c.WGPUFeatureName = undefined;
-        for ([_]bool{ timestamps, g.features.bc, g.features.astc, g.features.rg11b10 }, [_]c.WGPUFeatureName{ c.WGPUFeatureName_TimestampQuery, c.WGPUFeatureName_TextureCompressionBC, c.WGPUFeatureName_TextureCompressionASTC, c.WGPUFeatureName_RG11B10UfloatRenderable }) |has, feature| if (has) {
+        var wanted: [5]c.WGPUFeatureName = undefined;
+        for ([_]bool{ timestamps, g.features.bc, g.features.astc, g.features.astc, g.features.rg11b10 }, [_]c.WGPUFeatureName{ c.WGPUFeatureName_TimestampQuery, c.WGPUFeatureName_TextureCompressionBC, c.WGPUFeatureName_TextureCompressionASTC, c.WGPUFeatureName_TextureCompressionETC2, c.WGPUFeatureName_RG11B10UfloatRenderable }) |has, feature| if (has) {
             wanted[ddesc.requiredFeatureCount] = feature;
             ddesc.requiredFeatureCount += 1;
         };
@@ -3645,6 +3645,7 @@ const Gpu = struct {
         c.WGPUTextureFormat_BC7RGBAUnormSrgb,
         c.WGPUTextureFormat_ASTC4x4Unorm,
         c.WGPUTextureFormat_ASTC4x4UnormSrgb,
+        c.WGPUTextureFormat_EACRG11Unorm,
     };
 
     // Kind 131: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\t

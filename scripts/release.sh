@@ -31,11 +31,11 @@
 # platforms/web/www/runtime.js as it is, for `boink dev`. The add-ons are the same: router.js
 # (RT4), pointer.js (EV2), stream.js (F10), locks.js (ST10), gpu.js (GPU1), jobs.js (core Worker),
 # game.js (core Frame), send.js (`Gpu.send!`), render.js (core Render), controls.js (core Controls), devices.js (core Facts and the gamepads of
-# Controls), assets.js (core Asset), pictures.js (its pictures and mip levels), text.js (core TextRaster), audio.js (core Audio, with its
+# Controls), assets.js (core Asset), pictures.js (its pictures and mip levels), packs.js (its packed slices, with packs.decode.wasm), blocks.js (its packed pictures as GPU blocks), text.js (core TextRaster), audio.js (core Audio, with its
 # audio.*.wasm when they are there), saves.js (core Saves) and tape.js (the recorder of core Tape): www/<name>.js of the bundle and the assets roc-boink-router.js,
 # roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js, roc-boink-gpu.js, roc-boink-jobs.js,
 # roc-boink-game.js, roc-boink-send.js, roc-boink-render.js, roc-boink-controls.js, roc-boink-devices.js,
-# roc-boink-assets.js, roc-boink-pictures.js, roc-boink-text.js, roc-boink-audio.js, roc-boink-saves.js and
+# roc-boink-assets.js, roc-boink-pictures.js, roc-boink-packs.js, roc-boink-blocks.js, roc-boink-text.js, roc-boink-audio.js, roc-boink-saves.js and
 # roc-boink-tape.js.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
@@ -294,6 +294,8 @@ strip_runtime "$web_dir/www/controls.js" platforms/web/www/controls.js
 strip_runtime "$web_dir/www/devices.js" platforms/web/www/devices.js
 strip_runtime "$web_dir/www/assets.js" platforms/web/www/assets.js
 strip_runtime "$web_dir/www/pictures.js" platforms/web/www/pictures.js
+strip_runtime "$web_dir/www/packs.js" platforms/web/www/packs.js
+strip_runtime "$web_dir/www/blocks.js" platforms/web/www/blocks.js
 strip_runtime "$web_dir/www/text.js" platforms/web/www/text.js
 strip_runtime "$web_dir/www/audio.js" platforms/web/www/audio.js
 strip_runtime "$web_dir/www/saves.js" platforms/web/www/saves.js
@@ -301,9 +303,9 @@ strip_runtime "$web_dir/www/tape.js" platforms/web/www/tape.js
 # Only `boink build` uses these two, for an exported site and for components of `.js` files, so they are in the bundle and no assets of their own.
 strip_runtime "$web_dir/www/pages.js" platforms/web/www/pages.js
 strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,text.js,audio.js,saves.js,tape.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
-# The wasm files of audio.js (site.zig `addon_parts`).
-for part in platforms/web/www/audio.*.wasm; do
+cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,packs.js,blocks.js,text.js,audio.js,saves.js,tape.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
+# The wasm files of audio.js and packs.js (site.zig `addon_parts`).
+for part in platforms/web/www/{audio,packs}.*.wasm; do
   if [ -f "$part" ]; then cp "$part" "$web_dir/www/" && cp "$part" "$web_dir/dev/www/"; fi
 done
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
@@ -326,6 +328,8 @@ strip_runtime "$new/roc-boink-controls.js" platforms/web/www/controls.js
 strip_runtime "$new/roc-boink-devices.js" platforms/web/www/devices.js
 strip_runtime "$new/roc-boink-assets.js" platforms/web/www/assets.js
 strip_runtime "$new/roc-boink-pictures.js" platforms/web/www/pictures.js
+strip_runtime "$new/roc-boink-packs.js" platforms/web/www/packs.js
+strip_runtime "$new/roc-boink-blocks.js" platforms/web/www/blocks.js
 strip_runtime "$new/roc-boink-text.js" platforms/web/www/text.js
 strip_runtime "$new/roc-boink-audio.js" platforms/web/www/audio.js
 strip_runtime "$new/roc-boink-saves.js" platforms/web/www/saves.js
@@ -411,6 +415,8 @@ add("roc-boink-controls.js", "roc-boink-controls.js", base + "/roc-boink-control
 add("roc-boink-devices.js", "roc-boink-devices.js", base + "/roc-boink-devices.js")
 add("roc-boink-assets.js", "roc-boink-assets.js", base + "/roc-boink-assets.js")
 add("roc-boink-pictures.js", "roc-boink-pictures.js", base + "/roc-boink-pictures.js")
+add("roc-boink-packs.js", "roc-boink-packs.js", base + "/roc-boink-packs.js")
+add("roc-boink-blocks.js", "roc-boink-blocks.js", base + "/roc-boink-blocks.js")
 add("roc-boink-text.js", "roc-boink-text.js", base + "/roc-boink-text.js")
 add("roc-boink-audio.js", "roc-boink-audio.js", base + "/roc-boink-audio.js")
 add("roc-boink-saves.js", "roc-boink-saves.js", base + "/roc-boink-saves.js")

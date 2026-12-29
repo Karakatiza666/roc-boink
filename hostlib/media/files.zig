@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const sys = @import("sys.zig");
+const pack = @import("pack");
 const flate = std.compress.flate;
 const Allocator = std.mem.Allocator;
 
@@ -15,7 +16,8 @@ const max_inflate = 1032;
 const read_bytes = 1 << 16;
 
 /// `error.Changed`: the file on the disk is shorter than when it was opened.
-pub const Error = error{ OutOfMemory, BadDeflate, WrongSize, Changed, ReadFailed };
+/// `error.NewerPack`: this host has no decoder for the kind or version of a packed slice.
+pub const Error = error{ OutOfMemory, BadDeflate, BadPack, NewerPack, WrongSize, Changed, ReadFailed };
 
 /// A path of `open!`: names with `/` between them, inside of `assets/`.
 pub fn isInside(path: []const u8) bool {
@@ -101,7 +103,7 @@ pub const Source = struct {
     }
 };
 
-pub const Codec = enum { raw, deflate, picture };
+pub const Codec = enum { raw, deflate, picture, @"packed" };
 
 /// A slice from its text `AT LEN SIZE CODEC`.
 pub const Slice = struct {
@@ -135,8 +137,12 @@ pub const Slice = struct {
 
     /// The decoded bytes. Those of a picture are the bytes of its file. `max_bytes` at most.
     pub fn bytes(s: Slice, gpa: Allocator, source: *Source, stop: *const std.atomic.Value(bool)) (Error || error{Stopped})![]u8 {
-        const size: u64 = if (s.codec == .deflate) s.size else s.len;
+        const size: u64 = switch (s.codec) {
+            .deflate, .@"packed" => s.size,
+            .raw, .picture => s.len,
+        };
         if (size > max_bytes) return error.OutOfMemory;
+        if (s.codec == .@"packed") return s.unpack(gpa, source);
         var r: Reader = undefined;
         try r.init(gpa, s, source);
         defer r.deinit();
@@ -152,6 +158,41 @@ pub const Slice = struct {
         try r.end();
         return out.toOwnedSlice(gpa);
     }
+
+    /// The decoded bytes of a packed slice. Its decoders need the whole slice.
+    fn unpack(s: Slice, gpa: Allocator, source: *Source) Error![]u8 {
+        if (s.size > max_bytes) return error.OutOfMemory;
+        const in = try s.stored(gpa, source);
+        defer gpa.free(in);
+        const need = pack.scratchFor(in, @intCast(s.size)) catch |e| return packError(e);
+        const scratch = try gpa.alignedAlloc(u8, pack.scratch_align, need);
+        defer gpa.free(scratch);
+        const out = try gpa.alloc(u8, @intCast(s.size));
+        errdefer gpa.free(out);
+        pack.decode(scratch, in, out) catch |e| return packError(e);
+        return out;
+    }
+    /// The first byte of the slice in the file, which names the kind of a packed one. 0 for an empty slice.
+    pub fn kindOf(s: Slice, source: *Source) Error!u8 {
+        var kind = [1]u8{0};
+        if (s.len > 0) try source.readAt(&kind, s.at);
+        return kind[0];
+    }
+
+    /// The bytes of the slice in the file.
+    pub fn stored(s: Slice, gpa: Allocator, source: *Source) Error![]u8 {
+        if (s.len > max_bytes) return error.OutOfMemory;
+        const in = try gpa.alloc(u8, @intCast(s.len));
+        errdefer gpa.free(in);
+        try source.readAt(in, s.at);
+        return in;
+    }
+    pub fn packError(e: pack.Error) Error {
+        return switch (e) {
+            error.Damaged => error.BadPack,
+            error.Unknown => error.NewerPack,
+        };
+    }
 };
 
 /// The decoded bytes of a slice in order. `end` must follow the last `read`, because it checks that a
@@ -164,6 +205,10 @@ pub const Reader = struct {
     left: u64,
     failed: ?Error,
     inflate: ?*Inflate,
+    /// A packed slice: its decoded bytes from the first `read` on, and how many of them are read.
+    slice: Slice,
+    unpacked: ?[]u8,
+    taken: usize,
 
     const Inflate = struct {
         owner: *Reader,
@@ -175,7 +220,7 @@ pub const Reader = struct {
 
     /// In place, because the inflater points into the reader.
     pub fn init(r: *Reader, gpa: Allocator, s: Slice, source: *Source) Allocator.Error!void {
-        r.* = .{ .gpa = gpa, .source = source, .at = s.at, .left = s.len, .failed = null, .inflate = null };
+        r.* = .{ .gpa = gpa, .source = source, .at = s.at, .left = s.len, .failed = null, .inflate = null, .slice = s, .unpacked = null, .taken = 0 };
         if (s.codec != .deflate) return;
         const x = try gpa.create(Inflate);
         x.owner = r;
@@ -202,10 +247,21 @@ pub const Reader = struct {
 
     pub fn deinit(r: *Reader) void {
         if (r.inflate) |x| r.gpa.destroy(x);
+        if (r.unpacked) |b| r.gpa.free(b);
     }
 
     /// Fill `out`.
     pub fn read(r: *Reader, out: []u8) Error!void {
+        if (r.slice.codec == .@"packed") {
+            const all = r.unpacked orelse blk: {
+                r.unpacked = try r.slice.unpack(r.gpa, r.source);
+                break :blk r.unpacked.?;
+            };
+            if (out.len > all.len - r.taken) return error.WrongSize;
+            @memcpy(out, all[r.taken..][0..out.len]);
+            r.taken += out.len;
+            return;
+        }
         const x = r.inflate orelse {
             if (out.len > r.left) return error.WrongSize;
             try r.source.readAt(out, r.at);
@@ -219,6 +275,7 @@ pub const Reader = struct {
 
     /// All bytes of the slice are read, and nothing follows them.
     pub fn end(r: *Reader) Error!void {
+        if (r.slice.codec == .@"packed") return if (r.taken != r.slice.size) error.WrongSize;
         const x = r.inflate orelse return if (r.left > 0) error.WrongSize;
         var more: [1]u8 = undefined;
         const n = x.decoder.reader.readSliceShort(&more) catch return r.failed orelse error.BadDeflate;
@@ -244,6 +301,7 @@ test "the text of a slice" {
     _ = try Slice.parse("16 0 0 raw", 16);
     _ = try Slice.parse("0 16 99 picture", 16);
     _ = try Slice.parse("0 2 2064 deflate", 16);
+    _ = try Slice.parse("0 16 99 packed", 16);
     try testing.expectError(error.DeflateSize, Slice.parse("0 2 2065 deflate", 16));
     try testing.expectError(error.PastEnd, Slice.parse("14 3 3 raw", 16));
     try testing.expectError(error.PastEnd, Slice.parse("17 0 0 raw", 16));
@@ -283,6 +341,42 @@ test "raw and deflate slices" {
     } else |_| {};
     try testing.expectError(error.BadDeflate, decoded(packed_digits ++ "x", .{ .at = 0, .len = n + 1, .size = 48, .codec = .deflate }));
     try testing.expectError(error.BadDeflate, decoded(digits, .{ .at = 0, .len = 16, .size = 48, .codec = .deflate }));
+}
+
+test "packed slices" {
+    const text = "the bytes of a slice, the bytes of a slice, and the bytes of another slice";
+    const good = try pack.packBytes(testing.allocator, text);
+    defer testing.allocator.free(good);
+    const file = try std.mem.concat(testing.allocator, u8, &.{ "ab", good, "cd" });
+    defer testing.allocator.free(file);
+    const s: Slice = .{ .at = 2, .len = good.len, .size = text.len, .codec = .@"packed" };
+    const all = try decoded(file, s);
+    defer testing.allocator.free(all);
+    try testing.expectEqualStrings(text, all);
+
+    // In parts, as an upload reads it.
+    const source = try Source.ofBytes(testing.allocator, try testing.allocator.dupe(u8, file));
+    defer source.drop();
+    var r: Reader = undefined;
+    try r.init(testing.allocator, s, source);
+    defer r.deinit();
+    var parts: [text.len]u8 = undefined;
+    try r.read(parts[0..9]);
+    try testing.expectError(error.WrongSize, r.end());
+    try r.read(parts[9..]);
+    try testing.expectEqualStrings(text, &parts);
+    try r.end();
+    try testing.expectError(error.WrongSize, r.read(parts[0..1]));
+
+    // Another size, a slice without its head, a kind and a version that no host has.
+    for ([_]u64{ text.len - 1, text.len + 1 }) |size| try testing.expectError(error.BadPack, decoded(file, .{ .at = 2, .len = good.len, .size = size, .codec = .@"packed" }));
+    for (0..pack.head_bytes) |cut| try testing.expectError(error.BadPack, decoded(file, .{ .at = 2, .len = cut, .size = text.len, .codec = .@"packed" }));
+    for (0..2) |i| {
+        file[2 + i] ^= 0x80;
+        defer file[2 + i] ^= 0x80;
+        try testing.expectError(error.NewerPack, decoded(file, s));
+    }
+    try testing.expectError(error.OutOfMemory, decoded(file, .{ .at = 2, .len = good.len, .size = max_bytes + 1, .codec = .@"packed" }));
 }
 
 test "changed deflate streams give an error or the asked size" {

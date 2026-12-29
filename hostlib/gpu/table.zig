@@ -134,8 +134,8 @@ pub const FormatInfo = struct {
     }
 };
 
-/// The optional parts of WebGPU that the device has (the names of `Render.Caps`). `rg11b10`:
-/// that format as a render target.
+/// The optional parts of WebGPU that the device has (the names of `Render.Caps`). `astc`: also
+/// ETC2 and EAC, because WebGPU needs BC or both of them. `rg11b10`: that format as a render target.
 pub const Features = struct { bc: bool = false, astc: bool = false, rg11b10: bool = false };
 
 /// The order is the order of `gpu.zig` `wgpu_formats`.
@@ -158,6 +158,7 @@ pub const formats = [_]FormatInfo{
     .{ .name = "Bc7Srgb", .px = 16, .block = 4, .ms4 = false, .srgb = true, .needs = .bc },
     .{ .name = "Astc4x4", .px = 16, .block = 4, .ms4 = false, .needs = .astc },
     .{ .name = "Astc4x4Srgb", .px = 16, .block = 4, .ms4 = false, .srgb = true, .needs = .astc },
+    .{ .name = "EacRg11", .px = 16, .block = 4, .ms4 = false, .needs = .astc },
 };
 
 /// The place in `formats` of the format of every surface texture, `Screen` in the texts.
@@ -829,6 +830,10 @@ test "kind 131: compressed formats, the features and follow!" {
     const astc = try parseTexture((4 << 32) | 4, "Astc4x4Srgb\t1\t1\tapp\tD2Array\t2\t1\t1\t0");
     try testing.expectEqual(@as(u64, 32), astc.uploadLen());
     try testing.expect(textureUnsupported(astc, 32, .{ .bc = true }) != null);
+    const eac = try parseTexture((4 << 32) | 4, "EacRg11\t1\t1\tapp\tD2\t1\t1\t1\t0");
+    try testing.expectEqual(@as(u64, 16), eac.uploadLen());
+    try testing.expect(textureUnsupported(eac, 16, all) == null);
+    try testing.expect(textureUnsupported(eac, 16, .{ .bc = true }) != null);
     for ([_][]const u8{ "Bc5\t4\t1\tapp\tD2\t1\t1\t1\t0", "Bc5\t2\t1\tapp\tD2\t1\t1\t1\t0", "Bc5\t1\t1\tapp\tD2\t1\t1\t4\t0", "Bc5\t1\t1\tapp\tD3\t1\t4\t1\t0" }) |text| {
         try testing.expect(textureUnsupported(try parseTexture((4 << 32) | 4, text), 0, all) != null);
     }
