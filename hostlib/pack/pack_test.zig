@@ -7,6 +7,8 @@ const fuzz_rounds = @import("options").fuzz_rounds;
 
 test {
     _ = @import("blocks_test.zig");
+    _ = @import("mesh_test.zig");
+    _ = @import("motion_test.zig");
     _ = @import("nibble.zig");
 }
 
