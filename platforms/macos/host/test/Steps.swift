@@ -187,6 +187,8 @@ final class StepRun {
     func run(_ path: String) -> Int32 {
         let code = steps(path)
         if code == 0, let shot = ProcessInfo.processInfo.environment["BOINK_SHOT"] { screenshot(shot) }
+        // A program that does not end leaves its transcript.
+        out.flush()
         if started {
             boink_engine_ops_clear()
             boink_engine_deinit()
