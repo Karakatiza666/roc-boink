@@ -4472,8 +4472,8 @@ const Gpu = struct {
         sf.* = .{ .name = n, .native = k.native, .w = @max(k.w, 1), .h = @max(k.h, 1), .target = target };
         if (g.nativeSurface(k.native)) |ws| {
             sf.wsurf = ws;
-        } else |e| {
             if (k.native == .fake) sf.fake = k.native.fake;
+        } else |e| {
             g.s.gpa.free(n);
             g.s.gpa.destroy(sf);
             return g.textAnswer(6, "no GPU surface for the element {s} on {s}: {s}", .{ name, g.adapter_text[0..g.adapter_len], surfaceWhy(e) });
@@ -4519,8 +4519,8 @@ const Gpu = struct {
             .android_window => builtin.abi.isAndroid(),
             .xlib, .wayland => x11_os,
             .win32 => windows,
-        };
             .fake => builtin.is_test,
+        };
         if (!fits) return error.WrongSystem;
         // wgpu-native aborts on a surface whose display is not that of its instance.
         if (g.display) |d| switch (native) {
@@ -4655,8 +4655,8 @@ const Gpu = struct {
         sf.storage = t;
         g.publishCanvas(sf);
         g.renewed(sf);
-        var presents = true;
         sf.picture = .new;
+        var presents = true;
         if (!sf.windowed() and !g.s.opts.no_screen) {
             if (sf.screen != null) {
                 lib.wgpuTextureDestroy(sf.screen);
@@ -4689,13 +4689,13 @@ const Gpu = struct {
     /// False: the adapter cannot present to this surface, which stays unconfigured.
     fn configure(g: *Gpu, sf: *Surface, w: u32, h: u32) bool {
         sf.configured = false;
-        var caps = std.mem.zeroes(c.WGPUSurfaceCapabilities);
         if (sf.fake) |f| {
             f.configures += 1;
             f.size = .{ w, h };
             sf.configured = true;
             return true;
         }
+        var caps = std.mem.zeroes(c.WGPUSurfaceCapabilities);
         if (lib.wgpuSurfaceGetCapabilities(sf.wsurf, g.adapter, &caps) != c.WGPUStatus_Success) return false;
         defer lib.wgpuSurfaceCapabilitiesFreeMembers(caps);
         if (caps.formatCount == 0) return false;
