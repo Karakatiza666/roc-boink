@@ -10,16 +10,23 @@ const ramp_rgba = @embedFile("ramp.png.rgba");
 const photo = @embedFile("colors.jpg");
 const photo_rgba = @embedFile("colors.jpg.rgba");
 
-const File = struct { channels: u32, bytes: []const u8 };
+const File = struct { channels: u32 = 15, left: u32 = 0, top: u32 = 0, width: u32, height: u32, bytes: []const u8 };
+const Texture = struct { width: u32, height: u32, levels: u32 = 1, small: u32 = 0, fill: u32 = 0xffff_ffff };
 
-fn inputOf(arena: std.mem.Allocator, width: u32, height: u32, levels: u32, list: []const File) ![]u8 {
+fn inputOf(arena: std.mem.Allocator, t: Texture, list: []const File) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     var words: std.ArrayList(u32) = .empty;
-    try words.appendSlice(arena, &.{ width, height, levels, @intCast(list.len) });
-    for (list) |f| try words.appendSlice(arena, &.{ f.channels, @intCast(f.bytes.len) });
+    try words.appendSlice(arena, &.{ t.width, t.height, t.levels, t.small, t.fill, @intCast(list.len) });
+    for (list) |f| try words.appendSlice(arena, &.{ f.channels, f.left, f.top, f.width, f.height, @intCast(f.bytes.len) });
     for (words.items) |w| try out.appendSlice(arena, std.mem.asBytes(&std.mem.nativeToLittle(u32, w)));
     for (list) |f| try out.appendSlice(arena, f.bytes);
     return out.items;
+}
+
+/// The slices with the small levels and with all levels.
+fn slicesOf(output: []const u8) [2][]const u8 {
+    const n = std.mem.readInt(u32, output[0..4], .little);
+    return .{ output[4..][0..n], output[4 + n ..] };
 }
 
 /// The texels of the first level.
@@ -88,17 +95,21 @@ test "repeated parts cost little" {
     }
 }
 
-test "the tool reads picture files" {
+test "the tool puts picture files into a texture" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const exact = try tool.run(arena, &.{ "picture", "pixels" }, try inputOf(arena, 8, 8, 4, &.{.{ .channels = 15, .bytes = ramp }}));
-    try testing.expectEqualSlices(u8, ramp_rgba, try texelsOf(arena, exact, 8, 8, 4));
+    const exact = slicesOf(try tool.run(arena, &.{ "picture", "pixels" }, try inputOf(arena, .{ .width = 8, .height = 8, .levels = 4 }, &.{.{ .width = 8, .height = 8, .bytes = ramp }})));
+    try testing.expectEqual(0, exact[0].len);
+    try testing.expectEqualSlices(u8, ramp_rgba, try texelsOf(arena, exact[1], 8, 8, 4));
 
     // Red from one file and green and blue from another one. Alpha has no file.
-    const joined = try tool.run(arena, &.{ "picture", "pixels", "quick" }, try inputOf(arena, 48, 32, 1, &.{ .{ .channels = 1, .bytes = ramp }, .{ .channels = 6, .bytes = photo } }));
-    const got = try texelsOf(arena, joined, 48, 32, 1);
+    const joined = slicesOf(try tool.run(arena, &.{ "picture", "pixels", "quick" }, try inputOf(arena, .{ .width = 48, .height = 32 }, &.{
+        .{ .channels = 1, .width = 48, .height = 32, .bytes = ramp },
+        .{ .channels = 6, .width = 48, .height = 32, .bytes = photo },
+    })));
+    const got = try texelsOf(arena, joined[1], 48, 32, 1);
     for (0..48 * 32) |i| {
         // The decoders of JPEG differ a little.
         for (1..3) |c| try testing.expect(@abs(@as(i32, got[4 * i + c]) - photo_rgba[4 * i + c]) <= 4);
@@ -108,12 +119,38 @@ test "the tool reads picture files" {
     try testing.expectEqual(ramp_rgba[0], got[0]);
     try testing.expectEqual(ramp_rgba[4 * 63], got[4 * (48 * 32 - 1)]);
 
+    // Two pictures side by side with a gap.
+    const sheet = slicesOf(try tool.run(arena, &.{ "picture", "pixels" }, try inputOf(arena, .{ .width = 17, .height = 9, .fill = 0x04030201 }, &.{
+        .{ .width = 8, .height = 8, .bytes = ramp },
+        .{ .left = 9, .top = 1, .width = 8, .height = 8, .bytes = ramp },
+    })));
+    const texels = try texelsOf(arena, sheet[1], 17, 9, 1);
+    for (0..9) |y| for (0..17) |x| {
+        const want: *const [4]u8 = if (x < 8 and y < 8) ramp_rgba[4 * (y * 8 + x) ..][0..4] else if (x >= 9 and y >= 1) ramp_rgba[4 * ((y - 1) * 8 + x - 9) ..][0..4] else &.{ 1, 2, 3, 4 };
+        try testing.expectEqualSlices(u8, want, texels[4 * (y * 17 + x) ..][0..4]);
+    };
+}
+
+test "the small levels are a slice of their own" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const texture: Texture = .{ .width = 48, .height = 32, .levels = 6, .small = 2 };
+    const input = try inputOf(arena, texture, &.{.{ .width = 48, .height = 32, .bytes = photo }});
+    const both = slicesOf(try tool.run(arena, &.{ "picture", "pixels" }, input));
+    const all = try arena.alloc(u8, 4 * (48 * 32 + 24 * 16 + 12 * 8 + 6 * 4 + 3 * 2 + 1));
+    try samples.decode(arena, both[1], all);
+    const small = try arena.alloc(u8, 4 * (12 * 8 + 6 * 4 + 3 * 2 + 1));
+    try samples.decode(arena, both[0], small);
+    try testing.expectEqualSlices(u8, all[all.len - small.len ..], small);
+
     for ([_][]const u8{ "colour", "normal", "mask" }) |role| {
-        const whole = try inputOf(arena, 48, 32, 6, &.{.{ .channels = 15, .bytes = photo }});
-        const slice = try tool.run(arena, &.{ "picture", role }, whole);
-        try testing.expectEqual(@backingInt(pack.Kind.picture), slice[0]);
-        _ = try texelsOf(arena, slice, 48, 32, 6);
-        try testing.expectEqualSlices(u8, slice, try tool.run(arena, &.{ "picture", role, "full" }, whole));
+        const output = try tool.run(arena, &.{ "picture", role }, input);
+        for (slicesOf(output), [_][]u8{ small, all }) |slice, out| {
+            try testing.expectEqual(@backingInt(pack.Kind.picture), slice[0]);
+            try samples.decode(arena, slice, out);
+        }
+        try testing.expectEqualSlices(u8, output, try tool.run(arena, &.{ "picture", role, "full" }, input));
     }
 }
 
@@ -121,8 +158,8 @@ test "a scaled picture has straight lines between its texels" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const slice = try tool.run(arena, &.{ "picture", "pixels" }, try inputOf(arena, 16, 8, 1, &.{.{ .channels = 15, .bytes = ramp }}));
-    const got = try texelsOf(arena, slice, 16, 8, 1);
+    const output = try tool.run(arena, &.{ "picture", "pixels" }, try inputOf(arena, .{ .width = 16, .height = 8 }, &.{.{ .width = 16, .height = 8, .bytes = ramp }}));
+    const got = try texelsOf(arena, slicesOf(output)[1], 16, 8, 1);
     for (0..8) |y| for (0..7) |x| for (0..4) |c| {
         const a: u32 = ramp_rgba[4 * (y * 8 + x) + c];
         const b: u32 = ramp_rgba[4 * (y * 8 + x + 1) + c];
@@ -131,20 +168,34 @@ test "a scaled picture has straight lines between its texels" {
     };
 }
 
-test "a damaged file gives no bytes, and a wrong input an error" {
+test "a damaged file gives its number, and a wrong input an error" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const pixels: []const []const u8 = &.{ "picture", "pixels" };
+    const texture: Texture = .{ .width = 8, .height = 8, .levels = 4 };
     for ([_][]const u8{ "", "text", ramp[0 .. ramp.len - 9], photo[0..500] }) |file|
-        try testing.expectEqualSlices(u8, "", try tool.run(arena, pixels, try inputOf(arena, 8, 8, 1, &.{.{ .channels = 15, .bytes = file }})));
+        try testing.expectEqualSlices(u8, &.{ 1, 0, 0, 0 }, try tool.run(arena, pixels, try inputOf(arena, texture, &.{ .{ .width = 8, .height = 8, .bytes = ramp }, .{ .width = 8, .height = 8, .bytes = file } })));
 
-    const good = try inputOf(arena, 8, 8, 4, &.{.{ .channels = 15, .bytes = ramp }});
+    const whole: File = .{ .width = 8, .height = 8, .bytes = ramp };
+    const good = try inputOf(arena, texture, &.{whole});
     for (0..good.len) |n| try testing.expectError(error.BadInput, tool.run(arena, pixels, good[0..n]));
     try testing.expectError(error.BadInput, tool.run(arena, pixels, try std.mem.concat(arena, u8, &.{ good, "x" })));
-    for ([_][3]u32{ .{ 0, 8, 1 }, .{ 8, 0, 1 }, .{ 8193, 1, 1 }, .{ 8, 8, 0 }, .{ 8, 8, 5 } }) |s|
-        try testing.expectError(error.BadInput, tool.run(arena, pixels, try inputOf(arena, s[0], s[1], s[2], &.{.{ .channels = 15, .bytes = ramp }})));
-    try testing.expectError(error.BadInput, tool.run(arena, pixels, try inputOf(arena, 8, 8, 1, &.{.{ .channels = 16, .bytes = ramp }})));
+    for ([_]Texture{
+        .{ .width = 0, .height = 8 },
+        .{ .width = 8, .height = 0 },
+        .{ .width = 8193, .height = 1 },
+        .{ .width = 8, .height = 8, .levels = 0 },
+        .{ .width = 8, .height = 8, .levels = 5 },
+        .{ .width = 8, .height = 8, .levels = 4, .small = 4 },
+    }) |t| try testing.expectError(error.BadInput, tool.run(arena, pixels, try inputOf(arena, t, &.{})));
+    for ([_]File{
+        .{ .channels = 16, .width = 8, .height = 8, .bytes = ramp },
+        .{ .left = 1, .width = 8, .height = 8, .bytes = ramp },
+        .{ .top = 1, .width = 8, .height = 8, .bytes = ramp },
+        .{ .left = 9, .width = 0, .height = 8, .bytes = ramp },
+        .{ .left = 0xffff_ffff, .width = 2, .height = 8, .bytes = ramp },
+    }) |f| try testing.expectError(error.BadInput, tool.run(arena, pixels, try inputOf(arena, texture, &.{f})));
     for ([_][]const []const u8{ &.{"picture"}, &.{ "picture", "photo" }, &.{ "picture", "colour", "fast" } }) |args|
         try testing.expectError(error.Unknown, tool.run(arena, args, good));
 }
