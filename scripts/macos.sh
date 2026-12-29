@@ -1407,26 +1407,34 @@ game_open() { # game
 	game_shots "$name" "$shots-back" && seen=$(game_seen "$shots-back") || { code=1; seen=; }
 	echo "macos: games: $g-app: back: ${seen:-no capture}; $("$look" state "$name"); memory $(ps -o rss= -p "$pid") KB"
 	screencapture -x "$shots-back-screen.png"
-	# As a person quits it. A program that does not end is a fault.
-	osascript -e "tell application id \"dev.boink.$name\" to quit" > /dev/null 2>&1 &
-	for i in 1 2 3 4 5 6 7 8 9 10; do
-		kill -0 "$pid" 2> /dev/null || break
-		sleep 1
-	done
-	if kill -0 "$pid" 2> /dev/null; then
-		echo "macos: FAIL games $g-app: it does not end within 10 s of quit; its stacks:"
-		sample "$pid" 3 -file "$shots.sample.txt" > /dev/null 2>&1 || true
-		head -150 "$shots.sample.txt" || true
-		kill -9 "$pid"
-		code=1
-	else
-		echo "macos: games: $g-app: quit after $i s"
-	fi
+	game_end "$name" "$pid" cmd-q "$shots" || code=1
+	open "$app" && sleep 4 && pid=$(pgrep -x "$name") && game_end "$name" "$pid" close "$shots" || { echo "macos: FAIL games $g-app: the close of the last window"; code=1; }
 	for i in open back; do
 		game_seen "$shots-$i" | grep -q 'a picture that moves' || { echo "macos: FAIL games $g-app: $i: no picture that moves"; code=1; }
 	done
 	[ $code -ne 0 ] || echo "macos: games: $g-app: pass (opened, covered and back, with a picture that moves)"
 	return $code
+}
+
+# Ends the app as a person does: `cmd-q`, or `close`, the button of its last window. It must be gone after 10 s.
+game_end() { # app-name pid how to
+	local name=$1 pid=$2 how=$3 out=$4-$3 i did
+	case $how in
+	cmd-q) did='keystroke "q" using command down' ;;
+	close) did='click (first button of window 1 whose subrole is "AXCloseButton")' ;;
+	esac
+	perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 10 osascript \
+		-e "tell application \"System Events\" to tell process \"$name\" to set frontmost to true" -e 'delay 0.3' \
+		-e "tell application \"System Events\" to tell process \"$name\" to $did" > "$out.txt" 2>&1 || echo "macos: games: $name: $how: osascript: $(head -2 "$out.txt" | tr '\n' ' ')"
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		kill -0 "$pid" 2> /dev/null || { echo "macos: games: $name: $how: gone after $i s"; return 0; }
+		sleep 1
+	done
+	echo "macos: FAIL games $name: $how: it still runs after 10 s; its stacks:"
+	sample "$pid" 3 -file "$out.sample.txt" > /dev/null 2>&1 || true
+	head -150 "$out.sample.txt" || true
+	kill -9 "$pid"
+	return 1
 }
 
 # Two captures of the window, about a second apart.
