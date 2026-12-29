@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Download the pinned toolchain into tools/ (Linux x86_64 and arm64, macOS arm64).
 #   tools/zig  Zig 0.17.0, builds the platform host
-#   tools/roc  Roc nightly 2026-12-16-0107675, as .roc-version and the headers of
+#   tools/roc  Roc nightly 2026-12-28-23ebd0a, as .roc-version and the headers of
 #              the three layers pin it
+#   tools/roc-diagrams  Roc nightly 2026-12-16-0107675, for the runner of plugins/markdown-mermaid
+#              only (scripts/roc-env.sh)
 #   tools/playwright, tools/ms-playwright  Playwright and its headless Chromium,
 #              for the browser tests only (skipped when npm is missing)
 set -euo pipefail
@@ -32,17 +34,20 @@ if [ ! -x "$root/tools/zig/zig" ]; then
   mv "$tmp/$name" "$root/tools/zig"
 fi
 
-# Download Roc when it is missing or another nightly (a pin change in .roc-version).
-have=
-if [ -x "$root/tools/roc/roc" ]; then have=$("$root/tools/roc/roc" version) || have=; fi
-if [[ $have != *"nightly-$ROC_NIGHTLY"* ]]; then
-  name=roc_nightly-$roc_asset-$ROC_NIGHTLY
-  curl -sSfL -o "$tmp/roc.tar.gz" "https://github.com/roc-lang/nightlies/releases/download/nightly-$ROC_NIGHTLY/$name.tar.gz"
-  mkdir -p "$tmp/roc" && tar -xzf "$tmp/roc.tar.gz" -C "$tmp/roc"
-  mkdir -p "$root/tools/roc"
-  found=$(find "$tmp/roc" -type f -name roc)
-  cp "${found%%$'\n'*}" "$root/tools/roc/roc"
-fi
+# Download the Roc NIGHTLY into tools/DIR when it is missing or another nightly (a pin change in .roc-version).
+fetch_roc() { # DIR NIGHTLY
+  local have= name found
+  if [ -x "$root/tools/$1/roc" ]; then have=$("$root/tools/$1/roc" version) || have=; fi
+  [[ $have != *"nightly-$2"* ]] || return 0
+  name=roc_nightly-$roc_asset-$2
+  curl -sSfL -o "$tmp/$1.tar.gz" "https://github.com/roc-lang/nightlies/releases/download/nightly-$2/$name.tar.gz"
+  mkdir -p "$tmp/$1" && tar -xzf "$tmp/$1.tar.gz" -C "$tmp/$1"
+  mkdir -p "$root/tools/$1"
+  found=$(find "$tmp/$1" -type f -name roc)
+  cp "${found%%$'\n'*}" "$root/tools/$1/roc"
+}
+fetch_roc roc "$ROC_NIGHTLY"
+fetch_roc roc-diagrams 2026-12-16-0107675
 
 if [ "$os" = Darwin ]; then
   echo "macOS: skipping Playwright (only the browser tests need it)" >&2

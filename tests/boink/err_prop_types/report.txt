@@ -19,11 +19,6 @@ This number is being used where a non-number type is needed.
 title={4}
        ^
 
-It gets that type from here:
-
-boink_prop_0_title : Model, List(U64), U64 -> Leaf.Prop_title
-                                              ^^^^^^^^^^^^^^^
-
 Other code expects this to have the type:
 
     Str

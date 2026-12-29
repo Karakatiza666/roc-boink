@@ -215,6 +215,8 @@ def game(out, fingers):
         active, away = at[1] - at[0] - (app.when(shown) - app.when(hidden)), app.when(shown) - app.when(hidden)
         # A step is 1/60 s. The pause may give the 8 steps of one turn.
         check(away > 7 and 30 * active < ticks < 60 * active + 60, f"the time of the game does not jump over the pause: {ticks} steps in {active:.1f} s, and {away:.1f} s hidden")
+        first = re.search(r"pause (\d+) ms (\d+) steps", text)
+        check(bool(first) and abs(int(first[1]) / 1000 - away) < 3 and int(first[2]) <= 8, f"the first turn after the pause: {first and first[0]}, at most 8 steps")
         check((new[3], new[4]) == ("0", "0"), "after the return the time does not go back, and no list has a fault")
     lost = app.step(23)
     print("     " + lost)

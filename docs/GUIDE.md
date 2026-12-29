@@ -129,7 +129,7 @@ In its own file, each block and the markup use the names of the other block with
 | A load (`user = users.at(id).from(get_user!)`) in `<script public>` | The error LOAD EXPORT: a load is private to its file. Move it to the `<script>` |
 | Another file, also a `.roc` file, names a load | The error LOAD EXPORT. Read the cache of the load with `.at(..)`, declare a load on it there, or export a function of its state from `<script public>`: `user_state = \|m\| user(m)` |
 
-A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-16, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
+A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-28, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
 
 ### Private types
 
@@ -594,7 +594,7 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | Web | Nothing for the GPU. WebGPU is in the browser | Not needed |
 | macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
-| iOS | wgpu-native in the program, and `licenses/wgpu-native.md` in the app | `ios.sh link`, for an app that calls `GpuDevice.open!` |
+| iOS | wgpu-native in the program, and `licenses/wgpu-native.md` in the app | `ios.sh link`, for an app that calls `GpuDevice.open!`. The first such link downloads wgpu-native (22 MB, checked by its hash) into `~/.cache/boink`. Without a network, set `IOS_WGPU_LIB` to a copy of `libwgpu_native.a` |
 | Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
 | DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
 
@@ -3950,6 +3950,7 @@ build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.
 | Errors | MERMAID at the line in the `.md` file. When no one line is the cause (two faults), it is at the first line of the block, and the message says so. To show the source, give the block another language, such as `text` |
 | Name | `accTitle:` is the name of the diagram (`role="img"`), else its kind. `accDescr:` is its description |
 | Look | A white background with the default Mermaid colors, also on a dark page. A wide diagram shrinks to the width of the page |
+| Roc | The packages that draw (roc-graph-layout 0.5.0) do not compile with the Roc of this version. Give boink Roc nightly-2026-12-16-0107675 for the plugins: `BOINK_PLUGIN_ROC=/path/to/roc boink build app.roc`. The app is still built with the Roc of its header. The variable goes for all plugins of the app |
 | Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
 | Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 13 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
 

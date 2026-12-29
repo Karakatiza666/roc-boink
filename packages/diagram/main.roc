@@ -7,5 +7,5 @@ package
 	[Diagram]
 	{
 		mermaid: "https://github.com/lukewilliamboswell/roc-graph-layout/releases/download/0.5.0/mermaid-GCxHhEut1ZPWqxyJxjGrfovmDUzMZ9sRdmpVETqFAaoL.tar.zst",
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 	}

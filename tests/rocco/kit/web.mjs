@@ -97,6 +97,7 @@ check(await until(async () => (await textIn(page, 'status')) === 'ready'), `the 
 check(await until(async () => (await page.evaluate(() => window.probe.turns)) > 30), 'the loop runs');
 // A rock at (315, 90) and the ship at (320, 340), of a field of 640 by 360.
 const at = [[315 / 640, 90 / 360], [320 / 640, 340 / 360], [600 / 640, 200 / 360]];
+check(await until(() => page.evaluate(() => window.boinkFrames?.length > 0)), 'the first picture');
 const pixels = await page.evaluate((a) => window.boinkPresented(a), at);
 const bright = (p) => p.slice(0, 3).reduce((a, b) => a + b, 0);
 check(bright(pixels[0]) > 300 && bright(pixels[1]) > 700 && bright(pixels[2]) < 100, `a rock, the ship and the ground (${JSON.stringify(pixels)})`);
