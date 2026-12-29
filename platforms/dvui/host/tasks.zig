@@ -3676,8 +3676,9 @@ const PostSink = struct {
     frame: u64,
     /// A post to a port from 0x80000000: a service of the host.
     pub fn hostPost(_: *PostSink, port: u32, data: []const u8) void {
-        if (port == host_frame.host_port + 1) return devicePosted(data);
-        if (port == host_frame.host_port) if (media_mod.loaded()) |m| m.table.tell(m.svc, 156, port, data.ptr, data.len);
+        // Core `Audio.port`, the mixer, and `Controls.port`, the devices.
+        if (port == host_frame.host_port + 1) if (media_mod.loaded()) |m| m.table.tell(m.svc, 156, port, data.ptr, data.len);
+        if (port == host_frame.host_port + 2) devicePosted(data);
     }
     pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
         if (gpuMutant("dvui-service-no-post")) return;
