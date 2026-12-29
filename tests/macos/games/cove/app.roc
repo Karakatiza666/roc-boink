@@ -27,8 +27,6 @@ import core.View
 import rocco.Kit
 import rocco.RoccoFrame
 import Cove
-# Not used: `roc check` and `roc build` of nightly 12-28 crash in `monotype` without it.
-import game.Bodies
 import CoveSave
 import Page
 
