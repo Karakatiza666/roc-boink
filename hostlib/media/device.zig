@@ -173,3 +173,8 @@ test "a real device opens or there is none" {
     try std.testing.expect(c.frames.load(.monotonic) > 0);
     try std.testing.expect(!d.lost());
 }
+
+test {
+    // Its functions are found at run time, so its tests run on each system.
+    _ = @import("coreaudio.zig");
+}
