@@ -55,7 +55,7 @@ Fake :: [].{
 	ready : Kit.Spec(w, a, ev, c), w -> Kit(w, a, ev, c)
 	ready = |spec, w| {
 		k = Kit.new(spec)
-		Kit.play({ ..k, stage: k.stage.install(Fake.parts), art: Fake.art({}), library: Fake.library({}), speakers: k.speakers.on_port(Fake.port), status: Ready }, spec, w)
+		Kit.play({ ..k, parts: k.parts.edit(|p| { ..p, stage: p.stage.install(Fake.parts), speakers: p.speakers.on_port(Fake.port) }), art: Fake.art({}), library: Fake.library({}), status: Ready }, spec, w)
 	}
 }
 

@@ -29,6 +29,7 @@ import stream.Cells
 import stream.Zone
 import terrain.Terrain
 import text.Book
+import Held
 import RoccoAssets
 import RoccoFrame
 import RoccoGpu
@@ -66,14 +67,8 @@ import ShowArt
 ## such a turn can also work on one of them, or do without `Kit`.
 Kit(w, a, ev, c) := {
 	game : Game.State(w, Actions(a), ev, c),
-	mapper : Mapper(a),
-	speakers : Speakers,
-	rumble : Rumble,
-	stage : Stage,
-	models : Models,
 	library : Library,
 	art : Show.Art,
-	cells : Cells,
 	enc : Encoder,
 	devices : List(U8),
 	events : List(Phys.Event),
@@ -103,10 +98,27 @@ Kit(w, a, ev, c) := {
 	# The tiles of a streamed world, or no item for a game with no `ground`.
 	grounds : List(Terrain),
 
+	# Engine: what a turn takes out of its place, changes and puts back. As fields of the kit these are
+	# 1.4 KB on wasm32 that each turn copies into the new model, also in a game that uses few of them.
+	parts : Held(Kit.Parts(a)),
+
 	# Engine: the `game` of the spec. A turn that reads the lists of a spec makes them again;
 	# the lists of this box are not made again.
 	rules : Box(Game.Spec(w, Actions(a), ev, c, RoccoFrame.Lent)),
 }.{
+
+	## Engine: the parts that a turn changes in place. A game that keeps one of them makes the next turn
+	## copy its lists. So a game reads `pads_lost` and `installed`, which are safe to keep.
+	Parts(a) : { mapper : Mapper(a), speakers : Speakers, rumble : Rumble, stage : Stage, models : Models, cells : Cells }
+
+	## A gamepad of the player went away in the last frame: a time to pause, in `control`.
+	pads_lost : Kit(w, a, ev, c) -> Bool
+	pads_lost = |k| k.parts.get().mapper.pads_lost()
+
+	## The GPU objects of the picture, once the kit is `Ready`. A load task of the game that makes its
+	## own GPU objects, such as those of `particles`, needs them.
+	installed : Kit(w, a, ev, c) -> Stage.Parts
+	installed = |k| k.parts.get().stage.installed()
 
 	## `Loading` has the loaded part of the packs, 0 to 1.
 	Status := [Loading(F32), Ready, Failed(Str)].{
@@ -281,7 +293,7 @@ Kit(w, a, ev, c) := {
 	## Start a new game with this world. The clock starts at 0, and the cells of the old world
 	## are dropped.
 	play : Kit(w, a, ev, c), Kit.Spec(w, a, ev, c), w -> Kit(w, a, ev, c)
-	play = |k, spec, w1| { ..k, game: Game.start(Box.unbox(k.rules), w1), cells: cells_for(spec, k.cells, w1) }
+	play = |k, spec, w1| { ..k, game: Game.start(Box.unbox(k.rules), w1), parts: k.parts.edit(|p| { ..p, cells: cells_for(spec, p.cells, w1) }) }
 
 	## Load a save: `read` makes the game from the one that runs, with `Reload.game` of the
 	## package `game` or `Save.read_game` of `save`. After an error the old game goes on. The
@@ -289,7 +301,7 @@ Kit(w, a, ev, c) := {
 	reload : Kit(w, a, ev, c), Kit.Spec(w, a, ev, c), (Game.State(w, Actions(a), ev, c) -> Try(Game.State(w, Actions(a), ev, c), err)) -> Try(Kit(w, a, ev, c), err)
 	reload = |k, spec, read| {
 		game = read(k.game)?
-		Ok({ ..k, game, cells: cells_for(spec, k.cells, game.user) })
+		Ok({ ..k, game, parts: k.parts.edit(|p| { ..p, cells: cells_for(spec, p.cells, game.user) }) })
 	}
 
 	world : Kit(w, a, ev, c) -> w
@@ -301,7 +313,7 @@ Kit(w, a, ev, c) := {
 
 	## Change the settings of the input, such as `Mapper.turn_on` of a context.
 	input : Kit(w, a, ev, c), (Mapper(a) -> Mapper(a)) -> Kit(w, a, ev, c)
-	input = |k, f| { ..k, mapper: f(k.mapper) }
+	input = |k, f| { ..k, parts: k.parts.edit(|p| { ..p, mapper: f(p.mapper) }) }
 
 	## Change the debug panel, and the game with it: `k.with_panel(Debug.toggle)` opens or closes it,
 	## `k.with_panel(|s, g| (s, Debug.nudge(s, tools, g, 1)))` changes the chosen number. Nothing changes in a
@@ -338,7 +350,7 @@ Kit(w, a, ev, c) := {
 	words! = |io, spec, text_of| {
 		(screen, config, parts) = open_stage!(io, spec)?
 		sprites = book!(io, screen, config, parts, spec, text_of)?
-		io.write!(|k| { ..k, stage: k.stage.install(parts), art: ShowArt.make(k.art.models(), sprites) })
+		io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, stage: p.stage.install(parts) }), art: ShowArt.make(k.art.models(), sprites) })
 		Ok({})
 	}
 
@@ -348,14 +360,16 @@ Kit(w, a, ev, c) := {
 		room = spec.?room ?? { models: 4096, voices: 64 }
 		{
 			game: Game.start(spec.game, (spec.start)({})),
-			mapper: Mapper.new({}),
-			speakers: Speakers.new({ voices: room.voices }),
-			rumble: Rumble.none,
-			stage: Stage.new(spec.picture),
-			models: Models.new(room.models),
+			parts: Held.new({
+				mapper: Mapper.new({}),
+				speakers: Speakers.new({ voices: room.voices }),
+				rumble: Rumble.none,
+				stage: Stage.new(spec.picture),
+				models: Models.new(room.models),
+				cells: RoccoFrame.no_cells({}),
+			}),
 			library: Library.new({ ..Library.defaults, sheets: 0 }),
 			art: ShowArt.make(no_handles, Draw.no_handles),
-			cells: RoccoFrame.no_cells({}),
 			enc: Encoder.new({}),
 			devices: List.with_capacity(256),
 			events: List.with_capacity(1024),
@@ -427,30 +441,25 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels, grounds, rules } = k
-		{ game, mapper, speakers, rumble, stage: stage.turn().finish(), models, library, art, cells, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads, panels, grounds, rules }
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels, grounds, rules } = k
+		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, kept, loads, panels, grounds, rules }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
 	step : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	step = |spec, k0, i| {
 		before = k0.paused
-		k = page_told(spec, k0, i)
-		acts = RoccoInput.actions(contexts(spec, k.mapper, i), spec.keys, i)
-		{ game: game0, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0, grounds, rules } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
+		(k, acts) = acted(spec, page_told(spec, k0, i), i)
+		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0, grounds, rules } = controlled(spec, k, acts.first)
+		({ mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
 		(panels, game) = debugged(spec, panels0, game0, i)
 		(cells1, enc1, stage1) = streamed(spec, cells, enc.reset(), game.user, stage, grounds, i)
 		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
 			game: game1,
-			mapper,
-			speakers,
-			rumble,
-			stage: stage1,
-			models,
+			parts: place.put({ mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells }),
 			library,
 			art,
-			cells: x.cache.cells,
 			enc: x.post,
 			devices: menu(spec, devices.clear(), acts.first),
 			events: x.events,
@@ -471,7 +480,8 @@ Kit(w, a, ev, c) := {
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules } = k
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules } = k
+		({ mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
 		alpha = Game.alpha(game)
 		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
 		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds })).parts()
@@ -481,14 +491,9 @@ Kit(w, a, ev, c) := {
 		enc2 = posted(enc1, devices1, Game.tick(game))
 		{
 			game: Game.sent(game),
-			mapper,
-			speakers: speakers1,
-			rumble: rumble1,
-			stage: stage1.records(enc2.bytes()).finish(),
-			models: models1,
+			parts: place.put({ mapper, speakers: speakers1, rumble: rumble1, stage: stage1.records(enc2.bytes()).finish(), models: models1, cells: seen.cells }),
 			library: seen.library,
 			art,
-			cells: seen.cells,
 			enc: enc2,
 			devices: devices1,
 			events,
@@ -508,14 +513,15 @@ Kit(w, a, ev, c) := {
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules } = k
-		{ game, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, library, art, cells, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules }
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules } = k
+		({ mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
+		{ game, parts: place.put({ mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells }), library, art, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules }
 	}
 
 	## The output of a turn, for `Frame.loop`.
 	out : Kit(w, a, ev, c) -> Frame.Out
 	out = |k| {
-		o = RoccoFrame.out(k.stage.commands(), k.game)
+		o = RoccoFrame.out(k.parts.get().stage.commands(), k.game)
 		{ ..o, changed: if (k.told) o.changed.bitwise_or(0x8000_0000_0000_0000) else o.changed }
 	}
 }
@@ -599,6 +605,14 @@ contexts = |spec, mapper, i|
 		Ok(f) => f(mapper, i.controls)
 		Err(MissingField) => mapper
 	}
+
+# The actions of the turn. The mapper goes back into the kit, because `control` can change it.
+acted : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> (Kit(w, a, ev, c), { first : Actions(a), later : Actions(a) })
+acted = |spec, k, i| {
+	({ mapper, speakers, rumble, stage, models, cells }, place) = k.parts.take()
+	acts = RoccoInput.actions(contexts(spec, mapper, i), spec.keys, i)
+	({ ..k, parts: place.put({ mapper: acts.mapper, speakers, rumble, stage, models, cells }) }, { first: acts.first, later: acts.later })
+}
 
 page_told : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 page_told = |spec, k, i|
@@ -725,7 +739,7 @@ first_load! = |io, spec| {
 enter_without_gpu! : Io(Kit(w, a, ev, c)), Stage.Config, Str => {}
 enter_without_gpu! = |io, picture, why|
 	# A stage with no parts of an earlier load draws nothing.
-	io.write!(|k| { ..k, stage: Stage.new(picture), fault: "no GPU: ${why}" })
+	io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, stage: Stage.new(picture) }), fault: "no GPU: ${why}" })
 
 # The GPU objects, the packs, the texts and the audio.
 picture! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), (RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts) => Try(Kit.Loads(w, a, ev, c), Str)
@@ -744,7 +758,7 @@ picture! = |io, spec, (screen, config, parts)| {
 		Sound(audio) => audio.port()
 		NoSound => 0
 	}
-	io.write!(|k| { ..k, stage: Stage.new(config).install(parts), art: ShowArt.make(handles, k.art.sprites()), library, speakers: k.speakers.on_port(port) })
+	io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, stage: Stage.new(config).install(parts), speakers: p.speakers.on_port(port) }), art: ShowArt.make(handles, k.art.sprites()), library })
 	to = { screen, config, sound, handles, sheet_kit: models.sheet_kit }
 	loaded = match spec.?packs {
 		Ok(part) => (part.load!)(io, library, packs, to)?
@@ -788,12 +802,12 @@ stream! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, Str)
 stream! = |io, spec|
 	match spec.?stream {
 		Ok(s) => {
-			if io.read!(|k| k.cells.lane_ports().is_empty()) {
+			if io.read!(|k| k.parts.get().cells.lane_ports().is_empty()) {
 				lanes = (s.lanes!)(io.effects())?
 				cells = Cells.new({ ..s.cells, lanes }) ? |Refused(why)| "the cells: ${Str.join_with(why, ", ")}"
-				io.write!(|k| { ..k, cells: cells.restart((s.seed)(k.game.user)) })
+				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: cells.restart((s.seed)(k.game.user)) }) })
 			} else {
-				io.write!(|k| { ..k, cells: k.cells.restart((s.seed)(k.game.user)) })
+				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: p.cells.restart((s.seed)(k.game.user)) }) })
 			}
 			Ok({})
 		}
