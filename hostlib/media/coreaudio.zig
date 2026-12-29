@@ -63,8 +63,9 @@ pub const Output = struct {
     render: Render,
     ctx: *anyopaque,
     /// True while the host wants sound. A stop in that time is a lost device.
-    wanted: std.atomic.Value(bool) = .init(false),
-    stopped: std.atomic.Value(bool) = .init(false),
+    wanted: bool = false,
+    /// Core Audio told that the unit started or stopped.
+    changed: std.atomic.Value(bool) = .init(false),
 
     pub fn open(render: Render, ctx: *anyopaque, rate: u32) ?*Output {
         const t = Toolbox.load() orelse return null;
@@ -94,7 +95,7 @@ pub const Output = struct {
         return t.AudioUnitSetProperty(o.unit, property_format, scope_input, 0, &format, @sizeOf(Format)) == 0 and
             t.AudioUnitSetProperty(o.unit, property_max_frames, scope_global, 0, &max_frames, 4) == 0 and
             t.AudioUnitSetProperty(o.unit, property_callback, scope_input, 0, &callback, @sizeOf(Callback)) == 0 and
-            t.AudioUnitAddPropertyListener(o.unit, property_running, &changed, o) == 0 and
+            t.AudioUnitAddPropertyListener(o.unit, property_running, &onChange, o) == 0 and
             t.AudioUnitInitialize(o.unit) == 0;
     }
 
@@ -106,26 +107,29 @@ pub const Output = struct {
         return 0;
     }
 
-    fn changed(ctx: ?*anyopaque, unit: Unit, _: u32, _: u32, _: u32) callconv(.c) void {
+    /// On a thread of Core Audio. It makes no call: `AudioUnitUninitialize` holds the lock of the unit while it
+    /// waits for this thread.
+    fn onChange(ctx: ?*anyopaque, _: Unit, _: u32, _: u32, _: u32) callconv(.c) void {
         const o: *Output = @ptrCast(@alignCast(ctx.?));
-        var runs: u32 = 1;
-        var size: u32 = 4;
-        if (o.toolbox.AudioUnitGetProperty(unit, property_running, scope_global, 0, &runs, &size) != 0) return;
-        if (runs == 0 and o.wanted.load(.acquire)) o.stopped.store(true, .release);
+        o.changed.store(true, .release);
     }
 
     pub fn start(o: *Output) bool {
-        o.wanted.store(true, .release);
+        o.wanted = true;
         return o.toolbox.AudioOutputUnitStart(o.unit) == 0;
     }
 
     pub fn stop(o: *Output) void {
-        o.wanted.store(false, .release);
+        o.wanted = false;
         _ = o.toolbox.AudioOutputUnitStop(o.unit);
     }
 
-    pub fn lost(o: *const Output) bool {
-        return o.stopped.load(.acquire);
+    /// On the thread that starts and closes the device.
+    pub fn lost(o: *Output) bool {
+        if (!o.wanted or !o.changed.swap(false, .acquire)) return false;
+        var runs: u32 = 1;
+        var size: u32 = 4;
+        return o.toolbox.AudioUnitGetProperty(o.unit, property_running, scope_global, 0, &runs, &size) == 0 and runs == 0;
     }
 
     pub fn latencyNs(o: *const Output) u64 {
@@ -142,3 +146,97 @@ pub const Output = struct {
         sys.heap.destroy(o);
     }
 };
+
+/// Core Audio with the lock of its unit. A change of `running` is told on its own thread, and
+/// `AudioUnitUninitialize` holds the lock until that thread is back.
+const Fake = struct {
+    var unit: u8 = 0;
+    var listener: ?Listener = null;
+    var ctx: ?*anyopaque = null;
+    var running: u32 = 0;
+    var locked = false;
+    /// The calls that would wait for the lock without end.
+    var stuck: u32 = 0;
+
+    fn tell() void {
+        if (listener) |f| f(ctx, @ptrCast(&unit), property_running, scope_global, 0);
+    }
+    fn setRunning(on: u32) void {
+        running = on;
+        tell();
+    }
+    fn find(_: ?*anyopaque, _: *const Description) callconv(.c) ?*anyopaque {
+        return &unit;
+    }
+    fn new(_: *anyopaque, out: *Unit) callconv(.c) Status {
+        out.* = @ptrCast(&unit);
+        return 0;
+    }
+    fn ok(_: Unit) callconv(.c) Status {
+        return 0;
+    }
+    fn set(_: Unit, _: u32, _: u32, _: u32, _: *const anyopaque, _: u32) callconv(.c) Status {
+        return 0;
+    }
+    fn get(_: Unit, id: u32, _: u32, _: u32, data: *anyopaque, _: *u32) callconv(.c) Status {
+        if (locked) stuck += 1;
+        if (id == property_running) @as(*u32, @ptrCast(@alignCast(data))).* = running;
+        return 0;
+    }
+    fn listen(_: Unit, _: u32, f: Listener, c: ?*anyopaque) callconv(.c) Status {
+        listener = f;
+        ctx = c;
+        return 0;
+    }
+    fn begin(_: Unit) callconv(.c) Status {
+        setRunning(1);
+        return 0;
+    }
+    fn end(_: Unit) callconv(.c) Status {
+        running = 0;
+        return 0;
+    }
+    fn uninitialize(_: Unit) callconv(.c) Status {
+        locked = true;
+        defer locked = false;
+        tell();
+        return 0;
+    }
+
+    fn open() !*Output {
+        listener = null;
+        running = 0;
+        stuck = 0;
+        const o = try sys.heap.create(Output);
+        o.* = .{
+            .toolbox = .{ .AudioComponentFindNext = &find, .AudioComponentInstanceNew = &new, .AudioComponentInstanceDispose = &ok, .AudioUnitSetProperty = &set, .AudioUnitGetProperty = &get, .AudioUnitAddPropertyListener = &listen, .AudioUnitInitialize = &ok, .AudioUnitUninitialize = &uninitialize, .AudioOutputUnitStart = &begin, .AudioOutputUnitStop = &end },
+            .unit = @ptrCast(&unit),
+            .render = undefined,
+            .ctx = undefined,
+        };
+        try std.testing.expect(o.prepare(48000));
+        return o;
+    }
+};
+
+test "a close while Core Audio tells of a change does not wait for the lock of the unit" {
+    const o = try Fake.open();
+    try std.testing.expect(o.start());
+    o.close();
+    try std.testing.expectEqual(0, Fake.stuck);
+}
+
+test "a stop of the system is a lost device, and a stop of the host is not" {
+    const o = try Fake.open();
+    defer o.close();
+    try std.testing.expect(!o.lost());
+    try std.testing.expect(o.start());
+    try std.testing.expect(!o.lost());
+    Fake.setRunning(0);
+    try std.testing.expect(o.lost());
+    try std.testing.expect(o.start());
+    try std.testing.expect(!o.lost());
+    o.stop();
+    Fake.setRunning(0);
+    try std.testing.expect(!o.lost());
+}

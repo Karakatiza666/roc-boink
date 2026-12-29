@@ -73,6 +73,30 @@ expect body(["state { a : U8, # x", "\tb : U8 }", "f = &a"]) == [
 	"\tf = at_a",
 ]
 
+expect body(["state S", "g = &a.b.c"]) == [
+	"\tat_a_b_c : S, b, (_, b -> (_, c)) -> (S, c)",
+	"\tat_a_b_c = |s0, b, f| {",
+	"\t\ts1 = s0.a",
+	"\t\ts2 = s1.b",
+	"\t\t(a, c) = f(s2.c, b)",
+	"\t\t({ ..s0, a: { ..s1, b: { ..s2, c: a } } }, c)",
+	"\t}",
+	"\tg = at_a_b_c",
+]
+
+# An `if` with an `else` is an expression.
+expect body(["y = A.a()", "\tif (c) A.a() else B.b()", "\t\tC.c()"]) == [
+	"\ty = {",
+	"\t\tvar \$p1 = A.a()",
+	"\t\t\$p1 = \$p1.own(2, {",
+	"\t\t\tvar \$p2 = if (c) A.a() else B.b()",
+	"\t\t\t\$p2 = \$p2.own(3, C.c())",
+	"\t\t\t\$p2",
+	"\t\t})",
+	"\t\t\$p1",
+	"\t}",
+]
+
 # Lines in brackets keep their indentation from the item, in a file with spaces too.
 expect body(["y = A.a()", "  B.b({", "    c: 1,", "", "     # d", "    e: 2,", "  })", "      .f(", "        3)"]) == [
 	"\ty = {",

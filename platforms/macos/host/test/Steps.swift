@@ -187,6 +187,8 @@ final class StepRun {
     func run(_ path: String) -> Int32 {
         let code = steps(path)
         if code == 0, let shot = ProcessInfo.processInfo.environment["BOINK_SHOT"] { screenshot(shot) }
+        // A program that does not end leaves its transcript.
+        out.flush()
         if started {
             boink_engine_ops_clear()
             boink_engine_deinit()
@@ -441,6 +443,18 @@ final class StepRun {
         host.drain()
     }
 
+    /// A refresh of the frame loop at `ms`; it draws for `ms` + 16.
+    func refresh(_ ms: UInt32) {
+        let now = UInt64(ms) * 1_000_000
+        FrameDriver.stepNow = now
+        // 0: a turn of the loop is no hole call of the transcript (as linux_host.zig).
+        host.turn(.event) {
+            boink_engine_frame_vsync(now, now + 16_000_000, 1)
+            return 0
+        }
+        host.drain()
+    }
+
     /// Runs the main run loop until `done`, at most `seconds`.
     static func runLoop(_ seconds: TimeInterval, until done: () -> Bool) {
         let deadline = Date().addingTimeInterval(seconds)
@@ -567,14 +581,80 @@ final class StepRun {
         case "frame":
             // `frame MS` (as linux_host.zig): a display refresh at MS; the step draws for MS + 16.
             guard w.count == 2, let ms = UInt32(w[1]) else { throw Stop.bad }
-            let now = UInt64(ms) * 1_000_000
-            FrameDriver.stepNow = now
-            // 0: a turn of the loop is no hole call of the transcript (as linux_host.zig).
-            host.turn(.event) {
-                boink_engine_frame_vsync(now, now + 16_000_000, 1)
-                return 0
+            refresh(ms)
+        case "visible":
+            // Mac only: `visible`: waits until the system says that the window is visible, because the GPU thread
+            // takes no drawable of a covered window. It tries what a start from the Finder does. A line on stderr
+            // for each second tells the state of the window and of the app, and the last ones tell what is on the
+            // screen. The whole screen goes to $BOINK_CAPTURE-screen.png.
+            guard w.count == 1 else { throw Stop.bad }
+            let window = host.window
+            let shown = { window.occlusionState.contains(.visible) }
+            let screen = NSScreen.main.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "none"
+            for second in 0..<12 where second == 0 || !shown() {
+                var tried = ""
+                switch second {
+                case 3:
+                    NSApp.setActivationPolicy(.regular)
+                    NSApp.activate(ignoringOtherApps: true)
+                    tried = ", then activated"
+                case 6:
+                    window.makeKeyAndOrderFront(nil)
+                    tried = ", then makeKeyAndOrderFront"
+                case 9:
+                    window.orderFrontRegardless()
+                    tried = ", then orderFrontRegardless"
+                default: break
+                }
+                StepRun.runLoop(1) { false }
+                let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+                FileHandle.standardError.write(Data("visible: second \(second)\(tried): window \(shown() ? "visible" : "covered"), key \(window.isKeyWindow), on the active space \(window.isOnActiveSpace), app active \(NSApp.isActive), front app \(front), screen \(screen), asleep \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)\n".utf8))
             }
-            host.drain()
+            let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            for one in all.prefix(12) {
+                let owner = one[kCGWindowOwnerName as String] as? String ?? "?", layer = one[kCGWindowLayer as String] as? Int ?? 0
+                let place = one[kCGWindowBounds as String] as? [String: Double] ?? [:]
+                let numbers = ["X", "Y", "Width", "Height"].map { String(Int(place[$0] ?? 0)) }.joined(separator: " ")
+                FileHandle.standardError.write(Data("visible: on the screen: \(owner), layer \(layer), \(numbers)\n".utf8))
+            }
+            if let given = ProcessInfo.processInfo.environment["BOINK_CAPTURE"] {
+                let shot = Process()
+                shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                shot.arguments = ["-x", "\(given)-screen.png"]
+                try shot.run()
+                StepRun.runLoop(10) { !shot.isRunning }
+                if shot.isRunning { shot.terminate() }
+            }
+            out.put("visible: \(shown() ? "yes" : "no")\n")
+        case "frames":
+            // Mac only: `frames NAME FROM STEP COUNT`: COUNT refreshes, STEP ms apart. Each waits at most 5 s until the
+            // GPU thread took a drawable of the surface. Prints how many it took in all.
+            guard w.count == 5, let from = UInt32(w[2]), let step = UInt32(w[3]), let count = UInt32(w[4]), let layer = GpuSurface.named(w[1])?.layer as? CountedLayer else { throw Stop.bad }
+            let before = layer.counts.taken
+            var missed = false
+            for i in 0..<count {
+                refresh(from + i * step)
+                // After a refresh with no drawable the next ones wait less, so that a run with none ends.
+                StepRun.runLoop(missed ? 0.05 : 5) { layer.counts.taken > before + Int(i) }
+                missed = missed || layer.counts.taken <= before + Int(i)
+            }
+            // One more than expected would come now.
+            StepRun.runLoop(0.3) { false }
+            out.put("frames \(w[1]): \(count) refreshes, \(layer.counts.taken - before) drawables\n")
+        case "frame-times":
+            // Mac only: `frame-times NAME COUNT`: the real display link for COUNT refreshes, at most 60 s. The
+            // times go to stderr, because they are those of the machine.
+            guard w.count == 3, let count = Int(w[2]), let layer = GpuSurface.named(w[1])?.layer as? CountedLayer else { throw Stop.bad }
+            let before = layer.counts.taken
+            let done = host.frames.awaitRefreshes(count, seconds: 60)
+            FileHandle.standardError.write(Data("frame-times \(w[1]): \(host.frames.report()), \(layer.counts.taken - before) drawables\n".utf8))
+            out.put("frame-times \(w[1]): \(done ? "all" : "too few") refreshes, \(layer.counts.taken > before ? "drawn" : "nothing drawn")\n")
+        case "mac-key":
+            // Mac only: `mac-key CODE down|up`: a key event of the window, by its key code.
+            guard w.count == 3, let code = UInt16(w[1]), w[2] == "down" || w[2] == "up" else { throw Stop.bad }
+            host.devices.begin(steps: true)
+            guard let key = NSEvent.keyEvent(with: w[2] == "down" ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: host.window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) else { throw Stop.bad }
+            host.devices.key(key)
         case "await-frame":
             // Wakes of the GPU thread and their delivery, until an arrival turn ran.
             guard w.count == 1 else { throw Stop.bad }
@@ -610,9 +690,13 @@ final class StepRun {
             FileHandle.standardError.write(Data("drawables \(w[1]): \(layer.counts.shown) shown\n".utf8))
             out.put("drawables \(w[1]): \(layer.counts.taken)\n")
         case "capture":
-            // Mac only: `capture NAME`: the window from the screen into $BOINK_CAPTURE, and the colour in the middle
-            // of the surface on stderr.
-            guard w.count == 2, let view = GpuSurface.named(w[1]), let path = ProcessInfo.processInfo.environment["BOINK_CAPTURE"] else { throw Stop.bad }
+            // Mac only: `capture NAME [LABEL COLOURS]`: the window from the screen into $BOINK_CAPTURE, and the colour
+            // in the middle of the surface on stderr. With LABEL the file is $BOINK_CAPTURE-LABEL.png, and the
+            // transcript tells whether the surface shows at least COLOURS colours.
+            guard w.count == 2 || w.count == 4, let view = GpuSurface.named(w[1]), let given = ProcessInfo.processInfo.environment["BOINK_CAPTURE"] else { throw Stop.bad }
+            let path = w.count == 4 ? "\(given)-\(w[2]).png" : given
+            var colours: Set<UInt32> = []
+            StepRun.runLoop(0.3) { false }
             let shot = Process()
             shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
             shot.arguments = ["-x", "-o", "-l", String(host.window.windowNumber), path]
@@ -627,8 +711,22 @@ final class StepRun {
                 if let c = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) {
                     line = "\(Int(c.redComponent * 255)) \(Int(c.greenComponent * 255)) \(Int(c.blueComponent * 255))"
                 }
+                if w.count == 4 {
+                    let left = x - Int(Double(view.bounds.width) * scale / 2), top = y - Int(Double(view.bounds.height) * scale / 2)
+                    for j in stride(from: 2, to: Int(Double(view.bounds.height) * scale) - 2, by: 4) {
+                        for i in stride(from: 2, to: Int(Double(view.bounds.width) * scale) - 2, by: 4) {
+                            guard let c = picture.colorAt(x: left + i, y: top + j) else { continue }
+                            colours.insert(UInt32(c.redComponent * 255) << 16 | UInt32(c.greenComponent * 255) << 8 | UInt32(c.blueComponent * 255))
+                        }
+                    }
+                    line += ", \(colours.count) colours, \(picture.pixelsWide)x\(picture.pixelsHigh)"
+                }
             }
-            FileHandle.standardError.write(Data("capture \(w[1]): \(line)\n".utf8))
+            FileHandle.standardError.write(Data("capture \(w[1])\(w.count == 4 ? " \(w[2])" : ""): \(line)\n".utf8))
+            if w.count == 4 {
+                guard let least = Int(w[3]) else { throw Stop.bad }
+                out.put("capture \(w[1]) \(w[2]): \(colours.count >= least ? "drawn" : "empty")\n")
+            }
         case "picture":
             // `picture NAME COLOURS` (as linux_host.zig): the last picture of a surface with no layer.
             guard w.count == 3, let least = UInt32(w[2]) else { throw Stop.bad }

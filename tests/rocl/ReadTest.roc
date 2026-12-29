@@ -47,6 +47,8 @@ expect below(["android(1)", "\torder = B.b()", "\toption(2)"]) == []
 
 expect below(["A.a(\"(\", ')', \"\${f(\"}\")}\") # (", "Text.new(", "\t\\\\ a ( \" [", "\t\\\\ b", ")"]) == []
 
+expect below(["A.a(\"\\\"(\", \"\\\\\")", "B.b()"]) == []
+
 expect below(["if a == 3", "\t\tand k > 1", "\tA.a()", "else if b", "\tA.a()", "else", "\tA.a()"]) == []
 
 expect tree(inside(["if (c) A.a() else B.b()", "\tC.c()"])) == ["1<0 yard", "2<1 ", "3<2 "] and below(["if (c) A.a() else B.b()", "\tC.c()"]) == []
@@ -70,6 +72,8 @@ expect below(["if c", "\tA.a()", "else", "\t\t.on(1)"]) == ["5:4 CONTINUATION OF
 # A missing bracket stays in its item, and what the item owns stays in the tree.
 expect below(["A.a(1", "B.b()", "C.c("]) == ["2:5 UNCLOSED BRACKET", "4:5 UNCLOSED BRACKET"]
 
+expect below(["A.a(1", "\tB.b(\"x)"]) == ["2:5 UNCLOSED BRACKET", "3:7 UNCLOSED TEXT"]
+
 expect tree(inside(["a = A.a(1", "\tb = B.b()", "\t\tC.c()", "D.d()"])) == ["1<0 yard", "2<1 a", "3<2 b", "4<3 ", "5<1 "]
 
 expect tree(inside(["a = A.a(1, ", "\tB.b()", "D.d()"])) == ["1<0 yard", "2<1 a", "3<2 ", "4<1 "]
@@ -92,6 +96,9 @@ expect Doc.unit(Doc.read("a = A.a()\n B.b()\n  C.c()\n  D.d()\n    E.e()\n  F.f(
 expect errors("a = A.a()\r\n\tB.b()\r\n\r\n\tC.c(\r\n\t\t1\r\n\t)\r\n") == []
 
 expect errors("\u(FEFF)a = A.a()\n\tB.b()\n") == []
+
+# A CR alone is white space.
+expect tree("a = A.a()\r\r\n\r# b\n\r\tB.b()\r") == ["1<0 a", "3<1 "]
 
 # Owners that own nothing.
 expect errors("\tA.a()\n\tB.b()\n") == ["1:2 NO OWNER"]

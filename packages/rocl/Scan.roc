@@ -103,6 +103,9 @@ empty = {
 byte : List(U8), U64 -> U8
 byte = |src, i| src.get(i) ?? 0
 
+is_space : U8 -> Bool
+is_space = |b| b == ' ' or b == '\t' or b == '\r'
+
 ## The next line of code: its start, its first character `head`, its indentation, and the number of
 ## blank lines and comments before it. At the end of the text, `head` is the size of the text.
 Lead : { at : U64, head : U64, tabs : U64, spaces : U64, lines : U64, gap : Bool }
@@ -122,16 +125,20 @@ skip = |src, from| {
 		$head = if ($at == 0 and byte(src, 0) == 0xEF and byte(src, 1) == 0xBB and byte(src, 2) == 0xBF) 3 else $at
 		$tabs = 0
 		$spaces = 0
-		while byte(src, $head) == ' ' or byte(src, $head) == '\t' {
-			if byte(src, $head) == '\t' {
-				$tabs = $tabs + 1
-			} else {
-				$spaces = $spaces + 1
+		while is_space(byte(src, $head)) {
+			match byte(src, $head) {
+				'\t' => {
+					$tabs = $tabs + 1
+				}
+				' ' => {
+					$spaces = $spaces + 1
+				}
+				_ => {}
 			}
 			$head = $head + 1
 		}
 		b = byte(src, $head)
-		is_blank = $head == size or b == '\n' or (b == '\r' and ($head + 1 == size or byte(src, $head + 1) == '\n'))
+		is_blank = $head == size or b == '\n'
 		if is_blank or b == '#' {
 			next = Lex.line_end(src, $head).next
 			$gap = $gap or is_blank
@@ -240,7 +247,7 @@ add_rows = |rows, src, from, lead, end, from_width, from_tabs| {
 	while $at < lead.at {
 		stop = Lex.line_end(src, $at)
 		var $head = $at
-		while $head < stop.end and (byte(src, $head) == ' ' or byte(src, $head) == '\t') {
+		while $head < stop.end and is_space(byte(src, $head)) {
 			$head = $head + 1
 		}
 		$rows = $rows.append({ at: $head, end: stop.end, tabs: from_tabs, extra })

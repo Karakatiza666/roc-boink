@@ -2315,9 +2315,16 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
     if (boinks.items.len == 0 and claimed.len == 0 and !plugin_modules and !dev_keep and !pkgs and !has_routes) {
-        // No templates: plain roc, with the terminal.
+        // No templates: plain roc. `run` has the terminal, the others lose the warnings of
+        // `moduleAlias`.
         ctx.made = true;
         if (keyed) try rebuild.forget(ctx.a, ctx.io, output);
+        if (!std.mem.eql(u8, sub, "run")) {
+            flushErr(ctx);
+            try pass.appendSlice(ctx.a, tail);
+            const res = try runRoc(ctx, roc, sub, sub, pass.items) orelse return 2;
+            return showRoc(ctx, res, try dedupe(ctx.a, res.stdout), try dedupe(ctx.a, res.stderr));
+        }
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
@@ -2382,21 +2389,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         res.stdout = @constCast(if (ctx.site != null and !ctx.site.?.dev) "The code is that of the last build: roc did not run.\n" else "");
         res.stderr = &.{};
     }
-    var out = try translate(ctx, &st, res.stdout);
-    const err_out = try translate(ctx, &st, res.stderr);
-    // `roc build` gives its count on stdout and the reports on stderr.
-    const less_e = reports(res.stderr, "\u{2717}") -| reports(err_out, "\u{2717}");
-    const less_w = reports(res.stderr, "\u{25cf}") -| reports(err_out, "\u{25cf}");
-    if (less_e + less_w > 0) if (try recountBuild(ctx.a, out, less_e, less_w)) |text| {
-        out = text;
-    };
-    try Io.File.stdout().writeStreamingAll(ctx.io, out);
-    try Io.File.stderr().writeStreamingAll(ctx.io, err_out);
+    const code = try showRoc(ctx, res, try translate(ctx, &st, res.stdout), try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
-    const said = try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr });
-    const left = try std.mem.concat(ctx.a, u8, &.{ out, "\n", err_out });
-    var code = try rocCode(ctx, res.term);
-    if (code == 2 and aliasesOnly(said, left)) code = 0;
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
@@ -2456,6 +2450,21 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
         return null;
     };
+}
+
+/// Writes what is left of roc's output, `out` and `err_out`, and gives the exit code of boink: 0
+/// when every warning of roc was a `moduleAlias`.
+fn showRoc(ctx: *Ctx, res: std.process.RunResult, out: []const u8, err_out: []const u8) !u8 {
+    // `roc build` gives its count on stdout and the reports on stderr.
+    const less_e = reports(res.stderr, "\u{2717}") -| reports(err_out, "\u{2717}");
+    const less_w = reports(res.stderr, "\u{25cf}") -| reports(err_out, "\u{25cf}");
+    const counted = if (less_e + less_w > 0) try recountBuild(ctx.a, out, less_e, less_w) orelse out else out;
+    try Io.File.stdout().writeStreamingAll(ctx.io, counted);
+    try Io.File.stderr().writeStreamingAll(ctx.io, err_out);
+    const said = try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr });
+    const left = try std.mem.concat(ctx.a, u8, &.{ counted, "\n", err_out });
+    const code = try rocCode(ctx, res.term);
+    return if (code == 2 and aliasesOnly(said, left)) 0 else code;
 }
 
 /// The options of `roc run` that `roc check` takes too: the dependency

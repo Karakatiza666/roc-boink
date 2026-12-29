@@ -1,8 +1,12 @@
 <script lang="roc">
+import core.Frame
+import core.Lens
 import rocco.Kit
 import Dots
 
-Model : { kit : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue) }
+Model : { kit : K, audio : [Off, Locked, Running], shown : Str }
+
+K : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 
 status : Kit(w, a, ev, c) -> Str
 status = |k|
@@ -12,14 +16,38 @@ status = |k|
 		Failed(why) => "failed: ${why}"
 	}
 
-play : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue) -> Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
-play = |k| if (k.paused) k.mode(Run) else k.play(Dots.spec, Dots.start(Play, k.world().dice))
+# `audio` is no part of the kit, so a frame does not refresh the page for it: the button `show` reads it.
+heard : [Off, Locked, Running] -> Str
+heard = |s|
+	match s {
+		Off => "off"
+		Locked => "locked"
+		Running => "running"
+	}
+
+# Where the ship is, in thirds of the field, and what it shot.
+seen : K -> Str
+seen = |k| {
+	w = k.world()
+	ship = w.ships.fold("no ship", |_, _, s| if (s.x > 640) "right" else if (s.x < 320) "left" else "middle")
+	"${ship}, ${if (w.shots.fold(0.U64, |n, _, _| n + 1) > 0) "shots" else "no shots"}"
+}
+</script>
+
+<script public lang="roc">
+kit_of : Lens(Model, Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue))
+kit_of = Lens.new(|m| m.kit, |m, f| { ..m, kit: f(m.kit) })
+
+whole : Lens(Model, Model)
+whole = Lens.new(|m| m, |m, f| f(m))
 </script>
 
 <vstack spacing={4}>
 	<gpu-surface id="dots" name="dots" width={Fixed(960)} height={Fixed(540)} />
 	<text id="status">{status(kit)}</text>
+	<text id="shown">{shown}</text>
+	<button onclick={|_| shown = "${seen(kit)}, audio ${heard(audio)}"}>show</button>
 	{#if kit.status == Ready and Dots.menu_open(kit)}
-		<button onclick={|_| kit = play(kit)}>play</button>
+		<button onclick={|_, ctx| Frame.tell!(ctx, "play")}>play</button>
 	{/if}
 </vstack>
