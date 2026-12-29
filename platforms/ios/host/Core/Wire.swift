@@ -54,7 +54,7 @@ public enum Wire {
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
     public static let tag = ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface"]
-    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name"]
+    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "data-control", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name"]
     public static let event = ["click", "input", "change", "submit", "close"]
     public static let length = ["wrap", "fill", "fixed:", "min:", "max:"]
     public static let halign = ["start", "center", "end"]
@@ -84,7 +84,7 @@ public enum Wire {
     ]
     public static let animDurationMs = 400
 
-    public static let globals = ["id", "width", "height", "aria-label", "pose"]
+    public static let globals = ["id", "width", "height", "aria-label", "pose", "data-control"]
     public static let animAttrs = ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play"]
 
     /// The local attributes and events of each tag.

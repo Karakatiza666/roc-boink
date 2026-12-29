@@ -164,6 +164,10 @@ public enum Props {
         case "pose":
             try need(w.isEmpty || w.hasPrefix("pose "), "not a pose")
             return .word(w)
+        case "data-control":
+            let button = try number(w)
+            try need(button < 32, "not a virtual button")
+            return .number(button)
         case "spacing": return .number(try number(w))
         case "padding":
             let parts = w.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
