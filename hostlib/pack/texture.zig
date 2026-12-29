@@ -1,4 +1,4 @@
-//! A slice of the kind `picture` as the blocks of a GPU format, for hosts that make them on the CPU. The web
+//! A slice of the kind `picture` or `pixels` as the blocks of a GPU format, for hosts that make them on the CPU. The web
 //! host makes them in shaders (platforms/web/www/blocks.js), from the texels of `Tiles`.
 //!
 //! It works in tiles, so it needs little memory besides the blocks.
@@ -40,61 +40,90 @@ pub const Shape = struct {
     }
 };
 
-/// The RGBA8 texels of some tiles of a slice of the kind `picture`, one tile after another.
+/// The RGBA8 texels of some tiles of a slice of the kind `picture` or `pixels`, one tile after another.
 pub const Tiles = struct {
-    picture: picture.Picture,
+    p: picture.Params,
+    source: union(enum) {
+        coded: picture.Picture,
+        /// The first level of a picture without loss, which has no tiles of its own.
+        texels: []const u8,
+    },
     first: usize,
     count: usize,
 
-    /// `work` must stay in its place until the last `write`.
-    pub fn open(work: *picture.Work, slice: []const u8, first: usize, count: usize) pack.Error!Tiles {
+    pub const Range = struct { first: usize, count: usize };
+
+    /// `range` null: all tiles. `work` must stay in its place until the last `write`.
+    pub fn open(gpa: std.mem.Allocator, work: *picture.Work, slice: []const u8, range: ?Range) (pack.Error || std.mem.Allocator.Error)!Tiles {
         const s = try pack.open(slice);
-        if (s.decoder.kind != .picture) return error.Unknown;
-        const pic = try picture.Picture.open(s.body, &work.tables);
-        const all = pic.p.tiles();
-        if (first > all or count > all - first) return error.Damaged;
-        return .{ .picture = pic, .first = first, .count = count };
+        const p, const coded: ?picture.Picture = switch (s.decoder.kind) {
+            .picture => coded: {
+                const pic = try picture.Picture.open(s.body, &work.tables);
+                break :coded .{ pic.p, pic };
+            },
+            .pixels => .{ try pack.pixels.shapeOf(s.body), null },
+            else => return error.Unknown,
+        };
+        const some = range orelse Range{ .first = 0, .count = p.tiles() };
+        if (some.first > p.tiles() or some.count > p.tiles() - some.first) return error.Damaged;
+        return .{ .p = p, .source = if (coded) |pic| .{ .coded = pic } else .{ .texels = try pack.pixels.first(gpa, s.body) }, .first = some.first, .count = some.count };
+    }
+
+    pub fn deinit(t: *const Tiles, gpa: std.mem.Allocator) void {
+        if (t.source == .texels) gpa.free(t.source.texels);
     }
 
     pub fn bytes(t: *const Tiles) usize {
         var sum: usize = 0;
-        for (t.first..t.first + t.count) |i| {
-            const w, const h = t.picture.p.tileSize(i);
-            sum += @as(usize, w) * h * 4;
-        }
+        for (t.first..t.first + t.count) |i| sum += t.bytesOf(i);
         return sum;
+    }
+
+    fn bytesOf(t: *const Tiles, i: usize) usize {
+        const w, const h = t.p.tileSize(i);
+        return @as(usize, w) * h * 4;
     }
 
     /// `out` has the length `bytes`.
     pub fn write(t: *const Tiles, work: *picture.Work, out: []u8) error{Damaged}!void {
-        const p = &t.picture.p;
-        var rest = out;
+        var at: usize = 0;
         for (t.first..t.first + t.count) |i| {
-            const w, const h = p.tileSize(i);
-            picture.decodeTile(&work.tile, p, &work.tables, try t.picture.tile(i), w, h);
-            for (0..h) |y| {
-                picture.colours(&work.tile, p, y, rest[0 .. @as(usize, w) * 4]);
-                rest = rest[@as(usize, w) * 4 ..];
-            }
+            const len = t.bytesOf(i);
+            try t.writeTile(work, i, out[at..][0..len]);
+            at += len;
+        }
+    }
+
+    fn writeTile(t: *const Tiles, work: *picture.Work, i: usize, out: []u8) error{Damaged}!void {
+        const w, const h = t.p.tileSize(i);
+        const row = @as(usize, w) * 4;
+        switch (t.source) {
+            .coded => |*pic| {
+                picture.decodeTile(&work.tile, &t.p, &work.tables, try pic.tile(i), w, h);
+                for (0..h) |y| picture.colours(&work.tile, &t.p, y, out[y * row ..][0..row]);
+            },
+            .texels => |all| {
+                const across = (t.p.width + picture.tile_side - 1) / picture.tile_side;
+                const corner = (i / across * t.p.width + i % across) * picture.tile_side;
+                for (0..h) |y| @memcpy(out[y * row ..][0..row], all[(corner + y * t.p.width) * 4 ..][0..row]);
+            },
         }
     }
 };
 
 const Work = struct {
-    tables: picture.Tables,
-    tile: picture.Tile,
+    picture: picture.Work,
     /// The texels of a tile, and of the level under it.
     texels: [2][picture.tile_side * picture.tile_side * 4]u8,
 };
 
 /// The blocks of all levels, the largest first with no padding. The caller frees them.
 pub fn decode(gpa: std.mem.Allocator, slice: []const u8, shape: Shape, format: blocks.Format, stop: *const std.atomic.Value(bool)) Error![]u8 {
-    const s = try pack.open(slice);
-    if (s.decoder.kind != .picture) return error.Unknown;
     const work = try gpa.create(Work);
     defer gpa.destroy(work);
-    const pic = try picture.Picture.open(s.body, &work.tables);
-    const p = &pic.p;
+    const tiles: Tiles = try .open(gpa, &work.picture, slice, null);
+    defer tiles.deinit(gpa);
+    const p = &tiles.p;
     if (p.width != shape.width or p.height != shape.height or p.levels != shape.levels) return error.WrongSize;
 
     const out = try gpa.alloc(u8, shape.bytes());
@@ -108,10 +137,9 @@ pub fn decode(gpa: std.mem.Allocator, slice: []const u8, shape: Shape, format: b
     for (0..p.tiles()) |i| {
         if (stop.load(.monotonic)) return error.Stopped;
         const w, const h = p.tileSize(i);
-        picture.decodeTile(&work.tile, p, &work.tables, try pic.tile(i), w, h);
         var texels: []u8 = &work.texels[0];
         var below: []u8 = &work.texels[1];
-        for (0..h) |y| picture.colours(&work.tile, p, y, texels[y * w * 4 ..][0 .. w * 4]);
+        try tiles.writeTile(&work.picture, i, texels[0..tiles.bytesOf(i)]);
 
         var level_out = out;
         var size = [2]u32{ w, h };

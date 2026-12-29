@@ -73,12 +73,34 @@ const Head = struct {
     }
 };
 
+/// The size, the levels and whether the texels are sRGB, as `picture.Params` has them.
+pub fn shapeOf(body: []const u8) error{Damaged}!picture.Params {
+    const h = try Head.read(body);
+    return .{ .width = h.width, .height = h.height, .levels = h.levels, .colour = h.srgb, .coded = @splat(false) };
+}
+
+/// The texels of the first level. The caller frees them.
+pub fn first(gpa: std.mem.Allocator, body: []const u8) (std.mem.Allocator.Error || error{Damaged})![]u8 {
+    const h = try Head.read(body);
+    const count = @as(usize, h.width) * h.height;
+    const memory = try gpa.alignedAlloc(u8, .@"16", roomFor(count));
+    defer gpa.free(memory);
+    const out = try gpa.alloc(u8, 4 * count);
+    errdefer gpa.free(out);
+    try read(memory, h, body, out);
+    return out;
+}
+
+fn read(memory: []align(16) u8, h: Head, body: []const u8, out: []u8) error{Damaged}!void {
+    var r: nibble.Reader = .init(body[head_bytes..]);
+    try code(&r, memory, h.width, out);
+    if (!r.atEnd()) return error.Damaged;
+}
+
 pub fn decode(memory: []align(16) u8, body: []const u8, out: []u8) error{Damaged}!void {
     const h = try Head.read(body);
     if (h.bytes() != out.len) return error.Damaged;
-    var r: nibble.Reader = .init(body[head_bytes..]);
-    try code(&r, memory, h.width, out[0 .. @as(usize, h.width) * h.height * 4]);
-    if (!r.atEnd()) return error.Damaged;
+    try read(memory, h, body, out[0 .. @as(usize, h.width) * h.height * 4]);
     var above: usize = 0;
     for (1..h.levels) |l| {
         const w = picture.side(h.width, l - 1);
