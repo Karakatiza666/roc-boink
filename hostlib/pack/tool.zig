@@ -6,7 +6,7 @@
 //! | `version` | nothing | a text that changes with the code of the encoders |
 //! | `bytes` | any bytes | a slice |
 //! | `mesh` | the number of models, the bytes of the vertices, of the skinned vertices and of the indices; for each model the vertices, the indices, 1 for a skin plus 2 for an order, and then the numbers of `mesh.Model` from `grid` on; the three blocks | the place and the length of the three slices, then their bytes, in which they overlap |
-//! | `picture`, role, effort | the width, the height and the levels of the texture; the number of PNG or JPEG files; for each file the channels it gives (1 red, 2 green, 4 blue, 8 alpha) and its length; the files | a slice. A channel that no file gives is 255. No bytes when a file is damaged or no PNG or JPEG |
+//! | `picture`, role, effort | the width, the height and the levels of the texture; the first of its small levels, or 0; the texel where no file is, red in the lowest byte; the number of PNG or JPEG files; for each file the channels it gives (1 red, 2 green, 4 blue, 8 alpha), its left, top, width and height in the texture, and its length; the files | the length of the slice with the small levels, this slice, and the slice with all levels. For a file that is damaged, or no PNG or JPEG: only its number, from 0 |
 //! | `motion`, effort | the number of models and of clips, the bytes of the keys, of the joints and of the skinned vertices; for each model and each clip the fields of `motion.Model` and `motion.Clip`; the three blocks | a slice |
 const std = @import("std");
 const pack = @import("pack.zig");
@@ -150,23 +150,48 @@ fn packPicture(arena: Allocator, input: []const u8, role: []const u8, effort: pa
     const loss = std.meta.stringToEnum(pack.picture_write.Role, role) orelse if (is_exact) null else return error.Unknown;
     var in: Input = .{ .rest = input };
     const width, const height, const levels = try in.sizes3();
+    const first_small = try in.number();
+    const fill = try in.number();
     if (@min(width, height) == 0 or @max(width, height) > files.max_side) return error.BadInput;
-    if (levels == 0 or levels > 32 - @clz(@max(width, height))) return error.BadInput;
+    if (levels == 0 or levels > 32 - @clz(@max(width, height)) or first_small >= levels) return error.BadInput;
     const count = try in.number();
-    try in.check(count, 8);
-    const parts = try arena.alloc([2]u32, count);
-    for (parts) |*p| p.* = .{ try in.number(), try in.number() };
-    const rgba = try arena.alloc(u8, @as(usize, width) * height * 4);
-    @memset(rgba, 255);
-    for (parts) |p| {
-        if (p[0] > 15) return error.BadInput;
-        if (!try files.add(arena, try in.block(p[1]), @intCast(p[0]), width, height, rgba)) return "";
+    try in.check(count, 24);
+    const parts = try arena.alloc(struct { place: files.Place, len: u32 }, count);
+    for (parts) |*p| {
+        p.* = .{ .place = .{ .channels = try in.small(u4), .left = try in.number(), .top = try in.number(), .width = try in.number(), .height = try in.number() }, .len = try in.number() };
+        const at = p.place;
+        if (at.left > width or at.width > width - at.left or at.top > height or at.height > height - at.top) return error.BadInput;
     }
+    const rgba = try arena.alloc(u8, @as(usize, width) * height * 4);
+    for (std.mem.bytesAsSlice([4]u8, rgba)) |*t| std.mem.writeInt(u32, t, fill, .little);
+    for (parts, 0..) |p, i| if (!try files.add(arena, try in.block(p.len), p.place, rgba, width)) return word(arena, i);
     if (in.rest.len > 0) return error.BadInput;
-    return if (loss) |r|
-        pack.packPicture(arena, rgba, width, height, levels, r, effort)
-    else
-        pack.packPixels(arena, rgba, width, height, @intCast(levels), true);
+
+    const srgb = loss == null or loss == .colour;
+    var small: []const u8 = "";
+    if (first_small > 0) {
+        var above: []const u8 = rgba;
+        for (0..first_small) |l| {
+            const w = pack.picture.side(width, l);
+            const h = pack.picture.side(height, l);
+            const next = try arena.alloc(u8, @as(usize, pack.picture.side(w, 1)) * pack.picture.side(h, 1) * 4);
+            pack.picture.halve(above, w, h, srgb, next);
+            above = next;
+        }
+        small = try packTexels(arena, above, pack.picture.side(width, first_small), pack.picture.side(height, first_small), levels - first_small, loss, effort);
+    }
+    const whole = try packTexels(arena, rgba, width, height, levels, loss, effort);
+    return std.mem.concat(arena, u8, &.{ try word(arena, small.len), small, whole });
+}
+
+fn word(arena: Allocator, n: usize) Allocator.Error![]const u8 {
+    const out = try arena.create([4]u8);
+    std.mem.writeInt(u32, out, @intCast(n), .little);
+    return out;
+}
+
+fn packTexels(arena: Allocator, rgba: []const u8, width: u32, height: u32, levels: u32, loss: ?pack.picture_write.Role, effort: pack.picture_write.Effort) Error![]const u8 {
+    return if (loss) |r| pack.packPicture(arena, rgba, width, height, levels, r, effort) else pack.packPixels(arena, rgba, width, height, @intCast(levels), true);
 }
 
 fn packMotion(arena: Allocator, input: []const u8, effort: motion.Effort) Error![]const u8 {
