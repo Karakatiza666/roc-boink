@@ -1,9 +1,60 @@
 <script lang="roc">
+import core.Io
+import core.Lens
+import core.Saves
 import rocco.Kit
+import Cove
+import CoveSave
 import Signals
 import World
 
-Model : { kit : Kit(World.W, Signals.Act, Signals.Ev, Signals.Cue) }
+# `saved`: the state of the world of the last save or load, with the bits of each number.
+Model : { kit : K, file : CoveSave.File, note : Str, saved : Str, audio : [Off, Locked, Running], shown : Str }
+
+K : Kit(World.W, Signals.Act, Signals.Ev, Signals.Cue)
+
+save! : Io(Model) => Try({}, [Canceled])
+save! = |io| {
+	io.write!(|m| { ..m, file: Wanted, note: "saving" })
+	bytes = written!(io)?
+	note = match Kit.save!(io.focus(kit_of), "cove", bytes.0) {
+		Ok({}) => "saved"
+		Err(e) => Saves.message(e)
+	}
+	io.write!(|m| { ..m, note, saved: bytes.1 })
+	Ok({})
+}
+
+# The file that the frames wrote. A frame does not wake `when!`, so the task looks each 16 ms.
+written! : Io(Model) => Try((List(U8), Str), [Canceled])
+written! = |io|
+	match io.read!(|m| m.file) {
+		Written(bytes, line) => {
+			io.write!(|m| { ..m, file: Idle })
+			Ok((bytes, line))
+		}
+		_ => {
+			io.sleep!(16)?
+			written!(io)
+		}
+	}
+
+load! : Io(Model) => Try({}, [Canceled])
+load! = |io| {
+	match Saves.read!(io, "cove") {
+		Ok(bytes) => io.write!(|m| loaded(m, bytes))
+		Err(e) => io.write!(|m| { ..m, note: Saves.message(e) })
+	}
+	Ok({})
+}
+
+loaded : Model, List(U8) -> Model
+loaded = |m, bytes|
+	match Kit.reload(m.kit, Cove.spec, |game| CoveSave.load(game, bytes)) {
+		Ok(k) => { ..m, kit: k, file: Idle, note: "loaded", saved: CoveSave.line(k.world()) }
+		Err(NotASave) => { ..m, note: "not a save of this game" }
+		Err(Damaged(why)) => { ..m, note: "the save is damaged: ${why}" }
+	}
 
 status : Kit(w, a, ev, c) -> Str
 status = |k|
@@ -12,10 +63,46 @@ status = |k|
 		Ready => if (k.fault != "") k.fault else "ready"
 		Failed(why) => "failed: ${why}"
 	}
+
+# `audio` is no part of the kit, so a frame does not refresh the page for it: the button `show` reads it.
+heard : [Off, Locked, Running] -> Str
+heard = |s|
+	match s {
+		Off => "off"
+		Locked => "locked"
+		Running => "running"
+	}
+
+# How far the knight is from where the level puts him, and the coins.
+seen : K -> Str
+seen = |k| {
+	w = k.world()
+	far = w.players.fold(0.F32, |_, _, p| {
+		x = p.body.at.x - p.home.x
+		z = p.body.at.z - p.home.z
+		x * x + z * z
+	})
+	"${if (far > 1) "walked" else "at the start"}, coins ${w.loot.to_str()}"
+}
+</script>
+
+<script public lang="roc">
+kit_of : Lens(Model, Kit(World.W, Signals.Act, Signals.Ev, Signals.Cue))
+kit_of = Lens.new(|m| m.kit, |m, f| { ..m, kit: f(m.kit) })
+
+whole : Lens(Model, Model)
+whole = Lens.new(|m| m, |m, f| f(m))
 </script>
 
 <vstack spacing={4}>
 	<gpu-surface id="cove" name="cove" width={Fixed(960)} height={Fixed(540)} />
 	<text id="status">{status(kit)}</text>
-	<text id="loot">{"coins ${kit.game.user.loot.to_str()}"}</text>
+	<text id="note">{note}</text>
+	<text id="shown">{shown}</text>
+	<text id="saved">{saved}</text>
+	<hstack spacing={4}>
+		<button onclick={|_| shown = "${seen(kit)}, audio ${heard(audio)}"}>show</button>
+		<button onclick={|_, ctx| ctx.run!(save!)}>save</button>
+		<button onclick={|_, ctx| ctx.run!(load!)}>load</button>
+	</hstack>
 </vstack>

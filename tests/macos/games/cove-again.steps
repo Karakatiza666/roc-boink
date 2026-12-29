@@ -1,0 +1,13 @@
+# A second run of the app of cove.steps, with the same folder of saves: the world of the save is back.
+host-parts
+start
+await-work
+frames cove 1000 50 10
+click button "show"
+dump
+click button "load"
+await-work
+frames cove 1500 50 4
+click button "show"
+dump
+capture cove loaded 40
