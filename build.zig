@@ -1109,6 +1109,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
         // R4b: the labeled refresh of the frame loop.
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
+        // The texts of the page for the frame loop (`Frame.tell!`).
+        .{ .name = "frame-tell", .module = "Game", .dir = "tests/macos/frame_tell" },
         // The posts of the frame loop to a service of the app.
         .{ .name = "frame-service", .module = "Game", .dir = "tests/macos/frame_service" },
         // The devices, files, sounds, saves and text of the engine, without and with libboink_media.
@@ -2150,6 +2152,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "frame", .module = "Game", .in = "tests" },
         // R4b: the labeled refresh of the frame loop.
         .{ .name = "frame_write", .module = "Game", .in = "tests" },
+        // The texts of the page for the frame loop (`Frame.tell!`).
+        .{ .name = "frame_tell", .module = "Game", .in = "tests" },
     };
     const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
     if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);

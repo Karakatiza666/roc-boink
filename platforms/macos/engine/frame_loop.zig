@@ -68,11 +68,13 @@ pub fn start() void {
     m = .{ .present = true, .needs_surface = name.len > 0 };
     A.on_write = &wrote;
     tasks.after_work = &arrived;
+    tasks.tell_game = &tellGame;
 }
 
 pub fn stop() void {
     A.on_write = null;
     tasks.after_work = null;
+    tasks.tell_game = null;
     gpa.free(surface_name);
     surface_name = &.{};
     m = .{};
@@ -163,6 +165,12 @@ pub fn serviceEvent(e: jobs.Event) void {
     }) catch outOfMemory();
 }
 
+/// `Frame.tell!`: the next turn gets the text, and a loop that is `Idle` runs again.
+fn tellGame(text: []const u8) void {
+    records.putReadback(&mail, gpa, page_port, 0, m.frame, 200, text) catch outOfMemory();
+    m.wrote();
+}
+
 /// The posts of the list of vsync turn `frame` or of an arrival turn after it.
 const Posts = struct {
     frame: u64,
@@ -187,6 +195,8 @@ const refused = 12;
 /// core `Audio.port` and `Controls.port`.
 const sound_port = 0x80000001;
 const device_port = 0x80000002;
+/// core `Frame.page_port`: the texts of the page.
+const page_port = 0x80000003;
 
 /// The motors and the focus of the host.
 const Motors = struct {
