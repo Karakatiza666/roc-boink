@@ -580,6 +580,40 @@ final class StepRun {
             // `frame MS` (as linux_host.zig): a display refresh at MS; the step draws for MS + 16.
             guard w.count == 2, let ms = UInt32(w[1]) else { throw Stop.bad }
             refresh(ms)
+        case "visible":
+            // Mac only: `visible`: brings the window to the front until the system says that it is visible, because
+            // the GPU thread takes no drawable of a window that is covered. On stderr: the state before, what helped,
+            // and the windows of the screen from the front. The whole screen goes to $BOINK_CAPTURE-screen.png.
+            guard w.count == 1 else { throw Stop.bad }
+            let window = host.window
+            let shown = { window.occlusionState.contains(.visible) }
+            StepRun.runLoop(2) { shown() }
+            var how = shown() ? "at once" : "never"
+            if !shown() {
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                StepRun.runLoop(3) { shown() }
+                if shown() { how = "after an activation" }
+            }
+            if !shown() {
+                window.level = .screenSaver
+                window.orderFrontRegardless()
+                StepRun.runLoop(3) { shown() }
+                if shown() { how = "above all windows" }
+            }
+            let screen = NSScreen.main.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "none"
+            let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            let front = all.prefix(12).map { "\($0[kCGWindowOwnerName as String] as? String ?? "?") \($0[kCGWindowLayer as String] as? Int ?? 0)" }
+            FileHandle.standardError.write(Data("visible: \(how); screen \(screen), asleep \(CGDisplayIsAsleep(CGMainDisplayID()) != 0), window \(Int(window.frame.width))x\(Int(window.frame.height)); windows: \(front.joined(separator: ", "))\n".utf8))
+            if let given = ProcessInfo.processInfo.environment["BOINK_CAPTURE"] {
+                let shot = Process()
+                shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                shot.arguments = ["-x", "\(given)-screen.png"]
+                try shot.run()
+                StepRun.runLoop(10) { !shot.isRunning }
+                if shot.isRunning { shot.terminate() }
+            }
+            out.put("visible: \(shown() ? "yes" : "no")\n")
         case "frames":
             // Mac only: `frames NAME FROM STEP COUNT`: COUNT refreshes, STEP ms apart. Each waits at most 5 s until the
             // GPU thread took a drawable of the surface. Prints how many it took in all.

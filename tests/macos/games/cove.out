@@ -1,5 +1,7 @@
 > host-parts
 > start
+> visible
+visible: yes
 > await-work
 > frames cove 1000 50 10
 frames cove: 10 refreshes, 10 drawables

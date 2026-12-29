@@ -1,6 +1,7 @@
 # A second run of the app of cove.steps, with the same folder of saves: the world of the save is back.
 host-parts
 start
+visible
 await-work
 frames cove 1000 50 10
 click button "show"
