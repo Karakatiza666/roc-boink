@@ -75,7 +75,9 @@ WebSocket :: [].{
 	## canceled (a message that arrives stays queued for the next `receive!`).
 	Errors : [Canceled, Refused(Str), Network(Str), TooLarge(U64), InvalidClose(Str), ControlTooLong(U64)]
 
-	Error : Ws.Error(WebSocket.Errors)
+	# The tags of `Errors`, written out: with that alias as the argument, Roc from 12-25 on says that a
+	# `match` on all of them is not exhaustive (roc-lang/roc issue 15023).
+	Error : Ws.Error([Canceled, Refused(Str), Network(Str), TooLarge(U64), InvalidClose(Str), ControlTooLong(U64)])
 
 	## Everything this platform offers, as roc-websocket feature records (no
 	## `Ping` or `Pong`: the browser does not offer them).
