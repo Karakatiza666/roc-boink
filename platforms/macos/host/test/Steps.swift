@@ -611,6 +611,22 @@ final class StepRun {
                 (width, height, what) = (pw, ph, w.count == 5 ? 1 : 0)
             }
             name.withUnsafeBufferPointer { boink_engine_gpu_surface($0.baseAddress, $0.count, nil, width, height, what) }
+        case "devices-mac-press", "devices-mac-release":
+            // Mac only: `devices-mac-press ID` presses the primary button on the middle of an element, and
+            // `devices-mac-release` lets it go at 5, 7, which is outside.
+            let down = w[0] == "devices-mac-press"
+            guard w.count == (down ? 2 : 1), let content = host.window.contentView else { throw Stop.bad }
+            host.devices.begin(steps: true)
+            content.layoutSubtreeIfNeeded()
+            var at = content.convert(NSPoint(x: 5, y: content.isFlipped ? 7 : content.bounds.height - 7), to: nil)
+            if down {
+                var found: NSView?
+                host.root.walk { n in if n.attrs["id"] == w[1] { found = n.view } }
+                guard let view = found else { throw fail("no element \(w[1])") }
+                at = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            }
+            guard let event = NSEvent.mouseEvent(with: down ? .leftMouseDown : .leftMouseUp, location: at, modifierFlags: [], timestamp: 1, windowNumber: host.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: down ? 1 : 0) else { throw Stop.bad }
+            host.devices.mouse(event)
         case "devices-mac":
             // Mac only: what the other steps give by hand comes from AppKit here. The key W and the
             // primary button go down as events of the window, and each line says what a part of the host gave.

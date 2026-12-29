@@ -35,8 +35,9 @@ Asset :: [].{
 	File := { id : U64, len : U64 }
 
 	## How the bytes of a slice are stored. `Deflate` is a raw deflate stream (RFC 1951).
-	## `Picture` is a PNG or a JPEG, on the web also a WebP.
-	Codec : [Raw, Deflate, Picture]
+	## `Picture` is a PNG or a JPEG, on the web also a WebP. `Packed` is a slice of a game's
+	## pack, which only the asset bake writes. No host reads it yet, so it is `Invalid`.
+	Codec : [Raw, Deflate, Picture, Packed]
 
 	## `len` bytes of the file from byte `at`. `size` is the byte count after the decode of a
 	## `Deflate` slice, and another count is `Invalid`. For `Raw` it is `len`. For a `Picture` the
@@ -129,6 +130,7 @@ Asset :: [].{
 				Raw => "raw"
 				Deflate => "deflate"
 				Picture => "picture"
+				Packed => "packed"
 			}
 		"${s.at.to_str()} ${s.len.to_str()} ${s.size.to_str()} ${codec}"
 	}

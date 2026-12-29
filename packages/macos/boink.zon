@@ -87,8 +87,9 @@
         .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
     },
-    // The frame: every element (upstream `frame_attrs`).
-    .attributes = .{ "width", "height", "squeeze", "id" },
+    // The frame: every element (upstream `frame_attrs`). `data-control`: a press on the element holds a
+    // virtual button of core `Controls`, as on the web.
+    .attributes = .{ "width", "height", "squeeze", "id", "data-control" },
     // Hole kinds of a plain attribute with an expression: any attribute 11, a live value 12.
     // No flag: `checked` and `enabled` are the words `true` and `false` (typed below).
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
@@ -437,6 +438,7 @@
         .{ .name = "width", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
         .{ .name = "height", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
         .{ .name = "squeeze", .value = "Mac.squeeze_word({value})", .module = "macos.Mac", .words = .{ "standard", "yield", "resist" }, .doc = "Mac.Squeeze: Standard, Yield, Resist" },
+        .{ .name = "data-control", .value = "U8.to_str({value})", .doc = "U8, 0 to 31: the virtual button of core `Controls` that a press on the element holds" },
         .{ .name = "spacing", .value = "U32.to_str({value})", .doc = "U32, points" },
         .{ .name = "padding", .value = "Mac.insets_word({value})", .module = "macos.Mac", .doc = "Mac.Insets: Zero, All(n), Axes({ horizontal, vertical }), Each({ top, leading, bottom, trailing })" },
         .{ .name = "align", .tag = "vstack", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },

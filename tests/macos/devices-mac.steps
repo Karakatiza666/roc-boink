@@ -2,8 +2,25 @@
 # focus and the fonts (scripts/macos.sh media).
 host-parts
 start
-devices-mac
+# A press on an element with a `data-control`, a release outside of it, then a press on a text in one. The
+# place of an element depends on the font, so the pointer leaves around each press.
+devices-mac-press jump
 input focus 0 1
+input pointer_leave 0
+input pointer 0 5 7
 frame 1000
+click button "show"
+dump
+devices-mac-release
+input pointer_leave 0
+devices-mac-press word
+devices-mac-release
+input pointer_leave 0
+input pointer 0 5 7
+frame 1016
+click button "show"
+dump
+devices-mac
+frame 1032
 click button "show"
 dump

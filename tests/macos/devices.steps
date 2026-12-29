@@ -59,6 +59,21 @@ pads
 frame 1064
 click button "show"
 dump
+# Virtual buttons (`data-control`): two fingers on the button 3 and one on 5, then a finger goes. A
+# button that is not there does nothing.
+input virtual 1 3 1
+input virtual 2 5 1
+input virtual 4 3 1
+input virtual 6 32 1
+frame 1068
+click button "show"
+dump
+input virtual 1 3 0
+input virtual 2 5 0
+input virtual 9 5 0
+frame 1070
+click button "show"
+dump
 input lock 0 1
 input motion 0 3 -2
 input focus 0 0
