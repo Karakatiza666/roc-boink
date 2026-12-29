@@ -1,0 +1,39 @@
+<script lang="roc">
+import core.Ctx
+import core.GpuDevice
+import core.Io
+
+Model : { game : World, shown : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { game: { surface: [], draws: Bool.True, fault: "none" }, shown: "" }
+</script>
+
+<script public lang="roc">
+World : { surface : List(GpuDevice.Surface), draws : Bool, fault : Str }
+
+open! : Io(Model) => Try({}, GpuDevice.Error)
+open! = |io| {
+	device = GpuDevice.open!(io)?
+	s = device.target!("screen")?
+	io.write!(|m| { ..m, shown: "open", game: { ..m.game, surface: [s] } })
+	Ok({})
+}
+
+setup! : Io(Model) => Try({}, [Canceled])
+setup! = |io| {
+	match open!(io) {
+		Ok({}) => {}
+		Err(e) => io.write!(|m| { ..m, shown: GpuDevice.message(e) })
+	}
+	Ok({})
+}
+</script>
+
+<vstack spacing={4}>
+	<gpu-surface id="screen" name="screen" width={Fixed(240)} height={Fixed(120)} />
+	<button onclick={|_, ctx| ctx.run!(setup!)}>setup</button>
+	<button onclick={|_| game = { ..game, draws: !game.draws }}>draw or not</button>
+	<button onclick={|_| shown = "fault ${game.fault}"}>show</button>
+	<text id="shown">{shown}</text>
+</vstack>
