@@ -4,8 +4,8 @@ app [main!] { rocl: "../../packages/rocl/main.roc" }
 ##
 ## | Command | Output |
 ## |---|---|
-## | `lower NAME TEXT` | the Roc module |
-## | `errors NAME TEXT` | `line:col+len TITLE` and the sentence of each error |
+## | `lower NAME REF TEXT` | the Roc module |
+## | `errors NAME REF TEXT` | `line:col+len TITLE` and the sentence of each error |
 ## | `tree TEXT` | `line owner_line kind name` of each item |
 ## | `bench STEP LINES ROUNDS` | a number that depends on each round. STEP is `read`, `lower` or `change` |
 import rocl.Doc
@@ -13,12 +13,12 @@ import rocl.Lower
 
 main! = |args|
 	match args {
-		["lower", name, text] => {
-			echo!(lowered(name, text).text)
+		["lower", name, ref, text] => {
+			echo!(lowered(name, ref, text).text)
 			Ok({})
 		}
-		["errors", name, text] => {
-			for e in lowered(name, text).errors {
+		["errors", name, ref, text] => {
+			for e in lowered(name, ref, text).errors {
 				echo!("${e.line.to_str()}:${e.col.to_str()}+${e.len.to_str()} ${e.title}\n\t${e.text}\n")
 			}
 			Ok({})
@@ -42,8 +42,8 @@ main! = |args|
 		_ => Err(Usage)
 	}
 
-lowered : Str, Str -> Lower.Output
-lowered = |name, text| Lower.module(Doc.read(text), { module: name, ref: "scene.Ref" })
+lowered : Str, Str, Str -> Lower.Output
+lowered = |name, ref, text| Lower.module(Doc.read(text), { module: name, ref })
 
 ## Each round differs from the others in one number, so that no round can be left out.
 bench : Str, U64, U64 -> U64

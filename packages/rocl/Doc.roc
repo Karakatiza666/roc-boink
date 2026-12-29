@@ -108,7 +108,7 @@ Doc :: { src : List(U8), items : List(Item), names : Dict(Str, U64), lenses : Li
 		removed_end = at + min(edit.remove, size - at)
 		insert = edit.insert.to_utf8()
 		src = doc.src.take_first(at).concat(insert).concat(doc.src.drop_first(removed_end))
-		first = first_to_read(doc.items, at)
+		first = doc.items.find_first_index(|i| i.at + i.piece.seen >= at) ?? doc.items.len()
 		kept = doc.items.take_first(first).map(|i| i.piece)
 		start = (doc.items.get(first) ?? no_item).at
 		build(src, read_again(src, start, kept, doc.items, first, { new_end: at + insert.len(), old_end: removed_end }))
@@ -131,23 +131,6 @@ pieces_from = |src, start, pieces| {
 		$at = $at + p.size
 	}
 	$pieces
-}
-
-## The first piece that an edit at `at` can change. The end of a piece depends on the next line of
-## code, so it is the piece before the one that has the byte before `at`.
-first_to_read : List(Doc.Item), U64 -> U64
-first_to_read = |list, at| {
-	var $low = 0
-	var $high = list.len()
-	while $low < $high {
-		middle = ($low + $high) // 2
-		if (list.get(middle) ?? no_item).at < at {
-			$low = middle + 1
-		} else {
-			$high = middle
-		}
-	}
-	$low.minus_saturated(2)
 }
 
 ## Reads pieces from `start` on until one starts where an old piece behind the edit starts. From
