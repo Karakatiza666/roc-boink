@@ -739,7 +739,9 @@ pub const Service = struct {
         s.push(.{ .op = .end_scope, .scope = scope }) catch {};
     }
 
-    /// The element `name` is laid out at `w` x `h` device pixels with this native surface.
+    /// The element `name` is laid out at `w` x `h` device pixels with this native surface. Again for
+    /// the same element: its window is another one, or with `none` the system took it (then `sync`
+    /// before the host releases it). The surface keeps its handle and its picture.
     pub fn surfaceReady(s: *Service, name: []const u8, native: Native, w: u32, h: u32) void {
         const n = s.gpa.dupe(u8, name) catch return;
         s.push(.{ .op = .surface_ready, .text = n, .native = native, .w = w, .h = h }) catch s.gpa.free(n);
@@ -1278,9 +1280,10 @@ const Obj = union(enum) {
 };
 
 /// A host element that is laid out, with or without a surface handle yet.
-const Known = struct { native: Native, w: u32, h: u32, id: ?u32 = null };
+/// `away`: the system took its window, and the element stays.
+const Known = struct { native: Native, w: u32, h: u32, id: ?u32 = null, away: bool = false };
 
-/// A wait for a host event: 128 for a name, 129 for another size of a surface.
+/// A wait for a host event: 128 for a name, 129 for another size of a surface, 130 for a window.
 const Waiter = struct { ticket: u64, kind: u32, name: []u8 = &.{}, id: u32 = 0, w: u32 = 0, h: u32 = 0 };
 
 /// A staging buffer that holds the `ReadBuffer` bytes of one submission.
@@ -1610,12 +1613,12 @@ const Gpu = struct {
                     if (sf.configured) lib.wgpuSurfaceUnconfigure(sf.wsurf);
                     lib.wgpuSurfaceRelease(sf.wsurf);
                 }
-                // Waits of 129 on this surface answer 9 (stale).
+                // Waits of 129 and 130 on this surface answer 9 (stale).
                 var i: usize = g.waiters.items.len;
                 while (i > 0) {
                     i -= 1;
                     const w = g.waiters.items[i];
-                    if (w.kind == 129 and w.id == sf.id_hint) {
+                    if ((w.kind == 129 or w.kind == 130) and w.id == sf.id_hint) {
                         _ = g.waiters.orderedRemove(i);
                         g.s.answer(w.ticket, g.textAnswer(9, "stale surface {d}", .{w.id}));
                     }
@@ -1711,7 +1714,7 @@ const Gpu = struct {
             126 => g.read(j),
             128 => g.surface(j),
             129 => g.resized(j),
-            130 => g.frame(j.num),
+            130 => g.frame(j),
             131 => g.texture(j),
             132 => g.sampler(j.text),
             133 => g.surface(j),
@@ -1869,11 +1872,11 @@ const Gpu = struct {
         const timestamps = !g.s.opts.no_timestamps and g.adapterHas(c.WGPUFeatureName_TimestampQuery);
         g.features = .{
             .bc = g.adapterHas(c.WGPUFeatureName_TextureCompressionBC),
-            .astc = g.adapterHas(c.WGPUFeatureName_TextureCompressionASTC),
+            .astc = g.adapterHas(c.WGPUFeatureName_TextureCompressionASTC) and g.adapterHas(c.WGPUFeatureName_TextureCompressionETC2),
             .rg11b10 = g.adapterHas(c.WGPUFeatureName_RG11B10UfloatRenderable),
         };
-        var wanted: [4]c.WGPUFeatureName = undefined;
-        for ([_]bool{ timestamps, g.features.bc, g.features.astc, g.features.rg11b10 }, [_]c.WGPUFeatureName{ c.WGPUFeatureName_TimestampQuery, c.WGPUFeatureName_TextureCompressionBC, c.WGPUFeatureName_TextureCompressionASTC, c.WGPUFeatureName_RG11B10UfloatRenderable }) |has, feature| if (has) {
+        var wanted: [5]c.WGPUFeatureName = undefined;
+        for ([_]bool{ timestamps, g.features.bc, g.features.astc, g.features.astc, g.features.rg11b10 }, [_]c.WGPUFeatureName{ c.WGPUFeatureName_TimestampQuery, c.WGPUFeatureName_TextureCompressionBC, c.WGPUFeatureName_TextureCompressionASTC, c.WGPUFeatureName_TextureCompressionETC2, c.WGPUFeatureName_RG11B10UfloatRenderable }) |has, feature| if (has) {
             wanted[ddesc.requiredFeatureCount] = feature;
             ddesc.requiredFeatureCount += 1;
         };
@@ -3645,6 +3648,7 @@ const Gpu = struct {
         c.WGPUTextureFormat_BC7RGBAUnormSrgb,
         c.WGPUTextureFormat_ASTC4x4Unorm,
         c.WGPUTextureFormat_ASTC4x4UnormSrgb,
+        c.WGPUTextureFormat_EACRG11Unorm,
     };
 
     // Kind 131: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\t
@@ -4444,7 +4448,7 @@ const Gpu = struct {
     fn surface(g: *Gpu, j: *Job) ?Answer {
         const target = j.kind == 133;
         const name = if (target) table.field(j.text, 0) else j.text;
-        if (g.known.getPtr(name)) |k| return g.shown(name, k, target);
+        if (g.known.getPtr(name)) |k| if (!k.away or k.id != null) return g.shown(name, k, target);
         const n = g.s.gpa.dupe(u8, name) catch return .{ .status = 8 };
         g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = j.kind, .name = n }) catch {
             g.s.gpa.free(n);
@@ -4729,9 +4733,19 @@ const Gpu = struct {
             };
             gop.value_ptr.* = .{ .native = native, .w = w, .h = h };
         } else {
-            gop.value_ptr.native = native;
-            gop.value_ptr.w = w;
-            gop.value_ptr.h = h;
+            const k = gop.value_ptr;
+            if (std.meta.eql(k.native, native)) {
+                g.surfaceResized(name, w, h);
+            } else {
+                k.away = native == .none;
+                k.native = native;
+                if (!k.away) {
+                    k.w = w;
+                    k.h = h;
+                }
+                if (k.id) |id| g.changeWindow(id, k);
+            }
+            if (k.away) return;
         }
         // Answer the waits of 128 for this name.
         var i: usize = g.waiters.items.len;
@@ -4744,6 +4758,55 @@ const Gpu = struct {
             const a = if (!g.opened or g.fail != null) (if (g.fail) |f| g.textAnswer(f.status, "{s}", .{f.text}) else Answer{ .status = 11 }) else g.shown(name, gop.value_ptr, wt.kind == 133);
             g.s.answer(wt.ticket, a);
         }
+    }
+
+    /// The surface `id` gets the window of `k`, or has none until the next one. The new window shows
+    /// the last picture at once, for an app that draws no other.
+    fn changeWindow(g: *Gpu, id: u32, k: *const Known) void {
+        const sf = g.handles.get(id, .surface).?.obj.surface;
+        if (sf.wsurf != null) {
+            if (sf.configured) lib.wgpuSurfaceUnconfigure(sf.wsurf);
+            lib.wgpuSurfaceRelease(sf.wsurf);
+        }
+        sf.wsurf = null;
+        sf.fake = null;
+        sf.configured = false;
+        sf.native = k.native;
+        if (k.away) return;
+        defer g.answerFrames(id);
+        if (g.isLost()) return;
+        sf.wsurf = g.nativeSurface(k.native) catch |e| return g.reportText("no GPU surface for the element {s}: {s}", .{ sf.name, surfaceWhy(e) });
+        if (k.native == .fake) sf.fake = k.native.fake;
+        const w = @max(k.w, 1);
+        const h = @max(k.h, 1);
+        if (w != sf.w or h != sf.h) g.surfaceResized(sf.name, w, h) else _ = g.configure(sf, w, h);
+        if (!sf.configured) return g.reportText("the GPU adapter cannot present to the element {s}", .{sf.name});
+        switch (g.present1(sf)) {
+            .done, .again => {},
+            .failed => |a| {
+                var x = a;
+                defer x.deinit(g.s.gpa);
+                g.report(commands.command_invalid, commands.no_index, x.text);
+            },
+        }
+    }
+
+    /// The waits of kind 130 for a window end.
+    fn answerFrames(g: *Gpu, id: u32) void {
+        var i: usize = g.waiters.items.len;
+        while (i > 0) {
+            i -= 1;
+            const wt = g.waiters.items[i];
+            if (wt.kind != 130 or wt.id != id) continue;
+            _ = g.waiters.orderedRemove(i);
+            g.s.answer(wt.ticket, if (g.isLost()) g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]}) else .{ .status = 200 });
+        }
+    }
+
+    fn reportText(g: *Gpu, comptime fmt: []const u8, args: anytype) void {
+        const t = std.fmt.allocPrint(g.s.gpa, fmt, args) catch return;
+        defer g.s.gpa.free(t);
+        g.report(commands.command_invalid, commands.no_index, t);
     }
 
     fn surfaceResized(g: *Gpu, name: []const u8, w: u32, h: u32) void {
@@ -4862,10 +4925,14 @@ const Gpu = struct {
         return g.pop();
     }
 
-    // Kind 130: draw the storage texture to the screen and present.
-    fn frame(g: *Gpu, id: u64) Answer {
-        const e = g.handles.get(id, .surface) orelse return g.stale(id);
+    // Kind 130: draw the storage texture to the screen and present. While the window is away it waits.
+    fn frame(g: *Gpu, j: *Job) ?Answer {
+        const e = g.handles.get(j.num, .surface) orelse return g.stale(j.num);
         const sf = e.obj.surface;
+        if (g.known.get(sf.name)) |k| if (k.away) {
+            g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = 130, .id = @intCast(j.num) }) catch return .{ .status = 8 };
+            return null;
+        };
         if (!sf.windowed()) {
             if (g.s.opts.no_screen) return .{ .status = 200 };
             if (g.blitTo(sf, sf.screen)) |err| return err;

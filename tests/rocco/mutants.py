@@ -31,9 +31,9 @@ muts = [
     ("kit: a problem is told again", K, "status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty()", "status, fault: fault_of(fault, i.reports), paused, told: True"),
     ("kit: a pause by control is not told", K, " or paused != before", ""),
     ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
-    ("kit: play keeps the clock", K, "game: Game.start(spec.game, w1)", "game: { ..k.game, user: w1 }"),
+    ("kit: play keeps the clock", K, "game: Game.start(Box.unbox(k.rules), w1)", "game: { ..k.game, user: w1 }"),
     ("kit: reload keeps the old game", K, "Ok({ ..k, game, cells", "Ok({ ..k, cells"),
-    ("kit: no cue has a sound", K, "heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)), library, game.cues)", "heard = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
+    ("kit: no cue has a sound", K, "heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)", "heard = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
     ("kit: the posts do not reach the list", K, "stage: stage1.records(enc2.bytes()).finish()", "stage: stage1.finish()"),
     ("kit: the cues go out in each frame", K, "game: Game.sent(game)", "game"),
     ("kit: the part of an empty pack", K, "if (p.total == 0) 0", "if (p.total == 0) 1"),
@@ -74,7 +74,7 @@ unedited()
 for i, (name, f, old, new) in enumerate(muts):
     d = os.path.join(work, str(i))
     shutil.rmtree(d, ignore_errors=True)
-    copied(os.path.join("packages", "rocco"), os.path.join(d, "rocco"), [('"../core/', '"../../../../packages/core/'), ('"../../.tmp/rocconstein/', '"../../../rocconstein/')])
+    copied(os.path.join("packages", "rocco"), os.path.join(d, "rocco"), [('"../core/', '"../../../../packages/core/'), ('"../devmode/', '"../../../../packages/devmode/'), ('"../../.tmp/rocconstein/', '"../../../rocconstein/')])
     copied(os.path.join("tests", "rocco", "kit"), os.path.join(d, "kit"), [('"../../../packages/rocco/', '"../rocco/'), ('"../../../packages/', '"../../../../packages/'), ('"../../../.tmp/rocconstein/', '"../../../rocconstein/')])
     path = os.path.join(d, "rocco", f)
     text = open(path).read()

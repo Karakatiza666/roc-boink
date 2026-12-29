@@ -179,6 +179,7 @@ pub fn build(b: *std.Build) void {
         }
     }
     addAudioWasm(b, place_boink);
+    place_boink.addCopyFileToSource(packWasm(b).getEmittedBin(), "platforms/web/www/packs.decode.wasm");
     host_step.dependOn(&place_boink.step);
     b.getInstallStep().dependOn(host_step);
 
@@ -212,6 +213,7 @@ pub fn build(b: *std.Build) void {
                 .optimize = .ReleaseSafe,
                 .pic = true,
                 .strip = true,
+                .imports = &.{packTool(b)},
             }) });
             // A static PIE (the Linux targets): the start code applies its relocations. On
             // Windows the host has its own `mainCRTStartup` (platforms/plugin/host/main.zig).
@@ -231,7 +233,7 @@ pub fn build(b: *std.Build) void {
             }
         }
         plugin_host_step.dependOn(&place_plugin.step);
-        const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host }) });
+        const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host, .imports = &.{packTool(b)} }) });
         plugin_host_step.dependOn(&b.addRunArtifact(t).step);
     }
     b.getInstallStep().dependOn(plugin_host_step);
@@ -257,6 +259,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .ReleaseSafe,
             .pic = true,
             .strip = true,
+            .imports = &.{packTool(b)},
         }) }},
     }) });
     export_host.pie = true;
@@ -1108,6 +1111,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
         // R4b: the labeled refresh of the frame loop.
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
+        // The texts of the page for the frame loop (`Frame.tell!`).
+        .{ .name = "frame-tell", .module = "Game", .dir = "tests/macos/frame_tell" },
         // The posts of the frame loop to a service of the app.
         .{ .name = "frame-service", .module = "Game", .dir = "tests/macos/frame_service" },
         // The devices, files, sounds, saves and text of the engine, without and with libboink_media.
@@ -2149,6 +2154,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "frame", .module = "Game", .in = "tests" },
         // R4b: the labeled refresh of the frame loop.
         .{ .name = "frame_write", .module = "Game", .in = "tests" },
+        // The texts of the page for the frame loop (`Frame.tell!`).
+        .{ .name = "frame_tell", .module = "Game", .in = "tests" },
     };
     const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
     if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
@@ -2641,6 +2648,8 @@ fn addPackTest(b: *std.Build, parent: *std.Build.Step) void {
     options.addOption(usize, "fuzz_rounds", b.option(usize, "pack-fuzz", "pack-test: the damaged forms of each sample (default 2000)") orelse 2000);
     const tests = b.createModule(.{ .root_source_file = b.path("hostlib/pack/pack_test.zig"), .target = b.graph.host, .optimize = .ReleaseSafe });
     tests.addOptions("options", options);
+    tests.addImport("image", packImage(b));
+    for ([_][]const u8{ "ramp.png", "ramp.png.rgba", "colors.jpg", "colors.jpg.rgba" }) |name| tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("hostlib/media/testdata/{s}", .{name})) });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "pack", .root_module = tests })).step);
 
     const samples = b.addExecutable(.{ .name = "pack-samples", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/pack/samples_main.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) });
@@ -2651,6 +2660,22 @@ fn addPackTest(b: *std.Build, parent: *std.Build.Step) void {
     compare.expectExitCode(0);
     step.dependOn(&compare.step);
     parent.dependOn(step);
+}
+
+/// The encoders of asset packs for the host of the plugin platform.
+fn packTool(b: *std.Build) std.Build.Module.Import {
+    const tool = b.createModule(.{ .root_source_file = b.path("hostlib/pack/tool.zig") });
+    tool.addImport("image", packImage(b));
+    return .{ .name = "pack_tool", .module = tool };
+}
+
+/// hostlib/media/image.zig with no C library. Without SIMD each build machine makes the same texels.
+fn packImage(b: *std.Build) *std.Build.Module {
+    const image = b.createModule(.{ .root_source_file = b.path("hostlib/media/image.zig") });
+    image.addIncludePath(b.path("hostlib/pack/libc"));
+    image.addIncludePath(b.dependency("stb", .{}).path("."));
+    image.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = &.{ "-O2", "-fvisibility=hidden", "-fno-sanitize=undefined", "-DSTBI_NO_SIMD" } });
+    return image;
 }
 
 /// The decoders of hostlib/pack for a worker of the web platform.
@@ -2709,6 +2734,9 @@ fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget
     const decode = make(b, "decode", target, optimize, strip);
     module.addImport("decode", decode);
     module.addImport("mixer", make(b, "mixer", target, optimize, strip));
+    // The decoders have only integer loops, which are too slow in a debug build. ReleaseSafe keeps the checks.
+    const codecs = make(b, "../pack/pack", target, .ReleaseSafe, strip);
+    module.addImport("pack", codecs);
     for ([_]*std.Build.Module{ module, decode }) |m| {
         if (sysroot) |s| {
             m.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{s}) });
@@ -3818,6 +3846,8 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     // The C table of libboink_media (hostlib/media/api.zig), loaded at run time.
     m.addImport("media_api", b.createModule(.{ .root_source_file = b.path("hostlib/media/api.zig") }));
     m.addImport("host_frame", hostFrame(b));
+    // The replay of a tape, for the spec host.
+    m.addImport("host_tape", b.createModule(.{ .root_source_file = b.path("hostlib/tape/tape.zig") }));
     // The command list of a frame loop (game.zig counts its reads).
     m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
     // The frame counters of the spec hosts.

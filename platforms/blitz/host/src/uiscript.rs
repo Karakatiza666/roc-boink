@@ -1029,15 +1029,33 @@ impl Run {
             }
             #[cfg(feature = "spec")]
             ("tape-play", 1) => {
-                if let Err(e) = crate::tape::play() {
-                    return self.fail(&e);
+                if !crate::tape::present() {
+                    return self.fail("no tape (BOINK_TAPE)");
+                }
+                // Frames of 16 ms until the tape is at its end, or for 10 s waits for something that
+                // does not come.
+                let state = || crate::tape::with(|p| (p.next, p.differs.is_empty())).unwrap_or_default();
+                let mut at = state();
+                let mut since = Instant::now();
+                while at.1 && since.elapsed() < Duration::from_secs(10) {
+                    self.pump(Instant::now() + Duration::from_millis(1));
+                    crate::media::spec_frame();
+                    self.advance(16.0);
+                    let now = state();
+                    if now != at {
+                        (at, since) = (now, Instant::now());
+                    } else if crate::tape::with(|p| p.ended()) == Some(true) {
+                        break;
+                    }
                 }
             }
             #[cfg(feature = "spec")]
             ("tape-turns", 2) => {
                 let Ok(turns) = w[1].parse::<usize>() else { return self.fail("usage: host tape-turns N") };
-                if let Err(e) = crate::tape::expect(turns) {
-                    return self.fail(&e);
+                match crate::tape::with(|p| p.why(turns)) {
+                    None => return self.fail("no tape (BOINK_TAPE)"),
+                    Some(Some(why)) => return self.fail(&why),
+                    Some(None) => {}
                 }
             }
             // `tests/spec/asset/www/test-page.html` has these as scripts of its page: a load that
@@ -1760,6 +1778,8 @@ pub fn run(path: &str, check: bool, args: &[String]) -> i32 {
     };
     let flags = src.lines().next().and_then(tokenize).filter(|t| t.w.len() == 2 && t.w[0] == "args").map(|t| t.w[1].clone()).unwrap_or_default();
     let flags = app_flags(&flags, args);
+    #[cfg(feature = "spec")]
+    let flags = crate::tape::flags().unwrap_or(flags);
     let mut stdout = std::io::stdout().lock();
     engine::init(check);
     // The virtual animation clock, at 0 (Q8): CSS transitions and animations move only

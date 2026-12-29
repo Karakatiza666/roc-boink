@@ -12,7 +12,8 @@
 //   site. A single web file has no assets, and `open!` answers 7 there.
 // - A downloaded file is a Blob, so the browser keeps its bytes outside of the JS heap and only the
 //   part in use is read. The open files of one path share one download.
-// - Pictures and mip levels are in pictures.js, which a page loads at the first one.
+// - Pictures and mip levels are in pictures.js, the decoders of packed slices in packs.js, and the
+//   packed pictures for textures with blocks in blocks.js. A page loads each at its first use.
 // - `upload!` writes with the queue of gpu.js, whose handle table is `streams['=gpu'].env`. The task
 //   gets its answer when the last write is in the queue, so a later command list sees all of it.
 //   An upload that is canceled or fails can leave a part of its bytes.
@@ -131,7 +132,7 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
     if (!file) throw [9, `stale or wrong file ${num}`];
     const [slice, into = ''] = text.split('\t');
     const s = sliceOf(file, slice);
-    if (k === 144) return s.codec === 'picture' ? (await addon('pictures')).pixels(s) : [200, '', await bytesOf(s, abort)];
+    if (k === 144) return s.codec === 'picture' ? (await addon('pictures')).pixels(s) : [200, '', await bytesOf(s, addon, abort)];
     return upload(s, into, abort);
   }
 
@@ -148,9 +149,22 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
       if (env.get(target.handle.id, target.handle.kind)?.obj !== target.obj) throw [9, `stale or wrong handle ${target.handle.id}`];
     };
     check();
+    if (s.codec === 'packed' && target.levels && target.handle.side > 1) {
+      const slice = await stored(s).read(s.len);
+      const { headOf, writeBlocks } = await addon('blocks');
+      const head = headOf(slice);
+      if (head) {
+        if (head.size !== s.size) throw [9, `${s.size} bytes for ${head.size} bytes of a picture`];
+        const { tiles } = await addon('packs');
+        const tools = { tiles: (bytes, first, count) => tiles(bytes, first, count, abort), budget, nextFrame, draws: budget.draws, check };
+        await writeBlocks(env, device, slice, head, target.obj, target.levels, tools);
+        check();
+        return [200];
+      }
+    }
     const pictures = (s.codec === 'picture' || target.mips) && (await addon('pictures'));
     if (s.codec === 'picture') await pictures.writePicture(env, device, s, target, budget, check);
-    else await writeBytes(device, s, target, budget, check);
+    else await writeBytes(device, s, target, budget, check, addon, abort);
     if (target.mips) await pictures.makeMips(env, device, target);
     check();
     return [200];
@@ -183,7 +197,7 @@ async function download(path, signal) {
 function sliceOf(file, text) {
   const [at, len, size] = text.split(' ', 3).map(Number);
   const codec = text.split(' ')[3];
-  if (!['raw', 'deflate', 'picture'].includes(codec) || ![at, len, size].every((n) => n >= 0)) throw [9, `slice "${text}"`];
+  if (!['raw', 'deflate', 'picture', 'packed'].includes(codec) || ![at, len, size].every((n) => n >= 0)) throw [9, `slice "${text}"`];
   if (at + len > file.len) throw [9, `slice ${at}+${len} of a file of ${file.len} bytes`];
   if (codec === 'raw' && size !== len) throw [9, `size ${size} of a raw slice of ${len} bytes`];
   if (codec === 'deflate' && size > MAX_INFLATE * len) throw [9, `size ${size} of a deflate slice of ${len} bytes`];
@@ -192,7 +206,7 @@ function sliceOf(file, text) {
 
 // Reads the decoded bytes of a slice in order. `read(n)` gives exactly the next `n` bytes, and
 // `end()` must follow the last one.
-const reader = (s) => (s.codec === 'deflate' ? inflated(s) : stored(s));
+const reader = (s, addon, abort) => (s.codec === 'deflate' ? inflated(s) : s.codec === 'packed' ? unpacked(s, addon, abort) : stored(s));
 
 function stored({ file, at }) {
   return {
@@ -260,8 +274,22 @@ function inflated(s) {
   };
 }
 
-async function bytesOf(s, abort) {
-  const from = reader(s);
+// The decoders of a packed slice need all of it.
+function unpacked(s, addon, abort) {
+  let bytes;
+  let at = 0;
+  return {
+    async read(n) {
+      bytes ??= await (await addon('packs')).unpack(await stored(s).read(s.len), s.size, abort);
+      return bytes.subarray(at, (at += n));
+    },
+    end: async () => {},
+    cancel() {},
+  };
+}
+
+async function bytesOf(s, addon, abort) {
+  const from = reader(s, addon, abort);
   try {
     const bytes = await Promise.race([from.read(s.size), aborted(abort)]);
     await Promise.race([from.end(), aborted(abort)]);
@@ -285,7 +313,7 @@ function uploadBudget(addon) {
     const most = Math.max(LEAST_BYTES, FRAME_BYTES - lists);
     room = Math.min(room + most, most);
   };
-  return async (n, device) => {
+  const take = async (n, device) => {
     counters ??= await addon('game').then((m) => m.copies, () => [0]);
     for (;;) {
       if (!frame) {
@@ -297,6 +325,14 @@ function uploadBudget(addon) {
     }
     room -= n;
   };
+  // The app draws with command lists in this time.
+  let drawn = 0;
+  let last = 0;
+  take.draws = () => {
+    if (counters && counters[0] !== last) [last, drawn] = [counters[0], performance.now()];
+    return performance.now() - drawn < 100;
+  };
+  return take;
 }
 
 // Waits for the next display frame. A hidden page has no frames, so it waits for the GPU there.
@@ -344,7 +380,7 @@ function targetOf(env, text) {
   if (kind === 'levels') {
     const [, , first, count] = args;
     if (!count || first + count > mipLevelCount) throw [9, `levels ${first}+${count} of ${mipLevelCount}`];
-    return { handle, obj, parts: Array.from({ length: count }, (_, i) => part(first + i, 0, 0, whole(width, first + i), whole(height, first + i))) };
+    return { handle, obj, levels: { layer, first, count }, parts: Array.from({ length: count }, (_, i) => part(first + i, 0, 0, whole(width, first + i), whole(height, first + i))) };
   }
   const [, , x, y, w, h, mips] = args;
   if ([x, y, w, h].some((n) => n % side)) throw [9, `rect ${x},${y} ${w}x${h}: not in blocks of ${side}x${side} texels`];
@@ -354,7 +390,7 @@ function targetOf(env, text) {
   return { handle, obj, parts: [part(0, x, y, w, h)], rect: { x, y, w, h, layer }, mips: mips && mipLevelCount > 1 };
 }
 
-async function writeBytes(device, s, target, budget, check) {
+async function writeBytes(device, s, target, budget, check, addon, abort) {
   const { handle, obj, room, from } = target;
   if (room < s.size) throw [9, `${s.size} bytes at ${from} of ${handle.len}`];
   // The GPU writes 4 bytes at a time, so another end would change the bytes after it.
@@ -362,7 +398,7 @@ async function writeBytes(device, s, target, budget, check) {
   const parts = target.parts ?? [{ unit: 4, size: s.size, write: (d, at, bytes) => d.queue.writeBuffer(obj, from + at, padded(bytes)) }];
   const size = parts.reduce((sum, part) => sum + part.size, 0);
   if (size !== s.size) throw [9, `${s.size} bytes for ${size} bytes of a ${obj.format} texture`];
-  const source = reader(s);
+  const source = reader(s, addon, abort);
   const cost = s.codec === 'deflate' ? INFLATE_COST : 1;
   try {
     for (const part of parts) {

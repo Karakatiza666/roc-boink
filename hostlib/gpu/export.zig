@@ -144,7 +144,11 @@ fn surface(s: *anyopaque, name: [*]const u8, name_len: usize, native: ?*anyopaqu
     const svc = hostOf(s).svc;
     const n = name[0..name_len];
     switch (what) {
-        0 => svc.surfaceReady(n, if (native) |p| (if (builtin.os.tag.isDarwin()) gpu.Native{ .metal_layer = p } else gpu.Native{ .android_window = p }) else .none, w, h),
+        0 => {
+            svc.surfaceReady(n, if (native) |p| (if (builtin.os.tag.isDarwin()) gpu.Native{ .metal_layer = p } else gpu.Native{ .android_window = p }) else .none, w, h);
+            // The host releases a window that the system took.
+            if (native == null) svc.sync();
+        },
         1 => svc.surfaceResized(n, w, h),
         else => {
             svc.surfaceGone(n);

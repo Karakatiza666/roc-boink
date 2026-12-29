@@ -13,13 +13,13 @@ import GpuDevice
 ## ```
 ##
 ## The wire: `Io.op!` kinds 143 to 147. A SLICE is the text `AT LEN SIZE CODEC`, separated by
-## spaces, with CODEC `raw`, `deflate` or `picture`.
+## spaces, with CODEC `raw`, `deflate`, `picture` or `packed`.
 ##
 ## | Kind | Call | `num` | `text` | `body` | Answer |
 ## | --- | --- | --- | --- | --- | --- |
 ## | 143 | `open!` | 0 | `PATH TAB MARK` | | `num` the file, `text` its length in bytes |
 ## | 143 | `of_bytes!` | 1 | `TAB MARK` | the bytes | the same |
-## | 144 | `bytes!` | the file | SLICE, `raw` or `deflate` | | `body` |
+## | 144 | `bytes!` | the file | SLICE, `raw`, `deflate` or `packed` | | `body` |
 ## | 144 | `pixels!` | the file | SLICE, `picture` | | `num` is width * 2^32 + height, `body` the RGBA |
 ## | 145 | `upload!` | the file | `SLICE TAB INTO` | | |
 ## | 146 | `changed!` | 0 | | | `text`: a path on each line |
@@ -36,12 +36,15 @@ Asset :: [].{
 
 	## How the bytes of a slice are stored. `Deflate` is a raw deflate stream (RFC 1951).
 	## `Picture` is a PNG or a JPEG, on the web also a WebP. `Packed` is a slice of a game's
-	## pack, which only the asset bake writes. No host reads it yet, so it is `Invalid`.
+	## pack, which only the asset bake writes. A packed picture can go into a texture of blocks
+	## (BC7, BC5, ASTC, EAC), and the host makes the blocks. A pack that is newer than the host is
+	## `Unsupported`.
 	Codec : [Raw, Deflate, Picture, Packed]
 
 	## `len` bytes of the file from byte `at`. `size` is the byte count after the decode of a
-	## `Deflate` slice, and another count is `Invalid`. For `Raw` it is `len`. For a `Picture` the
-	## host does not read it.
+	## `Deflate` or `Packed` slice, and another count is `Invalid`. A packed picture counts the RGBA8
+	## texels of all its levels, also when it goes into a texture of blocks. For `Raw` it is `len`.
+	## For a `Picture` the host does not read it.
 	Slice : { file : Asset.File, at : U64, len : U64, size : U64, codec : Asset.Codec }
 
 	## Where an upload goes. `Range`: a buffer from this byte. `Levels`: the mip levels from

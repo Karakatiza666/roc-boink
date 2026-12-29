@@ -5,6 +5,7 @@ const media = @import("media.zig");
 const api = @import("api.zig");
 const image = @import("image.zig");
 const files = @import("files.zig");
+const pack = @import("pack");
 const sys = @import("sys.zig");
 const Service = media.Service;
 const Answer = media.Answer;
@@ -539,6 +540,55 @@ test "upload bytes in parts" {
     const packed_ = try h.give(digits);
     try h.expect(200, "", 145, packed_, std.fmt.comptimePrint("0 {d} 48 deflate\trect 7 0 0 0 8 3 0", .{digits.len}), "");
     try g.expect("rect 7 0 0 0 8 3 0 0 48;", "0123456789ABCDEF" ++ "0123456789ABCDEF" ++ "0123456789ABCDEF");
+}
+
+test "upload packed slices" {
+    const h = try Host.init(.{});
+    defer h.deinit();
+    var g: Gpu = undefined;
+    try g.start(h);
+    defer g.stop();
+    var buf: [80]u8 = undefined;
+    const text = "sixteen bytes of a buffer, twice; sixteen bytes of a buffer, twice; ";
+    const words = try pack.packBytes(gpa, text);
+    defer gpa.free(words);
+    const f = try h.give(words);
+    try h.expect(200, "", 145, f, try std.fmt.bufPrint(&buf, "0 {d} {d} packed\trange 8 4", .{ words.len, text.len }), "");
+    try g.expect("range 8 4 68;", text);
+    try h.expect(9, "damaged", 145, f, try std.fmt.bufPrint(&buf, "0 {d} {d} packed\trange 8 4", .{ words.len, text.len - 4 }), "");
+    try h.expect(3, "older than the pack", 145, f, "1 9 68 packed\trange 8 4", "");
+    try h.expect(9, "68 bytes at 2999996", 145, f, try std.fmt.bufPrint(&buf, "0 {d} {d} packed\trange 8 2999996", .{ words.len, text.len }), "");
+
+    // A picture becomes the blocks of the texture, or its texels.
+    const rgba: [8 * 8 * 4]u8 = @splat(255);
+    const white = try pack.packPicture(gpa, &rgba, 8, 8, 4, .colour, .quick);
+    defer gpa.free(white);
+    const p = try h.give(white);
+    const slice = try std.fmt.bufPrint(&buf, "0 {d} 340 packed", .{white.len});
+    var into: [120]u8 = undefined;
+    for ([_][]const u8{ "Bc7Srgb", "Astc4x4", "Bc5", "EacRg11" }) |format| {
+        var about: [60]u8 = undefined;
+        g.texture = try std.fmt.bufPrint(&about, "texture 8 8 4 2 16 4 17 {s}", .{format});
+        const running: std.atomic.Value(bool) = .init(false);
+        const kind: pack.blocks.Format = switch (format[0]) {
+            'A' => .astc,
+            'E' => .eac_rg11,
+            else => if (format[2] == '7') .bc7 else .bc5,
+        };
+        const blocks = try pack.texture.decode(gpa, white, .{ .width = 8, .height = 8, .levels = 4 }, kind, &running);
+        defer gpa.free(blocks);
+        try h.expect(200, "", 145, p, try std.fmt.bufPrint(&into, "{s}\tlevels 7 1 0 4", .{slice}), "");
+        try g.expect("rect 7 1 0 0 8 8 0 0 64;rect 7 1 0 0 4 4 0 1 16;rect 7 1 0 0 4 4 0 2 16;rect 7 1 0 0 4 4 0 3 16;", blocks);
+    }
+    // The size of the texture is that of the picture. The one of the slice is what an app says.
+    try h.expect(9, "340 bytes for 84 bytes", 145, p, try std.fmt.bufPrint(&into, "{s}\tlevels 7 0 1 3", .{slice}), "");
+    try h.expect(9, "levels 0+5 of 4", 145, p, try std.fmt.bufPrint(&into, "{s}\tlevels 7 0 0 5", .{slice}), "");
+    g.texture = "texture 16 4 4 1 16 4 17 Bc7";
+    try h.expect(9, "a picture of another size", 145, p, try std.fmt.bufPrint(&into, "0 {d} 344 packed\tlevels 7 0 0 4", .{white.len}), "");
+    g.texture = "texture 8 8 4 1 4 1 17 Rgba8";
+    try h.expect(200, "", 145, p, try std.fmt.bufPrint(&into, "{s}\tlevels 7 0 0 4", .{slice}), "");
+    try g.expect("rect 7 0 0 0 8 8 0 0 256;rect 7 0 0 0 4 4 0 1 64;rect 7 0 0 0 2 2 0 2 16;rect 7 0 0 0 1 1 0 3 4;", &@as([340]u8, @splat(255)));
+    try testing.expectEqual(0, h.s.picture_bytes);
 }
 
 test "uploads that do not fit" {

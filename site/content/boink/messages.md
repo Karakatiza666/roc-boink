@@ -51,6 +51,7 @@ boink reports each message under a title, with the file, line and column and a s
 | `HANDLER`, `HANDLER PARAMETER` | No statements, or a missing parameter. Write `{\|_\| ...}` or `{\|_, ctx\| ...}` |
 | `WRITE`, `STATEMENT` | The left side is not a field or an item |
 | `RETURN` | No `return` in a handler. Use `if` or `match` |
+| `WHILE READ` | A lambda in the condition of a `while` reads the model. Move the condition to a function of the script and give it the value |
 | `DROP` | `drop` of something that is no `{#each}` item |
 | `MODIFIER`, `QUIET IS GONE` | An unknown modifier. Remove `\|quiet` |
 | `ON ATTRIBUTE` | A name that starts with `on` with no handler. Use `data-...` |

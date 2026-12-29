@@ -67,12 +67,12 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "send", "render", "controls", "devices", "assets", "pictures", "text", "audio", "saves", "pages", "js" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "send", "render", "controls", "devices", "assets", "pictures", "packs", "blocks", "text", "audio", "saves", "tape", "pages", "js" };
 
 /// The other files of an add-on in `www/`, `<add-on>.<rest>`. In a site each has the hash of the
 /// `.js` file in its name (`audio.<h>.js`, `audio.<h>.mixer.wasm`), so the add-on can make its URL
 /// from its own.
-pub const addon_parts = [_][]const u8{ "audio.mixer.wasm", "audio.decode.wasm" };
+pub const addon_parts = [_][]const u8{ "audio.mixer.wasm", "audio.decode.wasm", "packs.decode.wasm" };
 
 /// The add-ons that only some apps need. A site has such an add-on when its wasm holds one of the
 /// marks. A mark is a text that a module of packages/core sends to the host.
@@ -95,9 +95,16 @@ const marked_addons = [_]MarkedAddon{
     .{ .name = "assets", .marks = &.{ asset_mark, "boink:core.TextRaster" } },
     // assets.js loads it at the first picture or mip level.
     .{ .name = "pictures", .marks = &.{ asset_mark, "boink:core.TextRaster" } },
+    // assets.js loads it at the first packed slice.
+    .{ .name = "packs", .marks = &.{asset_mark} },
+    // And at the first packed picture for a texture with blocks.
+    .{ .name = "blocks", .marks = &.{asset_mark} },
     .{ .name = "text", .marks = &.{"boink:core.TextRaster"} },
     .{ .name = "audio", .marks = &.{"boink:core.Audio.open!"} },
     .{ .name = "saves", .marks = &.{"boink:core.Saves"} },
+    // The recorder of an app that calls `Tape.take!`. The runtime does not ask for it: the boot code
+    // loads it before `mount`.
+    .{ .name = "tape", .marks = &.{"boink:core.Tape.take!"} },
 };
 
 /// The site of an app with this mark also gets the assets (`assetDirs`).
@@ -383,12 +390,12 @@ const Maker = struct {
 };
 
 /// The policy of boink's pages lets jobs.js (core `Worker`) make its workers from a blob URL, and
-/// audio.js make its worker from its own file, which a single file does not have.
+/// audio.js and packs.js make theirs from their own files, which a single file does not have.
 fn workerSrc(platform: Platform, single: bool) []const u8 {
     const jobs = addonOf(platform, "jobs") != null;
-    const audio = !single and addonOf(platform, "audio") != null;
-    if (jobs and audio) return " worker-src 'self' blob:;";
-    if (audio) return " worker-src 'self';";
+    const own = !single and (addonOf(platform, "audio") != null or addonOf(platform, "packs") != null);
+    if (jobs and own) return " worker-src 'self' blob:;";
+    if (own) return " worker-src 'self';";
     return if (jobs) " worker-src blob:;" else "";
 }
 
@@ -871,6 +878,7 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     const routed = in.statics != null;
     const hash = in.web.urls == .hash;
     try o.print(a, "import {{ mount }} from '{s}{s}';\n", .{ here, runtime_name });
+    if (addonOf(in.platform, "tape")) |k| try o.print(a, "import '{s}{s}';\n", .{ here, addons[k].text });
     if (in.exported) |x| {
         try o.appendSlice(a, "const root = document.getElementById('app');\n");
         // ` 404` after the history index: the host has no file for this URL (`exportm.lost_mark`,
@@ -1233,6 +1241,7 @@ fn bootSingle(a: Allocator, in: Input) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
     const routed = in.statics != null;
     const urls_hash = in.web.urls == .hash;
+    if (addonOf(in.platform, "tape") != null) try o.appendSlice(a, "await addons.tape();\n");
     try o.appendSlice(a, "const b64 = document.getElementById('boink-wasm').textContent;\n");
     try o.appendSlice(a, "window.app = await mount({\n");
     try o.appendSlice(a, "  wasm: Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),\n");
@@ -1789,9 +1798,12 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
             .{ .name = "devices", .text = "export function devices() {}\n" },
             .{ .name = "assets", .text = "export function assets() {\n  return import.meta.url;\n}\n" },
             .{ .name = "pictures", .text = "export function pixels() {}\n" },
+            .{ .name = "packs", .text = "export function unpack() {}\n", .parts = &.{.{ .path = "decode.wasm", .data = "unpack" }} },
+            .{ .name = "blocks", .text = "export function writeBlocks() {}\n" },
             .{ .name = "text", .text = "export function text() {}\n" },
             .{ .name = "audio", .text = "export function audio() {}\n", .parts = &.{.{ .path = "mixer.wasm", .data = "mix" }} },
             .{ .name = "saves", .text = "export function saves() {}\n" },
+            .{ .name = "tape", .text = "(() => {})();\n" },
             .{ .name = "jobs", .text = "export function jobs() {}\n" },
         },
     };
@@ -1801,9 +1813,10 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
         .{ .wasm = "boink:core.Controls", .addons = "" },
         .{ .wasm = "boink:core.Controls+devices", .addons = "devices " },
         .{ .wasm = "boink:core.Facts", .addons = "devices " },
-        .{ .wasm = "boink:core.Asset.open!", .addons = "assets pictures " },
+        .{ .wasm = "boink:core.Asset.open!", .addons = "assets pictures packs blocks ", .workers = "worker-src 'self';" },
         .{ .wasm = "boink:core.TextRaster", .addons = "assets pictures text " },
         .{ .wasm = "boink:core.Saves", .addons = "saves " },
+        .{ .wasm = "boink:core.Tape.take!", .addons = "tape " },
         .{ .wasm = "boink:core.Audio.open!", .addons = "audio ", .workers = "worker-src 'self';" },
         .{ .wasm = "boink:core.Audio.open! boink:core.Worker.submit!", .addons = "audio jobs ", .workers = "worker-src 'self' blob:;" },
     }) |case| {
@@ -1816,6 +1829,13 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
         }
         try std.testing.expectEqualStrings(case.addons, have.items);
         const page = fileOf(made.files, "index.html");
+        // The recorder comes before `mount`, and no other app knows of it.
+        const taped = std.mem.eql(u8, case.addons, "tape ");
+        const boot = for (made.files) |f| {
+            if (std.mem.indexOf(u8, f.data, "mount({") != null) break f.data;
+        } else unreachable;
+        try std.testing.expectEqual(taped, std.mem.indexOf(u8, boot, "tape") != null);
+        if (taped) try std.testing.expect(std.mem.indexOf(u8, boot, "import './tape.").? < std.mem.indexOf(u8, boot, "mount({").?);
         try std.testing.expect(std.mem.indexOf(u8, page, case.workers) != null);
         try std.testing.expectEqual(case.workers.len > 0, std.mem.indexOf(u8, page, "worker-src") != null);
     }

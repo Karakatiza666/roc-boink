@@ -9,7 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 extern fn boink_image_decode(bytes: [*]const u8, len: c_int, width: *c_int, height: *c_int) ?[*]u8;
-extern fn free(p: ?*anyopaque) void;
+extern fn boink_image_free(p: ?*anyopaque) void;
 
 /// The most pixels of a side.
 pub const max_side = 16384;
@@ -33,17 +33,17 @@ pub fn message(e: Error) []const u8 {
 pub const Picture = struct {
     width: u32,
     height: u32,
-    /// Memory of the C heap, 4 bytes for each pixel, the top row first.
+    /// Memory of the heap of image.c, 4 bytes for each pixel, the top row first.
     rgba: []u8,
 
     pub fn deinit(p: Picture) void {
-        free(p.rgba.ptr);
+        boink_image_free(p.rgba.ptr);
     }
 };
 
 const Head = struct { width: u32, height: u32, turn: u8 = 1 };
 
-/// `gpa` must be the C heap, because the C decoder allocates the pixels.
+/// `gpa` must be the heap of image.c, because the C decoder allocates the pixels.
 pub fn decode(gpa: Allocator, bytes: []const u8) Error!Picture {
     const head = try walk(bytes);
     var w: c_int = 0;

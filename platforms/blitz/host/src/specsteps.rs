@@ -1621,6 +1621,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     engine::init(check);
     crate::anim::use_virtual();
     ui::start_blitz(480, 640, 1.0, crate::fonts::Fonts::Bundled);
+    let flags = crate::tape::flags().unwrap_or(flags);
     engine::start(&flags);
     // The task layer: the simulation with a `seed`; else real (the harness's mode), which a
     // first step `host real` starts itself (as the old `real` line: the same mode, so a spec

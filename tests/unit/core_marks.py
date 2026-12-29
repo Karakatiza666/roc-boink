@@ -21,7 +21,8 @@ TEXT = "boink:core.TextRaster.media"
 SAVES = "boink:core.Saves.libmedia"
 RENDER = "boink:core.Render"
 GPU = "boink:core.GpuDevice.open!"
-MARKS = [CONTROLS, DEVICES, FACTS, ASSET, AUDIO, TEXT, SAVES, RENDER, GPU]
+TAPE = "boink:core.Tape.take!"
+MARKS = [CONTROLS, DEVICES, FACTS, ASSET, AUDIO, TEXT, SAVES, RENDER, GPU, TAPE]
 
 HEAD = """app [Model, main] {
 	core: "../../packages/core/main.roc",
@@ -41,6 +42,7 @@ import core.Io
 import core.Lens
 import core.Render
 import core.Saves
+import core.Tape
 import core.TextRaster
 import core.View
 import html.Html exposing [el, text_of]
@@ -119,6 +121,8 @@ cases = [
     ("saves_write", TASK, 'Saves.write!(io, "a", [1]).is_ok()', {SAVES}),
     ("saves_remove", TASK, 'Saves.remove!(io, "a").is_ok()', {SAVES}),
     ("saves_list", TASK, "Saves.list!(io).is_ok()", {SAVES}),
+    ("tape_take", TASK, "Tape.take!(io).is_ok()", {TAPE}),
+    ("tape_crashed", TASK, "Tape.take_crashed!(io).is_ok()", {TAPE}),
     ("render", TASK, "(match GpuDevice.open!(io) { Ok(d) => Render.on(d).pipelines!([" + '{ contract: 1, source: "", vertex: "v", fragment: "", buffers: [], groups: [], topology: Triangles, cull: None, depth: NoDepth, color_targets: [] }' + "]).is_ok(), Err(_) => False })", {GPU, RENDER}),
 ]
 

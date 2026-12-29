@@ -323,7 +323,7 @@ ctx_for = |block| {
 			# `ctx.port_send!`: only the router's port has a host here (DV3, host `nav.zig`); its
 			# command (`a` the port, `b` the text) moves the history, and the event comes back on
 			# the app's `<boink:port name="boink.nav">` after the handler (`Host.call!` kind 92).
-			6 => if (a == "boink.nav") nav!(b)
+			6 => if (a == "boink.nav") nav!(b) else if (a == "boink.tell") tell!(b)
 			# `ctx.focus!` and `ctx.focus_last!`: the selector and "first" or "last"; the walk
 			# moves the focus after the act (call kind 87).
 			9 => {
@@ -342,6 +342,13 @@ ctx_for = |block| {
 		}
 		(Box.unbox(Host.model!(Host.Model.Model(block))), Host.env!(block))
 	},
+}
+
+# `Frame.tell!` of core: a text for the frame loop.
+tell! : Str => {}
+tell! = |text| {
+	_answer = Host.call!(93, 0, text, [])
+	{}
 }
 
 # A command of the router's port `boink.nav` (DV3): `Host.call!` of kind 92, answered at once;

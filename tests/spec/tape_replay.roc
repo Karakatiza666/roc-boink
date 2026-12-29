@@ -36,6 +36,7 @@ main! = |raw_args| {
 			start = { world: TapeStep.init, turns: 0.U64, bad: Err(None) }
 			match Tape.fold(tape, start, turn) {
 				Err(CutTurn(n)) => fail!("${file}: turn ${n.to_str()} is cut")
+				Err(BadRecord(n)) => fail!("${file}: a damaged record after turn ${n.to_str()}")
 				Ok(ran) =>
 					match ran.bad {
 						Ok(at) => fail!("turn ${at.to_str()}: the command list differs")

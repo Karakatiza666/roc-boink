@@ -113,9 +113,10 @@ AssetPage :: [].{
 		part = Asset.bytes!(io, { ..Asset.whole(digits), at: 4, len: 3, size: 3 })?
 		none = Asset.bytes!(io, { ..Asset.whole(digits), at: 16, len: 0, size: 0 })?
 		inflated = Asset.bytes!(io, { ..Asset.whole(packed), size: 48, codec: Deflate })?
+		unpacked = Asset.bytes!(io, { ..Asset.whole(Asset.open!(io, "words.pack")?), size: 74, codec: Packed })?
 		own = Asset.bytes!(io, { ..Asset.whole(made), at: 5, len: 3, size: 3 })?
 		encoded = Asset.bytes!(io, { ..Asset.whole(digits), codec: Picture })?
-		Ok("all ${utf8(all)}; part ${utf8(part)}; none ${none.len().to_str()}; inflated ${utf8(inflated)}; from Roc ${made.len.to_str()} ${utf8(own)}; not decoded ${utf8(encoded)}")
+		Ok("all ${utf8(all)}; part ${utf8(part)}; none ${none.len().to_str()}; inflated ${utf8(inflated)}; unpacked ${utf8(unpacked)}; from Roc ${made.len.to_str()} ${utf8(own)}; not decoded ${utf8(encoded)}")
 	}
 
 	refused! : Io(Model) => Try(Str, Asset.Error)
@@ -132,10 +133,12 @@ AssetPage :: [].{
 		sizes = "${read_as!({ ..stream, size: 47 })}, ${read_as!({ ..stream, size: 49 })}, ${read_as!({ ..stream, size: 4000000000 })}"
 		cut = read_as!({ ..stream, len: packed.len - 1 })
 		other = read_as!({ ..whole, codec: Deflate })
+		words = { ..Asset.whole(Asset.open!(io, "words.pack")?), size: 74, codec: Packed }
+		packs = "${read_as!({ ..words, size: 73 })}, ${read_as!({ ..words, len: 1 })}, ${read_as!({ ..whole, codec: Packed })}"
 		Asset.close!(io, digits)
 		closed = read_as!(whole)
 		again = read_as!(Asset.whole(Asset.open!(io, "digits.txt")?))
-		Ok("past the end ${past}; raw size ${size}; inflated size ${sizes}; cut ${cut}; no deflate ${other}; closed ${closed}; opened again ${again}")
+		Ok("past the end ${past}; raw size ${size}; inflated size ${sizes}; cut ${cut}; no deflate ${other}; packed ${packs}; closed ${closed}; opened again ${again}")
 	}
 
 	pixels! : Io(Model) => Try(Str, Asset.Error)

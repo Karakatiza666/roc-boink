@@ -57,6 +57,8 @@ pub const Entry = struct {
     /// What the plugin's code is, for the transform cache (design 6): the runner key of a
     /// Roc plugin, the `sha256` and the options of an Exe plugin.
     ident: []const u8 = "",
+    /// The runner of a Roc plugin, which has the encoders (`PackRequest`).
+    runner: []const u8 = "",
 };
 
 /// The files that `emit` gets, and how they are split into batches (packages/plugin/BoinkPlugin.roc
@@ -275,6 +277,14 @@ pub const Op = struct { tool: []const u8, args: []const []const u8 = &.{} };
 
 /// The reply to `needs`. The blobs are the inputs of the ops.
 pub const Needed = struct { ok: bool, ops: []const Op = &.{}, diags: []const Diag = &.{} };
+
+/// The tool that each plugin has with no entry in its `tools`: the encoders of asset packs in the host of
+/// the runner (hostlib/pack/tool.zig).
+pub const pack_tool = "boink-pack";
+
+/// A run of an encoder. The host looks for `op` at the start of the line. The input is the one blob, and
+/// so is the output.
+pub const PackRequest = struct { op: []const u8 = "pack", args: []const []const u8, blobs: [1]usize };
 
 pub const Module = struct { name: []const u8, text: []const u8 };
 

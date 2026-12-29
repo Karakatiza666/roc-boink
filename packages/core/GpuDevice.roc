@@ -26,11 +26,12 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst]
 
 	## The depth formats `Depth32` and `Depth24Stencil8` take no initial data. The `Bc` and
-	## `Astc` formats store blocks of 4x4 texels in 16 bytes. They need `Render.Caps.bc` or
-	## `Render.Caps.astc`, and a size that is a multiple of 4. `Rg11b10Float` can be a `Target`
-	## only with `Render.Caps.rg11b10`. `Screen` is the format of the surface, as in
-	## `Render.Shape`. Only `follow!` takes it.
-	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32, R8, Rg8, Rg16Float, Bgra8, Bgra8Srgb, Rgba32Float, Depth24Stencil8, Rg11b10Float, Bc5, Bc7, Bc7Srgb, Astc4x4, Astc4x4Srgb, Screen]
+	## `Astc` formats and `EacRg11` store blocks of 4x4 texels in 16 bytes. They need
+	## `Render.Caps.bc` or `Render.Caps.astc`, and a size that is a multiple of 4. `EacRg11` has
+	## two channels, as `Bc5`, on the devices with ASTC. `Rg11b10Float` can be a `Target` only with
+	## `Render.Caps.rg11b10`. `Screen` is the format of the surface, as in `Render.Shape`. Only
+	## `follow!` takes it.
+	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32, R8, Rg8, Rg16Float, Bgra8, Bgra8Srgb, Rgba32Float, Depth24Stencil8, Rg11b10Float, Bc5, Bc7, Bc7Srgb, Astc4x4, Astc4x4Srgb, EacRg11, Screen]
 	Wrap : [Clamp, Repeat, Mirror]
 
 	## `None`: a normal sampler. Else a comparison sampler with this function.
@@ -293,6 +294,7 @@ format_text = |f|
 		Bc7Srgb => "Bc7Srgb"
 		Astc4x4 => "Astc4x4"
 		Astc4x4Srgb => "Astc4x4Srgb"
+		EacRg11 => "EacRg11"
 		Screen => "Screen"
 	}
 
@@ -306,7 +308,7 @@ texel_bytes = |f|
 		Rgba16Float => 8
 		Rgba32Float => 16
 		Rg11b10Float => 4
-		Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb => 16
+		Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb | EacRg11 => 16
 		Depth32 | Depth24Stencil8 | Screen => 0
 	}
 
@@ -314,7 +316,7 @@ texel_bytes = |f|
 block_side : GpuDevice.Format -> U64
 block_side = |f|
 	match f {
-		Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb => 4
+		Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb | EacRg11 => 4
 		_ => 1
 	}
 
@@ -569,6 +571,8 @@ expect texture_check({ ..tex, format: Screen }, 0) == Err("the format Screen is 
 expect upload_len({ ..tex, format: Bc7, width: 8, height: 4, mips: 3 }) == 32 + 16 + 16
 
 expect texture_check({ ..tex, format: Astc4x4, height: 4 }, 16) == Ok({})
+
+expect texture_check({ ..tex, format: EacRg11, height: 4 }, 16) == Ok({})
 
 expect texture_check({ ..tex, format: Bc5 }, 0) == Err("a 4x2 texture of blocks of 4x4")
 

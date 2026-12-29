@@ -69,6 +69,10 @@ BoinkPlugin :: [].{
 
 	## One run of a tool: `PROGRAM ARGS.. IN OUT`. `IN` is a file with `input`, and the program
 	## writes `OUT`. boink keeps the result until the program, `args` or `input` change.
+	##
+	## The tool `boink-pack` is there with no entry in `tools`: the encoders for asset packs. The
+	## first of `args` is the kind. The table of hostlib/pack/tool.zig has the kinds and the form
+	## of their input. In `boink dev` they take less time, and their output is larger.
 	Op : { tool : Str, args : List(Str), input : List(U8) }
 
 	## What `emit` and `join` give. `files`: the assets of the app. `modules`: Roc modules, by name

@@ -24,9 +24,11 @@ static void *grow(void *p, size_t n) { return n > LARGEST ? NULL : realloc(p, n)
 #define STBI_ASSERT(x) ((void)(x))
 #include "stb_image.h"
 
-// The picture as rows of RGBA with straight alpha, for `free`. NULL: the file is broken, or there is
+// The picture as rows of RGBA with straight alpha, for `boink_image_free`. NULL: the file is broken, or there is
 // no memory.
 unsigned char *boink_image_decode(const unsigned char *bytes, int len, int *width, int *height) {
     int channels;
     return stbi_load_from_memory(bytes, len, width, height, &channels, 4);
 }
+
+void boink_image_free(void *p) { free(p); }

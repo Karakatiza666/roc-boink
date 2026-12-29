@@ -131,6 +131,7 @@ Kit(w, a, ev, c) := {
 	## | `mix` | the buses. The default is `Mix.standard`. Audio opens when the spec has `sounds` or `mix` |
 	## | `rumble` | write `Rumble.take`. The cue type has `rumble : c -> Rumble.Say` |
 	## | `control` | runs before the steps of each frame, also in a pause, for a change of `mode` or `input`: a key that pauses the game, or a context of the keys that is on in a menu. The steps of the frame have the new mode, and the actions from before it |
+	## | `told` | runs before `control` for each text that the page sent with `Frame.tell!`: a button of the page that starts the game or changes the mode. With a write of the page into the kit instead, a tape of the game does not replay |
 	## | `debug` | write `Kit.debug(tools, ink)`: the debug panel. Open it with `with_panel`, from `control` or a button of the page |
 	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
 	## | `contexts` | runs before the actions of each turn, also in a pause, to turn contexts of the keys on and off from the controls, such as the pointer lock: `\|m, c\| m.turn_on(look, Look, c.pointer_locked())` |
@@ -155,6 +156,7 @@ Kit(w, a, ev, c) := {
 		mix ?: Mix,
 		rumble ?: Rumble, Cues(c) -> Rumble,
 		control ?: Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c),
+		told ?: Kit(w, a, ev, c), Str -> Kit(w, a, ev, c),
 		debug ?: Kit.DebugPart(w, a, ev, c),
 		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
@@ -431,9 +433,10 @@ Kit(w, a, ev, c) := {
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
 	step : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
-	step = |spec, k, i| {
+	step = |spec, k0, i| {
+		before = k0.paused
+		k = page_told(spec, k0, i)
 		acts = RoccoInput.actions(contexts(spec, k.mapper, i), spec.keys, i)
-		before = k.paused
 		{ game: game0, mapper, speakers, rumble, stage, models, library, art, cells, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0, grounds, rules } = controlled(spec, { ..k, mapper: acts.mapper }, acts.first)
 		(panels, game) = debugged(spec, panels0, game0, i)
 		(cells1, enc1, stage1) = streamed(spec, cells, enc.reset(), game.user, stage, grounds, i)
@@ -594,6 +597,13 @@ contexts = |spec, mapper, i|
 	match spec.?contexts {
 		Ok(f) => f(mapper, i.controls)
 		Err(MissingField) => mapper
+	}
+
+page_told : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
+page_told = |spec, k, i|
+	match spec.?told {
+		Ok(f) => i.mail.told(k, f)
+		Err(MissingField) => k
 	}
 
 controlled : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c)

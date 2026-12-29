@@ -648,6 +648,7 @@ if [ $mutant = 1 ]; then
 	# The labeled refresh of the frame loop (R4).
 	if [ "$host" = dvui ]; then
 		kill_host_mutant tests/spec/specs/frame_write.scm dvui-frame-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
+		kill_host_mutant tests/spec/specs/frame_tell.scm dvui-tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
 	fi
 	# The state lists and the counters of a turn and of a service step (perf-010 T4 to T6): a step
 	# that keeps a second holder of its list copies the list at each turn or message.
@@ -815,6 +816,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant $f render-two-modes "a surface name in two modes" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
 		kill_host_mutant tests/blitz/gpu_target/surface.scm render-target-size-kept "a Target surface that keeps its size" '^fail [0-9]* host "surface-center" ' "at the wider canvas" || exit 1
 		kill_host_mutant tests/spec/specs/frame_write.scm game-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
+		kill_host_mutant tests/spec/specs/frame_tell.scm tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
 		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
 		f=tests/spec/specs/service_frame.scm
 		kill_host_mutant $f service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1

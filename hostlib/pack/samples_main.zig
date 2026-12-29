@@ -10,7 +10,6 @@ const damaged_forms = 200;
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    const scratch = try arena.alignedAlloc(u8, pack.scratch_align, pack.max_scratch_bytes);
     var prng: std.Random.DefaultPrng = .init(5);
     const random = prng.random();
     var file: std.ArrayList(u8) = .empty;
@@ -20,9 +19,10 @@ pub fn main(init: std.process.Init) !void {
             slice[random.uintLessThan(usize, slice.len)] = random.int(u8);
         };
         const out = try arena.alloc(u8, if (i % 4 == 3) random.uintAtMost(usize, s.size * 2) else s.size);
-        const result: u32 = if (pack.decode(scratch, slice, out)) 0 else |e| switch (e) {
+        const result: u32 = if (samples.decode(arena, slice, out)) 0 else |e| switch (e) {
             error.Damaged => 1,
             error.Unknown => 2,
+            error.OutOfMemory => return e,
         };
         if (i == 0 and result != 0) return error.SampleNotDecoded;
         for ([_]u32{ @intCast(slice.len), @intCast(out.len), result }) |n| try file.appendSlice(arena, std.mem.asBytes(&std.mem.nativeToLittle(u32, n)));

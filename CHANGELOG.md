@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- A lambda in a handler that reads the model, as `ctx.at(likes).run!(|io, w| count!(params.id, io, w))` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda read the model variable itself. Roc from nightly 12-27 on refuses such code, and a task of an `{#each}` item held the whole model while it waited. In the condition of a `while` such a lambda is the new error WHILE READ.
 - Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
 - DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
 - A write of a bind from a node below the top of a recursive snippet in a component did not update the levels above it, and the render law failed.
@@ -17,6 +18,7 @@
 
 ### Plugins
 
+- The tool `boink-pack` for `needs` of a plugin: the encoders of asset packs (meshes, animations and bytes), which are in the plugin runner. It needs no program and no hash.
 - A plugin can make assets and Roc modules from the bytes of files: `sources` in `configure`, and the hooks `emit`, `needs` (runs of pinned tools, such as an encoder) and `join`. After a change only the batch of the changed file runs again. [GUIDE](docs/GUIDE.md#files-and-modules-from-bytes), recipe [A plugin for assets](docs/RECIPES.md#a-plugin-for-assets).
 - `transform` and `load` can give a Roc module (`kind: Roc`). Before, boink refused it. roc's errors in it are told at the plugin's file.
 - A message of a plugin can be a warning (`severity: Warning`) and can name another file of the app (`file`). A good output has its warnings in `diags`.

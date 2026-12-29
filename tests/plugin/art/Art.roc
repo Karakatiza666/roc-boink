@@ -6,8 +6,9 @@ import plugin.BoinkPlugin exposing [Batch, Config, Diag, Emitted, Env, Input, Op
 
 Art :: [].{
 
-	## `tool`: a program that changes the bytes of each file. `prefix`: before the name of a module.
-	Options : { prefix : Str, tool ?: Tool }
+	## `tool`: a program that changes the bytes of each file. `pack`: the args of `boink-pack`, which
+	## does it in place of a program. `prefix`: before the name of a module.
+	Options : { prefix : Str, tool ?: Tool, pack ?: List(Str) }
 
 	plugin : Plugin(Options, Options)
 	plugin = {
@@ -51,9 +52,10 @@ nums = |input| {
 
 needs : Art.Options, Batch -> List(Op)
 needs = |opts, batch|
-	match opts.?tool {
-		Ok(tool) => batch.files.map(|f| { tool: tool.name, args: [], input: f.bytes })
-		Err(_) => []
+	match (opts.?tool, opts.?pack) {
+		(Ok(tool), _) => batch.files.map(|f| { tool: tool.name, args: [], input: f.bytes })
+		(_, Ok(args)) => batch.files.map(|f| { tool: "boink-pack", args, input: f.bytes })
+		_ => []
 	}
 
 emit : Art.Options, Batch, List(List(U8)) -> Try(Emitted, List(Diag))

@@ -133,8 +133,9 @@ search! = |q, io, w| {
 			}
 			Err(Canceled) => return Err(Canceled)
 			Err(e) => {
-				w.error.write!(|_| "try ${($tries + 1).to_str()}: ${Str.inspect(e)}")
-				io.sleep!(250 * ($tries + 1))?
+				try = $tries + 1
+				w.error.write!(|_| "try ${try.to_str()}: ${Str.inspect(e)}")
+				io.sleep!(250 * try)?
 				$tries = $tries + 1
 			}
 		}
@@ -167,10 +168,11 @@ load_feed! = |src, io, w| {
 		match Http.get("${src}?page=${$page.to_str()}").send!(io, Http.as_text) {
 			Ok("") => { $more = Bool.False }
 			Ok(body) => {
-				got = body.split_on("\n").map_with_index(|t, i| { id: $page * 100 + i, title: t })
+				page = $page
+				got = body.split_on("\n").map_with_index(|t, i| { id: page * 100 + i, title: t })
 				w.items.write!(|xs| xs.concat(got))
-				$page = $page + 1
-				w.progress.write!(|_| "page ${$page.to_str()}")
+				$page = page + 1
+				w.progress.write!(|_| "page ${(page + 1).to_str()}")
 			}
 			Err(Canceled) => return Err(Canceled)
 			Err(e) => {

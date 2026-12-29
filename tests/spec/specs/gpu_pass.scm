@@ -28,7 +28,7 @@
     (click (css "#arrays"))
     (until 10000 (expect-text (css "#log") "array of 1 layer ff201000 1 2 then ff0000ff 1 2; sampled ff0000ff"))
     (click (css "#blocks"))
-    (until 10000 (expect-text (css "#log") "bc5 ok; bc7 ok, ok; astc ok, ok; limits ok"))
+    (until 10000 (expect-text (css "#log") "bc5 ok; bc7 ok, ok; astc ok, ok; eac ok; limits ok"))
     (click (css "#layout"))
     (until 10000 (expect-text (css "#log") "columns 04030201,ff00050a,33ff33ff,33006633; premultiplied ff0302c6,ff00050a,ffff33ff,ff0066d3"))
     (click (css "#formats"))

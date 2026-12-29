@@ -1,4 +1,5 @@
 import Controls
+import Ctx
 import Lens
 
 ## The frame loop of a game: a host calls it once for each display refresh. The app declares it
@@ -153,6 +154,28 @@ Frame :: [].{
 			$acc
 		}
 
+		## The texts that the page sent with `Frame.tell!`, in order.
+		##
+		## ```roc
+		## w1 = input.mail.told(w, |old, text| if (text == "start") start(old) else old)
+		## ```
+		told : Frame.Arrivals, a, (a, Str -> a) -> a
+		told = |arrivals, init, f| {
+			# `f` is in the state: the compiler can copy `init` for a closure that holds a function.
+			done = arrivals.fold(
+				{ acc: init, f, from: arrivals.bytes },
+				|s, r|
+					if r.tag == page_port {
+						{ acc: next, f: g, from } = s
+						text = Str.from_utf8_lossy(from.sublist({ start: r.at, len: r.len.to_u64() }))
+						{ acc: g(next, text), f: g, from }
+					} else {
+						s
+					},
+			)
+			done.acc
+		}
+
 		## The word at byte `at`; 0 past the end.
 		u32_at : Frame.Arrivals, U64 -> U32
 		u32_at = |arrivals, at| word(arrivals.bytes, at)
@@ -194,6 +217,13 @@ Frame :: [].{
 			$out
 		}
 	}
+
+	## Send `text` to the frame loop, for a button of the page that changes the game. It arrives in
+	## `mail` of the next turn, where `Arrivals.told` reads it, and an idle loop runs a turn for it. So
+	## it is input as a key is: a `Tape` has it, and a replay needs no page. A text that is sent before
+	## the first turn can be lost.
+	tell! : Ctx(s), Str => {}
+	tell! = |ctx, text| ctx.port_send!("boink.tell", text)
 
 	## A frame loop over the part `w` of the model.
 	Loop(model) :: { spec : Frame.Spec, step : model, Frame.Input -> model, out : model -> Frame.Out }
@@ -287,6 +317,10 @@ Frame :: [].{
 		}
 	}
 }
+
+# The `tag` of a text of the page in `mail`.
+page_port : U32
+page_port = 0x8000_0003
 
 # `a - b`, or 0.
 below : U64, U64 -> U64
@@ -599,3 +633,9 @@ expect read_back(Frame.Arrivals.empty({})) == []
 expect read_back(Frame.Arrivals.empty({}).answer({ tag: 5, stamp: 0x1_0000_0002, bytes: [1, 2, 3, 4, 5] }).answer({ tag: 6, stamp: 7, bytes: [] })) == [(5, 0x1_0000_0002, 0, 200, [1, 2, 3, 4, 5]), (6, 7, 0, 200, [])]
 
 expect Frame.Arrivals.empty({}).answer({ tag: 0, stamp: 0, bytes: [1] }).bytes().len() == 4 + 32 + 4
+
+# Two texts of the page around the answer of a service.
+expect {
+	mail = Frame.Arrivals.empty({}).answer({ tag: page_port, stamp: 0, bytes: "start".to_utf8() }).answer({ tag: 5, stamp: 0, bytes: "no".to_utf8() }).answer({ tag: page_port, stamp: 0, bytes: [] })
+	mail.told(["first"], |l, text| l.append(text)) == ["first", "start", ""] and Frame.Arrivals.empty({}).told(1, |_, _| 2) == 1
+}

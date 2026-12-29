@@ -9,7 +9,9 @@
 # as `--only a,b`; a name that is not a step, or an empty list, makes ci.sh exit 2 before any
 # step runs):
 #   pins               every `roc:` pin in a .roc header (git ls-files), the DVUI host's
-#                      ROC_NIGHTLY and `roc version` equal .roc-version
+#                      ROC_NIGHTLY and `roc version` equal .roc-version (packages/wgsl and
+#                      tests/wgsl/skeleton: the reify nightly), and no two paths of
+#                      git differ only in case (one file on a Mac or a Windows disk)
 #   fmt                `zig fmt --check zig/boink build.zig` (gated: a file not formatted fails
 #                      the step, JF5), `roc fmt --check` of packages/macos and packages/mobile (gated,
 #                      FM1), then of every .roc file of packages/, platforms/, examples/, plugins/
@@ -801,23 +803,38 @@ roc_files() {
 }
 
 # ---------------------------------------------------------------- pins
+# case_twins: the paths of stdin, files and folders, that differ from another one only in case.
+case_twins() {
+	awk -F/ '{ p = ""; for (i = 1; i <= NF; i++) { p = p (i > 1 ? "/" : "") $i; k = tolower(p)
+		if (!(k in first)) first[k] = p; else if (first[k] != p && !(p in told)) { told[p] = 1; print first[k], p } } }'
+}
 pins() {
 	want=$(tr -d ' \n' < .roc-version)
 	bad=""
 	n=0
-	files=$(roc_files)
+	# The release notes test has headers with a made-up nightly (tests/release/release_notes_test.py).
+	files=$(roc_files | grep -v '^tests/release/notes-fixture/')
 	for f in $files; do
 		[ -f "$f" ] || continue
+		pin=$want
+		# These two need the module `Code`, which only the reify compiler has. They must name that
+		# compiler and no other one.
+		case $f in
+		packages/wgsl/main.roc | tests/wgsl/skeleton/main.roc) pin=nightly-reify-2026-12-17-5d267c7 ;;
+		esac
 		for p in $(grep -o 'roc: *"[^"]*"' "$f" | sed 's/roc: *"\(.*\)"/\1/'); do
 			n=$((n + 1))
-			[ "$p" = "$want" ] || bad="$bad $f($p)"
+			[ "$p" = "$pin" ] || bad="$bad $f($p, not $pin)"
 		done
 	done
 	hz=$(grep -o 'ROC_NIGHTLY = "[^"]*"' platforms/dvui/host/main.zig | sed 's/.*"\(.*\)"/\1/')
 	[ "$hz" = "$want" ] || bad="$bad platforms/dvui/host/main.zig(ROC_NIGHTLY=$hz)"
 	got=$("$ROC" version 2>/dev/null | grep -o 'nightly-[0-9a-z-]*' | head -1)
 	[ "$got" = "$want" ] || bad="$bad $ROC(version $got)"
-	if [ -z "$bad" ]; then
+	twins=$(git ls-files | case_twins)
+	if [ -n "$twins" ]; then
+		record pins fail 0 "paths that differ only in case: $twins"
+	elif [ -z "$bad" ]; then
 		record pins pass 0 "$n header pins, the host's ROC_NIGHTLY and roc version = $want"
 	else
 		record pins fail 0 "not $want:$bad"
@@ -1176,7 +1193,7 @@ else
 	skip gpu-present-x11 "no Xvfb on Linux x64"
 fi
 capped gpu-packages-test "${Z[@]}" gpu-packages-test
-capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "$ROC check packages/rocco/main.roc" "$ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "$ROC test tests/rocco/encoder/main.roc" "$ROC check tests/rocco/types/main.roc" "$ROC test tests/rocco/types/main.roc" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "${Z[*]} host" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
+capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "$ROC check packages/rocco/main.roc" "$ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "$ROC test tests/rocco/encoder/main.roc" "$ROC check tests/rocco/types/main.roc" "$ROC test tests/rocco/types/main.roc" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "${Z[*]} host" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
 if [ -n "${ROC_REIFY:-}" ]; then
 	capped mandelbrot-kernels "${Z[@]}" -Dreify-roc="$ROC_REIFY" mandelbrot-kernels
 else

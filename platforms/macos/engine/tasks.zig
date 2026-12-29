@@ -711,6 +711,11 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             nav.askScroll(text);
             return answer(200, 0, "");
         },
+        // `Frame.tell!` (say kind 6, the port `boink.tell`). An app with no game drops the text.
+        95 => {
+            if (tell_game) |f| f(text);
+            return answer(200, 0, "");
+        },
         83 => return answer(if (store.release(num)) 200 else 4, 0, ""),
         // `io.exclusive!` ends a hold (the task's end does too, `onEnd`).
         79 => return answer(if (locks.release(num)) 200 else 4, 0, ""),
@@ -1068,6 +1073,8 @@ fn doWorkDone(_: *anyopaque) void {
 
 /// Called at the end of `boink_engine_work_done` (the arrival turn of `frame_loop.zig`).
 pub var after_work: ?*const fn () void = null;
+/// Takes the text of a `Frame.tell!` (frame_loop.zig).
+pub var tell_game: ?*const fn (text: []const u8) void = null;
 
 // ---------------------------------------------------------------- core.Worker (kinds 140 to 142)
 //
