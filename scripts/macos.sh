@@ -1367,7 +1367,12 @@ game_build() { # engine game to
 	# Without the cache: a second build of a game did not end on a runner. The stacks of a compiler that hangs.
 	(sleep 420 && sample roc 3 -file "$ROOT/$OUT/games/$3.roc.txt") > /dev/null 2>&1 &
 	watch=$!
-	(cd "$dir" && ROC=$ROC perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 480 "$ROOT/zig-out/bin/boink" build --no-cache -j1 --opt=speed --output="$exe" app.roc) || { echo "macos: FAIL games $3: boink build"; return 1; }
+	(cd "$dir" && ROC=$ROC perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 480 "$ROOT/zig-out/bin/boink" build --no-cache -j1 --opt=speed --output="$exe" app.roc) || {
+		echo "macos: FAIL games $3: boink build"
+		# On a runner, a compiler left behind would hold the log open, and the job would not end.
+		[ -z "${CI:-}" ] || pgrep -x roc | xargs kill -9 2> /dev/null || true
+		return 1
+	}
 	kill "$watch" 2> /dev/null || true
 	[ -d "$to/assets" ] || { echo "macos: FAIL games $3: boink build put no assets beside the program"; return 1; }
 	gpu_libs "$to" && media_libs "$to" || return 1
