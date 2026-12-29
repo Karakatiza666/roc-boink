@@ -59,6 +59,8 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 
 In `boink dev`, a game with `packs` loads a changed pack in place, and the game goes on (packages/devmode: a release build has no byte of this). On the web, the page loads again when the game cannot take a change in place: a change of the images of a pack (those that `words` takes are on the pages of the book), or of a skeleton or a socket. A line of `boink dev` names the pack and the reason. It also loads again when a change makes a build, such as a new or a removed name. A desktop app starts again in the same cases. The model is kept when `boink dev` can keep it; a game with `Kit` has no codec for that, so it starts again. The files of `assets/` that are not in a pack are for the app to watch (`Asset.changed!`).
 
+The parts that each turn writes (the input, the sounds, the rumble, the picture, the models and the cells) are together in one place, `Held`, which a turn does not allocate again. So they add nothing to the bytes of a turn, whether a game uses them or not. A game reads `k.pads_lost()` and `k.installed()` from them, and changes the input with `Kit.input`.
+
 A new part of `Kit` has this form too. The compiler leaves code out only when the functions of a missing field are all that call it. It keeps both branches of a `match` on a field, and it keeps code that depends on a value, such as the tag of `picture`.
 
 The 2D game of the tests has 456 KB of wasm (188 KB with gzip) without packs and 562 KB (230 KB) with them, built with `--opt=size` for a release.
@@ -79,17 +81,18 @@ The world, the spec of the game and the function `show` stay the same in the fir
 | --- | --- |
 | `Kit` | the loop, the turn and the load task of a game |
 | `Show` | what a frame shows and sounds like |
+| `Held` | a value that a turn changes in place, so that its bytes are not copied into the new model. For the large parts of a game with no `Kit` |
 | `RoccoFrame` | what a frame lends to the steps, the `Frame.Spec` and the `Frame.Out` |
 | `RoccoInput` | the actions of a frame |
 | `RoccoSound` | the clock of the sounds |
 | `RoccoGpu` | the device and the canvas, and the GPU objects of a `Gfx.Kit`. For a load task of a game with no `Kit`: `stage!`, `models!` and `run!` |
 | `RoccoAssets` | the loads of an asset `Library` |
 | `RoccoText` | the pictures and texts of a `Book` |
-| `RoccoWorker` | the physics service of `phys-worker` |
+| `RoccoWorker` | the physics service of `phys-worker`: open one, and `close!` it when the game changes to another |
 
 ## Cost
 
-A turn of `Kit` makes 3 allocations of together less than 1 KB, the same for 1,000 and 10,000 entities. They are the lists in the `Game.Spec`. A game with no `Kit` makes none.
+A turn of `Kit.loop` allocates nothing but the new model that Boink makes in each turn, the same for 1,000 and 10,000 entities. A turn of the game's own that names the spec makes 3 more allocations of together less than 1 KB, the lists in the `Game.Spec`.
 
 ## One copy of each package
 

@@ -109,7 +109,7 @@ areas = [
 # Escape, Start, the touch corner and a gamepad that is gone pause.
 control : Kit(World, Act, Ev, Cue), Actions(Act) -> Kit(World, Act, Ev, Cue)
 control = |k, acts| {
-	lost = k.mapper.pads_lost()
+	lost = k.pads_lost()
 	if acts.pressed(Pause) or (lost and !k.paused) {
 		k.mode(if (k.paused) Run else Paused)
 	} else {

@@ -72,7 +72,7 @@ both = |n, art, library, kit, bare, same| {
 	}
 	kit1 = Kit.turn(Cove.spec, kit, input(100 - n))
 	bare1 = bare.turn(art, library, input(100 - n))
-	equal = kit1.stage.commands() == bare1.commands() and bare1.commands().len() > 500 * 32
+	equal = Kit.out(kit1).commands == bare1.commands() and bare1.commands().len() > 500 * 32
 	both(n - 1, art, library, kit1, bare1, same + (if (equal) 1 else 0))
 }
 
@@ -98,6 +98,39 @@ expect {
 			Game.tick(after.game) == 0 and Kit.out(after).commands.len() <= 4
 		},
 	)
+}
+
+# A game whose step waits, as for a physics world that has no answer yet.
+held_spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+held_spec = {
+	canvas: "board",
+	picture: Dots.spec.picture,
+	keys: Dots.spec.keys,
+	game: { ..Dots.spec.game, phases: Dots.spec.game.phases.append(Game.custom({ name: "waits", turn: |w, x| (w, x), ready: |w, x, _| (w, x, False), run: |g, x, _| (g, x) })) },
+	start: Dots.spec.start,
+	show: Dots.spec.show,
+}
+
+# However a turn ends, the parts are back: the stage has its GPU objects, and the next turn runs.
+expect {
+	k0 = dots_after(3, Fake.ready(Dots.spec, Dots.start(64)))
+	arrival = Frame.decode(Fake.raw({ now_ns: Kits.begin_ns + 100 * 16666667, held: True, arrival: 7 }))
+	lost = { ..input(100), reports: [DeviceLost("gone")] }
+	refused = [97, 98, 99].fold(Fake.ready(held_spec, Dots.start(64)), |k, n| Kit.turn(held_spec, k, input(n)))
+	ends : List(DotsKit)
+	ends = [
+		refused,
+		Kit.turn(Dots.spec, { ..k0, status: Loading(0.5) }, input(100)),
+		Kit.turn(Dots.spec, { ..k0, status: Failed("x") }, input(100)),
+		Kit.turn(Dots.spec, k0, arrival),
+		Kit.turn(Dots.spec, k0, lost),
+		Kit.turn(Dots.spec, Kit.mode(k0, Paused), input(100)),
+		match Kit.reload(k0, Dots.spec, |_| Err(Broken)) {
+			Ok(k) => k
+			Err(Broken) => k0
+		},
+	]
+	Game.held(refused.game) and Game.tick(refused.game) == 0 and Kit.out(refused).commands.len() > 64 * 32 and ends.all(|k| Kit.installed(k) == Fake.parts and Kit.installed(Kit.turn(Dots.spec, { ..k, status: Ready }, input(101))) == Fake.parts)
 }
 
 # An arrival turn posts and draws nothing.
@@ -129,7 +162,7 @@ expect {
 	k0 = dots_after(5, Fake.ready(Dots.spec, Dots.start(64)))
 	saved = |game| if (game.user.score < 1000) Ok(Game.load(game, { user: Dots.start(10), events: game.events }, 40)) else Err(Broken)
 	loaded = match Kit.reload(k0, Dots.spec, saved) {
-		Ok(k) => (Game.tick(k.game), Kit.world(k).rocks.len(), k.stage.commands() == k0.stage.commands())
+		Ok(k) => (Game.tick(k.game), Kit.world(k).rocks.len(), Kit.out(k).commands == Kit.out(k0).commands)
 		Err(Broken) => (0, 0, False)
 	}
 	loaded == (40, 10, True) and Kit.reload(k0, Dots.spec, |_| Err(Broken)).is_err()
@@ -169,7 +202,7 @@ expect {
 	silent : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 	silent = { canvas: "board", picture: Dots.spec.picture, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show }
 	hit : U64, DotsKit, DotsKit -> Bool
-	hit = |n, a, b| n > 0 and (a.stage.commands() != b.stage.commands() or hit(n - 1, Kit.turn(Dots.spec, a, fire(100 - n)), Kit.turn(silent, b, fire(100 - n))))
+	hit = |n, a, b| n > 0 and (Kit.out(a).commands != Kit.out(b).commands or hit(n - 1, Kit.turn(Dots.spec, a, fire(100 - n)), Kit.turn(silent, b, fire(100 - n))))
 	hit(90, Fake.ready(Dots.spec, Dots.start(640)), Fake.ready(silent, Dots.start(640)))
 }
 
@@ -177,7 +210,8 @@ expect {
 expect {
 	k = dots_after(5, Fake.ready(Dots.spec, Dots.start(64)))
 	size = { width: 640, height: 360, scale: 1 }
-	{ stage, models, library, art, cells, .. } = k
+	{ library, art, .. } = k
+	{ stage, models, cells, .. } = k.parts.get()
 	speakers = Speakers.new({ voices: 4 }).on_port(Fake.port).begin(RoccoSound.clock(input(9), k.game, 20))
 	field = Field({ width: 640, height: 360 })
 	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size, device: KeyboardMouse, groups: 0, grounds: [] }).eye(field).sprites(1, k.game.user.ships).parts()
