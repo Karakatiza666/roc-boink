@@ -3048,6 +3048,25 @@ Model : { link : Str, state : Str }
 
 The system can show no feedback: the user can set haptics off, and a tablet often has no motor. The web targets have no `Mobile` module.
 
+### A game on Android
+
+A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes three more variables:
+
+| Variable | Value | Default |
+|---|---|---|
+| `ASSETS` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
+| `ORIENTATION` | A value of `android:screenOrientation`, such as `sensorLandscape` | `unspecified` |
+| `FULLSCREEN` | `1` hides the bars of the system. A swipe from the edge shows them for a moment | The bars show |
+
+```sh
+boink build --target=arm64glibc --opt=speed --output=game.a app.roc
+ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/android/apk.sh apk out arm64-v8a=game.a
+```
+
+An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 850 KB) and its licenses in `assets/licenses/boink-media.md`. Another app gets neither.
+
+A finger on the `<gpu-surface>` of the game is a touch in `Frame.Input.controls`, and the first finger is the pointer too. `data-control="N"` on an element of the page makes it the virtual button N. When the app goes to the background, the frame loop and the sound stop, and the saves are on the disk before the system can end the app. When the app comes back, the loop goes on with the same surface, also when the screen has another size. A phone call stops the sound until it ends.
+
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. To use your own, give the packaging step a PNG file for each:
@@ -3240,6 +3259,16 @@ sh <roc cache>/<hash>/ios/ios.sh link device app.a Notes.app --sign "Apple Devel
 `<roc cache>/<hash>` is the directory of the unpacked `roc-boink-ios` bundle in the Roc cache. The hash is in the platform URL of `app.roc`. `ios.sh` finds `boink` on the `PATH`, or at the path in `BOINK`.
 
 A device app is signed with the identity that you pass with `--sign`. Xcode makes that identity from your Apple ID, and it makes the provisioning profile that a device needs. The link does not add a profile. Without `--sign`, the device app is not signed. The other options of `link` (`--bundle-id`, `--name`, `--version`, `--build`, `--scheme`) are in the iOS part of [Ship a phone app to a store](#ios).
+
+A game also has these options of `link`:
+
+| Option | Sets | Without it |
+|---|---|---|
+| `--assets DIR` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
+| `--orientation landscape`, `portrait` or `all` | The sides of the phone that can be up | `all`, but not upside down |
+| `--fullscreen` | No status bar and no home indicator | The bars of the system |
+
+An app that calls `GpuDevice.open!`, or that uses `Asset`, `TextRaster`, `Audio` or `Saves`, gets the libraries for them, and their licenses in the folder `licenses/` of the app. Another app gets neither.
 
 The release bundle holds:
 
