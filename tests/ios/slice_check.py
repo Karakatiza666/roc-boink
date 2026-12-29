@@ -9,12 +9,15 @@ spec.loader.exec_module(normalize)
 
 
 def build_platform(body):
-    """The platform of the LC_BUILD_VERSION of a 64-bit Mach-O object, else None."""
+    """The platform of the version command of a 64-bit Mach-O object, else None."""
     n, at = struct.unpack_from("<I", body, 16)[0], 32
     for _ in range(n):
         cmd, size = struct.unpack_from("<II", body, at)
         if cmd == 0x32:
             return struct.unpack_from("<I", body, at + 8)[0]
+        # LC_VERSION_MIN_IPHONEOS: Rust writes it for a device with an old minimum.
+        if cmd == 0x25:
+            return 2
         at += size
     return None
 
