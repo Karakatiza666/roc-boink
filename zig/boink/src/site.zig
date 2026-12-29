@@ -72,7 +72,7 @@ pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "
 /// The other files of an add-on in `www/`, `<add-on>.<rest>`. In a site each has the hash of the
 /// `.js` file in its name (`audio.<h>.js`, `audio.<h>.mixer.wasm`), so the add-on can make its URL
 /// from its own.
-pub const addon_parts = [_][]const u8{ "audio.mixer.wasm", "audio.decode.wasm", "packs.decode.wasm" };
+pub const addon_parts = [_][]const u8{ "audio.mixer.wasm", "audio.decode.wasm", "packs.decode.wasm", "packs.heights.wasm" };
 
 /// The add-ons that only some apps need. A site has such an add-on when its wasm holds one of the
 /// marks. A mark is a text that a module of packages/core sends to the host.

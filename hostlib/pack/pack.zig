@@ -7,6 +7,7 @@
 //! To add a kind: write its decoder in a file of its own, add a row here and samples to
 //! `samples.zig`. The tests then check it with damaged input and on wasm.
 const std = @import("std");
+const root = @import("root");
 const lz = @import("lz.zig");
 pub const pixels = @import("pixels.zig");
 pub const picture = @import("picture.zig");
@@ -56,13 +57,26 @@ pub const Decoder = struct {
     decode: *const fn (memory: Scratch, in: []const u8, out: []u8) error{Damaged}!void,
 };
 
-pub const decoders = [_]Decoder{
+/// The kinds that a program can read: all, or those that its root file names in `pack_kinds`.
+pub const Kinds = enum { all, heights, without_heights };
+pub const kinds: Kinds = if (@hasDecl(root, "pack_kinds")) root.pack_kinds else .all;
+
+pub const decoders = switch (kinds) {
+    .all => most_decoders ++ heights_decoders,
+    .heights => heights_decoders,
+    .without_heights => most_decoders,
+};
+
+const heights_decoders = [_]Decoder{
+    .{ .kind = .heights, .version = heights.version, .scratch = heights.scratch, .decode = heights.decode },
+};
+
+const most_decoders = [_]Decoder{
     .{ .kind = .bytes, .version = 1, .scratch = always(@sizeOf(lz.Model)), .decode = decodeBytes },
     .{ .kind = .picture, .version = 1, .scratch = always(@sizeOf(picture.Work)), .decode = decodePicture },
     .{ .kind = .pixels, .version = pixels.version, .scratch = pixels.scratch, .decode = pixels.decode },
     .{ .kind = .mesh, .version = mesh.version, .scratch = mesh.scratch, .decode = mesh.decode },
     .{ .kind = .motion, .version = motion.version, .scratch = motion.scratch, .decode = motion.decode },
-    .{ .kind = .heights, .version = heights.version, .scratch = heights.scratch, .decode = heights.decode },
 };
 
 pub const head_bytes = 2;
