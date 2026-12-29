@@ -154,6 +154,16 @@ expect {
 	told(90, Fake.ready(Dots.spec, Dots.start(640)))
 }
 
+# A text of the page is told, so that the view reads the game again, also in a pause.
+expect {
+	heard : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	heard = { canvas: "board", picture: Dots.spec.picture, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show, told: |k, _| k }
+	mail = Frame.Arrivals.empty({}).answer({ tag: 0x8000_0003, stamp: 0, bytes: "ar".to_utf8() }).bytes()
+	text = Frame.decode({ fixed: Fake.fixed({ now_ns: Kits.begin_ns + 16666667, held: False, arrival: 0 }), events: [], readbacks: [], mail })
+	quiet = Kit.turn(heard, Kit.mode(Fake.ready(heard, Dots.start(64)), Paused), input(0))
+	Kit.out(quiet).changed.bitwise_and(0x8000_0000_0000_0000) == 0 and Kit.out(Kit.turn(heard, quiet, text)).changed.bitwise_and(0x8000_0000_0000_0000) != 0
+}
+
 # The game hears its hits: with no `sounds`, the lists of commands are other ones.
 expect {
 	silent : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)

@@ -457,7 +457,8 @@ Kit(w, a, ev, c) := {
 			status,
 			fault: fault_of(fault, i.reports),
 			paused,
-			told: !i.reports.is_empty() or paused != before,
+			# A text of the page changes what the view reads, also in a pause.
+			told: !i.reports.is_empty() or paused != before or (spec.?told.is_ok() and i.mail.told(False, |_, _| True)),
 			job,
 			kept,
 			loads,
