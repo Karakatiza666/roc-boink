@@ -2697,7 +2697,7 @@ fn packImage(b: *std.Build) *std.Build.Module {
     const image = b.createModule(.{ .root_source_file = b.path("hostlib/media/image.zig") });
     image.addIncludePath(b.path("hostlib/pack/libc"));
     image.addIncludePath(b.dependency("stb", .{}).path("."));
-    image.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = &.{ "-O2", "-fvisibility=hidden", "-fno-sanitize=undefined", "-DSTBI_NO_SIMD" } });
+    image.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = &.{ "-O2", "-fvisibility=hidden", "-fno-sanitize=undefined", "-DSTBI_NO_SIMD", "-DBOINK_IMAGE_GREY16" } });
     return image;
 }
 

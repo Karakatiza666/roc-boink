@@ -7,12 +7,14 @@
 //! | `bytes` | any bytes | a slice |
 //! | `mesh` | the number of models, the bytes of the vertices, of the skinned vertices and of the indices; for each model the vertices, the indices, 1 for a skin plus 2 for an order, and then the numbers of `mesh.Model` from `grid` on; the three blocks | the place and the length of the three slices, then their bytes, in which they overlap |
 //! | `picture`, role, effort | the width, the height and the levels of the texture; the first of its small levels, or 0; the texel where no file is, red in the lowest byte; the number of PNG or JPEG files; for each file the channels it gives (1 red, 2 green, 4 blue, 8 alpha), its left, top, width and height in the texture, and its length; the files | the length of the slice with the small levels, this slice, and the slice with all levels. For a file that is damaged, or no PNG or JPEG: only its number, from 0 |
+//! | `land` | see `land.zig` | see `land.zig` |
 //! | `motion`, effort | the number of models and of clips, the bytes of the keys, of the joints and of the skinned vertices; for each model and each clip the fields of `motion.Model` and `motion.Clip`; the three blocks | a slice |
 const std = @import("std");
 const pack = @import("pack.zig");
 const mesh = pack.mesh;
 const motion = pack.motion;
 const files = @import("files.zig");
+const land = @import("land.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Error = Allocator.Error || error{
@@ -27,7 +29,9 @@ const sources = [_][]const u8{
     @embedFile("blocks.zig"),
     @embedFile("coder.zig"),
     @embedFile("files.zig"),
+    @embedFile("heights.zig"),
     @embedFile("image"),
+    @embedFile("land.zig"),
     @embedFile("lz.zig"),
     @embedFile("mesh.zig"),
     @embedFile("motion.zig"),
@@ -45,12 +49,13 @@ const sources = [_][]const u8{
 /// The output is in `arena`, and so is what the encoder used.
 pub fn run(arena: Allocator, args: []const []const u8, input: []const u8) Error![]const u8 {
     if (args.len == 0) return error.Unknown;
-    const kind = std.meta.stringToEnum(enum { version, bytes, picture, mesh, motion }, args[0]) orelse return error.Unknown;
+    const kind = std.meta.stringToEnum(enum { version, bytes, picture, mesh, motion, land }, args[0]) orelse return error.Unknown;
     return switch (kind) {
         .version => version(arena),
         .bytes => pack.packBytes(arena, input),
         .mesh => packMesh(arena, input),
         .picture => packPicture(arena, input, if (args.len > 1) args[1] else "", try effortOf(pack.picture_write.Effort, args, 2)),
+        .land => land.run(arena, input),
         .motion => packMotion(arena, input, try effortOf(motion.Effort, args, 1)),
     };
 }
@@ -66,13 +71,13 @@ fn version(arena: Allocator) Error![]const u8 {
 }
 
 /// Takes numbers and blocks from the front of an input.
-const Input = struct {
+pub const Input = struct {
     rest: []const u8,
 
-    fn number(in: *Input) error{BadInput}!u32 {
+    pub fn number(in: *Input) error{BadInput}!u32 {
         return std.mem.readInt(u32, (try in.block(4))[0..4], .little);
     }
-    fn block(in: *Input, len: usize) error{BadInput}![]const u8 {
+    pub fn block(in: *Input, len: usize) error{BadInput}![]const u8 {
         if (len > in.rest.len) return error.BadInput;
         defer in.rest = in.rest[len..];
         return in.rest[0..len];
@@ -83,7 +88,7 @@ const Input = struct {
         return if (in.rest.len == 0) out else error.BadInput;
     }
     /// A list of this many items must be there.
-    fn check(in: *const Input, count: u32, size: usize) error{BadInput}!void {
+    pub fn check(in: *const Input, count: u32, size: usize) error{BadInput}!void {
         if (count > in.rest.len / size) return error.BadInput;
     }
     fn sizes3(in: *Input) error{BadInput}![3]u32 {
