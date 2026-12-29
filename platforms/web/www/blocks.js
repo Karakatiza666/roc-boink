@@ -154,13 +154,24 @@ function tileQueue(device) {
     };
   };
 
+  // A frame takes this many more tiles. The first of them do not wait, so a load of many small textures, one
+  // after another, does not take a frame for each.
+  let left = 0;
+  let frame = null;
+  let wake = () => {};
   const run = async (tools) => {
     running = true;
-    while (waiting.length) {
-      await tools.nextFrame(device);
-      const most = tools.draws() ? timer.tiles() : BATCH;
+    while (waiting.length || frame) {
+      if (!frame) {
+        left = tools.draws() ? timer.tiles() : BATCH;
+        frame = tools.nextFrame(device).then(() => (frame = null));
+      }
+      if (!waiting.length || !left) {
+        await (left ? Promise.race([frame, new Promise((done) => (wake = done))]) : frame);
+        continue;
+      }
       const batch = [];
-      while (waiting.length && batch.length < most) {
+      while (waiting.length && batch.length < left) {
         const w = waiting.shift();
         try {
           w.tile.check();
@@ -169,6 +180,7 @@ function tileQueue(device) {
           w.fail(e);
         }
       }
+      left -= batch.length;
       while (batch.length) {
         const some = batch.splice(0, SLOTS);
         try {
@@ -201,6 +213,7 @@ function tileQueue(device) {
     },
     write: (tile, tools) => new Promise((done, fail) => {
       waiting.push({ tile, done, fail });
+      wake();
       if (!running) run(tools);
     }),
   };
