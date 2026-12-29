@@ -56,7 +56,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | File | Made by |
 |---|---|
 | `roc-boink-runtime.js`, the browser runtime a page hosts | `scripts/release.sh` |
-| The 16 add-ons of the runtime (`roc-boink-router.js` to `roc-boink-saves.js`), for a hand-written page: its mount option `addons` names them. All are stripped of comments and indentation like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
+| The 17 add-ons of the runtime (`roc-boink-router.js` to `roc-boink-tape.js`), for a hand-written page: its mount option `addons` names them. All are stripped of comments and indentation like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
 | `manifest.json`: version, commit, Roc version, base URL, and the name, hash, file, URL, sha256 and size of every bundle, the runtime and the archives | `scripts/release.sh`; the platform and tools steps add their rows |
 | `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
 | `urls.txt`: one line for each bundle that an app header names, the name then the URL | `scripts/release.sh`; the platform steps add their rows |
@@ -91,6 +91,7 @@ These ten files are uploaded beside `roc-boink-runtime.js`. Each add-on is loade
 | `roc-boink-text.js` | The runtime, at the first call of core `TextRaster` (kind 149) | the wasm has `boink:core.TextRaster` |
 | `roc-boink-audio.js` | The runtime, at the first call of core `Audio` (kinds 153 to 156) | the wasm has `boink:core.Audio.open!` |
 | `roc-boink-saves.js` | The runtime, at the first call of core `Saves` (kind 159) | the wasm has `boink:core.Saves` |
+| `roc-boink-tape.js` | The page, before `mount`: it records the frame loop for core `Tape`. A hand-written page needs `await addons.tape()` | the wasm has `boink:core.Tape.take!` |
 
 `pages.js` and `js.js` are in `roc-boink-web` only, under `www/` and `dev/www/`, because only a site that `boink build` or `boink dev` makes uses them. `pages.js` is for a static export, and `js.js` starts the components of `.js` files. `scripts/release-stages.sh` fails when the bundle lacks a script of `platforms/web/www/`.
 

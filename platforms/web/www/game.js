@@ -59,6 +59,7 @@ const utf8 = new TextEncoder();
 const FIXED_WORDS = 200;
 const BASE_WORDS = 37;
 const DEVICES_PORT = 0x80000002;
+const PAGE_PORT = 0x80000003;
 // The passes of a list that get times: the most that one query set holds.
 const TIMED_PASSES = 2048;
 const text8 = new TextDecoder();
@@ -688,6 +689,13 @@ function loop(x, guarded, apply, env, s) {
   const hub = (env.root[Symbol.for('boink.services')] ??= {});
   hub.lost = (port, why) => report(s, 0x8006, [port], why);
   hub.behind = (port, depth) => s.reports.push(new Uint32Array([0x38007, port, depth]));
+  // `Frame.tell!` of core: a text of the page, which the next turn gets as mail.
+  hub.tell = (text) => {
+    s.mail.push(answer(PAGE_PORT, 0, L.frame, 200, utf8.encode(text)));
+    L.idle = false;
+    resume();
+    arrive();
+  };
   const ports = (hub.ports ??= new Map());
   if (devices && controls) ports.set(DEVICES_PORT, devices(canvas, env.root, controls));
   // One Post to its service: the answer is mail. With no open port, it is refused. A host service

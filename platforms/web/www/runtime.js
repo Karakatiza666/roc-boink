@@ -511,6 +511,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   const withPointer = (f) => (withPointer.p ??= addon('pointer').then((m) => (hooks = m.pointer({ root, signal: owned.signal, scan, handle, c, rectOf })), (e) => console.error(e.message))).then((h) => h && f(h));
   outPorts.set('boink.pointer', (v) => withPointer((p) => p.say(v)));
   outPorts.set('boink.scroll', (v) => lazyScroll(v));
+  // `Frame.tell!`, for the frame loop of game.js.
+  outPorts.set('boink.tell', (v) => root[Symbol.for('boink.services')]?.tell?.(v));
   // The lazy `{#each}` (WN3, docs/GUIDE.md "Lazy lists"). The engine mounts the rows at
   // places [start, end) of the list and keeps the row that holds the focus; the host owns the window,
   // and this is the web host of it. `lazyOp(record)` runs for each

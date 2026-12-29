@@ -215,8 +215,8 @@ taped_step = |w, _|
 			match t.fold(w, |g, raw, hash| reads_step({ ..g, seen: hash.to_u64() }, Frame.decode(raw))) {
 				Ok(g) => g
 				# `?? w` would keep `w`, and the fold would copy its lists.
-				Err(CutTurn(_)) => {
-					crash "taped: the tape is cut"
+				Err(_) => {
+					crash "taped: the tape is cut or damaged"
 				}
 			}
 		Err(_) => w
@@ -256,4 +256,4 @@ draw = |w, x|
 
 # Three turns that press and release keys.
 tape_bytes : List(U8)
-tape_bytes = [0x65706174.U32, 1, 20, 3, 0x00632F61, 44, 2, 0, 0, 0, 7, 0, 2, 5, 14, 9, 36, 1, 0, 0, 0, 8, 0, 14, 0, 36, 1, 0, 0, 0, 9, 0, 2, 6].fold([], |b, w| w.to_u64().append_le_bytes_to(b, 4) ?? [])
+tape_bytes = [116, 97, 112, 101, 2, 0, 0, 0, 1, 119, 0, 0, 3, 97, 47, 99, 38, 5, 1, 10, 28, 2, 5, 14, 7, 0, 0, 0, 2, 9, 8, 0, 0, 0, 11, 1, 1, 6, 9, 0, 0, 0]

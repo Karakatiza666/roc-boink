@@ -17,7 +17,8 @@ TapeStep :: [].{
 		dt = input.gap_ns.to_f32() / 1_000_000_000
 		p = c.pointer()
 		push = if (c.key_down(KeyD)) 40 else if (c.key_down(KeyA)) -40 else 0
-		speed = (w.speed * 0.99 + (push * dt + p.x / 3000) / (1 + p.y / 700)).abs().sqrt()
+		told = input.mail.told(w.speed, |old, text| if (text == "boost") old + 5 else old)
+		speed = (told * 0.99 + (push * dt + p.x / 3000) / (1 + p.y / 700)).abs().sqrt()
 		x = w.x + speed * dt * 7
 		y = (w.y * w.y + speed / 3).sqrt()
 		taps = if (c.key_pressed(Space)) w.taps + 1 else w.taps
