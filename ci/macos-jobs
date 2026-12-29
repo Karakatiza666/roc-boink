@@ -107,6 +107,8 @@
 #   media      files, sounds, saves, text and the devices of a game (scripts/macos.sh media): the typecheck, then
 #              tests/macos/devices on the test host with libboink_media.dylib (zig build macos-media): without the
 #              library, beside the program and in a Frameworks folder; a sound on the real device is a report
+#   game NAME  the games job: examples/NAME of the branch macos-ci-game of rocconstein as an app of the Mac
+#              (scripts/macos.sh games, tests/macos/games): it loads its assets and draws on Metal; a picture in log-games
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
 #              TextEdit as the control; undo and redo gate (TextEdit wrong: "harness", red), the Tabs are a report
 #   macrepro   RB1: on one runner, the release host and the platform bundle built twice at ONE path (build
@@ -226,3 +228,5 @@ release-bundle-upload
 keysprobe
 gpu
 media
+game dots
+game cove

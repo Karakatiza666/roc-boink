@@ -1,0 +1,25 @@
+<script lang="roc">
+import rocco.Kit
+import Dots
+
+Model : { kit : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue) }
+
+status : Kit(w, a, ev, c) -> Str
+status = |k|
+	match k.status {
+		Loading(_) => "loading"
+		Ready => if (k.fault != "") k.fault else "ready"
+		Failed(why) => "failed: ${why}"
+	}
+
+play : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue) -> Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+play = |k| if (k.paused) k.mode(Run) else k.play(Dots.spec, Dots.start(Play, k.world().dice))
+</script>
+
+<vstack spacing={4}>
+	<gpu-surface id="dots" name="dots" width={Fixed(960)} height={Fixed(540)} />
+	<text id="status">{status(kit)}</text>
+	{#if kit.status == Ready and Dots.menu_open(kit)}
+		<button onclick={|_| kit = play(kit)}>play</button>
+	{/if}
+</vstack>

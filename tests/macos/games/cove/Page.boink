@@ -1,0 +1,21 @@
+<script lang="roc">
+import rocco.Kit
+import Signals
+import World
+
+Model : { kit : Kit(World.W, Signals.Act, Signals.Ev, Signals.Cue) }
+
+status : Kit(w, a, ev, c) -> Str
+status = |k|
+	match k.status {
+		Loading(_) => "loading"
+		Ready => if (k.fault != "") k.fault else "ready"
+		Failed(why) => "failed: ${why}"
+	}
+</script>
+
+<vstack spacing={4}>
+	<gpu-surface id="cove" name="cove" width={Fixed(960)} height={Fixed(540)} />
+	<text id="status">{status(kit)}</text>
+	<text id="loot">{"coins ${kit.game.user.loot.to_str()}"}</text>
+</vstack>
