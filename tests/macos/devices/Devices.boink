@@ -93,7 +93,7 @@ sound! = |io| {
 
 text! : Io(Model) => Try(Str, Asset.Error)
 text! = |io| {
-	sheet = TextRaster.raster!(io, { family: "sans-serif", weight: 400, px: 32, spread: 4, ink: Field, texts: ["A", " ", "AB"], pairs: [] })?
+	sheet = TextRaster.raster!(io, { family: "sans-serif", weight: 400, px: 32, spread: 4, ink: Field, texts: ["A", " ", "AB"], pairs: [{ left: "H", right: "H" }, { left: "A", right: "V" }] })?
 	bytes = Asset.bytes!(io, sheet.pixels)?
 	Asset.close!(io, sheet.pixels.file)
 	size = sheet.width.to_u64() * sheet.height.to_u64()
@@ -102,8 +102,13 @@ text! = |io| {
 			Ok(g) => g.w > 8 and g.h > 8
 			Err(_) => Bool.False
 		}
+	kerned =
+		match sheet.kerns {
+			[k] => k.left == "A" and k.right == "V" and k.advance < 0 and k.advance > -16
+			_ => Bool.False
+		}
 	inside = bytes.fold(Bool.False, |any, b| any or b > 128)
-	Ok("text ${sheet.glyphs.len().to_str()} A ${yes(ink(0))} space ${yes(ink(1))} AB ${yes(ink(2))} pixels ${yes(bytes.len() == size and inside)} height ${yes(sheet.ascent > 16 and sheet.descent > 0)}")
+	Ok("text ${sheet.glyphs.len().to_str()} A ${yes(ink(0))} space ${yes(ink(1))} AB ${yes(ink(2))} pixels ${yes(bytes.len() == size and inside)} height ${yes(sheet.ascent > 16 and sheet.descent > 0)} AV closer ${yes(kerned)}")
 }
 
 font! : Str -> (Io(Model) => Try(Str, Asset.Error))

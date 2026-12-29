@@ -591,6 +591,14 @@ final class StepRun {
             // run loop runs until three refreshes came, at most 5 s.
             guard w.count == 1 else { throw Stop.bad }
             out.put(host.frames.awaitRefreshes(3, seconds: 5) ? "frame-link: 3 refreshes\n" : "frame-link: no refresh\n")
+        case "picture":
+            // `picture NAME COLOURS` (as linux_host.zig): the last picture of a surface with no layer.
+            guard w.count == 3, let least = UInt32(w[2]) else { throw Stop.bad }
+            let name = Array(w[1].utf8)
+            var colours: UInt32 = 0
+            let size = boink_engine_test_picture(name, name.count, ProcessInfo.processInfo.environment["BOINK_PICTURE"] ?? "/dev/null", &colours)
+            FileHandle.standardError.write(Data("picture \(w[1]): \(colours) colours\n".utf8))
+            out.put("picture \(w[1]): \(size >> 32)x\(size & 0xffff_ffff), \(colours >= least ? "drawn" : "empty")\n")
         case "gpu-surface":
             // `gpu-surface NAME W H`, `NAME size W H`, `NAME gone` (as linux_host.zig): a surface with no layer.
             guard w.count >= 3, w.count <= 5 else { throw Stop.bad }

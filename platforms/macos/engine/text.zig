@@ -31,21 +31,21 @@ pub const Done = struct {
     }
 };
 
-pub const Raster = struct { family: []const u8, weight: u32, px: u32, spread: u32, colour: bool, texts: []const u8 };
+pub const Raster = struct { family: []const u8, weight: u32, px: u32, spread: u32, colour: bool, pairs: []const u8 = "", texts: []const u8 };
 
 pub const Job = union(enum) {
     font: struct { family: []const u8, bytes: []const u8 },
     raster: Raster,
 
-    /// The request of `raster!`: `spec` is "WEIGHT PX SPREAD INK" and `texts` have a 0 byte between
-    /// two. Null: a bad `spec`.
-    pub fn ofRaster(family: []const u8, spec: []const u8, texts: []const u8) ?Job {
+    /// The request of `raster!`: `spec` is "WEIGHT PX SPREAD INK", `pairs` the left and the right of each
+    /// pair with a 1 byte between two, and `texts` have a 0 byte between two. Null: a bad `spec`.
+    pub fn ofRaster(family: []const u8, spec: []const u8, pairs: []const u8, texts: []const u8) ?Job {
         var words = std.mem.splitScalar(u8, spec, ' ');
         const weight = number(words.next(), 1, 1000) orelse return null;
         const px = number(words.next(), 1, sheets.max_side) orelse return null;
         const spread = number(words.next(), 0, sheets.max_side) orelse return null;
         const ink = std.meta.stringToEnum(enum { field, colour }, words.rest()) orelse return null;
-        return .{ .raster = .{ .family = family, .weight = weight, .px = px, .spread = spread, .colour = ink == .colour, .texts = texts } };
+        return .{ .raster = .{ .family = family, .weight = weight, .px = px, .spread = spread, .colour = ink == .colour, .pairs = pairs, .texts = texts } };
     }
 
     fn number(word: ?[]const u8, least: u32, most: u32) ?u32 {
@@ -54,31 +54,32 @@ pub const Job = union(enum) {
     }
 
     fn dupe(j: Job, gpa: std.mem.Allocator) !Job {
-        const a, const b = j.slices();
+        const a, const b, const p = j.slices();
         const x = try gpa.dupe(u8, a);
         errdefer gpa.free(x);
         const y = try gpa.dupe(u8, b);
+        errdefer gpa.free(y);
+        const z = try gpa.dupe(u8, p);
         var copy = j;
         switch (copy) {
             .font => |*f| f.* = .{ .family = x, .bytes = y },
             .raster => |*r| {
                 r.family = x;
                 r.texts = y;
+                r.pairs = z;
             },
         }
         return copy;
     }
 
     fn free(j: Job, gpa: std.mem.Allocator) void {
-        const a, const b = j.slices();
-        gpa.free(a);
-        gpa.free(b);
+        for (j.slices()) |s| gpa.free(s);
     }
 
-    fn slices(j: Job) struct { []const u8, []const u8 } {
+    fn slices(j: Job) [3][]const u8 {
         return switch (j) {
-            .font => |f| .{ f.family, f.bytes },
-            .raster => |r| .{ r.family, r.texts },
+            .font => |f| .{ f.family, f.bytes, "" },
+            .raster => |r| .{ r.family, r.texts, r.pairs },
         };
     }
 };
@@ -205,11 +206,38 @@ fn raster(gpa: std.mem.Allocator, host: *const Host, r: Raster) !Done {
         const row = bytes * g.w;
         for (0..g.h) |y| @memcpy(pixels[bytes * (size[0] * (g.y + y) + g.x) ..][0..row], g.pixels[row * y ..][0..row]);
     }
-    return .{ .sheet = try sheets.wire(gpa, size, ascent, descent, glyphs.items), .pixels = pixels };
+    const sheet = try sheets.wire(gpa, size, ascent, descent, glyphs.items);
+    defer gpa.free(sheet);
+    const kerns = try kerning(gpa, host, &font, r.pairs);
+    defer gpa.free(kerns);
+    return .{ .sheet = try std.mem.concat(gpa, u8, &.{ sheet, kerns }), .pixels = pixels };
+}
+
+/// The kerning of each pair in pixels, an F32 each. 0 for one that the host cannot measure.
+fn kerning(gpa: std.mem.Allocator, host: *const Host, font: *const Font, pairs: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var at: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, pairs, at, 1)) |between| {
+        const end = std.mem.indexOfScalarPos(u8, pairs, between + 1, 1) orelse pairs.len;
+        const pair = pairs[at..end];
+        var advance: f32 = 0;
+        if (host.measure(font, pair.ptr, pair.len, &advance) == 0 or !std.math.isFinite(advance)) advance = 0;
+        var word: [4]u8 = undefined;
+        std.mem.writeInt(u32, &word, @bitCast(advance), .little);
+        try out.appendSlice(gpa, &word);
+        if (end == pairs.len) break;
+        at = end + 1;
+    }
+    return out.toOwnedSlice(gpa);
 }
 
 /// One line: the box of its ink with `spread` around it.
-fn glyphOf(gpa: std.mem.Allocator, host: *const Host, font: *const Font, r: Raster, line: []const u8, canvas: *std.ArrayList(u8)) !sheets.Glyph {
+fn glyphOf(gpa: std.mem.Allocator, host: *const Host, font: *const Font, r: Raster, text: []const u8, canvas: *std.ArrayList(u8)) !sheets.Glyph {
+    // A byte 1 has no picture, and `measure` takes it for a pair.
+    const line = try gpa.dupe(u8, text);
+    defer gpa.free(line);
+    std.mem.replaceScalar(u8, line, 1, ' ');
     var advance: f32 = 0;
     if (host.measure(font, line.ptr, line.len, &advance) == 0 or !std.math.isFinite(advance)) return error.Host;
     // Room around the line for ink that goes past the pen.
@@ -282,7 +310,8 @@ fn inkOf(rgba: []const u8, width: u32) ?Ink {
 // ---------------------------------------------------------------- tests
 
 /// A text engine whose font has square letters: `a` to `z` are `px` / 2 wide and high on the baseline,
-/// a space has no ink, `*` is a pixel of half red, `!` fails, `<` starts 3 pixels before the pen.
+/// a space has no ink, `*` is a pixel of half red, `!` fails, `<` starts 3 pixels before the pen. The pair `A`, `V` has a
+/// kerning of -`px` / 8, and `!` with another cannot be measured (its number is wrong).
 pub const fake: Host = .{ .add = &fakeAdd, .metrics = &fakeMetrics, .measure = &fakeMeasure, .draw = &fakeDraw };
 
 fn fakeAdd(_: [*]const u8, _: usize, bytes: [*]const u8, len: usize) callconv(.c) u32 {
@@ -295,7 +324,12 @@ fn fakeMetrics(font: *const Font, ascent: *f32, descent: *f32) callconv(.c) u32 
     return @intFromBool(font.family_len > 0);
 }
 
-fn fakeMeasure(font: *const Font, _: [*]const u8, len: usize, advance: *f32) callconv(.c) u32 {
+fn fakeMeasure(font: *const Font, text: [*]const u8, len: usize, advance: *f32) callconv(.c) u32 {
+    if (std.mem.indexOfScalar(u8, text[0..len], 1) != null) {
+        const works = text[0] != '!';
+        advance.* = if (!works) 5 else if (std.mem.eql(u8, text[0..len], "A\x01V")) -@as(f32, @floatFromInt(font.px)) / 8 else 0;
+        return @intFromBool(works);
+    }
     advance.* = @floatFromInt(len * font.px);
     return 1;
 }
@@ -334,7 +368,7 @@ fn realAt(b: []const u8, i: usize) f32 {
 }
 
 test "a sheet of fields: boxes, places and the pixels" {
-    const job = Job.ofRaster("Fira Sans, serif", "700 8 2 field", "a\x00 \x00<b").?;
+    const job = Job.ofRaster("Fira Sans, serif", "700 8 2 field", "", "a\x00 \x00<b").?;
     var d = run(tt.allocator, &fake, job);
     defer d.deinit(tt.allocator);
     try tt.expectEqual(200, d.status);
@@ -359,14 +393,38 @@ test "a sheet of fields: boxes, places and the pixels" {
     try tt.expectEqual(-5, realAt(d.sheet, a + 14 + 4));
 }
 
+test "the kerning of the pairs is after the glyphs" {
+    const cases = [_]struct { []const u8, []const f32 }{
+        .{ "", &.{} },
+        .{ "A\x01V", &.{-1} },
+        .{ "a\x01b\x01A\x01V\x01\x01A\x01!\x01a", &.{ 0, -1, 0, 0 } },
+        // A left with no right is no pair.
+        .{ "A\x01V\x01A", &.{-1} },
+        .{ "A", &.{} },
+    };
+    for (cases) |case| {
+        const pairs, const want = case;
+        var d = run(tt.allocator, &fake, Job.ofRaster("x", "400 8 0 field", pairs, "a").?);
+        defer d.deinit(tt.allocator);
+        try tt.expectEqual(4 * (5 + 7 + want.len), d.sheet.len);
+        for (want, 12..) |w, i| try tt.expectEqual(w, realAt(d.sheet, i));
+    }
+}
+
+test "a text with a byte 1 is a text and not a pair" {
+    var d = run(tt.allocator, &fake, Job.ofRaster("x", "400 8 0 field", "", "A\x01V").?);
+    defer d.deinit(tt.allocator);
+    try tt.expectEqual(24, realAt(d.sheet, 11));
+}
+
 test "a sheet of colours has straight alpha" {
-    var d = run(tt.allocator, &fake, Job.ofRaster("x", "400 8 0 colour", "*").?);
+    var d = run(tt.allocator, &fake, Job.ofRaster("x", "400 8 0 colour", "", "*").?);
     defer d.deinit(tt.allocator);
     try tt.expectEqualSlices(u8, &.{ 128, 0, 0, 128 }, d.pixels);
 }
 
 test "texts with no ink" {
-    var d = run(tt.allocator, &fake, Job.ofRaster("x", "400 8 3 field", "").?);
+    var d = run(tt.allocator, &fake, Job.ofRaster("x", "400 8 3 field", "", "").?);
     defer d.deinit(tt.allocator);
     try tt.expectEqual([3]u32{ 1, 1, 1 }, .{ wordAt(d.sheet, 0), wordAt(d.sheet, 1), wordAt(d.sheet, 4) });
     try tt.expectEqualSlices(u8, &.{0}, d.pixels);
@@ -382,20 +440,20 @@ test "failures and limits" {
         .{ "x", "400 8 1500 field", "a\x00a", 9 },
     }) |case| {
         const family, const spec, const texts, const status = case;
-        var d = run(tt.allocator, &fake, Job.ofRaster(family, spec, texts).?);
+        var d = run(tt.allocator, &fake, Job.ofRaster(family, spec, "", texts).?);
         defer d.deinit(tt.allocator);
         try tt.expectEqual(status, d.status);
         try tt.expect(d.why.len > 0 and d.pixels.len == 0);
     }
     for ([_][]const u8{ "", "0 8 0 field", "1001 8 0 field", "400 0 0 field", "400 8193 0 field", "400 8 -1 field", "400 8 8193 field", "400 8 0", "400 8 0 ink", "400 8 0 field x", "400 x 0 field" }) |spec| {
-        try tt.expectEqual(null, Job.ofRaster("x", spec, "a"));
+        try tt.expectEqual(null, Job.ofRaster("x", spec, "", "a"));
     }
 }
 
 test "out of memory at any allocation" {
     try tt.checkAllAllocationFailures(tt.allocator, struct {
         fn f(gpa: std.mem.Allocator) !void {
-            var d = run(gpa, &fake, Job.ofRaster("x", "400 8 2 field", "a\x00b*").?);
+            var d = run(gpa, &fake, Job.ofRaster("x", "400 8 2 field", "A\x01V", "a\x00b*").?);
             defer d.deinit(gpa);
             if (d.status == 8) return error.OutOfMemory;
         }

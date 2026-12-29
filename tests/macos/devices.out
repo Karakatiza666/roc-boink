@@ -243,7 +243,7 @@
       (button "no font")
       (button "post")
       (button "show"))
-    (text :id "shown" "text 3 A yes space no AB yes pixels yes height yes")))
+    (text :id "shown" "text 3 A yes space no AB yes pixels yes height yes AV closer yes")))
 > frame 1000
 = | views 0 calls 0 blocks 1
 > input focus 0 1

@@ -3,6 +3,8 @@
 # (macos-gpu-test, SwiftShader) and the macOS runner (scripts/macos.sh gpu, Metal).
 start
 gpu-surface pic 64 32
+# No task has opened it, so it has no picture.
+picture pic 1
 click button "setup"
 await-work
 dump

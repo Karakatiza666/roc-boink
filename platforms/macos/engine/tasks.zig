@@ -1361,6 +1361,42 @@ pub fn gpuWaitWake(ms: u64) u32 {
     return 1;
 }
 
+/// `boink_engine_test_picture` (boink_engine_test.h).
+pub fn gpuPicture(name: []const u8, path: [*:0]const u8, colours: *u32) u64 {
+    colours.* = 0;
+    if (!gpu_on) return 0;
+    const g = gpu_svc orelse return 0;
+    const t = gpuTable().?;
+    const ticket = t.screen(g, name.ptr, name.len);
+    if (ticket == 0) return 0;
+    var a: gpu_api.Answer = .{};
+    var waited: u32 = 0;
+    while (t.take(g, ticket, &a) == 0) : (waited += 1) {
+        if (waited == 30_000) {
+            t.cancel(g, ticket);
+            return 0;
+        }
+        _ = std.c.nanosleep(&.{ .sec = 0, .nsec = std.time.ns_per_ms }, null);
+    }
+    defer t.drop(g, &a);
+    const size: [2]usize = .{ @intCast(a.num >> 32), @intCast(a.num & 0xffff_ffff) };
+    if (a.status != 200 or a.body_len != 4 * size[0] * size[1]) return 0;
+    const file = std.c.fopen(path, "wb") orelse return 0;
+    defer _ = std.c.fclose(file);
+    var buf: [64]u8 = undefined;
+    const head = std.fmt.bufPrint(&buf, "P6\n{d} {d}\n255\n", .{ size[0], size[1] }) catch unreachable;
+    _ = std.c.fwrite(head.ptr, 1, head.len, file);
+    var seen: std.StaticBitSet(4096) = .empty;
+    var at: usize = 0;
+    while (at < a.body_len) : (at += 4) {
+        const bgr = a.body.?[at..][0..3];
+        _ = std.c.fwrite(&[3]u8{ bgr[2], bgr[1], bgr[0] }, 1, 3, file);
+        seen.set(@as(usize, bgr[2] >> 4) << 8 | @as(usize, bgr[1] >> 4) << 4 | bgr[0] >> 4);
+    }
+    colours.* = @intCast(seen.count());
+    return a.num;
+}
+
 /// `boink_engine_gpu_surface` (main thread): `what` 0 the element `name` is laid out with
 /// `native` (null: no window, an offscreen screen) at `w` x `h` device pixels, 1 its new size,
 /// 2 it goes: this returns when the GPU thread has let go of `native`.
@@ -1468,6 +1504,8 @@ fn textCall(i: *Info, num: u64, text: []const u8, body: []const u8) Answer {
     var fields = std.mem.splitScalar(u8, text, '\t');
     const family = fields.first();
     const spec = fields.next() orelse "";
+    _ = fields.next(); // the mark
+    const pairs = fields.rest();
     // `font!` names a slice of a file: its bytes come first.
     var bytes: ?Answer = null;
     defer if (bytes) |b| dropAnswer(b);
@@ -1481,7 +1519,7 @@ fn textCall(i: *Info, num: u64, text: []const u8, body: []const u8) Answer {
     const job: text_mod.Job = if (bytes) |b|
         .{ .font = .{ .family = family, .bytes = b.body.items() } }
     else
-        text_mod.Job.ofRaster(family, spec, body) orelse return answer(9, 0, spec);
+        text_mod.Job.ofRaster(family, spec, pairs, body) orelse return answer(9, 0, spec);
     const ticket = text_mod.start(gpa, host, job, &libraryWake) orelse return answer(8, 0, "no thread to draw text");
     var w = libraryPark(.{ .ticket = ticket, .of = .text, .task = i.id }) orelse return answer(2, 0, "");
     defer w.sheet.deinit(gpa);

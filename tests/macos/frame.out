@@ -2,6 +2,9 @@
 = TEMPLATE 1 PROTO 14 ATTRDEF 4 HANDLER 5 CLONE 1 TEXT 1 ATTR 3 | views 8 calls 4 blocks 1
 > gpu-surface pic 64 32
 = | views 0 calls 0 blocks 1
+> picture pic 1
+picture pic: 0x0, empty
+= | views 0 calls 0 blocks 1
 > click button "setup"
 = | views 0 calls 0 blocks 1 tasks 1
   @0 t1 start
