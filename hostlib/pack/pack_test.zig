@@ -5,6 +5,12 @@ const samples = @import("samples.zig");
 const testing = std.testing;
 const fuzz_rounds = @import("options").fuzz_rounds;
 
+test {
+    _ = @import("mesh_test.zig");
+    _ = @import("motion_test.zig");
+    _ = @import("nibble.zig");
+}
+
 test "bytes come back" {
     const gpa = testing.allocator;
     var prng: std.Random.DefaultPrng = .init(7);

@@ -10,6 +10,8 @@ const std = @import("std");
 const lz = @import("lz.zig");
 pub const picture = @import("picture.zig");
 pub const picture_write = @import("picture_write.zig");
+pub const mesh = @import("mesh.zig");
+pub const motion = @import("motion.zig");
 
 /// The numbers are in the packs. Do not change or reuse one.
 pub const Kind = enum(u8) {
@@ -53,6 +55,8 @@ pub const Decoder = struct {
 pub const decoders = [_]Decoder{
     .{ .kind = .bytes, .version = 1, .scratch = always(@sizeOf(lz.Model)), .decode = decodeBytes },
     .{ .kind = .picture, .version = 1, .scratch = always(@sizeOf(picture.Work)), .decode = decodePicture },
+    .{ .kind = .mesh, .version = mesh.version, .scratch = mesh.scratch, .decode = mesh.decode },
+    .{ .kind = .motion, .version = motion.version, .scratch = motion.scratch, .decode = motion.decode },
 };
 
 pub const head_bytes = 2;
@@ -121,4 +125,17 @@ pub fn packPicture(gpa: std.mem.Allocator, rgba: []const u8, width: u32, height:
     const body = try picture_write.encode(gpa, rgba, width, height, levels, role, effort);
     defer gpa.free(body);
     return wrap(gpa, .picture, 1, body);
+}
+
+/// The slices of the vertices, the skinned vertices and the indices. They overlap, and have their heads.
+pub fn packMesh(gpa: std.mem.Allocator, vertices: []const u8, skinned: []const u8, indices: []const u8, models: []const mesh.Model) (std.mem.Allocator.Error || error{Unfit})!mesh.Slices {
+    return mesh.encode(gpa, vertices, skinned, indices, models);
+}
+
+/// The keys of the clips. The joints and the skinned vertices, as the pack has them, give the error that a
+/// player sees.
+pub fn packMotion(gpa: std.mem.Allocator, keys: []const u8, joints: []const u8, skinned: []const u8, models: []const motion.Model, clips: []const motion.Clip, effort: motion.Effort) (std.mem.Allocator.Error || error{Unfit})![]u8 {
+    const body = try motion.encode(gpa, keys, joints, skinned, models, clips, effort);
+    defer gpa.free(body);
+    return wrap(gpa, .motion, motion.version, body);
 }

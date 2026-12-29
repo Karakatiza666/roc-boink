@@ -15,8 +15,8 @@ const least = 4;
 /// The frequencies of 16 symbols: the mean of an estimate that learns fast and one that learns
 /// slowly. Each has the sum of the symbols before `i` at place `i`.
 pub const Sym = struct {
-    fast: V = even,
-    slow: V = even,
+    fast: V align(16) = even,
+    slow: V align(16) = even,
     n: u8 = 0,
 
     const even: V = blk: {
@@ -276,6 +276,46 @@ pub inline fn num(c: anytype, m: *Num, ctx: u32, v: i32) i32 {
     const s: i32 = @bitCast(r);
     return if (head & 1 == 1) -%s else s;
 }
+
+/// A number in parts of 7 bits, the lowest first.
+pub fn readVar(in: []const u8, at: *usize) error{Damaged}!u32 {
+    var v: u32 = 0;
+    for (0..5) |i| {
+        if (at.* == in.len) return error.Damaged;
+        const b = in[at.*];
+        at.* += 1;
+        v |= std.math.shlExact(u32, b & 127, @intCast(7 * i)) catch return error.Damaged;
+        if (b < 128) return v;
+    }
+    return error.Damaged;
+}
+
+pub fn putVar(gpa: std.mem.Allocator, out: *std.ArrayList(u8), v: usize) std.mem.Allocator.Error!void {
+    var x = v;
+    while (x > 127) : (x >>= 7) try out.append(gpa, @intCast(x & 127 | 128));
+    try out.append(gpa, @intCast(x));
+}
+
+/// The whole part of the root. The floating point only finds a start, so each machine has the same result.
+pub fn root(x: u64) u64 {
+    var r: u64 = @intFromFloat(@sqrt(@as(f64, @floatFromInt(x))));
+    r = @min(r, 0xffff_ffff);
+    while (r * r > x) r -= 1;
+    while (r < 0xffff_ffff and (r + 1) * (r + 1) <= x) r += 1;
+    return r;
+}
+
+/// Hands out parts of the scratch memory.
+pub const Room = struct {
+    bytes: []align(16) u8,
+    at: usize = 0,
+
+    pub fn take(r: *Room, comptime T: type, n: usize) []T {
+        const from = std.mem.alignForward(usize, r.at, 16);
+        r.at = from + n * @sizeOf(T);
+        return @alignCast(std.mem.bytesAsSlice(T, r.bytes[from..r.at]));
+    }
+};
 
 test "numbers come back, and the price is the length" {
     const gpa = std.testing.allocator;
