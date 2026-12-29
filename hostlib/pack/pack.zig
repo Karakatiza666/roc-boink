@@ -8,7 +8,7 @@
 //! `samples.zig`. The tests then check it with damaged input and on wasm.
 const std = @import("std");
 const lz = @import("lz.zig");
-const pixels = @import("pixels.zig");
+pub const pixels = @import("pixels.zig");
 pub const picture = @import("picture.zig");
 pub const picture_write = @import("picture_write.zig");
 pub const texture = @import("texture.zig");

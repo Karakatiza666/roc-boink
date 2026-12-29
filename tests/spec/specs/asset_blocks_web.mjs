@@ -48,6 +48,9 @@ const cases = [
   { format: 'Astc4x4', feature: 'texture-compression-astc', picture: 'leaves', channels: 4, mean: [11.0, 38.4, 55.0, 18.5, 4.9, 15.0, 38.7, 27.1, 0.3], worst: [80, 172, 223, 91, 14, 30, 39, 7, 0] },
   { format: 'Bc5', feature: 'texture-compression-bc', picture: 'bumps', channels: 2, mean: [2.5, 3.9, 4.0, 6.7, 2.0, 0, 0, 0, 0], worst: [10, 8, 7, 7, 2, 0, 0, 0, 0] },
   { format: 'EacRg11', feature: 'texture-compression-etc2', picture: 'bumps', channels: 2, mean: [2.5, 4.4, 5.5, 6.9, 5.0, 0, 0, 0, 0], worst: [9, 12, 8, 7, 5, 0, 0, 0, 0] },
+  // Patches of 5 x 7 texels in 20 colours, a slice with no loss (kind 3). The corners of four colours are its worst blocks.
+  { format: 'Bc7', feature: 'texture-compression-bc', picture: 'drawing', channels: 4, mean: [35.0, 187.6, 572.3, 422.7, 166.7, 42.5, 12.5, 0.7, 0.5], worst: [2100, 2338, 1902, 827, 265, 52, 12, 0, 0] },
+  { format: 'Astc4x4', feature: 'texture-compression-astc', picture: 'drawing', channels: 4, mean: [35.8, 194.1, 586.8, 425.2, 168.1, 43.4, 14.1, 0.8, 0.3], worst: [2111, 2353, 1902, 829, 266, 53, 14, 0, 0] },
   { format: 'Rgba8', picture: 'leaves', channels: 4 },
 ];
 const near = (got, cpu) => Math.sqrt(got) <= 1.02 * Math.sqrt(cpu) + 0.5;
@@ -72,7 +75,7 @@ const made = await page.evaluate(async ({ cases, width, height, count, draws }) 
   for (let l = 0; l < count; l++) size += 4 * side(width, l) * side(height, l);
 
   const files = {};
-  for (const name of ['leaves', 'bumps']) {
+  for (const name of ['leaves', 'bumps', 'drawing']) {
     const bytes = new Uint8Array(await (await fetch(`/pictures/${name}.pack`)).arrayBuffer());
     files[name] = { bytes, id: (await h(143, 1, '', bytes))[3], texels: await unpack(bytes, size) };
   }
@@ -166,12 +169,12 @@ const made = await page.evaluate(async ({ cases, width, height, count, draws }) 
 console.log(`ADAPTER ${made.adapter}`);
 cases.forEach((c, i) => {
   const r = made.results[i];
-  if (r.skip) return console.log(`SKIP ${c.format}: not on this device`);
-  check(r.answers.every((a) => a.startsWith('200')), `${c.format}: two uploads at once (${r.answers.join('; ')})`);
+  if (r.skip) return console.log(`SKIP ${c.format} ${c.picture}: not on this device`);
+  check(r.answers.every((a) => a.startsWith('200')), `${c.format} ${c.picture}: two uploads at once (${r.answers.join('; ')})`);
   // RGBA8 has no blocks, and keeps each texel.
   const ok = r.levels.every((l, k) => (c.mean ? near(l.mean, c.mean[k]) && near(l.worst, c.worst[k]) : l.worst === 0));
-check(ok, `${c.format}: a mean error of ${r.levels.map((l) => l.mean.toFixed(1)).join(', ')}, and in the worst block ${r.levels.map((l) => l.worst.toFixed(0)).join(', ')}`);
-  if (process.env.OUT) writeFileSync(path.join(process.env.OUT, `${c.format}.rgba`), Buffer.concat([Buffer.from(new Uint32Array([width, height]).buffer), Buffer.from(r.texels)]));
+  check(ok, `${c.format} ${c.picture}: a mean error of ${r.levels.map((l) => l.mean.toFixed(1)).join(', ')}, and in the worst block ${r.levels.map((l) => l.worst.toFixed(0)).join(', ')}`);
+  if (process.env.OUT) writeFileSync(path.join(process.env.OUT, `${c.format}.${c.picture}.rgba`), Buffer.concat([Buffer.from(new Uint32Array([width, height]).buffer), Buffer.from(r.texels)]));
 });
 if (made.refused.length) {
   const [size, count_, head, stopped, cut] = made.refused;

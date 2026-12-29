@@ -189,7 +189,17 @@ fn word(arena: Allocator, n: usize) Allocator.Error![]const u8 {
 }
 
 fn packTexels(arena: Allocator, rgba: []const u8, width: u32, height: u32, levels: u32, loss: ?pack.picture_write.Role, effort: pack.picture_write.Effort) Error![]const u8 {
-    return if (loss) |r| pack.packPicture(arena, rgba, width, height, levels, r, effort) else pack.packPixels(arena, rgba, width, height, @intCast(levels), true);
+    const role = loss orelse return pack.packPixels(arena, rgba, width, height, @intCast(levels), true);
+    const coded = try pack.packPicture(arena, rgba, width, height, levels, role, effort);
+    if (effort == .quick) return coded;
+    // A picture with few colours, as many models have, is often smaller without loss.
+    const texels = try arena.dupe(u8, rgba);
+    if (role == .normal) for (std.mem.bytesAsSlice([4]u8, texels)) |*t| {
+        t[2] = 255;
+        t[3] = 255;
+    };
+    const exact = try pack.packPixels(arena, texels, width, height, @intCast(levels), role == .colour);
+    return if (exact.len <= coded.len) exact else coded;
 }
 
 fn packMotion(arena: Allocator, input: []const u8, effort: motion.Effort) Error![]const u8 {
