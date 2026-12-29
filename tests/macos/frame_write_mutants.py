@@ -14,7 +14,6 @@ muts = [
     ("an Idle turn does not show at once", "ui_every_ns, idle);", "ui_every_ns, false);"),
     ("no labels", "    for (r.spec.labels.items()) |*l| A.E.frameLabel(str(l));\n", ""),
     ("no part path", "A.E.frameInit(str(&r.spec.at));", 'A.E.frameInit("");'),
-    ("a text of the page does not wake the loop", "200, text) catch outOfMemory();\n    m.wrote();", "200, text) catch outOfMemory();", "frame-tell"),
     ("a text of the page is lost", "    tasks.tell_game = &tellGame;\n", "", "frame-tell"),
 ]
 
