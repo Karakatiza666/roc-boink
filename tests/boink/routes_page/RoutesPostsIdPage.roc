@@ -164,7 +164,8 @@ boink_acts_with! = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink
 		# RoutesPostsIdPage.boink:38:38 click, no list
 		1 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_0(boink_props, boink_env, boink_d, |io, w| count_likes!((boink_props.params)($boink_m, boink_env, boink_d).id, io, w)))
+			boink_r1 = (boink_props.params)($boink_m, boink_env, boink_d).id
+			boink_ctx.run!(boink_at_0(boink_props, boink_env, boink_d, |io, w| count_likes!(boink_r1, io, w)))
 			$boink_m
 		}
 		# RoutesPostsIdPage.boink:39:43 click, no list

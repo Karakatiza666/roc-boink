@@ -885,6 +885,8 @@ Handler acts (boink 0.16.0, `docs/BOINK_HANDLER_BODIES.md` 3.3): the body become
 
 The `boink_r` locals are fresh for each act (`boink_r1`, `boink_r2`, ...), so a read in a nested block shadows nothing.
 
+A read inside a lambda of a handler is such a local too, before the statement of the lambda: `ctx.run!(|io, w| save!(form.name, io, w))` gives `boink_r1 = $boink_m.form.name`. Roc refuses a `var` in a lambda (from nightly 12-27 on). The local has only the field path that the lambda reads, so a task that waits does not hold the model, and the next write changes the model's lists in place. The lambda gets the value at its statement, not a later one. The condition of a `while` is the one place with no line before it that runs each time: a lambda there that reads the model is the error WHILE READ. The unit tests of boink refuse any generated lambda that reads a `var` (`Gen.capturedVar`).
+
 Rules that keep writes in place (signals doc 4.8):
 
 | Rule | Why |

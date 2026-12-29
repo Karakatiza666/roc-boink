@@ -1,0 +1,7 @@
+# The most Roc allocations, requested bytes and largest request of one turn after the warm-up,
+# less the new box of the model, on every target (tests/copies/run.sh). One row per case of
+# copies.roc: <name> <allocs> <bytes> <largest>. Both sizes of the state must give the same numbers.
+over 0 0 0
+next 0 0 0
+task 0 0 0
+item 0 0 0

@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import Rows
+
+# The template of tests/spec/specs/lambda_reads.scm and of the handlers suite of tests/copies: each
+# handler has a lambda that reads the model. The lambda gets the value at its statement, and a task
+# that waits holds this value, not the model.
+Model : { q : Str, limit : U64, rows : List(U64), over : U64, list : List({ id : U64, name : Str, seen : Str }), log : Str }
+
+later! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+later! = |s, io, w| {
+	io.sleep!(100)?
+	w.write!(|l| "${l}${s};")
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { q: "a", limit: 2, rows: [1, 2, 3, 4], over: 0, list: [{ id: 1, name: "x", seen: "" }, { id: 2, name: "y", seen: "" }], log: "" }
+</script>
+
+<main>
+	<button id="task" onclick={|_, ctx| { q = "${q}b"; ctx.at(log).run!(|io, w| later!(q, io, w)); q = "${q}c" }}>task</button>
+	<button id="over" onclick={|_, _| over = rows.count_if(|r| r > limit)}>over</button>
+	<button id="next" onclick={|_, _| { limit = limit + 1; rows = rows.map(|r| r + limit) }}>next</button>
+	{#each list as it (it.id)}
+		<div>
+			<button class="item" onclick={|_, ctx| { ctx.at(it.seen).run!(|io, w| later!(it.name, io, w)); it.name = "${it.name}!" }}>item</button>
+			<b class="seen">{it.seen}</b>
+		</div>
+	{/each}
+	<Rows bind:items={list} bind:said={log}>{#snippet row(r)}<button class="slot" onclick={|_, ctx| ctx.at(log).run!(|io, w| later!(r.name, io, w))}>slot</button>{/snippet}</Rows>
+	<p id="q">{q}</p>
+	<p id="n">{over.to_str()}</p>
+	<p id="log">{log}</p>
+</main>

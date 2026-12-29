@@ -10,7 +10,8 @@
 #
 # SUITE=kit runs the turns of `Kit` of packages/rocco in place of these cases: the app is
 # tests/rocco/kit/copies.roc with 1,000 and 10,000 entities, and its bounds are beside it. It needs
-# scripts/fetch-rocconstein.sh. CASES names the cases to run (default: all of the bounds).
+# scripts/fetch-rocconstein.sh. SUITE=handlers calls the handlers that boink generated for
+# tests/spec/lambda_reads_tpl, with 1,000 and 10,000 rows. CASES names the cases to run (default: all of the bounds).
 # ZIG and NODE name the tools (default: tools/zig/zig, tools/node/bin/node).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -25,8 +26,9 @@ here=tests/copies
 case ${SUITE:-core} in
 core) source=tests/spec/copies.roc bounds=$here/bounds.txt line=game work=.tmp/copies ;;
 kit) source=tests/rocco/kit/copies.roc bounds=tests/rocco/kit/bounds.txt line=chosen work=.tmp/copies-kit ;;
+handlers) source=tests/spec/lambda_reads_tpl/copies.roc bounds=tests/spec/lambda_reads_tpl/bounds.txt line=chosen work=.tmp/copies-handlers ;;
 *)
-	echo "copies: no suite $SUITE (core, kit)" >&2
+	echo "copies: no suite $SUITE (core, kit, handlers)" >&2
 	exit 2
 	;;
 esac
@@ -40,7 +42,16 @@ host() { # <zig command> <triple> <output> [flags]
 
 # The app of a case is beside its source, because it imports the modules there.
 app=${source%.roc}_case.roc
-trap 'rm -f "$app"' EXIT
+acts=
+trap 'rm -f "$app" $acts' EXIT
+if [ "${SUITE:-core}" = handlers ]; then
+	# The generated module with its handlers exposed.
+	acts=${source%/*}/ReadsActs.roc
+	sed 's/^Reads :: \[\]\.{$/ReadsActs :: [].{\n\tact = |i, m, env| boink_acts(i, boink_cn0({}), m, env, 0, "").0\n\n\tact_with! = |i, m, env, ctx| boink_acts_with!(i, boink_cn0({}), m, env, 0, "", ctx)\n/' \
+		tests/boink/lambda_reads/Reads.roc >"$acts"
+	cp tests/boink/lambda_reads/Rows.roc "${source%/*}/Rows.roc"
+	acts="$acts ${source%/*}/Rows.roc"
+fi
 
 # roc exits with a non-zero code on warnings, so the error count and the file decide.
 build() { # <roc target> <output> <case>
