@@ -7,7 +7,8 @@
 //   (tests/spec/specs/asset_blocks_web.mjs).
 // - The tiles of all uploads of a page go through one queue, which writes up to `BATCH` of them in a frame.
 //   While the app draws, it writes as many as take `FRAME_MS` of GPU time, by the time of earlier ones.
-//   A device without timestamps takes `UNTIMED_TILES`, which a phone of 2023 does in about 5 ms.
+//   A device without timestamps takes `UNTIMED_TILES`. A phone of 2023 needs 3 ms for one of them, and 7 ms
+//   while its GPU runs at a low clock.
 // - Errors are thrown as in assets.js: [status, text].
 
 const TILE = 256;
@@ -18,7 +19,7 @@ const BATCH = 16;
 // queue does its writes and submits in their order.
 const SLOTS = 4;
 const FRAME_MS = 4;
-const UNTIMED_TILES = 4;
+const UNTIMED_TILES = 2;
 // The decoded tiles that can wait for a frame, of 256 KiB each.
 const MOST_WAITING = 48;
 // A tile has 8 x 8 texels in this level. The levels under it come from the whole of this one, because a
@@ -473,19 +474,65 @@ fn fit(mask : u32, keep : vec4f, steps : f32) -> Line {
   l.b = clamp((y * aa - x * ab) / det, vec4f(0), vec4f(255));
   return l;
 }
-// The error that a line through the texels of \`mask\` leaves.
-fn leftBy(mask : u32) -> f32 {
-  let m = products(mask, rgb, meanOf(mask));
-  let axis = axisOf(m, 1);
-  let len = dot(axis, axis);
-  if (len == 0.0) { return 0.0; }
-  return m[0].x + m[1].y + m[2].z - dot(axis, m * axis) / len;
-}
 // The lowest and the highest value of a channel.
 fn range(c : u32) -> vec2f {
   var r = vec2f(255.0, 0.0);
   for (var i = 0u; i < 16u; i++) { r = vec2f(min(r.x, t[i][c]), max(r.y, t[i][c])); }
   return r;
+}
+`;
+
+// For the formats with a table `parts`.
+const BEST_PART = `
+// The error that a line leaves, from the products of the differences to the mean: xx yy zz and xy yz zx.
+fn leftBy(own : vec3f, cross : vec3f) -> f32 {
+  let m = mat3x3f(own.x, cross.x, cross.z, cross.x, own.y, cross.y, cross.z, cross.y, own.z);
+  var axis = m[0];
+  var most = own.x;
+  if (own.y > most) { axis = m[1]; most = own.y; }
+  if (own.z > most) { axis = m[2]; most = own.z; }
+  if (most < 0.5) { return 0.0; }
+  axis = m * (axis / most);
+  return own.x + own.y + own.z - dot(axis, m * axis) / dot(axis, axis);
+}
+// The part of \`parts\` for which two lines leave the least error, and that error. The sums of one half give
+// those of the other, which makes this three times as fast on a phone as two sums.
+fn bestPart(count : u32) -> vec2f {
+  let mean = meanOf(0xffffu).xyz;
+  // The differences to the mean, by channel and by row.
+  var x : array<vec4f, 4>;
+  var y : array<vec4f, 4>;
+  var z : array<vec4f, 4>;
+  var own = vec3f(0);
+  var cross = vec3f(0);
+  for (var i = 0u; i < 16u; i++) {
+    let d = t[i].xyz - mean;
+    x[i >> 2u][i & 3u] = d.x; y[i >> 2u][i & 3u] = d.y; z[i >> 2u][i & 3u] = d.z;
+    own += d * d;
+    cross += d * d.yzx;
+  }
+  var best = vec2f(0.0, 1e30);
+  for (var k = 0u; k < count; k++) {
+    let mask = parts[k];
+    var sum = vec3f(0);
+    var own1 = vec3f(0);
+    var cross1 = vec3f(0);
+    for (var r = 0u; r < 4u; r++) {
+      let has = vec4f((vec4u(mask) >> (vec4u(0u, 1u, 2u, 3u) + 4u * r)) & vec4u(1u));
+      let a = x[r] * has;
+      let b = y[r] * has;
+      let c = z[r] * has;
+      sum += vec3f(dot(a, has), dot(b, has), dot(c, has));
+      own1 += vec3f(dot(a, a), dot(b, b), dot(c, c));
+      cross1 += vec3f(dot(a, b), dot(b, c), dot(c, a));
+    }
+    // The differences of all texels add up to 0, so the other part has the sum -sum.
+    let n = f32(countOneBits(mask));
+    let err = leftBy(own1 - sum * sum / n, cross1 - sum * sum.yzx / n)
+      + leftBy(own - own1 - sum * sum / (16.0 - n), cross - cross1 - sum * sum.yzx / (16.0 - n));
+    if (err < best.y) { best = vec2f(f32(k), err); }
+  }
+  return best;
 }
 `;
 
@@ -510,6 +557,7 @@ fn ${name}(i : u32) -> u32 { return (${name}_words[i >> 2u] >> ((i & 3u) * 8u)) 
 const BC7 = `
 const parts = ${list('u32', BC7_PARTS)};
 const anchors = ${list('u32', BC7_ANCHORS)};
+${BEST_PART}
 struct Ends { q : vec4u, low : u32, v : vec4f }
 // An end in 7 bits a channel, with the low bit for all four that is nearest. An opaque block stays opaque.
 fn ends7(e : vec4f) -> Ends {
@@ -567,13 +615,9 @@ fn ends6(l : Line) -> Six {
 }
 // Mode 1: two parts, each with a line of 8 places. Opaque.
 fn twoParts(most : f32) {
-  var part = 0u;
-  var least = 1e30;
-  for (var k = 0u; k < 64u; k++) {
-    let err = leftBy(parts[k]) + leftBy(0xffffu ^ parts[k]);
-    if (err < least) { least = err; part = k; }
-  }
-  if (least >= most) { return; }
+  let best = bestPart(64u);
+  if (best.y >= most) { return; }
+  let part = u32(best.x);
   let mask = parts[part];
   let anchor = anchors[part];
   var ends = array<Six, 2>(ends6(fit(0xffffu ^ mask, rgb, 7.0)), ends6(fit(mask, rgb, 7.0)));
@@ -666,10 +710,17 @@ fn channel(c : u32) -> vec2u {
     for (var i = 0u; i < 16u; i++) {
       // The texels go down the columns.
       let want = t[(i & 3u) * 4u + (i >> 2u)][c] * 2047.0 / 255.0;
-      var nearest = 1e30;
+      // The values in their order are 3 2 1 0 4 5 6 7, so three steps find the nearest.
       var code = 0u;
-      for (var m = 0u; m < 8u; m++) { let e = (want - values[m]) * (want - values[m]); if (e < nearest) { nearest = e; code = m; } }
-      err += nearest;
+      if (want + want > values[0] + values[4]) {
+        code = select(4u, 6u, want + want > values[5] + values[6]);
+        code += u32(want + want > values[code] + values[code + 1u]);
+      } else {
+        code = select(0u, 2u, want + want < values[1] + values[2]);
+        code += u32(want + want < values[code] + values[code + 1u]);
+      }
+      let e = want - values[code];
+      err += e * e;
       let s = 45u - 3u * i;
       if (s >= 32u) { bits.x |= code << (s - 32u); } else { bits.y |= code << s; if (s > 29u) { bits.x |= code >> (32u - s); } }
     }
@@ -769,6 +820,7 @@ ${byteTable('value6', six.values)}${byteTable('near6', six.near)}${byteTable('va
 ${byteTable('trits', packings(3, 5, 256, tritsOf))}${byteTable('quints', packings(5, 3, 128, quintsOf))}
 const parts = ${list('u32', parts.map(([number, bits]) => bits))};
 const numbers = ${list('u32', parts.map(([number]) => number))};
+${BEST_PART}
 struct Ends { a : vec4u, b : vec4u, l : Line }
 // The nearest ends with \`bits\` bits and a trit, the darker one first: another order tells the decoder that blue
 // is stored in another way.
@@ -853,13 +905,9 @@ fn ownAlpha(most : f32) {
 }
 // Two parts, each with a line of 5 places and ends of 5 bits. Opaque.
 fn twoParts(most : f32) {
-  var part = 0u;
-  var least = 1e30;
-  for (var k = 0u; k < ${parts.length}u; k++) {
-    let err = leftBy(parts[k]) + leftBy(0xffffu ^ parts[k]);
-    if (err < least) { least = err; part = k; }
-  }
-  if (least >= most) { return; }
+  let best = bestPart(${parts.length}u);
+  if (best.y >= most) { return; }
+  let part = u32(best.x);
   let mask = parts[part];
   var a : array<vec3u, 2>;
   var b : array<vec3u, 2>;
