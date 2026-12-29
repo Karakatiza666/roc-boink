@@ -9,7 +9,8 @@
 # as `--only a,b`; a name that is not a step, or an empty list, makes ci.sh exit 2 before any
 # step runs):
 #   pins               every `roc:` pin in a .roc header (git ls-files), the DVUI host's
-#                      ROC_NIGHTLY and `roc version` equal .roc-version, and no two paths of
+#                      ROC_NIGHTLY and `roc version` equal .roc-version (packages/wgsl and
+#                      tests/wgsl/skeleton: the reify nightly), and no two paths of
 #                      git differ only in case (one file on a Mac or a Windows disk)
 #   fmt                `zig fmt --check zig/boink build.zig` (gated: a file not formatted fails
 #                      the step, JF5), `roc fmt --check` of packages/macos and packages/mobile (gated,
@@ -815,9 +816,15 @@ pins() {
 	files=$(roc_files | grep -v '^tests/release/notes-fixture/')
 	for f in $files; do
 		[ -f "$f" ] || continue
+		pin=$want
+		# These two need the module `Code`, which only the reify compiler has. They must name that
+		# compiler and no other one.
+		case $f in
+		packages/wgsl/main.roc | tests/wgsl/skeleton/main.roc) pin=nightly-reify-2026-12-17-5d267c7 ;;
+		esac
 		for p in $(grep -o 'roc: *"[^"]*"' "$f" | sed 's/roc: *"\(.*\)"/\1/'); do
 			n=$((n + 1))
-			[ "$p" = "$want" ] || bad="$bad $f($p)"
+			[ "$p" = "$pin" ] || bad="$bad $f($p, not $pin)"
 		done
 	done
 	hz=$(grep -o 'ROC_NIGHTLY = "[^"]*"' platforms/dvui/host/main.zig | sed 's/.*"\(.*\)"/\1/')
