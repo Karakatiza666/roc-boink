@@ -95,6 +95,7 @@ seen = |c| {
 			l.append("${t.id.to_str()} ${phase} ${t.x.to_str()},${t.y.to_str()}")
 		},
 	)
+	virtual = "${c.more_word(35).to_str()} ${c.more_word(36).to_str()} ${c.more_word(37).to_str()}"
 	labels = c.word(22).shr_zf_wrap(8).bitwise_and(255)
-	"${Str.join_with(flags, " ")}; at ${at.x.to_str()},${at.y.to_str()} moved ${d.dx.to_str()},${d.dy.to_str()}; wheel ${wheel.dx.to_str()},${wheel.dy.to_str()} zoom ${wheel.zoom.to_str()}; pads [${Str.join_with(pads, ", ")}]; touches [${Str.join_with(touches, ", ")}]; labels ${labels.to_str()}"
+	"${Str.join_with(flags, " ")}; at ${at.x.to_str()},${at.y.to_str()} moved ${d.dx.to_str()},${d.dy.to_str()}; wheel ${wheel.dx.to_str()},${wheel.dy.to_str()} zoom ${wheel.zoom.to_str()}; pads [${Str.join_with(pads, ", ")}]; touches [${Str.join_with(touches, ", ")}]; virtual ${virtual}; labels ${labels.to_str()}"
 }

@@ -1,14 +1,14 @@
 > host-parts
 = | views 0 calls 0 blocks 0
 > start
-= TEMPLATE 1 PROTO 26 ATTRDEF 4 HANDLER 11 CLONE 1 TEXT 1 ATTR 3 | views 14 calls 4 blocks 1
-> devices-mac
-devices-mac: a key and a press
-devices-mac: pads read
-devices-mac: focus 1 2 none 1 2
-devices-mac: font true Georgia
+= TEMPLATE 1 PROTO 31 ATTRDEF 10 HANDLER 11 CLONE 1 TEXT 1 ATTR 6 | views 17 calls 7 blocks 1
+> devices-mac-press jump
 = | views 0 calls 0 blocks 1
 > input focus 0 1
+= | views 0 calls 0 blocks 1
+> input pointer_leave 0
+= | views 0 calls 0 blocks 1
+> input pointer 0 5 7
 = | views 0 calls 0 blocks 1
 > frame 1000
 = | views 0 calls 0 blocks 1
@@ -29,4 +29,71 @@ devices-mac: font true Georgia
       (button "no font")
       (button "post")
       (button "show"))
-    (text :id "shown" "W +W primary +primary focused; at 5,7 moved 0,0; wheel 0,0 zoom 0; pads []; touches []; labels 1; audio off")))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "primary +primary focused; at 5,7 moved 0,0; wheel 0,0 zoom 0; pads []; touches []; virtual 8 8 0; labels 1; audio off")))
+> devices-mac-release
+= | views 0 calls 0 blocks 1
+> input pointer_leave 0
+= | views 0 calls 0 blocks 1
+> devices-mac-press word
+= | views 0 calls 0 blocks 1
+> devices-mac-release
+= | views 0 calls 0 blocks 1
+> input pointer_leave 0
+= | views 0 calls 0 blocks 1
+> input pointer 0 5 7
+= | views 0 calls 0 blocks 1
+> frame 1016
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "+primary -primary focused; at 5,7 moved 0,0; wheel 0,0 zoom 0; pads []; touches []; virtual 0 32 40; labels 1; audio off")))
+> devices-mac
+devices-mac: a key and a press
+devices-mac: pads read
+devices-mac: focus 1 2 none 1 2
+devices-mac: font true Georgia
+= | views 0 calls 0 blocks 1
+> frame 1032
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "W +W primary +primary focused; at 5,7 moved 0,0; wheel 0,0 zoom 0; pads []; touches []; virtual 0 0 0; labels 1; audio off")))

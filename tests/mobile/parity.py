@@ -114,6 +114,9 @@ def decode(wire, tag, attr, w):
         return w
     if attr == "lines":
         return number(w)
+    if attr == "data-control":
+        need(number(w) < 32, "not a virtual button")
+        return number(w)
     if attr in ("enabled", "checked"):
         need(w in g["BOOL"], "not true or false")
         return w == "true"

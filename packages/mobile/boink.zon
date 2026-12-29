@@ -58,7 +58,8 @@
         .{ .name = "gpu-surface", .attrs = .{"name"}, .doc = "the GPU surface `name` of core `GpuDevice.surface!(name)`: the app's kernels write it and `frame!` shows it; Android: AndroidExternalSurface (Vulkan); iOS has no GPU path yet (an empty view). Without `width` and `height` it fills the width and is 200 high" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
-    .attributes = .{ "id", "width", "height", "aria-label", "pose" },
+    // `data-control` also: a finger on the element holds a virtual button of core `Controls`, as on the web.
+    .attributes = .{ "id", "width", "height", "aria-label", "pose", "data-control" },
     .void_elements = .{ "text-field", "picker", "image", "progress", "slider", "gpu-surface" },
     // Presence: `indeterminate`, or `indeterminate={bool}` for a length that is not known yet; `hidden` and `secure` the same.
     .flag_attrs = .{ "indeterminate", "hidden", "selected", "secure" },
@@ -196,6 +197,7 @@
         .{ .name = "height", .value = "Mobile.length_word({value})", .module = "mobile.Mobile", .words = .{ "wrap", "fill" }, .doc = "Mobile.Length: Wrap, Fill, Fixed(n), AtLeast(n), AtMost(n)" },
         // A static value is refused: the wire text of a pose is made by `MobileAnim.pose_word`.
         .{ .name = "pose", .value = "MobileAnim.pose_word({value})", .module = "mobile.MobileAnim", .static = false, .doc = "MobileAnim.Pose: opacity (1), dx, dy (0), sx, sy (1), rotate (0), duration (300), delay (0), timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }))" },
+        .{ .name = "data-control", .value = "U8.to_str({value})", .doc = "U8, 0 to 31: the virtual button of core `Controls` that a press on the element holds" },
         .{ .name = "spacing", .value = "U32.to_str({value})", .doc = "U32, logical units" },
         .{ .name = "padding", .value = "Mobile.insets_word({value})", .module = "mobile.Mobile", .doc = "Mobile.Insets: Zero, All(n), Axes({ horizontal, vertical }), Each({ start, top, end, bottom })" },
         .{ .name = "align", .tag = "column", .value = "Mobile.horizontal_align_word({value})", .module = "mobile.Mobile", .words = .{ "start", "center", "end" }, .doc = "Mobile.HorizontalAlign: Start, Center, End" },

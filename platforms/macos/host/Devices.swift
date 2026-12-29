@@ -24,6 +24,8 @@ final class DeviceInput {
     /// The key codes and the mouse buttons that the engine knows as down.
     private var keys: Set<UInt16> = []
     private var buttons: Set<Int> = []
+    /// Whether the mouse holds a virtual button (`data-control`).
+    private var holds = false
     /// Whether the last place that the engine got is in the window.
     private var inside = false
     let pads = Pads()
@@ -72,6 +74,7 @@ final class DeviceInput {
         if !on {
             keys = []
             buttons = []
+            holds = false
         }
         send(BOINK_INPUT_FOCUS, on ? 1 : 0)
     }
@@ -122,6 +125,11 @@ final class DeviceInput {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             guard event.buttonNumber < 5 else { return }
             move(event)
+            // As on the web: the first button that goes down is the press of the pointer.
+            if buttons.isEmpty, let n = control(event) {
+                holds = true
+                send(BOINK_INPUT_VIRTUAL, id: DeviceInput.mousePointer, Double(n), 1, at: event.timestamp)
+            }
             buttons.insert(event.buttonNumber)
             send(BOINK_INPUT_BUTTON, id: UInt64(event.buttonNumber), 1, overSurface(event) ? 1 : 0, at: event.timestamp)
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
@@ -164,6 +172,21 @@ final class DeviceInput {
     private func release(_ button: Int, at time: TimeInterval?) {
         if buttons.remove(button) == nil { return }
         send(BOINK_INPUT_BUTTON, id: UInt64(button), 0, at: time)
+        if holds, buttons.isEmpty {
+            holds = false
+            send(BOINK_INPUT_VIRTUAL, id: DeviceInput.mousePointer, 0, 0, at: time)
+        }
+    }
+
+    private static let mousePointer: UInt64 = 1
+
+    /// The virtual button of the innermost element under the event that has a `data-control`.
+    private func control(_ event: NSEvent) -> Int? {
+        guard let host, host.pointers.lock == nil,
+            let word = host.hitPath(event.locationInWindow).lazy.compactMap({ $0.attrs["data-control"] }).first,
+            let n = UInt32(word), n < 32
+        else { return nil }
+        return Int(n)
     }
 
     /// Whether the event is on the surface of the frame loop. A game with no surface has the whole window.
