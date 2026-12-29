@@ -1117,7 +1117,12 @@ load_large! = |io, to, job| {
 		Err(text) => Err(text)
 	}
 	match done {
-		Ok({}) => Ok({})
+		Ok({}) => {
+			if job.tries > 0 {
+				io.write!(|k| { ..k, fault: solved(k.fault, job.files) })
+			}
+			Ok({})
+		}
 		Err(text) => {
 			io.write!(
 				|k| {
@@ -1132,6 +1137,10 @@ load_large! = |io, to, job| {
 		}
 	}
 }
+
+# The fault without the problem of an earlier try, which starts with the path of its file.
+solved : Str, List(Str) -> Str
+solved = |fault, files| if (files.any(|path| fault.starts_with("${path}: "))) "" else fault
 
 pause_ms : U32 -> U64
 pause_ms = |tries| [1.U64, 2, 4, 8, 16, 32].get(tries.to_u64()).ok_or(60) * 1000
@@ -1177,5 +1186,6 @@ problem_in = |library, wanted|
 expect fault_of("a", []) == "a"
 expect fault_of("a", [FrameStats({ allocs: 1, bytes: 1, commands_moved: False, largest: 1, cpu_ns: 1 })]) == "a"
 expect fault_of("a", [DeviceLost("gone")]) == "the GPU device was lost: gone"
+expect solved("a.tex: gone", ["b.tex", "a.tex"]) == "" and solved("a.tex: gone", ["b.tex"]) == "a.tex: gone"
 expect [0, 1, 5, 6, 99].map(pause_ms) == [1000, 2000, 32000, 60000, 60000]
 expect done_part({ done: 1, total: 4, failed: 0 }) == 0.25 and done_part({ done: 0, total: 0, failed: 0 }) == 0

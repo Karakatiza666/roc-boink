@@ -1,5 +1,5 @@
 // packs.js (the `Packed` slices of core Asset) in Chromium, under the policy of a built site: many
-// slices at once, cancels, damaged slices, the file for heights, and the end of the workers without work. What an app sees
+// slices at once, cancels, damaged slices, the file for heights, the end of the workers without work, and `warm`. What an app sees
 // is in asset_files.scm.
 //   node asset_packed_web.mjs <www dir> <app.wasm> <work dir>
 // Exit 1 on a failed check.
@@ -87,6 +87,14 @@ const started = page.workers().filter((w) => !w.url().includes('/none/')).length
 check(started > 0 && started <= 4, `at most 4 workers (${started})`);
 await new Promise((r) => setTimeout(r, 6500));
 check(page.workers().length === 0, `the workers end without work (${page.workers().length} left)`);
+// `warm` starts them before the first slice.
+const idle = () => page.waitForTimeout(300).then(() => page.workers().length);
+await page.evaluate(() => import('/packs.js').then((m) => (m.warm(), m.warm())));
+const warm = await idle();
+const word = await page.evaluate((words) => import('/packs.js').then((m) => m.unpack(new Uint8Array(words), 74)).then((b) => b.length), [...words]);
+check(warm > 0 && warm <= 4 && word === 74 && (await idle()) === warm, `the slices use the workers of \`warm\` (${warm}, then ${page.workers().length})`);
+await page.waitForTimeout(6500);
+check(page.workers().length === 0, `they end too (${page.workers().length} left)`);
 check(errors.length === 0, `no error of the page (${errors.join('; ')})`);
 
 // A module of a single web file has the URL of the page.
