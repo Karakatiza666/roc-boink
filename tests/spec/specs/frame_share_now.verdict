@@ -1,11 +1,10 @@
 test "Capture check: a turn that gives a part of the model one more holder is told"
-ok 1 advance 16
-ok 2 wait 10
-ok 3 advance 16
-ok 4 wait 10
-ok 5 expect-law
-ok 6 click css "#share"
-ok 7 advance 16
-ok 8 wait 10
-ok 9 expect-promise "broken promise: model capture: something outside the model holds a part of the model (refcount 3, 2 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
-passed 9 of 9
+ok 1 until 10000 host "expect" "frame-stats" "turns" "1"
+ok 2 advance 16
+ok 3 wait 10
+ok 4 expect-law
+ok 5 click css "#share"
+ok 6 advance 16
+ok 7 wait 10
+ok 8 expect-promise "broken promise: model capture: something outside the model holds a part of the model (refcount 3, 2 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
+passed 8 of 8

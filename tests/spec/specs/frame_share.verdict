@@ -1,32 +1,32 @@
 test "Capture check: a holder that a turn cannot see is told by the walk at every 60 turns"
-ok 1 advance 16
-ok 2 wait 10
-ok 3 advance 16
-ok 4 wait 10
-ok 5 host "frame-stats" "reset"
-ok 6 click css "#swap"
-ok 7 advance 16
-ok 8 wait 10
-ok 9 advance 16
-ok 10 wait 10
-ok 11 advance 16
-ok 12 wait 10
-ok 13 advance 16
-ok 14 wait 10
-ok 15 advance 16
-ok 16 wait 10
-ok 17 advance 16
-ok 18 wait 10
-ok 19 advance 16
-ok 20 wait 10
-ok 21 advance 16
-ok 22 wait 10
-ok 23 advance 16
-ok 24 wait 10
-ok 25 advance 16
-ok 26 wait 10
-ok 27 host "expect" "frame-stats" "turns" "10"
-ok 28 expect-law
+ok 1 until 10000 host "expect" "frame-stats" "turns" "1"
+ok 2 advance 16
+ok 3 wait 10
+ok 4 host "frame-stats" "reset"
+ok 5 click css "#swap"
+ok 6 advance 16
+ok 7 wait 10
+ok 8 advance 16
+ok 9 wait 10
+ok 10 advance 16
+ok 11 wait 10
+ok 12 advance 16
+ok 13 wait 10
+ok 14 advance 16
+ok 15 wait 10
+ok 16 advance 16
+ok 17 wait 10
+ok 18 advance 16
+ok 19 wait 10
+ok 20 advance 16
+ok 21 wait 10
+ok 22 advance 16
+ok 23 wait 10
+ok 24 advance 16
+ok 25 wait 10
+ok 26 host "expect" "frame-stats" "turns" "10"
+ok 27 expect-law
+ok 28 advance 16
 ok 29 advance 16
 ok 30 advance 16
 ok 31 advance 16
@@ -86,7 +86,6 @@ ok 84 advance 16
 ok 85 advance 16
 ok 86 advance 16
 ok 87 advance 16
-ok 88 advance 16
-ok 89 wait 10
-ok 90 expect-promise "broken promise: model capture: something outside the model holds a part of the model (refcount 2, 1 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
-passed 90 of 90
+ok 88 wait 10
+ok 89 expect-promise "broken promise: model capture: something outside the model holds a part of the model (refcount 2, 1 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
+passed 89 of 89
