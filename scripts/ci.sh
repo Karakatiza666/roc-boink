@@ -811,7 +811,8 @@ pins() {
 	want=$(tr -d ' \n' < .roc-version)
 	bad=""
 	n=0
-	files=$(roc_files)
+	# The release notes test has headers with a made-up nightly (tests/release/release_notes_test.py).
+	files=$(roc_files | grep -v '^tests/release/notes-fixture/')
 	for f in $files; do
 		[ -f "$f" ] || continue
 		for p in $(grep -o 'roc: *"[^"]*"' "$f" | sed 's/roc: *"\(.*\)"/\1/'); do
