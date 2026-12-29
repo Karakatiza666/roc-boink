@@ -223,6 +223,7 @@ extern fn boink_engine_frame_vsync(now_ns: u64, present_ns: u64, scale: f32) voi
 extern fn boink_engine_frame_visible(visible: u32) void;
 extern fn boink_engine_test_frame_wait(ms: u64) u32;
 extern fn boink_engine_test_frame_arrivals() u64;
+extern fn boink_engine_test_picture(name: [*]const u8, name_len: usize, path: [*:0]const u8, colours: *u32) u64;
 extern fn boink_engine_storage_put(area: u32, k: [*]const u8, kn: usize, v: [*]const u8, vn: usize) void;
 extern fn boink_engine_test_files_sim(on: u32) void;
 extern fn boink_engine_test_file_add(n: [*]const u8, nn: usize, m: [*]const u8, mn: usize, b: [*]const u8, bn: usize) u32;
@@ -3044,6 +3045,15 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         if (w.len != 1) return error.BadStep;
         const st = boink_engine_frame_state();
         print("frame-state: game {d} running {d}\n", .{ st & 1, st >> 1 & 1 });
+    } else if (eq(u8, verb, "picture")) {
+        // `picture NAME COLOURS`: the last picture of the surface NAME has at least COLOURS colours. The
+        // file is $BOINK_PICTURE. Adapters round differently, so the exact number goes to stderr.
+        if (w.len != 3) return error.BadStep;
+        const least = std.fmt.parseInt(u32, w[2], 10) catch return error.BadStep;
+        var colours: u32 = 0;
+        const size = boink_engine_test_picture(w[1].ptr, w[1].len, std.c.getenv("BOINK_PICTURE") orelse "/dev/null", &colours);
+        std.debug.print("picture {s}: {d} colours\n", .{ w[1], colours });
+        print("picture {s}: {d}x{d}, {s}\n", .{ w[1], size >> 32, size & 0xffff_ffff, if (colours >= least) "drawn" else "empty" });
     } else if (eq(u8, verb, "gpu-surface")) {
         // GPU14: `gpu-surface NAME W H` lays out the surface NAME with no window (an offscreen
         // screen), `gpu-surface NAME size W H` gives it a new size, `gpu-surface NAME gone` lets it

@@ -60,6 +60,9 @@ uint32_t boink_engine_test_work_wait(uint64_t ms);
 uint32_t boink_engine_test_frame_wait(uint64_t ms);
 /* The arrival turns run so far: await-frame delivers wakes until this grows. */
 uint64_t boink_engine_test_frame_arrivals(void);
+/* `picture`: the last picture of the surface `name`, which has no layer, as a PPM file at `path`.
+ * W << 32 | H, or 0 when there is none in 30 s. `colours`: how many it has with 4 bits for each channel. */
+uint64_t boink_engine_test_picture(const uint8_t *name, size_t name_len, const char *path, uint32_t *colours);
 
 /* Storage and picked files (M11, M13; store.zig). `on` 1: a save is recorded under its
  * suggested name (and written to BOINK_SAVE_DIR) and answered at once, with no

@@ -804,6 +804,10 @@ fn testFrameArrivals() callconv(.c) u64 {
     return if (frames_on) frames.arrival_turns else 0;
 }
 
+fn testPicture(n: [*]const u8, nn: usize, path: [*:0]const u8, colours: *u32) callconv(.c) u64 {
+    return tasks.gpuPicture(n[0..nn], path, colours);
+}
+
 /// Storage and picked files in a test run (M11, M13): saves are recorded, no panel.
 fn testFilesSim(on: u32) callconv(.c) void {
     tasks.filesSim(on != 0);
@@ -837,6 +841,7 @@ comptime {
         @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });
         @export(&testFrameWait, .{ .name = "boink_engine_test_frame_wait" });
         @export(&testFrameArrivals, .{ .name = "boink_engine_test_frame_arrivals" });
+        @export(&testPicture, .{ .name = "boink_engine_test_picture" });
         @export(&testHttpSim, .{ .name = "boink_engine_test_http_sim" });
         @export(&testStubHttp, .{ .name = "boink_engine_test_stub_http" });
         @export(&testStubReject, .{ .name = "boink_engine_test_stub_reject" });

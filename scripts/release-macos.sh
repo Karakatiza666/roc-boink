@@ -49,6 +49,7 @@
 #       BOINK=FILE: that boink instead of zig-out/bin/boink. Each app is first `boink check`ed.
 #       The app `gpu` (tests/macos/gpu) must get the files of gpu/ beside it, the app `devices`
 #       (tests/macos/devices) those of media/ and its assets, the others none.
+#       `boink bundle` then makes Devices.app, which must hold them, be signed and start.
 #   scripts/release-macos.sh boink-archive DIR [OUT_DIR]
 #       the boink that users download for macOS, made on Linux (scripts/release-tools.sh
 #       archive-one aarch64-macos; the workflow job boink-macos-archive): DIR holds
@@ -491,6 +492,25 @@ check_app() {
 	sed -n '1,40s/^/  /p' "$work/$name.timing.err" >&2
 	[ $code = 0 ] || die "check: $name: the launch exits $code"
 	grep -q '^boink-timing:' "$work/$name.timing.err" || die "check: $name: the launch has no boink-timing line"
+	[ "$name" != devices ] || check_bundle "$work" "$home" "$app"
+}
+
+# check_bundle WORK HOME APP: `boink bundle` of the app from the bundle URLs, with the tools of macOS alone:
+# the libraries in Frameworks, the licence list and the assets in Resources, the signature, a launch.
+check_bundle() {
+	local work=$1 home=$2 app=$3 b=$3/Devices.app code=0 f
+	(cd "$app" && env -i HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH=/usr/bin:/bin DEVELOPER_DIR=/nonexistent TMPDIR="$work/tmp" ROC="$roc" \
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" bundle --name=Devices app.roc) >&2 || code=$?
+	[ $code = 0 ] || die "check: boink bundle of devices from the bundles with no SDK failed (exit $code)"
+	for f in MacOS/Devices "Frameworks/$MEDIA_LIB" Resources/boink-media.md; do
+		[ -s "$b/Contents/$f" ] || die "check: boink bundle: no Contents/$f"
+	done
+	diff -r "$app/assets" "$b/Contents/Resources/assets" >&2 || die "check: boink bundle: the assets differ"
+	codesign --verify --strict --verbose=2 "$b" >&2 || die "check: boink bundle: the signature does not hold"
+	(cd "$work" && BOINK_TIMING=1 perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 "$b/Contents/MacOS/Devices" 2> bundle.timing.err) || code=$?
+	sed -n '1,40s/^/  /p' "$work/bundle.timing.err" >&2
+	[ $code = 0 ] && grep -q '^boink-timing:' "$work/bundle.timing.err" || die "check: boink bundle: the launch exits $code"
+	echo "release-macos: check: boink bundle of devices: its library, licence list, assets and signature are good, and it starts" >&2
 }
 
 # self_test: macos_release on a fake host (see the header), then the mutants: one end to end (a

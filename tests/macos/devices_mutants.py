@@ -21,6 +21,10 @@ UNIT = [
     ("the colours keep their alpha", "text.zig", "out.* = straight(v, from[3]);", "out.* = v;"),
     ("a failed line is a space", "text.zig", "canvas.items.ptr, width, height) == 0) return error.Host;", "canvas.items.ptr, width, height) == 9) return error.Host;"),
     ("a box leaks", "text.zig", "errdefer gpa.free(box);", ""),
+    ("a pair that fails keeps its number", "text.zig", "advance = 0;\n        var word", "{}\n        var word"),
+    ("the last pair is lost", "text.zig", "orelse pairs.len;", "orelse break;"),
+    ("a pair takes the next left", "text.zig", "        at = end + 1;", "        at = between + 1;"),
+    ("a byte 1 in a text is a pair", "text.zig", "std.mem.replaceScalar(u8, line, 1, ' ');", ""),
     ("a weight of 0", "text.zig", "number(words.next(), 1, 1000)", "number(words.next(), 0, 1000)"),
 ]
 APP = [

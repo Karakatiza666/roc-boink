@@ -10,7 +10,7 @@
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
 #   wave 5: keysprobe, probe
-# stubprobe (MSP1), boinktool (TL1), macrepro (RB1), gpu (GPU15) and media need only select: each starts at once, on its own runner.
+# stubprobe (MSP1), boinktool (TL1), macrepro (RB1), gpu (GPU15), media and games need only select: each starts at once, on its own runner.
 # plugin needs select and the Linux job plugin-pages (its reference pages).
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
@@ -64,6 +64,7 @@ jobs:
       macrepro: ${{ steps.pick.outputs.macrepro }}
       gpu: ${{ steps.pick.outputs.gpu }}
       media: ${{ steps.pick.outputs.media }}
+      games: ${{ steps.pick.outputs.games }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -110,6 +111,7 @@ jobs:
             out macrepro has macrepro
             out gpu has gpu
             out media has media
+            out games list game
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -1132,6 +1134,7 @@ jobs:
             .tmp/macos/gpu*.err
             .tmp/macos/frame*.out
             .tmp/macos/frame*.err
+          include-hidden-files: true
           retention-days: 7
 
   # Files, sounds, saves, text and the devices of a game on a Mac (scripts/macos.sh media). Runners of macos-26 start sooner than those of macos-15.
@@ -1174,6 +1177,48 @@ jobs:
             *.log
             .tmp/macos/media*.out
             .tmp/macos/media*.err
+          include-hidden-files: true
+          retention-days: 7
+
+  # Whole games of rocconstein as apps of the Mac (scripts/macos.sh games): the test host, both libraries, the plugin
+  # host for their Build.roc, then each game loads its assets and draws on Metal. The pictures are in the artifact.
+  games:
+    needs: select
+    if: needs.select.outputs.games != '[]'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: Karakatiza666/rocconstein
+          ref: macos-ci-game
+          path: .tmp/rocconstein
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: host test
+        shell: bash
+        run: scripts/macos.sh host test 2>&1 | tee games-host.log
+      - name: boink, the plugin host, the GPU and media libraries
+        shell: bash
+        run: tools/zig/zig build -Dgpu boink plugin-host macos-gpu macos-media --summary all 2>&1 | tee games-build.log
+      - name: the games
+        shell: bash
+        env:
+          GAMES: ${{ join(fromJSON(needs.select.outputs.games), ' ') }}
+        run: |
+          # shellcheck disable=SC2086 # one word for each game
+          scripts/macos.sh games .tmp/rocconstein $GAMES 2>&1 | tee games.log
+          grep '^macos: games:' games.log >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-games
+          path: |
+            *.log
+            .tmp/macos/games/*.out
+            .tmp/macos/games/*.err
+            .tmp/macos/games/*.png
           include-hidden-files: true
           retention-days: 7
 
@@ -1515,7 +1560,7 @@ jobs:
   # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, gpu, media, stubprobe, boinktool, devmode, outside, safari, plugin-pages, plugin]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, gpu, media, games, stubprobe, boinktool, devmode, outside, safari, plugin-pages, plugin]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
