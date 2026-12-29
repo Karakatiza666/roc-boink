@@ -9,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 extern fn boink_image_decode(bytes: [*]const u8, len: c_int, width: *c_int, height: *c_int) ?[*]u8;
+extern fn boink_image_decode_grey16(bytes: [*]const u8, len: c_int, width: *c_int, height: *c_int) ?[*]u16;
 extern fn boink_image_free(p: ?*anyopaque) void;
 
 /// The most pixels of a side.
@@ -59,6 +60,30 @@ pub fn decode(gpa: Allocator, bytes: []const u8) Error!Picture {
     if (head.turn == 1) return p;
     defer p.deinit();
     return turned(gpa, p, head.turn);
+}
+
+pub const Grey16 = struct {
+    width: u32,
+    height: u32,
+    /// Memory of the heap of image.c, the top row first.
+    grey: []u16,
+
+    pub fn deinit(p: Grey16) void {
+        boink_image_free(p.grey.ptr);
+    }
+};
+
+/// A PNG with 16 bits for each channel. `Unsupported`: it has fewer bits. Only for a build of image.c
+/// with `BOINK_IMAGE_GREY16`.
+pub fn decodeGrey16(bytes: []const u8) Error!Grey16 {
+    const head = try walk(bytes);
+    // A PNG has the bits of a channel in byte 24.
+    if (bytes[0] != 0x89 or bytes[24] != 16) return error.Unsupported;
+    var w: c_int = 0;
+    var h: c_int = 0;
+    const grey = boink_image_decode_grey16(bytes.ptr, @intCast(bytes.len), &w, &h) orelse return error.Damaged;
+    std.debug.assert(w == head.width and h == head.height);
+    return .{ .width = head.width, .height = head.height, .grey = grey[0 .. @as(usize, head.width) * head.height] };
 }
 
 fn walk(bytes: []const u8) Error!Head {

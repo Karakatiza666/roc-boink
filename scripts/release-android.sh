@@ -188,9 +188,7 @@ android_self_test_gpu() {
 		return 1
 	fi
 	for abi in $ANDROID_ABIS; do
-		m=""
-		[ "$abi" = arm64-v8a ] && m=--nobti
-		python3 -I tests/android/elf_gate.py "$w/gpu-apk/$abi/stripped/libboink_app.so" "$abi" "$ANDROID_NDK" 29 $m --stripped "$ROOT" || rc=1
+		python3 -I tests/android/elf_gate.py "$w/gpu-apk/$abi/stripped/libboink_app.so" "$abi" "$ANDROID_NDK" 29 --stripped "$ROOT" || rc=1
 		cmp -s "$tdir/android/wgpu/$abi/libwgpu_native.so" "$w/gpu-apk/jniLibs/$abi/libwgpu_native.so" || { echo "[release-android] FAIL: self-test: the GPU app did not get the bundle's libwgpu_native.so ($abi)"; rc=1; }
 	done
 	python3 -I tests/android/apk_check.py "$w/gpu-apk/app-debug.apk" "$w/gpu-apk/jniLibs" "${ANDROID_HOME:-/opt/android-sdk}/build-tools/36.0.0" arm64-v8a,x86_64 || rc=1
@@ -313,9 +311,7 @@ android_self_test() {
 	touch "$w/before-apk"
 	if sh "$tdir/android/apk.sh" apk "$w/apk" arm64-v8a="$app/app-arm64.a" x86_64="$app/app-x64.a"; then
 		for abi in $ANDROID_ABIS; do
-			m=""
-			[ "$abi" = arm64-v8a ] && m=--nobti
-			python3 -I tests/android/elf_gate.py "$w/apk/$abi/stripped/libboink_app.so" "$abi" "$ANDROID_NDK" 29 $m --stripped "$ROOT" || rc=1
+			python3 -I tests/android/elf_gate.py "$w/apk/$abi/stripped/libboink_app.so" "$abi" "$ANDROID_NDK" 29 --stripped "$ROOT" || rc=1
 		done
 		python3 -I tests/android/apk_check.py "$w/apk/app-debug.apk" "$w/apk/jniLibs" "${ANDROID_HOME:-/opt/android-sdk}/build-tools/36.0.0" arm64-v8a,x86_64 || rc=1
 	else

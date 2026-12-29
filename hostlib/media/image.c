@@ -31,4 +31,13 @@ unsigned char *boink_image_decode(const unsigned char *bytes, int len, int *widt
     return stbi_load_from_memory(bytes, len, width, height, &channels, 4);
 }
 
+#ifdef BOINK_IMAGE_GREY16
+// The picture as rows of grey with 16 bits, for `boink_image_free`. image.zig checks first
+// that the file has 16 bits.
+unsigned short *boink_image_decode_grey16(const unsigned char *bytes, int len, int *width, int *height) {
+    int channels;
+    return stbi_load_16_from_memory(bytes, len, width, height, &channels, 1);
+}
+#endif
+
 void boink_image_free(void *p) { free(p); }

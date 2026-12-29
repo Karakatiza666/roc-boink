@@ -180,7 +180,8 @@ pub fn build(b: *std.Build) void {
         }
     }
     addAudioWasm(b, place_boink);
-    place_boink.addCopyFileToSource(packWasm(b).getEmittedBin(), "platforms/web/www/packs.decode.wasm");
+    place_boink.addCopyFileToSource(packWasm(b, "wasm").getEmittedBin(), "platforms/web/www/packs.decode.wasm");
+    place_boink.addCopyFileToSource(packWasm(b, "wasm_heights").getEmittedBin(), "platforms/web/www/packs.heights.wasm");
     host_step.dependOn(&place_boink.step);
     b.getInstallStep().dependOn(host_step);
 
@@ -2678,7 +2679,8 @@ fn addPackTest(b: *std.Build, parent: *std.Build.Step) void {
     const samples = b.addExecutable(.{ .name = "pack-samples", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/pack/samples_main.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) });
     const compare = b.addSystemCommand(&.{ "node", "tests/pack/wasm.mjs" });
     compare.addFileInput(b.path("tests/pack/wasm.mjs"));
-    compare.addFileArg(packWasm(b).getEmittedBin());
+    compare.addFileArg(packWasm(b, "wasm").getEmittedBin());
+    compare.addFileArg(packWasm(b, "wasm_heights").getEmittedBin());
     compare.addFileArg(b.addRunArtifact(samples).addOutputFileArg("cases"));
     compare.expectExitCode(0);
     step.dependOn(&compare.step);
@@ -2697,18 +2699,18 @@ fn packImage(b: *std.Build) *std.Build.Module {
     const image = b.createModule(.{ .root_source_file = b.path("hostlib/media/image.zig") });
     image.addIncludePath(b.path("hostlib/pack/libc"));
     image.addIncludePath(b.dependency("stb", .{}).path("."));
-    image.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = &.{ "-O2", "-fvisibility=hidden", "-fno-sanitize=undefined", "-DSTBI_NO_SIMD" } });
+    image.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = &.{ "-O2", "-fvisibility=hidden", "-fno-sanitize=undefined", "-DSTBI_NO_SIMD", "-DBOINK_IMAGE_GREY16" } });
     return image;
 }
 
 /// The decoders of hostlib/pack for a worker of the web platform.
-fn packWasm(b: *std.Build) *std.Build.Step.Compile {
+fn packWasm(b: *std.Build, root: []const u8) *std.Build.Step.Compile {
     const target = b.resolveTargetQuery(.{
         .cpu_arch = .wasm32,
         .os_tag = .freestanding,
         .cpu_features_add = std.Target.wasm.featureSet(&.{ .simd128, .bulk_memory, .sign_ext, .nontrapping_fptoint }),
     });
-    const wasm = b.addExecutable(.{ .name = "pack", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/pack/wasm.zig"), .target = target, .optimize = .ReleaseFast, .strip = true }) });
+    const wasm = b.addExecutable(.{ .name = "pack", .root_module = b.createModule(.{ .root_source_file = b.path(b.fmt("hostlib/pack/{s}.zig", .{root})), .target = target, .optimize = .ReleaseFast, .strip = true }) });
     wasm.entry = .disabled;
     wasm.rdynamic = true;
     return wasm;
@@ -2798,7 +2800,9 @@ fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget
         m.addIncludePath(b.dependency("dr_libs", .{}).path("."));
     }
     // Only `boink_media_api` leaves the library, and the parts of the C files that nobody calls go.
-    const flags: []const []const u8 = &.{ "-Os", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections" };
+    // Android on arm64: the app library has the BTI property only when each object has it.
+    const common = [_][]const u8{ "-Os", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections" };
+    const flags: []const []const u8 = if (t.abi.isAndroid() and t.cpu.arch == .aarch64) &(common ++ .{"-mbranch-protection=standard"}) else &common;
     decode.addCSourceFile(.{ .file = b.path("hostlib/media/decode.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = flags });
     if (!t.os.tag.isDarwin()) {

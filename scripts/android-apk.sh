@@ -34,11 +34,8 @@ SIZES=${APK_SIZES:-$ROOT/tests/android/apk-sizes.txt}
 # The link of platforms/android/apk.sh, then the ELF gate of both files.
 link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR
 	platforms/android/apk.sh link "$@"
-	# TODO(bti): drop --nobti when Roc emits BTI, see https://github.com/roc-lang/roc/issues/13939
-	nobti=""
-	[ "$1" = arm64-v8a ] && nobti=--nobti
-	python3 -I tests/android/elf_gate.py "$5/libboink_app.so" "$1" "$NDK" "$API" $nobti --app "$4" --engine "$2"
-	python3 -I tests/android/elf_gate.py "$5/stripped/libboink_app.so" "$1" "$NDK" "$API" $nobti --stripped "$ROOT"
+	python3 -I tests/android/elf_gate.py "$5/libboink_app.so" "$1" "$NDK" "$API" --app "$4"
+	python3 -I tests/android/elf_gate.py "$5/stripped/libboink_app.so" "$1" "$NDK" "$API" --stripped "$ROOT"
 }
 
 # The debug APK of the stripped libraries in OUT/jniLibs.
