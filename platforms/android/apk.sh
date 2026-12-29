@@ -34,7 +34,7 @@
 #                     app with plugins it is .boink/NAME/assets for the app file NAME.roc)
 #   ORIENTATION       landscape, portrait or another value of android:screenOrientation, for `apk`, `release`,
 #                     `bundle` and `assemble`      (default unspecified)
-#   FULLSCREEN        1: the app hides the bars of the system, as a game does
+#   FULLSCREEN        1: the app hides the bars of the system, and a gpu-surface goes under the camera
 #
 # The app's icon and the image of its launch screen (`apk`, `release`, `bundle` and `assemble`), each a PNG file:
 #   APP_ICON          a square icon, at least 432 x 432 px; the system cuts its corners    (default the Boink logo)

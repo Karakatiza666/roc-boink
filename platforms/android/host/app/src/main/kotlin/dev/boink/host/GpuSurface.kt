@@ -8,20 +8,40 @@ import android.os.Build
 import android.view.Display
 import android.view.Surface
 import androidx.compose.foundation.AndroidExternalSurface
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+
+/** `apk.sh` with FULLSCREEN=1. */
+internal val LocalFullScreen = staticCompositionLocalOf { false }
 
 /**
  * The surface of the element's `name`, with its size in device pixels. Without `width` it fills the width, without
  * `height` it is 200 high. The system takes the window of a hidden app: the engine keeps the surface for the next
  * window. When the window or the element goes, the engine lets go of the window first; then the window is released.
+ *
+ * In a full screen app, a surface that touches the edge of the safe area goes on to the edge of the window (`SafeArea`),
+ * also under the camera. The other elements stay in the safe area.
  */
 @Composable
 internal fun GpuSurface(n: Node, mod: Modifier) {
@@ -40,22 +60,47 @@ internal fun GpuSurface(n: Node, mod: Modifier) {
                 BoinkEngine.gpuSurface(name.toByteArray(), 0, 0, 0, 2)
             }
         }
-        AndroidExternalSurface(if (devices == null) m else m.then(remember { devices.surface(name) })) {
-            onSurface { surface, w, h ->
-                // The system runs a game at 60 Hz when nothing asks for more.
-                if (Build.VERSION.SDK_INT >= 30 && BoinkEngine.frameState() and 1 != 0) surface.setFrameRate(fastest, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-                val bytes = name.toByteArray()
-                val window = BoinkEngine.gpuWindow(surface)
-                BoinkEngine.gpuSurface(bytes, window, w, h, 0)
-                // A frame loop of this surface can start now.
-                Session.frames?.poke()
-                surface.onChanged { nw, nh -> BoinkEngine.gpuSurface(bytes, window, nw, nh, 1) }
-                surface.onDestroyed {
-                    if (!element.gone) BoinkEngine.gpuSurface(bytes, 0, 0, 0, 0)
-                    BoinkEngine.gpuRelease(window)
+        val input = if (devices == null) Modifier else remember { devices.surface(name) }
+        Grown(m) { place ->
+            AndroidExternalSurface(place.then(input)) {
+                onSurface { surface, w, h ->
+                    // The system runs a game at 60 Hz when nothing asks for more.
+                    if (Build.VERSION.SDK_INT >= 30 && BoinkEngine.frameState() and 1 != 0) surface.setFrameRate(fastest, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                    val bytes = name.toByteArray()
+                    val window = BoinkEngine.gpuWindow(surface)
+                    BoinkEngine.gpuSurface(bytes, window, w, h, 0)
+                    // A frame loop of this surface can start now.
+                    Session.frames?.poke()
+                    surface.onChanged { nw, nh -> BoinkEngine.gpuSurface(bytes, window, nw, nh, 1) }
+                    surface.onDestroyed {
+                        if (!element.gone) BoinkEngine.gpuSurface(bytes, 0, 0, 0, 0)
+                        BoinkEngine.gpuRelease(window)
+                    }
                 }
             }
         }
+    }
+}
+
+/** [content] gets the modifier that fills the box of [mod], in a full screen app with what the box grows by. */
+@Composable
+private fun Grown(mod: Modifier, content: @Composable (Modifier) -> Unit) {
+    if (!LocalFullScreen.current) return content(mod)
+    val safe = WindowInsets.safeDrawing
+    val density = LocalDensity.current
+    // Null until the box has its place: the surface then starts with its last size.
+    var grow by remember { mutableStateOf<List<Int>?>(null) }
+    Box(mod.onGloballyPositioned {
+        val b = it.boundsInRoot()
+        val root = it.findRootCoordinates().size
+        val insets = intArrayOf(safe.getLeft(density, LayoutDirection.Ltr), safe.getTop(density), safe.getRight(density, LayoutDirection.Ltr), safe.getBottom(density))
+        grow = SafeArea.grow(intArrayOf(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()), insets, root.width, root.height).asList()
+    }) {
+        val (l, t, r, b) = grow ?: return@Box
+        content(Modifier.layout { measurable, c ->
+            val p = measurable.measure(Constraints.fixed(c.maxWidth + l + r, c.maxHeight + t + b))
+            layout(c.maxWidth, c.maxHeight) { p.place(-l, -t) }
+        })
     }
 }
 
