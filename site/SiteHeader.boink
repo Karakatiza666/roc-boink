@@ -22,7 +22,8 @@ import Site
 # A menu and the list of the search are never both open: the field closes the menus, and what opens
 # a menu closes the list.
 #
-# A mouse or a pen over a button opens its menu (Menus.roc). The blocks with `<boink:every>` are its
+# A mouse or a pen over a button opens its menu (Menus.roc). The platform name over the list of pages
+# is one more button of the Docs menu (PlatformButton.boink). The blocks with `<boink:every>` are its
 # timers: each starts when its block comes, and goes with it.
 Props : { group : Str, track : Str }
 Binds : { menus : Menus.State, drawer : [Closed, Open, Closing, ToSearch], search : Search.State }
@@ -45,22 +46,22 @@ menu_button = |open| "relative z-10 h-16 px-2.5 text-body font-semibold mid:h-[7
 		<button type="button" id="docs-button" aria-expanded={menus.shown == Docs} aria-controls="docs-menu"
 			class={menu_button(menus.shown == Docs)}
 			onhover={|over| {
-				menus = Menus.hover_button(menus, Docs, over)
+				menus = Menus.hover_button(menus, DocsName, over)
 				if menus.shown != Closed { search = Search.hide(search) }
 			}}
 			onclick={|e| {
-				menus = Menus.click(menus, Docs, e.kind)
+				menus = Menus.click(menus, DocsName, e.kind)
 				search = Search.hide(search)
 			}}>Docs</button>
 		<Menu id="docs-menu" name="Docs" unit="Pages" rows={Nav.docs_rows} group={group} remembered={group == Nav.shared} open={menus.shown == Docs} bind:menus={menus} />
 		<button type="button" id="tutorial-button" aria-expanded={menus.shown == Tutorial} aria-controls="tutorial-menu"
 			class={menu_button(menus.shown == Tutorial)}
 			onhover={|over| {
-				menus = Menus.hover_button(menus, Tutorial, over)
+				menus = Menus.hover_button(menus, TutorialName, over)
 				if menus.shown != Closed { search = Search.hide(search) }
 			}}
 			onclick={|e| {
-				menus = Menus.click(menus, Tutorial, e.kind)
+				menus = Menus.click(menus, TutorialName, e.kind)
 				search = Search.hide(search)
 			}}>Tutorial</button>
 		<Menu id="tutorial-menu" name="Tutorial" unit="Lessons" rows={Nav.tutorial_rows} group={track} remembered={Bool.False} open={menus.shown == Tutorial} bind:menus={menus} />

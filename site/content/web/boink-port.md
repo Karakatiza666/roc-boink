@@ -2,7 +2,7 @@
 description: "The boink:port element: receive text that the page's JavaScript sends to a Boink web app."
 ---
 
-`<boink:port>` receives text from outside the app. On the web, the page's JavaScript sends a value to a named port, and each mounted element with that name runs its handler.
+`<boink:port>` receives text from outside the app: the page's JavaScript sends a value to a named port, and each mounted element with that name runs its handler.
 
 ```boink Chat.boink
 <script lang="roc">
@@ -57,14 +57,4 @@ Model : { theme : Str }
 
 A value that is sent before your function is registered is lost. That includes values sent while the app mounts.
 
-## Platforms
-
-Ports to your own JavaScript are a web feature. The router uses one port of its own, `boink.nav`.
-
-| Platform | A port other than `boink.nav` |
-|---|---|
-| Web | Works |
-| Blitz, Android, iOS | The error `SUBSCRIPTION` |
-| DVUI, macOS | Compiles, but nothing sends to it |
-
-A desktop app has no page to send values to. Keep the state in the model and call the system through the platform's modules, such as `pf.File` and `pf.Process`.
+The name `boink.nav` belongs to the [router](/docs/boink/routing). An app on another platform has no page with JavaScript, so a port of your own is for the web only.

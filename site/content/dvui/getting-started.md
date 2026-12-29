@@ -4,9 +4,19 @@ description: "Make a GPU-drawn desktop app with boink and DVUI: what to install 
 
 A DVUI app is a desktop program. The GPU draws its window and its widgets with [DVUI](https://github.com/david-vanderson/dvui). You write it as `.boink` templates, with the same [model and handlers](/docs/boink/model) as a web app. The elements are not HTML: they are `window`, `row`, `column`, `button` and so on.
 
-## What you need
+## Install
 
-You need `boink` and the Roc compiler. [Getting started](/docs/boink/getting-started#install) shows how to install both. `boink new` downloads the list of the release files with `curl`. You need no Zig, no SDL and no C compiler, because the platform comes with a prebuilt host.
+You need two programs: `boink`, which compiles templates and runs the tools, and `roc`, the compiler of the language. On Linux (x64 and arm64), Windows (x64) and macOS on Apple silicon, install `boink` with Talon 0.0.5 or later:
+
+```sh
+tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
+```
+
+Write `/boink` after the name of the repository, because without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
+
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-28`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`. `boink new` downloads the list of the release files with `curl`.
+
+You need no Zig, no SDL and no C compiler, because the platform comes with a prebuilt host.
 
 | System | What a DVUI app needs |
 |---|---|
@@ -24,12 +34,13 @@ cd my-app
 boink dev app.roc
 ```
 
-A window opens with a counter. The directory has two files that matter:
+A window opens with a counter. The directory has these files:
 
 | File | What it is |
 |---|---|
 | `Counter.boink` | The model and the view. You work here |
 | `app.roc` | Names the DVUI platform and the packages, and connects the view to them |
+| `.gitignore` | Leaves out `.boink/`, where boink keeps its generated files |
 
 ```boink Counter.boink
 <script lang="roc">
@@ -56,22 +67,28 @@ The root element is `<window>`. Its `title` and `size` are those of the desktop 
 
 ## Change something
 
-Keep `boink dev` running and edit `Counter.boink`.
+Leave `boink dev` running. Press the plus button a few times, then edit `Counter.boink`:
 
-| What you change | What happens |
-|---|---|
-| Markup | The window shows the change at once. There is no build |
-| Code | boink builds the app. The app starts again and keeps its model |
-| Code with a mistake | A "Build failed" window shows the report. The app continues to run with its last good build |
-| The shape of `Model` | The app starts fresh and shows "Model not kept" for some seconds |
+1. Write `<label>Clicks so far</label>` before the first button, and save. The window changes at once, because markup needs no build.
+2. Change `count + 1` to `count + 10`, and save. This is code, so boink builds the app and starts it again. Your number is still there.
 
-The main window keeps its size and place after a build. On Wayland it keeps its size only.
+When you make a mistake, a "Build failed" window shows the error with its line in the `.boink` file. See [Dev mode](/docs/dvui/dev-mode).
 
 For pages with URLs, add `--routes` to `boink new`. See [Routes in a window](/docs/dvui/routes).
+
+## Check, test and build
+
+```sh
+boink check app.roc
+boink test app.roc
+boink build --output=my-app app.roc
+```
+
+`check` finds type errors. `test` runs the `expect` lines of your modules. `build` writes the program. See [Release](/docs/dvui/release).
 
 ## Next steps
 
 - [The DVUI lessons](/tutorial/dvui/first-window) teach one idea at a time, from the first window to a release.
 - [Your first hour](/docs/dvui/first-hour) builds a todo app in five steps.
-- [Templates on DVUI](/docs/dvui/templates) lists the elements.
-- [Release](/docs/dvui/release) makes the program that you give to others.
+- [DVUI elements](/docs/dvui/templates) lists the elements.
+- [`.boink` files](/docs/boink/boink-files) describes what a script contains, and [Editors](/docs/boink/editors) sets up VS Code or Zed.

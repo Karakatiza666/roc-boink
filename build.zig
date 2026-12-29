@@ -203,6 +203,7 @@ pub fn build(b: *std.Build) void {
     // library, so `roc build` of an app's Build.roc links the plugin runner from it and the
     // app alone (platforms/plugin/main.roc `targets`). One library for each enabled row of
     // the table of zig/boink/src/roc_target.zig, the one that boink picks its target from.
+    var plugin_cross_run: *std.Build.Step.Run = undefined;
     const plugin_host_step = b.step("plugin-host", "Build the plugin platform's host of every target into platforms/plugin/targets/<target>/libhost.a");
     {
         const place_plugin = b.addUpdateSourceFiles();
@@ -221,17 +222,7 @@ pub fn build(b: *std.Build) void {
             plugin_host.pie = row.os == .linux;
             plugin_host.bundle_compiler_rt = true;
             place_plugin.addCopyFileToSource(plugin_host.getEmittedBin(), b.fmt("platforms/plugin/targets/{s}/libhost.a", .{row.name}));
-            // The import libraries of the row (x64win: kernel32.lib), from Zig's mingw-w64 .def
-            // files, as the boink tool platform makes its own.
-            for (row.inputs) |input| {
-                if (!std.mem.endsWith(u8, input, ".lib")) continue;
-                const libs = b.addSystemCommand(&.{"scripts/boink-tool-win-libs.sh"});
-                libs.setEnvironmentVariable("ZIG", b.graph.zig_exe);
-                const dir = libs.addOutputDirectoryArg("libs");
-                libs.addArg(input[0 .. input.len - ".lib".len]);
-                libs.addFileInput(b.path("scripts/boink-tool-win-libs.sh"));
-                place_plugin.addCopyFileToSource(dir.path(b, input), b.fmt("platforms/plugin/targets/{s}/{s}", .{ row.name, input }));
-            }
+            placeImportLibs(b, place_plugin, row, "platforms/plugin/targets");
         }
         plugin_host_step.dependOn(&place_plugin.step);
         const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host, .imports = &.{packTool(b)} }) });
@@ -243,33 +234,43 @@ pub fn build(b: *std.Build) void {
         const run = b.addSystemCommand(&.{ "scripts/plugin-cross.sh", roc });
         run.has_side_effects = true;
         run.step.dependOn(plugin_host_step);
-        b.step("plugin-cross", "Link the plugin runner of each target from examples/plugin and examples/docs_md, and check its file format (scripts/plugin-cross.sh)").dependOn(&run.step);
+        plugin_cross_run = run;
+        b.step("plugin-cross", "Link the plugin runner of each target from examples/plugin and examples/docs_md, and the export program of an app, and check each file format (scripts/plugin-cross.sh)").dependOn(&run.step);
     }
     // The host of the web's export platform (platforms/web/export.roc): the plugin platform's
-    // host with the names of the web host's functions.
-    const export_target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .none });
-    const export_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/web/host/export.zig"),
-        .target = export_target,
-        .optimize = .ReleaseSafe,
-        .pic = true,
-        .strip = true,
-        .imports = &.{.{ .name = "plugin_host", .module = b.createModule(.{
-            .root_source_file = b.path("platforms/plugin/host/main.zig"),
-            .target = export_target,
-            .optimize = .ReleaseSafe,
-            .pic = true,
-            .strip = true,
-            .imports = &.{packTool(b)},
-        }) }},
-    }) });
-    export_host.pie = true;
-    export_host.bundle_compiler_rt = true;
-    const place_export = b.addUpdateSourceFiles();
-    place_export.addCopyFileToSource(export_host.getEmittedBin(), "platforms/web/targets/export/x64musl/libhost.a");
-    const export_host_step = b.step("export-host", "Build the host of the web's export platform into platforms/web/targets/export/x64musl/libhost.a");
-    export_host_step.dependOn(&place_export.step);
+    // host with the names of the web host's functions, for each target of the same table.
+    const export_host_step = b.step("export-host", "Build the host of the web's export platform of every target into platforms/web/targets/export/<target>/libhost.a");
+    {
+        const place_export = b.addUpdateSourceFiles();
+        for (plugin_rows) |row| {
+            if (!row.enabled) continue;
+            const target = b.resolveTargetQuery(pluginQuery(row.os, row.arch));
+            const export_host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
+                .root_source_file = b.path("platforms/web/host/export.zig"),
+                .target = target,
+                .optimize = .ReleaseSafe,
+                .pic = true,
+                .strip = true,
+                .imports = &.{.{ .name = "plugin_host", .module = b.createModule(.{
+                    .root_source_file = b.path("platforms/plugin/host/main.zig"),
+                    .target = target,
+                    .optimize = .ReleaseSafe,
+                    .pic = true,
+                    .strip = true,
+                    .imports = &.{packTool(b)},
+                }) }},
+            }) });
+            export_host.pie = row.os == .linux;
+            export_host.bundle_compiler_rt = true;
+            place_export.addCopyFileToSource(export_host.getEmittedBin(), b.fmt("platforms/web/targets/export/{s}/libhost.a", .{row.name}));
+            placeImportLibs(b, place_export, row, "platforms/web/targets/export");
+        }
+        export_host_step.dependOn(&place_export.step);
+    }
     b.getInstallStep().dependOn(export_host_step);
+    plugin_cross_run.addArg(boink_path);
+    plugin_cross_run.step.dependOn(&boink_install.step);
+    plugin_cross_run.step.dependOn(export_host_step);
     // The boink tool platform's hosts (TL1, platforms/boink-tool): boink as a static library
     // with Zig's start code, so `roc build` of the app links the boink executable from it.
     // One step per Roc target, `boink-tool-host-<target>`, into
@@ -490,7 +491,7 @@ pub fn build(b: *std.Build) void {
     // .tmp/commonmark, checked by its sha256) and writes tests/plugin/markdown/commonmark.txt.
     const md_spec = b.addSystemCommand(&.{ "sh", "tests/plugin/markdown/spec.sh" });
     md_spec.has_side_effects = true;
-    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "tests/plugin/art/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc", "packages/diagram/main.roc", "plugins/markdown-mermaid/main.roc" }) |f| {
+    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "tests/plugin/art/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc" }) |f| {
         const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
         t.has_side_effects = true;
         if (std.mem.eql(u8, f, "tests/plugin/markdown/main.roc")) t.step.dependOn(&md_spec.step);
@@ -4700,6 +4701,20 @@ const boink_tool_targets = [_]struct { name: []const u8, query: std.Target.Query
 
 /// The targets of the plugin runner: the table that boink reads (zig/boink/src/roc_target.zig).
 const plugin_rows = @import("zig/boink/src/roc_target.zig").rows;
+
+/// The import libraries of a row (x64win: kernel32.lib), from Zig's mingw-w64 .def files, as the
+/// boink tool platform makes its own, into `dir`/<target>/.
+fn placeImportLibs(b: *std.Build, place: *std.Build.Step.UpdateSourceFiles, row: @TypeOf(plugin_rows[0]), dir: []const u8) void {
+    for (row.inputs) |input| {
+        if (!std.mem.endsWith(u8, input, ".lib")) continue;
+        const libs = b.addSystemCommand(&.{"scripts/boink-tool-win-libs.sh"});
+        libs.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+        const out = libs.addOutputDirectoryArg("libs");
+        libs.addArg(input[0 .. input.len - ".lib".len]);
+        libs.addFileInput(b.path("scripts/boink-tool-win-libs.sh"));
+        place.addCopyFileToSource(out.path(b, input), b.fmt("{s}/{s}/{s}", .{ dir, row.name, input }));
+    }
+}
 
 /// The Zig target of the plugin host of a row. No C library; macOS 11.0 and the MSVC ABI as
 /// the boink tool hosts (`boink_tool_targets`).

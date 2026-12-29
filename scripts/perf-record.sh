@@ -277,7 +277,7 @@ done < "$MEASURED"
 # A line with no key: a key that the script no longer measures (host lines only with --hosts).
 if [ -f "$RECORD" ]; then
 	while IFS=$'\t' read -r key _; do
-		case $key in blitz/* | dvui/*) [ $HOSTS -eq 1 ] || continue ;; esac
+		case $key in blitz/* | dvui/*) [ $HOSTS -eq 1 ] || continue ;; bundle/*) continue ;; esac
 		if ! awk -F'\t' -v k="$key" '$1 == k { f = 1 } END { exit !f }' "$MEASURED"; then
 			if [ $UPDATE -eq 1 ]; then
 				echo "[perf] $key: no longer measured; its line goes"
@@ -333,8 +333,9 @@ if [ $UPDATE -eq 1 ]; then
 			esac
 			printf '%s\t%s\t%s\n' "$key" "$bytes" "$bud"
 		done < "$MEASURED"
-		# Host lines not measured this time are kept.
+		# Host lines not measured this time are kept, and the bundle lines (recorded by hand).
 		[ $HOSTS -eq 1 ] || { [ -f "$RECORD" ] && grep -E '^(blitz|dvui)/' "$RECORD"; }
+		[ -f "$RECORD" ] && grep -E '^bundle/' "$RECORD"
 	} > "$new"
 	mkdir -p "$(dirname "$RECORD")"
 	mv "$new" "$RECORD"

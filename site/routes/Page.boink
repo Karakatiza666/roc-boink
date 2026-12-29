@@ -9,4 +9,4 @@ init : {} -> Model
 init = |_| { demo: Demo.start, side: Bool.False }
 </script>
 
-<DocsPage page={Nav.home} bind:discs={root.discs} bind:demo={demo} bind:side={side} />
+<DocsPage page={Nav.home} bind:discs={root.discs} bind:demo={demo} bind:side={side} bind:menus={root.menus} bind:search={root.search} />

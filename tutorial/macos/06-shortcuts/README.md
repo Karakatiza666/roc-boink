@@ -29,7 +29,7 @@ The app gets the key before the menus do. Do not take a key that the user needs,
 
 The menus of the app are built in: Quit, Edit and Go. A template cannot add a menu. So give each shortcut a button too, or name its keys in the window.
 
-[Events and shortcuts](../../../site/content/macos/events.md) has the rules.
+[AppKit events](../../../site/content/macos/events.md) has the rules.
 
 ## Try it
 

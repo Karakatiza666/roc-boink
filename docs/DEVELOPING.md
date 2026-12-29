@@ -48,12 +48,12 @@ The steps of a release (bundles, platforms, boink archives, tag, GitHub release,
 | `platforms/web/` | Layer 1, the block platform: `main.roc`, `Template.roc`, `Host.roc`, the Zig host (`host/`), `www/` (`runtime.js`, dev server), `law/` (render law check on and off) |
 | `packages/core/` | Layer 2 package: `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost` |
 | `packages/html/` | Layer 3 package: `Html` |
-| `packages/diagram/` | Mermaid text to SVG elements as data, over the `mermaid` package of roc-graph-layout; used by `plugins/markdown-mermaid`. No release bundle |
 | `packages/markdown/` | Markdown package: `Md.parse` (CommonMark and GFM tables to a plain tree); its parser is the one of `plugins/markdown` |
 | `packages/rocco/` | The adapter from the rocconstein game packages to `Frame`, `GpuDevice`, `Render` and `Worker` (`packages/rocco/README.md`). No release bundle yet |
 | `examples/` | Apps on the block platform. A file (`counter.roc`) or a directory with `app.roc`, optional `www/` and `tests/` (`todomvc/`, `shared/`) |
 | `tests/unit/` | Expects that need both packages (TestHost checks of `Html` views, TodoMVC, shared state). Not released |
 | `tests/e2e/` | Browser tests of the examples (`run.roc`, `Browser.roc`, `*_test.roc`) |
+| `assets/readme/` | The pictures of the header of `README.md`. `scripts/gen-readme-header.py` generates them, and its first lines have the commands to run it |
 | `hostlib/` | Host code of the block host, and the engine the hosts share (`hostlib/engine/`). See [hostlib/README.md](../hostlib/README.md) |
 | `experiments/` | Design prototypes |
 | `licenses/` | Licences of code taken from other projects: [Joy](../licenses/joy/README.md) |

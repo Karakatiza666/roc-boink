@@ -4,13 +4,13 @@
 # | Bundle               | Kind     | From              | Holds                                         |
 # |----------------------|----------|-------------------|-----------------------------------------------|
 # | roc-boink-plugin-api | package  | packages/plugin   | the .roc modules (BoinkPlugin), LICENSE       |
-# | roc-boink-plugin     | platform | platforms/plugin  | main.roc (names the api by its release URL), Host.roc, targets/<target>/libhost.a for each target of main.roc, LICENSE, THIRD_PARTY_NOTICES.md (Zig's compiler_rt and its ports only) |
+# | roc-boink-plugin     | platform | platforms/plugin  | main.roc (names the api by its release URL), Host.roc, for each target of zig/boink/src/roc_target.zig its inputs in targets/<target>/ (libhost.a; x64win also kernel32.lib), LICENSE, licenses/boink/mingw-w64-COPYING, THIRD_PARTY_NOTICES.md (Zig's compiler_rt and its ports, mingw-w64) |
 #
 # A Build.roc on the release names both URLs: `pf: platform "<roc-boink-plugin URL>"` and
 # `plugin: "<roc-boink-plugin-api URL>"`, and each plugin package names the api URL too.
 #
-# As a script (from any directory; needs platforms/plugin/targets/*/libhost.a, `tools/zig/zig
-# build plugin-host`):
+# As a script (from any directory; needs platforms/plugin/targets/, `tools/zig/zig build
+# plugin-host`, and rustup's llvm-tools):
 #   scripts/release-plugin.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 # with the defaults of scripts/release.sh (the version of build.zig.zon, the GitHub release URL, dist/<version>). The
 # two bundles go into out_dir, and their rows into its urls.txt and manifest.json (made when
@@ -23,7 +23,7 @@
 # release_plugin VERSION BASE: stage and bundle roc-boink-plugin-api, then roc-boink-plugin,
 # whose main.roc names the api's release URL (BASE/<file>). Adds both rows to $new.
 release_plugin() {
-  local version=$1 base=${2%/} api pf t targets
+  local version=$1 base=${2%/} api pf t targets inputs f
   mkdir -p "$stage/roc-boink-plugin-api"
   cp packages/plugin/*.roc "$stage/roc-boink-plugin-api/"
   notices "$stage/roc-boink-plugin-api" --only
@@ -33,20 +33,25 @@ release_plugin() {
 
   mkdir -p "$stage/roc-boink-plugin"
   cp platforms/plugin/*.roc "$stage/roc-boink-plugin/"
-  targets=$(sed -n '/^\ttargets: {/,/^\t}/s/^\t\t\([a-z0-9]*\): {$/\1/p' platforms/plugin/main.roc)
-  [ -n "$targets" ] || die "platforms/plugin/main.roc names no target"
-  for t in $targets; do
-    [ -f "platforms/plugin/targets/$t/libhost.a" ] || die "platforms/plugin/targets/$t/libhost.a is missing: run tools/zig/zig build plugin-host"
+  targets=$(plugin_targets) && [ -n "$targets" ] || die "zig/boink/src/roc_target.zig names no target"
+  while read -r t inputs; do
     mkdir -p "$stage/roc-boink-plugin/targets/$t"
-    cp "platforms/plugin/targets/$t/libhost.a" "$stage/roc-boink-plugin/targets/$t/"
+    for f in $inputs; do
+      [ -s "platforms/plugin/targets/$t/$f" ] || die "platforms/plugin/targets/$t/$f is missing: run tools/zig/zig build plugin-host"
+      cp "platforms/plugin/targets/$t/$f" "$stage/roc-boink-plugin/targets/$t/"
+    done
     # No debug info, no build path in a member name, a deterministic archive (RB1).
     chmod -R u+w "$stage/roc-boink-plugin/targets/$t"
-    python3 -I scripts/release-normalize.py "$stage/roc-boink-plugin/targets/$t" || die "the host of $t was not normalized"
-  done
+    python3 -I scripts/release-normalize.py "$stage/roc-boink-plugin/targets/$t" </dev/null || die "the host of $t was not normalized"
+  done <<<"$targets"
   # The host has no C library; it holds Zig's compiler_rt (build.zig, plugin-host).
-  notices "$stage/roc-boink-plugin" --only "Zig standard library and compiler_rt" "musl" "LLVM compiler-rt"
+  # kernel32.lib (x64win) is made from mingw-w64's .def files.
+  notices "$stage/roc-boink-plugin" --only "Zig standard library and compiler_rt" "musl" "LLVM compiler-rt" mingw-w64
+  mkdir -p "$stage/roc-boink-plugin/licenses/boink"
+  cp zig/boink/licenses/mingw-w64-COPYING "$stage/roc-boink-plugin/licenses/boink/"
   replace "$stage/roc-boink-plugin/main.roc" 'plugin: "../../packages/plugin/main.roc"' "plugin: \"$base/$api\""
   pf=$(bundle roc-boink-plugin)
+  plugin_bundle_check "$new/$pf" || die "the bundle $pf does not hold the host of each target"
   plugin_rows "$new" "$version" "$base" roc-boink-plugin-api "$api" roc-boink-plugin "$pf"
 }
 

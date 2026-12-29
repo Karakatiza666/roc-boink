@@ -1,6 +1,9 @@
 ---
 description: "Every command and flag of boink: new, dev, check, build, test, run, explain, emit, migrate, lsp and more."
 ---
+<script lang="roc" component>
+import PlatformLink
+</script>
 
 boink compiles your templates into a copy of the app in `.boink/<app>/` and runs `roc` on it. It reports errors at the lines of your `.boink` files. Run `boink` with no argument to see the usage.
 
@@ -11,7 +14,7 @@ boink compiles your templates into a copy of the app in `.boink/<app>/` and runs
 | Command | What it does |
 |---|---|
 | `boink new <dir>` | Makes a new app |
-| `boink dev app.roc` | Builds, runs, watches and sends changes to the running app. See [Dev mode](/docs/boink/dev-mode) |
+| `boink dev app.roc` | Builds, runs, watches and sends changes to the running app. See <PlatformLink page="dev-mode" text="Dev mode" /> |
 | `boink check app.roc` | Checks the types |
 | `boink build app.roc` | Builds the app. A web app with no `--output` gets a site in `dist/` |
 | `boink test app.roc` | Runs `roc test` on the app and its modules. See [Testing](/docs/boink/testing) |

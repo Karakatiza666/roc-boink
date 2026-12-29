@@ -1,6 +1,6 @@
 # Mutants of zig/boink/src/roc_target.zig: each edit must make its unit tests fail. Also two
 # source checks: only that file of zig/boink/src names x64musl, and the targets and inputs of
-# platforms/plugin/main.roc are the enabled rows of its table. Run by the boink-test step
+# platforms/plugin/main.roc and platforms/web/export.roc are the enabled rows of its table. Run by the boink-test step
 # (build.zig).
 #
 #   python3 -I tests/boink/roc_target_mutants.py tools/zig/zig
@@ -20,7 +20,6 @@ muts = [
     ("runnerName: no suffix", '&.{ "runner", row.exe_suffix }', '&.{ "runner", row.exe_suffix[0..0] }'),
     ("hostPath: always x64musl", '"targets", row.name, "libhost.a"', '"targets", if (row.name.len > 0) "x64musl" else "", "libhost.a"'),
     ("targetArg: always x64musl", '&.{ "--target=", row.name }', '&.{ "--target=x64musl", row.name[0..0] }'),
-    ("export: another target", 'export_target = "x64musl"', 'export_target = "x64glibc"'),
     ("foreignHost: the own host too", 'return !std.mem.eql(u8, t, mine.name);', "return mine.name.len > 0;"),
     ("foreignHost: any directory", 'if (!std.mem.eql(u8, std.fs.path.basename(above), "targets")) return false;', "_ = above;"),
 ]
@@ -42,14 +41,15 @@ def checks(src):
         if ".enabled = true" in line:
             inputs = re.search(r"\.inputs = &\.\{(.*?)\}", line)
             table[re.search(r'\.name = "(\w+)"', line)[1]] = re.findall(r'"([^"]+)"', inputs[1]) if inputs else ["libhost.a"]
-    with open("platforms/plugin/main.roc", encoding="utf-8") as h:
-        roc = h.read()
-    listed = {
-        name: [x.strip().strip('"') for x in inputs.split(",") if x.strip() != "app"]
-        for name, inputs in re.findall(r"^\t\t(\w+): \{\n\t\t\tinputs: \[(.*?)\]", roc, re.M)
-    }
-    if not table or listed != table:
-        bad.append(f"platforms/plugin/main.roc has the targets {listed}; the table of roc_target.zig has {table}")
+    for platform in ("platforms/plugin/main.roc", "platforms/web/export.roc"):
+        with open(platform, encoding="utf-8") as h:
+            roc = h.read()
+        listed = {
+            name: [x.strip().strip('"') for x in inputs.split(",") if x.strip() != "app"]
+            for name, inputs in re.findall(r"^\t\t(\w+): \{\n\t\t\tinputs: \[(.*?)\]", roc, re.M)
+        }
+        if not table or listed != table:
+            bad.append(f"{platform} has the targets {listed}; the table of roc_target.zig has {table}")
     return bad
 
 

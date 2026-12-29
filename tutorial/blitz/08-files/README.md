@@ -34,7 +34,7 @@ The buttons start the tasks:
 
 `File.pick_open!` shows the dialog of the system and returns `Picked(path)` or `Dismissed`. On Linux this needs a desktop portal or `zenity`. `File.pick_save!` also takes a name to suggest. Save passes `text` to its task, which writes the text that the field had at the click.
 
-A filter such as `filters` limits the dialog to some file endings. [Programs and files](../../../site/content/blitz/system.md) lists the other calls of `pf.File`.
+A filter such as `filters` limits the dialog to some file endings. [Files and programs](../../../site/content/blitz/system.md) lists the other calls of `pf.File`.
 
 ## Try it
 

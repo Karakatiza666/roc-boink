@@ -1,13 +1,15 @@
-# The plugin runner (Build.roc) on the targets that the development machine cannot run
+# The plugin runner (Build.roc) and static export on the targets that the development machine cannot run
 # (docs/design/plugin-hosts-design.md 7.2). Runs by hand (workflow_dispatch) or on a push to
-# plugin-hosts or plugin-ci-*, on free runners only. Each job runs scripts/plugin-smoke.sh.
+# plugin-hosts or plugin-ci-*, on free runners only. Each job but `npm` runs scripts/plugin-smoke.sh.
 #   hosts       ubuntu-latest: what the Windows job cannot build: the web host, the plugin
-#               hosts, the archived boink.exe (scripts/release-tools.sh build-one) and the
+#               and export hosts, the archived boink.exe (scripts/release-tools.sh build-one) and the
 #               Exe test plugin banner.exe.
 #   x64musl     ubuntu-latest, the control: it builds all itself. Its pages of
 #               examples/docs_md are the reference of the other two.
 #   arm64musl   ubuntu-24.04-arm: it builds all itself.
 #   x64win      windows-latest (Git Bash): the pinned roc, and the files of `hosts`.
+#   npm         scripts/npm-field.sh: `npm` of Build.roc with npm, pnpm, Yarn and bun (ci/npm-tools) against a
+#               registry of the test. On Windows it takes the files of `hosts`.
 # The macOS job is `plugin` of macos.yml (ci/macos-jobs).
 name: plugin-targets
 on:
@@ -33,11 +35,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .tmp/ci-logs dist/platforms/web dist/platforms/plugin
-          tools/zig/zig build host plugin-host 2>&1 | tee .tmp/ci-logs/host.log
+          tools/zig/zig build host plugin-host export-host 2>&1 | tee .tmp/ci-logs/host.log
           bash scripts/release-tools.sh build-one x86_64-windows 2>&1 | tee .tmp/ci-logs/tools.log
           cp .tmp/release-tools/build/x86_64-windows/bin/boink.exe dist/
           tools/zig/zig build-exe -target x86_64-windows-gnu -O ReleaseSafe -femit-bin=dist/banner.exe tests/plugin/exe/banner.zig
-          cp -r platforms/web/targets dist/platforms/web/
+          cp -r platforms/web/targets platforms/web/*.roc dist/platforms/web/
           cp -r platforms/plugin/targets dist/platforms/plugin/
       - uses: actions/upload-artifact@v7
         with:
@@ -128,17 +130,14 @@ jobs:
       - name: Fetch Roc
         run: |
           set -euo pipefail
-          fetch() { # DIR NIGHTLY
-            mkdir -p ".tmp/dl/$1" "tools/$1"
-            curl -sSfL -o ".tmp/dl/$1.zip" "https://github.com/roc-lang/nightlies/releases/download/nightly-$2/roc_nightly-windows_x86_64-$2.zip"
-            # 7-Zip, not unzip: the runner image 20261207.648 has no unzip in Git Bash (run 48596908083).
-            7z x -y -o".tmp/dl/$1" ".tmp/dl/$1.zip" > /dev/null
-            cp "$(find ".tmp/dl/$1" -type f -name roc.exe | head -1)" "tools/$1/roc.exe"
-            "tools/$1/roc.exe" version
-          }
-          fetch roc "$(sed 's/^nightly-//' .roc-version)"
-          # The runner of plugins/markdown-mermaid (scripts/roc-env.sh `with_diagram_roc`).
-          fetch roc-diagrams "$(sed -n 's/^fetch_roc roc-diagrams //p' scripts/fetch-tools.sh)"
+          nightly=$(sed 's/^nightly-//' .roc-version)
+          mkdir -p .tmp/dl/roc-unzip
+          curl -sSfL -o .tmp/dl/roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
+          mkdir -p tools/roc
+          # 7-Zip, not unzip: the runner image 20261207.648 has no unzip in Git Bash (run 48596908083).
+          7z x -y -o.tmp/dl/roc-unzip .tmp/dl/roc.zip > /dev/null
+          cp "$(find .tmp/dl/roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
+          tools/roc/roc.exe version
       - name: python3 on PATH
         run: |
           set -euo pipefail
@@ -171,4 +170,85 @@ jobs:
             .tmp/ci-logs/*.log
             build/plugin-smoke/*.log
             build/plugin-smoke/pages.txt
+          retention-days: 7
+
+  npm:
+    needs: [hosts]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, set: new, tags: Npm Pnpm Yarn Bun }
+          - { os: ubuntu-latest, set: old, tags: Npm Pnpm Yarn Bun }
+          - { os: ubuntu-24.04-arm, set: new, tags: Npm Pnpm Yarn Bun }
+          - { os: windows-latest, set: new, tags: Npm Pnpm Yarn Bun }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: LF line ends
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Fetch tools
+        if: runner.os == 'Linux'
+        run: scripts/fetch-tools.sh
+      - name: boink and the hosts
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          tools/zig/zig build host boink plugin-host 2>&1 | tee .tmp/ci-logs/build.log
+      # As in x64win.
+      - name: Fetch Roc
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          nightly=$(sed 's/^nightly-//' .roc-version)
+          mkdir -p .tmp/dl/roc-unzip
+          curl -sSfL -o .tmp/dl/roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
+          mkdir -p tools/roc
+          7z x -y -o.tmp/dl/roc-unzip .tmp/dl/roc.zip > /dev/null
+          cp "$(find .tmp/dl/roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
+          tools/roc/roc.exe version
+      - uses: actions/download-artifact@v8
+        if: runner.os == 'Windows'
+        with:
+          name: plugin-windows
+          path: dist/
+      - name: esbuild, for a component file that imports a package
+        run: cd site && npm ci --ignore-scripts --no-audit --no-fund
+      - name: npm-field
+        env:
+          SET: ${{ matrix.set }}
+          TAGS: ${{ matrix.tags }}
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/ci-logs
+          roc=$PWD/tools/roc/roc
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp -r dist/platforms/. platforms/
+            export BOINK=$PWD/dist/boink.exe
+            roc=$roc.exe
+          fi
+          tools_path=$(scripts/npm-tools.sh "$SET" "$RUNNER_TEMP/npm-tools")
+          PATH="$tools_path:$PATH" scripts/npm-field.sh "$roc" 18340 $TAGS 2>&1 | tee .tmp/ci-logs/npm-field.log
+          # Without esbuild the script skips a part and passes.
+          ! grep '^SKIP' .tmp/ci-logs/npm-field.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-npm-${{ matrix.os }}-${{ matrix.set }}
+          include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            .tmp/npm-field/*.log
+            .tmp/npm-field/log*
+            .tmp/npm-field/requests
           retention-days: 7

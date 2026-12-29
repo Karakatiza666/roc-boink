@@ -69,10 +69,6 @@ Put a stylesheet in the `www/` directory of the app. `boink build` copies everyt
 </body>
 ```
 
-A routed app answers URLs such as `/posts/7`, so write the link with a path from the root, such as `/page.css`. The rules for the page are in [Assets and your own shell](/docs/web/assets).
+A routed app answers URLs such as `/posts/7`, so write the link with a path from the root, such as `/page.css`. The rules for the page are in [Assets and index.html](/docs/web/assets).
 
-## Other platforms
-
-A `<style>` element is HTML, so this page is about the web. A Blitz window also draws HTML and CSS. See [HTML and CSS in a window](/docs/blitz/html-css). DVUI has its own [styling](/docs/dvui/styling).
-
-For utility classes, see [Tailwind classes](/docs/boink/tailwind).
+For utility classes, see [Tailwind classes](/docs/web/tailwind).

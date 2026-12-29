@@ -59,7 +59,7 @@ Write this `app.css` beside the app:
 <checkout>/scripts/tailwind.sh -i app.css -o tw.css
 ```
 
-Then import the result in the script (`import "tw.css" as tw : Str`), write `<window stylesheet={tw}>`, and use the classes. Run Tailwind again after you change a class name. Write each class name in full: `"bg-${color}-500"` gets no CSS. See [Tailwind classes](/docs/boink/tailwind).
+Then import the result in the script (`import "tw.css" as tw : Str`), write `<window stylesheet={tw}>`, and use the classes. Run Tailwind again after you change a class name. Write each class name in full: `"bg-${color}-500"` gets no CSS. See [Tailwind classes](/docs/web/tailwind).
 
 ## What the engine cannot draw
 

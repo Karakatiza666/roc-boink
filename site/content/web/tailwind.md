@@ -30,7 +30,7 @@ npx @tailwindcss/cli -i app.css -o www/app.css --watch
 
 Keep this command running next to `boink dev app.roc`. For a release, run it once with `--minify` and without `--watch`, before `boink build`.
 
-If your app has no `www/index.html`, boink links `www/app.css` itself. With your own page, add `<link rel="stylesheet" href="app.css">` to its head. See [CSS files](/docs/boink/css#css-files).
+If your app has no `www/index.html`, boink links `www/app.css` itself. With your own page, add `<link rel="stylesheet" href="app.css">` to its head. See [CSS files](/docs/web/css#css-files).
 
 ## Write whole class names
 
@@ -66,7 +66,3 @@ A variant such as `md:hover:`, a `/` as in `bg-sky-500/10`, and a value in brack
 
 > [!NOTE]
 > A missing style with no error message is usually a class name that Tailwind could not find, or a directory that no `@source` names.
-
-## See also
-
-The DVUI platform has its own way to use Tailwind. See [Styling on DVUI](/docs/dvui/styling).

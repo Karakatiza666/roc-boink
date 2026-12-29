@@ -2,13 +2,15 @@
 # The plugin runner of each target, linked on Linux (docs/design/plugin-hosts-design.md 7.1):
 # `roc build --target=<t>` of the Build.roc of examples/plugin and examples/docs_md (markdown,
 # with float code) for each target of platforms/plugin/main.roc, then the file format of each
-# runner. It runs no runner. The hosts must be built (`zig build plugin-host`); the targets of
-# main.roc are the enabled rows of zig/boink/src/roc_target.zig (roc_target_mutants.py).
+# runner. With boink, also the export program of an app for each target (`boink build --export`,
+# platforms/web/export.roc), with the same checks. It runs no program. The hosts must be built
+# (`zig build plugin-host export-host`); the targets of main.roc are the enabled rows of
+# zig/boink/src/roc_target.zig (roc_target_mutants.py).
 #
-#   scripts/plugin-cross.sh <roc>                 from the repo root; zig build plugin-cross
+#   scripts/plugin-cross.sh <roc> [boink]         from the repo root; zig build plugin-cross
 #   scripts/plugin-cross.sh --check <target> <file>   the format check of one file
 #
-# | Target               | The runner                                                      |
+# | Target               | The program                                                     |
 # |----------------------|-----------------------------------------------------------------|
 # | x64musl, arm64musl   | a static PIE: ELF64 of the machine, no PT_INTERP                |
 # | x64mac               | a Mach-O executable of x86_64: LC_MAIN, libSystem the only dylib |
@@ -73,8 +75,8 @@ if [ "${1:-}" = --check ]; then
 	exit
 fi
 
-roc=${1:?usage: scripts/plugin-cross.sh <roc>}
-. "$here/roc-env.sh"
+roc=${1:?usage: scripts/plugin-cross.sh <roc> [boink]}
+boink=${2:-}
 targets=$(sed -n '/^\ttargets: {/,/^\t}/s/^\t\t\([a-z0-9]*\): {$/\1/p' platforms/plugin/main.roc)
 [ -n "$targets" ] || { echo "plugin-cross: platforms/plugin/main.roc names no target"; exit 1; }
 out=build/plugin-cross
@@ -84,13 +86,12 @@ for t in $targets; do
 	exe=runner
 	[ "$t" != x64win ] || exe=runner.exe
 	for app in plugin docs_md; do
-		# The opt level of boink (runner.zig runnerOpt): dev for plugins/markdown-mermaid.
+		# The opt level of boink (runner.zig runnerOpt): dev for plugins/markdown.
 		opt=speed
-		app_roc=$roc
-		if grep -q 'markdown-mermaid/main.roc' "examples/$app/Build.roc"; then opt=dev app_roc=$DIAGRAM_ROC; fi
+		! grep -q 'plugins/markdown/main.roc' "examples/$app/Build.roc" || opt=dev
 		dir=$out/$t/$app
 		mkdir -p "$dir"
-		if ! timeout 300 "$app_roc" build --specialize=yes --opt="$opt" --target="$t" --output="$dir/$exe" "examples/$app/Build.roc" > "$dir/build.log" 2>&1; then
+		if ! timeout 300 "$roc" build --specialize=yes --opt="$opt" --target="$t" --output="$dir/$exe" "examples/$app/Build.roc" > "$dir/build.log" 2>&1; then
 			echo "plugin-cross: $t $app: roc build failed"
 			sed 's/^/    /' "$dir/build.log"
 			fail=1
@@ -100,5 +101,20 @@ for t in $targets; do
 			echo "plugin-cross: $t $app ok ($(wc -c < "$dir/$exe") bytes, --opt=$opt)"
 		fi
 	done
+	[ -n "$boink" ] || continue
+	# The export program, at the opt level of boink (main.zig startExport).
+	name=export
+	[ "$t" != x64win ] || name=export.exe
+	dir=$out/$t/export
+	mkdir -p "$dir"
+	if ! timeout 300 "$boink" build --export --roc="$roc" --opt=dev --target="$t" --output="$dir/$name" tests/boink/export_build/plain/app.roc > "$dir/build.log" 2>&1 || [ ! -f "$dir/$name" ]; then
+		echo "plugin-cross: $t export: boink build --export failed"
+		sed 's/^/    /' "$dir/build.log"
+		fail=1
+	elif ! format "$dir/$name" "$t"; then
+		fail=1
+	else
+		echo "plugin-cross: $t export ok ($(wc -c < "$dir/$name") bytes)"
+	fi
 done
 exit $fail

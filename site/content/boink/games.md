@@ -34,6 +34,6 @@ Each release of Boink lists the URLs in `urls.txt`, and the Roc nightly in `head
 
 ## The game loop
 
-A game has a frame loop, `main.game`, next to its view. It reads the keyboard and the mouse from the controls of the frame, with no handlers, and draws into a GPU surface. It can post messages to a service without waiting. The frame loop runs on the web, Blitz and DVUI. For what the GPU needs on each host, see [GPU compute and workers](/docs/boink/gpu).
+A game has a frame loop, `main.game`, next to its view. It reads the keyboard and the mouse from the controls of the frame, with no handlers, and draws into a GPU surface. It can post messages to a service without waiting. A game runs on the web, Blitz and DVUI. The hosts of macOS, Android and iOS cannot draw with `core.Render`, which `rocco` uses, and give a frame no keyboard or mouse. For what the GPU needs on each host, see [Workers and GPU](/docs/boink/gpu).
 
 The [rocconstein README](https://github.com/Karakatiza666/rocconstein#readme) describes the packages and their examples.

@@ -111,4 +111,4 @@ See [bind:](/docs/boink/bind).
 
 ## Platforms
 
-Forms work on the web, Blitz, DVUI and macOS. Of the native constraints, Blitz checks only `required`, and it shows no browser message. On DVUI, put the fields in a `<form>`, and Enter in a text input submits it. The repository has a full sign-up form with an async check in `examples/form`.
+Forms work on every platform. On Android and iOS, boink adds nothing to a form bind, so the issues show from the first submit. Of the native constraints, Blitz checks only `required`, and it shows no browser message. On DVUI, put the fields in a `<form>`, and Enter in a text input submits it. The repository has a full sign-up form with an async check in `examples/form`.

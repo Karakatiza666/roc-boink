@@ -18,7 +18,7 @@ Links :: {}.{
 			parts = to.split_on("#")
 			path = parts.first() ?? ""
 			part = if (parts.len() > 1) "#${parts.get(1) ?? ""}" else ""
-			ids = Nav.docs.join_map(Nav.entries).map(|e| "${e.group}/${e.slug}")
+			ids = Nav.entries.map(|e| e.id)
 			id = if (path == "/") Nav.home else path.drop_prefix("/docs/")
 			if !ids.contains(id) {
 				Err("The site has no page `${path}`. Its pages are in Nav.roc.")

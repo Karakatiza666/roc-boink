@@ -1,13 +1,15 @@
 ---
-description: "Take keys and keyboard shortcuts in a DVUI app with <boink:key>."
+description: "Take keys and keyboard shortcuts in a DVUI app with the boink:key element."
 ---
 
-Use [`<boink:key>`](/docs/boink/boink-key) to react to the keyboard. It is active as long as its block is mounted.
+Use `<boink:key>` to react to the keyboard. It draws nothing and has no children. It listens while its block is mounted, so a shortcut can belong to one part of the window. Only DVUI has this element.
+
+`event` and `on` are required. `keys` is required with `shortcut`, and not allowed with `keydown`.
 
 | Form | When `on` runs | What `on` gets |
 |---|---|---|
-| `event="keydown"` | For each key that no widget took | A key event: `key`, `ctrl`, `shift` and so on |
-| `event="shortcut" keys="ctrl+s"` | For this one shortcut | The text of the keys |
+| `event="keydown"` | For each key that no widget took | A `Dvui.KeyEvent`: `key`, `code`, `ctrl`, `shift`, `alt`, `meta` and `repeat` |
+| `event="shortcut" keys="ctrl+s"` | For this one shortcut | The text of the keys, a `Str` |
 
 ```boink Keys.boink
 <script lang="roc">
@@ -37,9 +39,9 @@ init! = |_args, _ctx| { last: "none", saves: 0, bold: 0, editing: True }
 
 ## The keys of a shortcut
 
-`keys` is a fixed text. Write any of `ctrl`, `shift`, `alt` and `cmd` in any order, then one key: a letter, a digit, `f1` to `f12`, or a name such as `enter`, `escape`, `space`, `page_up`, `left` or `slash`. The compiler reports an error for a name that is not a key. The modifiers must match exactly: `ctrl+s` does not run for Ctrl+Shift+S.
+`keys` is a fixed text, with `+` between its parts. Write any of `ctrl`, `shift`, `alt` and `cmd`, each once, in any order, then one key: a letter, a digit, `f1` to `f12`, or a name such as `enter`, `escape`, `space`, `page_up`, `left` or `slash`. A wrong name or a missing part is the error `SUBSCRIPTION`, and the message states how to write it. The modifiers must match exactly: `ctrl+s` does not run for Ctrl+Shift+S.
 
-A shortcut takes its key, so `keydown` does not get it. A text field with the focus takes the keys that it types, but a shortcut with `ctrl` still runs.
+A shortcut takes its key, so `keydown` does not get it. A text field with the focus takes the keys that it uses itself: those for typing, the arrows and the clipboard. Other shortcuts still run.
 
 ## The key hint of a menu item
 

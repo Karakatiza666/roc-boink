@@ -36,7 +36,7 @@ function load() {
 }
 
 async function answer() {
-  const hits = search(sections, query).map((h) => [h.href, h.group, h.title, h.heading, h.text].join('\t'));
+  const hits = search(sections, query, document.documentElement.dataset.platform ?? 'web').map((h) => [h.href, h.group, h.title, h.heading, h.text].join('\t'));
   await tell('done', query, ...hits);
   // The first result of this list is the chosen one.
   document.getElementById('search-list')?.parentElement.scrollTo(0, 0);

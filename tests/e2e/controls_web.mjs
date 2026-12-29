@@ -1,7 +1,8 @@
 // The facts of core Controls in the web runtime (controls.js) with real keys and a real mouse, run by
 // scripts/spec-web-gpu.sh on tests/spec/controls.roc (no GPU). What the shared spec
 // tests/spec/specs/controls.scm cannot do on the web: a held key and its repeat, the release on a
-// lost focus, a button held with a second one, and the raw motion under the pointer lock.
+// lost focus, a button held with a second one, and the raw motion under the pointer lock. Then the
+// time of the turns, when a frame has an earlier time than the arrival turn before it.
 //   node controls_web.mjs <www dir> <app.wasm>
 // Exit 1 on a failed check. GPU_FAST=1 (a mutant run): stop at the first one.
 import http from 'node:http';
@@ -34,6 +35,30 @@ const page = await browser.newPage({ viewport: { width: 600, height: 420 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+// `turns` has the time, the gap and the arrival number of each turn, from the 37 words of input that
+// game.js writes. The frame after an arrival turn gets a time 10 us after the frame before it, as on
+// a busy page: earlier than the arrival turn.
+await page.addInitScript(() => {
+  window.turns = [];
+  let last = 0;
+  let early = false;
+  const request = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (f) =>
+    request((t) => {
+      last = early ? last + 0.01 : Math.max(t, last);
+      early = false;
+      f(last);
+    });
+  const set = Uint32Array.prototype.set;
+  Uint32Array.prototype.set = function (from, at) {
+    if (from instanceof Uint32Array && from.length === 37 && from[0] === 1 && from[1] === 37) {
+      const wide = (i) => from[i] + from[i + 1] * 2 ** 32;
+      window.turns.push({ now: wide(4), gap: wide(8), arrival: from[13] });
+      early = from[13] > 0;
+    }
+    return set.call(this, from, at);
+  };
+});
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Two frames of the loop, then the facts that `#show` writes.
@@ -112,6 +137,17 @@ check(!(await kept('a')), 'a key that scrolls nothing stays the page\'s');
 check(!(await kept('Control+ArrowDown')), 'a chord stays the browser\'s');
 await page.focus('#keys');
 check(!(await kept('ArrowDown')), 'with the focus off the surface the arrows are not kept');
+// The time of the turns: each `p` posts, and the refusal of its port comes in an arrival turn.
+await page.focus('#keys');
+for (let i = 0; i < 5; i++) {
+  await page.keyboard.press('p', { delay: 60 });
+  await sleep(60);
+}
+const turns = await page.evaluate(() => window.turns);
+const wrong = turns.findIndex((t, i) => i > 0 && (t.now < turns[i - 1].now || t.gap !== t.now - turns[i - 1].now));
+check(wrong < 0, `the time never goes back, and the gap is the time since the last turn (${JSON.stringify(turns.slice(Math.max(wrong - 1, 0), wrong + 1))})`);
+const stood = turns.filter((t, i) => i > 0 && !t.arrival && turns[i - 1].arrival && t.now === turns[i - 1].now).length;
+check(stood > 0, `a frame with an earlier time than the arrival turn before it has the time of that turn (${stood})`);
 check(errors.length === 0, `no page error (${errors.join('; ')})`);
 await browser.close();
 server.close();
