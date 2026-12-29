@@ -12,6 +12,14 @@
   @0 t1 write (calls 1)
   @0 t1 write (calls 1)
   @0 t1 end
+> dump
+(window
+  (vstack :spacing "4"
+    (gpu-surface :id "screen" :name "screen" :width "fixed:240" :height "fixed:120")
+    (button "setup")
+    (button "draw or not")
+    (button "show")
+    (text :id "shown" "open")))
 > drawables screen 0
 drawables screen: 0
 = | views 0 calls 0 blocks 1
