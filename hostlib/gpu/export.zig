@@ -9,6 +9,10 @@ const api = @import("api");
 
 pub const boink_wgpu_dynamic = builtin.os.tag != .ios;
 
+/// Zig keeps the signal stack of a thread (256 KiB of zeros) in the file, and bionic has its own. Stack traces and the
+/// network of `std.Io` have no use in an app.
+pub const std_options: std.Options = if (builtin.abi.isAndroid()) .{ .signal_stack_size = null, .allow_stack_tracing = false, .networking = false } else .{};
+
 /// Zig 0.17 has no debug output for iOS: `std.Io.Threaded` does not compile there.
 pub const std_options_debug_io: std.Io = if (builtin.os.tag == .ios) .failing else std.Io.Threaded.global_single_threaded.io();
 
