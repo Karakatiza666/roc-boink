@@ -85,7 +85,7 @@ view =
 		"div",
 		[],
 		[
-			el("button", [attr("id", "rebind"), on_click_with(|m, _| { ..m, game: { ..m.game, mapper: Mapper.listen(m.game.mapper, Keyboard) } })], [text("rebind")]),
+			el("button", [attr("id", "rebind"), on_click_with(|m, _| { ..m, game: { ..m.game, mapper: Mapper.listen(m.game.mapper, AnyDevice) } })], [text("rebind")]),
 			el("button", [attr("id", "save"), on_click_run(|m| m, save!)], [text("save")]),
 			el("button", [attr("id", "show"), on_click_with(|m, _| { ..m, shown: line(m.game) })], [text("show")]),
 			el("p", [attr("id", "shown")], [text_of(|m| m.shown)]),
