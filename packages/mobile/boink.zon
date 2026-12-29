@@ -55,7 +55,7 @@
         .{ .name = "switch", .attrs = .{ "title", "checked", "enabled" }, .doc = "an on/off switch with an optional title; sends change (true or false)" },
         .{ .name = "slider", .attrs = .{ "value", "min", "max", "step", "enabled" }, .doc = "a slider from `min` (0) to `max` (100) in steps of `step` (1); sends input with the number" },
         // GPU14: the surface of core `GpuDevice.surface!` (docs/design/gpu-worker-design.md 6.6).
-        .{ .name = "gpu-surface", .attrs = .{"name"}, .doc = "the GPU surface `name` of core `GpuDevice.surface!(name)`: the app's kernels write it and `frame!` shows it; Android: AndroidExternalSurface (Vulkan); iOS has no GPU path yet (an empty view). Without `width` and `height` it fills the width and is 200 high" },
+        .{ .name = "gpu-surface", .attrs = .{"name"}, .doc = "the GPU surface `name` of core `GpuDevice.surface!(name)`: the app's kernels write it and `frame!` shows it; Android: AndroidExternalSurface (Vulkan); iOS: a CAMetalLayer. Without `width` and `height` it fills the width and is 200 high" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
     // `data-control` also: a finger on the element holds a virtual button of core `Controls`, as on the web.

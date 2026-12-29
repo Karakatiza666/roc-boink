@@ -12,11 +12,17 @@ import UIKit
     private(set) var page: NodeModel?
     /// The build error of dev mode (Dev.swift), "" for none.
     var devError = ""
+    /// The element with the focus that the game moves (Devices.swift).
+    var ring: NodeKey?
+    /// The app has a `main.game`.
+    private(set) var playing = false
 
     @ObservationIgnored let mirror = Mirror()
     @ObservationIgnored let screen: Screen
     @ObservationIgnored let player: Player
     @ObservationIgnored let animator: Animator
+    @ObservationIgnored private(set) lazy var frames = FrameDriver(self)
+    @ObservationIgnored private(set) lazy var devices = Devices(self)
 
     private enum Turn {
         case start(options: UInt32)
@@ -62,6 +68,8 @@ import UIKit
         guard !started else { return }
         started = true
         reducedMotion()
+        GameParts.give()
+        GameLife.start()
         post(.start(options: check ? UInt32(BOINK_START_CHECK) : 0))
     }
 
@@ -155,11 +163,36 @@ import UIKit
             for case .removed(let key) in events { lazy[key] = nil }
             asks()
             reportAppState()
+            gameTurned()
         } catch {
             halted = "\(error)"
             queue = []
             logLine("boink: the session halted: \(error)")
+            frames.sync()
         }
+    }
+
+    // ---------------------------------------------------------------- the game
+
+    private func gameTurned() {
+        if !playing, frames.playing { playing = true }
+        guard playing else { return }
+        devices.turned()
+        frames.sync()
+    }
+
+    /// A `gpu-surface` has its layer: a frame loop of it can start.
+    func surfaceCame() {
+        GpuSurfaceView.reportPlaces()
+        frames.sync()
+    }
+
+    func gpuSurface(_ node: NodeModel) -> AnyView { AnyView(GpuSurfaceBox(node: node)) }
+
+    func mark(_ node: NodeModel) -> AnyView? {
+        let focusable = ["button", "checkbox", "switch"].contains(node.tag)
+        guard frames.playing, focusable || node.attrs["data-control"] != nil else { return nil }
+        return AnyView(MarkView(key: node.key, button: node.number("data-control"), takesFocus: focusable && node.enabled))
     }
 
     /// `<boink:media feature="app-state">`: each subscription is told the state when it mounts and at each change, as a turn.
@@ -222,7 +255,10 @@ import UIKit
         if let form = at { _ = send(form.key, "submit", []) }
     }
 
-    func focused(_ key: NodeKey, _ has: Bool) { pinRow(key, has) }
+    func focused(_ key: NodeKey, _ has: Bool) {
+        devices.writes(key, has)
+        pinRow(key, has)
+    }
 
     // ---------------------------------------------------------------- lazy lists (WN8)
 
