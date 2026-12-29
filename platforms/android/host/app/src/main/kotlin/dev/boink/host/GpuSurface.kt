@@ -10,9 +10,12 @@ import android.view.Surface
 import androidx.compose.foundation.AndroidExternalSurface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +37,14 @@ import androidx.compose.ui.unit.dp
 
 /** `apk.sh` with FULLSCREEN=1. */
 internal val LocalFullScreen = staticCompositionLocalOf { false }
+
+/**
+ * What the page stays clear of. The bars of a full screen app slide away at each start and return: a page that follows
+ * them gives a game a new size, with a new swapchain, in each frame of that.
+ */
+@Composable
+internal fun safeInsets(): WindowInsets =
+    if (LocalFullScreen.current) WindowInsets.displayCutout.union(WindowInsets.ime) else WindowInsets.safeDrawing
 
 /**
  * The surface of the element's `name`, with its size in device pixels. Without `width` it fills the width, without
@@ -83,7 +94,7 @@ internal fun GpuSurface(host: Host, n: Node, mod: Modifier) {
 @Composable
 private fun Grown(mod: Modifier, content: @Composable (Modifier) -> Unit) {
     if (!LocalFullScreen.current) return content(mod)
-    val safe = WindowInsets.safeDrawing
+    val safe = safeInsets()
     val density = LocalDensity.current
     // Null until the box has its place: the surface then starts with its last size.
     var grow by remember { mutableStateOf<List<Int>?>(null) }

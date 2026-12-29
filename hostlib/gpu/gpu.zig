@@ -1863,6 +1863,15 @@ const Gpu = struct {
         ddesc.deviceLostCallbackInfo.userdata1 = g;
         ddesc.uncapturedErrorCallbackInfo.callback = onUncaptured;
         ddesc.uncapturedErrorCallbackInfo.userdata1 = &g.s.uncaptured;
+        // By default wgpu takes the memory of a Vulkan device in blocks of 128 MiB and more, and a block stays
+        // while one resource is in it. The system of a phone ends the app with the most memory first. A
+        // resource over the size of a block has its own memory, which goes back with the resource.
+        var small = std.mem.zeroes(c.WGPUDeviceExtras);
+        small.chain.sType = c.WGPUSType_DeviceExtras;
+        small.memoryHints = c.WGPUMemoryHints_Manual;
+        small.suballocatedDeviceMemoryBlockSizeStart = 8 << 20;
+        small.suballocatedDeviceMemoryBlockSizeEnd = 16 << 20;
+        if (builtin.abi.isAndroid()) ddesc.nextInChain = &small.chain;
         // The adapter's limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
         var most = std.mem.zeroes(c.WGPULimits);
         if (lib.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;

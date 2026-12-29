@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -108,7 +108,7 @@ fun BoinkRoot(host: Host) {
             val screen = @Composable {
                 Surface(Modifier.fillMaxSize()) {
                     // Edge to edge (targetSdk 35+): keep content out of the system bars, cutouts and the keyboard.
-                    Column(Modifier.safeDrawingPadding()) { ColumnKids(host, host.mirror.root) }
+                    Column(Modifier.windowInsetsPadding(safeInsets())) { ColumnKids(host, host.mirror.root) }
                 }
             }
             if (page == null) screen() else PaletteScope(page, screen)
