@@ -151,7 +151,8 @@
 #   scripts/macos.sh media-check       `media` with stubs (no Mac needed), with a built-in mutant
 #   scripts/macos.sh games ENGINE NAME...   the examples NAME of the rocconstein checkout ENGINE as apps
 #                                      of the Mac (tests/macos/games) on the test host, with both libraries
-#                                      and `zig build plugin-host`: they load their assets and draw on Metal
+#                                      and `zig build plugin-host`: they start, show each frame in
+#                                      their window, take keys, play sound, and a save is back after a restart
 #   An app that uses core Asset, Audio, Saves or TextRaster gets libboink_media.dylib (MEDIA_DIR) into
 #   Contents/Frameworks at `bundle`, and its licence texts into Resources/boink-media.md
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
@@ -1323,10 +1324,10 @@ gpu_run() { # what exe steps
 uses_media() { grep -aqE 'boink:core\.((Asset|Audio)\.open!\.media|Saves\.libmedia|TextRaster\.media)' "$1"; }
 
 # The games of the rocconstein checkout ENGINE as apps of the Mac, each with the files of
-# tests/macos/games/NAME over a copy of its folder. The transcript holds no task line: their order
-# follows the threads. The picture of the last `picture` step is games/NAME.png.
+# tests/macos/games/NAME over a copy of its folder. They draw on the real layer of their element, play on
+# the real sound device, and their windows are captured (games/NAME-LABEL.png). The frame times are a report.
 games() { # engine name...
-	local eng g dir exe steps out dev code
+	local eng g dir exe dev
 	eng=$(cd "$1" && pwd)
 	shift
 	mkdir -p "$OUT/games"
@@ -1339,24 +1340,45 @@ games() { # engine name...
 	[ -e "$PF/targets/macos-sysroot" ] || sysroot
 	ROC_BOINK_DIR=$ROOT "$eng/scripts/fetch-roc-boink.sh"
 	for g in "$@"; do
-		dir=$eng/examples/$g-mac exe=$ROOT/$OUT/games/$g/$g steps=$ROOT/tests/macos/games/$g.steps out=$OUT/games/$g.out code=0
+		dir=$eng/examples/$g-mac exe=$ROOT/$OUT/games/$g/$g
 		rm -rf "${dir:?}" "$OUT/games/$g"
 		cp -R "$eng/examples/$g" "$dir"
 		cp tests/macos/games/"$g"/* "$dir/"
 		mkdir -p "$OUT/games/$g"
-		(cd "$dir" && ROC=$ROC "$ROOT/zig-out/bin/boink" build --output="$exe" app.roc)
+		(cd "$dir" && ROC=$ROC "$ROOT/zig-out/bin/boink" build -j1 --opt=speed --output="$exe" app.roc)
 		[ -d "$OUT/games/$g/assets" ] || { echo "macos: FAIL games $g: boink build put no assets beside the program"; return 1; }
 		gpu_libs "$OUT/games/$g"
 		media_libs "$OUT/games/$g"
-		echo "macos: games: $g: $(du -k "$exe" | cut -f1) KB, $(du -sk "$OUT/games/$g/assets" | cut -f1) KB of assets"
-		BOINK_EXE=$exe BOINK_PICTURE=$ROOT/$OUT/games/$g.ppm BOINK_SAVES_DIR=$ROOT/$OUT/games/$g/saves TEST_ASSETS=$ROOT/$OUT/games/$g/assets \
-			run_steps "$g" "$steps" "$out" || code=$?
-		show_err "${out%.out}.err" "games $g"
-		[ ! -s "$OUT/games/$g.ppm" ] || python3 -I scripts/ppm-png.py "$OUT/games/$g.ppm" "$OUT/games/$g.png"
-		grep -v '^  @' "$out" | diff -u "tests/macos/games/$g.out" - || { echo "macos: FAIL games $g: the transcript differs from tests/macos/games/$g.out"; sed -n '1,200s/^/  /p' "$out"; return 1; }
-		[ "$code" -eq 0 ] || { echo "macos: FAIL games $g: exit $code"; return 1; }
-		echo "macos: games: $g: pass (it loads its assets and draws)"
+		echo "macos: games: $g: $(file -b "$exe"), $(du -k "$exe" | cut -f1) KB, $(du -sk "$OUT/games/$g/assets" | cut -f1) KB of assets"
+		game_run "$g" "$g" || return 1
+		[ ! -f "tests/macos/games/$g-again.steps" ] || game_again "$g" || return 1
 	done
+}
+
+# STEPS.steps on the built game: its transcript without the lines that depend on the speed of the
+# machine (the calls of a step, the tasks, the parts of the host) and without the numbers of a saved world.
+game_run() { # game steps
+	local g=$1 out=$OUT/games/$2.out code=0
+	BOINK_EXE=$ROOT/$OUT/games/$g/$g BOINK_CAPTURE=$ROOT/$OUT/games/$2 BOINK_MEDIA_REAL=1 STEPS_LIMIT=300 \
+		BOINK_SAVES_DIR=$ROOT/$OUT/games/$g/saves TEST_ASSETS=$ROOT/$OUT/games/$g/assets \
+		run_steps "$g" "$ROOT/tests/macos/games/$2.steps" "$out" || code=$?
+	show_err "${out%.out}.err" "games $2"
+	grep -E '^(frame-times|capture) ' "${out%.out}.err" | sed 's/^/macos: games: /'
+	game_text < "$out" | diff -u "tests/macos/games/$2.out" - || { echo "macos: FAIL games $2: the transcript differs from tests/macos/games/$2.out"; return 1; }
+	[ "$code" -eq 0 ] || { echo "macos: FAIL games $2: exit $code"; return 1; }
+	echo "macos: games: $2: pass (the transcript equals tests/macos/games/$2.out)"
+}
+
+game_text() { grep -vE '^(  @|= |host: )' | sed -E 's/(:id "saved" ")loot [^"]*"/\1a world"/'; }
+
+# The world that the second run loaded is the one that the first run saved, in each bit.
+game_again() { # game
+	local saved loaded
+	game_run "$1" "$1-again" || return 1
+	saved=$(grep -o ':id "saved" "loot [^"]*"' "$OUT/games/$1.out" | tail -1)
+	loaded=$(grep -o ':id "saved" "loot [^"]*"' "$OUT/games/$1-again.out" | tail -1)
+	[ -n "$saved" ] && [ "$saved" = "$loaded" ] || { printf 'macos: FAIL games %s: saved  %s\nloaded %s\n' "$1" "$saved" "$loaded"; return 1; }
+	echo "macos: games: $1: the world of the save is back after a restart (${#saved} characters of numbers equal)"
 }
 
 # The library of `zig build macos-media`, signed, into DIR.

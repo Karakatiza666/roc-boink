@@ -1,13 +1,29 @@
-# examples/cove of rocconstein as an app of the Mac: it loads its assets and draws. The Linux sink
-# (SwiftShader) and the macOS runner (scripts/macos.sh games).
+# examples/cove of rocconstein as an app of the Mac: packed models, the knight walks with a key, jumps and
+# hits, and the game is saved (scripts/macos.sh games). 13: W, 49: the space bar, 3: F.
 host-parts
 start
-gpu-surface cove 960 540
 await-work
-frame 1000
-frame 1080
-frame 1160
-frame 1240
-frame 1320
+frames cove 1000 50 10
+click button "show"
 dump
-picture cove 40
+capture cove start 40
+mac-key 13 up
+input focus 0 1
+mac-key 13 down
+frames cove 1500 50 20
+mac-key 49 down
+frames cove 2500 50 2
+mac-key 49 up
+mac-key 13 up
+mac-key 3 down
+frames cove 2600 50 4
+mac-key 3 up
+click button "show"
+capture cove walked 40
+click button "save"
+frames cove 2800 50 40
+advance 16
+await-work
+dump
+frame-times cove 300
+capture cove after 40
