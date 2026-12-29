@@ -102,8 +102,7 @@ import UIKit
 }
 
 /// The fingers of the window: those on the elements with `data-control`, and those on the surface of the frame loop (anywhere, for a game
-/// without a surface). It never recognizes
-/// anything, so the page gets every touch as well.
+/// without a surface). It never recognizes anything, so the page gets every touch as well.
 private final class Fingers: UIGestureRecognizer, UIGestureRecognizerDelegate {
     /// The small id of a finger on the surface (the engine takes ids below 2^24).
     private var touches: [ObjectIdentifier: UInt64] = [:]
