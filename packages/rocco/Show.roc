@@ -21,6 +21,10 @@ import ShowArt
 ## Each method is one call of an engine package. The functions `stage`, `models_with` and
 ## `speakers` reach the packages for the rest of what they can do. Pass them the values that the
 ## function needs as `c`: a function that captures nothing makes no allocation.
+##
+## Read `alpha`, `size`, `device` and `debugs` on a line before the chain that starts from the
+## `Show`. A read inside of the chain keeps the frame in use, so each turn copies it. The lint of
+## the engine reports it (rule L6).
 Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library, art : Show.Art, cells : Cells, alpha : F32, size : Stage.Size, device : Mapper.Device, groups : U64, grounds : List(Terrain) }.{
 
 	## The GPU objects of the models and of the book. `art.models()` and `art.sprites()` read them.
@@ -82,6 +86,18 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	## The sprites and texts of a store in 3D, such as names above heads. They face the camera.
 	sprites3 : Show, F32, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.draw3 : e, Pen, Store.Pose3 -> Pen]
 	sprites3 = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds }, depth, all| { stage: Draw.batch3(a, art.sprites(), Blend(depth), all, e), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds }
+
+	## Which names of `labels` show, see `Draw.Labels`.
+	Labels : { solid : F32, gone : F32, most : U64 }
+
+	## Solid up to 12 units from the camera, gone at 30, and the nearest 40.
+	near_labels : Show.Labels
+	near_labels = { solid: 12, gone: 30, most: 40 }
+
+	## `sprites3` for names over heads: far names fade out, at most `most` show, and a nearer name
+	## lies over a farther one. `s.labels(Show.near_labels, w.people)`
+	labels : Show, Show.Labels, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.draw3 : e, Pen, Store.Pose3 -> Pen]
+	labels = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds }, shown, all| { stage: Draw.labels3(a, art.sprites(), all, e, shown), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds }
 
 	## Texts, numbers and images on the screen, in CSS pixels from the top left corner. `c` has the
 	## values that `f` shows.
