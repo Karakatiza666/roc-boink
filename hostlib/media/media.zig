@@ -6,7 +6,7 @@
 //!
 //! | Thread | Work |
 //! | --- | --- |
-//! | loader, two | opens files, inflates, decodes pictures and sounds, opens the sound device |
+//! | loader, two | opens files, inflates, decodes pictures, packed slices and sounds, opens the sound device |
 //! | uploader | kind 145 in parts, within the budget of the frame |
 //! | saver | kind 159, one call after the other |
 //! | keeper and device | audio.zig |
@@ -17,6 +17,7 @@ const std = @import("std");
 const api = @import("api.zig");
 const files = @import("files.zig");
 const image = @import("image.zig");
+const pack = @import("pack");
 const decode = @import("decode");
 const saves_zig = @import("saves.zig");
 const audio_zig = @import("audio.zig");
@@ -33,7 +34,7 @@ const least_bytes = 1 << 18;
 const part_bytes = 1 << 20;
 /// The writes that the GPU thread can have at once.
 const window = 4;
-/// The decoded pictures that can wait for their upload. One larger picture can still pass.
+/// The decoded pictures and packed slices that can wait for their upload. One larger picture can still pass.
 const max_waiting_pictures = 256 << 20;
 /// A host that called `frame` in this time draws, so an upload waits for its next frame.
 const drawing_ms = 100;
@@ -70,6 +71,9 @@ pub const Options = struct {
 
 const Queue = std.ArrayList(*Job);
 
+/// The bytes of a slice, or the blocks of its picture.
+const Unpack = union(enum) { bytes, blocks: struct { shape: pack.texture.Shape, format: pack.blocks.Format } };
+
 const Job = struct {
     ticket: u64,
     kind: u32,
@@ -81,6 +85,10 @@ const Job = struct {
     source: ?*files.Source = null,
     /// Of an upload: the picture, after a loader has decoded it.
     picture: ?image.Picture = null,
+    /// Of the upload of a packed slice, after the uploader has asked for the texture: what a loader makes.
+    unpack: ?Unpack = null,
+    /// And then what it made. `source` has these bytes.
+    unpacked: ?files.Slice = null,
     /// Its task was canceled.
     stop: std.atomic.Value(bool) = .init(false),
 
@@ -275,10 +283,11 @@ pub const Service = struct {
         s.lock.lock();
         j.users -= 1;
         const last = j.users == 0;
-        if (last) if (j.picture) |p| {
-            s.picture_bytes -= p.rgba.len;
+        if (last) {
+            if (j.picture) |p| s.picture_bytes -= p.rgba.len;
+            if (j.unpacked) |x| s.picture_bytes -= x.size;
             s.turn.broadcast();
-        };
+        }
         s.lock.unlock();
         if (last) free(j);
     }
@@ -333,7 +342,7 @@ pub const Service = struct {
             if (j.stop.load(.monotonic)) s.finish(j, .{ .status = 2 }) else switch (j.kind) {
                 143 => s.finish(j, s.openFile(j)),
                 144 => s.finish(j, bytesOf(j)),
-                145 => s.decodeForUpload(j),
+                145 => if (j.unpack) |to| s.unpackForUpload(j, to) else s.decodeForUpload(j),
                 146 => s.awaitChanges(j),
                 147, 155, 156 => {
                     s.tell(j.kind, j.num, j.body);
@@ -445,6 +454,7 @@ pub const Service = struct {
 
     /// The slice of a job and its source, or why there is none.
     fn sliceOf(j: *const Job) union(enum) { ok: files.Slice, no: Answer } {
+        if (j.unpacked) |x| return .{ .ok = x };
         const source = j.source orelse return .{ .no = .say(9, "stale or wrong file {d}", .{j.num}) };
         const text = j.text[0 .. std.mem.indexOfScalar(u8, j.text, '\t') orelse j.text.len];
         return .{ .ok = files.Slice.parse(text, source.len) catch |e| return .{ .no = .say(9, "slice \"{s}\" of a file of {d} bytes: {s}", .{ text, source.len, files.Slice.why(e) }) } };
@@ -456,6 +466,8 @@ pub const Service = struct {
             error.Stopped => .{ .status = 2 },
             error.OutOfMemory => .{ .status = 8 },
             error.BadDeflate => .say(9, "deflate: the bytes are damaged", .{}),
+            error.BadPack => .say(9, "packed: the bytes are damaged, or the slice has another size", .{}),
+            error.NewerPack => .say(3, "packed: this host is older than the pack", .{}),
             error.WrongSize => .say(9, "deflate: the slice has another size", .{}),
             error.Changed => .say(0, "the file on the disk has changed", .{}),
             error.ReadFailed => .say(0, "the file cannot be read", .{}),
@@ -494,9 +506,7 @@ pub const Service = struct {
             .ok => |x| x,
             .no => |a| return s.finish(j, a),
         };
-        s.lock.lock();
-        while (s.picture_bytes >= max_waiting_pictures and !s.ending and !j.stop.raw) s.turn.wait(&s.lock);
-        s.lock.unlock();
+        s.waitForRoom(j);
         const p = switch (pictureOf(j, slice)) {
             .ok => |p| p,
             .no => |a| return s.finish(j, a),
@@ -504,10 +514,62 @@ pub const Service = struct {
         s.lock.lock();
         j.picture = p;
         s.picture_bytes += p.rgba.len;
-        const queued = s.startThreads(&s.uploads) and !std.meta.isError(s.uploads.append(gpa, j));
+        s.lock.unlock();
+        s.pass(j, &s.uploads);
+    }
+
+    fn waitForRoom(s: *Service, j: *Job) void {
+        s.lock.lock();
+        defer s.lock.unlock();
+        while (s.picture_bytes >= max_waiting_pictures and !s.ending and !j.stop.raw) s.turn.wait(&s.lock);
+    }
+
+    /// Gives a job to the threads of another queue.
+    fn pass(s: *Service, j: *Job, queue: *Queue) void {
+        s.lock.lock();
+        const queued = s.startThreads(queue) and !std.meta.isError(queue.append(gpa, j));
         s.turn.broadcast();
         s.lock.unlock();
         if (!queued) s.finish(j, .{ .status = 8 });
+    }
+
+    fn unpackForUpload(s: *Service, j: *Job, to: Unpack) void {
+        const slice = switch (sliceOf(j)) {
+            .ok => |x| x,
+            .no => |a| return s.finish(j, a),
+        };
+        s.waitForRoom(j);
+        const bytes = unpackedBytes(j, slice, to) catch |e| return s.finish(j, switch (e) {
+            error.WrongPicture => .say(9, "packed: a picture of another size or with other levels", .{}),
+            else => |x| noBytes(x),
+        });
+        const len = bytes.len;
+        const source = files.Source.ofBytes(gpa, bytes) catch {
+            gpa.free(bytes);
+            return s.finish(j, .{ .status = 8 });
+        };
+        s.lock.lock();
+        j.source.?.drop();
+        j.source = source;
+        j.unpacked = .{ .at = 0, .len = len, .size = len, .codec = .raw };
+        s.picture_bytes += len;
+        s.lock.unlock();
+        s.pass(j, &s.uploads);
+    }
+
+    fn unpackedBytes(j: *Job, slice: files.Slice, to: Unpack) (files.Error || error{ Stopped, WrongPicture })![]u8 {
+        const texture = switch (to) {
+            .bytes => return slice.bytes(gpa, j.source.?, &j.stop),
+            .blocks => |x| x,
+        };
+        const in = try slice.stored(gpa, j.source.?);
+        defer gpa.free(in);
+        return pack.texture.decode(gpa, in, texture.shape, texture.format, &j.stop) catch |e| switch (e) {
+            error.WrongSize => error.WrongPicture,
+            error.Damaged => error.BadPack,
+            error.Unknown => error.NewerPack,
+            error.OutOfMemory, error.Stopped => |x| x,
+        };
     }
 
     // ------------------------------------------------------------ changed files
@@ -562,9 +624,15 @@ pub const Service = struct {
     fn uploadJobs(s: *Service) void {
         while (s.next(&s.uploads)) |j| {
             var u: Upload = .{ .s = s, .j = j };
-            u.run() catch |e| if (e == error.OutOfMemory) u.fail(.{ .status = 8 });
+            const to: ?Unpack = u.run() catch |e| blk: {
+                if (e == error.OutOfMemory) u.fail(.{ .status = 8 });
+                break :blk null;
+            };
             u.settle();
-            s.finish(j, u.answer);
+            if (to != null and u.answer.status == 200) {
+                j.unpack = to;
+                s.pass(j, &s.loads);
+            } else s.finish(j, u.answer);
         }
     }
 
@@ -942,7 +1010,8 @@ const Upload = struct {
         }
     };
 
-    fn run(u: *Upload) Error!void {
+    /// Not null: the upload runs again after a loader made this from the packed slice.
+    fn run(u: *Upload) Error!?Unpack {
         const j = u.j;
         const slice = switch (Service.sliceOf(j)) {
             .ok => |x| x,
@@ -974,15 +1043,35 @@ const Upload = struct {
         var about = std.mem.splitScalar(u8, u.told, ' ');
         const is_buffer = std.mem.eql(u8, about.first(), "buffer");
         if (is_buffer != (kind == .range)) return u.no(9, "stale or wrong handle {d}", .{n[0]});
-        if (is_buffer) return u.range(slice, n[0], n[1], std.fmt.parseInt(u64, about.rest(), 10) catch 0);
+        if (is_buffer) {
+            if (slice.codec == .@"packed") return .bytes;
+            try u.range(slice, n[0], n[1], std.fmt.parseInt(u64, about.rest(), 10) catch 0);
+            return null;
+        }
         var v: [7]u32 = undefined;
         for (&v) |*x| x.* = std.fmt.parseInt(u32, about.next() orelse "", 10) catch return u.no(6, "the GPU service has another version", .{});
         // `told` changes with later answers, and no later one has a text.
         const t: Texture = .{ .id = n[0], .w = v[0], .h = v[1], .levels = v[2], .layers = v[3], .px = v[4], .block = v[5], .usage = v[6], .format = about.rest() };
         const layer: u32 = @intCast(n[1]);
         if (layer >= t.layers) return u.no(9, "layer {d} of {d}", .{ layer, t.layers });
-        if (kind == .levels) return u.levels(slice, t, layer, n[2], n[3]);
+        if (slice.codec == .@"packed") return if (kind == .levels) try u.unpackTexture(slice, t, n[2], n[3]) else .bytes;
+        if (kind == .levels) {
+            try u.levels(slice, t, layer, n[2], n[3]);
+            return null;
+        }
         try u.rect(slice, t, layer, .{ .x = @intCast(n[2]), .y = @intCast(n[3]), .w = @intCast(n[4]), .h = @intCast(n[5]) }, n[6] != 0);
+        return null;
+    }
+
+    /// The size of a picture counts its texels as RGBA8, and the size of other slices the bytes of the levels.
+    fn unpackTexture(u: *Upload, slice: files.Slice, t: Texture, first: u64, count: u64) Error!Unpack {
+        if (count == 0 or first + count > t.levels) return u.no(9, "levels {d}+{d} of {d}", .{ first, count, t.levels });
+        const format: pack.blocks.Format = if (t.is(&.{"Bc7"})) .bc7 else if (t.is(&.{"Bc5"})) .bc5 else if (t.is(&.{"Astc4x4"})) .astc else if (t.is(&.{"EacRg11"})) .eac_rg11 else return .bytes;
+        const in = slice.kindOf(u.j.source.?) catch |e| return u.bad(Service.noBytes(e));
+        if (in != @backingInt(pack.Kind.picture)) return .bytes;
+        const shape: pack.texture.Shape = .{ .width = Texture.level(t.w, @intCast(first)), .height = Texture.level(t.h, @intCast(first)), .levels = @intCast(count) };
+        if (shape.texels() * 4 != slice.size) return u.no(9, "{d} bytes for {d} bytes of a picture", .{ slice.size, shape.texels() * 4 });
+        return .{ .blocks = .{ .shape = shape, .format = format } };
     }
 
     fn range(u: *Upload, slice: files.Slice, id: u64, from: u64, len: u64) Error!void {

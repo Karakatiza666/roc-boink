@@ -10,6 +10,8 @@ const std = @import("std");
 const lz = @import("lz.zig");
 pub const picture = @import("picture.zig");
 pub const picture_write = @import("picture_write.zig");
+pub const texture = @import("texture.zig");
+pub const blocks = @import("blocks.zig");
 pub const mesh = @import("mesh.zig");
 pub const motion = @import("motion.zig");
 

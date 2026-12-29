@@ -179,6 +179,7 @@ pub fn build(b: *std.Build) void {
         }
     }
     addAudioWasm(b, place_boink);
+    place_boink.addCopyFileToSource(packWasm(b).getEmittedBin(), "platforms/web/www/packs.decode.wasm");
     host_step.dependOn(&place_boink.step);
     b.getInstallStep().dependOn(host_step);
 
@@ -2709,6 +2710,9 @@ fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget
     const decode = make(b, "decode", target, optimize, strip);
     module.addImport("decode", decode);
     module.addImport("mixer", make(b, "mixer", target, optimize, strip));
+    // The decoders have only integer loops, which are too slow in a debug build. ReleaseSafe keeps the checks.
+    const codecs = make(b, "../pack/pack", target, .ReleaseSafe, strip);
+    module.addImport("pack", codecs);
     for ([_]*std.Build.Module{ module, decode }) |m| {
         if (sysroot) |s| {
             m.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{s}) });

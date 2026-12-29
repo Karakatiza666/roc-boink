@@ -249,7 +249,7 @@ pub(crate) fn captured<T>(f: impl FnOnce() -> T) -> Result<T, Reply> {
 /// of a sent list (`game.rs`).
 pub(crate) fn features() -> wgpu::Features {
     use wgpu::Features as F;
-    let textures = F::TEXTURE_COMPRESSION_BC | F::TEXTURE_COMPRESSION_ASTC | F::RG11B10UFLOAT_RENDERABLE;
+    let textures = F::TEXTURE_COMPRESSION_BC | F::TEXTURE_COMPRESSION_ASTC | F::TEXTURE_COMPRESSION_ETC2 | F::RG11B10UFLOAT_RENDERABLE;
     if mutant("game-no-timestamps") { textures } else { textures | F::TIMESTAMP_QUERY }
 }
 
@@ -423,13 +423,14 @@ fn format_of(t: &str) -> Option<Format> {
         "Bc7Srgb" => (F::Bc7RgbaUnormSrgb, 16, false, false, false, true),
         "Astc4x4" => (F::Astc { block: A::B4x4, channel: C::Unorm }, 16, false, false, false, false),
         "Astc4x4Srgb" => (F::Astc { block: A::B4x4, channel: C::UnormSrgb }, 16, false, false, false, true),
+        "EacRg11" => (F::EacRg11Unorm, 16, false, false, false, false),
         _ => return None,
     };
     Some(Format { f, px, block: f.block_dimensions().0, storage, ms4, cpu_mips, srgb })
 }
 
 /// The names that `format_of` knows.
-const FORMATS: [&str; 18] = ["R8", "Rg8", "Rgba8", "Rgba8Srgb", "Bgra8", "Bgra8Srgb", "Rg16Float", "Rgba16Float", "R32Float", "Rgba32Float", "Depth32", "Depth24Stencil8", "Rg11b10Float", "Bc5", "Bc7", "Bc7Srgb", "Astc4x4", "Astc4x4Srgb"];
+const FORMATS: [&str; 19] = ["R8", "Rg8", "Rgba8", "Rgba8Srgb", "Bgra8", "Bgra8Srgb", "Rg16Float", "Rgba16Float", "R32Float", "Rgba32Float", "Depth32", "Depth24Stencil8", "Rg11b10Float", "Bc5", "Bc7", "Bc7Srgb", "Astc4x4", "Astc4x4Srgb", "EacRg11"];
 
 // ---------------------------------------------------------------- uploads in parts
 

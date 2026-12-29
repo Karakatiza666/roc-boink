@@ -265,6 +265,7 @@ format_of = |f|
 		Bc7Srgb => Bc7Srgb
 		Astc4x4 => Astc4x4
 		Astc4x4Srgb => Astc4x4Srgb
+		EacRg11 => EacRg11
 	}
 
 at_path : Str, Asset.Error -> Str

@@ -81,9 +81,10 @@ Render(s) :: { device : GpuDevice(s) }.{
 		ids_of(a.body, shapes.len())
 	}
 
-	## What the device can do. `bc` and `astc` are the families of compressed textures, `rg11b10`
-	## means that `Rg11b10Float` can be a `Target`, `timestamps` that `Encoder.time_sections`
-	## gives times. `texture_2d` is the largest side of a 2D texture and `layers` the most layers.
+	## What the device can do. `bc` and `astc` are the families of compressed textures, and
+	## `EacRg11` belongs to `astc`. `rg11b10` means that `Rg11b10Float` can be a `Target`,
+	## `timestamps` that `Encoder.time_sections` gives times. `texture_2d` is the largest side of a
+	## 2D texture and `layers` the most layers.
 	Caps : { bc : Bool, astc : Bool, rg11b10 : Bool, timestamps : Bool, texture_2d : U32, layers : U32 }
 
 	## The capabilities of the device. A host without kind 137 gives the WebGPU defaults.

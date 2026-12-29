@@ -139,7 +139,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     // The adapter's buffer limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
     const { maxBufferSize, maxStorageBufferBindingSize } = a.limits;
     // `wait!` and `time_sections` need the timestamps. `Render.caps!` tells the app of the others.
-    const requiredFeatures = ['timestamp-query', 'texture-compression-bc', 'texture-compression-astc', 'rg11b10ufloat-renderable'].filter((f) => a.features.has(f));
+    const requiredFeatures = ['timestamp-query', 'texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', 'rg11b10ufloat-renderable'].filter((f) => a.features.has(f));
     const d = await a.requestDevice({ requiredFeatures, requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
     // The adapter for kind 120's `text` (GPUAdapterInfo; native hosts give theirs too).
     const i = a.info || {};
@@ -526,6 +526,7 @@ const FORMATS = {
   Bc7Srgb: ['bc7-rgba-unorm-srgb', 16, '', 'texture-compression-bc'],
   Astc4x4: ['astc-4x4-unorm', 16, '', 'texture-compression-astc'],
   Astc4x4Srgb: ['astc-4x4-unorm-srgb', 16, '', 'texture-compression-astc'],
+  EacRg11: ['eac-rg11unorm', 16, '', 'texture-compression-etc2'],
 };
 // Size n at level i (6.4).
 const lv = (n, i) => Math.max(1, Math.floor(n / 2 ** i));

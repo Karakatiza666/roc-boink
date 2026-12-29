@@ -162,6 +162,8 @@ test('the add-ons (router.js, pointer.js, stream.js, locks.js, gpu.js, jobs.js) 
   for (const f of ['assets', 'text', 'audio', 'saves']) assert.deepEqual(exportsOf(readFileSync(path.join(www, `${f}.js`), 'utf8')), [f]);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'send.js'), 'utf8')), ['send']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'pictures.js'), 'utf8')), ['pixels', 'writePicture', 'makeMips']);
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'packs.js'), 'utf8')), ['unpack', 'tiles']);
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'blocks.js'), 'utf8')), ['headOf', 'writeBlocks']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'controls.js'), 'utf8')), ['KEYS', 'typing', 'controls']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'devices.js'), 'utf8')), ['devices', 'service']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'pages.js'), 'utf8')), ['fresh', 'refill', 'pages']);

@@ -6,8 +6,7 @@ const testing = std.testing;
 const fuzz_rounds = @import("options").fuzz_rounds;
 
 test {
-    _ = @import("mesh_test.zig");
-    _ = @import("motion_test.zig");
+    _ = @import("blocks_test.zig");
     _ = @import("nibble.zig");
 }
 
@@ -76,6 +75,50 @@ test "damaged slices end inside of their memory" {
         samples.decode(testing.allocator, in, room[margin..][0..size]) catch |e| try testing.expectEqual(error.Damaged, e);
         try testing.expect(std.mem.allEqual(u8, room[0..margin], 0xa5) and std.mem.allEqual(u8, room[margin + size ..], 0xa5));
     };
+}
+
+test "tiles have the texels of the picture, and damaged ones end inside of their memory" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const w = 300;
+    const h = 516;
+    const slice = try pack.packPicture(a, try samples.leaves(a, w, h), w, h, 1, .colour, .quick);
+    const whole = try a.alloc(u8, w * h * 4);
+    try samples.decode(a, slice, whole);
+    const work = try a.create(pack.picture.Work);
+
+    // Six tiles: 256 and 44 texels wide, 256, 256 and 4 high.
+    const good: pack.texture.Tiles = try .open(work, slice, 1, 4);
+    const got = try a.alloc(u8, good.bytes());
+    try good.write(work, got);
+    var at: usize = 0;
+    for ([_][4]usize{ .{ 256, 0, 44, 256 }, .{ 0, 256, 256, 256 }, .{ 256, 256, 44, 256 }, .{ 0, 512, 256, 4 } }) |tile| for (0..tile[3]) |y| {
+        const row = tile[2] * 4;
+        try testing.expectEqualSlices(u8, whole[((tile[1] + y) * w + tile[0]) * 4 ..][0..row], got[at..][0..row]);
+        at += row;
+    };
+    try testing.expectEqual(got.len, at);
+    try testing.expectError(error.Damaged, pack.texture.Tiles.open(work, slice, 3, 4));
+    try testing.expectError(error.Damaged, pack.texture.Tiles.open(work, slice, std.math.maxInt(usize), 2));
+    try testing.expectError(error.Unknown, pack.texture.Tiles.open(work, try pack.packBytes(a, "text"), 0, 1));
+
+    var prng: std.Random.DefaultPrng = .init(4);
+    const random = prng.random();
+    for (0..fuzz_rounds) |_| {
+        const len = if (random.boolean()) slice.len else random.uintAtMost(usize, slice.len);
+        // Exactly the bytes of the slice, so that a read past its end fails.
+        const in = try testing.allocator.dupe(u8, slice[0..len]);
+        defer testing.allocator.free(in);
+        // Half of the changes are in the head and the tables.
+        for (0..random.uintAtMost(usize, 5)) |_| if (len > pack.head_bytes) {
+            in[random.intRangeLessThan(usize, pack.head_bytes, if (random.boolean()) len else @min(len, 200))] = random.int(u8);
+        };
+        const some = pack.texture.Tiles.open(work, in, random.uintLessThan(usize, 6), random.uintLessThan(usize, 3)) catch continue;
+        const out = try testing.allocator.alloc(u8, some.bytes());
+        defer testing.allocator.free(out);
+        some.write(work, out) catch |e| try testing.expectEqual(error.Damaged, e);
+    }
 }
 
 /// The mean squared error of `channels`, over all texels and in the worst block of 4 x 4. The colour of texels
