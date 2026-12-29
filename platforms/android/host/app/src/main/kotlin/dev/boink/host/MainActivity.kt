@@ -52,6 +52,9 @@ object Session {
     var devices: Devices? = null
         private set
 
+    /** The windows of the `gpu-surface` elements, which outlive an Activity. */
+    val surfaces = Surfaces { name, window, w, h, what -> BoinkEngine.gpuSurface(name.toByteArray(), window, w, h, what) }
+
     /** The frame loop of `main.game`; null before the session starts. */
     var frames: FrameLoop? = null
         private set
@@ -78,6 +81,7 @@ object Session {
             }
         }
         h.onLog = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }
+        h.onSurfaceGone = surfaces::gone
         // `Router.load!`: the system opens a web or mail link; any other text is dropped.
         h.onOpen = { url ->
             if (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("mailto:")) {

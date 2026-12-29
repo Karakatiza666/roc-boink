@@ -136,6 +136,9 @@ class Host(
 
     private var checking = false
 
+    /** Called with the name of a `gpu-surface` that the page removed. */
+    var onSurfaceGone: (String) -> Unit = {}
+
     /** Diagnostics: log lines, halts. */
     var onLog: (level: Int, text: String) -> Unit = { _, _ -> }
 
@@ -351,6 +354,7 @@ class Host(
             edits.remove(key)
             if (focus == key) focus = null
         }
+        a.surfaces.forEach(onSurfaceGone)
         for ((id, ms) in a.timers) {
             timerToken.remove(id)
             if (ms < 0) timerTable.remove(id) else {

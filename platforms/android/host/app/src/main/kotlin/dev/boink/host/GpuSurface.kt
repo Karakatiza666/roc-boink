@@ -44,7 +44,7 @@ internal val LocalFullScreen = staticCompositionLocalOf { false }
  * also under the camera. The other elements stay in the safe area.
  */
 @Composable
-internal fun GpuSurface(n: Node, mod: Modifier) {
+internal fun GpuSurface(host: Host, n: Node, mod: Modifier) {
     val name = n.attr("name") ?: ""
     var m = mod
     if (n.attr("width") == null) m = m.fillMaxWidth()
@@ -53,12 +53,10 @@ internal fun GpuSurface(n: Node, mod: Modifier) {
     val fastest = display.supportedModes.filter { it.physicalWidth == display.mode.physicalWidth }.maxOf { it.refreshRate }
     key(name) {
         val devices = Session.devices
-        val element = remember { Element() }
         DisposableEffect(Unit) {
-            onDispose {
-                element.gone = true
-                BoinkEngine.gpuSurface(name.toByteArray(), 0, 0, 0, 2)
-            }
+            // The element has another name now. The host knows the elements that the page removes (`Host.onSurfaceGone`), and
+            // the views of a destroyed Activity go while the element stays.
+            onDispose { if (host.mirror.live(n.key) != null && (n.attr("name") ?: "") != name) Session.surfaces.gone(name) }
         }
         val input = if (devices == null) Modifier else remember { devices.surface(name) }
         Grown(m) { place ->
@@ -66,14 +64,13 @@ internal fun GpuSurface(n: Node, mod: Modifier) {
                 onSurface { surface, w, h ->
                     // The system runs a game at 60 Hz when nothing asks for more.
                     if (Build.VERSION.SDK_INT >= 30 && BoinkEngine.frameState() and 1 != 0) surface.setFrameRate(fastest, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-                    val bytes = name.toByteArray()
                     val window = BoinkEngine.gpuWindow(surface)
-                    BoinkEngine.gpuSurface(bytes, window, w, h, 0)
+                    Session.surfaces.made(name, window, w, h)
                     // A frame loop of this surface can start now.
                     Session.frames?.poke()
-                    surface.onChanged { nw, nh -> BoinkEngine.gpuSurface(bytes, window, nw, nh, 1) }
+                    surface.onChanged { nw, nh -> Session.surfaces.sized(name, window, nw, nh) }
                     surface.onDestroyed {
-                        if (!element.gone) BoinkEngine.gpuSurface(bytes, 0, 0, 0, 0)
+                        Session.surfaces.lost(name, window)
                         BoinkEngine.gpuRelease(window)
                     }
                 }
@@ -103,6 +100,3 @@ private fun Grown(mod: Modifier, content: @Composable (Modifier) -> Unit) {
         })
     }
 }
-
-/** `gone`: the page removed the element, and the engine knows it. */
-private class Element(var gone: Boolean = false)
