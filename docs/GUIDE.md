@@ -3056,7 +3056,7 @@ A game with `main.game` runs in the same APK as any other Android app. `apk.sh` 
 |---|---|---|
 | `ASSETS` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
 | `ORIENTATION` | A value of `android:screenOrientation`, such as `sensorLandscape` | `unspecified` |
-| `FULLSCREEN` | `1` hides the bars of the system. A swipe from the edge shows them for a moment | The bars show |
+| `FULLSCREEN` | `1` hides the bars of the system, and the game is drawn under the camera too. A swipe from the edge shows the bars for a moment | The bars show |
 
 ```sh
 boink build --target=arm64glibc --opt=speed --output=game.a app.roc
@@ -3064,6 +3064,8 @@ ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/
 ```
 
 An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 850 KB) and its licenses in `assets/licenses/boink-media.md`. Another app gets neither.
+
+With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
 
 A finger on the `<gpu-surface>` of the game is a touch in `Frame.Input.controls`, and the first finger is the pointer too. `data-control="N"` on an element of the page makes it the virtual button N. When the app goes to the background, the frame loop and the sound stop, and the saves are on the disk before the system can end the app. When the app comes back, the loop goes on with the same surface, also when the screen has another size. A phone call stops the sound until it ends.
 

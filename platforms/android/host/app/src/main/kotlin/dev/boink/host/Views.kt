@@ -103,10 +103,15 @@ fun BoinkRoot(host: Host) {
     val dark = isSystemInDarkTheme()
     CompositionLocalProvider(LocalBoinkDark provides dark) {
         MaterialTheme(colorScheme = boinkScheme(dark, Wire.PALETTE_DEFAULT)) {
-            Surface(Modifier.fillMaxSize()) {
-                // Edge to edge (targetSdk 35+): keep content out of the system bars, cutouts and the keyboard.
-                Column(Modifier.safeDrawingPadding()) { ColumnKids(host, host.mirror.root) }
+            // The space around the page has the `palette` of the page.
+            val page = host.mirror.root.kids.singleOrNull { it.seen }
+            val screen = @Composable {
+                Surface(Modifier.fillMaxSize()) {
+                    // Edge to edge (targetSdk 35+): keep content out of the system bars, cutouts and the keyboard.
+                    Column(Modifier.safeDrawingPadding()) { ColumnKids(host, host.mirror.root) }
+                }
             }
+            if (page == null) screen() else PaletteScope(page, screen)
         }
     }
 }

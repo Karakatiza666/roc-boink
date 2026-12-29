@@ -26,10 +26,12 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -188,8 +190,15 @@ class MainActivity : ComponentActivity() {
         host.onBack = { back.isEnabled = it != 0 }
         // The splash window background (Android 10 and 11) is the launch screen only: the app draws on a plain one.
         window.setBackgroundDrawableResource(R.color.boink_splash_background)
+        if (fullScreen) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         setContent {
-            BoinkRoot(host)
+            CompositionLocalProvider(LocalFullScreen provides fullScreen) { BoinkRoot(host) }
         }
         // API 35 and later draw the app behind the system bars: their icons must be dark on the light surface.
         // A change of the theme makes a new Activity.
