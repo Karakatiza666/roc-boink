@@ -193,6 +193,44 @@ export fn boink_engine_gpu_surface(name: [*c]const u8, len: usize, _: ?*anyopaqu
     if (what == 0) frames_left = 2;
 }
 
+// The parts of the host, the input devices and the life of the app: the log shows each call.
+/// The parts of the last `boink_engine_host`, whose pointers are copied as the engine does.
+pub var host_text: c.boink_text = std.mem.zeroes(c.boink_text);
+pub var host_parts: c.boink_host_parts = std.mem.zeroes(c.boink_host_parts);
+
+export fn boink_engine_host(p: [*c]const c.boink_host_parts) void {
+    host_parts = p.*;
+    if (p.*.text != null) host_text = p.*.text.*;
+    const saves: []const u8 = if (p.*.saves_len > 0) p.*.saves[0..p.*.saves_len] else "";
+    frameLog("host flags {d} saves {s} opener {d} text {d}", .{ p.*.flags, saves, @intFromBool(p.*.opener != null), @intFromBool(p.*.text != null) });
+}
+
+fn time(buf: []u8, ns: u64) []const u8 {
+    return if (ns == std.math.maxInt(u64)) "none" else std.fmt.bufPrint(buf, "{d}", .{ns}) catch unreachable;
+}
+
+export fn boink_engine_input(what: u32, id: u64, x: f32, y: f32, z: f32, w: f32, time_ns: u64) void {
+    var buf: [20]u8 = undefined;
+    frameLog("input {d} {d} {d} {d} {d} {d} {s}", .{ what, id, x, y, z, w, time(&buf, time_ns) });
+}
+export fn boink_engine_surface_place(name: [*c]const u8, len: usize, x: f32, y: f32, w: f32, h: f32) u32 {
+    frameLog("place {s} {d} {d} {d} {d}", .{ name[0..len], x, y, w, h });
+    return 1;
+}
+export fn boink_engine_pads(pads: [*c]const c.boink_pad, count: u32) void {
+    if (count > 0) for (pads[0..count]) |p| {
+        var buf: [20]u8 = undefined;
+        frameLog("pad {d} {d} {s} f{d} r{d} b{d} {d} {d} {d} {d} {d} {d}", .{ p.device, p.model, time(&buf, p.time_ns), p.family, p.rumble, p.buttons, p.left[0], p.left[1], p.right[0], p.right[1], p.l2, p.r2 });
+    };
+}
+export fn boink_engine_key_labels(text: [*c]const u8, len: usize) void {
+    frameLog("labels {s}", .{text[0..len]});
+}
+export fn boink_engine_app(what: u32, ms: u32) u32 {
+    frameLog("app {d} {d}", .{ what, ms });
+    return 1;
+}
+
 export fn boink_engine_work_done() void {
     _ = entry("work-done");
 }

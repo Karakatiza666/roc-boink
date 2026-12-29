@@ -248,6 +248,7 @@ private fun Modifier.common(host: Host, n: Node): Modifier {
         Props.Wrap -> m
     }
     n.attr("aria-label")?.takeIf { it.isNotEmpty() }?.let { label -> m = m.semantics { contentDescription = label } }
+    (n.prop("data-control") as Long?)?.let { button -> Session.devices?.let { m = m.then(it.control(button.toInt())) } }
     return m.played(host, n)
 }
 

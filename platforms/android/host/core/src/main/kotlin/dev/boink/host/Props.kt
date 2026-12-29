@@ -36,6 +36,7 @@ object Props {
                 w
             }
             "spacing" -> number(w)
+            "data-control" -> number(w).also { need(it < 32) { "not a virtual button" } }
             "padding" -> {
                 val parts = w.split(" ")
                 need(parts.size == 4) { "padding is four numbers" }
