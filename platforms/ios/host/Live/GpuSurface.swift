@@ -147,7 +147,8 @@ final class GpuSurfaceView: UIView {
     }
 }
 
-/// Under the probe it counts the pictures: `taken`, the drawables that the GPU thread took, and `shown`, those that the system presented.
+/// Under the probe it counts the pictures: `taken`, the drawables that the GPU thread took, and `shown`, those that the system presented
+/// (0 in the simulator, whose Metal does not tell it).
 final class CountedLayer: CAMetalLayer {
     private let lock = NSLock()
     private var taken = 0
@@ -159,10 +160,12 @@ final class CountedLayer: CAMetalLayer {
         let drawable = super.nextDrawable()
         guard Probe.asked, let drawable else { return drawable }
         lock.withLock { taken += 1 }
+        #if !targetEnvironment(simulator)
         drawable.addPresentedHandler { [weak self] _ in
             guard let self else { return }
             self.lock.withLock { self.shown += 1 }
         }
+        #endif
         return drawable
     }
 }

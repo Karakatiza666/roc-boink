@@ -14,8 +14,8 @@ import core.Template
 import core.View
 import Page
 
-# A game in the simulator (tests/ios/game_check.py): each turn draws a red picture on the surface, and the
-# game keeps what it saw of the fingers, the texts of the page, the sound and the time.
+# A game in the simulator (tests/ios/game_check.py): each turn draws a red picture on the surface, whose shade
+# changes every 40 turns, so that screenshots show that new pictures arrive. The game keeps what it saw of the fingers, the texts of the page, the sound and the time.
 Model : Page.Model
 
 main = App.{ init!, view, ops, game: Frame.loop({ surface: "screen", at: "game", labels: [], ui_every_ns: 0 }, game_lens, step, out) }
@@ -63,9 +63,10 @@ step = |w, input| {
 
 out : Page.World -> Frame.Out
 out = |w| {
+	shade = if (w.turns // 40 % 2 == 0) 1 else 0.8
 	commands =
 		match w.surface {
-			[s] => Encoder.new({}).begin_pass(Screen(s), Clear({ r: 1, g: 0, b: 0, a: 1 }), NoDepth).end_pass().bytes()
+			[s] => Encoder.new({}).begin_pass(Screen(s), Clear({ r: shade, g: 0, b: 0, a: 1 }), NoDepth).end_pass().bytes()
 			_ => []
 		}
 	{ commands, changed: 0, run: Continue, on_arrival: Bool.False }

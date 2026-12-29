@@ -119,7 +119,7 @@ import UIKit
         }
         let safe = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets ?? .zero
         return "frames=\(host.frames.refreshes) scale=\(Int(UIScreen.main.nativeScale)) safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right)) "
-            + "ring=\(host.ring.flatMap { host.mirror.node($0) }.map { label(host, $0) } ?? "-") surfaces=[\(surfaces.joined(separator: "; "))]"
+            + "ring=\(host.ring.flatMap { host.mirror.node($0.id) }.map { label(host, $0) } ?? "-") surfaces=[\(surfaces.joined(separator: "; "))]"
     }
 
     /// The live screen on top (the screen whose controls take events), or the root with no stack.

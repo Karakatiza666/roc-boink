@@ -1659,6 +1659,7 @@ fn swiftshaderIcd(b: *std.Build) ?[]const u8 {
 //                            them: the recordings of tests/mobile/parity that name ios, the vectors of
 //                            tests/mobile/anim, the registry cases. No swiftc: skipped, IOS_CORE_REQUIRED=1 fails it.
 //                            Also tests/ios/launch_check.py (bundle assets, Swift file names and @_cdecl symbols)
+//                            and tests/ios/link_check.sh (what `ios.sh link` links into each kind of app, with a fake xcrun)
 fn addIosCore(b: *std.Build) void {
     const step = b.step("ios-core-test", "The Swift core of the iOS host (no SwiftUI) on Linux: mirror replay of the ios recordings, the animation vectors, the plan and registry cases, against the shared Zig parser");
     const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_anim", .root_module = b.createModule(.{
@@ -1677,6 +1678,9 @@ fn addIosCore(b: *std.Build) void {
     const names = b.addSystemCommand(&.{ "python3", "-I", "tests/ios/launch_check.py" });
     names.has_side_effects = true;
     step.dependOn(&names.step);
+    const links = b.addSystemCommand(&.{"tests/ios/link_check.sh"});
+    links.has_side_effects = true;
+    step.dependOn(&links.step);
 }
 
 //   zig build android-engine       zig-out/android/<abi>/lib/libboink_engine.a (arm64-v8a, x86_64)
@@ -4496,6 +4500,16 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         no_law.has_side_effects = true;
         no_law.stdio = .inherit;
         walk_step.dependOn(&no_law.step);
+
+        // Gamepads and rumble through SDL's virtual joysticks, and synthetic touches.
+        const devices = link.app(b, roc, "offscreen", .{ .name = "devices", .src = "tests/dvui/apps/devices.roc" }, host_lib, sdl, ft_lib, ak_lib, ticks.build);
+        const pads = b.addSystemCommand(&.{ "env", "SDL_VIDEO_DRIVER=offscreen", "BOINK_LOG=0", "BOINK_CHECK=1", "timeout", "60" });
+        pads.addFileArg(devices.exe);
+        pads.addArg("--input");
+        pads.addFileArg(b.path("tests/dvui/window/devices.txt"));
+        pads.has_side_effects = true;
+        pads.stdio = .inherit;
+        walk_step.dependOn(&pads.step);
     }
 
     // dvui-test-window: tests/dvui/window/run.sh with the linked apps.
