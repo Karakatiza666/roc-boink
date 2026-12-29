@@ -441,6 +441,14 @@ final class StepRun {
         host.drain()
     }
 
+    /// Runs the main run loop until `done`, at most `seconds`.
+    static func runLoop(_ seconds: TimeInterval, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done(), Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+    }
+
     /// Event `event` with `data` on node `n`, routed as AppKit events are (C5): the
     /// HANDLER of the node's proto, in the block of its CLONE.
     /// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
@@ -591,6 +599,36 @@ final class StepRun {
             // run loop runs until three refreshes came, at most 5 s.
             guard w.count == 1 else { throw Stop.bad }
             out.put(host.frames.awaitRefreshes(3, seconds: 5) ? "frame-link: 3 refreshes\n" : "frame-link: no refresh\n")
+        case "drawables":
+            // Mac only: `drawables NAME N` waits at most 5 s for N drawables of the real layer of the surface, then
+            // prints how many the GPU thread took. How many the display showed goes to stderr: a runner can have
+            // no display.
+            guard w.count == 3, let least = Int(w[2]), let layer = GpuSurface.named(w[1])?.layer as? CountedLayer else { throw Stop.bad }
+            StepRun.runLoop(5) { layer.counts.taken >= least && layer.counts.shown >= least }
+            // One more than expected would come now.
+            StepRun.runLoop(0.3) { false }
+            FileHandle.standardError.write(Data("drawables \(w[1]): \(layer.counts.shown) shown\n".utf8))
+            out.put("drawables \(w[1]): \(layer.counts.taken)\n")
+        case "capture":
+            // Mac only: `capture NAME`: the window from the screen into $BOINK_CAPTURE, and the colour in the middle
+            // of the surface on stderr.
+            guard w.count == 2, let view = GpuSurface.named(w[1]), let path = ProcessInfo.processInfo.environment["BOINK_CAPTURE"] else { throw Stop.bad }
+            let shot = Process()
+            shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            shot.arguments = ["-x", "-o", "-l", String(host.window.windowNumber), path]
+            try shot.run()
+            StepRun.runLoop(10) { !shot.isRunning }
+            if shot.isRunning { shot.terminate() }
+            var line = "no picture"
+            if let data = FileManager.default.contents(atPath: path), let picture = NSBitmapImageRep(data: data) {
+                let middle = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+                let scale = Double(picture.pixelsWide) / Double(host.window.frame.width)
+                let x = Int(Double(middle.x) * scale), y = picture.pixelsHigh - Int(Double(middle.y) * scale)
+                if let c = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) {
+                    line = "\(Int(c.redComponent * 255)) \(Int(c.greenComponent * 255)) \(Int(c.blueComponent * 255))"
+                }
+            }
+            FileHandle.standardError.write(Data("capture \(w[1]): \(line)\n".utf8))
         case "picture":
             // `picture NAME COLOURS` (as linux_host.zig): the last picture of a surface with no layer.
             guard w.count == 3, let least = UInt32(w[2]) else { throw Stop.bad }

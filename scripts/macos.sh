@@ -1227,6 +1227,7 @@ gpu() {
 	build gpu
 	uses_gpu "$exe" || { echo "macos: FAIL gpu: $exe has no mark of GpuDevice.open!"; return 1; }
 	build frame
+	build present
 	# No library in the app: status 3, shown as the app's error. After both builds: each `boink build`
 	# puts the libraries beside its program.
 	rm -f "$OUT"/libboink_gpu.dylib "$OUT"/libwgpu_native.dylib
@@ -1250,6 +1251,11 @@ gpu() {
 	cp "$exe" "$app/Contents/MacOS/gpu"
 	gpu_libs "$app/Contents/Frameworks"
 	gpu_run frameworks "$app/Contents/MacOS/gpu" tests/macos/gpu
+	# The picture of a frame loop reaches the real layer of its element. The capture of the window is
+	# reported: a runner can have no display.
+	rm -f "$OUT/present.png"
+	BOINK_CAPTURE=$ROOT/$OUT/present.png gpu_run present "$ROOT/$OUT/present" tests/macos/present
+	echo "macos: gpu: present (reported): $(grep '^capture ' "$OUT/gpu-present.err" || echo 'no capture'), $(grep '^drawables ' "$OUT/gpu-present.err" | tail -1)"
 	# A real surface: the element's CAMetalLayer in the step mode's window. Reported, not gated.
 	printf 'start\nclick button "surface"\nawait-work\ndump\n' > "$OUT/gpu-surface.steps"
 	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/gpu-surface.steps" "$OUT/gpu-surface.out" || code=$?

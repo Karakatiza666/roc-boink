@@ -36,13 +36,22 @@ final class GpuSurface: NSView {
     required init?(coder: NSCoder) { fatal("GpuSurface is not archived") }
 
     override func makeBackingLayer() -> CALayer {
+        #if BOINK_TEST
+        let metal = CountedLayer()
+        #else
         let metal = CAMetalLayer()
+        #endif
         metal.isOpaque = true
         return metal
     }
 
     /// Without `width` and `height`: 320 by 200 points, and a stack may stretch or squeeze it.
     override var intrinsicContentSize: NSSize { NSSize(width: 320, height: 200) }
+
+    #if BOINK_TEST
+    /// The view of the surface `name`, for the steps `drawables` and `capture`.
+    static func named(_ name: String) -> GpuSurface? { owners[name] }
+    #endif
 
     func setName(_ value: String) {
         if value == name { return }
@@ -122,3 +131,34 @@ final class GpuSurface: NSView {
         bytes.withUnsafeBufferPointer { boink_engine_gpu_surface($0.baseAddress, $0.count, layer, width, height, what) }
     }
 }
+
+#if BOINK_TEST
+/// A layer that counts the pictures: `taken`, the drawables that the GPU thread took, and `shown`, those
+/// that the system had on the display.
+final class CountedLayer: CAMetalLayer {
+    private let lock = NSLock()
+    private var taken = 0
+    private var shown = 0
+
+    var counts: (taken: Int, shown: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (taken, shown)
+    }
+
+    override func nextDrawable() -> CAMetalDrawable? {
+        guard let drawable = super.nextDrawable() else { return nil }
+        lock.lock()
+        taken += 1
+        lock.unlock()
+        drawable.addPresentedHandler { [weak self] done in
+            // 0: it was dropped.
+            guard let self, done.presentedTime > 0 else { return }
+            self.lock.lock()
+            self.shown += 1
+            self.lock.unlock()
+        }
+        return drawable
+    }
+}
+#endif
