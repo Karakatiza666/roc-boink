@@ -2648,6 +2648,8 @@ fn addPackTest(b: *std.Build, parent: *std.Build.Step) void {
     options.addOption(usize, "fuzz_rounds", b.option(usize, "pack-fuzz", "pack-test: the damaged forms of each sample (default 2000)") orelse 2000);
     const tests = b.createModule(.{ .root_source_file = b.path("hostlib/pack/pack_test.zig"), .target = b.graph.host, .optimize = .ReleaseSafe });
     tests.addOptions("options", options);
+    tests.addImport("image", packImage(b));
+    for ([_][]const u8{ "ramp.png", "ramp.png.rgba", "colors.jpg", "colors.jpg.rgba" }) |name| tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("hostlib/media/testdata/{s}", .{name})) });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "pack", .root_module = tests })).step);
 
     const samples = b.addExecutable(.{ .name = "pack-samples", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/pack/samples_main.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) });
@@ -2662,7 +2664,18 @@ fn addPackTest(b: *std.Build, parent: *std.Build.Step) void {
 
 /// The encoders of asset packs for the host of the plugin platform.
 fn packTool(b: *std.Build) std.Build.Module.Import {
-    return .{ .name = "pack_tool", .module = b.createModule(.{ .root_source_file = b.path("hostlib/pack/tool.zig") }) };
+    const tool = b.createModule(.{ .root_source_file = b.path("hostlib/pack/tool.zig") });
+    tool.addImport("image", packImage(b));
+    return .{ .name = "pack_tool", .module = tool };
+}
+
+/// hostlib/media/image.zig with no C library. Without SIMD each build machine makes the same texels.
+fn packImage(b: *std.Build) *std.Build.Module {
+    const image = b.createModule(.{ .root_source_file = b.path("hostlib/media/image.zig") });
+    image.addIncludePath(b.path("hostlib/pack/libc"));
+    image.addIncludePath(b.dependency("stb", .{}).path("."));
+    image.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = &.{ "-O2", "-fvisibility=hidden", "-fno-sanitize=undefined", "-DSTBI_NO_SIMD" } });
+    return image;
 }
 
 /// The decoders of hostlib/pack for a worker of the web platform.

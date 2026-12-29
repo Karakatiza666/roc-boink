@@ -8,6 +8,7 @@
 //! `samples.zig`. The tests then check it with damaged input and on wasm.
 const std = @import("std");
 const lz = @import("lz.zig");
+const pixels = @import("pixels.zig");
 pub const picture = @import("picture.zig");
 pub const picture_write = @import("picture_write.zig");
 pub const texture = @import("texture.zig");
@@ -57,6 +58,7 @@ pub const Decoder = struct {
 pub const decoders = [_]Decoder{
     .{ .kind = .bytes, .version = 1, .scratch = always(@sizeOf(lz.Model)), .decode = decodeBytes },
     .{ .kind = .picture, .version = 1, .scratch = always(@sizeOf(picture.Work)), .decode = decodePicture },
+    .{ .kind = .pixels, .version = pixels.version, .scratch = pixels.scratch, .decode = pixels.decode },
     .{ .kind = .mesh, .version = mesh.version, .scratch = mesh.scratch, .decode = mesh.decode },
     .{ .kind = .motion, .version = motion.version, .scratch = motion.scratch, .decode = motion.decode },
 };
@@ -127,6 +129,13 @@ pub fn packPicture(gpa: std.mem.Allocator, rgba: []const u8, width: u32, height:
     const body = try picture_write.encode(gpa, rgba, width, height, levels, role, effort);
     defer gpa.free(body);
     return wrap(gpa, .picture, 1, body);
+}
+
+/// A picture without loss. `rgba` has the texels of the first level.
+pub fn packPixels(gpa: std.mem.Allocator, rgba: []const u8, width: u32, height: u32, levels: u8, srgb: bool) std.mem.Allocator.Error![]u8 {
+    const body = try pixels.encode(gpa, rgba, width, height, levels, srgb);
+    defer gpa.free(body);
+    return wrap(gpa, .pixels, pixels.version, body);
 }
 
 /// The slices of the vertices, the skinned vertices and the indices. They overlap, and have their heads.
