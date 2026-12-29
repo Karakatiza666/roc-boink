@@ -78,6 +78,7 @@ const std = @import("std");
 // build.zig.zon: the single source of the version (`zon.version`; scripts/zon-version.sh for scripts).
 const zon = @import("build.zig.zon");
 const flavor_gen = @import("zig/boink/src/flavor.zig");
+const opus = @import("hostlib/opus/compile.zig");
 
 /// The Roc lowering of every `roc test` and `roc build` of this file: lambda-set
 /// specialization, the --opt=speed default, also at --opt=dev and for tests. The
@@ -601,6 +602,7 @@ pub fn build(b: *std.Build) void {
     test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
     addMediaTest(b, test_native);
     addPackTest(b, test_native);
+    addSoundTool(b, test_native);
     addFrameTest(b, test_native);
     addMediaLibs(b);
     // The native hosts' store (hostlib/store.zig; not in hostlib/root.zig): keys order, the
@@ -2696,6 +2698,32 @@ fn packWasm(b: *std.Build) *std.Build.Step.Compile {
     wasm.entry = .disabled;
     wasm.rdynamic = true;
     return wasm;
+}
+
+/// The encoder for the sounds of asset packs, a program of its own (hostlib/opus/main.zig).
+//   zig build sound-tool    zig-out/bin/boink-sound for this machine, beside boink, which looks there
+//   zig build sound-tools   zig-out/sound/<triple>/boink-sound[.exe] for each machine that runs boink
+fn addSoundTool(b: *std.Build, parent: *std.Build.Step) void {
+    const one = b.step("sound-tool", "Build boink-sound, the Opus encoder for the sounds of asset packs, into zig-out/bin");
+    const each = b.step("sound-tools", "Build boink-sound for each machine that runs boink, into zig-out/sound");
+    const step = b.step("opus-test", "Part of test-native: the unit tests of hostlib/opus, sounds in the Opus format");
+    const sources = opus.Sources.of(b) orelse return;
+    const dir = b.path("hostlib");
+    one.dependOn(&b.addInstallArtifact(soundTool(b, sources, b.graph.host), .{}).step);
+    for ([_][]const u8{ "x86_64-linux-musl", "aarch64-linux-musl", "x86_64-windows-gnu", "aarch64-macos.15.0", "x86_64-macos.15.0" }) |triple| {
+        const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple, .cpu_features = "baseline" }) catch @panic(triple));
+        const name = b.fmt("{t}-{t}", .{ target.result.cpu.arch, target.result.os.tag });
+        each.dependOn(&b.addInstallArtifact(soundTool(b, sources, target), .{ .dest_dir = .{ .override = .{ .custom = b.fmt("sound/{s}", .{name}) } } }).step);
+    }
+    // ReleaseSafe, because the search is slow in a debug build.
+    const tests = opus.encoderModule(b, dir, "opus_test", sources, b.graph.host, .ReleaseSafe);
+    for ([_][]const u8{ "tone.ogg", "long.ogg", "tone.mp3", "low.mp3" }) |name| tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("hostlib/media/testdata/{s}", .{name})) });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "opus", .root_module = tests })).step);
+    parent.dependOn(step);
+}
+
+fn soundTool(b: *std.Build, sources: opus.Sources, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+    return b.addExecutable(.{ .name = "boink-sound", .root_module = opus.encoderModule(b, b.path("hostlib"), "main", sources, target, .ReleaseFast) });
 }
 
 // The unit tests of hostlib/media on the build machine.
