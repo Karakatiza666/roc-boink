@@ -36,7 +36,7 @@ Give `loop` a name and a type, as above. A call of `Kit.loop` inside `App.{ .. }
 
 A phase of the game has the cells of a streamed world (`RoccoFrame.here`) and the answers of `read_buffer` (`RoccoFrame.readbacks`), which a physics world on the GPU needs.
 
-`Kit.status` is `Loading(part)`, `Ready` or `Failed(why)`. The game stands still until it is `Ready`. A file that fails to load is in `why` with its path. `Kit.restart!` tries again.
+`Kit.status` is `Loading(part)`, `Ready` or `Failed(why)`. The game stands still until it is `Ready`. A file that fails to load is in `why` with its path. `Kit.restart!` tries again. The game starts with the small levels of its textures. The large levels follow while it runs, over a few frames each, a problem with them is in `fault`, and the kit tries them again.
 
 ## Optional parts
 
