@@ -1,7 +1,7 @@
 import Lex
 
-## The reader's first step: the text to pieces, one for each item, definition or other line. A
-## piece depends only on the text from its start on, so an edit can keep the pieces around it.
+## Cuts the text into pieces, one for each item, definition or other line. A piece depends only on
+## the text from its start on, so an edit can keep the pieces around it.
 Scan :: [].{
 
 	## What a piece is. `Rest` is the blank lines and comments at the end of the file. `Unknown` is
@@ -20,6 +20,7 @@ Scan :: [].{
 	## | Field | Meaning |
 	## |---|---|
 	## | `size`, `lines` | The bytes and line ends of the piece, with the blank lines and comments before its first line of code |
+	## | `seen` | The number of bytes that decide the piece. They go to the end of the next line of code, and further when a bracket is not closed |
 	## | `head`, `head_line` | The first character of code, and the number of lines before its line |
 	## | `end` | The end of the code, without a comment behind it |
 	## | `tabs`, `spaces` | The indentation |
@@ -34,6 +35,7 @@ Scan :: [].{
 	Piece : {
 		kind : Kind,
 		size : U64,
+		seen : U64,
 		lines : U64,
 		head : U64,
 		head_line : U64,
@@ -63,7 +65,7 @@ Scan :: [].{
 	piece = |src| {
 		lead = skip(src, 0)
 		if lead.head == src.len() {
-			{ ..empty, kind: Rest, size: src.len(), lines: lead.lines, head: src.len(), head_line: lead.lines, end: src.len(), expr: src.len(), body: src.len(), gap: lead.gap }
+			{ ..empty, kind: Rest, size: src.len(), seen: src.len(), lines: lead.lines, head: src.len(), head_line: lead.lines, end: src.len(), expr: src.len(), body: src.len(), gap: lead.gap }
 		} else {
 			classify(src, lead, extent(src, lead))
 		}
@@ -77,6 +79,7 @@ empty : Scan.Piece
 empty = {
 	kind: Unknown,
 	size: 0,
+	seen: 0,
 	lines: 0,
 	head: 0,
 	head_line: 0,
@@ -151,9 +154,9 @@ skip = |src, from| {
 
 ## The lines of a piece. `size`: the start of the line after it. `lines`: the line ends in it.
 ## `tokens`: without comments.
-Extent : { size : U64, lines : U64, tokens : List(Lex.Token), rows : List(Scan.Row), faults : List(Lex.Fault), chain : Bool }
+Extent : { size : U64, seen : U64, lines : U64, tokens : List(Lex.Token), rows : List(Scan.Row), faults : List(Lex.Fault), chain : Bool }
 
-## The state before a line inside of an open bracket, where the reader can end a broken piece.
+## The state of `extent` before a line inside of an open bracket. A broken piece can end there.
 Mark : { at : U64, size : U64, lines : U64, tokens : U64, rows : U64, depth : U64 }
 
 extent : List(U8), Lead -> Extent
@@ -164,11 +167,13 @@ extent = |src, lead| {
 	var $open = first.open
 	var $faults = first.faults
 	var $size = first.next
+	var $seen = src.len()
 	var $lines = lead.lines + ends(src, first)
 	var $rows = []
 	var $marks = []
 	var $chain = False
-	# The indentation that the generated lines are measured from.
+	# The generated lines keep their distance from a line of this width, which gets `$from_tabs` tabs
+	# more than the first line.
 	var $from_width = first_width
 	var $from_tabs = 0
 	is_typing = first_width == 0 and is_type_line(src, $tokens)
@@ -205,10 +210,11 @@ extent = |src, lead| {
 			$lines = $lines + next.lines + ends(src, line)
 			$looking = $size < src.len()
 		} else {
+			$seen = Lex.line_end(src, next.head).next
 			$looking = False
 		}
 	}
-	whole = { size: $size, lines: $lines, tokens: $tokens, rows: $rows, faults: $faults, chain: $chain }
+	whole = { size: $size, seen: $seen, lines: $lines, tokens: $tokens, rows: $rows, faults: $faults, chain: $chain }
 	match $open.last() {
 		Err(_) => whole
 		Ok(bracket) => unclosed(src, whole, $marks, bracket, $open.len())
@@ -300,7 +306,7 @@ token = |tokens, i| tokens.get(i) ?? { kind: Comment, at: 0, len: 0, depth: 0 }
 is_op : List(U8), Lex.Token, U8 -> Bool
 is_op = |src, t, b| t.kind == Op and t.len == 1 and byte(src, t.at) == b
 
-## `:`, `:=` or `::`
+## Whether the token is `:`, `:=` or `::`.
 is_colon : List(U8), Lex.Token -> Bool
 is_colon = |src, t| t.kind == Op and byte(src, t.at) == ':'
 
@@ -373,6 +379,7 @@ classify = |src, lead, extent_| {
 	base = {
 		..empty,
 		size: extent_.size,
+		seen: extent_.seen,
 		lines: extent_.lines,
 		head: lead.head,
 		head_line: lead.lines,

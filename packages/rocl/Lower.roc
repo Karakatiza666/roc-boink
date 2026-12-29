@@ -53,7 +53,8 @@ Lower :: [].{
 		}
 }
 
-## What all steps read. `counters`: for each `for` whose turns need a number, its number in the
+## What all functions below read. `bars`: the end of each generated local name. `ref`: the name of
+## the type `Ref` in this file. `counters`: for each `for` whose turns need a number, its number in the
 ## definition, else 0.
 Work : { doc : Doc, src : List(U8), items : List(Doc.Item), names : Dict(Str, U64), counters : List(U64), bars : Str, ref : Str }
 
@@ -355,7 +356,8 @@ loop = |w, parts, i, item, tabs, level| {
 	owned(w, counted, i + 1, item.next, tabs + 1, level).append(Line(tabs)).append(Text("}"))
 }
 
-## An `if`, an `else if` or an `else`. The last one of the chain closes it.
+## An `if`, an `else if` or an `else`. Only the last one of the chain has a closing `}`, because an
+## `else` starts with the `}` of the line before it.
 branch : Work, List(Part), U64, Doc.Item, U64, U64 -> List(Part)
 branch = |w, parts, i, item, tabs, level| {
 	mark = Mark(item.at + item.piece.head)
