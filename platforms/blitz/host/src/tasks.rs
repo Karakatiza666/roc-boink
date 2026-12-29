@@ -171,6 +171,9 @@ struct Info {
     top: bool,
     /// The task of a `Cmd` reply (kind 66): its writes are dropped, with no refresh.
     quiet: bool,
+    /// The spec host with a tape: the sheet of the tape for the kind 149 that runs.
+    #[cfg(feature = "spec")]
+    taped_sheet: Vec<u8>,
 }
 
 struct KeyEntry {
@@ -811,7 +814,7 @@ fn real_settle() {
         start_mounted();
         drain();
         if sched::runnable() == 0 && sched::yielded() == 0 {
-            if view::task_starts_pending() {
+            if view::task_starts_pending() || tape_wake() {
                 continue;
             }
             break;
@@ -1226,6 +1229,9 @@ fn settle() {
         start_mounted();
         let due = sched::next_deadline().is_some_and(|d| d <= ts().vnow);
         if sched::runnable() == 0 && sched::yielded() == 0 && !due {
+            if tape_wake() {
+                continue;
+            }
             break;
         }
         if turns >= MAX_TURNS {
@@ -1485,6 +1491,8 @@ fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(en
         writes,
         top,
         quiet,
+        #[cfg(feature = "spec")]
+        taped_sheet: Vec::new(),
     }));
     s.live.push(i);
     if block != 0 {
@@ -1549,6 +1557,8 @@ pub fn spawn_child(task: RocErasedCallable) -> u64 {
         writes: c.writes,
         top: c.top,
         quiet: false,
+        #[cfg(feature = "spec")]
+        taped_sheet: Vec::new(),
     }));
     s.live.push(i);
     if inf(i).env_block != 0 {
@@ -2169,6 +2179,83 @@ fn print_real(stderr: bool, text: &str) {
 
 /// `Host.call!` (5.3). Borrows the arguments; a kind that waits releases them first.
 pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
+    #[cfg(feature = "spec")]
+    if mode() != Mode::Record && crate::tape::has(kind) && crate::tape::present() {
+        return taped_call(kind, num, a);
+    }
+    host_call(kind, num, a)
+}
+
+/// A call of the spec host with a tape: the answer that a replay gives (tape.rs), in its order.
+#[cfg(feature = "spec")]
+fn taped_call(kind: u32, num: u64, a: &mut Args) -> Answer {
+    use crate::tape::{self, Form};
+    let play = |f: &mut dyn FnMut(&mut tape::Player<tape::Wait>)| tape::with(f).expect("a tape plays");
+    let i = current_info();
+    let (mut number, mut form, mut given) = (0, Form::Taped, None);
+    play(&mut |p| {
+        number = p.ask(kind);
+        (form, given) = (p.form(number), p.answer(number));
+    });
+    let mut own = wait_status(false);
+    if form == Form::Taped {
+        a.release();
+    } else {
+        let text = if kind == 143 { a.text() } else { String::new() };
+        if let Some(i) = i {
+            inf(i).taped_sheet = given.as_ref().filter(|_| kind == 149).map_or(Vec::new(), |t| t.body.clone());
+        }
+        own = host_call(kind, num, a);
+        play(&mut |p| p.own(number, kind, num, &text, (own.status, own.num, own.text.as_slice(), own.body.as_slice())));
+    }
+    let mut now = None;
+    play(&mut |p| now = p.now(number));
+    if now.is_none() {
+        if i.is_none() {
+            play(&mut |p| p.differ(format!("call {number} of the game, of kind {kind}, is not at its place on the tape")));
+        }
+        // Park until the tape is at the answer.
+        let waited = i.is_some_and(|i| {
+            let Some(seq) = sched::begin_wait() else { return false };
+            play(&mut |p| p.wait(number, (inf(i).id, seq)));
+            sched::end_wait()
+        });
+        if !waited {
+            play(&mut |p| p.forget(number));
+            return own;
+        }
+    }
+    let taped = given.expect("the tape has the answer that it gave");
+    if form == Form::Own {
+        return own;
+    }
+    if kind == 137 && !tape::within(&taped.text, own.text.as_slice()) {
+        play(&mut |p| p.note("this GPU has lower limits or fewer formats than that of the recording".into()));
+        return own;
+    }
+    // Its file is of this host, and `text_call` gave it the boxes of the tape.
+    if kind == 149 && own.status == 200 && taped.status == 200 {
+        return own;
+    }
+    unsafe {
+        own.text.decref(host());
+        own.body.decref(host());
+    }
+    answer(taped.status, taped.num, &taped.text, &taped.body)
+}
+
+/// No task can run: the next answer of the tape goes to its task. False: the tape waits for a turn,
+/// for a call, or for an answer of this host.
+fn tape_wake() -> bool {
+    #[cfg(feature = "spec")]
+    if let Some(Some((task, seq))) = crate::tape::with(|p| p.wake()) {
+        sched::wake_if(task, seq);
+        return true;
+    }
+    false
+}
+
+fn host_call(kind: u32, num: u64, a: &mut Args) -> Answer {
     if kind == 0 {
         return answer(0, 0, b"", b"");
     }
@@ -2222,6 +2309,8 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
             // `Ctx.scroll_to!` (say kind 3, WN4): "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN";
             // the lazy each scrolls after the update (`ui::run`, `lazy::scroll_to`).
             crate::ui::request_scroll(String::from_utf8_lossy(&a.body()).into_owned());
+        } else if num == 6 && a.text() == "boink.tell" {
+            crate::game::tell_game(&a.body());
         } else {
             crate::ignored::call(num);
         }
@@ -2548,12 +2637,30 @@ fn text_call(i: *mut Info, num: u64, a: &mut Args) -> Answer {
     }
     match crate::text::take(task) {
         Some(crate::text::Done::Status(status, why)) => answer(status, 0, why.as_bytes(), b""),
-        Some(crate::text::Done::Sheet { sheet, pixels }) => match media_wait(i, m, &q, 143, 1, b"\tboink:core.TextRaster", &pixels) {
-            Some(r) if r.status == 200 => answer(200, r.num, b"", &sheet),
-            Some(r) => answer(r.status, 0, &r.text, b""),
-            None => canceled(),
-        },
+        Some(crate::text::Done::Sheet { sheet, pixels }) => {
+            #[cfg(feature = "spec")]
+            let (sheet, pixels) = in_taped_boxes(i, sheet, pixels, if spec.ends_with(" colour") { 4 } else { 1 });
+            match media_wait(i, m, &q, 143, 1, b"\tboink:core.TextRaster", &pixels) {
+                Some(r) if r.status == 200 => answer(200, r.num, b"", &sheet),
+                Some(r) => answer(r.status, 0, &r.text, b""),
+                None => canceled(),
+            }
+        }
         None => answer(8, 0, b"no thread to draw text", b""),
+    }
+}
+
+/// A replay: the texts of this host's fonts in the boxes of the tape.
+#[cfg(feature = "spec")]
+fn in_taped_boxes(i: *mut Info, sheet: Vec<u8>, pixels: Vec<u8>, px: usize) -> (Vec<u8>, Vec<u8>) {
+    let taped = std::mem::take(&mut inf(i).taped_sheet);
+    if taped.is_empty() || taped == sheet {
+        return (sheet, pixels);
+    }
+    crate::tape::with(|p| p.note("the fonts of this device are not those of the recording".into()));
+    match crate::tape::fit(&sheet, &pixels, &taped, px) {
+        Some(fitted) => (taped, fitted),
+        None => (sheet, pixels),
     }
 }
 

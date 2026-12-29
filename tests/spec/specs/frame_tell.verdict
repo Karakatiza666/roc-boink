@@ -1,0 +1,20 @@
+test "frame tell: texts of the page wake the loop and arrive in order"
+ok 1 advance 16
+ok 2 wait 10
+ok 3 expect-text css "#heard" "heard ."
+ok 4 click css "#one"
+ok 5 advance 16
+ok 6 wait 10
+ok 7 advance 16
+ok 8 wait 10
+ok 9 expect-text css "#heard" "heard left."
+ok 10 click css "#two"
+ok 11 advance 16
+ok 12 wait 10
+ok 13 advance 16
+ok 14 wait 10
+ok 15 expect-text css "#heard" "heard left||é b."
+ok 16 advance 100
+ok 17 wait 10
+ok 18 expect-text css "#heard" "heard left||é b."
+passed 18 of 18
