@@ -48,6 +48,8 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `packs: Kit.packs([Art.pack])` | loads packs, those in the list before it starts | a spec with `library`, or an image of a pack, gives `Failed` with the line to add. `Kit.want` puts it in `fault` |
 | `control: \|k, acts\| ..` | pauses the game or turns input contexts on, also in a pause | only the page can pause (`Kit.mode`) |
 | `contexts: \|m, c\| ..` | turns contexts of the keys on and off from the controls of the frame, such as the pointer lock | the contexts are on as the keys declare them, or as `Kit.input` last set them |
+| `stream: { cells, zone, seed, lanes!, .. }` | has a world in cells (`stream` of rocconstein): the cells near the camera are loaded, and a step waits for those that the simulation needs. `lanes!: \|io\| RoccoWorker.open_cells!(io, hills, 2)` starts two workers, where `hills = RoccoWorker.cells(..)` is also in `services` of the app. `s.trouble()` says for how long a cell fails to load | the game has no cells |
+| `ground: Kit.ground(conf)` in `stream` | draws the cells as land (`terrain`), with `s.terrain()` in `show` | `s.terrain()` stops the game with a message |
 | `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
 | `debug: Kit.debug(tools, ink)` | has the panel of the package `debug`: the counters of a turn, numbers of the world, knobs, the phase that allocates. `k.with_panel(Debug.toggle)` opens it, and `show` asks `s.debugs(0)` whether to draw the first group | no panel. `s.debugs` is False |
 | `no_gpu: Kit.run_without_gpu` | also runs with no GPU, for tests and servers: it steps as with a GPU, draws nothing and loads no models, packs, texts or audio. `fault` says why | `Failed` |

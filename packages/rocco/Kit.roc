@@ -211,6 +211,8 @@ Kit(w, a, ev, c) := {
 	## The terrain of a streamed world. Make it with `ground`.
 	GroundPart(s) : {
 		conf : Terrain.Config,
+		# With no GPU objects it draws nothing: the ground before the load, and with no GPU.
+		new : Terrain.Config -> Terrain,
 		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Terrain.Config => Try(Terrain, Str),
 		take : Terrain, Cells, Frame.Arrivals, Stage -> (Cells, Stage),
 	}
@@ -220,6 +222,7 @@ Kit(w, a, ev, c) := {
 	ground : Terrain.Config -> Kit.GroundPart(s)
 	ground = |conf| {
 		conf,
+		new: Terrain.new,
 		make!: make_ground!,
 		take: |terrain, cells, mail, stage| cells.take(mail, stage, |s, piece, m| terrain.upload(s, piece, m)),
 	}
@@ -366,7 +369,14 @@ Kit(w, a, ev, c) := {
 				Ok(part) => [(part.new)(spec.game)]
 				Err(MissingField) => []
 			},
-			grounds: [],
+			grounds: match spec.?stream {
+				Ok(s) =>
+					match s.?ground {
+						Ok(part) => [(part.new)(part.conf)]
+						Err(MissingField) => []
+					}
+				Err(MissingField) => []
+			},
 		}
 	}
 

@@ -124,11 +124,15 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	## The ground of a streamed world: the tiles of `ground` in the field `stream` of the spec.
 	terrain : Show -> Show
 	terrain = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds: old }| {
-		ground = old.first() ?? crash "Show.terrain: the spec has no `ground: Kit.ground(..)` in its field `stream`"
-		# Cleared first, so that the terrain has one owner and the list keeps its room.
-		room = old.clear()
-		(drawn, a2) = ground.draw(a, cells)
-		{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds: room.append(drawn) }
+		# `replace` gives the terrain away with its lists, so `draw` changes them in place. After
+		# `first` the list still holds them, and each turn copies them.
+		match old.replace(0, no_ground) {
+			Ok({ list, prev }) => {
+				(drawn, a2) = prev.draw(a, cells)
+				{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds: list.set(0, drawn) ?? [] }
+			}
+			Err(_) => crash "Show.terrain: the spec has no `ground: Kit.ground(..)` in its field `stream`"
+		}
 	}
 
 	## The plain things of a level, such as its floors and walls.
@@ -148,3 +152,6 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	parts : Show -> Show.Parts
 	parts = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds }| { stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, grounds }
 }
+
+no_ground : Terrain
+no_ground = Terrain.new({ edge: 1, slots: 0, materials: [{ colour: 0, rough: 1 }] })
