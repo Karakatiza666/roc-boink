@@ -93,6 +93,12 @@
 //!     expect offset SEL PX         the scroll offset
 //!     expect top_kept SEL          the marked first item is still at its marked place
 //!     expect offset_kept SEL       the offset is the one at `mark_top`
+//!     bench_key "TEXT" N           TEXT typed N times into the focused entry, two frames each (the
+//!                                  text shows in the first, the answer of the app in the second):
+//!                                  the time on this thread's CPU clock and what each costs in Roc
+//!     expect key_us MAX            the last `bench_key` average under MAX us (only in a non-Debug build)
+//!     expect key_sent MAX          ... sent at most MAX bytes of event data per TEXT
+//!     expect cached_entries        a text entry of the last frame kept its layout (`walk.zig` `EntryLayout`)
 //!     expect walk_us MAX           the last `bench` average under MAX us (only in a non-Debug build)
 //!     until MS expect ...          (real host, phase 12) run the loop until the expectation holds,
 //!                                  at most MS ms of wall time
@@ -2549,6 +2555,15 @@ pub const Dv = if (!use_dvui) struct {
         var bench_max: u64 = 0;
         var bench_min: u64 = 0;
         var bench_frames: u64 = 0;
+        /// The last `bench_key`: time and event bytes per key.
+        var key_ns: u64 = 0;
+        var key_sent: u64 = 0;
+
+        fn threadCpuNs() u64 {
+            var ts: std.c.timespec = undefined;
+            _ = std.c.clock_gettime(.THREAD_CPUTIME_ID, &ts);
+            return @intCast(@as(i128, ts.sec) * std.time.ns_per_s + ts.nsec);
+        }
         /// WR1: the work of the last `bench` and of the one before (`expect bench_work`).
         var work_last: ?Work = null;
         var work_prev: ?Work = null;
@@ -2863,6 +2878,35 @@ pub const Dv = if (!use_dvui) struct {
                 print("mark_top: item n{d} \"{s}\" at {d:.1}\n", .{ it, txt.items, top.y });
                 return true;
             }
+            if (eq(u8, cmd, "bench_key")) {
+                if (w.len != 3) return usage(r, "bench_key TEXT N");
+                const n = std.fmt.parseInt(u32, w[2], 10) catch return usage(r, "bench_key TEXT N");
+                begin(r);
+                const allocs = roc.frame_allocs;
+                const bytes = roc.frame_bytes;
+                const sent = walker.stats.sent_bytes;
+                var total_ns: u64 = 0;
+                var max_ns: u64 = 0;
+                for (0..n) |_| {
+                    const t0 = threadCpuNs();
+                    dvui.testing.writeText(w[1]) catch return usage(r, "bench_key TEXT N");
+                    for (0..2) |_| _ = dvui.testing.step(frame) catch |e| {
+                        r.fail("frame failed: {s}", .{@errorName(e)});
+                        return true;
+                    };
+                    const dt = threadCpuNs() - t0;
+                    total_ns += dt;
+                    max_ns = @max(max_ns, dt);
+                }
+                key_ns = total_ns / @max(n, 1);
+                key_sent = (walker.stats.sent_bytes - sent) / @max(n, 1);
+                std.debug.print("bench_key: {d} us on average, {d} us at most ({s}); {d} bytes sent, {d} Roc allocations of {d} bytes per key\n", .{
+                    key_ns / 1000, max_ns / 1000, @tagName(@import("builtin").mode), key_sent, (roc.frame_allocs - allocs) / @max(n, 1), (roc.frame_bytes - bytes) / @max(n, 1),
+                });
+                settle(r);
+                finish(r);
+                return true;
+            }
             if (eq(u8, cmd, "bench")) {
                 // N frames with nothing to do but the walk (each forced by a refresh).
                 if (w.len != 2) return usage(r, "bench N");
@@ -2969,6 +3013,20 @@ pub const Dv = if (!use_dvui) struct {
                     if (x * b.frames != y * a.frames) diff.print(gpa, "; {s} {d} in {d} frames, {d} in {d} before", .{ name, x, a.frames, y, b.frames }) catch roc.guard.fatal("out of memory");
                 }
                 if (diff.items.len > 0) r.fail("the bench did other work than the bench before{s}", .{diff.items});
+                return true;
+            }
+            if ((eq(u8, what, "key_us") or eq(u8, what, "key_sent")) and w.len == 2) {
+                const m = std.fmt.parseInt(u64, w[1], 10) catch return usage(r, "expect key_us|key_sent MAX");
+                if (key_ns == 0) r.fail("no bench_key ran", .{}) else if (eq(u8, what, "key_sent")) {
+                    if (key_sent > m) r.fail("{d} bytes sent per key, over {d}", .{ key_sent, m });
+                } else if (@import("builtin").mode != .debug and key_ns / 1000 > m) r.fail("a key takes {d} us on average, over {d}", .{ key_ns / 1000, m });
+                return true;
+            }
+            if (eq(u8, what, "cached_entries") and w.len == 1) {
+                const before = walker.stats.cached_entries;
+                dvui.refresh(null, @src(), null);
+                _ = dvui.testing.step(frame) catch {};
+                if (walker.stats.cached_entries == before) r.fail("no text entry kept its layout", .{});
                 return true;
             }
             if (eq(u8, what, "walk_us") and w.len == 2) {

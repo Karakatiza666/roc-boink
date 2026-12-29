@@ -1,5 +1,6 @@
 import core.Encoder
 import core.Frame
+import core.Lens
 import game.Loop
 import phys.Phys
 import rb.Game
@@ -43,9 +44,34 @@ RoccoFrame :: [].{
 	ui_every_ns : U64
 	ui_every_ns = 100000000
 
+	## The engine lens `lens` as a lens of Boink, for a template or a control of a page. With the
+	## lens `at_volume` of a `.rocl` file:
+	##
+	##     volume = RoccoFrame.lens(Settings.at_volume)
+	##     louder = volume.modify(state, |v| v + 0.1)
+	lens : Game.Lens(w, a, (a -> a), a) -> Lens(w, a)
+	lens = |path| Lens.new(
+		|w| path(w, |a| a, |a, _| (a, a)).1,
+		|w, change| path(w, change, |a, f| (f(a), a)).0,
+	)
+
 	## The output of a turn. A held step asks for a turn as soon as an answer arrives.
 	out : List(U8), Game.State(w, i, ev, c) -> Frame.Out
 	out = |commands, game| { commands, changed: Game.changed(game), run: Continue, on_arrival: Game.held(game) }
+}
+
+# The lens of the path `arm.luff`, in the form that the reader of `.rocl` files writes.
+at_luff : { slew : F32, arm : { luff : F32 } }, b, (F32, b -> (F32, c)) -> ({ slew : F32, arm : { luff : F32 } }, c)
+at_luff = |s, b, f| {
+	(a, c) = f(s.arm.luff, b)
+	({ ..s, arm: { ..s.arm, luff: a } }, c)
+}
+
+expect {
+	luff = RoccoFrame.lens(at_luff)
+	state = { slew: 1, arm: { luff: 2 } }
+	changed = luff.modify(state, |x| x + 3)
+	luff.read(state) == 2 and changed.arm.luff == 5 and changed.slew == 1
 }
 
 cells_of : Try(Cells, [Refused(List(Str))]) -> Cells

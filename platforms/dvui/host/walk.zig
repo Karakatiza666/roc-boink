@@ -108,6 +108,10 @@ pub const Stats = struct {
     disabled: u64 = 0,
     /// Value splices into an entry buffer (6.11).
     splices: u64 = 0,
+    /// Text entries walked with the layout of the frame before (`EntryLayout`).
+    cached_entries: u64 = 0,
+    /// Bytes of event data queued for handlers.
+    sent_bytes: u64 = 0,
     /// DVUI themes built from window tokens (`dvui.themeSet`).
     themes: u64 = 0,
 };
@@ -548,6 +552,7 @@ pub const Walker = struct {
             return;
         }
         const hd = w.tree.handlerOf(h, event) orelse return; // no handler: nothing runs
+        w.stats.sent_bytes += data.len;
         const a = w.arena.allocator();
         const id = w.tree.attrOf(h, "id");
         const line = std.fmt.allocPrint(a, "{s} {s}{s}{s}{s}{s}", .{
@@ -1322,15 +1327,24 @@ pub const Walker = struct {
         if (n.flags.focused and !ownDisabled(n)) applyState(&o, stateOf(&n.style, false, true, false, false, ctx.tokens), ctx.tokens, n.kind);
         if (n.flags.disabled) o.tab_index = 0;
         const multi = n.kind == .text_area;
+        const src = @src();
+        // Read before `init`, which has not drawn this frame yet.
+        const entry_id = dvui.parentGet().extendId(src, o.idExtra());
+        const layout = dvui.dataGetPtrDefault(null, entry_id, "_boink_layout", EntryLayout, .{});
+        const layout_now = EntryLayout{ .font = o.fontGet(), .padding = o.paddingGet(), .long = n.edit.items.len > cached_from_bytes };
+        const same_layout = layout.long and std.meta.eql(layout.*, layout_now) and !specMutant("dvui-entry-uncached");
+        layout.* = layout_now;
+        w.stats.cached_entries += @intFromBool(same_layout);
         var te: dvui.TextEntryWidget = undefined;
-        te.init(@src(), .{
+        te.init(src, .{
             // No limit: DVUI's default of 10000 bytes cuts a longer value, and the next edit
             // sends the cut text to the app. `clampEntry` applies `maxlength`.
             .text = .{ .array_list = .{ .backing = &n.edit, .allocator = w.tree.gpa, .limit = std.math.maxInt(usize) } },
             .placeholder = n.style.placeholder,
             .password_char = if (n.style.password) "\u{2022}" else null,
             .multiline = multi,
-            .break_lines = multi,
+            .break_lines = multi and (n.style.wrap != .clip or specMutant("dvui-entry-wraps")),
+            .cache_layout = same_layout,
         }, o);
         // Forms: the invalid flag for screen readers (AccessKit, in the window host).
         if (comptime dvui.accesskit_enabled) if (n.style.invalid) if (te.data().accesskit_node()) |ak| dvui.AccessKit.nodeSetInvalid(ak, dvui.AccessKit.Invalid.ak_true);
@@ -1491,6 +1505,12 @@ pub const Walker = struct {
         return n;
     }
 };
+
+/// What the layout of a text entry depends on besides its text and width, which DVUI follows itself.
+const EntryLayout = struct { font: dvui.Font = .{}, padding: dvui.Rect = .{}, long: bool = false };
+/// An entry with more text than this keeps its layout between frames (`cache_layout`), so a frame
+/// lays out the visible lines and the edit, not the whole text.
+const cached_from_bytes = 4096;
 
 /// Forms (`maxlength`): an entry over `max` characters after the user's edit loses the
 /// characters past the limit before its caret (the text just typed or pasted), as a browser does.

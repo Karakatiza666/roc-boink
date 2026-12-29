@@ -1376,6 +1376,8 @@ fn turn(n: u32) {
         (ns, raw)
     });
     #[cfg(feature = "spec")]
+    crate::framestats::starts();
+    #[cfg(feature = "spec")]
     let counts = [crate::roc::ALLOC_CALLS.load(Ordering::Relaxed), crate::roc::ALLOC_BYTES.load(Ordering::Relaxed)];
     // The step changes the model in place: the engine gives its only reference.
     let model = crate::engine::frame_model_take();

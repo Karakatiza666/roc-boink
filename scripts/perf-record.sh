@@ -32,7 +32,7 @@
 #            Asset, TextRaster, Audio and Saves. assets.js, pictures.js, packs.js and blocks.js are recorded
 #            only (budget "-")
 #   web/audio.{mixer,decode}.wasm.raw and .br  the wasm files of audio.js, which `zig build host` makes, and
-#   web/packs.decode.wasm.raw and .br  the one of packs.js (budget "-")
+#   web/packs.{decode,heights}.wasm.raw and .br  those of packs.js (budget "-")
 #   web/js.js.raw, web/js.js.br              the same of js.js, which starts the components of `.js` files
 #   web/pointer.js.raw, web/pointer.js.br the same of pointer.js, the pointer add-on (EV2)
 #   tool/boink.x86_64-linux  the x86_64 Linux boink of a release, stripped: the build of
@@ -126,7 +126,7 @@ web/size/slots_nested.wasm size examples/slots_nested/app.roc
 web/size/render_value.wasm size examples/render_value/app.roc
 web/size/tree.wasm size examples/tree/app.roc"
 # Keys recorded with no budget ("-"): a new line of one gets "-", not recorded + 1 %.
-NOBUDGET="web/size/parts.wasm web/size/slots_nested.wasm web/size/render_value.wasm web/assets.js.raw web/assets.js.br web/pictures.js.raw web/pictures.js.br web/packs.js.raw web/packs.js.br web/blocks.js.raw web/blocks.js.br web/packs.decode.wasm.raw web/packs.decode.wasm.br"
+NOBUDGET="web/size/parts.wasm web/size/slots_nested.wasm web/size/render_value.wasm web/assets.js.raw web/assets.js.br web/pictures.js.raw web/pictures.js.br web/packs.js.raw web/packs.js.br web/blocks.js.raw web/blocks.js.br web/packs.decode.wasm.raw web/packs.decode.wasm.br web/packs.heights.wasm.raw web/packs.heights.wasm.br"
 
 t0=$(date +%s)
 rm -rf "$WORK"
@@ -177,7 +177,7 @@ for js in runtime.js router.js stream.js pointer.js locks.js gpu.js game.js send
 	printf '%s\t%s\n' "web/$js.br" "$br" >> "$MEASURED"
 	echo "[perf] $js $(stat -c %s "$rt") B raw, $br B Brotli 11"
 done
-for w in audio.mixer.wasm audio.decode.wasm packs.decode.wasm; do
+for w in audio.mixer.wasm audio.decode.wasm packs.decode.wasm packs.heights.wasm; do
 	f=platforms/web/www/$w
 	bytes=$(stat -c %s "$f") && br=$(br11 "$f") || exit 1
 	printf '%s\t%s\n' "web/$w.raw" "$bytes" "web/$w.br" "$br" >> "$MEASURED"

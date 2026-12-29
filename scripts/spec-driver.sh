@@ -675,6 +675,11 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-focus-ignored "focus requests dropped" '^fail [0-9]* expect-focused label "Name"' "at the focus after the invalid submit" || exit 1
 		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-maxlength-ignored "maxlength ignored" '^fail [0-9]* expect-attr label "Name" "value" "Annabel Smit"' "at the cut name" || exit 1
 	fi
+	# Text areas (walk.zig): `wrap="clip"` ignored, and a long text laid out whole in each frame.
+	if [ "$host" = dvui-walk ]; then
+		kill_host_mutant tests/dvui/scripts/textarea.scm dvui-entry-wraps "a text area that breaks the lines it must keep" '^fail 5 expect-text css "#result" ' "at the line under the first" || exit 1
+		kill_host_mutant tests/dvui/scripts/textarea.scm dvui-entry-uncached "a long text with no kept layout" '^fail [0-9]* host "expect" "cached_entries"' "at the kept layout" || exit 1
+	fi
 	if [ "$host" = dvui-walk ]; then
 		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-invalid-undrawn "no error border" '^fail 7 host "expect" "styles"' "at the styles of the invalid name" || exit 1
 	fi

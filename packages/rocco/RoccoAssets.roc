@@ -4,6 +4,7 @@ import core.Asset
 import core.Audio
 import core.GpuDevice
 import core.Io
+import core.Lens
 import core.TextRaster
 import draw.Models
 import gpu.Gfx
@@ -13,20 +14,57 @@ import RoccoGpu
 ## The loads of an asset `Library`: files, textures, sounds and fonts.
 RoccoAssets :: [].{
 
-	## Where the loads go. `config` is that of the stage, and `handles` those of `Models`, with
-	## the groups of the sheets that are loaded.
-	To(s) : { screen : RoccoGpu.Screen(s), config : Stage.Config, sound : [NoSound, Sound(Audio(s))], handles : Models.Handles, sheet_kit : RoccoAssets.SheetKit }
+	## Where the loads go. `config` is that of the stage, and `handles` those of `Models`.
+	## `branches` is the place in the model for the loads that run side by side.
+	To(s) : { screen : RoccoGpu.Screen(s), config : Stage.Config, sound : [NoSound, Sound(Audio(s))], handles : Models.Handles, sheet_kit : RoccoAssets.SheetKit, branches : Lens(s, List(RoccoAssets.Branch)) }
 
 	## `Models.sheet_kit`, or `no_sheets` in a game that draws no models.
-	SheetKit : Stage.Config, Models.Handles, List({ sheet : Library.NewSheet, texture : U64 }) -> Gfx.Kit
+	SheetKit : Stage.Config, Models.Handles, List({ sheet : Library.NewSheet, texture : U64 }), F32 -> Gfx.Kit
 
 	no_sheets : RoccoAssets.SheetKit
-	no_sheets = |_, _, _| Gfx.no_kit
+	no_sheets = |_, _, _, _| Gfx.no_kit
 
-	## The texture of each sheet slot of the library, 0 for none. Start with `[]`.
-	Sheets : List(U64)
+	## The groups of sheets, for `Models.with_sheets`.
+	Groups : { sheets : List({ sheet : Library.NewSheet, texture : U64 }), made : Gfx.Made }
 
-	Done : { sheets : RoccoAssets.Sheets, handles : Models.Handles, loaded : Try(Library.Loaded, Str) }
+	Done : { loaded : Library.Loaded, groups : RoccoAssets.Groups }
+
+	## Tasks with the name `key` that run side by side: how many still run, and the first problem.
+	Branch : { key : Str, left : U64, result : Try({}, Str) }
+
+	## Start `work!` beside this task. `join!` with the same key waits for it.
+	branch! : Io(s), Lens(s, List(RoccoAssets.Branch)), Str, (Io(s) => Try({}, Str)) => {}
+	branch! = |io, place, key, work!| {
+		io.write!(|m| place.modify(m, |list| RoccoAssets.started(list, key)))
+		io.run!(
+			|own| {
+				result = work!(own)
+				own.write!(|m| place.modify(m, |list| RoccoAssets.ended(list, key, result)))
+				Ok({})
+			},
+		)
+	}
+
+	## Wait for all branches with this key, and give the first problem.
+	join! : Io(s), Lens(s, List(RoccoAssets.Branch)), Str => Try({}, Str)
+	join! = |io, place, key| {
+		result = io.when!(|m| result_of(place.read(m), key)) ?? Err("canceled")
+		io.write!(|m| place.modify(m, |list| list.drop_if(|b| b.key == key)))
+		result
+	}
+
+	## Note one more branch with this key.
+	started : List(RoccoAssets.Branch), Str -> List(RoccoAssets.Branch)
+	started = |list, key|
+		if (list.any(|b| b.key == key)) list.map(|b| if (b.key == key) { ..b, left: b.left + 1 } else b) else list.append({ key, left: 1, result: Ok({}) })
+
+	ended : List(RoccoAssets.Branch), Str, Try({}, Str) -> List(RoccoAssets.Branch)
+	ended = |list, key, result|
+		list.map(|b| if (b.key == key) { key, left: b.left.minus_saturated(1), result: if (b.result.is_ok()) result else b.result } else b)
+
+	## How many branches with this key run.
+	running : List(RoccoAssets.Branch), Str -> U64
+	running = |list, key| list.fold(0, |n, b| if (b.key == key) b.left else n)
 
 	## Whether a game that runs with the index `old` can take the packs of the index `new`: the
 	## same packs with the same asset names, and each model and clip with its skeleton. The error
@@ -48,41 +86,81 @@ RoccoAssets :: [].{
 	}
 
 	## Do a job of `Library.next`, which `Library.begin` has taken. Give `loaded` to
-	## `Library.finish`, and `handles` to `Models.draw` in the same write of the model. An error
-	## has the path of the file.
-	run! : RoccoAssets.To(s), RoccoAssets.Sheets, Library.Job => RoccoAssets.Done
-	run! = |to, sheets, job| {
+	## `Library.finish`, and `groups` to `Models.with_sheets` in the same write of the model. An
+	## error has the path of the file, and then nothing of the job stays on the device.
+	run! : RoccoAssets.To(s), Io(s), Library.Job => Try(RoccoAssets.Done, Str)
+	run! = |to, io, job| {
 		device = to.screen.device
 		free_clips!(to.sound, job.free.clips)
-		var $sheets = sheets
-		for slot in job.free.sheets {
-			$sheets = clear!(device, $sheets, slot)
-		}
-		var $made = []
+		RoccoAssets.free!(device, job.free.textures)
+		var $sheets = []
 		var $problem = Ok({})
 		for sheet in job.sheets {
-			$sheets = clear!(device, $sheets, sheet.slot)
 			match device.texture!({ width: sheet.width, height: sheet.height, format: format_of(sheet.format), usage: usage_of(sheet.format), dimension: D2Array, layers: sheet.layers, mips: sheet.levels, owner: App }, []) {
 				Ok(t) => {
-					$sheets = put($sheets, sheet.slot, t.id)
-					$made = $made.append({ sheet, texture: t.id })
+					$sheets = $sheets.append({ sheet, texture: t.id })
 				}
 				Err(e) => {
 					$problem = Err(GpuDevice.message(e))
 				}
 			}
 		}
-		made = $made
-		now = $sheets
+		sheets = $sheets
 		result = match $problem {
-			Ok({}) => fill!(to, now, made, job)
+			Ok({}) => with_files!(io, job.files, |files| load!(to, io, sheets, job, files))
 			Err(text) => Err(text)
 		}
-		match result {
-			Ok((handles, loaded)) => { sheets: now, handles, loaded: Ok(loaded) }
-			Err(text) => { sheets: now, handles: to.handles, loaded: Err(text) }
+		if result.is_err() {
+			RoccoAssets.free!(device, sheets.map(|s| s.texture))
+		}
+		result
+	}
+
+	## Load the large levels of a job of `Library.next_detail`.
+	run_detail! : RoccoAssets.To(s), Io(s), Library.Detail => Try({}, Str)
+	run_detail! = |to, io, job|
+		with_files!(
+			io,
+			job.files,
+			|files| uploads!(to, io, "detail ${job.ticket.to_str()} ${job.index.to_str()}", job.sheets, job.files, job.uploads, files),
+		)
+
+	## The groups of `sheets` with this `blur` of `Models.sheet_kit`.
+	groups! : RoccoAssets.To(s), List({ sheet : Library.NewSheet, texture : U64 }), F32 => Try(RoccoAssets.Groups, Str)
+	groups! = |to, sheets, blur| {
+		kit = (to.sheet_kit)(to.config, to.handles, sheets, blur)
+		# The shape of the groups is that of the first pipeline of `Models`.
+		made = match to.handles.kinds.first() {
+			Ok(first) => RoccoGpu.make_with!(to.screen, kit, [RoccoGpu.pipeline_of(first.main)]) ? GpuDevice.message
+			Err(_) => { pipelines: [], buffers: [], textures: [], samplers: [], groups: [] }
+		}
+		# A group keeps its samplers.
+		RoccoAssets.free!(to.screen.device, made.samplers)
+		Ok({ sheets, made })
+	}
+
+	free! : GpuDevice(s), List(U64) => {}
+	free! = |device, ids| {
+		for id in ids {
+			device.free!(id)
 		}
 	}
+}
+
+result_of : List(RoccoAssets.Branch), Str -> Try(Try({}, Str), [Waits])
+result_of = |list, key|
+	match list.find_first(|b| b.key == key) {
+		Ok(b) => if (b.left == 0) Ok(b.result) else Err(Waits)
+		Err(_) => Ok(Err("canceled"))
+	}
+
+expect {
+	two = [] |> RoccoAssets.started("a") |> RoccoAssets.started("b") |> RoccoAssets.started("a")
+	one = RoccoAssets.ended(two, "a", Err("x"))
+	both = RoccoAssets.ended(one, "a", Err("y"))
+	result_of(two, "a") == Err(Waits) and result_of(one, "a") == Err(Waits) and result_of(both, "a") == Ok(Err("x"))
+		and result_of(both, "b") == Err(Waits) and result_of(RoccoAssets.ended(both, "b", Ok({})), "b") == Ok(Ok({}))
+		and RoccoAssets.running(two, "a") == 2 and RoccoAssets.running(both, "a") == 0 and RoccoAssets.running([], "a") == 0
 }
 
 misfit : List(Pack.Entry), List(Pack.Entry) -> Try({}, Str)
@@ -106,11 +184,11 @@ misfit = |before, after| {
 
 NewSheets : List({ sheet : Library.NewSheet, texture : U64 })
 
-fill! : RoccoAssets.To(s), RoccoAssets.Sheets, NewSheets, Library.Job => Try((Models.Handles, Library.Loaded), Str)
-fill! = |to, sheets, made, job| {
-	io = to.screen.device.host()
+# Open the files `paths`, do `work!` with them, and close them.
+with_files! : Io(s), List(Str), (List(Asset.File) => Try(a, Str)) => Try(a, Str)
+with_files! = |io, paths, work!| {
 	var $files = []
-	for path in job.files {
+	for path in paths {
 		match Asset.open!(io, path) {
 			Ok(file) => {
 				$files = $files.append(file)
@@ -122,51 +200,81 @@ fill! = |to, sheets, made, job| {
 		}
 	}
 	files = $files
-	result = load!(to, sheets, made, job, files)
+	result = work!(files)
 	close_all!(io, files)
 	result
 }
 
-load! : RoccoAssets.To(s), RoccoAssets.Sheets, NewSheets, Library.Job, List(Asset.File) => Try((Models.Handles, Library.Loaded), Str)
-load! = |to, sheets, made, job, files| {
-	device = to.screen.device
-	io = device.host()
-	for upload in job.uploads {
-		match upload {
-			Buffer({ pool, offset, from }) => {
-				into = Range(RoccoGpu.buffer_of(buffer_in(to.handles, pool)), offset)
-				Asset.upload!(device, slice_of(files, from), into) ? |e| at_slice(job, from, e)
-			}
-			Layer({ slot, layer, levels, from }) => {
-				page = { ..RoccoGpu.texture_of(sheets.get(slot.to_u64()) ?? 0), width: 0, height: 0 }
-				size = size_in(made, slot)
-				into = if (from.codec == Picture) Rect(page, { layer, x: 0, y: 0, width: size.width, height: size.height, mips: levels > 1 }) else Levels(page, { layer, first: 0, count: levels })
-				Asset.upload!(device, slice_of(files, from), into) ? |e| at_slice(job, from, e)
-			}
-		}
-	}
+load! : RoccoAssets.To(s), Io(s), NewSheets, Library.Job, List(Asset.File) => Try(RoccoAssets.Done, Str)
+load! = |to, io, sheets, job, files| {
+	uploads!(to, io, "pack ${job.ticket.to_str()}", sheets, job.files, job.uploads, files)?
 	for font in job.fonts {
 		# A host with no text engine draws the texts with the built-in font.
 		match TextRaster.font!(io, font.name, slice_of(files, font.from)) {
 			Ok({}) => {}
 			Err(Unsupported(_)) => {}
-			Err(e) => return Err(at_slice(job, font.from, e))
+			Err(e) => return Err(at_slice(job.files, font.from, e))
 		}
 	}
 	var $data = []
 	for from in job.keep {
-		bytes = Asset.bytes!(io, slice_of(files, from)) ? |e| at_slice(job, from, e)
+		bytes = Asset.bytes!(io, slice_of(files, from)) ? |e| at_slice(job.files, from, e)
 		$data = $data.append(bytes)
 	}
 	data = $data
-	handles = if made.is_empty() {
-		to.handles
-	} else {
-		groups = RoccoGpu.make!(to.screen, (to.sheet_kit)(to.config, to.handles, made)) ? GpuDevice.message
-		Models.with_sheets(to.handles, made, groups)
-	}
+	groups = RoccoAssets.groups!(to, sheets, 1)?
 	clips = clips!(to.sound, job, files)?
-	Ok((handles, { clips, data }))
+	Ok({ loaded: { clips, data, textures: sheets.map(|s| s.texture) }, groups })
+}
+
+# The most uploads of a job at the same time. The host decodes with a few workers and has one queue
+# for the GPU, so more uploads only wait there.
+most_uploads : U64
+most_uploads = 6
+
+# Do the uploads, `most_uploads` side by side. All have ended after it, also after an error.
+uploads! : RoccoAssets.To(s), Io(s), Str, NewSheets, List(Str), List(Library.Upload), List(Asset.File) => Try({}, Str)
+uploads! = |to, io, key, sheets, paths, uploads, files| {
+	lanes = uploads.len().min(most_uploads)
+	if lanes <= 1 {
+		lane!(to, sheets, paths, uploads, files, 0, 1)
+	} else {
+		start_lanes!(to, io, key, sheets, paths, uploads, files, 0, lanes)
+		RoccoAssets.join!(io, to.branches, key)
+	}
+}
+
+start_lanes! : RoccoAssets.To(s), Io(s), Str, NewSheets, List(Str), List(Library.Upload), List(Asset.File), U64, U64 => {}
+start_lanes! = |to, io, key, sheets, paths, uploads, files, at, lanes|
+	if at < lanes {
+		RoccoAssets.branch!(io, to.branches, key, |_| lane!(to, sheets, paths, uploads, files, at, lanes))
+		start_lanes!(to, io, key, sheets, paths, uploads, files, at + 1, lanes)
+	} else {
+		{}
+	}
+
+# Each `step`th upload from `at` on, one after another.
+lane! : RoccoAssets.To(s), NewSheets, List(Str), List(Library.Upload), List(Asset.File), U64, U64 => Try({}, Str)
+lane! = |to, sheets, paths, uploads, files, at, step|
+	match uploads.get(at) {
+		Ok(upload) => {
+			upload!(to, sheets, paths, upload, files)?
+			lane!(to, sheets, paths, uploads, files, at + step, step)
+		}
+		Err(_) => Ok({})
+	}
+
+upload! : RoccoAssets.To(s), NewSheets, List(Str), Library.Upload, List(Asset.File) => Try({}, Str)
+upload! = |to, sheets, paths, upload, files| {
+	(slice, into) = match upload {
+		Buffer({ pool, offset, from }) => (from, Range(RoccoGpu.buffer_of(buffer_in(to.handles, pool)), offset))
+		Layer({ slot, layer, first, levels, from }) => {
+			{ texture, width, height } = sheet_in(sheets, slot)
+			page = RoccoGpu.texture_of(texture)
+			(from, if (from.codec == Picture) Rect(page, { layer, x: 0, y: 0, width, height, mips: levels > 1 }) else Levels(page, { layer, first, count: levels }))
+		}
+	}
+	Asset.upload!(to.screen.device, slice_of(files, slice), into).map_err(|e| at_slice(paths, slice, e))
 }
 
 # The ids of the sounds. With no audio they are 0, which is silent.
@@ -187,7 +295,7 @@ clips! = |sound, job, files|
 					}
 					Err(e) => {
 						free_clips!(sound, $clips)
-						return Err(at_slice(job, s.from, e))
+						return Err(at_slice(job.files, s.from, e))
 					}
 				}
 			}
@@ -213,25 +321,12 @@ close_all! = |io, files| {
 	}
 }
 
-clear! : GpuDevice(s), RoccoAssets.Sheets, U32 => RoccoAssets.Sheets
-clear! = |device, sheets, slot|
-	match sheets.get(slot.to_u64()) {
-		Ok(id) if id != 0 => {
-			device.free!(id)
-			put(sheets, slot, 0)
-		}
-		_ => sheets
+sheet_in : NewSheets, U32 -> { texture : U64, width : U32, height : U32 }
+sheet_in = |sheets, slot|
+	match sheets.find_first(|s| s.sheet.slot == slot) {
+		Ok({ sheet, texture }) => { texture, width: sheet.width, height: sheet.height }
+		Err(_) => { texture: 0, width: 0, height: 0 }
 	}
-
-put : RoccoAssets.Sheets, U32, U64 -> RoccoAssets.Sheets
-put = |sheets, slot, id| {
-	at = slot.to_u64()
-	long = if (at < sheets.len()) sheets else sheets.concat(List.repeat(0, at + 1 - sheets.len()))
-	long.set(at, id) ?? []
-}
-
-size_in : NewSheets, U32 -> { width : U32, height : U32 }
-size_in = |made, slot| made.fold({ width: 0, height: 0 }, |size, m| if (m.sheet.slot == slot) { width: m.sheet.width, height: m.sheet.height } else size)
 
 slice_of : List(Asset.File), Library.Slice -> Asset.Slice
 slice_of = |files, s| { file: files.get(s.file.to_u64()) ?? { id: 0, len: 0 }, at: s.at, len: s.len, size: s.size, codec: s.codec }
@@ -271,10 +366,9 @@ format_of = |f|
 at_path : Str, Asset.Error -> Str
 at_path = |path, e| "${path}: ${Asset.message(e)}"
 
-at_slice : Library.Job, Library.Slice, Asset.Error -> Str
-at_slice = |job, from, e| at_path(job.files.get(from.file.to_u64()) ?? "", e)
+at_slice : List(Str), Library.Slice, Asset.Error -> Str
+at_slice = |paths, from, e| at_path(paths.get(from.file.to_u64()) ?? "", e)
 
-expect put(put([], 2, 7), 0, 5) == [5, 0, 7]
 expect at_path("a/b.pack", NotFound("x")) == "a/b.pack: not found: x"
 
 entry_of : U32, U32, U32, U64 -> Pack.Entry
