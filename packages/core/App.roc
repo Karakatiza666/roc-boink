@@ -21,6 +21,8 @@ import Frame
 ## - `jobs` lists the jobs a worker can run (`Worker.entry`), by name.
 ## - `game` is the frame loop of a game (`Frame.loop`); a platform with a frame loop runs it.
 ## - `services` lists the services a task can open (`Worker.service`, `Worker.open!`), by name.
+## - `editor` says that a view has a `code_editor`, so DVUI links its editor only then. boink
+##   writes it into its copy of an app whose templates have a `<code_editor>`.
 ## - `dev` marks a dev build (`boink dev` writes it into its copy of the app), so a platform
 ##   links its dev-mode code only when the field is there.
 ## - `export` says which pages a static export writes (boink writes it into its copy of an app
@@ -43,6 +45,7 @@ App(model) := {
 	jobs ?: List(Worker.Entry),
 	game ?: Frame.Loop(model),
 	services ?: List(Worker.Service),
+	editor ?: {},
 	dev ?: {},
 	export ?: { pages : {} -> List({ url : Str, page : Str, value : Str, opens : Str }), moved : model -> Str },
 }

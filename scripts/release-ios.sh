@@ -14,7 +14,7 @@
 #           Host.roc, Worker.roc, LICENSE-UPL (Live/Http.swift), THIRD_PARTY_LICENSES.md, UPSTREAM.md
 #           ios/ios.sh          scripts/ios.sh, which in a bundle has only `link` (it needs Xcode and boink)
 #           ios/lib/ios-arm64-simulator/, ios/lib/ios-arm64/   libboink_host.a (the prebuilt Swift host), libboink_engine.a,
-#                               libboink_anim.a, and for the apps that use them libboink_media.a, libboink_gpu.a and libwgpu_native.a;
+#                               libboink_anim.a, and for the apps that use them libboink_media.a and libboink_gpu.a (ios.sh downloads libwgpu_native.a);
 #                               no debug info
 #           ios/include/        boink_engine.h, boink_mobile.h, module.modulemap
 #           ios/app/            Info.plist, Assets.xcassets and Libraries.c of the app, licenses/ of the libraries that only some apps have
@@ -102,7 +102,7 @@ stage_platform() {
 		slice_dirs $s
 		mkdir -p "$top/ios/lib/$DIR"
 		for f in "${IOS_HOST_DIR:-$ROOT/.tmp/ios/live}/$s/libboink_host.a" "zig-out/ios/lib/$DIR/libboink_engine.a" "zig-out/anim/$ANIM/libboink_anim.a" \
-			"zig-out/ios/lib/$DIR/libboink_media.a" "$gpu/lib/$DIR/libboink_gpu.a" "$gpu/lib/$DIR/libwgpu_native.a"; do
+			"zig-out/ios/lib/$DIR/libboink_media.a" "$gpu/lib/$DIR/libboink_gpu.a"; do
 			[ -f "$f" ] || die "no $f (scripts/release-ios.sh build)"
 			cp "$f" "$top/ios/lib/$DIR/"
 		done
@@ -150,9 +150,10 @@ check_stage() {
 		cmp -s "$src" "$top/$dest" || no "the stage has no $dest, or another text than $src"
 	done <<< "$texts"
 	grep -qE '^[0-9]+\.[0-9]+$' "$top/ios/swift-version" 2> /dev/null || no "the stage has no ios/swift-version (MAJOR.MINOR)"
+	[ -z "$(find "$top" -name '*wgpu_native*')" ] || no "the stage has wgpu-native, which only an app with the GPU needs (34 MB)"
 	for s in sim device; do
 		slice_dirs $s
-		for f in libboink_host.a libboink_engine.a libboink_anim.a libboink_media.a libboink_gpu.a libwgpu_native.a; do
+		for f in libboink_host.a libboink_engine.a libboink_anim.a libboink_media.a libboink_gpu.a; do
 			f=ios/lib/$DIR/$f
 			if [ ! -s "$top/$f" ]; then
 				no "the stage has no $f"
@@ -347,7 +348,7 @@ self_test() {
 		"$zig" build-lib -target "$t" -O ReleaseSmall -femit-bin="$w/host/$s/libboink_host.a" "$w/fake/host.zig"
 		slice_dirs $s
 		mkdir -p "$w/gpu/lib/$DIR"
-		for n in libboink_gpu.a libwgpu_native.a; do cp "$w/host/$s/libboink_host.a" "$w/gpu/lib/$DIR/$n"; done
+		cp "$w/host/$s/libboink_host.a" "$w/gpu/lib/$DIR/libboink_gpu.a"
 	done
 	for n in COPYRIGHT-library.html Apache-2.0.txt MIT.txt; do echo "the text of $n" > "$w/rust/$n"; done
 	{ echo "# wgpu-native"; echo; python3 -I scripts/wgpu_notices.py section "$w/rust"; } > "$w/gpu/wgpu-native.md"
@@ -446,7 +447,7 @@ self_test() {
 	# Mutants of the stage: each must fail check_stage.
 	core_url=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][0]["url"])' "$rel/manifest-ios.json")
 	check_stage "$top" "$core_url" || die "self-test: the good stage fails its check"
-	for m in path-core linux-target no-sim-engine no-device-host swapped-slices no-license-upl no-ios-sh no-asset no-gpu-lib no-gpu-text other-template; do
+	for m in path-core linux-target no-sim-engine no-device-host swapped-slices no-license-upl no-ios-sh no-asset no-gpu-lib wgpu-inside no-gpu-text other-template; do
 		n=$w/m-$m
 		cp -R "$top" "$n"
 		case $m in
@@ -462,7 +463,8 @@ self_test() {
 		no-license-upl) mv "$n/LICENSE-UPL" "$w/moved-$m" ;;
 		no-ios-sh) mv "$n/ios/ios.sh" "$w/moved-$m" ;;
 		no-asset) mv "$n/ios/app/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" "$w/moved-$m" ;;
-		no-gpu-lib) mv "$n/ios/lib/ios-arm64/libwgpu_native.a" "$w/moved-$m" ;;
+		no-gpu-lib) mv "$n/ios/lib/ios-arm64/libboink_gpu.a" "$w/moved-$m" ;;
+		wgpu-inside) cp "$n/ios/lib/ios-arm64/libboink_gpu.a" "$n/ios/lib/ios-arm64/libwgpu_native.a" ;;
 		no-gpu-text) sed -i '/^the text of MIT.txt$/d' "$n/ios/app/licenses/wgpu-native.md" ;;
 		other-template) mv "$n/template/Counter.boink" "$w/moved-$m" ;;
 		esac

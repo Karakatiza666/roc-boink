@@ -1,7 +1,17 @@
-//! The decoders for a worker of the web platform. The page writes a slice to `input(len)` and calls
+//! The decoders for a worker of the web platform: all but that of heights, which has a file of its own
+//! (wasm_heights.zig), because few games have a land in files. The page writes a slice to `input(len)` and calls
 //! `decode(len, size)`, or `tiles(len, first, count)` for a part of a picture.
 const std = @import("std");
 const pack = @import("pack.zig");
+
+pub const pack_kinds: pack.Kinds = .without_heights;
+
+comptime {
+    if (pack.kinds != .heights) {
+        @export(&tiles, .{ .name = "tiles" });
+        @export(&outputLen, .{ .name = "output_len" });
+    }
+}
 
 const gpa = std.heap.wasm_allocator;
 var scratch: Memory = .{};
@@ -32,7 +42,7 @@ export fn output() [*]u8 {
     return out.bytes.ptr;
 }
 /// The bytes that the last call of `tiles` made.
-export fn output_len() usize {
+fn outputLen() callconv(.c) usize {
     return made;
 }
 
@@ -42,7 +52,7 @@ export fn decode(len: usize, size: usize) u32 {
 }
 
 /// As `decode`, for `texture.Tiles`.
-export fn tiles(len: usize, first: usize, count: usize) u32 {
+fn tiles(len: usize, first: usize, count: usize) callconv(.c) u32 {
     return if (len > in.bytes.len) 1 else codeOf(decodeTiles(in.bytes[0..len], first, count));
 }
 

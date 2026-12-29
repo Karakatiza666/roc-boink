@@ -89,7 +89,7 @@ attribute checker takes a host discriminator [source: `schema.zig:299`, `gen.zig
 | Answer | Fallback 1 works. `arm64glibc` and `x64glibc` with `{ inputs: [app], output: Archive }` give app-only archives. NDK clang does the final link. |
 | Evidence | `A0-REPORT.md` (counter, todos, tasks; both ABIs; Pixel 8 Pro run passes) |
 | Roc patch needed | None |
-| Remaining Roc gap | No BTI landing pads (see Decisions and risk 8) |
+| Remaining Roc gap | None for BTI: Roc emits landing pads since nightly 2026-12-28 (see Decisions and risk 8) |
 
 ---
 
@@ -135,7 +135,7 @@ License work (see §4) lands alongside A1–A3 and is checked at A8 packaging.
 | Wire version | Updated in place, never bumped. Refresh with `python3 -I tests/mobile/parity.py freeze --update` |
 | Text positions | Caret and selection cross the wire in UTF-8 bytes. Hosts convert |
 | `boink new` | `boink new --platform=android` stays offered. The release check reports `KNOWN FAIL android` until a roc-boink-android bundle is in `urls.txt` |
-| BTI | Android apps ship without BTI until Roc emits landing pads. See https://github.com/roc-lang/roc/issues/13939, `TODO(bti)` |
+| BTI | Android apps ship with BTI on arm64. `tests/android/elf_gate.py` requires the property |
 | Key events | Hardware editing keys use `onInterceptKeyBeforeSoftKeyboard`, not `onPreviewKeyEvent` (`platforms/android/host/app/src/main/kotlin/dev/boink/host/Views.kt:166-171`) |
 | Release | R8 on in release, `Probe.kt` only in the `debug` source set. Release APK 4154405 B |
 
@@ -182,7 +182,7 @@ Required notice layout (mirror `platforms/macos/` convention):
 | 5 | Compose disposal loses edits, focus, list identity, outro completion | Covered by A7 and A9 |
 | 6 | Phone `38301FDJG007NB` unauthorized | RESOLVED. Pixel 8 Pro, SDK 36, arm64-v8a, 4 KiB pages. Emulator `skip-api36` (x86_64) covers the second ABI |
 | 7 | Large DSOs, duplicate runtimes | Tracked by `apk-sizes.txt` (A8) |
-| 8 | Android apps ship without BTI (Roc objects have no BTI property) | Zig code keeps BTI pads (`fiber.zig`). `scripts/android-runtime.sh` exempts Roc-linked binaries with `NOBTI=1`. TODO(bti): remove the exemption when Roc emits BTI. Request: [roc-issue-bti.md](roc-issue-bti.md), posted as https://github.com/roc-lang/roc/issues/13939 |
+| 8 | One object without the BTI property takes it from the whole app library | Each arm64 object has it: Roc, Zig (`fiber.zig` has its own pads) and the C files of `libboink_media`. `tests/android/elf_gate.py` and `scripts/android-runtime.sh` fail without it. Roc: [roc-issue-bti.md](roc-issue-bti.md), https://github.com/roc-lang/roc/issues/13939 |
 
 ### Closed since the first draft
 

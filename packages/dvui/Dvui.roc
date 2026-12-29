@@ -26,8 +26,8 @@ import Tween
 ## so `Dvui.button([Dvui.on_slide(..)], ..)` is a compile error naming
 ## `accepts_slide` and `Dvui.Button`. Capabilities: `box` (sizes, pad, radius,
 ## shadow, opacity), `paint` (bg, fg, border), `children` (gap, align, justify,
-## equal), `click`, `hover`, `font` (font, font_size, weight, italic), `text_flow`
-## (wrap, selectable), `edit` (value, placeholder, input events), `submit`,
+## equal), `click`, `hover`, `font` (font, font_size, weight, italic), `wrap`, `text_flow`
+## (selectable, text_align), `edit` (value, placeholder, input events), `submit`,
 ## `check`, `slide`, `pick`, `focus` (disabled, tab order, autofocus, focus
 ## events), `window`. Props any node takes (`id`, `class`, `tooltip`,
 ## `align_self`, `anchor`, `on_with`) have no capability. The types are erased
@@ -111,6 +111,8 @@ Dvui :: [].{
 		accepts_font = |_| {}
 		accepts_text_flow : Label -> {}
 		accepts_text_flow = |_| {}
+		accepts_wrap : Label -> {}
+		accepts_wrap = |_| {}
 		accepts_pointer : Label -> {}
 		accepts_pointer = |_| {}
 	}
@@ -161,6 +163,8 @@ Dvui :: [].{
 		accepts_font = |_| {}
 		accepts_edit : TextArea -> {}
 		accepts_edit = |_| {}
+		accepts_wrap : TextArea -> {}
+		accepts_wrap = |_| {}
 		accepts_focus : TextArea -> {}
 		accepts_focus = |_| {}
 	}
@@ -737,7 +741,9 @@ Dvui :: [].{
 	italic : {} -> Prop(s, w) where [w.accepts_font : w -> {}]
 	italic = |{}| Prop.static("italic", "")
 
-	wrap : Dvui.Wrap -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	## What happens to a line that is wider than its label. In a `text_area`, `Clip` keeps
+	## each line whole and the area scrolls sideways; the default breaks lines at words.
+	wrap : Dvui.Wrap -> Prop(s, w) where [w.accepts_wrap : w -> {}]
 	wrap = |wr| Prop.static("wrap", Style.wrap_wire(wr))
 
 	## The text's place in a label wider than it (a `Fill` or `Px` width).
