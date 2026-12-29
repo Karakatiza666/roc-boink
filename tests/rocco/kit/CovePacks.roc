@@ -12,10 +12,10 @@ CovePacks :: [].{
 		folder: "art/cove",
 		files: [{ path: "art/cove/coin.glb", bytes: coin }, { path: "art/cove/pling.wav", bytes: pling }, { path: "art/cove/wind.wav", bytes: wind }],
 		options: {},
-	})
+	}, [])
 
 	later : Try(Bake.Packed, List(Bake.Problem))
-	later = Bake.pack({ name: "later", folder: "art/later", files: [{ path: "art/later/words.bin", bytes: words }], options: {} })
+	later = Bake.pack({ name: "later", folder: "art/later", files: [{ path: "art/later/words.bin", bytes: words }], options: {} }, [])
 
 	index : Try(List(U8), [BadIndex(Str), BadBake])
 	index =
