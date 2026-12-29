@@ -1262,11 +1262,14 @@ gpu() {
 	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/gpu-surface.steps" "$OUT/gpu-surface.out" || code=$?
 	echo "macos: gpu: surface (reported): exit $code, $(grep -o 'one surface;[^"|]*framed\|two surfaces;[^"|]*' "$OUT/gpu-surface.out" || echo 'no framed line')"
 	show_err "$OUT/gpu-surface.err" "gpu surface"
-	# The offscreen surface by `gpu-surface` steps, beside the element's real one. Reported, not gated.
+	# The offscreen surface by `gpu-surface` steps. The element's real one goes first: with it, a surface with
+	# no layer means that the system took the window. Reported, not gated.
+	awk '{ print } /^start$/ { print "gpu-surface pic gone" }' tests/macos/gpu-sink.steps > "$OUT/gpu-sink.steps"
 	code=0
-	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/tests/macos/gpu-sink.steps" "$OUT/gpu-sink.out" || code=$?
+	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/gpu-sink.steps" "$OUT/gpu-sink.out" || code=$?
 	local same=differs
-	diff -u tests/macos/gpu-sink.out "$OUT/gpu-sink.out" > "$OUT/gpu-sink.diff" && same=equals
+	sed '/^> gpu-surface pic gone$/{N;d;}' "$OUT/gpu-sink.out" > "$OUT/gpu-sink.seen"
+	sed '/^> gpu-surface pic gone$/{N;d;}' tests/macos/gpu-sink.out | diff -u - "$OUT/gpu-sink.seen" > "$OUT/gpu-sink.diff" && same=equals
 	echo "macos: gpu: gpu-sink (reported): exit $code, the transcript $same tests/macos/gpu-sink.out"
 	sed -n '1,60s/^/  /p' "$OUT/gpu-sink.diff"
 	show_err "$OUT/gpu-sink.err" "gpu sink"
