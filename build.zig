@@ -4534,6 +4534,20 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         pads.has_side_effects = true;
         pads.stdio = .inherit;
         walk_step.dependOn(&pads.step);
+
+        // A frame loop's changes of the mixer are heard: a sound device of ALSA that a meter reads.
+        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, devices.build);
+        if (mediaLib(b, target, .dynamic, null)) |media| {
+            const heard = b.addSystemCommand(&.{"env"});
+            heard.addPrefixedFileArg("BOINK_MEDIA_LIB=", media.getEmittedBin());
+            heard.addArgs(&.{ "python3", "-I" });
+            heard.addFileArg(b.path("tests/dvui/window/mixer.py"));
+            heard.addFileArg(mixer.exe);
+            heard.addFileInput(b.path("tests/dvui/window/mixer.txt"));
+            heard.has_side_effects = true;
+            heard.stdio = .inherit;
+            walk_step.dependOn(&heard.step);
+        }
     }
 
     // dvui-test-window: tests/dvui/window/run.sh with the linked apps.
