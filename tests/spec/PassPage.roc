@@ -328,6 +328,8 @@ PassPage :: [].{
 			Bc5 => [v, 0, 0, 0, 0, 0, 0, 0, v, 0, 0, 0, 0, 0, 0, 0]
 			# A block of one colour: a fixed head, then four numbers of 16 bits.
 			Astc4x4 | Astc4x4Srgb => [0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, v, v, v, v, v, v, 0xFF, 0xFF]
+			# Each of two channels: the value, no factor, and the place without a distance in table 13.
+			EacRg11 => [v, 0x0D, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, v, 0x0D, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24]
 			_ => {
 				# Mode 6: 7 bits for each end of red, green, blue and alpha, from bit 7.
 				half = (v // 2).to_u64()
@@ -378,6 +380,7 @@ PassPage :: [].{
 		bc5 = blocks_of!(k, Bc5, caps.bc)?
 		bc7 = blocks_of!(k, Bc7, caps.bc)?
 		astc = blocks_of!(k, Astc4x4, caps.astc)?
+		eac = blocks_of!(k, EacRg11, caps.astc)?
 		# The sRGB forms are only made.
 		srgb! = |format, can| {
 			made = k.device.texture!({ width: 4, height: 4, format, usage: [Sampled], owner: App }, block(format, 10))
@@ -386,7 +389,7 @@ PassPage :: [].{
 		bc7_srgb = srgb!(Bc7Srgb, caps.bc)
 		astc_srgb = srgb!(Astc4x4Srgb, caps.astc)
 		limits = if (caps.texture_2d >= 8192 and caps.layers >= 256) "ok" else "low"
-		Ok("bc5 ${bc5}; bc7 ${bc7}, ${bc7_srgb}; astc ${astc}, ${astc_srgb}; limits ${limits}")
+		Ok("bc5 ${bc5}; bc7 ${bc7}, ${bc7_srgb}; astc ${astc}, ${astc_srgb}; eac ${eac}; limits ${limits}")
 	}
 
 	# Each column shows the numbers of other attributes, and column 3 the sum of groups 0 and 2.
