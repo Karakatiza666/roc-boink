@@ -1361,7 +1361,8 @@ games() { # engine name...
 game_build() { # engine game to
 	local dir=$1/examples/$2-mac to=$OUT/games/$3 exe=$ROOT/$OUT/games/$3/$2
 	rm -rf "${dir:?}" "${to:?}"
-	cp -R "$1/examples/$2" "$dir" && cp tests/macos/games/"$2"/* "$dir/" && mkdir -p "$to" || return 1
+	# The page of the example for phones has elements that the Mac does not have.
+	cp -R "$1/examples/$2" "$dir" && rm -f "$dir"/*.boink && cp tests/macos/games/"$2"/* "$dir/" && mkdir -p "$to" || return 1
 	(cd "$dir" && ROC=$ROC "$ROOT/zig-out/bin/boink" build -j1 --opt=speed --output="$exe" app.roc) || { echo "macos: FAIL games $3: boink build"; return 1; }
 	[ -d "$to/assets" ] || { echo "macos: FAIL games $3: boink build put no assets beside the program"; return 1; }
 	gpu_libs "$to" && media_libs "$to" || return 1
