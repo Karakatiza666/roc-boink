@@ -19,6 +19,9 @@ const anim = @import("anim");
 
 const android = builtin.abi.isAndroid();
 
+/// As in root.zig.
+pub const std_options: std.Options = if (android) .{ .signal_stack_size = null, .allow_stack_tracing = false, .networking = false } else .{};
+
 extern fn malloc(n: usize) ?[*]u8;
 extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
 extern fn free(p: ?*anyopaque) void;
