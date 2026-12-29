@@ -581,30 +581,40 @@ final class StepRun {
             guard w.count == 2, let ms = UInt32(w[1]) else { throw Stop.bad }
             refresh(ms)
         case "visible":
-            // Mac only: `visible`: brings the window to the front until the system says that it is visible, because
-            // the GPU thread takes no drawable of a window that is covered. On stderr: the state before, what helped,
-            // and the windows of the screen from the front. The whole screen goes to $BOINK_CAPTURE-screen.png.
+            // Mac only: `visible`: waits until the system says that the window is visible, because the GPU thread
+            // takes no drawable of a covered window. It tries what a start from the Finder does. A line on stderr
+            // for each second tells the state of the window and of the app, and the last ones tell what is on the
+            // screen. The whole screen goes to $BOINK_CAPTURE-screen.png.
             guard w.count == 1 else { throw Stop.bad }
             let window = host.window
             let shown = { window.occlusionState.contains(.visible) }
-            StepRun.runLoop(2) { shown() }
-            var how = shown() ? "at once" : "never"
-            if !shown() {
-                NSApp.activate(ignoringOtherApps: true)
-                window.makeKeyAndOrderFront(nil)
-                StepRun.runLoop(3) { shown() }
-                if shown() { how = "after an activation" }
-            }
-            if !shown() {
-                window.level = .screenSaver
-                window.orderFrontRegardless()
-                StepRun.runLoop(3) { shown() }
-                if shown() { how = "above all windows" }
-            }
             let screen = NSScreen.main.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "none"
+            for second in 0..<12 where second == 0 || !shown() {
+                var tried = ""
+                switch second {
+                case 3:
+                    NSApp.setActivationPolicy(.regular)
+                    NSApp.activate(ignoringOtherApps: true)
+                    tried = ", then activated"
+                case 6:
+                    window.makeKeyAndOrderFront(nil)
+                    tried = ", then makeKeyAndOrderFront"
+                case 9:
+                    window.orderFrontRegardless()
+                    tried = ", then orderFrontRegardless"
+                default: break
+                }
+                StepRun.runLoop(1) { false }
+                let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+                FileHandle.standardError.write(Data("visible: second \(second)\(tried): window \(shown() ? "visible" : "covered"), key \(window.isKeyWindow), on the active space \(window.isOnActiveSpace), app active \(NSApp.isActive), front app \(front), screen \(screen), asleep \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)\n".utf8))
+            }
             let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-            let front = all.prefix(12).map { "\($0[kCGWindowOwnerName as String] as? String ?? "?") \($0[kCGWindowLayer as String] as? Int ?? 0)" }
-            FileHandle.standardError.write(Data("visible: \(how); screen \(screen), asleep \(CGDisplayIsAsleep(CGMainDisplayID()) != 0), window \(Int(window.frame.width))x\(Int(window.frame.height)); windows: \(front.joined(separator: ", "))\n".utf8))
+            for one in all.prefix(12) {
+                let owner = one[kCGWindowOwnerName as String] as? String ?? "?", layer = one[kCGWindowLayer as String] as? Int ?? 0
+                let place = one[kCGWindowBounds as String] as? [String: Double] ?? [:]
+                let numbers = ["X", "Y", "Width", "Height"].map { String(Int(place[$0] ?? 0)) }.joined(separator: " ")
+                FileHandle.standardError.write(Data("visible: on the screen: \(owner), layer \(layer), \(numbers)\n".utf8))
+            }
             if let given = ProcessInfo.processInfo.environment["BOINK_CAPTURE"] {
                 let shot = Process()
                 shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -619,9 +629,12 @@ final class StepRun {
             // GPU thread took a drawable of the surface. Prints how many it took in all.
             guard w.count == 5, let from = UInt32(w[2]), let step = UInt32(w[3]), let count = UInt32(w[4]), let layer = GpuSurface.named(w[1])?.layer as? CountedLayer else { throw Stop.bad }
             let before = layer.counts.taken
+            var missed = false
             for i in 0..<count {
                 refresh(from + i * step)
-                StepRun.runLoop(5) { layer.counts.taken > before + Int(i) }
+                // After a refresh with no drawable the next ones wait less, so that a run with none ends.
+                StepRun.runLoop(missed ? 0.05 : 5) { layer.counts.taken > before + Int(i) }
+                missed = missed || layer.counts.taken <= before + Int(i)
             }
             // One more than expected would come now.
             StepRun.runLoop(0.3) { false }
