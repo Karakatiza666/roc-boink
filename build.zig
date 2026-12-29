@@ -4,6 +4,7 @@
 //!                       the web platform into platforms/web/www/
 //!   zig build frame-test  hostlib/frame and game.js on the shared vectors of a frame loop (tests/unit)
 //!   zig build media-test  the unit tests of hostlib/media; -Dmedia-fuzz=N for longer fuzz runs
+//!   zig build pack-test   the codecs of asset packs (hostlib/pack), native and on wasm (node); -Dpack-fuzz=N for longer fuzz runs
 //!   zig build media-libs  libboink_media (files, pictures, sounds and saves of the native hosts) for each target, into zig-out/media/
 //!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
 //!   zig build web-apps-1..3  a third of them each (ci.sh's steps apps-1..3); web-apps-stamp after them
@@ -596,6 +597,7 @@ pub fn build(b: *std.Build) void {
     const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
     test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
     addMediaTest(b, test_native);
+    addPackTest(b, test_native);
     addFrameTest(b, test_native);
     addMediaLibs(b);
     // The native hosts' store (hostlib/store.zig; not in hostlib/root.zig): keys order, the
@@ -2620,7 +2622,48 @@ fn addFrameTest(b: *std.Build, parent: *std.Build.Step) void {
     const web = b.addSystemCommand(&.{ "node", "tests/unit/frame_vectors_web.mjs" });
     web.has_side_effects = true;
     step.dependOn(&web.step);
+    // The readers of a tape on tests/unit/tapes.
+    const tape = b.createModule(.{ .root_source_file = b.path("hostlib/tape/tape.zig"), .target = b.graph.host });
+    tape.addAnonymousImport("tapes", .{ .root_source_file = b.path("tests/unit/tapes/tapes.zig") });
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "hostlib-tape", .root_module = tape })).step);
+    for ([_][]const []const u8{ &.{ "python3", "-I", "tests/unit/tapes/make.py", "--check" }, &.{ "node", "tests/unit/tapes/read.mjs" } }) |argv| {
+        const run = b.addSystemCommand(argv);
+        run.has_side_effects = true;
+        step.dependOn(&run.step);
+    }
     parent.dependOn(step);
+}
+
+// The codecs of asset packs: unit tests, damaged slices, and the same results on wasm as native.
+fn addPackTest(b: *std.Build, parent: *std.Build.Step) void {
+    const step = b.step("pack-test", "Part of test-native: the codecs of asset packs (hostlib/pack) with good and damaged slices, native and on wasm; needs node");
+    const options = b.addOptions();
+    options.addOption(usize, "fuzz_rounds", b.option(usize, "pack-fuzz", "pack-test: the damaged forms of each sample (default 2000)") orelse 2000);
+    const tests = b.createModule(.{ .root_source_file = b.path("hostlib/pack/pack_test.zig"), .target = b.graph.host, .optimize = .ReleaseSafe });
+    tests.addOptions("options", options);
+    step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "pack", .root_module = tests })).step);
+
+    const samples = b.addExecutable(.{ .name = "pack-samples", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/pack/samples_main.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) });
+    const compare = b.addSystemCommand(&.{ "node", "tests/pack/wasm.mjs" });
+    compare.addFileInput(b.path("tests/pack/wasm.mjs"));
+    compare.addFileArg(packWasm(b).getEmittedBin());
+    compare.addFileArg(b.addRunArtifact(samples).addOutputFileArg("cases"));
+    compare.expectExitCode(0);
+    step.dependOn(&compare.step);
+    parent.dependOn(step);
+}
+
+/// The decoders of hostlib/pack for a worker of the web platform.
+fn packWasm(b: *std.Build) *std.Build.Step.Compile {
+    const target = b.resolveTargetQuery(.{
+        .cpu_arch = .wasm32,
+        .os_tag = .freestanding,
+        .cpu_features_add = std.Target.wasm.featureSet(&.{ .simd128, .bulk_memory, .sign_ext, .nontrapping_fptoint }),
+    });
+    const wasm = b.addExecutable(.{ .name = "pack", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/pack/wasm.zig"), .target = target, .optimize = .ReleaseFast, .strip = true }) });
+    wasm.entry = .disabled;
+    wasm.rdynamic = true;
+    return wasm;
 }
 
 // The unit tests of hostlib/media on the build machine.
