@@ -70,7 +70,7 @@ with_pack = |indexed|
 loaded : Library -> Library
 loaded = |l|
 	match l.next() {
-		Ok(job) => loaded(l.begin(job).finish(job, Ok({ clips: job.sounds.map_with_index(|_, i| i.to_u32_wrap() + 1), data: job.keep.map(|_| []) })))
+		Ok(job) => loaded(l.begin(job).finish(job, Ok({ clips: job.sounds.map_with_index(|_, i| i.to_u32_wrap() + 1), data: job.keep.map(|_| []), textures: job.sheets.map(|_| 9) })))
 		Err(Nothing) => l
 	}
 
