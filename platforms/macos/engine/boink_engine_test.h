@@ -60,6 +60,14 @@ uint32_t boink_engine_test_work_wait(uint64_t ms);
 uint32_t boink_engine_test_frame_wait(uint64_t ms);
 /* The arrival turns run so far: await-frame delivers wakes until this grows. */
 uint64_t boink_engine_test_frame_arrivals(void);
+/* A tape of core `Tape` (hostlib/tape), before boink_engine_start, which takes the flags of the tape.
+ * 0: not a whole tape of this contract. With a tape, a display refresh and an arrival run no turn. */
+uint32_t boink_engine_test_tape(const uint8_t *bytes, size_t len);
+/* A step of the replay: the next turn when it is time for it, then the answers of the tape and the
+ * tasks. It is an engine entry: read the ops after it. Returns how many records are done. */
+uint64_t boink_engine_test_tape_step(void);
+/* Why the replay is not the recording with `turns` turns ("": it is), valid until the end. */
+const uint8_t *boink_engine_test_tape_why(uint64_t turns, size_t *len);
 /* `picture`: the last picture of the surface `name`, which has no layer, as a PPM file at `path`.
  * W << 32 | H, or 0 when there is none in 30 s. `colours`: how many it has with 4 bits for each channel. */
 uint64_t boink_engine_test_picture(const uint8_t *name, size_t name_len, const char *path, uint32_t *colours);
