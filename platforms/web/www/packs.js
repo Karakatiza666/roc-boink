@@ -2,7 +2,8 @@
 // it at the first one. `unpack(bytes, size, signal)` gives the decoded bytes, and `tiles(bytes, first, count,
 // signal)` the RGBA8 texels of tiles of a picture, one after another. They reject with [status, text].
 //
-// The decoders are packs.decode.wasm, from hostlib/pack (`zig build host` makes it). They run in
+// The decoders are packs.decode.wasm, and packs.heights.wasm for the cells of a land, from hostlib/pack
+// (`zig build host` makes them). A page loads each one at the first slice for it. They run in
 // workers, because a slice can take longer than a frame. A worker starts when a slice waits and no
 // worker is free, and ends after `IDLE_MS` without work, because a wasm memory never becomes smaller.
 //
@@ -13,6 +14,8 @@ const WORKER = 'boink-packs';
 // One core stays for the page and one for the GPU process.
 const MOST_WORKERS = Math.max(1, Math.min(4, (navigator.hardwareConcurrency ?? 2) - 2));
 const IDLE_MS = 5000;
+// `Kind.heights` of hostlib/pack/pack.zig.
+const HEIGHTS = 7;
 
 if (typeof WorkerGlobalScope === 'function' && globalThis.name === WORKER) decoder();
 
@@ -20,7 +23,8 @@ if (typeof WorkerGlobalScope === 'function' && globalThis.name === WORKER) decod
 
 const waiting = [];
 const workers = new Set();
-let module;
+// The compiled files, by name.
+const modules = {};
 
 export function unpack(bytes, size, signal) {
   // The wasm takes a size of 32 bits.
@@ -32,9 +36,10 @@ export const tiles = (bytes, first, count, signal) => ask({ bytes, first, count 
 function ask(what, signal) {
   const here = import.meta.url;
   if (!/^https?:.*\.js$/.test(here)) return Promise.reject([3, 'packed: not in a single web file']);
-  module ??= compile(here.replace(/js$/, 'decode.wasm'));
+  const file = what.bytes[0] === HEIGHTS ? 'heights' : 'decode';
+  modules[file] ??= compile(here.replace(/js$/, `${file}.wasm`), file);
   return new Promise((done, fail) => {
-    const job = { what, done, fail };
+    const job = { file, what, done, fail };
     waiting.push(job);
     // A worker that has the slice goes on, and nobody reads its answer.
     signal?.addEventListener('abort', () => {
@@ -46,14 +51,14 @@ function ask(what, signal) {
   });
 }
 
-async function compile(url) {
+async function compile(url, file) {
   try {
     const got = await fetch(url);
-    if (!got.ok) throw new Error(`packs.decode.wasm: status ${got.status}`);
+    if (!got.ok) throw new Error(`packs.${file}.wasm: status ${got.status}`);
     return await WebAssembly.compile(await got.arrayBuffer());
   } catch (e) {
     // The next slice tries again.
-    module = null;
+    modules[file] = null;
     throw [0, e.message];
   }
 }
@@ -71,9 +76,9 @@ function next() {
 
 async function give(w, job) {
   try {
-    const compiled = await module;
+    const module = await modules[job.file];
     // The file or the caller can still use the bytes, so the worker gets a copy.
-    w.worker.postMessage({ module: compiled, ...job.what });
+    w.worker.postMessage({ module, file: job.file, ...job.what });
   } catch (e) {
     job.fail(e);
     rest(w);
@@ -116,9 +121,9 @@ function end(w) {
 // ---------------------------------------------------------------- the worker
 
 function decoder() {
-  let x;
-  onmessage = async ({ data: { module, bytes, size, first, count } }) => {
-    x ??= (await WebAssembly.instantiate(module)).exports;
+  const made = {};
+  onmessage = async ({ data: { module, file, bytes, size, first, count } }) => {
+    const x = (made[file] ??= (await WebAssembly.instantiate(module)).exports);
     const place = x.input(bytes.length);
     if (!place) return postMessage({ status: 3 });
     new Uint8Array(x.memory.buffer, place, bytes.length).set(bytes);

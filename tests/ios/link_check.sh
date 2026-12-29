@@ -60,4 +60,45 @@ for bad in "--orientation up" "--assets $W/none"; do
 done
 if IOS_GPU_LIB=$W/none.a scripts/ios.sh link sim "$W/gpu.in" "$W/bad.app" 2> "$W/err"; then echo "FAIL: ios link: a GPU app without the library passed"; fail=1; fi
 grep -q 'zig build -Dgpu ios-wgpu' "$W/err" || { echo "FAIL: ios link: the message does not name the build"; fail=1; }
+
+# A release bundle has no libwgpu_native.a: the first app with the GPU downloads the zip of its slice, and only one with the pinned hash.
+kit=$W/kit cache=$W/cache/boink/wgpu-native
+mkdir -p "$kit/app/licenses" "$kit/lib/ios-arm64-simulator" "$W/zip/lib"
+cp scripts/ios.sh "$kit/"
+cp platforms/ios/host/Live/{Info.plist,Libraries.c} "$kit/app/"
+cp -R platforms/ios/host/Assets.xcassets "$kit/app/"
+echo 6.2 > "$kit/swift-version"
+echo text > "$kit/app/licenses/wgpu-native.md"
+echo fetched > "$W/zip/lib/libwgpu_native.a"
+python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").write(sys.argv[2], "lib/libwgpu_native.a")' "$W/fake.zip" "$W/zip/lib/libwgpu_native.a"
+cat > "$W/bin/curl" <<'SH'
+#!/bin/sh
+echo "$*" >> "$FAKE_CURL"
+while [ "$1" != -o ]; do shift; done
+[ -n "$FAKE_ZIP" ] && cp "$FAKE_ZIP" "$2"
+SH
+chmod +x "$W/bin/curl"
+export FAKE_CURL=$W/curl.log
+fetch() { env -u IOS_WGPU_LIB XDG_CACHE_HOME="$W/cache" FAKE_ZIP="$1" bash "$kit/ios.sh" link sim "$W/$2.in" "$W/fetch.app" > /dev/null 2> "$W/err"; }
+bad() { echo "FAIL: ios link: $*"; fail=1; }
+: > "$FAKE_CURL"
+fetch "$W/fake.zip" plain && [ ! -s "$FAKE_CURL" ] || bad "an app without the GPU downloads, or does not link: $(cat "$W/err")"
+if fetch "" gpu; then bad "a failed download passed"; fi
+grep -q IOS_WGPU_LIB "$W/err" || bad "the message of a failed download does not name IOS_WGPU_LIB"
+if fetch "$W/fake.zip" gpu; then bad "a zip with another hash passed"; fi
+grep -q 'it is not used' "$W/err" || bad "the message does not say that the hash is another one"
+[ -z "$(ls -A "$cache")" ] || bad "a refused zip leaves files: $(ls -A "$cache")"
+# The same script with the hash of the fake zip.
+sum=$(shasum -a 256 "$W/fake.zip" | cut -d ' ' -f 1)
+sed -i.old "s/\(simulator-release.zip sum=\)[0-9a-f]*/\1$sum/" "$kit/ios.sh"
+: > "$FAKE_CURL"
+for n in 1 2; do fetch "$W/fake.zip" gpu || bad "the link with the fetched library: $(cat "$W/err")"; done
+[ "$(wc -l < "$FAKE_CURL" | tr -d ' ')" = 1 ] || bad "two links do not download one time: $(cat "$FAKE_CURL")"
+[ "$(cat "$cache/$sum/libwgpu_native.a")" = fetched ] && [ "$(ls -A "$cache")" = "$sum" ] || bad "the cache is $(ls -A "$cache")"
+grep -q "$cache/$sum/libwgpu_native.a" "$FAKE_LOG" || bad "the fetched library is not linked"
+base=$(sed -n 's/^WGPU_ZIPS=//p' scripts/ios.sh)
+for z in $(grep -o 'wgpu-ios-[a-z0-9-]*release.zip' scripts/ios.sh | sort -u); do
+	grep -qF "\"$base/$z\"" build.zig.zon || bad "build.zig.zon does not pin $base/$z"
+done
+[ $fail = 1 ] || echo "ios link: wgpu-native is downloaded once, for an app with the GPU, and only with the pinned hash"
 exit $fail

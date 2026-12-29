@@ -70,6 +70,7 @@ function routeFor(app, rest) {
     case '/audio.mixer.wasm':
     case '/audio.decode.wasm':
     case '/packs.decode.wasm':
+    case '/packs.heights.wasm':
       return { files: [`platforms/web/www${rest}`], type: 'application/wasm' };
     case '/jobs.js':
       return { files: ['platforms/web/www/jobs.js'], type: 'text/javascript' };

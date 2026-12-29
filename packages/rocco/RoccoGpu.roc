@@ -30,8 +30,14 @@ RoccoGpu :: [].{
 
 	## Make all objects of a kit. The app owns them.
 	make! : RoccoGpu.Screen(s), Gfx.Kit => Try(Gfx.Made, GpuDevice.Error)
-	make! = |{ device, render, surface }, kit| {
-		pipelines = if (kit.shapes.is_empty()) [] else render.pipelines!(kit.shapes)?
+	make! = |screen, kit| {
+		pipelines = if (kit.shapes.is_empty()) [] else screen.render.pipelines!(kit.shapes)?
+		RoccoGpu.make_with!(screen, kit, pipelines)
+	}
+
+	## Make the objects of a kit whose pipelines exist, in the order of its shapes.
+	make_with! : RoccoGpu.Screen(s), Gfx.Kit, List(Render.Pipeline) => Try(Gfx.Made, GpuDevice.Error)
+	make_with! = |{ device, render, surface }, kit, pipelines| {
 		var $buffers = []
 		for b in kit.buffers {
 			made = if (b.data.is_empty()) device.buffer!({ size: b.size, usage: b.usage, owner: App })? else device.upload!({ usage: b.usage, owner: App }, b.data)?
@@ -47,7 +53,7 @@ RoccoGpu :: [].{
 		}
 		var $samplers = []
 		for s in kit.samplers {
-			made = device.sampler!({ filter: s.filter, wrap: s.wrap, compare: compare_of(s.compare), anisotropy: s.anisotropy })?
+			made = device.sampler!({ filter: s.filter, wrap: s.wrap, compare: compare_of(s.compare), anisotropy: s.anisotropy, lod_min: s.?lod_min ?? 0 })?
 			$samplers = $samplers.append(made.id)
 		}
 		parts = { buffers: $buffers, textures: $textures, samplers: $samplers }
@@ -102,6 +108,9 @@ RoccoGpu :: [].{
 	## A handle as a value of core, for calls that read the handle only.
 	buffer_of : U64 -> GpuDevice.Buffer
 	buffer_of = |id| { id, len: 0 }
+
+	pipeline_of : U64 -> Render.Pipeline
+	pipeline_of = |id| { id: id }
 
 	texture_of : U64 -> GpuDevice.Texture
 	texture_of = |id| { id, width: 0, height: 0, format: Rgba8 }

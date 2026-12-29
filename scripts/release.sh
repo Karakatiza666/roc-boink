@@ -31,7 +31,7 @@
 # platforms/web/www/runtime.js as it is, for `boink dev`. The add-ons are the same: router.js
 # (RT4), pointer.js (EV2), stream.js (F10), locks.js (ST10), gpu.js (GPU1), jobs.js (core Worker),
 # game.js (core Frame), send.js (`Gpu.send!`), render.js (core Render), controls.js (core Controls), devices.js (core Facts and the gamepads of
-# Controls), assets.js (core Asset), pictures.js (its pictures and mip levels), packs.js (its packed slices, with packs.decode.wasm), blocks.js (its packed pictures as GPU blocks), text.js (core TextRaster), audio.js (core Audio, with its
+# Controls), assets.js (core Asset), pictures.js (its pictures and mip levels), packs.js (its packed slices, with packs.decode.wasm and packs.heights.wasm), blocks.js (its packed pictures as GPU blocks), text.js (core TextRaster), audio.js (core Audio, with its
 # audio.*.wasm when they are there), saves.js (core Saves) and tape.js (the recorder of core Tape): www/<name>.js of the bundle and the assets roc-boink-router.js,
 # roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js, roc-boink-gpu.js, roc-boink-jobs.js,
 # roc-boink-game.js, roc-boink-send.js, roc-boink-render.js, roc-boink-controls.js, roc-boink-devices.js,
