@@ -451,14 +451,14 @@ const Values = struct {
         }
         return none;
     }
-    fn mirrored(s: *const Values, comptime axis: usize, p: Vec) Vec {
-        var q = p;
-        q[axis] = s.planes[axis].? - p[axis];
+    fn mirrored(s: *const Values, axis: usize, p: Vec) Vec {
+        var q: [3]i32 = p;
+        q[axis] = s.planes[axis].? - q[axis];
         return q;
     }
     /// Enter a place whose position is known, and find its images.
     fn enter(s: *Values, p: u32) void {
-        inline for (0..3) |axis| if (s.planes[axis] != null and s.image[axis][p] == none) {
+        for (0..3) |axis| if (s.planes[axis] != null and s.image[axis][p] == none) {
             const q = s.mirrored(axis, s.at[p]);
             const other = if (@reduce(.And, q == s.at[p])) p else s.placeAt(q);
             if (other != none and s.image[axis][other] == none) {
@@ -482,7 +482,7 @@ const Values = struct {
         var best: i32 = std.math.maxInt(i32);
         var got: @typeInfo(@typeInfo(@TypeOf(likeness)).@"fn".return_type.?).optional.child = undefined;
         var sure = false;
-        inline for (0..3) |axis| if (s.planes[axis] != null) {
+        for (0..3) |axis| if (s.planes[axis] != null) {
             const image = s.image[axis];
             for (s.around(p), 0..) |k, i| {
                 if (i == 8) break;
@@ -504,7 +504,7 @@ const Values = struct {
                             if (far < best or (edge and !sure)) {
                                 best = far;
                                 sure = edge;
-                                got = .{ .place = q, .axis = axis, .at = at, .sure = edge };
+                                got = .{ .place = q, .axis = @intCast(axis), .at = at, .sure = edge };
                             }
                         }
                     }
@@ -693,7 +693,7 @@ fn normals(c: anytype, t: *Tables, s: *Values, bits: u5) void {
         const edges = [3]Wide{ u, at[2] - at[1], -w };
         var sizes: [3]i64 = undefined;
         for (&sizes, edges) |*l, e| l.* = @intCast(nib.root(@as(u64, @intCast(@reduce(.Add, e * e))) << 12));
-        inline for (0..3) |i| {
+        for (0..3) |i| {
             const j = (i + 2) % 3;
             const cos = @divTrunc(-@reduce(.Add, edges[i] * edges[j]) << 26, sizes[i] * sizes[j] + 1);
             add(&s.faces[s.lead[v[i]]], n * @as(Wide, @splat(angle(cos))));
@@ -766,7 +766,7 @@ fn shape(a: Vec, b: Vec, p: Vec, ua: [2]u16, ub: [2]u16, aspect: u32) ?struct { 
 
 /// The normal (`what` 0) or the texture coordinates (1) of an earlier vertex at the mirror image of
 /// the place of `v`: of several the one nearest to `guess`.
-fn imageOf(s: *const Values, v: u32, comptime what: u1, guess: [2]i32, one: i32) ?[2]i32 {
+fn imageOf(s: *const Values, v: u32, what: u1, guess: [2]i32, one: i32) ?[2]i32 {
     const m = s.m;
     var best: u32 = std.math.maxInt(u32);
     var got: ?[2]i32 = null;
