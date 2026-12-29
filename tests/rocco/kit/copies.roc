@@ -22,6 +22,7 @@ import core.Lens
 import debug.Debug
 import pf.App
 import rocco.Kit
+import input.Bindings
 import stage.Stage
 import text.Book
 import Cove
@@ -39,9 +40,9 @@ import Fake
 # | cove | the same with the 3D game: physics, models, sound, rumble |
 # | dots_arrival, cove_arrival | an arrival turn with a step |
 # | cove_own | a turn of the game: `Kit.step`, a record in `enc`, `Kit.show` |
-# | cove_kept | `cove`, and the game keeps what `Kit.installed` and `Kit.pads_lost` gave in the turn before |
+# | cove_kept | `cove`, and the game keeps what `Kit.installed`, `Kit.pads_lost` and `Kit.keys` gave in the turn before |
 # | cove_bare | the 3D game with no `Kit` |
-Model : { dots : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue), cove : Kit(Cove.W, Cove.Act, Cove.Ev, Cove.Cue), bare : Cove.Bare, arrival : List(U8), empty : List(U8), mail : List(U8), now : U64, kept : { installed : Stage.Parts, lost : Bool } }
+Model : { dots : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue), cove : Kit(Cove.W, Cove.Act, Cove.Ev, Cove.Cue), bare : Cove.Bare, arrival : List(U8), empty : List(U8), mail : List(U8), now : U64, kept : { installed : Stage.Parts, lost : Bool, keys : Bindings(Cove.Act) } }
 
 Case : Model, List(U8), U64 -> Model
 
@@ -60,7 +61,7 @@ init = |_, n| {
 	empty: [],
 	mail: [1, 0, 0, 0],
 	now: 1000000000,
-	kept: { installed: Stage.no_parts, lost: False },
+	kept: { installed: Stage.no_parts, lost: False, keys: Cove.spec.keys },
 }
 
 none : Case
@@ -89,7 +90,7 @@ cove = |m, fixed, now| {
 cove_kept : Case
 cove_kept = |m, fixed, now| {
 	next = cove(m, fixed, now)
-	{ ..next, kept: { installed: next.cove.installed(), lost: next.cove.pads_lost() } }
+	{ ..next, kept: { installed: next.cove.installed(), lost: next.cove.pads_lost(), keys: next.cove.keys() } }
 }
 
 panel_spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)

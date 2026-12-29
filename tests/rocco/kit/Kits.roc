@@ -5,6 +5,7 @@ import core.Lens
 import debug.Debug
 import debug.Setting
 import draw.Draw
+import input.Rebind
 import text.Book
 import rb.Game
 import rocco.Kit
@@ -155,6 +156,33 @@ expect {
 	k0 = dots_after(5, Fake.ready(Dots.spec, Dots.start(64)))
 	k1 = Kit.play(k0, Dots.spec, Dots.start(10))
 	Game.tick(k0.game) > 0 and Game.tick(k1.game) == 0 and Kit.world(k1).rocks.len() == 10
+}
+
+# The shots after 8 turns with Space held.
+shots_of : DotsKit -> U64
+shots_of = |k| Kit.world([1, 2, 3, 4, 5, 6, 7, 8].fold(k, |acc, n| Kit.turn(Dots.spec, acc, fire(n)))).shots.len()
+
+# `rebind` changes the keys of the next turn. `play` and `reload` keep them, and the text of
+# `Rebind.to_text` gives them to a new kit.
+expect {
+	k0 = Fake.ready(Dots.spec, Dots.start(64))
+	moved = Kit.rebind(k0, |b| Rebind.rebind(b, "fly", Fire, 0, Key(KeyF)))
+	text = Rebind.to_text(Kit.keys(moved))
+	back = Kit.rebind(k0, |b| Rebind.from_text(b, text))
+	standard = Kit.rebind(moved, |b| Rebind.from_text(b, ""))
+	played = Kit.play(moved, Dots.spec, Dots.start(64))
+	reloaded = match Kit.reload(moved, Dots.spec, |game| if (game.user.score < 1000) Ok(game) else Err(Broken)) {
+		Ok(k) => shots_of(k)
+		Err(Broken) => 1000
+	}
+	text == "fly\tfire\t0\tSpace\tKeyF\n" and shots_of(k0) > 0 and shots_of(standard) == shots_of(k0) and [shots_of(moved), shots_of(back), shots_of(played), reloaded] == [0, 0, 0, 0] and Rebind.to_text(Kit.keys(k0)) == ""
+}
+
+# A listen hears the next key, and that turn has no action of it.
+expect {
+	waits = Kit.input(Fake.ready(Dots.spec, Dots.start(64)), |m| m.listen(AnyDevice))
+	after = Kit.turn(Dots.spec, waits, press(1))
+	Kit.listening(waits) and Kit.heard(waits) == Unbound and !Kit.listening(after) and Kit.heard(after) == Key(Space) and Kit.world(after).shots.len() == 0
 }
 
 # `reload` takes the game that `read` makes. After an error the game goes on.

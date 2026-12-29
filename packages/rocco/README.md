@@ -61,6 +61,19 @@ In `boink dev`, a game with `packs` loads a changed pack in place, and the game 
 
 The parts that each turn writes (the input, the sounds, the rumble, the picture, the models and the cells) are together in one place, `Held`, which a turn does not allocate again. So they add nothing to the bytes of a turn, whether a game uses them or not. A game reads `k.pads_lost()` and `k.installed()` from them, and changes the input with `Kit.input`.
 
+### Keys that the player changes
+
+| What | How |
+| --- | --- |
+| Wait for a new key | `k.input(\|m\| m.listen(AnyDevice))`, then `k.listening()` until `k.heard()` has the key |
+| Is the key taken? | `Rebind.conflicts(k.keys(), "play", Fire, key)` lists the other actions with this key. The kit changes none of them: both actions keep the key until the player decides, so show the list |
+| Take the key | `k.rebind(\|b\| Rebind.rebind(b, "play", Fire, 0, key))` |
+| Store the choice | `Rebind.to_text(k.keys())`, one line for each changed key: context, action, place among the keys of the action, key of the game, new key. It is empty with no change |
+| Restore it | `k.rebind(\|b\| Rebind.from_text(b, text))`, once at the start. Ask `conflicts` again after a new release: a new action can have a key that the player took |
+| Back to standard | `k.rebind(\|b\| Rebind.from_text(b, ""))` |
+
+In a new release, an action that is new has the key of the spec, and the choice of the player stays when the spec has another key for an action. A line is skipped when its context, its action or its place is gone.
+
 A new part of `Kit` has this form too. The compiler leaves code out only when the functions of a missing field are all that call it. It keeps both branches of a `match` on a field, and it keeps code that depends on a value, such as the tag of `picture`.
 
 The 2D game of the tests has 456 KB of wasm (188 KB with gzip) without packs and 562 KB (230 KB) with them, built with `--opt=size` for a release.
