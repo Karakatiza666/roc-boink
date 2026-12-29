@@ -1212,6 +1212,9 @@ jobs:
         shell: bash
         env:
           GAMES: ${{ join(fromJSON(needs.select.outputs.games), ' ') }}
+          # On macOS 26 the window of the step mode does not count as visible, and wgpu draws nothing. An app that
+          # `open` starts is visible there.
+          GAMES_STEPS: ${{ matrix.os == 'macos-26' && '0' || '1' }}
         run: |
           # shellcheck disable=SC2086 # one word for each game
           scripts/macos.sh games .tmp/rocconstein $GAMES 2>&1 | tee games.log

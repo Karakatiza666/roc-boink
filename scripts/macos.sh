@@ -1343,7 +1343,7 @@ games() { # engine name...
 	[ -e "$PF/targets/macos-sysroot" ] || sysroot
 	ROC_BOINK_DIR=$ROOT "$eng/scripts/fetch-roc-boink.sh"
 	# A game that fails does not stop the next one.
-	for g in "$@"; do
+	[ "${GAMES_STEPS:-1}" = 0 ] || for g in "$@"; do
 		{ game_build "$eng" "$g" "$g" && game_run "$g" "$g"; } || bad="$bad $g"
 		[ ! -f "tests/macos/games/$g-again.steps" ] || game_again "$g" || bad="$bad $g-again"
 	done
@@ -1453,6 +1453,8 @@ game_seen() { # to
 	read -r colours differ <<< "$("$OUT/games/look" colours "$1-1.png" "$1-2.png")"
 	if [ "${colours:-0}" -lt 8 ]; then
 		echo "empty (${colours:-0} colours)"
+	elif [ "$differ" -lt 0 ]; then
+		echo "two pictures that cannot be compared"
 	elif [ "$differ" -eq 0 ]; then
 		echo "a picture that stands still ($colours colours)"
 	else
