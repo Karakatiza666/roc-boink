@@ -25,7 +25,7 @@
 # IOS_ANIM_LIB, IOS_MEDIA_LIB, IOS_GPU_LIB, IOS_WGPU_LIB (the libraries of link; defaults: the outputs of live-host, zig build ios-engine and zig build anim-test).
 #
 # The copy in a release bundle (ios/ios.sh of roc-boink-ios, scripts/release-ios.sh) has only `link`: the libraries are beside it in
-# lib/<slice>/ and the Info.plist and the assets in app/, paths are from the caller's directory, nothing is written beside the script,
+# lib/<slice>/ (but libwgpu_native.a, which `link` downloads for the first app that uses the GPU) and the Info.plist and the assets in app/, paths are from the caller's directory, nothing is written beside the script,
 # BOINK is `boink` on PATH, and Xcode needs the Swift of swift-version or newer.
 set -euo pipefail
 SELF=$(cd "$(dirname "$0")" && pwd)
@@ -227,6 +227,40 @@ library() {
 	[ -f "$LIBRARY" ] || { echo "ios link: $LIBRARY is missing (in a checkout: $3)" >&2; exit 1; }
 }
 
+# The iOS zips of wgpu-native that build.zig.zon pins too, and their SHA-256 (tests/ios/link_check.sh compares the addresses).
+WGPU_ZIPS=https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1
+
+# fetch_wgpu SLICE: LIBRARY is libwgpu_native.a of the slice. The first app that uses the GPU downloads it (22 MB) into the user's cache.
+fetch_wgpu() {
+	local zip sum dir tmp got
+	case $1 in
+	sim) zip=wgpu-ios-aarch64-simulator-release.zip sum=fd3c607168571dd059b56b9c644f9746a75d975701babfcb746f28546a74ca2f ;;
+	device) zip=wgpu-ios-aarch64-release.zip sum=41fe9b8a375252e26427d98512499e28e9da8f163d45f28d359c19864a71ce74 ;;
+	esac
+	dir=${XDG_CACHE_HOME:-$HOME/.cache}/boink/wgpu-native
+	LIBRARY=$dir/$sum/libwgpu_native.a
+	[ ! -f "$LIBRARY" ] || return 0
+	mkdir -p "$dir"
+	tmp=$(mktemp -d "$dir/.new.XXXXXX")
+	echo "ios link: this app uses the GPU: downloading $WGPU_ZIPS/$zip" >&2
+	if ! curl -fsSL --retry 3 -o "$tmp/zip" "$WGPU_ZIPS/$zip"; then
+		rm -rf "$tmp"
+		echo "ios link: the download failed. Without a network, set IOS_WGPU_LIB to lib/libwgpu_native.a of that zip" >&2
+		exit 1
+	fi
+	got=$(shasum -a 256 "$tmp/zip" | cut -d ' ' -f 1)
+	if [ "$got" != "$sum" ]; then
+		rm -rf "$tmp"
+		echo "ios link: $zip has the SHA-256 $got, not $sum: it is not used" >&2
+		exit 1
+	fi
+	mkdir "$tmp/$sum"
+	unzip -p "$tmp/zip" lib/libwgpu_native.a > "$tmp/$sum/libwgpu_native.a"
+	# Another link can have been faster.
+	mv "$tmp/$sum" "$dir/" 2> /dev/null || [ -f "$LIBRARY" ]
+	rm -rf "$tmp"
+}
+
 # notice OUT NAME SOURCE: the licenses of a library that is in the app.
 notice() {
 	mkdir -p "$1/licenses"
@@ -285,7 +319,8 @@ link() {
 	if grep -aqF "$GPU_MARK" "$app_a"; then
 		defines+=(-DBOINK_GPU)
 		library IOS_GPU_LIB "$libs/libboink_gpu.a" "zig build -Dgpu ios-wgpu"; extra+=("$LIBRARY")
-		library IOS_WGPU_LIB "$libs/libwgpu_native.a" "zig build -Dgpu ios-wgpu"; extra+=("$LIBRARY" -framework Metal -framework QuartzCore)
+		if [ -n "$KIT" ] && [ -z "${IOS_WGPU_LIB:-}" ]; then fetch_wgpu "$which"; else library IOS_WGPU_LIB "$libs/libwgpu_native.a" "zig build -Dgpu ios-wgpu"; fi
+		extra+=("$LIBRARY" -framework Metal -framework QuartzCore)
 	fi
 	[ -x "$BOINK" ] || command -v "$BOINK" >/dev/null || { echo "ios link: no boink at $BOINK (set BOINK; in a checkout: zig build boink): it marks the archive for iOS" >&2; exit 1; }
 	tmp=$WORK/link/$which
