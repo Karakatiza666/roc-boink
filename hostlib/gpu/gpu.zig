@@ -58,6 +58,19 @@ pub const Native = union(enum) {
     xlib: struct { display: *anyopaque, window: u64, xcb: ?*anyopaque = null },
     wayland: struct { display: *anyopaque, surface: *anyopaque },
     win32: struct { hinstance: ?*anyopaque, hwnd: *anyopaque },
+    /// Tests: a surface with no window that counts its gets and presents.
+    fake: *FakeSurface,
+};
+
+/// Tests: the results of the gets of a `Native.fake`, in order, then `ok`. Read the counts after a
+/// `Service.sync`.
+pub const FakeSurface = struct {
+    pub const Get = enum { ok, timeout, outdated, lost };
+    script: []const Get = &.{},
+    gets: u32 = 0,
+    presents: u32 = 0,
+    configures: u32 = 0,
+    size: [2]u32 = .{ 0, 0 },
 };
 
 /// The window system connection of the host. OpenGL presents only on an instance that has it, so a
@@ -1176,6 +1189,7 @@ const Surface = struct {
     name: []u8,
     native: Native,
     wsurf: c.WGPUSurface = null,
+    fake: ?*FakeSurface = null,
     format: c.WGPUTextureFormat = c.WGPUTextureFormat_BGRA8Unorm,
     configured: bool = false,
     /// The rgba8unorm texture that kernels write (6.6).
@@ -1188,8 +1202,16 @@ const Surface = struct {
     id_hint: u32 = 0,
     /// Kind 133: render passes draw into `storage`, and no kernel binds it.
     target: bool = false,
+    /// Of a `Target` surface: is the picture of `storage` on the screen? `listed`: the frame list
+    /// that runs now drew it, and `presentListed` shows it.
+    picture: enum { new, listed, shown } = .new,
     /// Changes each time `storage` is made again (the cache key, bindgroup-cache.md 4).
     gen: u32 = 0,
+
+    /// It has a window to present to.
+    fn windowed(sf: *const Surface) bool {
+        return sf.wsurf != null or sf.fake != null;
+    }
 };
 
 /// A render pipeline: its group layouts (explicit, for the dynamic offsets) and their slots.
@@ -1456,6 +1478,8 @@ const Gpu = struct {
     payload_now: u64 = 0,
     chunks_made_now: u32 = 0,
     ring_miss_now: bool = false,
+    /// The last list went to the GPU, and the submission found no error.
+    submitted_now: bool = false,
     known: std.StringHashMapUnmanaged(Known) = .empty,
     waiters: std.ArrayList(Waiter) = .empty,
     blit: ?struct { module: c.WGPUShaderModule, pipes: [4]?struct { format: c.WGPUTextureFormat, p: c.WGPURenderPipeline } } = null,
@@ -1633,6 +1657,7 @@ const Gpu = struct {
                 g.framed = true;
                 // A list that the service copied (`frameListGated`) counts that copy.
                 _ = g.runList(j.body, j.num, 0, j.arrival, null, if (j.held == null) j.body.len else 0);
+                g.presentListed();
             },
             .hold => g.hold = j.w != 0,
             .sleep, .latch => {},
@@ -2440,6 +2465,7 @@ const Gpu = struct {
         g.payload_now = 0;
         g.chunks_made_now = 0;
         g.ring_miss_now = false;
+        g.submitted_now = false;
         defer g.noteList(ticket == 0);
         // `check` takes the reads and the plan of `encode` in its walk (P11).
         var plan: Plan = .{};
@@ -3166,6 +3192,10 @@ const Gpu = struct {
                     } else {
                         var stamps: c.WGPUPassTimestampWrites = undefined;
                         draw = g.beginDraw(enc, b, to, nextSpan(sections, &spans, n_timed, section - 1, &stamps));
+                        for ([_]?Attached{ to.color, to.resolve }) |a| switch (g.handles.getAny((a orelse continue).id).?.obj) {
+                            .surface => |sf| sf.picture = if (ticket == 0) .listed else .new,
+                            else => {},
+                        };
                     }
                 },
                 .end_pass => endDraw(&draw),
@@ -3281,6 +3311,7 @@ const Gpu = struct {
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &last);
         // The chunk is free again when its map after this submission comes back.
         if (chunk) |ch| recycleChunk(ch);
+        g.submitted_now = scoped or !g.sink.hit;
         if (!scoped and g.sink.hit) {
             // An error that only the submission found: the report, and the reads answer 9.
             frame_sink = null;
@@ -4442,6 +4473,7 @@ const Gpu = struct {
         if (g.nativeSurface(k.native)) |ws| {
             sf.wsurf = ws;
         } else |e| {
+            if (k.native == .fake) sf.fake = k.native.fake;
             g.s.gpa.free(n);
             g.s.gpa.destroy(sf);
             return g.textAnswer(6, "no GPU surface for the element {s} on {s}: {s}", .{ name, g.adapter_text[0..g.adapter_len], surfaceWhy(e) });
@@ -4488,6 +4520,7 @@ const Gpu = struct {
             .xlib, .wayland => x11_os,
             .win32 => windows,
         };
+            .fake => builtin.is_test,
         if (!fits) return error.WrongSystem;
         // wgpu-native aborts on a surface whose display is not that of its instance.
         if (g.display) |d| switch (native) {
@@ -4504,7 +4537,7 @@ const Gpu = struct {
         var wl = std.mem.zeroes(c.WGPUSurfaceSourceWaylandSurface);
         var hwnd = std.mem.zeroes(c.WGPUSurfaceSourceWindowsHWND);
         switch (native) {
-            .none => return null,
+            .none, .fake => return null,
             .metal_layer => |l| {
                 metal.chain.sType = c.WGPUSType_SurfaceSourceMetalLayer;
                 metal.layer = l;
@@ -4623,14 +4656,15 @@ const Gpu = struct {
         g.publishCanvas(sf);
         g.renewed(sf);
         var presents = true;
-        if (sf.wsurf == null and !g.s.opts.no_screen) {
+        sf.picture = .new;
+        if (!sf.windowed() and !g.s.opts.no_screen) {
             if (sf.screen != null) {
                 lib.wgpuTextureDestroy(sf.screen);
                 lib.wgpuTextureRelease(sf.screen);
             }
             sf.format = c.WGPUTextureFormat_BGRA8Unorm;
             sf.screen = g.newTexture(w, h, sf.format, c.WGPUTextureUsage_RenderAttachment | c.WGPUTextureUsage_CopySrc);
-        } else if (sf.wsurf != null) {
+        } else if (sf.windowed()) {
             presents = g.configure(sf, w, h);
         }
         sf.w = w;
@@ -4656,6 +4690,12 @@ const Gpu = struct {
     fn configure(g: *Gpu, sf: *Surface, w: u32, h: u32) bool {
         sf.configured = false;
         var caps = std.mem.zeroes(c.WGPUSurfaceCapabilities);
+        if (sf.fake) |f| {
+            f.configures += 1;
+            f.size = .{ w, h };
+            sf.configured = true;
+            return true;
+        }
         if (lib.wgpuSurfaceGetCapabilities(sf.wsurf, g.adapter, &caps) != c.WGPUStatus_Success) return false;
         defer lib.wgpuSurfaceCapabilitiesFreeMembers(caps);
         if (caps.formatCount == 0) return false;
@@ -4826,37 +4866,79 @@ const Gpu = struct {
     fn frame(g: *Gpu, id: u64) Answer {
         const e = g.handles.get(id, .surface) orelse return g.stale(id);
         const sf = e.obj.surface;
-        if (sf.wsurf == null) {
+        if (!sf.windowed()) {
             if (g.s.opts.no_screen) return .{ .status = 200 };
             if (g.blitTo(sf, sf.screen)) |err| return err;
             waitPoll(g.device, null);
             return .{ .status = 200 };
         }
-        // GetCurrentTexture of an unconfigured surface aborts.
-        if (!sf.configured) return g.cannotPresent(sf);
-        var tries: u32 = 0;
-        while (tries < 2) : (tries += 1) {
-            var st = std.mem.zeroes(c.WGPUSurfaceTexture);
-            lib.wgpuSurfaceGetCurrentTexture(sf.wsurf, &st);
-            switch (st.status) {
-                c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, c.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal => {
-                    defer lib.wgpuTextureRelease(st.texture);
-                    if (g.blitTo(sf, st.texture)) |err| return err;
-                    _ = lib.wgpuSurfacePresent(sf.wsurf);
-                    return .{ .status = 200 };
-                },
-                c.WGPUSurfaceGetCurrentTextureStatus_Outdated, c.WGPUSurfaceGetCurrentTextureStatus_Lost => {
-                    if (st.texture != null) lib.wgpuTextureRelease(st.texture);
-                    if (!g.configure(sf, sf.w, sf.h)) return g.cannotPresent(sf);
-                },
-                else => {
-                    // Timeout or a hidden window: no picture this frame.
-                    if (st.texture != null) lib.wgpuTextureRelease(st.texture);
-                    return .{ .status = 200 };
+        // A frame list presented this picture.
+        if (sf.target and sf.picture == .shown) return .{ .status = 200 };
+        for (0..2) |_| switch (g.present1(sf)) {
+            .done => return .{ .status = 200 },
+            .again => {},
+            .failed => |a| return a,
+        };
+        return .{ .status = 200 };
+    }
+
+    /// After a frame list: shows each `Target` surface that a pass of it drew. A loop calls no `frame!`.
+    /// A surface that had to be configured again shows the next frame.
+    fn presentListed(g: *Gpu) void {
+        var it = g.known.valueIterator();
+        while (it.next()) |k| {
+            const sf = (g.handles.get(k.id orelse continue, .surface) orelse continue).obj.surface;
+            if (sf.picture != .listed) continue;
+            sf.picture = .new;
+            // `configure` told why a surface has no configuration.
+            if (!g.submitted_now or !sf.windowed() or !sf.configured) continue;
+            switch (g.present1(sf)) {
+                .done, .again => {},
+                .failed => |a| {
+                    var x = a;
+                    defer x.deinit(g.s.gpa);
+                    g.report(commands.command_invalid, commands.no_index, x.text);
                 },
             }
         }
-        return .{ .status = 200 };
+    }
+
+    /// One present of a surface with a window. `done`: also with no picture (a timeout, a hidden
+    /// window). `again`: the surface was configured again, and nothing shows yet.
+    fn present1(g: *Gpu, sf: *Surface) union(enum) { done, again, failed: Answer } {
+        // GetCurrentTexture of an unconfigured surface aborts.
+        if (!sf.configured) return .{ .failed = g.cannotPresent(sf) };
+        var st = std.mem.zeroes(c.WGPUSurfaceTexture);
+        if (sf.fake) |f| g.fakeGet(sf, f, &st) else lib.wgpuSurfaceGetCurrentTexture(sf.wsurf, &st);
+        // A release with no present gives the texture back to the surface.
+        defer if (st.texture != null) lib.wgpuTextureRelease(st.texture);
+        switch (st.status) {
+            c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, c.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal => {
+                if (g.blitTo(sf, st.texture)) |err| return .{ .failed = err };
+                if (sf.fake) |f| f.presents += 1 else _ = lib.wgpuSurfacePresent(sf.wsurf);
+                sf.picture = .shown;
+                return .done;
+            },
+            c.WGPUSurfaceGetCurrentTextureStatus_Outdated, c.WGPUSurfaceGetCurrentTextureStatus_Lost => {
+                // The surface takes a configuration only when its texture is back.
+                if (st.texture != null) lib.wgpuTextureRelease(st.texture);
+                st.texture = null;
+                return if (g.configure(sf, sf.w, sf.h)) .again else .{ .failed = g.cannotPresent(sf) };
+            },
+            else => return .done,
+        }
+    }
+
+    fn fakeGet(g: *Gpu, sf: *Surface, f: *FakeSurface, st: *c.WGPUSurfaceTexture) void {
+        const got: FakeSurface.Get = if (f.gets < f.script.len) f.script[f.gets] else .ok;
+        f.gets += 1;
+        st.status = switch (got) {
+            .ok => c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal,
+            .timeout => c.WGPUSurfaceGetCurrentTextureStatus_Timeout,
+            .outdated => c.WGPUSurfaceGetCurrentTextureStatus_Outdated,
+            .lost => c.WGPUSurfaceGetCurrentTextureStatus_Lost,
+        };
+        if (got == .ok) st.texture = g.newTexture(sf.w, sf.h, sf.format, c.WGPUTextureUsage_RenderAttachment);
     }
 
     /// Test hook: the screen of a `none` surface, BGRA rows.

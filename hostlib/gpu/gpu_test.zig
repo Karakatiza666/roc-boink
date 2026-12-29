@@ -2082,6 +2082,126 @@ test "render: a Target surface has one mode, is no kernel resource and takes the
     }
 }
 
+/// A `Target` surface with a window that counts, and frame lists that draw it.
+const Shown = struct {
+    x: Scene,
+    fake: *gpu.FakeSurface,
+    id: u64,
+    frame: u64 = 0,
+
+    fn init(fake: *gpu.FakeSurface) !?Shown {
+        var x = try Scene.init() orelse return null;
+        errdefer x.f.s.stop();
+        x.f.s.surfaceReady("board", .{ .fake = fake }, 8, 4);
+        return .{ .x = x, .fake = fake, .id = try made(call(x.f.s, 133, 0, "board\tmark", "", 0)) };
+    }
+    /// A list with `passes` passes onto the surface.
+    fn list(w: *Shown, passes: u32) !List {
+        var l = try List.init();
+        errdefer l.deinit();
+        for (0..passes) |_| {
+            try w.x.pass(&l, w.id, 0, black, 0);
+            try l.rec(0x0102, &.{});
+        }
+        return l;
+    }
+    fn send(w: *Shown, l: *List) !void {
+        w.frame += 1;
+        try w.x.f.s.frameList(l.b.items, w.frame, false);
+        w.x.f.s.sync();
+    }
+    fn draw(w: *Shown, passes: u32) !void {
+        var l = try w.list(passes);
+        defer l.deinit();
+        try w.send(&l);
+    }
+    fn counts(w: *Shown, gets: u32, presents: u32, configures: u32) !void {
+        try std.testing.expectEqual([3]u32{ gets, presents, configures }, [3]u32{ w.fake.gets, w.fake.presents, w.fake.configures });
+    }
+};
+
+test "a frame list presents: once for each list that draws the surface, also with frame!" {
+    var fake: gpu.FakeSurface = .{};
+    var w = try Shown.init(&fake) orelse return error.SkipZigTest;
+    const s = w.x.f.s;
+    defer s.stop();
+    try w.counts(0, 0, 1);
+    try w.draw(1);
+    try w.counts(1, 1, 1);
+    try w.draw(2);
+    try w.counts(2, 2, 1);
+    // A list that draws something else keeps the picture.
+    var other = try List.init();
+    defer other.deinit();
+    try w.x.pass(&other, w.x.target, 0, black, 0);
+    try other.rec(0x0102, &.{});
+    try w.send(&other);
+    try w.counts(2, 2, 1);
+    // `frame!` has nothing new to show.
+    try ran(call(s, 130, w.id, "", "", 0));
+    try w.counts(2, 2, 1);
+    // The list of a task leaves the present to `frame!`.
+    var task = try w.list(1);
+    defer task.deinit();
+    try ran(w.x.f.submit(&task));
+    try w.send(&other);
+    try w.counts(2, 2, 1);
+    try ran(call(s, 130, w.id, "", "", 0));
+    try w.counts(3, 3, 1);
+}
+
+test "a frame list presents: not a list that is refused or fails, and the next one" {
+    var fake: gpu.FakeSurface = .{};
+    var w = try Shown.init(&fake) orelse return error.SkipZigTest;
+    const s = w.x.f.s;
+    defer s.stop();
+    try w.draw(1);
+    try w.counts(1, 1, 1);
+    // The check refuses the first: no such pipeline. Only the GPU library refuses the second: a
+    // kernel that writes a uniform buffer.
+    const uniform = try made(call(s, 123, 16, "2\tapp", "", 0));
+    for ([_][2]u64{ .{ 99999, w.x.f.buf }, .{ w.x.f.double, uniform } }) |x| {
+        var bad = try w.list(1);
+        defer bad.deinit();
+        try bad.dispatch(x[0], 4, x[1]);
+        try w.send(&bad);
+        try w.counts(1, 1, 1);
+    }
+    try w.draw(1);
+    try w.counts(2, 2, 1);
+}
+
+test "a frame list presents: a surface that is outdated, lost, late, resized or gone" {
+    var fake: gpu.FakeSurface = .{ .script = &.{ .outdated, .ok, .lost, .ok, .timeout, .ok } };
+    var w = try Shown.init(&fake) orelse return error.SkipZigTest;
+    const s = w.x.f.s;
+    defer s.stop();
+    // Outdated and lost: configured again, and the next frame shows.
+    try w.draw(1);
+    try w.counts(1, 0, 2);
+    try w.draw(1);
+    try w.counts(2, 1, 2);
+    try w.draw(1);
+    try w.counts(3, 1, 3);
+    try w.draw(1);
+    try w.counts(4, 2, 3);
+    // A timeout: no picture, and no new configuration.
+    try w.draw(1);
+    try w.counts(5, 2, 3);
+    try w.draw(1);
+    try w.counts(6, 3, 3);
+    s.surfaceResized("board", 16, 8);
+    try w.draw(1);
+    try w.counts(7, 4, 4);
+    try std.testing.expectEqual([2]u32{ 16, 8 }, fake.size);
+    // The system took the window: a list of an old turn gets nothing.
+    var late = try w.list(1);
+    defer late.deinit();
+    s.surfaceGone("board");
+    try w.send(&late);
+    try w.counts(7, 4, 4);
+}
+
 // ------------------------------------------------------------------ passes, shapes and textures of a game
 
 const KEEP_COLOR = 1;
