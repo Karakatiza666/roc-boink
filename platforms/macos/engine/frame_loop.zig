@@ -2,7 +2,8 @@
 //! `frame.zig`, the calls of `roc_frame` on the main stack, and the replay of the command list
 //! on the GPU thread (`tasks.gpuFrame`, hostlib/gpu). The host runs `vsync` at each
 //! display refresh while `state` says so (FrameLoop.swift; Android: FrameLoop.kt). An arrival turn runs here, inside
-//! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU.
+//! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU:
+//! a refresh is skipped while lists wait for it (`frame.late`).
 //! The posts of a turn go to the services of the app (hostlib/jobs), and their answers are the mail
 //! of the next turn. After a turn, `Frame.Out.changed` names what it wrote: the engine shows it with
 //! a labeled refresh, at most once in `ui_every_ns`, at once on `Idle` (`Engine.frameTurn`).
@@ -134,6 +135,8 @@ fn wrote() void {
 }
 
 pub fn vsync(now_ns: u64, present_ns: u64, scale: f32) void {
+    // The steps of a test run come faster than the GPU, and each is a turn.
+    if (!TRACE and frame.late(tasks.gpuListsWaiting())) return;
     var turn = m.vsync(now_ns, present_ns, scale) orelse return;
     A.external("boink_engine_frame_vsync", &doVsync, &turn);
 }

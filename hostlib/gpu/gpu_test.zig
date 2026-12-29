@@ -2245,6 +2245,34 @@ test "a window that goes and comes back: the surface keeps its handle, size and 
     try w.counts(2, 2, 1);
 }
 
+test "the lists that wait for the GPU thread are counted, and all go also while the window is away" {
+    var fake: gpu.FakeSurface = .{};
+    var w = try Shown.init(&fake) orelse return error.SkipZigTest;
+    const s = w.x.f.s;
+    defer s.stop();
+    try w.draw(1);
+    try std.testing.expectEqual(0, s.listsWaiting());
+    s.testCloseLatch();
+    var l = try w.list(1);
+    defer l.deinit();
+    for (1..3) |n| {
+        try s.frameList(l.b.items, n, false);
+        try std.testing.expectEqual(n, s.listsWaiting());
+    }
+    // Other work is not a list.
+    s.surfaceReady("board", .none, 0, 0);
+    try std.testing.expectEqual(2, s.listsWaiting());
+    s.testOpenLatch();
+    s.sync();
+    try std.testing.expectEqual(0, s.listsWaiting());
+    try s.frameList(l.b.items, 3, false);
+    s.sync();
+    try std.testing.expectEqual(0, s.listsWaiting());
+    s.surfaceReady("board", .{ .fake = &fake }, 8, 4);
+    s.sync();
+    try std.testing.expectEqual(0, s.listsWaiting());
+}
+
 test "a window that comes back with another size: the surface and its follow! textures have it" {
     var fake: gpu.FakeSurface = .{};
     var w = try Shown.init(&fake) orelse return error.SkipZigTest;
