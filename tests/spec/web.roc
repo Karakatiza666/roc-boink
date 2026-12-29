@@ -648,7 +648,7 @@ step! = |page, st, s|
 		}
 		Back => {
 			at = page.evaluate!("String(history.state?.i ?? 0)").map_err(Str.inspect)?
-			if (at == "0") {
+			if at == "0" {
 				Err("there is no page to go back to")
 			} else {
 				page.go_back!().map_err(Str.inspect)?
@@ -1039,7 +1039,7 @@ step! = |page, st, s|
 		Host({ words: ["tape", "advance", n, ms], .. }) => tape!(page, "(() => { for (let i = 0; i < ${n}; i++) testClock.advance(${ms}); return '' })()").map_ok(|_| st)
 		Host({ words: ["tape", "save", name], .. }) => {
 			hex = page.evaluate!("window.testTape ? testTape.save() : ''").map_err(Str.inspect)?
-			if (hex.is_empty()) {
+			if hex.is_empty() {
 				Err("nothing was recorded")
 			} else {
 				Path.write_bytes!(Path.unix(tape_file(name)), of_hex(hex)).map_err(|e| "cannot write ${tape_file(name)}: ${Str.inspect(e)}").map_ok(|_| st)
@@ -1150,7 +1150,7 @@ step! = |page, st, s|
 			} else {
 				count = U64.from_str(got.split_on("|").first() ?? "") ?? 0
 				ok = if (want == "some") count > 0 else count == (U64.from_str(want) ?? 0)
-				if ok Ok(st) else Err("unhandled rejections: ${got}, expected ${want}")
+				if (ok) Ok(st) else Err("unhandled rejections: ${got}, expected ${want}")
 			}
 		}
 		Host({ words: ["back-fast", n], .. }) => {
@@ -1275,12 +1275,13 @@ tape! = |page, call| {
 play! = |page, st, name, ms| {
 	bytes = Path.read_bytes!(Path.unix(tape_file(name))).map_err(|e| "cannot read ${tape_file(name)}: ${Str.inspect(e)}")?
 	step_ms = U64.from_str(ms) ?? 16
+	tape!(page, "testTape.keep('${to_hex(bytes)}')")?
 	open!(page, st.url, st.start)?
 	quiet!(page)?
-	tape!(page, "testTape.load('${to_hex(bytes)}')")?
+	tape!(page, "testTape.refused()")?
 	# The loop starts after the mount, when the add-on of the game is loaded, so each frame waits
 	# a moment for that. 10 s with no turn: the loop stands still.
-	tape!(page, "(async () => { let left = testTape.left(), since = performance.now(); while (testTape.left() > 0) { testClock.advance(${step_ms.to_str()}); await new Promise((r) => testClock.realTimeout(r, 0)); if (testTape.left() < left) { left = testTape.left(); since = performance.now() } else if (performance.now() - since > 10000) return left + ' turns were not played' } return testTape.result() })()")?
+	tape!(page, "(async () => { let left = testTape.left(), since = performance.now(); while (testTape.left() > 0) { testClock.advance(${step_ms.to_str()}); await new Promise((r) => testClock.realTimeout(r, 0)); if (testTape.left() < left) { left = testTape.left(); since = performance.now() } else if (performance.now() - since > 10000) return testTape.result() || left + ' turns were not played: the page waits for ' + (testTape.waits() || 'the next turn') } return testTape.result() })()")?
 	Ok(st)
 }
 
@@ -1325,13 +1326,13 @@ service_fields = ["counted", "allocs", "abytes"]
 ## await) is N, or at most N.
 counted! = |page, st, what, names, name, js, n, at_most| {
 	k = names.fold_with_index(names.len(), |found, x, i| if (x == name) i else found)
-	if (k == names.len()) {
+	if k == names.len() {
 		Err("no ${what} counter ${name}")
 	} else {
 		got = page.evaluate!("(async () => String(${js(k)}))()").map_err(Str.inspect)?
 		want = U64.from_str(n) ?? 0
 		have = U64.from_str(got) ?? 0
-		if (if (at_most) have <= want else have == want) {
+		if if (at_most) have <= want else have == want {
 			Ok(st)
 		} else {
 			Err("${what} ${name}: ${got}, expected ${if (at_most) "at most " else ""}${n}")

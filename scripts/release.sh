@@ -32,10 +32,11 @@
 # (RT4), pointer.js (EV2), stream.js (F10), locks.js (ST10), gpu.js (GPU1), jobs.js (core Worker),
 # game.js (core Frame), send.js (`Gpu.send!`), render.js (core Render), controls.js (core Controls), devices.js (core Facts and the gamepads of
 # Controls), assets.js (core Asset), pictures.js (its pictures and mip levels), text.js (core TextRaster), audio.js (core Audio, with its
-# audio.*.wasm when they are there) and saves.js (core Saves): www/<name>.js of the bundle and the assets roc-boink-router.js,
+# audio.*.wasm when they are there), saves.js (core Saves) and tape.js (the recorder of core Tape): www/<name>.js of the bundle and the assets roc-boink-router.js,
 # roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js, roc-boink-gpu.js, roc-boink-jobs.js,
 # roc-boink-game.js, roc-boink-send.js, roc-boink-render.js, roc-boink-controls.js, roc-boink-devices.js,
-# roc-boink-assets.js, roc-boink-pictures.js, roc-boink-text.js, roc-boink-audio.js and roc-boink-saves.js.
+# roc-boink-assets.js, roc-boink-pictures.js, roc-boink-text.js, roc-boink-audio.js, roc-boink-saves.js and
+# roc-boink-tape.js.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 #   version   MAJOR.MINOR.PATCH, default .version of build.zig.zon (scripts/zon-version.sh)
@@ -296,10 +297,11 @@ strip_runtime "$web_dir/www/pictures.js" platforms/web/www/pictures.js
 strip_runtime "$web_dir/www/text.js" platforms/web/www/text.js
 strip_runtime "$web_dir/www/audio.js" platforms/web/www/audio.js
 strip_runtime "$web_dir/www/saves.js" platforms/web/www/saves.js
+strip_runtime "$web_dir/www/tape.js" platforms/web/www/tape.js
 # Only `boink build` uses these two, for an exported site and for components of `.js` files, so they are in the bundle and no assets of their own.
 strip_runtime "$web_dir/www/pages.js" platforms/web/www/pages.js
 strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,text.js,audio.js,saves.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
+cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,text.js,audio.js,saves.js,tape.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
 # The wasm files of audio.js (site.zig `addon_parts`).
 for part in platforms/web/www/audio.*.wasm; do
   if [ -f "$part" ]; then cp "$part" "$web_dir/www/" && cp "$part" "$web_dir/dev/www/"; fi
@@ -327,6 +329,7 @@ strip_runtime "$new/roc-boink-pictures.js" platforms/web/www/pictures.js
 strip_runtime "$new/roc-boink-text.js" platforms/web/www/text.js
 strip_runtime "$new/roc-boink-audio.js" platforms/web/www/audio.js
 strip_runtime "$new/roc-boink-saves.js" platforms/web/www/saves.js
+strip_runtime "$new/roc-boink-tape.js" platforms/web/www/tape.js
 notices "$new"
 # A release page has no directories: licenses/joy/LICENSE is licenses-joy-LICENSE there.
 list=$(cd "$new" && find licenses -type f)
@@ -411,6 +414,7 @@ add("roc-boink-pictures.js", "roc-boink-pictures.js", base + "/roc-boink-picture
 add("roc-boink-text.js", "roc-boink-text.js", base + "/roc-boink-text.js")
 add("roc-boink-audio.js", "roc-boink-audio.js", base + "/roc-boink-audio.js")
 add("roc-boink-saves.js", "roc-boink-saves.js", base + "/roc-boink-saves.js")
+add("roc-boink-tape.js", "roc-boink-tape.js", base + "/roc-boink-tape.js")
 with open(os.path.join(new, "manifest.json"), "w") as f:
     json.dump({"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": files}, f, indent=2)
     f.write("\n")

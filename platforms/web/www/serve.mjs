@@ -74,6 +74,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/test-resub.js':
       return { files: ['platforms/web/www/test-resub.js'], type: 'text/javascript' };
+    case '/tape.js':
+      return { files: ['platforms/web/www/tape.js'], type: 'text/javascript' };
     case '/test-tape.js':
       return { files: ['platforms/web/www/test-tape.js'], type: 'text/javascript' };
     case '/test-http.js':
@@ -551,7 +553,7 @@ http
         }
         // The tape hook (`(host tape ...)`), before runtime.js instantiates the wasm.
         if (route.type === 'text/html' && url.searchParams.has('tape')) {
-          body = body.toString().replace('<script', '<script src="test-tape.js"></script>\n  <script');
+          body = body.toString().replace('<script', '<script src="tape.js"></script>\n  <script src="test-tape.js"></script>\n  <script');
         }
         // The port hooks (`emit-port`, `answer-port`, `expect-port-sent`), before runtime.js mounts.
         if (route.type === 'text/html' && url.searchParams.has('ports')) {

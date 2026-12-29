@@ -1,168 +1,317 @@
-// The tape hook of the web spec runner (core `Tape` has the layout). Test-only: no release page
-// loads it. serve.mjs puts it in the page, before runtime.js, only when the page URL has `tape`
-// (tests/spec/web.roc adds it for a spec with a `(host tape ...)` line).
+// The tape hook of the web spec runner: it records with tape.js, which the page loads before it, and
+// plays a tape (core `Tape` has the layout). Test-only: no site has it. serve.mjs puts both files in
+// the page, before runtime.js, only when the page URL has `tape` (tests/spec/web.roc adds it for a
+// spec with a `(host tape ...)` line).
 //
-// It wraps the export `frame`. The loop of game.js runs as always, but no turn reaches Roc until
-// `record` or `load`: the model stays as `init!` left it, so a tape starts at the first turn.
+// A page plays the tape that `keep` or `window.tapeToPlay` (base64) left for it. Any other page
+// records, and its first turn waits for `record()` unless `window.tapeAtOnce` is set.
 //   testTape.started()    whether the loop has asked for a turn
-//   testTape.record()     each turn from now on is recorded
+//   testTape.record()     the turns start
 //   testTape.save()       the tape as hex text
-//   testTape.load(hex)    '' or why the tape is damaged; then each turn takes the input of the next
-//                         turn of the tape, and its command list is checked against the hash
+//   testTape.keep(hex)    the next load of this page plays this tape
+//   testTape.refused()    why the tape does not play, or ''
 //   testTape.left()       turns of the tape still to play
+//   testTape.turns()      turns so far
+//   testTape.waits()      the record of the tape that the page waits for
 //   testTape.result()     '' when every turn played had the hash of the tape, else the first that
-//                         differs
-//   testTape.parse(bytes) the turns of a tape, or a string that says why it is damaged
-// A tape does not hold the answers of tasks (files, saves, labels, facts).
+//                         differs and what else differs from the recording
+//   testTape.parse(bytes) { host, code, holds, flags, records, end }, or a string: no tape at all
+//
+// A replay keeps the order of the tape: a call of a task gets its answer, and a turn runs, only when
+// each record before it has happened.
 (() => {
-  const FIXED_WORDS = 200;
-  const HEAD_WORDS = 7;
-  const MAGIC = 0x65706174;
-  const pad = (n) => Math.ceil(n / 4) * 4;
-  const fnv = (bytes) => {
-    let h = 0x811c9dc5;
-    for (const b of bytes) h = Math.imul(h ^ b, 16777619);
-    return h >>> 0;
-  };
-  const state = { mode: 'hold', waiting: false, flags: new Uint8Array(0), turns: [], at: 0, played: 0, bad: '', last: new Uint32Array(FIXED_WORDS) };
+  const R = globalThis[Symbol.for('boink.tape')];
+  const { TURN } = R;
+  const KEY = 'boink.test-tape';
+  const FILE_KINDS = [143, 144];
 
+  // `end`: whole, open (no end record), cut or damaged. `records` holds those before the end.
   function parse(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const word = (at) => view.getUint32(at, true);
-    if (bytes.length < 16 || word(0) !== MAGIC) return 'not a tape';
-    if (word(4) !== 1) return `tape contract ${word(4)}`;
-    const body = word(8);
-    if (body % 4 || body > bytes.length || body < 16 + pad(word(12))) return 'the head of the tape is damaged';
-    const turns = [];
-    const fixed = new Uint32Array(FIXED_WORDS);
-    for (let at = body; at < bytes.length; ) {
-      const bad = (why) => `turn ${turns.length}: ${why}`;
-      if (at + 4 * HEAD_WORDS > bytes.length) return bad('cut');
-      const [size, changes, events, readbacks, mail, hash, number] = Array.from({ length: HEAD_WORDS }, (_, k) => word(at + 4 * k));
-      if (changes > FIXED_WORDS || size !== 4 * HEAD_WORDS + 8 * changes + pad(events) + pad(readbacks) + pad(mail) || size > bytes.length - at) return bad('its size does not match its counts');
-      if (number !== turns.length) return bad(`it has the number ${number}`);
-      let p = at + 4 * HEAD_WORDS;
-      for (let k = 0; k < changes; k++, p += 8) {
-        if (word(p) >= FIXED_WORDS) return bad(`no input word ${word(p)}`);
-        fixed[word(p)] = word(p + 4);
+    if (bytes.length < 8 || view.getUint32(0, true) !== 0x65706174) return 'not a tape';
+    if (view.getUint32(4, true) !== 2) return `tape contract ${view.getUint32(4, true)}, this page plays contract 2`;
+    let p = 8;
+    const need = (n) => {
+      if (n > bytes.length - p) throw 'cut';
+      return (p += n) - n;
+    };
+    const byte = () => bytes[need(1)];
+    const u32 = () => view.getUint32(need(4), true);
+    const v = () => {
+      let x = 0;
+      for (let k = 0; k < 10; k++) {
+        const b = byte();
+        x += (b & 127) * 2 ** (7 * k);
+        if (b < 128) return x;
       }
-      if (fixed[0] !== 1 || (fixed[1] !== 37 && fixed[1] !== FIXED_WORDS)) return bad('no input block');
-      const lists = [events, readbacks, mail].map((n) => {
-        const list = bytes.subarray(p, p + n);
-        p += pad(n);
-        return list;
-      });
-      turns.push({ fixed: fixed.slice(0, fixed[1]), lists, hash });
-      at += size;
+      throw 'damaged';
+    };
+    const list = () => {
+      const n = v();
+      const at = need(n);
+      return bytes.slice(at, at + n);
+    };
+    const text = () => new TextDecoder('utf-8', { ignoreBOM: true }).decode(list());
+    const records = [];
+    const out = { host: '', code: '', holds: 0, flags: '', records, end: 'open' };
+    const at = R.start();
+    let turns = 0;
+    let asks = 0;
+    const answered = new Set();
+    const record = (tag) => {
+      if (tag < 128) {
+        if (tag > 63) throw 'damaged';
+        const gap = v();
+        const words = tag & TURN.wide ? R.FIXED_WORDS : R.BASE_WORDS;
+        R.step(at, words, gap, !!(tag & TURN.arrival));
+        let i = -1;
+        for (let n = tag & TURN.words ? v() : 0; n > 0; n--) {
+          i += v() + 1;
+          if (i >= R.FIXED_WORDS) throw 'damaged';
+          const z = v();
+          if (z >= 2 ** 32) throw 'damaged';
+          at.block[i] += (z >>> 1) ^ -(z & 1);
+        }
+        const lists = [TURN.events, TURN.readbacks, TURN.mail].map((bit) => (tag & bit ? list() : new Uint8Array()));
+        return { tag: 0, arrival: !!(tag & TURN.arrival), block: at.block.slice(), words, lists, hash: u32(), turn: turns++ };
+      }
+      if (tag === R.ASK) return { tag, kind: v(), number: asks++ };
+      if (tag === R.PAGE) return { tag };
+      if (tag !== R.ANSWER) throw 'damaged';
+      const number = asks - 1 - v();
+      if (number < 0 || answered.has(number)) throw 'damaged';
+      const r = { tag, number, status: v(), form: byte() };
+      if (r.form > R.TAPED) throw 'damaged';
+      if (r.form === R.OWN) r.hash = u32();
+      else (r.num = v()), (r.text = text()), (r.body = list());
+      answered.add(number);
+      return r;
+    };
+    try {
+      Object.assign(out, { host: text(), code: text(), holds: v(), flags: text() });
+      while (p < bytes.length) {
+        const tag = byte();
+        if (tag === R.END) {
+          if (v() !== turns || p < bytes.length) throw 'damaged';
+          out.end = 'whole';
+        } else records.push(record(tag));
+      }
+    } catch (e) {
+      if (typeof e !== 'string') throw e;
+      out.end = e;
     }
-    return turns;
-  }
-
-  function serialize() {
-    const n = state.flags.length;
-    const parts = [new Uint8Array(new Uint32Array([MAGIC, 1, 16 + pad(n), n]).buffer), new Uint8Array(pad(n))];
-    parts[1].set(state.flags);
-    for (const t of state.turns) parts.push(t);
-    const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
-    let at = 0;
-    for (const p of parts) out.set(p, at), (at += p.length);
     return out;
   }
 
-  // One turn for the tape: `fixed` words, the three lists (copies) and the hash of the commands.
-  function record(fixed, lists, hash) {
-    const changes = [];
-    for (let i = 0; i < FIXED_WORDS; i++) {
-      const w = fixed[i] ?? 0;
-      if (w !== state.last[i]) changes.push(i, w);
-      state.last[i] = w;
-    }
-    const size = 4 * HEAD_WORDS + 4 * changes.length + lists.reduce((s, l) => s + pad(l.length), 0);
-    const turn = new Uint8Array(size);
-    new Uint32Array(turn.buffer, 0, HEAD_WORDS + changes.length).set([size, changes.length / 2, ...lists.map((l) => l.length), hash, state.turns.length, ...changes]);
-    let at = 4 * HEAD_WORDS + 4 * changes.length;
-    for (const l of lists) turn.set(l, at), (at += pad(l.length));
-    state.turns.push(turn);
+  const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const of64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const kept = window.tapeToPlay ?? sessionStorage.getItem(KEY);
+  sessionStorage.removeItem(KEY);
+
+  let refused = '';
+  let tape = null;
+  if (kept) {
+    tape = parse(of64(kept));
+    if (typeof tape === 'string') refused = tape;
+    else if (tape.end === 'cut' || tape.end === 'damaged') refused = `the tape is ${tape.end} after ${tape.records.length} records`;
+    if (refused) tape = null;
   }
 
-  const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  // ---- recording: the turns wait for `record`
+
+  let waiting = false;
+  let held = !window.tapeAtOnce;
+  let still = 0;
+  // No turn: an empty command list, and the loop goes on.
+  function noTurn(turn, real) {
+    waiting = true;
+    still ||= real.js_alloc(20);
+    new Uint32Array(real.memory.buffer, still, 5).set([0, 0, 1, 0, 0]);
+    return still;
+  }
+  const recordTurn = R.frame;
+  R.frame = (turn, run, real) => (held || refused ? noTurn(turn, real) : recordTurn(turn, run));
+
+  // ---- playing
+
+  const records = tape?.records ?? [];
+  const forms = new Map(records.filter((r) => r.tag === R.ANSWER).map((r) => [r.number, r.form]));
+  const kinds = records.filter((r) => r.tag === R.ASK).map((r) => r.kind);
+  const turnCount = records.filter((r) => r.tag === 0).length;
+  // The next record, and the calls that the page made: number to { kind, io, own }.
+  let next = 0;
+  const calls = new Map();
+  let asked = 0;
+  let played = 0;
+  // From an answer of the tape until its task had time to go on.
+  let settling = false;
+  let pageAt = -1;
+  let differs = '';
+  const notes = new Set();
+  const paths = new Map();
+  const refuse = (why) => (differs ||= why);
+
+  // After an answer the task goes on, up to its next call. The next record waits for that.
+  function settle() {
+    let rounds = 3;
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      if (--rounds) return port2.postMessage(0);
+      port1.close();
+      settling = false;
+      walk();
+    };
+    port2.postMessage(0);
+  }
+
+  // Pass the marks of the page and the calls that the page has made. Gives the record after them.
+  function pass() {
+    for (; next < records.length; next++) {
+      const r = records[next];
+      if (r.tag === R.PAGE) pageAt = played;
+      else if (r.tag !== R.ASK || asked <= r.number) return r;
+    }
+    return undefined;
+  }
+
+  // Go up to the next turn, or to a record that did not happen yet.
+  function walk() {
+    if (settling) return;
+    const r = pass();
+    if (r?.tag !== R.ANSWER) return;
+    const c = calls.get(r.number);
+    if (!c || (r.form !== R.TAPED && !c.own)) return;
+    calls.delete(r.number);
+    next++;
+    settling = true;
+    c.done(r);
+  }
+
+  // The status that the task gets for answer `r` of the tape to call `c`.
+  async function given(c, r) {
+    if (r.form === R.TAPED) return c.io.write(r);
+    const { own } = c;
+    if (r.form === R.OWN) {
+      if (FILE_KINDS.includes(c.kind)) {
+        const path = c.kind === 143 ? c.io.text.split('\t')[0] : paths.get(c.io.num);
+        if (path && own.status === 200) paths.set(c.kind === 143 ? own.num : c.io.num, path);
+        if (path && (own.status !== r.status || R.fnv(own.body, R.fnv(new TextEncoder().encode(own.text))) !== r.hash)) notes.add(`the asset ${path} is not that of the recording`);
+      }
+      return own.status;
+    }
+    if (c.kind === 137 && !within(r.text, own.text)) return notes.add('this GPU has lower limits or fewer formats than that of the recording'), own.status;
+    if (c.kind === 149 && own.status === 200 && r.status === 200) {
+      const num = c.io.num === 0 ? await fitted(c.io, own, r) : own.num;
+      return c.io.write({ ...r, num });
+    }
+    return c.io.write(r);
+  }
+
+  // Whether each limit of `taped` ("NAME NUMBER" on each line) is one of this device too.
+  function within(taped, own) {
+    const has = new Map(own.split('\n').map((l) => l.split(' ')).map(([name, n]) => [name, Number(n)]));
+    return taped.split('\n').every((l) => (has.get(l.split(' ')[0]) ?? 0) >= Number(l.split(' ')[1]));
+  }
+
+  // The file of the pixels of a sheet of this device, with each text in its box of the tape.
+  async function fitted(io, own, r) {
+    if (hex(own.body) === hex(r.body)) return own.num;
+    notes.add('the fonts of this device are not those of the recording');
+    const px = io.text.split('\t')[1].endsWith(' colour') ? 4 : 1;
+    const sheet = (b) => {
+      const v = new DataView(b.buffer, b.byteOffset, b.length);
+      return { width: v.getUint32(0, true), height: v.getUint32(4, true), count: v.getUint32(16, true), box: (i) => [0, 1, 2, 3, 4, 5].map((k) => (k < 4 ? v.getUint32(20 + 28 * i + 4 * k, true) : Math.round(v.getFloat32(20 + 28 * i + 4 * k, true)))) };
+    };
+    const [a, b] = [sheet(own.body), sheet(r.body)];
+    const size = px * a.width * a.height;
+    const from = (await io.ask(144, own.num, `0 ${size} ${size} raw`)).body;
+    const to = new Uint8Array(px * b.width * b.height);
+    for (let i = 0; i < Math.min(a.count, b.count); i++) {
+      const [ax, ay, aw, ah, aLeft, aTop] = a.box(i);
+      const [bx, by, bw, bh, bLeft, bTop] = b.box(i);
+      for (let y = 0; y < bh; y++) {
+        for (let q = 0; q < bw; q++) {
+          const sx = q + bLeft - aLeft;
+          const sy = y + aTop - bTop;
+          if (sx < 0 || sy < 0 || sx >= aw || sy >= ah) continue;
+          const at = px * (a.width * (ay + sy) + ax + sx);
+          to.set(from.subarray(at, at + px), px * (b.width * (by + y) + bx + q));
+        }
+      }
+    }
+    return (await io.ask(143, 1, '', to)).num;
+  }
+
+  if (tape) {
+    R.call = (kind, run, io) => {
+      const number = asked++;
+      const wants = kinds[number];
+      if (wants !== undefined && wants !== kind) refuse(`call ${number} of the game is of kind ${kind}, on the tape of kind ${wants}`);
+      const c = { kind, io, own: null, done: null };
+      if (io.sync) {
+        const r = pass();
+        if (r?.tag !== R.ANSWER || r.number !== number) return refuse(`call ${number} of the game (kind ${kind}) is not at its place on the tape`), run();
+        next++;
+        return r.form === R.TAPED ? io.write(r) : run();
+      }
+      calls.set(number, c);
+      const answer = new Promise((done) => (c.done = done));
+      if (forms.has(number) && forms.get(number) !== R.TAPED) run().then((status) => ((c.own = io.read(status)), walk()));
+      walk();
+      return answer.then((taped) => given(c, taped)).then((status) => (settle(), status));
+    };
+    R.frame = (turn, run, real) => {
+      walk();
+      const r = records[next];
+      if (settling || differs || r?.tag !== 0) return noTurn(turn, real);
+      const lists = r.lists.map((l) => {
+        if (!l.length) return [0, 0];
+        const at = real.js_alloc(l.length);
+        new Uint8Array(real.memory.buffer, at, l.length).set(l);
+        return [at, l.length];
+      });
+      const desc = new Uint32Array(real.memory.buffer, turn.at, 8);
+      new Uint32Array(real.memory.buffer, desc[0], r.words).set(r.block.subarray(0, r.words));
+      desc.set([4 * r.words, ...lists.flat()], 1);
+      const [result, commands] = run();
+      if (R.fnv(commands) !== r.hash) refuse(`turn ${played}: the command list differs`);
+      played++;
+      next++;
+      // An idle loop would wait for an update, which a tape does not hold.
+      new Uint32Array(real.memory.buffer, result, 3)[2] = 1;
+      walk();
+      return result;
+    };
+  }
+
+  function result() {
+    if (refused) return refused;
+    if (!differs) return '';
+    const why = [differs, ...notes];
+    if (tape.host === 'web' && tape.code !== R.code) why.push(`the tape is of another build of the game (${tape.code}, this one is ${R.code})`);
+    if (pageAt >= 0) why.push(`a handler of the page ran before turn ${pageAt}: a page changes the game with Frame.tell!`);
+    return why.join('; ');
+  }
+
   window.testTape = {
     parse,
     // game.js loads after the mount, so the first frames can come before the loop.
-    started: () => state.waiting,
+    started: () => waiting,
     record() {
-      if (state.mode !== 'hold') return `the tape is in mode ${state.mode}; a page records once`;
-      state.mode = 'record';
+      if (tape || refused) return 'this page plays a tape';
+      if (!held) return 'the page records already';
+      held = false;
       return '';
     },
-    save: () => (state.mode === 'record' ? hex(serialize()) : ''),
-    load(text) {
-      if (state.mode !== 'hold') return `the tape is in mode ${state.mode}; a page plays from its start`;
-      const turns = parse(Uint8Array.from(text.match(/../g) ?? [], (h) => parseInt(h, 16)));
-      if (typeof turns === 'string') return turns;
-      state.turns = turns;
-      state.mode = 'play';
-      return '';
+    save: () => (tape || held ? '' : hex(R.now.bytes())),
+    keep: (text) => (sessionStorage.setItem(KEY, btoa((text.match(/../g) ?? []).map((h) => String.fromCharCode(parseInt(h, 16))).join(''))), ''),
+    refused: () => refused,
+    left: () => (tape ? turnCount - played : 0),
+    turns: () => (tape ? played : R.now.turns()),
+    waits() {
+      const r = records[next];
+      return !r || r.tag === 0 ? '' : r.tag === R.ASK ? `call ${r.number} of kind ${r.kind}` : `the answer to call ${r.number} of kind ${kinds[r.number]}`;
     },
-    left: () => (state.mode === 'play' ? state.turns.length - state.at : 0),
-    turns: () => (state.mode === 'play' ? state.played : state.turns.length),
-    result: () => state.bad,
-  };
-
-  const instantiate = WebAssembly.instantiate;
-  WebAssembly.instantiate = async (...a) => {
-    const r = await instantiate.apply(WebAssembly, a);
-    if (!(r instanceof WebAssembly.Instance)) return r;
-    const real = r.exports;
-    if (!real.frame) return r;
-    const x = { ...real };
-    const mem = () => real.memory.buffer;
-    const copy = (ptr, len) => new Uint8Array(mem(), ptr, len).slice();
-    let still = 0;
-    x.start = (ptr, len, hydrating) => {
-      state.flags = copy(ptr, len);
-      return real.start(ptr, len, hydrating);
-    };
-    x.frame = (p) => {
-      // 0 and 1 ask for the spec and for an update; they are no turns.
-      if (p <= 1) return real.frame(p);
-      if (state.mode === 'hold' || (state.mode === 'play' && state.at >= state.turns.length)) {
-        // No turn: an empty command list, and the loop goes on.
-        state.waiting = true;
-        still ||= real.js_alloc(20);
-        new Uint32Array(mem(), still, 5).set([0, 0, 1, 0, 0]);
-        return still;
-      }
-      let taped;
-      if (state.mode === 'play') {
-        taped = state.turns[state.at++];
-        const lists = taped.lists.map((l) => {
-          if (!l.length) return [0, 0];
-          const at = real.js_alloc(l.length);
-          new Uint8Array(mem(), at, l.length).set(l);
-          return [at, l.length];
-        });
-        const desc = new Uint32Array(mem(), p, 10);
-        new Uint32Array(mem(), desc[0], taped.fixed.length).set(taped.fixed);
-        desc.set([4 * taped.fixed.length, ...lists.flat()], 1);
-      }
-      const desc = new Uint32Array(mem(), p, 8).slice();
-      const input = state.mode === 'record' && {
-        fixed: new Uint32Array(mem(), desc[0], desc[1] / 4).slice(),
-        lists: [copy(desc[2], desc[3]), copy(desc[4], desc[5]), copy(desc[6], desc[7])],
-      };
-      const result = real.frame(p);
-      const [cp, cl] = new Uint32Array(mem(), result, 2);
-      const hash = fnv(new Uint8Array(mem(), cp, cl));
-      if (input) record(input.fixed, input.lists, hash);
-      if (taped) {
-        if (hash !== taped.hash) state.bad ||= `turn ${state.played}: the command list differs`;
-        state.played++;
-        // An idle loop would wait for an update, which a tape does not hold.
-        new Uint32Array(mem(), result, 3)[2] = 1;
-      }
-      return result;
-    };
-    return { exports: x };
+    result,
   };
 })();

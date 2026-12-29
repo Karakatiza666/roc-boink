@@ -67,7 +67,7 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "send", "render", "controls", "devices", "assets", "pictures", "text", "audio", "saves", "pages", "js" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "send", "render", "controls", "devices", "assets", "pictures", "text", "audio", "saves", "tape", "pages", "js" };
 
 /// The other files of an add-on in `www/`, `<add-on>.<rest>`. In a site each has the hash of the
 /// `.js` file in its name (`audio.<h>.js`, `audio.<h>.mixer.wasm`), so the add-on can make its URL
@@ -98,6 +98,9 @@ const marked_addons = [_]MarkedAddon{
     .{ .name = "text", .marks = &.{"boink:core.TextRaster"} },
     .{ .name = "audio", .marks = &.{"boink:core.Audio.open!"} },
     .{ .name = "saves", .marks = &.{"boink:core.Saves"} },
+    // The recorder of an app that calls `Tape.take!`. The runtime does not ask for it: the boot code
+    // loads it before `mount`.
+    .{ .name = "tape", .marks = &.{"boink:core.Tape.take!"} },
 };
 
 /// The site of an app with this mark also gets the assets (`assetDirs`).
@@ -871,6 +874,7 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     const routed = in.statics != null;
     const hash = in.web.urls == .hash;
     try o.print(a, "import {{ mount }} from '{s}{s}';\n", .{ here, runtime_name });
+    if (addonOf(in.platform, "tape")) |k| try o.print(a, "import '{s}{s}';\n", .{ here, addons[k].text });
     if (in.exported) |x| {
         try o.appendSlice(a, "const root = document.getElementById('app');\n");
         // ` 404` after the history index: the host has no file for this URL (`exportm.lost_mark`,
@@ -1233,6 +1237,7 @@ fn bootSingle(a: Allocator, in: Input) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
     const routed = in.statics != null;
     const urls_hash = in.web.urls == .hash;
+    if (addonOf(in.platform, "tape") != null) try o.appendSlice(a, "await addons.tape();\n");
     try o.appendSlice(a, "const b64 = document.getElementById('boink-wasm').textContent;\n");
     try o.appendSlice(a, "window.app = await mount({\n");
     try o.appendSlice(a, "  wasm: Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),\n");
@@ -1792,6 +1797,7 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
             .{ .name = "text", .text = "export function text() {}\n" },
             .{ .name = "audio", .text = "export function audio() {}\n", .parts = &.{.{ .path = "mixer.wasm", .data = "mix" }} },
             .{ .name = "saves", .text = "export function saves() {}\n" },
+            .{ .name = "tape", .text = "(() => {})();\n" },
             .{ .name = "jobs", .text = "export function jobs() {}\n" },
         },
     };
@@ -1804,6 +1810,7 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
         .{ .wasm = "boink:core.Asset.open!", .addons = "assets pictures " },
         .{ .wasm = "boink:core.TextRaster", .addons = "assets pictures text " },
         .{ .wasm = "boink:core.Saves", .addons = "saves " },
+        .{ .wasm = "boink:core.Tape.take!", .addons = "tape " },
         .{ .wasm = "boink:core.Audio.open!", .addons = "audio ", .workers = "worker-src 'self';" },
         .{ .wasm = "boink:core.Audio.open! boink:core.Worker.submit!", .addons = "audio jobs ", .workers = "worker-src 'self' blob:;" },
     }) |case| {
@@ -1816,6 +1823,13 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
         }
         try std.testing.expectEqualStrings(case.addons, have.items);
         const page = fileOf(made.files, "index.html");
+        // The recorder comes before `mount`, and no other app knows of it.
+        const taped = std.mem.eql(u8, case.addons, "tape ");
+        const boot = for (made.files) |f| {
+            if (std.mem.indexOf(u8, f.data, "mount({") != null) break f.data;
+        } else unreachable;
+        try std.testing.expectEqual(taped, std.mem.indexOf(u8, boot, "tape") != null);
+        if (taped) try std.testing.expect(std.mem.indexOf(u8, boot, "import './tape.").? < std.mem.indexOf(u8, boot, "mount({").?);
         try std.testing.expect(std.mem.indexOf(u8, page, case.workers) != null);
         try std.testing.expectEqual(case.workers.len > 0, std.mem.indexOf(u8, page, "worker-src") != null);
     }
