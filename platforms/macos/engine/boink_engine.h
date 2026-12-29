@@ -349,7 +349,9 @@ typedef struct boink_font {
 /* The text engine of the system. All four are called on one thread of the engine. They give 1, or 0
  * for a failure. add: the bytes of a font file get the name `family` for later calls. metrics: the
  * height of the font above and below the baseline in pixels, both positive. measure: the way of the
- * pen over the line `text`. draw: the line with its pen at (`x`, `y`), y down, in white into `rgba`,
+ * pen over the line `text`, with the kerning of its font. When `text` has a byte 1, it is a pair of
+ * parts with that byte between them: the way over both as one line, less the same way without
+ * kerning, both without ligatures. draw: the line with its pen at (`x`, `y`), y down, in white into `rgba`,
  * which is `w` x `h` pixels of premultiplied RGBA with no gap between rows, all 0. A character with
  * its own colours keeps them. */
 typedef struct boink_text {

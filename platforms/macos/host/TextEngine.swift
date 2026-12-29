@@ -30,7 +30,12 @@ enum TextEngine {
             measure: { font, text, len, advance in
                 autoreleasepool {
                     guard let font, let advance else { return 0 }
-                    advance.pointee = Float(TextEngine.line(font.pointee, text, len).size().width)
+                    let words = TextEngine.string(text, len)
+                    if let between = words.firstIndex(of: "\u{1}") {
+                        advance.pointee = TextEngine.kerning(font.pointee, words[..<between] + words[words.index(after: between)...])
+                    } else {
+                        advance.pointee = Float(TextEngine.line(font.pointee, text, len).size().width)
+                    }
                     return 1
                 }
             },
@@ -57,6 +62,15 @@ enum TextEngine {
 
     private static func line(_ f: boink_font, _ text: UnsafePointer<UInt8>?, _ len: Int) -> NSAttributedString {
         NSAttributedString(string: string(text, len), attributes: [.font: font(f), .foregroundColor: NSColor.white])
+    }
+
+    /// The width of a pair less its width without kerning. A ligature of the pair does not count.
+    private static func kerning(_ f: boink_font, _ pair: Substring) -> Float {
+        let line = NSMutableAttributedString(string: String(pair), attributes: [.font: font(f), .ligature: 0])
+        let width = Double(line.size().width)
+        // 0 turns the kerning of the font off.
+        line.addAttribute(.kern, value: 0, range: NSRange(location: 0, length: line.length))
+        return Float(width - Double(line.size().width))
     }
 
     private typealias Describe = @convention(c) (UnsafeRawPointer) -> UnsafeMutableRawPointer?
