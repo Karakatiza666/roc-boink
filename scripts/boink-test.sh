@@ -211,7 +211,7 @@ for dir in examples/*/ examples/macos/*/ examples/android/*/ examples/ios/*/; do
       echo "FAIL explain of $f (the scope check)"; printf '%s\n' "$scope" | head -12; fail=1
     fi
   done
-  out=$(with_diagram_roc "$dir" timeout 300 "$boink" check --roc="$roc" "${dir}app.roc" 2>&1)
+  out=$(timeout 300 "$boink" check --roc="$roc" "${dir}app.roc" 2>&1)
   if printf '%s\n' "$out" | grep -q '^No errors found'; then
     echo "PASS boink check ${dir}app.roc"
   else

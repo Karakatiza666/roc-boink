@@ -1,8 +1,8 @@
 ---
-description: "See what HTML and CSS do in a Blitz window: links, images, fonts, several windows and the elements that are missing."
+description: "See what HTML elements do in a Blitz window: links, images, fonts, several windows and the elements that are missing."
 ---
 
-A Blitz window shows HTML elements and lays them out with CSS. Flexbox, margins, fonts, colors, `<style>` blocks and [`class:`](/docs/boink/class) work as you use them on the web.
+A Blitz window shows HTML elements and lays them out with [CSS](/docs/blitz/css). They work as you use them on the web.
 
 ```boink Notes.boink
 <script lang="roc">
@@ -30,8 +30,6 @@ init! = |_args, _ctx| { draft: "", notes: [] }
 	</style>
 </main>
 ```
-
-[Transitions](/docs/boink/transition) and CSS animations work too.
 
 ## Links
 
@@ -104,8 +102,6 @@ Each window is a document of its own, so put the styles that a window needs insi
 | `<input>` of type `date`, `time`, `datetime-local`, `month`, `week`, `color` | A text field with no picker. The value is what the user types, such as `2026-12-27` or `#ff0000`, and it is not checked |
 | `contenteditable` | Cannot be edited |
 | `popover`, `popovertarget` | Show nothing |
-| `filter`, `backdrop-filter`, `column-count`, `writing-mode` | No effect |
-| `text-overflow: ellipsis`, `-webkit-line-clamp` | The text is cut with no dots, or not cut |
 
 Use text fields or controls of your own. A table keeps the nesting that you write, and boink warns with `TABLE CONTENT` about text or elements directly in a table.
 

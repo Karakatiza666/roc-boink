@@ -23,7 +23,7 @@ Start the app with `--boink-check` to get exact messages. The message `each keys
 | Problem | Cause |
 |---|---|
 | A task does not run | Its element is in a hidden `{#if}` or a removed item. In a test script, add `sim` or `real` |
-| A task stops early | It was canceled. See [who owns a task](/docs/dvui/tasks) |
+| A task stops early | It was canceled. See [who owns a task](/docs/boink/tasks#owners-and-canceling) |
 | `task failed [...]` on standard error | A task returned an error. Put errors for the user in the model |
 | The window freezes | A long computation in a task or handler. Call `io.yield!()?` in the loop of a task, or use a [worker](/docs/boink/gpu) |
 

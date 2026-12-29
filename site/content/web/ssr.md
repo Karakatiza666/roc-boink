@@ -17,7 +17,7 @@ model = Routes.start(flags)
 body = Html.render(Routes.view, model)
 ```
 
-The server also calls `Html.title_of` and `Html.head_of`, for the `<title>` and the tags of [`<boink:head>`](/docs/boink/boink-head). The page has the flags in a `<script type="application/json" id="boink-flags">` element, which the script that starts the app reads before hydration.
+The server also calls `Html.title_of` and `Html.head_of`, for the `<title>` and the tags of [`<boink:head>`](/docs/web/boink-head). The page has the flags in a `<script type="application/json" id="boink-flags">` element, which the script that starts the app reads before hydration.
 
 Because the server runs the router, it can also answer with the right status: 404 for the not-found page, and a redirect for a guarded page.
 

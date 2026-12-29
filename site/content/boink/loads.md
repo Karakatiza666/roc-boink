@@ -113,7 +113,7 @@ One `{#await projects}` also mounts `user`. A key that is `Idle`, such as `users
 | `c.remove(key)`, `c.remove_if(f)` | Removes entries |
 | `c.cancel(key)` | The result of the running load is ignored |
 
-A value that gets older while it is shown does not load again by itself. To refresh on focus, write `<boink:window event="focus" on={|_| users = users.recheck()} />`.
+A value that gets older while it is shown does not load again by itself. To refresh on focus on the web and DVUI, write `<boink:window event="focus" on={|_| users = users.recheck()} />`.
 
 A key can be a number, `Str`, `Bool`, a tag, or a record or list of these. Do not use a float, and do not put a token in a key, because the key is printed in the page.
 

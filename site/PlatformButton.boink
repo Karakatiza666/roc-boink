@@ -1,0 +1,29 @@
+<script lang="roc" component>
+import Menus
+import PlatformName
+import Search
+
+# The heading of the list of pages: the name of the platform. It is a second button of the Docs menu,
+# which stands in the header (SiteHeader.boink) and has the timers of the hover.
+#
+# From 800px the name is right under the header, where the menu comes down. The open menu goes under
+# the name, so the pointer stays on the button and a click after a hover does not land in the menu.
+# Below 800px the menu covers the name, so there the pointer does not open it: a click that follows
+# would hit a row. Only the `<span>` over the name takes the hover, and it is not there below 800px.
+#
+# A click moves the focus to the first row. The rows do not follow this button in the document, and the
+# header can be out of view: the focus scrolls the menu into view.
+## An empty `name` stands for the chosen platform.
+Props : { name : Str }
+Binds : { menus : Menus.State, search : Search.State }
+</script>
+
+<h2 class="pt-4 text-head font-bold tracking-[-.02em] mid:pt-0 mid:pb-4">
+	<button type="button" id="platform-button" aria-expanded={menus.shown == Docs} aria-controls="docs-menu"
+		class={"relative text-left hover:no-underline ${if menus.shown == Docs "mid:z-31 mid:text-on" else ""}"}
+		onclick={|e| {
+			menus = Menus.click(menus, PlatformName, e.kind)
+			search = Search.hide(search)
+		}}>{#if name == ""}<PlatformName />{:else}{name}{/if}<span aria-hidden="true" class="absolute inset-0 max-mid:hidden" onhover={|over| menus = Menus.hover_button(menus, PlatformName, over)}></span></button>
+	<boink:effect do={|ctx| if menus.enter { ctx.focus!("#docs-menu a") }} />
+</h2>

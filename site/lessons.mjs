@@ -8,6 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { docsPages } from './nav.mjs';
 
 // The sections of GUIDE.md and RECIPES.md that a page of the docs covers. A link of a lesson goes to
 // that page when it is written, and to the section on GitHub before.
@@ -206,9 +207,7 @@ const article = [
 // `written`: the ids of the pages of the docs that have a file. Gives the texts, for the colours of their samples.
 export function makeLessons({ root, repo, write, colour, written }) {
   const all = lessons();
-  const pages = new Map();
-  let group;
-  for (const [, slug, page, title] of readFileSync('Nav.roc', 'utf8').matchAll(/^\t\t\tslug: "([^"]+)"|\("([^"]+)", "([^"]+)"\)/gm)) slug ? (group = slug) : pages.set(`${group}/${page}`, title);
+  const pages = new Map(docsPages().map(({ id, title }) => [id, title]));
   for (const page of Object.values(covered).flatMap(Object.values)) if (!pages.has(page)) throw new Error(`lessons.mjs: Nav.roc has no page ${page}`);
   const texts = all.map((lesson) => {
     if (!existsSync(path.join(root, lesson.dir, 'README.md'))) throw new Error(`Nav.roc: ${lesson.dir} has no README.md`);

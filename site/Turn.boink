@@ -3,38 +3,46 @@ import Nav
 import Site
 
 # Previous, next and the source of the page. From 1360px the two are the halves of the text column.
-# The order is that of the sidebar. On a shared page the page before the first shared one is the last
-# of the chosen platform, so there is one link for each, and CSS shows one.
+# The order is that of the sidebar. The neighbors of a shared page can differ by platform: then there are
+# several links, and CSS shows the one of the chosen platform. A page that the platform does not have
+# (`without` in Nav.roc) has none.
 Props : { page : Str }
 
-Link : { key : Str, of : Str, entry : Nav.Entry }
+Link : { of : Str, entry : Nav.Entry }
 
-## The links of one side. `of` is the platform that a link is for, `""` for each.
+## The links of one side. `of` has the platforms that a link is for, `""` for each reader of the page.
 links : Str, [Before, After] -> List(Link)
 links = |page, side| {
-	found = |chosen| {
-		both = Nav.beside(page, chosen)
-		match side {
-			Before => both.before
-			After => both.after
-		}
-	}
-	link = |of, e| { key: "${of} ${e.group}/${e.slug}", of, entry: e }
 	group = Nav.page(page).group
-	if group != Nav.shared {
-		found(group).map(|e| link("", e))
-	} else {
-		# What is the same for each platform is one link.
-		each = Nav.platforms.join_map(|p| found(p.slug).map(|e| link(p.slug, e)))
-		if each.all(|l| l.entry.group == Nav.shared) each.take_first(1).map(|l| link("", l.entry)) else each
-	}
+	slugs = if (group == Nav.shared) Nav.platforms.map(|p| p.slug) else [group]
+	found = slugs.join_map(
+		|slug| {
+			both = Nav.beside(page, slug)
+			entries = match side {
+				Before => both.before
+				After => both.after
+			}
+			entries.map(|entry| { slug, entry })
+		},
+	)
+	# Platforms with the same neighbor share a link.
+	found.fold(
+		[],
+		|kept, { entry, slug: _ }|
+			if kept.any(|l| l.entry.id == entry.id) {
+				kept
+			} else {
+				of = found.keep_if(|f| f.entry.id == entry.id).map(|f| f.slug)
+				kept.append({ of: if (of.len() == slugs.len()) "" else Str.join_with(of, " "), entry })
+			},
+	)
 }
 </script>
 
-<nav class="col-[1/-1] row-start-5 grid grid-cols-subgrid gap-y-6 pt-14 pb-[72px] mid:col-[4/-1] mid:row-start-3 wide:col-[3/-1]" aria-label="Previous and next page">
+<nav class="col-[1/-1] row-start-6 grid grid-cols-subgrid gap-y-6 pt-14 pb-[72px] mid:col-[4/-1] mid:row-start-4 wide:col-[3/-1]" aria-label="Previous and next page">
 	<div class="contents wide:col-[1/9] wide:ml-[184px] wide:grid wide:grid-cols-2 wide:gap-x-6">
-		{#each links(page, Before) as l (l.key)}<a data-for={l.of} class="col-[1/3] row-start-1 border-t border-rule pt-[7px] mid:col-[1/4] wide:col-[1]" href={Site.url(l.entry.path)}><span class="block text-small">Previous</span><span class="block text-head leading-8 font-bold tracking-[-.02em]">{l.entry.title}</span></a>{/each}
-		{#each links(page, After) as l (l.key)}<a data-for={l.of} class="col-[3/5] row-start-1 border-t border-rule pt-[7px] mid:col-[4/7] mid:text-right wide:col-[2]" href={Site.url(l.entry.path)}><span class="block text-small">Next</span><span class="block text-head leading-8 font-bold tracking-[-.02em]">{l.entry.title}</span></a>{/each}
+		{#each links(page, Before) as l (l.entry.id)}<a data-for={l.of} class="col-[1/3] row-start-1 border-t border-rule pt-[7px] mid:col-[1/4] wide:col-[1]" href={Site.url(l.entry.path)}><span class="block text-small">Previous</span><span class="block text-head leading-8 font-bold tracking-[-.02em]">{l.entry.title}</span></a>{/each}
+		{#each links(page, After) as l (l.entry.id)}<a data-for={l.of} class="col-[3/5] row-start-1 border-t border-rule pt-[7px] mid:col-[4/7] mid:text-right wide:col-[2]" href={Site.url(l.entry.path)}><span class="block text-small">Next</span><span class="block text-head leading-8 font-bold tracking-[-.02em]">{l.entry.title}</span></a>{/each}
 	</div>
 	<p class="col-[1/-1] border-t border-rule pt-[7px] text-small mid:col-[7/-1] wide:col-[9/-1]"><a class="text-here underline decoration-1 underline-offset-4 hover:decoration-2" href="{Site.repo}/edit/master/site/{Nav.file(page)}">Edit on GitHub</a></p>
 </nav>

@@ -354,4 +354,4 @@ A **task** is a function that can wait. There are two ways to start one here:
 
 `tick!` may write only `left_s`, which `at={left_s}` names. `save!` gets `io : Io(Model)` and writes the model with `io.write!`. `io.defer!` runs when the task ends, however it ends, so the button cannot stay disabled.
 
-See [tasks and owners](/docs/dvui/tasks). Then make your app testable with [Testing](/docs/dvui/testing).
+See [tasks](/docs/boink/tasks), and [files and programs](/docs/dvui/system) for what a task can do on a computer. Then make your app testable with [test scripts](/docs/dvui/testing).

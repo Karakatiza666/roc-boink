@@ -95,4 +95,4 @@ A slot can be among the children of an element, or be the whole body of a block.
 | `RENDER` | `{#render}` with markup before `{:else}`, or with no `{:else}` |
 | `WRITE` | A handler writes a slot argument |
 
-Slots work on the web, Blitz, DVUI and macOS.
+Slots work the same on every platform.

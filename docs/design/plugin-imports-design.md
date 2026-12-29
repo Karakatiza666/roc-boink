@@ -19,7 +19,7 @@ A Roc plugin is a Roc package. A module of that package can have `import "file" 
 
 | What | Example | Where roc finds it |
 |---|---|---|
-| A local plugin package (path) | `md: "../../plugins/markdown-mermaid/main.roc"` (examples/docs_md/Build.roc) | The directory of that `main.roc`. In this repository every plugin of an example is outside the app directory |
+| A local plugin package (path) | `md: "../../plugins/markdown/main.roc"` (examples/docs_md/Build.roc) | The directory of that `main.roc`. In this repository every plugin of an example is outside the app directory |
 | A plugin package inside the app | `probe: "plugins/probe/main.roc"` (tests/boink/plugin_path/run.sh) | Below the app directory |
 | A URL plugin package | `md: "https://x.org/h.tar.zst"` (runner.zig test of `headerLocations`) | `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<hash>/` (on Windows `%LOCALAPPDATA%\roc\packages\<hash>` when `XDG_CACHE_HOME` is not set), where the hash is the file name less `.tar.zst` and less the text up to the last `-` (stage.zig `urlHash`, `cacheDir`) |
 | The plugin API package | `plugin: "../../packages/plugin/main.roc"`, or the release URL of `roc-boink-plugin-api` (GUIDE, Plugins) | As above, by kind |
@@ -138,7 +138,7 @@ C1 is the only usable option. A URL package that is not in roc's cache yet is do
 |---|---|
 | Links | The root is the real path of the package directory. Each import resolves name by name, as `plugin_path.resolve` does (`..` after a link is the parent of its target). A link out of the package is refused with the link text. roc refuses link entries in a downloaded bundle (2.4), so a link in a URL package can only be the cache directory itself (boink's keyed caches link `packages/<hash>` to `~/.cache/roc/packages/<hash>`): the real path handles that |
 | Path packages named by a URL package | Must resolve inside the URL package's directory, else refused. An honest bundle cannot have any other (2.4) |
-| Path packages named by a local package | Not limited. Each one is a package with its own root. The app author chose them, and examples use siblings (`markdown-mermaid` names `../markdown/main.roc`) |
+| Path packages named by a local package | Not limited. Each one is a package with its own root. The app author chose them, and the repository uses them (`plugins/markdown` names `../../packages/markdown/main.roc`) |
 | Windows | `textProblem` already refuses a `\`, a drive letter and an absolute path, on every system. roc refuses `C:/` too. A `\` that roc on Windows reads as a separator is therefore refused before roc runs. Case differences of paths on macOS and Windows: `under` compares bytes of real paths. To test when plugin-hosts brings those runners |
 | The runner key | `sources` resolves each package import through the same function. A refused file is not read: the build stops before the key. One function for both, so the key and the check cannot disagree |
 | Build.roc and the app's modules | Not limited. They are the app's code, like `app.roc`, which may import files outside the app today (examples/todomvc_l3/tests/TodoPage.roc imports `../../../tests/e2e/alloc_limits.txt`) |

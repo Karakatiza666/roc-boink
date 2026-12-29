@@ -1,5 +1,5 @@
 ---
-description: "Test a Boink app with expect and boink test, including its functions, its views with TestHost and browser specs."
+description: "Test a Boink app with expect and boink test: its functions, its views with TestHost, its tasks and the running app."
 ---
 
 A view is a function of the model, so most of an app can be tested without a browser. Write `expect` lines in the script of a template or in a Roc module, and run:
@@ -58,9 +58,15 @@ io = Io.scripted({ query: "roc" }, [
 
 A task is effectful, so call it from a Roc program with a `main!`, not from an `expect`. This `io` drops the writes of the task, so test what the task computes.
 
-## Test in a browser
+## Test the running app
 
-To control the app with Playwright or another tool, make the check build:
+| Platform | How |
+|---|---|
+| Web | Playwright or another tool, on the check build |
+| DVUI | [Test scripts](/docs/dvui/testing) that click and type. Every built app can run them |
+| Web, Blitz, DVUI, macOS | Specs, in a checkout of the repository. See [Specs](/docs/macos/specs) for an example on macOS |
+
+This makes the check build of a web app:
 
 ```sh
 boink build --check app.roc
@@ -68,4 +74,4 @@ boink build --check app.roc
 
 This build includes the render law check. So the tool can check after each step that the updated page equals a new render of the model.
 
-The repository of Boink also has **specs**: `.scm` files beside an app that click, type, stub HTTP and check the page. The specs run on the web, Blitz, DVUI, macOS and a test platform. Running them needs a checkout of the repository (`zig build spec-native`, `spec-web`). See `docs/BOINK_SPECS.md` there.
+**Specs** are `.scm` files beside an app that click, type, stub HTTP and check the page. The specs run on the web, Blitz, DVUI, macOS and a test platform. Running them needs a checkout of the repository (`zig build spec-native`, `spec-web`). See `docs/BOINK_SPECS.md` there.

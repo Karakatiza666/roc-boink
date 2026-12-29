@@ -511,7 +511,14 @@ check() { # [RELEASE_DIR]
 		"${p}_check" "$w/$p" "$home" "$url" "$core_url" "$html_url" || fails=$((fails + 1))
 	done
 	# The plugin platform: a plugin copy whose Build.roc names the plugin URLs.
-	local pf_url api_url
+	local web_url pf_url api_url
+	web_url=$(url_of roc-boink-web "$rel") || die "$rel/urls.txt has no roc-boink-web"
+	if export_bundle_check "$rel/${web_url##*/}"; then
+		echo "[release-platforms] web: the bundle holds the export host of each target"
+	else
+		echo "[release-platforms] FAIL: web: an export host of roc-boink-web"
+		fails=$((fails + 1))
+	fi
 	pf_url=$(url_of roc-boink-plugin "$rel") || die "$rel/urls.txt has no roc-boink-plugin"
 	api_url=$(url_of roc-boink-plugin-api "$rel") || die "$rel/urls.txt has no roc-boink-plugin-api"
 	mkdir -p "$w/plugin"
@@ -520,6 +527,13 @@ check() { # [RELEASE_DIR]
 		echo "[release-platforms] plugin: check_platform built the plugin runner of a plugin copy on the URLs from a fresh Roc cache"
 	else
 		echo "[release-platforms] FAIL: plugin: check_platform of roc-boink-plugin"
+		fails=$((fails + 1))
+	fi
+	# The other targets: the bundle holds their hosts, and roc links each runner from it.
+	if plugin_bundle_check "$rel/${pf_url##*/}" && plugin_cross_check "$w/plugin-home" "$w/plugin/app"; then
+		echo "[release-platforms] plugin: the bundle holds the host of each target, and roc links each runner from it"
+	else
+		echo "[release-platforms] FAIL: plugin: a target of roc-boink-plugin"
 		fails=$((fails + 1))
 	fi
 	tools_check "$rel" || fails=$((fails + 1))

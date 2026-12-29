@@ -1877,7 +1877,7 @@ boink tells each error at the `.md` file: `Intro.md:3:8` for a front matter valu
 
 ### A diagram
 
-Name `plugins/markdown-mermaid` in `Build.roc` (with `MarkdownMermaid.plugin`), then write a `mermaid` code block:
+The markdown plugin draws a `mermaid` code block as a diagram:
 
 ````markdown
 ```mermaid
@@ -1887,7 +1887,22 @@ flowchart LR
 ```
 ````
 
-Rules: [GUIDE.md](GUIDE.md#mermaid-diagrams).
+For a page with a dark theme, set the colors of the diagrams from the colors of the page, in its CSS:
+
+```css
+figure.mermaid {
+  --mermaid-background: var(--page);
+  --mermaid-node: var(--page);
+  --mermaid-border: var(--ink);
+  --mermaid-text: var(--ink);
+  --mermaid-line: var(--ink);
+  --mermaid-label: var(--page);
+  --mermaid-group: var(--panel);
+  --mermaid-note: var(--panel);
+}
+```
+
+Rules and the color names: [GUIDE.md](GUIDE.md#mermaid-diagrams).
 
 ## Outside this repo
 

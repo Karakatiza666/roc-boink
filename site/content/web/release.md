@@ -65,4 +65,4 @@ boink build --output=app.wasm app.roc
 boink site --wasm=app.wasm app.roc
 ```
 
-To start the app from your own page, see [SPA on the web platform](/docs/web/spa#your-own-page).
+To start the app from your own page, see [Single-page apps](/docs/web/spa#your-own-page).

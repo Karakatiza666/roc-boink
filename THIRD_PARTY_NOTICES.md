@@ -9,7 +9,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | A Boink web platform bundle (`roc-boink-web*`: `host.wasm`, `runtime.js`, Roc modules), or a web app built with it | Joy, roc-cloudflare-workers, Roc glue, Zig (with musl and LLVM compiler-rt), and stb_vorbis, dr_mp3 and dr_wav (in `audio.decode.wasm`, which a web app has only when it uses `core.Audio`) |
 | The `boink` command | Zig (with musl and LLVM compiler-rt); its archive has their texts in `licenses/boink/` |
 | The packages `roc-boink-core` and `roc-boink-html` | Joy |
-| The plugin platform `roc-boink-plugin` (`libhost.a`), or a plugin runner built with it | Zig (with musl and LLVM compiler-rt); the bundle has only these notices |
+| The plugin platform `roc-boink-plugin` (`libhost.a` per target, and the Windows import lib), or a plugin runner built with it | Zig (with musl and LLVM compiler-rt), mingw-w64 (the Windows import lib `kernel32.lib`); the bundle has only these notices, and the mingw-w64 text in `licenses/boink/` |
 | The boink tool platform `roc-boink-tool` (`libhost.a` per target, and the Windows import libs), or a boink built with it | Zig (with musl and LLVM compiler-rt), mingw-w64 (the Windows import libs `kernel32.lib` and `ntdll.lib`); the bundle has their texts in `licenses/boink/` |
 | The package `roc-boink-plugin-api` | none of its own |
 | The package `roc-boink-html-widgets` | none of its own (an app with it uses the two packages above) |
@@ -37,7 +37,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 
 A web app that you ship contains the platform, so ship these notices and `licenses/` with it. The Roc compiler also links its builtins into your app (Roc, below), and Roc downloads roc-websocket and any other package that an app header names.
 
-`packages/diagram` and `plugins/markdown-mermaid` (source only, in no release bundle) name the `mermaid` package of https://github.com/lukewilliamboswell/roc-graph-layout (UPL 1.0), which holds metrics of the Inter typeface (SIL Open Font License 1.1) and names its `layout` package (UPL 1.0) and roc-font (https://github.com/lukewilliamboswell/roc-font, UPL 1.0; it has Inter, Fira Code and Merriweather font files, each under the SIL Open Font License 1.1). Roc downloads them. A plugin runner or an app built with them contains that code and those metrics, so ship their license texts with it.
+`plugins/markdown` (source only, in no release bundle) names the package of https://github.com/Karakatiza666/mermaid-diagram (UPL 1.0; it holds metrics of the Inter typeface, SIL Open Font License 1.1). That package names the `mermaid` package of https://github.com/lukewilliamboswell/roc-graph-layout (UPL 1.0), which holds metrics of the Inter typeface (SIL Open Font License 1.1) and names its `layout` package (UPL 1.0) and roc-font (https://github.com/lukewilliamboswell/roc-font, UPL 1.0; it has Inter, Fira Code and Merriweather font files, each under the SIL Open Font License 1.1). Roc downloads them. A plugin runner or an app built with them contains that code and those metrics, so ship their license texts with it.
 
 ## Public Suffix List (Mozilla Public License 2.0)
 
@@ -323,9 +323,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## mingw-w64 (ZPL 2.1; the Windows import libraries of the boink tool platform)
+## mingw-w64 (ZPL 2.1; the Windows import libraries of the boink tool and plugin platforms)
 
-https://www.mingw-w64.org. The `kernel32.lib` and `ntdll.lib` of the x64win target of `roc-boink-tool` are made with Zig from the `.def` files of mingw-w64 that Zig ships (`lib/libc/mingw/lib-common/`). Copyright (c) 2009 - 2013 by the mingw-w64 project. License: the Zope Public License 2.1; the text is `zig/boink/licenses/mingw-w64-COPYING`, from Zig's `lib/libc/mingw/COPYING`.
+https://www.mingw-w64.org. The `kernel32.lib` and `ntdll.lib` of the x64win target of `roc-boink-tool`, and the `kernel32.lib` of the x64win target of `roc-boink-plugin`, are made with Zig from the `.def` files of mingw-w64 that Zig ships (`lib/libc/mingw/lib-common/`). Copyright (c) 2009 - 2013 by the mingw-w64 project. License: the Zope Public License 2.1; the text is `zig/boink/licenses/mingw-w64-COPYING`, from Zig's `lib/libc/mingw/COPYING`.
 
 ## tree-sitter (MIT)
 

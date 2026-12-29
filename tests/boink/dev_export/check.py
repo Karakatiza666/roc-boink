@@ -217,6 +217,6 @@ with open(build_roc, "w") as h:
 d = Dev(BOINK_EXPORT="0")
 check(d.get("/site/docs/intro") == d.get("/site/") and "data-boink-static" not in d.get("/site/")[1], "none: the empty page for each URL")
 m = d.next(lambda: edit(doc, "<h1>", "<h1 id=\"t\">"))
-check(m[0] == "reload" and d.log.count("exports on x86_64 Linux only") == 1, "none: one note", (m, d.log))
+check(m[0] == "reload" and d.log.count("has no export program for this system") == 1, "none: one note", (m, d.log))
 d.end()
 sys.exit(1 if fails else 0)

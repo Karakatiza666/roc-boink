@@ -59,7 +59,7 @@ boink reserves the name `pages` in a page, also without export. In a page with n
 
 A page is rendered as a server renders it: `init`, then one render. Effects do nothing. A load or an `{#await}` shows its pending part, and `<boink:effect>` and `<boink:every>` do not run. Stored values, the time and the window size are not known, so the file has the first state. When the app starts, it corrects what differs, and the user may see the change. A page that crashes stops the build.
 
-The `<head>` of each file has the page's [`<boink:title>`](/docs/boink/boink-title) and the `<meta>` and `<link>` elements of its [`<boink:head>`](/docs/boink/boink-head). With `origin`, each page also has a canonical link, and the site has `sitemap.xml` with one line for each rendered page. A canonical link or a `www/sitemap.xml` of your own replaces the generated one.
+The `<head>` of each file has the page's [`<boink:title>`](/docs/boink/boink-title) and the `<meta>` and `<link>` elements of its [`<boink:head>`](/docs/web/boink-head). With `origin`, each page also has a canonical link, and the site has `sitemap.xml` with one line for each rendered page. A canonical link or a `www/sitemap.xml` of your own replaces the generated one.
 
 ## What stays out of the program
 

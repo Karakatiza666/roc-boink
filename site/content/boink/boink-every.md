@@ -56,4 +56,4 @@ A missing attribute, an `ms` that is not a whole number, or children give the er
 
 `<boink:every>` works on every platform. A server render and a static export do not run it. On a phone, a page below another page of the [stack](/docs/mobile/stack) stays mounted, so its timer continues to run.
 
-Do not use it to move something on the screen. For that, use [`<boink:frame>`](/docs/boink/boink-frame) or a CSS animation. For work that waits between steps, a loop in a [`<boink:effect>`](/docs/boink/boink-effect) can fit better.
+Do not use it to move something on the screen. For that, use [transitions](/docs/boink/transition). The web, Blitz and DVUI also have [`<boink:frame>`](/docs/boink/boink-frame). For work that waits between steps, a loop in a [`<boink:effect>`](/docs/boink/boink-effect) can fit better.

@@ -7,7 +7,7 @@
 //!
 //! | Message      | When                                                                         |
 //! |--------------|------------------------------------------------------------------------------|
-//! | EXPORT PAGE  | a value of `pages` whose URL is another page's, is there two times, or cannot be a file |
+//! | EXPORT PAGE  | a value of `pages` whose URL is another page's, is there two times, or cannot be a file; two URLs whose file names are one on a system that does not tell upper from lower case; a name that Windows cannot hold |
 //! | EXPORT CRASH | the render of a page crashes, or takes longer than `Options.time_ms`           |
 //! | EXPORT TEXT  | a placeholder is left in a page (statichtml.zig `expand`): a fault of boink    |
 //!
@@ -111,10 +111,13 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
         try err.print(a, "boink: cannot start the export program {s}: {s}\n", .{ o.exe, @errorName(e) });
         return null;
     };
-    // It has nothing to save, so it needs no word to end.
-    defer p.child.kill(io);
     p.mr.init(a, io, p.buf.toStreams(), &.{ p.child.stdout.?, p.child.stderr.? });
-    defer p.mr.deinit();
+    // It has nothing to save, so it needs no word to end. The kill comes first: on Windows
+    // `deinit` waits for the reads of a live program, and they end only when it ends.
+    defer {
+        p.child.kill(io);
+        p.mr.deinit();
+    }
     const say = struct {
         fn f(al: Allocator, ioo: Io, e: *std.ArrayList(u8), opt: Options, page: []const u8, title: []const u8, text: []const u8) !void {
             const file = if (page.len == 0) app_pathm.name else try std.fmt.allocPrint(al, "{s}/Page.boink", .{page});
@@ -171,11 +174,15 @@ const no_text = "boink did not find the text of a static part of the page, so it
 
 const Problem = struct { page: []const u8, text: []const u8 };
 
-/// The pages whose URL cannot be a file of its own, and `path` of the others.
+/// A file or directory of the site, as the page `page` needs it.
+const Claim = struct { name: []const u8, is_file: bool, page: *const Page };
+
+/// The pages whose URL cannot be a file of its own, and `path` of the others. The answer is the
+/// same on each system: a site that Linux can hold and macOS or Windows cannot is refused too.
 fn check(a: Allocator, pages: []Page) ![]const Problem {
     var out: std.ArrayList(Problem) = .empty;
-    // The page of each file, as `sitePaths` gives them.
-    var files: std.StringHashMapUnmanaged(*const Page) = .empty;
+    // Each file and directory of the pages before, by `foldCase` of its path.
+    var claims: std.StringHashMapUnmanaged(Claim) = .empty;
     next: for (pages) |*p| {
         const l = p.at;
         const what = if (l.value.len == 0) "This page" else try std.fmt.allocPrint(a, "The value `{s}` of `pages`", .{l.value});
@@ -187,27 +194,47 @@ fn check(a: Allocator, pages: []Page) ![]const Problem {
             continue;
         }
         p.path = (try filePath(a, l.url)) orelse {
-            try out.append(a, .{ .page = l.page, .text = try std.fmt.allocPrint(a, "{s} has the URL {s}, which cannot be the name of a file: a segment is empty, `.` or `..`, has a `/`, a `\\` or a control character, or is longer than 200 bytes.", .{ what, l.url }) });
+            try out.append(a, .{ .page = l.page, .text = try std.fmt.allocPrint(a, "{s} has the URL {s}, which cannot be the name of a file: a segment is empty, `.` or `..`, has a `/` or a DEL character, or is longer than 200 bytes.", .{ what, l.url }) });
             continue;
         };
-        for (try sitePaths(a, p.path)) |f| {
-            const got = try files.getOrPut(a, f);
-            if (!got.found_existing) {
-                got.value_ptr.* = p;
-                continue;
-            }
-            const q = got.value_ptr.*.at;
-            try out.append(a, .{ .page = l.page, .text = if (std.mem.eql(u8, q.url, l.url))
-                try std.fmt.allocPrint(a, "{s} has the URL {s}, and so has the value `{s}`. Give each URL one time.", .{ what, l.url, q.value })
-            else
-                try std.fmt.allocPrint(a, "{s} has the URL {s}, whose file {s} is the file of {s}. Rename one of them.", .{ what, l.url, f, q.url }) });
+        var segments = std.mem.splitScalar(u8, std.mem.trimStart(u8, l.url, "/"), '/');
+        while (segments.next()) |seg| if (try windowsRefusal(a, std.Uri.percentDecodeInPlace(try a.dupe(u8, seg)))) |why| {
+            try out.append(a, .{ .page = l.page, .text = try std.fmt.allocPrint(a, "{s} has the URL {s}, whose part `{s}` cannot be a file name on Windows: {s}. Change the value or rename the route.", .{ what, l.url, seg, why }) });
             continue :next;
+        };
+        for (try sitePaths(a, p.path)) |f| {
+            var end: usize = 0;
+            while (end < f.len) : (end += 1) {
+                end = std.mem.indexOfScalarPos(u8, f, end, '/') orelse f.len;
+                const new: Claim = .{ .name = f[0..end], .is_file = end == f.len, .page = p };
+                const got = try claims.getOrPut(a, try foldCase(a, new.name));
+                if (!got.found_existing) {
+                    got.value_ptr.* = new;
+                    continue;
+                }
+                const old = got.value_ptr.*;
+                const same_name = std.mem.eql(u8, old.name, new.name);
+                // Pages share their directories.
+                if (same_name and !old.is_file and !new.is_file) continue;
+                const q = old.page.at;
+                const kind = if (new.is_file) "file" else "directory";
+                const old_kind = if (old.is_file) "file" else "directory";
+                try out.append(a, .{ .page = l.page, .text = if (std.mem.eql(u8, q.url, l.url))
+                    try std.fmt.allocPrint(a, "{s} has the URL {s}, and so has the value `{s}`. Give each URL one time.", .{ what, l.url, q.value })
+                else if (!same_name)
+                    try std.fmt.allocPrint(a, "{s} has the URL {s}, whose {s} {s} differs only in case from the {s} {s} of {s}. macOS and Windows take them for one name. Rename one of them.", .{ what, l.url, kind, new.name, old_kind, old.name, q.url })
+                else if (old.is_file and new.is_file)
+                    try std.fmt.allocPrint(a, "{s} has the URL {s}, whose file {s} is the file of {s}. Rename one of them.", .{ what, l.url, new.name, q.url })
+                else
+                    try std.fmt.allocPrint(a, "{s} has the URL {s}, whose {s} {s} is a {s} of {s}. One name cannot be both. Rename one of them.", .{ what, l.url, kind, new.name, old_kind, q.url }) });
+                continue :next;
+            }
         }
     }
     return out.items;
 }
 
-/// `/docs/a%20b` as a path of files: `docs/a b`. Null: a segment cannot be a name.
+/// `/docs/a%20b` as a path of files: `docs/a b`. Null: a segment cannot be a name on any system.
 fn filePath(a: Allocator, url: []const u8) !?[]const u8 {
     if (std.mem.eql(u8, url, "/")) return "";
     var o: std.ArrayList(u8) = .empty;
@@ -215,9 +242,40 @@ fn filePath(a: Allocator, url: []const u8) !?[]const u8 {
     while (it.next()) |seg| {
         const name = std.Uri.percentDecodeInPlace(try a.dupe(u8, seg));
         if (name.len == 0 or name.len > 200 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return null;
-        for (name) |c| if (c < 0x20 or c == 0x7f or c == '/' or c == '\\') return null;
+        for (name) |c| if (c == 0x7f or c == '/') return null;
         if (o.items.len > 0) try o.append(a, '/');
         try o.appendSlice(a, name);
+    }
+    return o.items;
+}
+
+const windows_devices = [_][]const u8{ "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
+
+/// Why Windows cannot hold a file or directory of this name; null: it can.
+fn windowsRefusal(a: Allocator, name: []const u8) !?[]const u8 {
+    if (!std.unicode.utf8ValidateSlice(name)) return "it is not UTF-8";
+    for (name) |c| {
+        if (c < 0x20) return "it has a control character";
+        if (std.mem.indexOfScalar(u8, "<>:\"|?*\\", c) != null) return try std.fmt.allocPrint(a, "it has the character `{c}`", .{c});
+    }
+    if (std.mem.endsWith(u8, name, " ")) return "it ends with a space";
+    if (std.mem.endsWith(u8, name, ".")) return "it ends with a dot";
+    // A device name stays one with an extension, and with spaces before it: `nul .txt`.
+    const stem = std.mem.trimEnd(u8, name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len], " ");
+    for (windows_devices) |device| if (std.ascii.eqlIgnoreCase(stem, device)) return try std.fmt.allocPrint(a, "{s} is the name of a device", .{device});
+    return null;
+}
+
+/// A path (UTF-8) with each character in upper case, by the table of NTFS that Zig's std has:
+/// two names that are equal here are one file on Windows and on a usual macOS disk.
+fn foldCase(a: Allocator, path: []const u8) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var it = std.unicode.Utf8View.initUnchecked(path).iterator();
+    while (it.nextCodepoint()) |c| {
+        const upper: u21 = if (c <= std.math.maxInt(u16)) std.os.windows.toUpperWtf16(@intCast(c)) else c;
+        var bytes: [4]u8 = undefined;
+        const n = std.unicode.wtf8Encode(upper, &bytes) catch unreachable;
+        try o.appendSlice(a, bytes[0..n]);
     }
     return o.items;
 }
@@ -622,6 +680,60 @@ test "export: the files of the URLs, and each EXPORT PAGE" {
         try testing.expectEqual(@as(usize, 1), got.len);
         try has(got[0].text, c.text);
     }
+}
+
+test "export: URLs whose files are one without regard to case, and a file that is a directory" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { urls: [2][]const u8, text: []const u8 }{
+        .{ .urls = .{ "/about", "/About" }, .text = "has the URL /About, whose file About.html differs only in case from the file about.html of /about." },
+        // Letters that are not ASCII.
+        .{ .urls = .{ "/%C3%BCber", "/%C3%9Cber" }, .text = "whose file Über.html differs only in case from the file über.html" },
+        // Two directories: one on macOS, two on Linux.
+        .{ .urls = .{ "/docs/a", "/Docs/b" }, .text = "whose directory Docs differs only in case from the directory docs of /docs/a." },
+        .{ .urls = .{ "/a.html", "/A" }, .text = "whose file A.html differs only in case from the directory a.html of /a.html." },
+        .{ .urls = .{ "/a.html/x", "/A" }, .text = "whose file A.html differs only in case from the directory a.html" },
+        .{ .urls = .{ "/a.html", "/a" }, .text = "whose file a.html is a directory of /a.html. One name cannot be both." },
+        .{ .urls = .{ "/a", "/a.html" }, .text = "whose directory a.html is a file of /a." },
+        .{ .urls = .{ "/", "/INDEX" }, .text = "whose file INDEX.html differs only in case from the file index.html of /." },
+    };
+    for (cases) |c| {
+        const got = try check(a, try testPages(a, &.{ .{ .url = c.urls[0] }, .{ .url = c.urls[1] } }));
+        try testing.expectEqual(@as(usize, 1), got.len);
+        try has(got[0].text, c.text);
+    }
+    // One directory for two pages, and names that only look alike.
+    const good = try testPages(a, &.{ .{ .url = "/docs" }, .{ .url = "/docs/a" }, .{ .url = "/docs/b" }, .{ .url = "/u" }, .{ .url = "/%C3%BC" } });
+    try testing.expectEqual(@as(usize, 0), (try check(a, good)).len);
+}
+
+test "export: names that Windows cannot hold" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bad = [_][2][]const u8{
+        .{ "a<", "it has the character `<`" },           .{ "a>", "it has the character `>`" },
+        .{ "a:b", "it has the character `:`" },          .{ "a\"b", "it has the character `\"`" },
+        .{ "a|b", "it has the character `|`" },          .{ "a?", "it has the character `?`" },
+        .{ "a*", "it has the character `*`" },           .{ "a\\b", "it has the character `\\`" },
+        .{ "a\x00", "it has a control character" },      .{ "\x1f", "it has a control character" },
+        .{ "a ", "it ends with a space" },               .{ "a.", "it ends with a dot" },
+        .{ "a\xff", "it is not UTF-8" },                 .{ "con", "CON is the name of a device" },
+        .{ "Prn.txt", "PRN is the name of a device" },   .{ "AUX.tar.gz", "AUX is the name of a device" },
+        .{ "nul .txt", "NUL is the name of a device" },  .{ "com1", "COM1 is the name of a device" },
+        .{ "Com9.log", "COM9 is the name of a device" }, .{ "lpt1", "LPT1 is the name of a device" },
+        .{ "LpT9", "LPT9 is the name of a device" },
+    };
+    for (bad) |b| try testing.expectEqualStrings(b[1], (try windowsRefusal(a, b[0])).?);
+    for ([_][]const u8{ "", "a b.c", ".a", "console", "com0", "com10", "lpt", "a.con", "é!#$%&'()+,;=@[]^`{}~-_" }) |name|
+        try testing.expectEqual(@as(?[]const u8, null), try windowsRefusal(a, name));
+    // In a URL: the part is shown as the URL has it.
+    const got = try check(a, try testPages(a, &.{ .{ .url = "/docs/a%3Ab/c" }, .{ .url = "/nul" }, .{ .url = "/x%20/y" } }));
+    try testing.expectEqual(@as(usize, 3), got.len);
+    try has(got[0].text, "has the URL /docs/a%3Ab/c, whose part `a%3Ab` cannot be a file name on Windows: it has the character `:`.");
+    try has(got[1].text, "whose part `nul` cannot be a file name on Windows: NUL is the name of a device.");
+    try has(got[2].text, "whose part `x%20` cannot be a file name on Windows: it ends with a space.");
 }
 
 test "export: the pattern of the URLs with a file" {

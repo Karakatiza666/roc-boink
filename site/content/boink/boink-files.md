@@ -30,7 +30,7 @@ init! = |_args, _ctx| { count: 0 }
 | `<script lang="roc">` | Imports, types, constants and functions |
 | `<script public lang="roc">` | What other files can use. Most files have none |
 | Markup | Elements, [blocks](/docs/boink/if) such as `{#if}`, and Roc expressions in `{...}` |
-| `<style>` | CSS, inside the root element. See [CSS](/docs/boink/css) |
+| `<style>` | CSS, inside the root element. On the web and Blitz only. See [CSS on the web](/docs/web/css) and [on Blitz](/docs/blitz/css) |
 
 The markup has one root element. Two elements side by side at the top are the error `ONE ROOT`. Put an element around them.
 

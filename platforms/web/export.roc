@@ -35,10 +35,26 @@ platform ""
 	}
 	targets: {
 		inputs_dir: "targets/export/",
-		# The plugin platform's host (`zig build export-host`): no C library, one static
-		# executable. x86_64 Linux only, as there.
+		# The plugin platform's host (`zig build export-host`): no C library, one executable.
+		# The targets and inputs are those of platforms/plugin/main.roc.
 		x64musl: {
 			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+		arm64musl: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+		x64mac: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+		arm64mac: {
+			inputs: ["libhost.a", app],
+			output: Exe,
+		},
+		x64win: {
+			inputs: ["libhost.a", app, "kernel32.lib"],
 			output: Exe,
 		},
 	}
