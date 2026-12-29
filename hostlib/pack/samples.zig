@@ -3,6 +3,8 @@
 const std = @import("std");
 const pack = @import("pack.zig");
 const picture_write = @import("picture_write.zig");
+const mesh = @import("mesh.zig");
+const motion = @import("motion.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Sample = struct {
@@ -16,6 +18,8 @@ pub fn make(arena: Allocator) ![]Sample {
     var all: std.ArrayList(Sample) = .empty;
     try addBytes(arena, &all);
     try addPictures(arena, &all);
+    try addMeshes(arena, &all);
+    try addMotion(arena, &all);
     return all.items;
 }
 
@@ -93,4 +97,193 @@ fn addPictures(arena: Allocator, all: *std.ArrayList(Sample)) !void {
         for (0..p.levels) |l| size += @as(usize, @max(1, p.width >> @intCast(l))) * @max(1, p.height >> @intCast(l)) * 4;
         try all.append(arena, .{ .name = p.name, .slice = slice, .size = size });
     }
+}
+
+fn put(comptime T: type, row: []u8, at: usize, v: T) void {
+    std.mem.writeInt(T, row[at..][0..@sizeOf(T)], v, .little);
+}
+fn snorm(x: f64) i16 {
+    return @intFromFloat(@round(std.math.clamp(x, -1, 1) * 32767));
+}
+
+/// The rows of a pack: vertices, skinned vertices, indices.
+pub const Blocks = [3][]const u8;
+
+fn vertex(row: []u8, p: [3]f64, n: [3]f64, uv: [2]f64) void {
+    for (p, 0..) |x, i| put(i16, row, 2 * i, snorm(x));
+    put(u16, row, 6, 0);
+    const sum = @abs(n[0]) + @abs(n[1]) + @abs(n[2]);
+    var o: [2]f64 = .{ n[0] / sum, n[1] / sum };
+    if (n[2] < 0) o = .{ std.math.copysign(1 - @abs(o[1]), o[0]), std.math.copysign(1 - @abs(o[0]), o[1]) };
+    for (0..2) |i| {
+        put(i16, row, 8 + 2 * i, snorm(o[i]));
+        put(u16, row, 12 + 2 * i, @intFromFloat(@round(std.math.clamp(uv[i], 0, 1) * 65535)));
+    }
+    put(u32, row, 16, 0xffff_ffff);
+}
+
+fn listed(arena: Allocator, tri: []const u32) ![]u8 {
+    const out = try arena.alloc(u8, tri.len * 4);
+    for (tri, 0..) |v, i| put(u32, out, 4 * i, v);
+    return out;
+}
+
+/// A ball with smooth normals, a seam of the texture and poles.
+pub fn ball(arena: Allocator, columns: u32, rows: u32) !Blocks {
+    const v = try arena.alloc(u8, 20 * (columns + 1) * (rows + 1));
+    var tri: std.ArrayList(u32) = .empty;
+    for (0..rows + 1) |y| for (0..columns + 1) |x| {
+        const u = @as(f64, @floatFromInt(x)) / @as(f64, @floatFromInt(columns));
+        const w = @as(f64, @floatFromInt(y)) / @as(f64, @floatFromInt(rows));
+        const a = 2 * std.math.pi * u;
+        const b = std.math.pi * w;
+        const n = [3]f64{ @cos(a) * @sin(b), @cos(b), @sin(a) * @sin(b) };
+        const at: u32 = @intCast(y * (columns + 1) + x);
+        vertex(v[20 * at ..][0..20], .{ n[0] * 0.9, n[1] * 0.9, n[2] * 0.9 }, n, .{ u, w });
+        if (x < columns and y < rows) try tri.appendSlice(arena, &.{ at, at + 1, at + columns + 1, at + 1, at + columns + 2, at + columns + 1 });
+    };
+    return .{ v, "", try listed(arena, tri.items) };
+}
+
+/// Models of each sort: smooth, with hard edges, without order, with edges that more than two triangles
+/// share, with vertices and triangles that nobody sees, and with a skin.
+pub fn meshes(arena: Allocator, random: std.Random, round: usize) !struct { Blocks, []mesh.Model } {
+    var rows: [2]std.ArrayList(u8) = .{ .empty, .empty };
+    var tri: std.ArrayList(u8) = .empty;
+    const models = try arena.alloc(mesh.Model, round % 5);
+    for (models, 0..) |*m, i| {
+        const pool: usize = @intFromBool((round + i) % 3 == 1);
+        const stride: usize = if (pool == 1) 28 else 20;
+        var list: std.ArrayList(u32) = .empty;
+        const before = rows[pool].items.len;
+        const shape = random.uintLessThan(u8, 4);
+        if (shape < 2) {
+            const b = try ball(arena, random.intRangeAtMost(u32, 3, 14), random.intRangeAtMost(u32, 2, 9));
+            for (0..b[0].len / 20) |k| {
+                const row = try rows[pool].addManyAsSlice(arena, stride);
+                @memset(row, 0);
+                @memcpy(row[0..20], b[0][20 * k ..][0..20]);
+            }
+            for (0..b[2].len / 12) |k| {
+                // Some holes, some triangles twice, and some the other way round.
+                const t = b[2][12 * k ..][0..12];
+                const read = [3]u32{ std.mem.readInt(u32, t[0..4], .little), std.mem.readInt(u32, t[4..8], .little), std.mem.readInt(u32, t[8..12], .little) };
+                const what = if (shape == 0) 9 else random.uintLessThan(u8, 12);
+                if (what == 0) continue;
+                try list.appendSlice(arena, &read);
+                if (what == 1) try list.appendSlice(arena, &read);
+                if (what == 2) try list.appendSlice(arena, &.{ read[0], read[2], read[1] });
+            }
+        } else {
+            // Any triangles between places on a coarse grid.
+            const n = random.intRangeAtMost(u32, 1, 60);
+            for (0..n) |_| {
+                const row = try rows[pool].addManyAsSlice(arena, stride);
+                @memset(row, 0);
+                var p: [3]f64 = undefined;
+                for (&p) |*x| x.* = @as(f64, @floatFromInt(random.intRangeAtMost(i32, -2, 2))) / 2;
+                vertex(row, p, .{ random.float(f64) - 0.5, random.float(f64) - 0.5, random.float(f64) - 0.5001 }, .{ random.float(f64), random.float(f64) });
+                put(u16, row, 6, random.uintLessThan(u16, 3));
+                if (shape == 3) put(u32, row, 16, random.int(u32));
+            }
+            for (0..random.uintAtMost(usize, 3 * n)) |_| try list.append(arena, random.uintLessThan(u32, n));
+            while (list.items.len % 3 != 0) _ = list.pop();
+        }
+        if (pool == 1) for (0..(rows[1].items.len - before) / 28) |k| {
+            const row = rows[1].items[before + 28 * k ..][0..28];
+            const w = random.uintAtMost(u8, 255);
+            const third = random.uintAtMost(u8, 255 - w);
+            row[20..28].* = .{ @intCast(k % 7), random.uintLessThan(u8, 9), @intCast(9 + k % 3), 12, 255 - w - third, w, third, 0 };
+        };
+        m.* = .{
+            .vertices = @intCast((rows[pool].items.len - before) / stride),
+            .indices = @intCast(list.items.len),
+            .skinned = pool == 1,
+            .ordered = random.uintLessThan(u8, 4) == 0,
+            .grid = random.uintAtMost(u4, 4),
+            .normal_bits = random.intRangeAtMost(u5, 6, 12),
+            .u_bits = random.intRangeAtMost(u5, 6, 16),
+            .v_bits = random.intRangeAtMost(u5, 6, 16),
+            .aspect = random.intRangeAtMost(u32, 32, 2048),
+        };
+        try tri.appendSlice(arena, try listed(arena, list.items));
+    }
+    return .{ .{ rows[0].items, rows[1].items, tri.items }, models };
+}
+
+fn addMeshes(arena: Allocator, all: *std.ArrayList(Sample)) !void {
+    var prng: std.Random.DefaultPrng = .init(5);
+    for ([_]usize{ 4, 9, 14 }) |round| {
+        const source, const models = try meshes(arena, prng.random(), round);
+        const z = try pack.packMesh(arena, source[0], source[1], source[2], models);
+        for ([3]mesh.Range{ z.vertices, z.skinned, z.indices }, source, [3][]const u8{ "mesh-vertices", "mesh-skinned", "mesh-indices" }) |r, block, name| {
+            if (r.len > 0) try all.append(arena, .{ .name = name, .slice = z.bytes[r.at..][0..r.len], .size = block.len });
+        }
+    }
+}
+
+pub const Figure = struct {
+    keys: []const u8,
+    joints: []const u8,
+    skinned: []const u8,
+    models: []const motion.Model,
+    clips: []const motion.Clip,
+};
+
+/// An arm of five joints with a skin, and clips: one that loops, one with full turns, one with jumps and
+/// scales, one of a single pose.
+pub fn figure(arena: Allocator, round: usize) !Figure {
+    const count = 5;
+    var prng: std.Random.DefaultPrng = .init(round);
+    const random = prng.random();
+    const joints = try arena.alloc(u8, 64 * count);
+    @memset(joints, 0);
+    for (0..count) |j| {
+        const row = joints[64 * j ..][0..64];
+        put(u32, row, 4, if (j == 0) 0xffff_ffff else @intCast(if (j == 4) 1 else j - 1));
+        for ([8]f32{ 1, 0, 0, 0, 1, 0, -0.4 * @as(f32, @floatFromInt(j)), 0 }, 0..) |x, i| put(u32, row, 8 + 4 * i, @bitCast(x));
+    }
+    const skinned = try arena.alloc(u8, 28 * 300);
+    for (0..300) |i| {
+        const row = skinned[28 * i ..][0..28];
+        const p = [3]f64{ random.float(f64) * 0.2 - 0.1, random.float(f64), random.float(f64) * 0.2 - 0.1 };
+        vertex(row, p, p, .{ 0, 0 });
+        const j: u8 = @intFromFloat(p[1] * 4);
+        const w = random.int(u8);
+        // The last joint has no skin.
+        row[20..28].* = .{ j, @min(j + 1, 3), 0, 0, w, 255 - w, 0, 0 };
+    }
+    const models = try arena.dupe(motion.Model, &.{.{ .first_vertex = 0, .vertices = 300, .first_joint = 0, .extent = 1.6 }});
+    const clips = try arena.dupe(motion.Clip, &.{
+        .{ .samples = 33, .joints = count, .first_joint = 0, .loops = true, .extent = 0.5 },
+        .{ .samples = 50, .joints = count, .first_joint = 0, .loops = true, .extent = 0.5 },
+        .{ .samples = @intCast(2 + 7 * round), .joints = count, .first_joint = 0, .loops = false, .extent = 0.7 },
+        .{ .samples = 1, .joints = count, .first_joint = 0, .loops = false, .extent = 0.5 },
+    });
+    var keys: std.ArrayList(u8) = .empty;
+    for (clips, 0..) |c, number| for (0..c.samples) |i| for (0..count) |j| {
+        const last: f64 = @floatFromInt(@max(1, c.samples - 1));
+        const t = 2 * std.math.pi * @as(f64, @floatFromInt(i % @max(1, c.samples - @intFromBool(c.loops)))) / last;
+        const s = @as(f64, @floatFromInt(j)) + 1;
+        const angle = switch (number) {
+            0 => 0.4 * @sin(t + s) + 0.05 * @sin(3 * t),
+            // A full turn has the other sign at its end.
+            1 => if (j == 2) t / 2 else 0,
+            else => if (random.uintLessThan(u8, 4) == 0) random.float(f64) * 3 else 0.2 * s,
+        };
+        const row = try keys.addManyAsSlice(arena, 16);
+        const axis = [3]f64{ 0.6, 0, 0.8 };
+        for (axis, 0..) |x, k| put(i16, row, 2 * k, snorm(x * @sin(angle)));
+        put(i16, row, 6, snorm(@cos(angle)));
+        const place = [3]f64{ if (number == 2 and j == 0) 0.3 * @sin(t) else 0, if (j == 0) 0 else 0.4, 0 };
+        for (place, 0..) |x, k| put(i16, row, 8 + 2 * k, snorm(x / c.extent));
+        put(u16, row, 14, if (number == 2 and i % 5 == 1) 9000 else 8192);
+    };
+    return .{ .keys = keys.items, .joints = joints, .skinned = skinned, .models = models, .clips = clips };
+}
+
+fn addMotion(arena: Allocator, all: *std.ArrayList(Sample)) !void {
+    const s = try figure(arena, 3);
+    const slice = try pack.packMotion(arena, s.keys, s.joints, s.skinned, s.models, s.clips, .full);
+    try all.append(arena, .{ .name = "motion", .slice = slice, .size = s.keys.len });
 }
