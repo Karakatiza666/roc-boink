@@ -34,7 +34,7 @@ starts : List(Str)
 starts = ["yard = Level.new({})", "hut = |h| Thing.new(h)", "a = Thing.wall(1, 2)", "b = Thing.new({", "}).at(1)", "let x = 2", "for i in 0.U64..<4", "if x == 1", "else if y", "else", ".at(1, 0)", "+ 2", "and b", "# note (", "", "Kind := [A, B]", "yard : Level(Kind)", "import scene.Ref", "state State", "Look.ball(&a.b)", "c = f(&c, &yard, &s.t)", "Text.new(", "\\\\ line ( \${x}", ")", "hx: 2,", "\"\${f(", ")}\"", "expect a"]
 
 bits : List(Str)
-bits = ["(", ")", "[", "]", "{", "}", "\"", "'", "&", "&a", "\${", "\\", "#", "=", " ", "\t", "\n", "\r\n", ",", ".", "|", "-", "é", "😀", "a", "let ", "n1", "0x1", "\u(FEFF)"]
+bits = ["(", ")", "[", "]", "{", "}", "\"", "'", "&", "&a", "\${", "\\", "#", "=", " ", "\t", "\n", "\r\n", "\r", ",", ".", "|", "-", "é", "😀", "a", "let ", "n1", "0x1", "\u(FEFF)"]
 
 ## A step of a linear congruential generator, and a number below `n` from its upper bits.
 Rand : U64
