@@ -1,0 +1,104 @@
+<script lang="roc">
+import core.Asset
+import core.Audio
+import core.Ctx
+import core.Frame
+import core.GpuDevice
+import core.Io
+import core.Saves
+
+Model : { game : World, shown : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { game: { surface: [], turns: 0, drawn: 0, fingers: [], heard: [], audio: "", mouse: "up", faults: 0, clock: Frame.clock(16_666_667, 8), steps: 0, back: 0 }, shown: "" }
+</script>
+
+<script public lang="roc">
+World : { surface : List(GpuDevice.Surface), turns : U64, drawn : U64, fingers : List(Str), heard : List(Str), audio : Str, mouse : Str, faults : U64, clock : Frame.Clock, steps : U64, back : U64 }
+
+## What the game saw until now.
+line : World -> Str
+line = |w| "turns ${w.turns.to_str()} steps ${w.steps.to_str()} back ${w.back.to_str()} faults ${w.faults.to_str()}; drawn ${w.drawn.to_str()}; heard ${Str.join_with(w.heard, "/")}; sound ${w.audio}; mouse ${w.mouse}; fingers ${Str.join_with(w.fingers, " / ")}."
+
+show! : Io(Model), Str => {}
+show! = |io, text| io.write!(|m| { ..m, shown: text })
+
+open! : Io(Model) => Try({}, GpuDevice.Error)
+open! = |io| {
+	device = GpuDevice.open!(io)?
+	s = device.target!("screen")?
+	io.write!(|m| { ..m, shown: "open", game: { ..m.game, surface: [s] } })
+	Ok({})
+}
+
+setup! : Io(Model) => Try({}, [Canceled])
+setup! = |io| {
+	match open!(io) {
+		Ok({}) => {}
+		Err(e) => show!(io, GpuDevice.message(e))
+	}
+	Ok({})
+}
+
+tone! : Io(Model) => Try({}, Asset.Error)
+tone! = |io| {
+	audio = Audio.open!(io, [])?
+	f = Asset.open!(io, "tone.ogg")?
+	clip = audio.load!(Asset.whole(f), Decode)?
+	Asset.close!(io, f)
+	audio.play!(clip, { gain: 0.1 })
+	Ok({})
+}
+
+sound! : Io(Model) => Try({}, [Canceled])
+sound! = |io| {
+	match tone!(io) {
+		Ok({}) => show!(io, "sound")
+		Err(e) => show!(io, Asset.message(e))
+	}
+	Ok({})
+}
+
+## Saves of 300 KB of one byte, one after the other, until the process ends.
+keep! : Io(Model), U64 => Try({}, [Canceled])
+keep! = |io, n| {
+	match Saves.write!(io, "slot", List.repeat((n % 251).to_u8_wrap(), 300_000)) {
+		Ok({}) => {}
+		Err(e) => show!(io, Saves.message(e))
+	}
+	if n == 5 {
+		show!(io, "keeping")
+	}
+	keep!(io, n + 1)
+}
+
+## A save that is whole has its length and one byte.
+kept! : Io(Model) => Try({}, [Canceled])
+kept! = |io| {
+	found =
+		match Saves.read!(io, "slot") {
+			Ok(bytes) => {
+				first = bytes.first() ?? 0
+				if (bytes.len() == 300_000 and bytes.all(|b| b == first)) "whole" else "broken ${bytes.len().to_str()}"
+			}
+			Err(e) => Saves.message(e)
+		}
+	show!(io, found)
+	Ok({})
+}
+</script>
+
+<column spacing={4}>
+	<gpu-surface id="screen" name="screen" height={Fixed(120)} />
+	<row spacing={4}>
+		<button onclick={|_, ctx| ctx.run!(setup!)}>setup</button>
+		<button onclick={|_, ctx| Frame.tell!(ctx, "é b")}>tell</button>
+		<button onclick={|_, ctx| ctx.run!(sound!)}>sound</button>
+	</row>
+	<row spacing={4}>
+		<button onclick={|_, ctx| ctx.run!(|io| keep!(io, 0))}>keep</button>
+		<button onclick={|_, ctx| ctx.run!(kept!)}>kept</button>
+		<button onclick={|_| shown = line(game)}>show</button>
+	</row>
+	<text id="shown">{shown}</text>
+</column>
