@@ -1223,6 +1223,8 @@ jobs:
           path: |
             *.log
             .tmp/macos/games/*.out
+            .tmp/macos/games/*.txt
+            .tmp/macos/games/*.log
             .tmp/macos/games/*.err
             .tmp/macos/games/*.png
           include-hidden-files: true

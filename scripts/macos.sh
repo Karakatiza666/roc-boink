@@ -1348,7 +1348,9 @@ games() { # engine name...
 		[ ! -f "tests/macos/games/$g-again.steps" ] || game_again "$g" || bad="$bad $g-again"
 	done
 	# As a player has it: the release host in an app that `open` starts.
+	echo "macos: games: $(date -u +%H:%M:%S) the release host"
 	host release > "$OUT/games/host-release.log" 2>&1 || { tail -30 "$OUT/games/host-release.log"; echo "macos: FAIL games: the release host"; return 1; }
+	echo "macos: games: $(date -u +%H:%M:%S) the release host is built"
 	swiftc -O tests/macos/games/look.swift -o "$OUT/games/look" || return 1
 	for g in "$@"; do
 		{ game_build "$eng" "$g" "$g-release" && game_open "$g"; } || bad="$bad $g-app"
@@ -1378,6 +1380,7 @@ game_open() { # game
 	cp "$from/$g" "$app/Contents/MacOS/$name" && cp -R "$from/assets" "$app/Contents/Resources/assets" && cp "$from"/*.dylib "$app/Contents/Frameworks/" || return 1
 	info_plist "$name" > "$app/Contents/Info.plist"
 	codesign --force --sign - "$app" || return 1
+	echo "macos: games: $(date -u +%H:%M:%S) open $name"
 	open "$app" || { echo "macos: FAIL games $g-app: open"; return 1; }
 	for i in 1 2 3 4 5 6; do
 		sleep 1
@@ -1396,7 +1399,21 @@ game_open() { # game
 	game_shots "$name" "$shots-back" && seen=$(game_seen "$shots-back") || { code=1; seen=; }
 	echo "macos: games: $g-app: back: ${seen:-no capture}; $("$look" state "$name"); memory $(ps -o rss= -p "$pid") KB"
 	screencapture -x "$shots-back-screen.png"
-	kill "$pid"
+	# As a person quits it. A program that does not end is a fault.
+	osascript -e "tell application id \"dev.boink.$name\" to quit" > /dev/null 2>&1 &
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		kill -0 "$pid" 2> /dev/null || break
+		sleep 1
+	done
+	if kill -0 "$pid" 2> /dev/null; then
+		echo "macos: FAIL games $g-app: it does not end within 10 s of quit; its stacks:"
+		sample "$pid" 3 -file "$shots.sample.txt" > /dev/null 2>&1 || true
+		head -150 "$shots.sample.txt" || true
+		kill -9 "$pid"
+		code=1
+	else
+		echo "macos: games: $g-app: quit after $i s"
+	fi
 	for i in open back; do
 		game_seen "$shots-$i" | grep -q 'a picture that moves' || { echo "macos: FAIL games $g-app: $i: no picture that moves"; code=1; }
 	done
@@ -1429,10 +1446,15 @@ game_seen() { # to
 # STEPS.steps on the built game: its transcript without the lines that depend on the speed of the
 # machine (the calls of a step, the tasks, the parts of the host) and without the numbers of a saved world.
 game_run() { # game steps
-	local g=$1 out=$OUT/games/$2.out code=0
-	BOINK_EXE=$ROOT/$OUT/games/$g/$g BOINK_CAPTURE=$ROOT/$OUT/games/$2 BOINK_MEDIA_REAL=1 STEPS_LIMIT=300 \
+	local g=$1 out=$OUT/games/$2.out code=0 watch
+	# The stacks of a program that does not end, before its limit.
+	(sleep 130 && pgrep -x "$g" > /dev/null && sample "$g" 3 -file "$OUT/games/$2.sample.txt") > /dev/null 2>&1 &
+	watch=$!
+	BOINK_EXE=$ROOT/$OUT/games/$g/$g BOINK_CAPTURE=$ROOT/$OUT/games/$2 BOINK_MEDIA_REAL=1 STEPS_LIMIT=150 \
 		BOINK_SAVES_DIR=$ROOT/$OUT/games/$g/saves TEST_ASSETS=$ROOT/$OUT/games/$g/assets \
 		run_steps "$g" "$ROOT/tests/macos/games/$2.steps" "$out" || code=$?
+	kill "$watch" 2> /dev/null || true
+	[ ! -f "$OUT/games/$2.sample.txt" ] || { echo "macos: games: $2: did not end; its stacks:"; head -150 "$OUT/games/$2.sample.txt"; }
 	show_err "${out%.out}.err" "games $2"
 	grep -E '^(frame-times|capture|visible:) ' "${out%.out}.err" | sed 's/^/macos: games: /'
 	game_text < "$out" | diff -u "tests/macos/games/$2.out" - || { echo "macos: FAIL games $2: the transcript differs from tests/macos/games/$2.out"; return 1; }
