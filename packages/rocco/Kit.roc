@@ -19,6 +19,7 @@ import input.Actions
 import input.Bindings
 import input.Mapper
 import input.Rumble
+import input.Source
 import phys.Phys
 import rb.Cues
 import rb.Game
@@ -109,11 +110,25 @@ Kit(w, a, ev, c) := {
 
 	## Engine: the parts that a turn changes in place. A game that keeps one of them makes the next turn
 	## copy its lists. So a game reads `pads_lost` and `installed`, which are safe to keep.
-	Parts(a) : { mapper : Mapper(a), speakers : Speakers, rumble : Rumble, stage : Stage, models : Models, cells : Cells }
+	Parts(a) : { bindings : Bindings(a), mapper : Mapper(a), speakers : Speakers, rumble : Rumble, stage : Stage, models : Models, cells : Cells }
 
 	## A gamepad of the player went away in the last frame: a time to pause, in `control`.
 	pads_lost : Kit(w, a, ev, c) -> Bool
 	pads_lost = |k| k.parts.get().mapper.pads_lost()
+
+	## The keys in force: those of the spec with the changes of the player on top.
+	## `Rebind.to_text(k.keys())` is only the changes, for a save. A game can keep the value, because
+	## no turn changes it.
+	keys : Kit(w, a, ev, c) -> Bindings(a)
+	keys = |k| k.parts.get().bindings
+
+	## `Mapper.listening` and `Mapper.heard`: the wait for the new key of `rebind`, which
+	## `k.input(|m| m.listen(AnyDevice))` starts, and the key that came.
+	listening : Kit(w, a, ev, c) -> Bool
+	listening = |k| k.parts.get().mapper.listening()
+
+	heard : Kit(w, a, ev, c) -> Source.Source
+	heard = |k| k.parts.get().mapper.heard()
 
 	## The GPU objects of the picture, once the kit is `Ready`. A load task of the game that makes its
 	## own GPU objects, such as those of `particles`, needs them.
@@ -315,6 +330,11 @@ Kit(w, a, ev, c) := {
 	input : Kit(w, a, ev, c), (Mapper(a) -> Mapper(a)) -> Kit(w, a, ev, c)
 	input = |k, f| { ..k, parts: k.parts.edit(|p| { ..p, mapper: f(p.mapper) }) }
 
+	## Change the keys of the player, with `Rebind.rebind` for one key or `Rebind.from_text` for a
+	## save. `play` and `reload` keep the change.
+	rebind : Kit(w, a, ev, c), (Bindings(a) -> Bindings(a)) -> Kit(w, a, ev, c)
+	rebind = |k, f| { ..k, parts: k.parts.edit(|p| { ..p, bindings: f(p.bindings) }) }
+
 	## Change the debug panel, and the game with it: `k.with_panel(Debug.toggle)` opens or closes it,
 	## `k.with_panel(|s, g| (s, Debug.nudge(s, tools, g, 1)))` changes the chosen number. Nothing changes in a
 	## game with no `debug`.
@@ -361,6 +381,7 @@ Kit(w, a, ev, c) := {
 		{
 			game: Game.start(spec.game, (spec.start)({})),
 			parts: Held.new({
+				bindings: spec.keys,
 				mapper: Mapper.new({}),
 				speakers: Speakers.new({ voices: room.voices }),
 				rumble: Rumble.none,
@@ -451,13 +472,13 @@ Kit(w, a, ev, c) := {
 		before = k0.paused
 		(k, acts) = acted(spec, page_told(spec, k0, i), i)
 		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, job, kept, loads, panels: panels0, grounds, rules } = controlled(spec, k, acts.first)
-		({ mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
+		({ bindings, mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
 		(panels, game) = debugged(spec, panels0, game0, i)
 		(cells1, enc1, stage1) = streamed(spec, cells, enc.reset(), game.user, stage, grounds, i)
 		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
 			game: game1,
-			parts: place.put({ mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells }),
+			parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells }),
 			library,
 			art,
 			enc: x.post,
@@ -481,17 +502,17 @@ Kit(w, a, ev, c) := {
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
 		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules } = k
-		({ mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
+		({ bindings, mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
 		alpha = Game.alpha(game)
-		heard = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
-		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: heard, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds })).parts()
+		sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
+		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: sounding, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds })).parts()
 		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, seen.stage, art.sprites(), game), art.models())
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
 		{
 			game: Game.sent(game),
-			parts: place.put({ mapper, speakers: speakers1, rumble: rumble1, stage: stage1.records(enc2.bytes()).finish(), models: models1, cells: seen.cells }),
+			parts: place.put({ bindings, mapper, speakers: speakers1, rumble: rumble1, stage: stage1.records(enc2.bytes()).finish(), models: models1, cells: seen.cells }),
 			library: seen.library,
 			art,
 			enc: enc2,
@@ -514,8 +535,8 @@ Kit(w, a, ev, c) := {
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
 		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules } = k
-		({ mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
-		{ game, parts: place.put({ mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells }), library, art, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules }
+		({ bindings, mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
+		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells }), library, art, enc, devices, events, status, fault, paused, told, job, kept, loads, panels, grounds, rules }
 	}
 
 	## The output of a turn, for `Frame.loop`.
@@ -609,9 +630,9 @@ contexts = |spec, mapper, i|
 # The actions of the turn. The mapper goes back into the kit, because `control` can change it.
 acted : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> (Kit(w, a, ev, c), { first : Actions(a), later : Actions(a) })
 acted = |spec, k, i| {
-	({ mapper, speakers, rumble, stage, models, cells }, place) = k.parts.take()
-	acts = RoccoInput.actions(contexts(spec, mapper, i), spec.keys, i)
-	({ ..k, parts: place.put({ mapper: acts.mapper, speakers, rumble, stage, models, cells }) }, { first: acts.first, later: acts.later })
+	({ bindings, mapper, speakers, rumble, stage, models, cells }, place) = k.parts.take()
+	acts = RoccoInput.actions(contexts(spec, mapper, i), bindings, i)
+	({ ..k, parts: place.put({ bindings, mapper: acts.mapper, speakers, rumble, stage, models, cells }) }, { first: acts.first, later: acts.later })
 }
 
 page_told : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
