@@ -1,5 +1,6 @@
-# Mutants of the labeled refresh in the frame loop of the macOS engine (platforms/macos/engine/
-# frame_loop.zig; Android stages the same file): each edit must fail tests/macos/frame-write.out.
+# Mutants of the labeled refresh and of `Frame.tell!` in the frame loop of the macOS engine (platforms/macos/engine/
+# frame_loop.zig; Android stages the same file): each edit must fail
+# tests/macos/frame-write.out or frame-tell.out.
 # Run by scripts/ci.sh step macos-linux: python3 -I tests/macos/frame_write_mutants.py ZIG ROC
 # A copy of the tree's layout (as scripts/macos-misplaced-mutant.sh: the Roc sources copied, the
 # rest linked) keeps one cache for all mutants. Exits 1 when a mutant survives, does not apply or
@@ -13,6 +14,8 @@ muts = [
     ("an Idle turn does not show at once", "ui_every_ns, idle);", "ui_every_ns, false);"),
     ("no labels", "    for (r.spec.labels.items()) |*l| A.E.frameLabel(str(l));\n", ""),
     ("no part path", "A.E.frameInit(str(&r.spec.at));", 'A.E.frameInit("");'),
+    ("a text of the page does not wake the loop", "200, text) catch outOfMemory();\n    m.wrote();", "200, text) catch outOfMemory();", "frame-tell"),
+    ("a text of the page is lost", "    tasks.tell_game = &tellGame;\n", "", "frame-tell"),
 ]
 
 
@@ -41,17 +44,18 @@ def main():
     copy_tree(root, work)
     path = os.path.join(work, F)
     text = open(path, encoding="utf-8").read()
-    build = ["timeout", "590", zig, "build", "-Droc=" + roc, "macos-linux-test", "-Dmacos-only=frame-write"]
     killed = 0
-    for name, old, new in muts:
+    for name, old, new, *app in muts:
+        app = app[0] if app else "frame-write"
         if text.count(old) != 1:
             print("NOT APPLIED:", name)
             continue
         open(path, "w", encoding="utf-8").write(text.replace(old, new))
+        build = ["timeout", "590", zig, "build", "-Droc=" + roc, "macos-linux-test", "-Dmacos-only=" + app]
         r = subprocess.run(build, cwd=work, capture_output=True, text=True)
         log = r.stdout + r.stderr
         # A transcript diff; a build error has none.
-        failed = r.returncode != 0 and "+++ " in log and "frame-write.out" in log
+        failed = r.returncode != 0 and "+++ " in log and app + ".out" in log
         killed += failed
         print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
         if not failed and r.returncode != 0:

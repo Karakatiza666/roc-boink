@@ -277,7 +277,8 @@ ctx_for = |block| {
 			# `ctx.port_send!`: only the router's port has a host here (RT6, `engine/nav.zig`); its
 			# command (`a` the port, `b` the text) moves the history, and the event comes back on
 			# the app's `<boink:port name="boink.nav">` after the handler.
-			6 => if (a == "boink.nav") nav!(92, b)
+			# `boink.tell` is `Frame.tell!` of core.
+			6 => if (a == "boink.nav") nav!(92, b) else if (a == "boink.tell") nav!(95, b)
 			# `ctx.scroll_to!` (WN8): `a` the selector, `b` "k KEY ALIGN" or "i INDEX ALIGN"; the host
 			# scrolls the first lazy list at or in the first match, after the turn.
 			3 => nav!(94, "${a}\n${b}")
@@ -297,9 +298,9 @@ ctx_for = |block| {
 	},
 }
 
-# The router and focus asks of a handler (`Ctx.say!` kinds 6 and 9): `Host.call!` of kind 92 (a command
-# of the port `boink.nav`) or 93 (a focus selector), answered at once; the host reads the effect
-# after the turn.
+# The router, focus and game asks of a handler (`Ctx.say!` kinds 6 and 9): `Host.call!` of kind 92 (a
+# command of the port `boink.nav`), 93 (a focus selector) or 95 (a text of `Frame.tell!`), answered at
+# once; the host reads the effect after the turn.
 nav! : U32, Str => {}
 nav! = |kind, text| {
 	_answer = Host.call!(kind, 0, text, [])

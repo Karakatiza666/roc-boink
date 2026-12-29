@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import core.Frame
+
+# `Frame.tell!`: the buttons give texts to the loop of app.roc, which keeps what it heard.
+Model : { game : World }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { game: { turns: 0, heard: [] } }
+</script>
+
+<script public lang="roc">
+World : { turns : U64, heard : List(Str) }
+</script>
+
+<vstack spacing={4}>
+	<button onclick={|_, ctx| Frame.tell!(ctx, "left")}>one</button>
+	<button onclick={|_, ctx| {
+		Frame.tell!(ctx, "")
+		Frame.tell!(ctx, "é b")
+	}}>two</button>
+	<text id="heard">turns {game.turns}, heard {Str.join_with(game.heard, "|")}.</text>
+</vstack>

@@ -1,0 +1,21 @@
+# tests/android/frame_tell_tpl: texts of the page (`Frame.tell!`) are in the mail of the next turn, in
+# order and one time, and they wake a loop that is `Idle`. A text that comes before the first turn, or
+# while the app is hidden, waits for the next turn.
+start
+click button "one"
+frame 1000
+dump
+frame 1016
+frame-state
+click button "two"
+frame-state
+frame 1032
+frame 1048
+dump
+frame-visible 0
+click button "one"
+frame 1064
+dump
+frame-visible 1
+frame 1080
+dump
