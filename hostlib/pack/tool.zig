@@ -137,9 +137,7 @@ fn packMesh(arena: Allocator, input: []const u8) Error![]const u8 {
         },
     }
     for (ranges) |r| for ([2]usize{ r.at, r.len }) |n| {
-        var word: [4]u8 = undefined;
-        std.mem.writeInt(u32, &word, @intCast(n), .little);
-        try out.appendSlice(arena, &word);
+        try out.appendSlice(arena, try word(arena, n));
     };
     try out.appendSlice(arena, bytes);
     return out.items;
