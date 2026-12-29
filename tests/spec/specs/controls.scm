@@ -11,6 +11,8 @@
     (hosts web blitz dvui-walk))
   (steps
     (only dvui-walk (host sim))
+    ; game.js may still load when the first step runs
+    (only web (until 10000 (host expect frame-stats turns 1)))
     (advance 16)
     ; a tap between two frames reads as pressed, and only in one frame
     (press (css "#keys") "a")
