@@ -39,6 +39,8 @@
 = | views 0 calls 0 blocks 1
 > devices-mac-press word
 = | views 0 calls 0 blocks 1
+> input pointer_leave 0
+= | views 0 calls 0 blocks 1
 > devices-mac-release
 = | views 0 calls 0 blocks 1
 > input pointer_leave 0

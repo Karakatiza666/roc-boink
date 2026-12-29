@@ -1238,7 +1238,12 @@ gpu() {
 	gpu_run beside "$exe" tests/macos/gpu
 	# F6: the frame loop of `main.game` on Metal, driven by `frame` steps.
 	gpu_run frame "$ROOT/$OUT/frame" tests/macos/frame
-	# Its real display link in the step mode's window. Reported, not gated.
+	# The picture of a frame loop reaches the real layer of its element. The capture of the window is
+	# reported: a runner can have no display.
+	rm -f "$OUT/present.png"
+	BOINK_CAPTURE=$ROOT/$OUT/present.png gpu_run present "$ROOT/$OUT/present" tests/macos/present
+	echo "macos: gpu: present (reported): $(grep '^capture ' "$OUT/gpu-present.err" || echo 'no capture'), $(grep '^drawables ' "$OUT/gpu-present.err" | tail -1)"
+	# The real display link of `frame` in the step mode's window. Reported, not gated.
 	printf 'start\ngpu-surface pic 64 32\nframe-link\n' > "$OUT/frame-link.steps"
 	BOINK_EXE=$ROOT/$OUT/frame STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/frame-link.steps" "$OUT/frame-link.out" || code=$?
 	echo "macos: gpu: frame-link (reported): exit $code, $(grep -o 'frame-link: [^"]*' "$OUT/frame-link.out" || echo 'no line')"
@@ -1251,11 +1256,6 @@ gpu() {
 	cp "$exe" "$app/Contents/MacOS/gpu"
 	gpu_libs "$app/Contents/Frameworks"
 	gpu_run frameworks "$app/Contents/MacOS/gpu" tests/macos/gpu
-	# The picture of a frame loop reaches the real layer of its element. The capture of the window is
-	# reported: a runner can have no display.
-	rm -f "$OUT/present.png"
-	BOINK_CAPTURE=$ROOT/$OUT/present.png gpu_run present "$ROOT/$OUT/present" tests/macos/present
-	echo "macos: gpu: present (reported): $(grep '^capture ' "$OUT/gpu-present.err" || echo 'no capture'), $(grep '^drawables ' "$OUT/gpu-present.err" | tail -1)"
 	# A real surface: the element's CAMetalLayer in the step mode's window. Reported, not gated.
 	printf 'start\nclick button "surface"\nawait-work\ndump\n' > "$OUT/gpu-surface.steps"
 	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/gpu-surface.steps" "$OUT/gpu-surface.out" || code=$?
@@ -1310,7 +1310,7 @@ gpu_check() {
 gpu_run() { # what exe steps
 	local what=$1 code=0 out=$OUT/gpu-$1.out has=no want=no
 	[ ! -e "$(dirname "$2")/libboink_gpu.dylib" ] || has=yes
-	case $what in beside | frame) want=yes ;; esac
+	case $what in beside | frame | present) want=yes ;; esac
 	[ "$has" = "$want" ] || { echo "macos: FAIL gpu $what: libboink_gpu.dylib beside the program: $has, want $want"; return 1; }
 	BOINK_EXE=$2 run_steps gpu "$ROOT/$3.steps" "$out" || code=$?
 	show_err "$OUT/gpu-$what.err" "gpu $what"

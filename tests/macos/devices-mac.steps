@@ -14,6 +14,7 @@ dump
 devices-mac-release
 input pointer_leave 0
 devices-mac-press word
+input pointer_leave 0
 devices-mac-release
 input pointer_leave 0
 input pointer 0 5 7
