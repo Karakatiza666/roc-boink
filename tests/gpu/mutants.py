@@ -54,6 +54,12 @@ muts = [
     ("125: the GPU thread waits for a dispatch", G, "        g.mapSlab(slab, 4);\n", "        g.mapSlab(slab, 4);\n        _ = lib.wgpuDevicePoll(g.device, 1, null, 0);\n", "kind 125 is a batch"),
     ("park: a task list does not wait for a free slab", G, "var wait = !g.placeFree(j) or !g.slabFree();", "var wait = !g.placeFree(j);", "a full ring: a task list"),
     # The render kinds and records (gpu.zig; the "render" tests of gpu_test.zig).
+    ("present: a frame list shows nothing", G, "                g.presentListed();\n", "", "a frame list presents: once"),
+    ("present: a list that draws something else presents", G, "if (sf.picture != .listed) continue;", "", "a frame list presents: once"),
+    ("present: frame! presents a picture again", G, "if (sf.target and sf.picture == .shown) return .{ .status = 200 };", "", "a frame list presents: once"),
+    ("present: the next frame list shows what a task drew", G, "sf.picture = if (ticket == 0) .listed else .new,", "sf.picture = .listed,", "a frame list presents: once"),
+    ("present: a list that failed presents", G, "        g.submitted_now = false;\n", "", "a frame list presents: not a list"),
+    ("present: an outdated surface keeps its configuration", G, "return if (g.configure(sf, sf.w, sf.h)) .again else", "return if (sf.configured) .again else", "a frame list presents: a surface"),
     ("render: no pipeline cache", G, "if (g.handles.cached(key)) |id| {\n            g.s.gpa.free(key);\n            return .{ .status = 200, .num = id };\n        }\n        var arena", "var arena", "render: depth"),
     ("render: the depth test always passes", G, "depth.depthCompare = compareOf(z.compare);", "depth.depthCompare = c.WGPUCompareFunction_Always;", "render: depth"),
     ("render: Keep clears the target", G, "att.loadOp = if (b.has(Begin.keep_color)) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;", "att.loadOp = c.WGPULoadOp_Clear;", "render: bind groups"),
