@@ -9,7 +9,8 @@
 # as `--only a,b`; a name that is not a step, or an empty list, makes ci.sh exit 2 before any
 # step runs):
 #   pins               every `roc:` pin in a .roc header (git ls-files), the DVUI host's
-#                      ROC_NIGHTLY and `roc version` equal .roc-version
+#                      ROC_NIGHTLY and `roc version` equal .roc-version, and no two paths of
+#                      git differ only in case (one file on a Mac or a Windows disk)
 #   fmt                `zig fmt --check zig/boink build.zig` (gated: a file not formatted fails
 #                      the step, JF5), `roc fmt --check` of packages/macos and packages/mobile (gated,
 #                      FM1), then of every .roc file of packages/, platforms/, examples/, plugins/
@@ -801,6 +802,11 @@ roc_files() {
 }
 
 # ---------------------------------------------------------------- pins
+# case_twins: the paths of stdin, files and folders, that differ from another one only in case.
+case_twins() {
+	awk -F/ '{ p = ""; for (i = 1; i <= NF; i++) { p = p (i > 1 ? "/" : "") $i; k = tolower(p)
+		if (!(k in first)) first[k] = p; else if (first[k] != p && !(p in told)) { told[p] = 1; print first[k], p } } }'
+}
 pins() {
 	want=$(tr -d ' \n' < .roc-version)
 	bad=""
@@ -817,7 +823,10 @@ pins() {
 	[ "$hz" = "$want" ] || bad="$bad platforms/dvui/host/main.zig(ROC_NIGHTLY=$hz)"
 	got=$("$ROC" version 2>/dev/null | grep -o 'nightly-[0-9a-z-]*' | head -1)
 	[ "$got" = "$want" ] || bad="$bad $ROC(version $got)"
-	if [ -z "$bad" ]; then
+	twins=$(git ls-files | case_twins)
+	if [ -n "$twins" ]; then
+		record pins fail 0 "paths that differ only in case: $twins"
+	elif [ -z "$bad" ]; then
 		record pins pass 0 "$n header pins, the host's ROC_NIGHTLY and roc version = $want"
 	else
 		record pins fail 0 "not $want:$bad"

@@ -1,7 +1,7 @@
 app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	html: "../../../packages/html/main.roc",
-	pf: platform "../../copies/platform/acts.roc",
+	pf: platform "../../copies/platform/handlers.roc",
 }
 
 import core.Ctx
