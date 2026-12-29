@@ -37,7 +37,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(body ? 200 : 404, { 'cache-control': 'no-store' }).end(body ?? 'no');
     return;
   }
-  const file = u.pathname === '/' ? path.join(dir, 'index.html') : u.pathname === '/app.wasm' ? dots : u.pathname === '/cove.wasm' ? cove : /^\/([a-z-]+\.js|audio\.[a-z]+\.wasm)$/.test(u.pathname) ? path.join(dir, u.pathname.slice(1)) : null;
+  const file = u.pathname === '/' ? path.join(dir, 'index.html') : u.pathname === '/app.wasm' ? dots : u.pathname === '/cove.wasm' ? cove : /^\/([a-z-]+\.js|(audio|packs)\.[a-z]+\.wasm)$/.test(u.pathname) ? path.join(dir, u.pathname.slice(1)) : null;
   try {
     let body = readFileSync(file);
     if (u.pathname === '/') body = body.toString().replace("flags: ''", `flags: '${u.searchParams.get('flags') ?? ''}'`).replace('./app.wasm', `./${u.searchParams.get('app') ?? 'app'}.wasm`);
