@@ -5,6 +5,7 @@ const pack = @import("pack.zig");
 const picture_write = @import("picture_write.zig");
 const mesh = @import("mesh.zig");
 const motion = @import("motion.zig");
+const heights = @import("heights.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Sample = struct {
@@ -21,6 +22,7 @@ pub fn make(arena: Allocator) ![]Sample {
     try addPixels(arena, &all);
     try addMeshes(arena, &all);
     try addMotion(arena, &all);
+    try addHeights(arena, &all);
     return all.items;
 }
 
@@ -320,4 +322,31 @@ fn addMotion(arena: Allocator, all: *std.ArrayList(Sample)) !void {
     const s = try figure(arena, 3);
     const slice = try pack.packMotion(arena, s.keys, s.joints, s.skinned, s.models, s.clips, .full);
     try all.append(arena, .{ .name = "motion", .slice = slice, .size = s.keys.len });
+}
+
+/// A world of 300 x 270 samples: smooth hills, a cliff, a terrace, noise, and a flat part.
+pub fn land(arena: Allocator) !heights.Land {
+    const width = 300;
+    const height = 270;
+    const texels = try arena.alloc(u16, width * height);
+    const materials = try arena.alloc(u8, width * height);
+    var prng: std.Random.DefaultPrng = .init(8);
+    for (0..height) |z| for (0..width) |x| {
+        const u = @as(f64, @floatFromInt(x));
+        const v = @as(f64, @floatFromInt(z));
+        const wave = 9000 + 4000 * @sin(u / 31) * @cos(v / 23) + 20 * u;
+        const texel = if (x > 220) 20000 else if (z > 200) wave + 300 * prng.random().float(f64) else if (x + z < 90) wave / 2 else wave;
+        texels[z * width + x] = @intFromFloat(texel);
+        materials[z * width + x] = if (texel > 11000) 40 else @intCast((x / 9 + z / 14) % 3);
+    };
+    return .{ .width = width, .height = height, .texels = texels, .materials = materials, .low = -30, .scale = 0.01, .step = 4000, .spacing = 65536, .first_x = -4, .first_z = -5 };
+}
+
+fn addHeights(arena: Allocator, all: *std.ArrayList(Sample)) !void {
+    const source = try land(arena);
+    // The last block lies half outside of the world.
+    for ([_]struct { u5, i32, i32, usize }{ .{ 0, -4, -4, 0 }, .{ 0, 0, 0, 6 }, .{ 1, -4, -4, 15 }, .{ 3, 0, 0, 0 } }) |b| {
+        const slice = try heights.encode(arena, &source, b[0], b[1], b[2]);
+        try all.append(arena, .{ .name = "heights", .slice = slice[2 * b[3] ..], .size = heights.cell_bytes });
+    }
 }
