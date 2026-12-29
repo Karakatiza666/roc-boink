@@ -1,5 +1,7 @@
 > host-parts
 > start
+> visible
+visible: yes
 > await-work
 > frames dots 1000 50 6
 frames dots: 6 refreshes, 6 drawables

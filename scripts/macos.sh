@@ -1363,7 +1363,7 @@ game_run() { # game steps
 		BOINK_SAVES_DIR=$ROOT/$OUT/games/$g/saves TEST_ASSETS=$ROOT/$OUT/games/$g/assets \
 		run_steps "$g" "$ROOT/tests/macos/games/$2.steps" "$out" || code=$?
 	show_err "${out%.out}.err" "games $2"
-	grep -E '^(frame-times|capture) ' "${out%.out}.err" | sed 's/^/macos: games: /'
+	grep -E '^(frame-times|capture|visible:) ' "${out%.out}.err" | sed 's/^/macos: games: /'
 	game_text < "$out" | diff -u "tests/macos/games/$2.out" - || { echo "macos: FAIL games $2: the transcript differs from tests/macos/games/$2.out"; return 1; }
 	[ "$code" -eq 0 ] || { echo "macos: FAIL games $2: exit $code"; return 1; }
 	echo "macos: games: $2: pass (the transcript equals tests/macos/games/$2.out)"

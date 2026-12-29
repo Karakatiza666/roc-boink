@@ -2,6 +2,7 @@
 # ship flies to the right and shoots (scripts/macos.sh games). 124: the right arrow, 49: the space bar.
 host-parts
 start
+visible
 await-work
 frames dots 1000 50 6
 click button "show"
