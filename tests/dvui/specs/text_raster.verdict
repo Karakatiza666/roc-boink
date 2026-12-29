@@ -1,0 +1,8 @@
+test "TextRaster: a sheet, the kerning of its pairs and of its words, and what is refused"
+ok 1 host "sim"
+ok 2 click css "#draw"
+ok 3 until 30000 expect-text css "#log" "glyphs 8, boxes yes, pixels yes, height yes, closer yes, oo yes, words yes, space yes"
+ok 4 click css "#bad"
+ok 5 until 30000 expect-text css "#log" "family invalid, px invalid, large invalid"
+ok 6 expect-law
+passed 6 of 6
