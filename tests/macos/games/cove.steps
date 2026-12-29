@@ -1,0 +1,13 @@
+# examples/cove of rocconstein as an app of the Mac: it loads its assets and draws. The Linux sink
+# (SwiftShader) and the macOS runner (scripts/macos.sh games).
+host-parts
+start
+gpu-surface cove 960 540
+await-work
+frame 1000
+frame 1080
+frame 1160
+frame 1240
+frame 1320
+dump
+picture cove 40
