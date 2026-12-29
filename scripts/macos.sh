@@ -153,6 +153,9 @@
 #                                      of the Mac (tests/macos/games) on the test host, with both libraries
 #                                      and `zig build plugin-host`: they start, show each frame in
 #                                      their window, take keys, play sound, and a save is back after a restart
+#                                      (not with GAMES_STEPS=0). Then on the release host, started by `open`:
+#                                      a picture that moves, also after another window covered it, and
+#                                      an end by Cmd+Q and by the button of the last window
 #   An app that uses core Asset, Audio, Saves or TextRaster gets libboink_media.dylib (MEDIA_DIR) into
 #   Contents/Frameworks at `bundle`, and its licence texts into Resources/boink-media.md
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
@@ -1365,7 +1368,7 @@ game_build() { # engine game to
 	rm -rf "${dir:?}" "${to:?}"
 	# The page of the example for phones has elements that the Mac does not have.
 	cp -R "$1/examples/$2" "$dir" && rm -f "$dir"/*.boink && cp tests/macos/games/"$2"/* "$dir/" && mkdir -p "$to" || return 1
-	# Without the cache: a second build of a game did not end on a runner. The stacks of a compiler that hangs.
+	# Without the cache, because the compiler can hang in the second build of a game. The stacks tell where.
 	(sleep 420 && sample roc 3 -file "$ROOT/$OUT/games/$3.roc.txt") > /dev/null 2>&1 &
 	watch=$!
 	(cd "$dir" && ROC=$ROC perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 480 "$ROOT/zig-out/bin/boink" build --no-cache -j1 --opt=speed --output="$exe" app.roc) || {
