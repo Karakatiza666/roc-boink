@@ -146,5 +146,9 @@ devices = [(0x80000002, [1, 0x0005_0001, 0, F32.to_bits(0.5), F32.to_bits(1), 20
 		<button onclick={|_| game = { ..game, posts: devices }}>post</button>
 		<button onclick={|_| shown = turn(game)}>show</button>
 	</hstack>
+	<hstack id="stick" spacing={4} data-control={5}>
+		<text id="word">stick</text>
+		<button id="jump" data-control={3}>jump</button>
+	</hstack>
 	<text id="shown">{shown}</text>
 </vstack>

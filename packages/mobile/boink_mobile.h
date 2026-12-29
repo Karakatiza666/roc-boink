@@ -106,7 +106,7 @@
 /* --- Tags (A1-SPEC.md 2.2) ------------------------------------------------- */
 
 /*
- * Tag          local attributes (and id, width, height, aria-label)     events
+ * Tag          local attributes (and id, width, height, aria-label, data-control)  events
  * column       spacing padding align(horizontal) palette                -
  * row          spacing padding align(vertical) palette                  -
  * list         spacing padding palette                                  -
@@ -144,6 +144,10 @@
  *   actions, each with its role). Back and a tap outside send close. One dialog shows at a time: the last mounted one that is
  *   not in a covered, leaving or hidden screen; a Back goes to it before the stack, the sheets and the leave guards.
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
+ * data-control: a virtual button of core Controls, a number 0 to 31. A finger or a pointer that goes down on the element or
+ *   in it holds the button: BOINK_INPUT_VIRTUAL of boink_engine_input with the id of the pointer, y 1. It lets go (y 0) when
+ *   the pointer goes up or the system cancels it, also outside the element. The innermost element with the attribute counts.
+ *   Each finger holds its own button. A button still sends its click. The host starts no scroll from such an element.
  * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out,
  * -animate and -play (the MobileAnim spec text, below).
  */
@@ -174,6 +178,7 @@
 #define BOINK_MOBILE_ATTR_HEIGHT "height"
 #define BOINK_MOBILE_ATTR_ARIA_LABEL "aria-label"
 #define BOINK_MOBILE_ATTR_POSE "pose"
+#define BOINK_MOBILE_ATTR_DATA_CONTROL "data-control"
 #define BOINK_MOBILE_ATTR_SPACING "spacing"
 #define BOINK_MOBILE_ATTR_PADDING "padding"
 #define BOINK_MOBILE_ATTR_ALIGN "align"
