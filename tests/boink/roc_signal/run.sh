@@ -6,7 +6,7 @@
 # | Case      | Command     | App       | roc that dies | boink path (main.zig)  |
 # |-----------|-------------|-----------|---------------|------------------------|
 # | check     | boink check | .boink    | check         | runRoc                 |
-# | plain     | boink check | no .boink | check         | spawnInherit           |
+# | plain     | boink check | no .boink | check         | runRoc                 |
 # | run       | boink run   | .boink    | run           | the `run` child        |
 set -u
 boink=$1 work=$3
