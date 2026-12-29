@@ -15,10 +15,10 @@ app [Model, main] {
 import core.App
 import core.Ctx
 import core.Frame
-import core.Lens
 import core.Template
 import core.View
 import rocco.Kit
+import rocco.RoccoFrame
 import Dots
 import Page
 
@@ -26,16 +26,16 @@ import Page
 # Page.boink over a copy of the example.
 Model : Page.Model
 
-kit : Lens(Model, Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue))
-kit = Lens.new(|m| m.kit, |m, f| { ..m, kit: f(m.kit) })
-
 loop : Frame.Loop(Model)
-loop = Kit.loop(Dots.spec, "kit", kit)
+loop = Frame.loop(RoccoFrame.spec(Dots.spec.canvas, "kit", Dots.spec.game), Page.whole, turn, |m| Kit.out(m.kit))
+
+turn : Model, Frame.Input -> Model
+turn = |m, i| { kit: Kit.turn(Dots.spec, m.kit, i), audio: i.audio.status, shown: m.shown }
 
 main = App.{ init!, view, ops, game: loop }
 
 init! : Str, Ctx(Model) => Model
-init! = |_, ctx| { kit: Kit.start!(ctx, Dots.spec, kit) }
+init! = |_, ctx| { kit: Kit.start!(ctx, Dots.spec, Page.kit_of), audio: Off, shown: "" }
 
 view : View(Model)
 view = Page.view

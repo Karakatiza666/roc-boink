@@ -1,74 +1,43 @@
 > host-parts
-= | views 0 calls 0 blocks 0
 > start
-= TEMPLATE 1 PROTO 5 ATTRDEF 6 SLOT 1 CLONE 1 TEXT 1 ATTR 3 | views 3 calls 7 blocks 1 tasks 1
-> gpu-surface dots 960 540
-= | views 0 calls 0 blocks 1 tasks 1
+> visible
+visible: yes
 > await-work
-host: audio opens
-= TEMPLATE 1 PROTO 2 HANDLER 1 CLONE 1 TEXT 1 | views 1 calls 14 blocks 2 tasks 1
-> frame 1000
-= | views 0 calls 0 blocks 2 tasks 1
-> frame 1080
-= | views 0 calls 0 blocks 2 tasks 1
-> frame 1160
-= | views 0 calls 0 blocks 2 tasks 1
+> frames dots 1000 50 6
+frames dots: 6 refreshes, 6 drawables
+> click button "show"
 > dump
 (window
   (vstack :spacing "4"
     (gpu-surface :id "dots" :name "dots" :width "fixed:960" :height "fixed:540")
     (text :id "status" "ready")
+    (text :id "shown" "no ship, no shots, audio running")
+    (button "show")
     (button "play")))
-> picture dots 20
-picture dots: 960x540, drawn
-= | views 0 calls 0 blocks 2 tasks 1
+> capture dots title 8
+capture dots title: drawn
 > click button "play"
-= REMOVE 1 | views 0 calls 2 blocks 1 tasks 1
-> frame 1240
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1320
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1400
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1480
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1560
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1640
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1720
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1800
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1880
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 1960
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2040
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2120
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2200
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2280
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2360
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2440
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2520
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2600
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2680
-= | views 0 calls 0 blocks 1 tasks 1
-> frame 2760
-= | views 0 calls 0 blocks 1 tasks 1
+> frames dots 1300 50 4
+frames dots: 4 refreshes, 4 drawables
+> mac-key 124 up
+> input focus 0 1
+> mac-key 124 down
+> mac-key 49 down
+> frames dots 1500 50 16
+frames dots: 16 refreshes, 16 drawables
+> mac-key 124 up
+> click button "show"
 > dump
 (window
   (vstack :spacing "4"
     (gpu-surface :id "dots" :name "dots" :width "fixed:960" :height "fixed:540")
-    (text :id "status" "ready")))
-> picture dots 20
-picture dots: 960x540, drawn
-= | views 0 calls 0 blocks 1 tasks 1
+    (text :id "status" "ready")
+    (text :id "shown" "right, shots, audio running")
+    (button "show")))
+> capture dots play 8
+capture dots play: drawn
+> mac-key 49 up
+> frame-times dots 300
+frame-times dots: all refreshes, drawn
+> capture dots after 8
+capture dots after: drawn
