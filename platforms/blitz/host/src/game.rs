@@ -1306,11 +1306,12 @@ fn tick(last: &mut u64, interval: &mut u64, source: u64, vsync: bool) -> [u64; 3
 
 /// One turn, `n` 0 a vsync turn, else the n-th arrival turn: `roc_frame`, then its list.
 fn turn(n: u32) {
+    // The spec host with a tape: no turn while the tape has another record next, or is at its end.
     #[cfg(feature = "spec")]
-    let taped = match crate::tape::next() {
-        crate::tape::Next::NoTape => None,
-        crate::tape::Next::Still => return,
-        crate::tape::Next::Turn(t) => Some(t),
+    let taped = match crate::tape::with(|p| p.turn()) {
+        None => None,
+        Some(None) => return,
+        Some(turn) => turn,
     };
     let source = now_ns();
     let surface = with(|l| l.surface.clone());
@@ -1341,6 +1342,10 @@ fn turn(n: u32) {
         let mut fixed = std::mem::take(&mut l.fixed);
         fixed.clear();
         put(&mut fixed, &words);
+        #[cfg(feature = "spec")]
+        if let Some(t) = &taped {
+            fixed.truncate(4 * t.words);
+        }
         // The spec host's counters: what the turn is given, then the last turn's report.
         // The lists are counted before the report, which only the spec host adds.
         #[cfg(feature = "spec")]
@@ -1351,7 +1356,13 @@ fn turn(n: u32) {
             crate::framestats::given(n > 0, &l.arrived, &mut l.reports);
         }
         // Each list is copied once, into its Roc block. The buffers keep their capacity.
-        let [events, readbacks, mail] = raw_lists(l);
+        #[cfg_attr(not(feature = "spec"), allow(unused_mut))]
+        let mut lists = raw_lists(l);
+        #[cfg(feature = "spec")]
+        if taped.is_some() {
+            lists = [&l.reports, &l.arrived, &l.mail].map(|b| &b[..]);
+        }
+        let [events, readbacks, mail] = lists;
         let raw = Raw { fixed: list(&fixed), events: list(events), readbacks: list(readbacks), mail: list(mail) };
         l.fixed = fixed;
         l.reports.clear();
@@ -1385,7 +1396,7 @@ fn turn(n: u32) {
     let idle = out.run == ContinueOrIdle::Idle;
     // A tape says which kind each turn was, and holds no update that would wake an idle loop.
     #[cfg(feature = "spec")]
-    let (arrival, idle) = taped.as_ref().map_or((arrival, idle), |t| (t.fixed[13] > 0, false));
+    let (arrival, idle) = taped.as_ref().map_or((arrival, idle), |t| (t.arrival, false));
     let frame = with(|l| {
         l.idle = idle;
         l.want = out.on_arrival;
@@ -1501,6 +1512,18 @@ pub fn service_event(e: crate::jobs::Event) {
             contract(&mut l.reports);
             put(&mut l.reports, &[0x8007 | 3 << 16, port, depth]);
         }
+    });
+}
+
+/// `Frame.tell!` of core: a text of the page is mail of the next turn, and wakes an idle loop.
+pub fn tell_game(text: &[u8]) {
+    const PAGE_PORT: u32 = 0x8000_0003;
+    if !present() || mutant("tell-dropped") {
+        return;
+    }
+    with(|l| {
+        answer(&mut l.mail, PAGE_PORT, 0, l.frame, 200, text);
+        l.idle = false;
     });
 }
 
