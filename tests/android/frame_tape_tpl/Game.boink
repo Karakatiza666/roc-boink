@@ -1,0 +1,42 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# The page of app.roc. Two tasks follow the model with `io.when!`: `follow!` the turns of the loop, and
+# `pressed!` the button.
+Model : { game : World, flags : Str, presses : U64, seen : List(Str) }
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| {
+	ctx.run!(|io| follow!(io, 2))
+	ctx.run!(pressed!)
+	{ game: { turns: 0, heard: [] }, flags, presses: 0, seen: [] }
+}
+
+# The time and the wait are calls of a tape.
+follow! : Io(Model), U64 => Try({}, [Canceled])
+follow! = |io, turns| {
+	at = io.when!(|m| if (m.game.turns >= turns) Ok(m.game.turns) else Err({}))?
+	now = io.now!()
+	io.write!(|m| { ..m, seen: m.seen.append("${at.to_str()} at ${now.to_str()}") })
+	io.sleep!(40)?
+	follow!(io, at + 5)
+}
+
+pressed! : Io(Model) => Try({}, [Canceled])
+pressed! = |io| {
+	io.when!(|m| if (m.presses > 0) Ok({}) else Err({}))?
+	io.write!(|m| { ..m, seen: m.seen.append("pressed") })
+	Ok({})
+}
+</script>
+
+<script public lang="roc">
+World : { turns : U64, heard : List(Str) }
+</script>
+
+<column spacing={4}>
+	<button onclick={|_| presses = presses + 1}>press</button>
+	<text id="game">flags {flags}, turns {game.turns}, heard {Str.join_with(game.heard, "|")}.</text>
+	<text id="seen">seen {Str.join_with(seen, ", ")}.</text>
+</column>

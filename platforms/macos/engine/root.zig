@@ -33,6 +33,7 @@ const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
 const nav = @import("nav.zig");
+const tape = if (@hasDecl(@import("root"), "boink_test_entries")) @import("tape.zig") else struct {};
 const Store = @import("store");
 const storage_sync = @import("storage_sync.zig");
 const workers = @import("workers.zig");
@@ -429,7 +430,7 @@ const FLAG_CHECK: u32 = 1;
 
 export fn boink_engine_start(flags_ptr: ?[*]const u8, flags_len: usize, flags: u32) callconv(.c) void {
     tasks.init();
-    A.start(bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
+    A.start(tasks.tapeFlags() orelse bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
     if (frames_on) frames.start();
 }
 export fn boink_engine_dispatch(block: u64, handler: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
@@ -816,6 +817,27 @@ fn testPicture(n: [*]const u8, nn: usize, path: [*:0]const u8, colours: *u32) ca
     return tasks.gpuPicture(n[0..nn], path, colours);
 }
 
+/// A tape for the app that starts next: 0 when it is not a whole one of this contract.
+fn testTape(t: ?[*]const u8, n: usize) callconv(.c) u32 {
+    return @intFromBool(tape.load(bytes(t, n)));
+}
+/// A step of the replay: the next turn when it is time for it, then the answers of the tape and the
+/// tasks. How many records of the tape are done.
+fn testTapeStep() callconv(.c) u64 {
+    var none: u8 = 0;
+    A.external("boink_engine_test_tape_step", &tapeStep, &none);
+    return if (tape.player()) |p| p.next else 0;
+}
+fn tapeStep(_: *anyopaque) void {
+    if (frames_on) frames.tapeTurn();
+}
+/// Why the replay is not the recording with `turns` turns: "" when it is.
+fn testTapeWhy(turns: u64, len: *usize) callconv(.c) [*]const u8 {
+    const why = if (tape.player()) |p| p.why(@intCast(turns)) orelse "" else "no tape";
+    len.* = why.len;
+    return why.ptr;
+}
+
 /// Storage and picked files in a test run (M11, M13): saves are recorded, no panel.
 fn testFilesSim(on: u32) callconv(.c) void {
     tasks.filesSim(on != 0);
@@ -850,6 +872,9 @@ comptime {
         @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });
         @export(&testFrameWait, .{ .name = "boink_engine_test_frame_wait" });
         @export(&testFrameArrivals, .{ .name = "boink_engine_test_frame_arrivals" });
+        @export(&testTape, .{ .name = "boink_engine_test_tape" });
+        @export(&testTapeStep, .{ .name = "boink_engine_test_tape_step" });
+        @export(&testTapeWhy, .{ .name = "boink_engine_test_tape_why" });
         @export(&testPicture, .{ .name = "boink_engine_test_picture" });
         @export(&testHttpSim, .{ .name = "boink_engine_test_http_sim" });
         @export(&testStubHttp, .{ .name = "boink_engine_test_stub_http" });

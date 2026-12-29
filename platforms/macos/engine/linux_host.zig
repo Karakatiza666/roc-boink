@@ -58,6 +58,9 @@
 //!     place NAME X Y W H         `boink_engine_surface_place`; prints its result
 //!     pads [DEVICE MODEL FAMILY RUMBLE BUTTONS]  the one gamepad, or none
 //!     labels "KEY\tLABEL\n..."   `boink_engine_key_labels`
+//!     tape FILE                  `boink_engine_test_tape`, before `start`, which then takes the flags of the tape
+//!     tape-play N                the tape to its end, in frames of 16 ms: N turns, each with the command list
+//!                                of the recording
 //!     app WHAT [MS]              `boink_engine_app`: shown, hidden, audio-lost, audio-back, audio-device, flush
 //!     dump                       the tree, structure only (no sizes; decision O5)
 //!     render                     the static render (`View.render`) of the model
@@ -224,6 +227,9 @@ extern fn boink_engine_frame_vsync(now_ns: u64, present_ns: u64, scale: f32) voi
 extern fn boink_engine_frame_visible(visible: u32) void;
 extern fn boink_engine_test_frame_wait(ms: u64) u32;
 extern fn boink_engine_test_frame_arrivals() u64;
+extern fn boink_engine_test_tape(bytes: [*]const u8, len: usize) u32;
+extern fn boink_engine_test_tape_step() u64;
+extern fn boink_engine_test_tape_why(turns: u64, len: *usize) [*]const u8;
 extern fn boink_engine_test_picture(name: [*]const u8, name_len: usize, path: [*:0]const u8, colours: *u32) u64;
 extern fn boink_engine_storage_put(area: u32, k: [*]const u8, kn: usize, v: [*]const u8, vn: usize) void;
 extern fn boink_engine_test_files_sim(on: u32) void;
@@ -2914,6 +2920,15 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         boink_engine_host(&p);
         return;
     }
+    if (eq(u8, verb, "tape")) {
+        if (w.len != 2 or STARTED) return error.BadStep;
+        const path = gpa.dupeSentinel(u8, w[1], 0) catch oom();
+        defer gpa.free(path);
+        const tape = readFile(path) orelse return failf("cannot read {s}", .{w[1]});
+        defer gpa.free(tape);
+        if (boink_engine_test_tape(tape.ptr, tape.len) == 0) return failf("{s} is not a whole tape of this contract", .{w[1]});
+        return;
+    }
     if (eq(u8, verb, "start")) {
         if (STARTED or w.len > 2 or (w.len == 2 and !isQuoted(w[1]))) return error.BadStep;
         const flags = if (w.len == 2) w[1][1..] else "";
@@ -3051,6 +3066,9 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         if (w.len != 1) return error.BadStep;
         const st = boink_engine_frame_state();
         print("frame-state: game {d} running {d}\n", .{ st & 1, st >> 1 & 1 });
+    } else if (eq(u8, verb, "tape-play")) {
+        if (w.len != 2) return error.BadStep;
+        try tapePlay(s, std.fmt.parseInt(u64, w[1], 10) catch return error.BadStep);
     } else if (eq(u8, verb, "picture")) {
         // `picture NAME COLOURS`: the last picture of the surface NAME has at least COLOURS colours. The
         // file is $BOINK_PICTURE. Adapters round differently, so the exact number goes to stderr.
@@ -3471,6 +3489,28 @@ fn partRumble(pad: u32, device: u64, low: f32, high: f32, ms: u32) callconv(.c) 
 }
 fn partFocus(action: u32) callconv(.c) void {
     print("host: focus {d}\n", .{action});
+}
+
+fn tapePlay(s: *Sink, turns: u64) Bad!void {
+    s.resetCounts();
+    var done: u64 = 0;
+    var still: u32 = 0;
+    while (still < 100) {
+        const now = boink_engine_test_tape_step();
+        s.sync();
+        still = if (now == done) still + 1 else 0;
+        done = now;
+        if (still == 0) continue;
+        // An answer of this host, or its time.
+        if (boink_engine_test_work_wait(100) == 1) {
+            boink_engine_work_done();
+            s.sync();
+        }
+        try advance(s, 16);
+    }
+    var n: usize = 0;
+    const why = boink_engine_test_tape_why(turns, &n);
+    if (n > 0) return failf("{s}", .{why[0..n]});
 }
 
 fn awaitWork(s: *Sink) Bad!void {

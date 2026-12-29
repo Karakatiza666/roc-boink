@@ -1,0 +1,11 @@
+# tests/macos/frame_tape without a tape: a refresh of the frame loop and a handler wake the tasks in
+# `io.when!`. The page shows the loop once in 100 ms, so `follow!` sees turn 2 at the third turn.
+start "none"
+frame 1000
+dump
+frame 1016
+dump
+frame 1100
+dump
+click button "press"
+dump

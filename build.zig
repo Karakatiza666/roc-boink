@@ -1115,6 +1115,9 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
         // The texts of the page for the frame loop (`Frame.tell!`).
         .{ .name = "frame-tell", .module = "Game", .dir = "tests/macos/frame_tell" },
+        // Tasks that follow the frame loop, and the replay of a tape.
+        .{ .name = "frame-when", .module = "Game", .dir = "tests/macos/frame_tape" },
+        .{ .name = "frame-tape", .module = "Game", .dir = "tests/macos/frame_tape" },
         // The posts of the frame loop to a service of the app.
         .{ .name = "frame-service", .module = "Game", .dir = "tests/macos/frame_service" },
         // The devices, files, sounds, saves and text of the engine, without and with libboink_media.
@@ -1134,6 +1137,9 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     groups.addFileInput(b.path("tests/android/device.py"));
     groups.has_side_effects = true;
     step.dependOn(&groups.step);
+    const turns = b.addSystemCommand(&.{ "python3", "-I", "tests/macos/frame_tape/make.py", "--check" });
+    turns.has_side_effects = true;
+    step.dependOn(&turns.step);
     var last: *std.Build.Step = &host.step;
     var gpu_exe: ?std.Build.LazyPath = null;
     var frame_exe: ?std.Build.LazyPath = null;
@@ -2163,6 +2169,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "frame_write", .module = "Game", .in = "tests" },
         // The texts of the page for the frame loop (`Frame.tell!`).
         .{ .name = "frame_tell", .module = "Game", .in = "tests" },
+        // Tasks that follow the frame loop in the replay of a tape.
+        .{ .name = "frame_tape", .module = "Game", .in = "tests" },
     };
     const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
     if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
@@ -2542,6 +2550,8 @@ fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
     // The C table of `libboink_media`, reached in the same way, and the sheet of core `TextRaster`.
     m.addImport("media_api", b.createModule(.{ .root_source_file = b.path("hostlib/media/api.zig") }));
     m.addImport("text_sheet", b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/text_sheet.zig") }));
+    // The replay of a tape, for the test entries.
+    m.addImport("host_tape", b.createModule(.{ .root_source_file = b.path("hostlib/tape/tape.zig") }));
 }
 
 fn wgpuAndroidEntry(abi: []const u8) []const u8 {

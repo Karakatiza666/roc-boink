@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
 - A lambda in a handler that reads the model, as `ctx.at(likes).run!(|io, w| count!(params.id, io, w))` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda read the model variable itself. Roc from nightly 12-27 on refuses such code, and a task of an `{#each}` item held the whole model while it waited. In the condition of a `while` such a lambda is the new error WHILE READ.
 - Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
 - DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
