@@ -15,6 +15,7 @@ pub const texture = @import("texture.zig");
 pub const blocks = @import("blocks.zig");
 pub const mesh = @import("mesh.zig");
 pub const motion = @import("motion.zig");
+pub const heights = @import("heights.zig");
 
 /// The numbers are in the packs. Do not change or reuse one.
 pub const Kind = enum(u8) {
@@ -61,6 +62,7 @@ pub const decoders = [_]Decoder{
     .{ .kind = .pixels, .version = pixels.version, .scratch = pixels.scratch, .decode = pixels.decode },
     .{ .kind = .mesh, .version = mesh.version, .scratch = mesh.scratch, .decode = mesh.decode },
     .{ .kind = .motion, .version = motion.version, .scratch = motion.scratch, .decode = motion.decode },
+    .{ .kind = .heights, .version = heights.version, .scratch = heights.scratch, .decode = heights.decode },
 };
 
 pub const head_bytes = 2;
