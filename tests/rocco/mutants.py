@@ -20,6 +20,7 @@ muts = [
     ("spec: the labels have no path", F, '"game.${l}"', 'l'),
     ("out: the loop goes idle", F, "run: Continue, on_arrival", "run: Idle, on_arrival"),
     ("out: the changed bits dropped", F, "changed: Game.changed(game)", "changed: 0"),
+    ("lens: a change writes the old value", F, "(f(a), a)", "(a, a)"),
     ("size: width and height swapped", F, "width: i.surface.width, height: i.surface.height", "width: i.surface.height, height: i.surface.width"),
     ("group: the offset of a part dropped", G, "BufPart(i, offset, size) => Buf(RoccoGpu.buffer_of(at(made.buffers, i)), offset, size)", "BufPart(i, _, size) => Buf(RoccoGpu.buffer_of(at(made.buffers, i)), 0, size)"),
     ("assets: the error has no path", A, 'at_path = |path, e| "${path}: ${Asset.message(e)}"', 'at_path = |_, e| Asset.message(e)'),

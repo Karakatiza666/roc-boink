@@ -1,6 +1,5 @@
 import Crane
 import Keys
-import Lenses
 import Patrol
 import Rules
 import Yard
@@ -60,10 +59,11 @@ expect Crane.crane.told({ slew: 1, arm: { luff: 2, reach: 3 } }) == [
 
 expect Crane.crane.ropes() == ["trolley-mast"]
 
+# The form that `RoccoFrame.lens` takes: a value to the lens, and one back.
 expect {
-	reach = Lenses.to_core(Crane.at_arm_reach)
 	state = { slew: 1, arm: { luff: 2, reach: 3 } }
-	reach.read(state) == 3 and reach.modify(state, |x| x + 1) == { slew: 1, arm: { luff: 2, reach: 4 } }
+	(changed, old) = Crane.at_arm_reach(state, 1, |x, more| (x + more, x))
+	old == 3 and changed == { slew: 1, arm: { luff: 2, reach: 4 } }
 }
 
 # The phase that reads the level: two steps take 16 things, and one of them is a crate.

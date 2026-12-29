@@ -413,7 +413,7 @@ Section 11 has the Roc of both files.
 | Levels, prefabs, spawns, markers | `.rocl` |
 | Behaviour scripts | `.rocl` with items of `Do`. They compile to constant rows. An entity keeps a cursor, which a save holds too |
 | Input maps | `.rocl` with `Context` and `Binding` |
-| Sound buses | `.rocl`, when `Mix.Bus` has `own`. Until then `Mix.of(Mix.Bus.new.feed(..))` at column 0 or in Roc |
+| Sound buses | `.rocl` with items of `Mix.Bus`. Each item feeds its owner, and `Mix.of` takes the master bus |
 | Collision layers, touch areas, images and texts | One plain definition, at column 0 of a `.rocl` file or in Roc: `Phys.Layers.new(["ground", "player"])`, `List(Touch.Area)`, `Book.Spec`. They are lists with no tree |
 | Rigs | `.rocl` (3), when `Rig` and `Part` are built |
 | Materials, animation tracks | Later. Clips come from glTF files |
@@ -526,20 +526,14 @@ at_arm_luff = |s0, b, f| {
 
 This is the form of `Game.Lens` of the engine. It is a plain function, so the generated code needs no import, and one definition serves a read and a write. Roc reports a wrong path at the path and suggests the right field.
 
-A template needs a `core.Lens`. This function makes one:
+A template needs a `core.Lens`. `RoccoFrame.lens` of the package `rocco` makes one from the engine lens:
 
-```roc Lenses.roc
-import core.Lens
-import rb.Game
-
-Lenses :: [].{
-	## The engine lens `lens` as a lens of Boink, for a template.
-	to_core : Game.Lens(w, a, (a -> a), a) -> Lens(w, a)
-	to_core = |lens| Lens.new(
-		|w| lens(w, |a| a, |a, _| (a, a)).1,
-		|w, change| lens(w, change, |a, f| (f(a), a)).0,
+```roc in rocco/RoccoFrame.roc
+	lens : Game.Lens(w, a, (a -> a), a) -> Lens(w, a)
+	lens = |path| Lens.new(
+		|w| path(w, |a| a, |a, _| (a, a)).1,
+		|w, change| path(w, change, |a, f| (f(a), a)).0,
 	)
-}
 ```
 
 ### 4.3 The IDE edits text through a lens
@@ -561,7 +555,7 @@ So a slider bound to `&arm.luff` moves the running rig, and the same slider boun
 - **State that another part owns.** The poses of a physics world arrive one step late and are changed by `Sim.drive`. A lens on them would lie.
 - **Limits.** A lens that clamps breaks the law that a read sees the last write. The solver clamps, not the lens.
 
-The engine must not import Boink. So `Lenses.to_core` (4.2) belongs into the package `rocco`, which imports both.
+The engine must not import Boink. So `RoccoFrame.lens` (4.2) is in the package `rocco`, which imports both.
 
 ## 5. Editing by people, models and the IDE
 
