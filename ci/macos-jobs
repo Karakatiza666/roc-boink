@@ -115,5 +115,6 @@
 #              A saved, the copy removed, a fresh copy, cold Zig caches): same path => same bytes; the bundles and a path scan
 #              compared (scripts/macos-repro.py); red on a difference or a path hit; logs in log-macrepro (1 day)
 # The full list; at most 3 Mac runners at once (the waves of the workflow).
+gpu
 release-bundle
 media
