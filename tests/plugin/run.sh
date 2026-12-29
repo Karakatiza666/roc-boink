@@ -35,6 +35,7 @@
 # | art-bad | art/bad, which the plugin refuses; an asset path `../up.pack` | BAD ART at the file; PLUGIN PATH |
 # | art-clash | ArtYARD.roc, A.roc, assets/packs/yard.pack in the app | an error that names both |
 # | art-tool | the tool tests/plugin/art/up; `boink plugin pin`; then another hash | the asset in upper case; one run for each input; PLUGIN PIN, and the tool does not run |
+# | art-pack | the tool `boink-pack`; the check again; arguments that no encoder has | packed slices; no second run; PLUGIN TOOL |
 # | art-noplug | `boink check --no-plugins` of art    | the directory art is told |
 # | golden  | the ok, exe, roc, exe-roc, md, md-roc, md-cell, md-boink and md-folder-report cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
@@ -424,6 +425,24 @@ else
 		bad "art-tool: a change of one file did not run the tool once" art-tool
 	else
 		say "art-tool ok (one run for each input)"
+	fi
+fi
+
+# art-pack: the encoders of asset packs in the plugin runner. A slice starts with its kind (1: bytes).
+art_copy art-pack
+d=$out/art-pack
+ops=$d/.boink/plugin-ops
+sed -i 's|{ prefix: "Art" }|{ prefix: "Art", pack: ["bytes"] }|' "$d/Build.roc"
+if ! check art-pack || [ "$(od -An -tu1 -N1 "$d/.boink/app/assets/packs/yard.pack" | tr -d ' ')" != 1 ]; then
+	bad "art-pack: the assets are not packed slices" art-pack
+else
+	before=$(cd "$ops" && stat -c '%n %y' *)
+	if ! check art-pack || [ "$(cd "$ops" && stat -c '%n %y' *)" != "$before" ]; then
+		bad "art-pack: the second check encoded again" art-pack
+	else
+		sed -i 's|pack: \["bytes"\]|pack: ["zip"]|' "$d/Build.roc"
+		check art-pack
+		expect art-pack $? "── ● PLUGIN TOOL ── $d/Build.roc:" "no encoder with these arguments"
 	fi
 fi
 

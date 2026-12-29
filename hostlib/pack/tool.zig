@@ -1,0 +1,218 @@
+//! The encoders as a tool of asset plugins: `args` name the kind, and the input and the output are bytes.
+//! All numbers are U32, little endian. `effort` is `quick` or `full`.
+//!
+//! | `args` | Input | Output |
+//! |---|---|---|
+//! | `version` | nothing | a text that changes with the code of the encoders |
+//! | `bytes` | any bytes | a slice |
+//! | `mesh` | the number of models, the bytes of the vertices, of the skinned vertices and of the indices; for each model the vertices, the indices, 1 for a skin plus 2 for an order, and then the numbers of `mesh.Model` from `grid` on; the three blocks | the place and the length of the three slices, then their bytes, in which they overlap |
+//! | `motion`, effort | the number of models and of clips, the bytes of the keys, of the joints and of the skinned vertices; for each model and each clip the fields of `motion.Model` and `motion.Clip`; the three blocks | a slice |
+const std = @import("std");
+const pack = @import("pack.zig");
+const mesh = pack.mesh;
+const motion = pack.motion;
+const Allocator = std.mem.Allocator;
+
+pub const Error = Allocator.Error || error{
+    /// `args` name no encoder.
+    Unknown,
+    /// The input does not have the form of the table.
+    BadInput,
+};
+
+/// The files of the encoders. A change of one of them makes all slices again.
+const sources = [_][]const u8{
+    @embedFile("blocks.zig"),
+    @embedFile("coder.zig"),
+    @embedFile("lz.zig"),
+    @embedFile("mesh.zig"),
+    @embedFile("motion.zig"),
+    @embedFile("nibble.zig"),
+    @embedFile("pack.zig"),
+    @embedFile("picture.zig"),
+    @embedFile("picture_write.zig"),
+    @embedFile("tool.zig"),
+};
+
+/// The output is in `arena`, and so is what the encoder used.
+pub fn run(arena: Allocator, args: []const []const u8, input: []const u8) Error![]const u8 {
+    if (args.len == 0) return error.Unknown;
+    const kind = std.meta.stringToEnum(enum { version, bytes, mesh, motion }, args[0]) orelse return error.Unknown;
+    const effort: motion.Effort = if (args.len > 1) std.meta.stringToEnum(motion.Effort, args[1]) orelse return error.Unknown else .full;
+    return switch (kind) {
+        .version => version(arena),
+        .bytes => pack.packBytes(arena, input),
+        .mesh => packMesh(arena, input),
+        .motion => packMotion(arena, input, effort),
+    };
+}
+
+fn version(arena: Allocator) Error![]const u8 {
+    var h: std.hash.Wyhash = .init(0);
+    for (sources) |s| h.update(s);
+    return std.fmt.allocPrint(arena, "{x:0>16}", .{h.final()});
+}
+
+/// Takes numbers and blocks from the front of an input.
+const Input = struct {
+    rest: []const u8,
+
+    fn number(in: *Input) error{BadInput}!u32 {
+        return std.mem.readInt(u32, (try in.block(4))[0..4], .little);
+    }
+    fn block(in: *Input, len: usize) error{BadInput}![]const u8 {
+        if (len > in.rest.len) return error.BadInput;
+        defer in.rest = in.rest[len..];
+        return in.rest[0..len];
+    }
+    fn blocks(in: *Input, sizes: [3]u32) error{BadInput}![3][]const u8 {
+        var out: [3][]const u8 = undefined;
+        for (&out, sizes) |*b, n| b.* = try in.block(n);
+        return if (in.rest.len == 0) out else error.BadInput;
+    }
+    /// A list of this many items must be there.
+    fn check(in: *const Input, count: u32, size: usize) error{BadInput}!void {
+        if (count > in.rest.len / size) return error.BadInput;
+    }
+    fn sizes3(in: *Input) error{BadInput}![3]u32 {
+        return .{ try in.number(), try in.number(), try in.number() };
+    }
+    fn small(in: *Input, comptime T: type) error{BadInput}!T {
+        return std.math.cast(T, try in.number()) orelse error.BadInput;
+    }
+};
+
+fn packMesh(arena: Allocator, input: []const u8) Error![]const u8 {
+    var in: Input = .{ .rest = input };
+    const count = try in.number();
+    const sizes = try in.sizes3();
+    try in.check(count, 32);
+    const models = try arena.alloc(mesh.Model, count);
+    for (models) |*m| {
+        const vertices = try in.number();
+        const indices = try in.number();
+        const flags = try in.number();
+        m.* = .{
+            .vertices = vertices,
+            .indices = indices,
+            .skinned = flags & 1 != 0,
+            .ordered = flags & 2 != 0,
+            .grid = try in.small(u4),
+            .normal_bits = try in.small(u5),
+            .u_bits = try in.small(u5),
+            .v_bits = try in.small(u5),
+            .aspect = try in.small(u16),
+        };
+        if (m.normal_bits < 2 or m.normal_bits > 15 or @min(m.u_bits, m.v_bits) < 1 or @max(m.u_bits, m.v_bits) > 16 or m.aspect == 0) return error.BadInput;
+    }
+    const b = try in.blocks(sizes);
+    var out: std.ArrayList(u8) = .empty;
+    var ranges: [3]mesh.Range = undefined;
+    var bytes: []const u8 = "";
+    if (pack.packMesh(arena, b[0], b[1], b[2], models)) |z| {
+        ranges = .{ z.vertices, z.skinned, z.indices };
+        bytes = z.bytes;
+    } else |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Unfit => {
+            var all: std.ArrayList(u8) = .empty;
+            for (&ranges, b) |*r, block| {
+                const slice = if (block.len > 0) try pack.packBytes(arena, block) else "";
+                r.* = .{ .at = all.items.len, .len = slice.len };
+                try all.appendSlice(arena, slice);
+            }
+            bytes = all.items;
+        },
+    }
+    for (ranges) |r| for ([2]usize{ r.at, r.len }) |n| {
+        var word: [4]u8 = undefined;
+        std.mem.writeInt(u32, &word, @intCast(n), .little);
+        try out.appendSlice(arena, &word);
+    };
+    try out.appendSlice(arena, bytes);
+    return out.items;
+}
+
+fn packMotion(arena: Allocator, input: []const u8, effort: motion.Effort) Error![]const u8 {
+    var in: Input = .{ .rest = input };
+    const model_count = try in.number();
+    const clip_count = try in.number();
+    const sizes = try in.sizes3();
+    try in.check(model_count, 16);
+    const models = try arena.alloc(motion.Model, model_count);
+    for (models) |*m| m.* = .{ .first_vertex = try in.number(), .vertices = try in.number(), .first_joint = try in.number(), .extent = @bitCast(try in.number()) };
+    try in.check(clip_count, 20);
+    const clips = try arena.alloc(motion.Clip, clip_count);
+    for (clips) |*c| c.* = .{ .samples = try in.number(), .joints = try in.number(), .first_joint = try in.number(), .loops = try in.number() != 0, .extent = @bitCast(try in.number()) };
+    const b = try in.blocks(sizes);
+    return pack.packMotion(arena, b[0], b[1], b[2], models, clips, effort) catch |e| switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.Unfit => pack.packBytes(arena, b[0]),
+    };
+}
+
+const samples = @import("samples.zig");
+const testing = std.testing;
+
+fn numbers(arena: Allocator, list: []const u32) ![]u8 {
+    const out = try arena.alloc(u8, 4 * list.len);
+    for (list, 0..) |n, i| std.mem.writeInt(u32, out[4 * i ..][0..4], n, .little);
+    return out;
+}
+fn concat(arena: Allocator, parts: []const []const u8) ![]u8 {
+    return std.mem.concat(arena, u8, parts);
+}
+fn len32(b: []const u8) u32 {
+    return @intCast(b.len);
+}
+
+test "the tool gives the slices of the encoders" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const text = "some bytes, some bytes";
+    try testing.expectEqualSlices(u8, try pack.packBytes(arena, text), try run(arena, &.{"bytes"}, text));
+
+    var prng: std.Random.DefaultPrng = .init(5);
+    const source, const models = try samples.meshes(arena, prng.random(), 9);
+    var in: std.ArrayList(u32) = .empty;
+    try in.appendSlice(arena, &.{ @intCast(models.len), len32(source[0]), len32(source[1]), len32(source[2]) });
+    for (models) |m| try in.appendSlice(arena, &.{ m.vertices, m.indices, @as(u32, @intFromBool(m.skinned)) | @as(u32, @intFromBool(m.ordered)) << 1, m.grid, m.normal_bits, m.u_bits, m.v_bits, m.aspect });
+    const whole = try concat(arena, &.{ try numbers(arena, in.items), source[0], source[1], source[2] });
+    const z = try pack.packMesh(arena, source[0], source[1], source[2], models);
+    const got = try run(arena, &.{"mesh"}, whole);
+    const table = try numbers(arena, &.{ @intCast(z.vertices.at), @intCast(z.vertices.len), @intCast(z.skinned.at), @intCast(z.skinned.len), @intCast(z.indices.at), @intCast(z.indices.len) });
+    try testing.expectEqualSlices(u8, try concat(arena, &.{ table, z.bytes }), got);
+    for (0..whole.len) |n| if (run(arena, &.{"mesh"}, whole[0..n])) |_| return error.Taken else |e| try testing.expectEqual(error.BadInput, e);
+
+    const f = try samples.figure(arena, 2);
+    in.clearRetainingCapacity();
+    try in.appendSlice(arena, &.{ @intCast(f.models.len), @intCast(f.clips.len), len32(f.keys), len32(f.joints), len32(f.skinned) });
+    for (f.models) |m| try in.appendSlice(arena, &.{ m.first_vertex, m.vertices, m.first_joint, @bitCast(m.extent) });
+    for (f.clips) |c| try in.appendSlice(arena, &.{ c.samples, c.joints, c.first_joint, @intFromBool(c.loops), @bitCast(c.extent) });
+    const keys = try concat(arena, &.{ try numbers(arena, in.items), f.keys, f.joints, f.skinned });
+    for (std.enums.values(motion.Effort)) |effort| {
+        try testing.expectEqualSlices(u8, try pack.packMotion(arena, f.keys, f.joints, f.skinned, f.models, f.clips, effort), try run(arena, &.{ "motion", @tagName(effort) }, keys));
+    }
+}
+
+test "what a coder does not take goes in as bytes" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A row that no model has.
+    const row: [20]u8 = @splat(3);
+    const got = try run(arena, &.{"mesh"}, try concat(arena, &.{ try numbers(arena, &.{ 0, 20, 0, 0 }), &row }));
+    var out: [20]u8 = undefined;
+    try samples.decode(arena, got[24..][0..std.mem.readInt(u32, got[4..8], .little)], &out);
+    try testing.expectEqualSlices(u8, &row, &out);
+    // A key without a clip.
+    const slice = try run(arena, &.{ "motion", "quick" }, try concat(arena, &.{ try numbers(arena, &.{ 0, 0, 20, 0, 0 }), &row }));
+    try samples.decode(arena, slice, &out);
+    try testing.expectEqualSlices(u8, &row, &out);
+}
+
+test "unknown arguments" {
+    for ([_][]const []const u8{ &.{}, &.{"zip"}, &.{ "motion", "fast" } }) |args| try testing.expectError(error.Unknown, run(testing.allocator, args, ""));
+}

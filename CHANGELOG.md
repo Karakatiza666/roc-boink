@@ -18,6 +18,7 @@
 
 ### Plugins
 
+- The tool `boink-pack` for `needs` of a plugin: the encoders of asset packs (meshes, animations and bytes), which are in the plugin runner. It needs no program and no hash.
 - A plugin can make assets and Roc modules from the bytes of files: `sources` in `configure`, and the hooks `emit`, `needs` (runs of pinned tools, such as an encoder) and `join`. After a change only the batch of the changed file runs again. [GUIDE](docs/GUIDE.md#files-and-modules-from-bytes), recipe [A plugin for assets](docs/RECIPES.md#a-plugin-for-assets).
 - `transform` and `load` can give a Roc module (`kind: Roc`). Before, boink refused it. roc's errors in it are told at the plugin's file.
 - A message of a plugin can be a warning (`severity: Warning`) and can name another file of the app (`file`). A good output has its warnings in `diags`.
