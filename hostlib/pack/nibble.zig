@@ -110,7 +110,7 @@ pub const Reader = struct {
         r.state[0] = r.state[1];
         r.state[1] = x;
     }
-    pub inline fn sym(r: *Reader, s: *Sym, _: u4) u4 {
+    pub noinline fn sym(r: *Reader, s: *Sym, _: u4) u4 {
         const sums = s.sums();
         const x: i16 = @intCast(r.state[0] & (total - 1));
         const below: u16 = @bitCast(sums <= @as(V, @splat(x)));
@@ -122,7 +122,7 @@ pub const Reader = struct {
         s.learn(got);
         return got;
     }
-    pub inline fn bit(r: *Reader, b: *Bit, _: u1) u1 {
+    pub noinline fn bit(r: *Reader, b: *Bit, _: u1) u1 {
         const one = b.chance();
         const got = (r.state[0] & (total - 1)) < one;
         if (got) r.step(0, one) else r.step(one, total - one);
@@ -253,7 +253,7 @@ pub inline fn bitsOf(v: i32) u32 {
 }
 
 /// `ctx`: about how many bits the number has, from its neighbours.
-pub inline fn num(c: anytype, m: *Num, ctx: u32, v: i32) i32 {
+pub noinline fn num(c: anytype, m: *Num, ctx: u32, v: i32) i32 {
     const a: u32 = @abs(v);
     const want = 32 - @clz(a);
     const token: u32 = c.sym(&m.size[@min(ctx, Num.contexts - 1)], @intCast(@min(want, 15)));
