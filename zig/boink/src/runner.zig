@@ -615,6 +615,28 @@ pub const Runner = struct {
     }
 };
 
+/// The encoders of asset packs in a runner process of their own, so that several can run side by side.
+pub const Packer = struct {
+    r: Runner,
+    err: std.ArrayList(u8) = .empty,
+
+    /// `exe`: `pluginm.Entry.runner`.
+    pub fn start(p: *Packer, a: std.mem.Allocator, io: Io, exe: []const u8) !void {
+        p.* = .{ .r = .{ .a = a, .io = io, .err = undefined, .child = undefined, .limits = .{}, .app_dir = "" } };
+        p.r.err = &p.err;
+        try p.r.start(&.{exe});
+    }
+
+    /// The output of the encoder, in the memory of `start`. Null: `err` has the message.
+    pub fn run(p: *Packer, args: []const []const u8, input: []const u8, time_ms: i64) !?[]const u8 {
+        const what: What = .{ .hook = "pack" };
+        const line = try pluginm.encode(p.r.a, pluginm.PackRequest{ .args = args, .blobs = .{input.len} });
+        const reply = try p.r.exchange(p.r.a, line, &.{input}, .{ .time_ms = time_ms, .out_max = p.r.limits.batch_out_max }, "", what) orelse return null;
+        if (try p.r.failure(reply.line, "", what)) return null;
+        return if (reply.blobs.len == 1) reply.blobs[0] else null;
+    }
+};
+
 /// One plugin of the runner: the `ctx` of its `pluginm.Transformer`.
 const Bound = struct {
     runner: *Runner,
@@ -836,7 +858,7 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         // The runner key (the store directory's name) covers Build.roc, its options and
         // every plugin's code.
         const ident = std.fs.path.basename(std.fs.path.dirname(exe) orelse "");
-        try list.append(a, transformer(b, .{ .name = info.name, .version = info.version, .kind = .roc, .claims = info.claims, .virtual = info.virtual, .folders = info.folders, .sources = info.sources, .tools = info.tools, .ident = ident }, info.hooks));
+        try list.append(a, transformer(b, .{ .name = info.name, .version = info.version, .kind = .roc, .runner = exe, .claims = info.claims, .virtual = info.virtual, .folders = info.folders, .sources = info.sources, .tools = info.tools, .ident = ident }, info.hooks));
     }
     loaded.exes = exes.items;
     loaded.plugins = list.items;

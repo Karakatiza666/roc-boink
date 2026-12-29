@@ -126,6 +126,8 @@ const Ctx = struct {
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
+    /// A build of `boink dev`: the encoders of assets take less time, and the files are larger.
+    quick_assets: bool = false,
     /// The stage is the app that a browser runs: gen leaves out what only a static render
     /// has (`gen.Options.output`).
     browser: bool = false,
@@ -697,7 +699,7 @@ fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
     defer loaded.finish();
     const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
-    const made = try plugin_emitm.run(.{ .a = ctx.a, .io = ctx.io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = false }, loaded.plugins) orelse return 1;
+    const made = try plugin_emitm.run(.{ .a = ctx.a, .io = ctx.io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = false, .quick = ctx.quick_assets }, loaded.plugins) orelse return 1;
     const built = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, modules_record }), ctx.a, .limited(64)) catch return 3;
     return if (std.mem.eql(u8, built, try modulesHash(ctx.a, made))) 0 else 3;
 }
@@ -2125,6 +2127,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         }
         if (std.mem.eql(u8, x, "--dev-keep")) {
             dev_keep = true;
+            ctx.quick_assets = true;
             continue;
         }
         if (std.mem.eql(u8, x, "--no-plugins")) {
@@ -3053,7 +3056,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     // The modules and assets of the plugins' sources: before `findStatics`, which reads the modules.
     if (at == null) {
         ctx.emitted = &.{};
-        if (try plugin_emitm.run(.{ .a = ctx.a, .io = io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = ctx.verify_plugins }, ctx.plugins)) |made| {
+        if (try plugin_emitm.run(.{ .a = ctx.a, .io = io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = ctx.verify_plugins, .quick = ctx.quick_assets }, ctx.plugins)) |made| {
             ctx.emitted = made;
             const record = try std.fs.path.join(ctx.a, &.{ dir, modules_record });
             try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(record).?);

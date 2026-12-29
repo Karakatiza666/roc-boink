@@ -14,7 +14,8 @@
 //! | `plugins/<name>/emit/<hash>.batch`, `join` | the last result of a batch with its key (JSON). The bytes are in `assets/` |
 //!
 //! The output of a tool is in `.boink/plugin-ops/<key>`, which the copies of the app share. Its key
-//! has the `sha256` of the tool, the arguments and the input.
+//! has the `sha256` of the tool, the arguments and the input. For `pluginm.pack_tool` it has the version of
+//! the encoders in place of the `sha256`, so a change of `Build.roc` does not encode again.
 
 const std = @import("std");
 const Io = std.Io;
@@ -40,6 +41,10 @@ pub const Options = struct {
     env: ?*const std.process.Environ.Map = null,
     /// The time of one run of a tool.
     tool_ms: i64 = 120_000,
+    /// The time of one run of an encoder of asset packs. A large picture takes long on a busy machine.
+    pack_ms: i64 = 600_000,
+    /// The encoders take less time, and the files are larger (`boink dev`).
+    quick: bool = false,
     /// `--verify-plugins`: each hook runs twice, with no store, and must give the same.
     verify: bool = false,
 };
@@ -119,6 +124,8 @@ const Bake = struct {
     /// The tools that passed the check of their pin: the program, by `sha256`.
     checked: std.StringHashMapUnmanaged([]const u8) = .empty,
     build_src: ?[]const u8 = null,
+    /// The version of the encoders of asset packs, once a plugin needs one.
+    pack_version: ?[]const u8 = null,
 
     fn path_(b: *Bake, parts: []const []const u8) ![]const u8 {
         return std.fs.path.join(b.a, parts);
@@ -474,7 +481,11 @@ const Bake = struct {
         // Two ops of a batch can be the same.
         var started: std.StringHashMapUnmanaged(void) = .empty;
         for (ops, needed.blobs, outputs) |op, input, *output| {
-            const tool = for (e.tools) |t| {
+            const packs = std.mem.eql(u8, op.tool, pluginm.pack_tool);
+            const args = if (packs and b.o.quick) try std.mem.concat(arena, []const u8, &.{ op.args, &.{"quick"} }) else op.args;
+            const tool: pluginm.Tool = if (packs)
+                .{ .name = op.tool, .path = e.runner, .sha256 = try b.packVersion(e) orelse return null }
+            else for (e.tools) |t| {
                 if (std.mem.eql(u8, t.name, op.tool)) break t;
             } else {
                 try b.tell(e, "PLUGIN TOOL", "The plugin `{s}` needs the tool `{s}`, which is not in the `tools` of its `configure`.", .{ e.name, op.tool });
@@ -482,18 +493,19 @@ const Bake = struct {
             };
             var parts: std.ArrayList([]const u8) = .empty;
             try parts.append(arena, tool.sha256);
-            try parts.appendSlice(arena, op.args);
+            try parts.appendSlice(arena, args);
             try parts.append(arena, input);
             output.* = try std.fmt.allocPrint(arena, "{s}{c}{x:0>16}", .{ store, std.fs.path.sep, wyhash(parts.items) });
             if (Io.Dir.cwd().access(b.io, output.*, .{})) |_| continue else |_| {}
             if ((try started.getOrPut(arena, output.*)).found_existing) continue;
             // Another copy of the app may run the same op now.
             const mine = try std.fmt.allocPrint(arena, "{s}.{s}", .{ output.*, std.fs.path.basename(b.o.dir) });
-            const program = try b.checkedProgram(e, tool) orelse return null;
+            const program = if (packs) tool.path else try b.checkedProgram(e, tool) orelse return null;
             try jobs.append(arena, .{
                 .tool = tool.name,
                 .program = program,
-                .args = op.args,
+                .packs = packs,
+                .args = args,
                 .input = input,
                 .in = try std.fs.path.resolveAlloc(arena, &.{ try std.process.currentPathAlloc(b.io, arena), try std.mem.concat(arena, u8, &.{ mine, ".in" }) }),
                 .out = try std.fs.path.resolveAlloc(arena, &.{ try std.process.currentPathAlloc(b.io, arena), try std.mem.concat(arena, u8, &.{ mine, ".out" }) }),
@@ -505,9 +517,27 @@ const Bake = struct {
         return outputs;
     }
 
+    /// The version of the encoders in the runner of `e`. Null after a message.
+    fn packVersion(b: *Bake, e: pluginm.Entry) !?[]const u8 {
+        if (b.pack_version) |v| return v;
+        var p: runnerm.Packer = undefined;
+        p.start(b.a, b.io, e.runner) catch |x| {
+            try b.tell(e, "PLUGIN TOOL", "boink cannot start the encoders of asset packs for the plugin `{s}`: {s}.", .{ e.name, @errorName(x) });
+            return null;
+        };
+        defer p.r.finish();
+        b.pack_version = try p.run(&.{"version"}, "", b.o.tool_ms) orelse {
+            try b.tell(e, "PLUGIN TOOL", "The plugin `{s}` needs the encoders of asset packs, and its runner has none. Use the platform `roc-boink-plugin` of this boink in {s}.\n\n{s}", .{ e.name, runnerm.build_file, p.err.items });
+            return null;
+        };
+        return b.pack_version;
+    }
+
     const Job = struct {
         tool: []const u8,
         program: []const u8,
+        /// An encoder of the plugin runner, which gets the input in a request.
+        packs: bool,
         args: []const []const u8,
         input: []const u8,
         in: []const u8,
@@ -526,14 +556,37 @@ const Bake = struct {
         cwd: []const u8,
         env: *const std.process.Environ.Map,
         time_ms: i64,
+        pack_ms: i64,
 
         fn worker(w: *Work) Io.Cancelable!void {
+            // One process for all encoders of this worker.
+            var packer: ?runnerm.Packer = null;
+            defer if (packer) |*p| p.r.finish();
             while (true) {
                 const k = w.next.fetchAdd(1, .monotonic);
                 if (k >= w.jobs.len) return;
                 const job = &w.jobs[k];
-                job.failure = w.one(job) catch |x| @errorName(x);
+                job.failure = (if (job.packs) w.pack(&packer, job) else w.one(job)) catch |x| @errorName(x);
             }
+        }
+
+        /// As `one`, for an encoder of the plugin runner.
+        fn pack(w: *Work, packer: *?runnerm.Packer, job: *const Job) !?[]const u8 {
+            if (packer.* == null) {
+                packer.* = @as(runnerm.Packer, undefined);
+                errdefer packer.* = null;
+                try packer.*.?.start(w.a, w.io, job.program);
+            }
+            const p = &packer.*.?;
+            const output = try p.run(job.args, job.input, w.pack_ms) orelse {
+                defer packer.* = null;
+                p.r.finish();
+                return if (p.err.items.len > 0) p.err.items else "it gave no output";
+            };
+            const cwd = Io.Dir.cwd();
+            try cwd.writeFile(w.io, .{ .sub_path = job.out, .data = output });
+            try cwd.rename(job.out, cwd, job.to, w.io);
+            return null;
         }
 
         /// Why the job failed. Null when its output is in the store.
@@ -570,6 +623,7 @@ const Bake = struct {
             .cwd = b.o.dir,
             .env = try runnerm.exeEnv(arena, b.o.env),
             .time_ms = b.o.tool_ms,
+            .pack_ms = b.o.pack_ms,
         };
         var group: Io.Group = .init;
         const workers = @min(jobs.len, std.Thread.getCpuCount() catch 1);

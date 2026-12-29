@@ -213,6 +213,7 @@ pub fn build(b: *std.Build) void {
                 .optimize = .ReleaseSafe,
                 .pic = true,
                 .strip = true,
+                .imports = &.{packTool(b)},
             }) });
             // A static PIE (the Linux targets): the start code applies its relocations. On
             // Windows the host has its own `mainCRTStartup` (platforms/plugin/host/main.zig).
@@ -232,7 +233,7 @@ pub fn build(b: *std.Build) void {
             }
         }
         plugin_host_step.dependOn(&place_plugin.step);
-        const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host }) });
+        const t = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("platforms/plugin/host/main.zig"), .target = b.graph.host, .imports = &.{packTool(b)} }) });
         plugin_host_step.dependOn(&b.addRunArtifact(t).step);
     }
     b.getInstallStep().dependOn(plugin_host_step);
@@ -258,6 +259,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .ReleaseSafe,
             .pic = true,
             .strip = true,
+            .imports = &.{packTool(b)},
         }) }},
     }) });
     export_host.pie = true;
@@ -2656,6 +2658,11 @@ fn addPackTest(b: *std.Build, parent: *std.Build.Step) void {
     compare.expectExitCode(0);
     step.dependOn(&compare.step);
     parent.dependOn(step);
+}
+
+/// The encoders of asset packs for the host of the plugin platform.
+fn packTool(b: *std.Build) std.Build.Module.Import {
+    return .{ .name = "pack_tool", .module = b.createModule(.{ .root_source_file = b.path("hostlib/pack/tool.zig") }) };
 }
 
 /// The decoders of hostlib/pack for a worker of the web platform.
