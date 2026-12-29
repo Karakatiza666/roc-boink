@@ -2,8 +2,11 @@
 <!-- The Boink host app (experiments/skip-cross-compile PLAN.md A7; packaging is A8). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- `Controls.port`: the motor of the phone. The system asks nobody for it. -->
+  <uses-permission android:name="android.permission.VIBRATE" />
   <application android:label="${appName}" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.Boink.Splash">
-    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="stateUnchanged|adjustResize">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="${orientation}" android:windowSoftInputMode="stateUnchanged|adjustResize">
+      <meta-data android:name="boink.fullscreen" android:value="${fullScreen}" />
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
