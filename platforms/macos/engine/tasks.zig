@@ -1380,6 +1380,12 @@ pub fn gpuFrame(list: []const u8, frame: u64, arrival: bool) bool {
     return gpuTable().?.frame_list(g, list.ptr, list.len, frame, @intFromBool(arrival)) != 0;
 }
 
+/// The lists of `gpuFrame` that the GPU thread has not begun.
+pub fn gpuListsWaiting() u32 {
+    const g = gpu_svc orelse return 0;
+    return gpuTable().?.lists_waiting(g);
+}
+
 /// The readbacks and reports of the frame lists since the last take; false: none. Drop with
 /// `gpuDropFrame`.
 pub fn gpuTakeFrame(out: *gpu_api.Answer) bool {

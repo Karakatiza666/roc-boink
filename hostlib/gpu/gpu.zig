@@ -516,6 +516,15 @@ pub const Service = struct {
         try s.push(.{ .op = .frame_list, .num = frame, .body = @constCast(list), .arrival = arrival, .snap = snap, .held = held });
     }
 
+    /// The frame lists that the GPU thread has not begun.
+    pub fn listsWaiting(s: *Service) u32 {
+        s.lock.lock();
+        defer s.lock.unlock();
+        var n: u32 = 0;
+        for (s.jobs.items) |j| n += @intFromBool(j.op == .frame_list);
+        return n;
+    }
+
     // ---------------------------------------------------------------- for the present thread P
 
     /// The objects of the device that P shares with G.
