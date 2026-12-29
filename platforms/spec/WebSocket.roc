@@ -32,7 +32,9 @@ WebSocket :: [].{
 
 	Errors : [Canceled, Refused(Str), Network(Str), TooLarge(U64), InvalidClose(Str), ControlTooLong(U64)]
 
-	Error : Ws.Error(WebSocket.Errors)
+	# The tags of `Errors`, written out: with that alias as the argument, Roc from 12-25 on says that a
+	# `match` on all of them is not exhaustive (roc-lang/roc issue 15023).
+	Error : Ws.Error([Canceled, Refused(Str), Network(Str), TooLarge(U64), InvalidClose(Str), ControlTooLong(U64)])
 
 	Ops : Ws.Core(WebSocket.Conn, WebSocket.Errors, Ws.ReceiveWithin(WebSocket.Conn, WebSocket.Errors, Ws.Buffered(WebSocket.Conn, WebSocket.Errors, {})))
 
