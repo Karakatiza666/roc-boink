@@ -2800,7 +2800,9 @@ fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget
         m.addIncludePath(b.dependency("dr_libs", .{}).path("."));
     }
     // Only `boink_media_api` leaves the library, and the parts of the C files that nobody calls go.
-    const flags: []const []const u8 = &.{ "-Os", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections" };
+    // Android on arm64: the app library has the BTI property only when each object has it.
+    const common = [_][]const u8{ "-Os", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections" };
+    const flags: []const []const u8 = if (t.abi.isAndroid() and t.cpu.arch == .aarch64) &(common ++ .{"-mbranch-protection=standard"}) else &common;
     decode.addCSourceFile(.{ .file = b.path("hostlib/media/decode.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = flags });
     if (!t.os.tag.isDarwin()) {
