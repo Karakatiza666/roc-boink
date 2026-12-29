@@ -38,9 +38,13 @@ init = |_, n| {
 	log: "",
 }
 
-# `q` starts each turn as a small text, which has no block of its own.
+# `q` and the name of item 5 start each turn as small texts, which have no block of their own. A
+# text of more than 11 bytes has a block on wasm32, and `item` adds a character in each turn.
 turn! : Model, U64, List(U8) => Model
-turn! = |m, _, _| chosen({ ..m, q: "a" }, Ctx.none({}))
+turn! = |{ limit, rows, over, list, log, .. }, _, _| {
+	named = list.set(5, { id: 5, name: "x", seen: "" }) ?? []
+	chosen({ q: "a", limit, rows, over, list: named, log }, Ctx.none({}))
+}
 
 none : Model, Ctx(Model) => Model
 none = |m, _| m
