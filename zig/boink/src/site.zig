@@ -110,6 +110,52 @@ const marked_addons = [_]MarkedAddon{
 /// The site of an app with this mark also gets the assets (`assetDirs`).
 const asset_mark = "boink:core.Asset.open!";
 
+/// The index of the asset packs of a game, which its load reads first.
+const pack_index = assets_dir ++ "/packs.index";
+
+/// The files that the load of a game asks for one after another. The page of a game loads them beside
+/// the wasm. With no pack index the add-ons of `for_packs` have no work.
+const Early = struct { addon: []const u8, part: []const u8 = "", for_packs: bool = false };
+const early_files = [_]Early{
+    .{ .addon = "gpu" },
+    .{ .addon = "game" },
+    .{ .addon = "render" },
+    .{ .addon = "controls" },
+    .{ .addon = "devices" },
+    .{ .addon = "assets" },
+    .{ .addon = "text" },
+    .{ .addon = "audio" },
+    .{ .addon = "audio", .part = "mixer.wasm" },
+    .{ .addon = "packs", .for_packs = true },
+    .{ .addon = "packs", .part = "decode.wasm", .for_packs = true },
+    .{ .addon = "blocks", .for_packs = true },
+};
+
+/// The links to `early_files` for an app whose first page is a game: it has the frame loop and no routes.
+/// `names` are the files of the add-ons.
+fn earlyLinks(a: Allocator, io: Io, in: Input, prefix: []const u8, names: []const Addon) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    if (in.statics != null or std.mem.indexOf(u8, in.wasm, "boink:core.Frame.loop") == null) return "";
+    const has_packs = std.mem.indexOf(u8, in.wasm, asset_mark) != null and for (try assetDirs(a, in.app_dir, in.name)) |dir| {
+        Io.Dir.cwd().access(io, try std.fs.path.join(a, &.{ dir, std.fs.path.basename(pack_index) }), .{}) catch continue;
+        break true;
+    } else false;
+    for (early_files) |early| {
+        if (early.for_packs and !has_packs) continue;
+        for (in.platform.addons, names) |ad, file| if (std.mem.eql(u8, ad.name, early.addon)) {
+            if (early.part.len == 0) {
+                try out.print(a, "<link rel=\"modulepreload\" href=\"{s}{s}/{s}\">\n", .{ prefix, boink_dir, file.text });
+            } else for (ad.parts) |part| if (std.mem.eql(u8, part.path, early.part)) {
+                try out.print(a, fetch_link, .{ prefix, try std.fmt.allocPrint(a, "{s}/{s}.{s}", .{ boink_dir, file.text[0 .. file.text.len - ".js".len], part.path }) });
+            };
+        };
+    }
+    if (has_packs) try out.print(a, fetch_link, .{ prefix, pack_index });
+    return out.items;
+}
+
+const fetch_link = "<link rel=\"preload\" href=\"{s}{s}\" as=\"fetch\" crossorigin>\n";
+
 fn hasMark(wasm: []const u8, name: []const u8) bool {
     for (marked_addons) |m| if (std.mem.eql(u8, m.name, name)) {
         for (m.marks) |mark| if (std.mem.indexOf(u8, wasm, mark) != null) return true;
@@ -497,6 +543,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     const shell: []const u8 = blk: {
         const boot_url = try std.fmt.allocPrint(a, "{s}{s}/boot.js", .{ prefix, boink_dir });
         var tags = try tagsOf(a, prefix, runtime_name, wasm_name, boot_url, template, workerSrc(in.platform, false));
+        tags.links = try std.mem.concat(a, u8, &.{ tags.links, try earlyLinks(a, io, in, prefix, addon_files.items) });
         if (!ownIcon(template, www.items)) {
             tags.links = try std.fmt.allocPrint(a, "<link rel=\"icon\" href=\"{s}favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"icon\" href=\"{s}favicon.ico\" sizes=\"any\">\n{s}", .{ prefix, prefix, tags.links });
             try m.put("favicon.svg", default_icons.svg, "");
@@ -1785,6 +1832,55 @@ test "site: the add-on controls only when the wasm holds the mark of core Contro
     const read = try make(a, std.testing.io, in);
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, read.files), "_boink/controls.") != null);
     try std.testing.expect(std.mem.indexOf(u8, fileOf(read.files, "_boink/boot.js"), "controls: () => import('./controls.") != null);
+}
+
+test "site: the page of a game loads the files of its first load beside the wasm" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var in = testIn(null, .{});
+    in.app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{
+            .{ .name = "gpu", .text = "export function gpu() {}\n" },
+            .{ .name = "game", .text = "export function game() {}\n" },
+            .{ .name = "assets", .text = "export function assets() {}\n" },
+            .{ .name = "packs", .text = "export function unpack() {}\n", .parts = &.{.{ .path = "decode.wasm", .data = "unpack" }} },
+            .{ .name = "blocks", .text = "export function writeBlocks() {}\n" },
+            .{ .name = "saves", .text = "export function saves() {}\n" },
+        },
+    };
+    in.wasm = "boink:core.Frame.loop boink:core.Asset.open! boink:core.Saves";
+    // The files that the page names, with no hash.
+    const seen = struct {
+        fn of(al: Allocator, made: Made) ![]const u8 {
+            var out: std.ArrayList(u8) = .empty;
+            var lines = std.mem.splitScalar(u8, fileOf(made.files, "index.html"), '\n');
+            while (lines.next()) |line| if (std.mem.indexOf(u8, line, "preload\"")) |_| {
+                const at = std.mem.indexOf(u8, line, "href=\"").? + 6;
+                const path = line[at..std.mem.indexOfScalarPos(u8, line, at, '"').?];
+                _ = fileOf(made.files, path);
+                const name = std.fs.path.basename(path);
+                const is_fetch = std.mem.indexOf(u8, line, "as=\"fetch\"") != null;
+                try out.print(al, "{s}{s} ", .{ name[0..std.mem.indexOfScalar(u8, name, '.').?], if (is_fetch) "+" else "" });
+            };
+            return out.items;
+        }
+    }.of;
+    try std.testing.expectEqualStrings("runtime app+ gpu game assets ", try seen(a, try make(a, io, in)));
+    try tmp.dir.createDirPath(io, "assets");
+    try tmp.dir.writeFile(io, .{ .sub_path = pack_index, .data = "index" });
+    try std.testing.expectEqualStrings("runtime app+ gpu game assets packs packs+ blocks packs+ ", try seen(a, try make(a, io, in)));
+    // An app that opens the GPU on some page, and one with routes, load them when they need them.
+    in.wasm = "boink:core.GpuDevice.open! boink:core.Asset.open!";
+    try std.testing.expectEqualStrings("runtime app+ ", try seen(a, try make(a, io, in)));
+    in.wasm = "boink:core.Frame.loop boink:core.Asset.open!";
+    in.statics = &.{"/about"};
+    try std.testing.expectEqualStrings("runtime app+ ", try seen(a, try make(a, io, in)));
 }
 
 test "site: the add-ons of assets, text, audio, devices and saves, their files and the policy" {
