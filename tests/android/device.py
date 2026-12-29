@@ -1824,9 +1824,9 @@ class Run:
 
     # ------------------------------------------------------------ gpu.apk (GPU14)
 
-    GPU_KINDS = "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported"
+    GPU_KINDS = "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; sampler made"
     # tests/spec/specs/gpu_textures.scm, the same line on every host.
-    GPU_TEXTURES = "depth target made; layers 10,20,30,40,50,60,70,80,90,100; cube made; volume 1,2,3,4,5,6,7,8,9; generated 0,100,200,100,100; indirect made; layers on D2 invalid; depth bytes unsupported; r8 storage unsupported; R32Float mips unsupported; 2 samples unsupported; sampler invalid; 132 to 149 unsupported but 136 to 138"
+    GPU_TEXTURES = "depth target made; layers 10,20,30,40,50,60,70,80,90,100; cube made; volume 1,2,3,4,5,6,7,8,9; generated 0,100,200,100,100; indirect made; layers on D2 invalid; depth bytes unsupported; r8 storage unsupported; R32Float mips unsupported; 2 samples unsupported; sampler invalid; render kinds answer; 139 to 149 unsupported"
 
     def gpu_log(self, pred, what, timeout=30):
         """The text of the log node when `pred` holds; a GPU error line fails at once with its text."""
@@ -1846,7 +1846,7 @@ class Run:
         return lines[-1].split("gpu: device", 1)[1].strip() if lines else "?"
 
     def t_gpu_kinds(self):
-        """The kinds of the shared spec list: round trips, kernels, Invalid answers, the stage 2 kinds Unsupported."""
+        """The kinds of the shared spec list: round trips, kernels, Invalid answers, a sampler."""
         self.d.logcat("-c")
         self.d.launch(cold=True)
         pid = self.d.pid()
@@ -1856,7 +1856,7 @@ class Run:
         return f"{line[:40]}...; device {self.gpu_device()}"
 
     def t_gpu_textures(self):
-        """Textures: dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 132 to 149."""
+        """Textures: dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 132, 134, 135 and 139 to 149."""
         self.d.launch(cold=True)
         pid = self.d.pid()
         self.d.tap("textures")
@@ -1886,7 +1886,7 @@ class Run:
         frames = lambda l: l.count("framed")
         before = frames(self.gpu_log(lambda l: True, "before surface"))
         self.d.tap("surface")
-        line = self.gpu_log(lambda l: frames(l) > before and re.fullmatch(r"one surface; \d+x\d+; framed", l.split(" | ")[-1]) is not None, "surface").split(" | ")[-1]
+        line = self.gpu_log(lambda l: frames(l) > before and re.fullmatch(r"one surface; target invalid; \d+x\d+; framed", l.split(" | ")[-1]) is not None, "surface").split(" | ")[-1]
         time.sleep(0.5)
         view = [n for n in self.d.ui().iter("node") if n.get("class") == "android.view.SurfaceView"]
         if len(view) != 1:

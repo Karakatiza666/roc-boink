@@ -7,7 +7,7 @@ import core.Io
 # GPU14: the groups of tests/spec/gpu.roc on Android, each a button that writes one line into
 # the log: kinds; hold, stop, probe (a `Task` buffer goes with its task); long, stop-long, after
 # (a cancel during a dispatch); surface (the surface `pic` twice, its size, one frame); textures
-# (dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 132 to 149).
+# (dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 132, 134, 135 and 139 to 149).
 Model : { log : List(Str), kept : List(GpuDevice.Buffer) }
 
 init! : Str, Ctx(Model) => Model
@@ -164,15 +164,10 @@ kinds! = |io| {
 		}
 	sampler =
 		match device.sampler!({ filter: Nearest, wrap: Clamp }) {
-			Err(Unsupported(_)) => "132 unsupported"
-			_ => "132 not unsupported"
+			Ok(_) => "sampler made"
+			Err(e) => GpuDevice.message(e)
 		}
-	target =
-		match device.target!("pic") {
-			Err(Unsupported(_)) => "133 unsupported"
-			_ => "133 not unsupported"
-		}
-	Ok("read ${round}; doubled ${doubled}; ${grid_ok}; ${stride}; ${bad}; ${stale}; ${sampler}; ${target}")
+	Ok("read ${round}; doubled ${doubled}; ${grid_ok}; ${stride}; ${bad}; ${stale}; ${sampler}")
 }
 
 hold! : Io(Model) => Try({}, [Canceled])
@@ -259,11 +254,17 @@ surface! = |io| {
 	gpu = Gpu.on(device)
 	a = device.surface!("pic")?
 	b = device.surface!("pic")?
+	# A name has one mode.
+	target =
+		match device.target!("pic") {
+			Err(Invalid(_)) => "target invalid"
+			_ => "target not invalid"
+		}
 	same = if (a.id == b.id) "one surface" else "two surfaces"
 	p = gpu.pipeline!(paint)?
 	gpu.dispatch_grid!(p, [Surf(a)], { x: a.width, y: a.height, z: 1 })?
 	device.frame!(a)?
-	Ok("${same}; ${a.width.to_str()}x${a.height.to_str()}; framed")
+	Ok("${same}; ${target}; ${a.width.to_str()}x${a.height.to_str()}; framed")
 }
 
 # Reads every texel of an R8 texture into `out`, level by level, then slice, row and column.
@@ -343,8 +344,19 @@ textures! = |io| {
 			Err(Invalid(_)) => "sampler invalid"
 			_ => "sampler not invalid"
 		}
+	var $closed = []
+	for k in [132, 134, 135] {
+		match device.op!(k, 0, "", []) {
+			Err(Unsupported(_)) => {
+				$closed = $closed.append(k.to_str())
+			}
+			_ => {}
+		}
+	}
+	closed = $closed
+	render = if (closed.is_empty()) "render kinds answer" else "unsupported: ${Str.join_with(closed, ",")}"
 	var $missing = []
-	for k in [132, 133, 134, 135, 139, 143, 144, 145, 146, 147, 148, 149] {
+	for k in [139, 143, 144, 145, 146, 147, 148, 149] {
 		match device.op!(k, 0, "", []) {
 			Err(Unsupported(_)) => {}
 			_ => {
@@ -353,8 +365,8 @@ textures! = |io| {
 		}
 	}
 	missing = $missing
-	others = if (missing.is_empty()) "132 to 149 unsupported but 136 to 138" else "answered: ${Str.join_with(missing, ",")}"
-	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}")
+	others = if (missing.is_empty()) "139 to 149 unsupported" else "answered: ${Str.join_with(missing, ",")}"
+	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${render}; ${others}")
 }
 
 stop_long! : Io(Model) => Try({}, [Canceled])
