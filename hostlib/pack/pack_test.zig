@@ -9,8 +9,6 @@ test "bytes come back" {
     const gpa = testing.allocator;
     var prng: std.Random.DefaultPrng = .init(7);
     const random = prng.random();
-    const scratch = try gpa.alignedAlloc(u8, pack.scratch_align, pack.max_scratch_bytes);
-    defer gpa.free(scratch);
     for (0..60) |round| {
         const in = try gpa.alloc(u8, random.uintAtMost(usize, 9000));
         defer gpa.free(in);
@@ -24,7 +22,7 @@ test "bytes come back" {
         defer gpa.free(slice);
         const out = try gpa.alloc(u8, in.len);
         defer gpa.free(out);
-        try pack.decode(scratch, slice, out);
+        try samples.decode(gpa, slice, out);
         try testing.expectEqualSlices(u8, in, out);
     }
 }
@@ -52,7 +50,6 @@ test "a slice of an unknown kind or version, or without a head" {
 test "damaged slices end inside of their memory" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const scratch = try arena.allocator().alignedAlloc(u8, pack.scratch_align, pack.max_scratch_bytes);
     var prng: std.Random.DefaultPrng = .init(3);
     const random = prng.random();
     for (try samples.make(arena.allocator())) |s| for (0..fuzz_rounds) |_| {
@@ -68,8 +65,56 @@ test "damaged slices end inside of their memory" {
         const room = try testing.allocator.alloc(u8, size + 2 * margin);
         defer testing.allocator.free(room);
         @memset(room, 0xa5);
-        // The scratch memory still has the content of the last slice.
-        pack.decode(scratch, in, room[margin..][0..size]) catch |e| try testing.expectEqual(error.Damaged, e);
+        // A damaged slice must not ask for much memory.
+        if (pack.scratchFor(in, size)) |n| try testing.expect(n <= (1 << 20) + 128 * size) else |_| {}
+        samples.decode(testing.allocator, in, room[margin..][0..size]) catch |e| try testing.expectEqual(error.Damaged, e);
         try testing.expect(std.mem.allEqual(u8, room[0..margin], 0xa5) and std.mem.allEqual(u8, room[margin + size ..], 0xa5));
+    };
+}
+
+/// The mean squared error of `channels`, over all texels and in the worst block of 4 x 4. The colour of texels
+/// with alpha 0 does not count.
+fn errorsOf(want: []const u8, got: []const u8, width: usize, channels: []const usize) struct { mean: f64, worst: f64 } {
+    const height = want.len / 4 / width;
+    var sum: f64 = 0;
+    var worst: f64 = 0;
+    for (0..(height + 3) / 4) |by| for (0..(width + 3) / 4) |bx| {
+        var block: f64 = 0;
+        for (4 * by..@min(4 * by + 4, height)) |y| for (4 * bx..@min(4 * bx + 4, width)) |x| {
+            const at = 4 * (y * width + x);
+            for (channels) |c| {
+                if (c < 3 and want[at + 3] == 0) continue;
+                const e = @as(f64, @floatFromInt(want[at + c])) - @as(f64, @floatFromInt(got[at + c]));
+                block += e * e;
+            }
+        };
+        sum += block;
+        worst = @max(worst, block / 16 / @as(f64, @floatFromInt(channels.len)));
+    };
+    return .{ .mean = sum / @as(f64, @floatFromInt(want.len / 4 * channels.len)), .worst = worst };
+}
+
+test "a picture keeps its look, also in the worst block" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const w = 300;
+    const h = 270;
+    const colour = try samples.leaves(a, w, h);
+    const normal = try samples.bumps(a, w, h);
+    const Case = struct { role: pack.picture_write.Role, rgba: []const u8, channels: []const usize, mean: f64, worst: f64 };
+    for ([_]Case{
+        .{ .role = .colour, .rgba = colour, .channels = &.{ 0, 1, 2 }, .mean = 30, .worst = 120 },
+        .{ .role = .colour, .rgba = colour, .channels = &.{3}, .mean = 0.6, .worst = 9 },
+        .{ .role = .normal, .rgba = normal, .channels = &.{ 0, 1 }, .mean = 6.5, .worst = 16 },
+        .{ .role = .mask, .rgba = colour, .channels = &.{ 0, 1, 2 }, .mean = 11, .worst = 27 },
+    }) |c| for (std.enums.values(pack.picture_write.Effort)) |effort| {
+        const slice = try pack.packPicture(a, c.rgba, w, h, 1, c.role, effort);
+        const out = try a.alloc(u8, c.rgba.len);
+        try samples.decode(a, slice, out);
+        const e = errorsOf(c.rgba, out, w, c.channels);
+        if (e.mean <= c.mean and e.worst <= c.worst) continue;
+        std.debug.print("{t} {t}, channel {d}: mean {d:.2}, worst {d:.1}, {d} bytes\n", .{ c.role, effort, c.channels[0], e.mean, e.worst, slice.len });
+        return error.LooksWorse;
     };
 }
