@@ -18,6 +18,7 @@ pub fn make(arena: Allocator) ![]Sample {
     var all: std.ArrayList(Sample) = .empty;
     try addBytes(arena, &all);
     try addPictures(arena, &all);
+    try addPixels(arena, &all);
     try addMeshes(arena, &all);
     try addMotion(arena, &all);
     return all.items;
@@ -93,10 +94,43 @@ fn addPictures(arena: Allocator, all: *std.ArrayList(Sample)) !void {
     for (pictures) |p| {
         const rgba = try (if (p.role == .normal) bumps(arena, p.width, p.height) else leaves(arena, p.width, p.height));
         const slice = try pack.packPicture(arena, rgba, p.width, p.height, p.levels, p.role, p.effort);
-        var size: usize = 0;
-        for (0..p.levels) |l| size += @as(usize, @max(1, p.width >> @intCast(l))) * @max(1, p.height >> @intCast(l)) * 4;
-        try all.append(arena, .{ .name = p.name, .slice = slice, .size = size });
+        try all.append(arena, .{ .name = p.name, .slice = slice, .size = sizeOf(p.width, p.height, p.levels) });
     }
+}
+
+/// Drawings: a few colours that repeat every 24 texels, a clear part, a slope with many colours, and noise.
+pub fn drawing(arena: Allocator, width: u32, height: u32) ![]u8 {
+    const out = try arena.alloc(u8, @as(usize, width) * height * 4);
+    var prng: std.Random.DefaultPrng = .init(6);
+    for (0..height) |y| for (0..width) |x| {
+        const u = x % 24;
+        const v = y % 24;
+        out[4 * (y * width + x) ..][0..4].* = if (y > 80 and x > 60)
+            .{ prng.random().int(u8), 7, prng.random().int(u8), 128 }
+        else if (y > 60)
+            .{ @truncate(x * 3), @truncate(x + y), @truncate(255 - y), 255 }
+        else if (u * v % 7 == 3)
+            .{ 20, @truncate(v * 9), 90, 255 }
+        else if (u > v)
+            .{ 240, 200, 30, 255 }
+        else
+            .{ 0, 0, 0, 0 };
+    };
+    return out;
+}
+
+fn addPixels(arena: Allocator, all: *std.ArrayList(Sample)) !void {
+    for ([_][3]u32{ .{ 100, 90, 7 }, .{ 24, 48, 1 }, .{ 1, 1, 1 } }, [_][]const u8{ "pixels-drawing", "pixels-sprite", "pixels-one" }) |p, name| {
+        const slice = try pack.packPixels(arena, try drawing(arena, p[0], p[1]), p[0], p[1], @intCast(p[2]), true);
+        try all.append(arena, .{ .name = name, .slice = slice, .size = sizeOf(p[0], p[1], p[2]) });
+    }
+}
+
+/// The bytes of all levels.
+fn sizeOf(width: u32, height: u32, levels: u32) usize {
+    var size: usize = 0;
+    for (0..levels) |l| size += @as(usize, @max(1, width >> @intCast(l))) * @max(1, height >> @intCast(l)) * 4;
+    return size;
 }
 
 fn put(comptime T: type, row: []u8, at: usize, v: T) void {

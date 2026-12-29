@@ -10,6 +10,7 @@ test {
     _ = @import("mesh_test.zig");
     _ = @import("motion_test.zig");
     _ = @import("nibble.zig");
+    _ = @import("picture_test.zig");
     _ = @import("tool.zig");
 }
 

@@ -6,11 +6,13 @@
 //! | `version` | nothing | a text that changes with the code of the encoders |
 //! | `bytes` | any bytes | a slice |
 //! | `mesh` | the number of models, the bytes of the vertices, of the skinned vertices and of the indices; for each model the vertices, the indices, 1 for a skin plus 2 for an order, and then the numbers of `mesh.Model` from `grid` on; the three blocks | the place and the length of the three slices, then their bytes, in which they overlap |
+//! | `picture`, role, effort | the width, the height and the levels of the texture; the number of PNG or JPEG files; for each file the channels it gives (1 red, 2 green, 4 blue, 8 alpha) and its length; the files | a slice. A channel that no file gives is 255. No bytes when a file is damaged or no PNG or JPEG |
 //! | `motion`, effort | the number of models and of clips, the bytes of the keys, of the joints and of the skinned vertices; for each model and each clip the fields of `motion.Model` and `motion.Clip`; the three blocks | a slice |
 const std = @import("std");
 const pack = @import("pack.zig");
 const mesh = pack.mesh;
 const motion = pack.motion;
+const files = @import("files.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Error = Allocator.Error || error{
@@ -24,6 +26,8 @@ pub const Error = Allocator.Error || error{
 const sources = [_][]const u8{
     @embedFile("blocks.zig"),
     @embedFile("coder.zig"),
+    @embedFile("files.zig"),
+    @embedFile("image"),
     @embedFile("lz.zig"),
     @embedFile("mesh.zig"),
     @embedFile("motion.zig"),
@@ -31,20 +35,28 @@ const sources = [_][]const u8{
     @embedFile("pack.zig"),
     @embedFile("picture.zig"),
     @embedFile("picture_write.zig"),
+    @embedFile("pixels.zig"),
+    @embedFile("tables/colour.bin"),
+    @embedFile("tables/mask.bin"),
+    @embedFile("tables/normal.bin"),
     @embedFile("tool.zig"),
 };
 
 /// The output is in `arena`, and so is what the encoder used.
 pub fn run(arena: Allocator, args: []const []const u8, input: []const u8) Error![]const u8 {
     if (args.len == 0) return error.Unknown;
-    const kind = std.meta.stringToEnum(enum { version, bytes, mesh, motion }, args[0]) orelse return error.Unknown;
-    const effort: motion.Effort = if (args.len > 1) std.meta.stringToEnum(motion.Effort, args[1]) orelse return error.Unknown else .full;
+    const kind = std.meta.stringToEnum(enum { version, bytes, picture, mesh, motion }, args[0]) orelse return error.Unknown;
     return switch (kind) {
         .version => version(arena),
         .bytes => pack.packBytes(arena, input),
         .mesh => packMesh(arena, input),
-        .motion => packMotion(arena, input, effort),
+        .picture => packPicture(arena, input, if (args.len > 1) args[1] else "", try effortOf(pack.picture_write.Effort, args, 2)),
+        .motion => packMotion(arena, input, try effortOf(motion.Effort, args, 1)),
     };
+}
+
+fn effortOf(comptime T: type, args: []const []const u8, at: usize) error{Unknown}!T {
+    return if (args.len > at) std.meta.stringToEnum(T, args[at]) orelse error.Unknown else .full;
 }
 
 fn version(arena: Allocator) Error![]const u8 {
@@ -131,6 +143,30 @@ fn packMesh(arena: Allocator, input: []const u8) Error![]const u8 {
     };
     try out.appendSlice(arena, bytes);
     return out.items;
+}
+
+fn packPicture(arena: Allocator, input: []const u8, role: []const u8, effort: pack.picture_write.Effort) Error![]const u8 {
+    const is_exact = std.mem.eql(u8, role, "pixels");
+    const loss = std.meta.stringToEnum(pack.picture_write.Role, role) orelse if (is_exact) null else return error.Unknown;
+    var in: Input = .{ .rest = input };
+    const width, const height, const levels = try in.sizes3();
+    if (@min(width, height) == 0 or @max(width, height) > files.max_side) return error.BadInput;
+    if (levels == 0 or levels > 32 - @clz(@max(width, height))) return error.BadInput;
+    const count = try in.number();
+    try in.check(count, 8);
+    const parts = try arena.alloc([2]u32, count);
+    for (parts) |*p| p.* = .{ try in.number(), try in.number() };
+    const rgba = try arena.alloc(u8, @as(usize, width) * height * 4);
+    @memset(rgba, 255);
+    for (parts) |p| {
+        if (p[0] > 15) return error.BadInput;
+        if (!try files.add(arena, try in.block(p[1]), @intCast(p[0]), width, height, rgba)) return "";
+    }
+    if (in.rest.len > 0) return error.BadInput;
+    return if (loss) |r|
+        pack.packPicture(arena, rgba, width, height, levels, r, effort)
+    else
+        pack.packPixels(arena, rgba, width, height, @intCast(levels), true);
 }
 
 fn packMotion(arena: Allocator, input: []const u8, effort: motion.Effort) Error![]const u8 {

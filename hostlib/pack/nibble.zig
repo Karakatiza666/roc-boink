@@ -194,6 +194,8 @@ pub const Writer = struct {
 /// Adds up the length of a stream, in 1/256 bit.
 pub const Price = struct {
     sum: u64 = 0,
+    /// Whether the tables learn. Without it, a writer can compare two ways before it takes one.
+    learns: bool = true,
 
     /// log2(32768 / size) * 256, to about 1/256 bit.
     pub fn of(size: u32) u32 {
@@ -208,12 +210,12 @@ pub const Price = struct {
         const start: u32 = @intCast(list[x]);
         const end: u32 = if (x == 15) total else @intCast(list[@as(usize, x) + 1]);
         p.sum += of(end - start);
-        s.learn(x);
+        if (p.learns) s.learn(x);
         return x;
     }
     pub fn bit(p: *Price, b: *Bit, x: u1) u1 {
         p.sum += of(if (x == 1) b.chance() else total - b.chance());
-        b.learn(x);
+        if (p.learns) b.learn(x);
         return x;
     }
     pub fn raw(p: *Price, n: u4, x: u32) u32 {
