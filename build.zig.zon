@@ -81,6 +81,14 @@
             .url = "https://github.com/mackron/dr_libs/archive/dfbebc36e7a17a0f9511798c1bd77d96f0e74413.tar.gz",
             .hash = "N-V-__8AAOM1GwBuN-Hmn39XgJrgp7gWL2F7pQKt-UnM-7OJ",
         },
+        // libopus 1.6.1, the release file of Xiph.Org (hostlib/opus): the encoder of the tool boink-sound and
+        // the decoder of the apps with Opus sounds. Its SHA-256 is that of SHA256SUMS.txt beside it there.
+        // sha256 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+        .opus = .{
+            .url = "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+            .hash = "N-V-__8AAAmivwH7RvCrZo25NNu0lx2Sw-ogZhmqGXvorlHg",
+            .lazy = true,
+        },
         // The sound device of libboink_media on Linux, Windows and Android (hostlib/media/device.c). A
         // commit of the branch `master`, after the fix of CVE-2026-32837.
         .miniaudio = .{
