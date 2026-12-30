@@ -88,12 +88,17 @@ ok 86 expect-text css "#shown" "v17 a6 40x20 gap 8:"
 ok 87 advance 100
 ok 88 click css "#show"
 ok 89 expect-text css "#shown" "v18 a6 40x20 gap 96:"
-ok 90 click css "#idle"
-ok 91 host "gpu-surface" "pic" "gone"
+ok 90 advance 100
+ok 91 host "gpu-surface" "pic" "60" "30"
 ok 92 advance 100
 ok 93 click css "#show"
-ok 94 expect-text css "#shown" "v18 a6 40x20 gap 96:"
-ok 95 click css "#submit"
-ok 96 until 20000 expect-text css "#done" "ready | submit 7=42@0; bindings 8 or more"
-ok 97 expect-law
-passed 97 of 97
+ok 94 expect-text css "#shown" "v20 a6 60x30 gap 96:"
+ok 95 click css "#idle"
+ok 96 host "gpu-surface" "pic" "gone"
+ok 97 advance 100
+ok 98 click css "#show"
+ok 99 expect-text css "#shown" "v20 a6 60x30 gap 96:"
+ok 100 click css "#submit"
+ok 101 until 20000 expect-text css "#done" "ready | submit 7=42@0; bindings 8 or more"
+ok 102 expect-law
+passed 102 of 102

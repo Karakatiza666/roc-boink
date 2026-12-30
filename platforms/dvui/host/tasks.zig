@@ -2799,6 +2799,10 @@ pub fn gpuSurface(name: []const u8, w: u32, h: u32, what: u32) void {
             found = true;
         };
         if (!found) gpu_known.append(gpa, .{ .name = gpa.dupe(u8, name) catch oom(), .w = w, .h = h }) catch oom();
+        // An idle loop drew its last frame in the old size.
+        if (gameSurface()) |mine| if (std.mem.eql(u8, mine, name) and !gpuMutant("dvui-frame-size-ignored")) {
+            game.idle_epoch = null;
+        };
     }
     // No service yet: `gpuService` sends the known surfaces when it starts.
     if (comptime gpu_none) return;

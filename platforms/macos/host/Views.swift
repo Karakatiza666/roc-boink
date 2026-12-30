@@ -293,7 +293,9 @@ extension Host {
         case "ui-overlay":
             view = Overlay()  // Drawing.swift
         case "ui-gpu-surface":
-            view = GpuSurface(frame: .zero)  // GpuSurface.swift
+            let surface = GpuSurface(frame: .zero)  // GpuSurface.swift
+            surface.onReport = { [weak self] in self?.frames.sync() }
+            view = surface
         default:
             fatal("<\(name)> is not a native element this host knows")
         }

@@ -114,6 +114,14 @@ pub const Machine = struct {
         m.on_arrival = on_arrival;
     }
 
+    /// The surface is laid out with this size, or it has no window (null). A loop that gave `Idle`
+    /// drew its last frame in the old size, so it runs again.
+    pub fn sized(m: *Machine, size: ?Size) void {
+        const is_new = !std.meta.eql(m.surface, size);
+        if (is_new) m.idle = false;
+        m.surface = size;
+    }
+
     /// A handler or a task wrote the model: a loop that gave `Idle` runs again.
     pub fn wrote(m: *Machine) void {
         m.idle = false;
@@ -206,6 +214,19 @@ test "Idle stops the display link, a write starts it, an arrival turn still runs
     try tt.expect(m.arrival(31) != null);
     m.wrote();
     try tt.expect(m.running());
+}
+
+test "Idle: a new size of the surface gives one turn more, the same size gives none" {
+    var m: Machine = .{ .present = true, .needs_surface = true };
+    m.sized(.{ .width = 64, .height = 32 });
+    _ = m.vsync(10, 20, 1).?;
+    m.done(true, false);
+    m.sized(.{ .width = 64, .height = 32 });
+    try tt.expect(!m.running());
+    m.sized(.{ .width = 80, .height = 32 });
+    try tt.expectEqual(80, m.vsync(30, 40, 1).?.width);
+    m.done(true, false);
+    try tt.expect(!m.running());
 }
 
 test "arrival turns are bounded until the next vsync" {

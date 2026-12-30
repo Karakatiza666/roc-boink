@@ -20,6 +20,8 @@ muts = [
     ("a time that goes back wraps", "now -| m.last_ns", "now -% m.last_ns"),
     ("the first turn has a gap", "if (m.last_ns == 0) 0 else", "if (m.last_ns == 1) 0 else"),
     ("a time of 0 stays 0", "const now = @max(now_ns, 1);", "const now = now_ns;"),
+    ("a new size keeps Idle", "if (is_new)", "if (is_new and false)"),
+    ("the same size wakes the loop", "if (is_new)", "if (is_new or true)"),
     ("a write keeps Idle", "m.idle = false;\n    }\n};", "m.idle = m.idle;\n    }\n};"),
     ("fixed: the high word first", "low(t.frame),      high(t.frame),", "high(t.frame),      low(t.frame),"),
     ("fixed: present and gap swapped", "low(t.present_ns), high(t.present_ns),\n            low(t.gap_ns),     high(t.gap_ns),", "low(t.gap_ns),     high(t.gap_ns),\n            low(t.present_ns), high(t.present_ns),"),

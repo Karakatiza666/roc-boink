@@ -613,6 +613,12 @@ function loop(x, guarded, apply, env, s) {
   const hub = (env.root[Symbol.for('boink.services')] ??= {});
   hub.lost = (port, why) => report(s, 0x8006, [port], why);
   hub.behind = (port, depth) => s.reports.push(new Uint32Array([0x38007, port, depth]));
+  // gpu.js: a surface has a new size. An idle loop drew its last frame in the old one.
+  hub.sized = (name) => {
+    if (name !== surface) return;
+    L.idle = false;
+    resume();
+  };
   // One Post to its service: the answer is mail. With no open port, it is refused.
   const send = (port, stamp, frame, bytes) => {
     const give = ([status, why, data]) => {

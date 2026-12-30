@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- A frame loop that answered `Idle` did not run when its canvas got another size, so the canvas kept a picture of the old size until the next input. A new size now runs the loop again.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.
 - A task that an item of an `{#each}` over a computed list starts, as `{#each rows(files, picked) as r (r.id)}` with `onclick={|_, ctx| ctx.run!(|io| open!(r.id, io))}`, refreshed only that item after its write, and the other items stayed stale. The same held for an `{#each}` with a pattern. In a page or layout of `routes/` it held for a list with `ctx.at(rows)` in its items. All items now refresh when the write reaches the source of the list.
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.

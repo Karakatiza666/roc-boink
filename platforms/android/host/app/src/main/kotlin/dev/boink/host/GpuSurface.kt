@@ -29,7 +29,11 @@ internal fun GpuSurface(n: Node, mod: Modifier) {
                 BoinkEngine.gpuSurface(bytes, window, w, h, 0)
                 // A frame loop of this surface can start now.
                 Session.frames?.poke()
-                surface.onChanged { nw, nh -> BoinkEngine.gpuSurface(bytes, window, nw, nh, 1) }
+                surface.onChanged { nw, nh ->
+                    BoinkEngine.gpuSurface(bytes, window, nw, nh, 1)
+                    // An idle frame loop of this surface has a turn in the new size.
+                    Session.frames?.poke()
+                }
                 surface.onDestroyed {
                     BoinkEngine.gpuSurface(bytes, window, 0, 0, 2)
                     BoinkEngine.gpuRelease(window)

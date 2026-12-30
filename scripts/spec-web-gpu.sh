@@ -331,6 +331,7 @@ mutants=(
 	'a game asks for any adapter' gpu.js "{ powerPreference: 'high-performance' }" '{}'
 	'a direct texture write reads rows without their padding' game.js 'bytesPerRow: r.bpr, rowsPerImage' 'bytesPerRow: r.row, rowsPerImage'
 	'a direct texture write goes to the origin' game.js 'd.queue.writeTexture({ texture: r.t, origin: [r.x, r.y] }' 'd.queue.writeTexture({ texture: r.t, origin: [0, 0] }'
+	'a new size of the canvas leaves an idle loop' gpu.js '?.sized?.(name)' ''
 	'an idle loop keeps its animation frames' game.js 'if (!woke) return (L.stopped = true);' 'if (!woke) return requestAnimationFrame(tick);'
 )
 if [ -z "$part" ] || [ "$part" = 10 ]; then
