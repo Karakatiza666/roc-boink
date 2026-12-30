@@ -480,3 +480,6 @@ expect compare("a = f(1)\n\tb = g(1)\n\t\tc = h(1)\n\t\t\th(2)\n", "a = f(1)\n\t
 expect compare("a = f(1)\n\tb = g(1)\n\tc = h(1)\n", "a = f(1)\n\tb = g(1)\nc = h(1)\n") == "owner    3 -> 3  c: a -> (column 0)\n"
 expect compare("a = f(1)\n\tg(1).at(2, 3)\n\tg(1).at(2, 4)\n", "a = f(1)\n\tg(1).at(2, 4)\n\tg(1).at(5, 3)\n\t\th(2)\n\t\t\th(3)\n") == "order    2 -> 3  g(1).at(5, 3)\nchanged  2 -> 3  g(1).at(5, 3): 2 -> 5\nadded    - -> 4  h(2) (with 1 below it), in g(1).at(5, 3)\n"
 expect compare("a = f(1)\n\tg(1)\n\tg(2)\n\tg(3)\n", "a = f(1)\n\tg(3)\n\tg(1)\n\tb = g(2)\n") == "order    4 -> 2  g(3)\nname     3 -> 4  b: (no name) -> b\n"
+# An equal item stays with its owner, and an item with other code is a new one.
+expect compare("a = f(1)\n\tp = f(2)\n\t\tg(1)\n\tq = f(3)\n\t\tg(1)\n", "a = f(1)\n\tp = f(2)\n\tq = f(3)\n\t\tg(1)\n") == "removed  3 -> -  g(1)\n"
+expect compare("a = f(1)\n\tg(1)\n", "a = f(1)\n\tB.ball(2, 3)\n") == "added    - -> 2  B.ball(2, 3), in a\nremoved  2 -> -  g(1)\n"

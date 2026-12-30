@@ -83,13 +83,13 @@ MUTANTS = [
     ("the comment does not help", N, "above = line_start(src, start.minus_saturated(1))", "above = start"),
     ("prefabs of other files do not count", N, "s.insert(\"${o.module}.${name}\", {})", "s.insert(name, {})"),
     ("the platform is a package", P, "[_, \":\", \"platform\", _, .. as rest] => entries(rest, found)", "[_, \":\", \"platform\", at, .. as rest] => entries(rest, found.append({ name: \"pf\", at }))"),
-    ("a URL gets the folder", P, "https://", "ftp://"),
+    ("a URL gets the folder", P, "d.at.contains(\":/\")", "d.at.contains(\":///\")"),
     ("an odd digit is good", P, "digits.len() % 2 == 0", "digits.len() % 2 < 2"),
     ("a crash stays at the constant", R, "is_at_named_line: True", "is_at_named_line: False"),
     ("a crash shows twice", R, "p.is_at_named_line or !crashes.contains(p.message)", "p.is_at_named_line or !crashes.contains(p.message) or p.message != \"\""),
     ("a result of a cause stays", R, "!(p.is_unresolved and has_cause)", "!(p.is_unresolved and has_cause and False)"),
     ("the made line stays", R, "Ok(i) if quoted != \"\" =>", "Ok(i) if quoted == \"\" =>"),
-    ("the bare name has no hint", R, "Ok(name) => [\"\", ", "Ok(name) if name == \"\" => [\"\", "),
+    ("the bare name has no hint", R, "Write `&${name}`.", "Write `${name}`."),
     ("a warning of a package shows", R, "\t\t\t} else {\n\t\t\t\tErr(NotOurs)\n\t\t\t}", "\t\t\t} else {\n\t\t\t\tOk({ problem: { file: r.file, line: r.line, col: r.col, len: 1, severity, title: r.title, text: \"\" }, is_at_named_line: False, is_unresolved: False, message })\n\t\t\t}"),
 ]
 
@@ -102,7 +102,8 @@ def test(roc, root):
         except subprocess.TimeoutExpired:
             return "FAILED"
         out = done.stdout + done.stderr
-        if re.search(r"── ✗ (?!fail|crash)|[1-9]\d* compiler error", out):
+        # A failed test can quote a report, but not at the start of a line.
+        if re.search(r"^── ✗ (?!fail|crash)|[1-9]\d* compiler error", out, re.M):
             return "DOES NOT COMPILE\n" + out[-1500:]
         if not re.search(r"All \(\d+\) tests passed", out):
             return "FAILED"
