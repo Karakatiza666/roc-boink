@@ -16,6 +16,7 @@ const loadsm = @import("loads.zig");
 const jsfilem = @import("jsfile.zig");
 const pkgfilem = @import("pkgfile.zig");
 const near = @import("near.zig");
+const textm = @import("text.zig");
 const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
@@ -2304,7 +2305,7 @@ pub const Gen = struct {
     }
 
     fn print(g: *Gen, comptime fmt: []const u8, args: anytype) ![]const u8 {
-        return std.fmt.allocPrint(g.a, fmt, args);
+        return textm.print(g.a, fmt, args);
     }
 
     /// `Foo.boink:line:col` of `pos`; through the upstream map, `Post.md:line:col` (a place
