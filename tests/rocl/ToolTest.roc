@@ -103,7 +103,10 @@ expect {
 	# Roc prints no line of the module below the message of a crash.
 	bad = "${told("✗", "compile time crash", at, crashed("the thing (line 3): bad")).split_on("\n\nyard =").first() ?? ""}\n\n"
 	in_roc = "── ✗ compile time crash ─── Rules.roc:9:1\n\n${Str.join_with(crashed("the thing (line 3): bad"), "\n")}\n\n"
-	seen([bad, in_roc, bad]) == "a/Yard.rocl:3:2: error: compile time crash\n\tthe thing (line 3): bad\n"
+	here = in_roc.replace_each("in the module Thing (line 215, column 60), with", "here:\n\nx = y\n    ^\n\nwith")
+	# roc breaks a line that is longer than 80 columns.
+	broken = bad.replace_each("(line 215, column 60), with this message:", "(line 215, column 60), with this\nmessage:")
+	seen([bad, in_roc, bad]) == "a/Yard.rocl:3:2: error: compile time crash\n\tthe thing (line 3): bad\n" and seen([broken, in_roc]) == seen([bad]) and seen([bad, here]) == seen([bad])
 }
 
 # A call that `Lower` wrote: the reason of an unknown type is another error, else it stays.
