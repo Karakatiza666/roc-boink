@@ -911,6 +911,182 @@ fn keysText(a: Allocator, form: schemam.KeysForm, x: shortcutm.Shortcut) Allocat
     };
 }
 
+/// MS-M2: the `keys` attributes with `reserved` shortcuts (schema `Typed.reserved`). Each one
+/// that a standard item of the host has first is the error MENU KEY, unless its `owner_attr`
+/// names that item; a `declared` one only while the template has an element with that owner.
+/// The same shortcut on the `shadowed_by` element of the template is the warning MENU KEY
+/// SHADOWED. All errors are reported, then the compile stops.
+fn checkReservedKeys(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    var keyed = false;
+    for (sc.typed) |t| keyed = keyed or t.reserved.len > 0 or t.shadowed_by.len > 0;
+    if (!keyed) return;
+    var els: std.ArrayList(*const parse.Element) = .empty;
+    try elementsIn(a, nodes, &els);
+    const before = diag.errors;
+    for (els.items) |el| for (el.attrs) |at| {
+        const tag = el.tag.text(src);
+        if (at.form != .plain) continue;
+        const t = sc.typedOf(tag, at.name.text(src)) orelse continue;
+        if (t.check != .keys) continue;
+        // `checkKeys` refused each value that is not one shortcut in static text.
+        const text = switch (at.value) {
+            .text => |x| try decode(a, x.text(src)),
+            else => continue,
+        };
+        const word = (try keysText(a, t.keys_form, shortcutm.parse(text).ok)).?;
+        if (try reservedOwner(a, src, els.items, el, t, word)) |owner| {
+            const hint = if (sc.typedOf(tag, t.owner_attr)) |o| (if (has(o.words, owner)) try std.fmt.allocPrint(a, ", or make it that item with `{s}=\"{s}\"`", .{ t.owner_attr, owner }) else "") else "";
+            switch (diag.report(at.name.start, "MENU KEY", "`{s}=\"{s}\"` of `<{s}>`: the standard item `{s}` has this shortcut first, so this one would never run. Pick other keys{s}.", .{ at.name.text(src), text, tag, owner, hint })) {
+                error.Reported => {},
+                else => |e| return e,
+            }
+            continue;
+        }
+        if (t.shadowed_by.len == 0) continue;
+        for (els.items) |other| {
+            if (!std.mem.eql(u8, other.tag.text(src), t.shadowed_by)) continue;
+            const words = try shadowWords(a, src, other, t.name) orelse continue;
+            if (!has(words, word)) continue;
+            try diag.warn(at.name.start, "MENU KEY SHADOWED", "`{s}=\"{s}\"` of `<{s}>`: a `<{s}>` of this template has the same shortcut, and it hears the key first. The key runs the `<{s}>`; this item runs only when it is chosen in its menu.", .{ at.name.text(src), text, tag, t.shadowed_by, t.shadowed_by });
+            break;
+        }
+    };
+    if (diag.errors > before) return error.Reported;
+}
+
+/// The `owner` of the reserved shortcut `word` that `el` may not take; null: it may.
+fn reservedOwner(a: Allocator, src: []const u8, els: []const *const parse.Element, el: *const parse.Element, t: *const schemam.Typed, word: []const u8) E!?[]const u8 {
+    for (t.reserved) |r| {
+        const standard_word = (try keysText(a, t.keys_form, shortcutm.parse(r.keys).ok)) orelse continue;
+        if (!std.mem.eql(u8, standard_word, word)) continue;
+        const own = try ownerWord(a, src, el, t.owner_attr) orelse continue; // boink cannot tell
+        if (std.mem.eql(u8, own, r.owner)) return null;
+        if (r.declared) {
+            const declared = for (els) |x| {
+                if (std.mem.eql(u8, x.tag.text(src), el.tag.text(src)) and std.mem.eql(u8, try ownerWord(a, src, x, t.owner_attr) orelse "", r.owner)) break true;
+            } else false;
+            if (!declared) return null;
+        }
+        return r.owner;
+    }
+    return null;
+}
+
+/// The word of the plain attribute `name` of `el`: its static text, or the wire word of a
+/// tag in braces (`{HideOthers}` is `hide-others`); "" when it has none, null when boink
+/// cannot tell (another expression).
+fn ownerWord(a: Allocator, src: []const u8, el: *const parse.Element, name: []const u8) Allocator.Error!?[]const u8 {
+    for (el.attrs) |at| if (at.form == .plain and std.mem.eql(u8, at.name.text(src), name)) return switch (at.value) {
+        .none => "",
+        .text => |x| std.mem.trim(u8, x.text(src), " \t\r\n"),
+        .expr => |e| try macKeyWord(a, std.mem.trim(u8, e.span.text(src), " \t\r\n")),
+        .mixed => null,
+    };
+    return "";
+}
+
+/// The macOS words of a `keys={[Cmd(N), With([Control, Option], K)]}` literal of the element
+/// `el` (`Mac.keys_word`); null when the value is not such a literal.
+fn shadowWords(a: Allocator, src: []const u8, el: *const parse.Element, name: []const u8) E!?[]const []const u8 {
+    for (el.attrs) |at| {
+        if (at.form != .plain or !std.mem.eql(u8, at.name.text(src), name)) continue;
+        const e = switch (at.value) {
+            .expr => |e| e,
+            else => return null,
+        };
+        return macShortcutWords(a, e.span.text(src));
+    }
+    return null;
+}
+
+/// `Mac.keys_word` of a list literal of `Mac.Shortcut` (`[Cmd(N), CmdShift(Z), Plain(Escape),
+/// With([Control, Option], PageDown)]`), each as `Mac.shortcut_word` writes it. Null: the text
+/// is not such a literal.
+fn macShortcutWords(a: Allocator, text: []const u8) Allocator.Error!?[]const []const u8 {
+    var rest = std.mem.trim(u8, text, " \t\r\n");
+    if (rest.len < 2 or rest[0] != '[' or rest[rest.len - 1] != ']') return null;
+    rest = rest[1 .. rest.len - 1];
+    var out: std.ArrayList([]const u8) = .empty;
+    while (true) {
+        rest = std.mem.trimStart(u8, rest, " \t\r\n,");
+        if (rest.len == 0) break;
+        const open = std.mem.indexOfScalar(u8, rest, '(') orelse return null;
+        const ctor = std.mem.trim(u8, rest[0..open], " \t\r\n");
+        // The arguments end at the `)` that closes `(`; a `With` list has its own brackets.
+        var depth: usize = 0;
+        const close = for (rest[open..], open..) |c, k| {
+            if (c == '(' or c == '[') depth += 1;
+            if (c == ')' or c == ']') depth -= 1;
+            if (depth == 0) break k;
+        } else return null;
+        const args = rest[open + 1 .. close];
+        rest = rest[close + 1 ..];
+        var ctrl = false;
+        var option = false;
+        var shift = false;
+        var cmd = false;
+        var key_name: []const u8 = std.mem.trim(u8, args, " \t\r\n");
+        if (std.mem.eql(u8, ctor, "Cmd")) {
+            cmd = true;
+        } else if (std.mem.eql(u8, ctor, "CmdShift")) {
+            cmd = true;
+            shift = true;
+        } else if (std.mem.eql(u8, ctor, "With")) {
+            const end = std.mem.indexOfScalar(u8, args, ']') orelse return null;
+            const start = std.mem.indexOfScalar(u8, args, '[') orelse return null;
+            var mods = std.mem.tokenizeAny(u8, args[start + 1 .. end], " \t\r\n,");
+            while (mods.next()) |m| {
+                if (std.mem.eql(u8, m, "Control")) ctrl = true else if (std.mem.eql(u8, m, "Option")) option = true else if (std.mem.eql(u8, m, "Shift")) shift = true else if (std.mem.eql(u8, m, "Command")) cmd = true else return null;
+            }
+            key_name = std.mem.trim(u8, args[end + 1 ..], " \t\r\n,");
+        } else if (!std.mem.eql(u8, ctor, "Plain")) return null;
+        const key = try macKeyWord(a, key_name) orelse return null;
+        try out.append(a, try std.fmt.allocPrint(a, "{s}{s}{s}{s}{s}", .{ if (ctrl) "ctrl+" else "", if (option) "option+" else "", if (shift) "shift+" else "", if (cmd) "cmd+" else "", key }));
+    }
+    return out.items;
+}
+
+/// `Mac.key_word` of a `Mac.Key` tag: `N` is `n`, `Digit1` is `1`, `F5` is `f5`, `PageDown` is
+/// `page-down`. Null: no tag name.
+fn macKeyWord(a: Allocator, tag: []const u8) Allocator.Error!?[]const u8 {
+    if (tag.len == 0 or !std.ascii.isUpper(tag[0])) return null;
+    for (tag) |c| if (!std.ascii.isAlphanumeric(c)) return null;
+    if (std.mem.startsWith(u8, tag, "Digit") and tag.len == 6) return tag[5..];
+    var out: std.ArrayList(u8) = .empty;
+    for (tag, 0..) |c, k| {
+        if (std.ascii.isUpper(c) and k > 0) try out.append(a, '-');
+        try out.append(a, std.ascii.toLower(c));
+    }
+    return out.items;
+}
+
+/// Every element of `nodes`, at any depth, through blocks and snippets.
+fn elementsIn(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(*const parse.Element)) Allocator.Error!void {
+    for (nodes) |*n| switch (n.*) {
+        .element => |*el| {
+            try out.append(a, el);
+            try elementsIn(a, el.kids, out);
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| try elementsIn(a, arm.body, out);
+            if (x.else_) |e| try elementsIn(a, e, out);
+        },
+        .each => |x| {
+            try elementsIn(a, x.body, out);
+            if (x.else_) |e| try elementsIn(a, e, out);
+        },
+        .key => |x| try elementsIn(a, x.body, out),
+        .match_ => |x| for (x.cases) |cs| try elementsIn(a, cs.body, out),
+        .snippet => |x| try elementsIn(a, x.body, out),
+        .await_ => |x| {
+            try elementsIn(a, x.pending, out);
+            if (x.then_) |pt| try elementsIn(a, pt.body, out);
+            if (x.catch_) |pt| try elementsIn(a, pt.body, out);
+        },
+        .text, .expr, .const_, .render => {},
+    };
+}
+
 /// Digits, with an optional `.` part (`std.fmt.parseFloat` adds some KB to boink).
 fn isPixels(word: []const u8) bool {
     var digits: usize = 0;
@@ -19505,6 +19681,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     try checkRefusedAttrs(opts.schema, src, file.nodes, diag);
     try checkNesting(a, src, file, opts, diag);
     try checkValueEvents(opts.schema, a, src, file.nodes, diag);
+    try checkReservedKeys(opts.schema, a, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
@@ -19627,7 +19804,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     // 31), lowered as the children of the implicit root element.
     const top = if (roots.items.len > 1 and !g.component and opts.route == null) opts.schema.roots else null;
     if (roots.items.len == 0 or (roots.items.len > 1 and top == null)) return diag.report(if (roots.items.len > 1) nodeStart(roots.items[1].*) else 0, "ONE ROOT", "The markup must have one root element (version 1).", .{});
-    if (top) |x| try checkTopLevel(x, src, roots.items, diag);
+    if (top) |x| try checkTopLevel(opts.schema, x, src, roots.items, diag);
     const root_nodes = try a.alloc(parse.Node, roots.items.len);
     for (roots.items, root_nodes) |r, *n| n.* = r.*;
     g.tree = file.nodes;
@@ -19695,8 +19872,17 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
 
 /// The several root nodes of an app template: each element among them, seen through blocks,
 /// is a top-level element of `x` or a `<boink:...>` node; else the error ONE ROOT at it.
-fn checkTopLevel(x: schemam.Roots, src: []const u8, nodes: []const *const parse.Node, diag: *Diag) E!void {
-    for (nodes) |n| try topLevelIn(x, src, n, diag);
+fn checkTopLevel(sc: *const Schema, x: schemam.Roots, src: []const u8, nodes: []const *const parse.Node, diag: *Diag) E!void {
+    // The message offers the top-level elements that take any child (a window), not those
+    // with a `kids` rule (a menu bar holds only menus).
+    var holders: std.ArrayList([]const u8) = .empty;
+    for (x.tags) |t| {
+        const limited = for (sc.nest) |r| {
+            if (std.mem.eql(u8, r.tag, t) and r.kids != null) break true;
+        } else false;
+        if (!limited) try holders.append(diag.gpa, t);
+    }
+    for (nodes) |n| try topLevelIn(x, holders.items, src, n, diag);
 }
 
 /// `` `<a>` ``, `` `<a>` or `<b>` ``, `` `<a>`, `<b>` or `<c>` ``.
@@ -19706,29 +19892,29 @@ fn tagChoice(a: Allocator, tags: []const []const u8) E![]const u8 {
     return o.items;
 }
 
-fn topLevelIn(x: schemam.Roots, src: []const u8, n: *const parse.Node, diag: *Diag) E!void {
+fn topLevelIn(x: schemam.Roots, holders: []const []const u8, src: []const u8, n: *const parse.Node, diag: *Diag) E!void {
     switch (n.*) {
         .element => |el| {
             const tag = el.tag.text(src);
             if (std.mem.startsWith(u8, tag, "boink:") or inList(x.tags, tag)) return;
-            return diag.report(el.tag.start, "ONE ROOT", "The markup has several root nodes, and `<{s}>` is one of them. {s} Put it in {s}, or put all the nodes in one element.", .{ tag, x.doc, try tagChoice(diag.gpa, x.tags) });
+            return diag.report(el.tag.start, "ONE ROOT", "The markup has several root nodes, and `<{s}>` is one of them. {s} Put it in {s}, or put all the nodes in one element.", .{ tag, x.doc, try tagChoice(diag.gpa, holders) });
         },
         .text => |t| if (!Gen.isWs(t.text(src))) return diag.report(t.start + @as(u32, @intCast(t.text(src).len - std.mem.trimStart(u8, t.text(src), " \t\r\n").len)), "ONE ROOT", "The markup has several root nodes, and text is one of them. {s}", .{x.doc}),
         .expr => |e| return diag.report(e.span.start, "ONE ROOT", "The markup has several root nodes, and a text hole is one of them. {s}", .{x.doc}),
         .if_ => |b| {
-            for (b.arms) |arm| for (arm.body) |*k| try topLevelIn(x, src, k, diag);
-            if (b.else_) |e| for (e) |*k| try topLevelIn(x, src, k, diag);
+            for (b.arms) |arm| for (arm.body) |*k| try topLevelIn(x, holders, src, k, diag);
+            if (b.else_) |e| for (e) |*k| try topLevelIn(x, holders, src, k, diag);
         },
         .each => |b| {
-            for (b.body) |*k| try topLevelIn(x, src, k, diag);
-            if (b.else_) |e| for (e) |*k| try topLevelIn(x, src, k, diag);
+            for (b.body) |*k| try topLevelIn(x, holders, src, k, diag);
+            if (b.else_) |e| for (e) |*k| try topLevelIn(x, holders, src, k, diag);
         },
-        .key => |b| for (b.body) |*k| try topLevelIn(x, src, k, diag),
-        .match_ => |b| for (b.cases) |cs| for (cs.body) |*k| try topLevelIn(x, src, k, diag),
+        .key => |b| for (b.body) |*k| try topLevelIn(x, holders, src, k, diag),
+        .match_ => |b| for (b.cases) |cs| for (cs.body) |*k| try topLevelIn(x, holders, src, k, diag),
         .await_ => |b| {
-            for (b.pending) |*k| try topLevelIn(x, src, k, diag);
-            if (b.then_) |pt| for (pt.body) |*k| try topLevelIn(x, src, k, diag);
-            if (b.catch_) |pt| for (pt.body) |*k| try topLevelIn(x, src, k, diag);
+            for (b.pending) |*k| try topLevelIn(x, holders, src, k, diag);
+            if (b.then_) |pt| for (pt.body) |*k| try topLevelIn(x, holders, src, k, diag);
+            if (b.catch_) |pt| for (pt.body) |*k| try topLevelIn(x, holders, src, k, diag);
         },
         .snippet, .const_ => {},
         .render => return diag.report(nodeStart(n.*), "ONE ROOT", "The markup has several root nodes, and a `{{@render}}` is one of them. {s}", .{x.doc}),
@@ -22630,7 +22816,7 @@ test "MS-W1: macos window: refused size attributes in any form, the top-level ro
         .{ .body = "<window width={Fixed(300)}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window width>`: a window is sized by `size`", .at = "width" },
         .{ .body = "<window height=\"fixed:3\"></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window height>`: a window is sized by `size`", .at = "height" },
         .{ .body = "<window squeeze={Yield}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window squeeze>`: a window is not in a stack", .at = "squeeze" },
-        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
+        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows and menu bars) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
         .{ .body = "{#if b}<window></window>{:else}<text>x</text>{/if}<window></window>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<text>` is one of them.", .at = "text>x" },
         .{ .body = "<window></window>\nloose", .title = "ONE ROOT", .text = "The markup has several root nodes, and text is one of them.", .at = "loose" },
         .{ .body = "<window><vstack><window></window></vstack></window>", .title = "NESTING", .text = "`<window>` in `<vstack>`: A window is a top-level element of the app, not a view in a window.", .at = "window></window></vstack>" },
@@ -25731,15 +25917,12 @@ test "static text kept out of Roc: what is a part, what stays, the rows of a tab
     try std.testing.expect(code[0] != code[2]);
 }
 
-/// The macOS schema with two elements that take `keys`, one in each form. No element of a
-/// shipped schema has `.check = .keys` yet (menu items will).
+/// The macOS schema, whose `menu-item` takes `keys` in the `apple_word` form, with a test
+/// element `chord` that takes them in the `canonical` form.
 const keys_fixture: schemam.Schema = blk: {
     var s = schemam.macos;
-    s.elements = s.elements ++ &[_]schemam.Element{ .{ .name = "menu-item", .attrs = &.{"keys"} }, .{ .name = "chord", .attrs = &.{"keys"} } };
-    s.typed = &[_]schemam.Typed{
-        .{ .name = "keys", .tag = "menu-item", .check = .keys, .keys_form = .apple_word },
-        .{ .name = "keys", .tag = "chord", .check = .keys },
-    } ++ s.typed;
+    s.elements = s.elements ++ &[_]schemam.Element{.{ .name = "chord", .attrs = &.{"keys"} }};
+    s.typed = &[_]schemam.Typed{.{ .name = "keys", .tag = "chord", .check = .keys }} ++ s.typed;
     break :blk s;
 };
 
@@ -25747,7 +25930,7 @@ test "keys attribute: a shortcut is written in the form of the schema entry" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const src = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<vstack><menu-item keys=\"Mod+Shift+K\">A</menu-item><menu-item keys=\" alt+PageUp \">B</menu-item><chord keys=\"Shift+MOD+Enter\">C</chord></vstack>";
+    const src = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<vstack><menu-bar><menu title=\"M\"><menu-item keys=\"Mod+Shift+K\">A</menu-item><menu-item keys=\" alt+PageUp \">B</menu-item></menu></menu-bar><chord keys=\"Shift+MOD+Enter\">C</chord></vstack>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &keys_fixture }, &d);
     for ([_][]const u8{ "shift+cmd+k", "option+page-up", "mod+shift+enter" }) |w| {
@@ -25787,4 +25970,75 @@ test "keys attribute: what is not one shortcut in static text is the error KEYS"
         // The keys that the form has no word for are not offered.
         try std.testing.expect(std.mem.indexOf(u8, d.items.items[0].body, "`insert`, ") == null);
     }
+}
+
+test "MS-M2: macos menus: nesting, MENU KEY, MENU KEY SHADOWED, a menu bar beside windows, typed attributes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { b : Bool, n : U32 }\n</script>\n";
+    const bad = [_]struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 }{
+        .{ .body = "<vstack><menu-item>A</menu-item></vstack>", .title = "NESTING", .text = "`<menu-item>` in `<vstack>`: A menu item is a choice of a menu.", .at = "menu-item>A" },
+        .{ .body = "<menu-bar><menu-item>A</menu-item></menu-bar>", .title = "NESTING", .text = "`<menu-item>` in `<menu-bar>`", .at = "menu-item>A" },
+        .{ .body = "<vstack><menu-bar><menu title=\"M\">loose</menu></menu-bar></vstack>", .title = "NESTING", .text = "", .at = "loose" },
+        .{ .body = "<vstack><menu-bar><menu title=\"M\"><menu-item keys=\"Mod+Q\" onclick={|_| n = 1}>A</menu-item></menu></menu-bar></vstack>", .title = "MENU KEY", .text = "`keys=\"Mod+Q\"` of `<menu-item>`: the standard item `quit` has this shortcut first, so this one would never run. Pick other keys, or make it that item with `standard=\"quit\"`.", .at = "keys=\"Mod+Q" },
+        .{ .body = "<vstack><menu-bar><menu title=\"M\"><menu-item keys=\"alt+cmd+t\">A</menu-item></menu></menu-bar></vstack>", .title = "MENU KEY", .text = "`keys=\"alt+cmd+t\"` of `<menu-item>`: the standard item `show-toolbar` has this shortcut first, so this one would never run. Pick other keys.", .at = "keys=\"alt" },
+        .{ .body = "<vstack><menu-bar><menu title=\"M\"><menu-item keys=\"mod+c\" standard=\"cut\">A</menu-item></menu></menu-bar></vstack>", .title = "MENU KEY", .text = "`keys=\"mod+c\"` of `<menu-item>`: the standard item `copy`", .at = "keys=\"mod+c" },
+        // Mod+Comma is Settings only while the app has a Settings item.
+        .{ .body = "<vstack><menu-bar><menu slot=\"app\"><menu-item standard={Settings} onclick={|_| n = 9}>S</menu-item></menu><menu title=\"M\"><menu-item keys=\"mod+comma\">A</menu-item></menu></menu-bar></vstack>", .title = "MENU KEY", .text = "`keys=\"mod+comma\"` of `<menu-item>`: the standard item `settings`", .at = "keys=\"mod+comma" },
+        .{ .body = "<vstack><menu-bar onclick={|_| n = 1}></menu-bar></vstack>", .title = "VALUE EVENT", .text = "`onclick` on a `<menu-bar>` is never sent", .at = "onclick" },
+        .{ .body = "<vstack><menu-bar><menu slot=\"tools\"></menu></menu-bar></vstack>", .title = "UNKNOWN VALUE", .text = "`slot=\"tools\"`", .at = "tools" },
+        .{ .body = "<vstack><menu-button title=\"T\"><menu-item standard=\"print\">A</menu-item></menu-button></vstack>", .title = "UNKNOWN VALUE", .text = "`standard=\"print\"`", .at = "print" },
+    };
+    for (bad) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d));
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("{s}: got {s}: {s}\n", .{ c.body, m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // A standard item may take its own keys; Mod+Comma is free with no Settings item; a menu
+    // bar is a top-level root beside a window; a submenu from `{#each}`; a context menu.
+    const good = head ++ "<menu-bar>\n<menu slot=\"edit\"><menu-item keys=\"mod+c\" standard={Copy} onclick={|_| n = 1}>Copy Row</menu-item></menu>\n" ++
+        "<menu title=\"Note\"><menu-item keys=\"mod+comma\" checked={b} enabled={b} icon=\"pin\" onclick={|_| b = !b}>Pin</menu-item><divider />\n" ++
+        "<menu title=\"Sort\">{#each [1, 2] as k (k)}<menu-item checked={n == k} onclick={|_| n = k}>{k.to_str()}</menu-item>{/each}</menu></menu>\n</menu-bar>\n" ++
+        "<window title=\"W\"><vstack><hstack><text>x</text><context-menu><menu-item onclick={|_| n = 0}>Reset</menu-item></context-menu></hstack>\n" ++
+        "<menu-button title=\"Add\" icon=\"plus\" bezel=\"push\"><menu-item onclick={|_| n = 2}>Two</menu-item></menu-button></vstack></window>";
+    var dg: Diag = .{ .gpa = a, .file = "M.boink", .src = good };
+    const out = compile(a, good, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dg) catch |e| {
+        for (dg.items.items) |m| std.debug.print("{s}: {s}\n", .{ m.title, m.body });
+        return e;
+    };
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"app\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"cmd+c\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"cmd+comma\"") != null);
+    try std.testing.expectEqual(@as(usize, 0), dg.items.items.len);
+    // A `<shortcut>` with the same shortcut hears the key first: a warning, not an error.
+    const shadow = head ++ "<vstack><shortcut keys={[Cmd(N), With([Control, Option], PageDown)]} onkey={|_| n = 1} />\n" ++
+        "<menu-bar><menu title=\"M\"><menu-item keys=\"mod+n\" onclick={|_| n = 2}>New</menu-item><menu-item keys=\"ctrl+alt+page_down\" onclick={|_| n = 3}>Last</menu-item><menu-item keys=\"mod+shift+n\" onclick={|_| n = 4}>Other</menu-item></menu></menu-bar></vstack>";
+    var ds: Diag = .{ .gpa = a, .file = "M.boink", .src = shadow };
+    _ = compile(a, shadow, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &ds) catch |e| {
+        for (ds.items.items) |m| std.debug.print("{s}: {s}\n", .{ m.title, m.body });
+        return e;
+    };
+    try std.testing.expectEqual(@as(usize, 2), ds.items.items.len);
+    for (ds.items.items, [_][]const u8{ "keys=\"mod+n\"", "keys=\"ctrl+alt" }) |m, at| {
+        try std.testing.expectEqualStrings("MENU KEY SHADOWED", m.title);
+        try std.testing.expectEqual(std.mem.indexOf(u8, shadow, at).?, m.pos);
+    }
+}
+
+test "MS-M2: the Mac.Shortcut literal of a `<shortcut>` in the words of Mac.keys_word" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const words = (try macShortcutWords(a, " [Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option, Command], PageDown), Plain(Digit1), Cmd(F5)] ")).?;
+    const want = [_][]const u8{ "cmd+n", "shift+cmd+z", "escape", "ctrl+option+cmd+page-down", "1", "cmd+f5" };
+    try std.testing.expectEqual(want.len, words.len);
+    for (want, words) |w, g| try std.testing.expectEqualStrings(w, g);
+    for ([_][]const u8{ "keys", "[Cmd(n)]", "[Alt(N)]", "[With([Hyper], N)]", "[Cmd(N)" }) |t| try std.testing.expect(try macShortcutWords(a, t) == null);
 }

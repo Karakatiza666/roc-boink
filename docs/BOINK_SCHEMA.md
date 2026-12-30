@@ -1669,7 +1669,7 @@ A frontend refuses an included kind with an entry of its own in `subs` that has 
 
 ## 30. Nesting rules: schema field `nest`
 
-A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. No shipped schema has rules yet.
+A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. The macOS schema has rules for `window` and the menu elements.
 
 ```zig
 .nest = .{
@@ -1706,7 +1706,7 @@ A parent that is not known breaks no `parents` or `kids` rule. Only the root nod
 
 ## 31. Shortcut attributes: schema fields `check` and `keys_form` of `typed` (MS-K1)
 
-A `typed` entry with `check = .keys` makes its attribute one shortcut in the grammar of `zig/boink/src/shortcut.zig` ([Key syntax](../site/content/boink/keys.md)). The entry's `value` and `words` do not apply. No element of a shipped schema has such an entry yet: macOS menu items will. The tests of gen.zig use a copy of the macOS schema with two test elements.
+A `typed` entry with `check = .keys` makes its attribute one shortcut in the grammar of `zig/boink/src/shortcut.zig` ([Key syntax](../site/content/boink/keys.md)). The entry's `value` and `words` do not apply. The macOS `<menu-item keys>` has such an entry (`apple_word`). The tests of gen.zig add a test element `chord` in the `canonical` form.
 
 | `keys_form` | Output for `Mod+Shift+K` | For |
 |---|---|---|
@@ -1732,6 +1732,14 @@ The error `KEYS` is at the attribute:
 | The value is an expression or a text with holes |
 
 `<boink:key>` does not use this field. Its errors stay under the title `SUBSCRIPTION`.
+
+Three more fields of a `keys` entry (MS-M2, macOS `<menu-item keys>`):
+
+| Field | Meaning |
+|---|---|
+| `reserved` | The shortcuts of the standard items of the host: `{ keys, owner, declared }`. An element with one of them is the error MENU KEY, because the standard item has the key first. `declared = true`: only while the template has an element whose `owner_attr` is `owner` (macOS Settings, `mod+comma`) |
+| `owner_attr` | The attribute that names the standard item of the element (`standard`). An element whose `owner_attr` is the entry's `owner` may have its keys. A value in braces counts when it is one tag (`{HideOthers}` is `hide-others`); another expression is not checked |
+| `shadowed_by` | An element that hears a key first (macOS `shortcut`). When it has the same shortcut in the same template, as a `List(Mac.Shortcut)` literal (`keys={[Cmd(N)]}`), the attribute gets the warning MENU KEY SHADOWED |
 ## 32. Several root nodes: schema field `roots`
 
 A template has one root node, or one block (version 1). A frontend whose app holds several top-level elements says which ones in `roots`. Then a template can have several root nodes, when each element among them, seen through blocks, is one of `tags` or a `<boink:...>` node. boink lowers them as the children of one element `tag`, which has no view. A template cannot write `tag`: it is not an element of the schema.
@@ -1750,10 +1758,10 @@ A template has one root node, or one block (version 1). A frontend whose app hol
 |---|---|
 | One root node | As before: no implicit element |
 | Several root nodes, each a top-level element, a block of them or a `<boink:...>` node | One `tag` element with the root nodes as its children |
-| Several root nodes and another element, text or a text hole among them | ONE ROOT at that node, with `doc` and the top-level elements |
+| Several root nodes and another element, text or a text hole among them | ONE ROOT at that node, with `doc` and the top-level elements that take any child (not those with a `kids` rule in `nest`) |
 | A component or a route file with several root nodes | ONE ROOT, as before |
 
-The macOS schema has `roots` with `tag` `app` and `tags` `window` (design 0010 mac-shell 3.7). A later step adds `menu-bar`, `status-item` and `dock-tile` to `tags`.
+The macOS schema has `roots` with `tag` `app` and `tags` `window` and `menu-bar` (design 0010 mac-shell 3.7). A later step adds `status-item` and `dock-tile` to `tags`.
 
 A `refused_attrs` entry with `any_value = true` refuses the attribute also with a hole value (`<window width={...}>`).
 ## 33. Browser forms: `|outside`, observers, status, match, path reads, media binds (WA-T2)

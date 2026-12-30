@@ -185,6 +185,14 @@ Mac :: [].{
 	## Mod+W or File > Close Window (`Close`), or a quit (`Quit`).
 	CloseReason : [Close, Quit]
 
+	## The standard menu that a `<menu slot>` adds its items to.
+	MenuSlot : [App, File, Edit, View, Window, Help]
+
+	## A standard command of a `<menu-item standard>`: in a context menu or
+	## a menu button the item does it; in the menu bar with an `onclick`,
+	## the app answers the command when no focused text field takes it.
+	StandardItem : [About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll]
+
 	## A modifier key of a shortcut.
 	Modifier : [Control, Option, Shift, Command]
 
@@ -1151,6 +1159,42 @@ Mac :: [].{
 	close_reason : Str -> Mac.CloseReason
 	close_reason = |word| if (word == "quit") Quit else Close
 
+	## The wire word of a standard menu.
+	menu_slot_word : Mac.MenuSlot -> Str
+	menu_slot_word = |slot|
+		match slot {
+			App => "app"
+			File => "file"
+			Edit => "edit"
+			View => "view"
+			Window => "window"
+			Help => "help"
+		}
+
+	## The wire word of a standard menu command.
+	standard_item_word : Mac.StandardItem -> Str
+	standard_item_word = |item|
+		match item {
+			About => "about"
+			Settings => "settings"
+			Quit => "quit"
+			Hide => "hide"
+			HideOthers => "hide-others"
+			ShowAll => "show-all"
+			Close => "close"
+			Minimize => "minimize"
+			Zoom => "zoom"
+			FullScreen => "full-screen"
+			BringAllToFront => "bring-all-to-front"
+			Undo => "undo"
+			Redo => "redo"
+			Cut => "cut"
+			Copy => "copy"
+			Paste => "paste"
+			Delete => "delete"
+			SelectAll => "select-all"
+		}
+
 	## The wire word of an autofill hint.
 	autofill_word : Mac.Autofill -> Str
 	autofill_word = |hint|
@@ -1551,6 +1595,14 @@ expect {
 		and states.map(Mac.window_state) == [Normal, Minimized, Zoomed, FullScreen]
 		and Mac.window_state("other") == Normal
 		and [Mac.close_reason("close"), Mac.close_reason("quit")] == [Close, Quit]
+}
+
+## The standard menus and commands of the menu elements in their grammar.
+expect {
+	slots = [App, File, Edit, View, Window, Help].map(Mac.menu_slot_word)
+	items = [About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll].map(Mac.standard_item_word)
+	slots == ["app", "file", "edit", "view", "window", "help"]
+		and items == ["about", "settings", "quit", "hide", "hide-others", "show-all", "close", "minimize", "zoom", "full-screen", "bring-all-to-front", "undo", "redo", "cut", "copy", "paste", "delete", "select-all"]
 }
 
 ## A text field's bezel and a dropdown's choices.
