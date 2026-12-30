@@ -30,6 +30,8 @@
 #                      and scripts/check-mutants.py: the search text of every mutant is in its file,
 #                      as its harness needs it, so a stale mutant fails here (0.1 s)
 #                      and scripts/no-node-check.sh: no literal of boink's sources names a Node program
+#                      and scripts/roc-hazards.py (self-test, then the .roc files): no nominal type has a
+#                      type parameter that it does not use (roc-lang/roc#14731)
 #   tutorial           scripts/tutorial-check.sh: boink check, boink test (with an expect) and boink
 #                      build of every lesson app of tutorial/basics, web, routes, assets, data,
 #                      templates and motion (the wasm files go to .tmp/tutorial/), and their READMEs
@@ -258,6 +260,7 @@
 #                      roc check and roc test of tests/rocco/types (the Boink values fit the
 #                      `where` clauses); tests/author_doc/check.py (the examples of
 #                      docs/design/rocconstein-author-design.md against the engine packages);
+#                      tests/live/run.sh (a game that goes on in `boink dev` after a change),
 #                      tests/rocl/run.sh (the reader, the program and the plugin of .rocl files, and a level
 #                      of one in the browser and on DVUI);
 #                      mutants.py also runs the tests of the games on `Kit`
@@ -909,7 +912,7 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh'
-capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "bash scripts/no-node-check.sh"
+capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh blitz
 capped tutorial-dvui env ROC="$ROC" scripts/tutorial-check.sh dvui
@@ -1197,7 +1200,7 @@ else
 	skip gpu-present-x11 "no Xvfb on Linux x64"
 fi
 capped gpu-packages-test "${Z[@]}" gpu-packages-test
-capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "bash scripts/roc-ok.sh $ROC check packages/rocco/main.roc" "bash scripts/roc-ok.sh $ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "bash scripts/roc-ok.sh $ROC test tests/rocco/encoder/main.roc" "bash scripts/roc-ok.sh $ROC check tests/rocco/types/main.roc" "bash scripts/roc-ok.sh $ROC test tests/rocco/types/main.roc" "python3 -I tests/author_doc/check.py $ROC .tmp/rocconstein --faults" "bash tests/rocl/run.sh read $ROC" "bash tests/rocl/run.sh tool $ROC" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "${Z[*]} host boink plugin-host" "bash tests/rocl/run.sh plugin $ROC" "bash tests/rocl/run.sh web $ROC" "bash tests/rocl/run.sh dvui $ROC ${Z[*]}" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
+capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "bash scripts/roc-ok.sh $ROC check packages/rocco/main.roc" "bash scripts/roc-ok.sh $ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "bash scripts/roc-ok.sh $ROC test tests/rocco/encoder/main.roc" "bash scripts/roc-ok.sh $ROC check tests/rocco/types/main.roc" "bash scripts/roc-ok.sh $ROC test tests/rocco/types/main.roc" "python3 -I tests/author_doc/check.py $ROC .tmp/rocconstein --faults" "bash tests/rocl/run.sh read $ROC" "bash tests/rocl/run.sh tool $ROC" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "${Z[*]} host boink plugin-host" "bash tests/rocl/run.sh plugin $ROC" "bash tests/rocl/run.sh web $ROC" "bash tests/live/run.sh $ROC" "bash tests/rocl/run.sh dvui $ROC ${Z[*]}" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
 if [ -n "${ROC_REIFY:-}" ]; then
 	capped mandelbrot-kernels "${Z[@]}" -Dreify-roc="$ROC_REIFY" mandelbrot-kernels
 else

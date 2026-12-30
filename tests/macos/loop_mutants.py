@@ -21,6 +21,8 @@ muts = [
     ("a vsync keeps the arrival count", LOOP, "m.arrivals = 0;\n", "\n"),
     ("an arrival turn is a vsync turn", LOOP, "return m.next(now_ns, m.arrivals);", "return m.next(now_ns, 0);"),
     ("a vsync keeps the frame number", LOOP, "m.frame += 1;", "m.frame = 1;"),
+    ("a new size keeps Idle", LOOP, "if (is_new)", "if (is_new and false)"),
+    ("the same size wakes the loop", LOOP, "if (is_new)", "if (is_new or true)"),
     ("a write keeps Idle", LOOP, "m.idle = false;\n    }\n};", "m.idle = m.idle;\n    }\n};"),
     ("the present time of the display is dropped", LOOP, "m.present_ns = present_ns;", "m.present_ns = if (present_ns == null) 1 else null;"),
     ("the block of an arrival turn takes the edges", LOOP, "t.turn == 0, t.now_ns", "true, t.now_ns"),

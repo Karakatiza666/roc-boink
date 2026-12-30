@@ -1,9 +1,9 @@
 // The sha256 of each `boink-sound` of a release. boink runs no other one (zig/boink/src/sound_tool.zig).
 // `zig build sound-pins` writes this file after a change of the encoder, and `zig build sound-pins-check` compares it.
 .{
-    .@"x86_64-linux" = "2e5d49447eb1a7b31a4120e64a3911214a73e7e4a4edd0dd82abadf764cad3a7",
-    .@"aarch64-linux" = "16ff584c37774e73a3b170fee4ec6823ca8a52474f5fc1c9e5cbc5c946a71fc5",
-    .@"x86_64-windows" = "be4e86f4442ffe933e0f4bad71147fddaf23051e10ee9ee879b8db1e53050bcc",
-    .@"aarch64-macos" = "95d21384fa1121bd6bd8fb550b436ae90993a708c14cf617c3a3d29357b9e363",
-    .@"x86_64-macos" = "ce116db526b9886fbb56a9448a1fbaede89d4ecf1535cc5f8cb33f6f6f5c26c6",
+    .@"x86_64-linux" = "cd31ea21fcdeaa09fbef3a50df0d1cd73efc230e5a0cd63f355d0b215af75b10",
+    .@"aarch64-linux" = "0cc7ea542399df8e760b97ad5a58ebd22a1631ce2a2381f049a04a5bf9b0b689",
+    .@"x86_64-windows" = "93f37142daf683de2144d0faf0bff4b44d49f618ee15d9dc9a70c10739487caf",
+    .@"aarch64-macos" = "d6e46ef5aea4a5ccd60225c329928a6cad13c2ea855e795b28c4ef0e7a5905b9",
+    .@"x86_64-macos" = "a66e71e94d77c52f3602b384f49dde6bedb3412744770b0d896b15b14f4880da",
 }

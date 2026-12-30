@@ -48,7 +48,9 @@ const flavorm = @import("flavor.zig");
 const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
 const made_report = @import("made_report.zig");
+const livem = @import("live.zig");
 const srcmap = @import("srcmap.zig");
+const textm = @import("text.zig");
 const pluginm = @import("plugin.zig");
 const plugin_diagm = @import("plugin_diag.zig");
 const plugin_emitm = @import("plugin_emit.zig");
@@ -150,6 +152,8 @@ const Ctx = struct {
     emit_out: ?[]const u8 = null,
     /// `boink emit --app= --assets` (boink dev): run the plugins of `sources`, no template.
     emit_assets: bool = false,
+    /// `emit --live` (`emitLive`).
+    emit_live: bool = false,
     /// `--route=page|layout`, `--route-params=<type>`, `--route-layouts=<name>:<Module>,...`
     /// (emit, explain): compile the file as a route file with these names (gen `Route`, RT2).
     /// The route scan (RT3) gives them for the files of `routes/`.
@@ -187,6 +191,7 @@ const Ctx = struct {
     claimed_map: []const u8 = "",
     /// What that text is.
     claimed_kind: OutputKind = .boink,
+    claimed_data: pluginm.Data = .{},
     /// The Roc modules that plugins made from their sources in this run (plugin_emit.zig).
     emitted: []const plugin_emitm.Made = &.{},
     /// The text of the claimed file that it read.
@@ -204,6 +209,8 @@ const Ctx = struct {
     /// The site that this build writes: with `.export` its export program is built beside the wasm.
     site: ?*const SitePlan = null,
     exporting: ?Exporting = null,
+    /// The files that the crashes of this run name a line of (`crashFiles`).
+    told: []const made_report.Told = &.{},
     /// This build made its output, or found that it is as it has to be (rebuild.zig).
     made: bool = false,
     /// `--live` (boink's own): the pages are exported, and all of their content is in the wasm
@@ -297,6 +304,10 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
             }
             if (std.mem.eql(u8, x, "--assets") and std.mem.eql(u8, cmd, "emit")) {
                 ctx.emit_assets = true;
+                continue;
+            }
+            if (std.mem.eql(u8, x, "--live") and std.mem.eql(u8, cmd, "emit")) {
+                ctx.emit_live = true;
                 continue;
             }
             if (std.mem.eql(u8, x, "--parts")) {
@@ -577,6 +588,7 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
     };
     if (std.mem.eql(u8, cmd, "emit")) if (ctx.emit_out) |out| return emitOut(ctx, out, args[2..]);
     if (ctx.emit_assets and args.len == 2) if (ctx.emit_app) |app| return emitAssets(ctx, app);
+    if (ctx.emit_live and args.len == 2) if (ctx.emit_app) |app| return emitLive(ctx, app);
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
         if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink") and !isRoutesName(args[2])) return emitClaimed(ctx, app, args[2], .none);
         switch (try compileNamed(ctx, args[2], .none)) {
@@ -703,6 +715,114 @@ fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
     const made = try plugin_emitm.run(.{ .a = ctx.a, .io = ctx.io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = false, .quick = ctx.quick_assets }, loaded.plugins) orelse return 1;
     const built = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, modules_record }), ctx.a, .limited(64)) catch return 3;
     return if (std.mem.eql(u8, built, try modulesHash(ctx.a, made))) 0 else 3;
+}
+
+/// A build has the newest value of the module `mod`: its file is empty.
+fn startLive(ctx: *Ctx, dir: []const u8, mod: []const u8, data: pluginm.Data) !void {
+    const live = try livem.liveDir(ctx.a, dir);
+    try Io.Dir.cwd().createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir }));
+    try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, data.file }), "");
+    // Its time is that of the build (`emitLive`).
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ live, try textm.print(ctx.a, "{s}.key", .{mod}) }), .data = data.key });
+}
+
+/// `boink emit --app=APP --live` (boink dev): after a change of files that plugins claim, the values
+/// of their modules (`plugin.Data`) for the running app. 0: it has the newest ones. 3: a build is
+/// needed, and stdout says why when the app takes values.
+fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
+    const a = ctx.a;
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const name = std.fs.path.stem(app);
+    const dir = try std.fs.path.join(a, &.{ app_dir, ".boink", name });
+    const live = try livem.liveDir(a, dir);
+    ctx.record = false;
+    const roc = ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc";
+    if (readText(ctx, app)) |app_src| ctx.target = schemam.forApp(app_src);
+    const loaded = (try runnerm.load(a, ctx.io, &ctx.err, .{
+        .roc = roc,
+        .app_dir = app_dir,
+        .name = name,
+        .schema = schemaName(ctx, app),
+        .limits = pluginLimits(ctx),
+        .env = ctx.env,
+        .build = true,
+    })) orelse return 1;
+    defer loaded.finish();
+    ctx.plugins = loaded.plugins;
+    setBuild(ctx, loaded);
+    const Module = struct { roc: []const u8, data: pluginm.Data, changed: bool };
+    var made: std.StringHashMapUnmanaged(Module) = .empty;
+    var built: ?Io.Timestamp = null;
+    for (try claimedFiles(ctx, app_dir) orelse return 1) |c| {
+        const r = try transformClaimed(ctx, dir, app_dir, c, .none) orelse return 3;
+        const old = readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, c.module })) orelse return 3;
+        const data = if (ctx.claimed_kind == .roc) ctx.claimed_data else pluginm.Data{};
+        try made.put(a, c.module, .{ .roc = r.roc, .data = data, .changed = !std.mem.eql(u8, old, r.roc) });
+        if (data.name.len == 0) continue;
+        const key_path = try textm.print(a, "{s}/{s}.key", .{ live, c.module });
+        const key = readText(ctx, key_path) orelse return 3;
+        if (!std.mem.eql(u8, key, data.key)) return livePrint(ctx, try textm.print(a, "a type of {s} changed", .{c.rel}));
+        built = (try Io.Dir.cwd().statFile(ctx.io, key_path, .{})).mtime;
+    }
+    // A template that changed too. Routes are templates that this look does not find.
+    const since = built orelse return 3;
+    if (devm.hasRoutes(ctx.io, app_dir)) return 3;
+    var src_dir = try Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true });
+    defer src_dir.close(ctx.io);
+    var it = src_dir.iterate();
+    while (try it.next(ctx.io)) |e| if (e.kind != .directory and std.mem.endsWith(u8, e.name, ".boink")) {
+        if ((try src_dir.statFile(ctx.io, e.name, .{})).mtime.nanoseconds > since.nanoseconds) return 3;
+    };
+    // The modules of the app. A module with a value is not read: only the value goes to the app.
+    const app_src = readText(ctx, try std.fs.path.join(a, &.{ dir, std.fs.path.basename(app) })) orelse return 3;
+    var texts: std.ArrayList([]const u8) = .empty;
+    try texts.append(a, app_src);
+    var seen: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var i: usize = 0;
+    while (i < texts.items.len) : (i += 1) for (try livem.imports(a, texts.items[i])) |mod| {
+        if ((try seen.getOrPut(a, mod)).found_existing) continue;
+        if (made.get(mod)) |m| {
+            if (m.data.name.len > 0) continue;
+            if (m.changed) return livePrint(ctx, try textm.print(a, "the app uses `{s}`", .{mod}));
+        }
+        if (readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, mod }))) |text| try texts.append(a, text);
+    };
+    for (seen.keys()) |mod| {
+        const m = made.get(mod) orelse continue;
+        if (m.data.name.len == 0) continue;
+        var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
+        for (texts.items) |text| try uses.read(a, text);
+        if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
+        // The program, with the modules that the value needs.
+        var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
+        try needs.put(a, mod, {});
+        var k: usize = 0;
+        while (k < needs.count()) : (k += 1) {
+            const file = try textm.print(a, "{s}.roc", .{needs.keys()[k]});
+            const text = if (made.get(needs.keys()[k])) |x| x.roc else readText(ctx, try std.fs.path.join(a, &.{ dir, file })) orelse continue;
+            try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, file }), text);
+            for (try livem.imports(a, text)) |x| try needs.put(a, x, {});
+        }
+        const program = try livem.withPackages(a, m.data.program, app_src) orelse return 3;
+        const path = try std.fs.path.join(a, &.{ live, "live.roc" });
+        try writeIfChanged(ctx, path, program);
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(a, &.{ roc, "--no-color", path });
+        const res = try spawnAgain(ctx, &argv, 1) orelse return 3;
+        // The build tells the errors at their places.
+        const bytes = try livem.bytesOf(a, res.stdout) orelse return 3;
+        try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file }), bytes);
+    }
+    return 0;
+}
+
+fn livePrint(ctx: *Ctx, why: []const u8) !u8 {
+    try Io.File.stdout().writeStreamingAll(ctx.io, why);
+    return 3;
+}
+
+fn readText(ctx: *Ctx, path: []const u8) ?[]const u8 {
+    return Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(64 << 20)) catch null;
 }
 
 /// `boink explain` of `file` with the rows of static.zig after the others, when the app exports
@@ -2450,6 +2570,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         res.stdout = @constCast(if (ctx.site != null and !ctx.site.?.dev) "The code is that of the last build: roc did not run.\n" else "");
         res.stderr = &.{};
     }
+    try crashFiles(ctx, &st, roc, pass.items, try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr }));
     const code = try showRoc(ctx, res, try translate(ctx, &st, res.stdout), try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
@@ -2507,13 +2628,107 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     } else {
         try argv.appendSlice(ctx.a, pass);
     }
-    const res = try spawnRoc(ctx, argv.items) orelse return null;
-    if (!std.mem.eql(u8, first, "check") or !rocCrashed(res)) return res;
-    for (argv.items) |x| if (std.mem.eql(u8, x, "--no-cache")) return res;
-    // A cached check can crash where a check with no cache reports the error of the author
-    // (roc-lang/roc #15281). The option comes first: `argv` can have the arguments of the app.
-    try argv.insert(ctx.a, 2, "--no-cache");
+    if (std.mem.eql(u8, first, "check") or std.mem.eql(u8, first, "build")) return spawnAgain(ctx, &argv, 2);
     return spawnRoc(ctx, argv.items);
+}
+
+/// The start of the line that tells a repeat after a crash of roc. `boink dev` counts it.
+pub const crash_repeat = "boink: roc crashed, so boink runs it again with ";
+
+/// Runs roc, and after a crash again: first with no cache, because a check with the cache can crash
+/// where one without it reports the error of the author (roc-lang/roc #15281). Then also with one job:
+/// the jobs of a build race on constants (#14541), and one job is several times slower. `at`: the place
+/// of the options, because `argv` can have the arguments of the app.
+fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
+    var res = try spawnRoc(ctx, argv.items) orelse return null;
+    for ([_][]const u8{ "--no-cache", "--jobs=1" }) |option| {
+        if (!rocCrashed(res)) return res;
+        const has = for (argv.items) |x| {
+            if (std.mem.eql(u8, x, option)) break true;
+        } else false;
+        if (has) continue;
+        try argv.insert(ctx.a, at, option);
+        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, crash_repeat ++ "{s}\n", .{option}));
+        res = try spawnRoc(ctx, argv.items) orelse return null;
+    }
+    return res;
+}
+
+/// A crash names a line and no file. When there are several modules of plugins and one has an item at such
+/// a line, roc checks once more with other line numbers in each of them, and `ctx.told` gets the answer.
+fn crashFiles(ctx: *Ctx, st: *const Stage, roc: []const u8, pass: []const []const u8, report: []const u8) !void {
+    if (st.made.count() < 2) return;
+    const a = ctx.a;
+    const File = struct { name: []const u8, path: []const u8, old: []const u8, new: []const u8 };
+    var files: std.ArrayList(File) = .empty;
+    var it = st.made.iterator();
+    while (it.next()) |e| if (e.value_ptr.file.len > 0) {
+        const path = try std.fs.path.join(a, &.{ st.abs, e.key_ptr.* });
+        const text = Io.Dir.cwd().readFileAlloc(ctx.io, path, a, .limited(64 << 20)) catch continue;
+        try files.append(a, .{ .name = e.key_ptr.*, .path = path, .old = text, .new = text });
+    };
+    var blocks: Bodies = .{ .text = report };
+    while (try blocks.next(a)) |body| {
+        const line = made_report.crashLine(body) orelse continue;
+        for (files.items, 1..) |*f, n| f.new = try made_report.mark(a, f.new, line, @intCast(n));
+    }
+    for (files.items) |f| {
+        if (f.new.len != f.old.len) break;
+    } else return;
+    for (files.items) |f| try writeIfChanged(ctx, f.path, f.new);
+    const res = try runRoc(ctx, roc, "check", "run", pass);
+    for (files.items) |f| try writeIfChanged(ctx, f.path, f.old);
+    var told: std.ArrayList(made_report.Told) = .empty;
+    blocks = .{ .text = try std.mem.concat(a, u8, &.{ (res orelse return).stdout, "\n", res.?.stderr }) };
+    while (try blocks.next(a)) |body| {
+        const got = try made_report.unmark(a, body) orelse continue;
+        if (got.n <= files.items.len) try told.append(a, .{ .message = got.message, .module = files.items[got.n - 1].name });
+    }
+    ctx.told = told.items;
+}
+
+/// The lines of each report of `text`, with no header.
+const Bodies = struct {
+    text: []const u8,
+    at: usize = 0,
+
+    fn next(b: *Bodies, a: std.mem.Allocator) !?[]const []const u8 {
+        var body: std.ArrayList([]const u8) = .empty;
+        var in_report = false;
+        while (b.at < b.text.len) {
+            const end = std.mem.indexOfScalarPos(u8, b.text, b.at, '\n') orelse b.text.len;
+            const line = b.text[b.at..end];
+            if (header(line) != null) {
+                if (in_report) return body.items;
+                in_report = true;
+            } else if (in_report) try body.append(a, line);
+            b.at = end + 1;
+        }
+        return if (in_report) body.items else null;
+    }
+};
+
+/// The item that the message of a crash names, with its file.
+const CrashItem = struct { path: []const u8, pos: Pos };
+
+/// Null: the report is no crash, or it names no line of a file. `own`: the module of the report, with its map,
+/// when a plugin made it.
+fn crashItem(ctx: *Ctx, st: *const Stage, body: []const []const u8, own: ?struct { path: []const u8, map: srcmap.Map }) !?CrashItem {
+    const line = made_report.crashLine(body) orelse return null;
+    const message = made_report.crashMessage(try std.mem.join(ctx.a, "\n", body)) orelse return null;
+    for (ctx.told) |t| if (std.mem.eql(u8, t.message, message)) {
+        const map = try loadMap(ctx, try std.mem.concat(ctx.a, u8, &.{ st.abs, "/", t.module, ".map" })) orelse continue;
+        return .{ .path = st.made.get(t.module).?.file, .pos = map.sourceLine(line) orelse continue };
+    };
+    const o = own orelse return null;
+    return .{ .path = o.path, .pos = o.map.sourceLine(line) orelse return null };
+}
+
+/// The report of a crash after its header: the item, the first line of the definition that ran, and the
+/// text of the crash.
+fn crashBody(ctx: *Ctx, item: CrashItem, sentence: []const u8, definition: []const u8, body: []const []const u8) ![]const u8 {
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, item.path, ctx.a, .limited(16 << 20)) catch "";
+    return std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trim(u8, lineOf(src, item.pos.line), " \t\r"), "\n^\n\n", sentence, "\n\n", std.mem.trimEnd(u8, definition, " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) });
 }
 
 fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
@@ -3077,6 +3292,7 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
         return null;
     }
     ctx.claimed_kind = try outputKind(ctx, res, name, c.path) orelse return null;
+    ctx.claimed_data = res.data;
     if (!try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, name, .{ .path = c.path, .rel = c.rel, .src = src }, res.diags)) return null;
     var map = try srcmap.parse(a, res.runs) orelse {
         try ctx.err.print(a, "boink: the plugin `{s}` gave a map for {s} that is not a map: each line is a run (`out_line out_col src_line src_col len`), an anchor (`a out_line out_col src_line src_col`) or a `#` comment\n", .{ name, c.path });
@@ -3268,6 +3484,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
                 continue;
             }
             try st.made.put(ctx.a, roc_name, .{ .plugin = c.plugin.entry.name, .file = c.path });
+            if (kp != null and ctx.claimed_data.name.len > 0) try startLive(ctx, dir, mod, ctx.claimed_data);
         }
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
         types +%= hashTypes(r.roc);
@@ -3688,6 +3905,14 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const made = st.made.get(base);
         const boink = if (made) |m| m.file else st.boink.get(base) orelse {
             // A copied module, or the summary line: the user's file.
+            if (h.line) |l| if (try crashItem(ctx, st, ls[k + 1 .. end], null)) |x| {
+                const file = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, x.path });
+                try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try textm.print(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, file, rel), x.pos.line, x.pos.col })));
+                const user = Io.Dir.cwd().readFileAlloc(ctx.io, orig_abs, ctx.a, .limited(16 << 20)) catch "";
+                try o.appendSlice(ctx.a, try crashBody(ctx, x, made_report.item_crashed_app, lineOf(user, l), ls[k + 1 .. end]));
+                k = end - 1;
+                continue;
+            };
             const loc = if (h.line) |l|
                 try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, orig_abs, rel), l, h.col })
             else
@@ -3718,7 +3943,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const body = ls[k + 1 .. end];
         // The call that a plugin wrote for an item, and the line that a crash names.
         var by_plugin = false;
-        const named_line = if (made != null) (if (made_report.crashLine(body)) |n| map.sourceLine(n) else null) else null;
+        const crash = if (made != null) try crashItem(ctx, st, body, .{ .path = src_path, .map = map }) else null;
         const p = map.run(gl, h.col) orelse blk: {
             if (made) |m| {
                 if (map.anchor(gl, h.col)) |x| {
@@ -3738,14 +3963,12 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             wrote = c.what;
             break :blk Pos{ .line = c.line, .col = c.col, .end = c.col + 1 };
         };
-        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, src_path });
-        const at_file = named_line orelse p;
+        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, if (crash) |x| x.path else src_path });
+        const at_file = if (crash) |x| x.pos else p;
         try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), at_file.line, at_file.col })));
         const boink_src = Io.Dir.cwd().readFileAlloc(ctx.io, src_path, ctx.a, .limited(16 << 20)) catch continue;
-        if (named_line) |n| {
-            // The item, the first line of the definition that ran, and the text of the crash.
-            const item = std.mem.trimEnd(u8, lineOf(boink_src, n.line), " \r");
-            try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trimStart(u8, item, " \t"), "\n^\n\n" ++ made_report.item_crashed ++ "\n\n", std.mem.trimEnd(u8, lineOf(boink_src, p.line), " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) }));
+        if (crash) |x| {
+            try o.appendSlice(ctx.a, try crashBody(ctx, x, made_report.item_crashed, lineOf(boink_src, p.line), body));
             k = end - 1;
             continue;
         }

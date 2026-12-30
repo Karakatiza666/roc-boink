@@ -1056,7 +1056,8 @@ const LeafMeasure = struct {
         switch (ln.meas) {
             .none => return .{ .width = known.width orelse 0, .height = known.height orelse 0 },
             .text => {
-                const limit: ?f32 = known.width orelse switch (avail.width) {
+                // A known width is that of the border box, and the available width is then its content.
+                const limit: ?f32 = switch (avail.width) {
                     .definite => |x| x,
                     else => null,
                 };
@@ -1650,6 +1651,34 @@ test "layout: grid columns, stack anchors, wrapping text measure" {
     try tt.expectEqual(@as(f32, 90), c.y);
     // 60 px wide: two lines.
     try tt.expectEqual(@as(f32, 40), l.placed(9, 1).?.h);
+}
+
+test "layout: a wrapped label with padding has the height of its text in the content width" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    const style_mod = @import("style.zig");
+    var s = style_mod.Styler.init(tt.allocator, &t);
+    defer s.deinit();
+    s.attach();
+    // The text of 90 px fits the box of 100 px, and not its content of 76 px.
+    const sheet =
+        \\.c { display: flex; flex-direction: column; width: 100px }
+        \\.p { padding: 4px 12px; white-space: normal }
+    ;
+    tmplOf(&t, 0, &.{
+        desc(NONE, "window", &.{attr("stylesheet", sheet)}),
+        desc(0, "column", &.{attr("class", "c")}),
+        desc(1, "label", &.{attr("class", "p")}),
+    });
+    t.clone(0, 1, NONE); // window 1, column 2, label 3
+    s.update(.{});
+    var l = Layout.init(tt.allocator, &t, TestEnv.env(&t));
+    defer l.deinit();
+    l.beginFrame();
+    l.layoutRoot(1, 400, 300);
+    const label = l.placed(3, 2).?;
+    try tt.expectEqual(@as(f32, 100), label.w);
+    try tt.expectEqual(@as(f32, 2 * 20 + 2 * 4), label.h);
 }
 
 test "layout: CSS flex grow, basis, absolute position, grid template areas" {

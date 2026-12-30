@@ -1,23 +1,24 @@
 #!/bin/sh
 # dvui-gpu-window: the DVUI GPU host (window-gpu) with no display of the machine.
-# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS LOOP. The Vulkan ICD: VK_ICD_FILENAMES.
+# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS LOOP ODD_IMAGES. The Vulkan ICD: VK_ICD_FILENAMES.
 #
 # | Run | Video | Checks |
 # | --- | --- | --- |
 # | counter, windows | offscreen | screenshots of P's target against the goldens, the window shows with its first frame |
 # | counter, frame loop | offscreen | `Dvui.latency` reaches `Present.Options.latency` (1 with no prop, 2 for `Smooth`) |
-# | canvas | offscreen, P 40 ms per record | a GPU canvas in DVUI's pass (goldens), no read-back, `frame!` answers after its present, no wait for a record slot |
+# | canvas | offscreen, P 40 ms per record | a GPU canvas in DVUI's pass (goldens), no read-back, `frame!` answers after its present, no wait for a record slot, the canvas goes and comes back |
 # | frame loop, P 40 ms per record | P's record slots pace the turns, arrival turns come, a hidden window stops the loop (golden) |
 # | frame loop | with no vsync the turns run above 60 a second |
 # | frame loop, one record held back | P reports `throttled`: the loop stops, retries and goes on |
 # | frame loop | x11: the turns advance on a real swapchain |
 # | canvas on the plain `window` host | offscreen | GPU kinds answer status 3 with the cause |
+# | odd pictures | offscreen | a picture over the limit of the device, or with an odd header, leaves the rest of the window (tests/dvui/window/odd-images.sh) |
 # | 5 failed starts | offscreen, dummy | the exact stderr line, exit code 1, no window |
 # | counter | x11 (an Xvfb of tests/gpu/x11.sh) | a real swapchain, its screenshot against the golden |
 #
 # UPDATE=1 writes the goldens from this run.
 abs() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
-WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5") LOOP=$(abs "$6")
+WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5") LOOP=$(abs "$6") ODD=$(abs "$7")
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DIR=$ROOT/.tmp/dvui-gpu
@@ -55,6 +56,9 @@ shot() {
 	env UPDATE="${UPDATE:-}" python3 -I "$HERE/pngdiff.py" "$SCREENS/$1" "$HERE/${2:-$1}" || bad "screenshot $1"
 }
 
+# A side of 9000 pixels is over the limit of SwiftShader, 8192, and under the general one.
+BOINK_GPU_FALLBACK=1 BOINK_WGPU_LIB="$WGPU" sh "$HERE/../window/odd-images.sh" "$ODD" wide-9000 || bad "odd pictures"
+
 app counter "$COUNTER" "$HERE/counter.txt" offscreen
 shot counter.png
 shot counter-2.png
@@ -70,6 +74,7 @@ shot windows.png
 app canvas "$CANVAS" "$HERE/canvas.txt" offscreen BOINK_GPU_TEST_SLOW_PRESENT=40
 shot canvas.png
 shot canvas-2.png
+shot canvas-3.png
 # Each `frame!` answers after P is done with the record that was handed after it.
 awk '/^\[host\] gpu: frame! /{ n++; r = $8 + 0; p = $10 + 0; if (p < r) bad++ } END { exit !(n >= 2 && !bad) }' "$DIR/canvas.err" || {
 	bad "canvas: frame! did not answer after its present"

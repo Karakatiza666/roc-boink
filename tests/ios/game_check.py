@@ -128,10 +128,12 @@ class Picture:
 def new_pictures(app, name, state):
     """The game changes the shade of its picture every 40 turns: the screen must show both shades."""
     x, y = (state["x"] + state["w"] // 2) * state["scale"], (state["y"] + state["h"] - 10) * state["scale"]
-    reds, end = [], time.time() + 8
-    while time.time() < end and max(reds, default=0) - min(reds, default=0) < 10:
+    # On a slow Mac a screenshot takes seconds, and a few of them can all meet the same shade.
+    reds, seen, start = [], [], time.time()
+    while (time.time() < start + 8 or len(reds) < 12) and max(reds, default=0) - min(reds, default=0) < 10:
         reds.append(app.shot(name).at(x, y)[0])
-    check(max(reds) - min(reds) >= 10 and min(reds) > 150, f"{name}: the screen gets new pictures, red {sorted(set(reds))}")
+        seen.append(f"{reds[-1]} at {time.time() - start:.1f} s")
+    check(max(reds) - min(reds) >= 10 and min(reds) > 150, f"{name}: the screen gets new pictures, red {', '.join(seen)}")
 
 
 def red_surface(app, name, state):
@@ -245,13 +247,15 @@ def devices(out, fingers):
             "saves": "saves [slot 2] 2 left 0", "sound": "sound ", "text": "text 3 A yes space no AB yes pixels yes height yes AV closer yes", "font": "font added", "no font": "invalid: font: not a font"}
     moves = ["finger 1 down stick 4 4", "press show", "finger 2 down jump", "press show", "finger 1 up stick 4 4", "press show", "finger 2 up jump", "press show",
              "key 26 down", "press show", "key 26 up", "press show", "press post", "mark focus", "focus 0", "focus 1"]
-    steps = ["press " + b for b in want] + moves
+    # The next step waits for the answer: the first sound opens the device, which can take seconds.
+    until = [f"until {'on port' if b == 'sound' else text}" if text else "mark" for b, text in want.items()]
+    steps = [s for b, u in zip(want, until) for s in ("press " + b, u)] + moves
     app = App("devices", steps, out, fingers)
     for i, (button, text) in enumerate(want.items()):
-        got = app.step(i + 1)
+        got = app.step(2 * i + 2)
         check(got.endswith(text) if button != "sound" else "sound 1 on port" in got or "sound 2 on port" in got, f"{button}: {got[-120:]}")
-    at = {m: len(want) + i + 1 for i, m in enumerate(moves)}
-    shows = [len(want) + i + 1 for i, m in enumerate(moves) if m == "press show"]
+    at = {m: 2 * len(want) + i + 1 for i, m in enumerate(moves)}
+    shows = [2 * len(want) + i + 1 for i, m in enumerate(moves) if m == "press show"]
     texts = [app.step(k) for k in shows]
     for t in texts:
         print("     " + t[-170:])
@@ -268,10 +272,10 @@ def devices(out, fingers):
 def gpu(out, fingers):
     steps = ["press kinds", "mark", "press surface", "mark", "press hold", "press stop", "press probe", "press long", "press stop-long", "press after", "mark", "press textures", "mark", "mark"]
     app = App("gpu", steps, out)
-    got = app.step(2)
+    # The page keeps each line. The first shaders can take longer than one step.
+    got = app.step(4)
     print("     " + got[-400:])
     check(KINDS in got, "the GPU kinds of the shared list")
-    got = app.step(4)
     check(re.search(r"one surface; target invalid; \d+x\d+; framed", got) is not None, "surface: " + got[-60:])
     g, picture = app.game(4), app.shot("gradient")
     s = g["scale"]

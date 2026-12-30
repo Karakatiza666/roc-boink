@@ -96,6 +96,7 @@ const bundlem = @import("bundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
+const livem = @import("live.zig");
 const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
 const dvuidevm = @import("dvuidev.zig");
@@ -398,7 +399,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             // A change of `assets/` alone builds nothing on a native host either: the app reads
             // its files itself.
             const only_assets = !new_code and !new_sources;
-            if (!(no_build or only_assets or (only_boink and try dev.markupOnly()))) {
+            if (!(no_build or only_assets or (only_boink and !new_assets and try dev.liveOnly()) or (only_boink and try dev.markupOnly()))) {
                 if (o.max_builds > 0 and dev.builds >= o.max_builds) {
                     try say(io, "boink dev: stopped at a change after {d} builds (--max-builds)\n", .{dev.builds});
                     return 0;
@@ -536,6 +537,8 @@ const Dev = struct {
     stopped: bool = false,
     /// The host shows a failed build's report.
     failed: bool = false,
+    /// How often roc crashed in a build of this session and ran again (main.zig `spawnAgain`).
+    roc_crashes: u32 = 0,
     /// Level-2 changes sent.
     markups: u32 = 0,
     /// Why the last good build has no `keep` (`readNokeep`).
@@ -629,6 +632,30 @@ const Dev = struct {
         d.assets_arena.deinit();
         d.assets_arena = arena_state;
         d.assets = next;
+    }
+
+    /// Web: when only values of plugins' modules changed that the running app takes as files
+    /// (main.zig `emitLive`), give it those, with no build. False: a build is needed.
+    fn liveOnly(d: *Dev) !bool {
+        if (d.host != .web or d.good == 0 or d.failed or d.exported) return false;
+        var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        // No module with a value: the plugins do not run here.
+        Io.Dir.cwd().access(d.io, try livem.liveDir(a, d.stage), .{}) catch return false;
+        const t0 = now(d.io);
+        const res = std.process.run(a, d.io, .{
+            .argv = &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--live" },
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
+        }) catch return false;
+        try d.countCrash(res.stderr);
+        if (!(res.term == .exited and res.term.exited == 0)) {
+            if (res.stdout.len > 0) try say(d.io, "boink dev: a build, because {s}\n", .{res.stdout});
+            return false;
+        }
+        try d.postAssets();
+        try say(d.io, "boink dev: values with no build in {d} ms\n", .{now(d.io) - t0});
+        return true;
     }
 
     /// Level 2 (D2): when each changed module has the same code as the running build, send
@@ -765,6 +792,7 @@ const Dev = struct {
         if (interrupt.hit()) return;
         const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
         const ms = now(io) - t0;
+        try d.countCrash(report);
         const made = if (Io.Dir.cwd().statFile(io, d.next, .{})) |_| true else |_| false;
         // roc exits 0 even when it reports errors, so its summary line decides (as in
         // scripts/roc-build-app.sh). A build with warnings only is good.
@@ -825,6 +853,14 @@ const Dev = struct {
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
         d.stopped = d.good == 0 and npmm.stops(text);
         return d.post(.{ .fail = text });
+    }
+
+    /// Say how often roc crashed in this session, when `report` tells a repeat.
+    fn countCrash(d: *Dev, report: []const u8) !void {
+        const n = std.mem.count(u8, report, mainm.crash_repeat);
+        if (n == 0) return;
+        d.roc_crashes += @intCast(n);
+        try say(d.io, "boink dev: roc crashed and ran again, {d} times in this session\n", .{d.roc_crashes});
     }
 
     /// The report of a good build. A clean one says nothing; one with warnings goes to the terminal.
@@ -1346,7 +1382,7 @@ fn stampWww(io: Io, www: []const u8) u64 {
 /// The files of `<app>/assets/` and of `<stage>/assets/`, where the plugins write, by their
 /// path in `assets/`, into `out`.
 fn assetStamps(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []const u8, out: *std.StringHashMapUnmanaged(u64)) !void {
-    for ([_][]const u8{ app_dir, stage_dir }) |base| {
+    for ([_][]const u8{ app_dir, stage_dir, try livem.liveDir(a, stage_dir) }) |base| {
         var dir = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ base, sitem.assets_dir }), .{ .iterate = true }) catch continue;
         defer dir.close(io);
         var walk = try dir.walk(a);

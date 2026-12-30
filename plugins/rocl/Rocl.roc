@@ -1,6 +1,7 @@
-import plugin.BoinkPlugin exposing [Config, Diag, Env, Input, Output, Plugin]
+import plugin.BoinkPlugin exposing [Config, Data, Diag, Env, Input, Output, Plugin]
 import rocl.Doc
 import rocl.Lower
+import rocl.Project
 
 Rocl :: [].{
 
@@ -11,7 +12,7 @@ Rocl :: [].{
 	State : { ref : Str }
 
 	plugin : Plugin(Options, State)
-	plugin = { name: "rocl", version: "0.1.0", configure, transform }
+	plugin = { name: "rocl", version: "0.2.0", configure, transform }
 }
 
 configure : Rocl.Options, Env -> Try((Config, Rocl.State), Str)
@@ -33,13 +34,50 @@ transform = |st, input| {
 	if is_module(module) {
 		made = Lower.module(Doc.read(input.text), { module, ref: st.ref })
 		if made.errors.is_empty() {
-			Ok({ kind: Roc, text: made.text, runs: made.runs, anchors: made.anchors, deps: [] })
+			output : Output
+			output = { kind: Roc, text: made.text, runs: made.runs, anchors: made.anchors, deps: [] }
+			match level_names(made.text) {
+				[name] => Ok({ ..output, data: level_data(module, name, made.text) })
+				_ => Ok(output)
+			}
 		} else {
 			Err(made.errors.map(|e| { line: e.line, col: e.col, title: e.title, text: e.text }))
 		}
 	} else {
 		Err([{ line: 1, col: 1, title: "FILE NAME", text: "`${file}` is a Roc module, so its name is a capital letter, then letters and digits: `Yard.rocl`." }])
 	}
+}
+
+# The definitions of a module of `Lower` have one tab before them.
+level_names : Str -> List(Str)
+level_names = |text|
+	text.split_on("\n").map(
+		|line|
+			match line.split_on(" : Level.Built(") {
+				[name, _] if name.starts_with("\t") and is_name(name.drop_prefix("\t")) => Ok(name.drop_prefix("\t"))
+				_ => Err(NoLevel)
+			},
+	).keep_oks(|n| n)
+
+level_data : Str, Str, Str -> Data
+level_data = |module, name, text| { name, file: "${module}.rows", program: Project.eval_text({ module, name, kinds: Typed }, []), key: types_of(text) }
+
+# The imports and the types, with their methods.
+types_of : Str -> Str
+types_of = |text| {
+	kept = text.split_on("\n").fold(
+		{ lines: [], in_type: True },
+		|{ lines, in_type }, line| {
+			keeps =
+				match line.to_utf8() {
+					['\t', '\t', ..] | ['\t', '}', ..] | ['\t', ')', ..] | ['\t', ']', ..] | [] => in_type
+					['\t', first, ..] => first >= 'A' and first <= 'Z'
+					_ => True
+				}
+			{ lines: if (keeps) lines.append(line) else lines, in_type: keeps }
+		},
+	)
+	Str.join_with(kept.lines, "\n")
 }
 
 is_module : Str -> Bool
@@ -71,6 +109,23 @@ expect match test_input("yard.rocl", "a = 1\n") {
 	Err([{ title: "FILE NAME", .. }]) => True
 	_ => False
 }
+
+# A change of a value keeps the key, and a change of a type or a method does not.
+expect {
+	level = |hp, kind, x| "import scene.Level\n\nKind := [Crate].{\n\thp : Kind -> U32\n\thp = |_| ${hp}\n}\n\nOther : [${kind}]\n\nyard : Level(Kind)\nyard = Level.new({})\n\tThing.wall(${x}, 1, 1)\n\nbuilt : Level.Built(Kind)\nbuilt = yard.build()\n"
+	data = |text|
+		match test_input("Yard.rocl", text) {
+			Ok({ data: d, .. }) => d
+			_ => Err(MissingField)
+		}
+	key = |text| data(text).map_ok(|d| d.key)
+	base = level("1", "A", "1")
+	data(base).map_ok(|d| (d.name, d.file, d.program.starts_with("app [main!] {\n}\n"), d.program.contains("Yard.built.rows()"))) == Ok(("built", "Yard.rows", True, True))
+		and key(level("1", "A", "2")) == key(base) and key(level("2", "A", "1")) != key(base) and key(level("1", "B", "1")) != key(base)
+}
+
+# With two levels, or none, there is no `data`.
+expect level_names("X :: [].{\n\ta : Level.Built(K)\n\tb : Level.Built(K)\n\t\tc : Level.Built(K)\n}\n") == ["a", "b"]
 
 expect configure({ ref: "scene.Ref x" }, { boink: "", schema: "html" }).is_err()
 expect configure({}, { boink: "", schema: "html" }).is_ok()

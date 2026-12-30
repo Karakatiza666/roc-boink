@@ -14,21 +14,26 @@ Mobile :: [].{
 	# --- Typed props ---
 
 	## A prop of an element of kind `w`: zero or more core attributes. `w` is a phantom type.
-	Prop(s, w) := List(Attr(s)).{
+	Prop(s, w) := { items : List(Attr(s)), of : [Any, One(w)] }.{
+		# `of` holds no value. It is here because a type parameter that its type does not use can
+		# crash `--opt=speed` (roc-lang/roc#14731).
+
+		wrap : List(Attr(s)) -> Mobile.Prop(s, w)
+		wrap = |items| Mobile.Prop.({ items, of: Any })
 
 		## The core attributes (what the builder puts in its node).
 		attrs : Mobile.Prop(s, w) -> List(Attr(s))
-		attrs = |Mobile.Prop.(l)| l
+		attrs = |Mobile.Prop.(p)| p.items
 
 		one : Attr(s) -> Mobile.Prop(s, w)
-		one = |a| Mobile.Prop.([a])
+		one = |a| Mobile.Prop.wrap([a])
 
 		static : Str, Str -> Mobile.Prop(s, w)
-		static = |n, v| Mobile.Prop.([Static(n, v)])
+		static = |n, v| Mobile.Prop.wrap([Static(n, v)])
 
 		## Several props as one (a reusable group).
 		all : List(Mobile.Prop(s, w)) -> Mobile.Prop(s, w)
-		all = |ps| Mobile.Prop.(ps.join_map(|p| p.attrs()))
+		all = |ps| Mobile.Prop.wrap(ps.join_map(|p| p.attrs()))
 	}
 
 	# --- Element kinds (phantom markers; their methods are never called) ---
@@ -601,7 +606,7 @@ Mobile :: [].{
 
 	## With `Bool.True` the text is hidden (a password).
 	secure : Bool -> Mobile.Prop(s, w) where [w.accepts_entry : w -> {}]
-	secure = |on| if (on) Mobile.Prop.static("secure", "") else Mobile.Prop.([])
+	secure = |on| if (on) Mobile.Prop.static("secure", "") else Mobile.Prop.wrap([])
 
 	keyboard : Mobile.Keyboard -> Mobile.Prop(s, w) where [w.accepts_entry : w -> {}]
 	keyboard = |k| Mobile.Prop.static("keyboard", Mobile.keyboard_word(k))

@@ -32,6 +32,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const sitem = @import("site.zig");
+const livem = @import("live.zig");
 
 /// What boink tells the pages.
 pub const Msg = union(enum) {
@@ -387,9 +388,11 @@ const Exchange = struct {
             if (std.mem.endsWith(u8, sub, ".css") and try x.file(try x.join(&.{ x.s.opts.out, "site", sitem.dev_npm_dir, sub }), "text/css", false)) return;
             const path = try x.join(&.{ x.s.opts.www, sub });
             if (try x.file(path, mimeType(path), true)) return;
-            // The assets of the app are beside www/. Those of its plugins are beside the build directory.
-            if (std.mem.startsWith(u8, rest, "/" ++ sitem.assets_dir ++ "/")) for ([_][]const u8{ x.s.opts.www, x.s.opts.out }) |beside| {
-                const asset = try x.join(&.{ std.fs.path.dirname(beside) orelse ".", sub });
+            // The assets of the app are beside www/. Those of its plugins are beside the build directory. The last
+            // folder has the values that the running app takes with no build.
+            const stage_dir = std.fs.path.dirname(x.s.opts.out) orelse ".";
+            if (std.mem.startsWith(u8, rest, "/" ++ sitem.assets_dir ++ "/")) for ([_][]const u8{ std.fs.path.dirname(x.s.opts.www) orelse ".", stage_dir, try livem.liveDir(x.a, stage_dir) }) |beside| {
+                const asset = try x.join(&.{ beside, sub });
                 if (try x.file(asset, mimeType(asset), true)) return;
             };
         }
@@ -1072,10 +1075,12 @@ test "the assets of the app and of its plugins, and the wasm files of an add-on"
     f.s = try Server.start(testing.allocator, tio, .{ .port = 0, .www = try f.path("www"), .out = try f.path("built/app/web"), .dir = try f.path("dir"), .ping_ms = 1000, .log = f.log });
     try f.write("built/app/assets/c.pack", "plugin");
     try f.write("www/assets/img/b.png", "www");
+    try f.write("built/app.live/assets/Yard.rows", "value");
     try f.write("dir/audio.mixer.wasm", "mixer");
     try testing.expectEqualStrings("app", (try f.get("/assets/a.ogg")).body);
     try testing.expectEqualStrings("www", (try f.get("/assets/img/b.png")).body);
     try testing.expectEqualStrings("plugin", (try f.get("/assets/c.pack")).body);
+    try testing.expectEqualStrings("value", (try f.get("/assets/Yard.rows")).body);
     try testing.expectEqualStrings("mixer", (try f.get("/_boink/audio.mixer.wasm")).body);
     for ([_][]const u8{ "/assets/.env.txt", "/assets/none.ogg", "/assets/../secret.txt", "/_boink/audio.other.wasm" }) |url|
         try testing.expectEqual(404, (try f.get(url)).status);

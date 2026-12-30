@@ -7,3 +7,14 @@ screenshot "@SCREENS@/canvas.png"
 click #blue
 until 10000 expect text #log "framed 2: 200x100"
 screenshot "@SCREENS@/canvas-2.png"
+# The canvas goes and comes back: its surface goes with it, so the new one is empty until the app
+# writes it.
+key escape
+expect count #pic 0
+wait 200
+key escape
+expect count #pic 1
+wait 200
+screenshot "@SCREENS@/canvas-3.png"
+click #paint
+until 10000 expect text #log "framed 3: 200x100"

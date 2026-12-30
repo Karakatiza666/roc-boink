@@ -636,6 +636,7 @@ if [ $mutant = 1 ] && [ $dvui_gpu = 1 ]; then
 	kill_host_mutant $f dvui-frame-hidden "turns while the window is hidden" '^fail [0-9]* expect-text' "at the hidden window" || exit 1
 	kill_host_mutant $f dvui-frame-throttled "turns while the vsync source is throttled" '^fail [0-9]* expect-text' "at the throttled source" || exit 1
 	kill_host_mutant $f dvui-frame-idle "Idle does not stop the loop" '^fail [0-9]* expect-text' "at the idle loop" || exit 1
+	kill_host_mutant $f dvui-frame-size-ignored "a new size leaves the loop idle" '^fail [0-9]* expect-text' "at the new size" || exit 1
 	kill_host_mutant $f dvui-frame-stats-kept "frame counters that a reset keeps" '^fail [0-9]* host "expect" "frame-stats"' "at the first counts" || exit 1
 	kill_host_mutant $f dvui-frame-no-stats "no FrameStats report" '^fail [0-9]* expect-text' "at the counted turn" || exit 1
 	kill_host_mutant $f dvui-frame-no-submit "kinds 136 and 137 not on DVUI" '^fail [0-9]* until ' "at the list of a task" || exit 1
@@ -841,6 +842,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant $f render-two-modes "a surface name in two modes" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
 		kill_host_mutant tests/blitz/gpu_target/surface.scm render-target-size-kept "a Target surface that keeps its size" '^fail [0-9]* host "surface-center" ' "at the wider canvas" || exit 1
 		kill_host_mutant tests/spec/specs/frame_write.scm game-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
+		kill_host_mutant tests/blitz/specs/frame_size.scm game-size-ignored "a new size leaves the frame loop idle" '^fail [0-9]* expect-text' "at the new size" || exit 1
 		kill_host_mutant tests/spec/specs/frame_tell.scm tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
 		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
 		f=tests/spec/specs/service_frame.scm
